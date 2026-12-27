@@ -39,6 +39,9 @@
 //!
 //! `LiveFile` gives an absolute manifest path a relative view for source
 //! lookup. A `BuildName` fits in a single executable-name component.
+//!
+//! LibreWolf requires this filename. Its preference calls are valid TypeScript
+//! and ship verbatim so the palette can still update the marked region.
 
 use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,12 +82,10 @@ impl From<bool> for Written {
 pub struct LiveFile<'a>(&'a str);
 
 impl<'a> LiveFile<'a> {
-  /// LibreWolf requires this filename. Its preference calls are valid TypeScript
-  /// and ship verbatim so the palette can still update the marked region.
-  pub fn source_path(&self) -> Result<&Path, Never> {
+  pub fn source_path(self) -> Result<Self, Never> {
     Ok(match self.0 {
-      "home/@user@/.librewolf/console/user.js" => Path::new("home/@user@/.librewolf/console/user.ts"),
-      _ => self.as_ref(),
+      "home/@user@/.librewolf/console/user.js" => Self("home/@user@/.librewolf/console/user.ts"),
+      _ => self,
     })
   }
 

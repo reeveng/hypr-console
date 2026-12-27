@@ -5,6 +5,7 @@
 //! corners when using curved interpolators.
 
 use console_core_arithmetic::WithinLimitsSubtract;
+
 pub(in crate::svg::parity) fn maybe_fix_corners(points: &mut Vec<crate::model::LayoutPoint>) {
     if points.is_empty() {
         return;

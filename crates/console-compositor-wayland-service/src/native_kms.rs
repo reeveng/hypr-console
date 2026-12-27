@@ -955,24 +955,24 @@ impl NativeKms {
     let fixed = [
       (
         Watch::Seat,
-        WatchSource::borrowed(self.session.as_fd(), Conditions::READABLE),
+        WatchSource::from((self.session.as_fd(), Conditions::READABLE)),
       ),
       (
         Watch::Stop,
-        WatchSource::borrowed(self.stop.as_fd(), Conditions::READABLE),
+        WatchSource::from((self.stop.as_fd(), Conditions::READABLE)),
       ),
     ];
     let connectors = self.watch.as_ref().map(|watch| {
       (
         Watch::Connectors,
-        WatchSource::borrowed(watch.as_fd(), Conditions::READABLE),
+        WatchSource::from((watch.as_fd(), Conditions::READABLE)),
       )
     });
     let scanout = match &self.display {
       Display::Active { scanout, .. } => Some(scanout.devices.values().map(|device| {
         (
           Watch::Scanout,
-          WatchSource::borrowed(device.as_fd(), Conditions::READABLE),
+          WatchSource::from((device.as_fd(), Conditions::READABLE)),
         )
       })),
       Display::Paused | Display::Unavailable { .. } => None,
@@ -991,7 +991,7 @@ impl NativeKms {
     let external = sources.iter().map(|fd| {
       (
         Watch::External,
-        WatchSource::borrowed(*fd, Conditions::READABLE),
+        WatchSource::from((*fd, Conditions::READABLE)),
       )
     });
     let (roles, mut watched): (Vec<_>, Vec<_>) = fixed
@@ -1007,7 +1007,11 @@ impl NativeKms {
       Display::Active { .. } | Display::Paused => None,
     };
     let _wake = descriptor_wait::wait(&mut watched, timeout).run(polling)?;
-    let Ok(ready) = Ready::collect(roles.into_iter().zip(watched.iter().map(WatchSource::observed)));
+    let Ok(ready) = Ready::collect(
+      roles
+        .into_iter()
+        .zip(watched.iter().map(|source| source.observed)),
+    );
 
     Ok(ready)
   }
@@ -1210,7 +1214,7 @@ impl Ready {
       stop: Readiness::Idle,
       output: Readiness::Idle,
       connectors: Readiness::Idle,
-      hotplug: Conditions::empty(),
+      hotplug: Conditions::EMPTY,
       input: Vec::new(),
     };
 
@@ -1266,12 +1270,12 @@ mod tests {
   fn missing_optional_descriptors_do_not_shift_device_events() {
     let Ok(ready) = Ready::collect(
       [
-        (Watch::Seat, Conditions::empty()),
-        (Watch::Stop, Conditions::empty()),
+        (Watch::Seat, Conditions::EMPTY),
+        (Watch::Stop, Conditions::EMPTY),
         (Watch::Scanout, Conditions::READABLE | Conditions::FAILED),
-        (Watch::Scanout, Conditions::empty()),
+        (Watch::Scanout, Conditions::EMPTY),
         (Watch::InputChanges, Conditions::READABLE),
-        (Watch::InputDevice, Conditions::empty()),
+        (Watch::InputDevice, Conditions::EMPTY),
         (Watch::InputDevice, Conditions::READABLE),
         (Watch::External, Conditions::READABLE),
       ]
@@ -1281,6 +1285,6 @@ mod tests {
     assert_eq!(ready.output, Readiness::Failed);
     assert_eq!(ready.connectors, Readiness::Idle);
     assert_eq!(ready.hotplug, Conditions::READABLE);
-    assert_eq!(ready.input, [Conditions::empty(), Conditions::READABLE]);
+    assert_eq!(ready.input, [Conditions::EMPTY, Conditions::READABLE]);
   }
 }

@@ -166,13 +166,6 @@ struct Load {
   words: u64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the detached benchmark listeners and their reporting thread share one pair of atomic counters"
-  )
-)]
 fn measure_delivery(
   Load {
     who,
@@ -182,27 +175,23 @@ fn measure_delivery(
 ) -> Result<(), Failure> {
   let at = socket("how-fast")?;
   let handed = serve_at(&at)?;
-  let counted = Arc::new(Counted::default());
-
-  for _who in 0..who {
-    let mine = at.clone();
-    let theirs = Arc::clone(&counted);
-
-    let listener =
-      threads::LocalThreads::run(threads::spawn(Builder::new(), move || match listening {
-        Subscriber::Subscribed => {
-          let Ok(()) = subscribed(&mine, &theirs);
-        }
-        Subscriber::BytesOnly => {
-          let _a_listener_that_stopped_is_counted_short = bytes_only(&mine, &theirs);
-        }
-      }))?;
-    let Ok(()) = threads::let_go(listener);
-  }
-
+  let counted = start_listeners(&at, who, listening)?;
   let saying = handed
     .recv_timeout(BEFORE_LONG)
     .map_err(|_| "the source was never opened")?;
+  time_delivery(&counted, saying, (who, words))?;
+
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::remove_file(&at),
+  )
+  .map_err(Failure::from)
+}
+
+fn time_delivery(
+  counted: &Counted,
+  saying: console_events_service::serving::Publisher,
+  (who, words): (u64, u64),
+) -> Result<(), Failure> {
   let Ok(_everyone_in) = until_counted(&counted.again, (who, BEFORE_LONG));
   let wanted = who.within_limits_multiply(words);
   let Ok(began) = SystemMonotonicClock::run(console_core_time::monotonic_time());
@@ -234,10 +223,34 @@ fn measure_delivery(
     words_said / took,
     lines_out / took
   );
-
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&at),
-  )?;
-
   Ok(())
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "the detached benchmark listeners and their reporting thread share one pair of atomic counters"
+  )
+)]
+fn start_listeners(at: &Path, who: u64, listening: Subscriber) -> Result<Arc<Counted>, Failure> {
+  let counted = Arc::new(Counted::default());
+
+  for _who in 0..who {
+    let mine = at.to_owned();
+    let theirs = Arc::clone(&counted);
+
+    let listener =
+      threads::LocalThreads::run(threads::spawn(Builder::new(), move || match listening {
+        Subscriber::Subscribed => {
+          let Ok(()) = subscribed(&mine, &theirs);
+        }
+        Subscriber::BytesOnly => {
+          let _a_listener_that_stopped_is_counted_short = bytes_only(&mine, &theirs);
+        }
+      }))?;
+    let Ok(()) = threads::let_go(listener);
+  }
+
+  Ok(counted)
 }

@@ -170,7 +170,15 @@ fn a_runtime_timer_selects_dusk_and_shutdown_discards_the_pending_forecast() -> 
     rule_directory: None,
   };
   let finished = console_program_runtime::Effect::run(
-    execute::<Sun, _>(&input, Limit::Turns(40)),
+    execute::<Sun, _>(
+      &input,
+      Limit::Budget {
+        turns: 40,
+        deadline: Duration::from_secs(302),
+        effects: 32,
+        queued: 8,
+      },
+    ),
     &mut simulation,
   )?;
 

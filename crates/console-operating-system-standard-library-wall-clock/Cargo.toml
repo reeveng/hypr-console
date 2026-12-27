@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Wall-clock provider for hosted targets supported by the Rust standard library."
 
+[package.metadata.console]
+host-services = ["Clock"]
+
 [target.'cfg(any(unix, windows))'.dependencies]
 console-core-never.workspace = true
 console-operating-system-wall-clock.workspace = true

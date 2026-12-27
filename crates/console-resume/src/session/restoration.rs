@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_compositor::{Window, setup::SessionClient};
-use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_state_machine::{Machine, Never, Queue, effect_services};
 
 use super::{Differs, is_same_client};
 
@@ -32,11 +32,10 @@ pub(super) enum Effect<'a> {
   Place { real: Window, saved: &'a Window },
 }
 
-impl EffectDependencies for Effect<'_> {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Observe | Self::Place { .. } => &[Service::Compositor],
-    })
+effect_services! {
+  Effect<'_> {
+    Self::Observe => [Compositor],
+    Self::Place { .. } => [Compositor, Console],
   }
 }
 

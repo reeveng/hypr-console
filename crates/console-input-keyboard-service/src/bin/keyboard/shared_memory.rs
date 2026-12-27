@@ -71,9 +71,11 @@ mod tests {
   fn a_frame_cannot_be_grown_or_shrunk() -> Result<(), Failure> {
     let shared = console_operating_system::wayland::memory::LocalSharedMemory::run(Shared::of(64))?;
     let Ok(held) = shared.descriptor();
-    let file = File::from(held.try_clone_to_owned()?);
-    let shrunk = file.set_len(32);
-    let grown = file.set_len(128);
+    use console_core_atomic_writes::{filesystem::set_file_length, run_shared};
+    let owned = held.try_clone_to_owned()?;
+    let file = File::from(owned);
+    let shrunk = run_shared(set_file_length(32), &file);
+    let grown = run_shared(set_file_length(128), &file);
 
     assert_eq!(
       shrunk.map_err(|fault| fault.kind()),

@@ -52,13 +52,13 @@ impl RendererProcesses for LocalRenderer {
   }
 
   fn connection(&mut self, channel: &OwnedFd) -> io::Result<PoolConnection> {
-    let mut watched = [WatchSource::new(channel, Conditions::INPUT_CLOSED)];
+    let mut watched = [WatchSource::from((channel, Conditions::INPUT_CLOSED))];
     wait_sources(&mut watched, Some(&console_core_time::Duration::default()))?;
     let [ready] = watched;
 
-    let closed = ready
-      .observed()
-      .intersects(Conditions::CLOSED | Conditions::INPUT_CLOSED | Conditions::FAILED);
+    let closed = ready.observed
+      & (Conditions::CLOSED | Conditions::INPUT_CLOSED | Conditions::FAILED)
+      != Conditions::EMPTY;
 
     Ok(PoolConnection::from(closed))
   }

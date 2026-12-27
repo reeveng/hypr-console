@@ -111,12 +111,10 @@ impl Lookup2<'_> {
         let value = segment.value;
         let Ok(value_5) = value.get();
 
-        return Ok(value_5);
+        Ok(value_5)
       }
-      Err(_) => {}
+      Err(_out_of_range) => Err(ReadError::OutOfBounds),
     }
-
-    Err(ReadError::OutOfBounds)
   }
 
   pub fn segments<T: LookupValue>(&self) -> Result<&[LookupSegment2<T>], ReadError> {
@@ -181,12 +179,10 @@ impl Lookup4<'_> {
         );
         let Ok(value_9) = self.offset_data();
 
-        return value_9.read_at(offset);
+        value_9.read_at(offset)
       }
-      Err(_) => {}
+      Err(_out_of_range) => Err(ReadError::OutOfBounds),
     }
-
-    Err(ReadError::OutOfBounds)
   }
 
   pub fn segment_values<T: LookupValue>(

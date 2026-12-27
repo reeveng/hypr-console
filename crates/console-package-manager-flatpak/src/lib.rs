@@ -25,10 +25,10 @@ pub enum Installation {
 }
 
 impl Installation {
-  pub fn interactive_install(self, remote: &str, application: &str) -> Result<Command, Never> {
+  pub fn interactive_flathub_install(self, application: &str) -> Result<Command, Never> {
     let Ok(mut command) = Program::Flatpak.command_from(std::path::Path::new("/usr/bin"));
     let Ok(scope) = self.option();
-    command.args(["install", scope, "--", remote, application]);
+    command.args(["install", scope, "--", "flathub", application]);
     Ok(command)
   }
 

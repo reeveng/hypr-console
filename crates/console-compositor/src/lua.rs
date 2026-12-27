@@ -262,13 +262,21 @@ impl WindowChange<'_> {
       Self::Resize { x, y, coordinates } => {
         resize_window(&window, ResizeWindowArguments { x, y }, coordinates)
       }
-      Self::ToggleFloating => Ok(format!(
+      Self::Toggle(toggle) => toggle.dispatcher(&window),
+    }
+  }
+}
+
+impl crate::WindowToggle {
+  fn dispatcher(self, window: &str) -> Result<String, Never> {
+    match self {
+      Self::Floating => Ok(format!(
         "hl.dsp.window.float({{ window = {window}, action = \"toggle\" }})"
       )),
-      Self::TogglePinned => Ok(format!(
+      Self::Pinned => Ok(format!(
         "hl.dsp.window.pin({{ window = {window}, action = \"toggle\" }})"
       )),
-      Self::ToggleFullscreen(mode) => toggle_fullscreen(&window, mode),
+      Self::Fullscreen(mode) => toggle_fullscreen(window, mode),
     }
   }
 }

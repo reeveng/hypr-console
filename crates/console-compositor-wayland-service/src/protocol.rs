@@ -370,13 +370,13 @@ impl HandleRequest<wl_shm_pool::WlShmPool, Pool> for Desktop {
           format,
         },
       ) => {
-        let created = pixel_format(format).and_then(|format| {
+        let created = pixel_format(format).and_then(|format_2| {
           backing.buffer(BufferSpec {
             offset,
             width,
             height,
             stride,
-            format,
+            format: format_2,
           })
         });
 
@@ -746,7 +746,11 @@ mod tests {
       pixel_format(WEnum::Value(wl_shm::Format::Xrgb8888)),
       Ok(PixelFormat::Opaque)
     ));
-    for other in [WEnum::Value(wl_shm::Format::Rgb565), WEnum::Unknown(u32::MAX)] {
+
+    for other in [
+      WEnum::Value(wl_shm::Format::Rgb565),
+      WEnum::Unknown(u32::MAX),
+    ] {
       assert!(matches!(pixel_format(other), Err(BufferError::Format)));
     }
   }

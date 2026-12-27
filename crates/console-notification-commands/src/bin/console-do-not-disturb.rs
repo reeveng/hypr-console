@@ -105,6 +105,11 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
   let asked = line.require_subcommand()?;
   let [] = line.exactly([])?;
 
+  let Ok(request) = request_for(asked);
+  Ok(request)
+}
+
+fn request_for(asked: Asked) -> Result<Request, Never> {
   Ok(match asked {
     Asked::Get => Request::Get,
     Asked::On => Request::Set(DoNotDisturb::On),

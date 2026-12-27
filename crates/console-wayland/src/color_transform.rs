@@ -5,9 +5,13 @@
 use wayland_client::protocol::wl_output;
 
 use wayland_client;
+
 pub mod __interfaces {
   use wayland_client::protocol::__interfaces::{WL_OUTPUT_INTERFACE, wl_output_interface};
-  use wayland_client::backend as wayland_backend;
+
+  mod wayland_backend {
+    pub use wayland_client::backend::*;
+  }
 
   wayland_scanner::generate_interfaces!("protocols/hyprland-ctm-control-v1.xml");
 }

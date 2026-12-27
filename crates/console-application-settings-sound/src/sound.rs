@@ -182,12 +182,11 @@ fn header_of(header: Option<&str>) -> Result<Header, Never> {
 }
 
 fn bypassed_key(line: &str) -> Result<Option<String>, Never> {
-  let fields = match line.split_once("key:'") {
-    Some((_mark, fields)) => fields,
-    None => return Ok(None),
-  };
+  let fields = line
+    .split_once("key:'")
+    .and_then(|(_mark, fields)| fields.split_once("' value:'"));
 
-  match fields.split_once("' value:'") {
+  match fields {
     Some((key, value)) => Ok(match ValueFlag::from(value.starts_with("false'")) {
       ValueFlag::False => Some(key.to_owned()),
       ValueFlag::Other => None,

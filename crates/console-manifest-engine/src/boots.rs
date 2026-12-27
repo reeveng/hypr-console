@@ -587,7 +587,8 @@ mod tests {
               .env("CONSOLE_BOOT_RECORDING_CUT", cut.to_string())
               .stdout(std::process::Stdio::null()),
             )?;
-            assert!(LocalSignals::interrupted_by(status, Insistence::Insist));
+            let Ok(cause) = LocalSignals::interruption(status);
+            assert_eq!(cause, Some(Insistence::Insist));
           }
           Failure::None => return Err(Box::from("missing injected failure")),
         }

@@ -231,6 +231,27 @@ pub fn read<W: AsRef<str>>(
   read_with(command, words)
 }
 
+pub type RequestParser<S, R> = (S, fn(&CommandLine<S>) -> Result<R, ValidationError>);
+
+pub fn parse_request<S: Subcommand + Eq, R>(
+  command: &Command,
+  words: &[String],
+  routes: &[RequestParser<S, R>],
+) -> Result<R, ValidationError> {
+  let line = read_with::<S, String>(command, words)?;
+  let asked = line.require_subcommand()?;
+
+  match routes.iter().find(|(name, _parse)| *name == asked) {
+    Some((_name, parse)) => parse(&line),
+    None => {
+      let Ok(spelling) = asked.spelling();
+      let Ok(error) = line.refusal(Reason::NoSuchSubcommand(spelling.to_string()));
+
+      Err(error)
+    }
+  }
+}
+
 pub fn read_with<S: Subcommand, W: AsRef<str>>(
   command: &Command,
   words: &[W],

@@ -112,6 +112,7 @@ struct Power;
 
 type Turn = SingleTransition<Phase, Effect>;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Power {
   type Input = Request;
   type State = Phase;

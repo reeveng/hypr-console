@@ -68,7 +68,10 @@ impl SealedSource {
       Equality::Equal => {}
     }
 
-    match Equality::from(matches!(console_operating_system_descriptors::memory::immutable(&buffer.file), Ok(true))) {
+    match Equality::from(matches!(
+      console_operating_system_descriptors::memory::protection(&buffer.file),
+      Ok(console_operating_system_descriptors::memory::Protection::Immutable)
+    )) {
       Equality::Unequal => return Ok(None),
       Equality::Equal => {}
     }

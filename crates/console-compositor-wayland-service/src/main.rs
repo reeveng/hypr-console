@@ -866,7 +866,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
 
     match &mut self.output {
       Output::Headless => {
-        let poll_input = |fd| WatchSource::borrowed(fd, Conditions::READABLE);
+        let poll_input = |fd| WatchSource::from((fd, Conditions::READABLE));
         let mut local;
         let mut extra;
         let watched = match sources {
@@ -881,7 +881,8 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
         };
         let wake = descriptor_wait::wait(watched, None).run(self.host.polling())?;
         let display_only = watched.split_first().reject(|(display, others)| {
-          display.observed() != Conditions::READABLE || !others.iter().all(|fd| fd.observed().is_empty())
+          display.observed != Conditions::READABLE
+            || !others.iter().all(|fd| fd.observed == Conditions::EMPTY)
         });
         self.wakeup = match (wake, display_only) {
           (descriptor_wait::Wake::Ready, Some(_)) => Wakeup::WaylandOnly,

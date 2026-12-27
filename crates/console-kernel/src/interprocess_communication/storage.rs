@@ -1,6 +1,8 @@
 //! One storage channel serves one document. Only a fresh request can trigger
 //! review. Each authorization is for one exact packet on that channel and
 //! can be consumed only after the service has received it.
+//!
+//! Only the trusted supervisor installs an approval, never a syscall.
 
 use super::{Effect, Event, Packet, Slot, State, system_call::OPEN_DOCUMENT};
 use console_core_never::Never;
@@ -25,7 +27,6 @@ pub struct Request {
 }
 
 impl State {
-  /// Preview the same transition as submit without consuming a credit.
   pub fn storage_request(mut self, packet: Packet) -> Result<Submission, Never> {
     let Ok(result) = self.apply(Event::Submit(packet));
 
@@ -57,7 +58,6 @@ pub struct Window(Option<Request>);
 pub struct Denied;
 
 impl Window {
-  /// Only the trusted supervisor installs an approval, never a syscall.
   pub fn approve(&mut self, request: Request) -> Result<(), Never> {
     self.0 = Some(request);
     Ok(())

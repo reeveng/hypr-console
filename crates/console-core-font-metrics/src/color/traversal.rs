@@ -10,7 +10,8 @@ use console_core_font_reading::{
 use super::{
   Brush, ColorPainter, ColorStop, PaintCachedColorGlyph, PaintError, Transform,
   instance::{
-    ColorStops, ColrInstance, ResolvedColorStop, ResolvedPaint, resolve_clip_box, resolve_paint,
+    ColorStops, ColrInstance, ResolvedColorStop, ResolvedFill, ResolvedPaint, resolve_clip_box,
+    resolve_paint,
   },
 };
 
@@ -216,21 +217,12 @@ fn traverse_paint<'instance, P: ColorPainter>(
   traverse_resolved_paint(paint, walk, child_levels)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
-fn traverse_resolved_paint<'instance, P: ColorPainter>(
-  paint: &ResolvedPaint<'_>,
+fn traverse_fill<'instance, P: ColorPainter>(
+  fill: &ResolvedFill<'_>,
   walk: &mut TraverseWalk<'instance, '_, P>,
-  child_levels: u8,
 ) -> Result<(), PaintError> {
-  match paint {
-    ResolvedPaint::ColrLayers { range } => traverse_colr_layers(range, walk, child_levels),
-    ResolvedPaint::Solid {
+  match fill {
+    ResolvedFill::Solid {
       palette_index,
       alpha,
     } => {
@@ -240,7 +232,7 @@ fn traverse_resolved_paint<'instance, P: ColorPainter>(
       });
       Ok(())
     }
-    ResolvedPaint::LinearGradient {
+    ResolvedFill::LinearGradient {
       x0,
       y0,
       x1,
@@ -259,7 +251,7 @@ fn traverse_resolved_paint<'instance, P: ColorPainter>(
       *extend,
       walk,
     ),
-    ResolvedPaint::RadialGradient {
+    ResolvedFill::RadialGradient {
       x0,
       y0,
       radius0,
@@ -277,7 +269,7 @@ fn traverse_resolved_paint<'instance, P: ColorPainter>(
       *extend,
       walk,
     ),
-    ResolvedPaint::SweepGradient {
+    ResolvedFill::SweepGradient {
       center_x,
       center_y,
       start_angle,
@@ -296,11 +288,47 @@ fn traverse_resolved_paint<'instance, P: ColorPainter>(
       *extend,
       walk,
     ),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_glyph_source<'instance, P: ColorPainter>(
+  glyph: console_core_font_reading::types::GlyphId16,
+  child: Option<&console_core_font_reading::tables::colr::Paint<'_>>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  match child {
+    Some(paint) => traverse_glyph_fields(glyph, paint, walk, child_levels),
+    None => traverse_colr_glyph(glyph, walk, child_levels),
+  }
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit049_no_recursion",
+  expect(
+    explicit049_no_recursion,
+    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
+  )
+)]
+fn traverse_resolved_paint<'instance, P: ColorPainter>(
+  paint: &ResolvedPaint<'_>,
+  walk: &mut TraverseWalk<'instance, '_, P>,
+  child_levels: u8,
+) -> Result<(), PaintError> {
+  match paint {
+    ResolvedPaint::ColrLayers { range } => traverse_colr_layers(range, walk, child_levels),
+    ResolvedPaint::Fill(fill) => traverse_fill(fill, walk),
     ResolvedPaint::Glyph {
       glyph_id,
-      paint: glyph_paint,
-    } => traverse_glyph_fields(*glyph_id, glyph_paint, walk, child_levels),
-    ResolvedPaint::ColrGlyph { glyph_id } => traverse_colr_glyph(*glyph_id, walk, child_levels),
+      paint: child,
+    } => traverse_glyph_source(*glyph_id, child.as_ref(), walk, child_levels),
     ResolvedPaint::Composite {
       source_paint,
       mode,
@@ -478,6 +506,14 @@ fn normalize_stops(
     }
     (true, _) => return Ok(StopMapping::Skip),
   };
+  map_offsets(stops, space, (offsets, width))
+}
+
+fn map_offsets(
+  stops: &mut ColorStopVec,
+  space: GradientSpace,
+  (offsets, width): (Range<f32>, f32),
+) -> Result<StopMapping, Never> {
   let original = space == GradientSpace::Distance
     && width.to_bits() == 1.0_f32.to_bits()
     && matches!(offsets.start.classify(), core::num::FpCategory::Zero);
@@ -720,10 +756,8 @@ fn traverse_found_colr_glyph<'instance, P: ColorPainter>(
   walk: &mut TraverseWalk<'instance, '_, P>,
   child_levels: u8,
 ) -> Result<(), PaintError> {
-  let (base_glyph, base_glyph_paint_id) = match v1_base_glyph {
-    Some(base) => base,
-    None => return Err(PaintError::GlyphNotFound(resolved_glyph)),
-  };
+  let (base_glyph, base_glyph_paint_id) =
+    v1_base_glyph.ok_or(PaintError::GlyphNotFound(resolved_glyph))?;
   let mut cycle_guard = walk.decycler.enter(base_glyph_paint_id)?;
   let draw_result = walk.painter.paint_cached_color_glyph(resolved_glyph)?;
 
@@ -915,7 +949,8 @@ mod tests {
   #[test]
   fn a_leaf_needs_one_remaining_paint_level() -> Result<(), super::PaintError> {
     use super::{
-      ColorStopVec, PaintDecycler, PaintError, ResolvedPaint, TraverseWalk, traverse_paint,
+      ColorStopVec, PaintDecycler, PaintError, ResolvedFill, ResolvedPaint, TraverseWalk,
+      traverse_paint,
     };
 
     let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
@@ -927,10 +962,10 @@ mod tests {
       decycler: &mut PaintDecycler::default(),
       resolved_stops: &mut ColorStopVec::default(),
     };
-    let paint = ResolvedPaint::Solid {
+    let paint = ResolvedPaint::Fill(ResolvedFill::Solid {
       palette_index: 0,
       alpha: 1.0,
-    };
+    });
     assert!(matches!(
       traverse_paint(&paint, &mut walk, 0),
       Err(PaintError::DepthLimitExceeded)

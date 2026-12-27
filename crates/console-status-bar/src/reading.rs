@@ -17,7 +17,7 @@
 //! worth -- so `Pressed` lives here with the rest of them and no reading ever
 //! returns it.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{Percent, WithinLimitsSubtract};
 use console_panel_user_interface::settings::SettingsTab;
 use console_battery::{Charge, Filling};
 use console_bluetooth_client::adapter::Power;
@@ -264,19 +264,15 @@ const LEVELS: [&str; 5] = [
   "\u{f0079}",
 ];
 
-const A_WHOLE: std::num::NonZeroU32 = match std::num::NonZeroU32::new(100) {
-  Some(whole) => whole,
-  None => std::num::NonZeroU32::MIN,
-};
-
 const NO_ICON: &str = "";
 
 const NOTHING_HEARD: u32 = 0;
 
 fn icon_for(icons: &[&'static str], percent: u32) -> Result<&'static str, Never> {
-  let Ok(many) = fitted::<_, u32>(icons.len());
-  let last = many.within_limits_subtract(1);
-  let Ok(at) = index(percent.min(100).within_limits_multiply(last) / A_WHOLE);
+  let Ok(many) = fitted::<_, u64>(icons.len());
+  let Ok(level) = Percent::clamped(percent);
+  let Ok(position) = level.scale_floor(many.within_limits_subtract(1));
+  let Ok(at) = index(position);
 
   Ok(match icons.get(at).copied() {
     Some(icon) => icon,
@@ -359,6 +355,7 @@ pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
   let Readings { devices, wifi } = asked;
   let connection = devices.lines().fold(NetworkLink::Offline, |current, line| {
     let mut fields = line.split(':');
+
     match (current, fields.next(), fields.next()) {
       (_, Some("wifi"), Some("connected")) => NetworkLink::Wifi,
       (NetworkLink::Offline, Some("ethernet"), Some("connected")) => NetworkLink::Ethernet,

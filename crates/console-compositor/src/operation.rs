@@ -20,9 +20,14 @@ pub enum WindowEdit<Text> {
     y: i64,
     coordinates: Coordinates,
   },
-  ToggleFloating,
-  TogglePinned,
-  ToggleFullscreen(FullscreenMode),
+  Toggle(WindowToggle),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowToggle {
+  Floating,
+  Pinned,
+  Fullscreen(FullscreenMode),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,9 +118,7 @@ fn mapped_change<'a, Text, Other>(
       y: *y,
       coordinates: *coordinates,
     },
-    WindowEdit::ToggleFloating => WindowEdit::ToggleFloating,
-    WindowEdit::TogglePinned => WindowEdit::TogglePinned,
-    WindowEdit::ToggleFullscreen(mode) => WindowEdit::ToggleFullscreen(*mode),
+    WindowEdit::Toggle(toggle) => WindowEdit::Toggle(*toggle),
   })
 }
 

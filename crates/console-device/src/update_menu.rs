@@ -226,21 +226,16 @@ fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
     Rollback::Checking | Rollback::Absent | Rollback::Available(_) | Rollback::Unavailable => {}
   }
 
-  rows_continued(view, actions)
+  update_rows(view, actions)
 }
 
-fn rows_continued(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
+fn update_rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
   let check = match &view.check {
     Check::Checking(_) => {
       Row::naming("Check for updates", Aside("Checking…"))
     }
     Check::Ready { attempt, result } => {
-      let aside = match result {
-        CheckResult::NotChecked => "GitHub Releases",
-        CheckResult::Current => "Up to date",
-        CheckResult::Available(_) => "Update available",
-        CheckResult::Failed(_) => "Check failed",
-      };
+      let Ok(aside) = check_label(result);
       let Ok(action) = check_action(actions.checking.clone(), *attempt);
 
       Row::new("Check for updates", Aside(aside), action)
@@ -287,6 +282,15 @@ fn rows_continued(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
   drawn.push(undo);
 
   Ok(drawn)
+}
+
+fn check_label(result: &CheckResult) -> Result<&'static str, Never> {
+  Ok(match result {
+    CheckResult::NotChecked => "GitHub Releases",
+    CheckResult::Current => "Up to date",
+    CheckResult::Available(_) => "Update available",
+    CheckResult::Failed(_) => "Check failed",
+  })
 }
 
 #[cfg_attr(
@@ -343,35 +347,35 @@ fn previous(status: &str) -> Result<Rollback, UpdateError> {
   match status {
     "none" => Ok(Rollback::Absent),
     "pending" => Ok(Rollback::Pending),
-    split_rest => previous_continued(split_rest),
+    split_rest => rollback_record(split_rest),
   }
 }
 
-fn previous_continued(status: &str) -> Result<Rollback, UpdateError> {
-  match status {
-    record => {
-      let (target, label) = record
-        .split_once('\n')
-        .ok_or("invalid previous release status")?;
+fn rollback_record(record: &str) -> Result<Rollback, UpdateError> {
+  let (target, label) = record
+    .split_once('\n')
+    .ok_or("invalid previous release status")?;
 
-      match target {
-        "resume" => {
-          let valid = !label.is_empty() && !label.contains('\n');
-          let () = valid
-            .then_some(())
-            .ok_or("invalid pending release status")?;
-          Ok(Rollback::Resume(label.to_owned()))
-        }
-        _ => {
-          undo_target(target)?;
-          Ok(Rollback::Available(PreviousRelease {
-            target: target.to_owned(),
-            label: label.to_owned(),
-          }))
-        }
-      }
-    },
+  match target {
+    "resume" => pending_release(label),
+    _ => {
+      undo_target(target)?;
+
+      Ok(Rollback::Available(PreviousRelease {
+        target: target.to_owned(),
+        label: label.to_owned(),
+      }))
+    }
   }
+}
+
+fn pending_release(label: &str) -> Result<Rollback, UpdateError> {
+  let valid = !label.is_empty() && !label.contains('\n');
+  let () = valid
+    .then_some(())
+    .ok_or("invalid pending release status")?;
+
+  Ok(Rollback::Resume(label.to_owned()))
 }
 
 fn undo(

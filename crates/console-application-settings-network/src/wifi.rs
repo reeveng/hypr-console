@@ -201,18 +201,15 @@ fn bitrate_words(link: &str) -> Result<Option<Vec<&str>>, Never> {
 }
 
 fn rate_of(words: &[&str]) -> Result<Receiving, Never> {
-  let index = words.windows(2).find_map(|pair| match pair {
-    [named, value] => named.strip_suffix("MCS").map(|_| *value),
-    _ => None,
-  });
-  let value = match index {
-    Some(value) => value,
-    None => return Ok(Receiving::Unknown),
-  };
-  Ok(match value.parse::<u32>() {
-    Ok(0 | 1) => Receiving::Slowest,
-    Ok(_) => Receiving::Faster,
-    Err(_not_a_number) => Receiving::Unknown,
+  let index = words
+    .iter()
+    .zip(words.iter().skip(1))
+    .find_map(|(named, value)| named.strip_suffix("MCS").map(|_| *value));
+  Ok(match index.map(str::parse::<u32>) {
+    Some(Ok(0 | 1)) => Receiving::Slowest,
+    Some(Ok(_)) => Receiving::Faster,
+    Some(Err(_not_a_number)) => Receiving::Unknown,
+    None => Receiving::Unknown,
   })
 }
 
@@ -254,10 +251,10 @@ pub fn better(
     None => return Ok(None),
   };
   let Ok(plan) = roaming::Plan::for_link(here, link);
-  let Ok(saved) = SavedNetworks::index(saved);
+  let Ok(saved_2) = SavedNetworks::index(saved);
 
   let best = networks.iter().flat_map(|other| {
-    let Ok(known) = saved.knows(other);
+    let Ok(known) = saved_2.knows(other);
     let Ok(decision) = plan.candidate(other, known, left.get(&other.name).copied());
     decision.map(|why| (other, why))
   }).max_by_key(|(other, _)| other.signal);

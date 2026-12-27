@@ -285,23 +285,45 @@ pub(super) fn albums_page(held: &Panel) -> Result<Page, Never> {
 fn album_rows(held: &Panel, jobs: &background_job::Snapshot) -> Result<Vec<Row>, Never> {
   let folder = music_folder()?;
   let songs = visible_songs(&folder)?;
-  let albums = albums::groups(&songs)?;
+  let Ok(albums) = albums::groups(&songs);
   let state = panel_state(held)?;
 
-  match state.management.album.as_ref() {
-    Some(key) => match albums.iter().find(|album| &album.key == key) {
-      Some(album) => return album_tracks(held, album, &state.management.cover, jobs),
-      None => {}
-    },
+  let chosen = state
+    .management
+    .album
+    .as_ref()
+    .and_then(|key| albums.iter().find(|album| &album.key == key));
+
+  match chosen {
+    Some(album) => return album_tracks(held, album, &state.management.cover, jobs),
     None => {}
   }
 
   let Ok(unread) = looking::unread(&songs);
+  let Ok(mut rows) = album_status(unread, &state.management.scan, &albums);
+  let Ok(albums_list) = album_list(held, &albums);
+  rows.extend(albums_list);
+
+  Ok(rows)
+}
+
+fn album_status(
+  unread: u32,
+  scan: &Status,
+  albums: &[albums::Album<'_>],
+) -> Result<Vec<Row>, Never> {
   let reading = match unread {
     0 => Activity::Idle,
-    _ => scan_activity(&state.management.scan)?,
+    _ => scan_activity(scan)?,
   };
-  let mut rows = match (reading, albums.is_empty().then_some(())) {
+  album_placeholders(reading, albums)
+}
+
+fn album_placeholders(
+  reading: Activity,
+  albums: &[albums::Album<'_>],
+) -> Result<Vec<Row>, Never> {
+  Ok(match (reading, albums.is_empty().then_some(())) {
     (Activity::Unknown, _) => {
       let Ok(row) = Row::placeholder("Library scan status unavailable");
 
@@ -318,11 +340,7 @@ fn album_rows(held: &Panel, jobs: &background_job::Snapshot) -> Result<Vec<Row>,
       vec![row]
     }
     (Activity::Idle, None) => Vec::new(),
-  };
-  let Ok(albums_list) = album_list(held, &albums);
-  rows.extend(albums_list);
-
-  Ok(rows)
+  })
 }
 
 fn album_list(held: &Panel, albums: &[albums::Album<'_>]) -> Result<Vec<Row>, Never> {
@@ -367,59 +385,27 @@ fn album_tracks(
   let Ok(back_2) = Row::back("Albums", move |showing| {
     let Ok(()) = manage(&back, Request::Browse(None), showing);
   });
-  let cover = console_core_atomic_writes::Effect::run(
+  let Ok(cover) = console_core_atomic_writes::Effect::run(
     album_art::cached(&album.key),
     &mut (LocalPlaces, LocalFiles),
-  )?;
+  );
   let Ok(head) = Row::stacked(
     Picture::Sleeve(cover.clone()),
     album.title,
     Aside(album.artist),
   );
-  let does = action(
+  let Ok(does) = action(
     held,
     Request::PlayAlbum(AlbumStart {
       album: album.key.clone(),
       track: None,
     }),
-  )?;
+  );
   let Ok(play) = Row::new("Play Album", Aside(""), does);
   let mut rows = vec![back_2, head, play];
 
-  let artwork = background_job::find(jobs, |work| {
-    matches!(work, console_program_contract::background_job::Work::Artwork { lookup, .. }
-      if matches!(serde_json::from_str::<album_art::Lookup>(lookup), Ok(saved) if saved.album == album.key))
-  });
-
-  match artwork {
-    Err(background_job::Unavailable) => {
-      let Ok(row) = background_job::unavailable();
-      rows.push(row);
-    }
-    Ok(Some(entry)) => {
-      let Ok(row) = background_job::job_row(entry);
-      rows.push(row);
-    }
-    Ok(None) => match (cover, cover_job) {
-      (None, Status::Pending(_)) => {
-        let Ok(row) = Row::placeholder("Fetching cover…");
-        rows.push(row);
-      }
-      (None, Status::Idle | Status::Finished(_)) => {
-        let does_2 = action(
-          held,
-          Request::Cover(album_art::Lookup {
-            album: album.key.clone(),
-            artist: album.artist.to_owned(),
-            title: album.title.to_owned(),
-          }),
-        )?;
-        let Ok(row) = Row::new("Find Album Art", Aside("MusicBrainz, then YouTube"), does_2);
-        rows.push(row);
-      }
-      (Some(_), _) => {}
-    },
-  }
+  let Ok(artwork) = artwork_row(held, album, jobs, cover, cover_job);
+  rows.extend(artwork);
 
   for song in &album.tracks {
     let Ok(name) = song.says();
@@ -441,11 +427,57 @@ fn album_tracks(
   Ok(rows)
 }
 
+fn artwork_row(
+  held: &Panel,
+  album: &albums::Album<'_>,
+  jobs: &background_job::Snapshot,
+  cover: Option<PathBuf>,
+  cover_job: &Status,
+) -> Result<Option<Row>, Never> {
+  let artwork = background_job::find(jobs, |work| {
+    matches!(work, console_program_contract::background_job::Work::Artwork { lookup, .. }
+      if matches!(serde_json::from_str::<album_art::Lookup>(lookup), Ok(saved) if saved.album == album.key))
+  });
+
+  match artwork {
+    Err(background_job::Unavailable) => background_job::unavailable().map(Some),
+    Ok(Some(entry)) => background_job::job_row(entry).map(Some),
+    Ok(None) => missing_artwork(held, album, cover, cover_job),
+  }
+}
+
+fn missing_artwork(
+  held: &Panel,
+  album: &albums::Album<'_>,
+  cover: Option<PathBuf>,
+  cover_job: &Status,
+) -> Result<Option<Row>, Never> {
+  match (cover, cover_job) {
+      (None, Status::Pending(_)) => {
+        let Ok(row) = Row::placeholder("Fetching cover…");
+        Ok(Some(row))
+      }
+      (None, Status::Idle | Status::Finished(_)) => {
+        let does_2 = action(
+          held,
+          Request::Cover(album_art::Lookup {
+            album: album.key.clone(),
+            artist: album.artist.to_owned(),
+            title: album.title.to_owned(),
+          }),
+        )?;
+        let Ok(row) = Row::new("Find Album Art", Aside("MusicBrainz, then YouTube"), does_2);
+        Ok(Some(row))
+      }
+      (Some(_), _) => Ok(None),
+    }
+}
+
 pub(super) fn review_page(held: &Panel) -> Result<Page, Never> {
   let reading = held.clone();
   let Ok(observe) = background_job::observer(
     background_job::LocalJobs,
-    background_job::Query::Matching(|work| matches!(work, console_program_contract::background_job::Work::AnalyzeMusic)),
+    background_job::Query::Matching(|work| matches!(work, console_program_contract::background_job::Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic))),
   );
   let Ok(rows) = Rows::computed(move || {
     let Ok(rows) = review_rows(&reading, &observe());
@@ -461,26 +493,14 @@ pub(super) fn review_page(held: &Panel) -> Result<Page, Never> {
 fn review_rows(held: &Panel, jobs: &background_job::Snapshot) -> Result<Vec<Row>, Never> {
   let state = panel_state(held)?;
   let queued = background_job::find(jobs, |work| {
-    matches!(work, console_program_contract::background_job::Work::AnalyzeMusic)
+    matches!(
+      work,
+      console_program_contract::background_job::Work::BuiltIn(
+        console_program_contract::background_job::BuiltInJob::AnalyzeMusic
+      )
+    )
   });
-  let active = match queued {
-    Err(background_job::Unavailable) => Activity::Unknown,
-    Ok(Some(_)) => Activity::Running,
-    Ok(None) => scan_activity(&state.management.scan)?,
-  };
-  let scan = match queued {
-    Err(background_job::Unavailable) => background_job::unavailable()?,
-    Ok(Some(job)) => background_job::job_row(job)?,
-    Ok(None) => match active {
-      Activity::Unknown => Row::placeholder("Library scan status unavailable")?,
-      Activity::Running => Row::placeholder("Scanning your library…")?,
-      Activity::Idle => {
-        let does = action(held, Request::Refresh)?;
-
-        Row::new("Scan for Possible Duplicates", Aside(""), does)?
-      }
-    },
-  };
+  let Ok((active, scan)) = scan_row(held, &state.management.scan, queued);
   let mut rows = vec![scan];
   let Ok(stored) = crate::suggestions::LocalMetadata::run(review::findings());
   let findings = match stored {
@@ -562,6 +582,33 @@ fn review_rows(held: &Panel, jobs: &background_job::Snapshot) -> Result<Vec<Row>
   }
 
   Ok(rows)
+}
+
+fn scan_row(
+  held: &Panel,
+  status: &Status,
+  queued: Result<Option<&background_job::Job>, background_job::Unavailable>,
+) -> Result<(Activity, Row), Never> {
+  match queued {
+    Err(background_job::Unavailable) => background_job::unavailable().map(|row| (Activity::Unknown, row)),
+    Ok(Some(job)) => background_job::job_row(job).map(|row| (Activity::Running, row)),
+    Ok(None) => {
+      let Ok(active) = scan_activity(status);
+      scan_action(held, active).map(|row| (active, row))
+    }
+  }
+}
+
+fn scan_action(held: &Panel, active: Activity) -> Result<Row, Never> {
+  match active {
+    Activity::Unknown => Row::placeholder("Library scan status unavailable"),
+    Activity::Running => Row::placeholder("Scanning your library…"),
+    Activity::Idle => {
+      let Ok(does) = action(held, Request::Refresh);
+
+      Row::new("Scan for Possible Duplicates", Aside(""), does)
+    }
+  }
 }
 
 fn include_all(held: &Panel, request: Request) -> Result<Row, Never> {

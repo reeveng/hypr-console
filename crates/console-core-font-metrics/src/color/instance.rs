@@ -275,19 +275,13 @@ fn format1_clip_box(
 }
 
 fn clip_delta(deltas: [FloatItemDelta; 4], slot: u64) -> Result<FloatItemDelta, Never> {
+  let [left, top, right, bottom] = deltas;
+
   Ok(match slot {
-    0 => match deltas {
-      [explicit_element, ..] => explicit_element,
-    },
-    1 => match deltas {
-      [_, explicit_element, ..] => explicit_element,
-    },
-    2 => match deltas {
-      [_, _, explicit_element, ..] => explicit_element,
-    },
-    _ => match deltas {
-      [_, _, _, explicit_element, ..] => explicit_element,
-    },
+    0 => left,
+    1 => top,
+    2 => right,
+    _ => bottom,
   })
 }
 
@@ -321,6 +315,41 @@ fn format2_clip_box(
     })
     .apply_float_delta(delta3),
   })
+}
+
+pub enum ResolvedFill<'a> {
+  Solid {
+    palette_index: u16,
+    alpha: f32,
+  },
+  LinearGradient {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    color_stops: ColorStops<'a>,
+    extend: Extend,
+  },
+  RadialGradient {
+    x0: f32,
+    y0: f32,
+    radius0: f32,
+    x1: f32,
+    y1: f32,
+    radius1: f32,
+    color_stops: ColorStops<'a>,
+    extend: Extend,
+  },
+  SweepGradient {
+    center_x: f32,
+    center_y: f32,
+    start_angle: f32,
+    end_angle: f32,
+    color_stops: ColorStops<'a>,
+    extend: Extend,
+  },
 }
 
 #[doc = " Simplified version of a [`ColorStop`] or [`VarColorStop`] with applied"]
@@ -452,44 +481,10 @@ pub enum ResolvedPaint<'a> {
   ColrLayers {
     range: Range<u64>,
   },
-  Solid {
-    palette_index: u16,
-    alpha: f32,
-  },
-  LinearGradient {
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-    color_stops: ColorStops<'a>,
-    extend: Extend,
-  },
-  RadialGradient {
-    x0: f32,
-    y0: f32,
-    radius0: f32,
-    x1: f32,
-    y1: f32,
-    radius1: f32,
-    color_stops: ColorStops<'a>,
-    extend: Extend,
-  },
-  SweepGradient {
-    center_x: f32,
-    center_y: f32,
-    start_angle: f32,
-    end_angle: f32,
-    color_stops: ColorStops<'a>,
-    extend: Extend,
-  },
+  Fill(ResolvedFill<'a>),
   Glyph {
     glyph_id: GlyphId16,
-    paint: Paint<'a>,
-  },
-  ColrGlyph {
-    glyph_id: GlyphId16,
+    paint: Option<Paint<'a>>,
   },
   Transform {
     xx: f32,
@@ -607,14 +602,14 @@ fn resolve_colr_layers<'a>(
 fn resolve_solid<'a>(solid: &PaintSolid) -> Result<ResolvedPaint<'a>, ReadError> {
   let Ok(palette_index) = solid.palette_index();
 
-  Ok(ResolvedPaint::Solid {
+  Ok(ResolvedPaint::Fill(ResolvedFill::Solid {
     palette_index,
     alpha: ({
       let Ok(alpha) = solid.alpha();
       let Ok(value) = alpha.to_f32();
       value
     }),
-  })
+  }))
 }
 
 fn resolve_var_solid<'a>(
@@ -626,12 +621,12 @@ fn resolve_var_solid<'a>(
   let Ok(palette_index) = solid.palette_index();
   let Ok(alpha) = solid.alpha();
 
-  Ok(ResolvedPaint::Solid {
+  Ok(ResolvedPaint::Fill(ResolvedFill::Solid {
     palette_index,
     alpha: alpha.apply_float_delta(match deltas {
       [_explicit_element, ..] => _explicit_element,
     }),
-  })
+  }))
 }
 
 fn resolve_linear_gradient<'a>(
@@ -640,7 +635,7 @@ fn resolve_linear_gradient<'a>(
   let color_line = gradient.color_line()?;
   let Ok(extend) = color_line.extend();
 
-  Ok(ResolvedPaint::LinearGradient {
+  Ok(ResolvedPaint::Fill(ResolvedFill::LinearGradient {
     x0: f32::from({
       let Ok(x0) = gradient.x0();
       let Ok(value) = x0.to_i16();
@@ -675,7 +670,7 @@ fn resolve_linear_gradient<'a>(
       ::console_core_font_reading::tables::colr::ColorLine<'_>,
     >>::from(color_line),
     extend,
-  })
+  }))
 }
 
 fn resolve_var_linear_gradient<'a>(
@@ -685,53 +680,42 @@ fn resolve_var_linear_gradient<'a>(
   let color_line = gradient.color_line()?;
   let Ok(extend) = color_line.extend();
   let Ok(var_index_base) = gradient.var_index_base();
-  let Ok(deltas) = instance.var_deltas::<6>(var_index_base);
+  let Ok([delta_x0, delta_y0, delta_x1, delta_y1, delta_x2, delta_y2]) =
+    instance.var_deltas::<6>(var_index_base);
   let Ok(x0) = gradient.x0();
 
-  Ok(ResolvedPaint::LinearGradient {
-    x0: x0.apply_float_delta(match deltas {
-      [_explicit_element, ..] => _explicit_element,
-    }),
+  Ok(ResolvedPaint::Fill(ResolvedFill::LinearGradient {
+    x0: x0.apply_float_delta(delta_x0),
     y0: ({
       let Ok(explicit_value) = gradient.y0();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_y0),
     x1: ({
       let Ok(explicit_value) = gradient.x1();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_x1),
     y1: ({
       let Ok(explicit_value) = gradient.y1();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_y1),
     x2: ({
       let Ok(explicit_value) = gradient.x2();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_x2),
     y2: ({
       let Ok(explicit_value) = gradient.y2();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_y2),
     color_stops: <crate::color::instance::ColorStops<'_> as ::core::convert::From<
       ::console_core_font_reading::tables::colr::VarColorLine<'_>,
     >>::from(color_line),
     extend,
-  })
+  }))
 }
 
 fn resolve_radial_gradient<'a>(
@@ -740,7 +724,7 @@ fn resolve_radial_gradient<'a>(
   let color_line = gradient.color_line()?;
   let Ok(extend) = color_line.extend();
 
-  Ok(ResolvedPaint::RadialGradient {
+  Ok(ResolvedPaint::Fill(ResolvedFill::RadialGradient {
     x0: f32::from({
       let Ok(x0) = gradient.x0();
       let Ok(value) = x0.to_i16();
@@ -775,7 +759,7 @@ fn resolve_radial_gradient<'a>(
       ::console_core_font_reading::tables::colr::ColorLine<'_>,
     >>::from(color_line),
     extend,
-  })
+  }))
 }
 
 fn resolve_var_radial_gradient<'a>(
@@ -785,53 +769,50 @@ fn resolve_var_radial_gradient<'a>(
   let color_line = gradient.color_line()?;
   let Ok(extend) = color_line.extend();
   let Ok(var_index_base) = gradient.var_index_base();
-  let Ok(deltas) = instance.var_deltas::<6>(var_index_base);
+  let Ok(
+    [
+      delta_x0,
+      delta_y0,
+      delta_radius0,
+      delta_x1,
+      delta_y1,
+      delta_radius1,
+    ],
+  ) = instance.var_deltas::<6>(var_index_base);
   let Ok(x0) = gradient.x0();
 
-  Ok(ResolvedPaint::RadialGradient {
-    x0: x0.apply_float_delta(match deltas {
-      [_explicit_element, ..] => _explicit_element,
-    }),
+  Ok(ResolvedPaint::Fill(ResolvedFill::RadialGradient {
+    x0: x0.apply_float_delta(delta_x0),
     y0: ({
       let Ok(explicit_value) = gradient.y0();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_y0),
     radius0: ({
       let Ok(explicit_value) = gradient.radius0();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_radius0),
     x1: ({
       let Ok(explicit_value) = gradient.x1();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_x1),
     y1: ({
       let Ok(explicit_value) = gradient.y1();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_y1),
     radius1: ({
       let Ok(explicit_value) = gradient.radius1();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_radius1),
     color_stops: <crate::color::instance::ColorStops<'_> as ::core::convert::From<
       ::console_core_font_reading::tables::colr::VarColorLine<'_>,
     >>::from(color_line),
     extend,
-  })
+  }))
 }
 
 fn resolve_sweep_gradient<'a>(
@@ -840,7 +821,7 @@ fn resolve_sweep_gradient<'a>(
   let color_line = gradient.color_line()?;
   let Ok(extend) = color_line.extend();
 
-  Ok(ResolvedPaint::SweepGradient {
+  Ok(ResolvedPaint::Fill(ResolvedFill::SweepGradient {
     center_x: f32::from({
       let Ok(center_x) = gradient.center_x();
       let Ok(value) = center_x.to_i16();
@@ -865,7 +846,7 @@ fn resolve_sweep_gradient<'a>(
       ::console_core_font_reading::tables::colr::ColorLine<'_>,
     >>::from(color_line),
     extend,
-  })
+  }))
 }
 
 fn resolve_var_sweep_gradient<'a>(
@@ -878,7 +859,7 @@ fn resolve_var_sweep_gradient<'a>(
   let Ok(deltas) = instance.var_deltas::<4>(var_index_base);
   let Ok(center_x) = gradient.center_x();
 
-  Ok(ResolvedPaint::SweepGradient {
+  Ok(ResolvedPaint::Fill(ResolvedFill::SweepGradient {
     center_x: center_x.apply_float_delta(match deltas {
       [_explicit_element, ..] => _explicit_element,
     }),
@@ -907,7 +888,7 @@ fn resolve_var_sweep_gradient<'a>(
       ::console_core_font_reading::tables::colr::VarColorLine<'_>,
     >>::from(color_line),
     extend,
-  })
+  }))
 }
 
 fn resolve_glyph_paint<'a>(glyph: &PaintGlyph<'a>) -> Result<ResolvedPaint<'a>, ReadError> {
@@ -916,14 +897,17 @@ fn resolve_glyph_paint<'a>(glyph: &PaintGlyph<'a>) -> Result<ResolvedPaint<'a>, 
 
   Ok(ResolvedPaint::Glyph {
     glyph_id,
-    paint: glyph_paint,
+    paint: Some(glyph_paint),
   })
 }
 
 fn resolve_colr_glyph<'a>(glyph: &PaintColrGlyph) -> Result<ResolvedPaint<'a>, ReadError> {
   let Ok(glyph_id) = glyph.glyph_id();
 
-  Ok(ResolvedPaint::ColrGlyph { glyph_id })
+  Ok(ResolvedPaint::Glyph {
+    glyph_id,
+    paint: None,
+  })
 }
 
 fn resolve_transform<'a>(
@@ -974,48 +958,37 @@ fn resolve_var_transform<'a>(
   let affine = transform.transform()?;
   let paint_3 = transform.paint()?;
   let Ok(var_index_base) = affine.var_index_base();
-  let Ok(deltas) = instance.var_deltas::<6>(var_index_base);
+  let Ok([delta_xx, delta_yx, delta_xy, delta_yy, delta_dx, delta_dy]) =
+    instance.var_deltas::<6>(var_index_base);
   let Ok(xx) = affine.xx();
 
   Ok(ResolvedPaint::Transform {
-    xx: xx.apply_float_delta(match deltas {
-      [_explicit_element, ..] => _explicit_element,
-    }),
+    xx: xx.apply_float_delta(delta_xx),
     yx: ({
       let Ok(explicit_value) = affine.yx();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_yx),
     xy: ({
       let Ok(explicit_value) = affine.xy();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_xy),
     yy: ({
       let Ok(explicit_value) = affine.yy();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_yy),
     dx: ({
       let Ok(explicit_value) = affine.dx();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_dx),
     dy: ({
       let Ok(explicit_value) = affine.dy();
       explicit_value
     })
-    .apply_float_delta(match deltas {
-      [_, _, _, _, _, _explicit_element, ..] => _explicit_element,
-    }),
+    .apply_float_delta(delta_dy),
     paint: paint_3,
   })
 }

@@ -192,6 +192,13 @@ fn send_packet(socket: BorrowedFd<'_>, line: &str, frame: Option<&OwnedFd>) -> i
 
 fn receive_packet(socket: BorrowedFd<'_>) -> io::Result<Packet> {
   let mut bytes: PacketBytes = [0; _];
+  #[cfg_attr(
+    dylint_lib = "explicit051_no_machine_width",
+    expect(
+      explicit051_no_machine_width,
+      reason = "The received byte count is a native slice index into this packet."
+    )
+  )]
   let (length, frame) = packets::receive(socket, &mut bytes)?;
   let payload = bytes
     .get(..length)
@@ -209,11 +216,12 @@ fn seal_pixels(pixels: &[u8]) -> io::Result<OwnedFd> {
   let mut file = File::from(fd);
   file.write_all(pixels)?;
   memory::freeze(&file)?;
-  Ok(file.into())
+  Ok(OwnedFd::from(file))
 }
 
 fn validate_frame(frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
-  let () = memory::immutable(frame)?
+  let protection = memory::protection(frame)?;
+  let () = (protection == memory::Protection::Immutable)
     .then_some(())
     .ok_or_else(|| invalid("frame memory must be immutable"))?;
   let stat = descriptor_metadata(frame)?;

@@ -62,6 +62,7 @@ impl Submission {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Submission {
   type Input = ();
   type State = Self;

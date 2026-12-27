@@ -43,7 +43,9 @@ pub use console_operating_system_linux::login;
 pub use console_operating_system_linux::real_time_communication;
 
 #[cfg(any(unix, windows))]
-pub use console_operating_system_processor_budget_local as processor_budget;
+pub mod processor_budget {
+  pub use console_operating_system_processor_budget_local::*;
+}
 
 #[cfg(any(unix, windows))]
 pub mod wall_clock {

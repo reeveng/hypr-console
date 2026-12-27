@@ -370,8 +370,8 @@ impl ScopedFile {
       Mode::empty(),
     )
     .map_err(|fault| Unwritten::Making(live.to_path_buf(), io::Error::from(fault)))?;
-    let lock = File::from(lock);
-    run_shared(filesystem::lock(), &lock)
+    let lock_2 = File::from(lock);
+    run_shared(filesystem::lock(), &lock_2)
       .map_err(|fault| Unwritten::Making(live.to_path_buf(), fault))?;
 
     match self.0.remove(&stage) {

@@ -235,7 +235,7 @@ impl SleepDelay {
       output_pipe.ok_or_else(|| io::Error::other("sleep inhibitor has no output pipe"))?;
 
     input.write_all(b"1")?;
-    let mut pending = [WatchSource::new(&output, Conditions::READABLE)];
+    let mut pending = [WatchSource::from((&output, Conditions::READABLE))];
 
     match wait_sources(&mut pending, Some(&WAIT)) {
       Ok(0) => {

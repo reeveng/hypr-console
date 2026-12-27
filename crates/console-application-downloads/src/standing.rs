@@ -398,11 +398,11 @@ fn fetching(
   into: &str,
 ) -> Result<Vec<Effect<DownloadsEffect>>, Never> {
   let Ok(media) = media(kind);
-  let getting = Action::Pausable(Pausable::Schedule(Work::Download {
+  let getting = Action::Pausable(Pausable::Schedule(Work::Download(console_program_contract::background_job::DownloadJob::Media {
     media,
     url: found.url.clone(),
     title: found.title.clone(),
-  }));
+  })));
 
   Ok(match (kind, have) {
     (Kind::Book, Have::It) => vec![
@@ -594,11 +594,11 @@ mod tests {
       have: Have::It,
       into: "Books".to_string(),
     }]);
-    let get = Action::Pausable(Pausable::Schedule(Work::Download {
+    let get = Action::Pausable(Pausable::Schedule(Work::Download(console_program_contract::background_job::DownloadJob::Media {
       media: Media::Book,
       url: "https://example.invalid/abc".to_string(),
       title: "A Song".to_string(),
-    }));
+    })));
 
     assert_eq!(
       after.effects(),
@@ -621,11 +621,11 @@ mod tests {
       have: Have::Not,
       into: "Music".to_string(),
     }]);
-    let get = Action::Pausable(Pausable::Schedule(Work::Download {
+    let get = Action::Pausable(Pausable::Schedule(Work::Download(console_program_contract::background_job::DownloadJob::Media {
       media: Media::Audio,
       url: "https://example.invalid/abc".to_string(),
       title: "A Song".to_string(),
-    }));
+    })));
 
     assert_eq!(
       after.effects(),

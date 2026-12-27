@@ -1183,15 +1183,13 @@ impl<'a> ClassDefFormat2<'a> {
         match console_core_arithmetic::checked_in(gid_2, value_24) {
           Ok(_) => {
             let Ok(class) = record.class();
-            return class;
+            class
           }
-          Err(_) => {}
+          Err(_out_of_range) => 0,
         }
       }
-      None => {}
+      None => 0,
     }
-
-    0
   }
 
   #[must_use = "iterators are lazy and must be consumed"]

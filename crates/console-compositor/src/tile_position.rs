@@ -1,5 +1,5 @@
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
-use console_core_arithmetic::{SignedValue, WithinLimitsAdd};
 use std::fmt;
 use std::path::Path;
 
@@ -8,12 +8,15 @@ use console_core_state_machine::{
 };
 use serde::Deserialize;
 
-use crate::{DispatchResult, Query, Request, TileColumn, TileEdge, batch, lua, socket};
+use crate::{
+  DispatchResult, Operation, Query, Request, RequestedDirection, Script, TileColumn, TileEdge,
+  WindowAction, batch, lua, socket,
+};
 
 #[derive(Clone, Copy)]
-struct Placement {
-  column: TileColumn,
-  edge: TileEdge,
+pub(crate) struct Placement {
+  pub(crate) column: TileColumn,
+  pub(crate) edge: TileEdge,
 }
 
 #[derive(Deserialize)]
@@ -82,18 +85,22 @@ struct Snapshot {
 
 impl Snapshot {
   fn plan(&self, placement: Placement) -> Result<Option<Move>, Never> {
-    let Ok(moving) = self.moving_tile();
-    let moving_2 = match moving {
+    let Ok(focused) = self.moving_tile();
+    let moving = match focused {
       Some(tile) => tile,
       None => return Ok(None),
     };
-    let Ok(anchor) = self.chosen_anchor(moving_2, placement);
+    let Ok(neighbor) = self.chosen_anchor(moving, placement);
+    let Ok(planned) = match placement.edge {
+      TileEdge::Beside => self.shift(moving, placement.column, neighbor),
+      TileEdge::Above => Insertion::stack(neighbor, RequestedDirection::Up),
+      TileEdge::Below => Insertion::stack(neighbor, RequestedDirection::Down),
+    };
 
-    Ok(anchor.map(|tile| Move {
-      moving: moving_2.address.clone(),
-      anchor: tile.address.clone(),
-      workspace: moving_2.workspace.id,
-      edge: placement.edge,
+    Ok(planned.map(|motion| Move {
+      moving: moving.address.clone(),
+      workspace: moving.workspace.id,
+      motion,
     }))
   }
 
@@ -102,7 +109,10 @@ impl Snapshot {
       Focus::Window { address } => address,
       Focus::Empty(Unfocused {}) => return Ok(None),
     };
-    let focused = self.clients.iter().find(|tile| &tile.address == address);
+    let focused = self
+      .clients
+      .iter()
+      .find(|tile| &tile.address == address && tile.mapped && !tile.hidden && !tile.floating);
     let Ok(eligible) = self.eligible_tile(focused);
 
     Ok(eligible)
@@ -119,60 +129,91 @@ impl Snapshot {
     }))
   }
 
-  fn chosen_anchor(&self, moving: &Tile, placement: Placement) -> Result<Option<&Tile>, Never> {
-    let candidates = self.clients.iter().reject(|tile| {
-      tile.workspace.id != moving.workspace.id
+  fn others(&self, moving: &Tile) -> Result<impl Iterator<Item = &Tile>, Never> {
+    Ok(self.clients.iter().reject(|tile| {
+      tile.address == moving.address
+        || tile.workspace.id != moving.workspace.id
         || !tile.mapped
         || tile.hidden
         || tile.floating
         || tile.fullscreen != 0
-    });
-    let outer = candidates
-      .clone()
-      .map(|tile| {
-        let Ok(column) = tile.column(placement.column);
+    }))
+  }
 
-        column
+  fn chosen_anchor(&self, moving: &Tile, placement: Placement) -> Result<Option<&Tile>, Never> {
+    let Ok(others) = self.others(moving);
+    let anchor = others
+      .flat_map(|tile| {
+        let Ok(distance) = moving.distance(tile, placement.column);
+        let Ok(end) = tile.edge(placement.edge);
+        distance.map(|gap| ((gap, end), tile))
       })
-      .min();
-    let Ok(anchor) = outer_anchor(candidates, moving, placement, outer);
+      .min_by_key(|(rank, _)| *rank);
 
-    Ok(anchor)
+    Ok(anchor.map(|(_, tile)| tile))
+  }
+
+  fn shift(
+    &self,
+    moving: &Tile,
+    column: TileColumn,
+    neighbor: Option<&Tile>,
+  ) -> Result<Option<Motion>, Never> {
+    match (column, neighbor) {
+      (TileColumn::Left, Some(_)) => Ok(Some(Motion::Swap(RequestedDirection::Left))),
+      (TileColumn::Right, Some(_)) => Ok(Some(Motion::Swap(RequestedDirection::Right))),
+      (TileColumn::Left, None) => self.split_stack(moving, RequestedDirection::Left),
+      (TileColumn::Right, None) => self.split_stack(moving, RequestedDirection::Right),
+    }
+  }
+
+  fn split_stack(
+    &self,
+    moving: &Tile,
+    side: RequestedDirection,
+  ) -> Result<Option<Motion>, Never> {
+    let Ok(others) = self.others(moving);
+    let Ok(origin) = moving.span();
+    let mut stack: Vec<_> = others
+      .reject(|tile| {
+        let Ok(span) = tile.span();
+        span != origin
+      })
+      .collect();
+
+    stack.sort_unstable_by_key(|tile| {
+      let [_, y] = tile.at;
+      y
+    });
+    Ok(stack.split_first().map(|(top, rest)| {
+      Motion::Insert(Insertion {
+        anchor: top.address.clone(),
+        side,
+        below: rest.iter().map(|tile| tile.address.clone()).collect(),
+      })
+    }))
   }
 }
 
-fn outer_anchor<'a>(
-  candidates: impl Iterator<Item = &'a Tile>,
-  moving: &Tile,
-  placement: Placement,
-  outer: Option<i64>,
-) -> Result<Option<&'a Tile>, Never> {
-  Ok(
-    candidates
-      .reject(|tile| {
-        let Ok(column) = tile.column(placement.column);
-
-        tile.address == moving.address || Some(column) != outer
-      })
-      .min_by_key(|tile| {
-        let Ok(edge) = tile.edge(placement.edge);
-
-        edge
-      }),
-  )
-}
-
 impl Tile {
-  fn column(&self, column: TileColumn) -> Result<i64, Never> {
+  fn span(&self) -> Result<(i32, i32), Never> {
     let [x, _] = self.at;
     let [width, _] = self.size;
+    Ok((x, width))
+  }
 
-    Ok(match column {
-      TileColumn::Left => i64::from(x),
-      TileColumn::Right => i64::from(x)
-        .within_limits_add(i64::from(width))
-        .within_limits_reverse_sign(),
-    })
+  #[doc = "Measure the gap between facing edges, regardless of either column’s width."]
+  fn distance(&self, other: &Self, column: TileColumn) -> Result<Option<i64>, Never> {
+    let (left, right) = match column {
+      TileColumn::Left => (other, self),
+      TileColumn::Right => (self, other),
+    };
+    let Ok((start, width)) = left.span();
+    let [end, _] = right.at;
+    let boundary = i64::from(start).within_limits_add(i64::from(width));
+    let gap = i64::from(end).within_limits_subtract(boundary);
+
+    Ok((gap >= 0).then_some(gap))
   }
 
   fn edge(&self, edge: TileEdge) -> Result<i64, Never> {
@@ -180,6 +221,7 @@ impl Tile {
     let [_, height] = self.size;
 
     Ok(match edge {
+      TileEdge::Beside => 0,
       TileEdge::Above => i64::from(y),
       TileEdge::Below => i64::from(y)
         .within_limits_add(i64::from(height))
@@ -188,40 +230,89 @@ impl Tile {
   }
 }
 
-struct Move {
-  moving: String,
-  anchor: String,
+pub(crate) struct Move {
+  pub(crate) moving: String,
   workspace: i64,
-  edge: TileEdge,
+  pub(crate) motion: Motion,
+}
+
+pub(crate) enum Motion {
+  Swap(RequestedDirection),
+  Insert(Insertion),
+}
+
+pub(crate) struct Insertion {
+  anchor: String,
+  side: RequestedDirection,
+  below: Vec<String>,
+}
+
+impl Insertion {
+  fn stack(neighbor: Option<&Tile>, side: RequestedDirection) -> Result<Option<Motion>, Never> {
+    Ok(neighbor.map(|tile| {
+      Motion::Insert(Self {
+        anchor: tile.address.clone(),
+        side,
+        below: Vec::new(),
+      })
+    }))
+  }
+
+  #[doc = "Dwindle splits a leaf, so reattach the remaining stack beneath its original top."]
+  pub(crate) fn operations<'a>(&'a self, moving: &'a str) -> Result<Vec<Operation<'a>>, Never> {
+    let mut operations = vec![Operation::PlaceBeside {
+      address: moving,
+      anchor: &self.anchor,
+      side: self.side,
+    }];
+
+    for address in self.below.iter().rev() {
+      operations.push(Operation::PlaceBeside {
+        address,
+        anchor: &self.anchor,
+        side: RequestedDirection::Down,
+      });
+    }
+
+    match self.below.as_slice() {
+      [] => {}
+      [_, ..] => operations.push(Operation::Window {
+        address: moving,
+        action: WindowAction::Focus,
+      }),
+    }
+
+    Ok(operations)
+  }
 }
 
 impl Move {
   fn script(&self) -> Result<String, Never> {
     let Ok(moving) = lua::quote(&self.moving);
-    let Ok(anchor) = lua::window(&self.anchor);
     let workspace = self.workspace;
-    let split = match self.edge {
-      TileEdge::Above => "u",
-      TileEdge::Below => "d",
+    let action = match &self.motion {
+      Motion::Swap(direction) => {
+        let Ok(name) = direction.name();
+        format!("hl.dispatch(hl.dsp.window.swap({{ direction = '{name}' }}))")
+      }
+      Motion::Insert(insertion) => {
+        let Ok(operations) = insertion.operations(&self.moving);
+        let Ok(script) = Script::operations(&operations);
+        let Ok(anchor) = lua::window(&insertion.anchor);
+        format!(
+          r#"local target = hl.get_window({anchor})
+if not target or not target.workspace or target.workspace.id ~= {workspace} then return end
+{script}"#
+        )
+      }
     };
 
     Ok(format!(
       r#"local moving = hl.get_active_window()
-local target = hl.get_window({anchor})
 if not moving or moving.address ~= {moving} or not moving.workspace or moving.workspace.id ~= {workspace}
   or not moving.layout or moving.layout.name ~= "dwindle" or moving.fullscreen ~= 0 or moving.group
-  or not target or not target.workspace or target.workspace.id ~= {workspace} or not target.mapped or target.hidden
-  or target.floating or target.fullscreen ~= 0 then return end
-hl.dispatch(hl.dsp.focus({{ window = target }}))
-local focused = hl.get_active_window()
-if not focused or focused.address ~= target.address then return end
-hl.dispatch(hl.dsp.window.float({{ window = moving, action = "set" }}))
-if moving.floating then
-  hl.dispatch(hl.dsp.layout("preselect {split}"))
-  hl.dispatch(hl.dsp.window.float({{ window = moving, action = "unset" }}))
-  hl.dispatch(hl.dsp.layout("preselect reset"))
-end
-hl.dispatch(hl.dsp.focus({{ window = moving }}))"#
+  or not moving.mapped or moving.hidden or moving.floating then return end
+{action}"#
     ))
   }
 }
@@ -362,12 +453,11 @@ fn perform(
   })
 }
 
-pub(crate) fn anchor(
+pub(crate) fn plan(
   clients: &[crate::Window],
   moving: &crate::Window,
-  column: TileColumn,
-  edge: TileEdge,
-) -> Result<Option<String>, Never> {
+  placement: Placement,
+) -> Result<Option<Move>, Never> {
   use console_core_number_conversion::fitted;
   let clients_2 = clients
     .iter()
@@ -402,8 +492,7 @@ pub(crate) fn anchor(
     }],
     clients: clients_2,
   };
-  let Ok(plan) = snapshot.plan(Placement { column, edge });
-  Ok(plan.map(|place| place.anchor))
+  snapshot.plan(placement)
 }
 
 pub(crate) fn place(
@@ -437,6 +526,7 @@ pub(crate) fn dispatcher(column: TileColumn, edge: TileEdge) -> Result<String, N
     TileColumn::Right => "right",
   };
   let edge_word = match edge {
+    TileEdge::Beside => "beside",
     TileEdge::Above => "above",
     TileEdge::Below => "below",
   };
@@ -452,7 +542,37 @@ mod tests {
   use super::*;
 
   #[test]
-  fn an_outer_tile_anchors_only_its_own_column() -> Result<(), serde_json::Error> {
+  fn stacking_uses_the_nearest_column_before_choosing_its_end() -> Result<(), serde_json::Error> {
+    let snapshot = decoded(br#"
+      {"address":"center"}
+      [{"id":2,"tiledLayout":"dwindle"}]
+      [
+        {"address":"far-left","workspace":{"id":2},"at":[-200,0],"size":[120,90],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"lower-left","workspace":{"id":2},"at":[-70,50],"size":[60,40],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"center","workspace":{"id":2},"at":[0,0],"size":[30,90],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"far-right","workspace":{"id":2},"at":[90,0],"size":[100,90],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"upper-right","workspace":{"id":2},"at":[40,0],"size":[40,40],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"upper-left","workspace":{"id":2},"at":[-70,0],"size":[60,40],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"lower-right","workspace":{"id":2},"at":[40,50],"size":[40,40],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]}
+      ]"#)?;
+
+    for (column, edge, expected) in [
+      (TileColumn::Left, TileEdge::Above, "upper-left"),
+      (TileColumn::Left, TileEdge::Below, "lower-left"),
+      (TileColumn::Right, TileEdge::Above, "upper-right"),
+      (TileColumn::Right, TileEdge::Below, "lower-right"),
+    ] {
+      let Ok(plan) = snapshot.plan(Placement { column, edge });
+      assert!(matches!(plan, Some(Move {
+        motion: Motion::Insert(Insertion { anchor, .. }), ..
+      }) if anchor == expected));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn an_outer_tile_stops_at_the_workspace_edge() -> Result<(), serde_json::Error> {
     let snapshot = decoded(br#"
       {"address":"0x1"}
       [{"id":2,"tiledLayout":"dwindle"}]
@@ -471,11 +591,15 @@ mod tests {
       edge: TileEdge::Below,
     });
 
+    let Ok(shift) = snapshot.plan(Placement {
+      column: TileColumn::Left,
+      edge: TileEdge::Beside,
+    });
+    assert!(shift.is_none());
     assert!(left.is_none());
-    assert_eq!(
-      right.as_ref().map(|moving| moving.anchor.as_str()),
-      Some("0x3")
-    );
+    assert!(matches!(right, Some(Move {
+      motion: Motion::Insert(Insertion { anchor, .. }), ..
+    }) if anchor == "0x3"));
 
     Ok(())
   }

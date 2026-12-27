@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "Managed child processes, process groups, and shutdown sockets on Linux."
 
+[package.metadata.console]
+host-services = ["FileSystem", "Network", "Process", "System"]
+test-host-services = ["Configuration"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
@@ -14,6 +18,8 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-processes.workspace = true
 console-core-time.workspace = true
+console-operating-system-descriptors.workspace = true
+console-operating-system-linux-processes.workspace = true
 console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system-linux-interprocess-communication.workspace = true
 console-program-lifetime.workspace = true

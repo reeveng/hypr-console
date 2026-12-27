@@ -47,8 +47,11 @@ impl Signal {
   pub const PIPE: Self = Self(rustix::process::Signal::PIPE);
   pub const USR2: Self = Self(rustix::process::Signal::USR2);
 
-  pub fn as_raw(self) -> i32 {
-    self.0.as_raw()
+}
+
+impl From<Signal> for i32 {
+  fn from(signal: Signal) -> Self {
+    signal.0.as_raw()
   }
 }
 
@@ -302,7 +305,7 @@ impl fmt::Display for SignalError {
         write!(
           to,
           "signal {} would not be answered: {fault}",
-          which.as_raw()
+          i32::from(*which)
         )
       }
     }
@@ -355,7 +358,7 @@ pub fn restore_default(which: Signal) -> Result<(), SignalError> {
 unsafe fn set(which: Signal, disposition: Option<Handler>) -> Result<(), SignalError> {
   // SAFETY: a signal number rustix named, and a disposition the caller
   // vouched for; `None` is the null pointer glibc reads as SIG_DFL.
-  let was = unsafe { signal(which.as_raw(), disposition) };
+  let was = unsafe { signal(i32::from(which), disposition) };
 
   match Registration::from(was == REFUSED) {
     Registration::Failed => Err(SignalError::Failed(which, io::Error::last_os_error())),
@@ -402,7 +405,7 @@ mod tests {
 
     assert_eq!(
       child.status.signal(),
-      Some(Signal::TERM.as_raw()),
+      Some(i32::from(Signal::TERM)),
       "{child:?}"
     );
 

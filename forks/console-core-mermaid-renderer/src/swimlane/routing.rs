@@ -457,9 +457,10 @@ fn a_star_path(
     routed: &[Vec<LayoutPoint>],
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<Option<Vec<LayoutPoint>>> {
+    let omitted = excluded.iter().copied().collect::<std::collections::BTreeSet<_>>();
     let obstacle_count = obstacles
         .iter()
-        .reject(|(id, _)| excluded.contains(&id.as_str()))
+        .reject(|(id, _)| omitted.contains(&id.as_str()))
         .count();
     work_budget.preflight(a_star_preflight_work_units(obstacle_count))?;
     let routed_segment_count = routed
@@ -472,11 +473,7 @@ fn a_star_path(
     let mut x_values = vec![start.x, end.x];
     let mut y_values = vec![start.y, end.y];
 
-    for (id, obstacle) in obstacles {
-        if excluded.contains(&id.as_str()) {
-            continue;
-        }
-
+    for (_, obstacle) in obstacles.iter().reject(|(id, _)| omitted.contains(&id.as_str())) {
         x_values.extend([
             obstacle.left - VERTICAL_PIPE_MARGIN,
             obstacle.right + VERTICAL_PIPE_MARGIN,

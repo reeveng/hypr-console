@@ -15,6 +15,14 @@ pub enum Isolation {
 impl Isolation {
   pub fn command(self) -> Result<Command, Never> {
     let Ok(mut command) = Program::Bubblewrap.command_from(Path::new("/usr/bin"));
+
+    #[cfg_attr(
+      dylint_lib = "explicit085_no_shared_temporary",
+      expect(
+        explicit085_no_shared_temporary,
+        reason = "These are private tmpfs mount points in the new bubblewrap namespace. No host files are opened here."
+      )
+    )]
     command.env_clear().current_dir("/").args([
       "--unshare-all",
       "--new-session",
@@ -58,6 +66,7 @@ impl Isolation {
     ] {
       command.args(["--ro-bind-try", path, path]);
     }
+
     match self {
       Self::Offline => {
         command.args([
@@ -70,6 +79,7 @@ impl Isolation {
       }
       Self::Browser => {
         command.args(["--share-net", "--chdir", "/home/app"]);
+
         for path in [
           "/etc/resolv.conf",
           "/etc/hosts",
@@ -87,6 +97,7 @@ impl Isolation {
         }
       }
     }
+
     Ok(command)
   }
 }

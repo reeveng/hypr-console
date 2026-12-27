@@ -32,12 +32,12 @@ fn chosen(work: &Work) -> io::Result<(&Path, &Path, &FileOperation)> {
       ..
     }
     | Work::Artwork { .. }
-    | Work::AnalyzeMusic
-    | Work::Download { .. }
-    | Work::ConvertMusic
-    | Work::DictationModel
-    | Work::DictationEngine
-    | Work::BrowserDownload { .. }
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
+    | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
+    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. })
     | Work::Install { .. } => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   }
 }

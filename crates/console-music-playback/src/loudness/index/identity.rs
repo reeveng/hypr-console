@@ -202,6 +202,15 @@ impl Report {
       _other => {}
     }
 
+    self.hash_field(field, seen, (kind, value))
+  }
+
+  fn hash_field(
+    &mut self,
+    field: &str,
+    seen: PacketHash,
+    (kind, value): (&str, &str),
+  ) -> io::Result<PacketHash> {
     let Ok(()) = self.digest.update(b"|");
     let Ok(()) = self.digest.update(field.as_bytes());
 

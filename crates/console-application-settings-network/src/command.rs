@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::process::Output;
 
-use console_core_arguments::{Operands, Reason, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operands, Reason, Subcommand, ValidationError};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
@@ -104,26 +104,48 @@ impl Eq for Phrase {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
   Radio(Radio),
-  List,
-  Scan,
-  Join { name: String, password: Option<Phrase> },
+  Networks(NetworksRequest),
+  Join {
+    name: String,
+    password: Option<Phrase>,
+  },
   Forget(String),
   Share,
 }
 
-pub fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
-  let Ok(operands) = line.operands();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NetworksRequest {
+  List,
+  Scan,
+}
 
-  match asked {
-    Asked::On => line.exactly([]).map(|[]| Request::Radio(Radio::On)),
-    Asked::Off => line.exactly([]).map(|[]| Request::Radio(Radio::Off)),
-    Asked::List => line.exactly([]).map(|[]| Request::List),
-    Asked::Scan => line.exactly([]).map(|[]| Request::Scan),
-    Asked::Join => line.validate(joined(operands)),
-    Asked::Forget => line.exactly(["NAME"]).map(|[name]| Request::Forget(name.clone())),
-    Asked::Share => line.exactly([]).map(|[]| Request::Share),
+pub fn request(words: &[String]) -> Result<Request, ValidationError> {
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
+
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::On, |line| line.exactly([]).map(|[]| Request::Radio(Radio::On))),
+  (Asked::Off, |line| line.exactly([]).map(|[]| Request::Radio(Radio::Off))),
+  (Asked::List, |line| line.exactly([]).map(|[]| Request::Networks(NetworksRequest::List))),
+  (Asked::Scan, |line| line.exactly([]).map(|[]| Request::Networks(NetworksRequest::Scan))),
+  (Asked::Join, |line| {
+      let Ok(operands) = line.operands();
+      line.validate(joined(operands))
+    }),
+  (Asked::Forget, |line| line.exactly(["NAME"]).map(|[name]| Request::Forget(name.clone()))),
+  (Asked::Share, |line| line.exactly([]).map(|[]| Request::Share)),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 
@@ -149,11 +171,17 @@ fn joined(operands: &[String]) -> Result<Request, Reason> {
 pub fn carry(request: &Request) -> io::Result<Vec<String>> {
   match request {
     Request::Radio(radio) => set_radio(*radio),
-    Request::List => list(),
-    Request::Scan => scan(),
+    Request::Networks(task) => carry_networks(task),
     Request::Join { name, password } => join(name, password.as_ref()),
     Request::Forget(name) => forget(name),
     Request::Share => share(),
+  }
+}
+
+fn carry_networks(request: &NetworksRequest) -> io::Result<Vec<String>> {
+  match request {
+    NetworksRequest::List => list(),
+    NetworksRequest::Scan => scan(),
   }
 }
 
@@ -442,7 +470,7 @@ mod tests {
 
     let listed = request(&["list".to_string()])?;
 
-    assert_eq!(listed, Request::List);
+    assert_eq!(listed, Request::Networks(NetworksRequest::List));
 
     Ok(())
   }

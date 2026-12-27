@@ -195,5 +195,162 @@ LL | |     );
    |
    = note: required by trait method `console_core_state_machine::SingleEffectMachine::handle`
 
-error: aborting due to 11 previous errors
+error: unknown service requirements for `indirect call`
+  --> $DIR/services.rs:174:5
+   |
+LL |     work();
+   |     ^^^^^^
+   |
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:174:5
+   |
+LL |     work();
+   |     ^^^^^^
+
+error: unknown service requirements for `console_core_state_machine::Queue::<T>::unbounded`
+  --> $DIR/services.rs:178:5
+   |
+LL |     external();
+   |     ^^^^^^^^^^
+   |
+note: through this call
+  --> $DIR/services.rs:178:5
+   |
+LL |     external();
+   |     ^^^^^^^^^^
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:182:13
+   |
+LL |     let _ = console_core_state_machine::Queue::<super::Never>::unbounded();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: unknown service requirements for `console_core_state_machine::Queue::<T>::unbounded`
+  --> $DIR/services.rs:182:13
+   |
+LL |     let _ = console_core_state_machine::Queue::<super::Never>::unbounded();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:182:13
+   |
+LL |     let _ = console_core_state_machine::Queue::<super::Never>::unbounded();
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: service limit excludes `Service::Network`
+  --> $DIR/services.rs:186:13
+   |
+LL |     let _ = std::net::TcpStream::connect("localhost:80");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: limit declared here
+  --> $DIR/services.rs:172:1
+   |
+LL | mod complete {
+   | ^^^^^^^^^^^^
+
+error: service limit excludes `Service::Configuration`
+  --> $DIR/services.rs:190:13
+   |
+LL |     let _ = std::env::var("HOME");
+   |             ^^^^^^^^^^^^^^^^^^^^^
+   |
+note: limit declared here
+  --> $DIR/services.rs:172:1
+   |
+LL | mod complete {
+   | ^^^^^^^^^^^^
+
+error: unknown service requirements for `Lookup::opaque`
+  --> $DIR/services.rs:209:3
+   |
+LL |   reader.opaque();
+   |   ^^^^^^^^^^^^^^^
+   |
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:209:3
+   |
+LL |   reader.opaque();
+   |   ^^^^^^^^^^^^^^^
+
+error: unknown service requirements for `indirect call`
+  --> $DIR/services.rs:215:19
+   |
+LL |     Work::Idle => callback(),
+   |                   ^^^^^^^^^^
+   |
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:215:19
+   |
+LL |     Work::Idle => callback(),
+   |                   ^^^^^^^^^^
+
+error: service limit excludes `Service::Clock`
+  --> $DIR/services.rs:234:3
+   |
+LL |   Fixed.now();
+   |   ^^^^^^^^^^^
+   |
+note: limit declared here
+  --> $DIR/services.rs:233:1
+   |
+LL | fn concrete_provider() {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+error: unknown service requirements for `indirect call`
+  --> $DIR/services.rs:240:5
+   |
+LL |     callback();
+   |     ^^^^^^^^^^
+   |
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:240:5
+   |
+LL |     callback();
+   |     ^^^^^^^^^^
+
+error: effect `Save` uses undeclared service `Service::FileSystem`
+  --> $DIR/services.rs:256:5
+   |
+LL |     Generated::Save => save(),
+   |     ^^^^^^^^^^^^^^^
+   |
+note: services declared here
+  --> $DIR/services.rs:248:1
+   |
+LL | / console_core_state_machine::effect_services! {
+LL | |   Generated {
+LL | |     Self::Save => [Clock],
+LL | |   }
+LL | | }
+   | |_^
+note: through this call
+  --> $DIR/services.rs:256:24
+   |
+LL |     Generated::Save => save(),
+   |                        ^^^^^^
+note: through this call
+  --> $DIR/services.rs:24:3
+   |
+LL |   write_file();
+   |   ^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:28:11
+   |
+LL |   let _ = std::fs::write("state", []);
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `console_core_state_machine::effect_services` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: unknown service requirements for `indirect call`
+  --> $DIR/services.rs:264:5
+   |
+LL |     (self.0)();
+   |     ^^^^^^^^^^
+   |
+note: declare the service limit on the callee or its trait method
+  --> $DIR/services.rs:264:5
+   |
+LL |     (self.0)();
+   |     ^^^^^^^^^^
+
+error: aborting due to 22 previous errors
 

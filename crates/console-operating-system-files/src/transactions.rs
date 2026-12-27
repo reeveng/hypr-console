@@ -362,32 +362,43 @@ pub enum EntryKind {
   Other,
 }
 
-pub fn entry_kind(mode: u32) -> EntryKind {
-  match rustix::fs::FileType::from_raw_mode(mode) {
-    rustix::fs::FileType::RegularFile => EntryKind::Regular,
-    _ => EntryKind::Other,
+impl From<u32> for EntryKind {
+  fn from(mode: u32) -> Self {
+    use rustix::fs::FileType;
+
+    match FileType::from_raw_mode(mode) {
+      FileType::RegularFile => Self::Regular,
+      FileType::Directory
+      | FileType::Symlink
+      | FileType::Fifo
+      | FileType::Socket
+      | FileType::CharacterDevice
+      | FileType::BlockDevice
+      | FileType::Unknown => Self::Other,
+    }
   }
 }
 
 pub enum PathFailure {
   Missing,
   NotAFile,
+  SymlinkLoop,
   Other,
 }
 
-pub fn path_failure(error: &std::io::Error) -> PathFailure {
-  match Errno::from_io_error(error) {
-    Some(Errno::NOENT) => PathFailure::Missing,
-    Some(Errno::LOOP | Errno::ISDIR | Errno::INVAL | Errno::NOTDIR) => PathFailure::NotAFile,
-    Some(_) | None => PathFailure::Other,
+impl From<&std::io::Error> for PathFailure {
+  fn from(error: &std::io::Error) -> Self {
+    match Errno::from_io_error(error) {
+      Some(Errno::NOENT) => Self::Missing,
+      Some(Errno::LOOP) => Self::SymlinkLoop,
+      Some(Errno::ISDIR | Errno::INVAL | Errno::NOTDIR) => Self::NotAFile,
+      Some(_) | None => Self::Other,
+    }
   }
-}
-
-pub fn symlink_loop(error: &std::io::Error) -> bool {
-  Errno::from_io_error(error) == Some(Errno::LOOP)
 }
 
 #[cfg(target_os = "linux")]
 pub fn clone_extents(target: &File, source: &File) -> std::io::Result<()> {
-  Ok(rustix::fs::ioctl_ficlone(target, source)?)
+  let checked_value = rustix::fs::ioctl_ficlone(target, source)?;
+  Ok(checked_value)
 }

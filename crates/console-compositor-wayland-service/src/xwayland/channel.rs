@@ -1,6 +1,7 @@
 //! Bounded messages with a pollable wakeup in each direction. The compositor
 //! never waits for a property reply from an X client holding a server grab.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
@@ -38,19 +39,25 @@ impl<Out, In> Channel<Out, In> {
       .try_send(message)
       .map_err(|_| io::Error::other("X11 bridge unavailable or overloaded"))?;
 
-    match console_operating_system_descriptors::write_available(&self.wake, &[1]) {
+    match classify_io(console_operating_system_descriptors::write_available(
+      &self.wake,
+      &[1],
+    )) {
       Ok(_) => Ok(()),
-      Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
-      Err(fault) => Err(io::Error::from(fault)),
+      Err((IoCondition::WouldBlock, _wouldblock)) => Ok(()),
+      Err((_condition, fault)) => Err(io::Error::from(fault)),
     }
   }
 
   pub fn drain(&self) -> io::Result<Vec<In>> {
-    match console_operating_system_descriptors::read_available(&self.wake, &mut [0; 1024]) {
+    match classify_io(console_operating_system_descriptors::read_available(
+      &self.wake,
+      &mut [0; 1024],
+    )) {
       Ok(0) => return Err(io::Error::from(io::ErrorKind::BrokenPipe)),
       Ok(_) => {}
-      Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => return Ok(Vec::new()),
-      Err(fault) => return Err(io::Error::from(fault)),
+      Err((IoCondition::WouldBlock, _wouldblock)) => return Ok(Vec::new()),
+      Err((_condition, fault)) => return Err(io::Error::from(fault)),
     }
 
     let mut messages = Vec::new();

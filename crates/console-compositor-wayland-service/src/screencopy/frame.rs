@@ -72,6 +72,7 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Frame {
   type Input = ();
   type State = State;

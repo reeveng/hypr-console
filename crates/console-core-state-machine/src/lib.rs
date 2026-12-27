@@ -68,6 +68,8 @@ pub mod assignment;
 pub mod checkpoint;
 pub mod control;
 mod dependency;
+#[cfg(feature = "alloc")]
+pub mod exploration;
 pub mod feed;
 pub mod handoff;
 pub mod identity;
@@ -226,6 +228,8 @@ impl<T> Queue<T> {
     })
   }
 
+  #[doc = "Uses no services."]
+  #[doc = "Reject unknown services."]
   pub fn offer(&mut self, item: T) -> Result<(), Never> {
     self.items.push(item);
 

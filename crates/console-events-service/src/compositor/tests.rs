@@ -111,9 +111,10 @@ fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failur
     start(clock, move || Ok::<_, io::Error>(path.clone()), publisher).map(Subscribed::Worker)
   })?;
   let _subscriber = subscribe(&socket)?;
-  let mut watched = [WatchSource::new(&upstream, Conditions::READABLE)];
+  let mut watched = [WatchSource::from((&upstream, Conditions::READABLE))];
   let timeout = LIMIT;
-  assert_eq!(wait_sources(&mut watched, Some(&timeout))?, 1);
+  let count = wait_sources(&mut watched, Some(&timeout))?;
+  assert_eq!(count, 1);
   let (mut peer, _address) = LocalSocket::run(unix_stream::accept(&upstream))?;
   peer.set_read_timeout(Some(LIMIT))?;
   let started = traced.recv_timeout(LIMIT)?;
@@ -137,7 +138,7 @@ fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failur
       reason = "the test sets the peer's read timeout before asking the relay to stop"
     )
   )]
-  let end = peer.read(&mut [0]).map(|count| count == 0)?;
+  let end = peer.read(&mut [0]).map(|bytes| bytes == 0)?;
   assert!(end);
   assert_socket_removed(&socket)?;
   let finished = traced.recv_timeout(LIMIT)?;
@@ -233,9 +234,10 @@ fn single_connection(socket: UnixStream) -> io::Result<Effect<UnixStream, Compos
 }
 
 fn assert_readable(fd: impl AsFd) -> Result<(), Failure> {
-  let mut watched = [WatchSource::new(&fd, Conditions::READABLE)];
+  let mut watched = [WatchSource::from((&fd, Conditions::READABLE))];
   let timeout = LIMIT;
-  assert_eq!(wait_sources(&mut watched, Some(&timeout))?, 1);
+  let count = wait_sources(&mut watched, Some(&timeout))?;
+  assert_eq!(count, 1);
   Ok(())
 }
 

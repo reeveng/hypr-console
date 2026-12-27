@@ -136,53 +136,46 @@ fn blocked_layer(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the test needs to signal and then observe both child fibers from reusable recipe callbacks. The runtime still owns their cleanup"
-  )
-)]
 fn after_cancelling(
   first: Effect<Checksummed, ComputeError, Compute>,
   queued: Effect<Checksummed, ComputeError, Compute>,
   last: Effect<Checksummed, ComputeError, Compute>,
   cancelled: mpsc::SyncSender<()>,
 ) -> Effect<Checksummed, ComputeError, Compute> {
-  first.fork_scoped().and_then(move |in_flight| {
-    let running = Arc::new(in_flight);
+  Effect::with_scoped_driver(move |driver| {
+    let start = first.clone().fork_scoped();
+    let enqueue = queued.clone().fork_scoped();
+    let check = last.clone();
     let report = cancelled.clone();
-    let final_check = last.clone();
-    queued.clone().fork_scoped().and_then(move |waiting| {
-      let queued_work = Arc::new(waiting);
-      let active_work = Arc::clone(&running);
-      let observe = report.clone();
-      let run_last = final_check.clone();
-      Effect::sleep(TICK).and_then(move |()| {
-        queued_work.interrupt();
-        active_work.interrupt();
-        let first_exit = active_work.await_exit();
-        let announce = observe.clone();
-        let final_effect = run_last.clone();
-        queued_work.await_exit().and_then(move |queued_exit| {
-          assert!(matches!(queued_exit, Exit::Failure(Cause::Interrupt)));
-          let saw_both = announce.clone();
-          let check = final_effect.clone();
-          first_exit.clone().and_then(move |in_flight_exit| {
-            assert!(matches!(in_flight_exit, Exit::Failure(Cause::Interrupt)));
-            let observed = saw_both.clone();
-            let confirm = Effect::from_async(move |_| {
-              let sent = observed
-                .try_send(())
-                .map_err(io::Error::other)
-                .map_err(ComputeError::from);
-              std::future::ready(sent)
-            });
-            let check_after = check.clone();
-            confirm.and_then(move |()| check_after.clone())
-          })
-        })
-      })
+    Box::pin(async move {
+      let active = match driver.run(start).await {
+        Exit::Success(child) => child,
+        Exit::Failure(cause) => return Exit::Failure(cause),
+      };
+      let waiting = match driver.run(enqueue).await {
+        Exit::Success(child) => child,
+        Exit::Failure(cause) => return Exit::Failure(cause),
+      };
+
+      match driver.run(Effect::sleep(TICK)).await {
+        Exit::Failure(cause) => return Exit::Failure(cause),
+        Exit::Success(()) => {}
+      }
+
+      waiting.interrupt();
+      active.interrupt();
+
+      for child in [waiting, active] {
+        match driver.await_exit(child).await {
+          Exit::Failure(cause) => return Exit::Failure(cause),
+          Exit::Success(exit) => assert!(matches!(exit, Exit::Failure(Cause::Interrupt))),
+        }
+      }
+
+      match report.try_send(()) {
+        Err(fault) => Exit::Failure(Cause::Fail(ComputeError::from(io::Error::other(fault)))),
+        Ok(()) => driver.run(check).await,
+      }
     })
   })
 }

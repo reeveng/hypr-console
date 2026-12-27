@@ -90,17 +90,17 @@ pub fn smooth_references(
   }
 
   let distance = mode.abs_diff(26).min(mode.abs_diff(10));
-  let threshold = match block.side {
-    8 => 7,
-    16 => 1,
-    _ => 0,
-  };
+  let Ok(threshold) = smoothing_threshold(block.side);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(distance), &(threshold)) {
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => return Ok(()),
     Some(::core::cmp::Ordering::Greater) | None => {}
   }
 
+  smooth_edges(refs, block, strong)
+}
+
+fn smooth_edges(refs: &mut Refs, block: Block, strong: PictureTool) -> Result<(), Never> {
   let Ok(corner) = read(&refs.left, 0);
   let end = block.side.wrapping_mul(2).min(128);
   let threshold_2 = 1i32.wrapping_shl(block.bit_depth.wrapping_sub(5));
@@ -128,6 +128,14 @@ pub fn smooth_references(
   let Ok(()) = filter_edge(&mut refs.top, end);
   let Ok(()) = write(&mut refs.left, 0, new_corner);
   write(&mut refs.top, 0, new_corner)
+}
+
+fn smoothing_threshold(side: u64) -> Result<u32, Never> {
+  Ok(match side {
+    8 => 7,
+    16 => 1,
+    _ => 0,
+  })
 }
 
 fn curvature(edge: &[u16; 129], corner: u16) -> Result<i32, Never> {

@@ -2,8 +2,9 @@
 //! effects it can ask for.
 //!
 //! This crate uses `core` and `alloc`. Provide [`message_storage::Inline`] to borrow
-//! command and job text with fixed capacity, or [`message_storage::Owned`] for
-//! queued messages. Paths, output and notifications still own their data.
+//! command and job text with fixed capacity. For queued messages, choose
+//! [`message_storage::Owned`] or limit allocation requests and buffer bytes
+//! with [`message_storage::Budgeted`]. Paths, output and notifications still own their data.
 //! The service protocols, configuration records and
 //! recovery machines use borrowed inputs or fixed storage. The `std` feature
 //! enables host-specific program resolution and path events.

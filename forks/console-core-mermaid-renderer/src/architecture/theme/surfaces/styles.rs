@@ -625,14 +625,14 @@ impl ArchitectureTerminalMechanisms {
         style: &crate::diagram_theme::ResolvedThemeStyle,
         source_owned: &[(ResolvedStyleProperty, bool)],
     ) {
+        let owned_properties = source_owned.iter()
+            .reject(|(_, owned)| !*owned)
+            .map(|(property, _)| *property)
+            .collect::<std::collections::BTreeSet<_>>();
         self.winner_properties.extend(
             style
                 .winner_rule_properties()
-                .reject(|(property, _)| {
-                    source_owned
-                        .iter()
-                        .any(|(candidate, owned)| candidate == property && *owned)
-                })
+                .reject(|(property, _)| owned_properties.contains(property))
                 .map(|(property, origin)| {
                     (
                         FamilyThemeMechanismKey::Rule {

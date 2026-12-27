@@ -1114,7 +1114,7 @@ fn collect_normals(
       None => break,
     };
 
-    for offset_3 in unplaced {
+    'offsets: for offset_3 in unplaced {
       match console_core_arithmetic::checked_in(*offset_3, length..=length + curve_len) {
         Ok(_) => {
           let Ok(normal) = curve_normal(
@@ -1124,7 +1124,7 @@ fn collect_normals(
           );
           normals.push(Some(normal));
         }
-        Err(_) => {}
+        Err(_out_of_range) => continue 'offsets,
       }
     }
 
@@ -1262,21 +1262,21 @@ fn replace_glyph_cluster(
       let removed = u64::from(new_cluster.within_limits_subtract(1));
       let Ok(range_end) = console_core_number_conversion::index(first.within_limits_add(removed));
 
-      let end = match console_core_arithmetic::checked_in(range_end, range_start..=glyphs.len()) {
-        Ok(end) => end,
-        Err(_) => {
+      match console_core_arithmetic::checked_in(range_end, range_start..=glyphs.len()) {
+        Ok(end) => {
+          glyphs.drain(range_start..end);
+        }
+        Err(_out_of_range) => {
           console_core_logging::debug!("Ignoring a replacement cluster outside the glyph stream");
           return Ok(GlyphReplacement::Invalid);
         }
-      };
-      glyphs.drain(range_start..end);
+      }
 
       GlyphReplacement::Resized
     }
     Ordering::Greater => {
       let Ok(count) = console_core_number_conversion::index(old_cluster.within_limits_subtract(1));
 
-      // The cluster head exists, so inserting immediately after it is valid.
       glyphs.splice(range_start..range_start, remaining.by_ref().take(count));
 
       GlyphReplacement::Resized
@@ -1965,15 +1965,7 @@ fn shape_text(
   let mut attempted = HashSet::from([font.id]);
 
   for _ in 0..256 {
-    let mut missing = None;
-
-    for glyph in &glyphs {
-      match (missing, glyph.availability()) {
-        (None, Ok(GlyphAvailability::Absent)) => missing = Some(glyph.codepoint),
-        (None, Ok(GlyphAvailability::Present)) | (Some(_), _) => {}
-      }
-    }
-
+    let Ok(missing) = first_missing(&glyphs);
     let character = match missing {
       Some(character) => character,
       None => break,
@@ -2032,6 +2024,19 @@ fn shape_text(
   }
 
   Ok(glyphs)
+}
+
+fn first_missing(glyphs: &[Glyph]) -> Result<Option<char>, Never> {
+  let mut missing = None;
+
+    for glyph in glyphs {
+      match (missing, glyph.availability()) {
+        (None, Ok(GlyphAvailability::Absent)) => missing = Some(glyph.codepoint),
+        (None, Ok(GlyphAvailability::Present)) | (Some(_), _) => {}
+      }
+    }
+
+  Ok(missing)
 }
 
 fn fill_missing_glyphs(glyphs: &mut [Glyph], replacements: Vec<Glyph>) -> Result<(), Never> {

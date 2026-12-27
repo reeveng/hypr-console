@@ -145,18 +145,29 @@ fn sweep_into(
 ) -> io::Result<()> {
   filesystem::create_folders(destination).run(files)?;
 
-  sweep_into_continued(destination, patterns, files, commands)
+  sweep_patterns(destination, patterns, files, commands)
 }
 
-fn sweep_into_continued(
+fn sweep_patterns(
   destination: &Path,
   patterns: &[String],
   files: &mut (impl FileSystem + Writer),
   commands: &mut impl Commands,
 ) -> io::Result<()> {
   for pattern in patterns {
-    let source = Path::new(pattern);
-    let parent = source
+    sweep_pattern(destination, Path::new(pattern), files, commands)?;
+  }
+
+  Ok(())
+}
+
+fn sweep_pattern(
+  destination: &Path,
+  source: &Path,
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<()> {
+  let parent = source
       .parent()
       .ok_or_else(|| io::Error::other("pattern has no parent"))?;
     let name = source
@@ -166,37 +177,38 @@ fn sweep_into_continued(
 
     match name.split_once('*') {
       Some((prefix, suffix)) => {
-        let entries = match filesystem::read_directory(parent).run(files) {
-          Ok(entries) => entries,
-          Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-            Ordering::Equal => continue,
-            Ordering::Less | Ordering::Greater => return Err(fault),
-          },
-        };
-
-        sweep_matches(
-          entries,
-          destination,
-          NamePattern { prefix, suffix },
-          files,
-          commands,
-        )?;
+        sweep_directory(parent, destination, NamePattern { prefix, suffix }, files, commands)
       }
       None => {
         let relative = checked_relative(Path::new(name))?;
-        let _outcome = moved(
+        moved(
           MovePaths {
             from: source,
             to: &destination.join(relative),
           },
           files,
           commands,
-        )?;
+        ).map(|_outcome| ())
       }
     }
-  }
+}
 
-  Ok(())
+fn sweep_directory(
+  parent: &Path,
+  destination: &Path,
+  pattern: NamePattern<'_>,
+  files: &mut (impl FileSystem + Writer),
+  commands: &mut impl Commands,
+) -> io::Result<()> {
+  let entries = match filesystem::read_directory(parent).run(files) {
+    Ok(entries) => entries,
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(()),
+      Ordering::Less | Ordering::Greater => return Err(fault),
+    },
+  };
+
+  sweep_matches(entries, destination, pattern, files, commands)
 }
 
 struct NamePattern<'a> {

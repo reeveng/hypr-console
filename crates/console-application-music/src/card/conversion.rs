@@ -24,7 +24,7 @@ pub(super) fn row(snapshot: &Snapshot) -> Result<Row, Never> {
     listing
       .entries
       .iter()
-      .find(|entry| entry.work == Work::ConvertMusic),
+      .find(|entry| entry.work == Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)),
     listing.named,
   ) {
     (Some(entry), _) => return job_row(entry),
@@ -32,23 +32,13 @@ pub(super) fn row(snapshot: &Snapshot) -> Result<Row, Never> {
     (None, Some(status)) => status,
   };
 
+  conversion_row(job)
+}
+
+fn conversion_row(job: Status) -> Result<Row, Never> {
   match job {
     Status::Idle | Status::Finished { .. } => {
-      let aside = match job {
-        Status::Idle | Status::Running(_) => "",
-        Status::Finished {
-          outcome: Outcome::Succeeded,
-          ..
-        } => "Last conversion finished",
-        Status::Finished {
-          outcome: Outcome::Failed,
-          ..
-        } => "Last conversion failed",
-        Status::Finished {
-          outcome: Outcome::Cancelled,
-          ..
-        } => "Last conversion cancelled",
-      };
+      let Ok(aside) = conversion_label(job);
       let Ok(confirm) = Handler::and_stay(|showing| {
         showing.sure(
           "Convert the Music Library to Opus?",
@@ -92,9 +82,29 @@ pub(super) fn row(snapshot: &Snapshot) -> Result<Row, Never> {
   }
 }
 
+fn conversion_label(job: Status) -> Result<&'static str, Never> {
+  Ok(match job {
+    Status::Idle | Status::Running(_) => "",
+    Status::Finished {
+      outcome: Outcome::Succeeded,
+      ..
+    } => "Last conversion finished",
+    Status::Finished {
+      outcome: Outcome::Failed,
+      ..
+    } => "Last conversion failed",
+    Status::Finished {
+      outcome: Outcome::Cancelled,
+      ..
+    } => "Last conversion cancelled",
+  })
+}
+
 fn start(showing: &dyn Showing) -> Result<(), Never> {
   showing.submit_background_job(Submission {
-    action: Action::Pausable(Pausable::Schedule(Work::ConvertMusic)),
+    action: Action::Pausable(Pausable::Schedule(Work::BuiltIn(
+      console_program_contract::background_job::BuiltInJob::ConvertMusic,
+    ))),
     application: MUSIC_LIBRARY,
     failure: "Could not start Music Library conversion",
   })

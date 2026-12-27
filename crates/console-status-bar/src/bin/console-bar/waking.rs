@@ -1,3 +1,4 @@
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -50,11 +51,15 @@ pub(super) fn subscribed(
   let writer = pipe.saying;
   let Ok(subscription) = again::refresh_on(group, worth, move || match pulse(&writer) {
     Ok(()) => Delivery::Sent,
-    Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe => Delivery::Closed,
-    Err(fault) => {
+    Err(fault) => match console_core_computer_concepts::Equality::from(
+      fault.kind() == io::ErrorKind::BrokenPipe,
+    ) {
+      console_core_computer_concepts::Equality::Equal => Delivery::Closed,
+      console_core_computer_concepts::Equality::Unequal => {
       console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
       Delivery::Closed
     }
+    },
   })
   .run(services.events());
 
@@ -351,12 +356,14 @@ fn output_refresh() -> Result<Option<u32>, console_compositor::HyprctlError> {
 
 pub(super) fn pulse(output: &File) -> std::io::Result<()> {
   for _ in 0..16 {
-    match console_operating_system_descriptors::write_available(output, &[1]) {
-      Ok(1) => return Ok(()),
-      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => return Ok(()),
+    match classify_io(console_operating_system_descriptors::write_available(
+      output,
+      &[1],
+    )) {
+      Ok(1) | Err((IoCondition::WouldBlock, _)) => return Ok(()),
       Ok(_short) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Err(fault) if fault.kind() == io::ErrorKind::Interrupted => continue,
-      Err(fault) => return Err(fault),
+      Err((IoCondition::Interrupted, _interrupted)) => continue,
+      Err((_condition, fault)) => return Err(fault),
     }
   }
 
@@ -374,15 +381,18 @@ fn reading(one: &Source) -> Result<Reading, Never> {
   let mut pending = Reading::Idle;
 
   for _ in 0..16 {
-    match console_operating_system_descriptors::read_available(&one.reading, &mut incoming) {
+    match classify_io(console_operating_system_descriptors::read_available(
+      &one.reading,
+      &mut incoming,
+    )) {
       Ok(0) => match pending {
         Reading::Different => return Ok(Reading::Different),
         Reading::Idle | Reading::Ended => return Ok(Reading::Ended),
       },
       Ok(_bytes) => pending = Reading::Different,
-      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => return Ok(pending),
-      Err(fault) if fault.kind() == io::ErrorKind::Interrupted => continue,
-      Err(fault) => {
+      Err((IoCondition::WouldBlock, _wouldblock)) => return Ok(pending),
+      Err((IoCondition::Interrupted, _interrupted)) => continue,
+      Err((_condition, fault)) => {
         eprintln!("console-bar: {:?} wake source failed: {fault}", one.from);
 
         return Ok(Reading::Ended);
@@ -442,15 +452,18 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     let pipe = latch::LocalWakeups::run(latch::pipe())?;
     let full = (0..4096).find_map(|_| {
-      console_operating_system_descriptors::write_available(&pipe.saying, &[1; 4096]).err()
+      match console_operating_system_descriptors::write_available(&pipe.saying, &[1; 4096]) {
+        Ok(_written) => None,
+        Err(fault) => Some(fault),
+      }
     });
     assert_eq!(full.map(|fault| fault.kind()), Some(io::ErrorKind::WouldBlock));
     let Ok(sound) = source(Woke::Sound, pipe.waiting);
     let mut sources = vec![sound];
 
     pulse(&pipe.saying)?;
-    let Ok(full) = take_woken(&mut sources);
-    assert_eq!(full, BTreeSet::from([Woke::Sound]));
+    let Ok(first_wake) = take_woken(&mut sources);
+    assert_eq!(first_wake, BTreeSet::from([Woke::Sound]));
     pulse(&pipe.saying)?;
     let Ok(next) = take_woken(&mut sources);
     assert_eq!(next, BTreeSet::from([Woke::Sound]));

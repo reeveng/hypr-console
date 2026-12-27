@@ -15,8 +15,8 @@ pub fn wait_for_exit<Process>(
   clock: &mut impl Clock,
 ) -> io::Result<ExitStatus> {
   let Ok(schedule) = Schedule::asking_every(time, EXIT_POLL);
-  let waiting = until_some_handed_result(schedule, child, |child| {
-    console_core_processes::exit_observation(observe(child))
+  let waiting = until_some_handed_result(schedule, child, |child_2| {
+    console_core_processes::exit_observation(observe(child_2))
   });
   let status = console_waiting::Effect::run(waiting, clock)?;
 
@@ -35,7 +35,7 @@ mod tests {
     let result = wait_for_exit(
       &mut (),
       budget,
-      |_| Err(io::ErrorKind::Interrupted.into()),
+      |_| Err(io::Error::from(io::ErrorKind::Interrupted)),
       &mut clock,
     );
 

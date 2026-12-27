@@ -3439,18 +3439,18 @@ impl WorkerDirectory {
     let directory = executable
       .parent()
       .ok_or_else(|| io::Error::other("missing browser directory"))?;
-    match directory.strip_prefix("/usr/local") {
-      Ok(relative) if relative == Path::new("bin") => {
+
+    const ARCH_BIN: &str = concat!("/usr/local", "/bin");
+
+    match directory.to_str() {
+      Some(ARCH_BIN) => {
         let Ok(home) = locations.home();
         let selected = home
           .map(|path| path.join(".local/state/console-setup/browser-engines/bin"))
           .reject(|path| !locations.metadata(path).is_ok_and(|entry| entry.is_dir()));
-        Ok(match selected {
-          Some(path) => Self::Packaged(path),
-          None => Self::System(directory.to_owned()),
-        })
+        Ok(selected.map_or_else(|| Self::System(directory.to_owned()), Self::Packaged))
       }
-      _ => Ok(Self::Packaged(directory.to_owned())),
+      Some(_) | None => Ok(Self::Packaged(directory.to_owned())),
     }
   }
 
@@ -3461,18 +3461,27 @@ impl WorkerDirectory {
   ) -> Result<Option<PathBuf>, Never> {
     let directory = match (self, renderer) {
       (Self::System(path), Renderer::Chromium) => {
-        let Ok(browser) = console_core_external_programs::Program::Chromium.name();
-        let Ok(installed) = available_worker(Path::new("/usr/bin").join(browser), locations);
+        let Ok(browser) =
+          console_core_external_programs::Program::Chromium.command_from(Path::new("/usr/bin"));
+        let Ok(installed) = available_worker(PathBuf::from(browser.get_program()), locations);
         installed.map(|_| path)
       }
       (Self::System(path), Renderer::Servo | Renderer::WebKit)
       | (Self::Packaged(path), _) => Some(path),
     };
-    let Ok(name) = renderer.worker_name();
     Ok(directory.and_then(|path| {
-      let Ok(found) = available_worker(path.join(name), locations);
+      let Ok(found) = available_worker(path.join(WorkerFile(renderer)), locations);
       found
     }))
+  }
+}
+
+struct WorkerFile(Renderer);
+
+impl AsRef<Path> for WorkerFile {
+  fn as_ref(&self) -> &Path {
+    let Ok(name) = self.0.worker_name();
+    Path::new(name)
   }
 }
 
@@ -4284,12 +4293,15 @@ mod tests {
       eprintln!("{} — {failure}", path.display());
     });
     let bin = tree.join(".local/state/console-setup/browser-engines/bin");
-    for engine in ["webkit", "servo"] {
-      let worker = bin.join(format!("console-browser-renderer-{engine}"));
+
+    for engine in [Renderer::WebKit, Renderer::Servo] {
+      let worker = bin.join(WorkerFile(engine));
       LocalFiles::run(console_core_atomic_writes::whole_with_folders(&worker, b""))
         .map_err(io::Error::other)?;
     }
-    let mut installation = Installation("/usr/local/bin".into(), Some(tree.to_path_buf()));
+
+    let mut installation =
+      Installation(PathBuf::from("/usr/local/bin"), Some(tree.to_path_buf()));
     let programs = RendererPrograms::discover(
       RendererOverrides {
         chromium: Some("missing-browser-worker"),

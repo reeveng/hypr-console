@@ -170,21 +170,35 @@ impl Clipboard {
       Some(worker) => worker,
       None => return Ok(None),
     };
+    let Ok(replies) = Self::pending_replies(worker);
+    self.drain_replies(replies)
+  }
+
+  fn pending_replies(worker: &Worker) -> Result<Vec<Reply>, Never> {
     let mut notices = [0; 4];
 
     let heard = LocalPipes.read(worker.ready.as_fd(), &mut notices);
 
     match heard {
       Ok(_) => {}
-      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-      Err(fault) => {
-        console_core_logging::warn!("reading clipboard results: {fault}");
-        return Ok(None);
-      }
+      Err(fault) => match console_core_computer_concepts::Equality::from(
+        fault.kind() == io::ErrorKind::WouldBlock,
+      ) {
+        console_core_computer_concepts::Equality::Equal => return Ok(Vec::new()),
+        console_core_computer_concepts::Equality::Unequal => {
+          console_core_logging::warn!("reading clipboard results: {fault}");
+          return Ok(Vec::new());
+        }
+      },
     }
 
     let Ok(capacity) = index(CAPACITY);
     let replies: Vec<_> = worker.replies.try_iter().take(capacity).collect();
+    Ok(replies)
+  }
+
+  fn drain_replies(&mut self, replies: Vec<Reply>) -> Result<Option<Change>, Never> {
+
 
     for reply in replies {
       let Ok(effect) = self.request(Request::Reply(reply));

@@ -43,11 +43,12 @@
 //! frame and the desktop worker reports successful launch over stdout.
 //! The desktop itself sends output to the journal.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -480,22 +481,30 @@ fn prepared(command: &mut Command, session: &Session, person: &Person) -> Result
 fn desktop(person: &Person) -> Result<Ended, LoginWindowError> {
   let Ok(mut starting) = worker(Worker::Desktop, person);
   starting.stdout(Stdio::piped());
-  run_session(&mut starting, &mut LocalPolling, |worker| {
-    let Ok(pipe) = worker.take_stdout();
-    let mut pipe = pipe.ok_or_else(|| io::Error::other("missing session startup pipe"))?;
-    session_started(&mut pipe)?;
-    LocalServiceManager::run(console_readiness::ready())
-  })
+  run_session(&mut starting, &mut LocalPolling, announce_startup)
 }
 
 const STARTED: [u8; 1] = [1];
 
-fn session_started(pipe: &mut impl Read) -> io::Result<()> {
+fn announce_startup(worker: &mut BoundToParent) -> io::Result<()> {
+  use console_core_processes::pipe::{LocalPipes, TimedReadPipe};
+  use std::os::fd::OwnedFd;
+  const STARTUP_TIMEOUT: console_core_time::Duration = console_core_time::Duration::from_secs(30);
+
+  let Ok(pipe) = worker.take_stdout();
+  let output = pipe.ok_or_else(|| io::Error::other("missing session startup pipe"))?;
+  let reader = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(output)))?;
   let mut message = [0];
-  pipe.read_exact(&mut message)?;
-  match message {
-    STARTED => Ok(()),
-    _ => Err(io::Error::other("invalid session startup message")),
+  let length = LocalPipes::run(reader.read_some(&mut message, STARTUP_TIMEOUT))?;
+  session_started(length, message)?;
+  LocalServiceManager::run(console_readiness::ready())
+}
+
+fn session_started(length: u32, message: [u8; 1]) -> io::Result<()> {
+  match (length, message) {
+    (1, STARTED) => Ok(()),
+    (0, _) => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+    (1.., _) => Err(io::Error::other("invalid session startup message")),
   }
 }
 
@@ -509,7 +518,15 @@ fn run_session(
   let descriptor = LocalSignals::run(running.exit_descriptor());
   let exited = descriptor.map_err(LoginWindowError::Starting)?;
   started(&mut running).map_err(LoginWindowError::Starting)?;
-  let mut watched = [WatchSource::new(&exited, Conditions::READABLE)];
+  wait_for_session(&exited, polling)?;
+  session_end(&mut running)
+}
+
+fn wait_for_session(
+  exited: &impl std::os::fd::AsFd,
+  polling: &mut impl Polling,
+) -> Result<(), LoginWindowError> {
+  let mut watched = [WatchSource::from((exited, Conditions::READABLE))];
   let waited = iterate((&mut watched, polling), |(watching, service)| {
     let wake =
       console_operating_system::Effect::run(descriptor_wait::wait(watching, None), service);
@@ -520,7 +537,10 @@ fn run_session(
     })
   });
   let ready = waited.map_err(|why| LoginWindowError::Starting(io::Error::other(why)))?;
-  ready.map_err(LoginWindowError::Starting)?;
+  ready.map_err(LoginWindowError::Starting)
+}
+
+fn session_end(running: &mut BoundToParent) -> Result<Ended, LoginWindowError> {
   let observed = LocalChildren::run(running.try_wait()).map_err(LoginWindowError::Starting)?;
   let status = observed.ok_or_else(|| {
     LoginWindowError::Starting(io::Error::other(
@@ -558,33 +578,12 @@ fn desktop_session(
   backend: &mut impl LoginBackend,
 ) -> Result<Ended, LoginWindowError> {
   let Ok(named) = console_session::Effect::run(console_session::next_entry(), backend);
-  let file = SessionEntry::from_name(&named)?;
-  let path = Path::new(SESSIONS).join(file);
-  let entry = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&path),
-  ) {
-    Ok(entry) => entry,
-    Err(why) => {
-      return Err(LoginWindowError::NoDesktop(format!(
-        "{}: {why}",
-        path.display()
-      )));
-    }
-  };
-  let Ok(command) = sessions::command(&entry);
-  let (program, rest) = match command.as_deref().and_then(<[String]>::split_first) {
-    Some(split) => split,
-    None => return Err(LoginWindowError::NoDesktop(named)),
-  };
-  let request = Request {
-    service: LOGIN,
-    person: &person.name,
-    rules: Rules::System,
-  };
-  let begun = console_login_session::LocalPam::run(trusted(request));
-  let transaction = begun.map_err(LoginWindowError::Session)?;
-  let opened = opened(transaction, person, "user", Credentials::Establish);
-  let session = opened?;
+  let command = desktop_command(&named)?;
+  let (program, rest) = command
+    .split_first()
+    .ok_or(LoginWindowError::NoDesktop(named))?;
+
+  let session = open_desktop(person)?;
   let Ok(mut starting) = console_core_external_programs::command_for(program);
   let Ok(()) = prepared(&mut starting, &session, person);
   let opened_2 = LocalLoginResources::run(system::console(Path::new(CONSOLE)));
@@ -608,6 +607,35 @@ fn desktop_session(
   drop(session);
 
   ended
+}
+
+fn desktop_command(named: &str) -> Result<Vec<String>, LoginWindowError> {
+  let file = SessionEntry::from_name(named)?;
+  let path = Path::new(SESSIONS).join(file);
+  let entry = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(&path),
+  ) {
+    Ok(entry) => entry,
+    Err(why) => {
+      return Err(LoginWindowError::NoDesktop(format!(
+        "{}: {why}",
+        path.display()
+      )));
+    }
+  };
+  let Ok(command) = sessions::command(&entry);
+  command.ok_or_else(|| LoginWindowError::NoDesktop(named.to_owned()))
+}
+
+fn open_desktop(person: &Person) -> Result<Session, LoginWindowError> {
+  let request = Request {
+    service: LOGIN,
+    person: &person.name,
+    rules: Rules::System,
+  };
+  let begun = console_login_session::LocalPam::run(trusted(request));
+  let transaction = begun.map_err(LoginWindowError::Session)?;
+  opened(transaction, person, "user", Credentials::Establish)
 }
 
 fn wired(command: &mut Command, console: &File) -> Result<(), LoginWindowError> {
@@ -724,9 +752,22 @@ impl Conversation {
     clock: impl Fn() -> std::time::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let ready = listening(&self.input, &self.fingerprint).map_err(LoginWindowError::Starting)?;
-    let reply = match ready {
-      Ready::Greeter => {
-        let line = match self.input.read() {
+
+    match ready {
+      Ready::Greeter => self.read_request(hash, clock),
+      Ready::Fingerprint => {
+        let Ok(event) = Verifier::response().run(&mut self.fingerprint);
+        self.respond(event.map(ToGreeter::from))
+      }
+    }
+  }
+
+  fn read_request(
+    &mut self,
+    hash: &Hash,
+    clock: impl Fn() -> std::time::Instant,
+  ) -> Result<Step<(), Choice>, LoginWindowError> {
+    let line = match self.input.read() {
           Ok(Some(line)) => line,
           Ok(None) => return Ok(Step::Again(())),
           Err(fault) => {
@@ -736,14 +777,18 @@ impl Conversation {
           }
         };
 
-        let Ok(request) = from_greeter(&line);
+    let Ok(request) = from_greeter(&line);
+    self.handle_request(request, hash, clock)
+  }
 
-        match request {
-          Some(FromGreeter::Ready) => {
-            LocalServiceManager::run(console_readiness::ready())
-              .map_err(LoginWindowError::Starting)?;
-            None
-          }
+  fn handle_request(
+    &mut self,
+    request: Option<FromGreeter>,
+    hash: &Hash,
+    clock: impl Fn() -> std::time::Instant,
+  ) -> Result<Step<(), Choice>, LoginWindowError> {
+    let reply = match request {
+          Some(FromGreeter::Ready) => return Self::signal_ready(),
           Some(FromGreeter::Login(secret)) => {
             let Ok(reply) = self.patterns.check(&secret, hash, clock());
             Some(reply)
@@ -757,14 +802,17 @@ impl Conversation {
             console_core_logging::warn!("the greeter sent an unknown request");
             None
           }
-        }
-      }
-      Ready::Fingerprint => {
-        let Ok(event) = Verifier::response().run(&mut self.fingerprint);
-        event.map(ToGreeter::from)
-      }
-    };
+        };
 
+    self.respond(reply)
+  }
+
+  fn signal_ready() -> Result<Step<(), Choice>, LoginWindowError> {
+    LocalServiceManager::run(console_readiness::ready()).map_err(LoginWindowError::Starting)?;
+    Ok(Step::Again(()))
+  }
+
+  fn respond(&mut self, reply: Option<ToGreeter>) -> Result<Step<(), Choice>, LoginWindowError> {
     let message = match reply {
       Some(message) => message,
       None => return Ok(Step::Again(())),
@@ -787,7 +835,6 @@ enum Ready {
 }
 
 fn listening(reading: &Reader<ChildStdout>, fingerprint: &Verifier) -> io::Result<Ready> {
-  const INTERVAL: console_core_time::Duration = console_core_time::Duration::new(30, 0);
   let Ok(buffered) = reading.buffered();
 
   match buffered {
@@ -796,32 +843,38 @@ fn listening(reading: &Reader<ChildStdout>, fingerprint: &Verifier) -> io::Resul
   }
 
   let Ok(descriptor) = fingerprint.fd();
-  let mut watched = vec![WatchSource::new(reading, Conditions::READABLE)];
+  let mut watched = vec![WatchSource::from((reading, Conditions::READABLE))];
 
   match descriptor {
-    Some(scanner) => watched.push(WatchSource::borrowed(scanner, Conditions::READABLE)),
+    Some(scanner) => watched.push(WatchSource::from((scanner, Conditions::READABLE))),
     None => {}
   }
 
+  wait_for_input(watched)
+}
+
+fn wait_for_input(watched: Vec<WatchSource<'_>>) -> io::Result<Ready> {
+  const INTERVAL: console_core_time::Duration = console_core_time::Duration::new(30, 0);
   let received = iterate(watched, |mut descriptors| {
-    Ok(match wait_sources(&mut descriptors, Some(&INTERVAL)) {
-      Ok(0) => Step::Again(descriptors),
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(descriptors),
+    Ok(match classify_io(wait_sources(&mut descriptors, Some(&INTERVAL))) {
+      Ok(0) | Err((IoCondition::Interrupted, _)) => Step::Again(descriptors),
       Ok(_ready) => {
-        let greeter = descriptors.first().map(WatchSource::observed);
-        Step::Halt(Ok(match greeter.reject(|flags| flags.is_empty()) {
-          None => Ready::Fingerprint,
-          Some(_ready) => Ready::Greeter,
-        }))
+        let greeter = descriptors.first().map(|source| source.observed);
+        let Ok(source) = ready_input(greeter);
+        Step::Halt(Ok(source))
       }
-      Err(fault) => Step::Halt(Err(io::Error::from(fault))),
+      Err((_condition, fault)) => Step::Halt(Err(io::Error::from(fault))),
     })
   });
 
-  match received {
-    Ok(outcome) => outcome,
-    Err(Endless) => Err(io::Error::other("the greeter poll ended without a result")),
-  }
+  received.map_err(|Endless| io::Error::other("the greeter poll ended without a result"))?
+}
+
+fn ready_input(greeter: Option<Conditions>) -> Result<Ready, Never> {
+  Ok(match greeter.reject(|flags| *flags == Conditions::EMPTY) {
+    None => Ready::Fingerprint,
+    Some(_ready) => Ready::Greeter,
+  })
 }
 
 fn send(writing: &mut impl Write, message: &ToGreeter) -> Result<(), Never> {
@@ -891,18 +944,18 @@ mod tests {
 
   #[test]
   fn startup_requires_an_explicit_worker_message_and_a_successful_launch() {
-    assert!(session_started(&mut &[][..]).is_err());
-    assert!(session_started(&mut &[0][..]).is_err());
-    assert!(session_started(&mut &STARTED[..]).is_ok());
-    let mut signalled = None;
+    assert!(matches!(session_started(0, [0]), Err(_rejected)));
+    assert!(matches!(session_started(1, [0]), Err(_rejected)));
+    assert!(matches!(session_started(1, STARTED), Ok(_started)));
+    let signalled = std::cell::Cell::new(None);
     let Ok(mut missing) =
       console_core_external_programs::Program::Sh.command_from(Path::new("/dev/null"));
     let result = run_session(&mut missing, &mut LocalPolling, |_| {
-      signalled = Some(());
+      signalled.set(Some(()));
       Ok(())
     });
-    assert!(result.is_err());
-    assert_eq!(signalled, None);
+    assert!(matches!(result, Err(_rejected)));
+    assert_eq!(signalled.get(), None);
   }
 
   #[test]

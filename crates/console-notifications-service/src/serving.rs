@@ -284,19 +284,26 @@ impl Holding {
   fn prepare_activation(&self, target: &Target) -> Result<Option<PreparedActivation>, Never> {
     let Ok(held) = standing_notice(&self.waiting, target);
 
-    let held_3 = match held {
+    let notice = match held {
       Some(held_2) => held_2,
       None => return Ok(None),
     };
-    let Ok(selected) = chosen_action(held_3, target.choice);
+    Self::prepare_notice(notice, target)
+  }
+
+  fn prepare_notice(
+    notice: &ActiveNotification,
+    target: &Target,
+  ) -> Result<Option<PreparedActivation>, Never> {
+    let Ok(selected) = chosen_action(notice, target.choice);
 
     match selected {
       Selected::Missing => Ok(None),
       Selected::Action(action) => {
         let Ok(signal) = action_signal(target.id, &action.key);
-        let open = match (action.key.as_str(), held_3.origin.reveal) {
+        let open = match (action.key.as_str(), notice.origin.reveal) {
           (DEFAULT_ACTION, crate::activation::Reveal::OnDefaultAction) => {
-            Some(held_3.origin.clone())
+            Some(notice.origin.clone())
           }
           (_, crate::activation::Reveal::HandledByApplication | crate::activation::Reveal::OnDefaultAction) => None,
         };
@@ -308,7 +315,7 @@ impl Holding {
       }
       Selected::OpenOrigin => Ok(Some(PreparedActivation {
         signals: Vec::new(),
-        open: Some(held_3.origin.clone()),
+        open: Some(notice.origin.clone()),
       })),
     }
   }
@@ -870,14 +877,9 @@ pub fn parse_request(values: &[Value]) -> Result<Option<Request>, Never> {
   let Ok(summary) = text_of(values.get(3));
   let Ok(body) = text_of(values.get(4));
 
-  let enough = match (values.first(), values.get(3), values.get(4), values.get(7)) {
-    (Some(_), Some(_), Some(_), Some(_)) => Enough::Yes,
-    (_, _, _, _) => Enough::No,
-  };
-
-  match enough {
-    Enough::No => return Ok(None),
-    Enough::Yes => {}
+  match values.len() {
+    0..=7 => return Ok(None),
+    8.. => {}
   }
 
   let hints = values.get(6);
@@ -889,7 +891,8 @@ pub fn parse_request(values: &[Value]) -> Result<Option<Request>, Never> {
   let Ok(mut origin) = Origin::from_notification(&application, DesktopId(&desktop_id));
   let Ok(reveal) = find_hint(hints, "x-console-reveal");
 
-  origin.reveal = match numbered(reveal)? {
+  let checked_value = numbered(reveal)?;
+  origin.reveal = match checked_value {
     Some(1) => crate::activation::Reveal::OnDefaultAction,
     Some(_) | None => crate::activation::Reveal::HandledByApplication,
   };
@@ -915,11 +918,6 @@ pub fn parse_request(values: &[Value]) -> Result<Option<Request>, Never> {
     actions,
     origin,
   }))
-}
-
-enum Enough {
-  Yes,
-  No,
 }
 
 fn remembered(transient: Option<&Value>, numbered_hint: Option<i64>) -> Result<History, Never> {

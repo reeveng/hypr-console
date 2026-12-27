@@ -1372,9 +1372,8 @@ impl PresentationArtifact {
 
 impl RenderOutput {
     #[cfg(feature = "svg")]
-    #[must_use]
-    pub fn into_svg(self) -> Option<SvgOutput> {
-        match self {
+    pub fn into_svg(self) -> core::result::Result<Option<SvgOutput>, core::convert::Infallible> {
+        Ok(match self {
             Self::Svg(svg) => svg,
             Self::Semantic(_)
             | Self::Document(_)
@@ -1391,13 +1390,12 @@ impl RenderOutput {
             Self::Jpeg(_) => None,
             #[cfg(feature = "pdf")]
             Self::Pdf(_) => None,
-        }
+        })
     }
 
     #[cfg(feature = "svg")]
-    #[must_use]
-    pub fn into_layout_json(self) -> Option<SvgLayoutOutput> {
-        match self {
+    pub fn into_layout_json(self) -> core::result::Result<Option<SvgLayoutOutput>, core::convert::Infallible> {
+        Ok(match self {
             Self::LayoutJson(layout) => layout,
             Self::Semantic(_)
             | Self::Svg(_)
@@ -1414,7 +1412,7 @@ impl RenderOutput {
             Self::Jpeg(_) => None,
             #[cfg(feature = "pdf")]
             Self::Pdf(_) => None,
-        }
+        })
     }
 
     #[must_use]

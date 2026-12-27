@@ -9,15 +9,26 @@ pub enum Visibility {
   Visible,
 }
 
+impl From<bool> for Visibility {
+  fn from(hidden: bool) -> Self {
+    match hidden {
+      true => Self::Hidden,
+      false => Self::Visible,
+    }
+  }
+}
+
 impl Visibility {
   pub fn of(path: &[u8]) -> Result<Self, Never> {
     for name in path.split(|byte| *byte == b'/') {
       let Ok(class) = Self::component(name);
+
       match class {
         Self::Hidden => return Ok(Self::Hidden),
         Self::Visible => {}
       }
     }
+
     Ok(Self::Visible)
   }
 
@@ -44,12 +55,9 @@ impl Visibility {
       || name.split(|byte| *byte == b'.').skip(1).any(|extension| {
         [b"env".as_slice(), b"pem", b"key", b"p12", b"pfx", b"kdbx"]
           .iter()
-          .any(|secret| extension.eq_ignore_ascii_case(secret))
+          .any(|suffix| extension.eq_ignore_ascii_case(suffix))
       });
-    Ok(match hidden {
-      true => Self::Hidden,
-      false => Self::Visible,
-    })
+    Ok(Self::from(hidden))
   }
 }
 
@@ -75,6 +83,7 @@ mod tests {
     ] {
       assert_eq!(Visibility::of(path), Ok(Visibility::Hidden));
     }
+
     for path in [
       "env.rs",
       "app/environment.txt",

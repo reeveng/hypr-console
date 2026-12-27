@@ -250,7 +250,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
         &endpoint,
         |_, publisher| {
           assert!(matches!(handing.try_send(publisher), Ok(())));
-          let mut watched = [WatchSource::new(&stop.waiting, Conditions::READABLE)];
+          let mut watched = [WatchSource::from((&stop.waiting, Conditions::READABLE))];
           assert!(matches!(wait_sources(&mut watched, Some(&deadline)), Ok(1)));
 
           Ok(Subscribed::Yes)

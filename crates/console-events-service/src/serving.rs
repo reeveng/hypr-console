@@ -107,7 +107,7 @@ use console_operating_system::latch::{self, Latch};
 pub use console_operating_system::unix_stream::LocalSocket;
 use console_operating_system::{Effect, descriptor_wait, run_shared, unix_stream};
 use console_program_contract::{Change, EventGroup};
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system_descriptors::{Readiness, WatchSource, Conditions};
 
 use crate::Unserved;
 use crate::endpoint::Endpoint;
@@ -609,11 +609,12 @@ fn run(
     let Ok(before_wait) = clock.elapsed();
     let ready = match ready(
       &serving_2,
-      listening,
-      &waiting,
-      serving_2.relay.door,
+      Sources {
+        listening,
+        waiting: &waiting,
+        stopped,
+      },
       before_wait,
-      stopped,
       services,
     ) {
       Ok(ready) => ready,
@@ -630,9 +631,11 @@ fn run(
           let Ok(()) = dispatch(&mut serving_2, Input::Queued);
           let Ok(()) = workspace_updates(&mut serving_2);
 
-          match (flags & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)).is_empty() {
-            true => {}
-            false => {
+          match Readiness::from(
+            flags & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID),
+          ) {
+            Readiness::Idle => {}
+            Readiness::Ready(_) => {
               let fault = std::io::Error::from(ErrorKind::BrokenPipe);
 
               return Ok(Step::Halt(Exit::Failure(Cause::Fail(Unserved::Waking(
@@ -662,46 +665,62 @@ fn run(
   })
 }
 
-fn ready(
-  serving: &Serving<'_>,
-  listening: &UnixListener,
-  waiting: &std::os::fd::OwnedFd,
-  door: Door,
-  now: Duration,
-  stopped: Option<BorrowedFd<'_>>,
-  polling: &mut impl descriptor_wait::Polling,
-) -> Result<Vec<(Watched, Conditions)>, Unserved> {
-  let mut watch = Vec::new();
-  let mut which = Vec::new();
+struct Sources<'a> {
+  listening: &'a UnixListener,
+  waiting: &'a std::os::fd::OwnedFd,
+  stopped: Option<BorrowedFd<'a>>,
+}
 
-  match stopped {
-    Some(stop) => {
-      watch.push(WatchSource::borrowed(stop, Conditions::READABLE));
-      which.push(Watched::Stop);
-    }
+fn host_sources<'a>(
+  sources: Sources<'a>,
+  door: Door,
+) -> Result<Vec<(Watched, WatchSource<'a>)>, Never> {
+  let mut entries = Vec::new();
+
+  match sources.stopped {
+    Some(stop) => entries.push((
+      Watched::Stop,
+      WatchSource::from((stop, Conditions::READABLE)),
+    )),
     None => {}
   }
 
-  watch.push(WatchSource::new(waiting, Conditions::READABLE));
-  which.push(Watched::Latch);
+  entries.push((
+    Watched::Latch,
+    WatchSource::from((sources.waiting, Conditions::READABLE)),
+  ));
 
   match door {
-    Door::Open | Door::Retrying => {
-      watch.push(WatchSource::new(listening, Conditions::READABLE));
-      which.push(Watched::Door);
-    }
+    Door::Open | Door::Retrying => entries.push((
+      Watched::Door,
+      WatchSource::from((sources.listening, Conditions::READABLE)),
+    )),
     Door::Resting => {}
   }
 
-  for (who, client) in &serving.clients {
-    let mut flags = Conditions::READABLE;
-    let writes = !client.outbox.is_empty() || matches!(client.workspace, WorkspaceWatch::Pending);
-    flags.set(Conditions::WRITABLE, writes);
+  Ok(entries)
+}
 
-    watch.push(WatchSource::borrowed(client.connection.as_fd(), flags));
-    which.push(Watched::Client(*who));
-  }
+fn ready(
+  serving: &Serving<'_>,
+  sources: Sources<'_>,
+  now: Duration,
+  polling: &mut impl descriptor_wait::Polling,
+) -> Result<Vec<(Watched, Conditions)>, Unserved> {
+  let door = serving.relay.door;
+  let Ok(entries) = host_sources(sources, door);
+  let (which, mut watch): (Vec<_>, Vec<_>) = entries.into_iter().chain(serving.clients.iter().map(|(who, client)| {
+    let flags = match (client.outbox.is_empty(), &client.workspace) {
+      (true, WorkspaceWatch::Off | WorkspaceWatch::Current) => Conditions::READABLE,
+      (false, _) | (true, WorkspaceWatch::Pending) => Conditions::READABLE | Conditions::WRITABLE,
+    };
 
+      (
+        Watched::Client(*who),
+        WatchSource::from((client.connection.as_fd(), flags)),
+      )
+    }))
+    .unzip();
   let Ok(due) = serving.relay.next_deadline();
   let request_wait = due.map(|due_2| due_2.within_limits_subtract(now));
   let Ok(breath) = breath(door, serving.relay.publishing, request_wait);
@@ -717,8 +736,8 @@ fn ready(
   Ok(
     which
       .into_iter()
-      .zip(watch.iter().map(|fd| fd.observed()))
-      .reject(|(_, flags)| flags.is_empty())
+      .zip(watch.iter().map(|fd| fd.observed))
+      .reject(|(_, flags)| *flags == Conditions::EMPTY)
       .collect(),
   )
 }
@@ -835,57 +854,94 @@ fn read_client(
   now: Duration,
   monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
 ) -> Result<(), Never> {
-  match (flags & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)).is_empty() {
-    true => return Ok(()),
-    false => {}
+  match Readiness::from(
+    flags
+      & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID),
+  ) {
+    Readiness::Idle => return Ok(()),
+    Readiness::Ready(_) => {}
   }
 
-  read_client_continued(serving, who, flags, now, monotonic)
+  read_frames(serving, who, now, monotonic)
 }
 
-fn read_client_continued(
+fn read_frames(
   serving: &mut Serving<'_>,
   who: Who,
-  flags: Conditions,
   now: Duration,
   monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
 ) -> Result<(), Never> {
-  let _ = &flags;
   let mut buffer = [0_u8; 8 << 10];
 
   for _attempt in 0..READS_PER_TURN {
-    let socket = match serving.clients.get(&who) {
-      Some(client) => &client.connection,
+    let Ok(result) = next_read(serving.clients.get(&who), &mut buffer);
+
+    match result {
+      Ok(bytes) => {
+        let Ok(()) = read_parts(serving, who, bytes, now, monotonic);
+      }
+      Err(Rejected::NotYet) => return Ok(()),
+      Err(Rejected::Interrupted) => continue,
+      Err(Rejected::Gone) => return let_go(serving, who),
+    }
+  }
+
+  Ok(())
+}
+
+fn next_read<'a>(
+  client: Option<&Client>,
+  buffer: &'a mut [u8],
+) -> Result<Result<&'a [u8], Rejected>, Never> {
+  let socket = match client {
+    Some(peer) => &peer.connection,
+    None => return Ok(Err(Rejected::NotYet)),
+  };
+
+  Ok(
+    match run_shared(unix_stream::read_available(buffer), socket) {
+      Ok([]) => Err(Rejected::Gone),
+      Ok(bytes) => Ok(bytes),
+      Err(fault) => {
+        let Ok(reason) = refused(&fault);
+
+        Err(reason)
+      }
+    },
+  )
+}
+
+fn read_parts(
+  serving: &mut Serving<'_>,
+  who: Who,
+  bytes: &[u8],
+  now: Duration,
+  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+) -> Result<(), Never> {
+  for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+    let client = match serving.clients.get_mut(&who) {
+      Some(client) => client,
       None => return Ok(()),
     };
-    let bytes = match run_shared(unix_stream::read_available(&mut buffer), socket) {
-      Ok([]) => return let_go(serving, who),
-      Ok(bytes) => bytes,
-      Err(fault) => {
-        let Ok(refusal) = refused(&fault);
-
-        match refusal {
-          Rejected::NotYet => return Ok(()),
-          Rejected::Interrupted => continue,
-          Rejected::Gone => return let_go(serving, who),
-        }
-      }
+    let decoded = frame(&mut client.heard, part, serving.trace);
+    let update = match client.heard.as_slice() {
+      [] => Input::Complete(who),
+      [_, ..] => Input::Partial(who, now),
     };
+    let Ok(_) = serving.relay.update(update);
+    let Ok(()) = process_frame(serving, who, decoded, monotonic);
+  }
 
-    for part in bytes.split_inclusive(|byte| *byte == b'\n') {
-      let client = match serving.clients.get_mut(&who) {
-        Some(client) => client,
-        None => return Ok(()),
-      };
+  Ok(())
+}
 
-      let decoded = frame(&mut client.heard, part, serving.trace);
-      let update = match client.heard.as_slice() {
-        [] => Input::Complete(who),
-        [_, ..] => Input::Partial(who, now),
-      };
-      let Ok(_) = serving.relay.update(update);
-
-      match decoded {
+fn process_frame(
+  serving: &mut Serving<'_>,
+  who: Who,
+  decoded: Result<Option<Frame>, FrameError>,
+  monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
+) -> Result<(), Never> {
+  match decoded {
         Ok(Some(Frame::Legacy(message))) => {
           let Ok(()) = received(serving, who, message);
         }
@@ -903,8 +959,6 @@ fn read_client_continued(
 
           return let_go(serving, who);
         }
-      }
-    }
   }
 
   Ok(())
@@ -1160,6 +1214,10 @@ fn notify_watchers(serving: &mut Serving<'_>, bytes: u64) -> Result<(), Never> {
     }
   }
 
+  disconnect_slow_watchers(serving, gone)
+}
+
+fn disconnect_slow_watchers(serving: &mut Serving<'_>, gone: Vec<Who>) -> Result<(), Never> {
   for who in gone {
     let Ok(()) = let_go(serving, who);
   }
@@ -1353,11 +1411,17 @@ fn wrote(client: &mut Client, newest: &str) -> Result<Wrote, Never> {
     (false, _) => {}
   }
 
-  wrote_continued(client, newest)
+  flush_outbox(client)
 }
 
-fn wrote_continued(client: &mut Client, newest: &str, ) -> Result<Wrote, Never> {
-  let _ = &newest;
+fn write_failure(fault: &std::io::Error) -> Result<Wrote, Never> {
+  Ok(match refused(fault) {
+    Ok(Rejected::NotYet | Rejected::Interrupted) => Wrote::Retained,
+    Ok(Rejected::Gone) => Wrote::Gone,
+  })
+}
+
+fn flush_outbox(client: &mut Client) -> Result<Wrote, Never> {
   let (head, tail) = client.outbox.as_slices();
   let Ok(head_size) = fixed_index(head.len());
   let Ok(tail_size) = fixed_index(tail.len());
@@ -1365,13 +1429,9 @@ fn wrote_continued(client: &mut Client, newest: &str, ) -> Result<Wrote, Never> 
   let tail_bytes = tail_size.min(WRITE_BYTES.within_limits_subtract(head_bytes));
   let Ok(head_end) = index(head_bytes);
   let Ok(tail_end) = index(tail_bytes);
-  let first = match head.get(..head_end) {
-    Some(present) => present,
-    None => return Ok(Wrote::Gone),
-  };
-  let second = match tail.get(..tail_end) {
-    Some(present) => present,
-    None => return Ok(Wrote::Gone),
+  let (first, second) = match (head.get(..head_end), tail.get(..tail_end)) {
+    (Some(first), Some(second)) => (first, second),
+    _ => return Ok(Wrote::Gone),
   };
   let batch = [IoSlice::new(first), IoSlice::new(second)];
 
@@ -1386,10 +1446,7 @@ fn wrote_continued(client: &mut Client, newest: &str, ) -> Result<Wrote, Never> 
 
         Wrote::Retained
       }
-      Err(fault) => match refused(&fault) {
-        Ok(Rejected::NotYet | Rejected::Interrupted) => Wrote::Retained,
-        Ok(Rejected::Gone) => Wrote::Gone,
-      },
+      Err(fault) => return write_failure(&fault),
     },
   )
 }

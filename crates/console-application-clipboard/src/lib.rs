@@ -14,7 +14,7 @@ use console_panel_user_interface::page::{
 };
 use console_waiting::{Outcome, Ready, Schedule, until};
 
-use console_clipboard_client::{self as clipboard, Capture, Preview, Reply, Request};
+use console_clipboard_client::{Capture, Preview, Reply, Request};
 pub use console_clipboard_client::{ClipboardServices, Effect, LocalClipboard};
 
 pub const WHO: &str = "console-clipboard";
@@ -37,9 +37,9 @@ pub fn copy_text<Dependency: ClipboardServices>(
   move |services: &mut Dependency| {
     let text = console_core_bounded_reads::run(
       input,
-      console_core_bounded_reads::text(clipboard::MAX_TEXT_BYTES),
+      console_core_bounded_reads::text(console_clipboard_client::MAX_TEXT_BYTES),
     )?;
-    let answer = clipboard::ask(Request::CopyText(text)).run(services)?;
+    let answer = console_clipboard_client::ask(Request::CopyText(text)).run(services)?;
 
     copied(answer)
   }
@@ -50,7 +50,7 @@ pub fn copy_png<Dependency: ClipboardServices>(
   input: impl std::io::Read,
 ) -> impl Effect<(), std::io::Error, Dependency> {
   move |services: &mut Dependency| {
-    let reply = clipboard::copy_png(input).run(services)?;
+    let reply = console_clipboard_client::copy_png(input).run(services)?;
 
     copied(reply)
   }
@@ -66,7 +66,7 @@ fn copied(reply: Reply) -> std::io::Result<()> {
 }
 
 fn panel_reply(request: Request) -> Result<Option<Reply>, Never> {
-  Ok(match LocalClipboard::run(clipboard::ask(request)) {
+  Ok(match LocalClipboard::run(console_clipboard_client::ask(request)) {
     Ok(reply) => Some(reply),
     Err(fault) => {
       console_core_logging::debug!("clipboard panel request failed: {:?}", fault.kind());

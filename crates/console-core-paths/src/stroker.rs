@@ -2468,7 +2468,7 @@ fn pt_to_line(
 
       distance_to_sqd
     }
-    Err(_) => {
+    Err(_out_of_range) => {
       let Ok(distance_to_sqd) = pt.distance_to_sqd(line_start);
 
       distance_to_sqd

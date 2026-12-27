@@ -129,7 +129,7 @@ mod readings;
 fn wait_for_worker(fd: std::os::fd::BorrowedFd<'_>, failure: &'static str) -> Result<(), Box<dyn std::error::Error>> {
   use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
-  let mut watched = [WatchSource::borrowed(fd, Conditions::READABLE)];
+  let mut watched = [WatchSource::from((fd, Conditions::READABLE))];
   let timeout = console_core_time::Duration::new(2, 0);
 
   match wait_sources(&mut watched, Some(&timeout)) {
@@ -714,20 +714,10 @@ fn turned<'a>(
     Requested::BuiltIn(effect @ (PressEffect::Panel(_) | PressEffect::Action(BarAction::Workspace(_)))) => {
       Some(*effect)
     }
-    _ => None,
+    Requested::BuiltIn(PressEffect::Action(_)) | Requested::Applet(_) => None,
   });
 
-  match requested.as_mut_slice() {
-    [Requested::BuiltIn(PressEffect::Panel(effect @ PanelEffect::RequestResident(_)))] => {
-      let Ok(pending) = start_panel(&mut turning, *effect, 1, services);
-
-      match pending {
-        Some(fallback) => *effect = fallback,
-        None => requested.clear(),
-      }
-    }
-    _ => {}
-  }
+  let Ok(()) = request_resident(&mut requested, &mut turning, services);
 
   let frame = match (
     pressed,
@@ -754,6 +744,26 @@ fn turned<'a>(
   let Ok(()) = refresh_turn(&mut turning, file_events, around, services);
 
   Ok(Step::Again(turning))
+}
+
+fn request_resident(
+  requested: &mut Vec<Requested>,
+  turning: &mut Turning<'_>,
+  services: &mut impl Services,
+) -> Result<(), Never> {
+  match requested.as_mut_slice() {
+    [Requested::BuiltIn(PressEffect::Panel(effect @ PanelEffect::RequestResident(_)))] => {
+      let Ok(pending) = start_panel(turning, *effect, 1, services);
+
+      match pending {
+        Some(fallback) => *effect = fallback,
+        None => requested.clear(),
+      }
+    }
+    _ => {}
+  }
+
+  Ok(())
 }
 
 enum Reservation {
@@ -1068,11 +1078,11 @@ fn refresh_turn(
   let Ok(()) = completed_requests(&mut turning.panel_requests, &mut ended);
   let Ok(mut woke) = waking::take_woken(&mut turning.waking);
 
-  match woke.take(&Woke::Resume) {
-    Some(Woke::Resume) => {
+  match Equality::from(woke.remove(&Woke::Resume)) {
+    Equality::Equal => {
       woke.extend([Woke::Battery, Woke::Network, Woke::Sound, Woke::Bluetooth]);
     }
-    _ => {}
+    Equality::Unequal => {}
   }
 
   turning.settling = woke.first().map_or(Settling::No, |_| Settling::Yes);
@@ -1528,11 +1538,12 @@ fn completed_requests(
   pending: &mut BTreeMap<Panel, UnixStream>,
   ended: &mut Vec<Panel>,
 ) -> Result<(), Never> {
+  use console_operating_system_descriptors::IoCondition;
   let completed = pending.extract_if(.., |panel, stream| {
     match run_shared(unix_stream::read_available(&mut [0]), stream) {
-      Err(fault) => match fault.kind() {
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => false,
-        _ => {
+      Err(fault) => match IoCondition::from(fault.kind()) {
+        IoCondition::WouldBlock | IoCondition::Interrupted => false,
+        IoCondition::Other => {
           console_core_logging::debug!("console-bar: {panel:?} request ended: {fault}");
           true
         }

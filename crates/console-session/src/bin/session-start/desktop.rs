@@ -677,11 +677,12 @@ fn observe(
   switch: Option<&Switch>,
 ) -> Result<SessionEnd, Failure> {
   let exited = LocalSignals::run(child.exit_descriptor())?;
-  let signal = WatchSource::borrowed(stop, Conditions::READABLE);
-  let exit = WatchSource::new(&exited, Conditions::READABLE);
+  let signal = WatchSource::from((stop, Conditions::READABLE));
+  let exit = WatchSource::from((&exited, Conditions::READABLE));
   let mut watching = vec![signal, exit];
 
-  watching.extend(switch.map(|request| WatchSource::new(&request.listener, Conditions::READABLE)));
+  watching
+    .extend(switch.map(|request| WatchSource::from((&request.listener, Conditions::READABLE))));
 
   iterate((watching, child), |(mut descriptors, process)| {
     let heard = match wait(&mut descriptors) {
@@ -846,7 +847,9 @@ enum Ready {
 }
 
 fn ready_event(watching: &[WatchSource<'_>]) -> io::Result<Ready> {
-  let mut ready = watching.iter().map(|event| !event.observed().is_empty());
+  let mut ready = watching
+    .iter()
+    .map(|event| event.observed != Conditions::EMPTY);
 
   match (ready.next(), ready.next(), ready.next()) {
     (Some(true), _, _) => Ok(Ready::Logout),

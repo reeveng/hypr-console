@@ -185,14 +185,11 @@ fn named_color<'a>(
     (false, Some(value)) => value,
     (true, Some(_)) | (true, None) | (false, None) => return Ok(None),
   };
-  let past_line = match rest.strip_prefix(line) {
-    Some(past_line) => past_line,
-    None => return Ok(None),
-  };
+  let past_line = rest.strip_prefix(line);
 
   let Ok(color) = assigned_color(value);
 
-  Ok(color.map(|code| (code, past_line)))
+  Ok(color.zip(past_line))
 }
 
 fn assigned_color(value: &str) -> Result<Option<String>, Never> {
@@ -393,14 +390,10 @@ fn closed_name(named: &str) -> Result<Option<(String, char, &str)>, Never> {
   }
 
   let mut chars = tail.trim_start().chars();
-  let closed = match chars.next() {
-    Some(closed) => closed,
-    None => return Ok(None),
-  };
 
-  Ok(match closed {
-    ',' | ')' => Some((format!("--{run}"), closed, chars.as_str())),
-    _ => None,
+  Ok(match chars.next() {
+    Some(closed @ (',' | ')')) => Some((format!("--{run}"), closed, chars.as_str())),
+    Some(_) | None => None,
   })
 }
 

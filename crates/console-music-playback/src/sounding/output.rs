@@ -30,6 +30,7 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Output {
   type State = Self;
   type Input = ();

@@ -284,8 +284,7 @@ fn way_out(effect: &Effect) -> Result<Vec<console_program_contract::Effect<Never
     Effect::Dispatch(_)
     | Effect::Frame(_)
     | Effect::Tell(_)
-    | Effect::Using(_)
-    | Effect::Reconnected(_) => Vec::new(),
+    | Effect::Input(_) => Vec::new(),
   })
 }
 

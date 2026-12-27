@@ -106,7 +106,7 @@
 //! line drawn on top of it.
 
 use console_core_time::ElapsedTime;
-use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
@@ -202,7 +202,12 @@ pub fn reached(reaching: Reaching) -> Result<Reached, Never> {
 }
 
 pub fn percent_of(permille: u16) -> Result<u16, Never> {
-  console_terminal_progress::percent(f64::from(permille) / f64::from(WHOLE))
+  let Ok(level) = Percent::ratio_floor_or_zero(Portion {
+    used: u64::from(permille),
+    total: u64::from(WHOLE),
+  });
+  let Ok(value) = level.get();
+  Ok(u16::from(value))
 }
 
 pub const BETWEEN: Duration = Duration::from_millis(200);
@@ -630,7 +635,11 @@ mod tests {
 
   #[test]
   fn the_bar_is_drawn_in_percent_though_the_run_is_counted_in_thousandths() {
-    assert_eq!(percent_of(0), Ok(0));
+    for permille in 0..=WHOLE {
+      assert_eq!(percent_of(permille), Ok(permille.div_euclid(10)));
+    }
+
+    assert_eq!(percent_of(u16::MAX), Ok(console_terminal_progress::WHOLE));
     assert_eq!(percent_of(WHOLE.div_euclid(2)), Ok(50));
     assert_eq!(percent_of(WHOLE.div_euclid(10)), Ok(10));
     assert_eq!(percent_of(WHOLE), Ok(console_terminal_progress::WHOLE));

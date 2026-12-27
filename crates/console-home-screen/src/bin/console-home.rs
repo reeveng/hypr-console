@@ -687,7 +687,7 @@ impl Screen {
     services: &mut impl Services,
   ) -> Result<(), Never> {
     let here = self.here;
-    let there = self.name_at(here)?;
+    let Ok(there) = self.name_at(here);
 
     self.content_revision = self.content_revision.wrapping_add(1);
     self.home.remove(from)?;
@@ -2048,7 +2048,7 @@ fn ready(
 ) -> Result<Vec<u32>, Never> {
   let mut watch: Vec<WatchSource<'_>> = watching
     .iter()
-    .map(|fd| WatchSource::borrowed(*fd, Conditions::READABLE))
+    .map(|fd| WatchSource::from((*fd, Conditions::READABLE)))
     .collect();
   let woke = descriptor_wait::wait(&mut watch, Some(Duration::ZERO)).run(polling);
 
@@ -2065,7 +2065,7 @@ fn ready(
     watch
       .iter()
       .enumerate()
-      .reject(|(_, fd)| !fd.observed().intersects(Conditions::READABLE | Conditions::CLOSED))
+      .reject(|(_, fd)| fd.observed & (Conditions::READABLE | Conditions::CLOSED) == Conditions::EMPTY)
       .map(|(which, _)| {
         let Ok(which_2) = fitted(which);
 

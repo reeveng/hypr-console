@@ -1467,17 +1467,12 @@ where
         let mut copy = Self::new(self.options);
         copy.set_graph(self.graph_label.clone());
 
-        for node_ix in self.node_indices_in_object_key_order() {
-            let node = self.nodes[node_ix]
-                .as_ref()
-                .expect("the node order contains only live nodes");
+        let retained = self.node_indices_in_object_key_order()
+            .map(|index| self.nodes[index].as_ref().expect("the node order contains only live nodes"))
+            .reject(move |node| reject(&node.id));
 
-            match reject(&node.id) {
-                true => {}
-                false => {
-                    copy.set_node(node.id.clone(), node.label.clone());
-                }
-            }
+        for node in retained {
+            copy.set_node(node.id.clone(), node.label.clone());
         }
 
         for edge in self.edges.iter().flat_map(|e| e.as_ref()) {

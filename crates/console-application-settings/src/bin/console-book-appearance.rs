@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use console_panel_user_interface::reading::appearance::{self, ColorRole, Paint, TextSize, Typeface};
 use console_application_settings_books::Books;
 use console_application_settings_controls::Linux;
-use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_color::{Hue, Oklch};
 use console_core_never::Never;
 use console_core_words::Words;
@@ -67,23 +67,37 @@ fn main() -> ExitCode {
 }
 
 fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
-  let Ok(operands) = line.operands();
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
 
-  match asked {
-    Asked::Get => line.exactly([]).map(|[]| Request::Get),
-    Asked::Typeface => {
-      let [value] = line.exactly(["FACE"])?;
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::Get, |line| line.exactly([]).map(|[]| Request::Get)),
+  (Asked::Typeface, |line| {
+    let [value] = line.exactly(["FACE"])?;
 
-      line.validate(face(value)).map(Request::Typeface)
-    }
-    Asked::Size => {
-      let [value] = line.exactly(["POINTS"])?;
+    line.validate(face(value)).map(Request::Typeface)
+  }),
+  (Asked::Size, |line| {
+    let [value] = line.exactly(["POINTS"])?;
 
-      line.validate(points(value)).map(Request::Size)
-    }
-    Asked::Color => line.validate(color(operands)),
+    line.validate(points(value)).map(Request::Size)
+  }),
+  (Asked::Color, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(color(operands))
+  }),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 

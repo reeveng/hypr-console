@@ -103,6 +103,10 @@ impl Login {
       None => {}
     }
 
+    self.session_signal(message)
+  }
+
+  fn session_signal(&self, message: &Message) -> core::result::Result<Option<Request>, Never> {
     Ok(
       match (
         message.kind,

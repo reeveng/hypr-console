@@ -313,6 +313,64 @@ fn overview_resizes_a_named_tile_in_either_axis_without_changing_focus() -> Resu
 }
 
 #[test]
+fn horizontal_moves_leave_a_stack_and_stop_at_the_outer_column() -> Result<()> {
+  let mut server = Server::borderless(None)?;
+  let mut desktop = ConsoleClient {
+    at: server.display.with_extension("control"),
+    places: LocalPlaces,
+  };
+  let (mut app, _first) = Client::with_window(&server, "first")?;
+  let _second = app.window("second")?;
+  let _third = app.window("third")?;
+  check_column_moves(&server, &mut desktop)?;
+  server.stop()
+}
+
+fn check_column_moves(server: &Server, desktop: &mut ConsoleClient) -> Result<()> {
+  use console_compositor::{Action, DispatchResult, TileChange, TileColumn, TileEdge};
+
+  let shift = |column| TileChange::Place {
+    column,
+    edge: TileEdge::Beside,
+  };
+  let right = shift(TileColumn::Right);
+  let left = shift(TileColumn::Left);
+  let above = TileChange::Place {
+    column: TileColumn::Left,
+    edge: TileEdge::Above,
+  };
+  let separated = [
+    ("first", 0, 0, 400, 480),
+    ("second", 400, 0, 200, 480),
+    ("third", 600, 0, 200, 480),
+  ];
+  let stacked = [
+    ("first", 0, 0, 400, 480),
+    ("second", 400, 240, 400, 240),
+    ("third", 400, 0, 400, 240),
+  ];
+  let swapped = [
+    ("first", 400, 0, 400, 240),
+    ("second", 400, 240, 400, 240),
+    ("third", 0, 0, 400, 480),
+  ];
+
+  for (change, expected) in [
+    (right, separated),
+    (right, separated),
+    (above, stacked),
+    (left, swapped),
+    (left, swapped),
+  ] {
+    let outcome = Action::Tile(change).dispatch().run(desktop)?;
+    assert_eq!(outcome, DispatchResult::Success);
+    server.tiles(&expected)?;
+  }
+
+  Ok(())
+}
+
+#[test]
 fn overview_validates_the_stack_before_reinserting_its_windows() -> Result<()> {
   use console_compositor::{
     ActiveWindow, DispatchResult, Operation, RequestedDirection, Script, ask,
@@ -516,13 +574,17 @@ fn pins_follow_regular_workspaces_until_the_window_is_tiled() -> Result<()> {
     address: &first.address,
     change,
   };
-  let pin = change(WindowChange::TogglePinned);
+  let pin = change(WindowChange::Toggle(
+    console_compositor::WindowToggle::Pinned,
+  ));
 
   let pin_run = pin.apply().run(&mut desktop)?;
   assert!(matches!(pin_run, DispatchResult::Failure(_)));
 
   for action in [
-    change(WindowChange::ToggleFloating),
+    change(WindowChange::Toggle(
+      console_compositor::WindowToggle::Floating,
+    )),
     pin,
     Operation::FocusWorkspace("2"),
   ] {
@@ -534,7 +596,7 @@ fn pins_follow_regular_workspaces_until_the_window_is_tiled() -> Result<()> {
   let pinned = all.first().ok_or("missing pin")?;
   assert_eq!((pinned.workspace, pinned.pinned), (2, Pinned::Yes));
   assert_eq!(all.len(), 1);
-  let apply_run = change(WindowChange::ToggleFloating)
+  let apply_run = change(WindowChange::Toggle(console_compositor::WindowToggle::Floating))
     .apply()
     .run(&mut desktop)?;
   assert_eq!(apply_run, DispatchResult::Success);

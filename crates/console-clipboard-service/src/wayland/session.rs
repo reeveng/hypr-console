@@ -29,6 +29,7 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Watcher {
   type Input = ();
   type State = Session;

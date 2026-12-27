@@ -95,6 +95,7 @@ pub type Effect = SurfaceEffect<Configure>;
 
 pub struct Toplevel;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Toplevel {
   type Input = ();
   type State = Phase;

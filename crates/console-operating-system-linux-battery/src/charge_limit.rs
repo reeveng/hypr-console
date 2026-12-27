@@ -12,7 +12,7 @@ use console_core_never::Never;
 use crate::Effect;
 use crate::power::{Supply, supply_at};
 
-use console_battery::charge_limit::percent;
+use console_battery::charge_limit::{self, percent};
 use console_operating_system_battery::charge_limit::Limit;
 
 const END: &str = "charge_control_end_threshold";
@@ -91,15 +91,13 @@ fn write_limit(
   value: u8,
   files: &mut impl ThresholdFiles,
 ) -> io::Result<()> {
-  match value {
-    0 | 101..=u8::MAX => {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Charge limit must be from 1 to 100 percent",
-      ));
-    }
-    1..=100 => {}
-  }
+  let Ok(limit) = charge_limit::checked(value);
+  let validated = limit.ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidInput,
+      "Charge limit must be from 1 to 100 percent",
+    )
+  })?;
 
   let supplies = filesystem::read_directory(root).run(files)?;
   let candidate = match supplies
@@ -120,7 +118,7 @@ fn write_limit(
     )
   })?;
 
-  files.write_threshold(&path, value)
+  files.write_threshold(&path, validated)
 }
 
 pub(super) trait ThresholdFiles: FileSystem {

@@ -32,7 +32,7 @@
 //! backlight costs no one anything, and one panel here goes dark at full.
 
 use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  Percent, Portion, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 pub use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
+use console_core_number_conversion::fitted;
 use console_core_places::Locations;
 
 pub const UNDER: &str = "/sys/class/backlight";
@@ -205,26 +206,21 @@ impl Panel {
     Ok(now.within_limits_multiply(PARTS).within_limits_divide(self.top.max(1)))
   }
 
-  pub fn as_points(&self, now: i64) -> Result<i64, Never> {
+  pub fn as_points(&self, now: i64) -> Result<Percent, Never> {
     let Ok(ceiling) = self.ceiling();
     let Ok(floor) = self.floor();
-
-    Ok(
-      now
-        .within_limits_subtract(floor)
-        .within_limits_multiply(100)
-        .within_limits_divide(ceiling.within_limits_subtract(floor).max(1))
-        .clamp(0, 100),
-    )
+    let Ok(used) = fitted::<i64, u64>(now.within_limits_subtract(floor));
+    let Ok(total) = fitted::<i64, u64>(ceiling.within_limits_subtract(floor).max(1));
+    Percent::ratio_floor_or_zero(Portion { used, total })
   }
 
-  pub fn from_points(&self, points: i64) -> Result<i64, Never> {
+  pub fn from_points(&self, points: Percent) -> Result<i64, Never> {
     let Ok(ceiling) = self.ceiling();
     let Ok(floor) = self.floor();
     let span = ceiling.within_limits_subtract(floor).max(1);
-    let clamped = points.clamp(0, 100);
-
-    Ok(floor.within_limits_add(clamped.within_limits_multiply(span).within_limits_divide(100)))
+    let Ok(offset) = points.scale_floor(span.unsigned_abs());
+    let Ok(level) = fitted::<u64, i64>(offset);
+    Ok(floor.within_limits_add(level))
   }
 
   pub fn undimming(&self, now: i64, was: Was) -> Result<Option<i64>, Never> {
@@ -338,7 +334,7 @@ pub fn here<Dependency: FileSystem>() -> impl Effect<Option<Panel>, Never, Depen
   find_panel(Path::new(UNDER))
 }
 
-pub fn brightness_label(points: i64) -> Result<String, Never> {
+pub fn brightness_label(points: Percent) -> Result<String, Never> {
   Ok(format!("Brightness {points}%"))
 }
 
@@ -392,7 +388,7 @@ mod tests {
     );
     assert_eq!(
       panel.as_points(130),
-      Ok(49),
+      Percent::clamped(49),
       "half way up, in points of a hundred"
     );
   }
@@ -436,20 +432,21 @@ mod tests {
     let Ok(top) = panel.ceiling();
     let Ok(bottom) = panel.floor();
 
-    assert_eq!(panel.as_points(top), Ok(100));
-    assert_eq!(panel.as_points(bottom), Ok(0));
+    let Ok(half) = Percent::clamped(50);
+    assert_eq!(panel.as_points(top), Ok(Percent::FULL));
+    assert_eq!(panel.as_points(bottom), Ok(Percent::ZERO));
     assert_eq!(
       panel.as_points(top.within_limits_add(bottom).within_limits_divide(2)),
-      Ok(50)
+      Ok(half)
     );
-    assert_eq!(panel.from_points(0), Ok(bottom));
-    assert_eq!(panel.from_points(100), Ok(top));
+    assert_eq!(panel.from_points(Percent::ZERO), Ok(bottom));
+    assert_eq!(panel.from_points(Percent::FULL), Ok(top));
     assert_eq!(
       panel.as_points({
-        let Ok(level) = panel.from_points(50);
+        let Ok(level) = panel.from_points(half);
         level
       }),
-      Ok(50)
+      Ok(half)
     );
   }
 
@@ -457,8 +454,8 @@ mod tests {
   fn a_reading_from_outside_the_range_is_still_a_bar_that_can_be_drawn() {
     let Ok(panel) = this_device();
 
-    assert_eq!(panel.as_points(65535), Ok(100));
-    assert_eq!(panel.as_points(0), Ok(0));
+    assert_eq!(panel.as_points(65535), Ok(Percent::FULL));
+    assert_eq!(panel.as_points(0), Ok(Percent::ZERO));
   }
 
   #[test]

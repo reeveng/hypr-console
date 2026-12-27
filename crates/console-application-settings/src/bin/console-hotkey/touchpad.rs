@@ -88,18 +88,25 @@ fn read_field<'de, T: Deserialize<'de>, M: MapAccess<'de>>(
     None => return finish(name, value.take()),
   };
 
+  decode_field(name, fields, value, key)
+}
+
+fn decode_field<'de, T: Deserialize<'de>, M: MapAccess<'de>>(
+  name: &'static str,
+  fields: &mut M,
+  value: &mut Option<T>,
+  key: String,
+) -> Result<Read<T>, M::Error> {
   match (key == name, value.as_ref()) {
     (true, None) => {
       let decoded = fields.next_value()?;
       *value = Some(decoded);
-
       Ok(Read::More)
     }
+
     (true, Some(_)) => Err(M::Error::duplicate_field(name)),
     (false, _) => {
-      let _extension = fields.next_value::<IgnoredAny>()?;
-
-      Ok(Read::More)
+      fields.next_value::<IgnoredAny>().map(|_extension| Read::More)
     }
   }
 }

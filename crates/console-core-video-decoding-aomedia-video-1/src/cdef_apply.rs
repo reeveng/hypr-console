@@ -754,6 +754,7 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
       };
 
       let Ok(left_edge) = row.edges.availability(CdefEdgeFlags::HAVE_LEFT);
+
       match (left_planes, left_edge) {
         (
           BackupPlanes::Luma | BackupPlanes::Chroma | BackupPlanes::Both,
@@ -765,6 +766,7 @@ fn filter_cdef_row<BD: BitDepth>(row: CdefFilterRow<'_, '_, BD>) -> Rav1dResult 
       }
 
       let Ok(right_edge) = row.edges.availability(CdefEdgeFlags::HAVE_RIGHT);
+
       match right_edge {
         EdgeAvailability::Present => {
           let Ok(()) = backup2x8::<BD>(right, &current_pictures, 8, row.layout, preset.planes);

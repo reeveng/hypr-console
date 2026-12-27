@@ -168,12 +168,14 @@ impl Native {
     };
     let (terminal, stdin, stop, hotplug, input) = self.ready(sources, timeout, polling)?;
 
-    match PollEvent::from(stop.contains(Conditions::READABLE)) {
+    match PollEvent::from(stop & Conditions::READABLE == Conditions::READABLE) {
       PollEvent::Ready => return Ok(Command::Stop),
       PollEvent::Idle => {}
     }
 
-    match PollEvent::from(terminal.intersects(Conditions::PRIORITY | Conditions::FAILED)) {
+    match PollEvent::from(
+      terminal & (Conditions::PRIORITY | Conditions::FAILED) != Conditions::EMPTY,
+    ) {
       PollEvent::Ready => {
         let activity = self.terminal.activity()?;
 
@@ -185,12 +187,15 @@ impl Native {
       PollEvent::Idle => {}
     }
 
-    match PollEvent::from(stdin.intersects(Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)) {
+    match PollEvent::from(
+      stdin & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)
+        != Conditions::EMPTY,
+    ) {
       PollEvent::Ready => return Ok(Command::Stop),
       PollEvent::Idle => {}
     }
 
-    match PollEvent::from(stdin.contains(Conditions::READABLE)) {
+    match PollEvent::from(stdin & Conditions::READABLE == Conditions::READABLE) {
       PollEvent::Ready => {
         self.terminal.discard_input()?;
       }
@@ -219,17 +224,17 @@ impl Native {
   ) -> io::Result<(Conditions, Conditions, Conditions, Conditions, Vec<Conditions>)> {
     let Ok(terminal_input) = self.terminal.input();
     let mut watched = vec![
-      WatchSource::borrowed(self.terminal.as_fd(), Conditions::PRIORITY),
-      WatchSource::borrowed(terminal_input, Conditions::READABLE),
-      WatchSource::borrowed(self.stop.as_fd(), Conditions::READABLE),
-      WatchSource::borrowed(self.input.watch.as_fd(), Conditions::READABLE),
+      WatchSource::from((self.terminal.as_fd(), Conditions::PRIORITY)),
+      WatchSource::from((terminal_input, Conditions::READABLE)),
+      WatchSource::from((self.stop.as_fd(), Conditions::READABLE)),
+      WatchSource::from((self.input.watch.as_fd(), Conditions::READABLE)),
     ];
     let Ok(watch_nodes) = self.input.watch_nodes();
     watched.extend(watch_nodes);
     watched.extend(
       sources
         .iter()
-        .map(|fd| WatchSource::borrowed(*fd, Conditions::READABLE)),
+        .map(|fd| WatchSource::from((*fd, Conditions::READABLE))),
     );
 
     let _wake = descriptor_wait::wait(&mut watched, timeout).run(polling)?;
@@ -241,10 +246,10 @@ impl Native {
     let Ok(input) = self.input.events(devices);
 
     Ok((
-      terminal.observed(),
-      stdin.observed(),
-      stop.observed(),
-      change.observed(),
+      terminal.observed,
+      stdin.observed,
+      stop.observed,
+      change.observed,
       input,
     ))
   }
@@ -417,8 +422,13 @@ impl Inputs {
 
   #[cfg(feature = "kms")]
   #[must_use]
-  pub fn watch_changes(&self) -> core::result::Result<WatchSource<'_>, console_core_never::Never> {
-    Ok(WatchSource::borrowed(self.watch.as_fd(), Conditions::READABLE))
+  pub fn watch_changes(
+    &self,
+  ) -> core::result::Result<WatchSource<'_>, console_core_never::Never> {
+    Ok(WatchSource::from((
+      self.watch.as_fd(),
+      Conditions::READABLE,
+    )))
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
@@ -429,7 +439,7 @@ impl Inputs {
       self
         .nodes
         .iter()
-        .map(|dev| WatchSource::borrowed(dev.as_fd(), Conditions::READABLE)),
+        .map(|dev| WatchSource::from((dev.as_fd(), Conditions::READABLE))),
     )
   }
 
@@ -442,7 +452,7 @@ impl Inputs {
       descriptors
         .iter()
         .take(self.nodes.len())
-        .map(WatchSource::observed)
+        .map(|source| source.observed)
         .collect(),
     )
   }

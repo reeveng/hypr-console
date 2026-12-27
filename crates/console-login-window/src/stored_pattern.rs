@@ -195,13 +195,13 @@ pub fn stored<Dependency: Reader>(
 fn read(home: &Path, files: &mut impl Reader) -> Result<StoredPattern, PatternStoreError> {
   let Ok(path) = at(home);
 
-  use console_operating_system_files::transactions::{PathFailure, path_failure};
+  use console_operating_system_files::transactions::PathFailure;
 
   let bytes = match read_prefix(&path, MAX_HASH_FILE.within_limits_add(1)).run(files) {
     Ok(bytes) => bytes,
-    Err(why) => match path_failure(&why) {
+    Err(why) => match PathFailure::from(&why) {
       PathFailure::Missing => return Ok(StoredPattern::Absent),
-      PathFailure::NotAFile => {
+      PathFailure::NotAFile | PathFailure::SymlinkLoop => {
         return Err(PatternStoreError::NotAFile(path));
       }
       PathFailure::Other => return Err(PatternStoreError::Reading(path, why)),

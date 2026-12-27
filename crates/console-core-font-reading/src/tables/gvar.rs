@@ -196,7 +196,7 @@ impl<'a> Gvar<'a> {
     };
 
     for (tuple, scalar) in var_data.active_tuples_at(coords) {
-      for tuple_delta in tuple.deltas() {
+      'deltas: for tuple_delta in tuple.deltas() {
         let ix = {
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u64>(tuple_delta.position);
@@ -214,7 +214,7 @@ impl<'a> Gvar<'a> {
               .ok_or(ReadError::OutOfBounds)?;
             *delta += tuple_delta.apply_scalar(scalar);
           }
-          Err(_) => {}
+          Err(_out_of_range) => continue 'deltas,
         }
       }
     }

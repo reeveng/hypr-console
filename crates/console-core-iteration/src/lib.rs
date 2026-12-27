@@ -42,7 +42,6 @@ use core::ops::ControlFlow;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll};
 
-/// Shared result for collection APIs that report whether they hold any elements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Emptiness {
   Empty,
@@ -65,7 +64,6 @@ impl Emptiness {
   }
 }
 
-// Preserve the conversion for callers whose collection exposes only a predicate.
 impl From<bool> for Emptiness {
   fn from(empty: bool) -> Self {
     match empty {

@@ -20,7 +20,6 @@ pub enum SleepSignal {
   Resumed,
 }
 
-/// The bus filters the sender through the subscription rule.
 pub fn sleep_signal(message: &Message) -> Result<Option<SleepSignal>, Never> {
   Ok(
     match (

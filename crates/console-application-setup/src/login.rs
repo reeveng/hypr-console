@@ -12,97 +12,131 @@ const SUPPORT: [&str; 4] = [
 const MARK: &str = "# Console login selected by console-setup\n";
 type Files = Vec<(&'static str, Entry)>;
 
+#[derive(Clone, Copy)]
+enum Phase {
+  Preview,
+  Install,
+}
+
+impl Phase {
+  fn verify(self, path: &Path) -> Result<()> {
+    match self {
+      Self::Preview => Ok(()),
+      Self::Install => trusted(path),
+    }
+  }
+}
+
 pub(super) fn manager() -> Result<String> {
-  let path = Path::new("/etc").join(DM);
-  match current(&path)? {
+  let item = current(&Path::new("/etc").join(DM))?;
+
+  match item {
     Entry::Link(target) => Ok(
       target
         .file_stem()
         .and_then(|name| name.to_str())
-        .map_or_else(|| "unknown".into(), str::to_owned),
+        .map_or_else(|| String::from("unknown"), str::to_owned),
     ),
-    Entry::Data(bytes)
-      if std::str::from_utf8(&bytes)?.contains("ExecStart=/usr/local/bin/login-window ") =>
-    {
-      Ok("Console".into())
+    Entry::Data(bytes) => {
+      let unit = std::str::from_utf8(&bytes)?;
+      Ok(String::from(
+        unit
+          .lines()
+          .find(|line| line.starts_with("ExecStart=/usr/local/bin/login-window "))
+          .map_or("unknown", |_| "Console"),
+      ))
     }
-    _ => Ok("unknown".into()),
+    Entry::Absent => Ok(String::from("unknown")),
   }
 }
 
-fn render(user: &Account, admin: bool) -> Result<Files> {
-  let mut files = Vec::new();
-  for rel in SUPPORT.into_iter().chain([DM]) {
-    let source = user.release.join("files/etc").join(rel);
-    match admin {
-      true => trusted(&source)?,
-      false => {}
-    }
-    let mut body = text(source)?.replace("@user@", &user.name);
-    match rel.ends_with(".service") {
-      true => {
-        body = body
-          .split_inclusive('\n')
-          .reject(|line| {
-            line.starts_with('#')
-              || line.starts_with("Wants=console-boot-")
-              || line.starts_with("ExecStartPre=-/usr/bin/bootctl ")
-              || line
-                .starts_with("ExecStartPre=-/usr/local/bin/console boot-failed-on-ordinary-root")
-          })
-          .collect();
-        require(
-          !["bootctl", "console-boot-", "/console boot-"]
-            .iter()
-            .any(|key| body.contains(key)),
-          "Review changed boot hooks",
-        )?;
-      }
-      false => {}
-    }
-    match rel {
-      DM => {
-        let launch = format!("ExecStart=/usr/local/bin/login-window {}", user.name);
-        let original = format!("{launch} --autologin");
-        require(
-          body.lines().reject(|line| *line != original).count() == 1
-            && body
-              .lines()
-              .any(|line| line == "OnFailure=console-recovery.service"),
-          "Review login unit",
-        )?;
-        body = format!("{MARK}{}", body.replace(&original, &launch));
-      }
-      _ => {}
-    }
-    require(!body.contains("@user@"), "Unresolved desktop user")?;
-    files.push((rel, body.into()));
-  }
-  Ok(files)
+fn service(body: &str) -> Result<String> {
+  let cleaned: String = body
+    .split_inclusive('\n')
+    .reject(|line| {
+      line.starts_with('#')
+        || line.starts_with("Wants=console-boot-")
+        || line.starts_with("ExecStartPre=-/usr/bin/bootctl ")
+        || line.starts_with("ExecStartPre=-/usr/local/bin/console boot-failed-on-ordinary-root")
+    })
+    .collect();
+  (!["bootctl", "console-boot-", "/console boot-"]
+    .iter()
+    .any(|key| cleaned.contains(key)))
+  .require("Review changed boot hooks")?;
+  Ok(cleaned)
 }
 
-fn console_session(entry: &str, config: &Path) -> bool {
-  let command = format!(
+fn login_unit(user: &Account, body: &str) -> Result<String> {
+  let launch = format!("ExecStart=/usr/local/bin/login-window {}", user.name);
+  let original = format!("{launch} --autologin");
+  let mut commands = body.lines().reject(|line| !line.starts_with("ExecStart="));
+  ((commands.next(), commands.next()) == (Some(original.as_str()), None))
+    .require("Review login command")?;
+  body
+    .lines()
+    .any(|line| line == "OnFailure=console-recovery.service")
+    .require("Review login recovery")?;
+  Ok(format!("{MARK}{}", body.replace(&original, &launch)))
+}
+
+fn template(user: &Account, phase: Phase, rel: &str) -> Result<Entry> {
+  let source = under(&user.release.join("files/etc"), rel)?;
+  phase.verify(&source)?;
+  let raw = text(source)?;
+  let body = raw.replace("@user@", &user.name);
+  (!body.contains("@user@")).require("Unresolved desktop user")?;
+  contents_for(user, rel, body).map(Entry::from)
+}
+
+fn contents_for(user: &Account, rel: &str, body: String) -> Result<String> {
+  match rel {
+    DM => {
+      let unit = service(&body)?;
+      login_unit(user, &unit)
+    }
+    "systemd/system/console-recovery.service" => service(&body),
+    _ => Ok(body),
+  }
+}
+
+fn render(user: &Account, phase: Phase) -> Result<Files> {
+  SUPPORT
+    .into_iter()
+    .chain([DM])
+    .map(|rel| template(user, phase, rel).map(|item| (rel, item)))
+    .collect()
+}
+
+fn console_session(entry: &str, config: &Path) -> Result<()> {
+  let expected = format!(
     "/usr/local/bin/session-start --desktop {}",
     config.display()
   );
-  let mut commands = entry.lines().filter_map(|line| line.strip_prefix("Exec="));
-  matches!(
-    (commands.next(), commands.next()),
-    (Some(value), None)
-      if value == command || value.strip_suffix(" --native-kms /dev/dri/card0") == Some(&command)
-  )
+  let mut commands = entry.lines().reject(|line| !line.starts_with("Exec="));
+  let launch = commands.next().ok_or("Missing session entry")?;
+  commands
+    .next()
+    .is_none()
+    .require("Multiple session entries")?;
+  let command = launch
+    .strip_prefix("Exec=")
+    .ok_or("Missing session command")?;
+  (command == expected
+    || command.strip_suffix(" --native-kms /dev/dri/card0") == Some(expected.as_str()))
+  .require("Review Console Wayland entry")
 }
 
-fn check(user: &Account, admin: bool) -> Result<()> {
-  let etc = Path::new("/etc");
-  require(!menu::handheld(), "Use the handheld login profile")?;
-  require(
-    current(&etc.join(DM))? == Entry::Link(SDDM.into()) && file(Path::new(SDDM)),
-    "Expected the original SDDM link",
-  )?;
-  let config = user.config().join("hypr/hyprland.lua");
-  require(file(&config), "Missing Console configuration")?;
+fn original_manager(etc: &Path) -> Result<()> {
+  let Ok(device) = menu::platform();
+  (device == menu::Platform::Desktop).require("Use the handheld login profile")?;
+  let installed = current(&etc.join(DM))?;
+  let Ok(vendor) = file(Path::new(SDDM));
+  (installed == Entry::Link(PathBuf::from(SDDM)) && vendor == Presence::Present)
+    .require("Expected the original SDDM link")
+}
+
+fn programs(phase: Phase) -> Result<()> {
   for name in [
     "login-window",
     "login-greeter",
@@ -112,91 +146,124 @@ fn check(user: &Account, admin: bool) -> Result<()> {
     "console-compositor",
     "lock-screen",
   ] {
-    let path = Path::new("/usr/local/bin").join(name);
-    let meta = LocalFiles::run(fs::metadata(&path))?;
-    require(
-      meta.is_file() && meta.mode() & 0o111 != 0,
-      format!("Check {name}"),
-    )?;
-    match admin {
-      true => trusted(&path)?,
-      false => {}
-    }
+    let path = under(Path::new("/usr/local/bin"), name)?;
+    executable(&path)?;
+    phase.verify(&path)?;
   }
+
+  Ok(())
+}
+
+fn executable(path: &Path) -> Result<()> {
+  let meta = LocalFiles::run(filesystem::metadata(path))?;
+  (meta.is_file() && meta.mode() & 0o111 != 0).require(format!("Check {}", path.display()))
+}
+
+fn check_files(etc: &Path) -> Result<()> {
   for name in [
     "pam.d/system-local-login",
     "console-auth/console-fingerprint",
     "systemd/user/console.target",
   ] {
-    require(file(&etc.join(name)), format!("Missing {name}"))?;
+    let path = under(etc, name)?;
+    let Ok(found) = file(&path);
+    (found == Presence::Present).require(format!("Missing {name}"))?;
   }
-  let entry = Path::new("/usr/share/wayland-sessions/console.desktop");
-  require(
-    console_session(&text(entry)?, &config),
-    "Review Console Wayland entry",
-  )?;
-  let choice = optional(etc.join("plasmalogin.conf.d/zz-steamos-autologin.conf"))?;
-  let Ok(session) = ini::field(&choice, ini::Under("Autologin"), ini::Key("Session"));
-  require(
-    matches!(session, None | Some("console" | "console.desktop")),
-    "Another session is selected",
-  )?;
-  for name in SUPPORT {
-    require(
-      existing(&etc.join(name))?.is_none(),
-      format!("Existing {name} needs review"),
-    )?;
-  }
-  match admin {
-    false => Ok(()),
-    true => {
-      trusted(entry)?;
-      for name in SUPPORT.into_iter().chain([DM]) {
-        trusted(parent(&etc.join(name))?)?;
-      }
-      require(
-        paths(Path::new("/dev/dri"))?.iter().any(|p| {
-          p.file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_prefix("card"))
-            .is_some_and(|s| s.parse::<u32>().is_ok())
-        }) && existing(Path::new("/dev/tty1"))?.is_some(),
-        "Missing graphics card or tty1",
-      )?;
-      require(
-        output(program(Program::Systemctl).arg("get-default"))? == "graphical.target",
-        "Check boot target",
-      )?;
-      require(
-        existing(Path::new(SAVED))?.is_none(),
-        "Previous login backup exists. Restore first.",
-      )?;
-      let pattern = LocalFiles::run(fs::link_metadata(user.config().join(PATTERN)))?;
-      require(
-        pattern.is_file()
-          && pattern.uid() == user.uid
-          && pattern.mode() & 0o077 == 0
-          && (1..=384).contains(&pattern.len()),
-        "Save a private login pattern first",
-      )
-    }
-  }
+
+  Ok(())
 }
 
-pub(super) fn preview(user: &Account) -> Result<()> {
-  match manager()?.as_str() {
-    "Console" => {
-      println!("Console login already configured.");
-      return Ok(());
-    }
-    _ => check(user, false)?,
+fn check_session(user: &Account, phase: Phase) -> Result<()> {
+  let config = user.config.join("hypr/hyprland.lua");
+  let Ok(present) = file(&config);
+  (present == Presence::Present).require("Missing Console configuration")?;
+  let entry = Path::new("/usr/share/wayland-sessions/console.desktop");
+  phase.verify(entry)?;
+  let desktop = text(entry)?;
+  console_session(&desktop, &config)
+}
+
+fn autologin(etc: &Path) -> Result<()> {
+  let choice = optional(etc.join("plasmalogin.conf.d/zz-steamos-autologin.conf"))?;
+  let Ok(session) = console_core_initialization_files::field(
+    &choice,
+    console_core_initialization_files::Under("Autologin"),
+    console_core_initialization_files::Key("Session"),
+  );
+  matches!(session, None | Some("console" | "console.desktop"))
+    .require("Another session is selected")
+}
+
+fn support_files(etc: &Path) -> Result<()> {
+  for name in SUPPORT {
+    let path = under(etc, name)?;
+    let entry = existing(&path)?;
+    entry
+      .is_none()
+      .require(format!("Existing {name} needs review"))?;
   }
-  for (rel, _) in render(user, false)? {
-    println!("Will install /etc/{rel}");
+
+  Ok(())
+}
+
+fn verify_folders(etc: &Path) -> Result<()> {
+  for name in SUPPORT.into_iter().chain([DM]) {
+    let path = under(etc, name)?;
+    let directory = parent(&path)?;
+    trusted(directory)?;
   }
-  match file(&user.config().join(PATTERN)) {
-    true => {}
-    false => {
+
+  Ok(())
+}
+
+fn graphics() -> Result<()> {
+  let devices = paths(Path::new("/dev/dri"))?;
+  let tty = existing(Path::new("/dev/tty1"))?;
+  let graphics = devices.iter().any(|p| {
+    p.file_name()
+      .and_then(|s| s.to_str())
+      .and_then(|s| s.strip_prefix("card"))
+      .is_some_and(|s| s.parse::<u32>().is_ok_and(|_| true))
+  });
+  (graphics && tty.is_some()).require("Missing graphics card or tty1")
+}
+
+fn login_ready(user: &Account) -> Result<()> {
+  let pattern = LocalFiles::run(filesystem::link_metadata(user.config.join(PATTERN)))?;
+  (pattern.is_file()
+    && pattern.uid() == user.uid
+    && pattern.mode() & 0o077 == 0
+    && (1..=384).contains(&pattern.len()))
+  .require("Save a private login pattern first")
+}
+
+fn boot() -> Result<()> {
+  let Ok(mut systemctl) = program(Program::Systemctl);
+  let target = output(systemctl.arg("get-default"))?;
+  (target == "graphical.target").require("Check boot target")?;
+  let saved = existing(Path::new(SAVED))?;
+  saved
+    .is_none()
+    .require("Previous login backup exists. Restore first.")
+}
+
+fn check(user: &Account, phase: Phase) -> Result<()> {
+  let etc = Path::new("/etc");
+  original_manager(etc)?;
+  programs(phase)?;
+  check_files(etc)?;
+  check_session(user, phase)?;
+  autologin(etc)?;
+  support_files(etc)
+}
+
+fn choose_pattern(user: &Account) -> Result<()> {
+  let path = user.config.join(PATTERN);
+  let Ok(found) = file(&path);
+
+  match found {
+    Presence::Present => {}
+    Presence::Absent => {
       println!("Save a private login pattern before switching.");
       let Ok(mut chooser) = console_core_internal_programs::LocalInternalPrograms::run(
         InternalProgram::SettingsLoginPattern.command(),
@@ -204,51 +271,108 @@ pub(super) fn preview(user: &Account) -> Result<()> {
       checked(&mut chooser)?;
     }
   }
-  require(
-    LocalFiles::run(fs::metadata(user.config().join(PATTERN)))?.len() > 0,
-    "No saved login pattern",
-  )?;
+
+  let meta = LocalFiles::run(filesystem::metadata(path))?;
+  (meta.len() > 0).require("No saved login pattern")
+}
+
+pub(super) fn preview(user: &Account) -> Result<()> {
+  let current = manager()?;
+
+  match current.as_str() {
+    "Console" => {
+      println!("Console login already configured.");
+      Ok(())
+    }
+    _ => review(user),
+  }
+}
+
+fn review(user: &Account) -> Result<()> {
+  check(user, Phase::Preview)?;
+  let files = render(user, Phase::Preview)?;
+
+  for (rel, _) in files {
+    println!("Will install /etc/{rel}");
+  }
+
+  choose_pattern(user)?;
   admin("--apply-login", &[])
 }
 
+fn original_link(saved: &Path, vendor: &Path) -> Result<()> {
+  let link = text(saved.join("original-link"))?;
+  let Ok(found) = file(vendor);
+  (found == Presence::Present && Path::new(&link) == vendor).require("Missing original SDDM unit")
+}
+
+fn restore_manager(path: &Path, saved: &Path, vendor: &Path) -> Result<()> {
+  let installed = current(path)?;
+
+  match installed {
+    Entry::Link(link) => (link == vendor).require("Display manager link changed"),
+    Entry::Absent => Err(Box::<dyn std::error::Error>::from(
+      "Missing display manager",
+    )),
+    Entry::Data(_) => restore_unit(path, saved, vendor, &installed),
+  }
+}
+
+fn restore_unit(path: &Path, saved: &Path, vendor: &Path, installed: &Entry) -> Result<()> {
+  let backup = current(&saved.join(DM))?;
+  (installed == &backup).require("Review the changed display manager")?;
+  put(path, &Entry::Link(vendor.to_owned()), 0o644)
+}
+
+fn remove_support(path: &Path, backup: &Path) -> Result<()> {
+  let installed = current(path)?;
+  let previous = current(backup)?;
+
+  match (installed, previous) {
+    (Entry::Absent, _) => Ok(()),
+    (Entry::Data(actual), Entry::Data(expected)) => {
+      remove_owned(path, Equality::from(actual == expected))
+    }
+    _ => remove_owned(path, Equality::Unequal),
+  }
+}
+
+fn remove_owned(path: &Path, matching: Equality) -> Result<()> {
+  match matching {
+    Equality::Equal => put(path, &Entry::Absent, 0o644),
+    Equality::Unequal => {
+      println!("Kept modified file {}", path.display());
+      Ok(())
+    }
+  }
+}
+
 fn revert(etc: &Path, saved: &Path, vendor: &Path) -> Result<()> {
-  require(
-    file(vendor) && Path::new(&text(saved.join("original-link"))?) == vendor,
-    "Missing original SDDM unit",
-  )?;
-  let manager = etc.join(DM);
-  match current(&manager)? {
-    Entry::Link(link) => require(link == vendor, "Display manager link changed")?,
-    item => {
-      require(
-        matches!(item, Entry::Data(_)) && item == current(&saved.join(DM))?,
-        "Review the changed display manager",
-      )?;
-      put(&manager, &Entry::Link(vendor.to_owned()), 0o644)?;
-    }
-  }
-  for name in SUPPORT {
-    let path = etc.join(name);
-    match current(&path)? {
-      Entry::Absent => {}
-      item if item == current(&saved.join(name))? => put(&path, &Entry::Absent, 0o644)?,
-      _ => println!("Kept modified file {}", path.display()),
-    }
-  }
-  let archive = archive(saved, "setup-restored")?;
+  original_link(saved, vendor)?;
+  restore_manager(&etc.join(DM), saved, vendor)?;
+  remove_files(etc, saved)?;
+  let folder = archive(saved, "setup-restored")?;
   println!(
     "Restored SDDM for the next boot. Backup {}",
-    archive.display()
+    folder.display()
   );
+  Ok(())
+}
+
+fn remove_files(etc: &Path, saved: &Path) -> Result<()> {
+  for name in SUPPORT {
+    let path = under(etc, name)?;
+    let backup = under(saved, name)?;
+    remove_support(&path, &backup)?;
+  }
+
   Ok(())
 }
 
 pub(super) fn restore() -> Result<()> {
   let etc = Path::new("/etc");
   trusted(Path::new(SAVED))?;
-  for name in SUPPORT.into_iter().chain([DM]) {
-    trusted(parent(&etc.join(name))?)?;
-  }
+  verify_folders(etc)?;
   revert(etc, Path::new(SAVED), Path::new(SDDM))
 }
 
@@ -258,32 +382,34 @@ fn switch(
   mut install: impl FnMut(&Path, &Entry) -> Result<()>,
 ) -> Result<()> {
   for (rel, item) in files {
-    let path = etc.join(rel);
+    let path = under(etc, rel)?;
     install(&path, item)?;
-    require(current(&path)? == *item, format!("Failed to verify {rel}"))?;
+    let written = current(&path)?;
+    (written == *item).require(format!("Failed to verify {rel}"))?;
   }
+
   Ok(())
 }
 
-pub(super) fn install(user: &Account) -> Result<()> {
-  check(user, true)?;
-  let files = render(user, true)?;
-  let saved = Path::new(SAVED);
-  trusted(parent(saved)?)?;
-  let stage = private(parent(saved)?, "login-stage")?;
-  let Ok(work) = fs::TemporaryPath::directory(stage, |path, fault| {
-    eprintln!("{} — {fault}", path.display())
-  });
-  for (rel, item) in &files {
-    put(&work.join(rel), item, 0o644)?;
+fn stage(work: &Path, files: &Files) -> Result<()> {
+  for (rel, item) in files {
+    let path = under(work, rel)?;
+    put(&path, item, 0o644)?;
   }
+
+  Ok(())
+}
+
+fn verify(work: &Path) -> Result<()> {
+  let Ok(mut accounts) = program(Program::SystemdSysusers);
   checked(
-    program(Program::SystemdSysusers)
+    accounts
       .arg("--dry-run")
       .arg(work.join("sysusers.d/console-greeter.conf")),
   )?;
+  let Ok(mut analyze) = program(Program::SystemdAnalyze);
   checked(
-    program(Program::SystemdAnalyze)
+    analyze
       .args([
         "verify",
         "--man=no",
@@ -292,10 +418,42 @@ pub(super) fn install(user: &Account) -> Result<()> {
       ])
       .arg(work.join("systemd/system/console-recovery.service"))
       .arg(work.join(DM)),
-  )?;
+  )
+}
+
+fn save(files: &Files) -> Result<()> {
+  let saved = Path::new(SAVED);
+  let folder = parent(saved)?;
+  trusted(folder)?;
+  let path = private(folder, "login-stage")?;
+  let Ok(work) = filesystem::TemporaryPath::directory(path, |at, fault| {
+    eprintln!("{} — {fault}", at.display())
+  });
+  stage(&work, files)?;
+  commit(work, saved)
+}
+
+fn commit(work: filesystem::TemporaryPath, saved: &Path) -> Result<()> {
+  verify(&work)?;
   write(&work.join("original-link"), SDDM.as_bytes(), 0o600)?;
-  LocalFiles::run(fs::rename(&*work, saved))?;
+  LocalFiles::run(filesystem::rename(&*work, saved))?;
   let Ok(()) = work.moved();
+  Ok(())
+}
+
+fn validate(user: &Account) -> Result<Files> {
+  check(user, Phase::Install)?;
+  verify_folders(Path::new("/etc"))?;
+  graphics()?;
+  boot()?;
+  login_ready(user)?;
+  render(user, Phase::Install)
+}
+
+pub(super) fn install(user: &Account) -> Result<()> {
+  let files = validate(user)?;
+  save(&files)?;
+
   match switch(Path::new("/etc"), &files, |path, item| {
     put(path, item, 0o644)
   }) {
@@ -315,50 +473,91 @@ pub(super) fn install(user: &Account) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
   #[test]
-  fn shipped_session_is_bound_to_the_selected_account() {
+  fn shipped_session_is_bound_to_the_selected_account() -> Result<()> {
     let entry = include_str!("../../../files/usr/share/wayland-sessions/console.desktop")
       .replace("@user@", "example");
     let config = Path::new("/home/example/.config/console/hypr/hyprland.lua");
-    assert!(console_session(&entry, config));
-    assert!(!console_session(&entry, Path::new("/home/other/config")));
-    assert!(!console_session(&format!("{entry}\nExec=other"), config));
+    console_session(&entry, config)?;
+    assert!(matches!(
+      console_session(&entry, Path::new("/home/other/config")),
+      Err(_invalid_path)
+    ));
+    assert!(matches!(
+      console_session(&format!("{entry}\nExec=other"), config),
+      Err(_invalid_name)
+    ));
+    Ok(())
   }
 
   #[test]
   fn rollback_after_every_login_write_keeps_the_vendor_unit() -> Result<()> {
     let tree = crate::tests::scratch()?;
-    let user = crate::tests::user(&tree);
-    let files = render(&user, false)?;
-    let etc = tree.join("etc");
-    let saved = tree.join("backup");
+    let Ok(user) = crate::tests::user(&tree);
+    let files = render(&user, Phase::Preview)?;
     let vendor = tree.join("sddm.service");
     write(&vendor, b"unchanged", 0o644)?;
-    put(&etc.join(DM), &Entry::Link(vendor.clone()), 0o644)?;
+
     for failure in SUPPORT.into_iter().chain([DM, ""]) {
-      for (rel, item) in &files {
-        put(&saved.join(rel), item, 0o644)?;
-      }
-      let displayed = text(saved.join(DM))?;
-      assert!(displayed.contains("login-window example"));
-      assert!(!displayed.contains("--autologin") && !displayed.contains("bootctl"));
-      write(
-        &saved.join("original-link"),
-        vendor.as_os_str().as_encoded_bytes(),
-        0o600,
-      )?;
-      let result = switch(&etc, &files, |path, item| {
-        put(path, item, 0o644)?;
-        require(path != etc.join(failure), "injected failure")
-      });
-      assert_eq!(result.is_ok(), failure.is_empty());
-      revert(&etc, &saved, &vendor)?;
-      assert_eq!(current(&etc.join(DM))?, Entry::Link(vendor.clone()));
-      assert_eq!(text(&vendor)?, "unchanged");
-      for rel in SUPPORT {
-        assert_eq!(current(&etc.join(rel))?, Entry::Absent);
-      }
+      run_switch(&tree, &files, &vendor, failure)?;
     }
+
+    Ok(())
+  }
+
+  fn run_switch(tree: &Path, files: &Files, vendor: &Path, failure: &str) -> Result<()> {
+    let etc = tree.join("etc");
+    let saved = tree.join("backup");
+    put(&etc.join(DM), &Entry::Link(vendor.to_owned()), 0o644)?;
+    stage(&saved, files)?;
+    check_unit(&saved, vendor)?;
+    inject(&etc, files, failure)?;
+    recover(&etc, &saved, vendor)
+  }
+
+  fn check_unit(saved: &Path, vendor: &Path) -> Result<()> {
+    let displayed = text(saved.join(DM))?;
+    assert!(displayed.contains("login-window example"));
+    assert!(!displayed.contains("--autologin") && !displayed.contains("bootctl"));
+    write(
+      &saved.join("original-link"),
+      vendor.as_os_str().as_encoded_bytes(),
+      0o600,
+    )
+  }
+
+  fn inject(etc: &Path, files: &Files, failure: &str) -> Result<()> {
+    let targeted = files.iter().any(|(name, _)| *name == failure);
+    let result = switch(etc, files, |path, item| {
+      put(path, item, 0o644)?;
+      (!path
+        .strip_prefix(etc)
+        .is_ok_and(|rel| rel == Path::new(failure)))
+      .require("injected failure")
+    });
+    assert_eq!(matches!(result, Ok(())), !targeted);
+    Ok(())
+  }
+
+  fn recover(etc: &Path, saved: &Path, vendor: &Path) -> Result<()> {
+    revert(etc, saved, vendor)?;
+    let restored = current(&etc.join(DM))?;
+    assert_eq!(restored, Entry::Link(vendor.to_owned()));
+    let contents = text(vendor)?;
+    assert_eq!(contents, "unchanged");
+
+    check_removed(etc)
+
+  }
+
+  fn check_removed(etc: &Path) -> Result<()> {
+    for rel in SUPPORT {
+      let path = under(etc, rel)?;
+      let item = current(&path)?;
+      assert_eq!(item, Entry::Absent);
+    }
+
     Ok(())
   }
 }

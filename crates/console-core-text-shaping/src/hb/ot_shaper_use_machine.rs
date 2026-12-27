@@ -581,7 +581,16 @@ fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
 
   match Equality::from(glyph.shaper_category == category::ZWNJ) {
     Equality::Equal => {
-      let Ok(indices_from) = console_core_number_conversion::indices_from(i.wrapping_add(1)..);
+      return following_mark(infos, i);
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(Membership::Included)
+}
+
+fn following_mark(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
+  let Ok(indices_from) = console_core_number_conversion::indices_from(i.wrapping_add(1)..);
 
       for glyph2 in match infos.get(indices_from) {
         Some(element) => element,
@@ -594,15 +603,16 @@ fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
           Ignorability::Retained => {}
         }
 
-        let Ok(is_unicode_mark) = glyph2.get().is_unicode_mark();
-        return Ok(match is_unicode_mark {
-          crate::explicit_answers::MarkClass::Mark => Membership::Excluded,
-          crate::explicit_answers::MarkClass::Other => Membership::Included,
-        });
-      }
-    }
-    Equality::Unequal => {}
+    return before_mark(glyph2.get());
   }
 
   Ok(Membership::Included)
+}
+
+fn before_mark(glyph: GlyphInfo) -> Result<Membership, Never> {
+  let Ok(is_unicode_mark) = glyph.is_unicode_mark();
+  Ok(match is_unicode_mark {
+    crate::explicit_answers::MarkClass::Mark => Membership::Excluded,
+    crate::explicit_answers::MarkClass::Other => Membership::Included,
+  })
 }

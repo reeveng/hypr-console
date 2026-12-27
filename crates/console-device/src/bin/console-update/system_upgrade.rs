@@ -83,6 +83,11 @@ enum Effect {
   VerifyPattern,
   Measure,
   Postpone,
+  Transaction(Transaction),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Transaction {
   Ask,
   Prune,
   Mark,
@@ -94,9 +99,17 @@ impl EffectDependencies for Effect {
     Ok(match self {
       Self::CheckRelease | Self::Measure => &[Service::FileSystem],
       Self::Postpone => &[Service::FileSystem, Service::Clock],
+      Self::VerifyPattern => &[Service::FileSystem, Service::Clock, Service::Process],
+      Self::Transaction(transaction) => return transaction.services(),
+    })
+  }
+}
+
+impl EffectDependencies for Transaction {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
       Self::Prune => &[Service::Process, Service::FileSystem],
       Self::Ask => &[Service::Process, Service::Network, Service::FileSystem],
-      Self::VerifyPattern => &[Service::FileSystem, Service::Clock, Service::Process],
       Self::Mark => &[Service::Process, Service::FileSystem, Service::Clock],
       Self::Upgrade => &[
         Service::Process,
@@ -104,6 +117,7 @@ impl EffectDependencies for Effect {
         Service::Notifications,
         Service::FileSystem,
         Service::Power,
+        Service::Console,
       ],
     })
   }
@@ -181,21 +195,29 @@ impl Upgrade {
         })
       }
       (State::Postponing(Authority::Pattern), Report::Postponed(Ok(()))) => {
-        let (next, effect) = { (State::Pruning, Some(Effect::Prune)) };
+        let (next, effect) = {
+          (
+            State::Pruning,
+            Some(Effect::Transaction(Transaction::Prune)),
+          )
+        };
         Ok(SingleTransition {
           state: next,
           effect,
         })
       }
       (State::Postponing(Authority::Root), Report::Postponed(Ok(()))) => {
-        let (next, effect) = { (State::Asking, Some(Effect::Ask)) };
+        let (next, effect) = { (State::Asking, Some(Effect::Transaction(Transaction::Ask))) };
         Ok(SingleTransition {
           state: next,
           effect,
         })
       }
       (State::Asking, Report::Asked(Ok(Pending::Packages))) => {
-        let (next, effect) = (State::Pruning, Some(Effect::Prune));
+        let (next, effect) = (
+          State::Pruning,
+          Some(Effect::Transaction(Transaction::Prune)),
+        );
         Ok(SingleTransition {
           state: next,
           effect,
@@ -218,14 +240,17 @@ impl Upgrade {
         })
       }
       (State::Pruning, Report::Pruned(Ok(()))) => {
-        let (next, effect) = (State::Marking, Some(Effect::Mark));
+        let (next, effect) = (State::Marking, Some(Effect::Transaction(Transaction::Mark)));
         Ok(SingleTransition {
           state: next,
           effect,
         })
       }
       (State::Marking, Report::Marked(Ok(()))) => {
-        let (next, effect) = (State::Upgrading, Some(Effect::Upgrade));
+        let (next, effect) = (
+          State::Upgrading,
+          Some(Effect::Transaction(Transaction::Upgrade)),
+        );
         Ok(SingleTransition {
           state: next,
           effect,
@@ -300,6 +325,7 @@ struct Repositories {
 
 pub(super) fn run(releases: &Path, order: approval::Order) -> Result<(), UpdateError> {
   rollback_support()?;
+
   match drive(releases, Authority::Pattern, Some(order)) {
     Ok(Outcome::Updated | Outcome::Already) => Ok(()),
     Err(fault) => {
@@ -360,22 +386,22 @@ pub(super) fn guard() -> Result<ExitCode, Never> {
 
       match grant {
         Granted::Yes => ExitCode::SUCCESS,
-        Granted::No => direct_upgrade(managed(Path::new(RELEASES))),
+        Granted::No => return direct_upgrade(managed(Path::new(RELEASES))),
       }
     }
   })
 }
 
-fn direct_upgrade(support: Result<(), UpdateError>) -> ExitCode {
-  match support {
-    Err(_) => ExitCode::SUCCESS,
+fn direct_upgrade(support: Result<(), UpdateError>) -> Result<ExitCode, Never> {
+  Ok(match support {
+    Err(_unmanaged) => ExitCode::SUCCESS,
     Ok(()) => {
       eprintln!(
         "Console updates system software on its own. Install or remove a single package from the store."
       );
       ExitCode::FAILURE
     }
-  }
+  })
 }
 
 fn managed(releases: &Path) -> Result<(), UpdateError> {
@@ -464,19 +490,30 @@ fn perform(
   held: &mut Held,
   effect: Effect,
 ) -> Result<Report, Never> {
-  match effect {
-    Effect::CheckRelease => Ok(Report::Checked(check_release(releases))),
-    Effect::VerifyPattern => Ok(Report::Verified(verify(releases, held))),
+  let report = match effect {
+    Effect::CheckRelease => Report::Checked(check_release(releases)),
+    Effect::VerifyPattern => Report::Verified(verify(releases, held)),
     Effect::Measure => {
       let Ok(room) = measure();
-
-      Ok(Report::Measured(room))
+      Report::Measured(room)
     }
-    Effect::Postpone => Ok(Report::Postponed(postpone(held))),
-    Effect::Ask => Ok(Report::Asked(ask(held))),
-    Effect::Prune => Ok(Report::Pruned(prune())),
-    Effect::Mark => Ok(Report::Marked(mark(releases, held))),
-    Effect::Upgrade => Ok(Report::Completed(install(releases, held, authority))),
+    Effect::Postpone => Report::Postponed(postpone(held)),
+    Effect::Transaction(step) => return transaction(releases, authority, held, step),
+  };
+  Ok(report)
+}
+
+fn transaction(
+  releases: &Path,
+  authority: Authority,
+  held: &mut Held,
+  step: Transaction,
+) -> Result<Report, Never> {
+  match step {
+    Transaction::Ask => Ok(Report::Asked(ask(held))),
+    Transaction::Prune => Ok(Report::Pruned(prune())),
+    Transaction::Mark => Ok(Report::Marked(mark(releases, held))),
+    Transaction::Upgrade => Ok(Report::Completed(install(releases, held, authority))),
   }
 }
 
@@ -565,10 +602,12 @@ fn ask(held: &Held) -> Result<Pending, UpdateError> {
   let Ok(mut paths) = Program::PacmanConf.command_from(Path::new("/usr/bin"));
   let live = LocalUpdates::run(output(paths.arg("DBPath")))?;
   let root = Path::new(&live);
+
   match Filled::from(root.is_absolute()) {
     Filled::No => return Err(UpdateError::from("Missing pacman database path.")),
     Filled::Yes => {}
   }
+
   with_preview(root, &repositories.staged, refresh)
 }
 
@@ -597,6 +636,7 @@ fn prepare_preview(root: &Path, database: &Path, configuration: &str) -> Result<
 
 fn refresh(database: &Path) -> Result<Pending, UpdateError> {
   let Ok(mut refresh) = console_package_manager::system::refresh_command(database);
+
   match LocalUpdates::run(checked(&mut refresh)) {
     Ok(()) => {}
     Err(fault) => {
@@ -611,6 +651,12 @@ fn refresh(database: &Path) -> Result<Pending, UpdateError> {
   query_pending(database)
 }
 
+fn query_text(bytes: &[u8]) -> Result<&str, UpdateError> {
+  std::str::from_utf8(bytes)
+    .map(str::trim)
+    .map_err(|_not_text| UpdateError::from("The package list could not be refreshed."))
+}
+
 fn query_pending(database: &Path) -> Result<Pending, UpdateError> {
   let Ok(mut query) = console_package_manager::system::pending_command(database);
   let output = match captured(&mut query) {
@@ -623,22 +669,8 @@ fn query_pending(database: &Path) -> Result<Pending, UpdateError> {
       ));
     }
   };
-  let stdout = match std::str::from_utf8(&output.stdout) {
-    Ok(text) => text.trim(),
-    Err(_not_text) => {
-      return Err(UpdateError::from(
-        "The package list could not be refreshed.",
-      ));
-    }
-  };
-  let stderr = match std::str::from_utf8(&output.stderr) {
-    Ok(text) => text.trim(),
-    Err(_not_text) => {
-      return Err(UpdateError::from(
-        "The package list could not be refreshed.",
-      ));
-    }
-  };
+  let stdout = query_text(&output.stdout)?;
+  let stderr = query_text(&output.stderr)?;
 
   let Ok(kind) = listed(ListedOut(stdout), ListedErr(stderr), output.status.code());
 
@@ -711,10 +743,12 @@ fn install(releases: &Path, held: &Held, authority: Authority) -> Result<(), Upd
 
 fn activate(path: &Path, repositories: &Repositories) -> Result<(), UpdateError> {
   let current = LocalFiles::run(filesystem::read_text(path))?;
+
   match Filled::from(current == repositories.original) {
     Filled::No => return Err(UpdateError::from("pacman.conf changed during the update.")),
     Filled::Yes => {}
   }
+
   LocalFiles::run(console_core_atomic_writes::whole(
     path,
     repositories.staged.as_bytes(),
@@ -730,6 +764,18 @@ enum Listed {
 fn mark(releases: &Path, held: &mut Held) -> Result<(), UpdateError> {
   LocalFiles::run(filesystem::remove_file_if_present(releases.join(VERIFIED)))?;
   let number = snap()?;
+  let Ok(waited) = wait_for_menu(number);
+
+  match waited {
+    console_waiting::Outcome::Happened => {
+      held.snapshot = Some(number);
+      Ok(())
+    }
+    console_waiting::Outcome::RanOut => Err(UpdateError::from(WAY_BACK)),
+  }
+}
+
+fn wait_for_menu(number: u32) -> Result<console_waiting::Outcome, Never> {
   let Ok(patience) = Schedule::asking_every(MENU_PATIENCE, Duration::from_secs(1));
   let Ok(waited) = LiveClock::run(until(patience, || {
     let Ok(menu) = read_menu(number);
@@ -740,13 +786,7 @@ fn mark(releases: &Path, held: &mut Held) -> Result<(), UpdateError> {
     })
   }));
 
-  match waited {
-    console_waiting::Outcome::Happened => {
-      held.snapshot = Some(number);
-      Ok(())
-    }
-    console_waiting::Outcome::RanOut => Err(UpdateError::from(WAY_BACK)),
-  }
+  Ok(waited)
 }
 
 fn snap() -> Result<u32, UpdateError> {
@@ -772,24 +812,27 @@ fn snap() -> Result<u32, UpdateError> {
     }
   };
 
-  match output.status.code() {
-    Some(0) => {}
+  snapshot_number(output)
+}
+
+fn snapshot_number(output: std::process::Output) -> Result<u32, UpdateError> {
+  valid_status(output.status.code())?;
+  let text =
+    std::str::from_utf8(&output.stdout).map_err(|_not_text| UpdateError::from(SNAPSHOT))?;
+  text
+    .trim()
+    .parse::<u32>()
+    .map_err(|_not_a_number| UpdateError::from(SNAPSHOT))
+}
+
+fn valid_status(status: Option<i32>) -> Result<(), UpdateError> {
+  match status {
+    Some(0) => Ok(()),
     Some(code) => {
       console_core_logging::warn!("snapshot: {code}");
-
-      return Err(UpdateError::from(SNAPSHOT));
+      Err(UpdateError::from(SNAPSHOT))
     }
-    None => return Err(UpdateError::from(SNAPSHOT)),
-  }
-
-  let text = match std::str::from_utf8(&output.stdout) {
-    Ok(text) => text.trim(),
-    Err(_not_text) => return Err(UpdateError::from(SNAPSHOT)),
-  };
-
-  match text.parse::<u32>() {
-    Ok(number) => Ok(number),
-    Err(_not_a_number) => Err(UpdateError::from(SNAPSHOT)),
+    None => Err(UpdateError::from(SNAPSHOT)),
   }
 }
 
@@ -801,7 +844,7 @@ fn read_menu(number: u32) -> Result<Listed, Never> {
 
   Ok(match verify_menu(&text, number) {
     Ok(()) => Listed::Yes,
-    Err(_) => Listed::No,
+    Err(_not_listed) => Listed::No,
   })
 }
 
@@ -954,7 +997,8 @@ fn granted() -> Result<Granted, Never> {
 }
 
 fn invocation_of_parent() -> Result<Invocation, Never> {
-  let parent = match console_operating_system::processes::parent_number() {
+  let Ok(number) = console_operating_system::processes::parent_number();
+  let parent = match number {
     Some(parent) => parent,
     None => return Ok(Invocation::Other),
   };
@@ -1026,14 +1070,15 @@ mod tests {
   use super::*;
 
   #[test]
-  fn only_the_recorded_snapshot_and_the_root_filesystem_count() {
+  fn only_the_recorded_snapshot_and_the_root_filesystem_count() -> Result<(), UpdateError> {
     let menu = "/OS\n//Snapshots\n///42 │ system software\n////linux\nprotocol: linux\n";
-    assert!(verify_menu(menu, 42).is_ok());
-    assert!(verify_menu(menu, 41).is_err());
-    assert!(verify_menu("", 42).is_err());
-    assert!(root_snapshot("FSTYPE|btrfs\nSUBVOLUME|/\n").is_ok());
-    assert!(root_snapshot("SUBVOLUME|/home").is_err());
-    assert!(root_snapshot("").is_err());
+    verify_menu(menu, 42)?;
+    assert!(matches!(verify_menu(menu, 41), Err(_invalid)));
+    assert!(matches!(verify_menu("", 42), Err(_invalid)));
+    root_snapshot("FSTYPE|btrfs\nSUBVOLUME|/\n")?;
+    assert!(matches!(root_snapshot("SUBVOLUME|/home"), Err(_invalid)));
+    assert!(matches!(root_snapshot(""), Err(_invalid)));
+    Ok(())
   }
 
   #[test]
@@ -1052,52 +1097,71 @@ mod tests {
     LocalFiles::run(filesystem::create_directory(root.join("local")))?;
     LocalFiles::run(filesystem::create_directory(root.join("sync")))?;
     super::super::write(&root.join("sync/core.db"), "unchanged")?;
-    assert_eq!(direct_upgrade(managed(root)), ExitCode::SUCCESS);
-    assert_eq!(direct_upgrade(Ok(())), ExitCode::FAILURE);
-    let mut created = None;
-    let failed = with_preview(root, "preview", |database| {
-      created = Some(database.to_path_buf());
-      let configuration = database.join("pacman.conf");
-      assert_eq!(
-        LocalFiles::run(filesystem::read_text(&configuration))?,
-        "preview"
-      );
-      assert_eq!(
-        LocalFiles::run(filesystem::read_link(database.join("local")))?,
-        root.join("local")
-      );
-      let Ok(refresh) = console_package_manager::system::refresh_command(database);
-      let Ok(query) = console_package_manager::system::pending_command(database);
+    verify_preview(root, &live)
+  }
 
-      for command in [refresh, query] {
-        let arguments: Vec<_> = command.get_args().collect();
-        assert!(arguments.starts_with(&[
-          OsStr::new("--config"),
-          configuration.as_os_str(),
-          OsStr::new("--dbpath"),
-          database.as_os_str(),
-        ]));
-      }
-      LocalFiles::run(filesystem::create_directory(database.join("sync")))?;
-      super::super::write(&database.join("sync/core.db"), "new")?;
-      Err(UpdateError::from("interrupted"))
-    });
-    assert!(matches!(failed, Err(fault) if fault.to_string() == "interrupted"));
-    let preview = created.ok_or("preview was not started")?;
-    assert!(
-      matches!(LocalFiles::run(filesystem::metadata(&preview)), Err(fault)
-      if fault.kind() == std::io::ErrorKind::NotFound)
-    );
-    assert_eq!(
-      LocalFiles::run(filesystem::read_text(root.join("sync/core.db")))?,
-      "unchanged"
-    );
+  fn verify_preview(root: &Path, live: &Path) -> Result<(), UpdateError> {
+    let Ok(unmanaged) = direct_upgrade(managed(root));
+    let Ok(managed) = direct_upgrade(Ok(()));
+    assert_eq!(unmanaged, ExitCode::SUCCESS);
+    assert_eq!(managed, ExitCode::FAILURE);
+    let before = entries_under(root)?;
+    let failed = with_preview(root, "preview", |database| interrupt(root, database));
+    assert!(matches!(failed,Err(fault) if fault.to_string()=="interrupted"));
+    let after = entries_under(root)?;
+    assert_eq!(before, after);
+    verify_unchanged(root, live)
+  }
+
+  fn entries_under(
+    root: &Path,
+  ) -> Result<std::collections::BTreeSet<std::ffi::OsString>, UpdateError> {
+    let entries = LocalFiles::run(filesystem::read_directory(root))?;
+    let names = entries
+      .map(|entry| entry.map(|item| item.file_name()))
+      .collect::<std::io::Result<_>>()?;
+    Ok(names)
+  }
+
+  fn interrupt(root: &Path, database: &Path) -> Result<Pending, UpdateError> {
+    let configuration = database.join("pacman.conf");
+    let body = LocalFiles::run(filesystem::read_text(&configuration))?;
+    assert_eq!(body, "preview");
+    let local = LocalFiles::run(filesystem::read_link(database.join("local")))?;
+    assert_eq!(local, root.join("local"));
+    let Ok(()) = verify_commands(database, &configuration);
+    LocalFiles::run(filesystem::create_directory(database.join("sync")))?;
+    super::super::write(&database.join("sync/core.db"), "new")?;
+    Err(UpdateError::from("interrupted"))
+  }
+
+  fn verify_commands(database: &Path, configuration: &Path) -> Result<(), Never> {
+    let Ok(refresh) = console_package_manager::system::refresh_command(database);
+    let Ok(query) = console_package_manager::system::pending_command(database);
+
+    for command in [refresh, query] {
+      let arguments: Vec<_> = command.get_args().collect();
+      assert!(arguments.starts_with(&[
+        OsStr::new("--config"),
+        configuration.as_os_str(),
+        OsStr::new("--dbpath"),
+        database.as_os_str(),
+      ]));
+    }
+
+    Ok(())
+  }
+
+  fn verify_unchanged(root: &Path, live: &Path) -> Result<(), UpdateError> {
+    let body = LocalFiles::run(filesystem::read_text(root.join("sync/core.db")))?;
+    assert_eq!(body, "unchanged");
     let staged = Repositories {
-      original: "older".into(),
-      staged: "preview".into(),
+      original: String::from("older"),
+      staged: String::from("preview"),
     };
-    assert!(activate(&live, &staged).is_err());
-    assert_eq!(LocalFiles::run(filesystem::read_text(&live))?, "live");
+    assert!(matches!(activate(live, &staged), Err(_stale)));
+    let active = LocalFiles::run(filesystem::read_text(live))?;
+    assert_eq!(active, "live");
     Ok(())
   }
 
@@ -1134,11 +1198,17 @@ mod tests {
     let Ok(room) = Upgrade::handle(approved.state, Report::Measured(Room::Enough));
     assert_eq!(room.effect, Some(Effect::Postpone));
     let Ok(postponed) = Upgrade::handle(room.state, Report::Postponed(Ok(())));
-    assert_eq!(postponed.effect, Some(Effect::Prune));
+    assert_eq!(
+      postponed.effect,
+      Some(Effect::Transaction(Transaction::Prune))
+    );
     let Ok(pruned) = Upgrade::handle(postponed.state, Report::Pruned(Ok(())));
-    assert_eq!(pruned.effect, Some(Effect::Mark));
+    assert_eq!(pruned.effect, Some(Effect::Transaction(Transaction::Mark)));
     let Ok(marked) = Upgrade::handle(pruned.state, Report::Marked(Ok(())));
-    assert_eq!(marked.effect, Some(Effect::Upgrade));
+    assert_eq!(
+      marked.effect,
+      Some(Effect::Transaction(Transaction::Upgrade))
+    );
     let Ok(duplicate) = Upgrade::handle(marked.state, Report::Verified(Ok(())));
     assert!(duplicate.effect.is_none());
     let Ok(done) = Upgrade::handle(
@@ -1193,7 +1263,10 @@ mod tests {
     let Ok(room) = Upgrade::handle(checked.state, Report::Measured(Room::Enough));
     assert_eq!(room.effect, Some(Effect::Postpone));
     let Ok(postponed) = Upgrade::handle(room.state, Report::Postponed(Ok(())));
-    assert_eq!(postponed.effect, Some(Effect::Ask));
+    assert_eq!(
+      postponed.effect,
+      Some(Effect::Transaction(Transaction::Ask))
+    );
     let Ok(idle) = Upgrade::handle(postponed.state, Report::Asked(Ok(Pending::None)));
     assert!(matches!(idle.state, State::Finished(Ok(Outcome::Already))));
     assert!(idle.effect.is_none());

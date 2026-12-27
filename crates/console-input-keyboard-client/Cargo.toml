@@ -6,6 +6,9 @@ rust-version.workspace = true
 license = "GPL-3.0-or-later"
 description = "Send visibility and layout requests to the on-screen keyboard"
 
+[package.metadata.console]
+host-services = ["Configuration"]
+
 [[bin]]
 name = "keyboard-toggle"
 path = "src/bin/toggle.rs"

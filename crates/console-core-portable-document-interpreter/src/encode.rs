@@ -368,12 +368,12 @@ impl EncodedShadingType {
     Ok(match self {
       Self::FunctionBased { domain, function } => match domain.contains(pos).then_some(pos) {
         None => Some(bg_color),
-        Some(pos) => {
+        Some(pos_2) => {
           let Ok(eval) = function.eval(&vec![
-            match ::console_core_number_conversion::nearest_f32_from_f64(pos.x) {
+            match ::console_core_number_conversion::nearest_f32_from_f64(pos_2.x) {
               ::core::result::Result::Ok(_converted_number) => _converted_number,
             },
-            match ::console_core_number_conversion::nearest_f32_from_f64(pos.y) {
+            match ::console_core_number_conversion::nearest_f32_from_f64(pos_2.y) {
               ::core::result::Result::Ok(_converted_number) => _converted_number,
             },
           ]);

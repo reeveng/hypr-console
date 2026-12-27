@@ -8,6 +8,7 @@ mod opus_registry;
 pub mod opus {
   pub use console_core_audio_decoding_opus::{Decoder, Error};
 }
+
 #[cfg(feature = "playback")]
 mod registry;
 

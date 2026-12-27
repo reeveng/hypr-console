@@ -16,14 +16,14 @@
 //! strip under the bar all over again, painting to a mark the number never
 //! meant.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{Percent, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use std::collections::BTreeMap;
 
 use console_core_color::Oklch;
 use console_core_fonts::{EM, TextStyle};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use console_core_number_conversion::{Float, fitted, index, toward_zero_i32};
+use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Edge, Panel, Round, Shape, Text};
 use console_draw_painting::{Lines, Run, at_most};
 
@@ -43,8 +43,6 @@ pub const DEEP: i32 = EM / 3;
 
 pub const MOST: u32 = 3;
 
-const WHOLE: i64 = 100;
-
 pub fn x() -> Result<i32, Never> {
   Ok(
     WIDE
@@ -56,11 +54,9 @@ pub fn x() -> Result<i32, Never> {
 pub fn filled(value: i64) -> Result<i32, Never> {
   let Ok(across) = x();
 
-  let held = value.clamp(0, WHOLE);
-  let Ok(held_2) = held.float();
-  let Ok(across_2) = i64::from(across).float();
-
-  toward_zero_i32(across_2 * held_2 / 100.0)
+  let Ok(level) = Percent::clamped(value);
+  let Ok(width) = level.scale_floor(u64::from(across.unsigned_abs()));
+  fitted(width)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -4,8 +4,11 @@
 
 
 use wayland_client;
+
 pub mod __interfaces {
-  use wayland_client::backend as wayland_backend;
+  mod wayland_backend {
+    pub use wayland_client::backend::*;
+  }
 
   wayland_scanner::generate_interfaces!("protocols/hyprland-lock-notify-v1.xml");
 }

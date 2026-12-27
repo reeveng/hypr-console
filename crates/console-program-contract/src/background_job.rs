@@ -32,13 +32,8 @@ pub enum Status {
 #[doc = "Only operations with a safe restart strategy can be scheduled across sessions."]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Work<Text = OwnedText> {
-  Download {
-    media: Media,
-    url: Text,
-    title: Text,
-  },
-  ConvertMusic,
-  AnalyzeMusic,
+  Download(DownloadJob<Text>),
+  BuiltIn(BuiltInJob),
   Artwork {
     album: Text,
     lookup: Text,
@@ -47,16 +42,31 @@ pub enum Work<Text = OwnedText> {
     path: Text,
     operation: FileOperation<Text>,
   },
-  DictationModel,
-  DictationEngine,
-  BrowserDownload {
-    id: Text,
-    address: Text,
-    filename: Text,
-  },
   Install {
     package: Text,
     title: Text,
+  },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BuiltInJob {
+  ConvertMusic,
+  AnalyzeMusic,
+  DictationModel,
+  DictationEngine,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DownloadJob<Text = OwnedText> {
+  Media {
+    media: Media,
+    url: Text,
+    title: Text,
+  },
+  Browser {
+    id: Text,
+    address: Text,
+    filename: Text,
   },
 }
 

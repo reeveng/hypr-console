@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 autobins = false
 
+[package.metadata.console]
+host-services = ["Configuration"]
+
 [[bin]]
 name = "console-warm"
 path = "src/bin/console-warm.rs"

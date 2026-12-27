@@ -4,6 +4,7 @@
 //! route to keep the emitted command sequence aligned with upstream.
 
 use console_core_arithmetic::WithinLimitsSubtract;
+
 pub(in crate::svg::parity::flowchart) fn maybe_remove_redundant_cluster_run_point(
     points: &mut Vec<crate::model::LayoutPoint>,
 ) {

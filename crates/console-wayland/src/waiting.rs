@@ -1,5 +1,6 @@
 //! Wait for Wayland, a caller's file descriptors, or its next deadline.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io;
@@ -26,7 +27,7 @@ impl From<WaitError> for io::Error {
     match fault {
       WaitError::Wayland(DispatchError::Backend(WaylandError::Io(io))) => io,
       WaitError::Wayland(other) => Self::other(other),
-      WaitError::Poll(fault) => fault,
+      WaitError::Poll(fault_2) => fault_2,
       WaitError::Closed => Self::new(
         io::ErrorKind::BrokenPipe,
         "the compositor closed the connection",
@@ -163,12 +164,12 @@ fn wait_for_events<State>(
     Flushed::Sent => Conditions::READABLE,
     Flushed::Pending => Conditions::READABLE | Conditions::WRITABLE,
   };
-  let display = WatchSource::borrowed(connection.as_fd(), interests);
+  let display = WatchSource::from((connection.as_fd(), interests));
   let (ready, source) = poll_display(display, also, until.as_ref())?;
 
   match (
-    ready.ready_for(Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID),
-    ready.ready_for(Conditions::READABLE),
+    Readiness::from(ready & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)),
+    Readiness::from(ready & Conditions::READABLE),
   ) {
     (Readiness::Ready(_), _) => return Err(WaitError::Closed),
     (Readiness::Idle, Readiness::Ready(_)) => match read.read().map_err(SocketFault::from) {
@@ -181,7 +182,7 @@ fn wait_for_events<State>(
     (Readiness::Idle, Readiness::Idle) => drop(read),
   }
 
-  match ready.ready_for(Conditions::WRITABLE) {
+  match Readiness::from(ready & Conditions::WRITABLE) {
     Readiness::Ready(_) => {
       let _flush = send_pending(connection).map_err(WaitError::Wayland)?;
     }
@@ -197,7 +198,7 @@ fn poll_display<'a>(
   also: &[BorrowedFd<'a>],
   deadline: Option<&console_core_time::Duration>,
 ) -> Result<(Conditions, Activity), WaitError> {
-  let watch = |fd| WatchSource::borrowed(fd, Conditions::READABLE);
+  let watch = |fd| WatchSource::from((fd, Conditions::READABLE));
 
   match also {
     [] => ready(&mut [display], deadline),
@@ -236,18 +237,18 @@ fn ready(
   watched: &mut [WatchSource<'_>],
   deadline: Option<&console_core_time::Duration>,
 ) -> Result<(Conditions, Activity), WaitError> {
-  match wait_sources(watched, deadline) {
+  match classify_io(wait_sources(watched, deadline)) {
     Ok(count) => {
       let host = watched
         .first()
-        .map_or_else(Conditions::empty, WatchSource::observed);
-      let source = match (count, host.readiness()) {
+        .map_or(Conditions::EMPTY, |source| source.observed);
+      let source = match (count, Readiness::from(host)) {
         (1, Readiness::Ready(_)) => Activity::Host,
         (1, Readiness::Idle) => {
           let Ok(sole) = watched
             .iter()
             .skip(1)
-            .position(|fd| !fd.observed().is_empty())
+            .position(|fd| fd.observed != Conditions::EMPTY)
             .map(fixed_index)
             .transpose();
 
@@ -258,10 +259,10 @@ fn ready(
 
       Ok((host, source))
     }
-    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => {
-      Ok((Conditions::empty(), Activity::General))
+    Err((IoCondition::Interrupted, _interrupted)) => {
+      Ok((Conditions::EMPTY, Activity::General))
     }
-    Err(fault) => Err(WaitError::Poll(fault)),
+    Err((_condition, fault)) => Err(WaitError::Poll(fault)),
   }
 }
 
@@ -277,7 +278,7 @@ mod tests {
     let (client, mut client_sender) = UnixStream::pair()?;
     let (control, mut control_sender) = UnixStream::pair()?;
     let observe = |extra: &[BorrowedFd<'_>]| -> io::Result<(Conditions, Activity)> {
-      let display = WatchSource::borrowed(host.as_fd(), Conditions::READABLE);
+      let display = WatchSource::from((host.as_fd(), Conditions::READABLE));
       let result = poll_display(
         display,
         extra,
@@ -288,7 +289,7 @@ mod tests {
 
     let extra = [client.as_fd(), control.as_fd()];
     let idle = observe(&extra)?;
-    assert_eq!(idle, (Conditions::empty(), Activity::General));
+    assert_eq!(idle, (Conditions::EMPTY, Activity::General));
     client_sender.write_all(&[1])?;
 
     for count in [7, 8, 15] {
@@ -296,16 +297,16 @@ mod tests {
       additional.push(client.as_fd());
       let Ok(last) = fixed_index(count);
       let wake = observe(&additional)?;
-      assert_eq!(wake, (Conditions::empty(), Activity::Descriptor(last)));
+      assert_eq!(wake, (Conditions::EMPTY, Activity::Descriptor(last)));
     }
 
     let first = observe(&extra)?;
-    assert_eq!(first, (Conditions::empty(), Activity::Descriptor(0)));
+    assert_eq!(first, (Conditions::EMPTY, Activity::Descriptor(0)));
     let second = observe(&[control.as_fd(), client.as_fd()])?;
-    assert_eq!(second, (Conditions::empty(), Activity::Descriptor(1)));
+    assert_eq!(second, (Conditions::EMPTY, Activity::Descriptor(1)));
     control_sender.write_all(&[2])?;
     let both = observe(&extra)?;
-    assert_eq!(both, (Conditions::empty(), Activity::General));
+    assert_eq!(both, (Conditions::EMPTY, Activity::General));
     host_sender.write_all(&[3])?;
     let host_only = observe(&[])?;
     assert_eq!(host_only, (Conditions::READABLE, Activity::Host));

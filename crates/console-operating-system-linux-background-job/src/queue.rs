@@ -46,21 +46,25 @@ pub struct Entry {
 impl Entry {
   pub fn name(&self) -> Result<String, Never> {
     Ok(match self.work {
-      Work::Download { .. } => format!("download-{:032x}", self.key.0),
-      Work::ConvertMusic => MUSIC.0.to_owned(),
-      Work::AnalyzeMusic => "music-library-analysis".to_owned(),
-      Work::DictationModel => "dictation-model".to_owned(),
-      Work::DictationEngine => "dictation-engine".to_owned(),
+      Work::Download(console_program_contract::background_job::DownloadJob::Media { .. }) => format!("download-{:032x}", self.key.0),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic) => MUSIC.0.to_owned(),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic) => "music-library-analysis".to_owned(),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => "dictation-model".to_owned(),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => "dictation-engine".to_owned(),
       Work::Artwork { .. }
       | Work::File { .. }
       | Work::Install { .. }
-      | Work::BrowserDownload { .. } => format!("work-{:032x}", self.key.0),
+      | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+        ..
+      }) => format!("work-{:032x}", self.key.0),
     })
   }
 
   pub fn activity(&self) -> io::Result<Activity> {
     match &self.work {
-      Work::BrowserDownload { .. } => {
+      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+        ..
+      }) => {
         let store = Store::open()?;
 
         let checked_value = store.browser_activity(self.key)?;
@@ -70,14 +74,14 @@ impl Entry {
           Activity::Idle => {}
         }
       }
-      Work::AnalyzeMusic
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
       | Work::Artwork { .. }
-      | Work::ConvertMusic
-      | Work::Download { .. }
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+      | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
       | Work::Install { .. }
       | Work::File { .. }
-      | Work::DictationEngine
-      | Work::DictationModel => {}
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => {}
     }
 
     let Ok(name) = self.name();
@@ -95,16 +99,16 @@ impl Entry {
     let token = format!("{:032x}", self.key.0);
 
     match &self.work {
-      Work::AnalyzeMusic => Command::internal(InternalProgram::MusicIndex, &["--analyze"]),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic) => Command::internal(InternalProgram::MusicIndex, &["--analyze"]),
       Work::Artwork { lookup, .. } => {
         Command::internal(InternalProgram::MusicIndex, &["--cover", lookup])
       }
-      Work::DictationModel => Command::internal(InternalProgram::Dictate, &["--prepare-model"]),
-      Work::DictationEngine => Command::internal(InternalProgram::Dictate, &["--prepare-engine"]),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => Command::internal(InternalProgram::Dictate, &["--prepare-model"]),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => Command::internal(InternalProgram::Dictate, &["--prepare-engine"]),
       Work::Install { .. } => {
         Command::internal(InternalProgram::SoftwareStore, &[WORKER, &token])
       }
-      Work::BrowserDownload { .. } => {
+      Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => {
         Command::internal(InternalProgram::BrowserChromium, &[WORKER, &token])
       }
       Work::File { path, operation } => match operation {
@@ -121,10 +125,14 @@ impl Entry {
           Command::internal(InternalProgram::Files, &[WORKER, &token])
         }
       },
-      Work::ConvertMusic => {
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic) => {
         Command::internal(InternalProgram::DownloadsFormat, &["--music-library"])
       }
-      Work::Download { media, url, title } => {
+      Work::Download(console_program_contract::background_job::DownloadJob::Media {
+        media,
+        url,
+        title,
+      }) => {
         let flag = match media {
           Media::Audio => "--audio",
           Media::Video => "--video",
@@ -146,16 +154,16 @@ impl Entry {
       Intent::Removed => return Err(io::Error::from(INVALID)),
     };
     let record = match &self.work {
-      Work::AnalyzeMusic => format!("{state}\0analyze"),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic) => format!("{state}\0analyze"),
       Work::Artwork { album, lookup } => format!("{state}\0cover\0{album}\0{lookup}"),
-      Work::DictationModel => format!("{state}\0model"),
-      Work::DictationEngine => format!("{state}\0engine"),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => format!("{state}\0model"),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => format!("{state}\0engine"),
       Work::Install { package, title } => format!("{state}\0install\0{package}\0{title}"),
-      Work::BrowserDownload {
+      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
         id,
         address,
         filename,
-      } => format!("{state}\0browser\0{id}\0{address}\0{filename}"),
+      }) => format!("{state}\0browser\0{id}\0{address}\0{filename}"),
       Work::File { path, operation } => {
         let binding = self.binding.as_ref().ok_or(INVALID)?;
         let (tag, other) = match operation {
@@ -167,8 +175,8 @@ impl Entry {
         };
         format!("{state}\0file\0{tag}\0{binding}\0{path}\0{other}")
       }
-      Work::ConvertMusic => format!("{state}\0music"),
-      Work::Download { media, url, title } => {
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic) => format!("{state}\0music"),
+      Work::Download(console_program_contract::background_job::DownloadJob::Media { media, url, title }) => {
         let kind = match media {
           Media::Audio => "audio",
           Media::Video => "video",
@@ -199,23 +207,23 @@ impl Entry {
     let mut binding = None;
     let fields: Vec<_> = payload.split('\0').collect();
     let work = match fields.as_slice() {
-      ["music"] => Work::ConvertMusic,
-      ["analyze"] => Work::AnalyzeMusic,
+      ["music"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
+      ["analyze"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic),
       ["cover", album, lookup] => Work::Artwork {
         album: (*album).to_owned(),
         lookup: (*lookup).to_owned(),
       },
-      ["model"] => Work::DictationModel,
-      ["engine"] => Work::DictationEngine,
+      ["model"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel),
+      ["engine"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine),
       ["install", package, title] => Work::Install {
         package: (*package).to_owned(),
         title: (*title).to_owned(),
       },
-      ["browser", id, address, filename] => Work::BrowserDownload {
+      ["browser", id, address, filename] => Work::Download(console_program_contract::background_job::DownloadJob::Browser {
         id: (*id).to_owned(),
         address: (*address).to_owned(),
         filename: (*filename).to_owned(),
-      },
+      }),
       ["file", tag, stamp, path, other] => {
         let operation = match (*tag, *other) {
           ("convert", "") => FileOperation::ConvertFolder,
@@ -261,11 +269,11 @@ impl Entry {
         (!url.is_empty() && !url.starts_with('-'))
           .then_some(())
           .ok_or(INVALID)?;
-        Work::Download {
+        Work::Download(console_program_contract::background_job::DownloadJob::Media {
           media,
           url: (*url).to_owned(),
           title: (*title).to_owned(),
-        }
+        })
       }
       _ => return Err(io::Error::from(INVALID)),
     };
@@ -319,14 +327,14 @@ fn binding(work: &Work) -> io::Result<Option<String>> {
 
       Ok(Some(source))
     }
-    Work::ConvertMusic
-    | Work::AnalyzeMusic
+    Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
     | Work::Artwork { .. }
-    | Work::Download { .. }
-    | Work::DictationModel
-    | Work::DictationEngine
+    | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
     | Work::Install { .. }
-    | Work::BrowserDownload { .. } => Ok(None),
+    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => Ok(None),
   }
 }
 
@@ -447,20 +455,28 @@ impl Store {
     for listing in files {
       let file = listing?;
       let name = file.file_name();
-      let stem = match name.to_str().and_then(|text| text.strip_suffix(".job")) {
-        Some(stem) => stem,
-        None => continue,
-      };
-
-      match parse_id(stem).and_then(|Id(key)| self.read(Key(key))) {
-        Ok(Some(entry)) => entries.push(entry),
-        Ok(None) => {}
-        Err(fault) => on_fault(&name, fault)?,
-      }
+      let entry = self.read_listing(&name, &on_fault)?;
+      entries.extend(entry);
     }
 
     entries.sort_by_key(|entry| entry.key.0);
     Ok(entries)
+  }
+
+  fn read_listing(
+    &self,
+    name: &std::ffi::OsStr,
+    on_fault: &impl Fn(&std::ffi::OsStr, io::Error) -> io::Result<()>,
+  ) -> io::Result<Option<Entry>> {
+    let stem = match name.to_str().and_then(|text| text.strip_suffix(".job")) {
+        Some(stem) => stem,
+        None => return Ok(None),
+      };
+
+      match parse_id(stem).and_then(|Id(key)| self.read(Key(key))) {
+        Ok(entry) => Ok(entry),
+        Err(fault) => on_fault(name, fault).map(|()| None),
+      }
   }
 
   fn lock(&self, lock: Lock) -> io::Result<File> {
@@ -574,7 +590,7 @@ pub struct BrowserTransfer {
 
 impl BrowserTransfer {
   pub fn track(work: Work) -> io::Result<Self> {
-    matches!(&work, Work::BrowserDownload { .. })
+    matches!(&work, Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }))
       .then_some(())
       .ok_or(INVALID)?;
     let store = Store::open()?;
@@ -650,12 +666,14 @@ impl Scheduler<Work> for super::BackgroundJobs {
       match (&entry.work, entry.intent) {
         (_, Intent::Paused | Intent::Failed | Intent::Removed) => continue,
         (
-          Work::Download { .. }
+          Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
           | Work::Artwork { .. }
-          | Work::DictationModel
-          | Work::DictationEngine
+          | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+          | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
           | Work::Install { .. }
-          | Work::BrowserDownload { .. },
+          | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+            ..
+          }),
           Intent::Ready | Intent::Retry | Intent::LastAttempt,
         ) => {
           match entry.activity() {
@@ -679,7 +697,8 @@ impl Scheduler<Work> for super::BackgroundJobs {
           }
         }
         (
-          Work::ConvertMusic | Work::AnalyzeMusic,
+          Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+          | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic),
           Intent::Ready | Intent::Retry | Intent::LastAttempt,
         ) => {}
         (Work::File { .. }, Intent::Ready | Intent::Retry | Intent::LastAttempt) => {
@@ -882,14 +901,20 @@ impl<'a> Identity<'a> {
         path,
         operation: FileOperation::Extract { .. },
       } => Self::Extract(path),
-      Work::Download { media, url, .. } => Self::Download(*media, url),
+      Work::Download(console_program_contract::background_job::DownloadJob::Media {
+        media,
+        url,
+        ..
+      }) => Self::Download(*media, url),
       Work::File { .. }
-      | Work::AnalyzeMusic
-      | Work::ConvertMusic
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
       | Work::Artwork { .. }
-      | Work::BrowserDownload { .. }
-      | Work::DictationModel
-      | Work::DictationEngine => Self::Exact(work),
+      | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+        ..
+      })
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => Self::Exact(work),
     })
   }
 }
@@ -986,13 +1011,15 @@ pub fn finished(name: &str, key: Key, invocation: Id, exit: ServiceExit) -> io::
     ServiceExit::Killed => Request::Interrupted,
     ServiceExit::Failed => match entry.work {
       Work::Install { .. } | Work::File { .. } => Request::RequiresAttention,
-      Work::AnalyzeMusic
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
       | Work::Artwork { .. }
-      | Work::ConvertMusic
-      | Work::Download { .. }
-      | Work::BrowserDownload { .. }
-      | Work::DictationEngine
-      | Work::DictationModel => Request::Failed,
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+      | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
+      | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+        ..
+      })
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => Request::Failed,
     },
   };
 
@@ -1025,11 +1052,11 @@ mod tests {
       console_core_logging::warn!("cleaning up job recovery test: {fault}")
     });
     let store = Store(path);
-    let work = Work::Download {
+    let work = Work::Download(console_program_contract::background_job::DownloadJob::Media {
       media: Media::Audio,
       url: "https://example.invalid/watch?v=abc&part=1".to_owned(),
       title: "--A title\nwith a second line".to_owned(),
-    };
+    });
     let entry = Entry {
       key: Key(7),
       binding: None,
@@ -1054,7 +1081,7 @@ mod tests {
     let paused = Entry {
       key: Key(9),
       binding: None,
-      work: Work::ConvertMusic,
+      work: Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
       intent: Intent::Paused,
     };
     reopened.save(&paused)?;
@@ -1078,9 +1105,9 @@ mod tests {
     let text = path.to_str().ok_or("test needs a text path")?;
     let store = Store(path.clone());
     let mut jobs = vec![
-      Work::AnalyzeMusic,
-      Work::DictationModel,
-      Work::DictationEngine,
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel),
+      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine),
       Work::Artwork {
         album: "two\nlines".to_owned(),
         lookup: "{}".to_owned(),
@@ -1089,11 +1116,11 @@ mod tests {
         package: "nix\tfirefox".to_owned(),
         title: "Firefox".to_owned(),
       },
-      Work::BrowserDownload {
+      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
         id: "original".to_owned(),
         address: "https://example.org/a?secret".to_owned(),
         filename: "a.zip".to_owned(),
-      },
+      }),
     ];
 
     for operation in [
@@ -1137,11 +1164,11 @@ mod tests {
       console_core_logging::warn!("cleaning up browser transfer test: {fault}")
     });
     let store = Store(path);
-    let work = Work::BrowserDownload {
+    let work = Work::Download(console_program_contract::background_job::DownloadJob::Browser {
       id: "test".to_owned(),
       address: "https://example.org/a".to_owned(),
       filename: "a".to_owned(),
-    };
+    });
     let first = BrowserTransfer::attach(&store, work.clone())?;
     let key = first.key;
     let active = store.browser_activity(key)?;
@@ -1171,7 +1198,9 @@ mod tests {
       console_core_logging::warn!("cleaning up job observation test: {fault}")
     });
     let store = Store(path);
-    let valid = Entry::capture(Work::ConvertMusic)?;
+    let valid = Entry::capture(Work::BuiltIn(
+      console_program_contract::background_job::BuiltInJob::ConvertMusic,
+    ))?;
     store.save(&valid)?;
     let Ok(broken) = store.path(Key(1));
     LocalFiles::run(whole(&broken, b"broken")).map_err(io::Error::other)?;
@@ -1179,8 +1208,7 @@ mod tests {
     assert!(matches!(store.observed_entries(), Err(fault) if fault.kind() == INVALID));
     let recovered = store.entries()?;
     assert_eq!(recovered, [valid]);
-    owner.remove()?;
-    Ok(())
+    owner.remove().map_err(Into::into)
   }
 
   #[test]

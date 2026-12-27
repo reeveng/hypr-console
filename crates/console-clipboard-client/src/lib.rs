@@ -98,9 +98,12 @@ pub struct PreviewLabel(String);
 impl PreviewLabel {
   pub fn bounded(label: impl AsRef<str> + Into<String>) -> Result<Option<Self>, Never> {
     let Ok(maximum) = index(PREVIEW_CHARS.within_limits_add(1));
+
     match label.as_ref().chars().nth(maximum) {
       Some(_excess) => Ok(None),
-      None => Ok(Some(Self(label.into()))),
+      None => Ok(Some(Self(<_ as ::core::convert::Into<
+        ::std::string::String,
+      >>::into(label)))),
     }
   }
 

@@ -33,6 +33,10 @@ categories = ["parser-implementations"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/RazrFalcon/roxmltree"
 
+[package.metadata.console]
+host-services = []
+test-host-services = ["Scheduler"]
+
 [features]
 default = [
     "std",

@@ -175,26 +175,24 @@ impl<'a> CustomEncoding<'a> {
 
               return Some(value_3);
             }
-            Err(_) => {}
+            Err(_out_of_range) => {
+              let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+                ::core::primitive::u32::wrapping_add(
+                  {
+                    let Ok(migrated_value) =
+                      console_core_number_conversion::wrapped::<_, u32>(range.n_left);
+                    migrated_value
+                  },
+                  1,
+                ),
+                &mut gid,
+              );
+              *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+                *explicit_arithmetic_place,
+                explicit_arithmetic_amount,
+              )
+            }
           }
-
-          {
-            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
-              ::core::primitive::u32::wrapping_add(
-                {
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, u32>(range.n_left);
-                  migrated_value
-                },
-                1,
-              ),
-              &mut gid,
-            );
-            *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          };
         }
 
         None

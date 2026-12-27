@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "Console"]
+
 [lib]
 name = "console_test_checks"
 path = "src/lib.rs"

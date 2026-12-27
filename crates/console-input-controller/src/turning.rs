@@ -25,7 +25,7 @@
 //! nothing is a stick pushed now, not a minute of scrolling owed.
 //!
 //! A device there is one of that went away and was found again is said as an
-//! [`Effect::Reconnected`] with how long it was gone, so a pad that drops
+//! [`crate::effect::InputNotice::Reconnected`] with how long it was gone, so a pad that drops
 //! presses is a line somebody can count rather than a feeling. It is said even
 //! on a turn that is otherwise deaf, because the turn after a resume is when
 //! a pad is most likely to be coming back.
@@ -172,10 +172,7 @@ fn keep_going(wants: Wants, opened: Opened, back: &mut Vec<Effect>) -> Result<Hu
   match opened {
     Opened::Skipped => Ok(Hunt::Again),
     Opened::Took(effect) => {
-      match effect {
-        Some(effect_2) => back.push(effect_2),
-        None => {}
-      }
+      back.extend(effect);
 
       Ok(match wants {
         Wants::One => Hunt::Done,
@@ -438,6 +435,7 @@ impl Turning {
     let Ok(wants) = which.wants();
 
     let Ok(active) = self.devices.paths(which);
+
     match (wants, active) {
       (Wants::One, Some(_)) => Ok(Vec::new()),
       (Wants::One, None) | (Wants::Every, _) => self.hunt_due(machine, which, now, wants),
@@ -497,6 +495,7 @@ impl Turning {
     now: Seconds,
   ) -> Result<Opened, Never> {
     let Ok(paths) = self.devices.paths(which);
+
     match paths.and_then(|open| open.get(path)) {
       Some(_already_open) => Ok(Opened::Skipped),
       None => self.acquire(machine, which, path, now),
@@ -690,12 +689,12 @@ mod tests {
       effects
         .iter()
         .flat_map(|effect| match effect {
-          Effect::Reconnected(back) => Some(*back),
+          Effect::Input(crate::effect::InputNotice::Reconnected(back)) => Some(*back),
           Effect::Run(_)
           | Effect::Dispatch(_)
           | Effect::Frame(_)
           | Effect::Tell(_)
-          | Effect::Using(_) => None,
+          | Effect::Input(crate::effect::InputNotice::Using(_)) => None,
         })
         .collect(),
     )

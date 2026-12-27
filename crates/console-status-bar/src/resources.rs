@@ -37,6 +37,14 @@ impl ResourceReadings {
       Resource::Swap => self.swap,
     })
   }
+
+  fn label(self, resource: Resource) -> Result<(String, Tone), Never> {
+    let Ok(percent) = self.percent(resource);
+    Ok(match percent {
+      Some(present) => (format!("{present}%"), Tone::Plain),
+      None => ("—".to_owned(), Tone::Secondary),
+    })
+  }
 }
 
 pub(crate) fn slots(
@@ -59,14 +67,7 @@ pub(crate) fn slots(
     }
 
     let Ok(name) = resource.name();
-    let Ok(percent) = usage.percent(resource);
-    let (value, tone) = match percent {
-      Some(present) => {
-        let Ok(value) = present.get();
-        (format!("{value}%"), Tone::Plain)
-      }
-      None => ("—".to_owned(), Tone::Secondary),
-    };
+    let Ok((value, tone)) = usage.label(resource);
 
     slots.push((
       widget,

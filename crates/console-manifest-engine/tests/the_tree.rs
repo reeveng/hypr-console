@@ -572,19 +572,23 @@ fn every_file_in_the_tree_is_listed() -> Result<(), Failure> {
   let manifest = manifest()?;
   let files = section(&manifest, Section::Files)?;
   let mut listed = BTreeSet::new();
+
   for path in files {
     let relative = LiveFile::parse(&path)?;
     let Ok(source_path) = relative.source_path();
-    listed.insert(format!("/{}", source_path.display()));
+    listed.insert(format!("/{}", source_path.as_ref().display()));
   }
 
+  assert_all_listed(&listed)
+}
+
+fn assert_all_listed(listed: &BTreeSet<String>) -> Result<(), Failure> {
   let carried = every_file()?;
 
   for (_, live) in carried {
-    assert!(
-      listed.contains(&live),
-      "{live} is in the tree and nothing installs it"
-    );
+    let _present = listed
+      .get(&live)
+      .ok_or_else(|| format!("{live} is in the tree and nothing installs it"))?;
   }
 
   Ok(())

@@ -179,7 +179,7 @@ impl Scrollbar {
           scroll: None,
         }
       }
-      Err(_) => {
+      Err(_out_of_range) => {
         let grab = Grab(height * 0.5);
         let Ok(position) = self.position(at, grab);
         Press {

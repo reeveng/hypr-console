@@ -689,15 +689,16 @@ impl FamilyCatalogProjection {
         let metadata_facts = ordered_values(metadata_facts);
         let diagram_header_facts = ordered_values(diagram_header_facts);
         let diagram_family_capabilities = ordered_values(diagram_family_capabilities);
+        let parsed_ids = diagram_family_capabilities.iter()
+            .reject(|fact| !fact.has_semantic_parser)
+            .flat_map(|fact| fact.metadata_id)
+            .collect::<std::collections::BTreeSet<_>>();
         let supported_diagram_metadata_ids = metadata_facts
             .iter()
             .copied()
-            .reject(|metadata_id| {
-                !diagram_family_capabilities
-                    .iter()
-                    .any(|fact| fact.metadata_id == Some(*metadata_id) && fact.has_semantic_parser)
-            })
+            .reject(|metadata_id| !parsed_ids.contains(metadata_id))
             .collect::<Vec<&'static str>>();
+
         #[cfg(feature = "presentation")]
         let mut built_in_typed_render_families = Vec::<BuiltInTypedRenderFamily>::new();
         #[cfg(not(feature = "presentation"))]

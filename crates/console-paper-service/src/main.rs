@@ -133,7 +133,9 @@ fn run(command: Command) -> io::Result<()> {
       };
 
       render(color, LocalFileDescriptors)
-        .provide_with(LocalWallpaper::acquire().map(move |wallpaper| (LocalListener::new(wallpaper), host)))
+        .provide_with(
+          LocalWallpaper::acquire().map(move |wallpaper| (LocalListener::from(wallpaper), host)),
+        )
         .run(&mut ())
     }
   }

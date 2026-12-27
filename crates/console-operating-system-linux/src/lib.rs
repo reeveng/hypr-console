@@ -128,10 +128,16 @@ pub mod timer {
 }
 
 #[cfg(feature = "wayland")]
-pub use console_wayland as wayland;
+pub mod wayland {
+  pub use console_wayland::*;
+}
 
 #[cfg(feature = "login")]
-pub use console_operating_system_linux_login as login;
+pub mod login {
+  pub use console_operating_system_linux_login::*;
+}
 
 #[cfg(all(target_os = "linux", feature = "real-time-communication"))]
-pub use console_operating_system_linux_real_time_communication as real_time_communication;
+pub mod real_time_communication {
+  pub use console_operating_system_linux_real_time_communication::*;
+}

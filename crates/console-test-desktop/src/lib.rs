@@ -43,6 +43,11 @@ pub enum Unnested {
   NoCompositor,
   NoScreen,
   InvalidStage(PathBuf),
+  Usage(MissingArgument),
+}
+
+#[derive(Debug)]
+pub enum MissingArgument {
   NowhereToWrite,
   NothingToPress,
 }
@@ -69,8 +74,16 @@ impl fmt::Display for Unnested {
         "CONSOLE_STAGE must name one directory under .stage: {}",
         at.display()
       ),
-      Unnested::NowhereToWrite => write!(to, "a picture wants somewhere to be written"),
-      Unnested::NothingToPress => write!(
+      Unnested::Usage(missing) => missing.fmt(to),
+    }
+  }
+}
+
+impl fmt::Display for MissingArgument {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      MissingArgument::NowhereToWrite => write!(to, "a picture wants somewhere to be written"),
+      MissingArgument::NothingToPress => write!(
         to,
         "a press wants the file the panel writes its draws to and a --then to press"
       ),
@@ -176,9 +189,10 @@ pub(crate) enum Process {
 }
 
 pub(crate) fn process_presence(pid: std::num::NonZeroI32) -> Result<Process, Never> {
-  Ok(match console_operating_system::processes::require_live(pid) {
-    Err(fault) if console_operating_system::processes::process_gone(&fault) => Process::Gone,
-    Ok(()) => Process::Present,
+  use console_operating_system::processes::{require_live, when_present};
+  Ok(match when_present(require_live(pid)) {
+    Ok(None) => Process::Gone,
+    Ok(Some(())) => Process::Present,
     Err(fault) => {
       console_core_logging::debug!("console-desktop: cannot check process {pid:?}: {fault}");
 

@@ -39,6 +39,7 @@ impl UnixTime {
 }
 
 pub trait WallClock {
+  #[doc = "Uses services `Clock`."]
   fn now(&self) -> Result<UnixTime, Never>;
 }
 

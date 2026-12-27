@@ -9,14 +9,11 @@ const FIXED: SealFlags = SealFlags::GROW.union(SealFlags::SHRINK);
 const IMMUTABLE: SealFlags = FIXED.union(SealFlags::WRITE);
 
 pub fn anonymous(name: &str) -> io::Result<OwnedFd> {
-  Ok(memfd_create(name, MemfdFlags::CLOEXEC)?)
+  memfd_create(name, MemfdFlags::CLOEXEC).map_err(io::Error::from)
 }
 
 pub fn sealable(name: &str) -> io::Result<OwnedFd> {
-  Ok(memfd_create(
-    name,
-    MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-  )?)
+  memfd_create(name, MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING).map_err(io::Error::from)
 }
 
 pub fn fixed_size(name: &str, length: u64) -> io::Result<OwnedFd> {
@@ -27,18 +24,35 @@ pub fn fixed_size(name: &str, length: u64) -> io::Result<OwnedFd> {
 }
 
 pub fn fix_size(memory: impl AsFd) -> io::Result<()> {
-  Ok(fcntl_add_seals(memory, FIXED)?)
+  let checked_value = fcntl_add_seals(memory, FIXED)?;
+  Ok(checked_value)
 }
 
 pub fn freeze(memory: impl AsFd) -> io::Result<()> {
-  Ok(fcntl_add_seals(memory, IMMUTABLE | SealFlags::SEAL)?)
+  let checked_value = fcntl_add_seals(memory, IMMUTABLE | SealFlags::SEAL)?;
+  Ok(checked_value)
 }
 
-pub fn immutable(memory: impl AsFd) -> io::Result<bool> {
-  Ok(fcntl_get_seals(memory)?.contains(IMMUTABLE))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+  Resizable,
+  WritableFixedSize,
+  NoNewWriters,
+  Immutable,
 }
 
-pub fn writable_fixed_size(memory: impl AsFd) -> io::Result<bool> {
+pub fn protection(memory: impl AsFd) -> io::Result<Protection> {
   let seals = fcntl_get_seals(memory)?;
-  Ok(seals.contains(FIXED) && !seals.intersects(SealFlags::WRITE | SealFlags::FUTURE_WRITE))
+  Ok(
+    match (
+      seals.contains(FIXED),
+      seals.contains(SealFlags::WRITE),
+      seals.contains(SealFlags::FUTURE_WRITE),
+    ) {
+      (false, _, _) => Protection::Resizable,
+      (true, true, _) => Protection::Immutable,
+      (true, false, true) => Protection::NoNewWriters,
+      (true, false, false) => Protection::WritableFixedSize,
+    },
+  )
 }

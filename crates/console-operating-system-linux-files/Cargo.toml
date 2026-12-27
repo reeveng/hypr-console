@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux file access checks and private lock files."
 
+[package.metadata.console]
+host-services = ["FileSystem", "Process", "System"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-places.workspace = true
 console-core-randomness.workspace = true

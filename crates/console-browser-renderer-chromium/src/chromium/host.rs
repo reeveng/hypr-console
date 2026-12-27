@@ -4,6 +4,7 @@
 //! Shut down the control socket before closing tabs, so a reload cannot reuse
 //! a failed host while it is still unwinding.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_arithmetic::WithinLimitsAdd;
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
@@ -25,8 +26,15 @@ use super::{
   LocalDebuggingTransport, Message, PageIdentifier, PageRoute, Pipe, TargetEvent, deadline,
 };
 
-const CLOSED: Conditions = Conditions::CLOSED.union(Conditions::INPUT_CLOSED).union(Conditions::FAILED);
-const INPUT: Conditions = Conditions::READABLE.union(Conditions::INPUT_CLOSED);
+const CLOSED: Conditions = {
+  let Ok(hangup) = Conditions::CLOSED.union(Conditions::INPUT_CLOSED);
+  let Ok(closed) = hangup.union(Conditions::FAILED);
+  closed
+};
+const INPUT: Conditions = {
+  let Ok(input) = Conditions::READABLE.union(Conditions::INPUT_CLOSED);
+  input
+};
 
 struct Host {
   pipe: Pipe,
@@ -234,7 +242,7 @@ impl Host {
   }
 
   fn process(&mut self, control: BorrowedFd<'_>, ready: Readiness) -> io::Result<HostTurn> {
-    match ParentStatus::from(ready.parent.intersects(CLOSED)) {
+    match ParentStatus::from(ready.parent & CLOSED != Conditions::EMPTY) {
       ParentStatus::Closed => return Ok(HostTurn::Closed),
       ParentStatus::Open => {}
     }
@@ -256,7 +264,7 @@ impl Host {
   }
 
   fn handle_control(&mut self, control: BorrowedFd<'_>, parent: Conditions) -> io::Result<()> {
-    match ParentInput::from(parent.contains(Conditions::READABLE)) {
+    match ParentInput::from(parent & Conditions::READABLE == Conditions::READABLE) {
       ParentInput::Ready => self.receive_tab(control),
       ParentInput::Idle => Ok(()),
     }
@@ -273,30 +281,36 @@ impl Host {
 
   fn poll_ready(&self, control: BorrowedFd<'_>) -> io::Result<Option<Readiness>> {
     let mut watched = Vec::with_capacity(self.tabs.len().within_limits_add(2));
-    watched.push(WatchSource::new(self.pipe.incoming.get_ref(), Conditions::READABLE));
-    watched.push(WatchSource::new(&control, INPUT));
+    watched.push(WatchSource::from((
+      self.pipe.incoming.get_ref(),
+      Conditions::READABLE,
+    )));
+    watched.push(WatchSource::from((&control, INPUT)));
     watched.extend(
       self
         .tabs
         .iter()
-        .map(|tab| WatchSource::new(&tab.page.channel, INPUT)),
+        .map(|tab| WatchSource::from((&tab.page.channel, INPUT))),
     );
     let immediate = console_core_time::Duration::default();
     let timeout = (self.pipe.pending.is_empty() && !self.pipe.incoming.buffer().contains(&0))
       .then_some(INBOUND_IDLE)
       .map_or(immediate, std::convert::identity);
 
-    match wait_sources(&mut watched, Some(&timeout)) {
+    match classify_io(wait_sources(&mut watched, Some(&timeout))) {
       Ok(_ready) => {}
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(None),
-      Err(fault) => return Err(io::Error::from(fault)),
+      Err((IoCondition::Interrupted, _interrupted)) => return Ok(None),
+      Err((_condition, fault)) => return Err(io::Error::from(fault)),
     }
 
     Readiness::from_watched(&watched).map(Some)
   }
 
   fn handle_tab(&mut self, position: u64, ready: Conditions) -> io::Result<()> {
-    match (ready.intersects(CLOSED), ready.contains(Conditions::READABLE)) {
+    match (
+      ready & CLOSED != Conditions::EMPTY,
+      ready & Conditions::READABLE == Conditions::READABLE,
+    ) {
       (true, _) => return self.remove(position),
       (false, false) => return Ok(()),
       (false, true) => self.handle_request(position),
@@ -324,7 +338,7 @@ impl Host {
 
     match (
       self.pipe.incoming.buffer().contains(&0),
-      ready.intersects(Conditions::READABLE | CLOSED),
+      ready & (Conditions::READABLE | CLOSED) != Conditions::EMPTY,
     ) {
       (false, false) => Ok(None),
       (true, _) | (false, true) => {
@@ -354,9 +368,9 @@ impl Readiness {
   fn from_watched(watched: &[WatchSource<'_>]) -> io::Result<Self> {
     match watched {
       [reply, parent, tabs @ ..] => Ok(Self {
-        replies: reply.observed(),
-        parent: parent.observed(),
-        tabs: tabs.iter().map(WatchSource::observed).collect(),
+        replies: reply.observed,
+        parent: parent.observed,
+        tabs: tabs.iter().map(|source| source.observed).collect(),
       }),
       [] | [_] => Err(invalid("Chromium host event sources disappeared")),
     }

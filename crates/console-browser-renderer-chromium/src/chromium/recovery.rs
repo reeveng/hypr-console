@@ -64,18 +64,18 @@ struct Retry {
 impl Retry {
   fn for_work(work: Work) -> io::Result<Self> {
     let (original, link, filename) = match work {
-      Work::BrowserDownload {
+      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
         id,
         address,
         filename,
-      } => (id, address, filename),
+      }) => (id, address, filename),
       Work::Artwork { .. }
       | Work::File { .. }
-      | Work::AnalyzeMusic
-      | Work::Download { .. }
-      | Work::ConvertMusic
-      | Work::DictationModel
-      | Work::DictationEngine
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
+      | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
       | Work::Install { .. } => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
     };
     let id = Id::parse(&original).map_err(io::Error::other)?;

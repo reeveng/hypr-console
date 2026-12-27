@@ -49,23 +49,40 @@ impl Client {
     &mut self,
     programs: &mut Session<Content>,
     access: Access,
-  ) -> Result<Option<Grant>, Fault> {
+  ) -> Result<Admission, Fault> {
     let (permission, cached) = match access {
       Access::Read => (Permission::Read, &mut self.read),
       Access::Write => (Permission::Write, &mut self.write),
     };
-    let grant = match *cached {
-      Some(grant) => Some(grant),
-      None => review(programs, self.context, permission, cached)?,
-    };
+    let grant = cached_or_review(programs, self.context, permission, cached)?;
+    authorize_grant(programs, self.context, permission, grant)
+  }
+}
 
-    match grant {
-      Some(held) => {
-        programs.authorize_document(self.context, held, RECORD, permission)?;
-        Ok(Some(held))
-      }
-      None => Ok(None),
+fn cached_or_review(
+  programs: &mut Session<Content>,
+  context: Context,
+  permission: Permission,
+  cached: &mut Option<Grant>,
+) -> Result<Option<Grant>, Fault> {
+  match *cached {
+    Some(held) => Ok(Some(held)),
+    None => review(programs, context, permission, cached),
+  }
+}
+
+fn authorize_grant(
+  programs: &mut Session<Content>,
+  context: Context,
+  permission: Permission,
+  grant: Option<Grant>,
+) -> Result<Admission, Fault> {
+  match grant {
+    Some(held) => {
+      programs.authorize_document(context, held, RECORD, permission)?;
+      Ok(Admission::Allowed)
     }
+    None => Ok(Admission::Denied),
   }
 }
 
@@ -104,6 +121,10 @@ fn prompt(permission: Permission, path: &str) -> Result<Decision, Never> {
     "console-kernel: editor requests {path} {options}, {parent} {folder} until exit, n deny]\r"
   );
   let Ok(input) = port.answer();
+  decision(permission, input)
+}
+
+fn decision(permission: Permission, input: Option<u8>) -> Result<Decision, Never> {
   Ok(match (permission, input) {
     (Permission::Read, Some(b'r')) | (Permission::Write, Some(b'w')) => {
       Decision::Allow(Term::Once)
@@ -123,14 +144,14 @@ impl Installed {
     &mut self,
     request: Request,
   ) -> Result<Admission, Fault> {
-    let grant = self.client.permission(&mut self.programs, request.access)?;
+    let admission = self.client.permission(&mut self.programs, request.access)?;
 
-    match grant {
-      Some(_) => {
+    match admission {
+      Admission::Allowed => {
         let Ok(()) = self.client.window.approve(request);
         Ok(Admission::Allowed)
       }
-      None => {
+      Admission::Denied => {
         let _written = writeln!(
           Serial,
           "console-kernel: editor {:?} denied\r",

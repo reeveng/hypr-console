@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux camera capabilities and the frame stream they grant."
 
+[package.metadata.console]
+host-services = ["FileSystem", "Network", "System"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-actor.workspace = true
 console-concurrency.workspace = true

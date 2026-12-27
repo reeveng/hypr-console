@@ -21,7 +21,9 @@
 #![forbid(unsafe_code)]
 
 use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{
+  Percent, Portion, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 extern crate alloc;
 
 use alloc::collections::VecDeque;
@@ -890,9 +892,12 @@ fn penalty(grid: &Grid) -> Result<u32, Never> {
     }
   }
 
-  let whole = grid.side.within_limits_multiply(grid.side).max(1);
-  let percent = dark.within_limits_multiply(100).wrapping_div(whole);
-  let off = percent.abs_diff(50).wrapping_div(5);
+  let Ok(share) = Percent::ratio_floor_or_zero(Portion {
+    used: u64::from(dark),
+    total: u64::from(grid.side).within_limits_multiply(u64::from(grid.side)),
+  });
+  let Ok(percent) = share.get();
+  let off = u32::from(percent.abs_diff(50)).div_euclid(5);
 
   Ok(score.within_limits_add(off.within_limits_multiply(10)))
 }

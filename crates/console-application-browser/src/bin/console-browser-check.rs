@@ -602,8 +602,8 @@ impl BrowserRun {
     let Ok(now) = clock.now();
     let wait = timeout(until, now, "Console browser")?;
     let mut watched = [
-      WatchSource::new(&self.process, Conditions::READABLE),
-      WatchSource::new(listener, Conditions::READABLE),
+      WatchSource::from((&self.process, Conditions::READABLE)),
+      WatchSource::from((listener, Conditions::READABLE)),
     ];
 
     match wait_sources(&mut watched, Some(&wait)) {
@@ -615,7 +615,7 @@ impl BrowserRun {
     }
 
     let [process, connection] = watched;
-    self.ready(listener, process.observed(), connection.observed())
+    self.ready(listener, process.observed, connection.observed)
   }
 
   fn ready(
@@ -624,10 +624,12 @@ impl BrowserRun {
     process: Conditions,
     connection: Conditions,
   ) -> io::Result<()> {
-    match BrowserChild::from(process.intersects(Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED))
-    {
+    match BrowserChild::from(
+      process & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED)
+        != Conditions::EMPTY,
+    ) {
       BrowserChild::Exited => Ok(()),
-      BrowserChild::Running => match FixtureListener::from(connection.contains(Conditions::READABLE)) {
+      BrowserChild::Running => match FixtureListener::from(connection & Conditions::READABLE == Conditions::READABLE) {
         FixtureListener::Ready => self.record(listener),
         FixtureListener::Idle => Ok(()),
       },

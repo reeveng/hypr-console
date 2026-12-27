@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "Console", "FileSystem", "Process"]
+
 [lib]
 name = "console_development_tasks"
 path = "src/lib.rs"
@@ -35,6 +38,7 @@ console-repository.workspace = true
 console-waiting.workspace = true
 
 [dev-dependencies]
+console-architecture = { path = "../console-architecture", default-features = false }
 console-core-effect = { workspace = true, features = ["host"] }
 console-core-arithmetic.workspace = true
 console-core-processes.workspace = true

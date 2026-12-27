@@ -15,6 +15,7 @@ use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 use console_stream_privacy::Observation;
 
 type Identity = (u64, u64);
+
 pub(crate) struct LogChanges {
   descriptor: OwnedFd,
   observed: BTreeMap<Identity, i32>,

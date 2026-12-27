@@ -377,13 +377,8 @@ macro_rules! int_num {
     impl Skippable for $i {
       fn skip(r: &mut Reader<'_>, _: ObjectReadMode) -> Option<()> {
         let Ok(_optional_sign) = r.forward_if(|b| b == b'+' || b == b'-');
-        ({
-          let Ok(value) = r.forward_while_1(|byte| {
-            let Ok(answer) = is_digit(byte);
-            matches!(answer, crate::IsDigitAnswer::Yes)
-          });
-          value
-        })?;
+        let Ok(digits) = r.forward_while_1(|byte| byte.is_ascii_digit());
+        digits?;
 
         if ({
           let Ok(value) = r.peek_byte();
@@ -535,41 +530,12 @@ impl TryFrom<Object<'_>> for f64 {
 
 impl ObjectLike<'_> for f64 {}
 
-pub(crate) fn is_digit(
-  byte: u8,
-) -> core::result::Result<crate::IsDigitAnswer, console_core_never::Never> {
-  Ok(match Digit::from(byte.is_ascii_digit()) {
-    Digit::Decimal => crate::IsDigitAnswer::Yes,
-    Digit::Other => crate::IsDigitAnswer::No,
-  })
-}
-
 pub(crate) fn is_digit_or_minus(
   byte: u8,
 ) -> core::result::Result<crate::IsDigitOrMinusAnswer, console_core_never::Never> {
   Ok(crate::IsDigitOrMinusAnswer::from(
-    matches!(
-      {
-        let Ok(explicit_value) = is_digit(byte);
-        explicit_value
-      },
-      crate::IsDigitAnswer::Yes
-    ) || byte == b'-',
+    byte.is_ascii_digit() || byte == b'-',
   ))
-}
-
-enum Digit {
-  Decimal,
-  Other,
-}
-
-impl ::core::convert::From<bool> for Digit {
-  fn from(is_digit: bool) -> Self {
-    match is_digit {
-      true => Self::Decimal,
-      false => Self::Other,
-    }
-  }
 }
 
 #[cfg(test)]

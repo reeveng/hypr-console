@@ -9,6 +9,9 @@
 //! Once the signal is queued, drop checks for exit without extending the
 //! deadline. If the kernel has not made the process reapable, the caller still
 //! receives the timeout.
+//!
+//! Only expiry of the grace period yields no status. A failed operation
+//! must reach the caller even when the OS reports a timeout error.
 
 #![cfg(target_os = "linux")]
 #![feature(process_setsid)]
@@ -38,7 +41,6 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitSta
 use console_core_processes::commands::{COMMAND_TIMEOUT, kill_and_reap};
 use console_program_lifetime::wait::wait_for_exit;
 
-/// Time allowed for a cooperative exit and then for reaping after a forced stop.
 #[derive(Debug, Clone, Copy)]
 pub struct Shutdown {
   pub grace: Duration,
@@ -142,7 +144,6 @@ impl BoundToParent {
     move |children: &mut Dependency| children.try_wait(&mut self.child)
   }
 
-  /// Request termination and escalate only when the grace period expires.
   #[must_use = "this effect does nothing until it is run"]
   pub fn shutdown<Dependency: ProcessSignals>(
     &mut self,
@@ -150,6 +151,7 @@ impl BoundToParent {
   ) -> impl crate::Effect<ExitStatus, io::Error, Dependency> {
     move |signals: &mut Dependency| {
       let stopped = self.request_exit(policy.grace, signals)?;
+
       match stopped {
         Some(status) => Ok(status),
         None => {
@@ -163,7 +165,6 @@ impl BoundToParent {
     }
   }
 
-  /// Send SIGKILL immediately and wait up to the supplied deadline to reap.
   #[must_use = "this effect does nothing until it is run"]
   pub fn kill_and_wait<TimeSource: Clock>(
     &mut self,
@@ -177,7 +178,6 @@ impl BoundToParent {
     }
   }
 
-  /// Ask a service to shut down with SIGTERM and wait for its exit.
   #[must_use = "this effect does nothing until it is run"]
   pub fn terminate_and_wait<Dependency: ProcessSignals>(
     &mut self,
@@ -185,6 +185,7 @@ impl BoundToParent {
   ) -> impl crate::Effect<ExitStatus, io::Error, Dependency> {
     move |signals: &mut Dependency| {
       let stopped = self.request_exit(wait, signals)?;
+
       match stopped {
         Some(status) => Ok(status),
         None => unix::termination_timeout(),
@@ -192,31 +193,38 @@ impl BoundToParent {
     }
   }
 
-  /// Only expiry of the grace period yields no status. A failed operation
-  /// must reach the caller even when the OS reports a timeout error.
   fn request_exit(
     &mut self,
     wait: Duration,
     signals: &mut impl ProcessSignals,
   ) -> io::Result<Option<ExitStatus>> {
     let checked = LocalChildren::run(self.try_wait())?;
-    match checked {
-      Some(status) => return Ok(Some(status)),
-      None => {}
-    }
 
+    match checked {
+      Some(status) => Ok(Some(status)),
+      None => self.stop_running(wait, signals),
+    }
+  }
+
+  fn stop_running(
+    &mut self,
+    wait: Duration,
+    signals: &mut impl ProcessSignals,
+  ) -> io::Result<Option<ExitStatus>> {
     let process = signals.descriptor(Pid::from_child(&self.child).as_raw_nonzero())?;
     let exited = unix::request_exit(process.as_fd(), wait, signals)?;
+
     match exited {
       Exit::Pending => Ok(None),
-      Exit::Exited => {
-        let status = LocalChildren::run(self.try_wait())?;
-        match status {
-          Some(status) => Ok(Some(status)),
-          None => Err(io::Error::other("the signaled child was not ready to reap")),
-        }
-      }
+      Exit::Exited => self.reap_signalled(),
     }
+  }
+
+  fn reap_signalled(&mut self) -> io::Result<Option<ExitStatus>> {
+    let status = LocalChildren::run(self.try_wait())?;
+    status
+      .map(Some)
+      .ok_or_else(|| io::Error::other("the signaled child was not ready to reap"))
   }
 
   #[must_use = "this effect does nothing until it is run"]

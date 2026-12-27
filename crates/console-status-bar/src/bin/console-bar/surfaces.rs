@@ -225,6 +225,7 @@ impl State {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl Machine for State {
   type Input = ();
   type State = Self;
@@ -643,11 +644,11 @@ mod tests {
   const STARTUP_DEADLINE: console_core_time::Duration = console_core_time::Duration::new(5, 0);
 
   fn wake_flags(fd: &OwnedFd, timeout: &console_core_time::Duration) -> io::Result<Conditions> {
-    let mut watched = [WatchSource::new(fd, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((fd, Conditions::READABLE))];
     let _count = wait_sources(&mut watched, Some(timeout))?;
     let [descriptor] = watched;
 
-    Ok(descriptor.observed())
+    Ok(descriptor.observed)
   }
 
   fn assert_both_startup_and_cleanup_failures(ended: Exit<(), Cannot>) -> Result<(), Never> {
@@ -704,7 +705,7 @@ mod tests {
             let flags =
               wake_flags(&feed_during_close, &console_core_time::Duration::default()).map_err(Cause::Fail)?;
             assert!(
-              !flags.contains(Conditions::CLOSED),
+              flags & Conditions::CLOSED != Conditions::CLOSED,
               "the feed must still be alive while the dependent worker stops"
             );
 
@@ -719,9 +720,9 @@ mod tests {
         let feed_ready = wake_flags(&feed.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
         let direct_ready =
           wake_flags(&direct.waiting, &STARTUP_DEADLINE).map_err(Cannot::Pipe)?;
-        assert!(feed_ready.contains(Conditions::READABLE));
-        assert!(direct_ready.contains(Conditions::READABLE));
-        assert!(!direct_ready.contains(Conditions::CLOSED));
+        assert!(feed_ready & Conditions::READABLE == Conditions::READABLE);
+        assert!(direct_ready & Conditions::READABLE == Conditions::READABLE);
+        assert!(direct_ready & Conditions::CLOSED != Conditions::CLOSED);
 
         Err(Cannot::Screenless)
       },
@@ -732,8 +733,8 @@ mod tests {
     let Ok(()) = assert_both_startup_and_cleanup_failures(ended);
     let direct_closed = wake_flags(&direct.waiting, &console_core_time::Duration::default())?;
     let feed_closed = wake_flags(&feed.waiting, &console_core_time::Duration::default())?;
-    assert!(direct_closed.contains(Conditions::CLOSED));
-    assert!(feed_closed.contains(Conditions::CLOSED));
+    assert!(direct_closed & Conditions::CLOSED == Conditions::CLOSED);
+    assert!(feed_closed & Conditions::CLOSED == Conditions::CLOSED);
 
     Ok(())
   }

@@ -15,7 +15,7 @@ use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
 use console_application_settings_general::defaults::{self, Kind};
 use console_application_settings_general::General;
-use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_words::Words;
@@ -63,17 +63,29 @@ impl Subcommand for Asked {
 }
 
 enum Request {
-  Zone,
-  ZoneSet(String),
-  Zones,
-  Name,
-  NameSet(String),
-  Clock,
-  ClockSet(Clock),
+  Time(TimeRequest),
+  Identity(IdentityRequest),
+  Defaults(DefaultsRequest),
+}
+
+enum DefaultsRequest {
   Engine,
   EngineSet(String),
   Defaults,
   Open { kind: String, id: String },
+}
+
+enum IdentityRequest {
+  Name,
+  NameSet(String),
+}
+
+enum TimeRequest {
+  Zone,
+  ZoneSet(String),
+  Zones,
+  Clock,
+  ClockSet(Clock),
 }
 
 struct Opening<'a> {
@@ -121,18 +133,48 @@ fn main() -> ExitCode {
 }
 
 fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
-  let Ok(operands) = line.operands();
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
 
-  match asked {
-    Asked::Zone => line.validate(optional_word(operands, Request::Zone, Request::ZoneSet)),
-    Asked::Zones => line.exactly([]).map(|[]| Request::Zones),
-    Asked::Name => line.validate(optional_word(operands, Request::Name, Request::NameSet)),
-    Asked::Clock => line.validate(clock_request(operands)),
-    Asked::Engine => line.validate(optional_word(operands, Request::Engine, Request::EngineSet)),
-    Asked::Defaults => line.exactly([]).map(|[]| Request::Defaults),
-    Asked::Open => line.validate(open_request(operands)),
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::Zone, |line| {
+      let Ok(operands) = line.operands();
+      line.validate(optional_word(operands, Request::Time(TimeRequest::Zone), |value| Request::Time(TimeRequest::ZoneSet(value))))
+    }),
+  (Asked::Zones, |line| line.exactly([]).map(|[]| Request::Time(TimeRequest::Zones))),
+  (Asked::Name, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(optional_word(
+      operands,
+      Request::Identity(IdentityRequest::Name),
+      |value| Request::Identity(IdentityRequest::NameSet(value)),
+    ))
+  }),
+  (Asked::Clock, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(clock_request(operands))
+  }),
+  (Asked::Engine, |line| {
+      let Ok(operands) = line.operands();
+      line.validate(optional_word(operands, Request::Defaults(DefaultsRequest::Engine), |value| Request::Defaults(DefaultsRequest::EngineSet(value))))
+    }),
+  (Asked::Defaults, |line| line.exactly([]).map(|[]| Request::Defaults(DefaultsRequest::Defaults))),
+  (Asked::Open, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(open_request(operands))
+  }),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 
@@ -150,7 +192,7 @@ fn optional_word(
 
 fn clock_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [] => Ok(Request::Clock),
+    [] => Ok(Request::Time(TimeRequest::Clock)),
     [hour] => clock_set(hour),
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
@@ -159,15 +201,15 @@ fn clock_request(operands: &[String]) -> Result<Request, Reason> {
 fn clock_set(hour: &str) -> Result<Request, Reason> {
   let hour_2 = hour_word(hour)?;
 
-  Ok(Request::ClockSet(hour_2))
+  Ok(Request::Time(TimeRequest::ClockSet(hour_2)))
 }
 
 fn open_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [kind, id] => Ok(Request::Open {
+    [kind, id] => Ok(Request::Defaults(DefaultsRequest::Open {
       kind: kind.clone(),
       id: id.clone(),
-    }),
+    })),
     [_] => Err(Reason::MissingOperands(vec!["ID"])),
     [] => Err(Reason::MissingOperands(vec!["KIND"])),
     [_, _, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
@@ -176,20 +218,38 @@ fn open_request(operands: &[String]) -> Result<Request, Reason> {
 
 fn carry(request: Request) -> Result<Vec<String>, GeneralFault> {
   match request {
-    Request::Zone => zone(),
-    Request::ZoneSet(name) => set_zone(&name),
-    Request::Zones => zones(),
-    Request::Name => name(),
-    Request::NameSet(name) => rename(&name),
-    Request::Clock => clock(),
-    Request::ClockSet(next) => set_clock(next),
-    Request::Engine => engine(),
-    Request::EngineSet(key) => set_engine(&key),
-    Request::Defaults => openings(),
-    Request::Open { kind, id } => open_with(Opening {
+    Request::Time(task) => carry_time(task),
+    Request::Identity(task) => carry_identity(task),
+    Request::Defaults(task) => carry_defaults(task),
+  }
+}
+
+fn carry_defaults(request: DefaultsRequest) -> Result<Vec<String>, GeneralFault> {
+  match request {
+    DefaultsRequest::Engine => engine(),
+    DefaultsRequest::EngineSet(key) => set_engine(&key),
+    DefaultsRequest::Defaults => openings(),
+    DefaultsRequest::Open { kind, id } => open_with(Opening {
       kind: &kind,
       id: &id,
     }),
+  }
+}
+
+fn carry_identity(request: IdentityRequest) -> Result<Vec<String>, GeneralFault> {
+  match request {
+    IdentityRequest::Name => name(),
+    IdentityRequest::NameSet(name) => rename(&name),
+  }
+}
+
+fn carry_time(request: TimeRequest) -> Result<Vec<String>, GeneralFault> {
+  match request {
+    TimeRequest::Zone => zone(),
+    TimeRequest::ZoneSet(name) => set_zone(&name),
+    TimeRequest::Zones => zones(),
+    TimeRequest::Clock => clock(),
+    TimeRequest::ClockSet(next) => set_clock(next),
   }
 }
 
@@ -350,11 +410,14 @@ mod tests {
   fn clock_and_open_take_the_words_they_name() -> Result<(), ValidationError> {
     let clock = request(&["clock".to_string(), "24".to_string()])?;
 
-    assert!(matches!(clock, Request::ClockSet(Clock::TwentyFour)));
+    assert!(matches!(
+      clock,
+      Request::Time(TimeRequest::ClockSet(Clock::TwentyFour))
+    ));
 
     let zones = request(&["zones".to_string()])?;
 
-    assert!(matches!(zones, Request::Zones));
+    assert!(matches!(zones, Request::Time(TimeRequest::Zones)));
 
     Ok(())
   }

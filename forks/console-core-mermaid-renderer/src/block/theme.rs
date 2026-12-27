@@ -221,15 +221,9 @@ impl BlockNodeLabelPaintPlan {
             .class_defs
             .values()
             .reject(|class| {
-                !class
-                    .styles
-                    .iter()
-                    .any(|raw| owns_label_color(raw, "color"))
-                    && !(!html_labels
-                        && class
-                            .text_styles
-                            .iter()
-                            .any(|raw| owns_label_color(raw, "fill")))
+                let Ok(color) = color_declaration(&class.styles, "color");
+                let Ok(fill) = color_declaration(&class.text_styles, "fill");
+                color.is_none() && (html_labels || fill.is_none())
             })
             .map(|class| class.id.clone())
             .collect::<BTreeSet<_>>();
@@ -600,6 +594,10 @@ impl BlockNodeLabelPaintPlan {
             ::core::option::Option::None => {},
         }
     }
+}
+
+fn color_declaration<'a>(styles: &'a [String], property: &str) -> core::result::Result<Option<&'a str>, core::convert::Infallible> {
+    Ok(styles.iter().find(|raw| owns_label_color(raw, property)).map(String::as_str))
 }
 
 #[must_use]

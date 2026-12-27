@@ -45,6 +45,7 @@
 
 pub use console_core_failures::{Audience, Classification, Classified, Recovery};
 
+pub mod budget;
 mod iteration;
 pub mod portable;
 mod supervisor;

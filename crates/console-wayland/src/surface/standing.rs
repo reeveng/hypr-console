@@ -163,6 +163,9 @@
 //!
 //! Each recorded `KeyPress` includes the effective XKB modifiers at the
 //! time of the press.
+//!
+//! Untargeted events continue an existing gesture. A targeted event must belong
+//! to the current surface, including after the previous surface was replaced.
 
 use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
@@ -1589,7 +1592,6 @@ impl Bound {
   }
 }
 
-/// Open a drawing surface without exposing its protocol connection.
 pub trait SurfaceProvider {
   fn open_surface(&mut self) -> Result<Surface, SurfaceError>;
 }
@@ -5713,8 +5715,6 @@ enum SeatRoute {
   Ignore,
 }
 
-/// Untargeted events continue an existing gesture. A targeted event must belong
-/// to the current surface, including after the previous surface was replaced.
 fn seat_route(
   owner: Option<&Up>,
   surface: Option<&wl_surface::WlSurface>,

@@ -15,7 +15,7 @@ use console_application_settings_controls::Linux;
 use console_application_settings_language::LanguageSettings;
 use console_application_settings_language::keyboard_layouts::LayoutFault;
 use console_application_settings_language::languages::{Language, Locale};
-use console_core_arguments::{Operands, Reason, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operands, Reason, Subcommand, ValidationError};
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_words::Words;
@@ -59,13 +59,25 @@ impl Subcommand for Asked {
 }
 
 enum Request {
+  Locale(LocaleRequest),
+  Keyboard(KeyboardRequest),
+  Dictation(DictationRequest),
+}
+
+enum DictationRequest {
+  Dictation,
+  DictationSet(String),
+}
+
+enum KeyboardRequest {
+  Layouts,
+  Layout(String),
+}
+
+enum LocaleRequest {
   Get,
   List,
   Set(String),
-  Layouts,
-  Layout(String),
-  Dictation,
-  DictationSet(String),
 }
 
 enum NameMatch {
@@ -96,9 +108,25 @@ impl From<bool> for InstalledKeyboard {
   }
 }
 
+enum LocaleFault {
+  Unknown(String),
+  Ambiguous(String),
+}
+
+impl std::fmt::Display for LocaleFault {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Unknown(word) => write!(to, "no language called {word}"),
+      Self::Ambiguous(word) => write!(
+        to,
+        "{word} names more than one language, say the charset too"
+      ),
+    }
+  }
+}
+
 enum LanguageFault {
-  NoLanguage { word: String },
-  Ambiguous { word: String },
+  Locale(LocaleFault),
   NoKeyboard { key: String },
   Layout(LayoutFault),
   Wait(std::io::Error),
@@ -108,13 +136,7 @@ enum LanguageFault {
 impl std::fmt::Display for LanguageFault {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::NoLanguage { word } => write!(to, "no language called {word}"),
-      Self::Ambiguous { word } => {
-        write!(
-          to,
-          "{word} names more than one language; say the charset too"
-        )
-      }
+      Self::Locale(fault) => write!(to, "{fault}"),
       Self::NoKeyboard { key } => write!(to, "no keyboard called {key}"),
       Self::Layout(fault) => write!(to, "{fault}"),
       Self::Wait(fault) => write!(to, "{fault}"),
@@ -131,41 +153,75 @@ fn main() -> ExitCode {
 }
 
 fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
-  let Ok(operands) = line.operands();
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
 
-  match asked {
-    Asked::Get => line.exactly([]).map(|[]| Request::Get),
-    Asked::List => line.exactly([]).map(|[]| Request::List),
-    Asked::Set => line.exactly(["LOCALE"]).map(|[name]| Request::Set(name.clone())),
-    Asked::Layouts => line.exactly([]).map(|[]| Request::Layouts),
-    Asked::Layout => line.exactly(["KEY"]).map(|[name]| Request::Layout(name.clone())),
-    Asked::Dictation => line.validate(dictation_request(operands)),
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::Get, |line| line.exactly([]).map(|[]| Request::Locale(LocaleRequest::Get))),
+  (Asked::List, |line| line.exactly([]).map(|[]| Request::Locale(LocaleRequest::List))),
+  (Asked::Set, |line| line.exactly(["LOCALE"]).map(|[name]| Request::Locale(LocaleRequest::Set(name.clone())))),
+  (Asked::Layouts, |line| line.exactly([]).map(|[]| Request::Keyboard(KeyboardRequest::Layouts))),
+  (Asked::Layout, |line| line.exactly(["KEY"]).map(|[name]| Request::Keyboard(KeyboardRequest::Layout(name.clone())))),
+  (Asked::Dictation, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(dictation_request(operands))
+  }),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 
 fn dictation_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [] => Ok(Request::Dictation),
-    [key] => Ok(Request::DictationSet(key.clone())),
+    [] => Ok(Request::Dictation(DictationRequest::Dictation)),
+    [key] => Ok(Request::Dictation(DictationRequest::DictationSet(
+      key.clone(),
+    ))),
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
 
 fn carry(request: Request) -> Result<Vec<String>, LanguageFault> {
   match request {
-    Request::Get => current(),
-    Request::List => list(),
-    Request::Set(name) => choose(&name),
-    Request::Layouts => layouts(),
-    Request::Layout(key) => layout(&key),
-    Request::Dictation => dictation(),
-    Request::DictationSet(key) => {
+    Request::Locale(task) => carry_locale(task),
+    Request::Keyboard(task) => carry_keyboard(task),
+    Request::Dictation(task) => carry_dictation(task),
+  }
+}
+
+fn carry_dictation(request: DictationRequest) -> Result<Vec<String>, LanguageFault> {
+  match request {
+    DictationRequest::Dictation => dictation(),
+    DictationRequest::DictationSet(key) => {
       let Ok(()) = Linux::set_dictation(&key);
 
       dictation()
     }
+  }
+}
+
+fn carry_keyboard(request: KeyboardRequest) -> Result<Vec<String>, LanguageFault> {
+  match request {
+    KeyboardRequest::Layouts => layouts(),
+    KeyboardRequest::Layout(key) => layout(&key),
+  }
+}
+
+fn carry_locale(request: LocaleRequest) -> Result<Vec<String>, LanguageFault> {
+  match request {
+    LocaleRequest::Get => current(),
+    LocaleRequest::List => list(),
+    LocaleRequest::Set(name) => choose(&name),
   }
 }
 
@@ -241,12 +297,12 @@ fn unique_locale<'a>(word: &str, languages: &'a [Language]) -> Result<&'a Locale
 
   match matched.as_slice() {
     [one] => Ok(one),
-    [] => Err(LanguageFault::NoLanguage {
-      word: word.to_string(),
-    }),
-    [_, _, ..] => Err(LanguageFault::Ambiguous {
-      word: word.to_string(),
-    }),
+    [] => Err(LanguageFault::Locale(LocaleFault::Unknown(
+      word.to_string(),
+    ))),
+    [_, _, ..] => Err(LanguageFault::Locale(LocaleFault::Ambiguous(
+      word.to_string(),
+    ))),
   }
 }
 
@@ -367,23 +423,26 @@ mod tests {
   fn set_takes_a_locale_and_dictation_can_be_read() -> Result<(), ValidationError> {
     let got = request(&["get".to_string()])?;
 
-    assert!(matches!(got, Request::Get));
+    assert!(matches!(got, Request::Locale(LocaleRequest::Get)));
 
     let chosen = request(&["set".to_string(), "en_US.UTF-8".to_string()])?;
 
     match chosen {
-      Request::Set(name) => assert_eq!(name, "en_US.UTF-8"),
-      Request::Get
-      | Request::List
-      | Request::Layouts
-      | Request::Layout(_)
-      | Request::Dictation
-      | Request::DictationSet(_) => assert_eq!("set", "another request"),
+      Request::Locale(LocaleRequest::Set(name)) => assert_eq!(name, "en_US.UTF-8"),
+      Request::Locale(LocaleRequest::Get)
+      | Request::Locale(LocaleRequest::List)
+      | Request::Keyboard(KeyboardRequest::Layouts)
+      | Request::Keyboard(KeyboardRequest::Layout(_))
+      | Request::Dictation(DictationRequest::Dictation)
+      | Request::Dictation(DictationRequest::DictationSet(_)) => assert_eq!("set", "another request"),
     }
 
     let dictation = request(&["dictation".to_string()])?;
 
-    assert!(matches!(dictation, Request::Dictation));
+    assert!(matches!(
+      dictation,
+      Request::Dictation(DictationRequest::Dictation)
+    ));
 
     Ok(())
   }

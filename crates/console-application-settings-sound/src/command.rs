@@ -6,7 +6,8 @@
 use std::io;
 
 use console_application_settings_controls::level::Muted;
-use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
+use console_core_arithmetic::Percent;
 use console_core_controls::Switch;
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
@@ -75,71 +76,140 @@ impl Subcommand for Asked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
   Rocker(rocker::ButtonPress),
-  Get,
-  Set(i32),
-  Outputs,
-  Output(String),
-  Microphone,
-  MicrophoneSet(i32),
-  MicrophoneMute,
-  Apps,
-  App(String),
-  AppSet { name: String, percent: i32 },
-  Equalizer,
-  EqualizerSet { band: Band, gain: i32 },
+  Mixer(MixerRequest),
+  Processing(ProcessingRequest),
+  Dynamics(DynamicsRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DynamicsRequest {
   Leveling,
   LevelingSet(Switch),
   Night,
   NightSet(Switch),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessingRequest {
+  Equalizer,
+  EqualizerSet { band: Band, gain: i32 },
   Effects,
   EffectsSet(SoundEffects),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MixerRequest {
+  Speaker(SpeakerRequest),
+  Microphone(MicrophoneRequest),
+  Application(ApplicationRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApplicationRequest {
+  Apps,
+  App(String),
+  AppSet { name: String, percent: Percent },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MicrophoneRequest {
+  Microphone,
+  MicrophoneSet(Percent),
+  MicrophoneMute,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpeakerRequest {
+  Get,
+  Set(Percent),
+  Outputs,
+  Output(String),
+}
+
 pub fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
-  let Ok(operands) = line.operands();
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
 
-  match asked {
-    Asked::Up => line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Up)),
-    Asked::Down => line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Down)),
-    Asked::Mute => line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Mute)),
-    Asked::MicMute => line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::MicMute)),
-    Asked::Get => line.exactly([]).map(|[]| Request::Get),
-    Asked::Set => {
-      let [value] = line.exactly(["PERCENT"])?;
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::Up, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Up))),
+  (Asked::Down, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Down))),
+  (Asked::Mute, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Mute))),
+  (Asked::MicMute, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::MicMute))),
+  (Asked::Get, |line| line.exactly([]).map(|[]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Get)))),
+  (Asked::Set, |line| {
+    let [value] = line.exactly(["PERCENT"])?;
 
-      line.validate(parsed_percent(value)).map(Request::Set)
-    }
-    Asked::Outputs => line.exactly([]).map(|[]| Request::Outputs),
-    Asked::Output => line.exactly(["NAME"]).map(|[name]| Request::Output(name.clone())),
-    Asked::Microphone => line.validate(microphone_request(operands)),
-    Asked::Apps => line.exactly([]).map(|[]| Request::Apps),
-    Asked::App => line.validate(app_request(operands)),
-    Asked::Equalizer => line.validate(equalizer_request(operands)),
-    Asked::Leveling => line.validate(switch(operands, Request::Leveling, Request::LevelingSet)),
-    Asked::Night => line.validate(switch(operands, Request::Night, Request::NightSet)),
-    Asked::Effects => line.validate(effects(operands)),
+      line.validate(parsed_percent(value)).map(|value| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Set(value))))
+    }),
+  (Asked::Outputs, |line| line.exactly([]).map(|[]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Outputs)))),
+  (Asked::Output, |line| line.exactly(["NAME"]).map(|[name]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Output(name.clone()))))),
+  (Asked::Microphone, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(microphone_request(operands))
+  }),
+  (Asked::Apps, |line| line.exactly([]).map(|[]| Request::Mixer(MixerRequest::Application(ApplicationRequest::Apps)))),
+  (Asked::App, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(app_request(operands))
+  }),
+  (Asked::Equalizer, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(equalizer_request(operands))
+  }),
+  (Asked::Leveling, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(switch(
+      operands,
+      Request::Dynamics(DynamicsRequest::Leveling),
+      |value| Request::Dynamics(DynamicsRequest::LevelingSet(value)),
+    ))
+  }),
+  (Asked::Night, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(switch(
+      operands,
+      Request::Dynamics(DynamicsRequest::Night),
+      |value| Request::Dynamics(DynamicsRequest::NightSet(value)),
+    ))
+  }),
+  (Asked::Effects, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(effects(operands))
+  }),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 
 fn microphone_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [] => Ok(Request::Microphone),
-    [percent] => parsed_percent(percent).map(Request::MicrophoneSet),
+    [] => Ok(Request::Mixer(MixerRequest::Microphone(MicrophoneRequest::Microphone))),
+    [percent] => parsed_percent(percent).map(|value| Request::Mixer(MixerRequest::Microphone(MicrophoneRequest::MicrophoneSet(value)))),
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
 
 fn app_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [name] => Ok(Request::App(name.clone())),
+    [name] => Ok(Request::Mixer(MixerRequest::Application(
+      ApplicationRequest::App(name.clone()),
+    ))),
     [name, percent] => {
       let volume = parsed_percent(percent)?;
-      Ok(Request::AppSet {
+      Ok(Request::Mixer(MixerRequest::Application(ApplicationRequest::AppSet {
         name: name.clone(),
         percent: volume,
-      })
+      })))
     }
     [] => Err(Reason::MissingOperands(vec!["NAME"])),
     [_, _, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
@@ -148,18 +218,21 @@ fn app_request(operands: &[String]) -> Result<Request, Reason> {
 
 fn equalizer_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [] => Ok(Request::Equalizer),
-    [band, gain] => {
-      let target = parsed_band(band)?;
-      let level = parsed_gain(gain)?;
-      Ok(Request::EqualizerSet {
-        band: target,
-        gain: level,
-      })
-    }
+    [] => Ok(Request::Processing(ProcessingRequest::Equalizer)),
+    [band, gain] => adjusted_band((band, gain)),
     [_] => Err(Reason::MissingOperands(vec!["DB"])),
     [_, _, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
+}
+
+fn adjusted_band((band, gain): (&str, &str)) -> Result<Request, Reason> {
+  let target = parsed_band(band)?;
+  let level = parsed_gain(gain)?;
+
+  Ok(Request::Processing(ProcessingRequest::EqualizerSet {
+    band: target,
+    gain: level,
+  }))
 }
 
 fn switch(
@@ -176,23 +249,16 @@ fn switch(
 
 fn effects(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [] => Ok(Request::Effects),
-    [word] => parsed_effects(word).map(Request::EffectsSet),
+    [] => Ok(Request::Processing(ProcessingRequest::Effects)),
+    [word] => parsed_effects(word).map(|value| Request::Processing(ProcessingRequest::EffectsSet(value))),
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
 
-fn parsed_percent(said: &str) -> Result<i32, Reason> {
-  let value = match said.parse::<i32>() {
-    Ok(value) => value,
-    Err(_not_a_number) => {
-      return Operand("PERCENT").invalid(said);
-    }
-  };
-
-  match value {
-    0..=100 => Ok(value),
-    _outside => Operand("PERCENT").invalid(said),
+fn parsed_percent(said: &str) -> Result<Percent, Reason> {
+  match said.parse::<Percent>() {
+    Ok(value) => Ok(value),
+    Err(_invalid_percentage) => Operand("PERCENT").invalid(said),
   }
 }
 
@@ -238,24 +304,60 @@ fn parsed_effects(said: &str) -> Result<SoundEffects, Reason> {
 pub fn carry(request: &Request) -> io::Result<Vec<String>> {
   match request {
     Request::Rocker(_) => Ok(Vec::new()),
-    Request::Get => get_output(),
-    Request::Set(percent) => set_output(*percent),
-    Request::Outputs => list_outputs(),
-    Request::Output(name) => choose_output(name),
-    Request::Microphone => get_microphone(),
-    Request::MicrophoneSet(percent) => set_microphone(*percent),
-    Request::MicrophoneMute => mute_microphone(),
-    Request::Apps => list_apps(),
-    Request::App(name) => get_app(name),
-    Request::AppSet { name, percent } => set_app(name, *percent),
-    Request::Equalizer => get_equalizer(),
-    Request::EqualizerSet { band, gain } => set_equalizer(*band, *gain),
-    Request::Leveling => get_switch(sound::AUTOMATIC_LEVELING),
-    Request::LevelingSet(next) => set_switch(sound::AUTOMATIC_LEVELING, *next),
-    Request::Night => get_switch(sound::NIGHT_MODE),
-    Request::NightSet(next) => set_switch(sound::NIGHT_MODE, *next),
-    Request::Effects => get_effects(),
-    Request::EffectsSet(next) => set_effects(*next),
+    Request::Mixer(task) => carry_mixer(task),
+    Request::Processing(task) => carry_processing(task),
+    Request::Dynamics(task) => carry_dynamics(task),
+  }
+}
+
+fn carry_dynamics(request: &DynamicsRequest) -> io::Result<Vec<String>> {
+  match request {
+    DynamicsRequest::Leveling => get_switch(sound::AUTOMATIC_LEVELING),
+    DynamicsRequest::LevelingSet(next) => set_switch(sound::AUTOMATIC_LEVELING, *next),
+    DynamicsRequest::Night => get_switch(sound::NIGHT_MODE),
+    DynamicsRequest::NightSet(next) => set_switch(sound::NIGHT_MODE, *next),
+  }
+}
+
+fn carry_processing(request: &ProcessingRequest) -> io::Result<Vec<String>> {
+  match request {
+    ProcessingRequest::Equalizer => get_equalizer(),
+    ProcessingRequest::EqualizerSet { band, gain } => set_equalizer(*band, *gain),
+    ProcessingRequest::Effects => get_effects(),
+    ProcessingRequest::EffectsSet(next) => set_effects(*next),
+  }
+}
+
+fn carry_mixer(request: &MixerRequest) -> io::Result<Vec<String>> {
+  match request {
+    MixerRequest::Speaker(task) => carry_speaker(task),
+    MixerRequest::Microphone(task) => carry_microphone(task),
+    MixerRequest::Application(task) => carry_application(task),
+  }
+}
+
+fn carry_application(request: &ApplicationRequest) -> io::Result<Vec<String>> {
+  match request {
+    ApplicationRequest::Apps => list_apps(),
+    ApplicationRequest::App(name) => get_app(name),
+    ApplicationRequest::AppSet { name, percent } => set_app(name, *percent),
+  }
+}
+
+fn carry_microphone(request: &MicrophoneRequest) -> io::Result<Vec<String>> {
+  match request {
+    MicrophoneRequest::Microphone => get_microphone(),
+    MicrophoneRequest::MicrophoneSet(percent) => set_microphone(*percent),
+    MicrophoneRequest::MicrophoneMute => mute_microphone(),
+  }
+}
+
+fn carry_speaker(request: &SpeakerRequest) -> io::Result<Vec<String>> {
+  match request {
+    SpeakerRequest::Get => get_output(),
+    SpeakerRequest::Set(percent) => set_output(*percent),
+    SpeakerRequest::Outputs => list_outputs(),
+    SpeakerRequest::Output(name) => choose_output(name),
   }
 }
 
@@ -305,16 +407,21 @@ fn get_output() -> io::Result<Vec<String>> {
   Ok(vec![format!("{level}"), word.to_string()])
 }
 
-fn set_output(percent: i32) -> io::Result<Vec<String>> {
+fn volume_setting(from: i32, percent: Percent) -> Result<String, Never> {
+  let Ok(value) = percent.get();
+  volume_argument(VolumeStep {
+    from,
+    to: i32::from(value),
+  })
+}
+
+fn set_output(percent: Percent) -> io::Result<Vec<String>> {
   let device = default_sink()?;
   let current = {
     let volume = asked(&["get-sink-volume", &device])?;
     percent_of(&volume)?
   };
-  let Ok(argument) = volume_argument(VolumeStep {
-    from: current,
-    to: percent,
-  });
+  let Ok(argument) = volume_setting(current, percent);
   let _reply = asked(&["set-sink-volume", &device, &argument])?;
 
   get_output()
@@ -367,16 +474,13 @@ fn get_microphone() -> io::Result<Vec<String>> {
   Ok(vec![format!("{level}"), word.to_string()])
 }
 
-fn set_microphone(percent: i32) -> io::Result<Vec<String>> {
+fn set_microphone(percent: Percent) -> io::Result<Vec<String>> {
   let device = default_source()?;
   let current = {
     let volume = asked(&["get-source-volume", &device])?;
     percent_of(&volume)?
   };
-  let Ok(argument) = volume_argument(VolumeStep {
-    from: current,
-    to: percent,
-  });
+  let Ok(argument) = volume_setting(current, percent);
   let _reply = asked(&["set-source-volume", &device, &argument])?;
 
   get_microphone()
@@ -444,16 +548,13 @@ fn get_app(name: &str) -> io::Result<Vec<String>> {
   Ok(vec![format!("{level}")])
 }
 
-fn set_app(name: &str, percent: i32) -> io::Result<Vec<String>> {
+fn set_app(name: &str, percent: Percent) -> io::Result<Vec<String>> {
   let streams = playing()?;
   let members = streams_named(&streams, name)?;
 
   for stream in members {
     let Ok(current) = stream.level();
-    let Ok(argument) = volume_argument(VolumeStep {
-      from: current,
-      to: percent,
-    });
+    let Ok(argument) = volume_setting(current, percent);
     let index = stream.index.to_string();
     let _reply = asked(&["set-sink-input-volume", &index, &argument])?;
   }
@@ -623,13 +724,42 @@ mod tests {
   use super::*;
 
   #[test]
+  fn every_volume_target_checks_the_requested_percentage() {
+    for value in ["-1", "0", "100", "101", "loud"] {
+      let expected = match value {
+        "0" | "100" => Ok(()),
+        _invalid => Err(Reason::InvalidValue {
+          of: "PERCENT",
+          value: value.to_string(),
+        }),
+      };
+
+      for words in [
+        vec!["set".to_string(), value.to_string()],
+        vec!["microphone".to_string(), value.to_string()],
+        vec!["app".to_string(), "player".to_string(), value.to_string()],
+      ] {
+        let parsed = request(&words).map(|_| ()).map_err(|error| error.reason);
+        assert_eq!(parsed, expected, "{words:?}");
+      }
+    }
+  }
+
+  #[test]
   fn the_rocker_words_still_ask_for_the_rocker() -> Result<(), ValidationError> {
     let up = request(&["up".to_string()])?;
     assert_eq!(up, Request::Rocker(rocker::ButtonPress::Up));
     let get = request(&["get".to_string()])?;
-    assert_eq!(get, Request::Get);
+    assert_eq!(
+      get,
+      Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Get))
+    );
     let set = request(&["set".to_string(), "40".to_string()])?;
-    assert_eq!(set, Request::Set(40));
+    let Ok(level) = Percent::clamped(40);
+    assert_eq!(
+      set,
+      Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Set(level)))
+    );
     let equalizer = request(&[
       "equalizer".to_string(),
       "bass".to_string(),
@@ -637,10 +767,10 @@ mod tests {
     ])?;
     assert_eq!(
       equalizer,
-      Request::EqualizerSet {
+      Request::Processing(ProcessingRequest::EqualizerSet {
         band: Band::Bass,
         gain: 2,
-      }
+      })
     );
 
     Ok(())

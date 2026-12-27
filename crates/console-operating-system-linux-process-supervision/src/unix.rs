@@ -8,18 +8,20 @@ use std::num::NonZeroI32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use console_core_never::Never;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use console_operating_system_descriptors::{
+  Conditions, IoCondition, Readiness, WatchSource, classify_io, wait_sources,
+};
+use console_operating_system_linux_processes::when_present;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal};
 
 use crate::Effect;
 use console_program_lifetime::{Insistence, Reached};
 
-fn native_signal(insistence: Insistence) -> Signal {
-  match insistence {
+fn native_signal(insistence: Insistence) -> Result<Signal, Never> {
+  Ok(match insistence {
     Insistence::Ask => Signal::TERM,
     Insistence::Insist => Signal::KILL,
-  }
+  })
 }
 
 pub trait ProcessSignals {
@@ -37,7 +39,6 @@ pub enum Exit {
   Pending,
 }
 
-/// A single process pinned across waits, even if its number is reused.
 pub struct ProcessHandle {
   pub(super) number: NonZeroI32,
   pub(super) descriptor: OwnedFd,
@@ -49,9 +50,12 @@ impl ProcessHandle {
     number: i32,
   ) -> impl Effect<Self, io::Error, Dependency> {
     move |signals: &mut Dependency| {
-      let number = NonZeroI32::new(number).ok_or(io::ErrorKind::InvalidInput)?;
-      let descriptor = signals.descriptor(number)?;
-      Ok(Self { number, descriptor })
+      let number_2 = NonZeroI32::new(number).ok_or(io::ErrorKind::InvalidInput)?;
+      let descriptor = signals.descriptor(number_2)?;
+      Ok(Self {
+        number: number_2,
+        descriptor,
+      })
     }
   }
 
@@ -80,23 +84,28 @@ pub struct LocalSignals;
 
 impl LocalSignals {
   pub fn kill_if_present(&mut self, process: BorrowedFd<'_>) -> io::Result<()> {
-    match self.send(process, Insistence::Insist) {
-      Ok(()) => Ok(()),
-      Err(fault) if Errno::from_io_error(&fault) == Some(Errno::SRCH) => Ok(()),
-      Err(fault) => Err(fault),
-    }
+    when_present(self.send(process, Insistence::Insist)).map(|_| ())
   }
 
   pub fn interrupt_current(insistence: Insistence) -> io::Result<()> {
-    Ok(kill_process(
-      rustix::process::getpid(),
-      native_signal(insistence),
-    )?)
+    let Ok(signal) = native_signal(insistence);
+    kill_process(rustix::process::getpid(), signal).map_err(io::Error::from)
   }
 
-  pub fn interrupted_by(status: std::process::ExitStatus, insistence: Insistence) -> bool {
+  pub fn interruption(status: std::process::ExitStatus) -> Result<Option<Insistence>, Never> {
     use std::os::unix::process::ExitStatusExt;
-    status.signal() == Some(native_signal(insistence).as_raw())
+    let Ok(terminate) = native_signal(Insistence::Ask);
+    let Ok(kill) = native_signal(Insistence::Insist);
+    Ok(
+      match (
+        status.signal() == Some(terminate.as_raw()),
+        status.signal() == Some(kill.as_raw()),
+      ) {
+        (true, _) => Some(Insistence::Ask),
+        (false, true) => Some(Insistence::Insist),
+        (false, false) => None,
+      },
+    )
   }
 
   pub fn run<Value, Failure>(
@@ -112,20 +121,23 @@ fn native_pid(process: NonZeroI32) -> io::Result<Pid> {
     .is_positive()
     .then(|| Pid::from_raw(process.get()))
     .flatten()
-    .ok_or_else(|| io::ErrorKind::InvalidInput.into())
+    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
 }
 
 impl ProcessSignals for LocalSignals {
   fn descriptor(&mut self, process: NonZeroI32) -> io::Result<OwnedFd> {
-    Ok(pidfd_open(native_pid(process)?, PidfdFlags::empty())?)
+    let checked_value = native_pid(process)?;
+    pidfd_open(checked_value, PidfdFlags::empty()).map_err(io::Error::from)
   }
 
   fn inode(&mut self, process: BorrowedFd<'_>) -> io::Result<u64> {
-    Ok(rustix::fs::fstat(process)?.st_ino)
+    let checked_value = rustix::fs::fstat(process)?;
+    Ok(checked_value.st_ino)
   }
 
   fn send(&mut self, process: BorrowedFd<'_>, insistence: Insistence) -> io::Result<()> {
-    Ok(pidfd_send_signal(process, native_signal(insistence))?)
+    let Ok(signal) = native_signal(insistence);
+    pidfd_send_signal(process, signal).map_err(io::Error::from)
   }
 
   fn wait_for_exit(&mut self, process: BorrowedFd<'_>, wait: Duration) -> io::Result<Exit> {
@@ -140,32 +152,42 @@ fn wait_with_deadline(
   observe: impl Fn(Duration) -> io::Result<Exit>,
 ) -> io::Result<Exit> {
   iterate(budget, |remaining| {
-    Ok(match observe(remaining) {
-      Err(fault) if fault.kind() == io::ErrorKind::Interrupted => {
-        let Ok(elapsed) = clock.elapsed();
-        match budget.within_limits_subtract(elapsed) {
-          Duration::ZERO => Step::Halt(Ok(Exit::Pending)),
-          left => Step::Again(left),
-        }
+    Ok(match classify_io(observe(remaining)) {
+      Err((IoCondition::Interrupted, _interrupted)) => {
+        let Ok(step) = after_interruption(clock, budget);
+        step
       }
-      result => Step::Halt(result),
+      Ok(exit) => Step::Halt(Ok(exit)),
+      Err((_condition, fault)) => Step::Halt(Err(fault)),
     })
   })
   .map_err(io::Error::other)?
 }
 
-fn poll_exit(process: BorrowedFd<'_>, wait: Duration) -> io::Result<Exit> {
-  let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
-  let mut watched = [PollFd::from_borrowed_fd(process, PollFlags::IN)];
-  let ready = poll(&mut watched, Some(&timeout))?;
-  let [event] = watched;
+fn after_interruption(
+  clock: &impl Clock,
+  budget: Duration,
+) -> Result<Step<Duration, io::Result<Exit>>, Never> {
+  let Ok(elapsed) = clock.elapsed();
 
-  match ready {
-    0 => Ok(Exit::Pending),
-    _ => match event.revents().intersects(PollFlags::IN | PollFlags::HUP) {
-      true => Ok(Exit::Exited),
-      false => Err(io::Error::other("unexpected process descriptor event")),
-    },
+  Ok(match budget.within_limits_subtract(elapsed) {
+    Duration::ZERO => Step::Halt(Ok(Exit::Pending)),
+    left => Step::Again(left),
+  })
+}
+
+fn poll_exit(process: BorrowedFd<'_>, wait: Duration) -> io::Result<Exit> {
+  let mut watched = [WatchSource::from((process, Conditions::READABLE))];
+  let count = wait_sources(&mut watched, Some(&wait))?;
+  let [source] = watched;
+
+  match (
+    count,
+    Readiness::from(source.observed & (Conditions::READABLE | Conditions::CLOSED)),
+  ) {
+    (0, _) => Ok(Exit::Pending),
+    (1.., Readiness::Ready(_)) => Ok(Exit::Exited),
+    (1.., Readiness::Idle) => Err(io::Error::other("unexpected process descriptor event")),
   }
 }
 
@@ -193,6 +215,7 @@ pub fn terminate_and_wait<Dependency: ProcessSignals>(
 ) -> impl Effect<(), io::Error, Dependency> {
   move |signals: &mut Dependency| {
     let exited = request_exit(process, wait, signals)?;
+
     match exited {
       Exit::Exited => Ok(()),
       Exit::Pending => termination_timeout(),
@@ -205,10 +228,11 @@ pub(super) fn request_exit(
   wait: Duration,
   signals: &mut impl ProcessSignals,
 ) -> io::Result<Exit> {
-  match signals.send(process, Insistence::Ask) {
-    Ok(()) => signals.wait_for_exit(process, wait),
-    Err(fault) if Errno::from_io_error(&fault) == Some(Errno::SRCH) => Ok(Exit::Exited),
-    Err(fault) => Err(fault),
+  let sent = when_present(signals.send(process, Insistence::Ask))?;
+
+  match sent.map_or(Reached::Gone, |()| Reached::Yes) {
+    Reached::Gone => Ok(Exit::Exited),
+    Reached::Yes => signals.wait_for_exit(process, wait),
   }
 }
 
@@ -233,7 +257,7 @@ mod tests {
     let exit = wait_with_deadline(budget, &clock, |remaining| match calls.replace(1) {
       0 => {
         assert_eq!(remaining, budget);
-        Err(io::ErrorKind::Interrupted.into())
+        Err(io::Error::from(io::ErrorKind::Interrupted))
       }
       _ => {
         assert_eq!(remaining, Duration::from_millis(6));
@@ -249,7 +273,7 @@ mod tests {
     let mut clock = TestClock::default();
     let budget = Duration::from_millis(10);
     let Ok(()) = clock.adjust(budget);
-    let exit = wait_with_deadline(budget, &clock, |_| Err(io::ErrorKind::Interrupted.into()))?;
+    let exit = wait_with_deadline(budget, &clock, |_| Err(io::Error::from(io::ErrorKind::Interrupted)))?;
     assert!(matches!(exit, Exit::Pending));
     Ok(())
   }

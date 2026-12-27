@@ -59,6 +59,7 @@ impl EffectDependencies for Paint {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Frame {
   type Input = Option<Target>;
   type State = Self;

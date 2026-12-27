@@ -197,6 +197,7 @@ enum SelectionRequest {
   Back,
 }
 
+#[doc = "Reject unknown services."]
 impl Machine for WindowSelection {
   type Input = ();
   type State = Option<Task>;

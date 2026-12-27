@@ -158,7 +158,10 @@ impl State {
   fn lock_due(&self, effects: &mut Queue<Effect>) -> Result<(), Never> {
     let Ok(timer) = self.timing(Action::Lock);
 
-    self.due.get(&timer).map_or(Ok(()), |_| self.lock(effects))
+    match Equality::from(self.due.contains(&timer)) {
+      Equality::Equal => self.lock(effects),
+      Equality::Unequal => Ok(()),
+    }
   }
 
   fn suspend_due(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {

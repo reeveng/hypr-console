@@ -224,6 +224,15 @@ async fn forward(
   forward_continued(socket, say, readiness, clock).await
 }
 
+impl From<FrameError> for CompositorError {
+  fn from(fault: FrameError) -> Self {
+    match fault {
+      FrameError::Reading(read) => Self::Reading(read),
+      FrameError::Waiting(wait) => Self::Waiting(wait),
+    }
+  }
+}
+
 async fn forward_continued(
   socket: &UnixStream,
   say: &Publisher,
@@ -236,10 +245,7 @@ async fn forward_continued(
     let received = frames
       .read(readiness, clock, None)
       .await
-      .map_err(|fault| match fault {
-        FrameError::Reading(read) => CompositorError::Reading(read),
-        FrameError::Waiting(wait) => CompositorError::Waiting(wait),
-      })?;
+      .map_err(CompositorError::from)?;
     let frame = received.ok_or(CompositorError::Closed)?;
     let Ok(change) = sources::line_change(EventGroup::Compositor, frame);
 

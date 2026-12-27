@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Clock", "Scheduler"]
+
 [lib]
 name = "console_waiting"
 path = "src/lib.rs"

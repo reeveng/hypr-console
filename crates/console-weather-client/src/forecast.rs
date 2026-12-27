@@ -71,8 +71,7 @@ pub enum Freshness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Degrees(pub i32);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Percent(pub u8);
+pub use console_core_arithmetic::Percent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KilometersPerHour(pub u32);
@@ -549,11 +548,16 @@ fn degrees(said: Option<&Number>) -> Result<Option<Degrees>, Never> {
 }
 
 fn percent(said: Option<&Number>) -> Result<Option<Percent>, Never> {
-  Ok(said.and_then(Number::as_f64).map(|number| {
-    let Ok(whole) = whole_u8(number);
+  let Ok(full) = Percent::FULL.get();
+  let bounds = 0.0..=f64::from(full);
 
-    Percent(whole)
-  }))
+  match said.and_then(Number::as_f64).reject(|value| !bounds.contains(value)) {
+    Some(number) => {
+      let Ok(whole) = whole_u8(number);
+      Percent::of(whole)
+    }
+    None => Ok(None),
+  }
 }
 
 fn speed(said: &Number) -> Result<Option<KilometersPerHour>, Never> {
@@ -612,12 +616,24 @@ mod tests {
   }
 
   #[test]
+  fn invalid_percentages_are_absent_before_rounding() -> Result<(), Box<dyn Error>> {
+    for invalid in ["-0.1", "100.1", "255"] {
+      let value = invalid.parse::<Number>()?;
+      assert_eq!(percent(Some(&value)), Ok(None));
+    }
+
+    let valid = "99.6".parse::<Number>()?;
+    assert_eq!(percent(Some(&valid)), Percent::of(100));
+    Ok(())
+  }
+
+  #[test]
   fn the_temperature_now_is_rounded_to_a_whole_degree() -> Result<(), Box<dyn Error>> {
     let Forecast { now, .. } = forecast()?;
 
     assert_eq!(now.temperature, Degrees(18));
     assert_eq!(now.feels_like, Degrees(16));
-    assert_eq!(now.humidity, Percent(71));
+    assert_eq!(now.humidity.get(), Ok(71));
     assert_eq!(now.wind, KilometersPerHour(12));
     assert_eq!(now.code, 2);
 
@@ -654,10 +670,11 @@ mod tests {
     let Forecast { days, .. } = forecast()?;
 
     let second = days.get(1).cloned();
+    let Ok(expected) = Percent::of(80);
 
     assert_eq!(
       second.map(|day| (day.low, day.high, day.rain, day.code)),
-      Some((Degrees(10), Degrees(14), Some(Percent(80)), 61))
+      Some((Degrees(10), Degrees(14), expected, 61))
     );
     assert_eq!(
       days.first().map(|day| day.at.weekday()),

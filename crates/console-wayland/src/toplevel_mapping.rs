@@ -11,9 +11,14 @@ use protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_hand
 use protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1;
 
 use wayland_client;
+
 pub mod __interfaces {
   use super::{protocols, protocols_wlr};
-  use wayland_client::backend as wayland_backend;
+
+  mod wayland_backend {
+    pub use wayland_client::backend::*;
+  }
+
   use protocols::ext::foreign_toplevel_list::v1::client::__interfaces::{
     EXT_FOREIGN_TOPLEVEL_HANDLE_V1_INTERFACE, ext_foreign_toplevel_handle_v1_interface,
   };

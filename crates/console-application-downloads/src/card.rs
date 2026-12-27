@@ -212,14 +212,10 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches, jobs: &backg
         &|at, found| {
           let active = background_job::find(jobs, |work| {
             matches!(work,
-              Work::Download { media, url, .. } if *media == wanted && *url == found.url
+              Work::Download(console_program_contract::background_job::DownloadJob::Media { media, url, .. }) if *media == wanted && *url == found.url
             )
           });
-          let Ok(thing) = match active {
-            Err(background_job::Unavailable) => Row::text(&found.title, Aside("Job status unavailable")),
-            Ok(Some(entry)) => background_job::job_row(entry),
-            Ok(None) => thing(held, tab, kind, Line(at), found, &cache_3, &into),
-          };
+          let Ok(thing) = download_row(active, found, || thing(held, tab, kind, Line(at), found, &cache_3, &into));
 
           thing
         },
@@ -227,6 +223,18 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches, jobs: &backg
 
       rows::noted(kind, rows)
     }
+  }
+}
+
+fn download_row(
+  active: Result<Option<&background_job::Job>, background_job::Unavailable>,
+  found: &Found,
+  available: impl FnOnce() -> Result<Row, Never>,
+) -> Result<Row, Never> {
+  match active {
+    Err(background_job::Unavailable) => Row::text(&found.title, Aside("Job status unavailable")),
+    Ok(Some(entry)) => background_job::job_row(entry),
+    Ok(None) => available(),
   }
 }
 
@@ -465,7 +473,7 @@ fn page(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Page,
   let searches_2 = searches.clone();
   let Ok(observe) = background_job::observer(
     background_job::LocalJobs,
-    background_job::Query::Matching(|work| matches!(work, Work::Download { .. })),
+    background_job::Query::Matching(|work| matches!(work, Work::Download(console_program_contract::background_job::DownloadJob::Media { .. }))),
   );
   let Ok(asked) = Rows::computed(move || {
     let Ok(rows) = rows_of(&reading, tab, kind, &searches_2, &observe());

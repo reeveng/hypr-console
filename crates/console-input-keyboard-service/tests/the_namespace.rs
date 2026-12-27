@@ -97,7 +97,9 @@ fn note_line(
     None => {}
   }
 
-  *name = line.find("src/bin/keyboard.rs").map_or_else(|| name.take(), |_| seen.clone());
+  *name = line
+    .find("src/bin/keyboard.rs")
+    .map_or(name.take(), |_| seen.clone());
 
   Ok(())
 }

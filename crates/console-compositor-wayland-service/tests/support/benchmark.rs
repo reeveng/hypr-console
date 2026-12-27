@@ -147,7 +147,8 @@ fn compare_wayland_compositors() -> Result<()> {
   let pid = match std::env::var("BENCH_COMPOSITOR_PID") {
     Ok(value) => value.parse::<u32>()?,
     Err(std::env::VarError::NotPresent) => {
-      console_operating_system::sockets::peer_process(&client._connection)?.unsigned_abs()
+      let checked_value = console_operating_system::sockets::peer_process(&client._connection)?;
+      checked_value.unsigned_abs()
     }
     Err(fault) => return Err(Failure::from(fault)),
   };
@@ -795,14 +796,14 @@ pub(super) fn wait_for_event(
       Some(read) => read,
       None => continue,
     };
-    let mut watch = [WatchSource::borrowed(read.connection_fd(), interest)];
+    let mut watch = [WatchSource::from((read.connection_fd(), interest))];
     let wake = LocalPolling.wait(&mut watch, Some(remaining))?;
     let [descriptor] = watch;
     let readable = Conditions::READABLE | Conditions::FAILED | Conditions::CLOSED | Conditions::INVALID;
 
     match (
       wake,
-      Receipt::from(descriptor.observed().intersects(readable)),
+      Receipt::from(descriptor.observed & readable != Conditions::EMPTY),
     ) {
       (Wake::Ready, Receipt::Received) => {}
       (Wake::Ready, Receipt::Pending) | (Wake::Interrupted, _) => continue,
@@ -901,7 +902,8 @@ impl ProcessUsage {
     };
     let user = delta([self.user_ticks, before.user_ticks])?;
     let kernel = delta([self.kernel_ticks, before.kernel_ticks])?;
-    let Ok(ticks_per_second) = console_operating_system::wall_clock::measurements::ticks_per_second().float();
+    let Ok(ticks) = console_operating_system::wall_clock::measurements::ticks_per_second();
+    let Ok(ticks_per_second) = ticks.float();
     let Ok(user_seconds) = user.float();
     let Ok(kernel_seconds) = kernel.float();
     let cpu_seconds = (user_seconds + kernel_seconds) / ticks_per_second;

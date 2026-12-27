@@ -356,7 +356,7 @@ fn start_daemon(
 }
 
 fn accept_client(listener: &std::os::unix::net::UnixListener) -> Result<UnixStream, Failure> {
-  let mut pending = [WatchSource::new(listener, Conditions::READABLE)];
+  let mut pending = [WatchSource::from((listener, Conditions::READABLE))];
   let can_accept = descriptor_wait::wait(&mut pending, Some(LIMIT)).run(&mut LocalPolling)?;
 
   (can_accept == Wake::Ready)
@@ -513,7 +513,7 @@ fn hotplug(
 
 #[cfg(test)]
 fn notification(socket: &UnixDatagram, within: Duration) -> io::Result<Wake> {
-  let mut pending = [WatchSource::new(socket, Conditions::READABLE)];
+  let mut pending = [WatchSource::from((socket, Conditions::READABLE))];
 
   descriptor_wait::wait(&mut pending, Some(within)).run(&mut LocalPolling)
 }

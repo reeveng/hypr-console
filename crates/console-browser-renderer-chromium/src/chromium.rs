@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_iteration::reject::*;
 #[path = "chromium/context.rs"]
@@ -59,7 +60,7 @@ use console_operating_system::unix_stream::{MonotonicClock, SystemMonotonicClock
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
 use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
-use console_operating_system_files::transactions::{EntryKind, entry_kind};
+use console_operating_system_files::transactions::EntryKind;
 use serde_json::{Map, Value, json};
 
 use console_browser_downloads::{Id, Name, Staging};
@@ -176,7 +177,7 @@ impl DebuggingProcess for LocalDebuggingTransport {
   }
 
   fn wait_for_exit(&mut self, monitor: &OwnedFd) -> io::Result<()> {
-    let mut watched = [WatchSource::new(monitor, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((monitor, Conditions::READABLE))];
     let timeout = console_core_time::Duration::new(2, 0);
 
     match wait_sources(&mut watched, Some(&timeout)) {
@@ -656,13 +657,13 @@ fn remaining_time(until: Instant, now: Instant) -> io::Result<Duration> {
 
 fn ready_for_input(pipe: &File, wait: Duration) -> io::Result<()> {
   let timeout = wait;
-  let mut descriptors = [WatchSource::new(pipe, Conditions::READABLE)];
+  let mut descriptors = [WatchSource::from((pipe, Conditions::READABLE))];
 
-  match wait_sources(&mut descriptors, Some(&timeout)) {
+  match classify_io(wait_sources(&mut descriptors, Some(&timeout))) {
     Ok(0) => Err(io::Error::from(io::ErrorKind::TimedOut)),
     Ok(_) => Ok(()),
-    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(()),
-    Err(fault) => Err(io::Error::from(fault)),
+    Err((IoCondition::Interrupted, _interrupted)) => Ok(()),
+    Err((_condition, fault)) => Err(io::Error::from(fault)),
   }
 }
 
@@ -1427,7 +1428,7 @@ impl Chromium {
 
     Ok(match metadata {
       Ok(attributes) => {
-        let kind = entry_kind(attributes.st_mode);
+        let kind = EntryKind::from(attributes.st_mode);
         path
           .to_str()
           .reject(|_| matches!(kind, EntryKind::Other))
@@ -1688,13 +1689,13 @@ impl Chromium {
 
     match (download.address.take(), self.staging.as_ref()) {
       (Some(address), Some(_)) => {
-        match BrowserTransfer::track(
-          console_program_contract::background_job::Work::BrowserDownload {
+        match BrowserTransfer::track(console_program_contract::background_job::Work::Download(
+          console_program_contract::background_job::DownloadJob::Browser {
             id: guid.to_owned(),
             address,
             filename: filename.to_owned(),
           },
-        ) {
+        )) {
           Ok(transfer) => download.transfer = Some(transfer),
           Err(fault) => {
             console_core_logging::warn!("saving browser download request: {fault}")

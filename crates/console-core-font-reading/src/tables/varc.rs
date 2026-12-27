@@ -129,7 +129,7 @@ impl SparseVariationRegion<'_> {
 
       match console_core_arithmetic::checked_in(coord, start..=end) {
         Ok(_) => {}
-        Err(_) => return 0.0,
+        Err(_out_of_range) => return 0.0,
       }
 
       let Ok(coordinate) = coord.to_bits();

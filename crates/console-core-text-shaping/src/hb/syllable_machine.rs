@@ -70,14 +70,14 @@ impl CharacterClasses {
       ::core::result::Result::<&_, _>::copied(self.keys.font_record(pair.within_limits_add(1)))?;
 
     match console_core_arithmetic::checked_in(class, lower..=upper) {
-      Ok(class) => {
+      Ok(class_2) => {
         let offset = ::core::result::Result::<&_, _>::copied(self.offsets.font_record(state))?;
-        let index = offset.within_limits_add(u16::from(class.within_limits_subtract(lower)));
+        let index = offset.within_limits_add(u16::from(class_2.within_limits_subtract(lower)));
         let transition =
           ::core::result::Result::<&_, _>::copied(self.indices.font_record(index))?;
         Ok(Some(u16::from(transition)))
       }
-      Err(_) => Ok(Some(u16::from(fallback))),
+      Err(_out_of_range) => Ok(Some(u16::from(fallback))),
     }
   }
 }

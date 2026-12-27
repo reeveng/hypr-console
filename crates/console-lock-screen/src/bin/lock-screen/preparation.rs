@@ -44,6 +44,7 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Preparation {
   type Input = Availability;
   type State = State;
@@ -236,7 +237,7 @@ fn await_enrollment(verifier: &mut Verifier) -> Result<(), Never> {
     Some(present) => present,
     None => return Ok(()),
   };
-  let mut descriptors = [WatchSource::new(&descriptor, Conditions::READABLE)];
+  let mut descriptors = [WatchSource::from((&descriptor, Conditions::READABLE))];
 
   match wait_sources(&mut descriptors, Some(&WAIT)) {
     Ok(0) => console_core_logging::debug!("fingerprint enrollment check timed out"),

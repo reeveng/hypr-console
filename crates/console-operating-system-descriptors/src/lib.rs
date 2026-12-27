@@ -1,5 +1,10 @@
 //! Unix event sources for hosted drivers. Portable machines receive the resulting
 //! messages, never the source handles. A final message can arrive with a close.
+//!
+//! A poll can report several conditions together, including readable data on hangup.
+//!
+//! Preserve interruption so the owner can check its cancellation state and
+//! recompute the remaining deadline. Common event loops fit on the stack.
 
 #![cfg(unix)]
 #![forbid(unsafe_code)]
@@ -10,27 +15,49 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoCondition {
+  Interrupted,
+  WouldBlock,
+  Other,
+}
+
+impl From<io::ErrorKind> for IoCondition {
+  fn from(kind: io::ErrorKind) -> Self {
+    match (
+      kind == io::ErrorKind::Interrupted,
+      kind == io::ErrorKind::WouldBlock,
+    ) {
+      (true, _) => Self::Interrupted,
+      (false, true) => Self::WouldBlock,
+      (false, false) => Self::Other,
+    }
+  }
+}
+
+pub fn classify_io<T>(attempt: io::Result<T>) -> Result<T, (IoCondition, io::Error)> {
+  attempt.map_err(|error| (IoCondition::from(error.kind()), error))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Conditions(PollFlags);
 
-/// A poll can report several conditions together, including readable data on hangup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Readiness {
   Idle,
   Ready(Conditions),
 }
 
-impl Conditions {
-  pub fn readiness(self) -> Readiness {
-    match self.0.bits() {
-      0 => Readiness::Idle,
-      _ => Readiness::Ready(self),
+impl From<Conditions> for Readiness {
+  fn from(observed: Conditions) -> Self {
+    match observed.0.bits() {
+      0 => Self::Idle,
+      _ => Self::Ready(observed),
     }
   }
+}
 
-  /// Return the subset of requested conditions reported in this poll.
-  pub fn ready_for(self, interests: Self) -> Readiness {
-    (self & interests).readiness()
-  }
+impl Conditions {
+  pub const EMPTY: Self = Self(PollFlags::empty());
 
   pub const READABLE: Self = Self(PollFlags::IN);
   pub const WRITABLE: Self = Self(PollFlags::OUT);
@@ -41,28 +68,8 @@ impl Conditions {
   pub const FAILED: Self = Self(PollFlags::ERR);
   pub const INVALID: Self = Self(PollFlags::NVAL);
 
-  pub const fn union(self, other: Self) -> Self {
-    Self(self.0.union(other.0))
-  }
-
-  pub fn set(&mut self, other: Self, enabled: bool) {
-    self.0.set(other.0, enabled);
-  }
-
-  pub const fn empty() -> Self {
-    Self(PollFlags::empty())
-  }
-
-  pub const fn is_empty(self) -> bool {
-    self.0.is_empty()
-  }
-
-  pub const fn contains(self, other: Self) -> bool {
-    self.0.contains(other.0)
-  }
-
-  pub const fn intersects(self, other: Self) -> bool {
-    self.0.intersects(other.0)
+  pub const fn union(self, other: Self) -> Result<Self, console_core_never::Never> {
+    Ok(Self(self.0.union(other.0)))
   }
 }
 
@@ -86,70 +93,80 @@ impl std::ops::BitAnd for Conditions {
 pub struct WatchSource<'a> {
   source: BorrowedFd<'a>,
   interest: Conditions,
-  observed: Conditions,
+  pub observed: Conditions,
 }
 
-impl<'a> WatchSource<'a> {
-  pub fn new(source: &'a (impl AsFd + ?Sized), interest: Conditions) -> Self {
-    Self::borrowed(source.as_fd(), interest)
+impl<'a, T: AsFd + ?Sized> From<(&'a T, Conditions)> for WatchSource<'a> {
+  fn from((source, interest): (&'a T, Conditions)) -> Self {
+    Self::from((source.as_fd(), interest))
   }
+}
 
-  pub fn borrowed(source: BorrowedFd<'a>, interest: Conditions) -> Self {
+impl<'a> From<(BorrowedFd<'a>, Conditions)> for WatchSource<'a> {
+  fn from((source, interest): (BorrowedFd<'a>, Conditions)) -> Self {
     Self {
       source,
       interest,
-      observed: Conditions::empty(),
+      observed: Conditions::EMPTY,
     }
-  }
-
-  pub fn observed(&self) -> Conditions {
-    self.observed
-  }
-
-  fn subscription(&self) -> PollFd<'a> {
-    PollFd::from_borrowed_fd(self.source, self.interest.0)
   }
 }
 
-/// Preserve interruption so the owner can check its cancellation state and
-/// recompute the remaining deadline. Common event loops fit on the stack.
+impl<'a> From<&WatchSource<'a>> for PollFd<'a> {
+  fn from(source: &WatchSource<'a>) -> Self {
+    Self::from_borrowed_fd(source.source, source.interest.0)
+  }
+}
+
+fn poll_sources(
+  watched: &mut [WatchSource<'_>],
+  subscriptions: &mut [PollFd<'_>],
+  deadline: Option<&Timespec>,
+) -> io::Result<u64> {
+  let Ok(count) = rustix::event::poll(subscriptions, deadline)
+    .map(console_core_number_conversion::fixed_index)?;
+
+  for (source, subscription) in watched.iter_mut().zip(subscriptions) {
+    source.observed = Conditions(subscription.revents());
+  }
+
+  Ok(count)
+}
+
 pub fn wait_sources(
   watched: &mut [WatchSource<'_>],
   timeout: Option<&Duration>,
-) -> io::Result<usize> {
+) -> io::Result<u64> {
   let deadline = timeout
     .copied()
     .map(Timespec::try_from)
     .transpose()
     .map_err(io::Error::other)?;
-  let mut local: [_; 16];
+  wait_until(watched, deadline.as_ref())
+}
+
+fn wait_until(watched: &mut [WatchSource<'_>], deadline: Option<&Timespec>) -> io::Result<u64> {
+  let first = match watched.first() {
+    None => return poll_sources(watched, &mut [], deadline),
+    Some(source) => source,
+  };
+  let mut local: [_; 16] = std::array::from_fn(|_| PollFd::from(first));
   let mut larger;
-  let subscriptions = match watched.first() {
-    None => &mut [][..],
-    Some(first) => {
-      local = std::array::from_fn(|_| first.subscription());
-      match local.get_mut(..watched.len()) {
-        Some(slots) => {
-          for (slot, source) in slots.iter_mut().zip(watched.iter()) {
-            *slot = source.subscription();
-          }
-          slots
-        }
-        None => {
-          larger = watched
-            .iter()
-            .map(WatchSource::subscription)
-            .collect::<Vec<_>>();
-          larger.as_mut_slice()
-        }
+  let subscriptions = match local.get_mut(..watched.len()) {
+    Some(slots) => {
+      for (slot, source) in slots.iter_mut().zip(watched.iter()) {
+        *slot = PollFd::from(source);
       }
+
+      slots
+    }
+    None => {
+      larger = watched.iter().map(PollFd::from).collect::<Vec<_>>();
+      larger.as_mut_slice()
     }
   };
-  let count = rustix::event::poll(subscriptions, deadline.as_ref())?;
-  for (source, subscription) in watched.iter_mut().zip(subscriptions) {
-    source.observed = Conditions(subscription.revents());
-  }
-  Ok(count)
+
+  poll_sources(watched, subscriptions, deadline)
 }
 
 pub fn nonblocking(source: impl AsFd) -> io::Result<()> {
@@ -159,20 +176,34 @@ pub fn nonblocking(source: impl AsFd) -> io::Result<()> {
 }
 
 pub fn transfer_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-  Ok(rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?)
+  rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).map_err(io::Error::from)
 }
 
 pub fn notification_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
   use rustix::pipe::{PipeFlags, pipe_with};
-  Ok(pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?)
+  pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).map_err(io::Error::from)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The native byte count indexes the supplied byte slice at the I/O boundary."
+  )
+)]
 pub fn read_available(source: impl AsFd, buffer: &mut [u8]) -> io::Result<usize> {
-  Ok(rustix::io::read(source, buffer)?)
+  rustix::io::read(source, buffer).map_err(io::Error::from)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The native byte count indexes the supplied byte slice at the I/O boundary."
+  )
+)]
 pub fn write_available(source: impl AsFd, bytes: &[u8]) -> io::Result<usize> {
-  Ok(rustix::io::write(source, bytes)?)
+  rustix::io::write(source, bytes).map_err(io::Error::from)
 }
 
 pub struct OriginalMode<'a> {
@@ -182,7 +213,8 @@ pub struct OriginalMode<'a> {
 
 impl OriginalMode<'_> {
   pub fn restore(self) -> io::Result<()> {
-    Ok(rustix::fs::fcntl_setfl(self.source, self.flags)?)
+    let checked_value = rustix::fs::fcntl_setfl(self.source, self.flags)?;
+    Ok(checked_value)
   }
 }
 
@@ -192,15 +224,25 @@ pub fn temporarily_nonblocking(source: BorrowedFd<'_>) -> io::Result<OriginalMod
   Ok(OriginalMode { source, flags })
 }
 
-pub fn closes_on_exec(source: impl AsFd) -> io::Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum Inheritance {
+  CloseOnExec,
+  Inherited,
+}
+
+pub fn inheritance(source: impl AsFd) -> io::Result<Inheritance> {
   let flags = rustix::io::fcntl_getfd(source)?;
-  Ok(flags.contains(rustix::io::FdFlags::CLOEXEC))
+  Ok(match (flags & rustix::io::FdFlags::CLOEXEC).bits() {
+    0 => Inheritance::Inherited,
+    _ => Inheritance::CloseOnExec,
+  })
 }
 
 #[cfg(target_os = "linux")]
 pub fn restrict_process_dumps() -> io::Result<()> {
   use rustix::process::{DumpableBehavior, set_dumpable_behavior};
-  Ok(set_dumpable_behavior(DumpableBehavior::NotDumpable)?)
+  let checked_value = set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
+  Ok(checked_value)
 }
 
 #[cfg(target_os = "linux")]
@@ -231,7 +273,8 @@ pub fn limit_open_files(count: u64) -> io::Result<OpenFileLimit> {
 impl OpenFileLimit {
   pub fn restore(self) -> io::Result<()> {
     use rustix::process::{Resource, setrlimit};
-    Ok(setrlimit(Resource::Nofile, self.0)?)
+    let checked_value = setrlimit(Resource::Nofile, self.0)?;
+    Ok(checked_value)
   }
 }
 

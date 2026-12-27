@@ -47,6 +47,7 @@ pub(crate) enum Report {
 
 pub(crate) struct ProgramStaging<'a>(PhantomData<&'a ()>);
 
+#[doc = "Reject unknown services."]
 impl<'a> Machine for ProgramStaging<'a> {
   type Input = Input<'a>;
   type State = State;

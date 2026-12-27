@@ -166,8 +166,19 @@ impl Here {
       Effect::Dispatch(action) => self.dispatches.push(action),
       Effect::Frame(frame) => self.written.extend(frame),
       Effect::Tell(said) => self.told.push(said),
-      Effect::Using(on) => self.using = Some(on),
-      Effect::Reconnected(_) => {}
+      Effect::Input(input) => return self.record_input(input),
+    }
+
+    Ok(())
+  }
+
+  fn record_input(
+    &mut self,
+    input: console_input_controller::effect::InputNotice,
+  ) -> Result<(), Never> {
+    match input {
+      console_input_controller::effect::InputNotice::Using(on) => self.using = Some(on),
+      console_input_controller::effect::InputNotice::Reconnected(_) => {}
     }
 
     Ok(())
@@ -209,17 +220,9 @@ impl Here {
 
   fn apply_turn(&mut self, what: Effect) -> Result<(), Never> {
     match what {
-      Effect::Run(arguments) => self.commands.push(arguments),
-      Effect::Dispatch(action) => self.dispatches.push(action),
-      Effect::Frame(frame) => self.written.extend(frame),
-      Effect::Tell(said) => {
-        let Ok(()) = self.hear(said);
-      }
-      Effect::Using(on) => self.using = Some(on),
-      Effect::Reconnected(_) => {}
+      Effect::Tell(said) => self.hear(said),
+      other @ (Effect::Run(_) | Effect::Dispatch(_) | Effect::Frame(_) | Effect::Input(_)) => self.keep_effect(other),
     }
-
-    Ok(())
   }
 
   fn hear(&mut self, said: console_onscreen::PadInput) -> Result<(), Never> {

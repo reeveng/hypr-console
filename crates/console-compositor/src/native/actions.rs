@@ -12,8 +12,7 @@ pub(crate) enum Step {
   Window(String, WindowAction),
   Application(String),
   Paste(String),
-  Layouts(String),
-  SwitchLayout(u32),
+  Configuration(ConfigurationStep),
   Focus(String),
   Output(String),
   ToOutput(String, String),
@@ -26,8 +25,14 @@ pub(crate) enum Step {
   Resize(String, i64, i64, Coordinates),
   Layout(String),
   Special(String),
-  Reload,
   Pin(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConfigurationStep {
+  Layouts(String),
+  SwitchLayout(u32),
+  Reload,
 }
 
 impl From<Operation<'_>> for Step {
@@ -58,6 +63,14 @@ impl From<Operation<'_>> for Step {
   }
 }
 
+fn toggled(target: String, toggle: crate::WindowToggle) -> Result<Step, Never> {
+  Ok(match toggle {
+    crate::WindowToggle::Floating => Step::Float(target),
+    crate::WindowToggle::Fullscreen(_) => Step::Fullscreen(target),
+    crate::WindowToggle::Pinned => Step::Pin(target),
+  })
+}
+
 fn changed_window(address: &str, change: WindowChange<'_>) -> Result<Step, Never> {
   let target = address.to_owned();
 
@@ -65,9 +78,7 @@ fn changed_window(address: &str, change: WindowChange<'_>) -> Result<Step, Never
     WindowChange::MoveToWorkspace(name) => Step::Move(target, name.to_owned()),
     WindowChange::MoveTo(x, y) => Step::Position(target, x, y),
     WindowChange::Resize { x, y, coordinates } => Step::Resize(target, x, y, coordinates),
-    WindowChange::ToggleFloating => Step::Float(target),
-    WindowChange::ToggleFullscreen(_) => Step::Fullscreen(target),
-    WindowChange::TogglePinned => Step::Pin(target),
+    WindowChange::Toggle(toggle) => return toggled(target, toggle),
   })
 }
 
@@ -139,6 +150,10 @@ impl From<bool> for BesideBatch {
 
 fn place_beside_batch(at: &Path, steps: &[Step]) -> Result<(), Error> {
   let (shell, _) = snapshot(at)?;
+  apply_batch(at, &shell, steps)
+}
+
+pub(super) fn apply_batch(at: &Path, shell: &Shell, steps: &[Step]) -> Result<(), Error> {
   let requests = steps
     .iter()
     .map(|step| shell.command(step))
@@ -159,13 +174,19 @@ fn run_one(at: &Path, step: &Step) -> Result<(), Error> {
   applied(answer)
 }
 
+fn configuration_command(setting: &ConfigurationStep) -> Result<Command, Error> {
+  Ok(match setting {
+    ConfigurationStep::Layouts(names) => Command::SetLayouts {
+      layouts: names.split(',').map(str::to_owned).collect(),
+    },
+    ConfigurationStep::SwitchLayout(which) => Command::SwitchLayout { index: *which },
+    ConfigurationStep::Reload => Command::ReloadConfiguration,
+  })
+}
+
 fn step_command(at: &Path, step: &Step) -> Result<Command, Error> {
   match step {
-    Step::Layouts(names) => Ok(Command::SetLayouts {
-      layouts: names.split(',').map(str::to_owned).collect(),
-    }),
-    Step::SwitchLayout(which) => Ok(Command::SwitchLayout { index: *which }),
-    Step::Reload => Ok(Command::ReloadConfiguration),
+    Step::Configuration(setting) => configuration_command(setting),
     Step::Special(name) => special_command(name),
     Step::Preselect(direction) => Ok(Command::Preselect {
       side: Some(*direction),
@@ -276,9 +297,7 @@ impl Shell {
       Step::Resize(address, horizontal, vertical, coordinates) => {
         self.resize_command(address, (*horizontal, *vertical), coordinates)
       }
-      Step::Layouts(_)
-      | Step::SwitchLayout(_)
-      | Step::Reload
+      Step::Configuration(_)
       | Step::Layout(_)
       | Step::Special(_)
       | Step::Preselect(_) => Err(Error::Unsupported),

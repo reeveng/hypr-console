@@ -383,10 +383,10 @@ crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe { ioctl ( fil
 crates/console-operating-system-linux-process-supervision/src/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
 crates/console-operating-system-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
 crates/console-operating-system-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
-crates/console-operating-system-signals/src/lib.rs	1	let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;
+crates/console-operating-system-signals/src/lib.rs	1	let was = unsafe { signal ( i32 : : from ( which ) , disposition ) } ;
 crates/console-operating-system-signals/src/lib.rs	1	pub unsafe fn install_handler ( signals : & [ Signal ] , by : Handler ) - > Result < ( ) , SignalError > { | for which in signals {
 crates/console-operating-system-signals/src/lib.rs	1	unsafe extern "C" { | fn signal ( number : c_int , disposition : Option < Handler > ) - > * const u8 ;
-crates/console-operating-system-signals/src/lib.rs	1	unsafe fn set ( which : Signal , disposition : Option < Handler > ) - > Result < ( ) , SignalError > { | let was = unsafe { signal ( which . as_raw ( ) , disposition ) } ;
+crates/console-operating-system-signals/src/lib.rs	1	unsafe fn set ( which : Signal , disposition : Option < Handler > ) - > Result < ( ) , SignalError > { | let was = unsafe { signal ( i32 : : from ( which ) , disposition ) } ;
 crates/console-operating-system-signals/src/lib.rs	1	unsafe { install_handler ( & STOPPING , on_stop ) }
 crates/console-operating-system-signals/src/lib.rs	1	unsafe { set ( * which , Some ( by ) ) } ? ;
 crates/console-operating-system-signals/src/lib.rs	1	unsafe { set ( which , DEFAULT ) }

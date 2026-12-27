@@ -1397,6 +1397,10 @@ fn compact_self_loop_edges(
         groups.entry(id).or_default().push(segment);
     }
 
+    let by_id: BTreeMap<_, _> = nodes.iter().rev()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
+
     let mut edges = Vec::with_capacity(groups.len());
 
     for (id, mut segments_2) in groups {
@@ -1422,9 +1426,7 @@ fn compact_self_loop_edges(
             continue;
         }
 
-        let Some((node_x, node_y, node_width, node_height)) = nodes
-            .iter()
-            .find(|node| node.id == from)
+        let Some((node_x, node_y, node_width, node_height)) = by_id.get(from.as_str())
             .map(|node| (node.x, node.y, node.width, node.height))
             .or_else(|| {
                 clusters
@@ -1444,9 +1446,7 @@ fn compact_self_loop_edges(
         let mut hints: Vec<LayoutPoint> = helper_ids
             .iter()
             .flat_map(|id_2| {
-                nodes
-                    .iter()
-                    .find(|node| node.id == *id_2)
+                by_id.get(id_2.as_str())
                     .map(|node| LayoutPoint {
                         x: node.x,
                         y: node.y,

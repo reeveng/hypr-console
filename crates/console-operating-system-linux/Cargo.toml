@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "Console"]
+test-host-services = ["Process", "System"]
+
 [[bin]]
 name = "console-resource-usage"
 path = "src/bin/console-resource-usage.rs"

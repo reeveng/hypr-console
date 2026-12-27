@@ -359,7 +359,11 @@ fn told_to_go(where_: &Path) -> Result<Away, Never> {
     Took::Not => {}
   }
 
-  let Ok(said) = read(&handle);
+  dismiss_holder(&handle)
+}
+
+fn dismiss_holder(handle: &File) -> Result<Away, Never> {
+  let Ok(said) = read(handle);
   let Ok(resident) = resident_door(&said);
 
   match resident.map(|_| dismiss_resident()) {
@@ -367,13 +371,17 @@ fn told_to_go(where_: &Path) -> Result<Away, Never> {
     None => {}
   }
 
-  let Ok((pid, _door)) = holder(&said);
+  request_dismissal(handle, &said)
+}
+
+fn request_dismissal(handle: &File, said: &str) -> Result<Away, Never> {
+  let Ok((pid, _door)) = holder(said);
 
   let owner = match open_owner(pid) {
     Ok(owner) => owner,
     Err(_unavailable) => return Ok(Away::None),
   };
-  let Ok(contact) = notify_owner(&handle, &owner, Insistence::Ask);
+  let Ok(contact) = notify_owner(handle, &owner, Insistence::Ask);
 
   Ok(match contact {
     Contact::Notified => Away::Notified,
@@ -513,10 +521,19 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     }
   }
 
-  let mut handle = match open_picker(path) {
+  let handle = match open_picker(path) {
     Ok(handle) => handle,
     Err(_unreadable) => return Ok(Alone::Yes),
   };
+  choose_locked(handle, door_name, again, handover)
+}
+
+fn choose_locked(
+  handle: File,
+  door_name: &str,
+  again: Again,
+  handover: Handover,
+) -> Result<Alone, Never> {
   let Ok(mut held) = lock();
 
   match held.as_ref().map(|_| Alone::Yes) {
@@ -531,31 +548,53 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     Took::Not => {}
   }
 
+  choose_occupied(&mut held, handle, door_name, again, handover)
+}
+
+fn choose_occupied(
+  held: &mut Option<Holding>,
+  handle: File,
+  door_name: &str,
+  again: Again,
+  handover: Handover,
+) -> Result<Alone, Never> {
   let Ok(said) = read(&handle);
   let Ok(resident) = resident_door(&said);
 
   match resident {
     Some(current) => {
-      return choosing_after_resident(&mut held, handle, (door_name, current), again, handover);
+      return choosing_after_resident(held, handle, (door_name, current), again, handover);
     }
     None => {}
   }
 
   let Ok((pid, holding)) = holder(&said);
 
-  let owner = match open_owner(pid) {
-    Ok(owner) => owner,
-    Err(_unavailable) => {
-      let Ok(taken) = take(&handle);
-      return match taken {
-        Took::It => take_ownership(&mut held, handle, door_name),
-        Took::Not => Ok(Alone::No),
-      };
-    }
-  };
+  match open_owner(pid) {
+    Ok(owner) => choose_owner(held, handle, owner, (door_name, holding), (again, handover)),
+    Err(_unavailable) => retry_lock(held, handle, door_name),
+  }
+}
 
+fn retry_lock(held: &mut Option<Holding>, handle: File, door_name: &str) -> Result<Alone, Never> {
+  let Ok(taken) = take(&handle);
+
+  match taken {
+    Took::It => take_ownership(held, handle, door_name),
+    Took::Not => Ok(Alone::No),
+  }
+}
+
+fn choose_owner(
+  held: &mut Option<Holding>,
+  mut handle: File,
+  owner: ProcessHandle,
+  (door_name, holding): (&str, &str),
+  (again, handover): (Again, Handover),
+) -> Result<Alone, Never> {
   match (holding.cmp(door_name), again) {
     (std::cmp::Ordering::Equal, Again::Keeps) => {
+      let Ok(pid) = owner.number();
       console_core_logging::warn!("{door_name}: {pid} is showing it, and this door only opens");
 
       return Ok(Alone::No);
@@ -563,19 +602,29 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _) | (_, Again::Closes) => {}
   }
 
-  match holding.len() {
-    0 => {
-      let Ok(meanwhile) = meanwhile(&mut handle);
+  let Ok(status) = await_name(holding, &mut handle);
 
-      match meanwhile {
-        Meanwhile::Rendered => return Ok(Alone::No),
-        Meanwhile::Free => return take_ownership(&mut held, handle, door_name),
-        Meanwhile::Stuck => {}
-      }
-    }
-    1.. => {}
+  match status {
+    Meanwhile::Rendered => Ok(Alone::No),
+    Meanwhile::Free => take_ownership(held, handle, door_name),
+    Meanwhile::Stuck => transfer_picker(held, handle, owner, (door_name, holding), handover),
   }
+}
 
+fn await_name(holding: &str, handle: &mut File) -> Result<Meanwhile, Never> {
+  match holding.len() {
+    0 => meanwhile(handle),
+    1.. => Ok(Meanwhile::Stuck),
+  }
+}
+
+fn transfer_picker(
+  held: &mut Option<Holding>,
+  handle: File,
+  owner: ProcessHandle,
+  (door_name, holding): (&str, &str),
+  handover: Handover,
+) -> Result<Alone, Never> {
   match (handover, holding == door_name) {
     (Handover::OnceDrawn, false) => {
       *held = Some(Holding {
@@ -589,6 +638,15 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     (Handover::OnceDrawn, true) | (Handover::Now, _) => {}
   }
 
+  replace_picker(held, handle, owner, (door_name, holding))
+}
+
+fn replace_picker(
+  held: &mut Option<Holding>,
+  handle: File,
+  owner: ProcessHandle,
+  (door_name, holding): (&str, &str),
+) -> Result<Alone, Never> {
   let Ok(freed) = freed_from(&handle, &owner, door_name);
 
   match freed {
@@ -608,7 +666,7 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
     std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
   }
 
-  take_ownership(&mut held, handle, door_name)
+  take_ownership(held, handle, door_name)
 }
 
 fn open_picker(path: &Path) -> std::io::Result<File> {
@@ -732,6 +790,10 @@ fn freed_from(handle: &File, owner: &ProcessHandle, name: &str) -> Result<Outcom
     Outcome::RanOut => {}
   }
 
+  force_release(handle, owner, name)
+}
+
+fn force_release(handle: &File, owner: &ProcessHandle, name: &str) -> Result<Outcome, Never> {
   let Ok(forced) = notify_owner(handle, owner, Insistence::Insist);
 
   match forced {
@@ -866,11 +928,17 @@ mod tests {
       notify_if_current(&contender, 42, |_: &mut LocalSignals| Ok(Reached::Gone)),
       Ok(Contact::Unavailable),
     );
-    let free = open_picker(&fresh.join("released.lock"))?;
-    filesystem::write_lock_record(format_args!("42 previous")).run(&mut &free)?;
+    let free = released_picker(&fresh)?;
     assert_eq!(notify_if_current(&free, 42, send), Ok(Contact::Free));
     assert!(!notified.get());
     Ok(())
+  }
+
+  fn released_picker(fresh: &Path) -> Result<File, Box<dyn std::error::Error>> {
+    let free = open_picker(&fresh.join("released.lock"))?;
+    filesystem::write_lock_record(format_args!("42 previous")).run(&mut &free)?;
+
+    Ok(free)
   }
 
   #[test]

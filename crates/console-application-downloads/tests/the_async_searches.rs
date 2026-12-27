@@ -1,7 +1,7 @@
 //! Search completions interleaved while the real downloads machine is running.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::error::Error;
 
 use console_application_downloads::looking::Looked;
@@ -37,7 +37,7 @@ fn landed(tab: u32, id: SearchId, asked: &str) -> Result<Event<DownloadsEvent>, 
   }))
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 enum Violation {
   UnexpectedRequest,
   UnexpectedEffects,
@@ -353,6 +353,33 @@ fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
     console_core_atomic_writes::filesystem::read_text(cached),
   )?;
   assert_eq!(after, before);
+
+  Ok(())
+}
+
+#[test]
+fn three_attempts_tolerate_repeated_and_out_of_order_replies() -> Result<(), Never> {
+  use console_core_state_machine::exploration::{Cases, Contract, Verdict, generate};
+
+  let model = Contract::<Downloads, _> {
+    input: &(),
+    check: search_contract,
+  };
+  let input = typed(0, "song")?;
+  let start = search(0, Kind::Sound)?;
+  let replies = [1, 2, 3].map(|attempt| {
+    let Ok(reply) = landed(0, SearchId(attempt), "song");
+    reply
+  });
+
+  let prefix = [input, start.clone(), start.clone(), start];
+  let cases = Cases {
+    depth: 4,
+    samples: 100,
+    replays: 64,
+  };
+  let Ok(verdict) = generate(&model, &prefix, &replies, cases);
+  assert_eq!(verdict, Verdict::Sampled(81));
 
   Ok(())
 }

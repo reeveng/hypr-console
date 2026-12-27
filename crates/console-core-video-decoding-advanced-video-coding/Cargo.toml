@@ -7,6 +7,9 @@ license = "AGPL-3.0-or-later"
 rust-version = "1.95"
 repository = "https://github.com/storytold/filmcraft"
 
+[package.metadata.console]
+host-services = ["Scheduler"]
+
 [lib]
 name = "console_core_video_decoding_advanced_video_coding"
 path = "src/lib.rs"

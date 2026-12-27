@@ -214,12 +214,12 @@ impl Waiting {
     let Ok(now) = services.now();
 
     let Ok(stamped) = since_press(pressed, services);
-    let from = match from.len() {
+    let from_2 = match from.len() {
       0 => None,
       1.. => Some(from.to_owned()),
     };
 
-    Self::opening(wait, now, exec, stamped, from)
+    Self::opening(wait, now, exec, stamped, from_2)
   }
 
   fn opening(
@@ -445,7 +445,7 @@ impl TimingSources for LocalTiming {
   }
 
   fn ticks_per_second(&mut self) -> Result<u64, Never> {
-    Ok(measurements::ticks_per_second())
+    measurements::ticks_per_second()
   }
 
   fn monotonic(&mut self) -> Result<Option<Duration>, Never> {
@@ -627,8 +627,8 @@ fn since_exec_with(services: &mut impl TimingSources) -> Result<Option<Duration>
 
 fn since_boot() -> Result<Option<Duration>, Never> {
   match measurements::since_boot() {
-    Some(when) => lasted(when, "boot"),
-    None => Ok(None),
+    Ok(time) => Ok(time),
+    Err(fault) => lasted(Err(fault), "boot"),
   }
 }
 

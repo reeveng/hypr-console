@@ -1,4 +1,6 @@
 //! The optional COM1 diagnostic port at 0x3F8.
+//! Trusted prompts drain the 16550’s 16-byte FIFO. Ring 3 cannot access COM1.
+//! Missing, damaged or timed-out input denies access.
 //!
 //! The firmware's console is a protocol in boot services, and it goes when
 //! they do, so the kernel says its lines through the port itself: eight bits,
@@ -181,7 +183,6 @@ fn read_status() -> Result<u8, Never> {
 
 #[cfg(feature = "native-session")]
 impl PrimarySerialPort {
-  /// Drop typeahead before a trusted prompt. The 16550 has a 16-byte FIFO.
   pub(crate) fn discard_input(&mut self) -> Result<(), Never> {
     for _ in 0..16 {
       let Ok(status) = self.status();
@@ -197,7 +198,6 @@ impl PrimarySerialPort {
     Ok(())
   }
 
-  /// Ring 3 cannot access COM1. Missing, damaged or timed-out input denies.
   pub(crate) fn answer(&mut self) -> Result<Option<u8>, Never> {
     for _ in 0..20_000_000 {
       let Ok(status) = self.status();

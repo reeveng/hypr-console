@@ -318,8 +318,15 @@ fn beside_tap(stage: &mut Desktop, wearing: &str) -> Result<(u32, i64), Why> {
       Why::Cannot("both windows opened on one workspace, so there is only one slab".to_string())
     })?;
   let (from, wide) = lit(stage, wearing)?;
+  adjacent_tap((from, wide), (beside, front.id))
+}
+
+fn adjacent_tap(
+  (from, wide): (u32, u32),
+  (beside, front): (i64, i64),
+) -> Result<(u32, i64), Why> {
   let half = wide.within_limits_divide(2);
-  let at = match ::core::cmp::PartialOrd::partial_cmp(&(beside), &(front.id)) {
+  let at = match ::core::cmp::PartialOrd::partial_cmp(&(beside), &(front)) {
     Some(::core::cmp::Ordering::Less) => from.within_limits_subtract(half),
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
       from.within_limits_add(wide).within_limits_add(half)

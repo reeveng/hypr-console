@@ -6,6 +6,10 @@ rust-version.workspace = true
 license = "GPL-3.0"
 authors = ["Josh Andrews"]
 
+[package.metadata.console]
+host-services = ["Configuration", "FileSystem", "Process"]
+test-host-services = ["Scheduler"]
+
 [lib]
 name = "console_resume"
 path = "src/lib.rs"

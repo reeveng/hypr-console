@@ -3,6 +3,10 @@
 //! Rounding a position yields a byte position, while rounding a count yields
 //! a byte count. Bit positions can align to a byte with the caller's overflow
 //! policy.
+//!
+//! Primitive bit operations remain available in const functions at each width.
+//!
+//! An empty request is always satisfied, even by an empty mask.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -29,7 +33,6 @@ impl From<bool> for Bit {
   }
 }
 
-/// Whether a set contains the entire requested subset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Membership {
   Included,
@@ -48,11 +51,16 @@ impl From<bool> for Membership {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitMask<T>(pub T);
 
-// Primitive bit operations remain available in const functions at each width.
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "The same const mask operation is required for each fixed integer width. Const trait calls cannot express it generically."
+  )
+)]
 macro_rules! masks {
   ($($word:ty),+) => {$(
     impl BitMask<$word> {
-      /// An empty request is always satisfied, even by an empty mask.
       pub const fn contains(self, requested: Self) -> Result<Membership, Never> {
         Ok(match requested.0 & !self.0 {
           0 => Membership::Included,
@@ -132,6 +140,6 @@ mod tests {
     assert_eq!(BitMask(0u8).contains(BitMask(0)), Ok(Membership::Included));
     assert_eq!(BitMask(0b110u16).contains(BitMask(0b011)), Ok(Membership::Excluded));
     assert_eq!(BitMask(0b111u32).contains(BitMask(0b101)), Ok(Membership::Included));
-    assert_eq!(BitMask(0u64).contains(BitMask(1 << 63)), Ok(Membership::Excluded));
+    assert_eq!(BitMask(0u64).contains(BitMask(::core::primitive::u64::wrapping_shl(1, 63_u32))), Ok(Membership::Excluded));
   }
 }

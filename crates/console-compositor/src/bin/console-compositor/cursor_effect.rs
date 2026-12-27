@@ -6,6 +6,7 @@
 //! spring segment starts with the current scale and velocity so a new gesture
 //! can redirect the animation smoothly.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
@@ -355,30 +356,33 @@ fn polled_input(
   socket: &impl AsFd,
   until_frame: Option<Duration>,
 ) -> Result<io::Result<InputReady>, Never> {
-  let mut watched = [WatchSource::new(socket, Conditions::READABLE)];
+  let mut watched = [WatchSource::from((socket, Conditions::READABLE))];
   let timeout = until_frame.map(|remaining| remaining.min(FRAME));
 
-  Ok(match wait_sources(&mut watched, timeout.as_ref()) {
+  Ok(match classify_io(wait_sources(&mut watched, timeout.as_ref())) {
     Ok(0) => Ok(InputReady::Frame),
     Ok(_) => Ok(InputReady::Readable),
-    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(InputReady::Interrupted),
-    Err(fault) => Err(io::Error::from(fault)),
+    Err((IoCondition::Interrupted, _interrupted)) => Ok(InputReady::Interrupted),
+    Err((_condition, fault)) => Err(io::Error::from(fault)),
   })
 }
 
 fn received_input(socket: impl AsFd) -> io::Result<Input> {
   let mut packet = [0; 24];
 
-  match console_operating_system::sockets::receive_packet(socket, &mut packet) {
+  match classify_io(console_operating_system::sockets::receive_packet(
+    socket,
+    &mut packet,
+  )) {
     Ok((0, _)) => Ok(Input::Closed),
     Ok((24, 24)) => Motion::read(&packet).map(Input::Motion),
     Ok(_) => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "incomplete cursor motion",
     )),
-    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(Input::Interrupted),
+    Err((IoCondition::Interrupted, _interrupted)) => Ok(Input::Interrupted),
 
-    Err(fault) => Err(io::Error::from(fault)),
+    Err((_condition, fault)) => Err(io::Error::from(fault)),
   }
 }
 
@@ -405,12 +409,16 @@ impl Drop for ScaleSocket {
   fn drop(&mut self) {
     match console_operating_system::sockets::disconnect(&self.0) {
       Ok(()) => {}
-      Err(fault) if fault.kind() == std::io::ErrorKind::NotConnected => {
+      Err(fault) => match console_core_computer_concepts::Equality::from(
+        fault.kind() == std::io::ErrorKind::NotConnected,
+      ) {
+        console_core_computer_concepts::Equality::Equal => {
         console_core_logging::debug!("console-cursor: writer was already disconnected")
       }
-      Err(fault) => {
+        console_core_computer_concepts::Equality::Unequal => {
         console_core_logging::warn!("console-cursor: shutting down its writer: {fault}")
       }
+      },
     }
   }
 }

@@ -928,7 +928,11 @@ mod tests {
         "the clone followed the symlink: {shared:?}"
       ))),
       Err(cause) => {
-        assert!(console_operating_system_files::transactions::symlink_loop(&cause));
+        use console_operating_system_files::transactions::PathFailure;
+        assert!(matches!(
+          PathFailure::from(&cause),
+          PathFailure::SymlinkLoop
+        ));
         assert_eq!(retained, b"keep this");
 
         Ok(())

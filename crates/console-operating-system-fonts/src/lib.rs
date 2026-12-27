@@ -37,14 +37,19 @@ fn mapped_fallback(
     None => {}
   }
 
-  match script {
-    Script::Hangul => han("ko"),
-    Script::Hiragana | Script::Katakana => han("ja"),
-    _ => Ok(
-      match fonts.iter().find(|(named, _fonts)| *named == script) {
-        Some((_named, families)) => families,
-        None => &[],
-      },
+  let overrides = [
+    (Script::Hangul, "ko"),
+    (Script::Hiragana, "ja"),
+    (Script::Katakana, "ja"),
+  ];
+
+  match overrides.iter().find(|(named, _language)| *named == script) {
+    Some((_named, language)) => han(language),
+    None => Ok(
+      fonts
+        .iter()
+        .find(|(named, _fonts)| *named == script)
+        .map_or::<&'static [&'static str], _>(&[], |(_named, families)| *families),
     ),
   }
 }

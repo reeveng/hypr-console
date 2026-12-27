@@ -9,6 +9,7 @@
 //! after it nothing else may be changed.
 
 use console_core_computer_concepts::Equality;
+use console_core_never::Never;
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong};
 use std::fs::File;
 use std::io;
@@ -301,27 +302,56 @@ pub fn started_as<'command, Dependency: LoginResources>(
   move |system: &mut Dependency| configure_command(command, person, terminal, system)
 }
 
+struct Credentials {
+  user: rustix::process::Uid,
+  group: rustix::process::Gid,
+  supplementary: Vec<rustix::process::Gid>,
+}
+
+impl Credentials {
+  fn resolve(person: &Person, system: &mut impl LoginResources) -> io::Result<Self> {
+    use rustix::process::{Gid, Uid};
+
+    let name = CString::new(person.name.as_str()).map_err(io::Error::other)?;
+    let assigned_user = assigned_id(person.user, io::ErrorKind::InvalidInput)?;
+    let assigned_group = assigned_id(person.group, io::ErrorKind::InvalidInput)?;
+    let supplementary = system.groups(&name, assigned_group)?;
+    let groups = supplementary
+      .into_iter()
+      .map(|id| assigned_id(id, io::ErrorKind::InvalidData).map(Gid::from_raw))
+      .collect::<io::Result<Vec<_>>>()?;
+
+    Ok(Self {
+      user: Uid::from_raw(assigned_user),
+      group: Gid::from_raw(assigned_group),
+      supplementary: groups,
+    })
+  }
+
+}
+
 fn configure_command(
   command: &mut Command,
   person: &Person,
   terminal: Terminal,
   system: &mut impl LoginResources,
 ) -> io::Result<()> {
-  use rustix::process::{Gid, Uid, ioctl_tiocsctty, setsid};
+  let credentials = Credentials::resolve(person, system)?;
+  let controlling = match terminal {
+    Terminal::Controlling => Some(rustix::stdio::stdin()),
+    Terminal::None => None,
+  };
+  let Ok(()) = setup_child(command, credentials, controlling);
+
+  Ok(())
+}
+
+fn setup_child(
+  command: &mut Command,
+  credentials: Credentials,
+  controlling: Option<std::os::fd::BorrowedFd<'static>>,
+) -> Result<(), Never> {
   use rustix::thread::{set_thread_gid, set_thread_groups, set_thread_uid};
-
-  let name = CString::new(person.name.as_str()).map_err(io::Error::other)?;
-
-  let assigned_user = assigned_id(person.user, io::ErrorKind::InvalidInput)?;
-  let assigned_group = assigned_id(person.group, io::ErrorKind::InvalidInput)?;
-
-  let groups = system
-    .groups(&name, assigned_group)?
-    .into_iter()
-    .map(|id| assigned_id(id, io::ErrorKind::InvalidData).map(Gid::from_raw))
-    .collect::<io::Result<Vec<_>>>()?;
-  let group = Gid::from_raw(assigned_group);
-  let user = Uid::from_raw(assigned_user);
 
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
@@ -333,17 +363,14 @@ fn configure_command(
   // SAFETY: the child runs only kernel operations with data prepared in the parent; the command supplies stdin for a controlling terminal.
   let _pre_exec = unsafe {
     command.pre_exec(move || {
-      let _session = setsid()?;
+      let _session = rustix::process::setsid()?;
 
-      match terminal {
-        Terminal::Controlling => ioctl_tiocsctty(rustix::stdio::stdin())?,
-        Terminal::None => {}
-      }
-
-      set_thread_groups(&groups)?;
-      set_thread_gid(group)?;
-      set_thread_uid(user)?;
-
+      let _attached = controlling
+        .map(rustix::process::ioctl_tiocsctty)
+        .transpose()?;
+      set_thread_groups(&credentials.supplementary)?;
+      set_thread_gid(credentials.group)?;
+      set_thread_uid(credentials.user)?;
       Ok(())
     })
   };
@@ -364,7 +391,8 @@ pub fn null_input<Dependency: LoginResources>() -> impl Effect<OwnedFd, io::Erro
 }
 
 pub fn replace_input(input: OwnedFd) -> io::Result<()> {
-  Ok(rustix::stdio::dup2_stdin(input)?)
+  let checked_value = rustix::stdio::dup2_stdin(input)?;
+  Ok(checked_value)
 }
 
 fn open_null_input() -> io::Result<OwnedFd> {

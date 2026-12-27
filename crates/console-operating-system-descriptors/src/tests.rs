@@ -1,19 +1,71 @@
 use super::*;
 
 #[test]
+fn retry_conditions_preserve_the_original_io_result() {
+  let success = classify_io(Ok(42));
+  assert!(matches!(success, Ok(42)));
+
+  for (kind, expected) in [
+    (io::ErrorKind::Interrupted, IoCondition::Interrupted),
+    (io::ErrorKind::WouldBlock, IoCondition::WouldBlock),
+    (io::ErrorKind::BrokenPipe, IoCondition::Other),
+    (io::ErrorKind::InvalidInput, IoCondition::Other),
+  ] {
+    let attempt = classify_io::<()>(Err(io::Error::new(kind, "context")));
+    let actual = match attempt {
+      Ok(()) => None,
+      Err((condition, error)) => Some((condition, error.kind(), error.to_string())),
+    };
+    assert_eq!(actual, Some((expected, kind, String::from("context"))));
+  }
+}
+
+fn write_byte(writer: &OwnedFd) -> io::Result<()> {
+  let Ok(written) =
+    write_available(writer, b"x").map(console_core_number_conversion::fixed_index)?;
+  assert_eq!(written, 1);
+  Ok(())
+}
+
+fn read_byte(reader: &OwnedFd) -> io::Result<()> {
+  let mut byte = [0];
+  let Ok(length) =
+    read_available(reader, &mut byte).map(console_core_number_conversion::fixed_index)?;
+  assert_eq!(length, 1);
+  assert_eq!(byte, *b"x");
+  Ok(())
+}
+
+#[test]
 fn readiness_is_replaced_on_timeout_even_for_large_sets() -> io::Result<()> {
   let (reader, writer) = notification_pipe()?;
-  let mut sources = vec![WatchSource::new(&reader, Conditions::READABLE); 17];
-  assert_eq!(write_available(&writer, b"x")?, 1);
-  assert_eq!(wait_sources(&mut sources, Some(&Duration::ZERO))?, 17);
+  let mut sources = vec![WatchSource::from((&reader, Conditions::READABLE)); 17];
+  write_byte(&writer)?;
+  let ready = wait_sources(&mut sources, Some(&Duration::ZERO))?;
+  assert_eq!(ready, 17);
   assert!(
     sources
       .iter()
-      .all(|source| source.observed().contains(Conditions::READABLE))
+      .all(|source| source.observed & Conditions::READABLE == Conditions::READABLE)
   );
-  assert_eq!(read_available(&reader, &mut [0])?, 1);
-  assert_eq!(wait_sources(&mut sources, Some(&Duration::ZERO))?, 0);
-  assert!(sources.iter().all(|source| source.observed().is_empty()));
+  read_byte(&reader)?;
+  let timeout = wait_sources(&mut sources, Some(&Duration::ZERO))?;
+  assert_eq!(timeout, 0);
+  assert!(
+    sources
+      .iter()
+      .all(|source| source.observed == Conditions::EMPTY)
+  );
+  Ok(())
+}
+
+#[test]
+fn pipe_ends_close_on_exec() -> io::Result<()> {
+  let (reader, writer) = notification_pipe()?;
+  let input = inheritance(&reader)?;
+  let output = inheritance(&writer)?;
+  assert_eq!(input, Inheritance::CloseOnExec);
+  assert_eq!(output, Inheritance::CloseOnExec);
   Ok(())
 }
 
@@ -21,21 +73,34 @@ fn readiness_is_replaced_on_timeout_even_for_large_sets() -> io::Result<()> {
 #[test]
 fn closing_the_writer_preserves_the_final_message() -> io::Result<()> {
   let (reader, writer) = notification_pipe()?;
-  assert!(closes_on_exec(&reader)? && closes_on_exec(&writer)?);
-  assert_eq!(write_available(&writer, b"x")?, 1);
+  write_byte(&writer)?;
   drop(writer);
-  let mut sources = [WatchSource::new(&reader, Conditions::READABLE)];
-  assert_eq!(wait_sources(&mut sources, Some(&Duration::ZERO))?, 1);
+  let mut sources = [WatchSource::from((&reader, Conditions::READABLE))];
+  let count = wait_sources(&mut sources, Some(&Duration::ZERO))?;
+  assert_eq!(count, 1);
   let [source] = sources;
-  assert!(
-    source
-      .observed()
-      .contains(Conditions::READABLE | Conditions::CLOSED)
-  );
-  let mut byte = [0];
-  assert_eq!(read_available(&reader, &mut byte)?, 1);
-  assert_eq!(byte, *b"x");
+  let expected = Conditions::READABLE | Conditions::CLOSED;
+  assert_eq!(source.observed & expected, expected);
+  read_byte(&reader)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_one_shot(events: &registrations::Registrations, ticket: u64) -> io::Result<()> {
+  let first = events.pending().map(|mut tickets| tickets.next())?;
+  let next = events.pending().map(|mut tickets| tickets.next())?;
+  assert_eq!(first, Some(ticket));
+  assert_eq!(next, None);
   Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn replace_subscription(
+  events: &registrations::Registrations,
+  reader: &OwnedFd,
+) -> io::Result<()> {
+  events.remove(reader)?;
+  events.subscribe(reader, 43, registrations::Direction::Read)?;
+  verify_one_shot(events, 43)
 }
 
 #[cfg(target_os = "linux")]
@@ -45,57 +110,77 @@ fn a_registration_fires_only_once_until_replaced() -> io::Result<()> {
   let (reader, writer) = notification_pipe()?;
   let events = Registrations::new()?;
   events.subscribe(&reader, 42, Direction::Read)?;
-  assert_eq!(write_available(&writer, b"x")?, 1);
-  assert_eq!(events.pending()?.next(), Some(42));
-  assert_eq!(events.pending()?.next(), None);
-  events.remove(&reader)?;
-  events.subscribe(&reader, 43, Direction::Read)?;
-  assert_eq!(events.pending()?.next(), Some(43));
-  Ok(())
+  write_byte(&writer)?;
+  verify_one_shot(&events, 42)?;
+  replace_subscription(&events, &reader)
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn fixing_the_extent_and_freezing_the_content_are_distinct() -> io::Result<()> {
   let file = memory::fixed_size("test", 4)?;
-  assert!(memory::writable_fixed_size(&file)?);
-  assert!(!memory::immutable(&file)?);
-  assert_eq!(write_available(&file, b"a")?, 1);
+  let before = memory::protection(&file)?;
+  assert_eq!(before, memory::Protection::WritableFixedSize);
+  write_byte(&file)?;
   memory::freeze(&file)?;
-  assert!(memory::immutable(&file)?);
-  assert!(!memory::writable_fixed_size(&file)?);
-  assert!(write_available(&file, b"b").is_err());
+  let after = memory::protection(&file)?;
+  assert_eq!(after, memory::Protection::Immutable);
+  assert!(matches!(write_available(&file, b"b"), Err(_denied)));
   Ok(())
+}
+
+#[cfg(all(target_os = "linux", feature = "packets"))]
+fn verify_copy(receiver: BorrowedFd<'_>, reader: &OwnedFd) -> io::Result<()> {
+  let mut byte = [0];
+  #[cfg_attr(
+    dylint_lib = "explicit051_no_machine_width",
+    expect(
+      explicit051_no_machine_width,
+      reason = "The received length is the native index into this one-byte buffer."
+    )
+  )]
+  let (length, received) = packets::receive(receiver, &mut byte)?;
+  assert_eq!(length, 1);
+  assert_eq!(byte, *b"a");
+  let copy = received.ok_or(io::ErrorKind::InvalidData)?;
+  let mode = inheritance(&copy)?;
+  assert_eq!(mode, Inheritance::CloseOnExec);
+  write_byte(&copy)?;
+  read_byte(reader)
 }
 
 #[cfg(all(target_os = "linux", feature = "packets"))]
 #[test]
 fn packets_preserve_descriptor_ownership_and_reject_truncation() -> io::Result<()> {
-  let (sender, receiver) = std::os::unix::net::UnixDatagram::pair()?;
+  use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
+  let (sender, receiver) = socketpair(
+    AddressFamily::UNIX,
+    SocketType::DGRAM,
+    SocketFlags::CLOEXEC,
+    None,
+  )?;
   let (reader, writer) = notification_pipe()?;
   packets::send(sender.as_fd(), b"a", Some(&writer))?;
   drop(writer);
-  let mut byte = [0];
-  let (length, received) = packets::receive(receiver.as_fd(), &mut byte)?;
-  assert_eq!(length, 1);
-  assert_eq!(byte, *b"a");
-  let copy = received.ok_or(io::ErrorKind::InvalidData)?;
-  assert!(closes_on_exec(&copy)?);
-  assert_eq!(write_available(&copy, b"b")?, 1);
-  assert_eq!(read_available(&reader, &mut byte)?, 1);
-  assert_eq!(byte, *b"b");
-
+  verify_copy(receiver.as_fd(), &reader)?;
   packets::send(sender.as_fd(), b"too long", None)?;
-  assert!(
-    matches!(packets::receive(receiver.as_fd(), &mut byte), Err(fault) if fault.kind() == io::ErrorKind::InvalidData)
-  );
+  let rejected = packets::receive(receiver.as_fd(), &mut [0])
+    .map(|_| ())
+    .map_err(|error| error.kind());
+  assert!(matches!(rejected, Err(io::ErrorKind::InvalidData)));
   Ok(())
 }
 
 #[test]
 fn the_last_read_and_the_close_can_be_observed_independently() {
   let final_read = Conditions::READABLE | Conditions::CLOSED;
-  assert_eq!(final_read.readiness(), Readiness::Ready(final_read));
-  assert_eq!(final_read.ready_for(Conditions::READABLE), Readiness::Ready(Conditions::READABLE));
-  assert_eq!(final_read.ready_for(Conditions::WRITABLE), Readiness::Idle);
+  assert_eq!(Readiness::from(final_read), Readiness::Ready(final_read));
+  assert_eq!(
+    Readiness::from(final_read & Conditions::READABLE),
+    Readiness::Ready(Conditions::READABLE)
+  );
+  assert_eq!(
+    Readiness::from(final_read & Conditions::WRITABLE),
+    Readiness::Idle
+  );
 }

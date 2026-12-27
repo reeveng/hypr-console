@@ -10,7 +10,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 
 pub fn peer_process(socket: impl AsFd) -> io::Result<i32> {
-  Ok(sockopt::socket_peercred(socket)?.pid.as_raw_pid())
+  let checked_value = sockopt::socket_peercred(socket)?;
+  Ok(checked_value.pid.as_raw_pid())
 }
 
 pub fn packet_channel() -> io::Result<(OwnedFd, OwnedFd)> {
@@ -24,29 +25,59 @@ pub fn packet_channel() -> io::Result<(OwnedFd, OwnedFd)> {
   Ok((channel, peer))
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
+  )
+)]
 pub fn send_packet(socket: impl AsFd, packet: &[u8]) -> io::Result<usize> {
-  Ok(net::send(socket, packet, SendFlags::NOSIGNAL)?)
+  net::send(socket, packet, SendFlags::NOSIGNAL).map_err(io::Error::from)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
+  )
+)]
 pub fn receive_packet(socket: impl AsFd, packet: &mut [u8]) -> io::Result<(usize, usize)> {
-  Ok(net::recv(socket, packet, RecvFlags::TRUNC)?)
+  let checked_value = net::recv(socket, packet, RecvFlags::TRUNC)?;
+  Ok(checked_value)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
+  )
+)]
 pub fn receive_available(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<usize> {
   let (received, _) = net::recv(socket, buffer, RecvFlags::DONTWAIT)?;
   Ok(received)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
+  )
+)]
 pub fn send_available(socket: impl AsFd, bytes: &[u8]) -> io::Result<usize> {
-  Ok(net::send(
+  net::send(
     socket,
     bytes,
     SendFlags::DONTWAIT | SendFlags::NOSIGNAL,
-  )?)
+  ).map_err(io::Error::from)
 }
 
 pub fn disconnect(socket: impl AsFd) -> io::Result<()> {
-  Ok(net::shutdown(socket, net::Shutdown::Both)?)
+  let checked_value = net::shutdown(socket, net::Shutdown::Both)?;
+  Ok(checked_value)
 }
 
 pub fn bounded_sender(socket: impl AsFd, timeout: Duration) -> io::Result<OwnedFd> {
@@ -55,8 +86,32 @@ pub fn bounded_sender(socket: impl AsFd, timeout: Duration) -> io::Result<OwnedF
   Ok(output)
 }
 
-pub fn send_buffer_size(socket: impl AsFd, bytes: usize) -> io::Result<()> {
-  Ok(sockopt::set_socket_send_buffer_size(socket, bytes)?)
+pub fn send_buffer_size(socket: impl AsFd, bytes: u32) -> io::Result<()> {
+  let Ok(size) = console_core_number_conversion::index(bytes);
+  sockopt::set_socket_send_buffer_size(socket, size).map_err(io::Error::from)
+}
+
+pub enum Endpoint {
+  Socket,
+  Other,
+}
+
+impl From<&std::fs::Metadata> for Endpoint {
+  fn from(metadata: &std::fs::Metadata) -> Self {
+    use rustix::fs::FileType;
+    use std::os::unix::fs::MetadataExt;
+
+    match FileType::from_raw_mode(metadata.mode()) {
+      FileType::Socket => Self::Socket,
+      FileType::Directory
+      | FileType::Symlink
+      | FileType::Fifo
+      | FileType::RegularFile
+      | FileType::CharacterDevice
+      | FileType::BlockDevice
+      | FileType::Unknown => Self::Other,
+    }
+  }
 }
 
 pub enum Availability {
@@ -72,6 +127,7 @@ pub fn availability(path: &Path) -> io::Result<Availability> {
     SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
     None,
   )?;
+
   match net::connect(&socket, &address) {
     Ok(()) => Ok(Availability::Connected),
     Err(Errno::NOENT | Errno::CONNREFUSED | Errno::AGAIN | Errno::INPROGRESS) => {

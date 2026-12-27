@@ -326,8 +326,9 @@ pub fn row(part: &Part) -> Result<Row, Never> {
 
       Row::new(&part.does, Aside(&aside), handler)
     }
-    Some(Effect::Frame(_) | Effect::Tell(_) | Effect::Using(_) | Effect::Reconnected(_))
-    | None => Row::text(&part.does, Aside(&aside)),
+    Some(Effect::Frame(_) | Effect::Tell(_) | Effect::Input(_)) | None => {
+      Row::text(&part.does, Aside(&aside))
+    }
   }
 }
 
@@ -345,14 +346,9 @@ pub fn runs(action: Action) -> Result<Option<Vec<String>>, Never> {
 
   Ok(match doing {
     Some(Effect::Run(arguments)) => Some(arguments),
-    Some(
-      Effect::Dispatch(_)
-      | Effect::Frame(_)
-      | Effect::Tell(_)
-      | Effect::Using(_)
-      | Effect::Reconnected(_),
-    )
-    | None => None,
+    Some(Effect::Dispatch(_) | Effect::Frame(_) | Effect::Tell(_) | Effect::Input(_)) | None => {
+      None
+    }
   })
 }
 

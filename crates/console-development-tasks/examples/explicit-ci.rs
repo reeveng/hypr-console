@@ -9,12 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
 
 use cargo_metadata::MetadataCommand;
+use console_architecture::ConsoleMetadata;
 use console_concurrency::for_each;
 use console_core_external_programs::Program;
 use console_core_number_conversion::index;
-use console_core_state_machine::{
-  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
-};
+use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -93,6 +92,47 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
 mod support;
 use support::checked;
 
+#[derive(Default)]
+struct HostServices {
+  entries: Vec<String>,
+  portable: Vec<String>,
+}
+
+impl HostServices {
+  fn declare(&mut self, package: &str, metadata: &serde_json::Value) -> Result<(), Failure> {
+    let declared = ConsoleMetadata::read(package, metadata)?;
+    let name = serde_json::to_string(package)?;
+    let limits = declared.service_limits()?;
+    self.portable.extend(declared.portable.then(|| package.to_owned()));
+    self.entries.push(format!("{name} = {limits}"));
+    Ok(())
+  }
+
+  fn check(&self, root: &Path, destination: &Path, flags: Option<&str>) -> Result<(), Failure> {
+    let Ok(mut lint) = cargo(root);
+    let config = format!("host-services = {{ {} }}", self.entries.join(", "));
+    checked(
+      lint
+        .env("DYLINT_TOML", config)
+        .env("CARGO_TARGET_DIR", destination.join("services-target"))
+        .env_remove("CONSOLE_ARCHITECTURE_FACTS")
+        .args([
+          "dylint",
+          "--quiet",
+          "--path",
+          RULES,
+          "--pattern",
+          "architecture_facts",
+          "--",
+          "--locked",
+          "--workspace",
+          "--all-targets",
+        ])
+        .args(flags),
+    )
+  }
+}
+
 fn portable(build: &Path) -> Result<(), Failure> {
   let root = workspace()?;
   let metadata = MetadataCommand::new()
@@ -100,18 +140,13 @@ fn portable(build: &Path) -> Result<(), Failure> {
     .no_deps()
     .other_options(vec!["--locked".to_owned()])
     .exec()?;
-  let packages: Vec<_> = metadata
-    .packages
-    .iter()
-    .reject(|package| {
-      package
-        .metadata
-        .pointer("/console/portable")
-        .and_then(serde_json::Value::as_bool)
-        != Some(true)
-    })
-    .map(|package| package.name.as_str())
-    .collect();
+  let mut services = HostServices::default();
+
+  for package in &metadata.packages {
+    services.declare(package.name.as_str(), &package.metadata)?;
+  }
+
+  let packages = &services.portable;
 
   match packages.as_slice() {
     [] => {
@@ -129,6 +164,7 @@ fn portable(build: &Path) -> Result<(), Failure> {
     (destination.join("all-features"), Some("--all-features")),
   ] {
     let facts = variant.join("facts");
+    services.check(&root, &destination, flags)?;
     let Ok(mut lint) = cargo(&root);
     checked(
       lint
@@ -145,7 +181,7 @@ fn portable(build: &Path) -> Result<(), Failure> {
           "--locked",
           "--lib",
         ])
-        .args(packages.iter().flat_map(|package| ["-p", *package]))
+        .args(packages.iter().flat_map(|package| ["-p", package.as_str()]))
         .args(flags),
     )?;
     let Ok(mut verify) = cargo(&root);
@@ -588,9 +624,9 @@ enum Reply {
   Compared(Result<(), Failure>),
 }
 
-impl EffectDependencies for Effect {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(&[Service::Process, Service::FileSystem])
+effect_services! {
+  Effect {
+    Self::Prepare | Self::Baseline(_) | Self::Compare(..) => [Process, FileSystem, Console],
   }
 }
 
@@ -723,5 +759,50 @@ fn run_checkout(
     | Err(SingleTransition { .. }) => Err(Box::new(io::Error::other(
       "the Explicit Rust audit did not finish",
     ))),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{Failure, HostServices};
+  use serde_json::json;
+
+  #[test]
+  fn host_service_configuration_keeps_tests_separate() -> Result<(), Failure> {
+    let mut limits = HostServices::default();
+    limits.declare("new", &json!(null))?;
+    limits.declare("portable", &json!({ "console": { "portable": true } }))?;
+    limits.declare("pure", &json!({ "console": { "host-services": [] } }))?;
+    let provider = json!({ "console": {
+      "host-services": ["Clock"], "test-host-services": ["FileSystem"]
+    } });
+    limits.declare("provider", &provider)?;
+    assert_eq!(limits.portable, ["portable"]);
+    assert_eq!(
+      limits.entries,
+      [
+        r#""new" = [[],[]]"#,
+        r#""portable" = [[],[]]"#,
+        r#""pure" = [[],[]]"#,
+        r#""provider" = [["Clock"],["FileSystem"]]"#,
+      ]
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn malformed_or_unscoped_test_services_are_rejected() {
+    for declaration in [
+      json!({ "test-host-services": ["Process"] }),
+      json!({ "host-services": "Clock" }),
+      json!({ "host-services": ["Clok"] }),
+      json!({ "host-services": [], "test-host-services": [1] }),
+    ] {
+      let mut limits = HostServices::default();
+      let result = limits.declare("bad", &json!({ "console": declaration }));
+      assert!(matches!(result, Err(fault) if fault.is::<serde_json::Error>()));
+      assert!(limits.entries.is_empty());
+      assert!(limits.portable.is_empty());
+    }
   }
 }

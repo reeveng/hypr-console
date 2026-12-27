@@ -130,7 +130,8 @@ fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
       Ok(())
     }
     Task::Solutions => {
-      let guide = console_development_tasks::solutions::lookup(rest).map_err(TaskError::Test)?;
+      let guide = console_development_tasks::solutions::lookup(rest)
+        .map_err(|fault| TaskError::Test(fault.to_string()))?;
       println!("{guide}");
       Ok(())
     }
@@ -156,12 +157,22 @@ fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
 
       Ok(())
     }
-    Task::Map => match rest {
-      [] => {
-        let root = workspace_root()?;
+    Task::Map => map_scope(rest),
+    Task::Rules => match rest.len() {
+      0 => {
+        let Ok(flags) = Scope::Workspace.flags();
 
-        map(&root)
+        rules(&flags)
       }
+      1.. => rules(rest),
+    },
+    Task::Alone => alone(rest, &[]),
+  }
+}
+
+fn map_scope(rest: &[String]) -> Result<(), TaskError> {
+  match rest {
+      [] => workspace_root().and_then(|root| map(&root)),
       [scope] => match scope.as_str() {
         "operating-system" => cargo(&[
           "run",
@@ -179,17 +190,7 @@ fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
       [_, _, ..] => Err(TaskError::Test(String::from(
         "usage: just map [operating-system]",
       ))),
-    },
-    Task::Rules => match rest.len() {
-      0 => {
-        let Ok(flags) = Scope::Workspace.flags();
-
-        rules(&flags)
-      }
-      1.. => rules(rest),
-    },
-    Task::Alone => alone(rest, &[]),
-  }
+    }
 }
 
 fn workspace_root() -> Result<PathBuf, TaskError> {
@@ -816,11 +817,11 @@ fn reached_since(root: &Path, since: Option<String>) -> Result<Scope, TaskError>
 
 fn changed_file(
   since: &str,
-  file: &str,
+  file: &Path,
   changed: &[String],
   affected: impl FnOnce(Change<&str>) -> Result<Affected, Never>,
 ) -> Result<Affected, TaskError> {
-  let name = match changed.iter().find(|path| path.as_str() == file) {
+  let name = match changed.iter().find(|path| Path::new(path) == file) {
     Some(name) => name,
     None => {
       let Ok(none) = Affected::none();
@@ -840,8 +841,8 @@ fn affected_by_what_every_crate_is_built_from(
   changed: &[String],
   packages: &[Package],
 ) -> Result<Affected, TaskError> {
-  let lock = changed_file(since, LOCK, changed, reached::affected_by_lock)?;
-  let manifest = changed_file(since, MANIFEST, changed, |change| {
+  let lock = changed_file(since, Path::new(LOCK), changed, reached::affected_by_lock)?;
+  let manifest = changed_file(since, Path::new(MANIFEST), changed, |change| {
     reached::affected_by_manifest(change, packages)
   })?;
   let Ok(both) = lock.and(manifest);

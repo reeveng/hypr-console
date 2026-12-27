@@ -42,6 +42,7 @@ impl EffectDependencies for Effect {
 
 pub(super) struct Installation;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Installation {
   type Input = ();
   type State = State;

@@ -198,7 +198,7 @@ impl Peer {
     let interest = match self.state {
       State::Reading { .. } => Conditions::READABLE,
       State::Writing { .. } => Conditions::WRITABLE,
-      State::Handling | State::Finished | State::Oversized => Conditions::empty(),
+      State::Handling | State::Finished | State::Oversized => Conditions::EMPTY,
     };
 
     Ok((&self.stream, interest))

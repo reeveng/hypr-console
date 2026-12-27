@@ -109,6 +109,14 @@ impl Schedule {
       Pending::Idle | Pending::WaitingForWorkers(_) => return Ok(()),
     };
 
+    self.start_available(managers, effects)
+  }
+
+  fn start_available(
+    &mut self,
+    managers: BTreeSet<Manager>,
+    effects: &mut Queue<Effect>,
+  ) -> Result<(), Never> {
     let mut blocked = BTreeSet::new();
 
     for manager in managers {

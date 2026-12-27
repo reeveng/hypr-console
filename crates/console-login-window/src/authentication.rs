@@ -5,7 +5,7 @@ use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_operating_system_files::transactions;
 use console_operating_system::Effect;
-use console_operating_system_files::transactions::{EntryKind, entry_kind};
+use console_operating_system_files::transactions::EntryKind;
 
 use crate::system::LoginResources;
 
@@ -61,11 +61,15 @@ impl PamService {
       Ok(match files.configured_type(name) {
         Ok(EntryKind::Regular) => Availability::Available,
         Ok(EntryKind::Other) => Availability::Unavailable,
-        Err(fault) if fault.kind() == io::ErrorKind::NotFound => Availability::Unavailable,
-        Err(fault) => {
+        Err(fault) => match console_core_computer_concepts::Equality::from(
+          fault.kind() == io::ErrorKind::NotFound,
+        ) {
+          console_core_computer_concepts::Equality::Equal => Availability::Unavailable,
+          console_core_computer_concepts::Equality::Unequal => {
           console_core_logging::warn!("cannot open PAM service {name}: {fault}");
           Availability::Unavailable
         }
+        },
       })
     }
   }
@@ -76,7 +80,7 @@ impl AuthenticationFiles for LocalAuthenticationFiles {
     let rules = transactions::open_path_directory(Path::new(PAM_DIRECTORY))?;
     let file = transactions::open_path_child(&rules, Path::new(name))?;
     let metadata = transactions::descriptor_metadata(&file)?;
-    Ok(entry_kind(metadata.st_mode))
+    Ok(EntryKind::from(metadata.st_mode))
   }
 }
 

@@ -375,7 +375,7 @@ impl Parser<'_, '_, '_> {
 
     match val.iter().find(|byte| **byte == b'%') {
       Some(b'%') => {}
-      _ => {
+      ::core::option::Option::None | ::core::option::Option::Some(_) => {
         let Ok(map) = ident.map(Line::Include);
         return Ok(map);
       }

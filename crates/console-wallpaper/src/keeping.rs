@@ -270,29 +270,27 @@ impl<'a> Machine for Sun<'a> {
     event: Event<WallpaperEvent>,
     effects: &mut Effects,
   ) -> Result<Sky<'a>, Never> {
-    let Ok(()) = dispatch(&mut state, event, effects);
+    let Ok(()) = match event {
+    Event::Opened => opened(&state, effects),
+    Event::Modified(change) => modified(&state, change, effects),
+    Event::Custom(WallpaperEvent::Reconnected) => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
+    Event::Custom(WallpaperEvent::Observed(observed)) => observe(&mut state, observed, effects),
+    Event::Custom(WallpaperEvent::WeatherLocation(at)) => ask_weather(&mut state, &at, effects),
+    Event::Custom(WallpaperEvent::Weather(weather)) => weather_arrived(&mut state, weather, effects),
+    Event::Custom(WallpaperEvent::Rendered { at, went }) => rendered(&mut state, at, went, effects),
+    Event::Custom(WallpaperEvent::SceneChanged { id, outcome }) => state.scenes.finished(id, outcome, effects),
+    Event::Custom(WallpaperEvent::Looked {
+      elapsed,
+      covered,
+      chosen,
+    }) => looked(&mut state, elapsed, covered, chosen.as_ref(), effects),
+    Event::Tick(timer, _) => tick(&mut state, timer, effects),
+    Event::Replied(answer) => replied(&mut state, answer, effects),
+    Event::Stopping => stop(&mut state, effects),
+    Event::Written(_) | Event::Chosen(_) => Ok(()),
+    };
 
     Ok(state)
-  }
-}
-
-fn dispatch(
-  state: &mut Sky<'_>,
-  event: Event<WallpaperEvent>,
-  effects: &mut Effects,
-) -> Result<(), Never> {
-  match event {
-    Event::Opened => {
-      let Ok(()) = opened(state, effects);
-
-      Ok(())
-    }
-    Event::Modified(change) => modified(state, change, effects),
-    Event::Custom(custom) => custom_event(state, custom, effects),
-    Event::Tick(timer, _) => tick(state, timer, effects),
-    Event::Replied(answer) => replied(state, answer, effects),
-    Event::Stopping => stop(state, effects),
-    Event::Written(_) | Event::Chosen(_) => Ok(()),
   }
 }
 
@@ -325,25 +323,7 @@ fn offer_if_waking(worth: Worth, effects: &mut Effects) -> Result<(), Never> {
   }
 }
 
-fn custom_event(
-  state: &mut Sky<'_>,
-  custom: WallpaperEvent,
-  effects: &mut Effects,
-) -> Result<(), Never> {
-  match custom {
-    WallpaperEvent::Reconnected => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
-    WallpaperEvent::Observed(observed) => observe(state, observed, effects),
-    WallpaperEvent::WeatherLocation(at) => ask_weather(state, &at, effects),
-    WallpaperEvent::Weather(weather) => weather_arrived(state, weather, effects),
-    WallpaperEvent::Rendered { at, went } => rendered(state, at, went, effects),
-    WallpaperEvent::SceneChanged { id, outcome } => state.scenes.finished(id, outcome, effects),
-    WallpaperEvent::Looked {
-      elapsed,
-      covered,
-      chosen,
-    } => looked(state, elapsed, covered, chosen.as_ref(), effects),
-  }
-}
+
 
 fn tick(state: &mut Sky<'_>, timer: Timer, effects: &mut Effects) -> Result<(), Never> {
   let look = state.look_timer.reject(|scheduled| *scheduled != timer);

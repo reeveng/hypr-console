@@ -304,7 +304,7 @@ mod tests {
             Some(&first),
             "{transform:?} at {across},{down}"
           ),
-          Err(_) => assert_eq!(
+          Err(_refused) => assert_eq!(
             *spot,
             [0, 0, 0, 0],
             "{transform:?} drew outside the band at {across},{down}"

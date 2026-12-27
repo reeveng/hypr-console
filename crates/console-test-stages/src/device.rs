@@ -833,7 +833,7 @@ impl<'watch> Device<'watch> {
 
     match console_core_arithmetic::checked_in(amount, 0.0..=1.0) {
       Ok(_) => {}
-      Err(_) => {
+      Err(_unavailable) => {
         return failed(format!("a trigger is pulled between 0 and 1, not {amount}"));
       }
     }
@@ -861,7 +861,7 @@ impl<'watch> Device<'watch> {
     for amount in [to.x, to.y] {
       match console_core_arithmetic::checked_in(amount, -1.0..=1.0) {
         Ok(_) => {}
-        Err(_) => {
+        Err(_unavailable) => {
           return failed(format!("push a thumbstick between -1 and 1, not {amount}"));
         }
       }

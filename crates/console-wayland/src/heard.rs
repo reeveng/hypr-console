@@ -413,6 +413,15 @@ pub fn keyboard(event: wl_keyboard::Event) -> Result<Keyboard, Never> {
     wl_keyboard::Event::Keymap { format, fd, size } => Keyboard::Keymap { format, fd, size },
     wl_keyboard::Event::Enter { surface, keys, .. } => Keyboard::Enter { surface, keys },
     wl_keyboard::Event::Leave { surface, .. } => Keyboard::Leave { surface },
+    other => {
+      let Ok(mapped) = keyboard_state(other);
+      mapped
+    }
+  })
+}
+
+fn keyboard_state(event: wl_keyboard::Event) -> Result<Keyboard, Never> {
+  Ok(match event {
     wl_keyboard::Event::Modifiers {
       mods_depressed,
       mods_latched,
@@ -456,6 +465,15 @@ pub fn pointer(event: wl_pointer::Event) -> Result<Pointer, Never> {
       surface_x,
       surface_y,
     },
+    other => {
+      let Ok(mapped) = pointer_action(other);
+      mapped
+    }
+  })
+}
+
+fn pointer_action(event: wl_pointer::Event) -> Result<Pointer, Never> {
+  Ok(match event {
     wl_pointer::Event::Button {
       serial,
       time,
@@ -501,6 +519,15 @@ pub fn touch(event: wl_touch::Event) -> Result<Touch, Never> {
       ..
     } => Touch::Up { serial, time, id },
     wl_touch::Event::Motion { time, id, x, y } => Touch::Motion { time, id, x, y },
+    other => {
+      let Ok(mapped) = touch_sequence(other);
+      mapped
+    }
+  })
+}
+
+fn touch_sequence(event: wl_touch::Event) -> Result<Touch, Never> {
+  Ok(match event {
     wl_touch::Event::Frame => Touch::Frame,
     wl_touch::Event::Cancel => Touch::Cancel,
     _ => Touch::Other,
@@ -539,6 +566,15 @@ pub fn text_input(event: zwp_text_input_v3::Event) -> Result<TextInput, Never> {
   Ok(match event {
     zwp_text_input_v3::Event::Enter { surface } => TextInput::Enter { surface },
     zwp_text_input_v3::Event::Leave { .. } => TextInput::Leave,
+    other => {
+      let Ok(mapped) = edited_text(other);
+      mapped
+    }
+  })
+}
+
+fn edited_text(event: zwp_text_input_v3::Event) -> Result<TextInput, Never> {
+  Ok(match event {
     zwp_text_input_v3::Event::PreeditString {
       text,
       cursor_begin,

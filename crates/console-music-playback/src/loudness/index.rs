@@ -30,10 +30,14 @@ pub(super) enum Work {
   Measure,
 }
 
+enum CacheStep {
+  Identify,
+  ReadContent,
+}
+
 enum State {
   CheckingRevision(Work),
-  Identifying(Work, Option<Measurement>),
-  CheckingContent(Work, Option<Measurement>),
+  Lookup(CacheStep, Work, Option<Measurement>),
   Measuring(Option<AudioKey>),
   Saving,
   Finished(io::Result<Option<Measurement>>),
@@ -74,6 +78,7 @@ struct Index;
 
 type Turn = SingleTransition<State, Operation>;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Index {
   type Input = Work;
   type State = State;
@@ -90,8 +95,7 @@ impl SingleEffectMachine for Index {
   fn handle(state: State, reply: Reply) -> Result<Turn, Never> {
     match state {
       State::CheckingRevision(work) => handle_revision(work, reply),
-      State::Identifying(work, legacy) => handle_identifying(work, legacy, reply),
-      State::CheckingContent(work, legacy) => handle_content(work, legacy, reply),
+      State::Lookup(step, work, legacy) => handle_lookup(step, work, legacy, reply),
       State::Measuring(key) => handle_measured(key, reply),
       State::Saving => handle_saved(reply),
       State::Finished(saved) => turn(State::Finished(saved), None),
@@ -123,7 +127,7 @@ fn handle_absent(work: Work, legacy: Option<Measurement>) -> Result<Turn, Never>
   match work {
     Work::Cached => turn(State::Finished(Ok(legacy)), None),
     Work::Reuse | Work::Measure => {
-      turn(State::Identifying(work, legacy), Some(Operation::Identify))
+      turn(State::Lookup(CacheStep::Identify, work, legacy), Some(Operation::Identify))
     }
   }
 }
@@ -135,6 +139,13 @@ fn handle_uncached(work: Work) -> Result<Turn, Never> {
   }
 }
 
+fn handle_lookup(step: CacheStep, work: Work, legacy: Option<Measurement>, reply: Reply) -> Result<Turn, Never> {
+  match step {
+    CacheStep::Identify => handle_identifying(work, legacy, reply),
+    CacheStep::ReadContent => handle_content(work, legacy, reply),
+  }
+}
+
 fn handle_identifying(
   work: Work,
   legacy: Option<Measurement>,
@@ -142,13 +153,13 @@ fn handle_identifying(
 ) -> Result<Turn, Never> {
   match reply {
     Reply::Identified(Ok(Some(key))) => turn(
-      State::CheckingContent(work, legacy),
+      State::Lookup(CacheStep::ReadContent, work, legacy),
       Some(Operation::ReadContent(key)),
     ),
     Reply::Identified(Ok(None)) => on_miss(work, None, legacy),
     Reply::Identified(Err(fault)) => turn(State::Finished(Err(fault)), None),
     Reply::Revision(_) | Reply::Content(..) | Reply::Measured(_) | Reply::Saved(_) => {
-      turn(State::Identifying(work, legacy), None)
+      turn(State::Lookup(CacheStep::Identify, work, legacy), None)
     }
   }
 }
@@ -166,7 +177,7 @@ fn handle_content(
     Reply::Revision(_)
     | Reply::Identified(_)
     | Reply::Measured(_)
-    | Reply::Saved(_) => turn(State::CheckingContent(work, legacy), None),
+    | Reply::Saved(_) => turn(State::Lookup(CacheStep::ReadContent, work, legacy), None),
   }
 }
 

@@ -45,7 +45,79 @@ impl<Work, Host: Scheduler<Work>> Effect<(), Host::Error, Host> for &Pausable<Wo
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_state_machine::SingleEffectMachine;
+  use console_core_state_machine::exploration::{
+    Counts, Limits, SingleContract, Verdict, explore,
+  };
+  use console_core_state_machine::{SingleEffectMachine, SingleTransition};
+
+  #[derive(Debug, PartialEq, Eq)]
+  enum Violation {
+    StartedBeforeRecovery,
+    RestartedRemovedTask,
+    IncorrectRecovery,
+    FailedCancellation,
+  }
+
+  fn recovery_policy(
+    event: Option<(&Intent, &Request)>,
+    turn: &SingleTransition<Intent, Operation>,
+  ) -> Result<(), Violation> {
+    match event {
+      None => (turn.state == Intent::Ready && turn.effect.is_none())
+        .then_some(())
+        .ok_or(Violation::StartedBeforeRecovery),
+      Some((Intent::Removed, _)) => (turn.state == Intent::Removed && turn.effect.is_none())
+        .then_some(())
+        .ok_or(Violation::RestartedRemovedTask),
+      Some((before, Request::Recover(activity))) => {
+        let expected = match (before, activity) {
+          (Intent::Ready | Intent::Retry | Intent::LastAttempt, Activity::Idle) => {
+            Some(Operation::Start)
+          }
+          _ => None,
+        };
+        (turn.state == *before && turn.effect == expected)
+          .then_some(())
+          .ok_or(Violation::IncorrectRecovery)
+      }
+      Some((_, Request::Manage(Control::Cancel))) => (turn.state == Intent::Removed
+        && turn.effect == Some(Operation::Stop))
+      .then_some(())
+      .ok_or(Violation::FailedCancellation),
+      Some((_, _)) => Ok(()),
+    }
+  }
+
+  #[test]
+  fn recovery_and_cancellation_hold_from_every_reachable_intent() {
+    let model = SingleContract::<Task, _> {
+      input: &(),
+      check: recovery_policy,
+    };
+    let actions = [
+      Request::Recover(Activity::Idle),
+      Request::Recover(Activity::Running),
+      Request::Manage(Control::Cancel),
+      Request::Manage(Control::Pause),
+      Request::Manage(Control::Resume),
+      Request::Succeeded,
+      Request::Interrupted,
+      Request::RequiresAttention,
+      Request::Failed,
+    ];
+    let limits = Limits {
+      states: 6,
+      transitions: 54,
+    };
+    let Ok(report) = explore(&model, &actions, limits);
+    assert_eq!(
+      report,
+      Verdict::Proved(Counts {
+        states: 6,
+        transitions: 54
+      })
+    );
+  }
 
   #[test]
   fn repeated_failure_waits_for_explicit_retry_and_success_retires_the_job() {

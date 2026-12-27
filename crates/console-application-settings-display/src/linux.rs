@@ -8,7 +8,6 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_controls::Slider;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_number_conversion::fitted;
 use console_core_places::LocalPlaces;
 use console_events_client::again::Worth;
 use console_home_screen::shape::Shape;
@@ -144,13 +143,13 @@ fn brightness() -> Result<Option<crate::Shown>, Never> {
   Ok(match now {
     Some(now_2) => {
       let Ok(points) = panel_2.as_points(now_2);
-      let Ok(percent) = fitted::<i64, i32>(points);
+      let Ok(percent) = points.get();
       let Ok(at) = panel_2.standing(now_2);
       let Ok(most) = panel_2.steps();
       let Ok(standing) = Slider::new(at, most);
 
       Some(crate::Shown {
-        points: percent,
+        points: i32::from(percent),
         standing,
       })
     }

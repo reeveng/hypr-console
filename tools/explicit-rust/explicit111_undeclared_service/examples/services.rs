@@ -166,3 +166,102 @@ impl Decision {
     save();
   }
 }
+
+#[doc = "Uses no services."]
+#[doc = "Reject unknown services."]
+mod complete {
+  pub fn callback(work: fn()) {
+    work();
+  }
+
+  pub fn helper() {
+    external();
+  }
+
+  fn external() {
+    let _ = console_core_state_machine::Queue::<super::Never>::unbounded();
+  }
+
+  pub fn network() {
+    let _ = std::net::TcpStream::connect("localhost:80");
+  }
+
+  pub fn configuration() {
+    let _ = std::env::var("HOME");
+  }
+
+  pub fn pure() {
+    super::builders();
+  }
+}
+
+trait Lookup {
+  fn opaque(&self);
+
+  #[doc = "Uses no services."]
+  fn checked(&self);
+}
+
+#[doc = "Uses no services."]
+#[doc = "Reject unknown services."]
+fn indirect_service(reader: &dyn Lookup) {
+  reader.checked();
+  reader.opaque();
+}
+
+#[doc = "Reject unknown services."]
+fn interpret_with_callback(work: Work, callback: fn()) {
+  match work {
+    Work::Idle => callback(),
+    _ => {}
+  }
+}
+
+trait TimeSource {
+  #[doc = "Uses services `Clock`."]
+  fn now(&self);
+}
+
+struct Fixed;
+
+impl TimeSource for Fixed {
+  fn now(&self) {}
+}
+
+#[doc = "Uses no services."]
+#[doc = "Reject unknown services."]
+fn concrete_provider() {
+  Fixed.now();
+}
+
+#[doc = "Reject unknown services."]
+impl Fixed {
+  fn unknown_callback(&self, callback: fn()) {
+    callback();
+  }
+}
+
+enum Generated {
+  Save,
+}
+
+console_core_state_machine::effect_services! {
+  Generated {
+    Self::Save => [Clock],
+  }
+}
+
+fn generated_dispatch(effect: Generated) {
+  match effect {
+    Generated::Save => save(),
+  }
+}
+
+struct Unresolved(fn());
+
+impl EffectDependencies for Unresolved {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    (self.0)();
+    Ok(&[])
+  }
+}

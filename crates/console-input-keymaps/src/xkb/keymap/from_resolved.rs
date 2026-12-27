@@ -251,6 +251,7 @@ impl Building<'_> {
     let missing = resolved.keycodes.indicators.iter().reject(|declared| {
       resolved.compat.indicator_maps.contains_key(&declared.name.val)
     });
+
     for declared in missing {
       let Ok(name) = self.string(declared.name.val);
 
@@ -654,9 +655,12 @@ impl Building<'_> {
 
       match &key.kind {
         ResolvedKeyKind::Real(real) => {
-          let Ok(name) = self.string(name);
+          let Ok(name_2) = self.string(name);
           max_keycode = max_keycode.max(real.val.0);
-          keycodes.push(Keycode { name, keycode: real.val });
+          keycodes.push(Keycode {
+            name: name_2,
+            keycode: real.val,
+          });
         }
         ResolvedKeyKind::Alias(..) => {}
       }

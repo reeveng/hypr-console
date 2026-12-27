@@ -536,18 +536,22 @@ pub enum Rejected {
 }
 
 impl Desktop {
-  pub fn new(output: OutputMode) -> Result<Self, Never> {
-    let Ok(workspaces) = Workspaces::new();
-    let Ok(bindings) = default_bindings();
-    let Ok(shortcuts) = Shortcuts::new(bindings.clone());
-    let Ok(primary) = output::Display::new(
+  fn primary_output(output: OutputMode) -> Result<output::Display, Never> {
+    output::Display::new(
       output::OutputSpec {
         id: OutputId::PRIMARY,
         mode: output,
         connector: None,
       },
       &output::OutputSettings::default(),
-    );
+    )
+  }
+
+  pub fn new(output: OutputMode) -> Result<Self, Never> {
+    let Ok(workspaces) = Workspaces::new();
+    let Ok(bindings) = default_bindings();
+    let Ok(shortcuts) = Shortcuts::new(bindings.clone());
+    let Ok(primary) = Self::primary_output(output);
 
     Ok(Self {
       output,

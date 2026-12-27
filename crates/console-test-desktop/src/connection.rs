@@ -733,6 +733,10 @@ impl DisplayProcess<'_> {
       Some(Err(_not_a_pid)) => return Ok(None),
       None => return Ok(None),
     };
+    self.named_process(at, pid)
+  }
+
+  fn named_process(&self, at: &Path, pid: i32) -> Result<Option<i32>, Never> {
     let named = match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(
       at.join("comm"),
     )) {

@@ -99,12 +99,13 @@ pub struct LocalUinputInstaller;
 
 impl UinputInstaller for LocalUinputInstaller {
   fn invoker(&mut self) -> Result<Option<OsString>, InstallError> {
-    match (
-      console_operating_system::files::real_user_is_root(),
-      console_operating_system::files::effective_user_is_root(),
-    ) {
-      (true, true) => {}
-      (false, _) | (true, false) => return Err(InstallError::NeedsRoot),
+    use console_operating_system::files::{Privilege, real_privilege, effective_privilege};
+    let Ok(real) = real_privilege();
+    let Ok(effective) = effective_privilege();
+
+    match (real, effective) {
+      (Privilege::Root, Privilege::Root) => {}
+      (Privilege::Ordinary, _) | (Privilege::Root, Privilege::Ordinary) => return Err(InstallError::NeedsRoot),
     }
 
     let Ok(uid) = LocalPlaces::run(sudo_invoker());

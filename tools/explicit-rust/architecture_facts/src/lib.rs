@@ -1,4 +1,4 @@
-//! Not a rule: what a crate runs, listens to and connects to, written down.
+//! Record resolved platform access and enforce declared package limits.
 //!
 //! `docs/architecture/` is a map of how the running desktop is connected, and
 //! the half of it that is not in `desktop.conf` or a unit file is in the code:
@@ -13,7 +13,8 @@
 //!
 //! It is a lint because that is the one door into the compiler this tree
 //! already keeps open: the suite's nightly, `clippy_utils`, and `cargo dylint`
-//! to drive it. It emits nothing. What it finds goes to one file per compiled
+//! to drive it. The portable check also supplies package host limits through
+//! Dylint configuration. The collector writes one file per compiled
 //! crate, under the directory `CONSOLE_ARCHITECTURE_FACTS` names, and without
 //! that variable it writes nothing at all, so a run that did not ask for the
 //! facts is not slowed by them. The file is written at the end of every crate
@@ -38,10 +39,13 @@
 
 use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+#[path = "../../shared/host.rs"]
+mod host;
+
 extern crate rustc_hir;
 extern crate rustc_middle;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 
@@ -56,9 +60,8 @@ use rustc_middle::ty::print::with_no_trimmed_paths;
 dylint_linting::impl_late_lint! {
     /// Records architecture and host access facts for `just map`.
     pub ARCHITECTURE_FACTS,
-    // Keep collecting in crates that allow warnings. This pass emits facts.
     Deny,
-    "records what a crate runs, listens to and connects to; never emitted",
+    "host operation outside the service limit for this package",
     ArchitectureFacts::default()
 }
 
@@ -67,6 +70,17 @@ const WHERE: &str = "CONSOLE_ARCHITECTURE_FACTS";
 #[derive(Default)]
 pub struct ArchitectureFacts {
     facts: BTreeSet<(&'static str, String)>,
+    allowed: Option<BTreeSet<String>>,
+}
+
+type Limits = BTreeMap<String, [BTreeSet<String>; 2]>;
+
+fn allowed_services(mut limits: Limits, package: &str, test: bool) -> Option<BTreeSet<String>> {
+    let [mut base, extra] = limits.remove(package)?;
+    if test {
+        base.extend(extra);
+    }
+    Some(base)
 }
 
 enum Class {
@@ -136,34 +150,6 @@ fn tail(path: &str, count: usize) -> String {
 
 fn path_of(cx: &LateContext<'_>, id: DefId) -> String {
     with_no_trimmed_paths!(cx.tcx.def_path_str(id))
-}
-
-fn host_access(krate: &str, path: &str) -> Option<&'static str> {
-    if krate == "libc" {
-        return Some("system");
-    }
-
-    let mut parts = path.split("::").reject(|part| part.starts_with('<'));
-    let _ = parts.next();
-    let module = parts.next()?;
-    let operation = parts.last()?;
-
-    match (krate, module, operation) {
-        ("std", "fs", _) | ("rustix", "fs", _) => Some("filesystem"),
-        ("std", "path", "exists" | "try_exists" | "is_file" | "is_dir" | "is_symlink"
-            | "metadata" | "symlink_metadata" | "read_link" | "read_dir" | "canonicalize") => Some("filesystem"),
-        ("std", "process", "spawn" | "status" | "output" | "exit" | "abort" | "id" | "kill" | "wait" | "try_wait" | "wait_with_output")
-        | ("rustix", "process", _) => Some("process"),
-        ("std", "time", "now" | "elapsed") | ("rustix", "time", _) => Some("clock"),
-        ("std", "io", "stdin" | "stdout" | "stderr" | "_print" | "_eprint") => Some("console"),
-        ("std", "env", "var" | "var_os" | "vars" | "vars_os" | "args" | "args_os" | "current_dir" | "current_exe"
-            | "set_current_dir" | "set_var" | "remove_var" | "temp_dir" | "home_dir") => Some("environment"),
-        ("std", "net" | "os", "bind" | "connect" | "connect_addr" | "bind_addr" | "connect_timeout" | "pair")
-        | ("rustix", "net", _) => Some("network"),
-        ("std", "thread", "spawn" | "spawn_scoped" | "available_parallelism" | "sleep" | "sleep_until") => Some("threads"),
-        ("rustix", _, _) => Some("system"),
-        _ => None,
-    }
 }
 
 fn is_event_group(cx: &LateContext<'_>, variant: DefId) -> bool {
@@ -238,17 +224,35 @@ impl ArchitectureFacts {
         }
     }
 
-
-    fn record_host_access(&mut self, cx: &LateContext<'_>, id: DefId) {
+    fn record_host_access(&mut self, cx: &LateContext<'_>, id: DefId, expr: &Expr<'_>) {
         let krate = cx.tcx.crate_name(id.krate);
-
-        if matches!(krate.as_str(), "std" | "rustix" | "libc") {
-            let path = path_of(cx, id);
-
-            if let Some(capability) = host_access(krate.as_str(), &path) {
-                self.said("host-access", format!("{capability} {path}"));
-            }
+        if !matches!(krate.as_str(), "std" | "rustix" | "libc") {
+            return;
         }
+
+        let path = path_of(cx, id);
+        let Some(access) = host::operation(krate.as_str(), &path) else { return };
+        let (capability, _) = access;
+        self.said("host-access", format!("{capability} {path}"));
+
+        if let Some(required) = self.excluded(access) {
+            clippy_utils::diagnostics::span_lint(
+                cx, ARCHITECTURE_FACTS, expr.span,
+                format!("package host-services excludes `{required}` required by `{path}`"),
+            );
+        }
+    }
+
+    fn excluded(&self, access: host::Access) -> Option<&'static str> {
+        let limit = self.allowed.as_ref()?;
+        // The portability collector also records filesystem builders and raw
+        // platform APIs that have no finer operation summary.
+        let required = match access {
+            (_, Some(service)) => service,
+            ("filesystem", None) => "FileSystem",
+            (_, None) => "System",
+        };
+        (!limit.contains(required)).then_some(required)
     }
 
     fn record<'tcx>(&mut self, cx: &LateContext<'tcx>, id: DefId, given: &[&'tcx Expr<'tcx>]) {
@@ -316,6 +320,13 @@ fn pattern_path<'a>(arm: &'a Arm<'a>) -> Option<(&'a QPath<'a>, rustc_hir::HirId
 }
 
 impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
+    fn check_crate(&mut self, cx: &LateContext<'tcx>) {
+        if let Ok(package) = std::env::var("CARGO_PKG_NAME") {
+            let limits = dylint_linting::config_or_default::<Limits>("host-services");
+            self.allowed = allowed_services(limits, &package, cx.sess().opts.test);
+        }
+    }
+
     fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, _: HirId) {
         if let Some(id) = path.res.opt_def_id() {
             self.record_platform_path(cx, id);
@@ -333,7 +344,7 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if is_left_out(cx) {
+        if is_left_out(cx) && self.allowed.is_none() {
             return;
         }
 
@@ -356,7 +367,7 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
                     return;
                 };
 
-                self.record_host_access(cx, id);
+                self.record_host_access(cx, id, expr);
                 if expanded {
                     return;
                 }
@@ -369,7 +380,7 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
                 let res = cx.qpath_res(qpath, expr.hir_id);
 
                 if let Res::Def(DefKind::Fn | DefKind::AssocFn, id) = res {
-                    self.record_host_access(cx, id);
+                    self.record_host_access(cx, id, expr);
                 }
                 if expanded {
                     return;
@@ -471,5 +482,40 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
         if std::fs::write(&beside, written).is_ok() {
             let _ = std::fs::rename(&beside, &file);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_calls_are_charged_at_their_resolved_definition() {
+        let pass = ArchitectureFacts {
+            allowed: Some(BTreeSet::from(["Clock".into()])),
+            ..Default::default()
+        };
+        for (krate, path, exclusion) in [
+            ("std", "std::time::SystemTime::now", None),
+            ("std", "std::fs::read", Some("FileSystem")),
+            ("std", "std::net::TcpStream::connect", Some("Network")),
+            ("libc", "libc::syscall", Some("System")),
+        ] {
+            let access = host::operation(krate, path).expect("known host access");
+            assert_eq!(pass.excluded(access), exclusion);
+        }
+    }
+
+    #[test]
+    fn test_permissions_extend_only_the_declaring_package() {
+        let limits = Limits::from([
+            ("pure".into(), [BTreeSet::new(), BTreeSet::new()]),
+            ("adapter".into(), [BTreeSet::from(["Clock".into()]), BTreeSet::from(["FileSystem".into()])]),
+        ]);
+
+        assert_eq!(allowed_services(limits.clone(), "other", true), None);
+        assert_eq!(allowed_services(limits.clone(), "pure", false), Some(BTreeSet::new()));
+        assert_eq!(allowed_services(limits.clone(), "adapter", false), Some(BTreeSet::from(["Clock".into()])));
+        assert_eq!(allowed_services(limits, "adapter", true), Some(BTreeSet::from(["Clock".into(), "FileSystem".into()])));
     }
 }

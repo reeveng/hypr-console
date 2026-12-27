@@ -531,16 +531,21 @@ fn job_rows(here: &Path, rows: &mut Vec<Row>, jobs: &background_job::Snapshot) -
     None => return Ok(()),
   };
 
+  append_file_jobs(here, rows, jobs, &listing)
+}
+
+fn append_file_jobs(
+  here: &Path,
+  rows: &mut Vec<Row>,
+  jobs: &background_job::Snapshot,
+  listing: &background_job::Listing,
+) -> Result<(), Never> {
   for job in &listing.entries {
     let Ok(shown) = shown_job(here, &job.work);
 
     match shown {
       JobShown::Yes => {
-        let Ok(row) = match jobs {
-          background_job::Snapshot::Ready(_) => background_job::job_row(job),
-          background_job::Snapshot::Empty | background_job::Snapshot::Reading(_)
-          | background_job::Snapshot::Failed { .. } => background_job::stale_row(job),
-        };
+        let Ok(row) = background_job::observed_row(jobs, job);
         rows.push(row);
       }
       JobShown::No => {}
@@ -559,14 +564,14 @@ fn shown_job(here: &Path, work: &Work) -> Result<JobShown, Never> {
       },
       operation,
     ),
-    Work::Download { .. }
+    Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
     | Work::Install { .. }
-    | Work::AnalyzeMusic
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
     | Work::Artwork { .. }
-    | Work::ConvertMusic
-    | Work::DictationModel
-    | Work::DictationEngine
-    | Work::BrowserDownload { .. } => Ok(JobShown::No),
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
+    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => Ok(JobShown::No),
   }
 }
 
@@ -2533,6 +2538,39 @@ mod tests {
       operation: FileOperation::Copy { into: "target" },
     });
     assert!(matches!(exact.run(&mut ()), Ok(jobs) if jobs.as_slice() == expected));
+  }
+
+  #[test]
+  fn paste_budget_includes_the_job_list_and_both_paths_per_file() -> Result<(), &'static str> {
+    use message_storage::{Budgeted, StorageError};
+    use portable::Effect;
+
+    let Ok(holding) = Holding::many(vec![PathBuf::from("a"), PathBuf::from("β")], Carrying::ToMove);
+    let into = Path::new("target");
+    let slots = u64::try_from(size_of::<[Work; 2]>()).map_err(|_| "job slots")?;
+    let source_bytes = 3;
+    let destination_bytes_per_job = 6;
+    let bytes = slots
+      .checked_add(source_bytes)
+      .and_then(|used| used.checked_add(destination_bytes_per_job))
+      .and_then(|used| used.checked_add(destination_bytes_per_job))
+      .ok_or("paste bytes")?;
+    let mut store = Budgeted {
+      allocations_left: 5,
+      bytes_left: bytes,
+    };
+    let bytes_left = bytes.checked_sub(1).ok_or("paste bytes")?;
+    let mut short = Budgeted { bytes_left, ..store };
+    assert!(matches!(
+      plan_paste(&holding, into).run(&mut short),
+      Err(PasteFailure::Storage(StorageError::ByteLimit))
+    ));
+    let jobs = plan_paste(&holding, into).run(&mut store).map_err(|_| "paste")?;
+    let expected = paste_jobs(&holding, into).map_err(|_| "owned paste")?;
+    assert_eq!(jobs, expected);
+    assert_eq!(store.allocations_left, 0);
+    assert_eq!(store.bytes_left, 0);
+    Ok(())
   }
 
   #[test]

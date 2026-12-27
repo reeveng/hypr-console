@@ -1,16 +1,18 @@
 //! Discard the items for which a predicate returns true.
+//!
+//! Discard a matching value. An absent value never invokes the predicate.
+
+//!
+//! ```
+//! use console_core_iteration::Reject;
+//!
+//! let words = ["one", "", "two"].into_iter().reject(|word| word.is_empty());
+//! assert!(words.eq(["one", "two"]));
+//! ```
 
 use core::iter::FusedIterator;
 
 pub trait Reject: Iterator + Sized {
-  /// Lazily skip matching items, preserving the order of the rest.
-  ///
-  /// ```
-  /// use console_core_iteration::Reject;
-  ///
-  /// let words = ["one", "", "two"].into_iter().reject(|word| word.is_empty());
-  /// assert!(words.eq(["one", "two"]));
-  /// ```
   fn reject<P>(self, predicate: P) -> Rejecting<Self, P>
   where
     P: FnMut(&Self::Item) -> bool;
@@ -39,7 +41,14 @@ impl<I: Iterator, P: FnMut(&I::Item) -> bool> Iterator for Rejecting<I, P> {
   type Item = I::Item;
 
   fn next(&mut self) -> Option<Self::Item> {
-    self.items.find(|item| !(self.predicate)(item))
+    for item in self.items.by_ref() {
+      match Some(item).reject(&mut self.predicate) {
+        Some(retained) => return Some(retained),
+        None => continue,
+      }
+    }
+
+    None
   }
 
   #[cfg_attr(
@@ -63,7 +72,6 @@ impl<I: DoubleEndedIterator, P: FnMut(&I::Item) -> bool> DoubleEndedIterator for
 impl<I: FusedIterator, P: FnMut(&I::Item) -> bool> FusedIterator for Rejecting<I, P> {}
 
 pub trait RejectSome<T> {
-  /// Discard a matching value. An absent value never invokes the predicate.
   #[must_use]
   fn reject(self, predicate: impl FnOnce(&T) -> bool) -> Option<T>;
 }
@@ -85,7 +93,7 @@ mod tests {
     let seen = Cell::new(None);
     let mut remaining = (0..=4).reject(|number| {
       seen.set(Some(*number));
-      number % 2 == 0
+      ::core::primitive::i32::wrapping_rem(*(number), 2) == 0
     });
 
     assert_eq!(remaining.size_hint(), (0, Some(5)));

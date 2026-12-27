@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
 
@@ -29,9 +29,12 @@ pub struct LocalListener {
   files: LocalFiles,
 }
 
-impl LocalListener {
-  pub fn new(wallpaper: LocalWallpaper) -> Self {
-    Self { wallpaper, files: LocalFiles }
+impl From<LocalWallpaper> for LocalListener {
+  fn from(wallpaper: LocalWallpaper) -> Self {
+    Self {
+      wallpaper,
+      files: LocalFiles,
+    }
   }
 }
 
@@ -97,9 +100,11 @@ fn replace_stale(
 ) -> io::Result<UnixDatagram> {
   let entry = filesystem::link_metadata(path).run(services.files())?;
 
-  match entry.file_type().is_socket().then_some(()) {
-    Some(()) => rebind_refused(path, occupied, services),
-    None => Err(occupied),
+  use console_operating_system::sockets;
+
+  match sockets::Endpoint::from(&entry) {
+    sockets::Endpoint::Socket => rebind_refused(path, occupied, services),
+    sockets::Endpoint::Other => Err(occupied),
   }
 }
 

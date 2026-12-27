@@ -155,25 +155,26 @@ impl From<bool> for LoginText {
 
 pub fn from_greeter(line: &str) -> Result<Option<FromGreeter>, Never> {
   let line_2 = line.trim_end_matches('\n');
-  let (word, rest) = match line_2.split_once(' ') {
-    Some((word, rest)) => (word, Some(rest)),
-    None => (line_2, None),
-  };
+  let (word, rest) = line_2
+    .split_once(' ')
+    .map_or((line_2, None), |(name, tail)| (name, Some(tail)));
 
   Ok(match (word, rest) {
-    (LOGIN, Some(secret)) => {
-      let letters =
-        !secret.is_empty() && secret.chars().all(|letter| letter.is_ascii_alphanumeric());
-
-      match LoginText::from(letters) {
-        LoginText::Valid => Some(FromGreeter::Login(secret.to_string())),
-        LoginText::Invalid => None,
-      }
-    }
+    (LOGIN, Some(secret)) => return login_request(secret),
     (READY, None) => Some(FromGreeter::Ready),
     (FINGERPRINT, None) => Some(FromGreeter::Fingerprint),
     (TERMINAL, None) => Some(FromGreeter::Terminal),
     _ => None,
+  })
+}
+
+fn login_request(pattern: &str) -> Result<Option<FromGreeter>, Never> {
+  let letters =
+    !pattern.is_empty() && pattern.chars().all(|letter| letter.is_ascii_alphanumeric());
+
+  Ok(match LoginText::from(letters) {
+    LoginText::Valid => Some(FromGreeter::Login(pattern.to_string())),
+    LoginText::Invalid => None,
   })
 }
 

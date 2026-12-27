@@ -5,7 +5,7 @@
 
 use std::io;
 
-use console_core_arguments::{Operands, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operands, Subcommand, ValidationError};
 use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_words::Words;
@@ -78,14 +78,26 @@ pub fn spoken(word: &str) -> Result<Spoken, Never> {
 }
 
 pub fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
 
-  match asked {
-    Asked::List => line.exactly([]).map(|[]| Request::List),
-    Asked::Choose => line.exactly(["NAME"]).map(|[name]| Request::Choose(name.clone())),
-    Asked::Scene => line.exactly(["NAME"]).map(|[name]| Request::Scene(name.clone())),
-    Asked::Follow => line.exactly([]).map(|[]| Request::Follow),
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::List, |line| line.exactly([]).map(|[]| Request::List)),
+  (Asked::Choose, |line| line.exactly(["NAME"]).map(|[name]| Request::Choose(name.clone()))),
+  (Asked::Scene, |line| line.exactly(["NAME"]).map(|[name]| Request::Scene(name.clone()))),
+  (Asked::Follow, |line| line.exactly([]).map(|[]| Request::Follow)),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 

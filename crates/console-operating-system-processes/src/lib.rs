@@ -1,4 +1,7 @@
 //! Select host implementations for process output, deadlines, and exit.
+//!
+//! An interrupted probe gives no exit status. The enclosing wait still owns
+//! its original deadline and decides whether there is time for another probe.
 
 use std::io;
 use std::process::{Child, Command, ExitStatus, Output};
@@ -29,14 +32,17 @@ pub fn capture_output() -> impl Effect<Output, io::Error, Command> {
   }
 }
 
-/// An interrupted probe gives no exit status. The enclosing wait still owns
-/// its original deadline and decides whether there is time for another probe.
 pub fn exit_observation(
   observation: io::Result<Option<ExitStatus>>,
 ) -> io::Result<Option<ExitStatus>> {
   match observation {
-    Err(fault) if fault.kind() == io::ErrorKind::Interrupted => Ok(None),
-    result => result,
+    Err(fault) => match console_core_computer_concepts::Equality::from(
+      fault.kind() == io::ErrorKind::Interrupted,
+    ) {
+      console_core_computer_concepts::Equality::Equal => Ok(None),
+      console_core_computer_concepts::Equality::Unequal => Err(fault),
+    },
+    Ok(observed) => Ok(observed),
   }
 }
 

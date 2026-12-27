@@ -92,11 +92,16 @@ fn shortcut_candidates_at(points: &[LayoutPoint], index: usize) -> Vec<Vec<Layou
         .into_iter()
         .map(|candidate| simplify_polyline(&dedupe_consecutive_points(&candidate, EPSILON)))
         .reject(|candidate| {
+            let Ok(endpoint) = retained_endpoint(candidate, p3);
             segments_for(candidate).len() != candidate.len().within_limits_subtract(1)
-                || !candidate.iter().any(|point| same_point(point, p3, EPSILON))
+                || endpoint.is_none()
                 || !seen.insert(candidate_key(candidate))
         })
         .collect()
+}
+
+fn retained_endpoint<'a>(candidate: &'a [LayoutPoint], endpoint: &LayoutPoint) -> core::result::Result<Option<&'a LayoutPoint>, core::convert::Infallible> {
+    Ok(candidate.iter().find(|point| same_point(point, endpoint, EPSILON)))
 }
 
 fn candidate_is_safe(

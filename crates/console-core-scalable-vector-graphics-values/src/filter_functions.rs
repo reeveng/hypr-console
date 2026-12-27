@@ -14,22 +14,25 @@ pub enum FilterValue<'a> {
     std_dev: Length,
   },
 
+  Transfer(TransferFunction),
+  Matrix(MatrixFunction),
+  Url(&'a str),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TransferFunction {
   Brightness(f64),
-
   Contrast(f64),
+  Invert(f64),
+  Opacity(f64),
+}
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MatrixFunction {
   Grayscale(f64),
   HueRotate(Angle),
-
-  Invert(f64),
-
-  Opacity(f64),
-
   Sepia(f64),
-
   Saturate(f64),
-
-  Url(&'a str),
 }
 
 #[derive(Debug)]
@@ -188,48 +191,48 @@ impl<'a> FilterValueListParser<'a> {
           crate::IsCurrByteEqAnswer::Yes => {
             let Ok(angle) = Angle::new(0.0, AngleUnit::Degrees);
 
-            FilterValue::HueRotate(angle)
+            FilterValue::Matrix(MatrixFunction::HueRotate(angle))
           }
           crate::IsCurrByteEqAnswer::No => {
             let value = parse_filter_angle(s)?;
-            FilterValue::HueRotate(value)
+            FilterValue::Matrix(MatrixFunction::HueRotate(value))
           }
         }
       }
       b"brightness" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Brightness(generic_color_func)
+        FilterValue::Transfer(TransferFunction::Brightness(generic_color_func))
       }
       b"contrast" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Contrast(generic_color_func)
+        FilterValue::Transfer(TransferFunction::Contrast(generic_color_func))
       }
       b"grayscale" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Grayscale(generic_color_func)
+        FilterValue::Matrix(MatrixFunction::Grayscale(generic_color_func))
       }
       b"invert" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Invert(generic_color_func)
+        FilterValue::Transfer(TransferFunction::Invert(generic_color_func))
       }
       b"opacity" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Opacity(generic_color_func)
+        FilterValue::Transfer(TransferFunction::Opacity(generic_color_func))
       }
       b"saturate" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Saturate(generic_color_func)
+        FilterValue::Matrix(MatrixFunction::Saturate(generic_color_func))
       }
       b"sepia" => {
         let generic_color_func = parse_generic_color_func(s)?;
 
-        FilterValue::Sepia(generic_color_func)
+        FilterValue::Matrix(MatrixFunction::Sepia(generic_color_func))
       }
       b"url" => {
         s.consume_byte(b'#')?;
@@ -515,21 +518,21 @@ mod tests {
     #[test]
     fn brightness_default() {
         let mut parser = FilterValueListParser::from("brightness()");
-        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Brightness(1.0)));
+        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Transfer(TransferFunction::Brightness(1.0))));
         assert!(parser.next().is_none());
     }
 
     #[test]
     fn brightness_2() {
         let mut parser = FilterValueListParser::from("brightness(2)");
-        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Brightness(2.0)));
+        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Transfer(TransferFunction::Brightness(2.0))));
         assert!(parser.next().is_none());
     }
 
     #[test]
     fn brightness_50percent() {
         let mut parser = FilterValueListParser::from("brightness(50%)");
-        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Brightness(0.5)));
+        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Transfer(TransferFunction::Brightness(0.5))));
         assert!(parser.next().is_none());
     }
 
@@ -685,7 +688,7 @@ mod tests {
     fn multiple_2() {
         let mut parser = FilterValueListParser::from("blur() contrast(1)");
         assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Blur(Length { number: 0.0, unit: LengthUnit::None })));
-        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Contrast(1.0)));
+        assert_eq!(parser.next().and_then(Result::ok), Some(FilterValue::Transfer(TransferFunction::Contrast(1.0))));
         assert!(parser.next().is_none());
     }
 }

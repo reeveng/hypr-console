@@ -61,6 +61,7 @@ impl EffectDependencies for Work {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Conversion {
   type Input = ();
   type State = Stage;
@@ -121,7 +122,9 @@ impl Driver<'_> {
       RenderRequest::layout_json(self.source, self.control.clone(), SvgRequest::default());
     let result = self.render(request)?;
 
-    match result.into_layout_json() {
+    let Ok(layout) = result.into_layout_json();
+
+    match layout {
       Some(output) => layout::editable(output.layout().as_value(), self.source),
       None => Err(Error::Absent),
     }
@@ -138,7 +141,9 @@ impl Driver<'_> {
       options,
     ))?;
 
-    match output.into_svg() {
+    let Ok(svg) = output.into_svg();
+
+    match svg {
       Some(rendered) => scene::picture(self.source, &rendered),
       None => Err(Error::Absent),
     }

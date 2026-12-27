@@ -1,5 +1,6 @@
 //! Keep an SSH inhibitor observable until the connection's input closes.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::ElapsedTime;
 use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
@@ -97,12 +98,14 @@ fn nonblocking_output(to: BorrowedFd<'_>, mut heartbeats: Heartbeats<'_, '_>) ->
 
 fn send_pulse(to: BorrowedFd<'_>) -> io::Result<()> {
   for _ in 0..3 {
-    match console_operating_system_descriptors::write_available(to, b"\n") {
+    match classify_io(console_operating_system_descriptors::write_available(
+      to, b"\n",
+    )) {
       Ok(1) => return Ok(()),
       Ok(_) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => continue,
+      Err((IoCondition::Interrupted, _interrupted)) => continue,
 
-      Err(fault) => return Err(io::Error::from(fault)),
+      Err((_condition, fault)) => return Err(io::Error::from(fault)),
     }
   }
 
@@ -127,23 +130,26 @@ impl Heartbeats<'_, '_> {
     let elapsed = now.time_since_or_zero(self.last);
     let remaining = self.every.within_limits_subtract(elapsed);
     let timeout = remaining;
-    let mut readiness = [WatchSource::new(&self.from, Conditions::READABLE)];
+    let mut readiness = [WatchSource::from((&self.from, Conditions::READABLE))];
     let mut received = [0; 4096];
 
-    match wait_sources(&mut readiness, Some(&timeout)) {
+    match classify_io(wait_sources(&mut readiness, Some(&timeout))) {
       Ok(0) => {}
-      Ok(_) => match console_operating_system_descriptors::read_available(self.from, received.as_mut_slice()) {
+      Ok(_) => match classify_io(console_operating_system_descriptors::read_available(
+        self.from,
+        received.as_mut_slice(),
+      )) {
         Ok(0) => return Ok(None),
         Ok(_) => {}
-        Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => {
+        Err((IoCondition::WouldBlock, _wouldblock)) => {
           let Ok(pulse) = self.pulse();
           return Ok(Some(pulse));
         }
-        Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(Some(Pulse::Waiting)),
-        Err(fault) => return Err(io::Error::from(fault)),
+        Err((IoCondition::Interrupted, _interrupted)) => return Ok(Some(Pulse::Waiting)),
+        Err((_condition, fault)) => return Err(io::Error::from(fault)),
       },
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(Some(Pulse::Waiting)),
-      Err(fault) => return Err(io::Error::from(fault)),
+      Err((IoCondition::Interrupted, _interrupted)) => return Ok(Some(Pulse::Waiting)),
+      Err((_condition, fault)) => return Err(io::Error::from(fault)),
     }
 
     let Ok(pulse) = self.pulse();
@@ -183,7 +189,7 @@ mod tests {
     let mut pulses = [0; 2];
 
     for pulse in &mut pulses {
-      let mut expected = [WatchSource::new(receiving, Conditions::READABLE)];
+      let mut expected = [WatchSource::from((receiving, Conditions::READABLE))];
 
       match wait_sources(&mut expected, Some(&timeout)) {
         Ok(0) => return Err(io::Error::from(io::ErrorKind::TimedOut)),

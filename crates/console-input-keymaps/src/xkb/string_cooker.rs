@@ -125,7 +125,7 @@ impl StringCooker {
             let Ok(unescaped) = unescaped(map, diagnostics, interner, interned);
             unescaped
           }
-          _ => string,
+          ::core::option::Option::None | ::core::option::Option::Some(_) => string,
         };
 
         *first.insert(cooked)

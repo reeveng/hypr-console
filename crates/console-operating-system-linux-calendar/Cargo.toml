@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux calendar provider using localized userland commands."
 
+[package.metadata.console]
+host-services = ["Clock", "FileSystem"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system-calendar.workspace = true
 console-core-atomic-writes.workspace = true

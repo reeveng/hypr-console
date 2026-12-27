@@ -2,7 +2,7 @@ use console_core_time::DurationArithmetic;
 use super::*;
 
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
 use std::sync::mpsc::sync_channel;
 
@@ -82,7 +82,7 @@ fn shared_readiness() -> io::Result<Arc<Readiness>> {
 )]
 fn next_request(peer: &mut File) -> io::Result<()> {
   let ready = events(&*peer, LIMIT)?;
-  assert!(ready.contains(Conditions::READABLE));
+  assert!(ready & Conditions::READABLE == Conditions::READABLE);
   let mut bytes = *b"ipc 1 3 1 -\n";
   peer.read_exact(&mut bytes)?;
   assert_eq!(&bytes, b"ipc 1 3 1 -\n");
@@ -90,16 +90,16 @@ fn next_request(peer: &mut File) -> io::Result<()> {
 }
 
 fn events(descriptor: impl AsFd, wait: Duration) -> io::Result<Conditions> {
-  let mut ready = [WatchSource::new(&descriptor, Conditions::READABLE)];
+  let mut ready = [WatchSource::from((&descriptor, Conditions::READABLE))];
   let timeout = wait;
   let _found = wait_sources(&mut ready, Some(&timeout))?;
   let [observed] = ready;
-  Ok(observed.observed())
+  Ok(observed.observed)
 }
 
 fn require_flags(descriptor: impl AsFd, wait: Duration, flags: Conditions) -> io::Result<()> {
   let observed = events(descriptor, wait)?;
-  assert!(observed.contains(flags));
+  assert_eq!(observed & flags, flags);
 
   Ok(())
 }
@@ -284,8 +284,8 @@ fn interruption_during_acquisition_releases_the_late_socket() -> Result<(), Fail
   let eof = peer.read(&mut byte).map(|count| count == 0)?;
   assert!(eof);
   let wake_flags = events(&wake.waiting, Duration::ZERO)?;
-  assert!(wake_flags.contains(Conditions::CLOSED));
-  assert!(!wake_flags.contains(Conditions::READABLE));
+  assert!(wake_flags & Conditions::CLOSED == Conditions::CLOSED);
+  assert!(wake_flags & Conditions::READABLE != Conditions::READABLE);
   Ok(())
 }
 

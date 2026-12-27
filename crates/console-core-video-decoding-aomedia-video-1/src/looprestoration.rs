@@ -221,6 +221,7 @@ fn finish_padding_row<BD: BitDepth>(
   let Ok(end) = index(layout.columns.end);
 
   let Ok(available) = edges.availability(LrEdgeFlags::RIGHT);
+
   match available {
     EdgeAvailability::Present => {}
     EdgeAvailability::Absent => {
@@ -232,8 +233,9 @@ fn finish_padding_row<BD: BitDepth>(
     }
   }
 
-  let Ok(available) = edges.availability(LrEdgeFlags::LEFT);
-  match available {
+  let Ok(available_2) = edges.availability(LrEdgeFlags::LEFT);
+
+  match available_2 {
     EdgeAvailability::Present => {}
     EdgeAvailability::Absent => {
       let [first, second, third, edge] = row.first_chunk_mut::<4>().ok_or(EINVAL)?;
@@ -316,6 +318,7 @@ fn repeat_picture_padding<BD: BitDepth>(
     copy_padding_row::<BD>(row, &source, layout.columns)?;
 
     let Ok(available) = request.edges.availability(LrEdgeFlags::LEFT);
+
     match available {
       EdgeAvailability::Present => {
         let [a, b, c, ..] = row;
@@ -347,6 +350,7 @@ fn pad_restoration_boundary<BD: BitDepth>(
   };
 
   let Ok(available) = request.edges.availability(flag);
+
   match available {
     EdgeAvailability::Present => copy_lpf_padding(rows, request, layout, edge),
     EdgeAvailability::Absent => repeat_picture_padding(rows, request, layout, edge),
@@ -405,6 +409,7 @@ pub(crate) fn padding<BD: BitDepth>(
     copy_padding_row::<BD>(row, &source, PaddingColumns { start: 3, end })?;
 
     let Ok(available) = request.edges.availability(LrEdgeFlags::LEFT);
+
     match available {
       EdgeAvailability::Present => {
         let [a, b, c, ..] = row;

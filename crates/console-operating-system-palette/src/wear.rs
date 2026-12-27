@@ -24,13 +24,30 @@ use crate::spend::{self, How, Written};
 use crate::terminal::Terminal;
 
 #[derive(Debug)]
-pub enum WearError {
+pub enum ThemeSourceError {
   Tree(console_repository::NotFound),
-  Undeclared(PathBuf, std::io::Error),
   Unparsed(toml::de::Error),
   Color(Short),
   Theme(WearingError),
   Home,
+}
+
+impl std::fmt::Display for ThemeSourceError {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      ThemeSourceError::Tree(fault) => write!(to, "{fault}"),
+      ThemeSourceError::Unparsed(fault) => write!(to, "theme/palette.toml does not parse: {fault}"),
+      ThemeSourceError::Color(fault) => write!(to, "{fault}"),
+      ThemeSourceError::Theme(inner) => write!(to, "{inner}"),
+      ThemeSourceError::Home => write!(to, "HOME is unset, so there is no one to wear the theme"),
+    }
+  }
+}
+
+#[derive(Debug)]
+pub enum WearError {
+  Source(ThemeSourceError),
+  Undeclared(PathBuf, std::io::Error),
   Read(PathBuf, std::io::Error),
   NoRegion(PathBuf),
   Holding(PathBuf, std::io::Error),
@@ -40,15 +57,10 @@ pub enum WearError {
 impl std::fmt::Display for WearError {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      WearError::Tree(fault) => write!(to, "{fault}"),
-      WearError::Undeclared(at, fault) => {
+      WearError::Source(cause) => cause.fmt(to),
+      WearError::Undeclared(at, fault) | WearError::Read(at, fault) => {
         write!(to, "{} could not be read: {fault}", at.display())
       }
-      WearError::Unparsed(fault) => write!(to, "theme/palette.toml does not parse: {fault}"),
-      WearError::Color(fault) => write!(to, "{fault}"),
-      WearError::Theme(inner) => write!(to, "{inner}"),
-      WearError::Home => write!(to, "HOME is unset, so there is no one to wear the theme"),
-      WearError::Read(at, inner) => write!(to, "{} could not be read: {inner}", at.display()),
       WearError::NoRegion(at) => write!(
         to,
         "{} has no single {}..{} to write into",
@@ -66,20 +78,20 @@ impl std::error::Error for WearError {}
 
 impl From<Short> for WearError {
   fn from(fault: Short) -> Self {
-    WearError::Color(fault)
+    WearError::Source(ThemeSourceError::Color(fault))
   }
 }
 
 impl From<WearingError> for WearError {
   fn from(fault: WearingError) -> Self {
-    WearError::Theme(fault)
+    WearError::Source(ThemeSourceError::Theme(fault))
   }
 }
 
 pub fn here() -> Result<(), WearError> {
   let home = match LocalPlaces::run(console_core_places::home()) {
     Ok(Some(home)) => home,
-    Ok(None) => return Err(WearError::Home),
+    Ok(None) => return Err(WearError::Source(ThemeSourceError::Home)),
   };
 
   onto(&home, Path::new("/"))
@@ -115,7 +127,7 @@ pub fn files(home: &Path, system: &Path) -> Result<Vec<Written>, WearError> {
   let settings = settings_in(home)?;
   let (palette, terminal) = worn_palette(&tree, &settings)?;
   spend::outputs(home, spend::Target::Installed(system), &palette, &terminal)
-    .map_err(WearError::Color)
+    .map_err(WearError::from)
 }
 
 fn settings_in(home: &Path) -> Result<ThemeSettings, WearError> {
@@ -146,9 +158,9 @@ fn tree() -> Result<PathBuf, WearError> {
 
       match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&declared)) {
         Ok(_) => Ok(installed),
-        Err(_missing) => Err(WearError::Tree(console_repository::NotFound::Outside(
+        Err(_missing) => Err(WearError::Source(ThemeSourceError::Tree(console_repository::NotFound::Outside(
           installed,
-        ))),
+        )))),
       }
     }
   }
@@ -158,7 +170,8 @@ fn worn_palette(tree: &Path, settings: &ThemeSettings) -> Result<(Palette, Termi
   let declared = tree.join("theme/palette.toml");
   let held = LocalFiles::run(console_core_atomic_writes::read_text(&declared));
   let text = held.map_err(|fault| WearError::Undeclared(declared, fault))?;
-  let configuration: Configuration = toml::from_str(&text).map_err(WearError::Unparsed)?;
+  let configuration: Configuration = toml::from_str(&text)
+    .map_err(|fault| WearError::Source(ThemeSourceError::Unparsed(fault)))?;
   let palette = crate::palette::resolve(&configuration.color)?;
   let Ok(pairs) = palette.held();
   let base = pairs

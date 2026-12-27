@@ -282,907 +282,38 @@ fn filter_operation<'a>(
       },
       state,
     )),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_) => filter_operation_from_contrast(value, node, state),
+    FilterValue::Transfer(transfer) => primitive_operation(component_transfer(transfer)),
+    FilterValue::Matrix(matrix) => primitive_operation(color_matrix(matrix)),
   }
 }
 
 fn primitive_operation(kind: Result<Kind, Never>) -> Result<FilterOperation<'static>, Never> {
-  let Ok(kind_2) = kind;
-
-  Ok(FilterOperation::Primitive(kind_2))
+  kind.map(FilterOperation::Primitive)
 }
 
-fn filter_operation_from_contrast<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
+fn component_transfer(
+  transfer: console_core_scalable_vector_graphics_values::TransferFunction,
+) -> Result<Kind, Never> {
+  use console_core_scalable_vector_graphics_values::TransferFunction;
 
-  match value {
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_) => filter_operation_from_opacity(value, node, state),
+  match transfer {
+    TransferFunction::Brightness(amount) => convert_brightness_function(FilterAmount(amount)),
+    TransferFunction::Contrast(amount) => convert_contrast_function(FilterAmount(amount)),
+    TransferFunction::Invert(amount) => convert_invert_function(FilterAmount(amount)),
+    TransferFunction::Opacity(amount) => convert_opacity_function(FilterAmount(amount)),
   }
 }
 
-fn filter_operation_from_opacity<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
+fn color_matrix(
+  matrix: console_core_scalable_vector_graphics_values::MatrixFunction,
+) -> Result<Kind, Never> {
+  use console_core_scalable_vector_graphics_values::MatrixFunction;
 
-  match value {
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_) => recovered_filter_operation(value, node, state),
-  }
-}
-
-fn recovered_filter_operation<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Blur(std_dev) => {
-      primitive_operation(convert_blur_function(node, std_dev, state))
-    }
-    FilterValue::DropShadow {
-      color,
-      dx,
-      dy,
-      std_dev,
-    } => primitive_operation(convert_drop_shadow_function(
-      DropShadowFunction {
-        node,
-        color,
-        dx,
-        dy,
-        std_dev,
-      },
-      state,
-    )),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_) => recovered_filter_operation_rest(value, node, state),
-  }
-}
-
-fn recovered_filter_operation_rest<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_) => recovered_filter_operation_end(value, node, state),
-  }
-}
-
-fn recovered_filter_operation_end<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_) => recovered_filter_operation_tail(value, node, state),
-  }
-}
-
-fn recovered_filter_operation_tail<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_) => recovered_filter_operation_last(value, node, state),
-  }
-}
-
-fn recovered_filter_operation_last<'value>(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'value>,
-  node: SvgNode<'_, '_>,
-  state: &converter::State<'_>,
-) -> Result<FilterOperation<'value>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Blur(std_dev) => {
-      primitive_operation(convert_blur_function(node, std_dev, state))
-    }
-    FilterValue::DropShadow {
-      color,
-      dx,
-      dy,
-      std_dev,
-    } => primitive_operation(convert_drop_shadow_function(
-      DropShadowFunction {
-        node,
-        color,
-        dx,
-        dy,
-        std_dev,
-      },
-      state,
-    )),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_) => recovered_filter_operation_close(value),
-  }
-}
-
-fn recovered_filter_operation_close(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_) => recovered_filter_operation_done(value),
-  }
-}
-
-fn recovered_filter_operation_done(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_) => recovered_filter_operation_final(value),
-  }
-}
-
-fn recovered_filter_operation_final(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_filter_operation_remain(value),
-  }
-}
-
-fn recovered_filter_operation_remain(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_) => recovered_filter_operation_sepia(value),
-  }
-}
-
-fn recovered_filter_operation_sepia(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_contrast_only(value),
-  }
-}
-
-fn recovered_contrast_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_) => recovered_opacity_only(value),
-  }
-}
-
-fn recovered_opacity_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match crate::Presence::from(matches!(value, FilterValue::Opacity(_))) {
-    crate::Presence::Present => match value {
-      FilterValue::Opacity(amount) => {
-        primitive_operation(convert_opacity_function(FilterAmount(amount)))
-      }
-      FilterValue::Blur(_)
-      | FilterValue::DropShadow { .. }
-      | FilterValue::Brightness(_)
-      | FilterValue::Contrast(_)
-      | FilterValue::Grayscale(_)
-      | FilterValue::HueRotate(_)
-      | FilterValue::Invert(_)
-      | FilterValue::Sepia(_)
-      | FilterValue::Saturate(_)
-      | FilterValue::Url(_) => primitive_operation(convert_opacity_function(FilterAmount(1.0))),
-    },
-    crate::Presence::Absent => recovered_non_opacity(value),
-  }
-}
-
-fn recovered_non_opacity(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_) => recovered_blur_only(value),
-  }
-}
-
-fn recovered_blur_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_) => recovered_named_amount(value),
-  }
-}
-
-fn recovered_named_amount(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_) => recovered_brightness_only(value),
-  }
-}
-
-fn recovered_brightness_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_invert_only(value),
-  }
-}
-
-fn recovered_invert_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_) => recovered_url_only(value),
-  }
-}
-
-fn recovered_url_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_hue_only(value),
-  }
-}
-
-fn recovered_hue_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_) => recovered_sat_only(value),
-  }
-}
-
-fn recovered_sat_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_gray_only(value),
-  }
-}
-
-fn recovered_gray_only(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_) => recovered_sat_url(value),
-  }
-}
-
-fn recovered_sat_url(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(_)
-    | FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_hue_invert(value),
-  }
-}
-
-fn recovered_hue_invert(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_) => recovered_url_brightness(value),
-  }
-}
-
-fn recovered_url_brightness(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_invert_opacity(value),
-  }
-}
-
-fn recovered_invert_opacity(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_) => recovered_amount_rest(value),
-  }
-}
-
-fn recovered_amount_rest(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_plain_amounts(value),
-  }
-}
-
-fn recovered_plain_amounts(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_)
-    | FilterValue::Invert(_) => recovered_unreachable_amounts(value),
-  }
-}
-
-fn recovered_unreachable_amounts(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Brightness(amount) => {
-      primitive_operation(convert_brightness_function(FilterAmount(amount)))
-    }
-    FilterValue::Contrast(amount) => {
-      primitive_operation(convert_contrast_function(FilterAmount(amount)))
-    }
-    FilterValue::Grayscale(amount) => {
-      primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-    }
-    FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-    FilterValue::Invert(_)
-    | FilterValue::Opacity(_)
-    | FilterValue::Sepia(_)
-    | FilterValue::Saturate(_)
-    | FilterValue::Url(_)
-    | FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. } => recovered_invert_amount(value),
-  }
-}
-
-fn recovered_invert_amount(
-  value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
-) -> Result<FilterOperation<'_>, Never> {
-  use console_core_scalable_vector_graphics_values::FilterValue;
-
-  match value {
-    FilterValue::Invert(amount) => {
-      primitive_operation(convert_invert_function(FilterAmount(amount)))
-    }
-    FilterValue::Opacity(amount) => {
-      primitive_operation(convert_opacity_function(FilterAmount(amount)))
-    }
-    FilterValue::Sepia(amount) => {
-      primitive_operation(convert_sepia_function(FilterAmount(amount)))
-    }
-    FilterValue::Saturate(amount) => {
-      primitive_operation(convert_saturate_function(FilterAmount(amount)))
-    }
-    FilterValue::Url(id) => Ok(FilterOperation::Reference(id)),
-    FilterValue::Blur(_)
-    | FilterValue::DropShadow { .. }
-    | FilterValue::Brightness(_)
-    | FilterValue::Contrast(_)
-    | FilterValue::Grayscale(_)
-    | FilterValue::HueRotate(_) => match value {
-      FilterValue::Brightness(amount) => {
-        primitive_operation(convert_brightness_function(FilterAmount(amount)))
-      }
-      FilterValue::Contrast(amount) => {
-        primitive_operation(convert_contrast_function(FilterAmount(amount)))
-      }
-      FilterValue::Grayscale(amount) => {
-        primitive_operation(convert_grayscale_function(FilterAmount(amount)))
-      }
-      FilterValue::HueRotate(angle) => primitive_operation(convert_hue_rotate_function(angle)),
-      FilterValue::Invert(_)
-      | FilterValue::Opacity(_)
-      | FilterValue::Sepia(_)
-      | FilterValue::Saturate(_)
-      | FilterValue::Url(_)
-      | FilterValue::Blur(_)
-      | FilterValue::DropShadow { .. } => {
-        primitive_operation(convert_invert_function(FilterAmount(1.0)))
-      }
-    },
+  match matrix {
+    MatrixFunction::Grayscale(amount) => convert_grayscale_function(FilterAmount(amount)),
+    MatrixFunction::HueRotate(angle) => convert_hue_rotate_function(angle),
+    MatrixFunction::Sepia(amount) => convert_sepia_function(FilterAmount(amount)),
+    MatrixFunction::Saturate(amount) => convert_saturate_function(FilterAmount(amount)),
   }
 }
 
@@ -1815,6 +946,83 @@ fn stored_filter_child(
   }))
 }
 
+type ConvertPrimitive = fn(PrimitiveDraw<'_, '_, '_, '_, '_>) -> Result<Option<Kind>, Never>;
+
+const PRIMITIVE_CONVERTERS: &[(EId, ConvertPrimitive)] = &[
+  (EId::FeDropShadow, |draw| {
+    let Ok(kind) = convert_drop_shadow(draw.child, draw.scale, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeGaussianBlur, |draw| {
+    let Ok(kind) = convert_gaussian_blur(draw.child, draw.scale, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeOffset, |draw| {
+    let Ok(kind) = convert_offset(draw.child, draw.scale, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeDisplacementMap, |draw| {
+    let Ok(kind) = convert_displacement_map(draw.child, draw.scale, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeBlend, |draw| {
+    let Ok(kind) = convert_blend(draw.child, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeComposite, |draw| {
+    let Ok(kind) = convert_composite(draw.child, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeMerge, |draw| {
+    let Ok(kind) = convert_merge(draw.child, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeTile, |draw| {
+    let Ok(kind) = convert_tile(draw.child, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeComponentTransfer, |draw| {
+    let Ok(kind) = convert_component_transfer(draw.child, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeColorMatrix, |draw| {
+    let Ok(kind) = convert_color_matrix(draw.child, draw.primitives);
+
+      Ok(Some(kind))
+    }),
+  (EId::FeConvolveMatrix, |draw| dummy_or_kind(convert_convolve_matrix(draw.child, draw.primitives))),
+  (EId::FeMorphology, |draw| {
+    let Ok(kind) = convert_morphology(draw.child, draw.scale, draw.primitives);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeFlood, |draw| {
+    let Ok(kind) = convert_flood(draw.child);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeTurbulence, |draw| {
+    let Ok(kind) = convert_turbulence(draw.child);
+
+    Ok(Some(kind))
+  }),
+  (EId::FeDiffuseLighting, |draw| {
+    dummy_or_kind(convert_diffuse_lighting(draw.child, draw.primitives))
+  }),
+  (EId::FeSpecularLighting, |draw| {
+    dummy_or_kind(convert_specular_lighting(draw.child, draw.primitives))
+  }),
+];
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
@@ -1834,88 +1042,22 @@ fn primitive_kind(
   tag_name: EId,
 ) -> Result<Option<Kind>, Never> {
   match tag_name {
-    EId::FeDropShadow => {
-      let Ok(kind) = convert_drop_shadow(draw.child, draw.scale, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeGaussianBlur => {
-      let Ok(kind) = convert_gaussian_blur(draw.child, draw.scale, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeOffset => {
-      let Ok(kind) = convert_offset(draw.child, draw.scale, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeBlend => {
-      let Ok(kind) = convert_blend(draw.child, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeFlood => {
-      let Ok(kind) = convert_flood(draw.child);
-
-      Ok(Some(kind))
-    }
-    EId::FeComposite => {
-      let Ok(kind) = convert_composite(draw.child, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeMerge => {
-      let Ok(kind) = convert_merge(draw.child, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeTile => {
-      let Ok(kind) = convert_tile(draw.child, draw.primitives);
-
-      Ok(Some(kind))
-    }
     EId::FeImage => {
       let Ok(kind) = convert_image(draw.child, draw.filter_subregion, draw.state, draw.cache);
 
       Ok(Some(kind))
     }
-    EId::FeComponentTransfer => {
-      let Ok(kind) = convert_component_transfer(draw.child, draw.primitives);
+    other => match PRIMITIVE_CONVERTERS
+      .iter()
+      .find(|(tag, _convert)| *tag == other)
+    {
+      Some((_tag, convert)) => convert(draw),
+      None => {
+        console_core_logging::warn!("'{other}' is not a valid filter primitive. Skipped.");
 
-      Ok(Some(kind))
-    }
-    EId::FeColorMatrix => {
-      let Ok(kind) = convert_color_matrix(draw.child, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeConvolveMatrix => dummy_or_kind(convert_convolve_matrix(draw.child, draw.primitives)),
-    EId::FeMorphology => {
-      let Ok(kind) = convert_morphology(draw.child, draw.scale, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeDisplacementMap => {
-      let Ok(kind) = convert_displacement_map(draw.child, draw.scale, draw.primitives);
-
-      Ok(Some(kind))
-    }
-    EId::FeTurbulence => {
-      let Ok(kind) = convert_turbulence(draw.child);
-
-      Ok(Some(kind))
-    }
-    EId::FeDiffuseLighting => {
-      dummy_or_kind(convert_diffuse_lighting(draw.child, draw.primitives))
-    }
-    EId::FeSpecularLighting => {
-      dummy_or_kind(convert_specular_lighting(draw.child, draw.primitives))
-    }
-    unsupported => {
-      console_core_logging::warn!("'{unsupported}' is not a valid filter primitive. Skipped.");
-
-      Ok(None)
-    }
+        Ok(None)
+      }
+    },
   }
 }
 
@@ -2469,10 +1611,7 @@ fn convolve_with_kernel(
   (matrix, sum): (ConvolveMatrixData, f32),
 ) -> Result<Option<Kind>, Never> {
   let Ok(authored) = fe.attribute(AId::Divisor);
-  let fallback = match sum.zero_proximity(4) {
-    crate::ZeroProximity::NearZero => 1.0,
-    crate::ZeroProximity::Nonzero => sum,
-  };
+  let Ok(fallback) = sum.unit_if_near_zero();
   let Ok(factor) = authored_or(authored, fallback);
   let Ok(divisor) = match factor.zero_proximity(4) {
     crate::ZeroProximity::NearZero => return Ok(None),
@@ -2726,23 +1865,11 @@ fn reuse_image_id(root: &mut Group) -> Result<(), Never> {
 }
 
 fn reuse_group_image_id(group: &mut Group) -> Result<(), Never> {
-  let taken = match group.children.first() {
+  match group.children.first_mut() {
     Some(child) => {
       let Ok(id) = child.id();
-
-      Some(id.to_owned())
-    }
-    None => None,
-  };
-
-  match taken {
-    Some(id) => {
-      group.id = id;
-
-      match group.children.first_mut() {
-        Some(child) => clear_node_id(child),
-        None => Ok(()),
-      }
+      group.id = id.to_owned();
+      clear_node_id(child)
     }
     None => Ok(()),
   }
@@ -2972,7 +2099,7 @@ fn specular_with_light(
   let Ok(specular_exponent) = filter_attribute(fe, AId::SpecularExponent, NumberDefault::One);
 
   match console_core_arithmetic::checked_in(specular_exponent, 1.0..=128.0) {
-    Err(_) => return Ok(None),
+    Err(_out_of_range) => return Ok(None),
     Ok(_) => {}
   }
 
@@ -3227,14 +2354,8 @@ fn scaled_morphology_radii(
 ) -> Result<(Option<PositiveF32>, Option<PositiveF32>), Never> {
   let Ok(width) = scale.width();
   let Ok(height) = scale.height();
-  let x = match radii.x.zero_proximity(4) {
-    crate::ZeroProximity::NearZero => 1.0,
-    crate::ZeroProximity::Nonzero => radii.x,
-  };
-  let y = match radii.y.zero_proximity(4) {
-    crate::ZeroProximity::NearZero => 1.0,
-    crate::ZeroProximity::Nonzero => radii.y,
-  };
+  let Ok(x) = radii.x.unit_if_near_zero();
+  let Ok(y) = radii.y.unit_if_near_zero();
 
   Ok(
     match (PositiveF32::new(x * width), PositiveF32::new(y * height)) {
@@ -3242,6 +2363,19 @@ fn scaled_morphology_radii(
       (_, _) => (PositiveF32::new(width), PositiveF32::new(height)),
     },
   )
+}
+
+trait FilterFactor: Sized {
+  fn unit_if_near_zero(self) -> Result<Self, Never>;
+}
+
+impl FilterFactor for f32 {
+  fn unit_if_near_zero(self) -> Result<Self, Never> {
+    Ok(match self.zero_proximity(4) {
+      crate::ZeroProximity::NearZero => 1.0,
+      crate::ZeroProximity::Nonzero => self,
+    })
+  }
 }
 
 fn positive_or_zero(radius: Option<PositiveF32>) -> Result<PositiveF32, Never> {

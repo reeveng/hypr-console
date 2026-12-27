@@ -332,12 +332,12 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
           &format!("no account on {} to own the desktop", going.host),
         ),
       }
-    },
-    split_rest => at_continued_continued_2(split_rest.0, going, split_rest.1, at),
+    }
+    split_rest => account_event(split_rest.0, going, split_rest.1, at),
   }
 }
 
-fn at_continued_continued_2(
+fn account_event(
   step: &Step,
   going: &Going,
   event: &Event<console_core_never::Never>,
@@ -352,7 +352,18 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
         ExitStatus::Failure(_) | ExitStatus::Interrupt => Ok(None),
       };
 
-      let (uid, home) = match account {
+      resolved_account(step, going, account)
+    }
+    split_rest => at_continued_continued_3(split_rest.0, going, split_rest.1, at),
+  }
+}
+
+fn resolved_account(
+  step: &Step,
+  going: &Going,
+  account: Option<(u32, std::path::PathBuf)>,
+) -> Result<Transition<Migrating, Effect<Never>>, Never> {
+  let (uid, home) = match account {
         Some(resolved) => resolved,
         None => {
           return stopped(
@@ -380,9 +391,6 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
           Effect::Run(runs),
         ],
       )
-    },
-    split_rest => at_continued_continued_3(split_rest.0, going, split_rest.1, at),
-  }
 }
 
 fn at_continued_continued_3(
@@ -473,11 +481,11 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
                  commit, not to a working tree",
       ),
     },
-    split_rest => at_continued_continued_5(split_rest.0, going, split_rest.1, at),
+    split_rest => browser_event(split_rest.0, going, split_rest.1, at),
   }
 }
 
-fn at_continued_continued_5(
+fn browser_event(
   step: &Step,
   going: &Going,
   event: &Event<console_core_never::Never>,
@@ -492,7 +500,14 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
           going.host
         ),
       ),
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => match going.how {
+      ExitStatus::Failure(_) | ExitStatus::Interrupt => before_migration(going),
+    },
+    split_rest => at_continued_continued_6(split_rest.0, going, split_rest.1, at),
+  }
+}
+
+fn before_migration(going: &Going) -> Result<Transition<Migrating, Effect<Never>>, Never> {
+  match going.how {
         How::Yes => {
           let Ok(said) = making_an_attic();
 
@@ -510,10 +525,7 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
             vec![Effect::Run(runs)],
           )
         }
-      },
-    },
-    split_rest => at_continued_continued_6(split_rest.0, going, split_rest.1, at),
-  }
+      }
 }
 
 fn at_continued_continued_6(
@@ -593,12 +605,12 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
           )
         }
       }
-    },
-    split_rest => at_continued_continued_9(split_rest.0, going, split_rest.1, at),
+    }
+    split_rest => migration_event(split_rest.0, going, split_rest.1, at),
   }
 }
 
-fn at_continued_continued_9(
+fn migration_event(
   step: &Step,
   going: &Going,
   event: &Event<console_core_never::Never>,
@@ -615,12 +627,23 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
           going,
           "a step of the migration would not go, and the machine is halfway",
         ),
-        (Some(_), _) | (None, _) => match rest.len() {
+        (Some(_), _) | (None, _) => continue_migration(rest, going),
+      }
+    }
+    split_rest => at_continued_continued_10(split_rest.0, going, split_rest.1, at),
+  }
+}
+
+fn continue_migration(
+  rest: Vec<Piece>,
+  going: &Going,
+) -> Result<Transition<Migrating, Effect<Never>>, Never> {
+  match rest.len() {
           1.. => {
             let Ok(said) = sending(&rest);
 
             Transition::new(
-              Migrating::At(Step::Walking(rest.clone()), going.clone()),
+              Migrating::At(Step::Walking(rest), going.clone()),
               said,
             )
           }
@@ -635,11 +658,7 @@ at: Migrating) -> Result<Transition<Migrating, Effect<console_core_never::Never>
               ],
             )
           }
-        },
-      }
-    },
-    split_rest => at_continued_continued_10(split_rest.0, going, split_rest.1, at),
-  }
+        }
 }
 
 fn at_continued_continued_10(

@@ -51,29 +51,14 @@ pub enum Error {
   Sending(PathBuf, std::io::Error),
 }
 
-fn held_fault(error: &Error, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-  match error {
-    Error::Writing(fault) => write!(to, "{fault}"),
-    Error::Removing(at, fault) => write!(to, "{}: removing it: {fault}", at.display()),
-    Error::Read(at, fault) => write!(to, "{}: reading it: {fault}", at.display()),
-    Error::Unbound(fault) => write!(to, "no socket to say it on: {fault}"),
-    Error::Sending(at, fault) => write!(to, "{}: {fault}", at.display()),
-    Error::Sessionless => write!(
-      to,
-      "XDG_RUNTIME_DIR: nothing says where this session keeps what it is holding"
-    ),
-    Error::Compositorless => write!(
-      to,
-      "HYPRLAND_INSTANCE_SIGNATURE: there is no compositor to listen to"
-    ),
-    Error::Query(fault) => write!(to, "{fault}"),
-    Error::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
-  }
-}
-
 impl fmt::Display for Error {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
+      Error::Writing(fault) => write!(to, "{fault}"),
+      Error::Removing(at, fault) => write!(to, "{}: removing it: {fault}", at.display()),
+      Error::Read(at, fault) => write!(to, "{}: reading it: {fault}", at.display()),
+      Error::Unbound(fault) => write!(to, "no socket to say it on: {fault}"),
+      Error::Sending(at, fault) => write!(to, "{}: {fault}", at.display()),
       Error::Sessionless => write!(
         to,
         "XDG_RUNTIME_DIR: nothing says where this session keeps what it is holding"
@@ -84,11 +69,6 @@ impl fmt::Display for Error {
       ),
       Error::Query(fault) => write!(to, "{fault}"),
       Error::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
-      Error::Writing(_)
-      | Error::Removing(_, _)
-      | Error::Read(_, _)
-      | Error::Unbound(_)
-      | Error::Sending(_, _) => held_fault(self, to),
     }
   }
 }

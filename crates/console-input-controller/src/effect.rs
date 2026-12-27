@@ -4,11 +4,8 @@
 //! of these. Nothing that thinks touches a device, which is why the arithmetic
 //! can be held still and asked the same question twice.
 //!
-//! [`Effect::Using`] is the odd one and is here rather than anywhere else for
-//! the same reason as the rest: which input someone is using is decided by
-//! what arrived, so it is decided where everything else is, and carrying it
-//! out -- saying so to `console-events` and writing the word down for the next
-//! session -- is the binary's, like starting a program is.
+//! Input notices record a change of device or a reconnection. The host publishes
+//! the active input for other processes and records how long a device was gone.
 
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
@@ -45,6 +42,11 @@ pub enum Effect {
   Dispatch(CompositorAction),
   Frame(Vec<Output>),
   Tell(console_onscreen::PadInput),
+  Input(InputNotice),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum InputNotice {
   Using(console_input_bindings::bound::Input),
   Reconnected(Reconnected),
 }
@@ -56,6 +58,14 @@ impl EffectDependencies for Effect {
       Self::Dispatch(_) => &[Service::Compositor],
       Self::Frame(_) => &[Service::Input],
       Self::Tell(_) => &[Service::Panels],
+      Self::Input(notice) => return notice.services(),
+    })
+  }
+}
+
+impl EffectDependencies for InputNotice {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
       Self::Using(_) => &[Service::Events, Service::FileSystem],
       Self::Reconnected(_) => &[Service::Console],
     })

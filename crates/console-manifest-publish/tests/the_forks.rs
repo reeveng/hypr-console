@@ -133,26 +133,23 @@ fn present(checkout: &Checkout, fork: &str) -> Result<(), Box<dyn Error>> {
     console_core_atomic_writes::filesystem::open_read_only(&at),
   );
 
-  match checkout {
-    Checkout::Published => match opened {
-      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        std::cmp::Ordering::Equal => Ok(()),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Box::new(fault)),
-      },
-      Ok(_) => Err(Box::from(format!(
-        "the published copy still carries {fork}"
-      ))),
-    },
-    Checkout::Private => {
-      let _file = opened.map_err(|fault| {
-        format!(
-          "FORKS names {fork}, but {} cannot be opened: {fault}",
-          at.display()
-        )
-      })?;
+  match (checkout, opened) {
+    (Checkout::Published, Err(fault)) => missing_fork(fault),
+    (Checkout::Published, Ok(_)) => Err(Box::from(format!(
+      "the published copy still carries {fork}"
+    ))),
+    (Checkout::Private, Ok(_)) => Ok(()),
+    (Checkout::Private, Err(fault)) => Err(Box::from(format!(
+      "FORKS names {fork}, but {} cannot be opened: {fault}",
+      at.display()
+    ))),
+  }
+}
 
-      Ok(())
-    }
+fn missing_fork(fault: std::io::Error) -> Result<(), Box<dyn Error>> {
+  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+    std::cmp::Ordering::Equal => Ok(()),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Box::new(fault)),
   }
 }
 
@@ -222,14 +219,25 @@ fn the_real_manifest_names_every_fork_in_a_form_the_exporter_recognises()
   )?;
   let checkout = checkout()?;
 
+  let published = exported_manifest(checkout, held)?;
+  let (files, elsewhere) = published
+    .split_once("[elsewhere]")
+    .ok_or("the exported manifest needs an [elsewhere] section")?;
+
+  check_exported_forks((files, elsewhere))
+}
+
+fn exported_manifest(
+  checkout: Checkout,
+  held: String,
+) -> Result<String, Box<dyn Error>> {
   let published = match checkout {
     Checkout::Published => held,
     Checkout::Private => {
       for fork in FORKS {
-        assert!(
-          held.lines().any(|line| line.trim() == fork),
-          "desktop.conf needs {fork} on a line of its own for the exporter"
-        );
+        let _declared = held.lines().find(|line| line.trim() == fork).ok_or_else(|| {
+          format!("desktop.conf needs {fork} on a line of its own for the exporter")
+        })?;
       }
 
       let Ok(written) = manifest(&held);
@@ -237,19 +245,22 @@ fn the_real_manifest_names_every_fork_in_a_form_the_exporter_recognises()
       written
     }
   };
-  let (files, elsewhere) = published
-    .split_once("[elsewhere]")
-    .ok_or("the exported manifest needs an [elsewhere] section")?;
+  Ok(published)
+}
 
+fn check_exported_forks((files, elsewhere): (&str, &str)) -> Result<(), Box<dyn Error>> {
   for fork in FORKS {
-    assert!(
-      !files.lines().any(|line| line.trim() == fork),
-      "the published manifest still has {fork} in [files]"
-    );
-    assert!(
-      elsewhere.contains(fork),
-      "the published manifest does not say where {fork} went"
-    );
+    let installed = files.lines().find(|line| line.trim() == fork);
+
+    match (installed, elsewhere.find(fork)) {
+      (Some(_), _) => {
+        return Err(Box::from(format!("the published manifest still has {fork} in [files]")));
+      }
+      (None, None) => {
+        return Err(Box::from(format!("the published manifest does not say where {fork} went")));
+      }
+      (None, Some(_)) => {}
+    }
   }
 
   Ok(())

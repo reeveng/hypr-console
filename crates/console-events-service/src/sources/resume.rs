@@ -36,6 +36,7 @@ enum Input {
   Connected,
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Sleep {
   type State = Self;
   type Input = ();
@@ -159,6 +160,7 @@ mod tests {
     assert_eq!(sleep.update(Input::Connected, &say), Ok(Round::Another));
 
     use SleepSignal::{Preparing, Resumed};
+
     for signal in [Resumed, Resumed, Preparing, Preparing, Resumed] {
       assert_eq!(sleep.update(Input::Sleep(signal), &say), Ok(Round::Another));
     }

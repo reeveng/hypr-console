@@ -12,11 +12,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-/// The original value when a range check fails.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OutsideRange<T>(pub T);
 
-/// Validate without clamping. The bounds determine whether each endpoint is accepted.
 pub fn checked_in<T: Copy + PartialOrd>(
   value: T,
   bounds: impl core::ops::RangeBounds<T>,
@@ -26,9 +24,11 @@ pub fn checked_in<T: Copy + PartialOrd>(
 
 mod constants;
 mod operations;
+mod percent;
 
 pub use constants::WithinLimits;
 pub use operations::*;
+pub use percent::{InvalidPercent, Percent, Portion};
 
 use console_core_application_programming_interface_compatibility::{NativeOffset, NativeSize};
 use core::num::NonZero;

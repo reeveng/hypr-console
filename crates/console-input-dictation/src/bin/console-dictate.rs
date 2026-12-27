@@ -50,7 +50,7 @@ use console_operating_system::program_runtime::commands::{COMMAND_BUDGET, captur
 use console_program_contract::background_job::{Pausable, Work};
 use console_program_lifetime::let_go;
 use console_response_times::{LocalTiming, Wait, Waiting};
-use console_operating_system_files::transactions::{EntryKind, entry_kind};
+use console_operating_system_files::transactions::EntryKind;
 use transcript::{Reply, Transcript};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,8 +103,13 @@ fn ensure_model() -> io::Result<()> {
   match present {
     Artifact::Ready => Ok(()),
     Artifact::Absent => {
-      queue::batch(&[Work::DictationModel, Work::DictationEngine])?;
-      queue::run_and_wait(&Work::DictationModel)
+      queue::batch(&[
+        Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel),
+        Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine),
+      ])?;
+      queue::run_and_wait(&Work::BuiltIn(
+        console_program_contract::background_job::BuiltInJob::DictationModel,
+      ))
     }
   }
 }
@@ -117,7 +122,9 @@ fn ensure_engine() -> io::Result<()> {
 
   match present {
     Artifact::Ready => Ok(()),
-    Artifact::Absent => queue::run_and_wait(&Work::DictationEngine),
+    Artifact::Absent => queue::run_and_wait(&Work::BuiltIn(
+      console_program_contract::background_job::BuiltInJob::DictationEngine,
+    )),
   }
 }
 
@@ -275,10 +282,11 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
   };
   let pid_2 =
     std::num::NonZeroI32::new(pid).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
-  let process = match console_operating_system::processes::observe_exit(pid_2) {
-    Ok(process) => process,
-    Err(fault) if console_operating_system::processes::process_gone(&fault) => return Ok(None),
-    Err(fault) => return Err(io::Error::from(fault)),
+  use console_operating_system::processes::{observe_exit, when_present};
+  let identified = when_present(observe_exit(pid_2))?;
+  let process = match identified {
+    Some(process) => process,
+    None => return Ok(None),
   };
 
   match note.split_whitespace().nth(2) {
@@ -576,7 +584,9 @@ fn engine() -> Result<PathBuf, Never> {
   }
 
   match console_program_lifetime::Effect::run(
-    &Pausable::Schedule(Work::DictationEngine),
+    &Pausable::Schedule(Work::BuiltIn(
+      console_program_contract::background_job::BuiltInJob::DictationEngine,
+    )),
     &mut BackgroundJobs,
   ) {
     Ok(()) => {}
@@ -596,12 +606,20 @@ enum Artifact {
 fn artifact(at: &Path) -> io::Result<Artifact> {
   let file = match open_path_descriptor(at).map_err(io::Error::from) {
     Ok(file) => file,
-    Err(fault) if fault.kind() == io::ErrorKind::NotFound => return Ok(Artifact::Absent),
-    Err(fault) => return Err(io::Error::from(fault)),
+    Err(fault) => match console_core_computer_concepts::Equality::from(
+      fault.kind() == io::ErrorKind::NotFound,
+    ) {
+      console_core_computer_concepts::Equality::Equal => return Ok(Artifact::Absent),
+      console_core_computer_concepts::Equality::Unequal => return Err(io::Error::from(fault)),
+    },
   };
-  let facts = descriptor_metadata(&file)?;
+  checked_artifact(at, &file)
+}
 
-  match entry_kind(facts.st_mode) {
+fn checked_artifact(at: &Path, file: &impl std::os::fd::AsFd) -> io::Result<Artifact> {
+  let facts = descriptor_metadata(file)?;
+
+  match EntryKind::from(facts.st_mode) {
     EntryKind::Regular => Ok(Artifact::Ready),
     EntryKind::Other => Err(io::Error::new(
       io::ErrorKind::InvalidData,
@@ -613,10 +631,14 @@ fn artifact(at: &Path) -> io::Result<Artifact> {
 fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))?;
 
-  let directory = std::fs::File::from(open_readable_directory(at)?);
+  let opened = open_readable_directory(at)?;
+  let directory = std::fs::File::from(opened);
 
-  match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::try_lock(), &directory) {
-    Ok(()) => Ok(Some(directory.into())),
+  match console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::try_lock(),
+    &directory,
+  ) {
+    Ok(()) => Ok(Some(OwnedFd::from(directory))),
     Err(std::fs::TryLockError::WouldBlock) => Ok(None),
     Err(fault) => Err(io::Error::from(fault)),
   }
@@ -920,7 +942,7 @@ mod tests {
 
   #[test]
   fn recorder_notes_accept_the_existing_format_and_refuse_a_reused_identity() -> io::Result<()> {
-    let pid = console_operating_system::processes::current_number();
+    let Ok(pid) = console_operating_system::processes::current_number();
     let process = console_operating_system::processes::observe_exit(pid)?;
     let named = descriptor_metadata(&process)?;
     let legacy = format!("{} 42", pid.get());

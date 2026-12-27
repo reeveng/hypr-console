@@ -481,7 +481,7 @@ impl Clipboard {
         }
       };
 
-      let mut watched = [WatchSource::new(&transfer.fd, Conditions::READABLE)];
+      let mut watched = [WatchSource::from((&transfer.fd, Conditions::READABLE))];
       let wake = descriptor_wait::wait(&mut watched, Some(remaining)).run(polling)?;
 
       match wake {
@@ -976,25 +976,25 @@ fn readiness(
   let Ok(count) = fixed_index(peers.len());
   let listener_flags = match count.cmp(&ipc::PEERS) {
     Ordering::Less => Conditions::READABLE,
-    Ordering::Greater | Ordering::Equal => Conditions::empty(),
+    Ordering::Greater | Ordering::Equal => Conditions::EMPTY,
   };
   let mut fds = vec![
-    WatchSource::new(connection, flags),
-    WatchSource::new(listener, listener_flags),
+    WatchSource::from((connection, flags)),
+    WatchSource::from((listener, listener_flags)),
   ];
 
   for peer in peers {
     let Ok((socket, interest)) = peer.socket();
-    fds.push(WatchSource::new(socket, interest));
+    fds.push(WatchSource::from((socket, interest)));
   }
 
   match &clipboard.incoming {
-    Some(incoming) => fds.push(WatchSource::new(&incoming.fd, Conditions::READABLE)),
+    Some(incoming) => fds.push(WatchSource::from((&incoming.fd, Conditions::READABLE))),
     None => {}
   }
 
   for outgoing in &clipboard.outgoing {
-    fds.push(WatchSource::new(&outgoing.fd, Conditions::WRITABLE));
+    fds.push(WatchSource::from((&outgoing.fd, Conditions::WRITABLE)));
   }
 
   let transfer = (clipboard.incoming.is_some() || !clipboard.outgoing.is_empty())
@@ -1035,7 +1035,7 @@ fn ready_fds(fds: &[WatchSource<'_>], peers: u64) -> io::Result<ReadyFds> {
       let peer = remainder
         .iter()
         .take(count)
-        .position(|fd| !fd.observed().is_empty())
+        .position(|fd| fd.observed != Conditions::EMPTY)
         .map(|native| {
           let Ok(at) = fixed_index(native);
 
@@ -1045,10 +1045,9 @@ fn ready_fds(fds: &[WatchSource<'_>], peers: u64) -> io::Result<ReadyFds> {
       Ok(ReadyFds {
         wayland: Readiness::from(
           wayland
-            .observed()
-            .intersects(Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED),
+            .observed & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED) != Conditions::EMPTY,
         ),
-        listener: Readiness::from(listener.observed().contains(Conditions::READABLE)),
+        listener: Readiness::from(listener.observed & Conditions::READABLE == Conditions::READABLE),
         peer,
       })
     }

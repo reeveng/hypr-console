@@ -2444,12 +2444,7 @@ mod tests {
   #[test]
   fn compute_tuple_deltas_invalid_outer_index_errors()
   -> Result<(), console_core_font_reading::ReadError> {
-    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
-    let varc = font.varc()?;
-    let multi_var_store = varc.multi_var_store()?;
-    let store = multi_var_store.ok_or(console_core_font_reading::ReadError::MalformedData(
-      "missing glyph fixture data",
-    ))?;
+    let store = fixture_store()?;
     let regions = store.region_list()?;
     let Ok(mut cache) = ScalarCache::new({
       let Ok(region_count) = regions.region_count();
@@ -2477,6 +2472,15 @@ mod tests {
       }
       Ok(()) => Err(ReadError::MalformedData("expected invalid outer index")),
     }
+  }
+
+  fn fixture_store() -> Result<MultiItemVariationStore<'static>, ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
+    let varc = font.varc()?;
+    let multi_var_store = varc.multi_var_store()?;
+    multi_var_store.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing glyph fixture data",
+    ))
   }
 
   fn tuple_len_from_decoded(
@@ -2959,15 +2963,21 @@ mod tests {
       let component_2 = component?;
       let compared = compare_one_transformed_component(env, &component_2)?;
 
-      match compared {
-        Flag::Set => *tested = tested.wrapping_add(1),
-        Flag::Clear => {}
-      }
+      let Ok(()) = count_comparison(tested, compared);
 
       match Minimum::from(*tested >= 32) {
         Minimum::Reached => return Ok(()),
         Minimum::NotReached => {}
       }
+    }
+
+    Ok(())
+  }
+
+  fn count_comparison(tested: &mut u64, compared: Flag) -> Result<(), Never> {
+    match compared {
+      Flag::Set => *tested = tested.wrapping_add(1),
+      Flag::Clear => {}
     }
 
     Ok(())
@@ -2980,12 +2990,7 @@ mod tests {
   ) -> Result<(), DrawError> {
     for gid16 in coverage.iter() {
       let gid = GlyphId::from(gid16);
-      let index = coverage
-        .get(gid)
-        .ok_or(ReadError::MalformedData("missing fixture entry"))?;
-      let Ok(coverage_index) = console_core_number_conversion::wrapped::<_, u64>(index);
-      let glyph = env.outlines.varc.glyph(coverage_index)?;
-      compare_glyph_components(env, &glyph, tested)?;
+      compare_covered_glyph(env, coverage, gid, tested)?;
 
       match Minimum::from(*tested >= 32) {
         Minimum::Reached => return Ok(()),
@@ -2994,6 +2999,28 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  fn compare_covered_glyph(
+    env: ReferencePathEnv<'_>,
+    coverage: &console_core_font_reading::tables::layout::CoverageTable<'_>,
+    gid: GlyphId,
+    tested: &mut u64,
+  ) -> Result<(), DrawError> {
+    let coverage_index = covered_index(coverage, gid)?;
+    let glyph = env.outlines.varc.glyph(coverage_index)?;
+    compare_glyph_components(env, &glyph, tested)
+  }
+
+  fn covered_index(
+    coverage: &console_core_font_reading::tables::layout::CoverageTable<'_>,
+    gid: GlyphId,
+  ) -> Result<u64, DrawError> {
+    let index = coverage
+      .get(gid)
+      .ok_or(ReadError::MalformedData("missing fixture entry"))?;
+    let Ok(coverage_index) = console_core_number_conversion::wrapped::<_, u64>(index);
+    Ok(coverage_index)
   }
 
   #[test]

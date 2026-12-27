@@ -6,20 +6,20 @@ use core::marker::PhantomData;
 
 use crate::{EffectDependencies, Machine, Never, Queue, Service};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Publish {
   Each,
   Latest,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Policy {
   pub publish: Publish,
   pub reading: &'static [Service],
   pub publishing: &'static [Service],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {
   Idle,
   Reading,
@@ -27,13 +27,12 @@ enum Phase {
   Stopped,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct State {
   policy: Policy,
   phase: Phase,
 }
 
-/// Whether the driver still owes a completion, including a coalesced follow-up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
   Idle,
@@ -51,7 +50,7 @@ impl State {
   }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request<T> {
   Refresh,
   Completed(T),
@@ -75,6 +74,7 @@ impl<T> EffectDependencies for Effect<T> {
 
 pub struct Refresh<T>(PhantomData<fn() -> T>);
 
+#[doc = "Reject unknown services."]
 impl<T> Machine for Refresh<T> {
   type Input = Policy;
   type State = State;

@@ -65,6 +65,13 @@ impl From<Fault> for Error {
   }
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit066_no_heap_after_init",
+  expect(
+    explicit066_no_heap_after_init,
+    reason = "Store labels are owned by the generation prepared before the session starts."
+  )
+)]
 fn add(
   software: &mut console_kernel::software::Store<Content>,
   label: &str,
@@ -94,22 +101,54 @@ fn admit(
   let Ok(client) = executable(client_image.to_vec());
   let path = add(&mut software, "storage", server)?;
   let editor = add(&mut software, "editor", client)?;
-  let root = add(
-    &mut software,
+  let root = session_root(&mut software, &path, &editor)?;
+  let files = documents(record)?;
+  start_generation(software, files, root, path, editor)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit066_no_heap_after_init",
+  expect(
+    explicit066_no_heap_after_init,
+    reason = "The empty root object is created during generation assembly before either program starts."
+  )
+)]
+fn session_root(
+  software: &mut console_kernel::software::Store<Content>,
+  path: &StorePath,
+  editor: &StorePath,
+) -> Result<StorePath, Fault> {
+  add(
+    software,
     "session",
     Object {
       kind: Kind::Data,
       references: [path.clone(), editor.clone()].into_iter().collect(),
       content: Vec::new(),
     },
-  )?;
-  let files = documents(record)?;
+  )
+}
+
+fn start_generation(
+  software: console_kernel::software::Store<Content>,
+  files: Files<Content>,
+  root: StorePath,
+  path: StorePath,
+  editor: StorePath,
+) -> Result<(Session<Content>, StorePath, StorePath), Fault> {
   let Ok(mut programs) = Session::open(software, files);
   programs.install(GENERATION, root)?;
   admit_programs(&mut programs, &path, &editor)?;
   Ok((programs, path, editor))
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit066_no_heap_after_init",
+  expect(
+    explicit066_no_heap_after_init,
+    reason = "Initial paths and file contents are owned by the file store before the session begins serving requests."
+  )
+)]
 fn documents(record: [u8; 16]) -> Result<Files<Content>, Fault> {
   let Ok(empty) = Files::new(Content);
   empty

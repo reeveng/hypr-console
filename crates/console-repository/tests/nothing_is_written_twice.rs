@@ -2027,7 +2027,11 @@ fn similar_pairs() -> Result<Vec<Pair>, Never> {
     for run in prefix {
       let holders = holding.entry(run).or_default();
 
-      for (_, former) in holders.iter().reject(|(earlier, _)| !met.insert(*earlier)) {
+      let unique = holders.iter().scan(&mut met, |seen, (earlier, former)| {
+        Some(seen.insert(*earlier).then_some(former))
+      });
+
+      for former in unique.flatten() {
         let Ok(pair) = compare(former, function);
         alike.extend(pair);
       }

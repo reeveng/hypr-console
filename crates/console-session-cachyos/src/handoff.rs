@@ -90,6 +90,7 @@ impl fmt::Display for HandoffError {
 
 impl std::error::Error for HandoffError {}
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Handoff {
   type Input = ();
   type State = State;

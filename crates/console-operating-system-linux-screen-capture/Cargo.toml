@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Capture the desktop through the installed Linux compositor."
 
+[package.metadata.console]
+host-services = ["FileSystem"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-atomic-writes.workspace = true
 console-core-effect.workspace = true

@@ -223,8 +223,18 @@ fn run<B: bar::GreeterBar>(
       from_window,
     };
 
-    let greeted = iterate((running, host), |(current, services)| {
-      let Ok(step) = advance(current, worn, stdin.as_fd(), services);
+    drive(running, host, worn, stdin.as_fd())
+  }
+}
+
+fn drive(
+  running: Running<'_>,
+  host: &mut Host<impl bar::GreeterBar>,
+  worn: Worn<'_>,
+  stdin: BorrowedFd<'_>,
+) -> Result<(), GreeterError> {
+  let greeted = iterate((running, host), |(current, services)| {
+      let Ok(step) = advance(current, worn, stdin, services);
       Ok(match step {
         Step::Again(next) => Step::Again((next, services)),
         Step::Halt(outcome) => Step::Halt(outcome),
@@ -235,7 +245,6 @@ fn run<B: bar::GreeterBar>(
       Ok(outcome) => outcome,
       Err(Endless) => Ok(()),
     }
-  }
 }
 
 fn advance<'a>(

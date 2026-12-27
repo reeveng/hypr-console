@@ -40,6 +40,10 @@ categories = [
 license = "AGPL-3.0-only"
 repository = "https://github.com/imazen/rav1d-safe"
 
+[package.metadata.console]
+host-services = ["Console"]
+test-host-services = ["Configuration", "Scheduler"]
+
 [features]
 bitdepth_16 = []
 bitdepth_8 = []

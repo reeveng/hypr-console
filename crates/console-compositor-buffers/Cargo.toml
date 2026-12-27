@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Read Wayland shared-memory buffers."
 
+[package.metadata.console]
+host-services = ["FileSystem"]
+
 [dependencies]
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true

@@ -280,8 +280,10 @@ flowchart LR
     console_operating_system_linux_mounts --> console_operating_system_linux_descriptor_polling
     console_operating_system_linux_mounts --> console_operating_system_linux_interprocess_communication
     console_operating_system_linux_notifications --> console_program_contract
+    console_operating_system_linux_process_supervision --> console_operating_system_descriptors
     console_operating_system_linux_process_supervision --> console_operating_system_files
     console_operating_system_linux_process_supervision --> console_operating_system_linux_interprocess_communication
+    console_operating_system_linux_process_supervision --> console_operating_system_linux_processes
     console_operating_system_linux_process_supervision --> console_program_lifetime
     console_operating_system_linux_processor_budget --> console_operating_system_processor_budget
     console_operating_system_linux_processor_budget --> console_operating_system_unix

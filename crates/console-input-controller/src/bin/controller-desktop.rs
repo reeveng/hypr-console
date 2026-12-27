@@ -615,18 +615,18 @@ fn watched<'turn>(
   shortcuts: Option<&'turn console_compositor::native::ShortcutFeed>,
   devices: &'turn BTreeMap<String, Device>,
 ) -> Result<Vec<WatchSource<'turn>>, Never> {
-  let mut watch = vec![WatchSource::new(&listening.rung, Conditions::READABLE)];
-  watch.extend(shortcuts.map(|feed| WatchSource::new(feed, Conditions::READABLE)));
+  let mut watch = vec![WatchSource::from((&listening.rung, Conditions::READABLE))];
+  watch.extend(shortcuts.map(|feed| WatchSource::from((feed, Conditions::READABLE))));
   watch.extend(
     listening
       .plugging
       .iter()
-      .map(|plugging| WatchSource::new(plugging, Conditions::READABLE)),
+      .map(|plugging| WatchSource::from((plugging, Conditions::READABLE))),
   );
   watch.extend(
     devices
       .values()
-      .map(|device| WatchSource::new(device, Conditions::READABLE)),
+      .map(|device| WatchSource::from((device, Conditions::READABLE))),
   );
 
   Ok(watch)
@@ -834,8 +834,8 @@ fn noted_effect(
 
       Ok(Decided::ToStart)
     }
-    effect::Effect::Reconnected(_) => Ok(what_for),
-    effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Using(_) => {
+    effect::Effect::Input(effect::InputNotice::Reconnected(_)) => Ok(what_for),
+    effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Input(effect::InputNotice::Using(_)) => {
       felt(what_for)
     }
   }
@@ -1114,10 +1114,19 @@ impl Bound {
       FileLook::Unchanged => return Ok(()),
       FileLook::Read(at) => at,
     };
-    let said = said_file(&at, host)?;
+    self.read_jobs(turning, host, &at)
+  }
+
+  fn read_jobs(
+    &mut self,
+    turning: &mut Turning,
+    host: &mut impl Host,
+    at: &Path,
+  ) -> Result<(), Unscrolled> {
+    let said = said_file(at, host)?;
 
     match console_input_bindings::moved::Tasks::read(&said) {
-      Ok(jobs) => self.took_jobs(turning, host, &at, jobs),
+      Ok(jobs) => self.took_jobs(turning, host, at, jobs),
       Err(fault) => {
         eprintln!("controller-desktop: {}: {fault}", at.display());
 
@@ -1613,6 +1622,7 @@ fn say_what_changed(holding: &mut Vec<(From, String)>, turning: &Turning) -> Res
   let Ok(now) = turning.open_devices();
   let was: BTreeSet<&str> = holding.iter().map(|(_, at)| at.as_str()).collect();
   let is: BTreeSet<&str> = now.iter().map(|(_, at)| at.as_str()).collect();
+
   for (which, path) in now.iter().reject(|(_, path)| was.contains(path.as_str())) {
     let Ok(name) = which.said();
     eprintln!("controller-desktop: reading the {name} at {path}");
@@ -1668,12 +1678,12 @@ fn perform(
       Ok(None)
     }
     effect::Effect::Tell(said) => performed_tell(*said),
-    effect::Effect::Using(on) => {
+    effect::Effect::Input(effect::InputNotice::Using(on)) => {
       let Ok(()) = saying.using(*on);
 
       Ok(None)
     }
-    effect::Effect::Reconnected(back) => {
+    effect::Effect::Input(effect::InputNotice::Reconnected(back)) => {
       let Ok(()) = reconnected(*back);
 
       Ok(None)

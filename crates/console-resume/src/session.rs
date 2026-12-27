@@ -1083,7 +1083,7 @@ fn toggle_filling(real: &Window, compositor: &mut impl Connection) -> Result<(),
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
-        change: WindowChange::ToggleFullscreen(mode),
+        change: WindowChange::Toggle(console_compositor::WindowToggle::Fullscreen(mode)),
       },
       about: "filling the screen",
     },
@@ -1142,7 +1142,7 @@ fn adjust(
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
-        change: WindowChange::ToggleFloating,
+        change: WindowChange::Toggle(console_compositor::WindowToggle::Floating),
       },
       about: "floating the way it was",
     },
@@ -1154,7 +1154,7 @@ fn adjust(
     Dispatch {
       operation: Operation::ChangeWindow {
         address: &real.address,
-        change: WindowChange::TogglePinned,
+        change: WindowChange::Toggle(console_compositor::WindowToggle::Pinned),
       },
       about: "pinned the way it was",
     },

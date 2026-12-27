@@ -1,6 +1,7 @@
 //! X11 policy adapter. The Wayland thread owns layout, focus and placement.
 //! This worker owns the X connection and all requests that need a round trip.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_iteration::reject::*;
 use super::{Close, Instruction, Observation, Target, channel::Channel};
 use console_compositor_core::{WindowMode, WindowState, window::Identity};
@@ -98,18 +99,18 @@ impl Manager {
   fn wait(&self) -> Result<Step<(), ()>> {
     self.connection.flush()?;
     let mut fds = [self.connection.stream().as_fd(), self.channel.wake.as_fd()]
-      .map(|fd| WatchSource::borrowed(fd, Conditions::READABLE));
+      .map(|fd| WatchSource::from((fd, Conditions::READABLE)));
 
-    match wait_sources(&mut fds, None) {
+    match classify_io(wait_sources(&mut fds, None)) {
       Ok(_) => {}
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(Step::Again(())),
-      Err(fault) => return Err(Box::new(fault)),
+      Err((IoCondition::Interrupted, _interrupted)) => return Ok(Step::Again(())),
+      Err((_condition, fault)) => return Err(Box::new(fault)),
     }
 
     Ok(
       match Equality::from(fds.iter().any(|fd| {
-        fd.observed().intersects(Conditions::CLOSED | Conditions::FAILED)
-          && !fd.observed().contains(Conditions::READABLE)
+        fd.observed & (Conditions::CLOSED | Conditions::FAILED) != Conditions::EMPTY
+          && fd.observed & Conditions::READABLE != Conditions::READABLE
       })) {
         Equality::Equal => Step::Halt(()),
         Equality::Unequal => Step::Again(()),

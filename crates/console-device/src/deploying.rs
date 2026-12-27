@@ -605,44 +605,32 @@ fn at_continued_5(
           ))],
         ),
       }
-    },
-    split_rest => at_continued_6(split_rest.0, going, split_rest.1),
+    }
+    split_rest => room_event(split_rest.0, going, split_rest.1),
   }
 }
 
-fn at_continued_6(
+fn room_event(
   step: Step,
   going: &Going,
   event: &Event<DeployingEvent>,
 ) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
   match (step, event) {
     (Step::Room, Event::Replied(answer)) => {
-      let Ok(ready) = gate(&going.tree);
-      let onward = |going_5: &Going, first: Vec<Effect<DeployingEffect>>| {
-        let mut effects = first;
+      room_checked(step, going, &answer.status)
+    },
+    split_rest => at_continued_7(split_rest.0, going, split_rest.1),
+  }
+}
 
-        match going_5.tests {
-          Tests::Run => {
-            effects.push(Effect::Print(
-              "\n== everything that must hold, before anything is sent".to_string(),
-            ));
-            effects.push(Effect::Stream(ready.clone()));
-
-            Transition::new(Deploying::At(Step::Ready, going_5.clone()), effects)
-          }
-          Tests::Skipped => {
-            effects.push(Effect::Print(
-              "\n== nothing is tested: --untested sends this tree as it is".to_string(),
-            ));
-
-            fetched(going_5, effects)
-          }
-        }
-      };
-
-      match answer.status {
-        ExitStatus::Success => onward(going, Vec::new()),
-        ExitStatus::Failure(Some(NOT_ASKED)) => onward(
+fn room_checked(
+  step: Step,
+  going: &Going,
+  status: &ExitStatus,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match status {
+        ExitStatus::Success => schedule_tests(going, Vec::new()),
+        ExitStatus::Failure(Some(NOT_ASKED)) => schedule_tests(
           going,
           vec![Effect::Print(
             "  the engine on the device is older than this checkout and does not know \
@@ -659,8 +647,28 @@ fn at_continued_6(
           stopped_at(step, going, "the device would not say how much room it has")
         }
       }
-    },
-    split_rest => at_continued_7(split_rest.0, going, split_rest.1),
+}
+
+fn schedule_tests(going: &Going, mut effects: Vec<Effect<DeployingEffect>>) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+
+
+        match going.tests {
+          Tests::Run => {
+            effects.push(Effect::Print(
+              "\n== everything that must hold, before anything is sent".to_string(),
+            ));
+            let Ok(ready) = gate(&going.tree);
+            effects.push(Effect::Stream(ready));
+
+            Transition::new(Deploying::At(Step::Ready, going.clone()), effects)
+          }
+          Tests::Skipped => {
+            effects.push(Effect::Print(
+              "\n== nothing is tested: --untested sends this tree as it is".to_string(),
+            ));
+
+      fetched(going, effects)
+    }
   }
 }
 

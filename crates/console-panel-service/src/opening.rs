@@ -64,6 +64,7 @@ impl EffectDependencies for Work {
 
 pub(super) struct Opening;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Opening {
   type Input = Option<Owner>;
   type State = State;

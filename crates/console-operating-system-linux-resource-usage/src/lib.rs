@@ -108,7 +108,7 @@
 #![forbid(unsafe_code)]
 
 use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
 use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -299,38 +299,33 @@ fn kernel_word(at: &Path) -> Result<Option<String>, Never> {
   )
 }
 
+fn backlight_count(at: &Path) -> Result<Option<u64>, Never> {
+  let Ok(word) = kernel_word(at);
+
+  Ok(match word.map(|text| text.parse::<u64>()) {
+    Some(Ok(count)) => Some(count),
+    Some(Err(_not_a_count)) => None,
+    None => None,
+  })
+}
+
 fn brightness() -> Result<Option<u32>, Never> {
   let devices = match LocalFiles::run(filesystem::read_directory("/sys/class/backlight")) {
     Ok(devices) => devices,
     Err(_unavailable) => return Ok(None),
   };
 
-  for device in devices.flatten() {
+  Ok(devices.flatten().find_map(|device| {
     let Ok(resolved) = kernel_device(&device.path());
-    let at = match resolved {
-      Some(at) => at,
-      None => continue,
-    };
-    let Ok(actual) = number(&at.join("actual_brightness"));
-    let Ok(maximum) = number(&at.join("max_brightness"));
-
-    match (actual, maximum) {
-      (Some(level), Some(limit)) => match limit.partial_cmp(&NONE) {
-        Some(std::cmp::Ordering::Greater) => {
-          let Ok(rounded) = console_core_number_conversion::toward_zero_i32(
-            (level / limit * 100.0).clamp(0.0, 100.0).round(),
-          );
-          let Ok(percent) = fitted::<_, u32>(rounded);
-
-          return Ok(Some(percent));
-        }
-        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) | None => {}
-      },
-      _ => {}
-    }
-  }
-
-  Ok(None)
+    let at = resolved?;
+    let Ok(actual) = backlight_count(&at.join("actual_brightness"));
+    let Ok(maximum) = backlight_count(&at.join("max_brightness"));
+    let (used, total) = actual.zip(maximum)?;
+    let Ok(reading) = Percent::ratio(Portion { used, total });
+    let percent = reading?;
+    let Ok(value) = percent.get();
+    Some(u32::from(value))
+  }))
 }
 
 fn up() -> Result<Option<f64>, Never> {
@@ -696,20 +691,12 @@ fn power_reading(
   refresh_millihertz: Option<u32>,
 ) -> Result<Moment, Never> {
   let Ok(uptime) = up();
-  let Ok(awake) = LocalTiming.monotonic();
-  let Ok(boot_elapsed) = LocalTiming.since_boot();
-  let Ok(sleep) = match (awake, boot_elapsed) {
-    (Some(monotonic), Some(boottime)) => Ok(match boottime.checked_sub(monotonic) {
-      Some(elapsed) => elapsed.as_secs_f64(),
-      None => 0.0,
-    }),
-    _ => slept(),
-  };
+  let Ok((sleep, monotonic_ns)) = sleep_duration();
   let Ok(gpu) = gpu();
   let Ok(battery) = LocalBattery::run(first_system_battery());
-  let at_device = match battery {
-    Some(device) => kernel_device(&device)?,
-    None => None,
+  let Ok(at_device) = match battery {
+    Some(device) => kernel_device(&device),
+    None => Ok(None),
   };
   let (energy, draw, full, design) = match at_device {
     Some(device) => {
@@ -728,14 +715,7 @@ fn power_reading(
     None => (None, None, None, None),
   };
   let Ok(charged) = LocalBattery::run(charge());
-  let Ok(source) = LocalBattery::run(power_source());
-  let supply = match (sample, source) {
-    (Sample::Unplugged, _) => Supply::Battery,
-    (Sample::PluggedIn, _) => Supply::Mains,
-    (_, PowerSource::PluggedIn) => Supply::Mains,
-    (_, PowerSource::WithoutBattery) => Supply::WithoutBattery,
-    (_, PowerSource::OnBattery) => Supply::Battery,
-  };
+  let Ok(supply) = supply_for(sample);
   let Ok(profile) = kernel_word(Path::new("/sys/firmware/acpi/platform_profile"));
   let Ok(boot) = kernel_word(Path::new("/proc/sys/kernel/random/boot_id"));
   let Ok(build) = LocalTiming::run(console_response_times::observation::build());
@@ -744,7 +724,7 @@ fn power_reading(
   Ok(Moment {
     at,
     up: uptime.map(Seconds),
-    slept: Seconds(sleep),
+    slept: sleep,
     energy,
     draw,
     gpu,
@@ -759,17 +739,44 @@ fn power_reading(
       refresh_millihertz,
       boot,
       build,
-      monotonic_ns: awake.map(|time| {
-        let Ok(nanoseconds) = fitted::<_, u64>(time.as_nanos());
-
-        nanoseconds
-      }),
+      monotonic_ns,
     },
     busy: Vec::new(),
     held: Vec::new(),
     restarts: Vec::new(),
     crashes: Vec::new(),
   })
+}
+
+fn sleep_duration() -> Result<(Seconds, Option<u64>), Never> {
+  let Ok(awake) = LocalTiming.monotonic();
+  let Ok(boot_elapsed) = LocalTiming.since_boot();
+  let Ok(sleep) = match (awake, boot_elapsed) {
+    (Some(monotonic), Some(boottime)) => Ok(match boottime.checked_sub(monotonic) {
+      Some(elapsed) => elapsed.as_secs_f64(),
+      None => 0.0,
+    }),
+    _ => slept(),
+  };
+  let monotonic_ns = awake.map(|time| {
+    let Ok(nanoseconds) = fitted::<_, u64>(time.as_nanos());
+
+    nanoseconds
+  });
+
+  Ok((Seconds(sleep), monotonic_ns))
+}
+
+fn supply_for(sample: Sample) -> Result<Supply, Never> {
+  let Ok(source) = LocalBattery::run(power_source());
+  let supply = match (sample, source) {
+    (Sample::Unplugged, _) => Supply::Battery,
+    (Sample::PluggedIn, _) => Supply::Mains,
+    (_, PowerSource::PluggedIn) => Supply::Mains,
+    (_, PowerSource::WithoutBattery) => Supply::WithoutBattery,
+    (_, PowerSource::OnBattery) => Supply::Battery,
+  };
+  Ok(supply)
 }
 
 #[must_use = "sample and append with one resource service"]

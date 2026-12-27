@@ -48,7 +48,7 @@ impl fmt::Display for InvalidLaunch {
 
 impl Launch {
   fn live(&self) -> Result<Equality, Never> {
-    let mut watch = [WatchSource::new(&self.process, Conditions::READABLE)];
+    let mut watch = [WatchSource::from((&self.process, Conditions::READABLE))];
 
     Ok(Equality::from(matches!(
       wait_sources(

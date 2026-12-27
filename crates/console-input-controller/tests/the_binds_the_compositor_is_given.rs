@@ -290,7 +290,7 @@ fn tile_binds(
     vec![
       (
         swap,
-        "window.swap({ direction = 'down' })",
+        "window.swap({ direction = 'up' })",
         RepeatMode::Once,
       ),
       (
@@ -318,12 +318,14 @@ fn tile_binds(
 fn tile_binds_rest(
   every: &[KeyBinding],
 ) -> Result<Vec<(&KeyBinding, &'static str, RepeatMode)>, Failure> {
+  let down = on(every, &["super", "shift"], "k")?;
   let below_left = on(every, &["super", "shift"], "n")?;
   let below_right = on(every, &["super", "shift"], "m")?;
   let root = on(every, &["super", "shift"], "backspace")?;
   let split = on(every, &["super", "shift"], "enter")?;
 
   Ok(vec![
+    (down, "window.swap({ direction = 'down' })", RepeatMode::Once),
     (
       below_left,
       "console-compositor tile-place left below",
@@ -465,7 +467,7 @@ fn the_windows_are_reached_on_the_arrows_and_on_hjkl() -> Result<(), Failure> {
 }
 
 #[test]
-fn shifted_arrows_carry_windows_and_shifted_letters_swap_tiles() -> Result<(), Failure> {
+fn shifted_arrows_carry_windows_and_shifted_letters_move_one_column() -> Result<(), Failure> {
   use console_compositor::{Action, Carrying, WorkspaceTarget};
 
   let Ok(every) = unmoved();
@@ -485,7 +487,7 @@ fn shifted_arrows_carry_windows_and_shifted_letters_swap_tiles() -> Result<(), F
     assert!(
       swap
         .to_string()
-        .contains(&format!("window.swap({{ direction = '{direction}' }})"))
+        .contains(&format!("console-compositor tile-place {direction} beside"))
     );
   }
 

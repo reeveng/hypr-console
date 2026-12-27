@@ -23,11 +23,19 @@ pub mod events;
 pub mod frame_mappings;
 
 #[cfg(feature = "native-session")]
-pub use console_kernel_files as files;
+pub mod files {
+  pub use console_kernel_files::*;
+}
+
 #[cfg(feature = "native-session")]
-pub use console_kernel_programs as programs;
+pub mod programs {
+  pub use console_kernel_programs::*;
+}
+
 #[cfg(feature = "native-session")]
-pub use console_kernel_software as software;
+pub mod software {
+  pub use console_kernel_software::*;
+}
 
 pub mod handles {
   pub use console_kernel_handles::*;

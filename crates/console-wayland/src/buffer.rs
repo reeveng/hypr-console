@@ -389,7 +389,11 @@ mod tests {
 
     for shared in [&original, &retained, &reopened] {
       let Ok(fd) = shared.descriptor();
-      assert!(console_operating_system_descriptors::memory::writable_fixed_size(fd)?);
+      let protection = console_operating_system_descriptors::memory::protection(fd)?;
+      assert_eq!(
+        protection,
+        console_operating_system_descriptors::memory::Protection::WritableFixedSize
+      );
     }
 
     let mut pixels = [0; 4];

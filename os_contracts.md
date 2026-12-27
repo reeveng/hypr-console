@@ -128,6 +128,37 @@ Use `run(&mut ())` once the graph supplies every requirement.
   `then` to hide that provider or `provide_merge` to expose both services.
   This path pays for shared ownership, futures and scheduling.
 
+Declare a group of portable roles with
+[`service_bundle!`](crates/console-core-effect/src/portable/bundle.rs).
+Each field names its role and provider type. The macro generates the struct
+and the corresponding `Provides` implementations. The operation declares
+which roles it uses. Two fields may supply different instances of one type.
+
+To bound a portable operation, wrap its provider in
+[`Metered`](crates/console-core-effect/src/budget.rs). Wrap individual calls
+with `budget::call`, or use `budget::copying` to reserve one call and one
+input copy. A refusal starts no work. A failed attempt uses its reservation.
+This measures the operations and buffers explicitly charged at the boundary.
+
+For owned commands and background jobs, supply
+[`message_storage::Budgeted`](crates/console-program-contract/src/message_storage.rs).
+It counts successful requests for nonempty buffers and their requested
+bytes, including list slots and UTF-8 data. These are cumulative limits.
+Allocator overhead and copies made by other providers are outside the count.
+
+Use [`Limit::Budget`](crates/console-program-runtime/src/execution.rs) to
+bound turns, offered effects and pending wakes. A batch that would exceed
+the effect limit fails before dispatch. The absolute deadline uses the
+platform's elapsed clock, so a simulation can test timeouts deterministically.
+Checking is cooperative. A blocking provider must enforce its own timeouts.
+
+A hosted recipe can run repeatedly. Each `fork_scoped` execution creates
+a fresh handle. Within `Effect::with_scoped_driver`, call
+`driver.join(child).await` to propagate its exit or
+`driver.await_exit(child).await` to inspect it. Both consume the handle.
+Use `work.fork_join()` for an immediately joined child. The scope still
+owns shutdown and cleanup if a handle is dropped.
+
 Keep the graph at the lifetime of the program or device session. Reuse its
 borrowed services inside the event loop. Pure transitions and inner compute
 loops can remain ordinary functions.

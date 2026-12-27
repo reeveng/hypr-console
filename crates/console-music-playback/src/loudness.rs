@@ -345,6 +345,13 @@ fn cached(record: &str, stamp: &Revision) -> Result<Option<Measurement>, Never> 
     Some(first) => first,
     None => return Ok(None),
   };
+  read_measurement(first, lines)
+}
+
+fn read_measurement(
+  first: &str,
+  lines: std::str::Lines<'_>,
+) -> Result<Option<Measurement>, Never> {
   let Ok(parsed) = cached_levels(first);
   let (lufs, peak_dbtp) = match parsed {
     Some(levels) => levels,
@@ -402,6 +409,13 @@ fn remember_moment(line: &str, moments: &mut BTreeMap<i32, u32>) -> Result<Momen
     None => return Ok(MomentKept::No),
   };
 
+  remember_bucket((bucket, samples), moments)
+}
+
+fn remember_bucket(
+  (bucket, samples): (&str, &str),
+  moments: &mut BTreeMap<i32, u32>,
+) -> Result<MomentKept, Never> {
   Ok(match (bucket.parse::<i32>(), samples.parse::<u32>()) {
     (Ok(bin @ MIN_MOMENT..=MAX_MOMENT), Ok(count)) => {
       let _previous = moments.insert(bin, count);

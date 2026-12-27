@@ -57,6 +57,7 @@ pub(super) enum Report {
 
 pub(super) struct Notice;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Notice {
   type Input = ();
   type State = State;

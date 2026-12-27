@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 use console_application_settings_controls::Linux;
 use console_application_settings_status_bar::StatusBar;
-use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
+use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_never::Never;
 use console_core_words::Words;
 use console_panel_user_interface::settings::SettingsTab;
@@ -94,45 +94,68 @@ fn main() -> ExitCode {
 }
 
 fn request(words: &[String]) -> Result<Request, ValidationError> {
-  let line = read_with::<Asked, String>(&COMMAND, words)?;
-  let asked = line.require_subcommand()?;
-  let Ok(operands) = line.operands();
+  console_core_arguments::parse_request(&COMMAND, words, REQUESTS)
+}
 
-  match asked {
-    Asked::Get => line.exactly([]).map(|[]| Request::Get),
-    Asked::Place => {
-      let [value] = line.exactly(["EDGE"])?;
+const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
+  (Asked::Get, |line| line.exactly([]).map(|[]| Request::Get)),
+  (Asked::Place, |line| {
+    let [value] = line.exactly(["EDGE"])?;
 
       line
         .validate(word(Operand("EDGE"), value, Placement::from_word))
         .map(Request::Place)
-    }
-    Asked::Thickness => {
-      let [value] = line.exactly(["SIZE"])?;
+    }),
+  (Asked::Thickness, |line| {
+    let [value] = line.exactly(["SIZE"])?;
 
       line
         .validate(word(Operand("SIZE"), value, Thickness::from_word))
         .map(Request::Thickness)
-    }
-    Asked::Battery => {
-      let [value] = line.exactly(["STYLE"])?;
+    }),
+  (Asked::Battery, |line| {
+    let [value] = line.exactly(["STYLE"])?;
 
       line
         .validate(word(Operand("STYLE"), value, BatteryDisplay::from_word))
         .map(Request::Battery)
-    }
-    Asked::Item => line.validate(widget_request(operands, "ITEM", |operand, name| {
+    }),
+  (Asked::Item, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(widget_request(operands, "ITEM", |operand, name| {
       word(operand, name, Item::from_word).map(Widget::BuiltIn)
-    })),
-    Asked::Settings => line.validate(widget_request(operands, "NAME", |operand, name| {
+    }))
+  }),
+  (Asked::Settings, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(widget_request(operands, "NAME", |operand, name| {
       word(operand, name, SettingsTab::from_word).map(Widget::Settings)
-    })),
-    Asked::Resource => line.validate(widget_request(operands, "METER", |operand, name| {
+    }))
+  }),
+  (Asked::Resource, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(widget_request(operands, "METER", |operand, name| {
       word(operand, name, Resource::from_word).map(Widget::Resource)
-    })),
-    Asked::Applet => line.validate(widget_request(operands, "ID", |_, id| {
+    }))
+  }),
+  (Asked::Applet, |line| {
+    let Ok(operands) = line.operands();
+    line.validate(widget_request(operands, "ID", |_, id| {
       Ok(Widget::Applet(id.to_string()))
-    })),
+    }))
+  }),
+];
+
+#[test]
+fn each_command_has_one_parser() {
+  assert_eq!(REQUESTS.len(), Asked::VARIANTS.len());
+
+  for asked in Asked::VARIANTS.iter() {
+    assert!(
+      REQUESTS
+        .iter()
+        .any(|(candidate, _parse)| candidate == asked)
+    );
   }
 }
 
@@ -141,18 +164,26 @@ fn widget_request(
   named: &'static str,
   read: impl FnOnce(Operand, &str) -> Result<Widget, Reason>,
 ) -> Result<Request, Reason> {
-  let (name, shown) = match operands {
-    [name] => (name, None),
-    [name, shown] => (name, Some(shown)),
-    [] => return Err(Reason::MissingOperands(vec![named])),
-    [_, _, extra, ..] => return Err(Reason::ExtraArgument(extra.clone())),
-  };
+  let (name, shown) = widget_operands(operands, named)?;
   let widget = read(Operand(named), name)?;
   let visibility = shown
     .map(|value| word(Operand("on or off"), value, Visibility::from_word))
     .transpose()?;
 
   Ok(Request::Widget(widget, visibility))
+}
+
+fn widget_operands<'a>(
+  operands: &'a [String],
+  named: &'static str,
+) -> Result<(&'a String, Option<&'a String>), Reason> {
+  let (name, shown) = match operands {
+    [name] => (name, None),
+    [name, shown] => (name, Some(shown)),
+    [] => return Err(Reason::MissingOperands(vec![named])),
+    [_, _, extra, ..] => return Err(Reason::ExtraArgument(extra.clone())),
+  };
+  Ok((name, shown))
 }
 
 fn carry(request: Request) -> Result<Vec<String>, BarFault> {
@@ -178,9 +209,7 @@ fn carried(path: &Path, request: Request) -> Result<Vec<String>, BarFault> {
     Request::Widget(widget, shown) => {
       change(path, |preferences| {
         let Ok(()) = set_widget(preferences, &widget, shown);
-      })?;
-
-      describe(path)
+      }).and_then(|()| describe(path))
     }
   }
 }
@@ -271,6 +300,10 @@ fn set_widget(
     | (_, None) => {}
   }
 
+  toggle_widget(preferences, widget)
+}
+
+fn toggle_widget(preferences: &mut Preferences, widget: &Widget) -> Result<(), Never> {
   match widget {
     Widget::BuiltIn(item) => preferences.toggle(*item),
     Widget::Settings(tab) => preferences.toggle_settings(*tab),
@@ -335,6 +368,10 @@ mod tests {
       assert!(matches!(asked, Request::Widget(Widget::Settings(read), None) if read == tab));
     }
 
+    resource_names_round_trip()
+  }
+
+  fn resource_names_round_trip() -> Result<(), ValidationError> {
     for &resource in Resource::VARIANTS {
       let Ok(name) = resource.word();
       let asked = request(&["resource".to_owned(), name.to_owned()])?;

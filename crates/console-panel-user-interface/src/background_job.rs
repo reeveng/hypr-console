@@ -376,31 +376,58 @@ fn append_jobs(
   Ok(())
 }
 
+pub fn observed_row(snapshot: &Snapshot, job: &Job) -> Result<Row, Never> {
+  match snapshot {
+    Snapshot::Ready(_) => job_row(job),
+    Snapshot::Empty | Snapshot::Reading(_) | Snapshot::Failed { .. } => stale_row(job),
+  }
+}
+
 pub fn stale_row(entry: &Job) -> Result<Row, Never> {
   let Ok(title) = title(entry);
   Row::text(&title, Aside("Last known"))
 }
 
+use console_program_contract::background_job::{BuiltInJob, DownloadJob};
+
 fn title(entry: &Job) -> Result<String, Never> {
   Ok(match &entry.work {
-    Work::AnalyzeMusic => "Scan Music for Possible Duplicates".to_owned(),
+    Work::BuiltIn(task) => return built_in_title(*task),
     Work::Artwork { album, .. } => format!("Find Album Art for {album}"),
-    Work::DictationModel => "Download Dictation Model".to_owned(),
-    Work::DictationEngine => "Set Up Dictation".to_owned(),
     Work::Install { title, .. } => format!("Install {title}"),
-    Work::BrowserDownload { filename, .. } => format!("Browser download ({filename})"),
-    Work::File { path, operation } => {
-      let verb = match operation {
-        FileOperation::ConvertFolder => "Convert All Media",
-        FileOperation::RenderWallpaper => "Render Wallpaper",
-        FileOperation::Extract { .. } => "Unzip",
-        FileOperation::Copy { .. } => "Copy",
-        FileOperation::Move { .. } => "Move",
-      };
-      format!("{verb} {path}")
+    Work::Download(task) => return download_title(task),
+    Work::File { path, operation } => return file_title(path, operation),
+  })
+}
+
+fn built_in_title(task: BuiltInJob) -> Result<String, Never> {
+  Ok(
+    match task {
+      BuiltInJob::AnalyzeMusic => "Scan Music for Possible Duplicates",
+      BuiltInJob::DictationModel => "Download Dictation Model",
+      BuiltInJob::DictationEngine => "Set Up Dictation",
+      BuiltInJob::ConvertMusic => "Convert Music to Opus",
     }
-    Work::ConvertMusic => "Convert Music to Opus".to_owned(),
-    Work::Download { media, title, .. } => {
+    .to_owned(),
+  )
+}
+
+fn file_title(path: &str, operation: &FileOperation) -> Result<String, Never> {
+  let verb = match operation {
+    FileOperation::ConvertFolder => "Convert All Media",
+    FileOperation::RenderWallpaper => "Render Wallpaper",
+    FileOperation::Extract { .. } => "Unzip",
+    FileOperation::Copy { .. } => "Copy",
+    FileOperation::Move { .. } => "Move",
+  };
+
+  Ok(format!("{verb} {path}"))
+}
+
+fn download_title(task: &DownloadJob) -> Result<String, Never> {
+  Ok(match task {
+    DownloadJob::Browser { filename, .. } => format!("Browser download ({filename})"),
+    DownloadJob::Media { media, title, .. } => {
       let kind = match media {
         Media::Audio => "Audio",
         Media::Video => "Video",
@@ -523,7 +550,7 @@ mod tests {
     let Ok(listing) = retained(Listing {
       entries: vec![Job {
         key: Key(1),
-        work: Work::ConvertMusic,
+        work: Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
         intent: Intent::Ready,
         name: String::from("music"),
         activity: Activity::Running,
@@ -562,7 +589,7 @@ mod tests {
       name: String::from("music"),
       intent: Intent::Paused,
       activity: Activity::Idle,
-      work: Work::ConvertMusic,
+      work: Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
     };
     let Ok(row) = job_row(&entry);
     assert_eq!(row.says, "Convert Music to Opus");

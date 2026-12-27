@@ -8,6 +8,7 @@ description = "Portable wall-clock observations and effects."
 
 [package.metadata.console]
 portable = true
+host-services = []
 
 [dependencies]
 console-core-never.workspace = true

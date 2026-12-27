@@ -269,8 +269,9 @@ mod tests {
     let Ok(installed) = on_machine(declared, LIVING_HERE);
 
     assert_eq!(installed, "/home/ada/.librewolf/console/user.js");
+    let actual = source_of(source, declared)?;
     assert_eq!(
-      source_of(source, declared)?,
+      actual,
       source.join("home/@user@/.librewolf/console/user.ts")
     );
 

@@ -1,5 +1,6 @@
 //! The Unix socket driver used by the scoped compositor and workspace feeds.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::DurationArithmetic;
 mod readiness;
 
@@ -47,8 +48,7 @@ where
   let done = latch::LocalWakeups::run(latch::pipe())?;
   let completed = Mutex::new(Some(done.saying));
   let work = make(Arc::clone(&stopped))
-    .fork_scoped()
-    .and_then(|fiber| fiber.join())
+    .fork_join()
     .on_exit(move |_| {
       drop(completed.lock().take());
       ready(Ok(()))
@@ -158,20 +158,20 @@ pub async fn write(
       Ordering::Less => {}
     }
 
-    match console_operating_system_descriptors::write_available(socket, bytes) {
+    match classify_io(console_operating_system_descriptors::write_available(socket, bytes)) {
       Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
       Ok(count) => {
         let remaining = bytes.get(count..).ok_or(io::ErrorKind::Other)?;
         bytes = remaining;
       }
-      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => {
+      Err((IoCondition::WouldBlock, _wouldblock)) => {
         ready_before(socket, readiness, clock, Direction::Write, Some(deadline)).await?;
       }
-      Err(fault) if fault.kind() == io::ErrorKind::Interrupted => {
+      Err((IoCondition::Interrupted, _interrupted)) => {
         yield_now().await;
         continue;
       }
-      Err(fault) => return Err(fault),
+      Err((_condition, fault)) => return Err(fault),
     }
 
     yield_now().await;

@@ -66,8 +66,11 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
 }
 
 fn run(request: Request) -> Result<(), Error> {
-  match (request, console_operating_system::files::effective_user_is_root()) {
-    (Request::Install, _) | (Request::Configure, true) => {
+  use console_operating_system::files::{Privilege, effective_privilege};
+  let Ok(privilege) = effective_privilege();
+
+  match (request, privilege) {
+    (Request::Install, _) | (Request::Configure, Privilege::Root) => {
       InstallUinputConfiguration
         .apply()
         .run(&mut LocalUinputInstaller)
@@ -77,7 +80,7 @@ fn run(request: Request) -> Result<(), Error> {
 
       Ok(())
     }
-    (Request::Configure, false) => {
+    (Request::Configure, Privilege::Ordinary) => {
       let executable = std::env::current_exe().map_err(Error::LocateInstaller)?;
       let Ok(mut sudo) = Program::Sudo.command_from(Path::new("/usr/bin"));
       let status = console_program_lifetime::Effect::run(

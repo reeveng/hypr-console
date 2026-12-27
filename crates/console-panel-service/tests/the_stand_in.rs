@@ -86,9 +86,12 @@ fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request>
     until_some_handed_result(schedule, &mut listening, |door| {
       match LocalSocket::run(unix_stream::accept(door)) {
         Ok((stream, _address)) => Ok(Some(stream)),
-        Err(fault) => match fault.kind() {
-          io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted => Ok(None),
-          _ => Err(fault),
+        Err(fault) => match (
+          fault.kind() == io::ErrorKind::WouldBlock,
+          fault.kind() == io::ErrorKind::Interrupted,
+        ) {
+          (true, _) | (false, true) => Ok(None),
+          (false, false) => Err(fault),
         },
       }
     }),

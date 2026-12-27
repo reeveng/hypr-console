@@ -23,6 +23,7 @@ pub enum Intent {
   Removed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
   Recover(Activity),
   Manage(Control),
@@ -48,6 +49,7 @@ pub struct Task;
 
 type Turn = SingleTransition<Intent, Operation>;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Task {
   type Input = ();
   type State = Intent;

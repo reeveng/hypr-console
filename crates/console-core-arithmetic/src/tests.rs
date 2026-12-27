@@ -97,5 +97,5 @@ fn validation_preserves_the_value_and_respects_the_bounds() {
   assert_eq!(checked_in(2, 1..2), Err(OutsideRange(2)));
   assert_eq!(checked_in(2, 1..=2), Ok(2));
   assert_eq!(checked_in(-1, 0..), Err(OutsideRange(-1)));
-  assert!(checked_in(f64::NAN, 0.0..=1.0).is_err());
+  assert!(matches!(checked_in(f64::NAN, 0.0..=1.0), Err(_rejected)));
 }

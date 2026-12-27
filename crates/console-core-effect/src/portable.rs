@@ -6,19 +6,31 @@
 //!
 //! Use [`Provides`] when callers should name a role without knowing which
 //! field implements it. Each tag selects one statically typed borrow.
+//! [`service_bundle!`](crate::service_bundle) declares the fields and their
+//! role mappings together. A program needs only the roles it uses.
 //!
-//! ```compile_fail
-//! use console_core_effect::portable::{Effect, service};
+//! ```compile_fail,E0277
+//! use console_core_effect::portable::{Effect, Provides, service, service_bundle};
+//! struct Display;
 //! struct Journal;
-//! struct NoJournal;
-//! let write = service(Journal, |_: &mut String| Ok::<_, ()>(()));
-//! write.run(&mut NoJournal).unwrap();
+//! service_bundle! {
+//!   struct Outputs {
+//!     screen: String => Display,
+//!   }
+//! }
+//! fn record<R: Provides<Journal, Service = String>>() -> impl Effect<(), (), R> {
+//!   service(Journal, |_: &mut String| Ok(()))
+//! }
+//! let _ = record::<Outputs>();
 //! ```
 
+pub use crate::service_bundle;
+pub use console_core_never::Never;
 pub use console_core_state_machine::portable::*;
 pub use console_core_state_machine::{RestorableMachine, SingleEffectMachine, SingleTransition};
 pub use console_core_state_machine::{handoff, sequence};
 
+mod bundle;
 pub mod layer;
 pub use layer::Layer;
 
@@ -27,7 +39,7 @@ pub use layer::Layer;
 pub trait Provides<Tag> {
   type Service: ?Sized;
 
-  fn service(&mut self, tag: Tag) -> Result<&mut Self::Service, console_core_never::Never>;
+  fn service(&mut self, tag: Tag) -> Result<&mut Self::Service, Never>;
 }
 
 #[doc = "Run a service operation in any environment that provides its tag."]

@@ -18,16 +18,16 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use crate::setup::{Mode, Output, OutputFocus, OutputRule, OutputScale, RefreshHertz};
+use crate::tile_position::{Motion, Move, Placement};
 use crate::{
-  Action, Carrying, Layer, Monitor, RequestedDirection, TileChange, Window, Workspace,
-  WorkspaceTarget,
+  Action, Carrying, Layer, Monitor, RequestedDirection, TileChange, Workspace, WorkspaceTarget,
 };
 
 mod actions;
 mod launch;
 pub(crate) use launch::start_with_rules;
 mod shell;
-pub(crate) use actions::{Step, result, run_steps, steps};
+pub(crate) use actions::{ConfigurationStep, Step, result, run_steps, steps};
 pub(crate) use shell::snapshot;
 pub use shell::{Changes, Shell};
 
@@ -716,23 +716,8 @@ fn configured_output(
   }
 
   let output = u32::try_from(identifier).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let width = u32::try_from(rule.mode.0).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let height = u32::try_from(rule.mode.1).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let x = i32::try_from(rule.position.0).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let y = i32::try_from(rule.position.1).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let scale = rule.scale.0 * 100.0;
-  let frequency = rule.refresh.0 * 1000.0;
-
-  match Equality::from(
-    (1.0..=f64::from(u16::MAX)).contains(&scale)
-      && (1.0..=f64::from(u32::MAX)).contains(&frequency),
-  ) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
-  }
-
-  let Ok(scale_percent) = whole_u16(scale);
-  let Ok(refresh_millihertz) = whole_u32(frequency);
+  let (width, height, x, y) = geometry(rule)?;
+  let (scale_percent, refresh_millihertz) = output_rates(rule)?;
 
   Ok((
     output,
@@ -751,36 +736,54 @@ fn configured_output(
   ))
 }
 
+fn geometry(rule: OutputRule<'_>) -> Result<(u32, u32, i32, i32), Error> {
+  let width = u32::try_from(rule.mode.0).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let height = u32::try_from(rule.mode.1).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let x = i32::try_from(rule.position.0).map_err(|_| Error::InvalidOutputConfiguration)?;
+  let y = i32::try_from(rule.position.1).map_err(|_| Error::InvalidOutputConfiguration)?;
+  Ok((width, height, x, y))
+}
+
+fn output_rates(rule: OutputRule<'_>) -> Result<(u16, u32), Error> {
+  let scale = rule.scale.0 * 100.0;
+  let frequency = rule.refresh.0 * 1000.0;
+
+  match Equality::from(
+    (1.0..=f64::from(u16::MAX)).contains(&scale)
+      && (1.0..=f64::from(u32::MAX)).contains(&frequency),
+  ) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
+  }
+
+  let Ok(scale_percent) = whole_u16(scale);
+  let Ok(refresh_millihertz) = whole_u32(frequency);
+  Ok((scale_percent, refresh_millihertz))
+}
+
 pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
-  let request = dispatched_command(at, action)?;
-
-  match request {
-    Some(request_2) => {
-      let (answer, _text) = exchange(&mut LocalDatagrams, at, request_2)?;
-      applied(answer)
-    }
-    None => Ok(()),
-  }
-}
-
-fn dispatched_command(at: &Path, action: Action) -> Result<Option<Command>, Error> {
-  match action {
+  let command = match action {
     Action::MoveWorkspace { target, carrying } => {
-      let command = moved_workspace_command(target, carrying)?;
-
-      Ok(Some(command))
+      return dispatch_workspace(at, target, carrying);
     }
-    Action::Focus(direction) => Ok(Some(Command::FocusDirection { direction })),
-    Action::CloseWindow => Ok(Some(Command::CloseWindow { id: None })),
-    Action::ToggleFullscreen => Ok(Some(Command::ToggleFullscreen { id: None })),
-    Action::Tile(change) => dispatched_tile(at, change),
-  }
+    Action::Focus(direction) => Command::FocusDirection { direction },
+    Action::CloseWindow => Command::CloseWindow { id: None },
+    Action::ToggleFullscreen => Command::ToggleFullscreen { id: None },
+    Action::Tile(change) => return dispatch_tile(at, change),
+  };
+  send_command(at, command)
 }
 
-fn moved_workspace_command(
+fn send_command(at: &Path, command: Command) -> Result<(), Error> {
+  let (answer, _text) = exchange(&mut LocalDatagrams, at, command)?;
+  applied(answer)
+}
+
+fn dispatch_workspace(
+  at: &Path,
   target: WorkspaceTarget,
   carrying: Carrying,
-) -> Result<Command, Error> {
+) -> Result<(), Error> {
   let workspace = match target {
     WorkspaceTarget::Number(id) => {
       let absolute = numbered_workspace_target(id)?;
@@ -790,14 +793,15 @@ fn moved_workspace_command(
     WorkspaceTarget::Relative(step) => ControlWorkspace::Relative(step),
   };
 
-  Ok(match carrying {
+  let command = match carrying {
     Carrying::None => Command::SwitchWorkspace { workspace },
     Carrying::Window => Command::MoveWindowToWorkspace {
       id: None,
       workspace,
       visit: RequestedVisit::Switch,
     },
-  })
+  };
+  send_command(at, command)
 }
 
 fn numbered_workspace_target(id: i64) -> Result<ControlWorkspace, Error> {
@@ -808,18 +812,20 @@ fn numbered_workspace_target(id: i64) -> Result<ControlWorkspace, Error> {
   Ok(absolute)
 }
 
-fn dispatched_tile(at: &Path, change: TileChange) -> Result<Option<Command>, Error> {
-  match change {
-    TileChange::Swap(direction) => Ok(Some(Command::SwapDirection { direction })),
-    TileChange::ToggleSplit => Ok(Some(Command::ToggleSplit)),
+fn dispatch_tile(at: &Path, change: TileChange) -> Result<(), Error> {
+  let command = match change {
+    TileChange::Swap(direction) => Command::SwapDirection { direction },
+    TileChange::ToggleSplit => Command::ToggleSplit,
     TileChange::Resize(direction) => {
       let Ok(command) = resized_window(direction);
 
-      Ok(Some(command))
+      command
     }
-    TileChange::MoveToRoot => Ok(Some(Command::MoveToRoot)),
-    TileChange::Place { column, edge } => placed_beside(at, column, edge),
-  }
+    TileChange::MoveToRoot => Command::MoveToRoot,
+    TileChange::Place { column, edge } => return positioned(at, Placement { column, edge }),
+  };
+
+  send_command(at, command)
 }
 
 fn resized_window(direction: RequestedDirection) -> Result<Command, Never> {
@@ -833,59 +839,34 @@ fn resized_window(direction: RequestedDirection) -> Result<Command, Never> {
   Ok(Command::ResizeWindow { id: None, x, y })
 }
 
-fn placed_beside(
-  at: &Path,
-  column: crate::TileColumn,
-  edge: crate::TileEdge,
-) -> Result<Option<Command>, Error> {
-  let focused = focused_place(at, column, edge)?;
-
-  match focused {
-    Some((shell, window, target)) => {
-      let command = beside_command(&shell, &window, target.as_str(), edge)?;
-
-      Ok(Some(command))
-    }
-    None => Ok(None),
-  }
+fn positioned(at: &Path, placement: Placement) -> Result<(), Error> {
+  let (shell, _) = snapshot(at)?;
+  let plan = focused_plan(&shell, placement)?;
+  apply_position(at, &shell, plan)
 }
 
-fn focused_place(
-  at: &Path,
-  column: crate::TileColumn,
-  edge: crate::TileEdge,
-) -> Result<Option<(shell::Shell, Window, String)>, Error> {
-  let (shell, _) = snapshot(at)?;
+fn focused_plan(shell: &Shell, placement: Placement) -> Result<Option<Move>, Error> {
   let clients = shell.clients()?;
   let active = shell.active_window()?;
   let window = active.ok_or(Error::Rejected("no focused window"))?;
-  let Ok(anchor) = crate::tile_position::anchor(&clients, &window, column, edge);
-
-  Ok(anchor.map(|target| (shell, window, target)))
+  let Ok(plan) = crate::tile_position::plan(&clients, &window, placement);
+  Ok(plan)
 }
 
-fn beside_command(
-  shell: &shell::Shell,
-  window: &Window,
-  target: &str,
-  edge: crate::TileEdge,
-) -> Result<Command, Error> {
-  let Ok(side) = placed_side(edge);
-  let moving = shell.window(&window.address)?;
-  let beside = shell.window(target)?;
+fn apply_position(at: &Path, shell: &Shell, plan: Option<Move>) -> Result<(), Error> {
+  let movement = match plan {
+    Some(movement) => movement,
+    None => return Ok(()),
+  };
 
-  Ok(Command::PlaceBeside {
-    id: moving.id,
-    anchor: beside.id,
-    side,
-  })
-}
-
-fn placed_side(edge: crate::TileEdge) -> Result<RequestedDirection, Never> {
-  Ok(match edge {
-    crate::TileEdge::Above => RequestedDirection::Up,
-    crate::TileEdge::Below => RequestedDirection::Down,
-  })
+  match movement.motion {
+    Motion::Swap(direction) => send_command(at, Command::SwapDirection { direction }),
+    Motion::Insert(insertion) => {
+      let Ok(operations) = insertion.operations(&movement.moving);
+      let Ok(steps) = steps(operations.into_iter());
+      actions::apply_batch(at, shell, &steps)
+    }
+  }
 }
 
 pub struct ShortcutFeed(std::os::unix::net::UnixDatagram);

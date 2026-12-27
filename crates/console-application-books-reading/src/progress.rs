@@ -21,7 +21,9 @@
 //! was open, so that the reader comes back to it rather than to the library
 //! after a restart; it is taken away when the book is closed.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{
+  Percent, Portion, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -37,8 +39,29 @@ pub const OPEN: &str = "books-open";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Location {
   pub section: u32,
-  pub fraction: u32,
-  pub percent: u32,
+  pub fraction: Fraction,
+  pub percent: Percent,
+}
+
+pub struct SavedLocation<'a> {
+  pub section: &'a str,
+  pub fraction: &'a str,
+  pub percent: &'a str,
+}
+
+impl SavedLocation<'_> {
+  pub fn restore(self) -> Result<Location, std::num::ParseIntError> {
+    let section = self.section.parse()?;
+    let fraction = self.fraction.parse::<u32>()?;
+    let percent = self.percent.parse::<u32>()?;
+    let Ok(completed) = Percent::clamped(percent);
+
+    Ok(Location {
+      section,
+      fraction: Fraction(fraction.min(WHOLE)),
+      percent: completed,
+    })
+  }
 }
 
 pub fn path(home: &Path) -> Result<PathBuf, Never> {
@@ -56,33 +79,22 @@ pub fn open_path(home: &Path) -> Result<PathBuf, Never> {
 fn parse_line(text: &str) -> Result<Option<(String, Location)>, Never> {
   let mut words = text.splitn(4, ' ');
 
-  let (percent, section, through, name) =
-    match (words.next(), words.next(), words.next(), words.next()) {
-      (Some(percent), Some(section), Some(through), Some(name)) => {
-        (percent, section, through, name)
-      }
-      (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => return Ok(None),
-    };
+  let (saved, name) = match (words.next(), words.next(), words.next(), words.next()) {
+    (Some(percent), Some(section), Some(fraction), Some(name)) => (
+      SavedLocation {
+        section,
+        fraction,
+        percent,
+      },
+      name,
+    ),
+    (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => return Ok(None),
+  };
 
-  Ok(
-    match (
-      percent.parse::<u32>(),
-      section.parse::<u32>(),
-      through.parse::<u32>(),
-    ) {
-      (Ok(percent_2), Ok(section_2), Ok(through_2)) => Some((
-        name.to_string(),
-        Location {
-          section: section_2,
-          fraction: through_2,
-          percent: percent_2,
-        },
-      )),
-      (Err(_not_a_number), _, _) | (_, Err(_not_a_number), _) | (_, _, Err(_not_a_number)) => {
-        None
-      }
-    },
-  )
+  Ok(match saved.restore() {
+    Ok(location) => Some((name.to_string(), location)),
+    Err(_not_a_number) => None,
+  })
 }
 
 pub fn parse(text: &str) -> Result<BTreeMap<String, Location>, Never> {
@@ -121,7 +133,7 @@ pub struct Position {
   pub count: u32,
 }
 
-pub fn fraction(position: Position) -> Result<u32, Never> {
+pub fn fraction(position: Position) -> Result<Fraction, Never> {
   let Position {
     index: page,
     count: pages,
@@ -131,15 +143,21 @@ pub fn fraction(position: Position) -> Result<u32, Never> {
     .within_limits_multiply(u64::from(WHOLE))
     .checked_div(u64::from(pages));
 
-  Ok(match through.map(u32::try_from) {
+  Ok(Fraction(match through.map(u32::try_from) {
     None => 0,
-    Some(Ok(through_2)) => through_2,
+    Some(Ok(through_2)) => through_2.min(WHOLE),
     Some(Err(_past_whole)) => WHOLE,
-  })
+  }))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Fraction(pub u32);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fraction(u32);
+
+impl std::fmt::Display for Fraction {
+  fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    self.0.fmt(output)
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reached {
@@ -147,18 +165,18 @@ pub struct Reached {
   pub total: u64,
 }
 
-pub fn through_text(reached: Reached) -> Result<u32, Never> {
-  let Reached { before, total } = reached;
-  let rounded_up = before
-    .within_limits_multiply(u64::from(WHOLE))
+pub fn through_text(reached: Reached) -> Result<Fraction, Never> {
+  let total = u128::from(reached.total);
+  let rounded_up = u128::from(reached.before)
+    .within_limits_multiply(u128::from(WHOLE))
     .within_limits_add(total.within_limits_subtract(1))
     .checked_div(total);
 
-  Ok(match rounded_up.map(u32::try_from) {
+  Ok(Fraction(match rounded_up.map(u32::try_from) {
     None => 0,
     Some(Ok(through)) => through.min(WHOLE),
     Some(Err(_past_whole)) => WHOLE,
-  })
+  }))
 }
 
 pub fn page_holding(through: Fraction, letters: &[u64]) -> Result<u32, Never> {
@@ -166,13 +184,18 @@ pub fn page_holding(through: Fraction, letters: &[u64]) -> Result<u32, Never> {
   let total = letters
     .iter()
     .fold(0_u64, |sum, page| sum.within_limits_add(*page));
-  let wanted = u64::from(through_2).within_limits_multiply(total);
+  let wanted = u128::from(through_2).within_limits_multiply(u128::from(total));
   let mut start = 0_u64;
   let mut begun = 0_u32;
 
   for page in letters {
-    match start.within_limits_multiply(u64::from(WHOLE)).cmp(&wanted) {
-      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => begun = begun.within_limits_add(1),
+    match u128::from(start)
+      .within_limits_multiply(u128::from(WHOLE))
+      .cmp(&wanted)
+    {
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+        begun = begun.within_limits_add(1)
+      }
       core::cmp::Ordering::Greater => {}
     }
 
@@ -182,7 +205,7 @@ pub fn page_holding(through: Fraction, letters: &[u64]) -> Result<u32, Never> {
   Ok(begun.within_limits_subtract(1))
 }
 
-pub fn percent(position: Position, through: Fraction) -> Result<u32, Never> {
+pub fn percent(position: Position, through: Fraction) -> Result<Percent, Never> {
   let (
     Position {
       index: section,
@@ -195,32 +218,49 @@ pub fn percent(position: Position, through: Fraction) -> Result<u32, Never> {
     .within_limits_add(u64::from(through_2));
   let whole = u64::from(sections).within_limits_multiply(u64::from(WHOLE));
 
-  Ok(match done.within_limits_multiply(100).checked_div(whole) {
-    Some(percent) => u32::try_from(percent).map_or(100, |percent_2| percent_2.min(100)),
-    None => 0,
+  Percent::ratio_floor_or_zero(Portion {
+    used: done,
+    total: whole,
   })
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn a_place_is_written_and_read_back_with_a_name_that_has_spaces_in_it() {
     let mut locations = BTreeMap::new();
-    locations.insert(
-      "The Great Gatsby.epub".to_string(),
-      Location {
-        section: 3,
-        fraction: 2500,
-        percent: 18,
-      },
-    );
+    let Ok(percent) = Percent::clamped(18);
+    let location = Location {
+      section: 3,
+      fraction: Fraction(2500),
+      percent,
+    };
+    locations.insert("The Great Gatsby.epub".to_string(), location);
 
     let Ok(text) = serialize(&locations);
 
+    assert_eq!(text, "18 3 2500 The Great Gatsby.epub\n");
     assert_eq!(parse(&text), Ok(locations));
+  }
+
+  #[test]
+  fn progress_stops_at_the_end_even_for_oversized_saved_values() {
+    let Ok(entries) = parse("4294967295 3 10001 book\n");
+    assert_eq!(serialize(&entries), Ok("100 3 10000 book\n".to_string()));
+    assert_eq!(
+      fraction(Position { index: 2, count: 1 }),
+      Ok(Fraction(WHOLE))
+    );
+    assert_eq!(
+      through_text(Reached {
+        before: u64::MAX,
+        total: u64::MAX
+      }),
+      Ok(Fraction(WHOLE))
+    );
   }
 
   #[test]
@@ -239,7 +279,7 @@ mod tests {
       .fold(0_u64, |sum, page_4| sum.within_limits_add(*page_4));
     let Ok(kept) = through_text(Reached { before, total });
 
-    page_holding(Fraction(kept), letters)
+    page_holding(kept, letters)
   }
 
   #[test]
@@ -258,10 +298,7 @@ mod tests {
       total: 10_000,
     });
 
-    assert_eq!(
-      page_holding(Fraction(kept), &[2000, 2000, 2000, 2000, 2000]),
-      Ok(1)
-    );
+    assert_eq!(page_holding(kept, &[2000, 2000, 2000, 2000, 2000]), Ok(1));
     assert_eq!(
       page_holding(Fraction(WHOLE), &[10, 10, 10]),
       Ok(2),
@@ -274,8 +311,11 @@ mod tests {
   fn the_percent_is_the_parts_read_and_the_share_of_the_one_open() {
     assert_eq!(
       percent(Position { index: 1, count: 4 }, Fraction(5000)),
-      Ok(37)
+      Percent::clamped(37)
     );
-    assert_eq!(percent(Position { index: 0, count: 0 }, Fraction(0)), Ok(0));
+    assert_eq!(
+      percent(Position { index: 0, count: 0 }, Fraction(0)),
+      Ok(Percent::ZERO)
+    );
   }
 }

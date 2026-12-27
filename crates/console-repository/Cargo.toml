@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "FileSystem"]
+test-host-services = ["Scheduler"]
+
 [lib]
 name = "console_repository"
 path = "src/lib.rs"

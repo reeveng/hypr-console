@@ -977,3 +977,126 @@ fn a_clock_moving_backwards_cannot_silently_reschedule_a_timer() {
     })
   );
 }
+
+#[test]
+fn the_execution_deadline_wakes_an_idle_program_before_its_next_timer() {
+  let rules = Rules {
+    initialized: vec![Effect::Subscribe(Subscription::Once(LATE))],
+    ..Rules::default()
+  };
+  let Ok(mut world) = Simulation::new(Vec::new(), Subscribed::No);
+  let deadline = Duration::from_secs(2);
+  let limit = Limit::Budget {
+    turns: 10,
+    deadline,
+    effects: 1,
+    queued: 1,
+  };
+  let result =
+    console_program_runtime::Effect::run(execute::<Program, _>(&rules, limit), &mut world);
+
+  assert_eq!(result, Err(ExecutionError::Deadline(deadline)));
+  assert_eq!(world.elapsed(), Ok(deadline));
+  assert_eq!(world.events, [Event::Opened]);
+}
+
+#[test]
+fn reaching_the_deadline_prevents_dispatch_and_preserves_cleanup_errors() {
+  let work = Effect::Custom(Work::Record(1));
+  let rules = Rules {
+    initialized: vec![work.clone()],
+    ..Rules::default()
+  };
+  let expected = Expected {
+    effect: work,
+    replies: Vec::new(),
+  };
+  let Ok(mut world) = Simulation::new(vec![expected], Subscribed::No);
+  let limit = Limit::Budget {
+    turns: 1,
+    deadline: Duration::ZERO,
+    effects: 1,
+    queued: 1,
+  };
+  let result =
+    console_program_runtime::Effect::run(execute::<Program, _>(&rules, limit), &mut world);
+
+  assert!(world.effects.is_empty());
+  assert_eq!(
+    result,
+    Err(ExecutionError::Cleanup {
+      error: SimulationError::Unfinished {
+        effects: 1,
+        arrivals: 0,
+      },
+      outcome: Err(Box::new(ExecutionError::Deadline(Duration::ZERO))),
+    })
+  );
+}
+
+#[test]
+fn the_effect_budget_rejects_a_whole_batch_before_dispatch() {
+  let rules = Rules {
+    initialized: vec![Effect::Subscribe(Subscription::Once(EARLY))],
+    opened: vec![Effect::Custom(Work::Record(1)), Effect::Stop(Exit::Success)],
+    ..Rules::default()
+  };
+  let Ok(mut world) = Simulation::new(Vec::new(), Subscribed::No);
+  let limit = Limit::Budget {
+    turns: 4,
+    deadline: Duration::from_secs(2),
+    effects: 2,
+    queued: 1,
+  };
+  let result =
+    console_program_runtime::Effect::run(execute::<Program, _>(&rules, limit), &mut world);
+
+  assert_eq!(result, Err(ExecutionError::EffectLimit(2)));
+  assert_eq!(world.effects, [rules.initialized]);
+}
+
+#[test]
+fn immediate_replies_and_opening_share_the_same_queue_bound() {
+  let work = Effect::Custom(Work::Record(1));
+  let rules = Rules {
+    initialized: vec![work.clone()],
+    ..Rules::default()
+  };
+  let script = vec![Expected {
+    effect: work,
+    replies: vec![After {
+      delay: Duration::ZERO,
+      event: Event::Custom(Request::Effects(Vec::new())),
+    }],
+  }];
+  let Ok(mut world) = Simulation::new(script, Subscribed::No);
+  let limit = Limit::Budget {
+    turns: 4,
+    deadline: Duration::from_secs(2),
+    effects: 1,
+    queued: 1,
+  };
+  let result =
+    console_program_runtime::Effect::run(execute::<Program, _>(&rules, limit), &mut world);
+
+  assert_eq!(result, Err(ExecutionError::QueueLimit(1)));
+  assert!(world.events.is_empty());
+}
+
+#[test]
+fn execution_services_project_each_borrow_by_role() {
+  use console_core_effect::portable::Provides;
+  use console_program_runtime::execution::{PlatformRole, TransitionRole};
+
+  let Ok(mut platform) = Simulation::<Request, Work>::new(Vec::new(), Subscribed::No);
+  let mut transitions = Inline;
+  let mut services = Services {
+    platform: &mut platform,
+    transitions: &mut transitions,
+  };
+  let Ok(host) = services.service(PlatformRole);
+  assert_eq!(host.elapsed(), Ok(Duration::ZERO));
+  let Ok(executor) = services.service(TransitionRole);
+  let Ok(initial) = TransitionExecutor::<Program>::initialize(*executor, &Rules::default());
+  assert!(initial.effects.is_empty());
+}

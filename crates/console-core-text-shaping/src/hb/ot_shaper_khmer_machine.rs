@@ -151,7 +151,7 @@ fn transition_index(
 
     match console_core_arithmetic::checked_in(key, lower..=upper) {
       Ok(_) => break,
-      Err(_) => index = index.within_limits_add(1),
+      Err(_out_of_range) => index = index.within_limits_add(1),
     }
   }
 

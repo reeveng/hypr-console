@@ -4,7 +4,6 @@
 //! the lock relative to the instance directory and refuses symlinks and FIFOs.
 
 use console_core_iteration::reject::*;
-use std::os::unix::fs::FileTypeExt;
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -189,6 +188,15 @@ fn session_candidates(runtime: &Path) -> io::Result<Vec<(Option<std::time::Syste
   Ok(candidates)
 }
 
+fn modification_time(
+  read: std::io::Result<std::time::SystemTime>,
+) -> Result<Option<std::time::SystemTime>, Never> {
+  Ok(match read {
+    Ok(time) => Some(time),
+    Err(_unavailable_timestamp) => None,
+  })
+}
+
 fn candidate_entry(
   candidates: &mut Vec<(Option<std::time::SystemTime>, String)>,
   entry: console_core_atomic_writes::filesystem::DirectoryEntry,
@@ -203,10 +211,7 @@ fn candidate_entry(
   };
 
   candidates.extend(metadata.is_dir().then(|| {
-    let modified = match metadata.modified() {
-      Ok(modified) => Some(modified),
-      Err(_modification_time_unavailable) => None,
-    };
+    let Ok(modified) = modification_time(metadata.modified());
     (modified, signature)
   }));
 
@@ -336,13 +341,15 @@ fn displayed_session(
     Err(_display_unavailable) => return Ok(None),
   };
 
-  match display_metadata.file_type().is_socket().then_some(()) {
-    Some(()) => {
+  use console_operating_system::sockets;
+
+  match sockets::Endpoint::from(&display_metadata) {
+    sockets::Endpoint::Socket => {
       let Ok(connected) = connected_session(runtime, signature, directory, display);
 
       Ok(connected)
     }
-    None => Ok(None),
+    sockets::Endpoint::Other => Ok(None),
   }
 }
 

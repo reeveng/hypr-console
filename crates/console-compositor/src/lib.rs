@@ -118,7 +118,7 @@ pub type BatchError = batch::Error;
 pub use lua::{
   BindingFlag, Coordinates, FullscreenMode, LaunchRules, MonitorRule, WindowChange, quote,
 };
-pub use operation::{Binding, BindingAction, Operation, Script, launch, unbind};
+pub use operation::{WindowToggle, Binding, BindingAction, Operation, Script, launch, unbind};
 pub use socket::LocalCompositor;
 
 #[cfg(kani)]
@@ -976,7 +976,12 @@ pub fn switch_layout<CompositorConnection: socket::Connection>(
 
     match endpoint {
       Some(at) => {
-        return native::result(native::run_steps(&at, &[native::Step::SwitchLayout(which)]));
+        return native::result(native::run_steps(
+          &at,
+          &[native::Step::Configuration(
+            native::ConfigurationStep::SwitchLayout(which),
+          )],
+        ));
       }
       None => {}
     }
@@ -1082,7 +1087,9 @@ pub fn set_default_layout<CompositorConnection: socket::Connection>(
       Some(at) => {
         return native::result(native::run_steps(
           &at,
-          &[native::Step::Layouts(layout.to_owned())],
+          &[native::Step::Configuration(
+            native::ConfigurationStep::Layouts(layout.to_owned()),
+          )],
         ));
       }
       None => {}
@@ -1119,7 +1126,9 @@ pub fn set_layouts<CompositorConnection: socket::Connection>(
       Some(at) => {
         return native::result(native::run_steps(
           &at,
-          &[native::Step::Layouts(layouts.0.to_owned())],
+          &[native::Step::Configuration(
+            native::ConfigurationStep::Layouts(layouts.0.to_owned()),
+          )],
         ));
       }
       None => {}
@@ -1362,6 +1371,7 @@ pub enum TileColumn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TileEdge {
+  Beside,
   Above,
   Below,
 }
@@ -1555,7 +1565,12 @@ pub fn reload_configuration<CompositorConnection: socket::Connection>()
     let Ok(endpoint) = connection.native_control();
 
     match endpoint {
-      Some(at) => native::result(native::run_steps(&at, &[native::Step::Reload])),
+      Some(at) => native::result(native::run_steps(
+        &at,
+        &[native::Step::Configuration(
+          native::ConfigurationStep::Reload,
+        )],
+      )),
       None => dispatch("/reload", connection),
     }
   }
@@ -2526,7 +2541,7 @@ mod tests {
     use console_operating_system_descriptors::{WatchSource, Conditions};
     use std::io::Write;
 
-    let mut sockets = [WatchSource::new(listener, Conditions::READABLE)];
+    let mut sockets = [WatchSource::from((listener, Conditions::READABLE))];
     let patience = console_core_time::Duration::new(2, 0);
 
     waited_for_listener(&mut sockets, &patience)?;

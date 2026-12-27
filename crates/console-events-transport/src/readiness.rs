@@ -1,5 +1,6 @@
 //! One-shot Linux readiness for the socket used by the current effect.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 #[cfg(any(test, feature = "test-support"))]
 use console_core_iteration::RejectSome;
 use console_core_iteration::{Step, iterate};
@@ -110,10 +111,10 @@ impl Readiness {
         Ready::Elapsed | Ready::Readable => {}
       }
 
-      let received = match self.events.pending() {
+      let received = match classify_io(self.events.pending()) {
         Ok(tickets) => tickets,
-        Err(fault) if fault.kind() == io::ErrorKind::Interrupted => return Ok(Step::Again(())),
-        Err(fault) => return Ok(Step::Halt(Err(fault))),
+        Err((IoCondition::Interrupted, _interrupted)) => return Ok(Step::Again(())),
+        Err((_condition, fault)) => return Ok(Step::Halt(Err(fault))),
       };
 
       for ticket in received {

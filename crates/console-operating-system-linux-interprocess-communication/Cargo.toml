@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux local sockets, wakeup descriptors, and shared memory."
 
+[package.metadata.console]
+host-services = ["FileSystem", "Network", "Process", "System"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-bounded-reads.workspace = true
 console-core-interprocess-communication = { workspace = true, features = ["std"] }

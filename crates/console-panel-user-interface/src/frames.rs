@@ -246,14 +246,13 @@ impl WakeReceiver {
     sender.set_nonblocking(true)?;
     let mut registered = listeners()?;
     registered.retain(|peer| {
-      let mut watch = [WatchSource::new(peer, Conditions::empty())];
+      let mut watch = [WatchSource::from((peer, Conditions::EMPTY))];
 
       match wait_sources(&mut watch, Some(&console_core_time::Duration::default())) {
         Ok(_ready) => {
           let [checked_peer] = watch;
-          !checked_peer
-            .observed()
-            .intersects(Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)
+          checked_peer.observed & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)
+            == Conditions::EMPTY
         }
         Err(fault) => {
           let Ok(()) = report_wake_error("checking a wake socket", fault, std::io::ErrorKind::Interrupted);
@@ -348,6 +347,10 @@ fn signal_ready(byte: u8) -> Result<(), Never> {
       return Ok(());
     }
   };
+  wake_listeners(&mut registered, byte)
+}
+
+fn wake_listeners(registered: &mut Vec<UnixStream>, byte: u8) -> Result<(), Never> {
   registered.retain(
     |destination| match console_operating_system::sockets::send_packet(destination, &[byte]) {
       Ok(_) => true,

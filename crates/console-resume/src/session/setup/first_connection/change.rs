@@ -2,7 +2,7 @@
 //! mode when needed, while the same set of displays is still connected.
 
 use console_core_state_machine::{
-  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+  Never, SingleEffectMachine, SingleTransition, effect_services,
 };
 
 use super::Live;
@@ -31,13 +31,11 @@ pub(super) enum Effect {
   VerifyRestore,
 }
 
-impl EffectDependencies for Effect {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::ApplyPreferred | Self::Restore(None) => &[Service::Compositor],
-      Self::Restore(Some(_)) => &[Service::Compositor, Service::Console],
-      Self::VerifyPreferred | Self::VerifyRestore => &[Service::Compositor, Service::Clock],
-    })
+effect_services! {
+  Effect {
+    Self::ApplyPreferred | Self::Restore(Some(_)) => [Compositor, Console],
+    Self::Restore(None) => [Compositor],
+    Self::VerifyPreferred | Self::VerifyRestore => [Compositor, Clock],
   }
 }
 

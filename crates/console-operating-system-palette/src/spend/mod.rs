@@ -69,6 +69,12 @@ pub fn everywhere(
   outputs(&home, Target::Repository(files), palette, terminal)
 }
 
+impl From<(How, PathBuf, String)> for Written {
+  fn from((how, path, body): (How, PathBuf, String)) -> Self {
+    Self { path, how, body }
+  }
+}
+
 pub(crate) enum Target<'a> {
   Repository(&'a Path),
   Installed(&'a Path),
@@ -85,44 +91,72 @@ pub(crate) fn outputs(
   let css = gtk::spend(palette)?;
   let stylesheet = librewolf::stylesheet(palette)?;
   let Ok(colors) = alacritty::spend(terminal);
-  let whole = |path: PathBuf, body: String| Written {
-    path,
-    how: How::Whole,
-    body,
-  };
-  let region = |path: PathBuf, body: String| Written {
-    path,
-    how: How::Region,
-    body,
-  };
 
-  let mut written = vec![
-    whole(ours.join("palette.css"), css),
-    whole(ours.join("palette.toml"), colors),
-    whole(browser.join("chrome/palette.css"), stylesheet),
-  ];
+  let mut written = Vec::new();
+  written.push(Written::from((How::Whole, ours.join("palette.css"), css)));
+  written.push(Written::from((
+    How::Whole,
+    ours.join("palette.toml"),
+    colors,
+  )));
+  written.push(Written::from((
+    How::Whole,
+    browser.join("chrome/palette.css"),
+    stylesheet,
+  )));
 
   let (system, user) = match target {
     Target::Repository(files) => {
       let sh = shell::spend(palette)?;
-      written.push(whole(files.join("usr/local/lib/console/palette.sh"), sh));
+      written.push(Written::from((
+        How::Whole,
+        files.join("usr/local/lib/console/palette.sh"),
+        sh,
+      )));
 
       (files, browser.join("user.ts"))
     }
     Target::Installed(system) => (system, browser.join("user.js")),
   };
+  themed_outputs(written, home, palette, (system, user, ours))
+}
+
+fn themed_outputs(
+  mut written: Vec<Written>,
+  home: &Path,
+  palette: &Palette,
+  (system, user, ours): (&Path, PathBuf, PathBuf),
+) -> Result<Vec<Written>, Short> {
   let kdeglobals = kde::spend(palette)?;
   let preferences = librewolf::preferences(palette)?;
   let (hypr, paper, icon) = system_spent(palette)?;
 
-  written.extend([
-    whole(ours.join("kdeglobals"), format!("{kdeglobals}\n")),
-    region(home.join(".config/kdeglobals"), kdeglobals),
-    region(user, preferences),
-    region(ours.join("hypr/hyprland.lua"), hypr),
-    region(system.join("etc/systemd/user/console-paper.service"), paper),
-    whole(system.join("usr/share/icons/console-placeholder.svg"), icon),
-  ]);
+  written.push(Written::from((
+    How::Whole,
+    ours.join("kdeglobals"),
+    format!("{kdeglobals}\n"),
+  )));
+  written.push(Written::from((
+    How::Region,
+    home.join(".config/kdeglobals"),
+    kdeglobals,
+  )));
+  written.push(Written::from((How::Region, user, preferences)));
+  written.push(Written::from((
+    How::Region,
+    ours.join("hypr/hyprland.lua"),
+    hypr,
+  )));
+  written.push(Written::from((
+    How::Region,
+    system.join("etc/systemd/user/console-paper.service"),
+    paper,
+  )));
+  written.push(Written::from((
+    How::Whole,
+    system.join("usr/share/icons/console-placeholder.svg"),
+    icon,
+  )));
 
   Ok(written)
 }

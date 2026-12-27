@@ -100,7 +100,7 @@ use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::HashSet;
 
-use console_compositor::{BindingFlag, Script};
+use console_compositor::{BindingFlag, Script, TileChange, TileEdge};
 use console_compositor::{events::CompositorEvent, socket::Connection};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::shell;
@@ -112,6 +112,7 @@ use console_operating_system::Effect;
 use crate::actions::{ButtonPress, LockBehavior, MappedTask, RepeatMode, Table};
 use crate::effect::{self, CompositorAction};
 
+const COLUMN: &str = " [column]";
 const NATIVE: &str = " [dispatcher]";
 const WORKSPACE_POSITION: &str = " [workspace position]";
 
@@ -139,6 +140,12 @@ impl KeyBinding {
   fn description(&self) -> Result<String, Never> {
     Ok(match self.action {
       BindingAction::Run(_) => self.about.clone(),
+      BindingAction::Dispatch(CompositorAction::Tile(TileChange::Place {
+        edge: TileEdge::Beside,
+        ..
+      })) => {
+        format!("{}{COLUMN}", self.about)
+      }
       BindingAction::Dispatch(_) => format!("{}{NATIVE}", self.about),
     })
   }
@@ -262,8 +269,7 @@ fn pressed_action(
     effect::Effect::Dispatch(action) => BindingAction::Dispatch(*action),
     effect::Effect::Frame(_)
     | effect::Effect::Tell(_)
-    | effect::Effect::Using(_)
-    | effect::Effect::Reconnected(_) => return Ok(BindStep::Skip),
+    | effect::Effect::Input(_) => return Ok(BindStep::Skip),
   };
   let Ok(locked) = job.action.locked();
   let Ok(repeats) = job.action.repeats();
@@ -461,19 +467,36 @@ fn replaced_shortcut(about: &str) -> Result<Option<String>, Never> {
     None => return Ok(None),
   };
 
-  let previous = match job {
+  let Ok(previous) = previous_job(job);
+
+  Ok(previous.map(|name| format!("{name} {ON} {keys}")))
+}
+
+fn previous_job(job: &str) -> Result<Option<&'static str>, Never> {
+  Ok(Some(match job {
+    "swap-window-up" => "swap-window-down",
+    "swap-window-down" => "swap-window-up",
     "swap-window-left" => "carry-previous",
     "swap-window-right" => "carry-next",
+    _ => return previous_stack_job(job),
+  }))
+}
+
+fn previous_stack_job(job: &str) -> Result<Option<&'static str>, Never> {
+  Ok(Some(match job {
     "tile-above-left" => "tile-above-right",
     "tile-below-left" => "tile-below-right",
     "tile-below-right" => "quick-workspace",
     _ => return Ok(None),
-  };
-
-  Ok(Some(format!("{previous} {ON} {keys}")))
+  }))
 }
 
 fn former_description(description: &str) -> Result<Option<String>, Never> {
+  match description.strip_suffix(COLUMN) {
+    Some(about) => return Ok(Some(format!("{about}{NATIVE}"))),
+    None => {}
+  }
+
   match description.strip_suffix(NATIVE) {
     Some(about) => Ok(Some(format!("{about}{WORKSPACE_POSITION}"))),
     None => former_screenshot(description),
@@ -853,6 +876,30 @@ mod tests {
     }]);
 
     assert_eq!(commands_to_send(wanted, &[], &holding), Ok(Vec::new()));
+
+    Ok(())
+  }
+
+  #[test]
+  fn old_window_shortcuts_are_replaced_once_on_restart() -> Result<(), Failure> {
+    let Ok(every) = defaults();
+
+    for (letter, old) in [("h", "left"), ("l", "right"), ("j", "down"), ("k", "up")] {
+      let key = tail(letter)?;
+      let binding = one(&every, &format!("SUPER+SHIFT+{key}"))?;
+      let mut held = console_compositor::BoundKey {
+        held: binding.held,
+        named: String::new(),
+        about: format!("swap-window-{old} on {}{NATIVE}", binding.keys),
+      };
+      assert_eq!(
+        holds(binding, std::slice::from_ref(&held)),
+        Ok(Holds::Outdated)
+      );
+      let Ok(description) = binding.description();
+      held.about = description;
+      assert_eq!(holds(binding, &[held]), Ok(Holds::Once));
+    }
 
     Ok(())
   }

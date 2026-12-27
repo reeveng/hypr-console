@@ -556,7 +556,7 @@ impl Walk<'_> {
   fn mapping(&mut self, keys: &[MappingKey], values: &[MappingValue]) -> Result<(), Never> {
     let options = match keys.iter().find(|key| matches!(key, MappingKey::Option)) {
       Some(MappingKey::Option) => OptionKey::Present,
-      _ => OptionKey::Absent,
+      Some(MappingKey::Model | MappingKey::Layout(_) | MappingKey::Variant(_)) | None => OptionKey::Absent,
     };
     let Ok(groups) = group_keys(keys);
     self.mapping = Mapping::Reading { options, groups };

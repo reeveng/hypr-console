@@ -123,7 +123,8 @@ pub fn drawn(source: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
     .render(RenderRequest::svg(source, control, request))
     .map_err(|fault| DiagramError::Render(Box::new(fault)))?;
 
-  let svg = match output.into_svg() {
+  let Ok(rendered) = output.into_svg();
+  let svg = match rendered {
     Some(svg) => svg,
     None => return Err(DiagramError::NoDiagram),
   };

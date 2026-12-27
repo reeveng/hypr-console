@@ -471,10 +471,6 @@ fn manifest_command(words: &[String]) -> Result<ExitCode, Never> {
     }
   };
 
-  execute_manifest(asked)
-}
-
-fn execute_manifest(asked: Arguments) -> Result<ExitCode, Never> {
   let boot = match asked.action {
     Action::BootStarted => Some(boots::Event::Started),
     Action::BootComplete => Some(boots::Event::Complete),
@@ -1896,20 +1892,13 @@ fn enough_to_apply_continued(root: &Path, ) -> Result<(), Unapplied> {
     enough::Enough::Yes => {}
   }
 
-  enough_to_apply_continued_continued(root)
+  check_apply_space(root)
 }
 
-fn enough_to_apply_continued_continued(root: &Path, ) -> Result<(), Unapplied> {
+fn check_apply_space(root: &Path) -> Result<(), Unapplied> {
   let Ok(left) = the_room(root);
   let Ok(room) = match left {
-    room::Left::Reported(free) => {
-      let Ok(went) = match free.cmp(&room::A_BUILD) {
-        std::cmp::Ordering::Less => where_it_went(),
-        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Vec::new()),
-      };
-
-      room::before_an_apply(free, &went)
-    }
+    room::Left::Reported(free) => check_build_space(free),
     room::Left::Unknown(said) => {
       println!(
         "{YELLOW}the disk would not say how much room is left ({said}), so this apply is \
@@ -1926,6 +1915,15 @@ fn enough_to_apply_continued_continued(root: &Path, ) -> Result<(), Unapplied> {
   }
 
   Ok(())
+}
+
+fn check_build_space(free: u64) -> Result<room::Room, Never> {
+  let Ok(went) = match free.cmp(&room::A_BUILD) {
+    std::cmp::Ordering::Less => where_it_went(),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Ok(Vec::new()),
+  };
+
+  room::before_an_apply(free, &went)
 }
 
 fn packages_held(
@@ -2824,10 +2822,6 @@ fn rebuttoned(_root: &Path, _manifest: &Manifest) -> Result<(), Unapplied> {
 
 fn save(root: &Path, manifest: &Manifest, asked: &[String]) -> Result<(), Unapplied> {
   let _alone = alone::LocalSocket::run(alone::taking())?;
-  save_continued(root, manifest, asked)
-}
-
-fn save_continued(root: &Path, manifest: &Manifest, asked: &[String], ) -> Result<(), Unapplied> {
   let source = root.join("files");
   let Ok(whoever) = machine::whoever();
   let Ok(files) = manifest.of(Section::Files);
@@ -2856,9 +2850,23 @@ fn save_continued(root: &Path, manifest: &Manifest, asked: &[String], ) -> Resul
   let mut taken: Vec<PathBuf> = Vec::new();
 
   for path in &wanted {
-    let Ok(declared) = install::as_declared(path, User(whoever));
-    let Ok(on) = install::on_machine(&declared, User(whoever));
-    let into = install::source_of(&source, &declared)?;
+    let stored = save_path(&source, path, User(whoever))?;
+    taken.extend(stored);
+  }
+
+  let Ok(()) = machine::commit(root, "save", &taken);
+
+  Ok(())
+}
+
+fn save_path(
+  source: &Path,
+  path: &str,
+  User(whoever): User<'_>,
+) -> Result<Option<PathBuf>, Unapplied> {
+  let Ok(declared) = install::as_declared(path, User(whoever));
+  let Ok(on) = install::on_machine(&declared, User(whoever));
+  let into = install::source_of(source, &declared)?;
 
     let held = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::read_bytes(Path::new(&on)),
@@ -2867,26 +2875,30 @@ fn save_continued(root: &Path, manifest: &Manifest, asked: &[String], ) -> Resul
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
         ::core::cmp::Ordering::Equal => {
           println!("{RED}not on the machine{OFF} {path}");
-          continue;
+          return Ok(None);
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          return Err(Unapplied::At(path.clone(), fault));
+          return Err(Unapplied::At(path.to_owned(), fault));
         }
       },
     };
-    let Ok(content) = install::content_as_declared(&held, User(whoever));
+  save_content(into, path, &held, User(whoever))
+}
+
+fn save_content(
+  into: PathBuf,
+  path: &str,
+  held: &[u8],
+  User(whoever): User<'_>,
+) -> Result<Option<PathBuf>, Unapplied> {
+  let Ok(content) = install::content_as_declared(held, User(whoever));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
       &into, &content,
     ))
-    .map_err(|fault| Unapplied::Saving(path.clone(), fault))?;
+    .map_err(|fault| Unapplied::Saving(path.to_owned(), fault))?;
     println!("{YELLOW}saved{OFF} {path}");
-    taken.push(into);
-  }
-
-  let Ok(()) = machine::commit(root, "save", &taken);
-
-  Ok(())
+  Ok(Some(into))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

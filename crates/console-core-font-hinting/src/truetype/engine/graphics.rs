@@ -339,6 +339,7 @@ impl Engine<'_> {
       1..=3 => {}
       _ => return Ok(()),
     }
+
     let selector_flag = u32::wrapping_shl(1, {
       let Ok(value_2) =
         console_core_number_conversion::wrapped::<_, u32>(u32::wrapping_sub(selector, 1));

@@ -41,6 +41,7 @@ impl<N> EffectDependencies for Action<N> {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl<C: Copy, N: Copy> SingleEffectMachine for Prompt<C, N> {
   type Input = ();
   type State = State<C, N>;

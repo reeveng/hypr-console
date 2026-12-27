@@ -49,7 +49,12 @@ pub fn send(socket: BorrowedFd<'_>, payload: &[u8], frame: Option<&OwnedFd>) -> 
 
   match attachment {
     Attachment::Ready => {}
-    Attachment::Failed => return Err(invalid("could not attach the frame descriptor")),
+    Attachment::Failed => {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "could not attach the frame descriptor",
+      ));
+    }
   }
 
   sendmsg(
@@ -62,6 +67,13 @@ pub fn send(socket: BorrowedFd<'_>, payload: &[u8], frame: Option<&OwnedFd>) -> 
   .map_err(io::Error::from)
 }
 
+#[cfg_attr(
+  dylint_lib = "explicit051_no_machine_width",
+  expect(
+    explicit051_no_machine_width,
+    reason = "recvmsg returns an index into the supplied payload buffer."
+  )
+)]
 pub fn receive(socket: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<(usize, Option<OwnedFd>)> {
   let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
   let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -90,7 +102,10 @@ fn check_packet(read: &RecvMsg) -> io::Result<()> {
     (0, PacketExtent::Complete | PacketExtent::Truncated) => {
       Err(io::Error::from(io::ErrorKind::UnexpectedEof))
     }
-    (1.., PacketExtent::Truncated) => Err(invalid("truncated engine message")),
+    (1.., PacketExtent::Truncated) => Err(io::Error::new(
+      io::ErrorKind::InvalidData,
+      "truncated engine message",
+    )),
     (1.., PacketExtent::Complete) => Ok(()),
   }
 }
@@ -118,19 +133,25 @@ fn receive_rights(
   )]
   let rights = match message {
     RecvAncillaryMessage::ScmRights(rights) => rights,
-    _unsupported => return Err(invalid("unexpected ancillary engine data")),
+    _unsupported => {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "unexpected ancillary engine data",
+      ));
+    }
   };
 
   for descriptor in rights {
     match frame.replace(descriptor) {
       None => {}
-      Some(_previous) => return Err(invalid("engine message carried more than one frame")),
+      Some(_previous) => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "engine message carried more than one frame",
+        ));
+      }
     }
   }
 
   Ok(())
-}
-
-fn invalid(message: &'static str) -> io::Error {
-  io::Error::new(io::ErrorKind::InvalidData, message)
 }

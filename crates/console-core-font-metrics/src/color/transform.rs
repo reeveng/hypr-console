@@ -66,12 +66,8 @@ impl TryFrom<&ResolvedPaint<'_>> for Transform {
         ..Default::default()
       }),
       ResolvedPaint::ColrLayers { .. }
-      | ResolvedPaint::Solid { .. }
-      | ResolvedPaint::LinearGradient { .. }
-      | ResolvedPaint::RadialGradient { .. }
-      | ResolvedPaint::SweepGradient { .. }
+      | ResolvedPaint::Fill(_)
       | ResolvedPaint::Glyph { .. }
-      | ResolvedPaint::ColrGlyph { .. }
       | ResolvedPaint::Composite { .. } => Err(ReadError::MalformedData(
         "ResolvedPaint cannot be converted into a transform.",
       )),

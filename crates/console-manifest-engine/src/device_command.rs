@@ -29,6 +29,7 @@ use console_waiting::clock::{Clock, LiveClock};
 use crate::machine::LocalCommands;
 use crate::migration_files::{self, HomeMove, Move, MovePaths};
 
+#[derive(PartialEq, Eq)]
 enum CompositeDevices {
   Found,
   Absent,
@@ -469,33 +470,41 @@ fn holders_with(
 fn claimed_gamepad() -> io::Result<()> {
   let Ok(mut bus) = front::composite_devices();
   let objects = LocalPrograms::run(read_program(&mut bus))?;
-  claimed_gamepad_continued(objects)
+  inspect_controllers(&objects)
 }
 
-fn claimed_gamepad_continued(objects: String) -> io::Result<()> {
-  let mut claimed = BTreeSet::new();
+fn inspect_controllers(objects: &str) -> io::Result<()> {
   let mut composites = objects
     .lines()
     .map(str::trim)
     .reject(|object| {
-      let composite = object
-        .rsplit('/')
-        .next()
-        .and_then(|name| name.strip_prefix("CompositeDevice"));
-
-      !match composite {
-        Some(instance) => match instance.parse::<u32>() {
-          Ok(_instance) => true,
-          Err(_invalid_integer) => false,
-        },
-        None => false,
-      }
+      let Ok(kind) = composite_device(object);
+      kind == CompositeDevices::Absent
     })
     .peekable();
 
   match CompositeDevices::from(composites.peek().is_some()) {
-    CompositeDevices::Found => {
-      let mut system = Bus::system().run(&mut LocalBus).map_err(io::Error::other)?;
+    CompositeDevices::Found => query_claims(composites).and_then(list_claims),
+    CompositeDevices::Absent => list_claims(BTreeSet::new()),
+  }
+}
+
+fn composite_device(object: &str) -> Result<CompositeDevices, Never> {
+  let instance = object
+    .rsplit('/')
+    .next()
+    .and_then(|name| name.strip_prefix("CompositeDevice"));
+
+  Ok(match instance.map(str::parse::<u32>) {
+    Some(Ok(_index)) => CompositeDevices::Found,
+    Some(Err(_invalid_integer)) => CompositeDevices::Absent,
+    None => CompositeDevices::Absent,
+  })
+}
+
+fn query_claims<'a>(composites: impl Iterator<Item = &'a str>) -> io::Result<BTreeSet<String>> {
+  let mut claimed = BTreeSet::new();
+  let mut system = Bus::system().run(&mut LocalBus).map_err(io::Error::other)?;
 
       for object in composites {
         let Ok(query) = front::source_device_paths(object);
@@ -503,8 +512,15 @@ fn claimed_gamepad_continued(objects: String) -> io::Result<()> {
           .run(&mut system)
           .map_err(io::Error::other)?;
         let paths = source_paths(&reply)?;
+        let Ok(names) = source_names(paths);
+        claimed.extend(names);
+  }
 
-        claimed.extend(paths.iter().flat_map(|path| match path {
+  Ok(claimed)
+}
+
+fn source_names(paths: &[Value]) -> Result<Vec<String>, Never> {
+  Ok(paths.iter().flat_map(|path| match path {
           Value::Word(name) | Value::Path(name) => Some(name.clone()),
           Value::Byte(_)
           | Value::Truth(_)
@@ -519,17 +535,10 @@ fn claimed_gamepad_continued(objects: String) -> io::Result<()> {
           | Value::List(_)
           | Value::Group(_)
           | Value::Variant { .. } => None,
-        }));
-      }
-    }
-    CompositeDevices::Absent => {}
-  }
-
-  claimed_gamepad_continued_continued(objects, claimed)
+        }).collect())
 }
 
-fn claimed_gamepad_continued_continued(objects: String, claimed: BTreeSet<String>) -> io::Result<()> {
-  let _ = &objects;
+fn list_claims(claimed: BTreeSet<String>) -> io::Result<()> {
   let devices = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(front::DEVICES),
   )?;

@@ -2145,7 +2145,8 @@ fn resolve_fact_id_dependency<'a, E>(
 
     let mut candidates_2 = candidates
         .iter()
-        .flat_map(|&(index, is_marker)| (!marker_only || is_marker).then_some(index));
+        .reject(|(_, is_marker)| marker_only && !*is_marker)
+        .map(|&(index, _)| index);
     let dependency = match (candidates_2.next(), candidates_2.next()) {
         (None, _) => None,
         (Some(first), None) => Some(first),

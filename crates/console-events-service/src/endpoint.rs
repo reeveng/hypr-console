@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::{filesystem, filesystem::FileSystem};
 use console_core_effect::{Exit, acquire_release};
-use std::os::unix::fs::FileTypeExt;
 
 use crate::Unserved;
 use crate::host::Host;
@@ -117,9 +116,11 @@ fn bind(path: &Path, host: &mut impl Host) -> io::Result<UnixListener> {
   };
   let metadata = filesystem::link_metadata(path).run(host.files())?;
 
-  match metadata.file_type().is_socket().then_some(()) {
-    Some(()) => {}
-    None => return Err(occupied),
+  use console_operating_system::sockets;
+
+  match sockets::Endpoint::from(&metadata) {
+    sockets::Endpoint::Socket => {}
+    sockets::Endpoint::Other => return Err(occupied),
   }
 
   match unix_stream::connect(path).run(host.sockets()) {

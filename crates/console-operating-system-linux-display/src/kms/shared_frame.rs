@@ -33,12 +33,12 @@ impl SharedFrame<'_> {
   #[must_use = "this effect does nothing until it is run"]
   pub fn producer<Poll: Polling>(&self) -> impl Effect<Producer, io::Error, Poll> + '_ {
     move |polling: &mut Poll| {
-      let mut watched = [WatchSource::borrowed(self.descriptor, Conditions::READABLE)];
+      let mut watched = [WatchSource::from((self.descriptor, Conditions::READABLE))];
       let wake = wait(&mut watched, Some(Duration::ZERO)).run(polling)?;
       let [descriptor] = &watched;
 
       match wake {
-        Wake::Ready => match Readiness::from(descriptor.observed()) {
+        Wake::Ready => match Readiness::from(descriptor.observed) {
           Readiness::Readable => Ok(Producer::Ready),
           Readiness::Idle => Ok(Producer::Writing),
           Readiness::Failed => Err(io::Error::other(

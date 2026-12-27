@@ -497,9 +497,9 @@ fn wait_for_host(
   }
 
   let mut sources = [
-    WatchSource::borrowed(listener.as_fd(), Conditions::READABLE),
-    WatchSource::borrowed(display.as_fd(), Conditions::READABLE),
-    WatchSource::borrowed(waiting.as_fd(), Conditions::READABLE),
+    WatchSource::from((listener.as_fd(), Conditions::READABLE)),
+    WatchSource::from((display.as_fd(), Conditions::READABLE)),
+    WatchSource::from((waiting.as_fd(), Conditions::READABLE)),
   ];
   let _wake = LocalPolling.wait(&mut sources, Some(remaining))?;
 

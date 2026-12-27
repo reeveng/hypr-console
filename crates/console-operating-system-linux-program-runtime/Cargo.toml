@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Run program effects with Linux time, processes, and event arrivals."
 
+[package.metadata.console]
+host-services = ["Console", "Process", "System"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true

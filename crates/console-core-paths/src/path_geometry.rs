@@ -1135,7 +1135,7 @@ fn partial_arc([start, end]: [Point; 2]) -> Result<Option<Conic>, Never> {
 
   match console_core_arithmetic::checked_in(dot, 0.0..1.0) {
     Ok(_) => {}
-    Err(_) => return Ok(None),
+    Err(_out_of_range) => return Ok(None),
   }
 
   let mut control = start + end;

@@ -14,7 +14,7 @@ use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_without_overwriting};
 use console_core_external_programs::Program;
 use console_core_state_machine::{
-  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+  Never, SingleEffectMachine, SingleTransition, effect_services,
 };
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -540,9 +540,10 @@ enum Reply {
   Ran(Result<(), Failure>),
 }
 
-impl EffectDependencies for Effect {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(&[Service::Process, Service::FileSystem])
+effect_services! {
+  Effect {
+    Self::Build => [Process, FileSystem, Configuration],
+    Self::Run(_) => [Process, FileSystem],
   }
 }
 

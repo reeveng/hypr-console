@@ -700,6 +700,19 @@ where
     })
   }
 
+  #[doc = r"Each run starts a fresh scoped child and consumes its result once."]
+  pub fn fork_join(self) -> Self {
+    Self::with_scoped_driver(move |driver| {
+      let start = self.clone().fork_scoped();
+      Box::pin(async move {
+        match driver.run(start).await {
+          Exit::Success(child) => driver.join(child).await,
+          Exit::Failure(cause) => Exit::Failure(cause),
+        }
+      })
+    })
+  }
+
   #[doc = "Drive a custom scheduler whose children are drained on exit."]
   pub fn with_scoped_driver(
     make: impl for<'scope> Fn(
@@ -854,6 +867,15 @@ impl<A, E> Running<A, E> {
     let Ok(()) = self.cancel.interrupt();
   }
 
+  #[doc = r"Waiting consumes the right to collect the root exit.
+
+```compile_fail,E0382
+use console_core_effect::async_effect::Running;
+fn twice(running: Running<(), ()>) {
+  let _first = running.wait();
+  let _second = running.wait();
+}
+```"]
   #[must_use]
   pub fn wait(self) -> Exit<A, E> {
     drive(self, DriverWait::Reply)

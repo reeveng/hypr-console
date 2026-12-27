@@ -599,12 +599,12 @@ impl Screen {
       Flushed::Sent => Conditions::READABLE,
       Flushed::Pending => Conditions::READABLE | Conditions::WRITABLE,
     };
-    let mut watch = vec![WatchSource::borrowed(socket, events)];
+    let mut watch = vec![WatchSource::from((socket, events))];
 
     watch.extend(
       also
         .iter()
-        .map(|fd| WatchSource::borrowed(*fd, Conditions::READABLE)),
+        .map(|fd| WatchSource::from((*fd, Conditions::READABLE))),
     );
 
     let Ok(wait) = deadline(until);
@@ -656,7 +656,7 @@ impl Screen {
     answer: Conditions,
     guard: client::backend::ReadEventsGuard,
   ) -> Result<(), SurfaceError> {
-    match answer.ready_for(Conditions::READABLE) {
+    match Readiness::from(answer & Conditions::READABLE) {
       Readiness::Ready(_) => match guard.read() {
         Ok(_) => Ok(()),
         Err(fault) => retry_when_ready(fault),
@@ -670,7 +670,8 @@ impl Screen {
   }
 
   fn hung(&self, answer: Conditions) -> Result<(), SurfaceError> {
-    (!(answer.intersects(Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)))
+    (!(answer & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)
+      != Conditions::EMPTY))
       .then_some(())
       .ok_or(SurfaceError::Hung)?;
 
@@ -789,11 +790,11 @@ fn heard_flags(watch: &[WatchSource<'_>]) -> Result<SocketHeard, Never> {
   };
 
   Ok(SocketHeard::Present(
-    answer.observed(),
+    answer.observed,
     watch
       .iter()
       .skip(1)
-      .map(|polled| polled.observed())
+      .map(|polled| polled.observed)
       .collect(),
   ))
 }
@@ -810,7 +811,7 @@ fn spokes(rest: &[Conditions]) -> Result<u32, Never> {
 }
 
 fn mark_spoke(polled: Conditions, bit: u32, spoke: &mut u32) -> Result<(), Never> {
-  match polled.ready_for(Conditions::READABLE) {
+  match Readiness::from(polled & Conditions::READABLE) {
     Readiness::Ready(_) => {
       *spoke |= 1u32.wrapping_shl(bit);
 

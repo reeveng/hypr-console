@@ -1,6 +1,5 @@
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_effect::portable::{Effect, Layer, Provides, layer, service};
-use console_core_never::Never;
+use console_core_effect::portable::{Effect, Layer, Provides, layer, service, service_bundle};
 use core::cell::Cell;
 use core::mem::size_of_val;
 
@@ -106,19 +105,10 @@ struct Display;
 
 struct Journal;
 
-impl<'a> Provides<Display> for (Output<'a>, Output<'a>) {
-  type Service = Output<'a>;
-
-  fn service(&mut self, _: Display) -> Result<&mut Self::Service, Never> {
-    Ok(&mut self.0)
-  }
-}
-
-impl<'a> Provides<Journal> for (Output<'a>, Output<'a>) {
-  type Service = Output<'a>;
-
-  fn service(&mut self, _: Journal) -> Result<&mut Self::Service, Never> {
-    Ok(&mut self.1)
+service_bundle! {
+  struct Outputs<'a, Log> {
+    screen: Output<'a> => Display,
+    log: Log => Journal,
   }
 }
 
@@ -145,13 +135,30 @@ fn sibling_constructors_share_one_input_and_route_to_distinct_outputs() -> Resul
     *count = count.within_limits_add(1);
     Ok(right_output)
   };
-  let outputs = layer::effect(first.zip(second));
+  let outputs = layer::effect(
+    first
+      .zip(second)
+      .map(|(screen, log)| Outputs { screen, log }),
+  );
   let mut count = 0;
   outputs.provide(startup()).run(&mut count)?;
   assert_eq!(count, 2);
   assert_eq!(primary, "boot ready");
   assert_eq!(secondary, "recorded");
   Ok(())
+}
+
+#[test]
+fn a_failing_journal_leaves_the_display_available() {
+  let mut primary = String::new();
+  let mut outputs = Outputs {
+    screen: Output(&mut primary),
+    log: Full,
+  };
+  assert_eq!(size_of_val(&outputs), size_of_val(&outputs.screen));
+  assert_eq!(startup().run(&mut outputs), Err(Fault::Full));
+  assert_eq!(service(Display, print("!")).run(&mut outputs), Ok(()));
+  assert_eq!(primary, "boot ready!");
 }
 
 #[cfg(feature = "host")]

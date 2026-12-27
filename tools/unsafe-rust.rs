@@ -244,6 +244,10 @@ fn renamed_sources(
 // from Option branches to named states without changing the unsafe operations.
 fn reviewed_anchor(file: &str, anchor: String) -> String {
   match file {
+    "crates/console-operating-system-signals/src/lib.rs" => anchor.replace(
+      "signal ( which . as_raw ( ) , disposition )",
+      "signal ( i32 : : from ( which ) , disposition )",
+    ),
     "crates/console-browser-renderer-webkit/src/wpe.rs" => match anchor.as_str() {
       "None = > unsafe { wpe_buffer_import_to_pixels ( raw , & mut failure ) } ," =>
         "BufferKind : : Imported = > unsafe { wpe_buffer_import_to_pixels ( raw , & mut failure ) } ,".into(),

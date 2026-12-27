@@ -34,7 +34,7 @@ impl BitmapSize {
 
       match console_core_arithmetic::checked_in(glyph_id, glyphs) {
         Ok(_) => {}
-        Err(_) => continue,
+        Err(_out_of_range) => continue,
       }
 
       let Ok(value_2) = glyph_id.to_u32();

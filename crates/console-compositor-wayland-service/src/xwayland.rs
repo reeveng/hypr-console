@@ -1,6 +1,7 @@
 //! Rootless Xwayland. Native clients and the X server share no inherited
 //! display connection. Only the server receives the private shell global.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::DurationArithmetic;
 mod channel;
 mod manager;
@@ -58,7 +59,7 @@ impl Record {
   fn authorization(socket: &Path) -> io::Result<Self> {
     let mut cookie = [0; 16];
     SystemRandomness.fill(&mut cookie)?;
-    let host = console_operating_system::processes::host_name();
+    let Ok(host) = console_operating_system::processes::host_name();
     let mut record = 256_u16.to_be_bytes().to_vec();
 
     for field in [
@@ -392,7 +393,7 @@ fn initialize(
     let mut fds: Vec<_> = [display.as_fd(), messages.wake.as_fd()]
       .into_iter()
       .chain(number_source)
-      .map(|fd| WatchSource::borrowed(fd, Conditions::READABLE))
+      .map(|fd| WatchSource::from((fd, Conditions::READABLE)))
       .collect();
     let _events = wait_sources(
       &mut fds,
@@ -458,11 +459,13 @@ fn initialize(
 
 fn read_display(log: &UnixStream, line: &mut Vec<u8>) -> io::Result<Option<u16>> {
   let mut bytes = [0; 4096];
-  let chunk = match console_operating_system_descriptors::read_available(log, &mut bytes) {
+  let chunk = match classify_io(console_operating_system_descriptors::read_available(
+    log, &mut bytes,
+  )) {
     Ok(0) => return Err(io::Error::other("Xwayland exited during initialization")),
     Ok(size) => bytes.into_iter().take(size),
-    Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
-    Err(fault) => return Err(io::Error::from(fault)),
+    Err((IoCondition::WouldBlock, _wouldblock)) => return Ok(None),
+    Err((_condition, fault)) => return Err(io::Error::from(fault)),
   };
 
   for byte in chunk {

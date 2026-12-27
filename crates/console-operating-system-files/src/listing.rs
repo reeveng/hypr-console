@@ -35,6 +35,17 @@ pub enum Listed {
 
 pub type Described = Result<Listed, Unlisted>;
 
+fn listed_entry(
+  entry: DirEntry,
+  fd: &OwnedFd,
+  directory: &Path,
+) -> Result<Option<Described>, console_core_never::Never> {
+  Ok(match entry.file_name().to_bytes() {
+    b"." | b".." => None,
+    _name => Some(describe(entry, fd, directory)),
+  })
+}
+
 pub fn read_directory(directory: &Path) -> Result<Vec<Described>, Unlisted> {
   let fault_at = |fault: rustix::io::Errno| Unlisted {
     directory: directory.to_path_buf(),
@@ -51,10 +62,10 @@ pub fn read_directory(directory: &Path) -> Result<Vec<Described>, Unlisted> {
   Ok(
     entries
       .flat_map(|entry| match entry {
-        Ok(found) => match found.file_name().to_bytes() {
-          b"." | b".." => None,
-          _name => Some(describe(found, &fd, directory)),
-        },
+        Ok(found) => {
+          let Ok(visible) = listed_entry(found, &fd, directory);
+          visible
+        }
         Err(fault) => Some(Err(fault_at(fault))),
       })
       .collect(),

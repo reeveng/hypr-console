@@ -50,8 +50,7 @@ fn of_continued(live: &str, head: &[u8], ) -> Result<u32, Never> {
     match ExecutablePath::from(live.contains("/bin/") || live.contains("/sbin/")) {
       ExecutablePath::OnPath => 0o755,
       ExecutablePath::Elsewhere => match head {
-        [b'#', b'!', ..] => 0o755,
-        [0x7f, b'E', b'L', b'F', ..] => 0o755,
+        [b'#', b'!', ..] | [0x7f, b'E', b'L', b'F', ..] => 0o755,
         _ => 0o644,
       },
     },

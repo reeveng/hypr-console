@@ -747,27 +747,47 @@ impl<'space> Runtime<'space> {
       None => return Ok(None),
     };
     let Ok(submission) = self.channel.review(packet);
+    Self::review_submission(installed, submission, &mut self.observations)
+  }
 
+  #[cfg(feature = "native-session")]
+  fn review_submission(
+    installed: &mut session::Installed,
+    submission: Submission,
+    observations: &mut Observations,
+  ) -> Result<Option<u64>, Error> {
     match submission {
       Submission::Invalid => Ok(Some(programs::REJECTED)),
       Submission::Message => Ok(None),
       Submission::Document(request) => {
         let admission = installed.authorize(request)?;
 
-        match admission {
-          session::Admission::Allowed => Ok(None),
-          session::Admission::Denied => {
-            self.observations.denied = Some(request.access);
-            Ok(Some(programs::DOCUMENT_DENIED))
-          }
-        }
+        Self::submission_status(admission, request.access, observations)
+      }
+    }
+  }
+
+  #[cfg(feature = "native-session")]
+  fn submission_status(
+    admission: session::Admission,
+    access: Access,
+    observations: &mut Observations,
+  ) -> Result<Option<u64>, Error> {
+    match admission {
+      session::Admission::Allowed => Ok(None),
+      session::Admission::Denied => {
+        observations.denied = Some(access);
+        Ok(Some(programs::DOCUMENT_DENIED))
       }
     }
   }
 
   fn send_request(&mut self, request: Client, packet: Packet) -> Result<(), Error> {
     #[cfg(feature = "native-session")]
-    match self.review(packet)? {
+    let reviewed = self.review(packet)?;
+
+    #[cfg(feature = "native-session")]
+    match reviewed {
       Some(status) => {
         self.client.context.registers.rax = status;
         return Ok(());
@@ -775,6 +795,10 @@ impl<'space> Runtime<'space> {
       None => {}
     }
 
+    self.deliver_to_client(request, packet)
+  }
+
+  fn deliver_to_client(&mut self, request: Client, packet: Packet) -> Result<(), Error> {
     let waiting = match (
       request,
       self.channel_path,
@@ -1307,6 +1331,11 @@ impl Runtime<'_> {
       }
     }
 
+    self.return_document(identifier)
+  }
+
+  fn return_document(&mut self, identifier: RequestIdentifier) -> Result<(), Error> {
+    let task = &mut self.server.task;
     let store = read_store(&mut self.kernel, task.process.id, self.server.publication)?;
     let Ok(published) = store.published();
     let (status, value) = match published {
@@ -1339,6 +1368,7 @@ impl Runtime<'_> {
         return Ok(());
       }
     };
+
     #[cfg(feature = "native-session")]
     match self.parent.claim(slot, Access::Write) {
       Ok(()) => {}
@@ -1532,18 +1562,20 @@ impl Runtime<'_> {
 
     match role {
       Role::Server => self.retire_service(),
-      Role::Client => {
-        #[cfg(feature = "native-session")]
-        match &mut self.parent.installed {
-          Some(installed) => installed.end_client()?,
-          None => {}
-        }
-
-        self.server.restart_grant = None;
-        self.record_completion(pair::Slot::First)
-      }
+      Role::Client => self.retire_client(),
       Role::Worker => self.record_completion(pair::Slot::Second),
     }
+  }
+
+  fn retire_client(&mut self) -> Result<(), Error> {
+    #[cfg(feature = "native-session")]
+    match &mut self.parent.installed {
+      Some(installed) => installed.end_client()?,
+      None => {}
+    }
+
+    self.server.restart_grant = None;
+    self.record_completion(pair::Slot::First)
   }
 
   fn record_completion(&mut self, slot: pair::Slot) -> Result<(), Error> {
@@ -1590,7 +1622,7 @@ impl Runtime<'_> {
   }
 
   #[cfg(feature = "native-session")]
-  fn finish_denied(&mut self, access: Access) -> Result<(), Error> {
+  fn check_denied(&self) -> Result<(), Error> {
     let Ok(reserved) = self.channel.reserved();
     let seen = &self.observations;
     (self.finished == Completions::Both
@@ -1598,7 +1630,12 @@ impl Runtime<'_> {
       && reserved == 0
       && seen.refunded == seen.reserved)
       .then_some(())
-      .ok_or(Error::Accounting)?;
+      .ok_or(Error::Accounting)
+  }
+
+  #[cfg(feature = "native-session")]
+  fn finish_denied(&mut self, access: Access) -> Result<(), Error> {
+    self.check_denied()?;
     let _summary = self.parent.close_service(&mut self.kernel)?;
     self.parent.release(&mut self.kernel)?;
     let _written = writeln!(
@@ -1615,6 +1652,10 @@ impl Runtime<'_> {
       None => {}
     }
 
+    self.finish_approved()
+  }
+
+  fn finish_approved(&mut self) -> Result<(), Error> {
     self.check_accounting()?;
     self.check_publication()?;
     let summary = self.parent.close_service(&mut self.kernel)?;

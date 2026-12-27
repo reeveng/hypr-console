@@ -299,7 +299,7 @@ impl Controller {
 
     self.using = Some(on);
 
-    Ok(vec![Effect::Using(on)])
+    Ok(vec![Effect::Input(crate::effect::InputNotice::Using(on))])
   }
 
   fn on_pad(&mut self, kind: EventType, code: u16, value: i32) -> Result<Vec<Effect>, Never> {
@@ -664,10 +664,7 @@ fn touch_request(
 
   Ok(match (kind, code) {
     (EventType::KEY, TOUCHED) => {
-      let press = match value {
-        1 => ButtonPress::Down,
-        _ => ButtonPress::Up,
-      };
+      let Ok(press) = touch_press(value);
 
       Some(TouchRequest::Contact {
         press,
@@ -679,27 +676,18 @@ fn touch_request(
       axis: Axis::Sideways,
       value,
     }),
-    (EventType::ABSOLUTE, DOWN) | _ => {
-      let Ok(rest) = touch_request_rest(kind, code, value);
-
-      rest
-    }
-  })
-}
-
-fn touch_request_rest(
-  kind: EventType,
-  code: u16,
-  value: i32,
-) -> Result<Option<TouchRequest>, Never> {
-  const DOWN: u16 = AbsoluteAxisCode::ABS_Y.0;
-
-  Ok(match (kind, code) {
     (EventType::ABSOLUTE, DOWN) => Some(TouchRequest::AxisSample {
       axis: Axis::Down,
       value,
     }),
     _ => None,
+  })
+}
+
+fn touch_press(value: i32) -> Result<ButtonPress, Never> {
+  Ok(match value {
+    1 => ButtonPress::Down,
+    _ => ButtonPress::Up,
   })
 }
 
@@ -1443,7 +1431,9 @@ mod tests {
         value: 1,
         now: THEN,
       }),
-      Ok(vec![Effect::Using(Input::Keyboard)])
+      Ok(vec![Effect::Input(crate::effect::InputNotice::Using(
+        Input::Keyboard
+      ))])
     );
     assert_eq!(
       held.saw(Arrived {
@@ -1461,7 +1451,9 @@ mod tests {
 
     assert_eq!(
       back.first(),
-      Some(&Effect::Using(Input::Pad)),
+      Some(&Effect::Input(crate::effect::InputNotice::Using(
+        Input::Pad
+      ))),
       "the last press wins"
     );
   }
@@ -1534,7 +1526,9 @@ mod tests {
 
     assert_eq!(
       moved.first(),
-      Some(&Effect::Using(Input::Pad)),
+      Some(&Effect::Input(crate::effect::InputNotice::Using(
+        Input::Pad
+      ))),
       "a stick pushed is meant"
     );
   }
@@ -1551,7 +1545,9 @@ mod tests {
         value: 1,
         now: THEN,
       }),
-      Ok(vec![Effect::Using(Input::Keyboard)]),
+      Ok(vec![Effect::Input(crate::effect::InputNotice::Using(
+        Input::Keyboard
+      ))]),
       "a daemon that was told nothing says what the first press was"
     );
   }
@@ -1574,8 +1570,7 @@ mod tests {
         Effect::Run(_)
         | Effect::Dispatch(_)
         | Effect::Tell(_)
-        | Effect::Using(_)
-        | Effect::Reconnected(_),
+        | Effect::Input(_),
       )
       | None => &[],
     };

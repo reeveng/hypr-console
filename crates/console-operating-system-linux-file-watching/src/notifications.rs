@@ -14,7 +14,10 @@ use rustix::io::Errno;
 use super::NoticeBuffer;
 
 pub fn notifications() -> io::Result<OwnedFd> {
-  Ok(inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?)
+  Ok({
+    let checked_value = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+    checked_value
+  })
 }
 
 pub fn watch_devices(listening: &OwnedFd, input: &Path) -> io::Result<()> {
@@ -77,24 +80,47 @@ pub enum FileChange {
 
 pub fn read_changes(reading: &OwnedFd, buffer: &mut [MaybeUninit<u8>]) -> io::Result<FileChange> {
   let mut reader = inotify::Reader::new(reading, buffer);
+  let flags = accumulated(&mut reader)?;
+  Ok(FileChange::from(flags))
+}
+
+impl From<ReadFlags> for FileChange {
+  fn from(flags: ReadFlags) -> Self {
+    match flags.bits() {
+      0 => Self::Unchanged,
+      _events => Self::Modified,
+    }
+  }
+}
+
+fn accumulated(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<ReadFlags> {
   let mut changes = ReadFlags::empty();
 
   for _ in 0..256 {
-    match reader.next() {
-      Ok(event) => changes |= event.events() & LOG_CHANGES,
-      Err(Errno::INTR) => continue,
-      Err(Errno::AGAIN) => break,
-      Err(fault) => return Err(io::Error::from(fault)),
-    }
+    let change = next_change(reader)?;
 
-    match NoticeBuffer::from(reader.is_buffer_empty()) {
-      NoticeBuffer::Empty => break,
-      NoticeBuffer::Buffered => {}
+    match change {
+      (flags, NoticeBuffer::Buffered) => changes |= flags,
+      (flags, NoticeBuffer::Empty) => {
+        changes |= flags;
+        break;
+      }
     }
   }
 
-  Ok(match changes.bits() {
-    0 => FileChange::Unchanged,
-    _events => FileChange::Modified,
-  })
+  Ok(changes)
+}
+
+fn next_change(
+  reader: &mut inotify::Reader<'_, &OwnedFd>,
+) -> io::Result<(ReadFlags, NoticeBuffer)> {
+  match reader.next() {
+    Ok(event) => {
+      let flags = event.events() & LOG_CHANGES;
+      Ok((flags, NoticeBuffer::from(reader.is_buffer_empty())))
+    }
+    Err(Errno::INTR) => Ok((ReadFlags::empty(), NoticeBuffer::Buffered)),
+    Err(Errno::AGAIN) => Ok((ReadFlags::empty(), NoticeBuffer::Empty)),
+    Err(fault) => Err(io::Error::from(fault)),
+  }
 }

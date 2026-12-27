@@ -114,16 +114,19 @@ impl TimedPipe {
   ) -> impl Effect<u32, io::Error, Dependency> {
     move |pipes: &mut Dependency| {
       let endpoint = self.0.as_fd();
-      let written = match pipes.write(endpoint, bytes) {
-        Ok(written) => written,
-        Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => {
-          pipes.wait_writable(endpoint, duration)?;
-          pipes.write(endpoint, bytes)?
-        }
-        Err(fault) => return Err(fault),
-      };
 
-      Ok(written)
+      match pipes.write(endpoint, bytes) {
+        Ok(written) => Ok(written),
+        Err(fault) => match console_core_computer_concepts::Equality::from(
+          fault.kind() == io::ErrorKind::WouldBlock,
+        ) {
+          console_core_computer_concepts::Equality::Equal => {
+            pipes.wait_writable(endpoint, duration)?;
+            pipes.write(endpoint, bytes)
+          }
+          console_core_computer_concepts::Equality::Unequal => Err(fault),
+        },
+      }
     }
   }
 }
@@ -215,16 +218,19 @@ impl TimedReadPipe {
   ) -> impl Effect<u32, io::Error, Dependency> {
     move |pipes: &mut Dependency| {
       let endpoint = self.0.as_fd();
-      let received = match pipes.read(endpoint, bytes) {
-        Ok(received) => received,
-        Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => {
-          pipes.wait_readable(endpoint, duration)?;
-          pipes.read(endpoint, bytes)?
-        }
-        Err(fault) => return Err(fault),
-      };
 
-      Ok(received)
+      match pipes.read(endpoint, bytes) {
+        Ok(received) => Ok(received),
+        Err(fault) => match console_core_computer_concepts::Equality::from(
+          fault.kind() == io::ErrorKind::WouldBlock,
+        ) {
+          console_core_computer_concepts::Equality::Equal => {
+            pipes.wait_readable(endpoint, duration)?;
+            pipes.read(endpoint, bytes)
+          }
+          console_core_computer_concepts::Equality::Unequal => Err(fault),
+        },
+      }
     }
   }
 

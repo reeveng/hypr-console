@@ -43,6 +43,7 @@
 //! so there is no scanning for a boundary and no buffer of leftovers: what is
 //! read is exactly one message, every time.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
@@ -791,13 +792,15 @@ impl Receiver {
       Deferred::Empty => {}
     }
 
-    let mut watched = [WatchSource::new(&self.stream, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((&self.stream, Conditions::READABLE))];
 
-    match wait_sources(&mut watched, Some(&console_core_time::Duration::default())) {
-      Ok(0) => Ok(None),
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(None),
+    match classify_io(wait_sources(
+      &mut watched,
+      Some(&console_core_time::Duration::default()),
+    )) {
+      Ok(0) | Err((IoCondition::Interrupted, _)) => Ok(None),
       Ok(_ready) => self.receive_until(None).map(Some),
-      Err(fault) => Err(ConnectionError::from(io::Error::from(fault))),
+      Err((_condition, fault)) => Err(ConnectionError::from(io::Error::from(fault))),
     }
   }
 
@@ -816,14 +819,14 @@ impl Receiver {
       Deferred::Empty => None,
     };
     let watched = [
-      WatchSource::new(&self.stream, Conditions::READABLE),
-      WatchSource::borrowed(wakeup, Conditions::READABLE),
+      WatchSource::from((&self.stream, Conditions::READABLE)),
+      WatchSource::from((wakeup, Conditions::READABLE)),
     ];
     let events = iterate(watched, |mut waiting| {
-      Ok(match wait_sources(&mut waiting, timeout.as_ref()) {
+      Ok(match classify_io(wait_sources(&mut waiting, timeout.as_ref())) {
         Ok(_) => Step::Halt(Ok(waiting)),
-        Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(waiting),
-        Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
+        Err((IoCondition::Interrupted, _interrupted)) => Step::Again(waiting),
+        Err((_condition, fault)) => Step::Halt(Err(ConnectionError::from(fault))),
       })
     })
     .map_err(|Endless| ConnectionError::Ended)?;
@@ -831,8 +834,8 @@ impl Receiver {
 
     match (
       deferred,
-      bus.observed().is_empty(),
-      waker.observed().is_empty(),
+      bus.observed == Conditions::EMPTY,
+      waker.observed == Conditions::EMPTY,
     ) {
       (_, _, false) => Ok(Incoming::Wake),
       (Deferred::Ready, _, true) | (Deferred::Empty, false, true) => {
@@ -1014,17 +1017,17 @@ fn read_part(
       None => {}
     }
 
-    Ok(match console_operating_system::sockets::receive_available(stream, &mut *part) {
+    Ok(match classify_io(console_operating_system::sockets::receive_available(stream, &mut *part)) {
       Ok(0) => Step::Halt(Err(ConnectionError::Ended)),
       Ok(got) => Step::Halt(
         u32::try_from(got).map_err(|_outside_u32| ConnectionError::Error(Error::MessageTooLarge)),
       ),
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(part),
-      Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => match wait_ready(stream, Conditions::READABLE, deadline, stop) {
+      Err((IoCondition::Interrupted, _interrupted)) => Step::Again(part),
+      Err((IoCondition::WouldBlock, _wouldblock)) => match wait_ready(stream, Conditions::READABLE, deadline, stop) {
         Ok(()) => Step::Again(part),
         Err(fault) => Step::Halt(Err(fault)),
       },
-      Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
+      Err((_condition, fault)) => Step::Halt(Err(ConnectionError::from(fault))),
     })
   })
   .map_err(|Endless| ConnectionError::Ended)?
@@ -1036,13 +1039,13 @@ fn wait_ready(
   deadline: Option<Deadline>,
   stop: Option<&OwnedFd>,
 ) -> Result<(), ConnectionError> {
-  let mut input = [WatchSource::new(stream, events)];
+  let mut input = [WatchSource::from((stream, events))];
   let mut interruptible;
   let descriptors = match stop {
     Some(stop_signal) => {
       interruptible = [
-        WatchSource::new(stream, events),
-        WatchSource::new(stop_signal, Conditions::READABLE),
+        WatchSource::from((stream, events)),
+        WatchSource::from((stop_signal, Conditions::READABLE)),
       ];
       interruptible.as_mut_slice()
     }
@@ -1055,17 +1058,17 @@ fn wait_ready(
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
 
-    Ok(match wait_sources(watched, timeout.as_ref()) {
+    Ok(match classify_io(wait_sources(watched, timeout.as_ref())) {
       Ok(0) => Step::Halt(Err(ConnectionError::TimedOut)),
       Ok(_) => match watched {
-        [_, stop_signal] => match stop_signal.observed().readiness() {
+        [_, stop_signal] => match Readiness::from(stop_signal.observed) {
           Readiness::Idle => Step::Halt(Ok(())),
           Readiness::Ready(_) => Step::Halt(Err(ConnectionError::Stopped)),
         },
         _ => Step::Halt(Ok(())),
       },
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(watched),
-      Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
+      Err((IoCondition::Interrupted, _interrupted)) => Step::Again(watched),
+      Err((_condition, fault)) => Step::Halt(Err(ConnectionError::from(fault))),
     })
   })
   .map_err(|Endless| ConnectionError::Ended)?
@@ -1210,18 +1213,18 @@ fn write_part(
       None => {}
     }
 
-    Ok(match console_operating_system::sockets::send_available(stream, bytes) {
+    Ok(match classify_io(console_operating_system::sockets::send_available(stream, bytes)) {
       Ok(0) => Step::Halt(Err(ConnectionError::Ended)),
       Ok(sent) => {
         let Ok(written) = fixed_index(sent);
         Step::Halt(Ok(written))
       }
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(()),
-      Err(fault) if fault.kind() == std::io::ErrorKind::WouldBlock => match wait_ready(stream, Conditions::WRITABLE, Some(deadline), stop) {
+      Err((IoCondition::Interrupted, _interrupted)) => Step::Again(()),
+      Err((IoCondition::WouldBlock, _wouldblock)) => match wait_ready(stream, Conditions::WRITABLE, Some(deadline), stop) {
         Ok(()) => Step::Again(()),
         Err(fault) => Step::Halt(Err(fault)),
       },
-      Err(fault) => Step::Halt(Err(ConnectionError::from(fault))),
+      Err((_condition, fault)) => Step::Halt(Err(ConnectionError::from(fault))),
     })
   })
   .map_err(|Endless| ConnectionError::Ended)?

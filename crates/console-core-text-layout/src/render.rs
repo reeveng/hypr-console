@@ -49,14 +49,11 @@ fn span_glyphs<'a>(
   run: &'a LayoutRun,
   span: &DecorationSpan,
 ) -> Result<Option<&'a [crate::LayoutGlyph]>, console_core_never::Never> {
-  Ok(match (run.glyphs).get({
-    let core::ops::Range { start, end } = span.glyph_range.clone();
-    (match console_core_number_conversion::index(start) {
-      Ok(position) => position,
-    })..(match console_core_number_conversion::index(end) {
-      Ok(position) => position,
-    })
-  }) {
+  let core::ops::Range { start, end } = span.glyph_range.clone();
+  let Ok(first) = console_core_number_conversion::index(start);
+  let Ok(after) = console_core_number_conversion::index(end);
+
+  Ok(match run.glyphs.get(first..after) {
     Some(value) => match value.len() {
       0 => None,
       1.. => Some(value),

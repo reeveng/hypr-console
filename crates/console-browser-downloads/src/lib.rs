@@ -2,6 +2,9 @@
 //! filename inside it. Staging on the same filesystem allows one atomic rename.
 //! Trash keeps the file and its metadata together for restore. If a download
 //! directory contains extra user files, trash moves only the selected file.
+//!
+//! Keep the final inode outside the renderer's writable mount. An open
+//! handle to the incoming file must not permit edits after publication.
 
 use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::TemporaryPath;
@@ -664,21 +667,35 @@ pub fn publish<'download, Dependency: DownloadServices>(
   }
 }
 
-/// Keep the final inode outside the renderer's writable mount. An open
-/// handle to the incoming file must not permit edits after publication.
 fn copy_download(
   source: File,
-  length: u64,
+  metadata: &std::fs::Metadata,
   destination: &Path,
   files: &mut impl filesystem::FileSystem,
 ) -> io::Result<()> {
   use std::io::Read;
   use std::os::unix::fs::OpenOptionsExt;
   let mut options = File::options();
+  #[cfg_attr(
+    dylint_lib = "explicit040_no_torn_write",
+    expect(
+      explicit040_no_torn_write,
+      reason = "This exclusively created file stays in a private staging directory until the synced directory is atomically renamed."
+    )
+  )]
   options.create_new(true).write(true).mode(0o600);
   let mut output = filesystem::open(destination, &options).run(files)?;
-  let copied = io::copy(&mut source.take(length), &mut output)?;
-  (copied == length).then_some(()).ok_or(io::ErrorKind::UnexpectedEof)?;
+  #[cfg_attr(
+    dylint_lib = "explicit088_no_arriving_length",
+    expect(
+      explicit088_no_arriving_length,
+      reason = "The local file length bounds a streaming copy with a fixed memory footprint"
+    )
+  )]
+  let copied = io::copy(&mut source.take(metadata.len()), &mut output)?;
+  (copied == metadata.len())
+    .then_some(())
+    .ok_or(io::ErrorKind::UnexpectedEof)?;
   filesystem::sync_file().run(&mut &output)
 }
 
@@ -710,7 +727,7 @@ fn publish_download(
   }
 
   let completed = Staging::stage(root, services)?;
-  copy_download(file, metadata.len(), &completed.0.join(name), services.files())?;
+  copy_download(file, &metadata, &completed.0.join(name), services.files())?;
   filesystem::remove_file(&source).run(services.files())?;
 
   match write_details(&completed.0, name, site, completed_at, services.files()) {
@@ -898,30 +915,47 @@ mod tests {
       Err(fault) if fault.kind() == io::ErrorKind::NotFound
     ));
 
-    fixture(&source, b"first")?;
-    let mut held = LocalFiles::run(filesystem::open(&source, File::options().write(true)))?;
-    LocalDownloads::run(publish(
-      &staging.0,
-      &id,
-      &name,
-      Some("example.org"),
-      UNIX_EPOCH,
-    ))?;
-    std::io::Write::write_all(&mut held, b"after")?;
+    publish_then_mutate(&staging, &id, &name)?;
     fixture(&source, b"second")?;
     assert!(matches!(
       LocalDownloads::run(publish(&staging.0, &id, &name, None, UNIX_EPOCH)),
       Err(fault) if fault.kind() == io::ErrorKind::AlreadyExists
     ));
-    let read = LocalFiles::run(filesystem::read(published.join(&name)))?;
+    assert_original(&published, &name)
+  }
+
+  fn assert_original(published: &Path, name: &Name) -> io::Result<()> {
+    let read = LocalFiles::run(filesystem::read(published.join(name)))?;
     assert_eq!(read, b"first");
-    let mode = LocalFiles::run(filesystem::link_metadata(published.join(&name)))?;
+    let mode = LocalFiles::run(filesystem::link_metadata(published.join(name)))?;
     assert_eq!(std::os::unix::fs::MetadataExt::mode(&mode) & 0o177, 0);
     let metadata =
-      LocalDownloads::run(|services: &mut LocalDownloads| Details::read(&published, services))?;
+      LocalDownloads::run(|services: &mut LocalDownloads| Details::read(published, services))?;
     assert_eq!(metadata.site.as_deref(), Some("example.org"));
     assert_eq!(metadata.name.as_deref(), Some("report.txt"));
     assert_eq!(metadata.saved_at, Some(0));
+    Ok(())
+  }
+
+  fn publish_then_mutate(staging: &Staging, id: &Id, name: &Name) -> io::Result<()> {
+    let source = staging.0.join(id);
+    fixture(&source, b"first")?;
+    #[cfg_attr(
+      dylint_lib = "explicit040_no_torn_write",
+      expect(
+        explicit040_no_torn_write,
+        reason = "This test deliberately retains a writable handle to the original inode to check that later writes cannot affect the published copy."
+      )
+    )]
+    let mut held = LocalFiles::run(filesystem::open(&source, File::options().write(true)))?;
+    LocalDownloads::run(publish(
+      &staging.0,
+      id,
+      name,
+      Some("example.org"),
+      UNIX_EPOCH,
+    ))?;
+    std::io::Write::write_all(&mut held, b"after")?;
     Ok(())
   }
 }

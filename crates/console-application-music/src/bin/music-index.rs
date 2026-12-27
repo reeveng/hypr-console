@@ -354,7 +354,10 @@ fn run(words: &[String]) -> impl portable::Effect<ExitCode, io::Error, IndexServ
       [flag] => match flag.as_str() {
         "--analyze" => return portable::Effect::run(analyze(), services),
         "--queue-scan" => {
-          return queue::run_and_wait(&Work::AnalyzeMusic).map(|()| ExitCode::SUCCESS);
+          return queue::run_and_wait(&Work::BuiltIn(
+            console_program_contract::background_job::BuiltInJob::AnalyzeMusic,
+          ))
+          .map(|()| ExitCode::SUCCESS);
         }
         _ => {}
       },

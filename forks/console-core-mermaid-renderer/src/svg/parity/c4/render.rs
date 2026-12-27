@@ -51,7 +51,8 @@ fn c4_paint_order(layout: &crate::model::C4DiagramLayout) -> Result<Vec<C4PaintI
         .boundaries
         .iter()
         .enumerate()
-        .flat_map(|(index, boundary)| (boundary.alias == "global").then_some(index));
+        .reject(|(_, boundary)| boundary.alias != "global")
+        .map(|(index, _)| index);
 
     let Some(global_boundary) = global_boundaries.next() else {
         return Err(crate::Error::InvalidModel {

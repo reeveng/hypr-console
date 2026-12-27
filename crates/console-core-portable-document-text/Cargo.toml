@@ -6,6 +6,9 @@ description = "The words on a page of a portable document, each with the box it 
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/storytold/pdfcraft"
 
+[package.metadata.console]
+host-services = ["Configuration"]
+
 [lib]
 name = "console_core_portable_document_text"
 path = "src/lib.rs"

@@ -50,7 +50,7 @@
 //! asked about, which is what that rule was for, and a stream that is not a
 //! screen still gets a plain line per finished item and no redrawing at all.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{Percent, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u16};
 
@@ -58,8 +58,6 @@ use std::io::IsTerminal;
 use std::io::Write;
 
 pub const CELLS: u32 = 22;
-
-const NONE_OF_IT: u32 = 0;
 
 pub const AROUND: u32 = 9;
 
@@ -137,9 +135,10 @@ pub fn fraction(far: Progress) -> Result<f64, Never> {
   )
 )]
 pub fn percent(part: f64) -> Result<u16, Never> {
-  let Ok(percent) = toward_zero_u16(part.clamp(0.0, 1.0) * f64::from(WHOLE));
-
-  Ok(percent.min(WHOLE))
+  let Ok(points) = toward_zero_u16(part * f64::from(WHOLE));
+  let Ok(level) = Percent::clamped(points);
+  let Ok(value) = level.get();
+  Ok(u16::from(value))
 }
 
 pub fn format_count(far: Progress) -> Result<String, Never> {
@@ -189,14 +188,16 @@ pub fn truncate(said: &str, room: u32) -> Result<String, Never> {
 }
 
 pub fn line(far: Progress, said: &str, into: u16) -> Result<String, Never> {
+  let Ok(level) = Percent::clamped(into);
+  progress_line(far, said, level)
+}
+
+fn progress_line(far: Progress, said: &str, level: Percent) -> Result<String, Never> {
   let Ok(counted) = format_count(far);
   let Ok(caption_width) = room(far.many);
   let Ok(caption) = truncate(said, caption_width);
-  let full = match std::num::NonZeroU32::new(u32::from(WHOLE)) {
-    Some(whole) => u32::from(into.min(WHOLE)).within_limits_multiply(CELLS) / whole,
-    None => NONE_OF_IT,
-  };
-  let empty = CELLS.within_limits_subtract(full);
+  let Ok(full) = level.scale_floor(u64::from(CELLS));
+  let empty = u64::from(CELLS).within_limits_subtract(full);
   let Ok(padding) = index(caption_width);
   let Ok(filled_cells) = index(full);
   let Ok(empty_cells) = index(empty);
@@ -205,7 +206,7 @@ pub fn line(far: Progress, said: &str, into: u16) -> Result<String, Never> {
     "{counted} {caption:<padding$} [{}{}] {:>3}%",
     "#".repeat(filled_cells),
     "-".repeat(empty_cells),
-    into.min(WHOLE)
+    level
   ))
 }
 
@@ -231,7 +232,7 @@ pub struct Bar {
   watched: Watched,
   at: u32,
   many: u32,
-  into: u16,
+  into: Percent,
   doing: String,
   now: String,
 }
@@ -244,7 +245,7 @@ impl Bar {
       watched,
       at: 0,
       many,
-      into: 0,
+      into: Percent::ZERO,
       doing: String::new(),
       now: String::new(),
     })
@@ -255,7 +256,7 @@ impl Bar {
       watched: Watched::Not,
       at: 0,
       many,
-      into: 0,
+      into: Percent::ZERO,
       doing: String::new(),
       now: String::new(),
     })
@@ -269,7 +270,7 @@ impl Bar {
 
   pub fn on(&mut self, doing: &str) -> Result<(), Never> {
     self.at = self.at.within_limits_add(1);
-    self.into = 0;
+    self.into = Percent::ZERO;
     self.doing = doing.to_string();
     self.now = String::new();
 
@@ -278,7 +279,8 @@ impl Bar {
 
   pub fn onto(&mut self, doing: &str, into: u16) -> Result<(), Never> {
     self.at = self.at.within_limits_add(1);
-    self.into = into.min(WHOLE);
+    let Ok(level) = Percent::clamped(into);
+    self.into = level;
     self.doing = doing.to_string();
     self.now = String::new();
 
@@ -286,14 +288,15 @@ impl Bar {
   }
 
   pub fn set_progress(&mut self, into: u16, now: &str) -> Result<(), Never> {
-    self.into = self.into.max(into.min(WHOLE));
+    let Ok(level) = Percent::clamped(into);
+    self.into = self.into.max(level);
     self.now = now.to_string();
 
     self.redraw()
   }
 
   pub fn full(&mut self) -> Result<(), Never> {
-    self.into = WHOLE;
+    self.into = Percent::FULL;
     self.now = String::new();
 
     self.draw(Ending::Stays)
@@ -301,7 +304,7 @@ impl Bar {
 
   pub fn stays(&mut self, doing: &str) -> Result<(), Never> {
     self.doing = doing.to_string();
-    self.into = WHOLE;
+    self.into = Percent::FULL;
     self.now = String::new();
 
     self.draw(Ending::Stays)
@@ -325,7 +328,7 @@ impl Bar {
   pub fn line(&self) -> Result<String, Never> {
     let Ok(said) = caption(&self.doing, Now(&self.now));
 
-    line(
+    progress_line(
       Progress {
         done: self.at,
         many: self.many,
@@ -566,5 +569,8 @@ mod tests {
     assert_eq!(percent(1.0), Ok(WHOLE));
     assert_eq!(percent(-3.0), Ok(0));
     assert_eq!(percent(9.0), Ok(WHOLE));
+    assert_eq!(percent(0.999), Ok(99));
+    assert_eq!(percent(f64::NAN), Ok(0));
+    assert_eq!(percent(f64::INFINITY), Ok(WHOLE));
   }
 }

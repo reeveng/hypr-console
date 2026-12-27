@@ -276,11 +276,10 @@ mod tests {
   fn offsets_in_deep_mark_chains_stay_within_the_coordinate_limits() -> Result<(), BufferLimit> {
     let depth = u64::from(MAX_NESTING_LEVEL);
     let mut positions = [GlyphPosition::default(); {
-      match console_core_number_conversion::const_u8_index(MAX_NESTING_LEVEL) {
-        Ok(length) => {
-          let Ok(depth) = console_core_arithmetic::WithinLimits(length).add(2);
-          depth
-        }
+      let Ok(size) = console_core_arithmetic::WithinLimits(MAX_NESTING_LEVEL).add(2);
+
+      match console_core_number_conversion::const_u8_index(size) {
+        Ok(length) => length,
       }
     }];
 

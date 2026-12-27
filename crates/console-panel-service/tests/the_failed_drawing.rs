@@ -39,9 +39,12 @@ fn an_accepted_request_that_cannot_draw_reports_failure_instead_of_drawn()
         console_operating_system::unix_stream::connect((at).as_ref()),
       ) {
         Ok(stream) => Ok(Some(stream)),
-        Err(fault) => match fault.kind() {
-          io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Ok(None),
-          _ => Err(fault),
+        Err(fault) => match (
+          fault.kind() == io::ErrorKind::NotFound,
+          fault.kind() == io::ErrorKind::ConnectionRefused,
+        ) {
+          (true, _) | (false, true) => Ok(None),
+          (false, false) => Err(fault),
         },
       }
     }),

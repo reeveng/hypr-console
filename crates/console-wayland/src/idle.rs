@@ -1,5 +1,6 @@
 //! Observe idle transitions until the owner closes the control stream.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use crate::client::{EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch};
 use std::io;
 use std::os::fd::AsFd;
@@ -60,13 +61,13 @@ fn control_status(
   control: &UnixStream,
   delay: &console_core_time::Duration,
 ) -> io::Result<Control> {
-  let mut stopping = [WatchSource::new(control, Conditions::READABLE)];
+  let mut stopping = [WatchSource::from((control, Conditions::READABLE))];
 
-  match wait_sources(&mut stopping, Some(delay)) {
+  match classify_io(wait_sources(&mut stopping, Some(delay))) {
     Ok(0) => Ok(Control::Running),
-    Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(Control::Running),
+    Err((IoCondition::Interrupted, _interrupted)) => Ok(Control::Running),
     Ok(_ready) => Ok(Control::Stopped),
-    Err(fault) => Err(io::Error::from(fault)),
+    Err((_condition, fault)) => Err(io::Error::from(fault)),
   }
 }
 
@@ -97,14 +98,7 @@ impl Watcher {
         }
       }
 
-      Ok(match control_status(control, &RETRY) {
-        Ok(Control::Running) => Step::Again(()),
-        Ok(Control::Stopped) => Step::Halt(()),
-        Err(fault) => {
-          console_core_logging::warn!("Waiting to reconnect the Wayland idle monitor: {fault}");
-          Step::Halt(())
-        }
-      })
+      Self::retry(control)
     });
 
     match ended {
@@ -117,6 +111,17 @@ impl Watcher {
     Ok(())
   }
 
+  fn retry(control: &UnixStream) -> core::result::Result<Step<(), ()>, Never> {
+    Ok(match control_status(control, &RETRY) {
+      Ok(Control::Running) => Step::Again(()),
+      Ok(Control::Stopped) => Step::Halt(()),
+      Err(fault) => {
+        console_core_logging::warn!("Waiting to reconnect the Wayland idle monitor: {fault}");
+        Step::Halt(())
+      }
+    })
+  }
+
   fn listen(milliseconds: u32, shared: &Seat, control: &UnixStream) -> Result<()> {
     let connection = crate::LocalWayland::run(crate::connect())?;
     let (globals, mut queue) = crate::registry::queue(&connection)?;
@@ -124,35 +129,51 @@ impl Watcher {
     let seat = crate::registry::seat(&globals, &handle, 1..=1)?;
     let manager: ext_idle_notifier_v1::ExtIdleNotifierV1 = globals.bind(&handle, 1..=1, ())?;
     let _subscription = manager.get_idle_notification(milliseconds, &seat, &handle, ());
+    Self::monitor(shared, control, &connection, &mut queue)
+  }
+
+  fn monitor(
+    shared: &Seat,
+    control: &UnixStream,
+    connection: &crate::client::Connection,
+    queue: &mut crate::client::EventQueue<Self>,
+  ) -> Result<()> {
     let mut watch = Self(SeatState::Active);
     let Ok(()) = watch.publish(shared);
-    let wake = [control.as_fd()];
-
-    let waited = iterate((&mut watch, &mut queue), |(watcher, events)| {
-      match control_status(control, &console_core_time::Duration::default()) {
-        Ok(Control::Running) => {}
-        Ok(Control::Stopped) => return Ok(Step::Halt(Ok(()))),
-        Err(fault) => return Ok(Step::Halt(Err(fault))),
-      }
-
-      Ok(
-        match crate::Effect::run(
-          waiting::wait(&wake, None),
-          &mut waiting::EventDispatch {
-            connection: &connection,
-            queue: events,
-            state: watcher,
-          },
-        ) {
-          Ok(()) => {
-            let Ok(()) = watcher.publish(shared);
-            Step::Again((watcher, events))
-          }
-          Err(fault) => Step::Halt(Err(io::Error::from(fault))),
-        },
-      )
+    let waited = iterate((&mut watch, queue), |(watcher, events)| {
+      Ok(match watcher.dispatch(control, connection, events) {
+        Ok(Control::Running) => {
+          let Ok(()) = watcher.publish(shared);
+          Step::Again((watcher, events))
+        }
+        Ok(Control::Stopped) => Step::Halt(Ok(())),
+        Err(fault) => Step::Halt(Err(fault)),
+      })
     })?;
     waited.map_err(Box::from)
+  }
+
+  fn dispatch(
+    &mut self,
+    control: &UnixStream,
+    connection: &crate::client::Connection,
+    queue: &mut crate::client::EventQueue<Self>,
+  ) -> io::Result<Control> {
+    let state = control_status(control, &console_core_time::Duration::default())?;
+
+    match state {
+      Control::Stopped => Ok(Control::Stopped),
+      Control::Running => {
+        let wake = [control.as_fd()];
+        let mut dispatch = waiting::EventDispatch {
+          connection,
+          queue,
+          state: self,
+        };
+        crate::Effect::run(waiting::wait(&wake, None), &mut dispatch).map_err(io::Error::from)?;
+        Ok(Control::Running)
+      }
+    }
   }
 }
 

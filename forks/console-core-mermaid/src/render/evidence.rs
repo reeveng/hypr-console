@@ -73,9 +73,8 @@ pub(crate) struct ThemeEvidenceScopeProjection {
 impl ThemeEvidenceScopeProjection {
     #[must_use]
     pub(crate) const fn incomplete_count(self) -> usize {
-        {
-            let Ok(value) = WithinLimits(self.required_count).subtract(self.accounted_count);
-            value
+        match WithinLimits(self.required_count).subtract(self.accounted_count) {
+            Ok(remaining) => remaining,
         }
     }
 

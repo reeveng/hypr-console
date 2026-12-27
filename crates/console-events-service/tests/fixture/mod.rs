@@ -20,7 +20,7 @@ use console_events_client::ipc::{Client, Reply, Request, Trace, Workspace};
 use console_operating_system::{latch, unix_stream};
 use console_program_lifetime::{Detached, Effect, LocalChildren, let_go, threads};
 use console_waiting::{Outcome, Ready, Schedule, until};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Readiness, WatchSource, Conditions, wait_sources};
 use serde_json::json;
 
 pub type Failure = Box<dyn std::error::Error>;
@@ -176,14 +176,13 @@ impl Fixture {
   }
 
   pub fn source(&self) -> Result<UnixStream, Failure> {
-    let mut watched = [WatchSource::new(&self.events, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((&self.events, Conditions::READABLE))];
     let timeout = console_core_time::Duration::new(5, 0);
-    let ready =
-      wait_sources(&mut watched, Some(&timeout)).map(console_core_number_conversion::fixed_index)?;
+    let ready = wait_sources(&mut watched, Some(&timeout))?;
 
     match ready {
-      Ok(0) => Err(Failure::from("compositor event socket timed out")),
-      Ok(_ready) => {
+      0 => Err(Failure::from("compositor event socket timed out")),
+      1.. => {
         let (stream, _address) =
           unix_stream::LocalSocket::run(unix_stream::accept(&self.events))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
@@ -271,21 +270,21 @@ fn serve_queries(listener: &UnixListener, stop: &OwnedFd, front: &AtomicI64) -> 
 
 fn query_turn(listener: &UnixListener, stop: &OwnedFd, front: &AtomicI64) -> io::Result<Ready> {
   let mut watching = [
-    WatchSource::new(stop, Conditions::READABLE),
-    WatchSource::new(listener, Conditions::READABLE),
+    WatchSource::from((stop, Conditions::READABLE)),
+    WatchSource::from((listener, Conditions::READABLE)),
   ];
   wait_sources(&mut watching, None)?;
   let [stopped, _incoming] = watching;
 
-  match stopped.observed().is_empty() {
-    true => {
+  match Readiness::from(stopped.observed) {
+    Readiness::Idle => {
       let (mut stream, _address) = unix_stream::LocalSocket::run(unix_stream::accept(listener))?;
       let id = front.load(Ordering::SeqCst);
       answer(&mut stream, id)?;
 
       Ok(Ready::Yes)
     }
-    false => Ok(Ready::NotYet),
+    Readiness::Ready(_) => Ok(Ready::NotYet),
   }
 }
 

@@ -162,29 +162,18 @@ mod tests {
     Ok(())
   }
 
-  #[derive(Clone, Copy)]
+  #[derive(Debug)]
   enum Missing {
-    SoundTab,
-    SoundPreview,
+    Sound,
+    Preview,
     Inputs,
     Volume,
     Adjustment,
-    MuteAction,
+    Mute,
   }
 
   #[test]
-  fn a_desktop_can_replace_only_microphone_controls() -> Result<(), &'static str> {
-    match replaced() {
-      Ok(()) => Ok(()),
-      Err(missing) => {
-        let Ok(sentence) = missing_sentence(missing);
-
-        Err(sentence)
-      }
-    }
-  }
-
-  fn replaced() -> Result<(), Missing> {
+  fn a_desktop_can_replace_only_microphone_controls() -> Result<(), Missing> {
     let Ok(pages) = desktop_pages();
     let Ok(expected) = crate::rows::tabs();
     assert!(pages.iter().map(|page| &page.title).eq(expected.iter()));
@@ -206,11 +195,11 @@ mod tests {
   fn microphone_rows(pages: &[Page]) -> Result<Vec<Row>, Missing> {
     let sound = match pages.first() {
       Some(sound) => sound,
-      None => return Err(Missing::SoundTab),
+      None => return Err(Missing::Sound),
     };
     let preview = match sound.meanwhile.as_ref() {
       Some(preview) => preview,
-      None => return Err(Missing::SoundPreview),
+      None => return Err(Missing::Preview),
     };
 
     Ok(preview())
@@ -258,18 +247,8 @@ mod tests {
 
         Ok(())
       }
-      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => Err(Missing::MuteAction),
+      Some(Handler::Run(_) | Handler::AfterClose(_)) | None => Err(Missing::Mute),
     }
   }
 
-  fn missing_sentence(missing: Missing) -> Result<&'static str, Never> {
-    match missing {
-      Missing::SoundTab => Ok("missing Sound tab"),
-      Missing::SoundPreview => Ok("missing Sound preview"),
-      Missing::Inputs => Ok("missing inputs"),
-      Missing::Volume => Ok("missing volume"),
-      Missing::Adjustment => Ok("missing adjustment"),
-      Missing::MuteAction => Ok("missing mute action"),
-    }
-  }
 }

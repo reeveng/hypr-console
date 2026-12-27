@@ -17,12 +17,27 @@ pub enum RequiredAccess {
   ReadWrite,
 }
 
-pub fn real_user_is_root() -> bool {
-  rustix::process::getuid().is_root()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Privilege {
+  Root,
+  Ordinary,
 }
 
-pub fn effective_user_is_root() -> bool {
-  rustix::process::geteuid().is_root()
+impl From<rustix::process::Uid> for Privilege {
+  fn from(user: rustix::process::Uid) -> Self {
+    match user.as_raw() {
+      0 => Self::Root,
+      _ => Self::Ordinary,
+    }
+  }
+}
+
+pub fn real_privilege() -> Result<Privilege, console_core_never::Never> {
+  Ok(Privilege::from(rustix::process::getuid()))
+}
+
+pub fn effective_privilege() -> Result<Privilege, console_core_never::Never> {
+  Ok(Privilege::from(rustix::process::geteuid()))
 }
 
 pub fn available_bytes(at: &Path) -> io::Result<Option<u64>> {
@@ -38,11 +53,11 @@ pub fn available_bytes(at: &Path) -> io::Result<Option<u64>> {
   )
 )]
 pub fn require_real_access(at: &Path, requested: RequiredAccess) -> io::Result<()> {
-  let requested = match requested {
+  let requested_2 = match requested {
     RequiredAccess::Execute => Access::EXEC_OK,
     RequiredAccess::ReadWrite => Access::READ_OK | Access::WRITE_OK,
   };
-  access(at, requested).map_err(io::Error::from)
+  access(at, requested_2).map_err(io::Error::from)
 }
 
 #[cfg_attr(

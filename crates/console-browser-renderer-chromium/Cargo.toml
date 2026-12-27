@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "Console", "System"]
+
 [[bin]]
 name = "console-browser-renderer-chromium"
 path = "src/main.rs"

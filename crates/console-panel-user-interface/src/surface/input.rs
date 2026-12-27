@@ -485,25 +485,38 @@ impl PanelInput<'_> {
 
   pub(super) fn pointer(&mut self, event: PointerEvent) -> Result<ActionOutcome, Never> {
     match event {
-      PointerEvent::Down { at } => {
-        let Ok(point) = pointer_position(at);
-        let Ok(menu) = self.state.edit_menu.click(point);
+      PointerEvent::Down { at } => return self.pointer_down(at),
+      PointerEvent::Moved { at } => return self.pointer_move(at),
+      PointerEvent::Scrolled { by } => {
+        let Ok(()) = self.wheel(LogicalPixels(by * f64::from(fitting::ROW) / A_NOTCH));
+      }
+      PointerEvent::Pinched { by } => {
+        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
 
-        match menu {
-          Some(effect) => return self.edit(effect),
+        match self.finger.as_mut() {
+          Some(held) => {
+            held.dragged = Dragged::Yes;
+            held.picker_drag = None;
+            held.pans = None;
+          }
           None => {}
         }
 
-        let Ok(()) = self.state.clipboard.cancel();
-        let Ok(()) = self.state.cancel_navigation();
-        let Ok(grabbed) = self.press_scrollbar(at);
+        let Ok(()) = zoomed_to(&mut self.state.model, &self.state.rows, |was| {
+          let Ok(zoom) = was.times(by);
+          zoom
+        });
+        *self.dirty = Dirty::Yes;
+      }
+      PointerEvent::Up => return self.pointer_up(),
+      PointerEvent::Cancelled | PointerEvent::Left => return self.cancel_pointer(),
+    }
 
-        match grabbed {
-          ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
-          ScrollbarInput::Unclaimed => {}
-        }
+    Ok(ActionOutcome::Stay)
+  }
 
-        let Ok(selected) = self.begin_selection(point);
+  fn touch_row(&mut self, at: (f64, f64), point: Point<i32>) -> Result<ActionOutcome, Never> {
+    let Ok(selected) = self.begin_selection(point);
 
         match selected {
           Dirty::Yes => {
@@ -526,9 +539,33 @@ impl PanelInput<'_> {
           }
           Down::Touched(held) => Some(held),
         };
-      }
-      PointerEvent::Moved { at } => {
-        let Ok(grabbed) = self.move_scrollbar(at);
+
+    Ok(ActionOutcome::Stay)
+  }
+
+  fn pointer_down(&mut self, at: (f64, f64)) -> Result<ActionOutcome, Never> {
+        let Ok(point) = pointer_position(at);
+        let Ok(menu) = self.state.edit_menu.click(point);
+
+        match menu {
+          Some(effect) => return self.edit(effect),
+          None => {}
+        }
+
+        let Ok(()) = self.state.clipboard.cancel();
+        let Ok(()) = self.state.cancel_navigation();
+        let Ok(grabbed) = self.press_scrollbar(at);
+
+        match grabbed {
+          ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
+          ScrollbarInput::Unclaimed => {}
+        }
+
+    self.touch_row(at, point)
+  }
+
+  fn pointer_move(&mut self, at: (f64, f64)) -> Result<ActionOutcome, Never> {
+    let Ok(grabbed) = self.move_scrollbar(at);
 
         match grabbed {
           ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
@@ -549,30 +586,12 @@ impl PanelInput<'_> {
         }
 
         let Ok(()) = self.moved(at);
-      }
-      PointerEvent::Scrolled { by } => {
-        let Ok(()) = self.wheel(LogicalPixels(by * f64::from(fitting::ROW) / A_NOTCH));
-      }
-      PointerEvent::Pinched { by } => {
-        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
 
-        match self.finger.as_mut() {
-          Some(held) => {
-            held.dragged = Dragged::Yes;
-            held.picker_drag = None;
-            held.pans = None;
-          }
-          None => {}
-        }
+    Ok(ActionOutcome::Stay)
+  }
 
-        let Ok(()) = zoomed_to(&mut self.state.model, &self.state.rows, |was| {
-          let Ok(zoom) = was.times(by);
-          zoom
-        });
-        *self.dirty = Dirty::Yes;
-      }
-      PointerEvent::Up => {
-        use crate::ui::list::scrollbar::Drag;
+  fn pointer_up(&mut self) -> Result<ActionOutcome, Never> {
+    use crate::ui::list::scrollbar::Drag;
 
         match std::mem::take(&mut self.state.scrollbar_drag) {
           Drag::Holding(_) => return Ok(ActionOutcome::Stay),
@@ -592,9 +611,10 @@ impl PanelInput<'_> {
           None => {}
         }
 
-        return self.lifted();
-      }
-      PointerEvent::Cancelled | PointerEvent::Left => {
+    self.lifted()
+  }
+
+  fn cancel_pointer(&mut self) -> Result<ActionOutcome, Never> {
         self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
         let Ok(()) = self.state.selection.cancel();
         let Ok(restored) = restore_running(&mut self.state.model.adjustment, &self.state.rows);
@@ -608,8 +628,6 @@ impl PanelInput<'_> {
         }
 
         *self.finger = None;
-      }
-    }
 
     Ok(ActionOutcome::Stay)
   }

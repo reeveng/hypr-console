@@ -62,49 +62,41 @@ where
   pub(super) fn poll_join(&self, cx: &Context<'_>) -> Poll<Exit<A, E>> {
     poll_exit(&self.state, cx)
   }
+}
 
-  #[doc = "Wait for this child's exit, including its finalizers, and propagate it."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the recipe can outlive the handle and consumes the shared child outcome at most once"
-    )
-  )]
-  pub fn join<R>(&self) -> Effect<A, E, R>
+impl<E, R> super::ScopedDriver<E, R> {
+  #[doc = r"Consume the child's one result, including any cleanup failure.
+
+```compile_fail,E0382
+use console_core_effect::async_effect::{Fiber, ScopedDriver};
+async fn twice(driver: &ScopedDriver<(), ()>, child: Fiber<u8, ()>) {
+  let _first = driver.join(child).await;
+  let _again = driver.await_exit(child).await;
+}
+```"]
+  pub async fn join<A>(&self, child: Fiber<A, E>) -> Exit<A, E>
   where
-    R: Send + Sync + 'static,
+    A: Send + 'static,
+    E: Send + 'static,
   {
-    let state = Arc::clone(&self.state);
-    Effect::recipe(move |context| {
-      let child = Arc::clone(&state);
-      interruptible(
-        context.cancel,
-        Box::pin(poll_fn(move |cx| poll_exit(&child, cx))),
-      )
-    })
+    match self.await_exit(child).await {
+      Exit::Success(exit) => exit,
+      Exit::Failure(cause) => Exit::Failure(cause),
+    }
   }
 
-  #[doc = "Observe this child's exit as a value so the parent can continue after an interruption."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the recipe can outlive the handle and observes the shared child outcome at most once"
-    )
-  )]
-  pub fn await_exit<R>(&self) -> Effect<Exit<A, E>, E, R>
+  #[doc = r"Observe a child interruption as data. Parent interruption still stops the wait.
+The scope drains any child whose result was never collected."]
+  pub async fn await_exit<A>(&self, child: Fiber<A, E>) -> Exit<Exit<A, E>, E>
   where
-    R: Send + Sync + 'static,
+    A: Send + 'static,
+    E: Send + 'static,
   {
-    let state = Arc::clone(&self.state);
-    Effect::recipe(move |context| {
-      let child = Arc::clone(&state);
-      interruptible(
-        context.cancel,
-        Box::pin(poll_fn(move |cx| poll_exit(&child, cx).map(Exit::Success))),
-      )
+    poll_fn(|cx| match self.0.cancel.watch(cx.waker()) {
+      Poll::Ready(()) => Poll::Ready(Exit::Failure(Cause::Interrupt)),
+      Poll::Pending => child.poll_join(cx).map(Exit::Success),
     })
+    .await
   }
 }
 

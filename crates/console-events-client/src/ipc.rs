@@ -6,6 +6,7 @@
 
 mod watch;
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::Duration;
 pub use console_operating_system::Effect;
 use std::fmt;
@@ -281,11 +282,10 @@ pub fn trace_line(line: &str, trace: Trace, direction: Direction) -> Result<(), 
     Trace::Enabled => {}
   }
 
-  trace_line_continued(line, trace, direction)
+  trace_frame(line, direction)
 }
 
-fn trace_line_continued(line: &str, trace: Trace, direction: Direction, ) -> Result<(), Never> {
-  let _ = &trace;
+fn trace_frame(line: &str, direction: Direction) -> Result<(), Never> {
   let Ok(bytes) = fixed_index(line.len());
 
   let header = match Frame::read(line, PROTOCOL) {
@@ -293,15 +293,18 @@ fn trace_line_continued(line: &str, trace: Trace, direction: Direction, ) -> Res
     Err(_invalid_header) => return Ok(()),
   };
 
-  let named = match header.code {
-    PING => "ping",
-    GET_WORKSPACE => "get-workspace",
-    WATCH_WORKSPACE => "watch-workspace",
-    PONG => "pong",
-    WORKSPACE => "workspace",
-    FAULT => "fault",
-    _ => "unknown",
-  };
+  const NAMES: &[(u16, &str)] = &[
+    (PING, "ping"),
+    (GET_WORKSPACE, "get-workspace"),
+    (WATCH_WORKSPACE, "watch-workspace"),
+    (PONG, "pong"),
+    (WORKSPACE, "workspace"),
+    (FAULT, "fault"),
+  ];
+  let named = NAMES
+    .iter()
+    .find(|(code, _name)| *code == header.code)
+    .map_or("unknown", |(_code, name)| *name);
   let action = match direction {
     Direction::Send => "send",
     Direction::Receive => "receive",
@@ -368,18 +371,18 @@ impl ConnectionService for LocalEvents {
 
 pub fn wait_for_stop(stopped: &impl AsFd, gap: Duration) -> Result<Wait, Error> {
   let timeout = gap;
-  let mut watched = [WatchSource::new(stopped, Conditions::READABLE)];
+  let mut watched = [WatchSource::from((stopped, Conditions::READABLE))];
 
   wait_for_ready(&mut watched, &timeout)
 }
 
 fn wait_for_ready(watched: &mut [WatchSource<'_>], timeout: &console_core_time::Duration) -> Result<Wait, Error> {
   let waiting = iterate(watched, |descriptors| {
-    Ok(match wait_sources(descriptors, Some(timeout)) {
+    Ok(match classify_io(wait_sources(descriptors, Some(timeout))) {
       Ok(0) => Step::Halt(Ok(Wait::Elapsed)),
       Ok(_) => Step::Halt(Ok(Wait::Interrupted)),
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Step::Again(descriptors),
-      Err(fault) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
+      Err((IoCondition::Interrupted, _interrupted)) => Step::Again(descriptors),
+      Err((_condition, fault)) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
     })
   });
 
@@ -714,7 +717,7 @@ mod tests {
     let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(clock) = LiveClock::started();
     let watch = LocalEvents::run(Watch::at(&at, wake.saying, Trace::Disabled, clock))?;
-    let mut incoming = [WatchSource::new(&listener, Conditions::READABLE)];
+    let mut incoming = [WatchSource::from((&listener, Conditions::READABLE))];
     let deadline = Duration::from_secs(5);
     let ready = wait_for_ready(&mut incoming, &deadline)?;
     assert_eq!(ready, Wait::Interrupted);
@@ -724,11 +727,11 @@ mod tests {
 
     drop(watch);
 
-    let mut watched = [WatchSource::new(&wake.waiting, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((&wake.waiting, Conditions::READABLE))];
     let now = Duration::ZERO;
     let _ready = wait_for_ready(&mut watched, &now)?;
     let [descriptor] = watched;
-    assert!(descriptor.observed().contains(Conditions::CLOSED));
+    assert!(descriptor.observed & Conditions::CLOSED == Conditions::CLOSED);
 
     Ok(())
   }
@@ -747,7 +750,7 @@ mod tests {
       Trace::Disabled,
       clock,
     ))?;
-    let mut watched = [WatchSource::new(&wake.waiting, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((&wake.waiting, Conditions::READABLE))];
     let deadline = Duration::from_secs(5);
     let ready = wait_for_ready(&mut watched, &deadline)?;
     assert_eq!(ready, Wait::Interrupted);
@@ -758,7 +761,7 @@ mod tests {
     let now = Duration::ZERO;
     let _ready = wait_for_ready(&mut watched, &now)?;
     let [descriptor] = watched;
-    assert!(descriptor.observed().contains(Conditions::CLOSED));
+    assert!(descriptor.observed & Conditions::CLOSED == Conditions::CLOSED);
 
     Ok(())
   }

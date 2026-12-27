@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "FileSystem"]
+
 [lib]
 name = "console_manifest_publish"
 path = "src/lib.rs"

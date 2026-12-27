@@ -266,8 +266,19 @@ impl Daemon {
       Effect::Dispatch(action) => self.did.dispatches.push(action),
       Effect::Frame(frame) => self.did.written.extend(frame),
       Effect::Tell(said) => self.did.told.push(said),
-      Effect::Using(on) => self.did.using.push(on),
-      Effect::Reconnected(back) => self.did.reconnected.push(back),
+      Effect::Input(input) => return self.record_input(input),
+    }
+
+    Ok(())
+  }
+
+  fn record_input(
+    &mut self,
+    input: console_input_controller::effect::InputNotice,
+  ) -> Result<(), Never> {
+    match input {
+      console_input_controller::effect::InputNotice::Using(on) => self.did.using.push(on),
+      console_input_controller::effect::InputNotice::Reconnected(back) => self.did.reconnected.push(back),
     }
 
     Ok(())

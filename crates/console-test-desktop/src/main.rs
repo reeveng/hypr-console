@@ -76,7 +76,7 @@ use console_core_words::Words;
 use console_test_desktop::connection::{Inside, Instance, Outcome};
 use console_test_desktop::nested::{self, Wallpaper};
 use console_test_desktop::staging::{Screen, Services, Verbosity, environment, stage_desktop};
-use console_test_desktop::{Unnested, scope_of, screen, session, stage};
+use console_test_desktop::{MissingArgument, Unnested, scope_of, screen, session, stage};
 use console_test_stages::picture::{Picture, where_};
 
 const KILLED_BY_A_SIGNAL: i32 = -1;
@@ -414,10 +414,43 @@ fn main() -> ExitCode {
   let Ok(early) = early_exit();
 
   match early {
-    Some(code) => code,
-    None => {
-      let Ok(code) = desktop_exit();
-      code
+    Some(code) => return code,
+    None => {}
+  }
+
+  let words: Vec<String> = std::env::args().skip(1).collect();
+  let asked = match asked(&words) {
+    Ok(asked) => asked,
+    Err(refusal) => {
+      let Ok(code) = refusal.print();
+
+      return ExitCode::from(code);
+    }
+  };
+  let done = match asked.command {
+    Verb::Clean => clean(),
+    Verb::Stage => stage_desktop(
+      Verbosity::Aloud,
+      Screen::InAWindow,
+      Wallpaper::Started,
+      Services::Desktop,
+    )
+    .map(|_| DesktopCompletion::Completed),
+    Verb::Verify => verify(),
+    Verb::Probe => run(&asked, None, Action::Probing),
+    Verb::Describe => run(&asked, None, Action::Describing),
+    Verb::Pressing => press_file(&asked),
+    Verb::Shot => shot_file(&asked),
+    Verb::Run => run(&asked, None, Action::Running),
+  };
+  let finished = finish_stage(&asked, done);
+
+  match finished {
+    Ok(completion) => ExitCode::from(completion),
+    Err(why) => {
+      eprintln!("{why}");
+
+      ExitCode::FAILURE
     }
   }
 }
@@ -461,52 +494,12 @@ fn panel_cycles_exit() -> Result<Option<ExitCode>, Never> {
   }
 }
 
-fn desktop_exit() -> Result<ExitCode, Never> {
-  let words: Vec<String> = std::env::args().skip(1).collect();
-  let asked = match asked(&words) {
-    Ok(asked) => asked,
-    Err(refusal) => {
-      let Ok(code) = refusal.print();
 
-      return Ok(ExitCode::from(code));
-    }
-  };
-  let done = dispatch(&asked);
-  let finished = finish_stage(&asked, done);
-
-  Ok(match finished {
-    Ok(completion) => ExitCode::from(completion),
-    Err(why) => {
-      eprintln!("{why}");
-
-      ExitCode::FAILURE
-    }
-  })
-}
-
-fn dispatch(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
-  match asked.command {
-    Verb::Clean => clean(),
-    Verb::Stage => stage_desktop(
-      Verbosity::Aloud,
-      Screen::InAWindow,
-      Wallpaper::Started,
-      Services::Desktop,
-    )
-    .map(|_| DesktopCompletion::Completed),
-    Verb::Verify => verify(),
-    Verb::Probe => run(asked, None, Action::Probing),
-    Verb::Describe => run(asked, None, Action::Describing),
-    Verb::Pressing => press_file(asked),
-    Verb::Shot => shot_file(asked),
-    Verb::Run => run(asked, None, Action::Running),
-  }
-}
 
 fn shot_file(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
   match asked.file.clone() {
     Some(file) => run(asked, Some(file), Action::Running),
-    None => Err(Unnested::NowhereToWrite),
+    None => Err(Unnested::Usage(MissingArgument::NowhereToWrite)),
   }
 }
 
@@ -564,12 +557,12 @@ fn press_file(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
 fn press_target<'a>(asked: &'a Arguments) -> Result<(&'a std::path::Path, &'a str), Unnested> {
   let at = match &asked.file {
     Some(at) => at,
-    None => return Err(Unnested::NothingToPress),
+    None => return Err(Unnested::Usage(MissingArgument::NothingToPress)),
   };
 
   match &asked.then {
     Some(command) => Ok((at, command)),
-    None => Err(Unnested::NothingToPress),
+    None => Err(Unnested::Usage(MissingArgument::NothingToPress)),
   }
 }
 
@@ -1713,6 +1706,10 @@ fn report_if_dead(command: &str, process: &mut Detached) -> Result<(), Never> {
     None => Ok(String::new()),
   };
 
+  report_exit(command, ended, said)
+}
+
+fn report_exit(command: &str, ended: ExitStatus, said: String) -> Result<(), Never> {
   eprintln!(
     "{command} ended with {}: {}",
     match ended.code() {

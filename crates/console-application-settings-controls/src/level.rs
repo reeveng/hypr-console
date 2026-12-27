@@ -7,13 +7,13 @@
 //! a picture with nothing on it to press.
 
 use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  Percent, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use std::num::NonZeroU32;
 
 use console_core_controls::Slider;
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, index, toward_zero_u32};
+use console_core_number_conversion::{fitted, index};
 pub const FULL: char = '█';
 pub const EMPTY: char = '░';
 pub const CELLS: u32 = 8;
@@ -46,10 +46,10 @@ impl From<bool> for Muted {
 }
 
 pub fn bar(level: i32, muted: Muted, cells: u32) -> Result<String, Never> {
-  let many = f64::from(cells);
-  let Ok(filled) = toward_zero_u32((f64::from(level) / 100.0 * many).round().clamp(0.0, many));
+  let Ok(percent) = Percent::clamped(level);
+  let Ok(filled) = percent.scale_nearest(u64::from(cells));
   let Ok(full) = index(filled);
-  let Ok(empty) = index(cells.within_limits_subtract(filled));
+  let Ok(empty) = index(u64::from(cells).within_limits_subtract(filled));
   let drawn: String = std::iter::repeat_n(FULL, full)
     .chain(std::iter::repeat_n(EMPTY, empty))
     .collect();
@@ -69,11 +69,9 @@ pub fn said(level: i32, muted: Muted) -> Result<String, Never> {
 }
 
 pub fn slider(level: i32) -> Result<Slider, Never> {
-  let nearest = level
-    .clamp(0, WHOLE)
-    .within_limits_add(STEP.within_limits_divide(2))
-    .within_limits_divide(STEP);
-  let Ok(at) = fitted::<i32, u32>(nearest);
+  let Ok(percent) = Percent::clamped(level);
+  let Ok(nearest) = percent.scale_nearest(u64::from(STEPS.get()));
+  let Ok(at) = fitted::<u64, u32>(nearest);
 
   Slider::new(at, STEPS)
 }
@@ -82,11 +80,10 @@ pub fn slider(level: i32) -> Result<Slider, Never> {
 pub struct Step(pub i32);
 
 pub fn apply_step(level: i32, step: Step) -> Result<i32, Never> {
-  Ok(
-    level
-      .within_limits_add(step.0.within_limits_multiply(STEP))
-      .clamp(0, 100),
-  )
+  let target = level.within_limits_add(step.0.within_limits_multiply(STEP));
+  let Ok(percent) = Percent::clamped(target);
+  let Ok(value) = percent.get();
+  Ok(i32::from(value))
 }
 
 #[cfg(test)]

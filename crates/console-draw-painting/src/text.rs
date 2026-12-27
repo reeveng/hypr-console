@@ -1215,15 +1215,18 @@ impl TextSystem {
   fn prepare_grid(&mut self, grid: &RasterGrid) -> Result<(), Never> {
     let Ok(key) = grid.scale_key();
 
-    let insert_at = match self.raster_scales.binary_search(&key) {
-      Ok(_) => return Ok(()),
-      Err(index) => index,
-    };
+    match console_core_computer_concepts::Membership::from(self.raster_scales.contains(&key)) {
+      console_core_computer_concepts::Membership::Included => return Ok(()),
+      console_core_computer_concepts::Membership::Excluded => {}
+    }
 
     let Ok(count) = fitted::<_, u8>(self.raster_scales.len());
 
     match count.cmp(&CACHED_RASTER_SCALES) {
-      std::cmp::Ordering::Less => self.raster_scales.insert(insert_at, key),
+      std::cmp::Ordering::Less => {
+        self.raster_scales.push(key);
+        self.raster_scales.sort_unstable();
+      }
       std::cmp::Ordering::Greater | std::cmp::Ordering::Equal => {
         let Ok(glyphs) = GlyphCache::new();
         let Ok(surfaces) = Recent::new(IMAGE_GENERATION_BYTES);
@@ -1601,17 +1604,18 @@ mod tests {
       };
 
       let bounds = self.mask.placement;
-      let (x, y) = match (
+      let (x_2, y_2) = match (
         console_core_arithmetic::checked_in(x, 0..bounds.width),
         console_core_arithmetic::checked_in(y, 0..bounds.height),
       ) {
-        (Ok(column), Ok(row)) => (column, row),
-        (Err(_), _) | (_, Err(_)) => return Ok(0),
+        (Ok(column_2), Ok(row_2)) => (column_2, row_2),
+        (Err(_out_of_range), _) | (_, Err(_out_of_range)) => return Ok(0),
       };
 
       let Ok(offset) = index(
-        y.within_limits_multiply(self.mask.placement.width)
-          .within_limits_add(x),
+        y_2
+          .within_limits_multiply(self.mask.placement.width)
+          .within_limits_add(x_2),
       );
 
       Ok(match self.mask.data.get(offset) {

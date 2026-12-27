@@ -390,6 +390,7 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
   let mut padding = [[sentinel; 12]; 12];
 
   let Ok(available) = request.edges.availability(CdefEdgeFlags::HAVE_TOP);
+
   match available {
     EdgeAvailability::Present => {
       let source = WithOffset {
@@ -407,8 +408,9 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
   let body = padding.get_mut(2..).ok_or(EINVAL)?;
   cdef_body_padding::<BD>(body, request, &span)?;
 
-  let Ok(available) = request.edges.availability(CdefEdgeFlags::HAVE_BOTTOM);
-  match available {
+  let Ok(available_2) = request.edges.availability(CdefEdgeFlags::HAVE_BOTTOM);
+
+  match available_2 {
     EdgeAvailability::Present => {
       let bottom = padding.get_mut(height.wrapping_add(2)..).ok_or(EINVAL)?;
       cdef_boundary_rows::<BD>(bottom, request.bottom, &span, stride)?;

@@ -37,25 +37,41 @@ pub fn verify<M: Machine<State: Clone, Request: Clone>, Fault>(
   requests: &[M::Request],
   mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
 ) -> Result<M::State, Fault> {
+  let mut state = checked_start::<M, _>(input, &mut check)?;
+
+  for request in requests {
+    let next = checked_step::<M, _>(&state, request, &mut check)?;
+    state = next;
+  }
+
+  Ok(state)
+}
+
+pub(crate) fn checked_start<M: Machine, Fault>(
+  input: &M::Input,
+  mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
+) -> Result<M::State, Fault> {
   let Ok(initial) = M::initial_transition(input, None);
   check(Observation::Initialized {
     state: &initial.state,
     effects: &initial.effects,
   })?;
-  let mut state = initial.state;
+  Ok(initial.state)
+}
 
-  for request in requests {
-    let Ok(next) = M::transition(state.clone(), request.clone());
-    check(Observation::Handled {
-      before: &state,
-      request,
-      after: &next.state,
-      effects: &next.effects,
-    })?;
-    state = next.state;
-  }
-
-  Ok(state)
+pub(crate) fn checked_step<M: Machine<State: Clone, Request: Clone>, Fault>(
+  before: &M::State,
+  request: &M::Request,
+  mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
+) -> Result<M::State, Fault> {
+  let Ok(next) = M::transition(before.clone(), request.clone());
+  check(Observation::Handled {
+    before,
+    request,
+    after: &next.state,
+    effects: &next.effects,
+  })?;
+  Ok(next.state)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

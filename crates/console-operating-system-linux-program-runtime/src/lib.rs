@@ -425,6 +425,27 @@ impl<C: Interpreter> services::Console for Linux<'_, C> {
   }
 }
 
+impl<C: Interpreter<Event: Send + 'static>> Linux<'_, C> {
+  fn start_job(
+    &mut self,
+    fork: &console_program_contract::Fork,
+    invocation: Option<Invocation>,
+  ) -> Result<Vec<Event<C::Event>>, Never> {
+    Ok(match invocation {
+        Some(issued) => {
+          match self
+            .jobs
+            .start(self.called, &mut self.commands, fork, issued, &self.forking)
+          {
+            Ok(()) => Vec::new(),
+            Err(answer) => vec![Event::Replied(answer)],
+          }
+        }
+        None => Vec::new(),
+      })
+  }
+}
+
 impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
   type Event = C::Event;
   type Effect = C::Effect;
@@ -516,18 +537,10 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
 
         vec![Event::Replied(answer)]
       }
-      Effect::Fork(fork) => match invocation {
-        Some(issued) => {
-          match self
-            .jobs
-            .start(self.called, &mut self.commands, fork, issued, &self.forking)
-          {
-            Ok(()) => Vec::new(),
-            Err(answer) => vec![Event::Replied(answer)],
-          }
-        }
-        None => Vec::new(),
-      },
+      Effect::Fork(fork) => {
+        let Ok(replies) = self.start_job(fork, invocation);
+        replies
+      }
       Effect::Interrupt(job) => {
         let Ok(()) = self.jobs.interrupt(job);
 

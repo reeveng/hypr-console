@@ -1,6 +1,6 @@
 //! One stopped recording per run. Its driver owns the file until cleanup.
 use console_core_state_machine::{
-  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+  Never, SingleEffectMachine, SingleTransition, effect_services,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,33 +29,17 @@ pub(super) enum Task {
   Clean,
 }
 
-impl EffectDependencies for Task {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Prepare => &[
-        Service::FileSystem,
-        Service::Process,
-        Service::Network,
-        Service::Notifications,
-      ],
-      Self::Transcribe => &[
-        Service::FileSystem,
-        Service::Process,
-        Service::Notifications,
-        Service::Clock,
-      ],
-      Self::Silence => &[Service::Notifications, Service::Clock],
-      Self::Type(_) => &[
-        Service::Input,
-        Service::Process,
-        Service::Notifications,
-        Service::Clock,
-      ],
-      Self::Clean => &[Service::FileSystem, Service::Clock],
-    })
+effect_services! {
+  Task {
+    Self::Prepare => [FileSystem, Process, Network, Notifications, Console],
+    Self::Transcribe => [FileSystem, Process, Notifications, Clock, Console],
+    Self::Silence => [Notifications, Clock, Console],
+    Self::Type(_) => [Input, Process, Notifications, Clock, Console],
+    Self::Clean => [FileSystem, Clock, Console],
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Transcript {
   type Input = ();
   type State = Self;

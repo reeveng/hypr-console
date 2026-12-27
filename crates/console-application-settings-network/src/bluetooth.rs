@@ -38,7 +38,7 @@
 //! the last known devices and offers a retry.
 
 use console_core_iteration::reject::*;
-use console_core_arithmetic::{SignedValue, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{Percent, Portion, SignedValue, WithinLimitsSubtract};
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
@@ -47,8 +47,6 @@ use console_bus::messages;
 use console_core_computer_concepts::Equality;
 use console_core_media_access_control_addresses::{Address, Separator};
 use console_core_never::Never;
-
-const NONE_OF_IT: i32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Named {
@@ -147,14 +145,14 @@ pub const FAINTEST: i16 = -100;
 pub const LOUDEST: i16 = -50;
 
 pub fn share(heard: i16) -> Result<i32, Never> {
-  let over = i32::from(heard).within_limits_subtract(i32::from(FAINTEST));
-  let whole = i32::from(LOUDEST).within_limits_subtract(i32::from(FAINTEST));
-  let share = match over.within_limits_multiply(100).checked_div(whole) {
-    Some(share) => share,
-    None => NONE_OF_IT,
-  };
-
-  Ok(share.clamp(0, 100))
+  let above = i32::from(heard.max(FAINTEST)).within_limits_subtract(i32::from(FAINTEST));
+  let span = i32::from(LOUDEST).within_limits_subtract(i32::from(FAINTEST));
+  let Ok(share) = Percent::ratio_floor_or_zero(Portion {
+    used: u64::from(above.unsigned_abs()),
+    total: u64::from(span.unsigned_abs()),
+  });
+  let Ok(value) = share.get();
+  Ok(i32::from(value))
 }
 
 fn place(device: &Device) -> Result<u32, Never> {

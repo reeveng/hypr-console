@@ -753,13 +753,13 @@ impl Scanout {
       Ordering::Greater => {}
     }
 
-    let mut watched = [WatchSource::borrowed(self.card.as_fd(), Conditions::READABLE)];
+    let mut watched = [WatchSource::from((self.card.as_fd(), Conditions::READABLE))];
     let wake = wait(&mut watched, Some(left)).run(polling)?;
     let [descriptor] = &watched;
 
     match wake {
       Wake::Ready => {
-        match Readiness::from(descriptor.observed()) {
+        match Readiness::from(descriptor.observed) {
           Readiness::Failed => {
             return Err(io::Error::other("DRM device failed while finishing a flip"));
           }

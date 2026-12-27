@@ -33,7 +33,7 @@ use console_login_session::{BorrowedSecret, Request, Rules, authenticate};
 use console_operating_system_files::transactions;
 use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 use console_operating_system::shared_memory::LocalMemory;
-use console_operating_system_files::transactions::{EntryKind, entry_kind};
+use console_operating_system_files::transactions::EntryKind;
 
 use crate::authentication::{AuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
 use crate::fingerprint::{Worker, session_account};
@@ -337,7 +337,10 @@ fn launcher() -> io::Result<Command> {
 
     match found {
       Ok(metadata) => {
-        match Equality::from(matches!(entry_kind(metadata.st_mode), EntryKind::Regular)) {
+        match Equality::from(matches!(
+          EntryKind::from(metadata.st_mode),
+          EntryKind::Regular
+        )) {
           Equality::Equal => {
             let Ok(command) = Program::SystemdRun.command_from(Path::new(directory));
             return Ok(command);
@@ -657,7 +660,7 @@ mod tests {
   impl AuthenticationFiles for MissingRules {
     fn configured_type(&mut self, name: &str) -> io::Result<EntryKind> {
       self.0.push(name.to_owned());
-      Err(io::ErrorKind::NotFound.into())
+      Err(io::Error::from(io::ErrorKind::NotFound))
     }
   }
 

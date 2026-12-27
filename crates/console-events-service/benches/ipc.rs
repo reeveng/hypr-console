@@ -649,20 +649,26 @@ fn read_counter(file: &Path, field: &str) -> Result<Option<u64>, Never> {
     Ok(text) => text,
     Err(_proc_counter_unavailable) => return Ok(None),
   };
-  read_counter_continued(file, field, text)
+  counter_field((field, &text))
 }
 
-fn read_counter_continued(file: &Path, field: &str, text: String) -> Result<Option<u64>, Never> {
-  let _ = &file;
+fn parse_counter(value: &str) -> Result<Option<u64>, Never> {
+  Ok(match value.parse() {
+    Ok(count) => Some(count),
+    Err(_malformed_counter) => None,
+  })
+}
+
+fn counter_field((field, text): (&str, &str)) -> Result<Option<u64>, Never> {
   let count = text.lines().find_map(|line| {
     let (name, value) = line.split_once(':')?;
     let reading = value.split_whitespace().next()?;
 
     match name.trim().cmp(field) {
-      std::cmp::Ordering::Equal => match reading.parse() {
-        Ok(count) => Some(count),
-        Err(_malformed_counter) => None,
-      },
+      std::cmp::Ordering::Equal => {
+        let Ok(parsed) = parse_counter(reading);
+        parsed
+      }
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => None,
     }
   });

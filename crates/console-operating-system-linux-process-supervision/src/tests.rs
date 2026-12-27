@@ -113,7 +113,8 @@ fn stopping_by_exit_descriptor_also_requests_termination() -> Result<(), Box<dyn
   let mut running = crate::Effect::run(alongside(), &mut command)?;
   let process = LocalSignals::run(running.exit_descriptor())?;
   LocalSignals::run(terminate_and_wait(process.as_fd(), Duration::from_secs(2)))?;
-  let status = LocalChildren::run(running.try_wait())?.ok_or("child still running")?;
+  let observed = LocalChildren::run(running.try_wait())?;
+  let status = observed.ok_or("child still running")?;
   assert_eq!(status.signal(), Some(Signal::TERM.as_raw()));
   Ok(())
 }
@@ -171,7 +172,8 @@ fn shutdown_reaps_a_cooperative_child_without_escalating() -> Result<(), Box<dyn
   let status = LocalSignals::run(child.shutdown(policy))?;
 
   assert_eq!(status.signal(), Some(Signal::TERM.as_raw()));
-  assert_eq!(LocalSignals::run(child.shutdown(policy))?, status);
+  let repeated = LocalSignals::run(child.shutdown(policy))?;
+  assert_eq!(repeated, status);
   Ok(())
 }
 
@@ -186,18 +188,23 @@ fn shutdown_escalates_when_the_child_ignores_termination() -> Result<(), Box<dyn
   let mut child = crate::Effect::run(alongside(), &mut command)?;
   let Ok(stdout) = child.take_stdout();
   let pipe = stdout.ok_or("missing readiness pipe")?;
-  let mut ready = fixture_stdout(pipe)?;
-  let mut line = [0; 3];
-  ready.read_exact(&mut line)?;
-  assert_eq!(&line, b"up\n");
-
+  assert_ready(pipe)?;
   let status = LocalSignals::run(child.shutdown(Shutdown {
     grace: Duration::from_millis(20),
     reap: Duration::from_secs(2),
   }))?;
 
   assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
-  assert_eq!(LocalChildren::run(child.try_wait())?, Some(status));
+  let observed = LocalChildren::run(child.try_wait())?;
+  assert_eq!(observed, Some(status));
+  Ok(())
+}
+
+fn assert_ready(pipe: ChildStdout) -> Result<(), Box<dyn Error>> {
+  let mut ready = fixture_stdout(pipe)?;
+  let Ok(mut frame) = Line::new(8, LineEnding::Required);
+  let line = console_core_bounded_reads::Effect::run(frame.read(), &mut ready)?;
+  assert_eq!(line, Some(b"up".as_slice()));
   Ok(())
 }
 

@@ -7,49 +7,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+pub use console_core_arithmetic::{Percent, Portion};
 use console_core_computer_concepts::ByteCount;
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Percent(u8);
-
-impl Percent {
-  pub const fn of(whole_percent: u8) -> Result<Option<Self>, Never> {
-    Ok(match whole_percent {
-      0..=100 => Some(Self(whole_percent)),
-      101..=u8::MAX => None,
-    })
-  }
-
-  pub const fn get(self) -> Result<u8, Never> {
-    Ok(self.0)
-  }
-
-  pub fn ratio(portion: Portion) -> Result<Option<Self>, Never> {
-    let bounded = u128::from(portion.used.min(portion.total));
-    let capacity = u128::from(portion.total);
-    let rounded = bounded
-      .within_limits_multiply(100)
-      .within_limits_add(capacity.div_euclid(2));
-    let whole = match rounded.checked_div(capacity) {
-      Some(whole) => whole,
-      None => return Ok(None),
-    };
-
-    match u8::try_from(whole) {
-      Ok(percent) => Self::of(percent),
-      Err(_outside_percentage_range) => Ok(None),
-    }
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Portion {
-  pub used: u64,
-  pub total: u64,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Memory {

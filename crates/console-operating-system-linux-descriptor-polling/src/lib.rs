@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::io;
 
 use console_core_effect::portable::Effect;
@@ -26,7 +27,7 @@ pub enum Readiness {
 
 impl From<Conditions> for Readiness {
   fn from(flags: Conditions) -> Self {
-    const EMPTY: Conditions = Conditions::empty();
+    const EMPTY: Conditions = Conditions::EMPTY;
     let relevant = flags
       & (Conditions::READABLE | Conditions::FAILED | Conditions::CLOSED | Conditions::INVALID);
 
@@ -62,11 +63,11 @@ impl Polling for LocalPolling {
     descriptors: &mut [WatchSource<'_>],
     timeout: Option<Duration>,
   ) -> io::Result<Wake> {
-    match wait_sources(descriptors, timeout.as_ref()) {
+    match classify_io(wait_sources(descriptors, timeout.as_ref())) {
       Ok(0) => Ok(Wake::TimedOut),
       Ok(_descriptors_ready) => Ok(Wake::Ready),
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => Ok(Wake::Interrupted),
-      Err(fault) => Err(fault),
+      Err((IoCondition::Interrupted, _interrupted)) => Ok(Wake::Interrupted),
+      Err((_condition, fault)) => Err(fault),
     }
   }
 }

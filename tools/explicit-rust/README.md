@@ -174,6 +174,35 @@ check the same contract over each FIFO interleaving. A stale completion must
 leave state unchanged and emit nothing, even when a later completion would
 make the final state look correct.
 
+For a deterministic machine with a `verify` check, use
+[`exploration::Contract`](../../crates/console-core-state-machine/src/exploration.rs)
+to reuse the initialization and transition checks. Use `SingleContract` for
+a `SingleEffectMachine`. The
+[downloads test](../../crates/console-application-downloads/tests/the_async_searches.rs)
+uses `generate` to enumerate repeated and out-of-order replies after a fixed
+setup. Specify an action alphabet, depth and sample cap. The setup survives
+shrinking, and a passing run reports only the number of histories sampled.
+
+For a custom model with a finite set of actions, implement
+[`exploration::Model`](../../crates/console-core-state-machine/src/exploration.rs)
+using the real transition. Include all decision-relevant data in the state's
+ordering. Check effects in `step` even for a self-loop. `explore` checks the
+reachable graph breadth first and returns a shortest failing action sequence.
+Only `Proved` means the graph was exhausted, and only for that action set
+and model. A limit gives `Bounded`. Passing supplied histories gives
+`Sampled`. An empty action set or no samples gives `Unknown`.
+
+Use `replay` on a witness. `sample` tries deleting actions up to the supplied
+replay budget and keeps a deletion only if the same typed fault recurs.
+Use `sample_with` to supply simpler action values in preference order.
+Deletion and value replacement spend the same replay budget.
+Keep changing payloads out of fault identity. The
+[refresh test](../../crates/console-core-state-machine/tests/the_exploration.rs)
+checks three deliberately broken transitions. Each witness must trigger
+the expected fault on the mutation and pass on the production transition.
+The [handoff model](../../crates/console-core-state-machine/src/handoff/exploration.rs)
+includes restarts, stale replies and lost acknowledgments.
+
 For a rule that must hold for arbitrary inputs, state the condition on the
 old state, request, new state and emitted work in a separate `proofs/` file.
 Call the production transition through its public interface. Give the
@@ -190,6 +219,9 @@ to check those laws. An invariant over arbitrary histories also needs an
 initial-state proof and preservation across every admitted transition.
 
 Declare the services each effect may use in `EffectDependencies::services`.
+Use [`effect_services!`](../../crates/console-core-state-machine/src/dependency.rs)
+for a fixed mapping from exhaustive enum patterns to service lists. It
+generates the implementation and literal slices that the compiler checks.
 For example, Downloads needs both `Process` and `Panels` to launch a search
 and request a redraw. Keeping the result requires `FileSystem` even when
 the user has no cache directory.
@@ -198,7 +230,12 @@ the user has no cache directory.
 arm or its match guard reaches a recognized operation missing from its declaration. It follows
 statically resolved local helpers and reports the call chain. It reads literal
 service slices shared by an enum or returned by a match on its variants.
-The checks cover selected filesystem, process, clock and panel calls.
+The [host operation classifier](shared/host.rs) is shared with the architecture
+collector. It recognizes selected file, process, clock, environment, network,
+console and scheduler operations. Function summaries cover other services.
+Use [package host service limits](../../crates/console-architecture/HOST_SERVICES.md)
+for direct host access. Portable CI checks every root workspace package
+and treats omitted permissions as an empty list.
 
 Put a service limit on a module or function using a separate documentation
 line. The spelling and final period are significant.
@@ -221,8 +258,31 @@ On a function, the line also exports the complete set of services callers
 must declare. Rust carries it in crate metadata even when the caller cannot
 inspect the body. See [LocalFiles::run](../../crates/console-operating-system-atomic-writes/src/lib.rs)
 and [frames::tell](../../crates/console-panel-user-interface/src/frames.rs).
-The lint cannot infer the work of dynamic calls, deferred closures, external
-helpers without summaries, or payload-dependent service declarations.
+To require explicit evidence for every call the lint visits, add this line
+to the function, trait method, implementation or module. For example, the
+[refresh machine](../../crates/console-core-state-machine/src/refresh.rs)
+inherits its empty service limit from `Machine`.
+
+```rust
+#[doc = "Uses no services."]
+#[doc = "Reject unknown services."]
+mod decisions;
+```
+
+The `EffectDependencies::services` trait method applies this policy to
+every implementation. Decision methods can opt into it individually.
+With this policy, EXPLICIT111 rejects indirect calls, unresolved trait methods
+and external helpers without supported summaries. It accepts known pure
+operations and checks declared requirements against each applicable limit.
+When a concrete implementation omits a summary, callers use the trait
+method's summary. The implementation must satisfy the trait's limit even
+when it declares a different limit of its own.
+The policy alone requires known requirements without setting a limit. Existing
+limits without this policy still reject known excesses during migration.
+Run the Explicit Rust compiler pass to enforce these checks. Plain Cargo builds
+do not load Dylint. A summary is a promise at the boundary. The checker does
+not infer arbitrary deferred closure bodies, implicit drop behavior or
+payload-dependent service lists. Keep actual grant checks in the driver.
 
 For permissions that depend on the request, capture the allowed operation
 before moving the old state. Call `Transition::authorize` on the proposed
@@ -298,6 +358,10 @@ cargo test -p console-program-lifetime --lib
 ```
 
 ## CI
+
+The Rust checks workflow runs EXPLICIT111 on all workspace targets with
+all features enabled. It also runs the exploration, replay, budget and
+single-use handle tests independently of which files changed.
 
 `just explicit-test [BASE]` checks the lint configuration and runs the compiler
 fixtures for rules changed since BASE (default HEAD), including new local rules.

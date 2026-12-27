@@ -1,5 +1,6 @@
 //! One compositor subscription and one capture in flight for workspace clients.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_arithmetic::WithinLimitsAdd;
 use console_operating_system::unix_stream::LocalSocket;
 use std::cmp::Ordering;
@@ -24,7 +25,7 @@ use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_core_time::monotonic_time;
 use console_operating_system::latch;
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Readiness, WatchSource, Conditions, wait_sources};
 
 use crate::ipc::Workspace;
 
@@ -358,7 +359,7 @@ impl Driver {
   }
 
   fn round(&mut self) -> Result<Round, Never> {
-    let mut stop = [WatchSource::new(&self.stopping, Conditions::READABLE)];
+    let mut stop = [WatchSource::from((&self.stopping, Conditions::READABLE))];
     let immediately = console_core_time::Duration::new(0, 0);
 
     match wait_sources(&mut stop, Some(&immediately)) {
@@ -400,18 +401,18 @@ impl Driver {
     };
     let _no_new_connection = self.run_effects(Request::Subscribed, Some(&at))?;
 
+    self.subscribed(stream, &at)
+  }
+
+  fn subscribed(&mut self, stream: UnixStream, at: &Path) -> Result<Round, Failure> {
     let listened = iterate(
       (self, stream, Vec::new()),
       |(driver, mut stream_2, mut frame)| {
-        let turn = match driver.turn(&mut stream_2, &mut frame, &at) {
-          Ok(turn) => turn,
-          Err(fault) => return Ok(Step::Halt(Err(fault))),
-        };
-
-        Ok(match turn {
-          Turn::Continue => Step::Again((driver, stream_2, frame)),
-          Turn::Retry => Step::Halt(Ok(Round::Another)),
-          Turn::Stop => Step::Halt(Ok(Round::Finished)),
+        Ok(match driver.turn(&mut stream_2, &mut frame, at) {
+          Ok(Turn::Continue) => Step::Again((driver, stream_2, frame)),
+          Ok(Turn::Retry) => Step::Halt(Ok(Round::Another)),
+          Ok(Turn::Stop) => Step::Halt(Ok(Round::Finished)),
+          Err(fault) => Step::Halt(Err(fault)),
         })
       },
     );
@@ -426,32 +427,34 @@ impl Driver {
     at: &Path,
   ) -> Result<Turn, Failure> {
     let mut sockets = [
-      WatchSource::new(&self.stopping, Conditions::READABLE),
-      WatchSource::new(&*stream, Conditions::READABLE),
-      WatchSource::new(&self.work.ready, Conditions::READABLE),
+      WatchSource::from((&self.stopping, Conditions::READABLE)),
+      WatchSource::from((&*stream, Conditions::READABLE)),
+      WatchSource::from((&self.work.ready, Conditions::READABLE)),
     ];
 
-    match wait_sources(&mut sockets, None) {
+    match classify_io(wait_sources(&mut sockets, None)) {
       Ok(_ready) => {}
-      Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(Turn::Continue),
-      Err(error) => return Err(Failure::from(error)),
+      Err((IoCondition::Interrupted, _interrupted)) => return Ok(Turn::Continue),
+      Err((_condition, error)) => return Err(Failure::from(error)),
     }
 
-    let [stop, events, ready] = sockets.map(|fd| fd.observed());
+    let [stop, events, ready] = sockets.map(|fd| fd.observed);
 
-    match stop.is_empty() {
-      true => {}
-      false => return Ok(Turn::Stop),
+    match Readiness::from(stop) {
+      Readiness::Idle => {}
+      Readiness::Ready(_) => return Ok(Turn::Stop),
     }
 
-    match (events & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID)).is_empty() {
-      true => {}
-      false => return Ok(Turn::Retry),
+    match Readiness::from(
+      events & (Conditions::CLOSED | Conditions::FAILED | Conditions::INVALID),
+    ) {
+      Readiness::Idle => {}
+      Readiness::Ready(_) => return Ok(Turn::Retry),
     }
 
-    match (events & Conditions::READABLE).is_empty() {
-      true => {}
-      false => {
+    match Readiness::from(events & Conditions::READABLE) {
+      Readiness::Idle => {}
+      Readiness::Ready(_) => {
         let changed = self.read_changes(stream, frame, at)?;
 
         match changed {
@@ -462,9 +465,9 @@ impl Driver {
       }
     }
 
-    match ready.is_empty() {
-      true => {}
-      false => self.finish_captures(at)?,
+    match Readiness::from(ready) {
+      Readiness::Idle => {}
+      Readiness::Ready(_) => self.finish_captures(at)?,
     }
 
     Ok(Turn::Continue)

@@ -63,6 +63,7 @@ fn installation_step<E>(
 
 struct Installation<E>(PhantomData<E>);
 
+#[doc = "Reject unknown services."]
 impl<E> SingleEffectMachine for Installation<E> {
   type Input = ();
   type State = State<E>;

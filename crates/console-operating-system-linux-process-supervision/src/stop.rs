@@ -20,7 +20,7 @@ use crate::{LocalSignals, ProcessSignals};
 use console_core_iteration::{Step, iterate};
 use console_waiting::clock::{Clock, LiveClock};
 use rustix::fs::{AtFlags, Mode, OFlags, Stat, fstat, open, statat};
-use rustix::io::Errno;
+use console_operating_system_linux_processes::when_present;
 use rustix::net::{
   AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, listen, socket_with,
 };
@@ -208,10 +208,10 @@ fn stop_with(
   patience: Duration,
   controls: &mut impl StopControls,
 ) -> io::Result<()> {
-  let process_3 = match controls.identify(process) {
-    Ok(process_2) => process_2,
-    Err(fault) if Errno::from_io_error(&fault) == Some(Errno::SRCH) => return Ok(()),
-    Err(fault) => return Err(fault),
+  let identified = when_present(controls.identify(process))?;
+  let process_3 = match identified {
+    Some(process_2) => process_2,
+    None => return Ok(()),
   };
   let stopped = iterate((Request::Connecting, controls), |(request, controls_2)| {
     let Ok(elapsed) = controls_2.elapsed();

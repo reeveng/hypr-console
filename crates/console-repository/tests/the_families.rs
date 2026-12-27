@@ -246,17 +246,8 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
           ) && *kind == DependencyKind::Library
             && dependency == "console-operating-system-files"
             && said.contains("console-operating-system-files = { workspace = true, features = [\"transactions\"] }");
-          let hosted_font_compute = named == "console-core-font-reading"
-            && dependency == "console-operating-system"
-            && said
-              .contains("hosted-compute = [\"std\", \"dep:console-operating-system\"]")
-            && said
-              .contains("console-operating-system = { workspace = true, optional = true }");
-
-          let hosted_rasterization = named == "console-core-scalable-vector-graphics-rasterizer"
-            && dependency == "console-operating-system"
-            && said.contains("hosted-compute = [\"dep:console-operating-system\"]")
-            && said.contains("[dependencies.console-operating-system]\nworkspace = true\noptional = true");
+          let Ok(compute) = hosted_compute(named);
+          let hosted = dependency == "console-operating-system" && compute.is_some_and(|(feature, edge)| said.contains(feature) && said.contains(edge));
           let media_types = dependency == "console-content-types"
             && matches!(named.as_str(), "console-core-audio-decoding-metadata"
               | "console-core-electronic-publication-files"
@@ -269,9 +260,9 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
           dependency.starts_with(FAMILY)
             || test_provider
             || file_transactions
-            || hosted_rasterization
+            || hosted
             || media_types
-            || hosted_font_compute
+
             || HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))
         })
         .map(move |(_, target)| format!("{named} -> {target}"))
@@ -284,6 +275,27 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
   );
 
   Ok(())
+}
+
+fn hosted_compute(named: &str) -> Result<Option<(&'static str, &'static str)>, Never> {
+  const HOSTED: [(&str, &str, &str); 2] = [
+    (
+      "console-core-font-reading",
+      r#"hosted-compute = ["std", "dep:console-operating-system"]"#,
+      "console-operating-system = { workspace = true, optional = true }",
+    ),
+    (
+      "console-core-scalable-vector-graphics-rasterizer",
+      r#"hosted-compute = ["dep:console-operating-system"]"#,
+      "[dependencies.console-operating-system]\nworkspace = true\noptional = true",
+    ),
+  ];
+  Ok(
+    HOSTED
+      .iter()
+      .find(|(host, _, _)| named == *host)
+      .map(|(_, feature, edge)| (*feature, *edge)),
+  )
 }
 
 #[test]

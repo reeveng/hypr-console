@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux Vulkan rendering and DMA buffer import."
 
+[package.metadata.console]
+host-services = ["FileSystem", "System"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = { version = "0.38", default-features = false, features = ["linked", "std"] }
 console-core-geometry.workspace = true

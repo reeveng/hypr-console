@@ -1,5 +1,8 @@
 //! Linux process observations from procfs, with filesystem operations
 //! supplied by the file adapter.
+//!
+//! A process number is only a lookup key. Hold the returned descriptor when
+//! observing a particular process across asynchronous work or PID reuse.
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
@@ -156,31 +159,36 @@ mod tests {
   }
 }
 
-/// A process number is only a lookup key. Hold the returned descriptor when
-/// observing a particular process across asynchronous work or PID reuse.
 pub fn observe_exit(process: std::num::NonZeroI32) -> io::Result<std::os::fd::OwnedFd> {
   use rustix::process::{Pid, PidfdFlags, pidfd_open};
   let pid = Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
-  Ok(pidfd_open(pid, PidfdFlags::empty())?)
+  pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
 }
 
-pub fn current_number() -> std::num::NonZeroI32 {
-  rustix::process::getpid().as_raw_nonzero()
+pub fn current_number() -> Result<std::num::NonZeroI32, Never> {
+  Ok(rustix::process::getpid().as_raw_nonzero())
 }
 
-pub fn parent_number() -> Option<i32> {
-  rustix::process::getppid().map(|process| process.as_raw_pid())
+pub fn parent_number() -> Result<Option<i32>, Never> {
+  Ok(rustix::process::getppid().map(|process| process.as_raw_pid()))
 }
 
 pub fn require_live(process: std::num::NonZeroI32) -> io::Result<()> {
   let pid = rustix::process::Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
-  Ok(rustix::process::test_kill_process(pid)?)
+  let checked_value = rustix::process::test_kill_process(pid)?;
+  Ok(checked_value)
 }
 
-pub fn process_gone(fault: &io::Error) -> bool {
-  rustix::io::Errno::from_io_error(fault) == Some(rustix::io::Errno::SRCH)
+pub fn when_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+  match result {
+    Ok(value) => Ok(Some(value)),
+    Err(fault) => match rustix::io::Errno::from_io_error(&fault) {
+      Some(rustix::io::Errno::SRCH) => Ok(None),
+      Some(_) | None => Err(fault),
+    },
+  }
 }
 
-pub fn host_name() -> Vec<u8> {
-  rustix::system::uname().nodename().to_bytes().to_vec()
+pub fn host_name() -> Result<Vec<u8>, Never> {
+  Ok(rustix::system::uname().nodename().to_bytes().to_vec())
 }

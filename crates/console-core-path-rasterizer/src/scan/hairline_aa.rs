@@ -903,7 +903,7 @@ impl CoverageBlitter for RectClipBlitter<'_> {
 
     match console_core_arithmetic::checked_in(at.x, left..right) {
       Ok(_) => {}
-      Err(_) => return Ok(()),
+      Err(_out_of_range) => return Ok(()),
     }
 
     let Ok(top) = self.clip.top();

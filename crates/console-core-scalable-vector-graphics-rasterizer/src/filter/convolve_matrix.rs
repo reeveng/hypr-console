@@ -177,7 +177,7 @@ fn crop_axis(value: i64, span: u32, edge: EdgeMode) -> Result<Option<u32>, Never
     (EdgeMode::Wrap, _) => value.rem_euclid(extent),
     (EdgeMode::None, _) => match console_core_arithmetic::checked_in(value, 0..extent) {
       Ok(inside) => inside,
-      Err(_) => return Ok(None),
+      Err(_out_of_range) => return Ok(None),
     },
   };
   Ok(match u32::try_from(bounded) {

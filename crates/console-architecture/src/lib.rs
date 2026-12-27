@@ -28,6 +28,9 @@
 //! found.
 
 pub mod facts;
+mod metadata;
+
+pub use metadata::ConsoleMetadata;
 
 #[cfg(feature = "map")]
 pub mod drawing;

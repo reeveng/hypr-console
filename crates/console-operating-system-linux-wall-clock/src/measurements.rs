@@ -1,5 +1,6 @@
 //! Clock readings for process and presentation timing.
 
+use console_core_never::Never;
 use console_core_time::Duration;
 use rustix::time::{ClockId, DynamicClockId, Timespec, clock_gettime, clock_gettime_dynamic};
 use std::io;
@@ -13,8 +14,8 @@ use std::io;
 )]
 pub const MONOTONIC_ID: i64 = ClockId::Monotonic as i64;
 
-pub fn ticks_per_second() -> u64 {
-  rustix::param::clock_ticks_per_second()
+pub fn ticks_per_second() -> Result<u64, Never> {
+  Ok(rustix::param::clock_ticks_per_second())
 }
 
 fn elapsed(when: Timespec) -> io::Result<Duration> {
@@ -34,8 +35,9 @@ pub fn process_time() -> io::Result<Duration> {
   elapsed(clock_gettime(ClockId::ProcessCPUTime))
 }
 
-pub fn since_boot() -> Option<io::Result<Duration>> {
-  clock_gettime_dynamic(DynamicClockId::Boottime)
-    .ok()
-    .map(elapsed)
+pub fn since_boot() -> io::Result<Option<Duration>> {
+  match clock_gettime_dynamic(DynamicClockId::Boottime) {
+    Ok(when) => elapsed(when).map(Some),
+    Err(_unavailable) => Ok(None),
+  }
 }

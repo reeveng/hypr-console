@@ -5,11 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["Configuration", "Console", "FileSystem"]
+
 [[bin]]
 name = "console-setup"
 path = "src/main.rs"
 
 [dependencies]
+console-core-bounded-reads.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-never.workspace = true
+console-repository.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
 console-core-initialization-files.workspace = true

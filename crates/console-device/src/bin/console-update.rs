@@ -82,22 +82,58 @@ const USAGE: &str = "Usage: console-update [console-vX.Y.Z | --check | --prompt 
 
 enum Request {
   Help,
-  Latest,
-  Check,
   Prompt,
   AvailableUpdate,
-  Tag(String),
-  Rollback,
-  RollbackStatus,
-  Undo(String),
-  EnrollPattern,
-  ForgetPattern,
-  PatternStatus,
-  ApprovalStatus,
-  ConfigureApproval(approval::Configuration),
+  Root(RootRequest),
+}
+
+enum RootRequest {
   DesktopApproval(approval::Input),
   VerifyApproval(approval::Input),
+  Status(StatusReport),
+  Locked(Operation),
+}
+
+enum StatusReport {
+  Approval,
+  Pattern,
+}
+
+enum Operation {
+  Enrollment(EnrollmentChange),
+  ConfigureApproval(approval::Configuration),
   SystemPackages,
+  Inspect(Inspection),
+  Switch(ReleaseRequest),
+}
+
+enum EnrollmentChange {
+  Enroll,
+  Forget,
+}
+
+enum Inspection {
+  Check,
+  RollbackStatus,
+}
+
+enum ReleaseRequest {
+  Latest,
+  Tag(String),
+  Rollback,
+  Undo(String),
+}
+
+impl From<ReleaseRequest> for Request {
+  fn from(request: ReleaseRequest) -> Self {
+    Self::from(Operation::Switch(request))
+  }
+}
+
+impl From<Operation> for Request {
+  fn from(operation: Operation) -> Self {
+    Self::Root(RootRequest::Locked(operation))
+  }
 }
 
 enum Validation {
@@ -166,7 +202,7 @@ fn main() -> ExitCode {
 
 fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
   match arguments {
-    [] => Ok(Request::Latest),
+    [] => Ok(Request::from(ReleaseRequest::Latest)),
     [word] => parse_option(word),
     [flag, operand] => parse_with_operand(flag, operand),
     [_, _, _, ..] => Err(UpdateError::from(USAGE)),
@@ -174,33 +210,75 @@ fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
 }
 
 fn parse_option(word: &OsStr) -> Result<Request, UpdateError> {
-  match word.to_str() {
-    Some("--help") => Ok(Request::Help),
-    Some("--check") => Ok(Request::Check),
-    Some(update_menu::PROMPT_ARGUMENT) => Ok(Request::Prompt),
-    Some(update_menu::AVAILABLE_UPDATE) => Ok(Request::AvailableUpdate),
-    Some("--rollback") => Ok(Request::Rollback),
-    Some("--rollback-status") => Ok(Request::RollbackStatus),
-    Some("--enroll-pattern") => Ok(Request::EnrollPattern),
-    Some("--forget-pattern") => Ok(Request::ForgetPattern),
-    Some("--pattern-status") => Ok(Request::PatternStatus),
-    Some("--approval-status") => Ok(Request::ApprovalStatus),
-    Some("--install-with-pattern") => Ok(Request::DesktopApproval(approval::Input::Pattern)),
-    Some("--install-with-approval") => Ok(Request::DesktopApproval(approval::Input::Selected)),
-    Some(SYSTEM_UPGRADE_ARGUMENT) => {
-      Ok(Request::DesktopApproval(approval::Input::SystemUpgrade))
+  use approval::Input;
+  use RootRequest::{DesktopApproval, VerifyApproval};
+
+  let option = word.to_str().ok_or(USAGE)?;
+  let flags = [
+    ("--help", Request::Help),
+    (
+      "--check",
+      Request::from(Operation::Inspect(Inspection::Check)),
+    ),
+    (update_menu::PROMPT_ARGUMENT, Request::Prompt),
+    (update_menu::AVAILABLE_UPDATE, Request::AvailableUpdate),
+    ("--rollback", Request::from(ReleaseRequest::Rollback)),
+    (
+      "--rollback-status",
+      Request::from(Operation::Inspect(Inspection::RollbackStatus)),
+    ),
+    (
+      "--enroll-pattern",
+      Request::from(Operation::Enrollment(EnrollmentChange::Enroll)),
+    ),
+    (
+      "--forget-pattern",
+      Request::from(Operation::Enrollment(EnrollmentChange::Forget)),
+    ),
+    (
+      "--pattern-status",
+      Request::Root(RootRequest::Status(StatusReport::Pattern)),
+    ),
+    (
+      "--approval-status",
+      Request::Root(RootRequest::Status(StatusReport::Approval)),
+    ),
+    (
+      "--install-with-pattern",
+      Request::Root(DesktopApproval(Input::Pattern)),
+    ),
+    (
+      "--install-with-approval",
+      Request::Root(DesktopApproval(Input::Selected)),
+    ),
+    (
+      SYSTEM_UPGRADE_ARGUMENT,
+      Request::Root(DesktopApproval(Input::SystemUpgrade)),
+    ),
+    (
+      "--verify-system-upgrade",
+      Request::Root(VerifyApproval(Input::SystemUpgrade)),
+    ),
+    (
+      "--system-packages",
+      Request::from(Operation::SystemPackages),
+    ),
+    (
+      "--verify-pattern-request",
+      Request::Root(VerifyApproval(Input::Pattern)),
+    ),
+    (
+      "--verify-approval-request",
+      Request::Root(VerifyApproval(Input::Selected)),
+    ),
+  ];
+
+  match flags.into_iter().find(|(flag, _)| *flag == option) {
+    Some((_flag, request)) => Ok(request),
+    None => {
+      let _version = version(option).map_err(|InvalidVersion| UpdateError::from(USAGE))?;
+      Ok(Request::from(ReleaseRequest::Tag(option.to_owned())))
     }
-    Some("--verify-system-upgrade") => {
-      Ok(Request::VerifyApproval(approval::Input::SystemUpgrade))
-    }
-    Some("--system-packages") => Ok(Request::SystemPackages),
-    Some("--verify-pattern-request") => Ok(Request::VerifyApproval(approval::Input::Pattern)),
-    Some("--verify-approval-request") => Ok(Request::VerifyApproval(approval::Input::Selected)),
-    Some(tag) => match version(tag) {
-      Ok(_version) => Ok(Request::Tag(tag.to_owned())),
-      Err(InvalidVersion) => Err(UpdateError::from(USAGE)),
-    },
-    None => Err(UpdateError::from(USAGE)),
   }
 }
 
@@ -214,7 +292,7 @@ fn parse_with_operand(flag: &OsStr, operand: &OsStr) -> Result<Request, UpdateEr
     }
     (Some("--undo"), Some(target)) => {
       let _slot = undo_target(target)?;
-      Ok(Request::Undo(target.to_owned()))
+      Ok(Request::from(ReleaseRequest::Undo(target.to_owned())))
     }
     _ => Err(UpdateError::from(USAGE)),
   }
@@ -227,7 +305,7 @@ fn configure_method(
   let Ok(found) = UpdateAuthentication::from_key(key);
   let method = found.ok_or(USAGE)?;
 
-  Ok(Request::ConfigureApproval(change(method)))
+  Ok(Request::from(Operation::ConfigureApproval(change(method))))
 }
 
 fn run(caller: Option<&OsStr>, arguments: &[OsString]) -> Result<(), UpdateError> {
@@ -237,175 +315,172 @@ fn run(caller: Option<&OsStr>, arguments: &[OsString]) -> Result<(), UpdateError
   match request {
     Request::Help => {
       println!("{USAGE}");
-      return Ok(());
+      Ok(())
     }
-    Request::Prompt => return LocalUpdates::run(update_menu::open()),
-    Request::AvailableUpdate => return print_available(live),
-    Request::Latest
-    | Request::Check
-    | Request::Tag(_)
-    | Request::Rollback
-    | Request::RollbackStatus
-    | Request::Undo(_)
-    | Request::EnrollPattern
-    | Request::ForgetPattern
-    | Request::PatternStatus
-    | Request::ApprovalStatus
-    | Request::ConfigureApproval(_)
-    | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_)
-    | Request::SystemPackages => {}
+    Request::Prompt => LocalUpdates::run(update_menu::open()),
+    Request::AvailableUpdate => print_available(live),
+    Request::Root(root) => run_as_root(caller, root, live),
   }
-
-  run_as_root(caller, request, live)
 }
 
 fn run_as_root(
   caller: Option<&OsStr>,
-  mut request: Request,
+  request: RootRequest,
   live: &Path,
 ) -> Result<(), UpdateError> {
   require_root()?;
-
-  let submitted = match request {
-    Request::DesktopApproval(input) => return from_desktop(caller, input),
-    Request::VerifyApproval(format) => {
-      let input = std::io::stdin().as_fd().try_clone_to_owned()?;
-      let order = LocalPipes::run(approval::Order::read(format, input, &SystemMonotonicClock))?;
-      Some(order)
-    }
-    Request::Help
-    | Request::Prompt
-    | Request::AvailableUpdate
-    | Request::Latest
-    | Request::Check
-    | Request::Tag(_)
-    | Request::Rollback
-    | Request::RollbackStatus
-    | Request::Undo(_)
-    | Request::EnrollPattern
-    | Request::ForgetPattern
-    | Request::PatternStatus
-    | Request::ApprovalStatus
-    | Request::ConfigureApproval(_)
-    | Request::SystemPackages => None,
-  };
   let releases = Path::new(RELEASES);
+
+  match request {
+    RootRequest::DesktopApproval(input) => from_desktop(caller, input),
+    RootRequest::VerifyApproval(format) => verify_submission(live, releases, format),
+    RootRequest::Status(status) => report_status(releases, status),
+    RootRequest::Locked(operation) => run_locked(live, releases, operation),
+  }
+}
+
+fn report_status(releases: &Path, request: StatusReport) -> Result<(), UpdateError> {
   prepare_release_directory(releases)?;
 
   match request {
-    Request::ApprovalStatus => return approval::report_approval(releases),
-    Request::PatternStatus => {
-      let enrolled = approval::enrolled(releases)?;
-      let status = match enrolled {
-        approval::Enrollment::Present => "enrolled",
-        approval::Enrollment::Absent => "absent",
-      };
-      println!("{status}");
-      return Ok(());
-    }
-    Request::Help
-    | Request::Prompt
-    | Request::AvailableUpdate
-    | Request::Latest
-    | Request::Check
-    | Request::Tag(_)
-    | Request::Rollback
-    | Request::RollbackStatus
-    | Request::Undo(_)
-    | Request::EnrollPattern
-    | Request::ForgetPattern
-    | Request::ConfigureApproval(_)
-    | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_)
-    | Request::SystemPackages => {}
+    StatusReport::Approval => approval::report_approval(releases),
+    StatusReport::Pattern => report_pattern(releases),
   }
+}
 
-  let lock_address = SocketAddr::from_abstract_name(b"console/update")?;
-  let _lock = LocalSocket::run(bind_address(&lock_address))?;
-
-  match request {
-    Request::EnrollPattern => return approval::enroll(releases),
-    Request::ForgetPattern => return approval::forget(releases),
-    Request::ConfigureApproval(change) => return approval::configure(releases, change),
-    Request::SystemPackages => return system_upgrade::automatic(releases),
-    Request::Help
-    | Request::Prompt
-    | Request::AvailableUpdate
-    | Request::Latest
-    | Request::Check
-    | Request::Tag(_)
-    | Request::Rollback
-    | Request::RollbackStatus
-    | Request::Undo(_)
-    | Request::PatternStatus
-    | Request::ApprovalStatus
-    | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_) => {}
-  }
-
-  let order = match submitted {
-    Some(requested) => {
-      match &requested.action {
-        approval::Action::SystemUpgrade => return system_upgrade::run(releases, requested),
-        approval::Action::Install(_) => {}
-        approval::Action::Undo(target) => request = Request::Undo(target.clone()),
-      }
-
-      approval::verify(releases, &requested).run(&mut &SystemWallClock)?;
-      Some(requested)
-    }
-    None => None,
+fn report_pattern(releases: &Path) -> Result<(), UpdateError> {
+  let enrolled = approval::enrolled(releases)?;
+  let status = match enrolled {
+    approval::Enrollment::Present => "enrolled",
+    approval::Enrollment::Absent => "absent",
   };
+  println!("{status}");
+  Ok(())
+}
 
+fn update_lock(releases: &Path) -> Result<std::os::unix::net::UnixListener, UpdateError> {
+  prepare_release_directory(releases)?;
+  let address = SocketAddr::from_abstract_name(b"console/update")?;
+  LocalSocket::run(bind_address(&address)).map_err(UpdateError::from)
+}
+
+fn run_locked(live: &Path, releases: &Path, operation: Operation) -> Result<(), UpdateError> {
+  let _lock = update_lock(releases)?;
+  dispatch_locked(live, releases, operation)
+}
+
+fn dispatch_locked(
+  live: &Path,
+  releases: &Path,
+  operation: Operation,
+) -> Result<(), UpdateError> {
+  match operation {
+    Operation::Enrollment(change) => change_pattern(releases, change),
+    Operation::ConfigureApproval(change) => approval::configure(releases, change),
+    Operation::SystemPackages => system_upgrade::automatic(releases),
+    Operation::Inspect(report) => inspect(live, releases, report),
+    Operation::Switch(request) => switch_release(live, releases, request, None),
+  }
+}
+
+fn change_pattern(releases: &Path, change: EnrollmentChange) -> Result<(), UpdateError> {
+  match change {
+    EnrollmentChange::Enroll => approval::enroll(releases),
+    EnrollmentChange::Forget => approval::forget(releases),
+  }
+}
+
+fn inspect(live: &Path, releases: &Path, report: Inspection) -> Result<(), UpdateError> {
   let pending = optional(&releases.join(PENDING))?;
 
-  match request {
-    Request::Check => return check(live, releases, pending.as_deref()),
-    Request::RollbackStatus => return report_previous(live, releases, pending.as_deref()),
-    Request::Help
-    | Request::Prompt
-    | Request::AvailableUpdate
-    | Request::Latest
-    | Request::Tag(_)
-    | Request::Rollback
-    | Request::Undo(_)
-    | Request::EnrollPattern
-    | Request::ForgetPattern
-    | Request::PatternStatus
-    | Request::ApprovalStatus
-    | Request::ConfigureApproval(_)
-    | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_)
-    | Request::SystemPackages => {}
+  match report {
+    Inspection::Check => check(live, releases, pending.as_deref()),
+    Inspection::RollbackStatus => report_previous(live, releases, pending.as_deref()),
   }
+}
 
-  match pending {
-    Some(saved_switch) => {
-      match Validation::from(!matches!(request, Request::Undo(_))) {
-        Validation::Accepted => {}
-        Validation::Rejected => return Err(UpdateError::from(UndoFault::Pending)),
-      }
+fn verify_submission(
+  live: &Path,
+  releases: &Path,
+  format: approval::Input,
+) -> Result<(), UpdateError> {
+  let input = std::io::stdin().as_fd().try_clone_to_owned()?;
+  let order = LocalPipes::run(approval::Order::read(format, input, &SystemMonotonicClock))?;
+  let _lock = update_lock(releases)?;
+  apply_submission(live, releases, order)
+}
 
-      let change = Switch::read(&saved_switch)?;
+fn apply_submission(
+  live: &Path,
+  releases: &Path,
+  order: approval::Order,
+) -> Result<(), UpdateError> {
+  let request = match &order.action {
+    approval::Action::SystemUpgrade => return system_upgrade::run(releases, order),
+    approval::Action::Install(_) => ReleaseRequest::Latest,
+    approval::Action::Undo(target) => ReleaseRequest::Undo(target.clone()),
+  };
 
-      match &order {
-        Some(requested) => authenticate_resume(live, releases, &change, requested)?,
-        None => {}
-      }
+  approval::verify(releases, &order).run(&mut &SystemWallClock)?;
+  switch_release(live, releases, request, Some(order))
+}
 
-      return settle(live, releases, change);
+enum SwitchPlan {
+  Start(ReleaseRequest),
+  Resume(String),
+}
+
+fn plan_switch(
+  pending: Option<String>,
+  request: ReleaseRequest,
+) -> Result<SwitchPlan, UndoFault> {
+  match (pending, request) {
+    (None, change) => Ok(SwitchPlan::Start(change)),
+    (Some(_pending), ReleaseRequest::Undo(_)) => Err(UndoFault::Pending),
+    (Some(saved), ReleaseRequest::Latest | ReleaseRequest::Rollback | ReleaseRequest::Tag(_)) => {
+      Ok(SwitchPlan::Resume(saved))
     }
+  }
+}
+
+fn switch_release(
+  live: &Path,
+  releases: &Path,
+  request: ReleaseRequest,
+  order: Option<approval::Order>,
+) -> Result<(), UpdateError> {
+  let pending = optional(&releases.join(PENDING))?;
+  let plan = plan_switch(pending, request)?;
+
+  match plan {
+    SwitchPlan::Start(change) => request_release(live, releases, change, order),
+    SwitchPlan::Resume(saved) => resume_switch(live, releases, &saved, order.as_ref()),
+  }
+}
+
+fn resume_switch(
+  live: &Path,
+  releases: &Path,
+  saved: &str,
+  order: Option<&approval::Order>,
+) -> Result<(), UpdateError> {
+  let change = Switch::read(saved)?;
+
+  match order {
+    Some(requested) => authenticate_resume(live, releases, &change, requested)?,
     None => {}
   }
 
-  request_release(live, releases, request, order)
+  settle(live, releases, change)
 }
 
 fn require_root() -> Result<(), UpdateError> {
-  match Validation::from(console_operating_system::files::effective_user_is_root()) {
-    Validation::Accepted => Ok(()),
-    Validation::Rejected => Err(UpdateError::from("run console-update as root")),
+  use console_operating_system::files::{Privilege, effective_privilege};
+  let Ok(privilege) = effective_privilege();
+
+  match privilege {
+    Privilege::Root => Ok(()),
+    Privilege::Ordinary => Err(UpdateError::from("run console-update as root")),
   }
 }
 
@@ -528,64 +603,62 @@ fn authenticate_resume(
 fn request_release(
   live: &Path,
   releases: &Path,
-  request: Request,
+  request: ReleaseRequest,
   order: Option<approval::Order>,
 ) -> Result<(), UpdateError> {
   check_checkout(live)?;
 
-  let tag = match &request {
-    Request::Rollback => {
-      let previous = optional(&releases.join(PREVIOUS))?;
-      let saved = previous.ok_or(UndoFault::Absent)?;
-      return restore_release(live, releases, saved.trim());
-    }
-    Request::Undo(target) => return undo(live, releases, target),
-    Request::SystemPackages => {
-      return Err(UpdateError::from("system software is updated on its own"));
-    }
-    Request::Tag(tag) => Some(tag.as_str()),
-    Request::Latest
-    | Request::Check
-    | Request::Help
-    | Request::Prompt
-    | Request::AvailableUpdate
-    | Request::RollbackStatus
-    | Request::EnrollPattern
-    | Request::ForgetPattern
-    | Request::PatternStatus
-    | Request::ApprovalStatus
-    | Request::ConfigureApproval(_)
-    | Request::DesktopApproval(_)
-    | Request::VerifyApproval(_) => None,
-  };
-  let release = release(tag, fetch_release)?;
-  let installed = marker(live)?;
-  check_release_layout(live, &release, installed.as_ref())?;
-
-  match order {
-    Some(requested) => validate_order(live, &release, &requested)?,
-    None => {}
+  match request {
+    ReleaseRequest::Rollback => restore_previous(live, releases),
+    ReleaseRequest::Undo(target) => undo(live, releases, &target),
+    ReleaseRequest::Tag(tag) => install_requested(live, releases, Some(&tag), order),
+    ReleaseRequest::Latest => install_requested(live, releases, None, order),
   }
+}
 
+fn restore_previous(live: &Path, releases: &Path) -> Result<(), UpdateError> {
+  let previous = optional(&releases.join(PREVIOUS))?;
+  let saved = previous.ok_or(UndoFault::Absent)?;
+  restore_release(live, releases, saved.trim())
+}
+
+fn install_requested(
+  live: &Path,
+  releases: &Path,
+  tag: Option<&str>,
+  order: Option<approval::Order>,
+) -> Result<(), UpdateError> {
+  let selected = release(tag, fetch_release)?;
+  let installed = marker(live)?;
+  check_release_layout(live, &selected, installed.as_ref())?;
+  verify_order(live, &selected, order)?;
+  install_if_changed(live, releases, &selected, installed)
+}
+
+fn verify_order(
+  live: &Path,
+  release: &Release,
+  order: Option<approval::Order>,
+) -> Result<(), UpdateError> {
+  match order {
+    Some(requested) => validate_order(live, release, &requested),
+    None => Ok(()),
+  }
+}
+
+fn install_if_changed(
+  live: &Path,
+  releases: &Path,
+  release: &Release,
+  installed: Option<(String, String)>,
+) -> Result<(), UpdateError> {
   match installed {
-    Some((installed_tag, installed_commit)) => {
-      let head = git(live, &["rev-parse", "HEAD"])?;
+    Some((tag, commit)) => {
+      let current = installed_version(live, (&tag, &commit))?;
 
-      match Equality::from(head == installed_commit) {
-        Equality::Equal => {}
-        Equality::Unequal => {
-          return Err(UpdateError::from(
-            "the current checkout has diverged from its installed release",
-          ));
-        }
-      }
-
-      let installed_version =
-        recorded_version(&installed_tag).map_err(|_| "invalid installed release record")?;
-
-      match Equality::from(version(&release.tag) == Ok(installed_version)) {
+      match Equality::from(version(&release.tag) == Ok(current)) {
         Equality::Equal => {
-          println!("Console is on {installed_tag}.");
+          println!("Console is on {tag}.");
           return Ok(());
         }
         Equality::Unequal => {}
@@ -594,9 +667,26 @@ fn request_release(
     None => {}
   }
 
+  install_in_new_slot(live, releases, release)
+}
+
+fn installed_version(live: &Path, (tag, commit): (&str, &str)) -> Result<Version, UpdateError> {
+  let head = git(live, &["rev-parse", "HEAD"])?;
+
+  match Equality::from(head == commit) {
+    Equality::Equal => recorded_version(tag).map_err(|_| UpdateError::from("invalid installed release record")),
+    Equality::Unequal => Err(UpdateError::from("the current checkout has diverged from its installed release")),
+  }
+}
+
+fn install_in_new_slot(
+  live: &Path,
+  releases: &Path,
+  release: &Release,
+) -> Result<(), UpdateError> {
   let stamp = release_time().run(&mut &SystemWallClock)?;
   let slot = format!("release-{}-{}", std::process::id(), stamp.as_nanos());
-  install_release(live, releases, &slot, &release)
+  install_release(live, releases, &slot, release)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -2087,20 +2177,69 @@ mod tests {
 
   #[test]
   fn update_requests_require_the_right_number_of_arguments() {
-    assert!(matches!(parse_request(&[]), Ok(Request::Latest)));
+    assert!(matches!(
+      parse_request(&[]),
+      Ok(Request::Root(RootRequest::Locked(Operation::Switch(
+        ReleaseRequest::Latest
+      ))))
+    ));
     assert!(matches!(
       parse_request(&[OsString::from("--system-packages")]),
-      Ok(Request::SystemPackages)
+      Ok(Request::Root(RootRequest::Locked(
+        Operation::SystemPackages
+      )))
     ));
     assert!(matches!(
       parse_request(&[OsString::from("--verify-system-upgrade")]),
-      Ok(Request::VerifyApproval(approval::Input::SystemUpgrade))
+      Ok(Request::Root(RootRequest::VerifyApproval(
+        approval::Input::SystemUpgrade
+      )))
     ));
     assert!(matches!(
       parse_request(&["--allow-update-method", "password"].map(OsString::from)),
-      Ok(Request::ConfigureApproval(approval::Configuration::Allow(
+      Ok(Request::Root(RootRequest::Locked(Operation::ConfigureApproval(approval::Configuration::Allow(
         UpdateAuthentication::Password
-      )))
+      )))))
+    ));
+  }
+
+  #[test]
+  fn status_queries_do_not_select_a_mutating_operation() {
+    assert!(matches!(
+      parse_option(OsStr::new("--approval-status")),
+      Ok(Request::Root(RootRequest::Status(StatusReport::Approval)))
+    ));
+    assert!(matches!(
+      parse_option(OsStr::new("--pattern-status")),
+      Ok(Request::Root(RootRequest::Status(StatusReport::Pattern)))
+    ));
+    assert!(matches!(
+      parse_option(OsStr::new("--rollback-status")),
+      Ok(Request::Root(RootRequest::Locked(Operation::Inspect(
+        Inspection::RollbackStatus
+      ))))
+    ));
+  }
+
+  #[test]
+  fn pending_switches_resume_before_install_or_rollback_and_block_undo() {
+    for request in [
+      ReleaseRequest::Latest,
+      ReleaseRequest::Rollback,
+      ReleaseRequest::Tag(String::from("console-v1.2.3")),
+    ] {
+      let planned = plan_switch(Some(String::from("pending")), request);
+      assert!(matches!(planned, Ok(SwitchPlan::Resume(_))));
+    }
+
+    let undo = || ReleaseRequest::Undo(String::from("previous"));
+    assert!(matches!(
+      plan_switch(Some(String::from("pending")), undo()),
+      Err(UndoFault::Pending)
+    ));
+    assert!(matches!(
+      plan_switch(None, undo()),
+      Ok(SwitchPlan::Start(ReleaseRequest::Undo(_)))
     ));
   }
 

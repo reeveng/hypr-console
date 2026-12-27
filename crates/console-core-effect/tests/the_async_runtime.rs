@@ -422,11 +422,8 @@ fn a_shared_clock_parks_siblings_and_drives_retry_attempts() -> io::Result<()> {
   let Ok(schedule) = Schedule::spaced(TICK);
   let retry = attempt.retry(schedule);
   let sibling = Effect::<(), RuntimeError>::sleep(TICK.within_limits_multiply(3));
-  let program = sibling.fork_scoped().and_then(move |sleeper| {
-    retry
-      .clone()
-      .and_then(move |number| sleeper.join().map(move |()| number))
-  });
+  let concurrency = Concurrency::Bounded(NonZeroU32::MIN.within_limits_add(1));
+  let program = Effect::all(vec![sibling.map(|()| None), retry.map(Some)], concurrency);
 
   assert_eq!(attempts.try_recv(), Err(TryRecvError::Empty));
   let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
@@ -438,7 +435,7 @@ fn a_shared_clock_parks_siblings_and_drives_retry_attempts() -> io::Result<()> {
   assert_eq!(attempts.try_recv(), Ok(2));
   clock.adjust(TICK);
   clock.adjust(TICK);
-  assert!(matches!(running.wait(), Exit::Success(3)));
+  assert!(matches!(running.wait(), Exit::Success(values) if values == [None, Some(3)]));
   Ok(())
 }
 
@@ -568,4 +565,12 @@ fn the_live_clock_wakes_the_driver_at_the_first_deadline() -> io::Result<()> {
   let running = Runtime::default().start(work, ())?;
   assert!(matches!(running.wait(), Exit::Success(())));
   Ok(())
+}
+
+#[test]
+fn rerunning_a_joined_recipe_creates_a_fresh_child() {
+  let work = Effect::<u8, ()>::succeed(7).fork_join();
+  let exit = Runtime::default().run(work.clone().zip(work), ());
+
+  assert!(matches!(exit, Exit::Success((7, 7))));
 }

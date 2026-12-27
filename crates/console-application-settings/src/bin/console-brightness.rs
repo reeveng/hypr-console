@@ -51,6 +51,7 @@ use console_application_settings::screen::{
 };
 use console_compositor::socket::Connection;
 use console_core_arguments::{Operands, Subcommand};
+use console_core_arithmetic::{InvalidPercent, Percent};
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer};
 use console_core_external_programs::Program;
@@ -239,7 +240,25 @@ fn run_with<
     None => return missing_reading(&panel),
   };
 
-  act(asked, &panel, now, services)
+  match asked {
+    Brightness::Get => print_points(&panel, now),
+    Brightness::Dim => dim(&panel, now, &mut services.places, &mut services.files),
+    Brightness::Undim => undim(&panel, now, &mut services.places, &mut services.files),
+    Brightness::Follow => follow(
+      &panel,
+      &mut services.places,
+      &mut services.files,
+      &mut services.clock,
+    ),
+    Brightness::SwitchedOn => switched_on(&mut services.places, &mut services.files),
+    Brightness::FollowOrNot => follow_or_not(
+      &mut services.places,
+      &mut services.files,
+      &mut services.restart,
+    ),
+    Brightness::Up => apply_step(&panel, now, Way::Up, services),
+    Brightness::Down => apply_step(&panel, now, Way::Down, services),
+  }
 }
 
 fn wake_if_undim<
@@ -295,39 +314,6 @@ fn missing_reading(panel: &Panel) -> Result<ExitCode, Never> {
   Ok(ExitCode::FAILURE)
 }
 
-fn act<
-  Places: Locations,
-  Files: FileSystem + Reader + Writer + BacklightControl,
-  Time: Clock,
-  Compositor: Connection,
-  Notices: NotificationServices,
-  Restart: FnMut() -> std::io::Result<ExitStatus>,
->(
-  asked: Brightness,
-  panel: &Panel,
-  now: i64,
-  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
-) -> Result<ExitCode, Never> {
-  match asked {
-    Brightness::Get => print_points(panel, now),
-    Brightness::Dim => dim(panel, now, &mut services.places, &mut services.files),
-    Brightness::Undim => undim(panel, now, &mut services.places, &mut services.files),
-    Brightness::Follow => follow(
-      panel,
-      &mut services.places,
-      &mut services.files,
-      &mut services.clock,
-    ),
-    Brightness::SwitchedOn => switched_on(&mut services.places, &mut services.files),
-    Brightness::FollowOrNot => follow_or_not(
-      &mut services.places,
-      &mut services.files,
-      &mut services.restart,
-    ),
-    Brightness::Up => apply_step(panel, now, Way::Up, services),
-    Brightness::Down => apply_step(panel, now, Way::Down, services),
-  }
-}
 
 fn apply_step<
   Places: Locations,
@@ -369,46 +355,20 @@ fn print_points(panel: &Panel, now: i64) -> Result<ExitCode, Never> {
 }
 
 fn set_percent(said: &str) -> Result<ExitCode, Never> {
-  let Ok(points) = chosen_points(said);
-
-  match points {
-    Some(points_2) => apply_percent(points_2),
-    None => Ok(ExitCode::FAILURE),
-  }
-}
-
-fn chosen_points(said: &str) -> Result<Option<i64>, Never> {
-  let Ok(points) = parsed_points(said);
-
-  match points {
-    Some(points_2) => accepted_points(points_2),
-    None => Ok(None),
-  }
-}
-
-fn parsed_points(said: &str) -> Result<Option<i64>, Never> {
-  Ok(match said.parse::<i64>() {
-    Ok(points) => Some(points),
-    Err(_not_a_number) => {
+  match said.parse::<Percent>() {
+    Ok(points) => apply_percent(points),
+    Err(InvalidPercent::InvalidInteger) => {
       eprintln!("console-brightness: {said} is not a brightness in points of a hundred");
-
-      None
+      Ok(ExitCode::FAILURE)
     }
-  })
-}
-
-fn accepted_points(points: i64) -> Result<Option<i64>, Never> {
-  Ok(match points {
-    0..=100 => Some(points),
-    _outside => {
+    Err(InvalidPercent::OutsideRange) => {
       eprintln!("console-brightness: enter a brightness from 0 to 100");
-
-      None
+      Ok(ExitCode::FAILURE)
     }
-  })
+  }
 }
 
-fn apply_percent(points: i64) -> Result<ExitCode, Never> {
+fn apply_percent(points: Percent) -> Result<ExitCode, Never> {
   let Ok(found) = screen::LocalFiles::run(screen::here());
   let panel = match found {
     Some(panel) => panel,
@@ -422,7 +382,7 @@ fn apply_percent(points: i64) -> Result<ExitCode, Never> {
   apply_points(&panel, points)
 }
 
-fn apply_points(panel: &Panel, points: i64) -> Result<ExitCode, Never> {
+fn apply_points(panel: &Panel, points: Percent) -> Result<ExitCode, Never> {
   let Ok(level) = panel.from_points(points);
   let Ok(moved) = screen::LocalFiles::run(panel.set(level));
 
@@ -907,7 +867,7 @@ fn notify(
 }
 
 fn brightness_card(
-  points: i64,
+  points: Percent,
   places: &mut impl Locations,
 ) -> Result<(Notification, StatePath), Never> {
   let words = screen::brightness_label(points)?;
@@ -916,7 +876,8 @@ fn brightness_card(
     body: "",
   })?;
   let lasting = built.lasting(1500)?;
-  let valued = lasting.valued(points)?;
+  let Ok(value) = points.get();
+  let valued = lasting.valued(i64::from(value))?;
   let kept = StatePath::new("brightness").run(places)?;
 
   Ok((valued, kept))

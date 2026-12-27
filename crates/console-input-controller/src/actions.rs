@@ -581,7 +581,10 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "swap-window-left",
-    action: Action::Tile(TileChange::Swap(RequestedDirection::Left)),
+    action: Action::Tile(TileChange::Place {
+      column: TileColumn::Left,
+      edge: TileEdge::Beside,
+    }),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_SHIFT, "h")],
   },
@@ -595,7 +598,7 @@ pub const JOBS: [Task; 103] = [
     slug: "swap-window-down",
     action: Action::Tile(TileChange::Swap(RequestedDirection::Down)),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER_SHIFT, "j")],
+    bound: &[(KEYS, SUPER_SHIFT, "k")],
   },
   Task {
     slug: "resize-window-down",
@@ -607,7 +610,7 @@ pub const JOBS: [Task; 103] = [
     slug: "swap-window-up",
     action: Action::Tile(TileChange::Swap(RequestedDirection::Up)),
     context: Context::OnTheDesktop,
-    bound: &[(KEYS, SUPER_SHIFT, "k")],
+    bound: &[(KEYS, SUPER_SHIFT, "j")],
   },
   Task {
     slug: "resize-window-up",
@@ -617,7 +620,10 @@ pub const JOBS: [Task; 103] = [
   },
   Task {
     slug: "swap-window-right",
-    action: Action::Tile(TileChange::Swap(RequestedDirection::Right)),
+    action: Action::Tile(TileChange::Place {
+      column: TileColumn::Right,
+      edge: TileEdge::Beside,
+    }),
     context: Context::OnTheDesktop,
     bound: &[(KEYS, SUPER_SHIFT, "l")],
   },
@@ -1226,11 +1232,27 @@ fn says_resize(way: RequestedDirection) -> Result<&'static str, Never> {
 }
 
 fn says_stack(column: TileColumn, edge: TileEdge) -> Result<&'static str, Never> {
-  Ok(match (column, edge) {
-    (TileColumn::Left, TileEdge::Above) => "move the window to the top of the left stack",
-    (TileColumn::Left, TileEdge::Below) => "move the window to the bottom of the left stack",
-    (TileColumn::Right, TileEdge::Above) => "move the window to the top of the right stack",
-    (TileColumn::Right, TileEdge::Below) => "move the window to the bottom of the right stack",
+  match edge {
+    TileEdge::Beside => Ok(match column {
+      TileColumn::Left => "move the window one column left",
+      TileColumn::Right => "move the window one column right",
+    }),
+    TileEdge::Above => says_top(column),
+    TileEdge::Below => says_bottom(column),
+  }
+}
+
+fn says_top(column: TileColumn) -> Result<&'static str, Never> {
+  Ok(match column {
+    TileColumn::Left => "move the window to the top of the next column on the left",
+    TileColumn::Right => "move the window to the top of the next column on the right",
+  })
+}
+
+fn says_bottom(column: TileColumn) -> Result<&'static str, Never> {
+  Ok(match column {
+    TileColumn::Left => "move the window to the bottom of the next column on the left",
+    TileColumn::Right => "move the window to the bottom of the next column on the right",
   })
 }
 
@@ -1301,8 +1323,7 @@ pub fn sends() -> Result<Vec<KeyCode>, Never> {
           Effect::Run(_)
           | Effect::Dispatch(_)
           | Effect::Tell(_)
-          | Effect::Using(_)
-          | Effect::Reconnected(_),
+          | Effect::Input(_),
         )
         | None => None,
       }
@@ -1705,8 +1726,11 @@ mod tests {
   }
 
   fn twice_named(places: Vec<String>) -> Result<Vec<String>, Never> {
-    let mut seen = BTreeSet::new();
-    let twice = places.iter().reject(|place| seen.insert(*place)).cloned().collect();
+    let twice = places.iter()
+      .scan(BTreeSet::new(), |seen, place| Some((!seen.insert(place)).then_some(place)))
+      .flatten()
+      .cloned()
+      .collect();
 
     Ok(twice)
   }

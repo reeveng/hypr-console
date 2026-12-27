@@ -1,5 +1,5 @@
 use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimits;
+use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -44,11 +44,8 @@ impl EventModelingTextOccurrences {
     }
 
     #[must_use]
-    const fn total(self) -> usize {
-        {
-            let Ok(value) = WithinLimits(self.swimlanes).add(self.boxes);
-            value
-        }
+    fn total(self) -> usize {
+        self.swimlanes.within_limits_add(self.boxes)
     }
 }
 

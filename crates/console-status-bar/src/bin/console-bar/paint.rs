@@ -165,6 +165,7 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for State {
   type Input = ();
   type State = Self;
@@ -272,7 +273,7 @@ impl Last {
     let Ok(feedback) = self.hover.observe(target.copied());
     let tiles = match target.map(|hit| hit.action) {
       Some(BarAction::Settings(SettingsTab::Sound)) => None,
-      _ => self.tiles.as_ref(),
+      Some(_) | None => self.tiles.as_ref(),
     };
 
     match (feedback, unchanged, tiles, self.volume, volume) {

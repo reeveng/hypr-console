@@ -110,7 +110,7 @@ fn main() -> ExitCode {
 const FATAL: u8 = 78;
 
 fn relay(trace: Trace, managed: Presence) -> Result<ExitCode, Never> {
-  let process = console_operating_system::processes::current_number();
+  let Ok(process) = console_operating_system::processes::current_number();
   let run = process.get().unsigned_abs();
   let descriptor = Descriptor {
     name: "event relay",

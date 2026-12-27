@@ -1389,7 +1389,7 @@ fn default_range_contains(
 
       match console_core_arithmetic::checked_in(codepoint, start..=end) {
         Ok(_) => Ordering::Equal,
-        Err(_) => start.cmp(&codepoint),
+        Err(_out_of_range) => start.cmp(&codepoint),
       }
     }) {
       Ok(_containing_range) => crate::Presence::Present,

@@ -131,7 +131,7 @@ fn last_commands(command: Option<(&str, &[std::ffi::OsString])>) -> Result<ExitC
     Some(("display-off", [])) => powered(DisplayPower::Off),
     Some(_) | None => Ok({
       console_core_logging::warn!(
-        "usage: console-compositor start CONFIG | display-on | display-off | reload | theme-borders | session-input | tile-place (left|right) (above|below) | quick-workspace | special-workspace NAME | quick-workspace-rules | quick-music LIBRARY PANEL"
+        "usage: console-compositor start CONFIG | display-on | display-off | reload | theme-borders | session-input | tile-place (left|right) (beside|above|below) | quick-workspace | special-workspace NAME | quick-workspace-rules | quick-music LIBRARY PANEL"
       );
 
       ExitCode::from(2)
@@ -169,10 +169,11 @@ fn named_column(column: &OsStr) -> Result<Option<TileColumn>, Never> {
 
 fn named_edge(edge: &OsStr) -> Result<Option<TileEdge>, Never> {
   Ok(match edge.to_str() {
+    Some("beside") => Some(TileEdge::Beside),
     Some("above") => Some(TileEdge::Above),
     Some("below") => Some(TileEdge::Below),
     Some(_) | None => {
-      console_core_logging::warn!("tile-place expects above or below");
+      console_core_logging::warn!("tile-place expects beside, above or below");
       None
     }
   })

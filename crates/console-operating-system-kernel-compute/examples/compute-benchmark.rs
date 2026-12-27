@@ -1,6 +1,6 @@
 //! Whole-calculation CPU and Vulkan timings. Run with `just compute-benchmark`.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;

@@ -584,6 +584,10 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
     let Ok(()) = press(&typing, MusicEvent::Typed(word.to_string()), showing);
   });
 
+  observe_page(searchable, purpose)
+}
+
+fn observe_page(searchable: Page, purpose: Holds) -> Result<Page, Never> {
   match purpose {
     Holds::Management => {
       let Ok(watching_player) =

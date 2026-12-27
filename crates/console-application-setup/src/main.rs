@@ -1,14 +1,17 @@
 //! Console's interactive desktop setup and its fixed administrator operations.
 #![forbid(unsafe_code)]
 
-use console_core_atomic_writes::{LocalFiles, filesystem as fs};
+use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_computer_concepts::{Equality, Membership};
 use console_core_external_programs::Program;
-use console_core_initialization_files as ini;
 use console_core_internal_programs::InternalProgram;
+use console_core_iteration::Emptiness;
 use console_core_iteration::reject::*;
+use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_program_lifetime::{Effect, capture_output, wait_for_exit};
+use console_repository::RelativePath;
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -23,7 +26,7 @@ mod storage;
 
 use storage::*;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 const PATTERN: &str = "login-pattern";
 const STATE: &str = ".local/state/console-setup";
 const HELP: &str = "console-setup [--status | --menu | --first-run | --desktop | --undo |
@@ -35,30 +38,37 @@ struct Account {
   name: String,
   home: PathBuf,
   release: PathBuf,
+  config: PathBuf,
 }
 
-impl Account {
-  fn config(&self) -> PathBuf {
-    let Ok(path) = console_core_places::Base::Configuration.application_under(&self.home);
-    path
+trait Requirement {
+  fn require(self, message: impl Into<String>) -> Result<()>;
+}
+
+impl Requirement for bool {
+  fn require(self, message: impl Into<String>) -> Result<()> {
+    self.then_some(()).ok_or_else(|| {
+      Box::<dyn std::error::Error>::from(
+        <_ as ::core::convert::Into<::std::string::String>>::into(message),
+      )
+    })
   }
 }
 
-fn require(condition: bool, message: impl Into<String>) -> Result<()> {
-  condition.then_some(()).ok_or_else(|| message.into().into())
-}
-
-fn release() -> PathBuf {
+fn release() -> Result<PathBuf, Never> {
   let base = PathBuf::from("/etc/console");
-  match file(&base.join(".release/desktop.conf")) {
-    true => base.join(".release"),
-    false => base,
-  }
+  let Ok(manifest) = file(&base.join(".release/desktop.conf"));
+
+  Ok(match manifest {
+    Presence::Present => base.join(".release"),
+    Presence::Absent => base,
+  })
 }
 
-fn program(tool: Program) -> Command {
+fn program(tool: Program) -> Result<Command, Never> {
   let Ok(mut command) = tool.command_from(Path::new("/usr/bin"));
   let Ok(uid) = LocalPlaces.user_id();
+
   match uid {
     0 => {
       command
@@ -70,172 +80,271 @@ fn program(tool: Program) -> Command {
     }
     _ => {}
   }
-  command
+
+  Ok(command)
 }
 
 fn checked(command: &mut Command) -> Result<()> {
   let status = wait_for_exit().run(command)?;
-  require(
-    status.success(),
-    format!("{:?} exited with {status}", command.get_program()),
-  )
+  status
+    .success()
+    .require(format!("{:?} exited with {status}", command.get_program()))
 }
 
 fn output(command: &mut Command) -> Result<String> {
   let reply = capture_output().run(command)?;
-  require(
-    reply.status.success(),
-    String::from_utf8_lossy(&reply.stderr),
-  )?;
-  Ok(String::from_utf8(reply.stdout)?.trim().to_owned())
+  let stderr = String::from_utf8(reply.stderr)?;
+  reply.status.success().require(stderr)?;
+  let stdout = String::from_utf8(reply.stdout)?;
+  Ok(stdout.trim().to_owned())
+}
+
+fn identity(uid: u32) -> Result<(String, PathBuf)> {
+  (uid != 0).require("Use a desktop account")?;
+  let Ok(mut lookup) = program(Program::Getent);
+  let record = output(lookup.args(["passwd", &uid.to_string()]))?;
+  parse_identity(&record, uid)
+
+}
+
+fn parse_identity(record: &str, uid: u32) -> Result<(String, PathBuf)> {
+  let fields: Vec<_> = record.split(':').collect();
+
+  let (name, number, home) = match fields.as_slice() {
+    [name, _, number, _, _, home, _] => (*name, *number, *home),
+    _ => return Err(Box::<dyn std::error::Error>::from("Unknown desktop user")),
+  };
+
+  let actual = number.parse::<u32>()?;
+  (actual == uid).require("Unexpected desktop account")?;
+  Ok((String::from(name), PathBuf::from(home)))
+}
+
+fn validate_name(name: &str) -> Result<()> {
+  matches!(name.as_bytes().first(), Some(b'a'..=b'z' | b'_'))
+    .require("Unexpected desktop account")?;
+  name
+    .bytes()
+    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+    .require("Unexpected desktop account")
 }
 
 fn account(uid: u32) -> Result<Account> {
-  require(uid != 0, "Use a desktop account")?;
-  let record = output(program(Program::Getent).args(["passwd", &uid.to_string()]))?;
-  let fields: Vec<_> = record.split(':').collect();
-  let (name, home) = match fields.as_slice() {
-    [name, _, number, _, _, home, _] if number.parse::<u32>()? == uid => {
-      (*name, PathBuf::from(home))
-    }
-    _ => return Err("Unknown desktop user".into()),
-  };
-  require(
-    matches!(name.as_bytes().first(), Some(b'a'..=b'z' | b'_'))
-      && name
-        .bytes()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
-      && home == Path::new("/home").join(name),
-    "Unexpected desktop account or home",
-  )?;
+  let (name, home) = identity(uid)?;
+  validate_name(&name)?;
+  let folder = RelativePath::new(Path::new(&name))?;
+  (home == Path::new("/home").join(folder)).require("Unexpected home directory")?;
+  let Ok(release) = release();
+  let Ok(config) = console_core_places::Base::Configuration.application_under(&home);
   Ok(Account {
     uid,
-    name: name.to_owned(),
+    name,
     home,
-    release: release(),
+    release,
+    config,
   })
 }
 
-fn confirm(question: &str, suggested: bool) -> Result<bool> {
-  let hint = match suggested {
-    true => "Y/n",
-    false => "y/N",
-  };
-  loop {
-    print!("{question} [{hint}] ");
-    io::stdout().flush()?;
-    let mut line = String::new();
-    require(io::stdin().read_line(&mut line)? != 0, "Input closed")?;
-    match line.trim().to_ascii_lowercase().as_str() {
-      "" => return Ok(suggested),
-      "yes" | "y" => return Ok(true),
-      "no" | "n" => return Ok(false),
-      _ => println!("Please enter y or n."),
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Choice {
+  Yes,
+  No,
+}
+
+impl From<bool> for Choice {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Yes,
+      false => Self::No,
     }
   }
 }
 
+fn prompt(question: &str, suggested: Choice) -> Result<()> {
+  let hint = match suggested {
+    Choice::Yes => "Y/n",
+    Choice::No => "y/N",
+  };
+  print!("{question} [{hint}] ");
+  io::stdout().flush()?;
+  Ok(())
+}
+
+fn answer(line: &str, suggested: Choice) -> Result<Option<Choice>, Never> {
+  Ok(match line.trim().to_ascii_lowercase().as_str() {
+    "" => Some(suggested),
+    "yes" | "y" => Some(Choice::Yes),
+    "no" | "n" => Some(Choice::No),
+    _ => None,
+  })
+}
+
+fn confirm(question: &str, suggested: Choice) -> Result<Choice> {
+  prompt(question, suggested)?;
+  read_choice(suggested)
+}
+
+fn read_choice(suggested: Choice) -> Result<Choice> {
+  let Ok(lines) = console_core_bounded_reads::text_lines(io::stdin().lock(), 256);
+
+  for input in lines {
+    let reply = read_answer(input, suggested)?;
+
+    match reply {
+      Some(choice) => return Ok(choice),
+      None => prompt("Please enter y or n.", suggested)?,
+    }
+  }
+
+  Err(Box::<dyn std::error::Error>::from("Input closed"))
+}
+
+fn read_answer(input: io::Result<String>, suggested: Choice) -> Result<Option<Choice>> {
+  let line = input?;
+  let Ok(reply) = answer(&line, suggested);
+  Ok(reply)
+
+}
+
 fn admin(action: &str, names: &[String]) -> Result<()> {
   let Ok(binary) = InternalProgram::Setup.path();
-  checked(program(Program::Sudo).args([binary, action]).args(names))
+  let Ok(mut sudo) = program(Program::Sudo);
+  checked(sudo.args([binary, action]).args(names))
+}
+
+fn install_login() -> Result<()> {
+  let Ok(caller) = LocalPlaces.variable_text("SUDO_UID");
+  let number = caller.ok_or("Run console-setup --login as your desktop user")?;
+  let uid = number.parse()?;
+  let user = account(uid)?;
+  login::install(&user)
 }
 
 fn privileged(action: &str, names: &[String]) -> Result<()> {
   match (action, names) {
-    ("--apply-host" | "--restore-host", [_, ..]) => {
-      host::change(names, action == "--restore-host")
-    }
+    ("--apply-host", [_, ..]) => host::change(names, host::Operation::Apply),
+    ("--restore-host", [_, ..]) => host::change(names, host::Operation::Restore),
     ("--restore-login", []) => login::restore(),
-    ("--apply-login", []) => {
-      let Ok(caller) = LocalPlaces.variable_text("SUDO_UID");
-      let uid = caller
-        .ok_or("Run console-setup --login as your desktop user")?
-        .parse()?;
-      login::install(&account(uid)?)
-    }
-    _ => Err("Run Console Setup as your desktop account. It requests sudo when needed.".into()),
+    ("--apply-login", []) => install_login(),
+    _ => Err(Box::<dyn std::error::Error>::from(
+      "Run Console Setup as your desktop account. It requests sudo when needed.",
+    )),
+  }
+}
+
+fn configure(user: &Account, action: &str) -> Result<()> {
+  match action {
+    "--status" => menu::status(user).map(drop),
+    "--first-run" => menu::checklist(user, menu::Visit::First),
+    "--menu" | "" => menu::checklist(user, menu::Visit::Manual),
+    "--desktop" => menu::apply_desktop(user),
+    _ => Err(Box::<dyn std::error::Error>::from(HELP)),
+  }
+}
+
+fn restore_presets(names: &[String]) -> Result<()> {
+  host::validate(names)?;
+  admin("--restore-host", names)
+}
+
+fn desktop_command(user: &Account, action: &str, names: &[String]) -> Result<()> {
+  match (action, names) {
+    ("--undo", []) => desktop::undo(user),
+    ("--login", []) => login::preview(user),
+    ("--restore-login", []) => admin(action, names),
+    (_, []) => configure(user, action),
+    (_, [_, ..]) => named_command(user, action, names),
+  }
+}
+
+fn named_command(user: &Account, action: &str, names: &[String]) -> Result<()> {
+  match action {
+    "--restore-host" => restore_presets(names),
+    "--browser-engines" => menu::install_engines(user, names),
+    _ => Err(Box::<dyn std::error::Error>::from(HELP)),
   }
 }
 
 fn run(action: &str, names: &[String]) -> Result<()> {
   let Ok(uid) = LocalPlaces.user_id();
+
   match (action, names, uid) {
     ("--help" | "-h", [], _) => {
       println!("{HELP}");
-      return Ok(());
+      Ok(())
     }
-    (_, _, 0) => return privileged(action, names),
+    (_, _, 0) => privileged(action, names),
+    _ => {
+      let user = account(uid)?;
+      let Ok(home) = LocalPlaces::run(console_core_places::home());
+      (home.as_ref() == Some(&user.home)).require("Unexpected home directory")?;
+      desktop_command(&user, action, names)
+    }
+  }
+}
+
+fn pause(action: &str) -> Result<()> {
+  match (action, io::stdin().is_terminal()) {
+    ("--menu" | "--first-run", true) => {
+      println!("Press Enter to close.");
+      let Ok(mut lines) = console_core_bounded_reads::text_lines(io::stdin().lock(), 256);
+      let _reply = lines.next().transpose()?;
+    }
     _ => {}
   }
-  let user = account(uid)?;
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
-  require(
-    home.as_ref() == Some(&user.home),
-    "Unexpected home directory",
-  )?;
-  match (action, names) {
-    ("--status", []) => menu::status(&user).map(drop),
-    ("--first-run" | "--menu" | "", []) => menu::checklist(&user, action == "--first-run"),
-    ("--desktop", []) => match menu::handheld() {
-      true => desktop::apply(&user, &["services", "launchers"]),
-      false => desktop::apply(&user, &menu::DESKTOP),
-    },
-    ("--undo", []) => desktop::undo(&user),
-    ("--login", []) => login::preview(&user),
-    ("--restore-login", []) => admin(action, names),
-    ("--restore-host", [_, ..]) => {
-      host::validate(names)?;
-      admin(action, names)
-    }
-    ("--browser-engines", [_, ..]) => menu::install_engines(&user, names),
-    _ => Err(HELP.into()),
-  }
+
+  Ok(())
 }
 
 fn main() -> ExitCode {
   let args: Vec<_> = std::env::args().skip(1).collect();
   let (action, names) = match args.split_first() {
     Some((first, rest)) => (first.as_str(), rest),
-    None => ("", &[][..]),
+    None => ("", args.as_slice()),
   };
-  let result = match run(action, names) {
+  let result = run(action, names);
+
+  let code = match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => {
       eprintln!("Console Setup stopped. {error}");
       ExitCode::FAILURE
     }
   };
-  match (action, io::stdin().is_terminal()) {
-    ("--menu" | "--first-run", true) => {
-      println!("Press Enter to close.");
-      let _reply = io::stdin().read_line(&mut String::new());
-    }
-    _ => {}
-  }
-  result
+  let _status = pause(action);
+  code
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  pub(super) fn scratch() -> Result<fs::TemporaryPath> {
+
+  pub(super) fn scratch() -> Result<filesystem::TemporaryPath> {
     let path =
       LocalTemporaryDirectories::run(console_core_temporary_directories::private("setup-test"))?;
-    let Ok(tree) =
-      fs::TemporaryPath::directory(path, |at, error| eprintln!("{} — {error}", at.display()));
+    let Ok(tree) = filesystem::TemporaryPath::directory(path, |at, error| {
+      eprintln!("{} — {error}", at.display())
+    });
     Ok(tree)
   }
-  pub(super) fn user(tree: &Path) -> Account {
-    Account {
+
+  pub(super) fn user(tree: &Path) -> Result<Account, Never> {
+    Ok(Account {
+      config: tree.join("home/.config/console"),
       uid: 1000,
-      name: "example".into(),
+      name: String::from("example"),
       home: tree.join("home"),
-      release: Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-    }
+      release: PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .map_or_else(PathBuf::new, Path::to_path_buf),
+    })
   }
+
   #[test]
   fn boot_confirmation_waits_for_the_login_manager() {
     let manager = include_str!("../../../files/etc/systemd/system/display-manager.service");
+
     for directive in [
       "Type=notify",
       "NotifyAccess=main",
@@ -245,6 +354,7 @@ mod tests {
     ] {
       assert!(manager.lines().any(|line| line == directive));
     }
+
     let complete =
       include_str!("../../../files/etc/systemd/system/console-boot-complete.service");
     assert!(complete.contains("Requires=display-manager.service"));

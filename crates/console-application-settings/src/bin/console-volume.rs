@@ -166,24 +166,7 @@ fn with_value(notification: Notification, value: Option<i64>) -> Result<Notifica
 fn run(request: Request) -> io::Result<Vec<String>> {
   match &request {
     Request::Rocker(press) => adjust(*press).map(|()| Vec::new()),
-    Request::Get
-    | Request::Set(_)
-    | Request::Outputs
-    | Request::Output(_)
-    | Request::Microphone
-    | Request::MicrophoneSet(_)
-    | Request::MicrophoneMute
-    | Request::Apps
-    | Request::App(_)
-    | Request::AppSet { .. }
-    | Request::Equalizer
-    | Request::EqualizerSet { .. }
-    | Request::Leveling
-    | Request::LevelingSet(_)
-    | Request::Night
-    | Request::NightSet(_)
-    | Request::Effects
-    | Request::EffectsSet(_) => command::carry(&request),
+    Request::Mixer(_) | Request::Processing(_) | Request::Dynamics(_) => command::carry(&request),
   }
 }
 

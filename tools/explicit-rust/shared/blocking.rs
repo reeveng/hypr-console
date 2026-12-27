@@ -43,7 +43,10 @@ pub fn operation(path: &str) -> Option<Operation> {
       "console_core_parallel_execution::Worker" | "console_core_parallel_execution::Workers",
       "join",
     )
-    | ("console_core_atomic_writes::LocalFiles", "run") => Some(Operation::Wait),
+    | (
+      "console_core_atomic_writes::LocalFiles" | "console_operating_system_atomic_writes::LocalFiles",
+      "run",
+    ) => Some(Operation::Wait),
     _ => blocking_service::blocking_service(module, method).map(|_| Operation::Wait),
   }
 }

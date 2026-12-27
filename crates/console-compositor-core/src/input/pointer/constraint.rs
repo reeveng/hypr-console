@@ -70,6 +70,7 @@ impl Constraint {
   }
 }
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Constraint {
   type Input = Lifetime;
   type State = Self;

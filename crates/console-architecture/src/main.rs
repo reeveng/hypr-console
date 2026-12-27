@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use cargo_metadata::{Metadata, Package, TargetKind};
+use console_architecture::ConsoleMetadata;
 use console_architecture::facts::{self, LIBRARY};
 #[cfg(feature = "map")]
 use console_architecture::{Architecture, FACTS, MAP, PAGE, operating_system};
@@ -186,13 +187,6 @@ fn targets_of(package: &Package) -> Result<impl Iterator<Item = Built> + '_, Nev
   }))
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ConsoleMetadata {
-  #[serde(default)]
-  portable: bool,
-}
-
 struct Workspace {
   targets: BTreeSet<Built>,
   portable: BTreeSet<String>,
@@ -236,27 +230,13 @@ fn note_package(
   built: &mut BTreeSet<Built>,
   portable: &mut BTreeSet<String>,
 ) -> Result<(), MapError> {
-  match package.metadata.get("console") {
-    Some(console) => note_portable(package, console, portable)?,
-    None => {}
-  }
+  let declared = ConsoleMetadata::read(package.name.as_str(), &package.metadata)
+    .map_err(MapError::Metadata)?;
+  portable.extend(declared.portable.then(|| package.name.to_string()));
 
   let Ok(targets) = targets_of(package);
 
   built.extend(targets);
-
-  Ok(())
-}
-
-fn note_portable(
-  package: &Package,
-  console: &serde_json::Value,
-  portable: &mut BTreeSet<String>,
-) -> Result<(), MapError> {
-  let declared: ConsoleMetadata =
-    serde_json::from_value(console.clone()).map_err(MapError::Metadata)?;
-
-  portable.extend(declared.portable.then(|| package.name.to_string()));
 
   Ok(())
 }

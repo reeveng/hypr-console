@@ -68,14 +68,28 @@ fn main() -> ExitCode {
 }
 
 #[derive(Debug)]
+enum InvalidGrade {
+  NotANumber(String),
+  NotAGrade,
+}
+
+impl std::fmt::Display for InvalidGrade {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      InvalidGrade::NotANumber(word) => write!(to, "{word} is not a number"),
+      InvalidGrade::NotAGrade => write!(to, "a grade is four numbers: keep,pull,floor,ceiling"),
+    }
+  }
+}
+
+#[derive(Debug)]
 enum Unrendered {
   NoOnes,
   Read(PathBuf, std::io::Error),
   Painting(Unpainted),
   Theme(console_core_color::palette::WearingError),
   Undeclared(console_screen::Undeclared),
-  NotANumber(String),
-  NotAGrade,
+  Grade(InvalidGrade),
   Holding(PathBuf, std::io::Error),
   Unwritten(console_core_atomic_writes::Unwritten),
   Untabled(toml::de::Error),
@@ -95,8 +109,7 @@ impl std::fmt::Display for Unrendered {
       Unrendered::Painting(fault) => write!(to, "{fault}"),
       Unrendered::Theme(fault) => write!(to, "{fault}"),
       Unrendered::Undeclared(reason) => write!(to, "{reason}"),
-      Unrendered::NotANumber(word) => write!(to, "{word} is not a number"),
-      Unrendered::NotAGrade => write!(to, "a grade is four numbers: keep,pull,floor,ceiling"),
+      Unrendered::Grade(fault) => write!(to, "{fault}"),
       Unrendered::Holding(at, reason) => {
         write!(to, "{} could not be made: {reason}", at.display())
       }
@@ -168,22 +181,24 @@ fn asked(words: &[String]) -> Result<(Action, Option<PathBuf>), ValidationError>
   let line = console_core_arguments::read(&COMMAND, words)?;
   let Ok(into) = line.value(INTO);
   let chosen = chosen(&line)?;
-  let effect = action_for(&line, chosen)?;
+  let effect = match chosen {
+    None => bare(&line, Action::Set { again: Again::No }),
+    Some(flag) => action_for(&line, flag),
+  }?;
 
   Ok((effect, into.map(PathBuf::from)))
 }
 
 fn action_for(
   line: &CommandLine<NoSubcommand>,
-  chosen: Option<Flag>,
+  chosen: Flag,
 ) -> Result<Action, ValidationError> {
   match chosen {
-    None => bare(line, Action::Set { again: Again::No }),
-    Some(AGAIN) => bare(line, Action::Set { again: Again::Yes }),
-    Some(WALLPAPER_DROPPED) => bare(line, Action::Dropped),
-    Some(WALLPAPER_TAKE) => take_action(line),
-    Some(CUBE) => cube_fields(line),
-    Some(_) => try_fields(line),
+    AGAIN => bare(line, Action::Set { again: Again::Yes }),
+    WALLPAPER_DROPPED => bare(line, Action::Dropped),
+    WALLPAPER_TAKE => take_action(line),
+    CUBE => cube_fields(line),
+    _ => try_fields(line),
   }
 }
 
@@ -424,7 +439,7 @@ fn read_grade(how: &str) -> Result<Grade, Unrendered> {
       word
         .trim()
         .parse()
-        .map_err(|_| Unrendered::NotANumber(word.to_string()))
+        .map_err(|_| Unrendered::Grade(InvalidGrade::NotANumber(word.to_string())))
     })
     .collect::<Result<_, _>>()?;
 
@@ -435,7 +450,7 @@ fn read_grade(how: &str) -> Result<Grade, Unrendered> {
       floor: Fraction(*floor),
       ceiling: Fraction(*ceiling),
     }),
-    _ => Err(Unrendered::NotAGrade),
+    _ => Err(Unrendered::Grade(InvalidGrade::NotAGrade)),
   }
 }
 

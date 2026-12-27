@@ -33,16 +33,16 @@ pub fn wait<'stop, 'table>(
   table: &'table File,
 ) -> impl Effect<Change, io::Error, LocalPolling> + use<'stop, 'table> {
   move |polling: &mut LocalPolling| {
-    const QUIET: Conditions = Conditions::empty();
+    const QUIET: Conditions = Conditions::EMPTY;
     let mut descriptors = [
-      WatchSource::borrowed(stopped, Conditions::READABLE),
-      WatchSource::new(table, Conditions::PRIORITY),
+      WatchSource::from((stopped, Conditions::READABLE)),
+      WatchSource::from((table, Conditions::PRIORITY)),
     ];
     let wake =
       console_operating_system_linux_descriptor_polling::wait(&mut descriptors, None).run(polling)?;
     let [stop, mounts] = descriptors;
 
-    match (wake, stop.observed(), mounts.observed() & Conditions::PRIORITY) {
+    match (wake, stop.observed, mounts.observed & Conditions::PRIORITY) {
       (Wake::Ready, QUIET, Conditions::PRIORITY) => Ok(Change::Mounts),
       (Wake::Ready, QUIET, _) => Err(io::Error::other("watching the mount table ended")),
       (Wake::Ready, _, _) => Ok(Change::Stopped),

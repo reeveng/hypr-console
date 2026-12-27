@@ -94,6 +94,7 @@ impl EffectDependencies for DesktopEffect {
 
 pub struct StreamPrivacy;
 
+#[doc = "Reject unknown services."]
 impl Machine for StreamPrivacy {
   type Input = ();
   type State = Capture;

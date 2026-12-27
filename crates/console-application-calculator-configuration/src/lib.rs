@@ -77,6 +77,7 @@ enum State {
 
 struct Calculator;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Calculator {
   type Input = Request;
   type State = State;
@@ -109,9 +110,8 @@ impl SingleEffectMachine for Calculator {
       (State::Reading, Reply::Read(Ok(Some(bytes)))) => State::Complete(Format::decode(bytes)),
       (State::Reading, Reply::Read(Ok(None))) => State::Complete(Ok(Format::Decimal)),
       (State::Reading, Reply::Read(Err(error))) => State::Complete(Err(error)),
-      (State::Saving(format), Reply::Replaced(result)) => {
-        State::Complete(result.map(|()| format))
-      }
+      (State::Saving(format), Reply::Replaced(Ok(()))) => State::Complete(Ok(format)),
+      (State::Saving(_), Reply::Replaced(Err(error))) => State::Complete(Err(error)),
       (unchanged, _) => unchanged,
     };
 

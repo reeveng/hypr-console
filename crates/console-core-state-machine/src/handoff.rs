@@ -20,12 +20,14 @@ pub trait Plan: Copy + Eq {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(all(test, feature = "alloc"), derive(PartialOrd, Ord))]
 pub enum Step<P> {
   Commit(P),
   Release(P),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(all(test, feature = "alloc"), derive(PartialOrd, Ord))]
 pub enum Action<P> {
   Apply(Step<P>),
   Inspect(Step<P>),
@@ -52,6 +54,7 @@ pub struct Reply<P, E> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(all(test, feature = "alloc"), derive(PartialOrd, Ord))]
 pub enum State<P, E> {
   Pending(Action<P>),
   Complete(P),
@@ -230,3 +233,6 @@ fn after_commit<P: Plan>(plan: P) -> Result<Turn<P>, Never> {
     }
   }
 }
+
+#[cfg(all(test, feature = "alloc"))]
+mod exploration;

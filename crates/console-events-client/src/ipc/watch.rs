@@ -1,10 +1,10 @@
 //! The workspace subscription and its socket lifetime.
 
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
 use console_operating_system::unix_stream::LocalSocket;
 use std::fs::File;
-use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -149,12 +149,12 @@ impl Watch {
     let slot = Arc::clone(&current);
     let io = Arc::clone(&readiness);
     let Ok(schedule) = console_core_reconnect::schedule();
-    let runtime = match trace {
+    let runtime_2 = match trace {
       Trace::Enabled => runtime.with_recorder(super::record),
       Trace::Disabled => runtime,
     };
     let (stop, run) = console_events_transport::worker(
-      runtime,
+      runtime_2,
       readiness,
       move |stopped| {
         let feed = Arc::new(Feed {
@@ -328,10 +328,13 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
     *latest = Some(workspace);
     drop(latest);
 
-    match console_operating_system_descriptors::write_available(&self.waking, &[1]) {
+    match classify_io(console_operating_system_descriptors::write_available(
+      &self.waking,
+      &[1],
+    )) {
       Ok(_) => Ok(()),
-      Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => Ok(()),
-      Err(fault) => Err(Error::from(fault)),
+      Err((IoCondition::WouldBlock, _wouldblock)) => Ok(()),
+      Err((_condition, fault)) => Err(Error::from(fault)),
     }
   }
 }

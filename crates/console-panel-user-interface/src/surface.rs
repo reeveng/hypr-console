@@ -4787,175 +4787,190 @@ pub(crate) fn apply_meaning(
   rows: &[Row],
 ) -> Result<Outcome, Never> {
   match (state.leaving, meaning) {
-    (Leaving::Standing, Meaning::Choose) => return Ok(Outcome::Closing),
+    (Leaving::Standing, Meaning::Choose) => Ok(Outcome::Closing),
     (Leaving::Standing, Meaning::Step(_) | Meaning::Nudge(_) | Meaning::More) => {
       state.leaving = Leaving::No;
 
-      return Ok(Outcome::Redrawn);
+      Ok(Outcome::Redrawn)
     }
-    (Leaving::Standing, Meaning::None | Meaning::Close | Meaning::Abandon | Meaning::Tab(_))
-    | (Leaving::No, _) => {}
+    (_, Meaning::None) => Ok(Outcome::None),
+    (_, Meaning::Close | Meaning::Abandon) => close_selection(state, rows),
+    (_, Meaning::Tab(step)) => step_tab(state, step),
+    (Leaving::No, Meaning::Step(step)) => step_row(state, rows, step),
+    (Leaving::No, Meaning::Nudge(step)) => nudge_focus(state, rows, step),
+    (Leaving::No, Meaning::Choose) => choose_focus(state),
+    (Leaving::No, Meaning::More) => row_action(Activation::Focused, state.at, Selection::Else),
+  }
+}
+
+fn close_selection(state: &mut CardModel, rows: &[Row]) -> Result<Outcome, Never> {
+  let Ok(restored) = restore_running(&mut state.adjustment, rows);
+
+  match restored {
+    Restored::Yes => return Ok(Outcome::Redrawn),
+    Restored::No => {}
   }
 
-  Ok(match meaning {
-    Meaning::None => Outcome::None,
-    Meaning::Close | Meaning::Abandon => {
-      let Ok(restored) = restore_running(&mut state.adjustment, rows);
+  let Ok(mode) = selecting(state, rows);
 
-      match restored {
-        Restored::Yes => return Ok(Outcome::Redrawn),
-        Restored::No => {}
-      }
+  Ok(match (mode, state.opened) {
+    (Selecting::Yes, _) => {
+      state.selected = Vec::new();
 
-      let Ok(mode) = selecting(state, rows);
-
-      match (mode, state.opened) {
-        (Selecting::Yes, _) => {
-          state.selected = Vec::new();
-
-          Outcome::Redrawn
-        }
-        (Selecting::No, Opened::Expanded) => {
-          state.opened = Opened::No;
-
-          Outcome::Redrawn
-        }
-        (Selecting::No, Opened::No) => {
-          let Ok(page) = nth(&state.pages, state.here);
-
-          page
-            .and_then(|page_2| page_2.back.as_ref())
-            .map_or(Outcome::Closing, |_| Outcome::Back)
-        }
-      }
+      Outcome::Redrawn
     }
-    Meaning::Step(step) => {
-      state.adjustment = None;
-      let from = match state.at {
-        Some(at) => {
-          let Ok(from) = fitted::<u32, i32>(at);
+    (Selecting::No, Opened::Expanded) => {
+      state.opened = Opened::No;
 
-          from
-        }
-        None => BEFORE_THE_FIRST_ROW,
-      };
-      let Ok(going) = walked(rows, from, Step(step));
-      let landed = match u32::try_from(going) {
-        Ok(landed) => landed,
-        Err(_before_first) => return Ok(Outcome::None),
-      };
+      Outcome::Redrawn
+    }
+    (Selecting::No, Opened::No) => {
+      let Ok(page) = nth(&state.pages, state.here);
 
-      state.at = Some(landed);
+      page
+        .and_then(|page_2| page_2.back.as_ref())
+        .map_or(Outcome::Closing, |_| Outcome::Back)
+    }
+  })
+}
+
+fn step_row(state: &mut CardModel, rows: &[Row], step: i32) -> Result<Outcome, Never> {
+  state.adjustment = None;
+  let from = match state.at {
+    Some(at) => {
+      let Ok(from) = fitted::<u32, i32>(at);
+
+      from
+    }
+    None => BEFORE_THE_FIRST_ROW,
+  };
+  let Ok(going) = walked(rows, from, Step(step));
+  let landed = match u32::try_from(going) {
+    Ok(landed) => landed,
+    Err(_before_first) => return Ok(Outcome::None),
+  };
+
+  state.at = Some(landed);
+  state.beside = Beside::No;
+
+  let Ok(()) = column_kept(state, rows, landed);
+
+  Ok(Outcome::Redrawn)
+}
+
+fn step_tab(state: &mut CardModel, step: i32) -> Result<Outcome, Never> {
+  state.adjustment = None;
+  let from = match state.leaving {
+    Leaving::Standing => strip::Stop::Outside,
+    Leaving::No => strip::Stop::Tab(state.here),
+  };
+  let Ok(many) = fitted(state.pages.len());
+  let Ok(going) = strip::along(many, from, step);
+
+  match going {
+    strip::Stop::Outside => state.leaving = Leaving::Standing,
+    strip::Stop::Tab(index) => {
+      let Ok(()) = stood_on(state, index);
+    }
+  }
+
+  Ok(Outcome::Redrawn)
+}
+
+fn choose_focus(state: &mut CardModel) -> Result<Outcome, Never> {
+  let selection = match state.beside {
+    Beside::Yes => Selection::Else,
+    Beside::No => Selection::Chose,
+  };
+
+  let at = match state.at {
+    Some(index) => {
       state.beside = Beside::No;
-
-      let Ok(()) = column_kept(state, rows, landed);
-
-      Outcome::Redrawn
+      Some(index)
     }
-    Meaning::Tab(step) => {
-      state.adjustment = None;
-      let from = match state.leaving {
-        Leaving::Standing => strip::Stop::Outside,
-        Leaving::No => strip::Stop::Tab(state.here),
-      };
-      let Ok(many) = fitted(state.pages.len());
-      let Ok(going) = strip::along(many, from, step);
+    None => None,
+  };
 
-      match going {
-        strip::Stop::Outside => state.leaving = Leaving::Standing,
-        strip::Stop::Tab(index) => {
-          let Ok(()) = stood_on(state, index);
-        }
-      }
+  row_action(Activation::Focused, at, selection)
+}
 
-      Outcome::Redrawn
-    }
-    Meaning::Nudge(step) => {
-      let Ok(focus) = match state.at {
-        Some(at) => Ok(Some(at)),
-        None => first_selectable_row(rows),
-      };
-      let at = match focus {
-        Some(at) => at,
-        None => return Ok(Outcome::None),
-      };
+fn nudge_focus(state: &mut CardModel, rows: &[Row], step: i32) -> Result<Outcome, Never> {
+  let Ok(focus) = match state.at {
+    Some(at) => Ok(Some(at)),
+    None => first_selectable_row(rows),
+  };
+
+  match focus {
+    None => Ok(Outcome::None),
+    Some(at) => {
       state.at = Some(at);
 
-      let Ok(row) = nth(rows, at);
+      nudge_row(state, rows, at, step)
+    }
+  }
+}
 
-      let row_3 = match row {
-        Some(row_2) => row_2,
-        None => return Ok(Outcome::None),
-      };
+fn nudge_row(state: &mut CardModel, rows: &[Row], at: u32, step: i32) -> Result<Outcome, Never> {
+  let Ok(found) = nth(rows, at);
+  let row = match found {
+    Some(row) => row,
+    None => return Ok(Outcome::None),
+  };
 
-      match &row_3.buttons {
-        Some(across) => {
-          let Ok(from) = pressed(state, at, row_3);
-          let Ok(last) = fitted::<_, u32>(across.presses.len().within_limits_subtract(1));
-          let going = match ::core::cmp::Ord::cmp(
-            &::core::convert::identity(step),
-            &::core::convert::identity(0),
-          ) {
-            ::core::cmp::Ordering::Greater => from.within_limits_add(1).min(last),
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => from.within_limits_subtract(1),
-          };
+  match &row.buttons {
+    Some(across) => {
+      let Ok(from) = pressed(state, at, row);
+      let Ok(last) = fitted::<_, u32>(across.presses.len().within_limits_subtract(1));
 
-          state.pressing = Some((at, going));
-
-          return Ok(
-            match ::core::cmp::Ord::cmp(
-              &::core::convert::identity(going),
-              &::core::convert::identity(from),
-            ) {
-              ::core::cmp::Ordering::Equal => Outcome::None,
-              ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Outcome::Redrawn,
-            },
-          );
-        }
-        None => {}
-      }
-
-      let Ok(wears) = crate::page::wears(row_3);
-      let Ok(holds) = crate::page::holds(row_3);
+      nudge_button(state, at, step, (from, last))
+    }
+    None => {
+      let Ok(wears) = crate::page::wears(row);
+      let Ok(holds) = crate::page::holds(row);
       let Ok(nudged) = crate::page::nudged(state.beside, wears, holds, step);
 
-      match nudged {
-        Nudged::Stand => {
-          state.beside = Beside::Yes;
-
-          Outcome::Redrawn
-        }
-        Nudged::Back => {
-          state.beside = Beside::No;
-
-          Outcome::Redrawn
-        }
-        Nudged::None => Outcome::None,
-        Nudged::Level => {
-          let Ok(moved) = nudge_level(rows, at, step, &mut state.adjustment);
-
-          moved
-        }
-      }
+      apply_nudge(state, rows, at, step, nudged)
     }
-    Meaning::Choose => {
-      let selection = match state.beside {
-        Beside::Yes => Selection::Else,
-        Beside::No => Selection::Chose,
-      };
+  }
+}
 
-      let at = match state.at {
-        Some(index) => {
-          state.beside = Beside::No;
-          Some(index)
-        }
-        None => None,
-      };
+fn nudge_button(
+  state: &mut CardModel,
+  at: u32,
+  step: i32,
+  (from, last): (u32, u32),
+) -> Result<Outcome, Never> {
+  let going = match step.cmp(&0) {
+    std::cmp::Ordering::Greater => from.within_limits_add(1).min(last),
+    std::cmp::Ordering::Less | std::cmp::Ordering::Equal => from.within_limits_subtract(1),
+  };
+  state.pressing = Some((at, going));
 
-      return row_action(Activation::Focused, at, selection);
-    }
-    Meaning::More => return row_action(Activation::Focused, state.at, Selection::Else),
+  Ok(match going.cmp(&from) {
+    std::cmp::Ordering::Equal => Outcome::None,
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Outcome::Redrawn,
   })
+}
+
+fn apply_nudge(
+  state: &mut CardModel,
+  rows: &[Row],
+  at: u32,
+  step: i32,
+  nudged: Nudged,
+) -> Result<Outcome, Never> {
+  match nudged {
+    Nudged::Stand => {
+      state.beside = Beside::Yes;
+      Ok(Outcome::Redrawn)
+    }
+    Nudged::Back => {
+      state.beside = Beside::No;
+      Ok(Outcome::Redrawn)
+    }
+    Nudged::None => Ok(Outcome::None),
+    Nudged::Level => nudge_level(rows, at, step, &mut state.adjustment),
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5525,6 +5540,58 @@ fn nudge_level(
     }
   };
 
+  nudge_control(row, at, step, held)
+}
+
+fn nudge_control(
+  row: &Row,
+  at: u32,
+  step: i32,
+  held: &mut Option<HeldLevel>,
+) -> Result<Outcome, Never> {
+  let Ok(holds) = crate::page::holds(row);
+  let Ok(toward) = heading(step);
+
+  match holds {
+    Holds::Control(Control::Slider(slider)) => adjust_slider(row, slider, at, step, held),
+    Holds::Control(Control::Switch(switch)) => {
+      *held = None;
+      let Ok(answer) = switch.moved(toward);
+      switch_outcome(answer, at)
+    }
+    Holds::Choices => {
+      *held = None;
+      let Ok(answer) = chosen_toward(row, toward);
+      choice_outcome(answer, at)
+    }
+    Holds::Level => {
+      *held = None;
+      adjust_level(row, step)
+    }
+    Holds::None => {
+      *held = None;
+      Ok(Outcome::None)
+    }
+  }
+}
+
+fn adjust_slider(
+  row: &Row,
+  slider: Slider,
+  at: u32,
+  step: i32,
+  held: &mut Option<HeldLevel>,
+) -> Result<Outcome, Never> {
+  match row.level.as_ref() {
+    Some(level) => nudge_slider(held, at, step, slider, level),
+    None => {
+      *held = None;
+      Ok(Outcome::None)
+    }
+  }
+}
+
+fn heading(step: i32) -> Result<console_core_highlight::Heading, Never> {
   let toward = match ::core::cmp::Ord::cmp(
     &::core::convert::identity(step),
     &::core::convert::identity(0),
@@ -5535,56 +5602,34 @@ fn nudge_level(
     }
   };
 
-  let Ok(holds) = crate::page::holds(row);
+  Ok(toward)
+}
 
-  Ok(match holds {
-    Holds::Control(Control::Switch(switch)) => {
-      *held = None;
-      let Ok(answer) = switch.moved(toward);
+fn adjust_level(row: &Row, step: i32) -> Result<Outcome, Never> {
+  match row.level.as_ref() {
+    Some(level) => {
+      level(step);
 
-      match answer {
-        console_core_controls::Answer::Now(_) => Outcome::Chose(at),
-        console_core_controls::Answer::Same | console_core_controls::Answer::Passes => {
-          Outcome::None
-        }
-      }
+      Ok(Outcome::Redrawn)
     }
-    Holds::Control(Control::Slider(slider)) => match row.level.as_ref() {
-      Some(level) => nudge_slider(held, at, step, slider, level)?,
-      None => {
-        *held = None;
+    None => Ok(Outcome::None),
+  }
+}
 
-        Outcome::None
-      }
-    },
-    Holds::Choices => {
-      *held = None;
-      let Ok(answer) = chosen_toward(row, toward);
+fn switch_outcome<T>(
+  answer: console_core_controls::Answer<T>,
+  at: u32,
+) -> Result<Outcome, Never> {
+  Ok(match answer {
+    console_core_controls::Answer::Now(_) => Outcome::Chose(at),
+    console_core_controls::Answer::Same | console_core_controls::Answer::Passes => Outcome::None,
+  })
+}
 
-      match answer {
-        console_core_controls::Answer::Now(which) => Outcome::Picked { row: at, which },
-        console_core_controls::Answer::Same | console_core_controls::Answer::Passes => {
-          Outcome::None
-        }
-      }
-    }
-    Holds::Level => {
-      *held = None;
-
-      match row.level.as_ref() {
-        Some(level) => {
-          level(step);
-
-          Outcome::Redrawn
-        }
-        None => Outcome::None,
-      }
-    }
-    Holds::None => {
-      *held = None;
-
-      Outcome::None
-    }
+fn choice_outcome(answer: console_core_controls::Answer<u32>, at: u32) -> Result<Outcome, Never> {
+  Ok(match answer {
+    console_core_controls::Answer::Now(which) => Outcome::Picked { row: at, which },
+    console_core_controls::Answer::Same | console_core_controls::Answer::Passes => Outcome::None,
   })
 }
 
@@ -5719,6 +5764,10 @@ fn slide(
   let Ok(()) = carry_out(found_3.level, asked);
   let Ok(()) = remember(held, at, adjustment, asked);
 
+  slider_destination(asked)
+}
+
+fn slider_destination(asked: Asked) -> Result<Option<u32>, Never> {
   Ok(match asked {
     Asked::For(arguments) => Some(arguments.at),
     Asked::Refused(_) | Asked::Unmoved => None,
@@ -5763,24 +5812,18 @@ fn keep_adjustment(held: &mut Option<HeldLevel>) -> Result<(), Never> {
 }
 
 fn restore_running(held: &mut Option<HeldLevel>, rows: &[Row]) -> Result<Restored, Never> {
-  let running = match held.as_ref() {
-    Some(level) => level.adjustment,
+  let (row, running) = match held.as_ref() {
+    Some(level) => (level.row, level.adjustment),
     None => return Ok(Restored::No),
   };
   let Ok(restored) = running.restore();
 
   Ok(match restored {
     Some((adjustment, arguments)) => {
-      let row = match held.as_ref() {
-        Some(level) => level.row,
-        None => return Ok(Restored::No),
-      };
       let Ok(found) = nth(rows, row);
 
-      match found.and_then(|row_2| row_2.level.as_ref()) {
-        Some(level) => level(arguments.step),
-        None => {}
-      }
+      let callback = found.and_then(|selected| selected.level.as_ref());
+      let Ok(()) = restore_level(callback, arguments.step);
 
       *held = Some(HeldLevel {
         row,
@@ -5792,6 +5835,15 @@ fn restore_running(held: &mut Option<HeldLevel>, rows: &[Row]) -> Result<Restore
     }
     None => Restored::No,
   })
+}
+
+fn restore_level(callback: Option<&crate::page::Level>, step: i32) -> Result<(), Never> {
+  match callback {
+    Some(level) => level(step),
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn sliding_under(lands: Option<Lands>) -> Result<Option<(u32, Rectangle<i32>)>, Never> {
@@ -13904,11 +13956,12 @@ mod tests {
     within: console_core_time::Duration,
   ) -> std::io::Result<u32> {
     let Ok(descriptor) = waking.descriptor();
-    let mut watch = [console_operating_system_descriptors::WatchSource::borrowed(
+    let mut watch = [console_operating_system_descriptors::WatchSource::from((
       descriptor,
       console_operating_system_descriptors::Conditions::READABLE,
-    )];
-    let count = console_operating_system_descriptors::wait_sources(&mut watch, Some(&within)).map(u32::try_from)?;
+    ))];
+    let count = console_operating_system_descriptors::wait_sources(&mut watch, Some(&within))
+      .map(u32::try_from)?;
     count.map_err(std::io::Error::other)
   }
 

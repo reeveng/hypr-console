@@ -117,12 +117,12 @@ pub fn perform(key: &str) -> io::Result<()> {
     Work::Install { package, title } => (package, title),
     Work::Artwork { .. }
     | Work::File { .. }
-    | Work::AnalyzeMusic
-    | Work::Download { .. }
-    | Work::ConvertMusic
-    | Work::DictationModel
-    | Work::DictationEngine
-    | Work::BrowserDownload { .. } => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
+    | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
+    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
+    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
   };
   let source = decode(&identity)?;
   let profile = packages::LocalPlaces::run(packages::profile())?;

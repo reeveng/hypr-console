@@ -20,6 +20,7 @@
 
 use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+
 pub mod pictures {
   pub use console_compositor::thumbnails::{Capture, Unpictured, take};
 }

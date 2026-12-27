@@ -191,7 +191,7 @@ pub(super) fn read_fence<Source: FenceSource>(
 #[must_use = "this effect does nothing until it is run"]
 pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), io::Error, Poll> {
   move |polling: &mut Poll| {
-    let mut watched = [WatchSource::new(&fence, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((&fence, Conditions::READABLE))];
     let result = wait(&mut watched, Some(Duration::from_millis(100))).run(polling)?;
     let [descriptor] = &watched;
 
@@ -201,7 +201,7 @@ pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), i
         "graphics buffer producer did not finish",
       )),
       Wake::Interrupted => Err(io::Error::from(io::ErrorKind::Interrupted)),
-      Wake::Ready => match Readiness::from(descriptor.observed()) {
+      Wake::Ready => match Readiness::from(descriptor.observed) {
         Readiness::Readable => Ok(()),
         Readiness::Idle | Readiness::Failed => {
           Err(io::Error::other("graphics buffer producer fence failed"))

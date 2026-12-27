@@ -63,7 +63,7 @@
 
 use console_core_iteration::reject::*;
 use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  Percent, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_atomic_writes::LocalFiles;
 use console_core_time::Duration;
@@ -90,7 +90,7 @@ use console_application_books::notes::{self, Mark, Note, Popup, Scale, Scope, Sp
 use console_application_books::open::{self, BookError, Comic, OpenPublication};
 use console_application_books::pages::{self, Layout, Page, Style};
 use console_application_books::portable_document;
-use console_application_books::progress::{self, Fraction, Location, Position};
+use console_application_books::progress::{self, Fraction, Location, Position, SavedLocation};
 use console_application_books::reading::{self, Destination, End, PagePosition, Turn};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
 use console_core_color::Oklch;
@@ -358,24 +358,16 @@ const AT: Flag = Flag {
 
 fn saved_location(text: &str) -> Result<Option<Location>, Never> {
   let mut fields = text.split(':');
-  let (section_text, fraction_text, percent_text) =
-    match (fields.next(), fields.next(), fields.next(), fields.next()) {
-      (Some(section), Some(fraction), Some(percent), None) => (section, fraction, percent),
-      _ => return Ok(None),
-    };
-  let parsed = (
-    section_text.parse(),
-    fraction_text.parse::<u32>(),
-    percent_text.parse::<u32>(),
-  );
+  let saved = match (fields.next(), fields.next(), fields.next(), fields.next()) {
+    (Some(section), Some(fraction), Some(percent), None) => {
+      SavedLocation { section, fraction, percent }
+    }
+    _ => return Ok(None),
+  };
 
-  Ok(match parsed {
-    (Ok(section), Ok(fraction), Ok(percent)) => Some(Location {
-      section,
-      fraction: fraction.min(progress::WHOLE),
-      percent: percent.min(100),
-    }),
-    (Err(fault), _, _) | (Ok(_), Err(fault), _) | (Ok(_), Ok(_), Err(fault)) => {
+  Ok(match saved.restore() {
+    Ok(location) => Some(location),
+    Err(fault) => {
       console_core_logging::warn!("books: reading saved position: {fault}");
       None
     }
@@ -1965,7 +1957,7 @@ fn document_page_count(at: &Path) -> Result<u32, BookError> {
   Ok(pages.max(1))
 }
 
-fn through_page(pages: &[Page], page: u32) -> Result<u32, Never> {
+fn through_page(pages: &[Page], page: u32) -> Result<Fraction, Never> {
   let Ok(page_2) = console_core_number_conversion::index(page);
   let (before, total) =
     pages
@@ -2014,6 +2006,31 @@ impl From<bool> for TextHit {
   }
 }
 
+impl Content {
+  fn open_book(book: &Book) -> Result<Self, BookError> {
+    match book.format {
+      Format::Publication => open::publication(&book.path).map(|opened| Self::Publication {
+        book: opened,
+        blocks: Vec::new(),
+        pages: Vec::new(),
+      }),
+      Format::PortableDocument => {
+        document_page_count(&book.path).map(|pages| Self::PortableDocument { pages })
+      }
+      Format::Comic => open::comic(&book.path).map(Self::Comic),
+    }
+  }
+}
+
+impl Restore {
+  fn before_layout(self, pages: &[Page], page: u32) -> Result<Self, Never> {
+    match self {
+      Self::None => through_page(pages, page).map(Self::Fraction),
+      Self::Edge(_) | Self::Fraction(_) => Ok(self),
+    }
+  }
+}
+
 impl Reader {
   fn open(
     book: Book,
@@ -2021,33 +2038,10 @@ impl Reader {
     kept: Stored,
     appearance: Appearance,
   ) -> Result<Reader, BookError> {
-    let content = match book.format {
-      Format::Publication => {
-        let opened = open::publication(&book.path)?;
-
-        Content::Publication {
-          book: opened,
-          blocks: Vec::new(),
-          pages: Vec::new(),
-        }
-      }
-      Format::PortableDocument => {
-        let pages = document_page_count(&book.path)?;
-
-        Content::PortableDocument { pages }
-      }
-      Format::Comic => {
-        let comic = open::comic(&book.path)?;
-
-        Content::Comic(comic)
-      }
-    };
+    let content = Content::open_book(&book)?;
 
     let (section, restore) = match location {
-      Some(location_2) => (
-        location_2.section,
-        Restore::Fraction(Fraction(location_2.fraction)),
-      ),
+      Some(saved) => (saved.section, Restore::Fraction(saved.fraction)),
       None => (0, Restore::None),
     };
 
@@ -2120,16 +2114,7 @@ impl Reader {
           (true, true) | (false, _) => {}
         }
 
-        let kept = match self.restore {
-          Restore::None => {
-            let Ok(kept) = through_page(pages, self.page);
-
-            Restore::Fraction(Fraction(kept))
-          }
-          Restore::Edge(end) => Restore::Edge(end),
-          Restore::Fraction(fraction) => Restore::Fraction(fraction),
-        };
-
+        let Ok(kept) = self.restore.before_layout(pages, self.page);
         let Ok(read) = chapter_blocks(book, self.section);
         let Ok(laid) = paginate_chapter(&read, room, self.appearance);
 
@@ -2202,7 +2187,7 @@ impl Reader {
     let Ok(pages) = self.pages();
     let Ok(fraction) = match &self.content {
       Content::Publication { pages: pages_2, .. } => through_page(pages_2, self.page),
-      Content::PortableDocument { .. } | Content::Comic(_) => Ok(0),
+      Content::PortableDocument { .. } | Content::Comic(_) => Ok(Fraction::default()),
     };
     let Ok(read) = progress::fraction(Position {
       index: self.page.within_limits_add(1),
@@ -2213,7 +2198,7 @@ impl Reader {
         index: self.section,
         count: sections,
       },
-      Fraction(read),
+      read,
     );
 
     Ok(Location {
@@ -2313,7 +2298,7 @@ struct CoverItem<'a> {
   book: &'a Book,
   at: Point<i32>,
   highlight: Highlight,
-  percent: Option<u32>,
+  percent: Option<Percent>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -156,7 +156,7 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
         Equality::Unequal => fault(path, &said, ExpectedLicence(kept_2)).map(Some),
       },
       (Licence::Declared(said), _, None) => {
-        COPYLEFT.iter().find(|licence| **licence == said.as_str()).map_or_else(
+        COPYLEFT.iter().find(|licence_2| **licence_2 == said.as_str()).map_or_else(
           || fault(path, &said, ExpectedLicence(&wanted)).map(Some),
           |_| Ok(None),
         )

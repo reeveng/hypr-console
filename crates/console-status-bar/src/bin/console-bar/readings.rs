@@ -1,6 +1,9 @@
 //! Status sources have independent workers and wake the bar when a sample arrives.
 //! Timed reads are armed by completion so a slow source cannot keep polling the UI.
 //! Turning off resource indicators lets an in-flight read finish before releasing its worker.
+//!
+//! Refresh owns outstanding reads. This machine owns only the next timed request.
+//! A source change may request a coalesced read, even while timed polling is hidden.
 
 use std::collections::BTreeSet;
 use std::os::fd::BorrowedFd;
@@ -44,8 +47,6 @@ pub(super) struct Sample<T> {
   pub(super) every: Option<Duration>,
 }
 
-// Refresh owns outstanding reads. This machine owns only the next timed request.
-// A source change may request a coalesced read, even while timed polling is hidden.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Sampling {
   #[default]
@@ -78,7 +79,6 @@ struct RequestRead;
 
 impl EffectDependencies for RequestRead {
   fn services(&self) -> Result<&'static [Service], Never> {
-    // The observer declares the services used by the read itself.
     Ok(&[])
   }
 }
@@ -105,30 +105,47 @@ impl SingleEffectMachine for Sampling {
   }
 
   fn handle(state: Self, request: Update) -> Result<SingleTransition<Self, RequestRead>, Never> {
-    use std::cmp::Ordering;
-    use Sampling::{Scheduled, Stopped, Waiting};
-    use Trigger::{Changed, Poll, ReceiveOnly};
-    use Update::{Sample, Wake};
-
-    let (state, effect) = match (state, request) {
-      (Stopped, _) | (Waiting | Scheduled(_), Sample(Activity::Stopped, _)) => (Stopped, None),
-      (Waiting | Scheduled(_), Sample(Activity::Idle, Some(at))) => (Scheduled(at), None),
-      (Waiting | Scheduled(_), Sample(Activity::InFlight, _) | Sample(Activity::Idle, None)) => {
-        (Waiting, None)
+    let (next, effect) = match (state, request) {
+      (Sampling::Stopped, _) => (Sampling::Stopped, None),
+      (Sampling::Waiting | Sampling::Scheduled(_), Update::Sample(activity, at)) => {
+        let Ok(next) = Self::sampled(activity, at);
+        (next, None)
       }
-      (Waiting | Scheduled(_), Wake(Changed, _)) => (Waiting, Some(RequestRead)),
-      (Scheduled(at), Wake(Poll, now)) => match now.cmp(&at) {
-        Ordering::Less => (state, None),
-        Ordering::Equal | Ordering::Greater => (Waiting, Some(RequestRead)),
-      },
-      (Waiting, Wake(Poll, _)) | (Waiting | Scheduled(_), Wake(ReceiveOnly, _)) => (state, None),
+      (Sampling::Waiting | Sampling::Scheduled(_), Update::Wake(trigger, now)) => {
+        let Ok(woken) = state.woken(trigger, now);
+        woken
+      }
     };
-
-    Ok(SingleTransition { state, effect })
+    Ok(SingleTransition {
+      state: next,
+      effect,
+    })
   }
 }
 
 impl Sampling {
+  fn sampled(activity: Activity, at: Option<Duration>) -> Result<Self, Never> {
+    Ok(match (activity, at) {
+      (Activity::Stopped, _) => Self::Stopped,
+      (Activity::Idle, Some(deadline)) => Self::Scheduled(deadline),
+      (Activity::InFlight, _) | (Activity::Idle, None) => Self::Waiting,
+    })
+  }
+
+  fn woken(self, trigger: Trigger, now: Duration) -> Result<(Self, Option<RequestRead>), Never> {
+    use std::cmp::Ordering;
+    Ok(match (self, trigger) {
+      (Self::Waiting | Self::Scheduled(_), Trigger::Changed) => (Self::Waiting, Some(RequestRead)),
+      (Self::Scheduled(at), Trigger::Poll) => match now.cmp(&at) {
+        Ordering::Less => (self, None),
+        Ordering::Equal | Ordering::Greater => (Self::Waiting, Some(RequestRead)),
+      },
+      (Self::Waiting, Trigger::Poll)
+      | (Self::Stopped, _)
+      | (Self::Waiting | Self::Scheduled(_), Trigger::ReceiveOnly) => (self, None),
+    })
+  }
+
   fn deadline(self) -> Result<Option<Duration>, Never> {
     Ok(match self {
       Self::Scheduled(at) => Some(at),
@@ -370,6 +387,16 @@ impl Monitors {
       }
     }
 
+    self.update_media(now, woke, held, wakeups)
+  }
+
+  fn update_media(
+    &mut self,
+    now: Duration,
+    woke: &BTreeSet<Woke>,
+    held: &mut BarState,
+    wakeups: &mut impl Wakeups,
+  ) -> Result<(), Never> {
     let Ok(inbox) = Trigger::for_source(woke, &Woke::Notifications);
     let Ok(player) = Trigger::for_source(woke, &Woke::Player);
     let Ok(bell) = self.bell.update(now, inbox, wakeups);
@@ -606,7 +633,6 @@ mod tests {
     let stop = (Stopped, None);
     let read = (Waiting, Some(RequestRead));
 
-    // Columns are the three possible starting states.
     let states = [Waiting, Scheduled(due), Stopped];
     let rows = [
       (Wake(Changed, due), [&read, &read, &stop]),

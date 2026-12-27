@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(not(feature = "c-ffi"))]
 use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 use std::cell::Cell;

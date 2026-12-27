@@ -69,6 +69,7 @@ impl Connections {
       .0
       .entry(which)
       .or_insert_with(|| Connection::Open(BTreeSet::new()));
+
     match connection {
       Connection::Open(paths) => {
         let _added = paths.insert(path);
@@ -78,26 +79,28 @@ impl Connections {
         let elapsed = now.0 - lost.0;
         *connection = Connection::Open(BTreeSet::from([path]));
 
-        Ok(Duration::try_from_secs_f64(elapsed).ok().map(|gone| {
-          Effect::Reconnected(Reconnected {
+        Ok(match Duration::try_from_secs_f64(elapsed) {
+          Ok(gone) => Some(Effect::Input(crate::effect::InputNotice::Reconnected(Reconnected {
             device: which,
             gone,
-          })
-        }))
+          }))),
+          Err(_invalid_interval) => None,
+        })
       }
     }
   }
 
   fn closed(&mut self, which: From, path: &str, now: Seconds) -> Result<(), Never> {
-    let remaining = match self.0.get_mut(&which) {
+    let ::core::result::Result::Ok(remaining) = ::console_core_number_conversion::fixed_index(match self.0.get_mut(&which) {
       Some(Connection::Open(paths)) => {
         let _removed = paths.remove(path);
         paths.len()
       }
       Some(Connection::Disconnected(_)) | None => return Ok(()),
-    };
+    });
 
     let Ok(wants) = which.wants();
+
     match (remaining, wants) {
       (0, Wants::One) => {
         self.0.insert(which, Connection::Disconnected(now));
@@ -128,6 +131,7 @@ impl Connections {
 
   pub(super) fn open(&self) -> Result<Vec<(From, String)>, Never> {
     let mut open = Vec::new();
+
     for (&which, connection) in &self.0 {
       match connection {
         Connection::Open(paths) => open.extend(paths.iter().map(|path| (which, path.clone()))),
@@ -150,12 +154,16 @@ mod tests {
     let which = From::Pad;
     let connect = |now| Change::Opened {
       which,
-      path: "pad".into(),
+      path: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(
+        "pad",
+      ),
       now: Seconds(now),
     };
     let disconnect = |now| Change::Closed {
       which,
-      path: "pad".into(),
+      path: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(
+        "pad",
+      ),
       now: Seconds(now),
     };
 
@@ -164,10 +172,10 @@ mod tests {
     assert_eq!(devices.apply(disconnect(3.0)), Ok(None));
     assert_eq!(
       devices.apply(connect(5.0)),
-      Ok(Some(Effect::Reconnected(Reconnected {
+      Ok(Some(Effect::Input(crate::effect::InputNotice::Reconnected(Reconnected {
         device: which,
         gone: Duration::from_secs(3),
-      })))
+      }))))
     );
     assert_eq!(devices.apply(connect(6.0)), Ok(None));
   }
@@ -182,7 +190,9 @@ mod tests {
       assert_eq!(
         devices.apply(Change::Opened {
           which,
-          path: path.into(),
+          path: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(
+            path
+          ),
           now
         }),
         Ok(None)
@@ -191,20 +201,28 @@ mod tests {
 
     let Ok(_) = devices.apply(Change::Closed {
       which,
-      path: "a".into(),
+      path: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("a"),
       now,
     });
-    assert_eq!(devices.open(), Ok(vec![(which, "b".into())]));
+    assert_eq!(
+      devices.open(),
+      Ok(vec![(
+        which,
+        <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("b")
+      )])
+    );
     let Ok(_) = devices.apply(Change::Closed {
       which,
-      path: "b".into(),
+      path: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("b"),
       now,
     });
     assert_eq!(devices.paths(which), Ok(None));
     assert_eq!(
       devices.apply(Change::Opened {
         which,
-        path: "c".into(),
+        path: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(
+          "c"
+        ),
         now
       }),
       Ok(None)

@@ -14,79 +14,134 @@ impl From<String> for Entry {
   }
 }
 
-pub(super) fn file(path: &Path) -> bool {
-  LocalFiles::run(fs::metadata(path)).is_ok_and(|meta| meta.is_file())
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(super) enum Presence {
+  Present,
+  Absent,
+}
+
+impl From<bool> for Presence {
+  fn from(found: bool) -> Self {
+    match found {
+      true => Self::Present,
+      false => Self::Absent,
+    }
+  }
+}
+
+pub(super) fn file(path: &Path) -> Result<Presence, Never> {
+  Ok(Presence::from(
+    LocalFiles::run(filesystem::metadata(path)).is_ok_and(|meta| meta.is_file()),
+  ))
+}
+
+pub(super) fn under(root: &Path, relative: impl AsRef<Path>) -> Result<PathBuf> {
+  let name = RelativePath::new(relative.as_ref())?;
+  Ok(root.join(name))
 }
 
 pub(super) fn text(path: impl AsRef<Path>) -> Result<String> {
-  let path = path.as_ref();
-  LocalFiles::run(fs::read_text(path))
-    .map_err(|error| format!("{} — {error}", path.display()).into())
+  let source = path.as_ref();
+  LocalFiles::run(filesystem::read_text(source)).map_err(|error| {
+    Box::<dyn std::error::Error>::from(format!("{} — {error}", source.display()))
+  })
+}
+
+fn missing<T>(error: io::Error, fallback: T) -> Result<T> {
+  match Equality::from(error.kind() == io::ErrorKind::NotFound) {
+    Equality::Equal => Ok(fallback),
+    Equality::Unequal => Err(Box::<dyn std::error::Error>::from(error)),
+  }
 }
 
 pub(super) fn existing(path: &Path) -> Result<Option<Metadata>> {
-  match LocalFiles::run(fs::link_metadata(path)) {
+  match LocalFiles::run(filesystem::link_metadata(path)) {
     Ok(meta) => Ok(Some(meta)),
-    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-    Err(error) => Err(error.into()),
+    Err(error) => missing(error, None),
   }
 }
 
 pub(super) fn optional(path: impl AsRef<Path>) -> Result<String> {
-  let path = path.as_ref();
-  match existing(path)? {
-    Some(_) => text(path),
-    None => Ok(String::new()),
+  let source = path.as_ref();
+
+  match LocalFiles::run(filesystem::read_text(source)) {
+    Ok(data) => Ok(data),
+    Err(error) => {
+      let entry = existing(source)?;
+      entry
+        .is_none()
+        .require(format!("Cannot read {} — {error}", source.display()))?;
+      missing(error, String::new())
+    }
   }
 }
 
 pub(super) fn paths(at: &Path) -> Result<Vec<PathBuf>> {
-  let listing = match LocalFiles::run(fs::read_directory(at)) {
+  let listing = match LocalFiles::run(filesystem::read_directory(at)) {
     Ok(entries) => entries,
-    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-    Err(error) => return Err(error.into()),
+    Err(error) => return missing(error, Vec::new()),
   };
   let mut names = Vec::new();
+
   for entry in listing {
-    names.push(entry?.path());
+    let child = entry?;
+    names.push(child.path());
   }
+
   names.sort();
   Ok(names)
 }
 
 pub(super) fn current(path: &Path) -> Result<Entry> {
-  match existing(path)? {
+  let observed = existing(path)?;
+
+  match observed {
+    Some(meta) => read_entry(path, meta),
     None => Ok(Entry::Absent),
-    Some(meta) if meta.is_symlink() => Ok(Entry::Link(LocalFiles::run(fs::read_link(path))?)),
-    Some(meta) if meta.is_file() => Ok(Entry::Data(LocalFiles::run(fs::read(path))?)),
-    Some(_) => Err(format!("Review unexpected file type at {}", path.display()).into()),
+  }
+}
+
+fn read_entry(path: &Path, meta: Metadata) -> Result<Entry> {
+  match (meta.is_symlink(), meta.is_file()) {
+    (true, _) => LocalFiles::run(filesystem::read_link(path))
+      .map(Entry::Link)
+      .map_err(From::from),
+    (false, true) => LocalFiles::run(filesystem::read(path))
+      .map(Entry::Data)
+      .map_err(From::from),
+    (false, false) => Err(Box::<dyn std::error::Error>::from(format!(
+      "Review unexpected file type at {}",
+      path.display()
+    ))),
   }
 }
 
 pub(super) fn parent(path: &Path) -> Result<&Path> {
   path
     .parent()
-    .ok_or_else(|| "Missing parent directory".into())
+    .ok_or_else(|| Box::<dyn std::error::Error>::from("Missing parent directory"))
 }
 
 pub(super) fn trusted(path: &Path) -> Result<()> {
   for part in path.ancestors() {
-    let meta = LocalFiles::run(fs::link_metadata(part))?;
-    require(
-      meta.uid() == 0 && meta.mode() & 0o022 == 0 && !meta.is_symlink(),
-      format!("Expected a root-controlled path at {}", part.display()),
-    )?;
+    let meta = LocalFiles::run(filesystem::link_metadata(part))?;
+    (meta.uid() == 0 && meta.mode() & 0o022 == 0 && !meta.is_symlink()).require(format!(
+      "Expected a root-controlled path at {}",
+      part.display()
+    ))?;
   }
+
   Ok(())
 }
 
 pub(super) fn private(at: &Path, name: &str) -> Result<PathBuf> {
-  Ok(LocalTemporaryDirectories::run(private_under(at, name))?)
+  LocalTemporaryDirectories::run(private_under(at, name)).map_err(From::from)
 }
 
 pub(super) fn archive(at: &Path, label: &str) -> Result<PathBuf> {
-  let folder = private(parent(at)?, label)?;
-  LocalFiles::run(fs::rename(at, &folder))?;
+  let directory = parent(at)?;
+  let folder = private(directory, label)?;
+  LocalFiles::run(filesystem::rename(at, &folder))?;
   Ok(folder)
 }
 
@@ -101,56 +156,72 @@ pub(super) fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
   Ok(())
 }
 
-pub(super) fn put(path: &Path, item: &Entry, mode: u32) -> Result<()> {
+fn stage(path: &Path, item: &Entry, mode: u32) -> Result<()> {
   match item {
-    Entry::Absent => LocalFiles::run(fs::remove_file_if_present(path))?,
-    Entry::Data(_) | Entry::Link(_) => {
-      let directory = parent(path)?;
-      LocalFiles::run(fs::create_folders(directory))?;
-      let stage = private(directory, "setup")?;
-      let Ok(work) = fs::TemporaryPath::directory(stage, |path, error| {
-        eprintln!("Could not clear {} — {error}", path.display())
-      });
-      let temporary = work.join("item");
-      match item {
-        Entry::Data(content) => write(&temporary, content, mode)?,
-        Entry::Link(target) => LocalFiles::run(fs::symbolic_link(target, &temporary))?,
-        Entry::Absent => return Err("Missing staged item".into()),
-      }
-      LocalFiles::run(fs::rename(temporary, path))?;
+    Entry::Data(content) => write(path, content, mode),
+    Entry::Link(target) => {
+      LocalFiles::run(filesystem::symbolic_link(target, path)).map_err(From::from)
     }
+    Entry::Absent => Err(Box::<dyn std::error::Error>::from("Missing staged item")),
   }
+}
+
+fn replace(path: &Path, item: &Entry, mode: u32) -> Result<()> {
+  let directory = parent(path)?;
+  LocalFiles::run(filesystem::create_folders(directory))?;
+  let staging = private(directory, "setup")?;
+  let Ok(work) = filesystem::TemporaryPath::directory(staging, |at, error| {
+    eprintln!("Could not clear {} — {error}", at.display())
+  });
+  let temporary = work.join("item");
+  stage(&temporary, item, mode)?;
+  LocalFiles::run(filesystem::rename(temporary, path))?;
   Ok(())
 }
 
-pub(super) fn user_path(home: &Path, rel: &str) -> Result<PathBuf> {
-  require(
-    !rel.is_empty()
-      && Path::new(rel)
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_))),
-    "Invalid desktop path",
-  )?;
-  let path = home.join(rel);
-  for part in parent(&path)?.ancestors() {
-    match existing(part)? {
-      Some(meta) => require(meta.is_dir(), format!("Review {}", part.display()))?,
-      None => {}
+pub(super) fn put(path: &Path, item: &Entry, mode: u32) -> Result<()> {
+  match item {
+    Entry::Absent => {
+      LocalFiles::run(filesystem::remove_file_if_present(path)).map_err(From::from)
     }
+    Entry::Data(_) | Entry::Link(_) => replace(path, item, mode),
   }
+}
+
+fn check_directory(part: &Path) -> Result<()> {
+  let entry = existing(part)?;
+  entry
+    .is_none_or(|meta| meta.is_dir())
+    .require(format!("Review {}", part.display()))
+}
+
+pub(super) fn user_path(home: &Path, rel: &str) -> Result<PathBuf> {
+  let path = under(home, rel)?;
+  let directory = parent(&path)?;
+
+  for part in directory.ancestors() {
+    check_directory(part)?;
+  }
+
   Ok(path)
 }
 
 pub(super) fn contents(user: &Account, section: &str) -> Result<Vec<String>> {
   let manifest = text(user.release.join("desktop.conf"))?;
-  let Ok(lines) = ini::lines(&manifest, ini::Under(section));
+  let Ok(lines) = console_core_initialization_files::lines(
+    &manifest,
+    console_core_initialization_files::Under(section),
+  );
   let mut result = Vec::new();
+
   for line in lines {
-    let Ok(value) = ini::without_a_comment(line);
+    let Ok(value) = console_core_initialization_files::without_a_comment(line);
+
     match value.split_whitespace().next() {
       Some(name) => result.push(name.to_owned()),
       None => {}
     }
   }
+
   Ok(result)
 }

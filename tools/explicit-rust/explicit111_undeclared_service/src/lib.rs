@@ -7,8 +7,8 @@ extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_span;
 
-#[path = "../../shared/blocking_service.rs"]
-mod blocking_service;
+#[path = "../../shared/host.rs"]
+mod host;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use rustc_hir::def::{DefKind, Res};
@@ -16,6 +16,7 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, FnKind, Visitor};
 use rustc_hir::{Arm, Body, Expr, ExprKind, FnDecl, Pat, PatExpr, PatExprKind, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
+use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_middle::ty::{TyCtxt, TypeckResults};
 use rustc_span::Span;
 use std::collections::{HashMap, HashSet};
@@ -123,13 +124,55 @@ fn declarations<'tcx>(
   }
 }
 
-fn service(path: &str) -> Option<&'static str> {
-  match path {
-    "std::time::SystemTime::now" | "std::time::Instant::now" => Some("Clock"),
-    _ => {
-      let (module, method) = path.rsplit_once("::")?;
-      blocking_service::blocking_service(module, method)
-    }
+enum Requirements {
+  Pure,
+  Services(Vec<String>),
+  Unknown(String),
+}
+
+#[allow(
+  deprecated,
+  reason = "service policy is exported as documentation metadata"
+)]
+fn strict(tcx: TyCtxt<'_>, id: DefId) -> bool {
+  tcx.get_all_attrs(id).iter().any(|attr| {
+    attr
+      .doc_str()
+      .is_some_and(|s| s.as_str().trim() == "Reject unknown services.")
+  })
+}
+
+fn classify(tcx: TyCtxt<'_>, function: DefId) -> Requirements {
+  let path = with_no_trimmed_paths!(tcx.def_path_str(function));
+  let krate = tcx.crate_name(function.krate);
+  if let Some((_, Some(service))) = host::operation(krate.as_str(), &path) {
+    return Requirements::Services(vec![service.to_owned()]);
+  }
+  let promise = limit(tcx, function).or_else(|| {
+    let contract = tcx.opt_associated_item(function)?.trait_item_def_id()?;
+    limit(tcx, contract)
+  });
+  if let Some(names) = promise {
+    return if names.is_empty() {
+      Requirements::Pure
+    } else {
+      Requirements::Services(names)
+    };
+  }
+  match path.as_str() {
+    "core::bool::<impl bool>::then_some"
+    | "std::string::String::len"
+    | "std::vec::Vec::<T>::new"
+    | "std::vec::Vec::<T, A>::push"
+    | "alloc::vec::Vec::<T, A>::push"
+    | "alloc::vec::Vec::<T>::new"
+    | "core::str::<impl str>::len"
+    | "std::fs::OpenOptions::new"
+    | "std::fs::OpenOptions::read"
+    | "std::process::Command::new"
+    | "alloc::vec::Vec::push"
+    | "alloc::vec::Vec::new" => Requirements::Pure,
+    _ => Requirements::Unknown(path),
   }
 }
 
@@ -171,7 +214,7 @@ struct Calls<'a, 'tcx> {
   tcx: TyCtxt<'tcx>,
   types: &'tcx TypeckResults<'tcx>,
   pass: Option<&'a Explicit111UndeclaredService>,
-  calls: Vec<(DefId, Span)>,
+  calls: Vec<(Option<DefId>, Span)>,
 }
 
 impl<'tcx> Visitor<'tcx> for Calls<'_, 'tcx> {
@@ -194,10 +237,15 @@ impl<'tcx> Visitor<'tcx> for Calls<'_, 'tcx> {
       },
       _ => None,
     };
-    if let Some(id) = call
-      && matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
-    {
-      self.calls.push((id, expr.span));
+    match call {
+      Some(id) if matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) => {
+        self.calls.push((Some(id), expr.span));
+      }
+      Some(id) if matches!(self.tcx.def_kind(id), DefKind::Ctor(..)) => {}
+      _ if matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..)) => {
+        self.calls.push((None, expr.span));
+      }
+      _ => {}
     }
     intravisit::walk_expr(self, expr);
   }
@@ -229,7 +277,7 @@ fn requirements<'tcx>(
   guard: Option<&'tcx Expr<'tcx>>,
   types: &'tcx TypeckResults<'tcx>,
   pass: Option<&Explicit111UndeclaredService>,
-  mut report: impl FnMut(&str, &[Span], Span),
+  mut report: impl FnMut(Result<&str, &str>, &[Span], Span),
 ) {
   let mut pending = vec![(expr, types, Vec::new())];
   if let Some(guard) = guard {
@@ -246,25 +294,55 @@ fn requirements<'tcx>(
     };
     found.visit_expr(expr);
     for (function, span) in found.calls {
-      let summary = service(&tcx.def_path_str(function))
-        .map(|name| vec![name.to_owned()])
-        .or_else(|| limit(tcx, function));
-      if let Some(names) = summary {
-        for required in names {
-          if reported.insert(required.clone()) {
-            report(&required, &chain, span);
+      let Some(function) = function else {
+        report(Err("indirect call"), &chain, span);
+        continue;
+      };
+      match classify(tcx, function) {
+        Requirements::Pure => {}
+        Requirements::Services(names) => {
+          for required in names {
+            if reported.insert(required.clone()) {
+              report(Ok(&required), &chain, span);
+            }
           }
         }
-      } else if let Some(local) = function.as_local()
-        && visited.insert(local)
-        && let Some(body) = tcx.hir_maybe_body_owned_by(local)
-      {
-        let mut path = chain.clone();
-        path.push(span);
-        pending.push((body.value, tcx.typeck_body(body.id()), path));
+        Requirements::Unknown(name) => {
+          if let Some(local) = function.as_local()
+            && let Some(body) = tcx.hir_maybe_body_owned_by(local)
+            && tcx.trait_of_assoc(function).is_none()
+          {
+            if visited.insert(local) {
+              let mut path = chain.clone();
+              path.push(span);
+              pending.push((body.value, tcx.typeck_body(body.id()), path));
+            }
+          } else if reported.insert(name.clone()) {
+            report(Err(&name), &chain, span);
+          }
+        }
       }
     }
   }
+}
+
+fn unknown(cx: &LateContext<'_>, node: rustc_hir::HirId, name: &str, chain: &[Span], span: Span) {
+  span_lint_hir_and_then(
+    cx,
+    EXPLICIT111_UNDECLARED_SERVICE,
+    node,
+    chain.first().copied().unwrap_or(span),
+    format!("unknown service requirements for `{name}`"),
+    |diagnostic| {
+      for &step in chain {
+        diagnostic.span_note(step, "through this call");
+      }
+      diagnostic.span_note(
+        span,
+        "declare the service limit on the callee or its trait method",
+      );
+    },
+  );
 }
 
 impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
@@ -314,16 +392,19 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
     {
       bounds.push((method, allowed));
     }
+    let mut reject_unknown = contract.is_some_and(|id| strict(tcx, id));
     let mut current = Some(item.to_def_id());
     while let Some(id) = current {
-      if (id == item.to_def_id() || tcx.def_kind(id) == DefKind::Mod)
-        && let Some(allowed) = limit(tcx, id)
+      if id == item.to_def_id() || matches!(tcx.def_kind(id), DefKind::Mod | DefKind::Impl { .. })
       {
-        bounds.push((id, allowed));
+        reject_unknown |= strict(tcx, id);
+        if let Some(allowed) = limit(tcx, id) {
+          bounds.push((id, allowed));
+        }
       }
       current = tcx.opt_parent(id);
     }
-    if bounds.is_empty() {
+    if bounds.is_empty() && !reject_unknown {
       return;
     }
     requirements(
@@ -333,6 +414,15 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
       tcx.typeck_body(body.id()),
       None,
       |required, chain, span| {
+        let required = match required {
+          Ok(name) => name,
+          Err(name) => {
+            if reject_unknown {
+              unknown(cx, body.value.hir_id, name, chain, span);
+            }
+            return;
+          }
+        };
         if let Some((owner, _)) = bounds
           .iter()
           .find(|(_, names)| !names.iter().any(|name| name == required))
@@ -345,7 +435,10 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
             format!("service limit excludes `Service::{required}`"),
             |diagnostic| {
               if Some(*owner) == contract {
-                diagnostic.note(format!("required by trait method `{}`", tcx.def_path_str(*owner)));
+                diagnostic.note(format!(
+                  "required by trait method `{}`",
+                  tcx.def_path_str(*owner)
+                ));
               } else {
                 diagnostic.span_note(tcx.def_span(*owner), "limit declared here");
               }
@@ -379,6 +472,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
       cx.typeck_results(),
       Some(self),
       |required, chain, span| {
+        let Ok(required) = required else { return };
         for id in &effects {
           let (declaration, allowed) = &self.declarations[id];
           if allowed.iter().any(|name| name == required) {

@@ -1007,6 +1007,7 @@ struct Fetch;
 
 type FetchTurn = SingleTransition<FetchState, FetchEffect>;
 
+#[doc = "Reject unknown services."]
 impl SingleEffectMachine for Fetch {
   type Input = ();
   type State = FetchState;

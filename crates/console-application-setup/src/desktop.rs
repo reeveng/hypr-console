@@ -4,80 +4,123 @@ use serde_json::{Value, json};
 type Plan = BTreeMap<String, Entry>;
 type Settings = BTreeMap<String, BTreeMap<String, String>>;
 
-fn merge(settings: &mut Settings, source: &str) -> Result<()> {
-  let mut group = None;
-  for row in source.lines().map(str::trim) {
-    let Ok(heading) = ini::heading(row);
-    match (row, heading) {
-      ("", _) => {}
-      (_, Some(section)) => group = Some(section.to_owned()),
-      _ if row.starts_with(['#', ';']) => {}
-      _ => {
-        let section = group.as_ref().ok_or("Missing settings section")?;
-        let (key, value) = row
-          .split_once('=')
-          .ok_or("Unable to preserve a settings line")?;
-        settings
-          .entry(section.clone())
-          .or_default()
-          .insert(key.trim().to_owned(), value.trim().to_owned());
-      }
-    }
-  }
+fn setting(settings: &mut Settings, group: Option<&str>, row: &str) -> Result<()> {
+  let section = group.ok_or("Missing settings section")?;
+  let (key, value) = row
+    .split_once('=')
+    .ok_or("Unable to preserve a settings line")?;
+  let _old = settings
+    .entry(section.to_owned())
+    .or_default()
+    .insert(key.trim().to_owned(), value.trim().to_owned());
   Ok(())
 }
 
-fn render(settings: Settings) -> Entry {
+fn merge(settings: &mut Settings, source: &str) -> Result<()> {
+  let mut group = None;
+
+  for row in source
+    .lines()
+    .map(str::trim)
+    .reject(|row| row.is_empty() || row.starts_with(['#', ';']))
+  {
+    let Ok(heading) = console_core_initialization_files::heading(row);
+
+    match heading {
+      Some(section) => group = Some(section),
+      None => setting(settings, group, row)?,
+    }
+  }
+
+  Ok(())
+}
+
+fn render(settings: Settings) -> Result<Entry, Never> {
   let mut text = String::new();
+
   for (group, values) in settings {
     text.push_str(&format!("[{group}]\n"));
+
     for (key, value) in values {
       text.push_str(&format!("{key}={value}\n"));
     }
+
     text.push('\n');
   }
-  Entry::from(text)
+
+  Ok(Entry::from(text))
 }
 
 fn source(user: &Account, name: &str) -> Result<String> {
-  let path = user.release.join("files/home/@user@").join(name);
-  Ok(text(path)?.replace("@user@", &user.name))
+  let path = under(&user.release.join("files/home/@user@"), name)?;
+  let body = text(path)?;
+  Ok(body.replace("@user@", &user.name))
+}
+
+fn existing_settings(user: &Account, name: &str) -> Result<Settings> {
+  let path = user_path(&user.home, name)?;
+  let old = optional(path)?;
+  let mut settings = Settings::new();
+  merge(&mut settings, &old)?;
+  Ok(settings)
 }
 
 fn gtk(user: &Account, result: &mut Plan) -> Result<()> {
   for version in ["3.0", "4.0"] {
-    let folder = format!(".config/gtk-{version}");
-    let css = format!("{folder}/gtk.css");
-    result.insert(css.clone(), source(user, &css)?.into());
-    let name = format!("{folder}/settings.ini");
-    let mut settings = Settings::new();
-    merge(&mut settings, &optional(user.home.join(&name))?)?;
-    merge(&mut settings, &source(user, &name)?)?;
-    let section = settings.entry("Settings".into()).or_default();
-    for (key, value) in [
-      ("gtk-font-name", "Noto Sans, 10"),
-      ("gtk-cursor-theme-name", "breeze_cursors"),
-      ("gtk-cursor-theme-size", "24"),
-      ("gtk-theme-name", "Adwaita"),
-    ] {
-      section.insert(key.to_owned(), value.to_owned());
-    }
-    section.remove("gtk-xft-dpi");
-    section.remove("gtk-modules");
-    result.insert(name, render(settings));
+    let css = format!(".config/gtk-{version}/gtk.css");
+    let content = source(user, &css)?;
+    let _previous = result.insert(css, Entry::from(content));
+    let name = format!(".config/gtk-{version}/settings.ini");
+    let mut settings = existing_settings(user, &name)?;
+    let shipped = source(user, &name)?;
+    merge(&mut settings, &shipped)?;
+    let Ok(()) = gtk_defaults(&mut settings);
+    let Ok(entry) = render(settings);
+    let _settings = result.insert(name, entry);
   }
+
+  Ok(())
+}
+
+fn gtk_defaults(settings: &mut Settings) -> Result<(), Never> {
+  let section = settings.entry(String::from("Settings")).or_default();
+
+  for (key, value) in [
+    ("gtk-font-name", "Noto Sans, 10"),
+    ("gtk-cursor-theme-name", "breeze_cursors"),
+    ("gtk-cursor-theme-size", "24"),
+    ("gtk-theme-name", "Adwaita"),
+  ] {
+    let _old = section.insert(key.to_owned(), value.to_owned());
+  }
+
+  let _removed = section.remove("gtk-xft-dpi");
+  let _removed = section.remove("gtk-modules");
+
   Ok(())
 }
 
 fn qt(user: &Account, result: &mut Plan) -> Result<()> {
   let name = ".config/kdeglobals";
-  let mut settings = Settings::new();
-  merge(&mut settings, &optional(user.home.join(name))?)?;
+  let mut settings = existing_settings(user, name)?;
   let dialog = "KFileDialog Settings";
-  let previous = settings.remove(dialog).unwrap_or_default();
-  merge(&mut settings, &source(user, name)?)?;
-  settings.entry(dialog.into()).or_default().extend(previous);
+  let previous = settings.remove(dialog);
+  let shipped = source(user, name)?;
+  merge(&mut settings, &shipped)?;
+  settings
+    .entry(String::from(dialog))
+    .or_default()
+    .extend(previous.into_iter().flatten());
+  fonts(&mut settings)?;
+  let Ok(()) = icons(&mut settings);
+  let Ok(item) = render(settings);
+  let _old = result.insert(String::from(name), item);
+  Ok(())
+}
+
+fn fonts(settings: &mut Settings) -> Result<()> {
   let general = settings.get_mut("General").ok_or("Missing KDE defaults")?;
+
   for key in [
     "font",
     "menuFont",
@@ -86,55 +129,75 @@ fn qt(user: &Account, result: &mut Plan) -> Result<()> {
     "fixed",
   ] {
     let value = general.get_mut(key).ok_or("Missing font")?;
-    let mut parts = value.split(',');
-    let original = parts.next().ok_or("Missing font family")?;
-    let family = match key {
-      "fixed" => "monospace",
-      _ => original,
+    *value = {
+      let checked_value = font((key, value))?;
+      checked_value
     };
-    let size = match key {
-      "smallestReadableFont" => "9",
-      _ => "10",
-    };
-    parts.next().ok_or("Missing font size")?;
-    *value = [family, size]
+  }
+
+  Ok(())
+}
+
+fn font((key, value): (&str, &str)) -> Result<String> {
+  let mut parts = value.split(',');
+  let original = parts.next().ok_or("Missing font family")?;
+  let (family, size) = match key {
+    "fixed" => ("monospace", "10"),
+    "smallestReadableFont" => (original, "9"),
+    _ => (original, "10"),
+  };
+  parts.next().ok_or("Missing font size")?;
+  Ok(
+    [family, size]
       .into_iter()
       .chain(parts)
       .collect::<Vec<_>>()
-      .join(",");
-  }
+      .join(","),
+  )
+}
+
+fn icons(settings: &mut Settings) -> Result<(), Never> {
   for (group, size) in [
     ("SmallIcons", "16"),
     ("ToolbarIcons", "22"),
     ("MainToolbarIcons", "22"),
   ] {
-    settings
-      .entry(group.into())
+    let _old = settings
+      .entry(String::from(group))
       .or_default()
-      .insert("Size".into(), size.into());
+      .insert(String::from("Size"), String::from(size));
   }
-  result.insert(name.into(), render(settings));
+
   Ok(())
 }
 
-fn terminal(user: &Account, result: &mut Plan) -> Result<()> {
-  let name = ".config/alacritty/alacritty.toml";
-  let old = optional(user.home.join(name))?;
-  let parsed: toml::Table = toml::from_str(&old).map_err(|error| error.to_string())?;
-  let template = source(user, name)?.replace("working_directory = \"None\"\n", "");
-  let mut settings = match old.split_once("[font]") {
-    Some((_, tail)) => {
-      let font = tail.split("\n[").next().ok_or("Missing font block")?.trim();
-      let (before, _) = template
-        .split_once("[font]")
-        .ok_or("Missing terminal font")?;
-      let (_, after) = template
-        .split_once("[colors]")
-        .ok_or("Missing terminal colors")?;
-      format!("{before}[font]\n{font}\n\n[colors]{after}")
-    }
-    None => template.replace("size = 12.0", "size = 10.0"),
+fn font_block((previous, template): (&str, &str)) -> Result<String> {
+  let (_, tail) = previous.split_once("[font]").ok_or("Missing font")?;
+  let font = tail.split("\n[").next().ok_or("Missing font block")?;
+  let (before, _) = template
+    .split_once("[font]")
+    .ok_or("Missing terminal font")?;
+  let (_, after) = template
+    .split_once("[colors]")
+    .ok_or("Missing terminal colors")?;
+  Ok(format!(
+    "{before}[font]\n{}\n\n[colors]{after}",
+    font.trim()
+  ))
+}
+
+fn terminal_settings(user: &Account, old: &str) -> Result<String> {
+  let shipped = source(user, ".config/alacritty/alacritty.toml")?;
+  let template = shipped.replace("working_directory = \"None\"\n", "");
+  let settings = match Presence::from(old.contains("[font]")) {
+    Presence::Present => font_block((old, &template))?,
+    Presence::Absent => template.replace("size = 12.0", "size = 10.0"),
   };
+  shortcuts(old, settings)
+}
+
+fn shortcuts(old: &str, mut settings: String) -> Result<String> {
+  let parsed: toml::Table = toml::from_str(old).map_err(|error| error.to_string())?;
   let bindings = old
     .lines()
     .reject(|line| {
@@ -144,297 +207,505 @@ fn terminal(user: &Account, result: &mut Plan) -> Result<()> {
     .join("\n");
   let start = "[keyboard]\nbindings = [";
   settings = settings.replace(start, &format!("{start}\n{bindings}"));
+
   match parsed
     .get("terminal")
     .and_then(|v| v.get("osc52"))
     .and_then(toml::Value::as_str)
   {
     Some("CopyPaste") => settings.push_str("\n[terminal]\nosc52 = \"CopyPaste\"\n"),
-    _ => {}
+    Some(_) | None => {}
   }
+
   let _: toml::Table = toml::from_str(&settings).map_err(|error| error.to_string())?;
-  result.insert(name.into(), settings.into());
-  result.insert(
-    ".config/xdg-terminals.list".into(),
-    Entry::from(
-      "# Console's default for terminal-based applications.\nAlacritty.desktop\n".to_owned(),
-    ),
+
+  Ok(settings)
+}
+
+fn terminal(user: &Account, result: &mut Plan) -> Result<()> {
+  let name = ".config/alacritty/alacritty.toml";
+  let old = optional(user.home.join(".config/alacritty/alacritty.toml"))?;
+  let settings = terminal_settings(user, &old)?;
+  let _old = result.insert(String::from(name), Entry::from(settings));
+  let _terminals = result.insert(
+    String::from(".config/xdg-terminals.list"),
+    Entry::from(String::from(
+      "# Console's default for terminal-based applications.\nAlacritty.desktop\n",
+    )),
   );
   Ok(())
 }
 
-fn services(user: &Account, plan: &mut Plan) -> Result<()> {
-  let root = ".config/systemd/user";
-  for name in contents(user, "services")? {
-    require(!name.contains('/'), "Invalid service name")?;
-    let unit = Path::new("/etc/systemd/user").join(&name);
-    require(
-      text(&unit)?.contains("WantedBy=console.target"),
-      format!("Review unit {name}"),
-    )?;
-    plan.insert(
-      format!("{root}/console.target.wants/{name}"),
+fn units(user: &Account, plan: &mut Plan) -> Result<()> {
+  let services = contents(user, "services")?;
+
+  for name in services {
+    let unit = service_unit(&name)?;
+    let body = text(&unit)?;
+    body
+      .contains("WantedBy=console.target")
+      .require(format!("Review unit {name}"))?;
+    let _previous = plan.insert(
+      format!(".config/systemd/user/console.target.wants/{name}"),
       Entry::Link(unit),
     );
   }
-  for name in contents(user, "masked")? {
-    require(name == "mako.service", "Review notification mask")?;
-    plan.insert(format!("{root}/{name}"), Entry::Link("/dev/null".into()));
+
+  Ok(())
+}
+
+pub(super) fn service_unit(name: &str) -> Result<PathBuf> {
+  (!name.contains('/')).require("Invalid service name")?;
+  under(Path::new("/etc/systemd/user"), name)
+}
+
+fn services(user: &Account, plan: &mut Plan) -> Result<()> {
+  units(user, plan)?;
+  let masks = contents(user, "masked")?;
+
+  for name in masks {
+    (name == "mako.service").require("Review notification mask")?;
+    let _old = plan.insert(
+      format!(".config/systemd/user/{name}"),
+      Entry::Link(PathBuf::from("/dev/null")),
+    );
   }
-  let old = format!("{root}/default.target.wants/syncthing.service");
-  match current(&user.home.join(&old))? {
+
+  old_services(user, plan)
+}
+
+fn old_services(user: &Account, plan: &mut Plan) -> Result<()> {
+  let old = ".config/systemd/user/default.target.wants/syncthing.service";
+  let path = user_path(&user.home, old)?;
+  let item = current(&path)?;
+
+  match item {
     Entry::Link(_) => {
-      plan.insert(old, Entry::Absent);
+      let _old = plan.insert(String::from(old), Entry::Absent);
     }
-    _ => {}
+    Entry::Data(_) | Entry::Absent => {}
   }
+
+  old_equalizer(user, plan)
+
+}
+
+fn old_equalizer(user: &Account, plan: &mut Plan) -> Result<()> {
   for rel in [
     "wireplumber.service.d/zz-console-playback.conf",
     "console-panels.service.d/zz-console-equalizer.conf",
   ] {
-    let name = format!("{root}/{rel}");
-    match optional(user.home.join(&name))?.contains("equalizer-v0.1.23") {
-      true => {
-        plan.insert(name, Entry::Absent);
-      }
-      false => {}
-    }
+    obsolete(
+      user,
+      plan,
+      format!(".config/systemd/user/{rel}"),
+      "equalizer-v0.1.23",
+    )?;
   }
+
+  Ok(())
+}
+
+fn obsolete(user: &Account, plan: &mut Plan, name: String, marker: &str) -> Result<()> {
+  let path = user_path(&user.home, &name)?;
+  let body = optional(path)?;
+  let stale = Membership::from(body.contains(marker));
+
+  match stale {
+    Membership::Included => {
+      let _old = plan.insert(name, Entry::Absent);
+    }
+    Membership::Excluded => {}
+  }
+
   Ok(())
 }
 
 fn launchers(user: &Account, plan: &mut Plan) -> Result<()> {
-  let old = ".local/share/applications/console-habits.desktop";
-  match optional(user.home.join(old))?.contains(".local/libexec/console-habits/launch") {
-    true => {
-      plan.insert(old.into(), Entry::Absent);
-    }
-    false => {}
-  }
-  let profile = user.home.join(".librewolf/console");
-  require(
-    file(&profile.join("user.js")),
-    "Missing separate LibreWolf profile",
+  obsolete(
+    user,
+    plan,
+    String::from(".local/share/applications/console-habits.desktop"),
+    ".local/libexec/console-habits/launch",
   )?;
-  plan.insert(".local/share/applications/console-librewolf.desktop".into(),Entry::from(format!(
+  let profile = user.home.join(".librewolf/console");
+  let Ok(present) = file(&profile.join("user.js"));
+  (present == Presence::Present).require("Missing separate LibreWolf profile")?;
+  let _old=plan.insert(".local/share/applications/console-librewolf.desktop".to_owned(),Entry::from(format!(
     "[Desktop Entry]\nName=LibreWolf (Console profile)\nComment=Open Console's separate browser profile\nType=Application\nExec=/usr/bin/librewolf --no-remote --profile \"{}\"\nTerminal=false\nIcon=librewolf\nCategories=Network;WebBrowser;\n",profile.display())));
   Ok(())
 }
 
 fn handlers(user: &Account, plan: &mut Plan) -> Result<()> {
   let name = ".config/mimeapps.list";
-  let mut settings = Settings::new();
-  merge(&mut settings, &optional(user.home.join(name))?)?;
-  merge(
-    &mut settings,
-    &text(user.release.join("files/etc/xdg/mimeapps.list"))?,
-  )?;
-  settings
-    .entry("Default Applications".into())
+  let mut settings = existing_settings(user, name)?;
+  let defaults = text(user.release.join("files/etc/xdg/mimeapps.list"))?;
+  merge(&mut settings, &defaults)?;
+  let _old = settings
+    .entry(String::from("Default Applications"))
     .or_default()
-    .insert("inode/directory".into(), "console-files.desktop".into());
-  plan.insert(name.into(), render(settings));
+    .insert(
+      String::from("inode/directory"),
+      String::from("console-files.desktop"),
+    );
+  let Ok(data) = render(settings);
+  let _setting = plan.insert(String::from(name), data);
   Ok(())
+}
+
+type Configure = fn(&Account, &mut Plan) -> Result<()>;
+const GROUPS: [(&str, Configure); 6] = [
+  ("gtk", gtk),
+  ("qt", qt),
+  ("terminal", terminal),
+  ("handlers", handlers),
+  ("services", services),
+  ("launchers", launchers),
+];
+
+fn configure(group: &str) -> Result<Configure> {
+  GROUPS
+    .iter()
+    .find(|(name, _)| *name == group)
+    .map(|(_, configure)| *configure)
+    .ok_or_else(|| Box::<dyn std::error::Error>::from("Unknown desktop setting"))
 }
 
 fn plan(user: &Account, groups: &[&str]) -> Result<Plan> {
   let mut result = Plan::new();
+
   for group in groups {
-    match *group {
-      "gtk" => gtk(user, &mut result)?,
-      "qt" => qt(user, &mut result)?,
-      "terminal" => terminal(user, &mut result)?,
-      "handlers" => handlers(user, &mut result)?,
-      "launchers" => launchers(user, &mut result)?,
-      "services" => services(user, &mut result)?,
-      _ => return Err("Unknown desktop setting".into()),
-    }
+    let build = configure(group)?;
+    build(user, &mut result)?;
   }
+
   Ok(result)
 }
 
 fn changes(user: &Account, proposed: Plan) -> Result<Plan> {
   let mut todo = Plan::new();
+
   for (name, item) in proposed {
-    match current(&user_path(&user.home, &name)?)? == item {
-      true => {}
-      false => {
-        todo.insert(name, item);
-      }
+    let path = user_path(&user.home, &name)?;
+    let actual = current(&path)?;
+
+    match Equality::from(actual == item) {
+      Equality::Unequal => {}
+      Equality::Equal => continue,
     }
+
+    let _old = todo.insert(name, item);
   }
+
   Ok(todo)
 }
 
-pub(super) fn pending(user: &Account, group: &str) -> Result<usize> {
-  Ok(changes(user, plan(user, &[group])?)?.len())
+pub(super) fn pending(user: &Account, group: &str) -> Result<u64> {
+  let proposed = plan(user, &[group])?;
+  let todo = changes(user, proposed)?;
+  u64::try_from(todo.len()).map_err(From::from)
+}
+
+fn record(folder: &Path, name: &str, value: &Entry) -> Result<Value> {
+  match value {
+    Entry::Absent => Ok(json!({})),
+    Entry::Link(target) => {
+      let encoded = target.to_str().ok_or("Invalid symlink")?;
+      Ok(json!({"link":encoded}))
+    }
+    Entry::Data(bytes) => save_bytes(folder, name, bytes),
+  }
+}
+
+fn save_bytes(folder: &Path, name: &str, bytes: &[u8]) -> Result<Value> {
+  let path = under(&folder.join("originals"), name)?;
+  write(&path, bytes, 0o600)?;
+  Ok(json!({"saved":true}))
+}
+
+fn backup_entry(path: &Path, folder: &Path, name: &str) -> Result<(Entry, Value)> {
+  let value = current(path)?;
+  let info = record(folder, name, &value)?;
+  Ok((value, info))
+
 }
 
 fn backup(user: &Account, folder: &Path, todo: &Plan) -> Result<Plan> {
   let mut previous = Plan::new();
   let mut files = BTreeMap::new();
+
   for name in todo.keys() {
     let path = user_path(&user.home, name)?;
-    let value = current(&path)?;
-    let record = match &value {
-      Entry::Absent => json!({}),
-      Entry::Link(target) => json!({"link":target.to_str().ok_or("Invalid symlink")?}),
-      Entry::Data(bytes) => {
-        write(&folder.join("originals").join(name), bytes, 0o600)?;
-        json!({"saved":true})
-      }
-    };
-    files.insert(name, record);
-    previous.insert(name.clone(), value);
+    let (value, info) = backup_entry(&path, folder, name)?;
+    let _file = files.insert(name, info);
+    let _old = previous.insert(name.clone(), value);
   }
-  write(
-    &folder.join("files.json"),
-    &serde_json::to_vec_pretty(&files)?,
-    0o600,
-  )?;
+
+  let encoded = serde_json::to_vec_pretty(&files)?;
+  write(&folder.join("files.json"), &encoded, 0o600)?;
   Ok(previous)
 }
 
 fn replace(user: &Account, name: &str, item: &Entry) -> Result<()> {
   let path = user_path(&user.home, name)?;
-  let mode = match existing(&path)? {
-    Some(meta) if meta.is_file() => meta.mode() & 0o777,
-    _ => 0o600,
-  };
+  let entry = existing(&path)?;
+  let mode = entry
+    .reject(|meta| !meta.is_file())
+    .map_or(0o600, |meta| meta.mode() & 0o777);
   put(&path, item, mode)
+}
+
+fn rollback(user: &Account, previous: &Plan, done: Vec<&String>) -> Result<()> {
+  for saved in done.into_iter().rev() {
+    let value = previous.get(saved).ok_or("Missing backup")?;
+    replace(user, saved, value)?;
+  }
+
+  Ok(())
+}
+
+fn install(user: &Account, todo: &Plan, previous: &Plan, folder: &Path) -> Result<()> {
+  let mut done = Vec::new();
+
+  for (name, item) in todo {
+    match replace(user, name, item) {
+      Ok(()) => done.push(name),
+      Err(fault) => {
+        rollback(user, previous, done)?;
+        return Err(fault);
+      }
+    }
+  }
+
+  finish(user, previous, done, folder)
+
+}
+
+fn finish(user: &Account, previous: &Plan, done: Vec<&String>, folder: &Path) -> Result<()> {
+  match write(&folder.join("done"), b"", 0o600) {
+    Ok(()) => Ok(()),
+    Err(fault) => {
+      rollback(user, previous, done)?;
+      Err(fault)
+    }
+  }
+}
+
+fn refresh(user: &Account, todo: &Plan) -> Result<()> {
+  let apps = todo
+    .keys()
+    .any(|name| name.starts_with(".local/share/applications/"));
+  let services = todo
+    .keys()
+    .any(|name| name.starts_with(".config/systemd/user/"));
+
+  match Presence::from(apps) {
+    Presence::Present => {
+      let Ok(mut database) = program(Program::UpdateDesktopDatabase);
+      let _status = checked(database.arg(user.home.join(".local/share/applications")));
+    }
+    Presence::Absent => {}
+  }
+
+  match Presence::from(services) {
+    Presence::Present => {
+      let Ok(mut systemctl) = program(Program::Systemctl);
+      let _status = checked(systemctl.args(["--user", "daemon-reload"]));
+    }
+    Presence::Absent => {}
+  }
+
+  Ok(())
 }
 
 fn commit(user: &Account, proposed: Plan, label: &str) -> Result<()> {
   let todo = changes(user, proposed)?;
-  match todo.is_empty() {
-    true => return Ok(()),
-    false => {}
+
+  match Emptiness::from(todo.is_empty()) {
+    Emptiness::Empty => Ok(()),
+    Emptiness::NonEmpty => commit_batch(user, todo, label),
   }
+}
+
+fn commit_batch(user: &Account, todo: Plan, label: &str) -> Result<()> {
   let state = user.home.join(STATE);
-  LocalFiles::run(fs::create_private_folders(&state))?;
+  LocalFiles::run(filesystem::create_private_folders(&state))?;
   let folder = private(&state, label)?;
   let previous = backup(user, &folder, &todo)?;
   println!("Private backup {}", folder.display());
-  let mut done = Vec::new();
-  for (name, item) in &todo {
-    match replace(user, name, item) {
-      Ok(()) => done.push(name),
-      Err(error) => {
-        for saved in done.into_iter().rev() {
-          let value = previous.get(saved).ok_or("Missing backup")?;
-          replace(user, saved, value)?;
-        }
-        return Err(error);
-      }
-    }
-  }
-  write(&folder.join("done"), b"", 0o600)?;
-  match todo
-    .keys()
-    .any(|name| name.starts_with(".local/share/applications/"))
-  {
-    true => {
-      let _status = checked(
-        program(Program::UpdateDesktopDatabase).arg(user.home.join(".local/share/applications")),
-      );
-    }
-    false => {}
-  }
-  match todo
-    .keys()
-    .any(|name| name.starts_with(".config/systemd/user/"))
-  {
-    true => {
-      let _status = checked(program(Program::Systemctl).args(["--user", "daemon-reload"]));
-    }
-    false => {}
-  }
-  Ok(())
+  install(user, &todo, &previous, &folder)?;
+  refresh(user, &todo)
 }
 
 pub(super) fn apply(user: &Account, groups: &[&str]) -> Result<()> {
-  commit(user, plan(user, groups)?, "desktop")
+  let proposed = plan(user, groups)?;
+  commit(user, proposed, "desktop")
+}
+
+fn load(folder: &Path, name: &str, info: Value) -> Result<Entry> {
+  match (
+    info.get("link").and_then(Value::as_str),
+    info.get("saved").and_then(Value::as_bool),
+    info == json!({}),
+  ) {
+    (Some(target), None, _) => Ok(Entry::Link(PathBuf::from(target))),
+    (None, Some(true), _) => read_saved(folder, name),
+    (None, None, true) => Ok(Entry::Absent),
+    _ => Err(Box::<dyn std::error::Error>::from("Invalid backup record")),
+  }
+}
+
+fn read_saved(folder: &Path, name: &str) -> Result<Entry> {
+  let path = under(&folder.join("originals"), name)?;
+  LocalFiles::run(filesystem::read(path))
+    .map(Entry::Data)
+    .map_err(From::from)
 }
 
 fn previous(folder: &Path, user: &Account) -> Result<Plan> {
-  let files: BTreeMap<String, Value> = serde_json::from_str(&text(folder.join("files.json"))?)?;
+  let body = text(folder.join("files.json"))?;
+  let files: BTreeMap<String, Value> = serde_json::from_str(&body)?;
   let mut plan = Plan::new();
+
   for (name, info) in files {
     user_path(&user.home, &name)?;
-    let item = match (
-      info.get("link").and_then(Value::as_str),
-      info.get("saved").and_then(Value::as_bool),
-    ) {
-      (Some(target), None) => Entry::Link(target.into()),
-      (None, Some(true)) => Entry::Data(LocalFiles::run(fs::read(
-        folder.join("originals").join(&name),
-      ))?),
-      (None, None) if info == json!({}) => Entry::Absent,
-      _ => return Err("Invalid backup record".into()),
-    };
-    plan.insert(name, item);
+    let item = load(folder, &name, info)?;
+    let _old = plan.insert(name, item);
   }
+
   Ok(plan)
 }
 
-pub(super) fn undo(user: &Account) -> Result<()> {
-  let mut batches = Vec::new();
-  for path in paths(&user.home.join(STATE))? {
-    let name = path
-      .file_name()
-      .and_then(|s| s.to_str())
-      .ok_or("Invalid backup name")?;
-    match (name.starts_with("desktop-") || name.starts_with("console-desktop-"))
-      && file(&path.join("done"))
-      && !file(&path.join("undone"))
-    {
-      true => batches.push((LocalFiles::run(fs::metadata(&path))?.modified()?, path)),
-      false => {}
-    }
+fn available(path: &Path) -> Result<Presence> {
+  let name = path
+    .file_name()
+    .and_then(|s| s.to_str())
+    .ok_or("Invalid backup name")?;
+  let Ok(done) = file(&path.join("done"));
+  let Ok(undone) = file(&path.join("undone"));
+  Ok(Presence::from(
+    (name.starts_with("desktop-") || name.starts_with("console-desktop-"))
+      && done == Presence::Present
+      && undone == Presence::Absent,
+  ))
+}
+
+fn modified(path: &Path) -> Result<std::time::SystemTime> {
+  let meta = LocalFiles::run(filesystem::metadata(path))?;
+  meta.modified().map_err(From::from)
+
+}
+
+fn undo_batch(path: PathBuf) -> Result<Option<(std::time::SystemTime, PathBuf)>> {
+  let active = available(&path)?;
+
+  match active {
+    Presence::Present => modified(&path).map(|time| Some((time, path))),
+    Presence::Absent => Ok(None),
   }
-  let (_, folder) = batches
+}
+
+fn latest(user: &Account) -> Result<PathBuf> {
+  let entries = paths(&user.home.join(STATE))?;
+  let mut batches = Vec::new();
+
+  for path in entries {
+    let batch = undo_batch(path)?;
+    batches.extend(batch);
+  }
+
+  batches
     .into_iter()
     .max()
-    .ok_or("No desktop changes left to undo")?;
+    .map(|(_, folder)| folder)
+    .ok_or_else(|| Box::<dyn std::error::Error>::from("No desktop changes left to undo"))
+}
+
+pub(super) fn undo(user: &Account) -> Result<()> {
+  let folder = latest(user)?;
   let plan = previous(&folder, user)?;
+
   for name in plan.keys() {
     println!("  {name}");
   }
-  match confirm(
+
+  let choice = confirm(
     "Restore these paths and back up their current versions first?",
-    false,
-  )? {
-    true => {
+    Choice::No,
+  )?;
+  restore(user, plan, &folder, choice)
+}
+
+fn restore(user: &Account, plan: Plan, folder: &Path, choice: Choice) -> Result<()> {
+  match choice {
+    Choice::Yes => {
       commit(user, plan, "before-undo")?;
       write(&folder.join("undone"), b"", 0o600)
     }
-    false => Ok(()),
+    Choice::No => Ok(()),
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn failed_completion_marker_restores_files() -> Result<()> {
+    let tree = crate::tests::scratch()?;
+    let Ok(user) = crate::tests::user(&tree);
+    let marker = tree.join("done");
+    LocalFiles::run(filesystem::create_folders(&marker))?;
+    let name = String::from(".config/changed");
+    let before = Plan::from([(name.clone(), Entry::Absent)]);
+    let after = Plan::from([(name, Entry::Data(vec![1]))]);
+    assert!(matches!(
+      install(&user, &after, &before, &tree),
+      Err(_invalid_entry)
+    ));
+    let restored = current(&user.home.join(".config/changed"))?;
+    assert_eq!(restored, Entry::Absent);
+    Ok(())
+  }
+
+  const GROUPS: [&str; 4] = ["gtk", "qt", "terminal", "handlers"];
+  const ORIGINAL: &[u8] = b"[KFileDialog Settings]\nView Style=Detail\n";
+
   #[test]
   fn repeat_is_empty_and_undo_preserves_preferences_and_links() -> Result<()> {
     let tree = crate::tests::scratch()?;
-    let user = crate::tests::user(&tree);
-    let original = b"[KFileDialog Settings]\nView Style=Detail\n";
+    let Ok(user) = crate::tests::user(&tree);
     let qt = user.home.join(".config/kdeglobals");
-    write(&qt, original, 0o600)?;
     let link = user.home.join(".config/gtk-3.0/gtk.css");
-    put(&link, &Entry::Link("user.css".into()), 0o600)?;
-    let groups = ["gtk", "qt", "terminal", "handlers"];
-    apply(&user, &groups)?;
-    assert!(text(&qt)?.contains("View Style=Detail"));
-    assert!(changes(&user, plan(&user, &groups)?)?.is_empty());
-    let folders = paths(&user.home.join(STATE))?;
-    let folder = folders.first().ok_or("Missing backup")?;
-    commit(&user, previous(folder, &user)?, "before-undo")?;
-    assert_eq!(current(&qt)?, Entry::Data(original.to_vec()));
-    assert_eq!(current(&link)?, Entry::Link("user.css".into()));
-    assert!(!file(&user.home.join(".config/gtk-4.0/gtk.css")));
-    assert!(user_path(&user.home, "../outside").is_err());
+    write(&qt, ORIGINAL, 0o600)?;
+    put(&link, &Entry::Link(PathBuf::from("user.css")), 0o600)?;
+    apply(&user, &GROUPS)?;
+    check_repeat(&user, &qt)?;
+    check_restore(&user, &qt, &link)
+  }
+
+  fn check_repeat(user: &Account, qt: &Path) -> Result<()> {
+    let settings = text(qt)?;
+    assert!(settings.contains("View Style=Detail"));
+    let proposed = plan(user, &GROUPS)?;
+    let pending = changes(user, proposed)?;
+    assert!(pending.is_empty());
+    let folder = latest(user)?;
+    let files = previous(&folder, user)?;
+    restore(user, files, &folder, Choice::Yes)
+  }
+
+  fn check_restore(user: &Account, qt: &Path, link: &Path) -> Result<()> {
+    let original = current(qt)?;
+    assert_eq!(original, Entry::Data(ORIGINAL.to_vec()));
+    let target = current(link)?;
+    assert_eq!(target, Entry::Link(PathBuf::from("user.css")));
+    let Ok(css) = file(&user.home.join(".config/gtk-4.0/gtk.css"));
+    assert_eq!(css, Presence::Absent);
+    assert!(matches!(
+      user_path(&user.home, "../outside"),
+      Err(_outside_home)
+    ));
     Ok(())
   }
 }

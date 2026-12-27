@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+host-services = ["System"]
+
 [target.'cfg(any(all(unix, not(any(target_os = "l4re", target_os = "qurt"))), target_os = "wasi"))'.dependencies]
 rustix = { version = "1.1", default-features = false }
 

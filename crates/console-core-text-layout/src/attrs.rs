@@ -75,60 +75,26 @@ pub enum FamilyOwned {
 
 impl FamilyOwned {
   pub fn new(family: Family) -> Result<Self, console_core_never::Never> {
-    {
-      Ok(match family {
-        Family::Name(name) => Self::Name(String::from(name)),
-        Family::Serif => Self::Serif,
-        Family::SansSerif => Self::SansSerif,
-        Family::Cursive => Self::Cursive,
-        Family::Fantasy | Family::Monospace => {
-          let Ok(owned) = family_owned_rest(family);
-
-          owned
-        }
-      })
-    }
+    Ok(match family {
+      Family::Name(name) => Self::Name(String::from(name)),
+      Family::Serif => Self::Serif,
+      Family::SansSerif => Self::SansSerif,
+      Family::Cursive => Self::Cursive,
+      Family::Fantasy => Self::Fantasy,
+      Family::Monospace => Self::Monospace,
+    })
   }
 
   pub fn as_family(&self) -> Result<Family<'_>, console_core_never::Never> {
-    {
-      Ok(match self {
-        Self::Name(name) => Family::Name(name),
-        Self::Serif => Family::Serif,
-        Self::SansSerif => Family::SansSerif,
-        Self::Cursive => Family::Cursive,
-        Self::Fantasy | Self::Monospace => {
-          let Ok(family) = family_owned_as_family_rest(self);
-
-          family
-        }
-      })
-    }
+    Ok(match self {
+      Self::Name(name) => Family::Name(name),
+      Self::Serif => Family::Serif,
+      Self::SansSerif => Family::SansSerif,
+      Self::Cursive => Family::Cursive,
+      Self::Fantasy => Family::Fantasy,
+      Self::Monospace => Family::Monospace,
+    })
   }
-}
-
-fn family_owned_rest(family: Family) -> Result<FamilyOwned, console_core_never::Never> {
-  Ok(match family {
-    Family::Fantasy => FamilyOwned::Fantasy,
-    Family::Monospace => FamilyOwned::Monospace,
-    Family::Name(name) => FamilyOwned::Name(String::from(name)),
-    Family::Serif => FamilyOwned::Serif,
-    Family::SansSerif => FamilyOwned::SansSerif,
-    Family::Cursive => FamilyOwned::Cursive,
-  })
-}
-
-fn family_owned_as_family_rest(
-  owned: &FamilyOwned,
-) -> Result<Family<'_>, console_core_never::Never> {
-  Ok(match owned {
-    FamilyOwned::Fantasy => Family::Fantasy,
-    FamilyOwned::Monospace => Family::Monospace,
-    FamilyOwned::Name(name) => Family::Name(name),
-    FamilyOwned::Serif => Family::Serif,
-    FamilyOwned::SansSerif => Family::SansSerif,
-    FamilyOwned::Cursive => Family::Cursive,
-  })
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

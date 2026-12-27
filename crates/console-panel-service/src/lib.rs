@@ -637,7 +637,10 @@ fn wait_for_request_with(
   match stopping {
     Some(stopping_2) => {
       which.push(Watching::Stopping);
-      watch.push(WatchSource::borrowed(stopping_2.as_fd(), Conditions::READABLE));
+      watch.push(WatchSource::from((
+        stopping_2.as_fd(),
+        Conditions::READABLE,
+      )));
     }
     None => {}
   }
@@ -645,12 +648,12 @@ fn wait_for_request_with(
   match up {
     Some(up_3) => {
       which.push(Watching::Gone);
-      watch.push(WatchSource::borrowed(up_3.gone, Conditions::READABLE));
+      watch.push(WatchSource::from((up_3.gone, Conditions::READABLE)));
 
       match up_3.panel {
         Some(panel) => {
           which.push(Watching::Panel);
-          watch.push(WatchSource::borrowed(panel, Conditions::READABLE));
+          watch.push(WatchSource::from((panel, Conditions::READABLE)));
         }
         None => {}
       }
@@ -661,7 +664,10 @@ fn wait_for_request_with(
   for (at, request) in pending.iter().enumerate() {
     let Ok(position) = fixed_index(at);
     which.push(Watching::Incoming(position));
-    watch.push(WatchSource::new(request.reader.get_ref(), Conditions::READABLE));
+    watch.push(WatchSource::from((
+      request.reader.get_ref(),
+      Conditions::READABLE,
+    )));
   }
 
   let Ok(count) = fixed_index(pending.len());
@@ -669,12 +675,12 @@ fn wait_for_request_with(
   match ::core::cmp::PartialOrd::partial_cmp(&(count), &(PENDING_REQUESTS)) {
     Some(::core::cmp::Ordering::Less) => {
       which.push(Watching::Door);
-      watch.push(WatchSource::new(listening, Conditions::READABLE));
+      watch.push(WatchSource::from((listening, Conditions::READABLE)));
 
       match resident {
         Some(socket) => {
           which.push(Watching::Resident);
-          watch.push(WatchSource::new(socket, Conditions::READABLE));
+          watch.push(WatchSource::from((socket, Conditions::READABLE)));
         }
         None => {}
       }
@@ -698,7 +704,7 @@ fn wait_for_request_with(
   let said = watch
     .iter()
     .zip(which)
-    .find(|(fd, _)| !fd.observed().is_empty())
+    .find(|(fd, _)| fd.observed != Conditions::EMPTY)
     .map(|(_, which_2)| which_2);
 
   Ok(match said {
@@ -1367,7 +1373,7 @@ fn wait_for_close<Dependency: MonotonicClock<Instant = Instant> + Polling>(
     let waited = console_core_iteration::iterate(host, |waiting| {
       let Ok(now) = run_shared(monotonic_time(), waiting);
       let remaining = patience.within_limits_subtract(now.time_since_or_zero(began));
-      let mut watch = [WatchSource::new(monitor, Conditions::empty())];
+      let mut watch = [WatchSource::from((monitor, Conditions::EMPTY))];
 
       match descriptor_wait::wait(&mut watch, Some(remaining)).run(waiting) {
         Ok(Wake::Ready) => Ok(Step::Halt(Outcome::Happened)),

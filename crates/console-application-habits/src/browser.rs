@@ -83,7 +83,7 @@ pub struct LocalInputWait;
 
 impl InputWait for LocalInputWait {
   fn readable(&mut self, input: BorrowedFd<'_>) -> io::Result<()> {
-    let mut watched = [WatchSource::new(&input, Conditions::READABLE)];
+    let mut watched = [WatchSource::from((&input, Conditions::READABLE))];
     wait_sources(&mut watched, Some(&CHECK_INPUT)).map(|_events| ())
   }
 }
@@ -365,8 +365,8 @@ pub fn host<Input: AsFd, Sockets: unix_datagram::Datagrams>(
   paths: &Paths,
 ) -> impl Effect<(), Failure, (Input, Sockets)> {
   move |(input, sockets): &mut (Input, Sockets)| {
-    let parent =
-      match console_operating_system::processes::parent_number().map(|process| i32::cast_unsigned(process)) {
+    let Ok(number) = console_operating_system::processes::parent_number();
+    let parent = match number.map(|process| i32::cast_unsigned(process)) {
         Some(present) => present,
         None => 0,
       };

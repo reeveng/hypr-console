@@ -196,15 +196,7 @@ pub fn status(
   owned: Ownership,
   user: User<'_>,
 ) -> Result<Standing, Never> {
-  let there = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(on),
-  ) {
-    Ok(_there) => Standing::Left,
-    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-      ::core::cmp::Ordering::Equal => Standing::Gone,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Standing::Invalid,
-    },
-  };
+  let Ok(there) = entry_status(on);
 
   match there {
     Standing::Left => {}
@@ -247,6 +239,20 @@ pub fn status(
   }
 
   Ok(Standing::Edited)
+}
+
+fn entry_status(on: &Path) -> Result<Standing, Never> {
+  let there = match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::link_metadata(on),
+  ) {
+    Ok(_there) => Standing::Left,
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      ::core::cmp::Ordering::Equal => Standing::Gone,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Standing::Invalid,
+    },
+  };
+
+  Ok(there)
 }
 
 pub(crate) struct AtticEntry<'a>(&'a Path);

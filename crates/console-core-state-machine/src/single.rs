@@ -71,8 +71,6 @@ pub trait SingleEffectMachine {
     move |services: &mut Context| Self::run_portable_effects(turn, limit, services, interpret)
   }
 
-  /// Move owned state through one transition and commit it before returning the effect.
-  /// This also works when the driver stores a machine's state in a separate field.
   #[doc = "Uses no services."]
   fn apply_to(
     state: &mut Self::State,

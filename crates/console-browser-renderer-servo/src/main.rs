@@ -539,7 +539,7 @@ impl Renderer<'_> {
       }
       std::cmp::Ordering::Greater => {
         let timeout = remaining;
-        Ok((Conditions::empty(), Some(timeout)))
+        Ok((Conditions::EMPTY, Some(timeout)))
       }
     }
   }
@@ -548,8 +548,8 @@ impl Renderer<'_> {
     let (interest, timeout) = self.command_interest()?;
     let (command_events, wake_events) = {
       let mut sources = [
-        WatchSource::new(&self.socket, interest),
-        WatchSource::new(&self.wake_reader, Conditions::READABLE),
+        WatchSource::from((&self.socket, interest)),
+        WatchSource::from((&self.wake_reader, Conditions::READABLE)),
       ];
 
       match wait_sources(&mut sources, timeout.as_ref()) {
@@ -559,7 +559,7 @@ impl Renderer<'_> {
       }
 
       let [commands, signal] = sources;
-      (commands.observed(), signal.observed())
+      (commands.observed, signal.observed)
     };
 
     Ok(Some((command_events, wake_events)))
@@ -567,8 +567,8 @@ impl Renderer<'_> {
 
   fn dispatch(&mut self, command_events: Conditions) -> io::Result<PollProgress> {
     match (
-      command_events.intersects(Conditions::CLOSED | Conditions::FAILED),
-      command_events.contains(Conditions::READABLE),
+      command_events & (Conditions::CLOSED | Conditions::FAILED) != Conditions::EMPTY,
+      command_events & Conditions::READABLE == Conditions::READABLE,
     ) {
       (true, true | false) => return Ok(PollProgress::Disconnected),
       (false, true) => self.receive_request()?,
@@ -579,7 +579,7 @@ impl Renderer<'_> {
   }
 
   fn woken(&self, wake_events: Conditions) -> Result<(), Never> {
-    match WakeSignal::from(wake_events.contains(Conditions::READABLE)) {
+    match WakeSignal::from(wake_events & Conditions::READABLE == Conditions::READABLE) {
       WakeSignal::Received => {
         let _notification_bytes = console_operating_system_descriptors::read_available(self.wake_reader, &mut [0_u8; 1024]);
       }

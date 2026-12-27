@@ -73,6 +73,16 @@ impl<E> Wake<E> {
 pub enum Limit {
   Unbounded,
   Turns(u64),
+  #[doc = "Deadline uses the platform's elapsed clock and is exclusive. Checks are"]
+  #[doc = "cooperative. The platform must respect the deadline passed to receive."]
+  #[doc = "Count offered effects across the run and simultaneous pending wakes."]
+  #[doc = "The queue bound excludes platform storage and payload allocations."]
+  Budget {
+    turns: u64,
+    deadline: Elapsed,
+    effects: u64,
+    queued: u32,
+  },
 }
 
 pub trait Clock {
@@ -181,6 +191,9 @@ pub enum ExecutionError<E, T = Never> {
   },
   Transition(T),
   TurnLimit(u64),
+  Deadline(Elapsed),
+  EffectLimit(u64),
+  QueueLimit(u32),
   ClockBackwards {
     previous: Elapsed,
     current: Elapsed,
@@ -211,6 +224,7 @@ struct Execution<'a, S, P: Platform> {
   jobs: &'a mut Tasks,
   previous: Elapsed,
   turns: u64,
+  offered: u64,
   limit: Limit,
 }
 
@@ -236,9 +250,17 @@ where
   }
 }
 
-pub struct Services<'dependency, ProgramPlatform, TransitionRunner> {
-  pub platform: &'dependency mut ProgramPlatform,
-  pub transitions: &'dependency mut TransitionRunner,
+#[doc = "Select the event and effect provider from the execution environment."]
+pub struct PlatformRole;
+
+#[doc = "Select the machine executor independently of the platform."]
+pub struct TransitionRole;
+
+console_core_effect::service_bundle! {
+  pub struct Services<'dependency, ProgramPlatform, TransitionRunner> {
+    pub platform: &'dependency mut ProgramPlatform => PlatformRole,
+    pub transitions: &'dependency mut TransitionRunner => TransitionRole,
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -345,9 +367,9 @@ where
     jobs,
     previous,
     turns: 0,
+    offered: 0,
     limit,
   };
-  let Ok(()) = execution.platform.effects(&initialized.effects);
   let ending = execution.carry(&initialized.effects)?;
 
   match ending {
@@ -359,7 +381,7 @@ where
     None => {}
   }
 
-  execution.queue.push_back(Wake::Event(Event::Opened));
+  execution.enqueue(Wake::Event(Event::Opened))?;
 
   let stepped = console_core_iteration::iterate((execution, transitions), |(running, runner)| {
     step_turn::<M, P, X>(running, runner)
@@ -419,10 +441,12 @@ where
   P: Platform,
 {
   match execution.limit {
-    Limit::Turns(maximum) => under_turns(self::UnderTurnsArguments {
-      turns: execution.turns,
-      maximum,
-    }),
+    Limit::Turns(maximum) | Limit::Budget { turns: maximum, .. } => {
+      under_turns(self::UnderTurnsArguments {
+        turns: execution.turns,
+        maximum,
+      })
+    }
     Limit::Unbounded => Ok(()),
   }
 }
@@ -470,10 +494,12 @@ where
         .platform
         .tick(&timer, now)
         .map_err(|error| ExecutionError::Tick { timer, error })?;
-      execution.queue.extend(events.into_iter().map(Wake::Event));
-      execution
-        .queue
-        .push_back(Wake::Event(Event::Tick(timer, now)));
+
+      for event in events {
+        execution.enqueue(Wake::Event(event))?;
+      }
+
+      execution.enqueue(Wake::Event(Event::Tick(timer, now)))?;
 
       Ok(Due::Fired)
     }
@@ -505,10 +531,15 @@ where
   match idle {
     Idle::Disconnected => Ok(Wake::Disconnected),
     Idle::Waiting => {
+      let cutoff = match execution.limit {
+        Limit::Budget { deadline, .. } => Some(deadline),
+        Limit::Turns(_) | Limit::Unbounded => None,
+      };
       let deadline = execution
         .timers
         .values()
         .map(|scheduled| scheduled.due)
+        .chain(cutoff)
         .min();
 
       execution
@@ -617,7 +648,6 @@ where
     .transition(execution.state, event)
     .map_err(ExecutionError::Transition)?;
   let mut advanced = Execution { state, ..execution };
-  let Ok(()) = advanced.platform.effects(&effects);
   let ending = advanced.carry(&effects)?;
   let exit = interrupted.or(ending);
 
@@ -669,7 +699,9 @@ where
 {
   within_limit(&execution)?;
   execution.turns = execution.turns.within_limits_add(1);
+  execution.check_time()?;
   let arrived = next_wake(&mut execution)?;
+  execution.check_time()?;
 
   apply_wake(execution, transitions, arrived)
 }
@@ -809,6 +841,29 @@ where
 }
 
 impl<S, P: Platform> Execution<'_, S, P> {
+  fn enqueue<T>(&mut self, wake: Wake<P::Event>) -> Result<(), ExecutionError<P::Error, T>> {
+    match self.limit {
+      Limit::Budget { queued, .. } => {
+        let used =
+          u32::try_from(self.queue.len()).map_err(|_| ExecutionError::QueueLimit(queued))?;
+        (used < queued)
+          .then_some(())
+          .ok_or(ExecutionError::QueueLimit(queued))?;
+      }
+      Limit::Turns(_) | Limit::Unbounded => {}
+    }
+
+    self.queue.push_back(wake);
+    Ok(())
+  }
+
+  fn check_time<T>(&mut self) -> Result<(), ExecutionError<P::Error, T>> {
+    match self.limit {
+      Limit::Budget { .. } => self.now().map(|_| ()),
+      Limit::Turns(_) | Limit::Unbounded => Ok(()),
+    }
+  }
+
   fn complete(self, exit: Exit) -> Result<Completed<S>, Never> {
     Ok(Completed {
       state: self.state,
@@ -828,7 +883,12 @@ impl<S, P: Platform> Execution<'_, S, P> {
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
         self.previous = current;
 
-        Ok(current)
+        match self.limit {
+          Limit::Budget { deadline, .. } => (current < deadline)
+            .then_some(current)
+            .ok_or(ExecutionError::Deadline(deadline)),
+          Limit::Turns(_) | Limit::Unbounded => Ok(current),
+        }
       }
     }
   }
@@ -837,8 +897,30 @@ impl<S, P: Platform> Execution<'_, S, P> {
     &mut self,
     effects: &[Effect<P::Effect>],
   ) -> Result<Option<Exit>, ExecutionError<P::Error, T>> {
+    self.check_time()?;
+
+    match self.limit {
+      Limit::Budget {
+        effects: maximum, ..
+      } => {
+        let count =
+          u64::try_from(effects.len()).map_err(|_| ExecutionError::EffectLimit(maximum))?;
+        let offered = self
+          .offered
+          .checked_add(count)
+          .reject(|total| *total > maximum)
+          .ok_or(ExecutionError::EffectLimit(maximum))?;
+        self.offered = offered;
+      }
+      Limit::Turns(_) | Limit::Unbounded => {}
+    }
+
+    let Ok(()) = self.platform.effects(effects);
+
     for effect in effects {
+      self.check_time()?;
       let ending = self.carry_one(effect)?;
+      self.check_time()?;
 
       match ending {
         Some(exit) => return Ok(Some(exit)),
@@ -878,7 +960,7 @@ impl<S, P: Platform> Execution<'_, S, P> {
 
     for event in events {
       let Ok(wake) = Wake::from_effect(event, invocation);
-      self.queue.push_back(wake);
+      self.enqueue(wake)?;
     }
 
     Ok(None)
@@ -942,79 +1024,58 @@ fn cleanup_fault<E: fmt::Display, T: fmt::Display>(
   }
 }
 
-fn running_fault<E: fmt::Display, T: fmt::Display>(
-  error: &ExecutionError<E, T>,
-  to: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-  match error {
-    ExecutionError::Tick {
-      timer,
-      error: error_2,
-    } => write!(to, "timer {} failed: {error}", timer.name, error = error_2),
-    ExecutionError::Cleanup {
-      error: error_3,
-      outcome,
-    } => cleanup_fault(error_3, outcome, to),
-    ExecutionError::Transition(error_4) => {
-      write!(to, "a machine transition failed: {error}", error = error_4)
-    }
-    ExecutionError::TurnLimit(limit) => {
-      write!(to, "the execution exhausted its limit of {limit} turns")
-    }
-    ExecutionError::Start(error_2) => {
-      write!(to, "platform startup failed: {error}", error = error_2)
-    }
-    ExecutionError::ServiceStart { service, detail } => {
-      write!(to, "starting {service}: {detail}")
-    }
-    ExecutionError::Receive(error_3) => {
-      write!(to, "receiving an event failed: {error}", error = error_3)
-    }
-    ExecutionError::Perform {
-      effect,
-      error: error_4,
-    } => {
-      write!(to, "performing {effect:?} failed: {error}", error = error_4)
-    }
-    ExecutionError::ClockBackwards { previous, current } => write!(
-      to,
-      "the clock moved backwards from {previous:?} to {current:?}"
-    ),
-    ExecutionError::InvalidTimer(timer) => {
-      write!(to, "timer {} has no future deadline", timer.name)
-    }
-    ExecutionError::DuplicateJob(job) => {
-      write!(
-        to,
-        "job {} for {} is already in flight",
-        job.id.0, job.owner.0
-      )
-    }
-    ExecutionError::JobInvocationsExhausted => {
-      to.write_str("the execution exhausted its fork invocation IDs")
-    }
-  }
-}
-
 impl<E: fmt::Display, T: fmt::Display> fmt::Display for ExecutionError<E, T> {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      ExecutionError::Start(error) => write!(to, "platform startup failed: {error}"),
+      ExecutionError::Tick {
+        timer,
+        error: error_2,
+      } => write!(to, "timer {} failed: {error}", timer.name, error = error_2),
+      ExecutionError::Cleanup {
+        error: error_3,
+        outcome,
+      } => cleanup_fault(error_3, outcome, to),
+      ExecutionError::Transition(error_4) => {
+        write!(to, "a machine transition failed: {error}", error = error_4)
+      }
+      ExecutionError::Deadline(deadline) => write!(to, "execution reached its deadline of {deadline:?}"),
+      ExecutionError::EffectLimit(limit) => write!(to, "execution exceeded {limit} offered effects"),
+      ExecutionError::QueueLimit(limit) => write!(to, "execution exceeded {limit} pending wakes"),
+      ExecutionError::TurnLimit(limit) => {
+        write!(to, "the execution exhausted its limit of {limit} turns")
+      }
+      ExecutionError::Start(error_2) => {
+        write!(to, "platform startup failed: {error}", error = error_2)
+      }
       ExecutionError::ServiceStart { service, detail } => {
         write!(to, "starting {service}: {detail}")
       }
-      ExecutionError::Receive(error) => write!(to, "receiving an event failed: {error}"),
-      ExecutionError::Perform { effect, error } => {
-        write!(to, "performing {effect:?} failed: {error}")
+      ExecutionError::Receive(error_3) => {
+        write!(to, "receiving an event failed: {error}", error = error_3)
       }
-      ExecutionError::Tick { .. }
-      | ExecutionError::Cleanup { .. }
-      | ExecutionError::Transition(_)
-      | ExecutionError::TurnLimit(_)
-      | ExecutionError::ClockBackwards { .. }
-      | ExecutionError::InvalidTimer(_)
-      | ExecutionError::DuplicateJob(_)
-      | ExecutionError::JobInvocationsExhausted => running_fault(self, to),
+      ExecutionError::Perform {
+        effect,
+        error: error_4,
+      } => {
+        write!(to, "performing {effect:?} failed: {error}", error = error_4)
+      }
+      ExecutionError::ClockBackwards { previous, current } => write!(
+        to,
+        "the clock moved backwards from {previous:?} to {current:?}"
+      ),
+      ExecutionError::InvalidTimer(timer) => {
+        write!(to, "timer {} has no future deadline", timer.name)
+      }
+      ExecutionError::DuplicateJob(job) => {
+        write!(
+          to,
+          "job {} for {} is already in flight",
+          job.id.0, job.owner.0
+        )
+      }
+      ExecutionError::JobInvocationsExhausted => {
+        to.write_str("the execution exhausted its fork invocation IDs")
+      }
     }
   }
 }
@@ -1036,6 +1097,9 @@ impl<E: Error + 'static, T: Error + 'static> Error for ExecutionError<E, T> {
       } => Some(failure.as_ref()),
       Self::Transition(error) => Some(error),
       Self::TurnLimit(_)
+      | Self::Deadline(_)
+      | Self::EffectLimit(_)
+      | Self::QueueLimit(_)
       | Self::ServiceStart { .. }
       | Self::ClockBackwards { .. }
       | Self::InvalidTimer(_)

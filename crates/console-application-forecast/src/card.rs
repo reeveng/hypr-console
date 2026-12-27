@@ -487,10 +487,13 @@ fn details(forecast: &Forecast) -> Result<Vec<Row>, Never> {
     .iter()
     .find(|hour| hour.at >= this_hour)
     .and_then(|hour| hour.rain);
-  let Ok(chance_3) = percent(match chance {
-    Some(chance_2) => chance_2,
-    None => Percent(0),
-  });
+  let chance_3 = match chance {
+    Some(chance_2) => {
+      let Ok(text) = percent(chance_2);
+      text
+    }
+    None => String::from("—"),
+  };
 
   let Ok(feels_cell) = detail(Icon::Thermometer, "Feels Like", Aside(&feels));
   let Ok(wind_cell) = detail(Icon::Wind, "Wind", Aside(&wind));
@@ -548,7 +551,7 @@ fn day_named(at: LocalTime, now: LocalTime) -> Result<String, Never> {
 
 fn rain(chance: Option<Percent>) -> Result<String, Never> {
   Ok(match chance {
-    Some(Percent(0)) | None => String::new(),
+    Some(Percent::ZERO) | None => String::new(),
     Some(probability) => {
       let Ok(chance_text) = percent(probability);
 
@@ -578,7 +581,7 @@ fn degrees(said: Degrees) -> Result<String, Never> {
 }
 
 fn percent(said: Percent) -> Result<String, Never> {
-  Ok(format!("{}%", said.0))
+  Ok(format!("{said}%"))
 }
 
 #[cfg(test)]
@@ -612,7 +615,8 @@ mod tests {
 
   #[test]
   fn a_day_says_its_sky_its_chance_of_rain_and_its_range() {
-    let Ok(today) = day(WEDNESDAY_NOON, Some(Percent(80)));
+    let Ok(chance) = Percent::of(80);
+    let Ok(today) = day(WEDNESDAY_NOON, chance);
     let Ok(row) = day_row(&today, WEDNESDAY_NOON);
 
     assert_eq!(row.says, "Today  Rain, 80%");
@@ -621,7 +625,7 @@ mod tests {
 
   #[test]
   fn no_chance_of_rain_is_not_written_down() {
-    let Ok(today) = day(WEDNESDAY_NOON, Some(Percent(0)));
+    let Ok(today) = day(WEDNESDAY_NOON, Some(Percent::ZERO));
     let Ok(none) = day_row(&today, WEDNESDAY_NOON);
     let Ok(today_2) = day(WEDNESDAY_NOON, None);
     let Ok(unknown) = day_row(&today_2, WEDNESDAY_NOON);
@@ -632,10 +636,11 @@ mod tests {
 
   #[test]
   fn the_day_is_every_hour_of_today_and_only_this_one_is_now() {
+    let Ok(chance) = Percent::of(20);
     let hour = |at: i64, code| Hour {
       at: LocalTime(at),
       temperature: Degrees(9),
-      rain: Some(Percent(20)),
+      rain: chance,
       code,
     };
     let midnight = WEDNESDAY_NOON.0.within_limits_subtract(43_200);

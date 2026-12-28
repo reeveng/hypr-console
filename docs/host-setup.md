@@ -77,6 +77,19 @@ offer. It does not benchmark workloads or determine optimal performance.
 | Power and networking | Keep the host's Wi-Fi and USB power saving, zswap, BBR, ARP, DNS and Docker settings. | See [Wi-Fi privacy](#wi-fi-privacy) for the NetworkManager identity defaults. |
 | Other services | Preserve print sandboxing, mise tools and PATH, sudo policy, oomd, file limits, stop timeouts, indexing and GVFS sleep hooks. | Manage them with their own packages. Console does not reset local settings when replacing a desktop. |
 
+## Refreshing application colors
+
+Choose a base theme in Settings or run `console-theme set forest`. Selecting
+the same theme again regenerates the application palettes and keeps individual
+color overrides. Use `console-theme get` to see the saved choice.
+
+Console's Alacritty configuration watches `~/.config/console/palette.toml`.
+An open terminal can change colors while a program inside it keeps its own
+background. Reopen that program if it cached the old colors. GTK, Qt and
+the Console LibreWolf profile may also need to reopen to read new settings.
+The next Console login screen uses the desktop account's theme for both
+the pattern and the status bar.
+
 ## Wi-Fi privacy
 
 The Linux desktop installs system-wide NetworkManager defaults for Wi-Fi.

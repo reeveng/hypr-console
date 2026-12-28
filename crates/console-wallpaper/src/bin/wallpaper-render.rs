@@ -1,6 +1,7 @@
 //! Write the wallpapers.
 //!
 //!     wallpaper-render                    render what the table names and this has not
+//!     wallpaper-render --configured       render the saved selection during an update
 //!     wallpaper-render --again            render all of them, whether or not they are here
 //!     wallpaper-render --dropped          render what is in Pictures/Wallpapers
 //!     wallpaper-render --take PATH...     render these, whatever and wherever they are
@@ -14,20 +15,24 @@
 //! fetched, because they are someone else's work and this repository is
 //! source. Hers are whatever she has put in `Pictures/Wallpapers`, and they go
 //! somewhere an update cannot replace them.
+//!
+//! Updates require an explicit selection. Each complete pair records its own
+//! theme so a failed download only retries that picture. Older versions left
+//! a single theme for the whole set or no theme at all.
 
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Reason, Takes, ValidationError,
 };
 use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::Size;
-use console_core_internal_programs::{WALLPAPER_DROPPED, WALLPAPER_TAKE};
+use console_core_internal_programs::{WALLPAPER_CONFIGURED, WALLPAPER_DROPPED, WALLPAPER_TAKE};
 use console_core_never::Never;
 use console_core_number_conversion::Float;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use console_screen::{CONFIGURATION, Screen};
-use console_wallpaper::choose::{Picture, Set};
+use console_wallpaper::choose::{Picture, Selection, Set, Wanted};
 use console_wallpaper::grade::{Grade, Ramp, cube};
 use console_wallpaper::palette;
 use console_wallpaper::render::{self, Stir};
@@ -42,10 +47,13 @@ enum Again {
   No,
 }
 
+enum Batch {
+  Configured,
+  All(Again),
+}
+
 enum Action {
-  Set {
-    again: Again,
-  },
+  Set(Batch),
   Take(Vec<PathBuf>),
   Dropped,
   Cube {
@@ -146,25 +154,39 @@ const TRY: Flag = Flag {
 const COMMAND: Command = Command {
   name: "wallpaper-render",
   about: "render what the table names and this has not",
-  flags: &[AGAIN, WALLPAPER_DROPPED, WALLPAPER_TAKE, INTO, CUBE, TRY],
+  flags: &[
+    AGAIN,
+    WALLPAPER_CONFIGURED,
+    WALLPAPER_DROPPED,
+    WALLPAPER_TAKE,
+    INTO,
+    CUBE,
+    TRY,
+  ],
   operands: Operands::Any("PATH"),
 };
 
 fn asked(words: &[String]) -> Result<(Action, Option<PathBuf>), ValidationError> {
   let line = console_core_arguments::read(&COMMAND, words)?;
   let Ok(into) = line.value(INTO);
-  let chosen = chosen(&line)?;
-  let effect = match chosen {
-    None => bare(&line, Action::Set { again: Again::No }),
-    Some(flag) => action_for(&line, flag),
-  }?;
+  let action = requested(&line)?;
 
-  Ok((effect, into.map(PathBuf::from)))
+  Ok((action, into.map(PathBuf::from)))
+}
+
+fn requested(line: &CommandLine<NoSubcommand>) -> Result<Action, ValidationError> {
+  let flag = chosen(line)?;
+
+  match flag {
+    None => bare(line, Action::Set(Batch::All(Again::No))),
+    Some(WALLPAPER_CONFIGURED) => bare(line, Action::Set(Batch::Configured)),
+    Some(option) => action_for(line, option),
+  }
 }
 
 fn action_for(line: &CommandLine<NoSubcommand>, chosen: Flag) -> Result<Action, ValidationError> {
   match chosen {
-    AGAIN => bare(line, Action::Set { again: Again::Yes }),
+    AGAIN => bare(line, Action::Set(Batch::All(Again::Yes))),
     WALLPAPER_DROPPED => bare(line, Action::Dropped),
     WALLPAPER_TAKE => take_action(line),
     CUBE => cube_fields(line),
@@ -204,7 +226,14 @@ fn try_fields(line: &CommandLine<NoSubcommand>) -> Result<Action, ValidationErro
 }
 
 fn chosen(line: &CommandLine<NoSubcommand>) -> Result<Option<Flag>, ValidationError> {
-  match line.one_of(&[AGAIN, WALLPAPER_DROPPED, WALLPAPER_TAKE, CUBE, TRY]) {
+  match line.one_of(&[
+    AGAIN,
+    WALLPAPER_CONFIGURED,
+    WALLPAPER_DROPPED,
+    WALLPAPER_TAKE,
+    CUBE,
+    TRY,
+  ]) {
     Ok(flag) => Ok(Some(flag)),
     Err(ValidationError {
       reason: Reason::MissingFlag(_),
@@ -235,7 +264,7 @@ fn run(effect: Action, into: Option<PathBuf>) -> Result<(), Unrendered> {
       how,
       into: into_3,
     } => try_run(&source, &how, &into_3),
-    Action::Set { again } => press_set(again, into),
+    Action::Set(batch) => press_batch(batch, into),
     Action::Take(paths) => press_hers(&paths, into),
     Action::Dropped => drop_run(into),
   }
@@ -353,53 +382,80 @@ fn theme_said() -> Result<String, Unrendered> {
   Ok(written)
 }
 
-fn worn_again(again: Again, into: &Path) -> Result<Again, Unrendered> {
-  match again {
-    Again::Yes => Ok(Again::Yes),
-    Again::No => theme_changed(into),
+struct RenderCache {
+  again: Again,
+  theme: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Cached {
+  Current,
+  Adopt,
+  Render,
+}
+
+impl RenderCache {
+  fn check(&self, at: &Path) -> Result<Cached, Unrendered> {
+    match self.again {
+      Again::Yes => return Ok(Cached::Render),
+      Again::No => self.check_pair(at),
+    }
+  }
+
+  fn check_pair(&self, at: &Path) -> Result<Cached, Unrendered> {
+    let Ok(animation) = LocalFiles::run(place::file_status(&at.with_extension("webp")));
+    let Ok(still) = LocalFiles::run(place::file_status(&at.with_extension("still.webp")));
+
+    match (animation, still) {
+      (place::FileStatus::File, place::FileStatus::File) => self.check_theme(at),
+      (place::FileStatus::Other, _) | (_, place::FileStatus::Other) => Ok(Cached::Render),
+    }
+  }
+
+  fn check_theme(&self, at: &Path) -> Result<Cached, Unrendered> {
+    let stamp = read_stamp(&at.with_extension("theme"))?;
+
+    match stamp {
+      Some(theme) => self.compare(&theme, Cached::Current),
+      None => self.legacy_theme(at),
+    }
+  }
+
+  fn legacy_theme(&self, at: &Path) -> Result<Cached, Unrendered> {
+    let previous = read_stamp(&at.with_file_name(".theme"))?;
+
+    match previous {
+      Some(theme) => self.compare(&theme, Cached::Adopt),
+      None => Ok(Cached::Adopt),
+    }
+  }
+
+  fn compare(&self, theme: &str, matching: Cached) -> Result<Cached, Unrendered> {
+    Ok(match self.theme.as_str().cmp(theme) {
+      std::cmp::Ordering::Equal => matching,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Cached::Render,
+    })
+  }
+
+  fn stamp(&self, at: &Path) -> Result<(), Unrendered> {
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at.with_extension("theme"),
+      self.theme.as_bytes(),
+    ))
+    .map_err(Unrendered::Unwritten)
   }
 }
 
-fn theme_changed(into: &Path) -> Result<Again, Unrendered> {
-  let stamp = into.join(".theme");
-  let current = theme_said()?;
-  let held = LocalFiles::run(console_core_atomic_writes::read_text(&stamp));
-
-  compared(stamp, &current, held)
-}
-
-fn compared(
-  stamp: PathBuf,
-  current: &str,
-  held: std::io::Result<String>,
-) -> Result<Again, Unrendered> {
-  match held {
-    Ok(said) => Ok(match said.as_str().cmp(current) {
-      std::cmp::Ordering::Equal => Again::No,
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Again::Yes,
-    }),
-    Err(fault) => missing_theme(stamp, fault),
+fn read_stamp(at: &Path) -> Result<Option<String>, Unrendered> {
+  match LocalFiles::run(console_core_atomic_writes::read_text(at)) {
+    Ok(theme) => Ok(Some(theme)),
+    Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+      std::cmp::Ordering::Equal => Ok(None),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        Err(Unrendered::Read(at.to_path_buf(), fault))
+      }
+    },
   }
-}
-
-fn missing_theme(stamp: PathBuf, fault: std::io::Error) -> Result<Again, Unrendered> {
-  match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-    std::cmp::Ordering::Equal => Ok(Again::Yes),
-    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Unrendered::Read(stamp, fault)),
-  }
-}
-
-fn stamp_theme(into: &Path) -> Result<(), Unrendered> {
-  let stamp = into.join(".theme");
-  let current = theme_said()?;
-
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(into))
-    .map_err(|fault| Unrendered::Holding(into.to_path_buf(), fault))?;
-  LocalFiles::run(console_core_atomic_writes::whole(
-    &stamp,
-    current.as_bytes(),
-  ))
-  .map_err(Unrendered::Unwritten)
 }
 
 fn read_grade(how: &str) -> Result<Grade, Unrendered> {
@@ -540,15 +596,70 @@ fn say(name: &str, rendered: &render::Rendered) -> Result<(), Never> {
   Ok(())
 }
 
-fn press_set(again: Again, into: Option<PathBuf>) -> Result<(), Unrendered> {
-  let table = sky_table()?;
-  let Ok(into_3) = came_with(into);
-  let once = worn_again(again, &into_3)?;
-  let size = screen_size()?;
-  let Ok(()) = announce(&table, size);
-  let left = render_pictures(&table, once, size, &into_3)?;
+fn press_batch(batch: Batch, into: Option<PathBuf>) -> Result<(), Unrendered> {
+  let (loaded, again) = match batch {
+    Batch::Configured => (saved_table(), Again::No),
+    Batch::All(again) => (sky_table().map(Some), again),
+  };
+  let selected = loaded?;
 
-  finish_set(&into_3, left)
+  match selected {
+    Some(table) => press_set(&table, again, into),
+    None => Ok(()),
+  }
+}
+
+fn saved_table() -> Result<Option<Set>, Unrendered> {
+  let Ok(path) = place::LocalPlaces::run(place::config_path());
+  let at = match path {
+    Some(at) => at,
+    None => return Ok(None),
+  };
+
+  let Ok(status) = LocalFiles::run(place::file_status(&at));
+
+  match status {
+    place::FileStatus::Other => Ok(None),
+    place::FileStatus::File => selection_at(&at),
+  }
+}
+
+fn selection_at(at: &Path) -> Result<Option<Set>, Unrendered> {
+  let saved = LocalFiles::run(console_core_atomic_writes::read_text(at))
+    .map_err(|fault| Unrendered::Read(at.to_path_buf(), fault))?;
+  let wanted = toml::from_str::<Wanted>(&saved).map_err(Unrendered::Untabled)?;
+  configured_table(wanted, sky_table)
+}
+
+fn configured_table(
+  wanted: Wanted,
+  load: impl FnOnce() -> Result<Set, Unrendered>,
+) -> Result<Option<Set>, Unrendered> {
+  match wanted.selection {
+    Selection::Live(_) => Ok(None),
+    Selection::Following => load().map(Some),
+    Selection::Still => {
+      let mut table = load()?;
+      table
+        .pictures
+        .retain(|picture| picture.name == wanted.picture);
+      Ok((!table.pictures.is_empty()).then_some(table))
+    }
+  }
+}
+
+fn press_set(table: &Set, again: Again, into: Option<PathBuf>) -> Result<(), Unrendered> {
+  let Ok(destination) = came_with(into);
+  let theme = theme_said()?;
+  let cache = RenderCache { again, theme };
+  let size = screen_size()?;
+  let Ok(()) = announce(table, size);
+  let left = render_pictures(table, &cache, size, &destination)?;
+
+  match left.len() {
+    0 => Ok(()),
+    1.. => Err(Unrendered::SomeLeft(left)),
+  }
 }
 
 fn sky_table() -> Result<Set, Unrendered> {
@@ -582,23 +693,16 @@ fn came_with(into: Option<PathBuf>) -> Result<PathBuf, Never> {
   })
 }
 
-fn finish_set(into: &Path, left: Vec<String>) -> Result<(), Unrendered> {
-  match left.len() {
-    0 => stamp_theme(into),
-    1.. => Err(Unrendered::SomeLeft(left)),
-  }
-}
-
 fn render_pictures(
   table: &Set,
-  once: Again,
+  cache: &RenderCache,
   size: Size<u32>,
   into: &Path,
 ) -> Result<Vec<String>, Unrendered> {
   let mut left = Vec::new();
 
   for picture in &table.pictures {
-    let fault = press_picture(picture, &table.stir, once, size, into)?;
+    let fault = press_picture(picture, &table.stir, cache, size, into)?;
 
     match fault {
       Some(line) => left.push(line),
@@ -612,22 +716,32 @@ fn render_pictures(
 fn press_picture(
   picture: &Picture,
   stir: &Stir,
-  once: Again,
+  cache: &RenderCache,
   size: Size<u32>,
   into: &Path,
 ) -> Result<Option<String>, Unrendered> {
   let name = place::Name::new(&picture.name)
     .map_err(|_bad_name| Unrendered::BadName(picture.name.clone()))?;
   let at = into.join(name);
-  let Ok(existing) = place::LocalFiles::run(place::file_status(&at.with_extension("webp")));
+  let cached = cache.check(&at)?;
 
-  match (once, existing) {
-    (Again::No, place::FileStatus::File) => return Ok(None),
-    (Again::No, place::FileStatus::Other) | (Again::Yes, _) => {}
+  match cached {
+    Cached::Current => Ok(None),
+    Cached::Adopt => cache.stamp(&at).map(|()| None),
+    Cached::Render => render_missing(picture, stir, cache, size, &at),
   }
+}
 
-  match press_named(picture, stir, size, &at) {
+fn render_missing(
+  picture: &Picture,
+  stir: &Stir,
+  cache: &RenderCache,
+  size: Size<u32>,
+  at: &Path,
+) -> Result<Option<String>, Unrendered> {
+  match press_named(picture, stir, size, at) {
     Ok(done) => {
+      cache.stamp(at)?;
       let Ok(()) = say(&picture.name, &done);
 
       Ok(None)
@@ -801,4 +915,97 @@ fn press_one(source: &Path, grade: &Grade, into: &Path) -> Result<(), Unrendered
   let Ok(()) = say(&into.display().to_string(), &rendered);
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_atomic_writes::{filesystem, whole};
+  use std::error::Error;
+
+  fn pictures() -> Result<Set, Unrendered> {
+    toml::from_str(
+      "[[picture]]\nname='lake'\nsays='Lake'\n[[picture]]\nname='hill'\nsays='Hill'\n",
+    )
+    .map_err(Unrendered::Untabled)
+  }
+
+  #[test]
+  fn a_live_scene_skips_even_its_fallback_picture() -> Result<(), Box<dyn Error>> {
+    let wanted = toml::from_str("follow=false\npicture='lake'\nscene='seascape'")?;
+    let table = configured_table(wanted, || Err(Unrendered::NoCache))?;
+    assert!(table.is_none());
+    Ok(())
+  }
+
+  #[test]
+  fn only_rotation_uses_the_whole_set() -> Result<(), Box<dyn Error>> {
+    for (saved, expected) in [
+      ("follow=true\npicture=''", vec!["lake", "hill"]),
+      ("follow=false\npicture='hill'", vec!["hill"]),
+      ("follow=false\npicture='custom'", vec![]),
+      ("follow=false\npicture=''", vec![]),
+    ] {
+      let wanted = toml::from_str(saved)?;
+      let table = configured_table(wanted, pictures)?;
+      let names: Vec<_> = table
+        .iter()
+        .flat_map(|set| &set.pictures)
+        .map(|picture| picture.name.as_str())
+        .collect();
+      assert_eq!(names, expected);
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_complete_pair_survives_an_unfinished_batch() -> Result<(), Box<dyn Error>> {
+    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("wallpaper-cache"),
+    )?;
+    let cache = RenderCache {
+      again: Again::No,
+      theme: "forest".to_owned(),
+    };
+    let lake = folder.join("lake");
+    check_legacy(&cache, &lake)?;
+    check_batch(&cache, &lake)?;
+    check_refresh(cache, &lake)?;
+    LocalFiles::run(filesystem::remove_folder_tree(&folder))?;
+    Ok(())
+  }
+
+  fn check_legacy(cache: &RenderCache, lake: &Path) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(whole(&lake.with_extension("webp"), b"animation"))?;
+    let incomplete = cache.check(lake)?;
+    assert_eq!(incomplete, Cached::Render);
+    LocalFiles::run(whole(&lake.with_extension("still.webp"), b"still"))?;
+    let legacy = cache.check(lake)?;
+    assert_eq!(legacy, Cached::Adopt);
+    Ok(())
+  }
+
+  fn check_batch(cache: &RenderCache, lake: &Path) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(whole(&lake.with_file_name(".theme"), b"old"))?;
+    let old = cache.check(lake)?;
+    assert_eq!(old, Cached::Render);
+    cache.stamp(lake)?;
+    let current = cache.check(lake)?;
+    let missing = cache.check(&lake.with_file_name("hill"))?;
+    assert_eq!(current, Cached::Current);
+    assert_eq!(missing, Cached::Render);
+    Ok(())
+  }
+
+  fn check_refresh(mut cache: RenderCache, lake: &Path) -> Result<(), Unrendered> {
+    cache.again = Again::Yes;
+    let forced = cache.check(lake)?;
+    assert_eq!(forced, Cached::Render);
+    cache.again = Again::No;
+    cache.theme = "ocean".to_owned();
+    let changed = cache.check(lake)?;
+    assert_eq!(changed, Cached::Render);
+    Ok(())
+  }
 }

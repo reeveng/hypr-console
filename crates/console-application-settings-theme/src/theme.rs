@@ -1,3 +1,5 @@
+//! Reapply even the current selection so stale application palettes are repaired.
+
 use console_core_color::Rgba;
 use console_core_color::palette::{ColorRole, Overrides, Theme, ThemeSettings};
 
@@ -24,14 +26,15 @@ fn wear_saved<P: crate::Themes>(
   restart: &Task,
   note: &str,
 ) -> Result<(), Never> {
-  match console_operating_system_palette::wear::here() {
-    Ok(()) => {}
+  let feedback = match console_operating_system_palette::wear::here() {
+    Ok(()) => note,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: wearing the theme: {fault}");
+      "Theme saved, but some application colors could not be updated"
     }
-  }
+  };
 
-  let Ok(()) = P::apply_borders(note);
+  let Ok(()) = P::apply_borders(feedback);
   showing.refresh();
   let Ok(pack) = console_program_contract::Command::internal(
     console_core_internal_programs::InternalProgram::Web,
@@ -51,14 +54,8 @@ fn update<P: crate::Themes>(
   change: impl FnOnce(&mut ThemeSettings) -> Result<(), Never>,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(previous) = P::theme();
-    let mut settings = previous.clone();
+    let Ok(mut settings) = P::theme();
     let Ok(()) = change(&mut settings);
-
-    match Selection::from(settings == previous) {
-      Selection::Current => return Ok(()),
-      Selection::Different => {}
-    }
 
     match P::save(&settings) {
       Ok(()) => {

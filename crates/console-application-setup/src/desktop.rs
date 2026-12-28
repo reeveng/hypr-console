@@ -1,3 +1,5 @@
+//! Keep the marked KDE palette together when sorting and merging INI sections.
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -36,6 +38,11 @@ fn merge(settings: &mut Settings, source: &str) -> Result<()> {
 }
 
 fn render(settings: Settings) -> Result<Entry, Never> {
+  let Ok(text) = settings_text(settings);
+  Ok(Entry::from(text))
+}
+
+fn settings_text(settings: Settings) -> Result<String, Never> {
   let mut text = String::new();
 
   for (group, values) in settings {
@@ -48,7 +55,7 @@ fn render(settings: Settings) -> Result<Entry, Never> {
     text.push('\n');
   }
 
-  Ok(Entry::from(text))
+  Ok(text)
 }
 
 fn source(user: &Account, name: &str) -> Result<String> {
@@ -113,9 +120,29 @@ fn qt(user: &Account, result: &mut Plan) -> Result<()> {
     .extend(previous.into_iter().flatten());
   fonts(&mut settings)?;
   let Ok(()) = icons(&mut settings);
-  let Ok(item) = render(settings);
+  let item = qt_entry(settings, &shipped)?;
   let _old = result.insert(String::from(name), item);
   Ok(())
+}
+
+fn qt_entry(mut settings: Settings, shipped: &str) -> Result<Entry> {
+  let begin = "# console-palette:begin";
+  let end = "# console-palette:end";
+  let (_, tail) = shipped
+    .split_once(begin)
+    .ok_or("Missing KDE palette start")?;
+  let (body, _) = tail.split_once(end).ok_or("Missing KDE palette end")?;
+  let mut managed = Settings::new();
+  merge(&mut managed, body)?;
+
+  for (group, colors) in managed {
+    let section = settings.get_mut(&group).ok_or("Missing KDE color group")?;
+    section.retain(|key, _| !colors.contains_key(key));
+  }
+
+  settings.retain(|_, group| !group.is_empty());
+  let Ok(text) = settings_text(settings);
+  Ok(Entry::from(format!("{text}{begin}{body}{end}\n")))
 }
 
 fn fonts(settings: &mut Settings) -> Result<()> {
@@ -690,9 +717,23 @@ mod tests {
     check_restore(&user, &qt, &link)
   }
 
-  fn check_repeat(user: &Account, qt: &Path) -> Result<()> {
+  fn check_palette(qt: &Path) -> Result<()> {
     let settings = text(qt)?;
     assert!(settings.contains("View Style=Detail"));
+    assert_eq!(settings.matches("[Colors:Window]").count(), 1);
+    let (_, after) = settings
+      .split_once("# console-palette:begin")
+      .ok_or("no palette start")?;
+    let (colors, _) = after
+      .split_once("# console-palette:end")
+      .ok_or("no palette end")?;
+    assert!(colors.contains("[Colors:Window]"));
+    assert!(!colors.contains("View Style=Detail"));
+    Ok(())
+  }
+
+  fn check_repeat(user: &Account, qt: &Path) -> Result<()> {
+    check_palette(qt)?;
     let proposed = plan(user, &GROUPS)?;
     let pending = changes(user, proposed)?;
     assert!(pending.is_empty());

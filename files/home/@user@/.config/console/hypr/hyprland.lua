@@ -91,15 +91,6 @@ else
     pcall(dofile, "/home/@user@/.config/console/hypr/cursor.lua")
 end
 
--- A browser of the Firefox family makes itself a fresh profile per installation
--- and records it in profiles.ini under an [Install<hash>] heading, which then
--- outranks the Default=1 this desktop ships. So the profile named `console` --
--- the one holding the colors, the preferences and this desktop's own add-on --
--- was written, installed into, and never once opened: the browser had quietly
--- made itself another one and was running that. This is the switch that turns
--- the behavior off, and it is the documented one.
-hl.env("MOZ_LEGACY_PROFILES", "1")
-
 -- Qt has no Plasma session here to ask, so without this it chooses a platform
 -- theme of its own and never reads ~/.config/kdeglobals, where this palette is
 -- written for it. "kde" names plasma-integration, the plugin that does read it.

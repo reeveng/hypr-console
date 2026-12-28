@@ -7,6 +7,8 @@
 //!
 //! Saving is what the Theme tab does: write the choice, wear it, and put the
 //! window borders on the colors that came out.
+//!
+//! Reapply even the current selection so stale application palettes are repaired.
 
 use std::process::ExitCode;
 
@@ -72,28 +74,16 @@ struct ColorWords<'a> {
   color: &'a str,
 }
 
-enum ThemeEdit {
-  Unchanged,
-  Changed,
-}
-
-impl From<bool> for ThemeEdit {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Unchanged,
-      false => Self::Changed,
-    }
-  }
-}
-
 enum ThemeFault {
   Unsaved(std::io::Error),
+  Unapplied(console_operating_system_palette::wear::WearError),
 }
 
 impl std::fmt::Display for ThemeFault {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::Unsaved(fault) => write!(to, "{fault}"),
+      Self::Unapplied(fault) => write!(to, "Theme saved but could not be applied: {fault}"),
     }
   }
 }
@@ -185,29 +175,14 @@ fn show() -> Result<Vec<String>, Never> {
 fn change(
   edit: impl FnOnce(&mut ThemeSettings) -> Result<(), Never>,
 ) -> Result<Vec<String>, ThemeFault> {
-  let Ok(previous) = console_application_settings_controls::Linux::theme();
-  let mut settings = previous.clone();
+  let Ok(mut settings) = console_application_settings_controls::Linux::theme();
   let Ok(()) = edit(&mut settings);
 
-  match ThemeEdit::from(settings == previous) {
-    ThemeEdit::Unchanged => carried(describe(&settings)),
-    ThemeEdit::Changed => saved(&settings),
-  }
-}
-
-fn saved(settings: &ThemeSettings) -> Result<Vec<String>, ThemeFault> {
-  console_application_settings_controls::Linux::save(settings)?;
-  let Ok(()) = wear_theme();
+  console_application_settings_controls::Linux::save(&settings)?;
+  console_operating_system_palette::wear::here().map_err(ThemeFault::Unapplied)?;
   let Ok(()) = console_application_settings_controls::Linux::apply_borders("Theme saved");
 
-  carried(describe(settings))
-}
-
-fn wear_theme() -> Result<(), Never> {
-  Ok(match console_operating_system_palette::wear::here() {
-    Ok(()) => {}
-    Err(fault) => eprintln!("console-theme: wearing the theme: {fault}"),
-  })
+  carried(describe(&settings))
 }
 
 fn describe(settings: &ThemeSettings) -> Result<Vec<String>, Never> {

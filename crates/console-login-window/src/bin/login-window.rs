@@ -42,9 +42,12 @@
 //! Only the login window signals systemd. The greeter reports its first
 //! frame and the desktop worker reports successful launch over stdout.
 //! The desktop itself sends output to the journal.
+//!
+//! The login window sends only parsed colors to the greeter worker. The greeter
+//! keeps its own HOME and needs no access to the desktop account's files.
 
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::ffi::OsStr;
 use std::fs::File;
@@ -71,7 +74,7 @@ use console_login_window::protocol::{
 use console_login_window::sessions::{self, SESSIONS};
 use console_login_window::stored_pattern::{self, Hash, PatternAttempts, PatternStoreError};
 use console_login_window::system::{self, LocalLoginResources, Person, Terminal};
-use console_login_window::way_in::{Autologin, Before, Ended, FELL, WayIn, way_in};
+use console_login_window::way_in::{Autologin, Before, Ended, FELL, THEME, WayIn, way_in};
 use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wake};
 use console_operating_system::program_lifetime::{BoundToParent, LocalSignals, alongside};
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
@@ -88,6 +91,7 @@ const LOGIN: &str = "console-login";
 const GREETING: &str = "console-greeter";
 
 const GREETER: &str = "console-greeter";
+const GREETER_THEME: &str = "CONSOLE_GREETER_THEME";
 
 const PERSON: [&str; 1] = ["PERSON"];
 
@@ -674,6 +678,28 @@ fn wired(command: &mut Command, console: &File) -> Result<(), LoginWindowError> 
   Ok(())
 }
 
+fn greeter_options(
+  starting: &mut Command,
+  before: Before,
+  theme: Option<String>,
+) -> Result<(), Never> {
+  match theme {
+    Some(settings) => {
+      starting.arg(THEME.spelling).arg(settings);
+    }
+    None => {}
+  }
+
+  match before {
+    Before::Desktop(Ended::Fell) => {
+      starting.arg(FELL.spelling);
+    }
+    Before::Boot | Before::Desktop(Ended::Well) => {}
+  }
+
+  Ok(())
+}
+
 fn greeter_session(greeter: &Person, before: Before) -> Result<Ended, LoginWindowError> {
   let request = Request {
     service: GREETING,
@@ -686,13 +712,8 @@ fn greeter_session(greeter: &Person, before: Before) -> Result<Ended, LoginWindo
   let session = opened?;
   let Ok(mut starting) = LocalInternalPrograms::run(InternalProgram::LoginGreeter.command());
   let Ok(()) = prepared(&mut starting, &session, greeter);
-
-  match before {
-    Before::Desktop(Ended::Fell) => {
-      starting.arg(FELL.spelling);
-    }
-    Before::Boot | Before::Desktop(Ended::Well) => {}
-  }
+  let Ok(theme) = LocalPlaces.variable_text(GREETER_THEME);
+  let Ok(()) = greeter_options(&mut starting, before, theme);
 
   LocalLoginResources::run(system::started_as(&mut starting, greeter, Terminal::None))
     .map_err(LoginWindowError::Starting)?;
@@ -709,6 +730,9 @@ fn greeted(
   hash: &Hash,
 ) -> Result<Choice, LoginWindowError> {
   let Ok(mut starting) = worker(Worker::Greeter(before), greeter);
+  let Ok(settings) = console_operating_system_palette::wear::settings_in(&person.home);
+  let Ok(theme) = settings.serialize();
+  starting.env(GREETER_THEME, theme);
 
   starting.stdin(Stdio::piped()).stdout(Stdio::piped());
 

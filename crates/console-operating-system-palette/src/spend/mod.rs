@@ -78,6 +78,7 @@ impl From<(How, PathBuf, String)> for Written {
 pub(crate) enum Target<'a> {
   Repository(&'a Path),
   Installed(&'a Path),
+  Session,
 }
 
 pub(crate) fn outputs(
@@ -105,6 +106,16 @@ pub(crate) fn outputs(
     stylesheet,
   )));
 
+  let (system, user) = destinations(&mut written, target, &browser, palette)?;
+  themed_outputs(written, home, palette, (system, user, ours))
+}
+
+fn destinations<'a>(
+  written: &mut Vec<Written>,
+  target: Target<'a>,
+  browser: &Path,
+  palette: &Palette,
+) -> Result<(Option<&'a Path>, PathBuf), Short> {
   let (system, user) = match target {
     Target::Repository(files) => {
       let sh = shell::spend(palette)?;
@@ -114,22 +125,23 @@ pub(crate) fn outputs(
         sh,
       )));
 
-      (files, browser.join("user.ts"))
+      (Some(files), browser.join("user.ts"))
     }
-    Target::Installed(system) => (system, browser.join("user.js")),
+    Target::Installed(system) => (Some(system), browser.join("user.js")),
+    Target::Session => (None, browser.join("user.js")),
   };
-  themed_outputs(written, home, palette, (system, user, ours))
+  Ok((system, user))
 }
 
 fn themed_outputs(
   mut written: Vec<Written>,
   home: &Path,
   palette: &Palette,
-  (system, user, ours): (&Path, PathBuf, PathBuf),
+  (system, user, ours): (Option<&Path>, PathBuf, PathBuf),
 ) -> Result<Vec<Written>, Short> {
   let kdeglobals = kde::spend(palette)?;
   let preferences = librewolf::preferences(palette)?;
-  let (hypr, paper, icon) = system_spent(palette)?;
+  let hypr = hyprland::spend(palette)?;
 
   written.push(Written::from((
     How::Whole,
@@ -147,6 +159,20 @@ fn themed_outputs(
     ours.join("hypr/hyprland.lua"),
     hypr,
   )));
+
+  match system {
+    Some(root) => system_outputs(written, root, palette),
+    None => Ok(written),
+  }
+}
+
+fn system_outputs(
+  mut written: Vec<Written>,
+  system: &Path,
+  palette: &Palette,
+) -> Result<Vec<Written>, Short> {
+  let paper = paper::spend(palette)?;
+  let icon = icon::spend(palette)?;
   written.push(Written::from((
     How::Region,
     system.join("etc/systemd/user/console-paper.service"),
@@ -159,14 +185,6 @@ fn themed_outputs(
   )));
 
   Ok(written)
-}
-
-fn system_spent(palette: &Palette) -> Result<(String, String, String), Short> {
-  let hypr = hyprland::spend(palette)?;
-  let paper = paper::spend(palette)?;
-  let icon = icon::spend(palette)?;
-
-  Ok((hypr, paper, icon))
 }
 
 #[cfg(test)]
@@ -209,6 +227,19 @@ pub mod tests {
     let written = outputs(&home, Target::Installed(system), &palette, &terminal)?;
 
     Ok(written)
+  }
+
+  #[test]
+  fn a_session_only_updates_the_persons_files() -> Result<(), Box<dyn Error>> {
+    let configuration = declared_palette()?;
+    let palette = blossom()?;
+    let terminal = Terminal::of(&configuration, &palette)?;
+    let home = Path::new("files/home/@user@");
+    let session = outputs(home, Target::Session, &palette, &terminal)?;
+    let mut expected = installed()?;
+    expected.retain(|file| file.path.starts_with(home));
+    assert_eq!(session, expected);
+    Ok(())
   }
 
   #[test]

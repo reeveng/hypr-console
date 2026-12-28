@@ -65,7 +65,7 @@ use console_core_arguments::{
 };
 use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
 use console_core_external_programs::{LocalPrograms, Program};
-use console_core_internal_programs::InternalProgram;
+use console_core_internal_programs::{InternalProgram, WALLPAPER_CONFIGURED};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -2396,15 +2396,19 @@ fn packed_the_add_on() -> Result<(), Never> {
 }
 
 fn pressed_the_wallpapers(root: &Path) -> Result<(), Never> {
-  println!("{YELLOW}pressing{OFF} the wallpapers the table names and this has not");
+  println!("{YELLOW}checking{OFF} the configured wallpaper");
 
+  let Ok(user_home) = home();
+  let configuration = console_core_places::Base::Configuration;
+  let Ok(variable) = configuration.called();
+  let Ok(folder) = configuration.under(Path::new(&user_home));
   let Ok(renderer) = InternalProgram::WallpaperRender.path();
+  let Ok(mut command) = console_core_external_programs::command_for(renderer);
   let Ok(_) = machine::LocalCommands::run(machine::see(
-    {
-      let Ok(prepared_command) = console_core_external_programs::command_for(renderer);
-      prepared_command
-    }
-    .current_dir(root),
+    command
+      .arg(WALLPAPER_CONFIGURED.spelling)
+      .env(variable, folder)
+      .current_dir(root),
   ));
 
   Ok(())

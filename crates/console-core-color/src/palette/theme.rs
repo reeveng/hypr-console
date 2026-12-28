@@ -192,7 +192,7 @@ impl Theme {
     };
     let hue_groups: [(&[&str], f64); 2] = [
       (
-        &["night", "ground", "panel", "edge", "text", "soft"],
+        &["night", "ground", "panel", "edge", "text", "soft", "ash"],
         neutral,
       ),
       (&["fill", "pink", "rose"], accent),

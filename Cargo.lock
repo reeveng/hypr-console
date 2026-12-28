@@ -5452,6 +5452,7 @@ dependencies = [
  "console-login-session",
  "console-operating-system",
  "console-operating-system-descriptors",
+ "console-operating-system-palette",
  "console-program-lifetime",
  "console-readiness",
  "console-session",

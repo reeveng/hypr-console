@@ -133,6 +133,14 @@ fn alacritty_wears_the_configured_theme() -> Result<(), Box<dyn Error>> {
   let toml = text(&home.join(".config/console/palette.toml"))?;
 
   assert!(
+    !toml.contains("0xae8baa"),
+    "ANSI black still uses Blossom ash"
+  );
+  assert!(
+    !toml.contains("0xc4a0c0"),
+    "bright black still uses Blossom ash"
+  );
+  assert!(
     !toml.contains("0x110b12"),
     "Alacritty still wears Blossom night:\n{toml}"
   );
@@ -206,5 +214,51 @@ fn the_shell_palette_stays_the_blossom_base() -> Result<(), Box<dyn Error>> {
 
   remove_stage(&stage)?;
 
+  Ok(())
+}
+
+#[test]
+fn changing_an_existing_theme_updates_all_imports_together() -> Result<(), Box<dyn Error>> {
+  let (stage, home, system) = staged("switch")?;
+  wear::onto(&home, &system)?;
+  switch_to_ocean(&home, &system)?;
+  let (toml, gtk, qt) = application_colors(&home)?;
+  let (browser, lua, _) = worn_rest(&home, &system)?;
+  assert!(toml.contains("0x102030"));
+  assert!(gtk.contains("#102030"));
+  assert!(qt.contains("BackgroundNormal=16,32,48"));
+  assert!(browser.contains("#102030"));
+  assert!(lua.contains("rgba(102030ff)"));
+  remove_stage(&stage)
+}
+
+fn switch_to_ocean(home: &Path, system: &Path) -> Result<(), Box<dyn Error>> {
+  let at = home.join(".config/console/color-theme");
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &at,
+    b"Ocean\nnight=102030\n",
+  ))?;
+  wear::onto(home, system)?;
+  Ok(())
+}
+
+fn application_colors(home: &Path) -> Result<(String, String, String), Box<dyn Error>> {
+  let toml = text(&home.join(".config/console/palette.toml"))?;
+  let gtk = text(&home.join(".config/console/palette.css"))?;
+  let qt = text(&home.join(".config/kdeglobals"))?;
+  Ok((toml, gtk, qt))
+}
+
+#[test]
+fn an_unwritable_gtk_destination_does_not_block_alacritty() -> Result<(), Box<dyn Error>> {
+  let (stage, home, system) = staged("broken-import")?;
+  let css = home.join(".config/console/palette.css");
+  LocalFiles::run(console_core_atomic_writes::gone(&css))?;
+  LocalFiles::run(create_folders(&css))?;
+  let result = wear::onto(&home, &system);
+  assert!(matches!(result, Err(wear::WearError::Writing(_))));
+  let toml = text(&home.join(".config/console/palette.toml"))?;
+  assert!(!toml.contains("0x110b12"));
+  remove_stage(&stage)?;
   Ok(())
 }

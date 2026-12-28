@@ -15,13 +15,13 @@
 
 use console_core_computer_concepts::Equality;
 use console_operating_system_palette::LocalPalette;
-use console_palette::spent;
+use console_palette::{spent, spent_with};
 use std::io::{self, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::process::ExitCode;
 
 use console_core_arguments::{Command, Operands, Presence, read};
-use console_core_color::palette::{Wearing, WearingError};
+use console_core_color::palette::{ThemeSettings, Wearing, WearingError};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -39,7 +39,7 @@ use console_login_pattern::Touch;
 use console_login_window::protocol::{
   Buffered, FromGreeter, REPLY_BYTES, Reader, ToGreeter, line_from_greeter, to_greeter,
 };
-use console_login_window::way_in::FELL;
+use console_login_window::way_in::{FELL, THEME};
 use console_operating_system::input::LocalInput;
 use console_operating_system::input::devices::{Devices, Ready};
 use console_program_contract::{Effect, Event, Exit};
@@ -86,12 +86,13 @@ console_core_failures::failure! {
 const COMMAND: Command = Command {
   name: "login-greeter",
   about: "the pattern screen the login window puts up before a desktop",
-  flags: &[FELL],
+  flags: &[FELL, THEME],
   operands: Operands::None,
 };
 
 struct Host<B> {
   palette: LocalPalette,
+  theme: Option<ThemeSettings>,
   input: LocalInput,
   clock: clock::LocalClock,
   bar: B,
@@ -110,12 +111,15 @@ fn main() -> ExitCode {
     }
   };
   let Ok(fell) = line.presence(FELL);
+  let Ok(written) = line.value(THEME);
+  let Ok(theme) = written.map(ThemeSettings::read).transpose();
 
   let Ok(opening) = main_opening(fell);
   use console_operating_system::Effect;
 
   let host = Host {
     palette: LocalPalette,
+    theme,
     input: LocalInput,
     clock: clock::LocalClock,
     bar: bar::LocalBar,
@@ -140,8 +144,15 @@ fn main_opening(fell: Presence) -> Result<Status, Never> {
   })
 }
 
-fn worn(palette: &mut LocalPalette) -> Result<(Wearing, showing::Wearing), WearingError> {
-  let spent = console_operating_system::Effect::run(spent(), palette)?;
+fn worn(
+  palette: &mut impl console_palette::Sources,
+  theme: Option<&ThemeSettings>,
+) -> Result<(Wearing, showing::Wearing), WearingError> {
+  let selected = match theme {
+    Some(settings) => console_operating_system::Effect::run(spent_with(settings), palette),
+    None => console_operating_system::Effect::run(spent(), palette),
+  };
+  let spent = selected?;
   let ring = Wearing::out_of(&spent)?;
   let bar = showing::Wearing::out_of(&spent)?;
 
@@ -153,7 +164,8 @@ fn run<B: bar::GreeterBar>(
   opening: &Status,
 ) -> impl console_operating_system::Effect<(), GreeterError, Host<B>> {
   move |host: &mut Host<B>| {
-    let (ring, bar) = worn(&mut host.palette).map_err(GreeterError::Palette)?;
+    let (ring, bar) =
+      worn(&mut host.palette, host.theme.as_ref()).map_err(GreeterError::Palette)?;
     let worn = Worn {
       ring: &ring,
       bar: &bar,
@@ -480,4 +492,57 @@ fn draw(
     drawing: shown,
     bar,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_color::palette::Appearance;
+  use console_palette::{Installation, Sources};
+
+  struct GreeterAccount;
+
+  impl Sources for GreeterAccount {
+    fn installed(&mut self, _: Installation) -> Result<Option<String>, WearingError> {
+      Ok(Some(
+        include_str!("../../../../files/usr/local/lib/console/palette.sh").to_owned(),
+      ))
+    }
+
+    fn configured(&mut self) -> Result<Option<ThemeSettings>, Never> {
+      Ok(None)
+    }
+
+    fn save(&mut self, _: &ThemeSettings) -> io::Result<()> {
+      Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    fn desktop(&mut self) -> Result<Appearance, Never> {
+      Ok(Appearance::default())
+    }
+  }
+
+  #[test]
+  fn the_login_ring_and_bar_use_the_persons_theme_and_overrides()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(saved) = ThemeSettings::read("Forest\npink=123456\n");
+    let Ok(serialized) = saved.serialize();
+    let words = [
+      THEME.spelling.to_owned(),
+      serialized,
+      FELL.spelling.to_owned(),
+    ];
+    let line = read(&COMMAND, &words).map_err(|_| "invalid greeter arguments")?;
+    let Ok(written) = line.value(THEME);
+    let Ok(theme) = written.map(ThemeSettings::read).transpose();
+    let (ring, bar) = worn(&mut GreeterAccount, theme.as_ref())?;
+    let (default, _) = worn(&mut GreeterAccount, None)?;
+    let expected = console_palette::bundled_with(&saved)?;
+    assert_ne!(ring.night, default.night);
+    let expected_ring = Wearing::out_of(&expected)?;
+    assert_eq!(ring, expected_ring);
+    assert_eq!(bar.night, ring.night);
+    assert_eq!(bar.pink, ring.pink);
+    Ok(())
+  }
 }

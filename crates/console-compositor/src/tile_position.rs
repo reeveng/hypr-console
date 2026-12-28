@@ -155,18 +155,23 @@ impl Snapshot {
     Ok(anchor.map(|(_, tile)| tile))
   }
 
+  #[doc = "Leave the stack before crossing into a neighboring column."]
   fn shift(
     &self,
     moving: &Tile,
     column: TileColumn,
     neighbor: Option<&Tile>,
   ) -> Result<Option<Motion>, Never> {
-    match (column, neighbor) {
-      (TileColumn::Left, Some(_)) => Ok(Some(Motion::Swap(RequestedDirection::Left))),
-      (TileColumn::Right, Some(_)) => Ok(Some(Motion::Swap(RequestedDirection::Right))),
-      (TileColumn::Left, None) => self.split_stack(moving, RequestedDirection::Left),
-      (TileColumn::Right, None) => self.split_stack(moving, RequestedDirection::Right),
-    }
+    let side = match column {
+      TileColumn::Left => RequestedDirection::Left,
+      TileColumn::Right => RequestedDirection::Right,
+    };
+    let Ok(split) = self.split_stack(moving, side);
+
+    Ok(match split {
+      Some(motion) => Some(motion),
+      None => neighbor.map(|_| Motion::Swap(side)),
+    })
   }
 
   fn split_stack(
@@ -574,11 +579,42 @@ mod tests {
   }
 
   #[test]
+  fn a_stacked_tile_splits_beside_its_own_column_in_either_direction()
+  -> Result<(), serde_json::Error> {
+    let snapshot = decoded(br#"
+      {"address":"moving"}
+      [{"id":2,"tiledLayout":"dwindle"}]
+      [
+        {"address":"left","workspace":{"id":2},"at":[0,0],"size":[20,40],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"top","workspace":{"id":2},"at":[20,0],"size":[20,20],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"moving","workspace":{"id":2},"at":[20,20],"size":[20,20],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
+        {"address":"right","workspace":{"id":2},"at":[40,0],"size":[20,40],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]}
+      ]"#)?;
+
+    for (column, expected) in [
+      (TileColumn::Left, RequestedDirection::Left),
+      (TileColumn::Right, RequestedDirection::Right),
+    ] {
+      let Ok(plan) = snapshot.plan(Placement {
+        column,
+        edge: TileEdge::Beside,
+      });
+      assert!(matches!(plan, Some(Move {
+        workspace: 2,
+        motion: Motion::Insert(Insertion { anchor, side, .. }), ..
+      }) if (anchor.as_str(), side) == ("top", expected)));
+    }
+
+    Ok(())
+  }
+
+  #[test]
   fn an_outer_tile_stops_at_the_workspace_edge() -> Result<(), serde_json::Error> {
     let snapshot = decoded(br#"
       {"address":"0x1"}
       [{"id":2,"tiledLayout":"dwindle"}]
       [
+        {"address":"other","workspace":{"id":1},"at":[-20,0],"size":[20,20],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
         {"address":"0x1","workspace":{"id":2},"at":[0,0],"size":[20,20],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
         {"address":"0x2","workspace":{"id":2},"at":[20,0],"size":[40,20],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},
         {"address":"0x3","workspace":{"id":2},"at":[20,20],"size":[40,20],"mapped":true,"hidden":false,"floating":false,"fullscreen":0,"grouped":[]},

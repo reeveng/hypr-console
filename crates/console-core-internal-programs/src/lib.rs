@@ -332,6 +332,12 @@ pub const SELECT_SCREENSHOT_AREA: Flag = Flag {
   about: "open the screenshot area selector in Control Center",
 };
 
+pub const WALLPAPER_CONFIGURED: Flag = Flag {
+  spelling: "--configured",
+  takes: Takes::None,
+  about: "render only bundled pictures used by the saved wallpaper selection",
+};
+
 pub const WALLPAPER_TAKE: Flag = Flag {
   spelling: "--take",
   takes: Takes::None,

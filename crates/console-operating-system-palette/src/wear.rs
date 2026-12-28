@@ -5,6 +5,10 @@
 //! files were the Blossom spend until something wrote the worn colors into
 //! them. `palette.sh` stays the Blossom base: rewriting it would make Slate
 //! desaturate twice.
+//!
+//! Session changes write each user import independently. Only installation
+//! writes system files. The login window shares the bounded, no-symlink
+//! settings read for the desktop account.
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -25,7 +29,6 @@ use crate::terminal::Terminal;
 
 #[derive(Debug)]
 pub enum ThemeSourceError {
-  Tree(console_repository::NotFound),
   Unparsed(toml::de::Error),
   Color(Short),
   Theme(WearingError),
@@ -35,7 +38,6 @@ pub enum ThemeSourceError {
 impl std::fmt::Display for ThemeSourceError {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      ThemeSourceError::Tree(fault) => write!(to, "{fault}"),
       ThemeSourceError::Unparsed(fault) => {
         write!(to, "theme/palette.toml does not parse: {fault}")
       }
@@ -52,7 +54,6 @@ pub enum WearError {
   Undeclared(PathBuf, std::io::Error),
   Read(PathBuf, std::io::Error),
   NoRegion(PathBuf),
-  Holding(PathBuf, std::io::Error),
   Writing(console_core_atomic_writes::Unwritten),
 }
 
@@ -70,7 +71,6 @@ impl std::fmt::Display for WearError {
         region::BEGIN,
         region::END
       ),
-      WearError::Holding(at, inner) => write!(to, "{} could not be made: {inner}", at.display()),
       WearError::Writing(inner) => write!(to, "{inner}"),
     }
   }
@@ -96,17 +96,23 @@ pub fn here() -> Result<(), WearError> {
     Ok(None) => return Err(WearError::Source(ThemeSourceError::Home)),
   };
 
-  onto(&home, Path::new("/"))
+  let worn = for_target(&home, spend::Target::Session)?;
+  apply(worn)
 }
 
 pub fn onto(home: &Path, system: &Path) -> Result<(), WearError> {
   let worn = files(home, system)?;
+  apply(worn)
+}
+
+fn apply(worn: Vec<Written>) -> Result<(), WearError> {
+  let mut result = Ok(());
 
   for written in worn {
-    write_one(&written)?;
+    result = result.and(write_one(&written));
   }
 
-  Ok(())
+  result
 }
 
 pub fn expected(
@@ -127,14 +133,17 @@ pub fn expected(
 }
 
 pub fn files(home: &Path, system: &Path) -> Result<Vec<Written>, WearError> {
-  let tree = tree()?;
-  let settings = settings_in(home)?;
-  let (palette, terminal) = worn_palette(&tree, &settings)?;
-  spend::outputs(home, spend::Target::Installed(system), &palette, &terminal)
-    .map_err(WearError::from)
+  for_target(home, spend::Target::Installed(system))
 }
 
-fn settings_in(home: &Path) -> Result<ThemeSettings, WearError> {
+fn for_target(home: &Path, target: spend::Target<'_>) -> Result<Vec<Written>, WearError> {
+  let Ok(tree) = tree();
+  let Ok(settings) = settings_in(home);
+  let (palette, terminal) = worn_palette(&tree, &settings)?;
+  spend::outputs(home, target, &palette, &terminal).map_err(WearError::from)
+}
+
+pub fn settings_in(home: &Path) -> Result<ThemeSettings, Never> {
   let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
   let at = ours.join("color-theme");
   let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
@@ -153,21 +162,16 @@ fn settings_in(home: &Path) -> Result<ThemeSettings, WearError> {
   }
 }
 
-fn tree() -> Result<PathBuf, WearError> {
-  match console_repository::LocalFiles::run(console_repository::root()) {
-    Ok(root) => Ok(root),
-    Err(_outside) => {
-      let installed = PathBuf::from(console_repository::DEVICE_ROOT);
-      let declared = installed.join("theme/palette.toml");
-
-      match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&declared)) {
-        Ok(_) => Ok(installed),
-        Err(_missing) => Err(WearError::Source(ThemeSourceError::Tree(
-          console_repository::NotFound::Outside(installed),
-        ))),
+fn tree() -> Result<PathBuf, Never> {
+  Ok(
+    match console_repository::LocalFiles::run(console_repository::root()) {
+      Ok(root) => root,
+      Err(_outside) => {
+        let Ok(installed) = LocalFiles::run(console_repository::installed_root());
+        installed.to_path_buf()
       }
-    }
-  }
+    },
+  )
 }
 
 fn worn_palette(tree: &Path, settings: &ThemeSettings) -> Result<(Palette, Terminal), WearError> {
@@ -228,7 +232,11 @@ fn write_one(written: &Written) -> Result<(), WearError> {
     }
   };
 
-  settle_write(&written.path, &body)
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    &written.path,
+    body.as_bytes(),
+  ))
+  .map_err(WearError::Writing)
 }
 
 fn read_existing(path: &Path) -> Result<Option<String>, WearError> {
@@ -264,85 +272,6 @@ fn region_body(written: &Written) -> Result<Option<String>, WearError> {
   }
 }
 
-fn settle_write(path: &Path, body: &str) -> Result<(), WearError> {
-  match write_file(path, body) {
-    Ok(()) => Ok(()),
-    Err(WearError::Writing(fault)) => permit_denied(fault),
-    Err(fault) => Err(fault),
-  }
-}
-
-fn permit_denied(fault: console_core_atomic_writes::Unwritten) -> Result<(), WearError> {
-  let Ok(denied) = fault_denied(&fault);
-
-  match denied {
-    Denied::Yes => Ok(()),
-    Denied::No => Err(WearError::Writing(fault)),
-  }
-}
-
-enum Denied {
-  Yes,
-  No,
-}
-
-impl From<bool> for Denied {
-  fn from(denied: bool) -> Self {
-    match denied {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
-}
-
-fn fault_denied(unwritten: &console_core_atomic_writes::Unwritten) -> Result<Denied, Never> {
-  let kind = match unwritten {
-    console_core_atomic_writes::Unwritten::Making(_, cause)
-    | console_core_atomic_writes::Unwritten::Filling(_, cause)
-    | console_core_atomic_writes::Unwritten::Settling(_, cause)
-    | console_core_atomic_writes::Unwritten::Moving(_, cause)
-    | console_core_atomic_writes::Unwritten::Keeping(_, cause)
-    | console_core_atomic_writes::Unwritten::Naming(_, cause) => Some(cause.kind()),
-    console_core_atomic_writes::Unwritten::Cleaning(_, _, cause) => Some(cause.kind()),
-  };
-
-  denied_kind(kind)
-}
-
-fn denied_kind(kind: Option<ErrorKind>) -> Result<Denied, Never> {
-  Ok(match kind {
-    Some(found) => match found.cmp(&ErrorKind::PermissionDenied) {
-      std::cmp::Ordering::Equal => Denied::Yes,
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Denied::No,
-    },
-    None => Denied::No,
-  })
-}
-
-fn write_file(path: &Path, body: &str) -> Result<(), WearError> {
-  match path.parent() {
-    Some(holding) => prepare_holding(holding)?,
-    None => {}
-  }
-
-  LocalFiles::run(console_core_atomic_writes::whole(path, body.as_bytes()))
-    .map_err(WearError::Writing)
-}
-
-fn prepare_holding(holding: &Path) -> Result<(), WearError> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    holding,
-  )) {
-    Ok(()) => Ok(()),
-    Err(fault) => match fault.kind().cmp(&ErrorKind::PermissionDenied) {
-      std::cmp::Ordering::Equal => Ok(()),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-        Err(WearError::Holding(holding.to_path_buf(), fault))
-      }
-    },
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -351,7 +280,7 @@ mod tests {
 
   #[test]
   fn forest_night_is_not_blossom_night() -> Result<(), Box<dyn Error>> {
-    let tree = tree()?;
+    let Ok(tree) = tree();
     let mut settings = ThemeSettings::default();
     settings.base = Theme::Forest;
     let (palette, _) = worn_palette(&tree, &settings)?;

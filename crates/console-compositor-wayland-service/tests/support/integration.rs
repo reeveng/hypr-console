@@ -365,9 +365,14 @@ fn check_column_moves(server: &Server, desktop: &mut ConsoleClient) -> Result<()
     ("second", 400, 240, 400, 240),
     ("third", 400, 0, 400, 240),
   ];
+  let beside = [
+    ("first", 0, 0, 400, 480),
+    ("second", 600, 0, 200, 480),
+    ("third", 400, 0, 200, 480),
+  ];
   let swapped = [
-    ("first", 400, 0, 400, 240),
-    ("second", 400, 240, 400, 240),
+    ("first", 400, 0, 200, 480),
+    ("second", 600, 0, 200, 480),
     ("third", 0, 0, 400, 480),
   ];
 
@@ -375,8 +380,11 @@ fn check_column_moves(server: &Server, desktop: &mut ConsoleClient) -> Result<()
     (right, separated),
     (right, separated),
     (above, stacked),
+    (left, beside),
     (left, swapped),
     (left, swapped),
+    (right, beside),
+    (right, separated),
   ] {
     let outcome = Action::Tile(change).dispatch().run(desktop)?;
 

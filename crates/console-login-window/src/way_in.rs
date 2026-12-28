@@ -21,6 +21,12 @@ pub enum Autologin {
   No,
 }
 
+pub const THEME: Flag = Flag {
+  spelling: "--theme",
+  takes: Takes::Value("SETTINGS"),
+  about: "use the desktop account's color settings for the login screen",
+};
+
 pub const FELL: Flag = Flag {
   spelling: "--fell",
   takes: Takes::None,

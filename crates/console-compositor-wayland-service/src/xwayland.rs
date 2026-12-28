@@ -468,6 +468,7 @@ fn initialize_dispatch_clients(
   turn: &console_core_state_machine::SingleTransition<State, Work>,
 ) -> io::Result<Option<u16>> {
   let _requests = display.dispatch_clients(desktop)?;
+  let Ok(()) = desktop.colors.finish_information();
   display.flush_clients()?;
 
   Ok(match turn.effect {

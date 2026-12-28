@@ -103,9 +103,23 @@ pub(crate) struct Outputs {
   hdr: BTreeSet<OutputId>,
   watchers: Vec<(OutputId, WpColorManagementOutputV1)>,
   preferences: Vec<(ObjectId, WpColorManagementSurfaceFeedbackV1, Encoding)>,
+  pending_done: Vec<WpImageDescriptionInfoV1>,
 }
 
 impl Outputs {
+  #[doc = "The backend installs object data after the creation handler returns."]
+  #[doc = "Wait until dispatch finishes before sending done, which destroys the object."]
+  pub(crate) fn finish_information(&mut self) -> Result<(), Never> {
+    for info in self.pending_done.drain(..) {
+      match Presence::from(info.is_alive()) {
+        Presence::Present => info.done(),
+        Presence::Absent => {}
+      }
+    }
+
+    Ok(())
+  }
+
   fn encoding(&self, id: OutputId) -> Result<Encoding, Never> {
     Ok(match Presence::from(self.hdr.contains(&id)) {
       Presence::Present => Encoding::Pq,
@@ -148,6 +162,7 @@ impl Desktop {
   }
 
   pub(crate) fn refresh_colors(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.colors.finish_information();
     self.colors.watchers.retain(|(_, wire)| wire.is_alive());
     let mut preferences = std::mem::take(&mut self.colors.preferences);
     preferences.retain_mut(|(surface, wire, earlier)| {
@@ -513,7 +528,7 @@ impl HandleRequest<WpImageDescriptionCreatorParamsV1, Mutex<Parameters>> for Des
 
 impl HandleRequest<WpImageDescriptionV1, Description> for Desktop {
   fn request(
-    _: &mut Self,
+    desktop: &mut Self,
     wire: &WpImageDescriptionV1,
     request: wp_image_description_v1::Request,
     description: &Description,
@@ -533,7 +548,7 @@ impl HandleRequest<WpImageDescriptionV1, Description> for Desktop {
 
           let Ok(()) = Self::request_for_reported(color, &info);
 
-          info.done();
+          desktop.colors.pending_done.push(info);
         }
         Description::Created(_) => wire.post_error(
           wp_image_description_v1::Error::NoInformation,

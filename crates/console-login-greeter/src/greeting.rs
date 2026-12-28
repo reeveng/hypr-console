@@ -18,7 +18,7 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_input_event_devices::presses::ButtonPress;
-use console_login_pattern::{Clicked, Direction, Pattern, Target, Touch};
+use console_login_pattern::{Clicked, Direction, LOGIN_SIZE, Pattern, Target, Touch};
 use console_login_window::protocol::{FromGreeter, ToGreeter};
 use console_program_contract::{Effect, Event, Exit};
 use console_status_bar::lock_screen::{LockScreenBar, LockScreenBarEffect, LockScreenBarEvent};
@@ -81,7 +81,7 @@ impl GreeterState {
 }
 
 pub const FINGERPRINT_SIZE: Size<u32> = Size {
-  width: 300,
+  width: LOGIN_SIZE.width,
   height: 54,
 };
 

@@ -35,7 +35,7 @@ use crate::protocol::ToGreeter;
 
 pub const FILE_NAME: &str = "login-pattern";
 
-pub const NOT_THE_PATTERN: &str = "that is not the pattern";
+pub const NOT_THE_PATTERN: &str = "Incorrect pattern";
 
 const YESCRYPT: &CStr = c"$y$";
 

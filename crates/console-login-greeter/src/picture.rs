@@ -56,7 +56,7 @@ const MAX_FRAME_BYTES: u64 = 512 * 1024 * 1024;
 
 const ABOVE: i32 = -12;
 
-const LOGGING_IN: &str = "Login";
+const LOGGING_IN: &str = "Sign in";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Cursor {
@@ -427,12 +427,7 @@ fn ring(
   canvas: Size<u32>,
   looks: Looks<'_>,
 ) -> Result<Vec<Shape>, Never> {
-  let Looks {
-    button,
-    focus,
-    fingerprint,
-  } = looks;
-  let at = match focus {
+  let at = match looks.focus {
     RingFocus::Pattern(target) => Some(target),
     RingFocus::Bar | RingFocus::Fingerprint => None,
   };
@@ -447,7 +442,46 @@ fn ring(
 
   let Ok(()) = trace_pattern(greeting, &placed, wearing, &mut shapes);
 
-  let walked: BTreeSet<u32> = greeting.pattern.path.iter().copied().collect();
+  let Ok(()) = draw_dots(&greeting.pattern.path, at, &placed, wearing, &mut shapes);
+  let Ok(on) = cursor(at, Target::Login);
+  let Ok(tall) = placed.length(WORDS);
+  let font = Font {
+    family: FONT.to_string(),
+    height: tall,
+  };
+  let Ok(login) = action(&placed, wearing, &font, Action::Submit(looks.button), on);
+  shapes.extend(login);
+  let Ok(()) = draw_fingerprint(looks, &placed, wearing, &font, &mut shapes);
+  let Ok(message) = message(greeting);
+
+  match message {
+    Some(text) => {
+      let Ok(above) = placed.point(Point {
+        x: LOGIN.x,
+        y: ABOVE,
+      });
+      let Ok(wide) = whole_u32(f64::from(canvas.width) * FILLS);
+      let run = Run {
+        said: text,
+        weight: Weight::Plain,
+        width: wide,
+      };
+      let Ok(()) = draw_message(run, above, &font, wearing, &mut shapes);
+    }
+    None => {}
+  }
+
+  Ok(shapes)
+}
+
+fn draw_dots(
+  path: &[u32],
+  at: Option<Target>,
+  placed: &Placed,
+  wearing: &Wearing,
+  shapes: &mut Vec<Shape>,
+) -> Result<(), Never> {
+  let walked: BTreeSet<u32> = path.iter().copied().collect();
 
   for (number, dot) in (0..).zip(DOTS.iter()) {
     let fill = match DotFill::from(walked.contains(&number)) {
@@ -455,7 +489,7 @@ fn ring(
       DotFill::Bare => wearing.panel,
     };
     let Ok(on) = cursor(at, Target::Dot(number));
-    let Ok(edge) = edge(on, wearing, &placed);
+    let Ok(edge) = edge(on, wearing, placed);
     let Ok(corner) = placed.corner(dot.centre, dot.size);
     let Ok(size) = placed.size(dot.size);
 
@@ -468,98 +502,93 @@ fn ring(
     }));
   }
 
-  let Ok(on) = cursor(at, Target::Login);
-  let Ok(tall) = placed.length(WORDS);
-  let font = Font {
-    family: FONT.to_string(),
-    height: tall,
-  };
-  let Ok(login) = action(&placed, wearing, &font, (LOGIN, LOGIN_SIZE), button, on);
-  shapes.extend(login);
+  Ok(())
+}
 
-  let fingerprint_label = match fingerprint {
+fn fingerprint_label(fingerprint: Fingerprint) -> Result<Option<&'static str>, Never> {
+  Ok(match fingerprint {
     Fingerprint::Hidden => None,
-    Fingerprint::Available => Some("Use fingerprint"),
-    Fingerprint::Scanning => Some("Touch the fingerprint reader"),
-    Fingerprint::Retry => Some("Try fingerprint again"),
+    Fingerprint::Available => Some("Fingerprint"),
+    Fingerprint::Scanning => Some("Scan finger"),
+    Fingerprint::Retry => Some("Retry scan"),
+  })
+}
+
+fn draw_fingerprint(
+  looks: Looks<'_>,
+  placed: &Placed,
+  wearing: &Wearing,
+  font: &Font,
+  shapes: &mut Vec<Shape>,
+) -> Result<(), Never> {
+  let Ok(available) = fingerprint_label(looks.fingerprint);
+  let label = match available {
+    Some(text) => text,
+    None => return Ok(()),
   };
+  let on = match looks.focus {
+    RingFocus::Fingerprint => Cursor::On,
+    RingFocus::Bar | RingFocus::Pattern(_) => Cursor::Off,
+  };
+  let Ok(button) = action(placed, wearing, font, Action::Fingerprint(label), on);
+  shapes.extend(button);
+  Ok(())
+}
 
-  match fingerprint_label {
-    Some(label) => {
-      let on_2 = match focus {
-        RingFocus::Fingerprint => Cursor::On,
-        RingFocus::Bar | RingFocus::Pattern(_) => Cursor::Off,
-      };
-      let Ok(fingerprint_2) = action(
-        &placed,
-        wearing,
-        &font,
-        (FINGERPRINT_BUTTON, FINGERPRINT_SIZE),
-        label,
-        on_2,
-      );
-      shapes.extend(fingerprint_2);
-    }
-    ::core::option::Option::None => {}
+fn draw_message(
+  run: Run<'_>,
+  above: Point<i32>,
+  font: &Font,
+  wearing: &Wearing,
+  shapes: &mut Vec<Shape>,
+) -> Result<(), Never> {
+  let Ok(lines) = wrapped(run, font);
+  let mut bottom = above.y;
+
+  for line in lines.into_iter().rev() {
+    let Ok(ink) = measure_text(Run { said: &line, ..run }, font);
+    let Ok(tall) = fitted::<u32, i32>(ink.height);
+    let Ok(half_wide) = fitted::<u32, i32>(ink.width.within_limits_divide(2));
+
+    bottom = bottom.within_limits_subtract(tall);
+    shapes.push(Shape::Text(Text {
+      at: Point {
+        x: above.x.within_limits_subtract(half_wide),
+        y: bottom,
+      },
+      width: run.width,
+      said: line,
+      weight: run.weight,
+      font: font.clone(),
+      ink: wearing.soft,
+    }));
   }
 
-  let Ok(message) = message(&greeting.status);
+  Ok(())
+}
 
-  match message {
-    Some(message_2) => {
-      let Ok(half) = fitted::<u32, i32>(ROOM.width.within_limits_divide(2));
-      let Ok(above) = placed.point(Point { x: half, y: ABOVE });
-      let Ok(wide) = whole_u32(f64::from(canvas.width) * FILLS);
-      let Ok(lines) = wrapped(
-        Run {
-          said: &message_2,
-          weight: Weight::Plain,
-          width: wide,
-        },
-        &font,
-      );
-      let mut bottom = above.y;
-
-      for line in lines.iter().rev() {
-        let Ok(ink) = measure_text(
-          Run {
-            said: line,
-            weight: Weight::Plain,
-            width: wide,
-          },
-          &font,
-        );
-        let Ok(tall_2) = fitted::<u32, i32>(ink.height);
-        let Ok(half_wide) = fitted::<u32, i32>(ink.width.within_limits_divide(2));
-
-        bottom = bottom.within_limits_subtract(tall_2);
-        shapes.push(Shape::Text(Text {
-          at: Point {
-            x: above.x.within_limits_subtract(half_wide),
-            y: bottom,
-          },
-          width: wide,
-          said: line.clone(),
-          weight: Weight::Plain,
-          font: font.clone(),
-          ink: wearing.soft,
-        }));
-      }
-    }
-    None => {}
-  }
-
-  Ok(shapes)
+enum Action<'a> {
+  Submit(&'a str),
+  Fingerprint(&'a str),
 }
 
 fn action(
   placed: &Placed,
   wearing: &Wearing,
   font: &Font,
-  (centre, size): (Point<i32>, Size<u32>),
-  label: &str,
+  action: Action<'_>,
   on: Cursor,
 ) -> Result<[Shape; 2], Never> {
+  let (label, centre, size, fill, ink) = match action {
+    Action::Submit(label) => (label, LOGIN, LOGIN_SIZE, wearing.pink, wearing.night),
+    Action::Fingerprint(label) => (
+      label,
+      FINGERPRINT_BUTTON,
+      FINGERPRINT_SIZE,
+      wearing.panel,
+      wearing.text,
+    ),
+  };
   let Ok(edge) = edge(on, wearing, placed);
   let Ok(corner) = placed.corner(centre, size);
   let Ok(size_2) = placed.size(size);
@@ -579,7 +608,7 @@ fn action(
       at: corner,
       size: size_2,
       round: Round(size_2.height.within_limits_divide(2)),
-      fill: wearing.pink,
+      fill,
       edge,
     }),
     Shape::Text(Text {
@@ -588,7 +617,7 @@ fn action(
       said: label.to_owned(),
       weight: Weight::Bold,
       font: font.clone(),
-      ink: wearing.night,
+      ink,
     }),
   ])
 }
@@ -617,13 +646,13 @@ fn edge(on: Cursor, wearing: &Wearing, placed: &Placed) -> Result<Edge, Never> {
   })
 }
 
-fn message(status: &Status) -> Result<Option<String>, Never> {
-  Ok(match status {
-    Status::Waiting => None,
-    Status::Fell => Some("The desktop stopped. Draw your pattern to start it again.".to_string()),
-    Status::Checking => Some("Checking...".to_string()),
-    Status::Failed(why) => Some(format!("That did not work: {why}.")),
-    Status::Message(text) => Some(text.clone()),
+fn message(greeting: &Greeting) -> Result<Option<&str>, Never> {
+  Ok(match (&greeting.status, greeting.pattern.path.as_slice()) {
+    (Status::Waiting, _) | (Status::Fell | Status::Failed(_), [_, ..]) => None,
+    (Status::Fell, []) => Some("Desktop stopped. Sign in again."),
+    (Status::Checking, _) => Some("Checking…"),
+    (Status::Failed(why), []) => Some(why),
+    (Status::Message(text), _) => Some(text),
   })
 }
 
@@ -731,6 +760,71 @@ mod tests {
     );
 
     Ok(i64::from(text.at.x).within_limits_add(i64::from(ink.width).div_euclid(2)))
+  }
+
+  #[test]
+  fn fingerprint_actions_fit_on_one_line_below_sign_in() -> Result<(), &'static str> {
+    let Ok(palette) = flat_palette();
+    let Ok(pattern) = Pattern::new();
+    let Ok(mut state) = standing(Greeting {
+      pattern,
+      status: Status::Waiting,
+    });
+
+    for (width, height) in [(800, 480), (1280, 800), (2560, 1600)] {
+      let canvas = Size { width, height };
+
+      for fingerprint in [
+        Fingerprint::Available,
+        Fingerprint::Scanning,
+        Fingerprint::Retry,
+      ] {
+        state.fingerprint = fingerprint;
+        let Ok(shapes) = under_the_bar(&state, &palette, canvas, LOGGING_IN);
+        let Ok(panels) = console_core_shapes::panels(&shapes);
+        let Ok(texts) = console_core_shapes::texts(&shapes);
+        let (submit, scan, sign_in, label) = match (panels.as_slice(), texts.as_slice()) {
+          ([.., submit, scan], [sign_in, label]) => (submit, scan, sign_in, label),
+          _ => return Err("expected two labelled actions"),
+        };
+
+        assert_eq!(submit.at.x, scan.at.x);
+        assert_eq!(submit.size.width, scan.size.width);
+        assert!(scan.at.y > submit.at.y);
+        assert!(submit.at.y.abs_diff(scan.at.y) > submit.size.height);
+
+        for (text, panel) in [(sign_in, submit), (label, scan)] {
+          let run = Run {
+            said: &text.said,
+            weight: text.weight,
+            width: text.width,
+          };
+          let Ok(lines) = wrapped(run, &text.font);
+          assert_eq!(lines.len(), 1, "wrapped {:?}", text.said);
+          let Ok(size) = measure_text(run, &text.font);
+          assert!(size.height < panel.size.height);
+          assert!(size.width < panel.size.width);
+        }
+      }
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn drawing_again_hides_old_feedback_but_keeps_setup_instructions() {
+    let Ok(pattern) = Pattern::new();
+    let mut greeting = Greeting {
+      pattern,
+      status: Status::Failed("Incorrect pattern".to_owned()),
+    };
+    assert_eq!(message(&greeting), Ok(Some("Incorrect pattern")));
+    greeting.pattern.path.push(0);
+    assert_eq!(message(&greeting), Ok(None));
+    greeting.status = Status::Fell;
+    assert_eq!(message(&greeting), Ok(None));
+    greeting.status = Status::Message("Draw it again".to_owned());
+    assert_eq!(message(&greeting), Ok(Some("Draw it again")));
   }
 
   #[test]

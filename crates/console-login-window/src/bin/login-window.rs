@@ -45,11 +45,14 @@
 //!
 //! The login window sends only parsed colors to the greeter worker. The greeter
 //! keeps its own HOME and needs no access to the desktop account's files.
+//!
+//! PAM may omit LANG. Keep the system language in that case so shells can
+//! measure a Unicode prompt in columns and redraw input in the right place.
 
 use console_core_iteration::reject::*;
 use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_descriptors::{IoCondition, classify_io};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -483,10 +486,25 @@ fn opened(
 
 fn prepared(command: &mut Command, session: &Session, person: &Person) -> Result<(), Never> {
   let Ok(pairs) = console_login_session::LocalPam::run(session.environment());
+  let Ok(language) = LocalPlaces.variable_text("LANG");
+  let Ok(()) = session_environment(command, language.as_deref(), pairs);
+  command.current_dir(&person.home);
 
-  command.env_clear();
+  Ok(())
+}
 
-  for pair in pairs {
+fn session_environment(
+  command: &mut Command,
+  language: Option<&str>,
+  pairs: Vec<OsString>,
+) -> Result<(), Never> {
+  let default_language = match language {
+    None | Some("" | "C" | "POSIX") => "C.UTF-8",
+    Some(configured) => configured,
+  };
+  command.env_clear().env("LANG", default_language);
+
+  for pair in pairs.into_iter().reject(|pair| pair == "LANG=") {
     let mut parts = pair.as_bytes().splitn(2, |byte| *byte == b'=');
 
     match (parts.next(), parts.next()) {
@@ -496,8 +514,6 @@ fn prepared(command: &mut Command, session: &Session, person: &Person) -> Result
       (None, _) | (_, None) => {}
     }
   }
-
-  command.current_dir(&person.home);
 
   Ok(())
 }
@@ -961,6 +977,29 @@ fn send(writing: &mut impl Write, message: &ToGreeter) -> Result<(), Never> {
 mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
+
+  #[test]
+  fn session_language_defaults_to_utf8_and_respects_pam() {
+    for (system, pam, expected) in [
+      (None, None, "C.UTF-8"),
+      (Some("C"), None, "C.UTF-8"),
+      (Some("POSIX"), Some("LANG="), "C.UTF-8"),
+      (Some(""), None, "C.UTF-8"),
+      (Some("en_US.UTF-8"), None, "en_US.UTF-8"),
+      (Some("en_US.UTF-8"), Some("LANG=nl_BE.UTF-8"), "nl_BE.UTF-8"),
+    ] {
+      let Ok(mut command) = console_core_external_programs::Program::Sh.command();
+      command.env("UNRELATED", "discard");
+      let pairs = pam.into_iter().map(OsString::from).collect();
+      let Ok(()) = session_environment(&mut command, system, pairs);
+
+      assert!(
+        command
+          .get_envs()
+          .eq([(OsStr::new("LANG"), Some(OsStr::new(expected)))])
+      );
+    }
+  }
 
   #[derive(Default)]
   struct SessionPoll {

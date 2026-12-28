@@ -67,6 +67,15 @@ enum FingerprintFeedback {
   Retry,
 }
 
+impl FingerprintFeedback {
+  fn label(&self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Scan => "Scan finger",
+      Self::Retry => "Retry scan",
+    })
+  }
+}
+
 pub struct Unlock {
   state: attempts::State,
   preferred: Option<Method>,
@@ -504,10 +513,7 @@ impl Unlock {
     match self.state.method {
       Method::Pattern => {}
       Method::Fingerprint => {
-        let label = match self.fingerprint_feedback {
-          FingerprintFeedback::Retry => "Try fingerprint again",
-          FingerprintFeedback::Scan => "Touch the fingerprint reader",
-        };
+        let Ok(label) = self.fingerprint_feedback.label();
         buttons.push(Button {
           bounds: controls::FINGERPRINT,
           label,

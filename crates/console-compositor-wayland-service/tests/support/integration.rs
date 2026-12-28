@@ -805,17 +805,49 @@ fn exact_window_rule_and_typed_launch_reach_the_matching_window() -> Result<()> 
   server.stop()
 }
 
+use console_operating_system::wayland::client::protocol::wl_output::WlOutput;
 use console_operating_system::wayland::protocols::wp::color_management::v1::client::{
+  wp_color_management_output_v1::WpColorManagementOutputV1,
   wp_color_management_surface_v1::WpColorManagementSurfaceV1,
   wp_color_manager_v1::{Primaries, RenderIntent, TransferFunction, WpColorManagerV1},
   wp_image_description_creator_params_v1::WpImageDescriptionCreatorParamsV1,
+  wp_image_description_info_v1::WpImageDescriptionInfoV1,
   wp_image_description_v1::WpImageDescriptionV1,
 };
 
 delegate_noop!(Events: ignore WpColorManagerV1);
+delegate_noop!(Events: ignore WpColorManagementOutputV1);
 delegate_noop!(Events: ignore WpColorManagementSurfaceV1);
 delegate_noop!(Events: ignore WpImageDescriptionV1);
+delegate_noop!(Events: ignore WpImageDescriptionInfoV1);
 delegate_noop!(Events: ignore WpImageDescriptionCreatorParamsV1);
+
+fn output_description(app: &mut Client) -> Result<WpImageDescriptionV1> {
+  let queue = app.queue.handle();
+  let manager: WpColorManagerV1 = app.globals.bind(&queue, 1..=1, ())?;
+  let output: WlOutput = app.globals.bind(&queue, 4..=4, ())?;
+  let color = manager.get_output(&output, &queue, ());
+  let description = color.get_image_description(&queue, ());
+  app.roundtrip()?;
+  Ok(description)
+}
+
+#[test]
+fn output_color_queries_finish_and_leave_the_display_usable() -> Result<()> {
+  let mut server = Server::start()?;
+  let mut app = Client::connect(&server)?;
+  let description = output_description(&mut app)?;
+  let queue = app.queue.handle();
+  let first = description.get_information(&queue, ());
+  let second = description.get_information(&queue, ());
+  description.destroy();
+  app.wait_for(
+    |_| Ok(!first.is_alive() & !second.is_alive()),
+    "both color information objects should receive done",
+  )?;
+  app.roundtrip()?;
+  server.stop()
+}
 
 #[test]
 fn pq_clients_are_converted_on_sdr_and_can_return_to_srgb() -> Result<()> {

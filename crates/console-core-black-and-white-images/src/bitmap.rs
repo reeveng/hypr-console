@@ -1,8 +1,8 @@
 //! Pixels held one to a byte, with every question about a place outside them answered white.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 
 use console_core_facsimile_images::{Color, Decoder};
@@ -104,6 +104,14 @@ impl Bitmap {
 
   pub(crate) fn shift_to(&self, region: Point<u32>) -> Result<Point<i32>, DecodeError> {
     let held_x = i32::try_from(self.origin.x).map_err(|_| DecodeError::Overflow)?;
+    self.shift_to_with_held_x(region, held_x)
+  }
+
+  fn shift_to_with_held_x(
+    &self,
+    region: Point<u32>,
+    held_x: i32,
+  ) -> Result<Point<i32>, DecodeError> {
     let held_y = i32::try_from(self.origin.y).map_err(|_| DecodeError::Overflow)?;
     let region_x = i32::try_from(region.x).map_err(|_| DecodeError::Overflow)?;
     let region_y = i32::try_from(region.y).map_err(|_| DecodeError::Overflow)?;
@@ -217,12 +225,24 @@ impl Bitmap {
         Ok(row) => row,
         Err(_above) => continue,
       };
-      let Ok(row) = self.row_mut(target);
+      self.combine_for_source_y(operator, span, source, target)?;
+    }
 
-      match row {
-        Some(row_2) => span.blend(row_2, source, operator)?,
-        None => {}
-      }
+    Ok(())
+  }
+
+  fn combine_for_source_y(
+    &mut self,
+    operator: Operator,
+    span: Span,
+    source: &[u8],
+    target: u32,
+  ) -> Result<(), Never> {
+    let Ok(row) = self.row_mut(target);
+
+    match row {
+      Some(row_2) => span.blend(row_2, source, operator)?,
+      None => {}
     }
 
     Ok(())
@@ -243,7 +263,7 @@ impl Bitmap {
       let mut run: Option<(Color, u32)> = None;
 
       for pieces in row.chunks(chunk.max(1)) {
-        let continued = emit_chunk(decoder, run, pieces)?;
+        let Ok(continued) = emit_chunk(decoder, run, pieces);
 
         run = continued;
       }
@@ -253,7 +273,7 @@ impl Bitmap {
         None => {}
       }
 
-      decoder.next_line()?;
+      let Ok(()) = decoder.next_line();
     }
 
     Ok(())
@@ -273,10 +293,12 @@ fn emit_chunk(
   chunk: &[u8],
 ) -> Result<Option<(Color, u32)>, Never> {
   let Ok(full) = index(CHUNK);
-  let uniform = match chunk.first() {
-    Some(first) => chunk.len() == full && chunk.iter().all(|pixel| pixel == first),
-    None => false,
-  };
+  let uniform = chunk
+    .first()
+    .is_some_and(|first| match chunk.len().cmp(&full) {
+      core::cmp::Ordering::Equal => chunk.iter().all(|pixel| pixel == first),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => false,
+    });
 
   match (uniform, chunk.first(), run) {
     (true, Some(first), Some((color, count))) => {
@@ -285,7 +307,7 @@ fn emit_chunk(
       match Equality::from(this == color) {
         Equality::Equal => Ok(Some((color, count.within_limits_add(1)))),
         Equality::Unequal => {
-          decoder.push_pixel_chunk(color, count)?;
+          let Ok(()) = decoder.push_pixel_chunk(color, count);
 
           Ok(Some((this, 1)))
         }
@@ -305,7 +327,7 @@ fn emit_chunk(
       for pixel in chunk {
         let Ok(color) = color_of(*pixel);
 
-        decoder.push_pixel(color)?;
+        let Ok(()) = decoder.push_pixel(color);
       }
 
       Ok(None)

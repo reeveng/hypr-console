@@ -167,6 +167,7 @@ fn named_tier(name: &str) -> Result<Named, Never> {
     _ => Ok(
       name
         .strip_prefix("console-operating-system-linux")
+        .or_else(|| name.strip_prefix("console-operating-system-consoleos"))
         .map_or(Named::Other, |_| Named::Privileged),
     ),
   }

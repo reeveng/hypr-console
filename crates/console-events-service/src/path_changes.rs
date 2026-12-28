@@ -9,10 +9,10 @@ use std::sync::mpsc::TrySendError;
 use console_core_effect::{Cause, LiveClock};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_reconnect::Round;
-use console_operating_system_file_watching::FileInvalidation;
 use console_operating_system::file_changes::{TreeWatch, WatchControl, WatchRound};
 use console_operating_system::files::file_paths;
 use console_operating_system::latch::{Ready, wait};
+use console_operating_system_file_watching::FileInvalidation;
 use console_program_contract::{Change, EventGroup};
 
 use crate::serving::Publisher;
@@ -49,8 +49,7 @@ pub(crate) fn watch<Dependency: console_operating_system::latch::Wakeups>(
         },
       )
     });
-    let ended =
-      console_operating_system::Effect::run(watch, &mut tree).map_err(Cause::Fail)?;
+    let ended = console_operating_system::Effect::run(watch, &mut tree).map_err(Cause::Fail)?;
 
     match ended {
       WatchRound::Retry => Ok(Round::Another),

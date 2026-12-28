@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use core::ops::Range;
 use core::str;
 
@@ -294,6 +294,10 @@ pub fn parse<'input>(
 
   let Ok(at_end) = s.at_end();
 
+  parse_at_end(s, at_end)
+}
+
+fn parse_at_end(s: &mut Stream<'_>, at_end: crate::answers::End) -> Result<()> {
   match at_end {
     crate::End::Pending => {
       let Ok(gen_text_pos) = s.gen_text_pos();
@@ -436,15 +440,14 @@ fn parse_comment<'input>(
   let Ok(pos) = s.pos();
   let Ok(start) = console_core_number_conversion::fitted::<_, u64>(pos);
   let Ok(()) = s.advance(4);
-  let text = s.consume_chars(|s_2, c| {
-    Scan::from(
-      !(c == '-'
-        && (({
-          let Ok(explicit_value) = s_2.starts_with(b"-->");
-          explicit_value
-        }) == crate::PrefixMatch::Matches)),
-    )
-  })?;
+  let text = s.consume_until(b"-->")?;
+  let range = parse_range(s, start, text)?;
+  events.token(Token::Comment(text, range))?;
+
+  Ok(())
+}
+
+fn parse_range<'input>(s: &mut Stream<'input>, start: u64, text: &str) -> Result<Range<u64>> {
   s.skip_string("-->")?;
 
   match text.find("--") {
@@ -464,9 +467,7 @@ fn parse_comment<'input>(
   }
 
   let Ok(range) = s.range_from(start);
-  events.token(Token::Comment(text, range))?;
-
-  Ok(())
+  Ok(range)
 }
 
 fn parse_pi<'input>(s: &mut Stream<'input>, events: &mut impl XmlEvents<'input>) -> Result<()> {
@@ -485,15 +486,7 @@ fn parse_pi<'input>(s: &mut Stream<'input>, events: &mut impl XmlEvents<'input>)
   let Ok(()) = s.advance(2);
   let target = s.consume_name()?;
   let Ok(()) = s.skip_spaces();
-  let content = s.consume_chars(|s_2, c| {
-    Scan::from(
-      !(c == '?'
-        && (({
-          let Ok(explicit_value) = s_2.starts_with(b"?>");
-          explicit_value
-        }) == crate::PrefixMatch::Matches)),
-    )
-  })?;
+  let content = s.consume_until(b"?>")?;
   let content_2 = match content {
     "" => None,
     nonempty => Some(nonempty),
@@ -592,14 +585,7 @@ fn parse_doctype<'input>(
 fn parse_doctype_start(s: &mut Stream) -> Result<()> {
   let Ok(()) = s.advance(9);
 
-  s.consume_spaces()?;
-  s.skip_name()?;
-  let Ok(()) = s.skip_spaces();
-
-  let _ = parse_external_id(s)?;
-  let Ok(()) = s.skip_spaces();
-
-  let c = s.curr_byte()?;
+  let c = parse_consume_spaces(s)?;
 
   match c {
     b'[' | b'>' => {}
@@ -610,6 +596,17 @@ fn parse_doctype_start(s: &mut Stream) -> Result<()> {
   }
 
   Ok(())
+}
+
+fn parse_consume_spaces(s: &mut Stream) -> Result<u8> {
+  s.consume_spaces()?;
+  s.skip_name()?;
+  let Ok(()) = s.skip_spaces();
+
+  let _ = parse_external_id(s)?;
+  let Ok(()) = s.skip_spaces();
+
+  s.curr_byte()
 }
 
 fn parse_external_id<'input>(
@@ -650,16 +647,7 @@ fn parse_entity_decl<'input>(
   events: &mut impl XmlEvents<'input>,
 ) -> Result<()> {
   let Ok(()) = s.advance(8);
-  s.consume_spaces()?;
-
-  let Ok(consume_byte) = s.try_consume_byte(b'%');
-  let kind = match consume_byte {
-    crate::Consumption::Consumed => {
-      s.consume_spaces()?;
-      EntityKind::Parameter
-    }
-    crate::Consumption::Absent => EntityKind::General,
-  };
+  let kind = parse_kind(s)?;
 
   let name = s.consume_name()?;
   s.consume_spaces()?;
@@ -678,6 +666,19 @@ fn parse_entity_decl<'input>(
   Ok(())
 }
 
+fn parse_kind<'input>(s: &mut Stream<'input>) -> Result<EntityKind> {
+  s.consume_spaces()?;
+
+  let Ok(consume_byte) = s.try_consume_byte(b'%');
+  Ok(match consume_byte {
+    crate::Consumption::Consumed => {
+      s.consume_spaces()?;
+      EntityKind::Parameter
+    }
+    crate::Consumption::Absent => EntityKind::General,
+  })
+}
+
 enum EntityKind {
   General,
   Parameter,
@@ -691,21 +692,23 @@ fn parse_entity_def<'input>(
   let c = s.curr_byte()?;
 
   match c {
-    b'"' | b'\'' => {
-      let quote = s.consume_quote()?;
-      let Ok(s_pos) = s.pos();
-      let Ok(start) = console_core_number_conversion::fitted::<_, u64>(s_pos);
-      let Ok(()) = s.skip_bytes(|c_2| Scan::from(c_2 != quote));
-      let value = s.slice_back_span(start)?;
-      s.consume_byte(quote)?;
-      Ok(Some(value))
-    }
+    b'"' | b'\'' => parse_consume_quote(s),
     b'S' | b'P' => parse_external_entity(s, events, kind),
     _ => {
       let Ok(pos) = s.gen_text_pos();
       Err(Error::InvalidChar2("a quote, SYSTEM or PUBLIC", c, pos))
     }
   }
+}
+
+fn parse_consume_quote<'input>(s: &mut Stream<'input>) -> Result<Option<StrSpan<'input>>> {
+  let quote = s.consume_quote()?;
+  let Ok(s_pos) = s.pos();
+  let Ok(start) = console_core_number_conversion::fitted::<_, u64>(s_pos);
+  let Ok(()) = s.skip_bytes(|c_2| Scan::from(c_2 != quote));
+  let value = s.slice_back_span(start)?;
+  s.consume_byte(quote)?;
+  Ok(Some(value))
 }
 
 fn parse_external_entity<'input>(
@@ -842,10 +845,7 @@ fn parse_opening<'input>(
         return Ok(Opening::Open);
       }
       _attribute => {
-        match space {
-          crate::PrefixMatch::Matches => {}
-          crate::PrefixMatch::Different => s.consume_spaces()?,
-        }
+        parse_opening_on_attribute(s, space)?;
 
         parse_element_attribute(s, events, start_2)?;
       }
@@ -853,6 +853,18 @@ fn parse_opening<'input>(
   }
 
   Ok(Opening::Incomplete)
+}
+
+fn parse_opening_on_attribute<'input>(
+  s: &mut Stream<'input>,
+  space: crate::answers::PrefixMatch,
+) -> Result<()> {
+  match space {
+    crate::PrefixMatch::Matches => {}
+    crate::PrefixMatch::Different => s.consume_spaces()?,
+  }
+
+  Ok(())
 }
 
 fn parse_element_attribute<'input>(
@@ -868,8 +880,9 @@ fn parse_element_attribute<'input>(
   s.consume_eq()?;
 
   let Ok(after_equal) = s.pos();
-  let Ok(eq_len) =
-    console_core_number_conversion::fitted::<_, u8>(after_equal.within_limits_subtract(qname_end));
+  let Ok(eq_len) = console_core_number_conversion::fitted::<_, u8>(
+    after_equal.within_limits_subtract(qname_end),
+  );
   let quote = s.consume_quote()?;
   let Ok(value_start) = s.pos();
 
@@ -897,16 +910,20 @@ fn parse_attribute<'input>(
   s: &mut Stream<'input>,
 ) -> Result<(&'input str, &'input str, StrSpan<'input>)> {
   let (prefix, local) = s.consume_qname()?;
-  s.consume_eq()?;
-  let quote = s.consume_quote()?;
+  let quote = parse_attribute_for_quote(s)?;
   let quote_c = char::from(quote);
 
   let Ok(pos) = s.pos();
   let Ok(value_start) = console_core_number_conversion::fitted::<_, u64>(pos);
-  s.skip_chars(|_, c| Scan::from(c != quote_c && c != '<'))?;
+  s.skip_chars(|_, c| Scan::from(![&quote_c, &'<'].contains(&&c)))?;
   let value = s.slice_back_span(value_start)?;
   s.consume_byte(quote)?;
   Ok((prefix, local, value))
+}
+
+fn parse_attribute_for_quote<'input>(s: &mut Stream<'input>) -> Result<u8> {
+  s.consume_eq()?;
+  s.consume_quote()
 }
 
 pub fn parse_content<'input>(
@@ -1000,12 +1017,16 @@ fn content_step<'input>(
     _element => {
       let opening = parse_opening(s, events)?;
 
-      Ok(match opening {
-        Opening::Open => DepthChange::Open,
-        Opening::Empty | Opening::Incomplete => DepthChange::Same,
-      })
+      content_step_with_opening(opening)
     }
   }
+}
+
+fn content_step_with_opening(opening: Opening) -> Result<DepthChange> {
+  Ok(match opening {
+    Opening::Open => DepthChange::Open,
+    Opening::Empty | Opening::Incomplete => DepthChange::Same,
+  })
 }
 
 fn parse_cdata<'input>(
@@ -1015,15 +1036,7 @@ fn parse_cdata<'input>(
   let Ok(pos) = s.pos();
   let Ok(start) = console_core_number_conversion::fitted::<_, u64>(pos);
   let Ok(()) = s.advance(9);
-  let text = s.consume_chars(|s_2, c| {
-    Scan::from(
-      !(c == ']'
-        && (({
-          let Ok(explicit_value) = s_2.starts_with(b"]]>");
-          explicit_value
-        }) == crate::PrefixMatch::Matches)),
-    )
-  })?;
+  let text = s.consume_until(b"]]>")?;
   s.skip_string("]]>")?;
   let Ok(range) = s.range_from(start);
   events.token(Token::Cdata(text, range))?;
@@ -1244,6 +1257,17 @@ impl<'input> Stream<'input> {
     };
 
     self.advance(count)
+  }
+
+  fn consume_until(&mut self, terminator: &[u8]) -> Result<&'input str> {
+    self.consume_chars(|stream, _character| {
+      let Ok(prefix) = stream.starts_with(terminator);
+
+      match prefix {
+        crate::PrefixMatch::Matches => Scan::Stop,
+        crate::PrefixMatch::Different => Scan::Advance,
+      }
+    })
   }
 
   #[inline]

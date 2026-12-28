@@ -21,16 +21,9 @@ pub(super) fn apply(
   transform: Transform,
   target: &mut Pixmap,
 ) -> Result<(), Never> {
-  let Ok(descendant) = context.descend();
-  let context_3 = match descendant {
-    Some(context_2) => context_2,
-    None => return Ok(()),
-  };
-
-  let Ok(size) = target.size();
-  let Ok(allocated) = Pixmap::with_size(size);
-  let mut bitmap = match allocated {
-    Some(bitmap) => bitmap,
+  let Ok(prepared) = clip_layer(context, target);
+  let (child, mut bitmap) = match prepared {
+    Some(layer) => layer,
     None => return Ok(()),
   };
   let Ok(()) = bitmap.fill(Color::BLACK);
@@ -38,12 +31,12 @@ pub(super) fn apply(
   let Ok(local) = clip.transform();
   let Ok(mapped) = transform.pre_concat(local);
   let Ok(mut view) = bitmap.as_mut();
-  let Ok(()) = draw_children(root, BlendMode::Clear, &context_3, mapped, &mut view);
+  let Ok(()) = draw_children(root, BlendMode::Clear, &child, mapped, &mut view);
   let Ok(nested) = clip.clip_path();
 
   match nested {
     Some(nested_clip) => {
-      let Ok(()) = apply(nested_clip, &context_3, transform, target);
+      let Ok(()) = apply(nested_clip, &child, transform, target);
     }
     None => {}
   }
@@ -52,6 +45,18 @@ pub(super) fn apply(
   let Ok(mut alpha) = Mask::from_pixmap(image, MaskType::Alpha);
   let Ok(()) = alpha.invert();
   target.apply_mask(&alpha)
+}
+
+fn clip_layer<'a>(
+  context: &Context<'a>,
+  target: &Pixmap,
+) -> Result<Option<(Context<'a>, Pixmap)>, Never> {
+  let Ok(descendant) = context.descend();
+  Ok(descendant.and_then(|child| {
+    let Ok(size) = target.size();
+    let Ok(bitmap) = Pixmap::with_size(size);
+    bitmap.map(|layer| (child, layer))
+  }))
 }
 
 #[cfg_attr(

@@ -241,17 +241,29 @@ pub fn painted(
   let Ok(room) = bar_room(canvas);
   let Ok(bar) = state.bar.pictured(worn.bar, room);
 
+  let Ok(both) = painted_both(canvas, &mut pixels, &shapes, room, &bar);
+
+  Ok(both.map(|()| RenderedFrame { pixels, bar }))
+}
+
+fn painted_both(
+  canvas: Size<u32>,
+  pixels: &mut Vec<u8>,
+  shapes: &[Shape],
+  room: Size<u32>,
+  bar: &Rendered,
+) -> Result<core::result::Result<(), Cannot>, Never> {
   let ring = onto(
-    &mut pixels,
+    pixels,
     Frame {
       device: canvas,
       points: canvas,
     },
-    &shapes,
+    shapes,
   );
-  let both = match ring {
+  Ok(match ring {
     Ok(()) => over(
-      &mut pixels,
+      pixels,
       Frame {
         device: canvas,
         points: room,
@@ -259,9 +271,7 @@ pub fn painted(
       &bar.shapes,
     ),
     Err(why) => Err(why),
-  };
-
-  Ok(both.map(|()| RenderedFrame { pixels, bar }))
+  })
 }
 
 pub fn over_a_session(
@@ -619,9 +629,9 @@ fn message(status: &Status) -> Result<Option<String>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
+  use console_core_iteration::reject::*;
 
   use console_core_color::Oklch;
   use console_login_pattern::Pattern;
@@ -697,8 +707,7 @@ mod tests {
       canvas,
     );
     let inside = |panel: &Panel| {
-      panel.at.x >= 0
-        && panel.at.y >= 0
+      matches!((panel.at.x, panel.at.y), (0.., 0..))
         && i64::from(panel.at.x).within_limits_add(i64::from(panel.size.width))
           <= i64::from(canvas.width)
         && i64::from(panel.at.y).within_limits_add(i64::from(panel.size.height))
@@ -769,9 +778,7 @@ mod tests {
         "a line of {said:?} is off the middle of the screen"
       );
       assert!(
-        lines
-          .iter()
-          .all(|line| line.at.y >= 0 && line.at.y < ring.y),
+        lines.iter().all(|line| (0..ring.y).contains(&line.at.y)),
         "a line of {said:?} is not above the ring"
       );
     }

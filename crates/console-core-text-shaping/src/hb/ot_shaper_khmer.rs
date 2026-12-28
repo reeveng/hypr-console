@@ -373,11 +373,25 @@ fn reorder_consonant_syllable_checked(
   for i in start.wrapping_add(1)..end {
     let glyph_i = buffer.info.glyph_record(i)?;
 
-    match crate::explicit_answers::Requirements::from(
-      glyph_i.shaper_category == ot_category_t::OT_H
-        && num_coengs <= 2
-        && i.wrapping_add(1) < end,
+    let requirements = match crate::explicit_answers::Requirements::from(
+      glyph_i.shaper_category == ot_category_t::OT_H,
     ) {
+      crate::explicit_answers::Requirements::Met => {
+        match crate::explicit_answers::Requirements::from(num_coengs <= 2) {
+          crate::explicit_answers::Requirements::Met => {
+            crate::explicit_answers::Requirements::from(i.wrapping_add(1) < end)
+          }
+          crate::explicit_answers::Requirements::Unmet => {
+            crate::explicit_answers::Requirements::Unmet
+          }
+        }
+      }
+      crate::explicit_answers::Requirements::Unmet => {
+        crate::explicit_answers::Requirements::Unmet
+      }
+    };
+
+    match requirements {
       crate::explicit_answers::Requirements::Met => {
         num_coengs = i32::wrapping_add(num_coengs, 1);
 
@@ -388,11 +402,7 @@ fn reorder_consonant_syllable_checked(
           Equality::Equal => {}
         }
 
-        for j in 0..2 {
-          let glyph_3 = buffer.info.glyph_record_mut(i.wrapping_add(j))?;
-          let pref_mask = plan.mask_array.glyph_record(khmer_feature::PREF)?;
-          glyph_3.mask |= *pref_mask;
-        }
+        prepare_met(plan, buffer, i)?;
 
         let Ok(()) = buffer.merge_clusters(start..i.wrapping_add(2));
         let glyph_i_2 = buffer.info.glyph_record(i)?;
@@ -440,6 +450,20 @@ fn reorder_consonant_syllable_checked(
         }
       }
     }
+  }
+
+  Ok(())
+}
+
+fn prepare_met(
+  plan: &KhmerShapePlan,
+  buffer: &mut hb_buffer_t,
+  i: u64,
+) -> Result<(), crate::BufferLimit> {
+  for j in 0..2 {
+    let glyph_3 = buffer.info.glyph_record_mut(i.wrapping_add(j))?;
+    let pref_mask = plan.mask_array.glyph_record(khmer_feature::PREF)?;
+    glyph_3.mask |= *pref_mask;
   }
 
   Ok(())

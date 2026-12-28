@@ -1,5 +1,8 @@
-use console_core_iteration::reject::*;
 use super::*;
+use crate::explicit_answers::{
+  Candidate, LinkLocal, Membership, NeighborPresence, Presence, Unicast,
+};
+use console_core_iteration::reject::*;
 
 enum HopByHopResponse<'frame> {
   Continue((InternetProtocol, &'frame [u8])),
@@ -16,56 +19,14 @@ fn is_candidate_source_address(
   dst_addr: &InternetProtocolVersion6Address,
   src_addr: &InternetProtocolVersion6Address,
 ) -> core::result::Result<crate::explicit_answers::Candidate, console_core_never::Never> {
-  {
-    let match_value = {
-      let Ok(dst_link_local) = dst_addr.is_link_local();
-      let Ok(src_link_local) = src_addr.is_link_local();
-      crate::explicit_answers::Flag::from(
-        matches!(
-          dst_link_local,
-          crate::explicit_answers::LinkLocal::LinkLocal
-        ) && !matches!(
-          src_link_local,
-          crate::explicit_answers::LinkLocal::LinkLocal
-        ),
-      )
-    };
+  let Ok(unicast) = src_addr.x_is_unicast();
+  let Ok(destination) = dst_addr.is_link_local();
+  let Ok(source) = src_addr.is_link_local();
 
-    match match_value {
-      crate::explicit_answers::Flag::Set => {
-        return Ok(crate::explicit_answers::Candidate::Rejected);
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-  }
-
-  match crate::explicit_answers::Flag::from(
-    dst_addr.is_multicast()
-      && matches!(
-        dst_addr.x_multicast_scope(),
-        InternetProtocolVersion6MulticastScope::LinkLocal
-      )
-      && src_addr.is_multicast()
-      && !matches!(
-        src_addr.x_multicast_scope(),
-        InternetProtocolVersion6MulticastScope::LinkLocal
-      ),
-  ) {
-    crate::explicit_answers::Flag::Set => {
-      return Ok(crate::explicit_answers::Candidate::Rejected);
-    }
-    crate::explicit_answers::Flag::Clear => {}
-  }
-
-  match crate::explicit_answers::Flag::from(src_addr.is_unspecified() || src_addr.is_multicast())
-  {
-    crate::explicit_answers::Flag::Set => {
-      return Ok(crate::explicit_answers::Candidate::Rejected);
-    }
-    crate::explicit_answers::Flag::Clear => {}
-  }
-
-  Ok(crate::explicit_answers::Candidate::Accepted)
+  Ok(match (unicast, destination, source) {
+    (Unicast::Other, _, _) | (_, LinkLocal::LinkLocal, LinkLocal::Other) => Candidate::Rejected,
+    _ => Candidate::Accepted,
+  })
 }
 
 fn common_prefix_length(
@@ -103,42 +64,19 @@ impl Context {
       InternetSubnet::InternetProtocolVersion4(_) => None,
       InternetSubnet::InternetProtocolVersion6(a_3) => Some(a_3),
     }) {
-      {
-        let match_value = {
-          let Ok(address) = addr.address();
+      let Ok(proposed) = addr.address();
+      let Ok(suitability) = is_candidate_source_address(dst_addr, &proposed);
 
-          {
-            let Ok(explicit_value) = is_candidate_source_address(dst_addr, &address);
-            explicit_value
-          }
-        };
-
-        match match_value {
-          crate::explicit_answers::Candidate::Rejected => {
-            continue;
-          }
-          crate::explicit_answers::Candidate::Accepted => {}
-        }
+      match suitability {
+        Candidate::Rejected => continue,
+        Candidate::Accepted => {}
       }
 
-      {
-        let match_value = {
-          let Ok(address) = candidate.address();
+      let Ok(current) = candidate.address();
 
-          crate::explicit_answers::Flag::from(
-            address != *dst_addr && {
-              let Ok(explicit_value) = addr.address();
-              explicit_value
-            } == *dst_addr,
-          )
-        };
-
-        match match_value {
-          crate::explicit_answers::Flag::Set => {
-            candidate = addr;
-          }
-          crate::explicit_answers::Flag::Clear => {}
-        }
+      match (current == *dst_addr, proposed == *dst_addr) {
+        (false, true) => candidate = addr,
+        _ => {}
       }
 
       let match_value = {
@@ -204,8 +142,11 @@ impl Context {
       self.internet_addresses.iter().any(|cidr| match *cidr {
         InternetSubnet::InternetProtocolVersion6(cidr_2) => {
           let Ok(address) = cidr_2.address();
-          address != InternetProtocolVersion6Address::LOCALHOST
-            && addr.to_bits() & 0xffffff == address.to_bits() & 0xffffff
+
+          match address {
+            InternetProtocolVersion6Address::LOCALHOST => false,
+            _ => addr.to_bits() & 0xffffff == address.to_bits() & 0xffffff,
+          }
         }
         InternetSubnet::InternetProtocolVersion4(_) => false,
       }),
@@ -265,25 +206,14 @@ impl Context {
     };
 
     {
-      let match_value = {
-        let Ok(has_internet_address) = self.has_internet_address(ipv6_repr.dst_addr);
-
-        crate::explicit_answers::Flag::from(
-          !matches!(
-            has_internet_address,
-            crate::explicit_answers::Presence::Present
-          ) && !matches!(
-            {
-              let Ok(explicit_value) = self.has_multicast_group(ipv6_repr.dst_addr);
-              explicit_value
-            },
-            crate::explicit_answers::Presence::Present
-          ) && !ipv6_repr.dst_addr.is_loopback(),
-        )
+      let Ok(assigned) = self.has_internet_address(ipv6_repr.dst_addr);
+      let Ok(local) = match assigned {
+        Presence::Present => Ok(Presence::Present),
+        Presence::Absent => self.has_multicast_group(ipv6_repr.dst_addr),
       };
 
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
+      match (local, ipv6_repr.dst_addr.is_loopback()) {
+        (Presence::Absent, false) => {
           let Ok(unicast) = ipv6_repr.dst_addr.x_is_unicast();
 
           match unicast {
@@ -325,7 +255,7 @@ impl Context {
           net_trace!("Rejecting IPv6 packet; no assigned address");
           return Ok(None);
         }
-        crate::explicit_answers::Flag::Clear => {}
+        _ => {}
       }
     }
 
@@ -625,18 +555,14 @@ impl Context {
         let Ok(neighbor) = self.neighbor_cache.lookup(&ip_addr, self.now);
         let Ok(found) = neighbor.found();
 
-        match crate::explicit_answers::Flag::from(
-          matches!(membership, crate::explicit_answers::Membership::Contained)
-            || !matches!(found, crate::explicit_answers::NeighborPresence::Found),
-        ) {
-          crate::explicit_answers::Flag::Set => {
-            let Ok(fill) = self.neighbor_cache.fill(ip_addr, hardware, self.now);
-
-            fill
+        match (membership, found) {
+          (Membership::Outside, NeighborPresence::Found) => {}
+          (Membership::Contained, _) | (_, NeighborPresence::Absent) => {
+            let Ok(()) = self.neighbor_cache.fill(ip_addr, hardware, self.now);
           }
-          crate::explicit_answers::Flag::Clear => {}
         }
       }
+
       None => {}
     }
 
@@ -675,25 +601,14 @@ impl Context {
         }
 
         {
-          let match_value = {
-            let Ok(has_solicited_node) = self.has_solicited_node(ip_repr.dst_addr);
-
-            crate::explicit_answers::Flag::from(
-              matches!(
-                has_solicited_node,
-                crate::explicit_answers::Presence::Present
-              ) && matches!(
-                {
-                  let Ok(explicit_value) = self.has_internet_address(target_addr);
-                  explicit_value
-                },
-                crate::explicit_answers::Presence::Present
-              ),
-            )
+          let Ok(solicited) = self.has_solicited_node(ip_repr.dst_addr);
+          let Ok(local_target) = match solicited {
+            Presence::Absent => Ok(Presence::Absent),
+            Presence::Present => self.has_internet_address(target_addr),
           };
 
-          match match_value {
-            crate::explicit_answers::Flag::Set => {
+          match local_target {
+            Presence::Present => {
               let advert =
                 InternetControlMessageProtocolVersion6Representation::NeighborDiscovery(
                   NeighborDiscoveryRepresentation::NeighborAdvert {
@@ -719,7 +634,7 @@ impl Context {
 
               Some(packet)
             }
-            crate::explicit_answers::Flag::Clear => None,
+            Presence::Absent => None,
           }
         }
       }

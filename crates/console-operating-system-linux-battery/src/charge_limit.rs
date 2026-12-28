@@ -70,6 +70,13 @@ fn threshold(battery: &Path, files: &mut impl FileSystem) -> Result<Option<Thres
   };
   let Ok(supply) = supply_at(battery, files);
 
+  threshold_with_supply(attribute, supply)
+}
+
+fn threshold_with_supply(
+  attribute: Threshold,
+  supply: Supply,
+) -> Result<Option<Threshold>, Never> {
   Ok(match supply {
     Supply::SystemBattery => Some(attribute),
     Supply::ExternalPower | Supply::Other => None,
@@ -159,12 +166,21 @@ mod tests {
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &attribute, b"100\n",
     ))?;
+    check_attribute(root, &battery, &attribute)
+  }
+
+  #[cfg(test)]
+  fn check_attribute(
+    root: PathBuf,
+    battery: &PathBuf,
+    attribute: &PathBuf,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let before = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&attribute),
+      console_core_atomic_writes::filesystem::metadata(attribute),
     )?;
     LocalFiles::run(set_at(&root, "BAT1", 83))?;
     let after = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&attribute),
+      console_core_atomic_writes::filesystem::metadata(attribute),
     )?;
     assert_eq!(before.ino(), after.ino());
     assert_eq!(

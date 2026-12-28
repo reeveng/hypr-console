@@ -13,9 +13,9 @@
 //! which matters only to a decoder that dithers them back, and this one does
 //! not.
 
-use console_core_arithmetic::WithinLimitsMultiply;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsMultiply;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -37,12 +37,7 @@ pub(crate) fn decoded(data: &[u8], size: Size<u32>) -> Result<Vec<u8>, WebpError
     None => return Err(WebpError::Truncated),
   };
 
-  let filter = match header.wrapping_shr(2) & 3 {
-    0 => Filter::None,
-    1 => Filter::Horizontal,
-    2 => Filter::Vertical,
-    _ => Filter::Gradient,
-  };
+  let Ok(filter) = decoded_filter(header);
 
   let Ok(area) = index(u64::from(size.width).within_limits_multiply(u64::from(size.height)));
 
@@ -75,6 +70,15 @@ pub(crate) fn decoded(data: &[u8], size: Size<u32>) -> Result<Vec<u8>, WebpError
   Ok(plane)
 }
 
+fn decoded_filter(header: u8) -> core::result::Result<Filter, Never> {
+  Ok(match header.wrapping_shr(2) & 3 {
+    0 => Filter::None,
+    1 => Filter::Horizontal,
+    2 => Filter::Vertical,
+    _ => Filter::Gradient,
+  })
+}
+
 fn unfiltered(plane: &mut [u8], filtering: (u32, Filter)) -> Result<(), Never> {
   let (width, filter) = filtering;
   let Ok(wide) = index(width);
@@ -87,17 +91,21 @@ fn unfiltered(plane: &mut [u8], filtering: (u32, Filter)) -> Result<(), Never> {
   let mut previous: &[u8] = &[];
 
   for row in plane.chunks_exact_mut(wide.max(1)) {
-    let Ok(()) = match (filter, previous.first()) {
-      (_, None) => from_the_left(row, 0),
-      (Filter::Horizontal | Filter::None, Some(above)) => from_the_left(row, *above),
-      (Filter::Vertical, Some(_)) => from_above(row, previous),
-      (Filter::Gradient, Some(above)) => from_the_gradient(row, (previous, *above)),
-    };
+    let Ok(()) = unfiltered_for_row(filter, previous, row);
 
     previous = row;
   }
 
   Ok(())
+}
+
+fn unfiltered_for_row(filter: Filter, previous: &[u8], row: &mut [u8]) -> Result<(), Never> {
+  match (filter, previous.first()) {
+    (_, None) => from_the_left(row, 0),
+    (Filter::Horizontal | Filter::None, Some(above)) => from_the_left(row, *above),
+    (Filter::Vertical, Some(_)) => from_above(row, previous),
+    (Filter::Gradient, Some(above)) => from_the_gradient(row, (previous, *above)),
+  }
 }
 
 fn from_the_left(row: &mut [u8], first: u8) -> Result<(), Never> {

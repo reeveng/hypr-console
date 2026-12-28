@@ -15,8 +15,8 @@
 //! Streams with more than eight channels have no channel map in the
 //! specification and are refused, as are streams of more than 32.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 mod codebook;
 mod dsp;
 mod floor;
@@ -80,7 +80,10 @@ struct Work<'a> {
 }
 
 fn map_vorbis_channel(num_channels: u8, ch: u32) -> Result<u32, Error> {
-  let map = entry(&CHANNEL_MAPS, u32::from(num_channels).within_limits_subtract(1))?;
+  let map = entry(
+    &CHANNEL_MAPS,
+    u32::from(num_channels).within_limits_subtract(1),
+  )?;
   let mapped = entry(map, ch)?;
 
   Ok(u32::from(*mapped))
@@ -101,6 +104,14 @@ fn select_mode<'a>(
   let Ok(count) = fitted::<_, u32>(modes.len());
   let Ok(width) = ilog(count.within_limits_subtract(1));
   let mode_number = bs.read_bits_leq32(width)?;
+  select_mode_with_mode_number(modes, mappings, mode_number)
+}
+
+fn select_mode_with_mode_number<'a>(
+  modes: &'a [Mode],
+  mappings: &'a [Mapping],
+  mode_number: u32,
+) -> Result<(Mode, &'a Mapping), Error> {
   let mode = match entry(modes, mode_number) {
     Ok(mode) => *mode,
     Err(_missing) => return decode_error("vorbis: invalid packet mode number"),
@@ -124,15 +135,26 @@ impl Work<'_> {
 
       floor.read_channel(bs, self.codebooks)?;
 
-      let Ok(decoding) = floor.decoding();
+      Self::read_floors_on_channel(block, half, channel, floor)?;
+    }
 
-      channel.decoding = decoding;
+    Ok(())
+  }
 
-      match decoding {
-        Decoding::Needed => floor.synthesis(block, half, &mut channel.floor)?,
-        Decoding::Skipped => {
-          let Ok(()) = channel.silence_floor(half);
-        }
+  fn read_floors_on_channel(
+    block: Block,
+    half: u32,
+    channel: &mut DspChannel,
+    floor: &mut Floor,
+  ) -> Result<(), Error> {
+    let Ok(decoding) = floor.decoding();
+
+    channel.decoding = decoding;
+
+    match decoding {
+      Decoding::Needed => floor.synthesis(block, half, &mut channel.floor)?,
+      Decoding::Skipped => {
+        let Ok(()) = channel.silence_floor(half);
       }
     }
 
@@ -177,13 +199,7 @@ impl VorbisDecoder {
     } = &mut self.setup;
     let (mode, mapping) = select_mode(modes, mappings, &mut bs)?;
 
-    match mode.block {
-      Block::Long => {
-        let _previous_window_flag = bs.read_flag()?;
-        let _next_window_flag = bs.read_flag()?;
-      }
-      Block::Short => {}
-    }
+    Self::decode_block(&mut bs, mode)?;
 
     let Ok(half) = self.ident.blocks.half(mode.block);
     let mut work = Work {
@@ -195,21 +211,44 @@ impl VorbisDecoder {
 
     work.read_floors(&mut bs, mapping, mode.block, half)?;
 
-    for coupling in &mapping.couplings {
-      work.dsp.propagate(*coupling)?;
-    }
-
-    work.read_residues(&mut bs, mapping, half)?;
-
-    for coupling in &mapping.couplings {
-      work.dsp.couple(*coupling, half)?;
-    }
+    Self::decode_read_residues(&mut bs, mapping, half, &mut work)?;
 
     for channel in &mut work.dsp.channels {
       let Ok(()) = channel.weigh(half);
     }
 
     self.synthesize(mode.block, packet)
+  }
+
+  fn decode_block(bs: &mut BitReaderRtl<'_>, mode: Mode) -> Result<(), Error> {
+    match mode.block {
+      Block::Long => {
+        let _previous_window_flag = bs.read_flag()?;
+        let _next_window_flag = bs.read_flag()?;
+      }
+      Block::Short => {}
+    }
+
+    Ok(())
+  }
+
+  fn decode_read_residues(
+    bs: &mut BitReaderRtl<'_>,
+    mapping: &Mapping,
+    half: u32,
+    work: &mut Work<'_>,
+  ) -> Result<(), Error> {
+    for coupling in &mapping.couplings {
+      work.dsp.propagate(*coupling)?;
+    }
+
+    work.read_residues(bs, mapping, half)?;
+
+    for coupling in &mapping.couplings {
+      work.dsp.couple(*coupling, half)?;
+    }
+
+    Ok(())
   }
 
   fn synthesize(&mut self, block: Block, packet: &Packet) -> Result<(), Error> {
@@ -229,6 +268,15 @@ impl VorbisDecoder {
       None => {}
     }
 
+    self.synthesize_trim_start(block, packet, previous)
+  }
+
+  fn synthesize_trim_start(
+    &mut self,
+    block: Block,
+    packet: &Packet,
+    previous: Option<Block>,
+  ) -> Result<(), Error> {
     let Dsp {
       channels,
       imdct_short,

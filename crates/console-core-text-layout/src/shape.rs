@@ -1,12 +1,12 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::fallback::{FontFallbackIter, FontFallbackRequest};
 use crate::{
   Align, Attrs, AttrsList, CacheKeyFlags, Color, DecorationMetrics, DecorationSpan, Ellipsize,
   EllipsizeHeightLimit, Family, Font, FontSystem, GlyphDecorationData, Hinting, LayoutGlyph,
   LayoutLine, Metrics, Wrap,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 
 use alloc::collections::VecDeque;
 use core::cmp::Ordering;
@@ -44,34 +44,35 @@ impl Shaping {
     {
       match self {
         Self::Basic => {
-          match shape_skip(font_system, glyphs, line, attrs_list, start_run, end_run) {
-            Ok(value) => value,
-          }
+          let Ok(value) = shape_skip(font_system, glyphs, line, attrs_list, start_run, end_run);
+          value
         }
         #[cfg(not(feature = "shape-run-cache"))]
-        Self::Advanced => match shape_run(
-          glyphs,
-          font_system,
-          line,
-          attrs_list,
-          start_run,
-          end_run,
-          span_direction,
-        ) {
-          Ok(value) => value,
-        },
+        Self::Advanced => {
+          let Ok(value) = shape_run(
+            glyphs,
+            font_system,
+            line,
+            attrs_list,
+            start_run,
+            end_run,
+            span_direction,
+          );
+          value
+        }
         #[cfg(feature = "shape-run-cache")]
-        Self::Advanced => match shape_run_cached(
-          glyphs,
-          font_system,
-          line,
-          attrs_list,
-          start_run,
-          end_run,
-          span_direction,
-        ) {
-          Ok(value) => value,
-        },
+        Self::Advanced => {
+          let Ok(value) = shape_run_cached(
+            glyphs,
+            font_system,
+            line,
+            attrs_list,
+            start_run,
+            end_run,
+            span_direction,
+          );
+          value
+        }
       };
 
       Ok(())
@@ -199,10 +200,7 @@ fn shape_fallback(
       explicit_value
     }
   };
-  let direction = match options.span_direction {
-    crate::TextDirection::LeftToRight => console_core_text_shaping::Direction::LeftToRight,
-    crate::TextDirection::RightToLeft => console_core_text_shaping::Direction::RightToLeft,
-  };
+  let Ok(direction) = shape_fallback_direction(options);
   ({
     let Ok(explicit_value) = buffer.set_direction(direction);
     explicit_value
@@ -265,6 +263,15 @@ fn shape_fallback(
   Ok(missing)
 }
 
+fn shape_fallback_direction(
+  options: FallbackShaping,
+) -> Result<console_core_text_shaping::Direction, console_core_never::Never> {
+  Ok(match options.span_direction {
+    crate::TextDirection::LeftToRight => console_core_text_shaping::Direction::LeftToRight,
+    crate::TextDirection::RightToLeft => console_core_text_shaping::Direction::RightToLeft,
+  })
+}
+
 fn shape_plan<'a>(
   cache: &'a mut VecDeque<(
     console_core_font_database::ID,
@@ -283,22 +290,7 @@ fn shape_plan<'a>(
   let Ok(plan_key_with_features) = plan_key.features(features);
   let Ok(plan_key_with_instance) = plan_key_with_features.instance(Some(instance));
   let Ok(plan_key_with_language) = plan_key_with_instance.language(language.as_ref());
-  let existing = cache
-    .iter()
-    .position(|(font_id, plan)| {
-      *font_id == id
-        && matches!(
-          {
-            let Ok(explicit_value) = plan_key_with_language.matches(plan);
-            explicit_value
-          },
-          console_core_text_shaping::explicit_answers::GlyphMatch::Matched
-        )
-    })
-    .map(|index| {
-      let Ok(position) = console_core_number_conversion::fitted::<_, u32>(index);
-      position
-    });
+  let Ok(existing) = shape_plan_existing(cache, id, &plan_key_with_language);
 
   match existing {
     Some(position) => {
@@ -330,6 +322,31 @@ fn shape_plan<'a>(
 
   cache.push_back((id, plan));
   Ok(cache.back().map(|(_, cached)| cached))
+}
+
+fn shape_plan_existing<'a>(
+  cache: &'a mut VecDeque<(
+    console_core_font_database::ID,
+    console_core_text_shaping::ShapePlan,
+  )>,
+  id: console_core_font_database::ID,
+  plan_key_with_language: &console_core_text_shaping::ShapePlanKey<'_>,
+) -> Result<Option<u32>, console_core_never::Never> {
+  Ok(
+    cache
+      .iter()
+      .position(|(font_id, plan)| match Equality::from(*font_id == id) {
+        Equality::Unequal => false,
+        Equality::Equal => matches!(
+          plan_key_with_language.matches(plan),
+          Ok(console_core_text_shaping::explicit_answers::GlyphMatch::Matched)
+        ),
+      })
+      .map(|index| {
+        let Ok(position) = console_core_number_conversion::fitted::<_, u32>(index);
+        position
+      }),
+  )
 }
 
 fn append_shaped_glyphs(
@@ -549,13 +566,16 @@ fn merge_fallback_glyphs(
 
     let Ok(()) = commit_fallback_cluster(glyphs, glyph_start, missing, pending.take());
 
-    pending =
-      (missing.contains(&glyph.start) && !unavailable.contains(&glyph.start)).then(|| {
-        FallbackCluster {
-          range: glyph.start..glyph.end,
-          glyphs: vec![glyph],
-        }
-      });
+    pending = match (
+      missing.contains(&glyph.start),
+      unavailable.contains(&glyph.start),
+    ) {
+      (true, false) => Some(FallbackCluster {
+        range: glyph.start..glyph.end,
+        glyphs: vec![glyph],
+      }),
+      _ => None,
+    };
   }
 
   commit_fallback_cluster(glyphs, glyph_start, missing, pending)
@@ -581,8 +601,15 @@ fn commit_fallback_cluster(
     Some(run) => run,
     None => return Ok(()),
   };
-  let inside =
-    |glyph: &ShapeGlyph| glyph.start >= cluster.range.start && glyph.end <= cluster.range.end;
+  let inside = |glyph: &ShapeGlyph| {
+    matches!(
+      (
+        glyph.start >= cluster.range.start,
+        glyph.end <= cluster.range.end
+      ),
+      (true, true)
+    )
+  };
   let Ok(prefix) = console_core_number_conversion::fitted::<_, u32>(
     run_glyphs.iter().take_while(|glyph| !inside(glyph)).count(),
   );
@@ -627,20 +654,24 @@ fn shape_run_cached(
     let mut key = ShapeRunKey {
       text: ((*(match (line).get({
         let core::ops::Range { start, end } = run_range.clone();
-        (match console_core_number_conversion::index(start) {
-          Ok(position) => position,
-        })..(match console_core_number_conversion::index(end) {
-          Ok(position) => position,
+        ({
+          let Ok(position) = console_core_number_conversion::index(start);
+          position
+        })..({
+          let Ok(position) = console_core_number_conversion::index(end);
+          position
         })
       }) {
         Some(value) => value,
         None => return Ok(()),
       }))
       .to_string()),
-      default_attrs: match AttrsOwned::new(&match attrs_list.defaults() {
-        Ok(value) => value,
-      }) {
-        Ok(value) => value,
+      default_attrs: {
+        let Ok(value) = AttrsOwned::new(&{
+          let Ok(element) = attrs_list.defaults();
+          element
+        });
+        value
       },
       attrs_spans: Vec::new(),
     };
@@ -648,7 +679,8 @@ fn shape_run_cached(
     'text_items_4: for (attrs_range, attrs) in attrs_list
       .spans
       .iter()
-      .reject(|(range, _)| range.start >= run_range.end || range.end <= run_range.start)
+      .reject(|(range, _)| range.start >= run_range.end)
+      .reject(|(range, _)| range.end <= run_range.start)
     {
       match Equality::from(attrs == &key.default_attrs) {
         Equality::Equal => {
@@ -657,8 +689,14 @@ fn shape_run_cached(
         Equality::Unequal => {}
       }
 
-      let start = attrs_range.start.max(start_run).within_limits_subtract(start_run);
-      let end = attrs_range.end.min(end_run_2).within_limits_subtract(start_run);
+      let start = attrs_range
+        .start
+        .max(start_run)
+        .within_limits_subtract(start_run);
+      let end = attrs_range
+        .end
+        .min(end_run_2)
+        .within_limits_subtract(start_run);
 
       match ::core::cmp::PartialOrd::partial_cmp(&(end), &(start)) {
         Some(::core::cmp::Ordering::Greater) => {
@@ -669,10 +707,8 @@ fn shape_run_cached(
       }
     }
 
-    match match font_system.shape_run_cache.get(&key) {
-      Ok(value) => value,
-    } {
-      Some(cache_glyphs) => {
+    match font_system.shape_run_cache.get(&key) {
+      Ok(Some(cache_glyphs)) => {
         for mut glyph in cache_glyphs.iter().cloned() {
           glyph.start = (glyph.start).within_limits_add(start_run);
           glyph.end = (glyph.end).within_limits_add(start_run);
@@ -681,12 +717,12 @@ fn shape_run_cached(
 
         return Ok(());
       }
-      None => {}
+      Ok(None) => {}
     }
 
     let mut cache_glyphs = Vec::new();
 
-    match shape_run(
+    let Ok(_) = shape_run(
       &mut cache_glyphs,
       font_system,
       line,
@@ -694,9 +730,7 @@ fn shape_run_cached(
       start_run,
       crate::RunEnd(end_run_2),
       crate::TextDirection::from(span_rtl),
-    ) {
-      Ok(value) => value,
-    };
+    );
 
     glyphs.extend_from_slice(&cache_glyphs);
 
@@ -705,9 +739,7 @@ fn shape_run_cached(
       glyph.end = (glyph.end).within_limits_subtract(start_run);
     }
 
-    match font_system.shape_run_cache.insert(key, cache_glyphs) {
-      Ok(value) => value,
-    };
+    let Ok(_) = font_system.shape_run_cache.insert(key, cache_glyphs);
 
     Ok(())
   }
@@ -801,9 +833,19 @@ fn fill_missing_basic_glyphs(
     Some(parsed) => parsed,
     None => return Ok(()),
   };
-  let charmap = console_core_font_metrics::MetadataProvider::charmap(&face);
+  finish_face(glyphs, font, line, attrs_list, &face)
+}
+
+fn finish_face(
+  glyphs: &mut [ShapeGlyph],
+  font: &Font,
+  line: &str,
+  attrs_list: &AttrsList,
+  face: &console_core_text_shaping::FontRef<'_>,
+) -> Result<(), console_core_never::Never> {
+  let charmap = console_core_font_metrics::MetadataProvider::charmap(face);
   let Ok(metrics) = font.metrics();
-  let Ok(glyph_metrics) = crate::font::advances_per_em(&face);
+  let Ok(glyph_metrics) = crate::font::advances_per_em(face);
   let Ok(font_id) = font.id();
   let Ok(em_width) = font.monospace_em_width();
   let scale = f32::from(metrics.units_per_em);
@@ -1034,11 +1076,15 @@ fn decoration_metrics(
     Ok((
       DecorationMetrics {
         offset: metrics.underline.map_or(-0.125, |d| d.offset.0 / upem),
-        thickness: metrics.underline.map_or(1.0 / 14.0, |d| d.thickness.0 / upem),
+        thickness: metrics
+          .underline
+          .map_or(1.0 / 14.0, |d| d.thickness.0 / upem),
       },
       DecorationMetrics {
         offset: metrics.strikeout.map_or(0.3, |d| d.offset.0 / upem),
-        thickness: metrics.strikeout.map_or(1.0 / 14.0, |d| d.thickness.0 / upem),
+        thickness: metrics
+          .strikeout
+          .map_or(1.0 / 14.0, |d| d.thickness.0 / upem),
       },
       metrics.ascent.0 / upem,
     ))
@@ -1063,8 +1109,9 @@ fn shape_ellipsis(
       font_system,
       "\u{2026}",
       &attrs_list,
-      0..(match console_core_number_conversion::fitted::<_, u32>("\u{2026}".len()) {
-        Ok(value) => value,
+      0..({
+        let Ok(value) = console_core_number_conversion::fitted::<_, u32>("\u{2026}".len());
+        value
       }),
       level,
       crate::Whitespace::Text,
@@ -1080,8 +1127,9 @@ fn shape_ellipsis(
           font_system,
           "...",
           &attrs_list,
-          0..(match console_core_number_conversion::fitted::<_, u32>("...".len()) {
-            Ok(value) => value,
+          0..({
+            let Ok(value) = console_core_number_conversion::fitted::<_, u32>("...".len());
+            value
           }),
           level,
           crate::Whitespace::Text,
@@ -1159,10 +1207,12 @@ impl ShapeWord {
     {
       let word = match (line).get({
         let core::ops::Range { start, end } = word_range.clone();
-        (match console_core_number_conversion::index(start) {
-          Ok(position) => position,
-        })..(match console_core_number_conversion::index(end) {
-          Ok(position) => position,
+        ({
+          let Ok(position) = console_core_number_conversion::index(start);
+          position
+        })..({
+          let Ok(position) = console_core_number_conversion::index(end);
+          position
         })
       }) {
         Some(value) => value,
@@ -1184,26 +1234,11 @@ impl ShapeWord {
       let Ok(bidi_direction) = level.direction();
       let span_direction = crate::TextDirection::from(bidi_direction);
 
-      let is_simple_ascii =
-        word.is_ascii() && !word.chars().any(|c| c.is_ascii_control() && c != '\t');
+      let Ok(compatibility) = Self::word_compatibility(word, &word_range, attrs_list);
 
-      let single_run = is_simple_ascii && !word.is_empty() && {
-        let Ok(attrs_start) = attrs_list.get_span(word_range.start);
-        let Ok(mut spans) = attrs_list.spans_iter();
-        spans.all(|(other_range, other_attrs)| {
-          word_range.end <= other_range.start
-            || other_range.end <= word_range.start
-            || match attrs_start.compatible(&match other_attrs.as_attrs() {
-              Ok(value) => value,
-            }) {
-              Ok(value) => value,
-            } == crate::Compatibility::Compatible
-        })
-      };
-
-      match crate::Compatibility::from(single_run) {
+      match compatibility {
         crate::Compatibility::Compatible => {
-          match shaping.run(
+          let Ok(_) = shaping.run(
             &mut glyphs,
             font_system,
             line,
@@ -1213,9 +1248,7 @@ impl ShapeWord {
               end_run: crate::RunEnd(word_range.end),
               span_direction,
             },
-          ) {
-            Ok(value) => value,
-          };
+          );
         }
         crate::Compatibility::Incompatible => {
           let Ok(()) = Self::shape_word_runs(
@@ -1238,6 +1271,37 @@ impl ShapeWord {
 
       Ok(())
     }
+  }
+
+  fn word_compatibility(
+    word: &str,
+    range: &Range<u32>,
+    attrs_list: &AttrsList,
+  ) -> Result<crate::Compatibility, console_core_never::Never> {
+    let simple = word.bytes().all(|byte| matches!(byte, b' '..=b'~' | b'\t'));
+
+    match (simple, word.is_empty()) {
+      (true, false) => {}
+      _ => return Ok(crate::Compatibility::Incompatible),
+    }
+
+    let Ok(start) = attrs_list.get_span(range.start);
+    let Ok(spans) = attrs_list.spans_iter();
+
+    for (_, owned) in spans
+      .reject(|(other, _)| range.end <= other.start)
+      .reject(|(other, _)| other.end <= range.start)
+    {
+      let Ok(attrs) = owned.as_attrs();
+      let Ok(compatibility) = start.compatible(&attrs);
+
+      match compatibility {
+        crate::Compatibility::Compatible => {}
+        crate::Compatibility::Incompatible => return Ok(compatibility),
+      }
+    }
+
+    Ok(crate::Compatibility::Compatible)
   }
 
   fn shape_word_runs(
@@ -1353,9 +1417,10 @@ fn punctuation_pair(
   };
 
   Ok(match (left.chars().next_back(), right.chars().next()) {
-    (Some(before), Some(after)) => {
-      (before.is_ascii_punctuation() && after.is_ascii_punctuation()).then_some([before, after])
-    }
+    (Some(before), Some(after)) => [before, after]
+      .iter()
+      .all(char::is_ascii_punctuation)
+      .then_some([before, after]),
     (None, Some(_)) | (Some(_), None) | (None, None) => None,
   })
 }
@@ -1494,6 +1559,19 @@ impl ShapeSpan {
 
     let Ok(()) = self.shape_words(font_system, line, attrs_list, &options, &mut cached_words);
 
+    let Ok(()) = self.build_line_direction(&options, aligned);
+
+    self.level = options.level;
+    let Ok(()) =
+      self.build_decorations(font_system, attrs_list, options.span_range, cached_words);
+    Ok(())
+  }
+
+  fn build_line_direction(
+    &mut self,
+    options: &SpanShaping,
+    aligned: Equality,
+  ) -> Result<(), console_core_never::Never> {
     match options.line_direction {
       crate::TextDirection::RightToLeft => {
         for word in &mut self.words {
@@ -1508,9 +1586,6 @@ impl ShapeSpan {
       Equality::Equal => {}
     }
 
-    self.level = options.level;
-    let Ok(()) =
-      self.build_decorations(font_system, attrs_list, options.span_range, cached_words);
     Ok(())
   }
 
@@ -1639,14 +1714,19 @@ impl ShapeSpan {
     font_system.shape_buffer.words = cached_words;
     let Ok(default_attrs) = attrs_list.defaults();
     let Ok(default_decoration) = default_attrs.text_decoration.has_decoration();
-    let Ok(mut attrs) = attrs_list.spans_iter();
-    let decorated = default_decoration == crate::Decoration::Decorated
-      || attrs.any(|(range, owned)| {
-        let Ok(span_attrs) = owned.as_attrs();
-        let Ok(decoration) = span_attrs.text_decoration.has_decoration();
-        range.start.max(span_range.start) < range.end.min(span_range.end)
-          && decoration == crate::Decoration::Decorated
-      });
+    let decorated = match default_decoration {
+      crate::Decoration::Decorated => true,
+      crate::Decoration::Plain => {
+        let Ok(attrs) = attrs_list.spans_iter();
+        attrs
+          .reject(|(range, _)| range.start.max(span_range.start) >= range.end.min(span_range.end))
+          .any(|(_, owned)| {
+            let Ok(span_attrs) = owned.as_attrs();
+            let Ok(decoration) = span_attrs.text_decoration.has_decoration();
+            decoration == crate::Decoration::Decorated
+          })
+      }
+    };
 
     match crate::Presence::from(decorated) {
       crate::Presence::Present => {}
@@ -1670,6 +1750,15 @@ impl ShapeSpan {
       strikethrough_metrics,
       ascent,
     };
+    self.build_basis(attrs_list, span_range, basis)
+  }
+
+  fn build_basis(
+    &mut self,
+    attrs_list: &AttrsList,
+    span_range: Range<u32>,
+    basis: GlyphDecorationData,
+  ) -> Result<(), console_core_never::Never> {
     let mut covered_end = span_range.start;
     let Ok(spans) = attrs_list.spans_iter();
 
@@ -2099,10 +2188,7 @@ impl ShapeLine {
 
         B | S => {
           let Ok(length) = console_core_number_conversion::fitted::<_, u32>(c.len_utf8());
-          let from = match reset_from.take() {
-            Some(whitespace) => whitespace,
-            None => position,
-          };
+          let Ok(from) = Self::adjust_levels_for_char_indices(&mut reset_from, position);
           let Ok(start) = console_core_number_conversion::index(from);
           let Ok(end) = console_core_number_conversion::index(position.within_limits_add(length));
 
@@ -2124,8 +2210,9 @@ impl ShapeLine {
     match reset_from {
       Some(from) => {
         for level in &mut (*(match (line_levels).get_mut(
-          (match console_core_number_conversion::index(from) {
-            Ok(position) => position,
+          ({
+            let Ok(position) = console_core_number_conversion::index(from);
+            position
           })..,
         ) {
           Some(value) => value,
@@ -2138,6 +2225,16 @@ impl ShapeLine {
     }
 
     Ok(levels)
+  }
+
+  fn adjust_levels_for_char_indices(
+    reset_from: &mut Option<u32>,
+    position: u32,
+  ) -> Result<u32, console_core_never::Never> {
+    Ok(match reset_from.take() {
+      Some(whitespace) => whitespace,
+      None => position,
+    })
   }
 
   fn reorder(&self, ranges: &[VlRange]) -> Result<Vec<Range<u32>>, console_core_never::Never> {
@@ -2276,13 +2373,22 @@ impl ShapeLine {
       }
 
       width += advance;
-      boundary = match options.traversal {
-        crate::SearchDirection::Forward => glyph_index.within_limits_add(1),
-        crate::SearchDirection::Backward => glyph_index,
-      };
+      let Ok(()) = Self::fit_glyph_range_for_glyph_index(options, &mut boundary, glyph_index);
     }
 
     Ok((boundary, width))
+  }
+
+  fn fit_glyph_range_for_glyph_index(
+    options: &GlyphFitting,
+    boundary: &mut u32,
+    glyph_index: u32,
+  ) -> Result<(), console_core_never::Never> {
+    *boundary = match options.traversal {
+      crate::SearchDirection::Forward => glyph_index.within_limits_add(1),
+      crate::SearchDirection::Backward => glyph_index,
+    };
+    Ok(())
   }
 
   fn add_to_visual_line(
@@ -2394,16 +2500,18 @@ impl ShapeLine {
       };
 
       'text_walk_22: for si in span_range {
-        for w in &((match (spans).get(match console_core_number_conversion::index(si) {
-          Ok(position) => position,
+        for w in &((match (spans).get({
+          let Ok(position) = console_core_number_conversion::index(si);
+          position
         }) {
           Some(value) => value,
           None => continue 'text_walk_22,
         })
         .words)
         {
-          acc += match w.width(font_size) {
-            Ok(value) => value,
+          acc += {
+            let Ok(value) = w.width(font_size);
+            value
           };
 
           match ::core::cmp::PartialOrd::partial_cmp(&(acc), &(threshold_2)) {
@@ -2576,10 +2684,7 @@ impl ShapeLine {
       match (scan.options.direction, at_start) {
         (LayoutDirection::Backward, Equality::Equal) => {
           let Ok(start) = scan.start.word_glyph_pos();
-          let (first, end) = match span.traversal {
-            crate::SearchDirection::Forward => (WordGlyphPos::ZERO, start),
-            crate::SearchDirection::Backward => (start, span.end),
-          };
+          let Ok((first, end)) = Self::fill_span_for_backward(span, start);
           let Ok(()) = self.add_to_visual_line(line, span.index, first, end, width, blanks);
           return Ok(SpanProgress::Complete);
         }
@@ -2588,16 +2693,33 @@ impl ShapeLine {
     }
 
     total_width.0 += width.0;
+    let Ok((first, end)) = Self::fill_span_word_glyph_pos(scan, span);
+    let Ok(()) = self.add_to_visual_line(line, span.index, first, end, width, blanks);
+    Ok(SpanProgress::Continue)
+  }
+
+  fn fill_span_for_backward(
+    span: &EllipsisSpan<'_>,
+    start: WordGlyphPos,
+  ) -> Result<(WordGlyphPos, WordGlyphPos), console_core_never::Never> {
+    Ok(match span.traversal {
+      crate::SearchDirection::Forward => (WordGlyphPos::ZERO, start),
+      crate::SearchDirection::Backward => (start, span.end),
+    })
+  }
+
+  fn fill_span_word_glyph_pos(
+    scan: &EllipsisScan<'_>,
+    span: &EllipsisSpan<'_>,
+  ) -> Result<(WordGlyphPos, WordGlyphPos), console_core_never::Never> {
     let Ok(word_start) = scan.start.word_glyph_pos();
-    let (first, end) = match (span.index == scan.start.span, span.congruence) {
+    Ok(match (span.index == scan.start.span, span.congruence) {
       (true, crate::RunAlignment::Congruent) => (word_start, span.end),
       (true, crate::RunAlignment::Incongruent) => (WordGlyphPos::ZERO, word_start),
       (false, crate::RunAlignment::Congruent | crate::RunAlignment::Incongruent) => {
         (WordGlyphPos::ZERO, span.end)
       }
-    };
-    let Ok(()) = self.add_to_visual_line(line, span.index, first, end, width, blanks);
-    Ok(SpanProgress::Continue)
+    })
   }
 
   fn ellipsis_overflow(
@@ -2607,7 +2729,11 @@ impl ShapeLine {
     word: crate::WordIndex,
     width: crate::UsedWidth,
   ) -> Result<crate::Overflow, console_core_never::Never> {
-    let limit = match scan.options.width_opt.reject(|maximum| !maximum.is_finite()) {
+    let limit = match scan
+      .options
+      .width_opt
+      .reject(|maximum| !maximum.is_finite())
+    {
       Some(maximum) => maximum,
       None => return Ok(crate::Overflow::Within),
     };
@@ -2716,11 +2842,14 @@ impl ShapeLine {
           .rev()
           .collect()
       }
-      (LayoutDirection::Backward, crate::RunAlignment::Incongruent) => (0..start
-        .map_or(count, |position| {
-          position.word.within_limits_add(u32::from(position.glyph > 0))
+      (LayoutDirection::Backward, crate::RunAlignment::Incongruent) => {
+        (0..start.map_or(count, |position| {
+          position
+            .word
+            .within_limits_add(u32::from(position.glyph > 0))
         }))
-        .collect(),
+          .collect()
+      }
     };
     Ok(indices)
   }
@@ -2788,7 +2917,7 @@ impl ShapeLine {
       {
         let mut test_line = VisualLine::default();
 
-        match self.layout_spans(
+        let Ok(_) = self.layout_spans(
           &mut test_line,
           SpanLayout {
             font_size: crate::FontSize(font_size),
@@ -2800,9 +2929,7 @@ impl ShapeLine {
             direction: LayoutDirection::Forward,
           },
           spans,
-        ) {
-          Ok(value) => value,
-        };
+        );
 
         match (&test_line.elision, test_line.w.0.partial_cmp(&width_2)) {
           (Elision::Full, Some(Ordering::Less | Ordering::Equal)) => {
@@ -2815,7 +2942,7 @@ impl ShapeLine {
 
       let mut starting_line = VisualLine::default();
 
-      match self.layout_spans(
+      let Ok(_) = self.layout_spans(
         &mut starting_line,
         SpanLayout {
           font_size: crate::FontSize(font_size),
@@ -2827,9 +2954,7 @@ impl ShapeLine {
           direction: LayoutDirection::Forward,
         },
         spans,
-      ) {
-        Ok(value) => value,
-      };
+      );
 
       let forward_pass_overflowed = starting_line.elision != Elision::Full;
       let end_range_opt = starting_line.ranges.last();
@@ -2841,8 +2966,9 @@ impl ShapeLine {
       ) {
         (Some(range), true, _) => {
           let congruent = rtl
-            == ((match (self.spans).get(match console_core_number_conversion::index(range.span) {
-              Ok(position) => position,
+            == ((match (self.spans).get({
+              let Ok(position) = console_core_number_conversion::index(range.span);
+              position
             }) {
               Some(value) => value,
               None => return Ok(()),
@@ -2865,7 +2991,7 @@ impl ShapeLine {
             },
           };
 
-          match self.layout_spans(
+          let Ok(_) = self.layout_spans(
             &mut ending_line,
             SpanLayout {
               font_size: crate::FontSize(font_size),
@@ -2877,17 +3003,14 @@ impl ShapeLine {
               direction: LayoutDirection::Backward,
             },
             spans,
-          ) {
-            Ok(value) => value,
-          };
+          );
 
           let Ok(ellipsis_level) =
             self.ellipsis_level_between(starting_line.ranges.last(), ending_line.ranges.first());
-          starting_line
-            .ranges
-            .push(match self.ellipsis_vlrange(ellipsis_level) {
-              Ok(value) => value,
-            });
+          starting_line.ranges.push({
+            let Ok(value) = self.ellipsis_vlrange(ellipsis_level);
+            value
+          });
           starting_line.ranges.extend(ending_line.ranges);
           current_visual_line.ranges = starting_line.ranges;
           current_visual_line.elision = Elision::Pending;
@@ -2926,8 +3049,9 @@ impl ShapeLine {
           .words
         }
         Equality::Unequal => {
-          &((match (self.spans).get(match console_core_number_conversion::index(span_index) {
-            Ok(position) => position,
+          &((match (self.spans).get({
+            let Ok(position) = console_core_number_conversion::index(span_index);
+            position
           }) {
             Some(value) => value,
             None => return Ok(&[]),
@@ -2956,19 +3080,23 @@ impl ShapeLine {
       for (i, word) in words
         .iter()
         .enumerate()
-        .take(match console_core_number_conversion::index(end_word) {
-          Ok(position) => position,
+        .take({
+          let Ok(position) = console_core_number_conversion::index(end_word);
+          position
         })
-        .skip(match console_core_number_conversion::index(r.start.word) {
-          Ok(position) => position,
+        .skip({
+          let Ok(position) = console_core_number_conversion::index(r.start.word);
+          position
         })
       {
         let included_glyphs = match (
-          i == (match console_core_number_conversion::index(r.start.word) {
-            Ok(position) => position,
+          i == ({
+            let Ok(position) = console_core_number_conversion::index(r.start.word);
+            position
           }),
-          i == (match console_core_number_conversion::index(r.end.word) {
-            Ok(position) => position,
+          i == ({
+            let Ok(position) = console_core_number_conversion::index(r.end.word);
+            position
           }),
         ) {
           (false, false) => match (word.glyphs).get(..) {
@@ -2976,26 +3104,30 @@ impl ShapeLine {
             None => return Ok(None),
           },
           (true, false) => match (word.glyphs).get(
-            (match console_core_number_conversion::index(r.start.glyph) {
-              Ok(position) => position,
+            ({
+              let Ok(position) = console_core_number_conversion::index(r.start.glyph);
+              position
             })..,
           ) {
             Some(value) => value,
             None => return Ok(None),
           },
           (false, true) => match (word.glyphs).get(
-            ..(match console_core_number_conversion::index(r.end.glyph) {
-              Ok(position) => position,
+            ..({
+              let Ok(position) = console_core_number_conversion::index(r.end.glyph);
+              position
             }),
           ) {
             Some(value) => value,
             None => return Ok(None),
           },
           (true, true) => match (word.glyphs).get(
-            (match console_core_number_conversion::index(r.start.glyph) {
-              Ok(position) => position,
-            })..(match console_core_number_conversion::index(r.end.glyph) {
-              Ok(position) => position,
+            ({
+              let Ok(position) = console_core_number_conversion::index(r.start.glyph);
+              position
+            })..({
+              let Ok(position) = console_core_number_conversion::index(r.end.glyph);
+              position
             }),
           ) {
             Some(value) => value,
@@ -3042,46 +3174,30 @@ impl ShapeLine {
         None => return Ok(None),
       });
 
-      let before_end = match (0..ellipsis_idx)
-        .rev()
-        .find_map(|i| {
-          match self.byte_range_of_vlrange(
-            match (visual_line.ranges).get(match console_core_number_conversion::index(i) {
-              Ok(position) => position,
-            }) {
-              Some(value) => value,
-              None => return None,
-            },
-          ) {
-            Ok(value) => value,
-          }
-        })
-        .map(|(_, end)| end)
-      {
-        Some(present) => present,
-        None => 0,
-      };
+      let Ok(before_end) = self.prepare_before_end(visual_line, ellipsis_idx);
 
       let after_start = match (u32::within_limits_add(
-        match console_core_number_conversion::fitted::<_, u32>(ellipsis_idx) {
-          Ok(value) => value,
+        {
+          let Ok(value) = console_core_number_conversion::fitted::<_, u32>(ellipsis_idx);
+          value
         },
         1,
-      )
-        ..(match console_core_number_conversion::fitted::<_, u32>(visual_line.ranges.len()) {
-          Ok(value) => value,
-        }))
+      )..({
+        let Ok(value) =
+          console_core_number_conversion::fitted::<_, u32>(visual_line.ranges.len());
+        value
+      }))
         .find_map(|i| {
-          match self.byte_range_of_vlrange(
-            match (visual_line.ranges).get(match console_core_number_conversion::index(i) {
-              Ok(position) => position,
+          let Ok(value) = self.byte_range_of_vlrange(
+            match (visual_line.ranges).get({
+              let Ok(native_position) = console_core_number_conversion::index(i);
+              native_position
             }) {
               Some(value) => value,
               None => return None,
             },
-          ) {
-            Ok(value) => value,
-          }
+          );
+          value
         })
         .map(|(start, _)| start)
       {
@@ -3091,6 +3207,34 @@ impl ShapeLine {
 
       Ok(Some((before_end, after_start)))
     }
+  }
+
+  fn prepare_before_end(
+    &self,
+    visual_line: &VisualLine,
+    ellipsis_idx: u32,
+  ) -> Result<u32, console_core_never::Never> {
+    Ok(
+      match (0..ellipsis_idx)
+        .rev()
+        .find_map(|i| {
+          let Ok(value) = self.byte_range_of_vlrange(
+            match (visual_line.ranges).get({
+              let Ok(native_position) = console_core_number_conversion::index(i);
+              native_position
+            }) {
+              Some(value) => value,
+              None => return None,
+            },
+          );
+          value
+        })
+        .map(|(_, end)| end)
+      {
+        Some(present) => present,
+        None => 0,
+      },
+    )
   }
 
   fn max_byte_offset(&self) -> Result<u32, console_core_never::Never> {
@@ -3181,7 +3325,7 @@ impl ShapeLine {
 
     match (ellipsize, width_opt) {
       (Ellipsize::Start(_), Some(_)) => {
-        match self.layout_spans(
+        let Ok(_) = self.layout_spans(
           current_visual_line,
           SpanLayout {
             font_size: crate::FontSize(font_size),
@@ -3193,9 +3337,7 @@ impl ShapeLine {
             direction: LayoutDirection::Backward,
           },
           spans,
-        ) {
-          Ok(value) => value,
-        };
+        );
 
         match Equality::from(current_visual_line.elision == Elision::Full) {
           Equality::Unequal => {
@@ -3208,7 +3350,7 @@ impl ShapeLine {
         }
       }
       (Ellipsize::Middle(_), Some(width)) => {
-        match self.layout_middle(
+        let Ok(_) = self.layout_middle(
           current_visual_line,
           MiddleLayout {
             font_size: crate::FontSize(font_size),
@@ -3219,12 +3361,10 @@ impl ShapeLine {
             ellipsis_w: crate::EllipsisWidth(ellipsis_w),
           },
           spans,
-        ) {
-          Ok(value) => value,
-        };
+        );
       }
       _ => {
-        match self.layout_spans(
+        let Ok(_) = self.layout_spans(
           current_visual_line,
           SpanLayout {
             font_size: crate::FontSize(font_size),
@@ -3236,9 +3376,7 @@ impl ShapeLine {
             direction: LayoutDirection::Forward,
           },
           spans,
-        ) {
-          Ok(value) => value,
-        };
+        );
 
         match Equality::from(current_visual_line.elision == Elision::Full) {
           Equality::Unequal => {
@@ -3252,15 +3390,20 @@ impl ShapeLine {
       }
     }
 
+    self.layout_line_elision(current_visual_line)
+  }
+
+  fn layout_line_elision(
+    &self,
+    current_visual_line: &mut VisualLine,
+  ) -> Result<(), console_core_never::Never> {
     match Equality::from(current_visual_line.elision == Elision::Full) {
       Equality::Unequal => {
         let Ok(line_len) = self.max_byte_offset();
         let Ok(range) = self.compute_elided_byte_range(current_visual_line, line_len);
 
-        current_visual_line.elision = match range {
-          Some(range_2) => Elision::Known(range_2),
-          None => Elision::Pending,
-        };
+        current_visual_line.elision =
+          range.map_or(Elision::Pending, |range_2| Elision::Known(range_2));
       }
       Equality::Equal => {}
     };
@@ -3274,13 +3417,7 @@ impl ShapeLine {
     width_opt: Option<f32>,
     align: Option<Align>,
   ) -> Result<ResolvedAlignment, console_core_never::Never> {
-    let align_2 = match align {
-      Some(present) => present,
-      None => match self.direction {
-        crate::TextDirection::RightToLeft => Align::Right,
-        crate::TextDirection::LeftToRight => Align::Left,
-      },
-    };
+    let Ok(align_2) = self.resolve_align(align);
 
     let line_width = match width_opt {
       Some(present) => present,
@@ -3307,6 +3444,16 @@ impl ShapeLine {
     })
   }
 
+  fn resolve_align(&self, align: Option<Align>) -> Result<Align, console_core_never::Never> {
+    Ok(match align {
+      Some(present) => present,
+      None => match self.direction {
+        crate::TextDirection::RightToLeft => Align::Right,
+        crate::TextDirection::LeftToRight => Align::Left,
+      },
+    })
+  }
+
   fn place_visual_lines(
     &self,
     visual_lines: &[VisualLine],
@@ -3316,7 +3463,8 @@ impl ShapeLine {
   ) -> Result<(), console_core_never::Never> {
     let Ok(alignment) = self.resolve_alignment(visual_lines, options.width_opt, options.align);
     let Ok(line_count) = console_core_number_conversion::fitted::<_, u32>(visual_lines.len());
-    let Ok(last_index) = console_core_number_conversion::index(line_count.within_limits_subtract(1));
+    let Ok(last_index) =
+      console_core_number_conversion::index(line_count.within_limits_subtract(1));
 
     for (index, visual_line) in visual_lines.iter().enumerate() {
       match visual_line.ranges.as_slice() {
@@ -3487,25 +3635,41 @@ impl ShapeLine {
         Some(glyphs) => glyphs,
         None => continue,
       };
-      let expansion = match word.whitespace {
-        crate::Whitespace::Blank => options.justification,
-        crate::Whitespace::Text => crate::UsedWidth(0.0),
-      };
+      let Ok(expansion) = Self::place_range_for_word(options, word);
 
       for glyph in selected {
         let Ok(mut layout) =
           self.position_glyph(placement, glyph, options.options, expansion, range.level);
 
-        match boundary {
-          Some(byte) => {
-            layout.start = byte;
-            layout.end = byte;
-          }
-          None => {}
-        }
+        let Ok(()) = Self::place_range_for_glyph(boundary, &mut layout);
 
         let Ok(()) = placement.push_glyph(layout, decorations);
       }
+    }
+
+    Ok(())
+  }
+
+  fn place_range_for_word(
+    options: &RangePlacement<'_>,
+    word: &ShapeWord,
+  ) -> Result<crate::quantities::UsedWidth, console_core_never::Never> {
+    Ok(match word.whitespace {
+      crate::Whitespace::Blank => options.justification,
+      crate::Whitespace::Text => crate::UsedWidth(0.0),
+    })
+  }
+
+  fn place_range_for_glyph(
+    boundary: Option<u32>,
+    layout: &mut LayoutGlyph,
+  ) -> Result<(), console_core_never::Never> {
+    match boundary {
+      Some(byte) => {
+        layout.start = byte;
+        layout.end = byte;
+      }
+      None => {}
     }
 
     Ok(())
@@ -3743,13 +3907,7 @@ impl ShapeLine {
       ) {
         (Some(Ordering::Less | Ordering::Equal), _, _)
         | (_, crate::Whitespace::Blank, Some(Ordering::Less | Ordering::Equal)) => {
-          match word.whitespace {
-            crate::Whitespace::Blank => {
-              span.blanks.0 = span.blanks.0.within_limits_add(1);
-              span.width_before_blank = span.width;
-            }
-            crate::Whitespace::Text => {}
-          }
+          let Ok(()) = Self::wrap_words_for_word(span, word);
 
           span.width.0 += width;
           continue;
@@ -3757,8 +3915,7 @@ impl ShapeLine {
         _ => {}
       }
 
-      let long_word = lines.options.wrap == Wrap::WordOrGlyph && width > lines.available.0;
-      let Ok(progress) = match (lines.options.wrap, long_word) {
+      let Ok(progress) = match (lines.options.wrap, width > lines.available.0) {
         (Wrap::Glyph, _) | (Wrap::WordOrGlyph, true) => {
           self.wrap_long_word(lines, span, word, crate::WordIndex(index))
         }
@@ -3781,6 +3938,21 @@ impl ShapeLine {
     Ok(WrapProgress::Continue)
   }
 
+  fn wrap_words_for_word(
+    span: &mut WrappingSpan,
+    word: &ShapeWord,
+  ) -> Result<(), console_core_never::Never> {
+    match word.whitespace {
+      crate::Whitespace::Blank => {
+        span.blanks.0 = span.blanks.0.within_limits_add(1);
+        span.width_before_blank = span.width;
+      }
+      crate::Whitespace::Text => {}
+    }
+
+    Ok(())
+  }
+
   fn wrap_long_word(
     &self,
     lines: &mut WrappingLines<'_>,
@@ -3790,10 +3962,7 @@ impl ShapeLine {
   ) -> Result<WrapProgress, console_core_never::Never> {
     match (span.width.0.partial_cmp(&0.0), lines.options.wrap) {
       (Some(Ordering::Greater), Wrap::WordOrGlyph) => {
-        let before_word = match span.direction {
-          LayoutDirection::Forward => index,
-          LayoutDirection::Backward => index.within_limits_add(1),
-        };
+        let Ok(before_word) = Self::wrap_long_word_for_word_or_glyph(span, index);
         let boundary = WordGlyphPos {
           word: before_word,
           glyph: 0,
@@ -3816,6 +3985,26 @@ impl ShapeLine {
     let glyphs = (0..glyph_count).zip(&word.glyphs);
     let word_index = crate::WordIndex(index);
 
+    self.wrap_long_word_with_word_index(lines, span, glyphs, word_index)
+  }
+
+  fn wrap_long_word_for_word_or_glyph(
+    span: &mut WrappingSpan,
+    index: u32,
+  ) -> Result<u32, console_core_never::Never> {
+    Ok(match span.direction {
+      LayoutDirection::Forward => index,
+      LayoutDirection::Backward => index.within_limits_add(1),
+    })
+  }
+
+  fn wrap_long_word_with_word_index(
+    &self,
+    lines: &mut WrappingLines<'_>,
+    span: &mut WrappingSpan,
+    glyphs: std::iter::Zip<Range<u32>, std::slice::Iter<'_, ShapeGlyph>>,
+    word_index: crate::quantities::WordIndex,
+  ) -> Result<WrapProgress, console_core_never::Never> {
     match span.direction {
       LayoutDirection::Forward => self.wrap_glyphs(lines, span, word_index, glyphs),
       LayoutDirection::Backward => self.wrap_glyphs(lines, span, word_index, glyphs.rev()),
@@ -3843,10 +4032,7 @@ impl ShapeLine {
         Some(::core::cmp::Ordering::Greater) | None => {}
       }
 
-      let glyph = match span.direction {
-        LayoutDirection::Forward => glyph_index,
-        LayoutDirection::Backward => glyph_index.within_limits_add(1),
-      };
+      let Ok(glyph) = Self::wrap_glyphs_for_shaped(span, glyph_index);
       let boundary = WordGlyphPos { word, glyph };
       let Ok(()) = self.append_wrap_range(lines.current, span, boundary);
       span.start = boundary;
@@ -3863,6 +4049,16 @@ impl ShapeLine {
     Ok(WrapProgress::Continue)
   }
 
+  fn wrap_glyphs_for_shaped(
+    span: &mut WrappingSpan,
+    glyph_index: u32,
+  ) -> Result<u32, console_core_never::Never> {
+    Ok(match span.direction {
+      LayoutDirection::Forward => glyph_index,
+      LayoutDirection::Backward => glyph_index.within_limits_add(1),
+    })
+  }
+
   fn wrap_word_boundary(
     &self,
     lines: &mut WrappingLines<'_>,
@@ -3872,10 +4068,7 @@ impl ShapeLine {
     crate::WordIndex(index): crate::WordIndex,
     word_width: crate::UsedWidth,
   ) -> Result<WrapProgress, console_core_never::Never> {
-    let (before_word, previous_index) = match span.direction {
-      LayoutDirection::Forward => (index, index.checked_sub(1)),
-      LayoutDirection::Backward => (index.within_limits_add(1), Some(index.within_limits_add(1))),
-    };
+    let Ok((before_word, previous_index)) = Self::wrap_word_boundary_before_word(span, index);
     let trailing_space = previous_index.and_then(|previous| {
       let Ok(position) = console_core_number_conversion::index(previous);
       shaped
@@ -3883,23 +4076,11 @@ impl ShapeLine {
         .get(position)
         .map(|previous_word| previous_word.whitespace)
     });
-    let range_end = match (span.direction, trailing_space) {
-      (LayoutDirection::Forward, Some(crate::Whitespace::Blank)) => before_word.within_limits_subtract(1),
-      (LayoutDirection::Backward, Some(crate::Whitespace::Blank)) => {
-        before_word.within_limits_add(1)
-      }
-      (_, Some(crate::Whitespace::Text) | None) => before_word,
-    };
+    let Ok(range_end) = Self::wrap_word_boundary_range_end(span, before_word, trailing_space);
 
     match ::core::cmp::PartialOrd::partial_cmp(&(span.width.0), &(0.0)) {
       Some(::core::cmp::Ordering::Greater) => {
-        match trailing_space {
-          Some(crate::Whitespace::Blank) => {
-            span.blanks.0 = span.blanks.0.within_limits_subtract(1);
-            span.width = span.width_before_blank;
-          }
-          Some(crate::Whitespace::Text) | None => {}
-        }
+        let Ok(()) = Self::wrap_word_boundary_trailing_space(span, trailing_space);
 
         let Ok(()) = self.append_wrap_range(
           lines.current,
@@ -3945,6 +4126,47 @@ impl ShapeLine {
         self.ellipsize_wrapped_line(lines, Some(next))
       }
     }
+  }
+
+  fn wrap_word_boundary_before_word(
+    span: &mut WrappingSpan,
+    index: u32,
+  ) -> Result<(u32, Option<u32>), console_core_never::Never> {
+    Ok(match span.direction {
+      LayoutDirection::Forward => (index, index.checked_sub(1)),
+      LayoutDirection::Backward => (index.within_limits_add(1), Some(index.within_limits_add(1))),
+    })
+  }
+
+  fn wrap_word_boundary_range_end(
+    span: &mut WrappingSpan,
+    before_word: u32,
+    trailing_space: Option<crate::choices::Whitespace>,
+  ) -> Result<u32, console_core_never::Never> {
+    Ok(match (span.direction, trailing_space) {
+      (LayoutDirection::Forward, Some(crate::Whitespace::Blank)) => {
+        before_word.within_limits_subtract(1)
+      }
+      (LayoutDirection::Backward, Some(crate::Whitespace::Blank)) => {
+        before_word.within_limits_add(1)
+      }
+      (_, Some(crate::Whitespace::Text) | None) => before_word,
+    })
+  }
+
+  fn wrap_word_boundary_trailing_space(
+    span: &mut WrappingSpan,
+    trailing_space: Option<crate::choices::Whitespace>,
+  ) -> Result<(), console_core_never::Never> {
+    match trailing_space {
+      Some(crate::Whitespace::Blank) => {
+        span.blanks.0 = span.blanks.0.within_limits_subtract(1);
+        span.width = span.width_before_blank;
+      }
+      Some(crate::Whitespace::Text) | None => {}
+    }
+
+    Ok(())
   }
 
   fn append_wrap_range(

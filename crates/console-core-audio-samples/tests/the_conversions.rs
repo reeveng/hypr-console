@@ -6,8 +6,8 @@
 //! values only: a NaN or an infinity there now comes out as zero or the largest
 //! single, where it used to carry through.
 
-use console_core_iteration::reject::*;
 use console_core_audio_samples::{FromSample, Sample, i24, u24};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;

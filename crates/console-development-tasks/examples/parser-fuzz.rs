@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -13,9 +13,7 @@ use console_concurrency::{Cores, for_each};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::{Unwritten, whole_without_overwriting};
 use console_core_external_programs::Program;
-use console_core_state_machine::{
-  Never, SingleEffectMachine, SingleTransition, effect_services,
-};
+use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 const HELP: &str = "parser-fuzz [--runs COUNT] [--asan] [--build-dir PATH] [TARGET ...]";
@@ -30,7 +28,10 @@ const COVERAGE: [&str; 5] = [
 fn main() -> ExitCode {
   let words: Vec<_> = env::args_os().skip(1).collect();
 
-  match words.iter().find(|word| *word == "-h" || *word == "--help") {
+  match words
+    .iter()
+    .find(|word| matches!(word.to_str(), Some("-h" | "--help")))
+  {
     Some(_help) => {
       println!("{HELP}");
 
@@ -136,20 +137,24 @@ impl Selection {
 
           Ok(Next::Option)
         }
-        Some(_) | None => match PrefixMatch::from(text.starts_with('-')) {
-          PrefixMatch::Found => Err(Box::new(io::Error::other(format!(
-            "unknown argument {word:?}. {HELP}"
-          )))),
-          PrefixMatch::NotFound => {
-            self.targets.push(text.to_owned());
-
-            Ok(Next::Option)
-          }
-        },
+        Some(_) | None => self.option_for_text(word, text),
       },
       None => Err(Box::new(io::Error::other(format!(
         "unknown argument {word:?}. {HELP}"
       )))),
+    }
+  }
+
+  fn option_for_text(&mut self, word: &OsStr, text: &str) -> Result<Next, Failure> {
+    match PrefixMatch::from(text.starts_with('-')) {
+      PrefixMatch::Found => Err(Box::new(io::Error::other(format!(
+        "unknown argument {word:?}. {HELP}"
+      )))),
+      PrefixMatch::NotFound => {
+        self.targets.push(text.to_owned());
+
+        Ok(Next::Option)
+      }
     }
   }
 }
@@ -199,7 +204,12 @@ fn selected(suite: &Path, names: Vec<String>) -> Result<Vec<String>, Failure> {
     .workspace_packages()
     .iter()
     .flat_map(|package| &package.targets)
-    .reject(|target| !matches!(target.kind.as_slice(), [TargetKind::Test]) || target.test)
+    .reject(|target| {
+      !matches!(
+        (target.kind.as_slice(), target.test),
+        ([TargetKind::Test], false)
+      )
+    })
     .map(|target| target.name.clone())
     .collect();
 
@@ -214,6 +224,13 @@ fn selected(suite: &Path, names: Vec<String>) -> Result<Vec<String>, Failure> {
     [_, ..] => {}
   }
 
+  selected_with_available(names, &available)
+}
+
+fn selected_with_available(
+  names: Vec<String>,
+  available: &BTreeSet<String>,
+) -> Result<Vec<String>, Failure> {
   let mut seen = BTreeSet::new();
   let mut selected = Vec::new();
 
@@ -247,18 +264,7 @@ fn build_targets(plan: &Plan) -> Result<Vec<Task>, Failure> {
     &mut rustc,
   )?;
 
-  (compiler.status.success()).then_some(()).ok_or_else(|| {
-    Box::new(io::Error::other(format!(
-      "rustc -vV exited with {}",
-      compiler.status
-    )))
-  })?;
-
-  let version = std::str::from_utf8(&compiler.stdout)?;
-  let triple = version
-    .lines()
-    .find_map(|line| line.strip_prefix("host: "))
-    .ok_or("rustc did not report a host triple")?;
+  let triple = build_triple(&compiler)?;
   let instrumentation = flags(plan.sanitizer)?;
   let Ok(mut command) = Program::Cargo.command();
   command
@@ -282,6 +288,33 @@ fn build_targets(plan: &Plan) -> Result<Vec<Task>, Failure> {
   let Ok(stdout) = cargo.take_stdout();
   let pipe = stdout.ok_or("Cargo stdout was not piped")?;
   let observed = executables(BufReader::new(pipe));
+  build_observed(plan, &mut cargo, observed)
+}
+
+fn build_triple(compiler: &std::process::Output) -> Result<&str, Failure> {
+  (compiler.status.success()).then_some(()).ok_or_else(|| {
+    Box::new(io::Error::other(format!(
+      "rustc -vV exited with {}",
+      compiler.status
+    )))
+  })?;
+
+  let version = std::str::from_utf8(&compiler.stdout)?;
+  let triple = version
+    .lines()
+    .find_map(|line| line.strip_prefix("host: "))
+    .ok_or("rustc did not report a host triple")?;
+  Ok(triple)
+}
+
+fn build_observed(
+  plan: &Plan,
+  cargo: &mut console_program_lifetime::Detached,
+  observed: Result<
+    BTreeMap<String, PathBuf>,
+    Box<dyn std::error::Error + std::marker::Send + std::marker::Sync>,
+  >,
+) -> Result<Vec<Task>, Failure> {
   let status = console_program_lifetime::LocalChildren::run(cargo.wait())?;
 
   (status.success()).then_some(()).ok_or_else(|| {
@@ -413,21 +446,7 @@ fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
   let fixtures = plan.suite.join("corpus").join(&job.name);
   let recorded = plan.build.join("corpus").join(&job.name);
   let artifacts = plan.build.join("artifacts").join(&job.name);
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    &recorded,
-  ))?;
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    &artifacts,
-  ))?;
-
-  let Ok(seed_path) = seed(&job.name);
-
-  match seed_path {
-    Some(relative) => install_seed(&plan.root, relative, &recorded)?,
-    None => {}
-  }
-
-  let mut prefix = OsString::from("-artifact_prefix=");
+  let mut prefix = campaign_prefix(plan, job, &recorded, &artifacts)?;
   prefix.push(&artifacts);
   prefix.push(OsStr::new("/"));
   let Ok(mut command) = console_core_external_programs::command_for(&job.executable);
@@ -450,6 +469,38 @@ fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
     },
   };
 
+  campaign_with_fixture_directory(job, fixtures, &mut command, fixture_directory)
+}
+
+fn campaign_prefix(
+  plan: &Plan,
+  job: &Task,
+  recorded: &PathBuf,
+  artifacts: &PathBuf,
+) -> Result<OsString, Failure> {
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    recorded,
+  ))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    artifacts,
+  ))?;
+
+  let Ok(seed_path) = seed(&job.name);
+
+  match seed_path {
+    Some(relative) => install_seed(&plan.root, relative, recorded)?,
+    None => {}
+  }
+
+  Ok(OsString::from("-artifact_prefix="))
+}
+
+fn campaign_with_fixture_directory(
+  job: &Task,
+  fixtures: PathBuf,
+  command: &mut std::process::Command,
+  fixture_directory: FixtureDirectory,
+) -> Result<(), Failure> {
   match fixture_directory {
     FixtureDirectory::Available => {
       command.arg(fixtures);
@@ -457,10 +508,8 @@ fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
     FixtureDirectory::Unavailable => {}
   }
 
-  let status = console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    &mut command,
-  )?;
+  let status =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
 
   match status.code() {
     Some(0) => Ok(()),
@@ -488,7 +537,11 @@ fn install_seed(root: &Path, relative: &str, recorded: &Path) -> Result<(), Fail
     console_core_atomic_writes::filesystem::read(source),
   )?;
 
-  match LocalFiles::run(whole_without_overwriting(&destination, &bytes)) {
+  install_seed_with_destination(&destination, &bytes)
+}
+
+fn install_seed_with_destination(destination: &PathBuf, bytes: &[u8]) -> Result<(), Failure> {
+  match LocalFiles::run(whole_without_overwriting(destination, bytes)) {
     Ok(()) => Ok(()),
     Err(Unwritten::Moving(at, fault)) => match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
       ::core::cmp::Ordering::Equal => Ok(()),

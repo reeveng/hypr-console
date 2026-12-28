@@ -2,8 +2,8 @@
 //! Files helper creates paths, and it publishes the folder after all members
 //! have passed validation.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind, Read};
@@ -79,8 +79,8 @@ fn write_file(
   programs: &mut impl Programs,
 ) -> io::Result<()> {
   let bytes = read_member(snapshot, name, expected, programs)?;
-  let _written =
-    LocalFiles::run(whole_in_new_file_with_folders(destination, &bytes)).map_err(io::Error::other)?;
+  let _written = LocalFiles::run(whole_in_new_file_with_folders(destination, &bytes))
+    .map_err(io::Error::other)?;
 
   Ok(())
 }
@@ -140,7 +140,10 @@ fn write_snapshot(snapshot: &Path, input: std::fs::File) -> io::Result<()> {
   )]
   options.write(true).create_new(true);
   let mut output = LocalFiles::run(filesystem::open(snapshot, &options))?;
-  let copied = io::copy(&mut input.take(ARCHIVE_BYTES.within_limits_add(1)), &mut output)?;
+  let copied = io::copy(
+    &mut input.take(ARCHIVE_BYTES.within_limits_add(1)),
+    &mut output,
+  )?;
 
   copied_limit(copied)
 }
@@ -177,15 +180,17 @@ struct MemberName<'a>(&'a str);
 impl<'a> MemberName<'a> {
   fn checked(name: &'a str) -> io::Result<Self> {
     let Ok(length) = fixed_index(name.len());
-    let valid =
-      length <= PATH_BYTES && !name.contains(['\\', ':']) && !name.chars().any(char::is_control);
-    valid
+    let invalid = || io::Error::new(INVALID, format!("invalid archive member path {name:?}"));
+    (length <= PATH_BYTES).then_some(()).ok_or_else(invalid)?;
+    (!name.contains(['\\', ':']))
       .then_some(())
-      .ok_or_else(|| io::Error::new(INVALID, format!("invalid archive member path {name:?}")))?;
+      .ok_or_else(invalid)?;
+    (!name.chars().any(char::is_control))
+      .then_some(())
+      .ok_or_else(invalid)?;
 
     for part in name.split('/') {
-      let _component = ChildName::new(part)
-        .map_err(|_| io::Error::new(INVALID, format!("invalid archive member path {name:?}")))?;
+      let _component = ChildName::new(part).map_err(|_| invalid())?;
     }
 
     Ok(Self(name))
@@ -202,7 +207,10 @@ fn members(listing: &str) -> io::Result<BTreeMap<MemberName<'_>, Member>> {
   let mut entries = BTreeMap::new();
   let mut total = 0_u64;
 
-  for block in listing.split("\n\n").reject(|block| block.trim().is_empty()) {
+  for block in listing
+    .split("\n\n")
+    .reject(|block| block.trim().is_empty())
+  {
     add_member(&mut entries, &mut total, block)?;
   }
 
@@ -263,34 +271,6 @@ fn insert<'a>(
   }
 }
 
-enum ModeMark {
-  Special,
-  Plain,
-}
-
-impl From<bool> for ModeMark {
-  fn from(special: bool) -> Self {
-    match special {
-      true => Self::Special,
-      false => Self::Plain,
-    }
-  }
-}
-
-enum Links {
-  Present,
-  Absent,
-}
-
-impl From<bool> for Links {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Present,
-      false => Self::Absent,
-    }
-  }
-}
-
 fn member_kind(record: &MemberRecord<'_>) -> io::Result<Member> {
   reject_special(record)?;
   let folder = record.field("Folder = ")?;
@@ -320,17 +300,21 @@ fn linked(
   hard: Option<&str>,
   stream: Option<&str>,
 ) -> io::Result<()> {
-  let marked = attributes
-    .split_ascii_whitespace()
-    .any(|mode| mode.len() == 10 && mode.starts_with(['l', 'b', 'c', 'p', 's']));
-  let links = Links::from(symbolic.is_some() || hard.is_some() || stream == Some("+"));
+  let marked = attributes.split_ascii_whitespace().any(|mode| {
+    matches!(
+      (mode.len(), mode.as_bytes().first()),
+      (10, Some(b'l' | b'b' | b'c' | b'p' | b's'))
+    )
+  });
 
-  match (ModeMark::from(marked), links) {
-    (ModeMark::Special, _) | (ModeMark::Plain, Links::Present) => Err(io::Error::new(
-      INVALID,
-      "the archive contains a link, stream, or special file",
-    )),
-    (ModeMark::Plain, Links::Absent) => Ok(()),
+  match (marked, symbolic, hard, stream) {
+    (true, _, _, _) | (_, Some(_), _, _) | (_, _, Some(_), _) | (_, _, _, Some("+")) => {
+      Err(io::Error::new(
+        INVALID,
+        "the archive contains a link, stream, or special file",
+      ))
+    }
+    (false, None, None, _) => Ok(()),
   }
 }
 
@@ -357,8 +341,11 @@ fn folder_member(folder: Option<&str>, attributes: &[u8]) -> io::Result<Option<M
 
 fn file_member(record: &MemberRecord<'_>) -> io::Result<Member> {
   let size_field = record.field("Size = ")?;
-  let size_text = size_field.ok_or_else(|| io::Error::new(INVALID, "an archive member has no size"))?;
-  let size = size_text.parse::<u64>().map_err(|fault| io::Error::new(INVALID, fault))?;
+  let size_text =
+    size_field.ok_or_else(|| io::Error::new(INVALID, "an archive member has no size"))?;
+  let size = size_text
+    .parse::<u64>()
+    .map_err(|fault| io::Error::new(INVALID, fault))?;
 
   sized(size)
 }
@@ -446,8 +433,8 @@ fn output(command: &mut Command, programs: &mut impl Programs) -> io::Result<Vec
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn an_archive_keeps_literal_names_and_empty_directories() -> io::Result<()> {

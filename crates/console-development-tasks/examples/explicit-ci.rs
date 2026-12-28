@@ -103,7 +103,9 @@ impl HostServices {
     let declared = ConsoleMetadata::read(package, metadata)?;
     let name = serde_json::to_string(package)?;
     let limits = declared.service_limits()?;
-    self.portable.extend(declared.portable.then(|| package.to_owned()));
+    self
+      .portable
+      .extend(declared.portable.then(|| package.to_owned()));
     self.entries.push(format!("{name} = {limits}"));
     Ok(())
   }
@@ -140,11 +142,7 @@ fn portable(build: &Path) -> Result<(), Failure> {
     .no_deps()
     .other_options(vec!["--locked".to_owned()])
     .exec()?;
-  let mut services = HostServices::default();
-
-  for package in &metadata.packages {
-    services.declare(package.name.as_str(), &package.metadata)?;
-  }
+  let services = portable_services(&metadata)?;
 
   let packages = &services.portable;
 
@@ -157,6 +155,25 @@ fn portable(build: &Path) -> Result<(), Failure> {
     [_, ..] => {}
   }
 
+  portable_with_packages(build, &root, &services, packages)
+}
+
+fn portable_services(metadata: &cargo_metadata::Metadata) -> Result<HostServices, Failure> {
+  let mut services = HostServices::default();
+
+  for package in &metadata.packages {
+    services.declare(package.name.as_str(), &package.metadata)?;
+  }
+
+  Ok(services)
+}
+
+fn portable_with_packages(
+  build: &Path,
+  root: &Path,
+  services: &HostServices,
+  packages: &[String],
+) -> Result<(), Failure> {
   let destination = std::path::absolute(build)?;
 
   for (variant, flags) in [
@@ -164,8 +181,8 @@ fn portable(build: &Path) -> Result<(), Failure> {
     (destination.join("all-features"), Some("--all-features")),
   ] {
     let facts = variant.join("facts");
-    services.check(&root, &destination, flags)?;
-    let Ok(mut lint) = cargo(&root);
+    services.check(root, &destination, flags)?;
+    let Ok(mut lint) = cargo(root);
     checked(
       lint
         .env("CONSOLE_ARCHITECTURE_FACTS", &facts)
@@ -184,7 +201,7 @@ fn portable(build: &Path) -> Result<(), Failure> {
         .args(packages.iter().flat_map(|package| ["-p", package.as_str()]))
         .args(flags),
     )?;
-    let Ok(mut verify) = cargo(&root);
+    let Ok(mut verify) = cargo(root);
     checked(
       verify
         .args([
@@ -303,9 +320,15 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
       source.is_none()
     })
     .collect();
-  let whole = sources
-    .iter()
-    .any(|path| path.as_path() == Path::new(".cargo/config.toml") || path.starts_with(RULES));
+  let whole = sources.iter().any(|path| {
+    matches!(
+      (
+        path.as_path() == Path::new(".cargo/config.toml"),
+        path.starts_with(RULES)
+      ),
+      (true, _) | (_, true)
+    )
+  });
   let affected: BTreeSet<_> = sources.iter().flat_map(|path| path.ancestors()).collect();
   let members: BTreeSet<_> = metadata.workspace_members.iter().collect();
   let mut packages: Vec<_> = metadata
@@ -317,15 +340,30 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
         Ok(relative) => relative,
         Err(_external_dependency) => return None,
       };
-      let local = members.contains(&package.id)
-        || (package.source.is_none() && relative.starts_with("forks"));
+
+      match (
+        members.contains(&package.id),
+        &package.source,
+        relative.starts_with("forks"),
+      ) {
+        (true, ..) | (false, None, true) => {}
+        _ => return None,
+      }
+
       let name = match console_repository::RelativePath::new(Path::new(package.name.as_str())) {
         Ok(name) => name,
         Err(_invalid_package_name) => return None,
       };
       let generated = Path::new("generated").join(name);
-      (local && (whole || affected.contains(relative) || affected.contains(generated.as_path())))
-        .then(|| package.name.to_string())
+
+      match (
+        whole,
+        affected.contains(relative),
+        affected.contains(generated.as_path()),
+      ) {
+        (false, false, false) => None,
+        _ => Some(package.name.to_string()),
+      }
     })
     .collect();
   packages.sort_unstable();
@@ -335,15 +373,7 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
 }
 
 fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
-  for root in [&checkout.root, &checkout.baseline] {
-    let Ok(mut fetch) = cargo(root);
-    checked(fetch.args(["fetch", "--locked", "--manifest-path", "Cargo.toml"]))?;
-  }
-
-  let Ok(cores) = SystemProcessorBudget::run(cores());
-  let results = for_each(cores, &[&checkout.baseline, &checkout.root], |root| {
-    packages(root, paths)
-  })?;
+  let results = prepare_results(checkout, paths)?;
   let [baseline, discovered]: [_; 2] = results
     .try_into()
     .map_err(|_| io::Error::other("audit package discovery was incomplete"))?;
@@ -357,6 +387,61 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
     [_, ..] => {}
   }
 
+  let previous = prepare_baseline(checkout, paths, baseline)?;
+
+  prepare_with_head(checkout, head, previous)
+}
+
+fn prepare_with_head(
+  checkout: &Checkout,
+  head: Vec<String>,
+  previous: Vec<String>,
+) -> Result<Scope, Failure> {
+  let mut build = prepare_build(checkout)?;
+  checked(
+    build
+      .args([
+        "build",
+        "--locked",
+        "--manifest-path",
+        COLLECTOR,
+        "--bin",
+        "batch",
+        "--target-dir",
+      ])
+      .arg(checkout.scratch.join("target")),
+  )?;
+
+  prepare_head(head, previous)
+}
+
+fn prepare_results(
+  checkout: &Checkout,
+  paths: &[PathBuf],
+) -> Result<
+  Vec<Result<Vec<String>, Box<dyn std::error::Error + std::marker::Send + std::marker::Sync>>>,
+  Failure,
+> {
+  for root in [&checkout.root, &checkout.baseline] {
+    let Ok(mut fetch) = cargo(root);
+    checked(fetch.args(["fetch", "--locked", "--manifest-path", "Cargo.toml"]))?;
+  }
+
+  let Ok(cores) = SystemProcessorBudget::run(cores());
+  let results = for_each(cores, &[&checkout.baseline, &checkout.root], |root| {
+    packages(root, paths)
+  })?;
+  Ok(results)
+}
+
+fn prepare_baseline(
+  checkout: &Checkout,
+  paths: &[PathBuf],
+  baseline: Result<
+    Vec<String>,
+    Box<dyn std::error::Error + std::marker::Send + std::marker::Sync>,
+  >,
+) -> Result<Vec<String>, Failure> {
   let previous = baseline?;
 
   match paths.iter().find(|path| path.starts_with(RULES)) {
@@ -364,6 +449,10 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
     None => {}
   }
 
+  Ok(previous)
+}
+
+fn prepare_build(checkout: &Checkout) -> Result<Command, Failure> {
   for root in [&checkout.root, &checkout.baseline] {
     let Ok(mut fetch) = cargo(root);
     checked(fetch.args([
@@ -384,21 +473,11 @@ fn prepare(checkout: &Checkout, paths: &[PathBuf]) -> Result<Scope, Failure> {
     ]))?;
   }
 
-  let Ok(mut build) = cargo(&checkout.root);
-  checked(
-    build
-      .args([
-        "build",
-        "--locked",
-        "--manifest-path",
-        COLLECTOR,
-        "--bin",
-        "batch",
-        "--target-dir",
-      ])
-      .arg(checkout.scratch.join("target")),
-  )?;
+  let Ok(build) = cargo(&checkout.root);
+  Ok(build)
+}
 
+fn prepare_head(head: Vec<String>, previous: Vec<String>) -> Result<Scope, Failure> {
   Ok(match previous.as_slice() {
     [] => Scope::HeadOnly(head),
     [_, ..] => Scope::Both {
@@ -462,19 +541,7 @@ fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure
   let command = checkout.scratch.join("target/debug/batch");
   let status = run_audit(&command, &checkout.baseline, &destination, packages, None)?;
 
-  match status.code() {
-    Some(0 | 2) => {}
-    Some(_) | None => {
-      diagnostics(&destination, Diagnostic::Compiler)?;
-      return Err(Box::new(io::Error::other(format!(
-        "baseline audit exited with {status}"
-      ))));
-    }
-  }
-
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(&destination),
-  )?;
+  let entries = baseline_entries(&destination, status)?;
   let mut reports = entries.collect::<Result<Vec<_>, _>>()?;
   reports.sort_by_key(console_core_atomic_writes::filesystem::DirectoryEntry::file_name);
   let located = reports
@@ -485,6 +552,26 @@ fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure
     .ok_or_else(|| io::Error::other("baseline audit produced no remaining.json"))?;
 
   Ok(located)
+}
+
+fn baseline_entries(
+  destination: &PathBuf,
+  status: ExitStatus,
+) -> Result<console_core_atomic_writes::filesystem::ReadDir, Failure> {
+  match status.code() {
+    Some(0 | 2) => {}
+    Some(_) | None => {
+      diagnostics(destination, Diagnostic::Compiler)?;
+      return Err(Box::new(io::Error::other(format!(
+        "baseline audit exited with {status}"
+      ))));
+    }
+  }
+
+  let entries = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_directory(destination),
+  )?;
+  Ok(entries)
 }
 
 #[derive(Clone, Copy)]
@@ -688,23 +775,7 @@ fn audit(base: &OsStr) -> Result<(), Failure> {
     [_, ..] => {}
   }
 
-  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::configured_root(),
-  );
-  let scratch = match configured {
-    Some(parent) => console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private_under(&parent, "explicit-ci"),
-    )?,
-    None => {
-      let parent = root.join("target/explicit-ci-worktrees");
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::create_folders(&parent),
-      )?;
-      console_core_temporary_directories::LocalTemporaryDirectories::run(
-        console_core_temporary_directories::private_under(&parent, "explicit-ci"),
-      )?
-    }
-  };
+  let scratch = audit_scratch(&root)?;
   let checkout = Checkout {
     root,
     baseline: scratch.join("base"),
@@ -719,15 +790,43 @@ fn audit(base: &OsStr) -> Result<(), Failure> {
     Err(payload) => Err(payload),
   };
 
-  match cleanup {
-    Ok(()) => {}
-    Err(fault) => eprintln!("explicit-ci: checkout cleanup failed: {fault}"),
-  }
+  let Ok(()) = audit_cleanup(cleanup);
 
   match audit {
     Ok(fault) => Err(fault),
     Err(payload) => std::panic::resume_unwind(payload),
   }
+}
+
+fn audit_scratch(root: &PathBuf) -> Result<PathBuf, Failure> {
+  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    console_core_temporary_directories::configured_root(),
+  );
+  Ok(match configured {
+    Some(parent) => console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private_under(&parent, "explicit-ci"),
+    )?,
+    None => {
+      let parent = root.join("target/explicit-ci-worktrees");
+      console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::create_folders(&parent),
+      )?;
+      console_core_temporary_directories::LocalTemporaryDirectories::run(
+        console_core_temporary_directories::private_under(&parent, "explicit-ci"),
+      )?
+    }
+  })
+}
+
+fn audit_cleanup(
+  cleanup: Result<(), Box<dyn std::error::Error + std::marker::Send + std::marker::Sync>>,
+) -> Result<(), Never> {
+  match cleanup {
+    Ok(()) => {}
+    Err(fault) => eprintln!("explicit-ci: checkout cleanup failed: {fault}"),
+  }
+
+  Ok(())
 }
 
 fn run_checkout(
@@ -742,6 +841,10 @@ fn run_checkout(
       .arg(&checkout.baseline)
       .arg(revision),
   )?;
+  run_turn(checkout, paths)
+}
+
+fn run_turn(checkout: &Checkout, paths: Vec<PathBuf>) -> Result<(), Failure> {
   let Ok(turn) = Audit::initialize(&(), None);
 
   match Audit::run_effects(

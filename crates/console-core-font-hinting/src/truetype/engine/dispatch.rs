@@ -3,9 +3,17 @@
 use console_core_font_reading::tables::glyf::bytecode::Opcode;
 use console_core_never::Never;
 
-use super::{super::program::Program, Engine, HintError, HintErrorKind, Instruction};
+use super::{super::program::Program, Engine, HintError, HintErrorKind, Instruction, OpResult};
 
 const MAX_RUN_INSTRUCTIONS: u32 = 1_000_000;
+
+enum Operation<'a> {
+  Direct(fn(&mut Engine<'a>) -> OpResult),
+  Variant(fn(&mut Engine<'a>, u8) -> OpResult),
+  Delta(fn(&mut Engine<'a>, Opcode) -> OpResult),
+  Push,
+  NoEffect,
+}
 
 impl<'a> Engine<'a> {
   pub fn run_program(
@@ -64,19 +72,24 @@ impl<'a> Engine<'a> {
         Some(ins) => ins,
         None => return Ok(()),
       };
-      self.dispatch(&ins)?;
-
-      (!(dispatched == MAX_RUN_INSTRUCTIONS))
-        .then_some(())
-        .ok_or(HintError {
-          program: self.program.current,
-          glyph_id: None,
-          pc: ins.pc,
-          opcode: Some(ins.opcode),
-          kind: HintErrorKind::ExceededExecutionBudget,
-        })?;
+      self.run_dispatched(dispatched, ins)?;
     }
 
+    Ok(())
+  }
+
+  fn run_dispatched(&mut self, dispatched: u32, ins: Instruction<'_>) -> Result<(), HintError> {
+    self.dispatch(&ins)?;
+
+    (!(dispatched == MAX_RUN_INSTRUCTIONS))
+      .then_some(())
+      .ok_or(HintError {
+        program: self.program.current,
+        glyph_id: None,
+        pc: ins.pc,
+        opcode: Some(ins.opcode),
+        kind: HintErrorKind::ExceededExecutionBudget,
+      })?;
     Ok(())
   }
 
@@ -106,158 +119,197 @@ impl<'a> Engine<'a> {
     })
   }
 
-  fn dispatch_inner(&mut self, ins: &Instruction) -> Result<(), HintErrorKind> {
-    use Opcode::*;
-    let opcode = ins.opcode;
-    let Ok(raw_opcode) = (opcode).to_byte();
+  fn dispatch_inner(&mut self, ins: &Instruction) -> OpResult {
+    let Ok(byte) = ins.opcode.to_byte();
+    let Ok(index) = console_core_number_conversion::index(byte);
 
-    match ins.opcode {
-      SVTCA0 | SVTCA1 | SPVTCA0 | SPVTCA1 | SFVTCA0 | SFVTCA1 => self.op_svtca(raw_opcode)?,
-      SPVTL0 | SPVTL1 | SFVTL0 | SFVTL1 => self.op_svtl(raw_opcode)?,
-      SPVFS => self.op_spvfs()?,
-      SFVFS => self.op_sfvfs()?,
-      GPV => self.op_gpv()?,
-      GFV => self.op_gfv()?,
-      SFVTPV => self.op_sfvtpv()?,
-      ISECT => self.op_isect()?,
-      SRP0 => self.op_srp0()?,
-      SRP1 => self.op_srp1()?,
-      SRP2 => self.op_srp2()?,
-      SZP0 => self.op_szp0()?,
-      SZP1 => self.op_szp1()?,
-      SZP2 => self.op_szp2()?,
-      SZPS => self.op_szps()?,
-      SLOOP => self.op_sloop()?,
-      RTG => self.op_rtg()?,
-      RTHG => self.op_rthg()?,
-      SMD => self.op_smd()?,
-      ELSE => self.op_else()?,
-      JMPR => self.op_jmpr()?,
-      SCVTCI => self.op_scvtci()?,
-      SSWCI => self.op_sswci()?,
-      SSW => self.op_ssw()?,
-      DUP => self.op_dup()?,
-      POP => self.op_pop()?,
-      CLEAR => self.op_clear()?,
-      SWAP => self.op_swap()?,
-      DEPTH => self.op_depth()?,
-      CINDEX => self.op_cindex()?,
-      MINDEX => self.op_mindex()?,
-      ALIGNPTS => self.op_alignpts()?,
-
-      UTP => self.op_utp()?,
-      LOOPCALL => self.op_loopcall()?,
-      CALL => self.op_call()?,
-      FDEF => self.op_fdef()?,
-      ENDF => self.op_endf()?,
-      MDAP0 | MDAP1 => self.op_mdap(raw_opcode)?,
-      IUP0 | IUP1 => self.op_iup(raw_opcode)?,
-      SHP0 | SHP1 => self.op_shp(raw_opcode)?,
-      SHC0 | SHC1 => self.op_shc(raw_opcode)?,
-      SHZ0 | SHZ1 => self.op_shz(raw_opcode)?,
-      SHPIX => self.op_shpix()?,
-      IP => self.op_ip()?,
-      MSIRP0 | MSIRP1 => self.op_msirp(raw_opcode)?,
-      ALIGNRP => self.op_alignrp()?,
-      RTDG => self.op_rtdg()?,
-      MIAP0 | MIAP1 => self.op_miap(raw_opcode)?,
-      NPUSHB | NPUSHW => self.op_push(&ins.inline_operands)?,
-      WS => self.op_ws()?,
-      RS => self.op_rs()?,
-      WCVTP => self.op_wcvtp()?,
-      RCVT => self.op_rcvt()?,
-      GC0 | GC1 => self.op_gc(raw_opcode)?,
-      SCFS => self.op_scfs()?,
-      MD0 | MD1 => self.op_md(raw_opcode)?,
-      MPPEM => self.op_mppem()?,
-      MPS => self.op_mps()?,
-      FLIPON => self.op_flipon()?,
-      FLIPOFF => self.op_flipoff()?,
-
-      DEBUG => {
-        self.value_stack.pop()?;
-      }
-      LT => self.op_lt()?,
-      LTEQ => self.op_lteq()?,
-      GT => self.op_gt()?,
-      GTEQ => self.op_gteq()?,
-      EQ => self.op_eq()?,
-      NEQ => self.op_neq()?,
-      ODD => self.op_odd()?,
-      EVEN => self.op_even()?,
-      IF => self.op_if()?,
-      EIF => self.op_eif()?,
-      AND => self.op_and()?,
-      OR => self.op_or()?,
-      NOT => self.op_not()?,
-      DELTAP1 => self.op_deltap(opcode)?,
-      SDB => self.op_sdb()?,
-      SDS => self.op_sds()?,
-      ADD => self.op_add()?,
-      SUB => self.op_sub()?,
-      DIV => self.op_div()?,
-      MUL => self.op_mul()?,
-      ABS => self.op_abs()?,
-      NEG => self.op_neg()?,
-      FLOOR => self.op_floor()?,
-      CEILING => self.op_ceiling()?,
-      ROUND00 | ROUND01 | ROUND10 | ROUND11 => self.op_round()?,
-
-      NROUND00 | NROUND01 | NROUND10 | NROUND11 => {}
-      WCVTF => self.op_wcvtf()?,
-      DELTAP2 | DELTAP3 => self.op_deltap(opcode)?,
-      DELTAC1 | DELTAC2 | DELTAC3 => self.op_deltac(opcode)?,
-      SROUND => self.op_sround()?,
-      S45ROUND => self.op_s45round()?,
-      JROT => self.op_jrot()?,
-      JROF => self.op_jrof()?,
-      ROFF => self.op_roff()?,
-
-      RUTG => self.op_rutg()?,
-      RDTG => self.op_rdtg()?,
-      SANGW => self.op_sangw()?,
-
-      AA => {}
-      FLIPPT => self.op_flippt()?,
-      FLIPRGON => self.op_fliprgon()?,
-      FLIPRGOFF => self.op_fliprgoff()?,
-
-      SCANCTRL => self.op_scanctrl()?,
-      SDPVTL0 | SDPVTL1 => self.op_sdpvtl(raw_opcode)?,
-      GETINFO => self.op_getinfo()?,
-      IDEF => self.op_idef()?,
-      ROLL => self.op_roll()?,
-      MAX => self.op_max()?,
-      MIN => self.op_min()?,
-      SCANTYPE => self.op_scantype()?,
-      INSTCTRL => self.op_instctrl()?,
-
-      GETVARIATION => self.op_getvariation()?,
-      GETDATA => self.op_getdata()?,
-      INS28 | INS7B | INS83 | INS84 | INS8F | INS90 | INS93 | INS94 | INS95 | INS96 | INS97
-      | INS98 | INS99 | INS9A | INS9B | INS9C | INS9D | INS9E | INS9F | INSA0 | INSA1 | INSA2
-      | INSA3 | INSA4 | INSA5 | INSA6 | INSA7 | INSA8 | INSA9 | INSAA | INSAB | INSAC | INSAD
-      | INSAE | INSAF | PUSHB000 | PUSHB001 | PUSHB010 | PUSHB011 | PUSHB100 | PUSHB101
-      | PUSHB110 | PUSHB111 | PUSHW000 | PUSHW001 | PUSHW010 | PUSHW011 | PUSHW100 | PUSHW101
-      | PUSHW110 | PUSHW111 | MDRP00000 | MDRP00001 | MDRP00010 | MDRP00011 | MDRP00100
-      | MDRP00101 | MDRP00110 | MDRP00111 | MDRP01000 | MDRP01001 | MDRP01010 | MDRP01011
-      | MDRP01100 | MDRP01101 | MDRP01110 | MDRP01111 | MDRP10000 | MDRP10001 | MDRP10010
-      | MDRP10011 | MDRP10100 | MDRP10101 | MDRP10110 | MDRP10111 | MDRP11000 | MDRP11001
-      | MDRP11010 | MDRP11011 | MDRP11100 | MDRP11101 | MDRP11110 | MDRP11111 | MIRP00000
-      | MIRP00001 | MIRP00010 | MIRP00011 | MIRP00100 | MIRP00101 | MIRP00110 | MIRP00111
-      | MIRP01000 | MIRP01001 | MIRP01010 | MIRP01011 | MIRP01100 | MIRP01101 | MIRP01110
-      | MIRP01111 | MIRP10000 | MIRP10001 | MIRP10010 | MIRP10011 | MIRP10100 | MIRP10101
-      | MIRP10110 | MIRP10111 | MIRP11000 | MIRP11001 | MIRP11010 | MIRP11011 | MIRP11100
-      | MIRP11101 | MIRP11110 | MIRP11111 => {
-        match (opcode >= MIRP00000, opcode >= MDRP00000, opcode >= PUSHB000) {
-          (true, _, _) => self.op_mirp(raw_opcode)?,
-          (false, true, _) => self.op_mdrp(raw_opcode)?,
-          (false, false, true) => self.op_push(&ins.inline_operands)?,
-          (false, false, false) => return self.op_unknown(raw_opcode),
-        }
-      }
+    match Self::OPERATIONS.get(index) {
+      Some((_, operation)) => self.execute(operation, ins, byte),
+      None => self.dispatch_extended(ins, byte),
     }
+  }
 
-    Ok(())
+  fn execute(&mut self, operation: &Operation<'a>, ins: &Instruction, byte: u8) -> OpResult {
+    match operation {
+      Operation::Direct(run) => run(self),
+      Operation::Variant(run) => run(self, byte),
+      Operation::Delta(run) => run(self, ins.opcode),
+      Operation::Push => self.op_push(&ins.inline_operands),
+      Operation::NoEffect => Ok(()),
+    }
+  }
+
+  fn dispatch_extended(&mut self, ins: &Instruction, byte: u8) -> OpResult {
+    match byte {
+      0xb0..=0xbf => self.op_push(&ins.inline_operands),
+      0xc0..=0xdf => self.op_mdrp(byte),
+      0xe0..=0xff => self.op_mirp(byte),
+      _ => self.op_unknown(byte),
+    }
+  }
+
+  const OPERATIONS: &'a [(Opcode, Operation<'a>); 0x93] = &[
+    (Opcode::SVTCA0, Operation::Variant(Self::set_vectors_to_axis)),
+    (Opcode::SVTCA1, Operation::Variant(Self::set_vectors_to_axis)),
+    (Opcode::SPVTCA0, Operation::Variant(Self::set_vectors_to_axis)),
+    (Opcode::SPVTCA1, Operation::Variant(Self::set_vectors_to_axis)),
+    (Opcode::SFVTCA0, Operation::Variant(Self::set_vectors_to_axis)),
+    (Opcode::SFVTCA1, Operation::Variant(Self::set_vectors_to_axis)),
+    (Opcode::SPVTL0, Operation::Variant(Self::set_vector_to_line)),
+    (Opcode::SPVTL1, Operation::Variant(Self::set_vector_to_line)),
+    (Opcode::SFVTL0, Operation::Variant(Self::set_vector_to_line)),
+    (Opcode::SFVTL1, Operation::Variant(Self::set_vector_to_line)),
+    (Opcode::SPVFS, Operation::Direct(Self::op_spvfs)),
+    (Opcode::SFVFS, Operation::Direct(Self::op_sfvfs)),
+    (Opcode::GPV, Operation::Direct(Self::op_gpv)),
+    (Opcode::GFV, Operation::Direct(Self::op_gfv)),
+    (Opcode::SFVTPV, Operation::Direct(Self::op_sfvtpv)),
+    (Opcode::ISECT, Operation::Direct(Self::op_isect)),
+    (Opcode::SRP0, Operation::Direct(Self::op_srp0)),
+    (Opcode::SRP1, Operation::Direct(Self::op_srp1)),
+    (Opcode::SRP2, Operation::Direct(Self::op_srp2)),
+    (Opcode::SZP0, Operation::Direct(Self::op_szp0)),
+    (Opcode::SZP1, Operation::Direct(Self::op_szp1)),
+    (Opcode::SZP2, Operation::Direct(Self::op_szp2)),
+    (Opcode::SZPS, Operation::Direct(Self::op_szps)),
+    (Opcode::SLOOP, Operation::Direct(Self::op_sloop)),
+    (Opcode::RTG, Operation::Direct(Self::op_rtg)),
+    (Opcode::RTHG, Operation::Direct(Self::op_rthg)),
+    (Opcode::SMD, Operation::Direct(Self::op_smd)),
+    (Opcode::ELSE, Operation::Direct(Self::op_else)),
+    (Opcode::JMPR, Operation::Direct(Self::op_jmpr)),
+    (Opcode::SCVTCI, Operation::Direct(Self::op_scvtci)),
+    (Opcode::SSWCI, Operation::Direct(Self::op_sswci)),
+    (Opcode::SSW, Operation::Direct(Self::op_ssw)),
+    (Opcode::DUP, Operation::Direct(Self::op_dup)),
+    (Opcode::POP, Operation::Direct(Self::op_pop)),
+    (Opcode::CLEAR, Operation::Direct(Self::op_clear)),
+    (Opcode::SWAP, Operation::Direct(Self::op_swap)),
+    (Opcode::DEPTH, Operation::Direct(Self::op_depth)),
+    (Opcode::CINDEX, Operation::Direct(Self::op_cindex)),
+    (Opcode::MINDEX, Operation::Direct(Self::op_mindex)),
+    (Opcode::ALIGNPTS, Operation::Direct(Self::op_alignpts)),
+    (Opcode::INS28, Operation::Variant(Self::op_unknown)),
+    (Opcode::UTP, Operation::Direct(Self::op_utp)),
+    (Opcode::LOOPCALL, Operation::Direct(Self::op_loopcall)),
+    (Opcode::CALL, Operation::Direct(Self::op_call)),
+    (Opcode::FDEF, Operation::Direct(Self::op_fdef)),
+    (Opcode::ENDF, Operation::Direct(Self::op_endf)),
+    (Opcode::MDAP0, Operation::Variant(Self::op_mdap)),
+    (Opcode::MDAP1, Operation::Variant(Self::op_mdap)),
+    (Opcode::IUP0, Operation::Variant(Self::op_iup)),
+    (Opcode::IUP1, Operation::Variant(Self::op_iup)),
+    (Opcode::SHP0, Operation::Variant(Self::op_shp)),
+    (Opcode::SHP1, Operation::Variant(Self::op_shp)),
+    (Opcode::SHC0, Operation::Variant(Self::op_shc)),
+    (Opcode::SHC1, Operation::Variant(Self::op_shc)),
+    (Opcode::SHZ0, Operation::Variant(Self::op_shz)),
+    (Opcode::SHZ1, Operation::Variant(Self::op_shz)),
+    (Opcode::SHPIX, Operation::Direct(Self::op_shpix)),
+    (Opcode::IP, Operation::Direct(Self::op_ip)),
+    (Opcode::MSIRP0, Operation::Variant(Self::op_msirp)),
+    (Opcode::MSIRP1, Operation::Variant(Self::op_msirp)),
+    (Opcode::ALIGNRP, Operation::Direct(Self::op_alignrp)),
+    (Opcode::RTDG, Operation::Direct(Self::op_rtdg)),
+    (Opcode::MIAP0, Operation::Variant(Self::op_miap)),
+    (Opcode::MIAP1, Operation::Variant(Self::op_miap)),
+    (Opcode::NPUSHB, Operation::Push),
+    (Opcode::NPUSHW, Operation::Push),
+    (Opcode::WS, Operation::Direct(Self::op_ws)),
+    (Opcode::RS, Operation::Direct(Self::op_rs)),
+    (Opcode::WCVTP, Operation::Direct(Self::op_wcvtp)),
+    (Opcode::RCVT, Operation::Direct(Self::op_rcvt)),
+    (Opcode::GC0, Operation::Variant(Self::op_gc)),
+    (Opcode::GC1, Operation::Variant(Self::op_gc)),
+    (Opcode::SCFS, Operation::Direct(Self::op_scfs)),
+    (Opcode::MD0, Operation::Variant(Self::op_md)),
+    (Opcode::MD1, Operation::Variant(Self::op_md)),
+    (Opcode::MPPEM, Operation::Direct(Self::op_mppem)),
+    (Opcode::MPS, Operation::Direct(Self::op_mps)),
+    (Opcode::FLIPON, Operation::Direct(Self::op_flipon)),
+    (Opcode::FLIPOFF, Operation::Direct(Self::op_flipoff)),
+    (Opcode::DEBUG, Operation::Direct(Self::op_pop)),
+    (Opcode::LT, Operation::Direct(Self::op_lt)),
+    (Opcode::LTEQ, Operation::Direct(Self::op_lteq)),
+    (Opcode::GT, Operation::Direct(Self::op_gt)),
+    (Opcode::GTEQ, Operation::Direct(Self::op_gteq)),
+    (Opcode::EQ, Operation::Direct(Self::op_eq)),
+    (Opcode::NEQ, Operation::Direct(Self::op_neq)),
+    (Opcode::ODD, Operation::Direct(Self::op_odd)),
+    (Opcode::EVEN, Operation::Direct(Self::op_even)),
+    (Opcode::IF, Operation::Direct(Self::op_if)),
+    (Opcode::EIF, Operation::Direct(Self::op_eif)),
+    (Opcode::AND, Operation::Direct(Self::op_and)),
+    (Opcode::OR, Operation::Direct(Self::op_or)),
+    (Opcode::NOT, Operation::Direct(Self::op_not)),
+    (Opcode::DELTAP1, Operation::Delta(Self::op_deltap)),
+    (Opcode::SDB, Operation::Direct(Self::op_sdb)),
+    (Opcode::SDS, Operation::Direct(Self::op_sds)),
+    (Opcode::ADD, Operation::Direct(Self::op_add)),
+    (Opcode::SUB, Operation::Direct(Self::op_sub)),
+    (Opcode::DIV, Operation::Direct(Self::op_div)),
+    (Opcode::MUL, Operation::Direct(Self::op_mul)),
+    (Opcode::ABS, Operation::Direct(Self::op_abs)),
+    (Opcode::NEG, Operation::Direct(Self::op_neg)),
+    (Opcode::FLOOR, Operation::Direct(Self::op_floor)),
+    (Opcode::CEILING, Operation::Direct(Self::op_ceiling)),
+    (Opcode::ROUND00, Operation::Direct(Self::op_round)),
+    (Opcode::ROUND01, Operation::Direct(Self::op_round)),
+    (Opcode::ROUND10, Operation::Direct(Self::op_round)),
+    (Opcode::ROUND11, Operation::Direct(Self::op_round)),
+    (Opcode::NROUND00, Operation::NoEffect),
+    (Opcode::NROUND01, Operation::NoEffect),
+    (Opcode::NROUND10, Operation::NoEffect),
+    (Opcode::NROUND11, Operation::NoEffect),
+    (Opcode::WCVTF, Operation::Direct(Self::op_wcvtf)),
+    (Opcode::DELTAP2, Operation::Delta(Self::op_deltap)),
+    (Opcode::DELTAP3, Operation::Delta(Self::op_deltap)),
+    (Opcode::DELTAC1, Operation::Delta(Self::op_deltac)),
+    (Opcode::DELTAC2, Operation::Delta(Self::op_deltac)),
+    (Opcode::DELTAC3, Operation::Delta(Self::op_deltac)),
+    (Opcode::SROUND, Operation::Direct(Self::op_sround)),
+    (Opcode::S45ROUND, Operation::Direct(Self::op_s45round)),
+    (Opcode::JROT, Operation::Direct(Self::op_jrot)),
+    (Opcode::JROF, Operation::Direct(Self::op_jrof)),
+    (Opcode::ROFF, Operation::Direct(Self::op_roff)),
+    (Opcode::INS7B, Operation::Variant(Self::op_unknown)),
+    (Opcode::RUTG, Operation::Direct(Self::op_rutg)),
+    (Opcode::RDTG, Operation::Direct(Self::op_rdtg)),
+    (Opcode::SANGW, Operation::Direct(Self::op_sangw)),
+    (Opcode::AA, Operation::NoEffect),
+    (Opcode::FLIPPT, Operation::Direct(Self::op_flippt)),
+    (Opcode::FLIPRGON, Operation::Direct(Self::op_fliprgon)),
+    (Opcode::FLIPRGOFF, Operation::Direct(Self::op_fliprgoff)),
+    (Opcode::INS83, Operation::Variant(Self::op_unknown)),
+    (Opcode::INS84, Operation::Variant(Self::op_unknown)),
+    (Opcode::SCANCTRL, Operation::Direct(Self::op_scanctrl)),
+    (Opcode::SDPVTL0, Operation::Variant(Self::op_sdpvtl)),
+    (Opcode::SDPVTL1, Operation::Variant(Self::op_sdpvtl)),
+    (Opcode::GETINFO, Operation::Direct(Self::op_getinfo)),
+    (Opcode::IDEF, Operation::Direct(Self::op_idef)),
+    (Opcode::ROLL, Operation::Direct(Self::op_roll)),
+    (Opcode::MAX, Operation::Direct(Self::op_max)),
+    (Opcode::MIN, Operation::Direct(Self::op_min)),
+    (Opcode::SCANTYPE, Operation::Direct(Self::op_scantype)),
+    (Opcode::INSTCTRL, Operation::Direct(Self::op_instctrl)),
+    (Opcode::INS8F, Operation::Variant(Self::op_unknown)),
+    (Opcode::INS90, Operation::Variant(Self::op_unknown)),
+    (
+      Opcode::GETVARIATION,
+      Operation::Direct(Self::op_getvariation),
+    ),
+    (Opcode::GETDATA, Operation::Direct(Self::op_getdata)),
+  ];
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Engine;
+
+  #[test]
+  fn dispatch_table_follows_truetype_byte_order() {
+    for (byte, (opcode, _)) in (0u8..=0x92).zip(Engine::OPERATIONS) {
+      assert_eq!(opcode.to_byte(), Ok(byte));
+    }
   }
 }

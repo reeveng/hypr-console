@@ -48,15 +48,20 @@ impl Visibility {
       b"keyring",
       b"keyrings",
     ];
-    let hidden = name.starts_with(b".")
-      || PRIVATE
+    let hidden = match name {
+      [b'.', ..] => true,
+      _ => match PRIVATE
         .iter()
-        .any(|private| name.eq_ignore_ascii_case(private))
-      || name.split(|byte| *byte == b'.').skip(1).any(|extension| {
-        [b"env".as_slice(), b"pem", b"key", b"p12", b"pfx", b"kdbx"]
-          .iter()
-          .any(|suffix| extension.eq_ignore_ascii_case(suffix))
-      });
+        .find(|private| name.eq_ignore_ascii_case(private))
+      {
+        Some(_private) => true,
+        None => name.split(|byte| *byte == b'.').skip(1).any(|extension| {
+          [b"env".as_slice(), b"pem", b"key", b"p12", b"pfx", b"kdbx"]
+            .iter()
+            .any(|suffix| extension.eq_ignore_ascii_case(suffix))
+        }),
+      },
+    };
     Ok(Self::from(hidden))
   }
 }

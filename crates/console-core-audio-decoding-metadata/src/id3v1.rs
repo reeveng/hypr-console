@@ -139,6 +139,10 @@ pub(crate) fn trailer<R: Read + Seek>(
 
   let bytes = source.array::<128>()?;
 
+  trailer_strip_prefix(start, bytes)
+}
+
+fn trailer_strip_prefix(start: u64, bytes: [u8; 128]) -> Result<Option<(Tag, u64)>, ParseError> {
   match bytes.strip_prefix(b"TAG") {
     Some(_fields) => {}
     None => return Ok(None),

@@ -51,9 +51,13 @@ impl Format {
 
 pub fn format(offered: &[String]) -> Result<Option<(Format, &str)>, Never> {
   let private = offered.iter().find(|mime| {
-    mime.eq_ignore_ascii_case(OWN_OFFER)
-      || mime.eq_ignore_ascii_case("x-kde-passwordManagerHint")
-      || mime.eq_ignore_ascii_case("application/x-kde-passwordManagerHint")
+    [
+      OWN_OFFER,
+      "x-kde-passwordManagerHint",
+      "application/x-kde-passwordManagerHint",
+    ]
+    .into_iter()
+    .any(|candidate| mime.eq_ignore_ascii_case(candidate))
   });
 
   match private {
@@ -98,6 +102,10 @@ impl Contents {
         return PreviewLabel::bounded(format!("Image ({})", subtype.to_uppercase()));
       }
     };
+    Self::preview_with_text(text)
+  }
+
+  fn preview_with_text(text: &str) -> Result<Option<PreviewLabel>, Never> {
     let mut chars = text
       .split_whitespace()
       .flat_map(|word| word.chars().chain([' ']))
@@ -152,6 +160,10 @@ impl History {
       std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
     }
 
+    self.remember_find_map(contents, length)
+  }
+
+  fn remember_find_map(&mut self, contents: Contents, length: u32) -> Result<(), Never> {
     let existing = self
       .entries
       .iter()
@@ -275,6 +287,34 @@ mod tests {
       format: Format::Text,
       bytes: Bytes::from(bytes.to_vec()),
     })
+  }
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_clipboard_updates() {
+    let Ok(mut history) = History::new(Capture::Recording, 0);
+
+    for id in 1..=1_000_000 {
+      let Ok(contents) = text(format!("Entry {id}").as_bytes());
+      let Ok(()) = history.remember(contents);
+    }
+
+    let Ok(previews) = history.previews();
+    assert!(
+      previews
+        .iter()
+        .map(|preview| preview.id)
+        .eq((999_961..=1_000_000).rev())
+    );
+    let Ok(missing) = history.restore(999_960);
+    assert!(missing.is_none());
+    let Ok(oldest) = history.restore(999_961);
+    assert_eq!(
+      oldest.map(|one| one.bytes.as_ref()),
+      Some(b"Entry 999961".as_slice())
+    );
+    let Ok(()) = history.clear();
+    assert_eq!(history.bytes, 0);
   }
 
   #[test]

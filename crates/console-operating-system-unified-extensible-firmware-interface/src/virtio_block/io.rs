@@ -1,4 +1,4 @@
-//! Transitional VirtIO port and volatile DMA accesses. The boot allocator
+//! Shared typed PCI port and volatile DMA accesses. The boot allocator
 //! keeps DMA pages reserved until the guest exits.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
@@ -125,7 +125,7 @@ impl Register {
 }
 
 impl Ports {
-  #[must_use]
+  #[must_use = "provide device access to perform this transfer"]
   pub(super) fn read<Dependency: DeviceAccess>(
     &self,
     register: Register,
@@ -133,7 +133,7 @@ impl Ports {
     move |access: &mut Dependency| access.read_register(self, register)
   }
 
-  #[must_use]
+  #[must_use = "provide device access to perform this transfer"]
   pub(super) fn write<Dependency: DeviceAccess>(
     &self,
     register: Register,
@@ -154,7 +154,7 @@ impl Ports {
   fn read_local(&self, register: Register) -> Result<u32, Never> {
     let port = self.0.within_limits_add(register.offset);
 
-    // SAFETY: the boot driver validates the device BAR and its usable port range before enabling port access.
+    // SAFETY: the boot driver validates the BAR or fixed board port range before enabling port access.
     Ok(unsafe {
       match register.width {
         Width::Word => {
@@ -180,7 +180,7 @@ impl Ports {
     let port = self.0.within_limits_add(register.offset);
     let [low, high, _, _] = value.to_le_bytes();
 
-    // SAFETY: the boot driver validates the BAR, and all values supplied fit their register width.
+    // SAFETY: the boot driver validates the BAR or fixed board ports, and all values supplied fit their register width.
     unsafe {
       match register.width {
         Width::Word => {
@@ -202,6 +202,8 @@ impl Ports {
 
 pub(super) struct Dma(pub(super) u64);
 
+const _: () = assert!(core::mem::size_of::<*const u8>() == core::mem::size_of::<u64>());
+
 pub(super) trait DmaValue: Copy {}
 
 impl DmaValue for u8 {}
@@ -220,21 +222,23 @@ impl DmaValue for ReadHeader {}
 impl DmaValue for Descriptor {}
 
 impl Dma {
-  #[must_use]
+  #[must_use = "provide device access to perform this transfer"]
   pub(super) fn fill<Dependency: DeviceAccess>(
     &mut self,
     pattern: u32,
   ) -> impl Effect<(), Never, Dependency> {
     move |access: &mut Dependency| {
       for word in 0..DMA_BYTES.div_euclid(4) {
-        let Ok(()) = self.write(word.within_limits_multiply(4), pattern).run(access);
+        let Ok(()) = self
+          .write(word.within_limits_multiply(4), pattern)
+          .run(access);
       }
 
       Ok(())
     }
   }
 
-  #[must_use]
+  #[must_use = "provide device access to perform this transfer"]
   pub(super) fn filled_with<Dependency: DeviceAccess>(
     &self,
     pattern: u32,
@@ -255,7 +259,7 @@ impl Dma {
     }
   }
 
-  #[must_use]
+  #[must_use = "provide device access to perform this transfer"]
   pub(super) fn read<Value: DmaValue, Dependency: DeviceAccess>(
     &self,
     offset: u64,
@@ -263,7 +267,7 @@ impl Dma {
     move |access: &mut Dependency| access.read_memory(self, offset)
   }
 
-  #[must_use]
+  #[must_use = "provide device access to perform this transfer"]
   pub(super) fn write<Value: DmaValue, Dependency: DeviceAccess>(
     &mut self,
     offset: u64,
@@ -277,13 +281,6 @@ impl Dma {
   }
 
   #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the x86-64 DMA address is converted at the pointer boundary"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
@@ -292,19 +289,12 @@ impl Dma {
   )]
   fn read_local<Value: DmaValue>(&self, offset: u64) -> Result<Value, Never> {
     let Ok(address) = self.address(offset);
-    let pointer = usize::from_le_bytes(address.to_le_bytes());
+    let Ok(pointer) = console_core_number_conversion::index(address);
 
     // SAFETY: the driver supplies initialized, in-bounds, aligned DMA fields. DmaValue has only integer wire layouts.
     Ok(unsafe { ptr::with_exposed_provenance::<Value>(pointer).read_volatile() })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the x86-64 DMA address is converted at the pointer boundary"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -314,11 +304,83 @@ impl Dma {
   )]
   fn write_local<Value: DmaValue>(&mut self, offset: u64, value: Value) -> Result<(), Never> {
     let Ok(address) = self.address(offset);
-    let pointer = usize::from_le_bytes(address.to_le_bytes());
+    let Ok(pointer) = console_core_number_conversion::index(address);
 
     // SAFETY: each offset selects a suitably aligned field within the owned DMA allocation. The driver writes only fields currently owned by the CPU.
     unsafe { ptr::with_exposed_provenance_mut::<Value>(pointer).write_volatile(value) };
 
     Ok(())
   }
+}
+
+#[cfg(feature = "consoleos")]
+impl Register {
+  pub(super) const MIXER_MASTER: Self = Self {
+    offset: 2,
+    width: Width::Half,
+  };
+  pub(super) const MIXER_PCM: Self = Self {
+    offset: 0x18,
+    width: Width::Half,
+  };
+  pub(super) const PLAYBACK_LIST: Self = Self {
+    offset: 0x10,
+    width: Width::Word,
+  };
+  pub(super) const PLAYBACK_CURRENT: Self = Self {
+    offset: 0x14,
+    width: Width::Byte,
+  };
+  pub(super) const PLAYBACK_LAST: Self = Self {
+    offset: 0x15,
+    width: Width::Byte,
+  };
+  pub(super) const PLAYBACK_CONTROL: Self = Self {
+    offset: 0x1b,
+    width: Width::Byte,
+  };
+}
+
+#[cfg(feature = "consoleos")]
+impl Register {
+  pub(super) const SELECT_BRIDGE: Self = Self {
+    offset: 16,
+    width: Width::Word,
+  };
+  pub(super) const EJECT_REQUEST: Self = Self {
+    offset: 4,
+    width: Width::Word,
+  };
+  pub(super) const EJECT_SLOT: Self = Self {
+    offset: 8,
+    width: Width::Word,
+  };
+}
+
+#[cfg(feature = "consoleos")]
+impl Register {
+  pub(super) const PM1_STATUS: Self = Self {
+    offset: 0,
+    width: Width::Half,
+  };
+  pub(super) const PM1_ENABLE: Self = Self {
+    offset: 2,
+    width: Width::Half,
+  };
+}
+
+#[cfg(feature = "consoleos")]
+impl Register {
+  pub(super) const PIT_CHANNEL_TWO: Self = Self {
+    offset: 2,
+    width: Width::Byte,
+  };
+  pub(super) const PIT_MODE: Self = Self {
+    offset: 3,
+    width: Width::Byte,
+  };
+  pub(super) const SPEAKER_GATE: Self = Self {
+    offset: 0,
+    width: Width::Byte,
+  };
 }

@@ -99,7 +99,7 @@ pub trait Publication {
   fn persist(&mut self, document: Document) -> Result<(), Self::Error>;
 }
 
-#[must_use]
+#[must_use = "run against the publication slot to validate its durable contents"]
 pub fn reopen<P: Publication>()
 -> impl console_core_state_machine::portable::Effect<Store, P::Error, P> {
   |provider: &mut P| {
@@ -109,7 +109,7 @@ pub fn reopen<P: Publication>()
 }
 
 #[doc = "Every attempt starts by observing the owner. A retry cannot reissue a write from an outdated in-memory view after an ambiguous failure."]
-#[must_use]
+#[must_use = "run against the publication slot that owns this operation"]
 pub fn publish<P: Publication>(
   document: Document,
 ) -> impl console_core_state_machine::portable::Effect<Commit, P::Error, P> {

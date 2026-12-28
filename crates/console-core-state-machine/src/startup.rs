@@ -28,8 +28,14 @@ pub struct Volume(pub u128);
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Destination {
-  Provision { disk: Disk, approval: Grant },
-  Update { volume: Volume, installed: Generation },
+  Provision {
+    disk: Disk,
+    approval: Grant,
+  },
+  Update {
+    volume: Volume,
+    installed: Generation,
+  },
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -169,10 +175,15 @@ impl Startup {
         let Ok(selection) = boot.selection();
         Next::Run(Self::Recover(selection.fallback, fault))
       }
-      Self::Recover(_, cause) => Next::Finish(Outcome::RecoveryFailed { cause, recovery: fault }),
-      Self::Discover(_) | Self::Setup(_) | Self::Select(_) | Self::Authenticate(_) | Self::StartDesktop(_) => {
-        Next::Finish(Outcome::Failed(fault))
-      }
+      Self::Recover(_, cause) => Next::Finish(Outcome::RecoveryFailed {
+        cause,
+        recovery: fault,
+      }),
+      Self::Discover(_)
+      | Self::Setup(_)
+      | Self::Select(_)
+      | Self::Authenticate(_)
+      | Self::StartDesktop(_) => Next::Finish(Outcome::Failed(fault)),
     })
   }
 
@@ -181,38 +192,66 @@ impl Startup {
       Self::Setup(setup) => setup.advance(observation),
       Self::Boot(boot) => boot.advance(observation),
       Self::Discover(_) | Self::Select(_) => self.discovered(observation),
-      Self::Authenticate(_) | Self::StartDesktop(_) | Self::Recover(..) => self.finish(observation),
+      Self::Authenticate(_) | Self::StartDesktop(_) | Self::Recover(..) => {
+        self.finish(observation)
+      }
     }
   }
 
   fn discovered(self, observation: Observation) -> Decision {
     match (self, observation) {
-      (Self::Discover(Target::Install(image, destination)), Observation::Discovered(inventory)) => {
-        let setup = Installation { inventory, image, destination };
+      (
+        Self::Discover(Target::Install(image, destination)),
+        Observation::Discovered(inventory),
+      ) => {
+        let setup = Installation {
+          inventory,
+          image,
+          destination,
+        };
         Ok(Next::Run(Self::Setup(Setup::Verify(setup))))
       }
-      (Self::Discover(Target::Installed | Target::Hosted), Observation::Discovered(inventory)) => {
-        Ok(Next::Run(Self::Select(inventory)))
+      (
+        Self::Discover(Target::Installed | Target::Hosted),
+        Observation::Discovered(inventory),
+      ) => Ok(Next::Run(Self::Select(inventory))),
+      (Self::Select(_), Observation::Selected(selection)) => {
+        Ok(Next::Run(Self::Boot(Boot::Enter(selection))))
       }
-      (Self::Select(_), Observation::Selected(selection)) => Ok(Next::Run(Self::Boot(Boot::Enter(selection)))),
-      (Self::Discover(_) | Self::Setup(_) | Self::Boot(_) | Self::Select(_)
-      | Self::Authenticate(_) | Self::StartDesktop(_) | Self::Recover(..), _) => {
-        self.failed(Fault::InvalidReply)
-      }
+      (
+        Self::Discover(_)
+        | Self::Setup(_)
+        | Self::Boot(_)
+        | Self::Select(_)
+        | Self::Authenticate(_)
+        | Self::StartDesktop(_)
+        | Self::Recover(..),
+        _,
+      ) => self.failed(Fault::InvalidReply),
     }
   }
 
   fn finish(self, observation: Observation) -> Decision {
     match (self, observation) {
-      (Self::Authenticate(_), Observation::Authenticated(login)) => Ok(Next::Run(Self::StartDesktop(login))),
-      (Self::StartDesktop(login), Observation::Presented) => Ok(Next::Finish(Outcome::Desktop(login))),
+      (Self::Authenticate(_), Observation::Authenticated(login)) => {
+        Ok(Next::Run(Self::StartDesktop(login)))
+      }
+      (Self::StartDesktop(login), Observation::Presented) => {
+        Ok(Next::Finish(Outcome::Desktop(login)))
+      }
       (Self::Recover(fallback, cause), Observation::Recovered) => {
         Ok(Next::Finish(Outcome::Recovered { cause, fallback }))
       }
-      (Self::Discover(_) | Self::Setup(_) | Self::Boot(_) | Self::Select(_)
-      | Self::Authenticate(_) | Self::StartDesktop(_) | Self::Recover(..), _) => {
-        self.failed(Fault::InvalidReply)
-      }
+      (
+        Self::Discover(_)
+        | Self::Setup(_)
+        | Self::Boot(_)
+        | Self::Select(_)
+        | Self::Authenticate(_)
+        | Self::StartDesktop(_)
+        | Self::Recover(..),
+        _,
+      ) => self.failed(Fault::InvalidReply),
     }
   }
 }
@@ -221,10 +260,16 @@ impl Setup {
   fn advance(self, observation: Observation) -> Decision {
     let next = match (self, observation) {
       (Self::Verify(plan), Observation::Verified(image)) => Self::Prepare(plan, image),
-      (Self::Prepare(plan, image), Observation::Prepared(volume)) => Self::Stage(plan, image, volume),
-      (Self::Stage(plan, _, volume), Observation::Staged) => {
-        Self::Activate(Root { volume, generation: plan.image.generation }, plan.destination)
+      (Self::Prepare(plan, image), Observation::Prepared(volume)) => {
+        Self::Stage(plan, image, volume)
       }
+      (Self::Stage(plan, _, volume), Observation::Staged) => Self::Activate(
+        Root {
+          volume,
+          generation: plan.image.generation,
+        },
+        plan.destination,
+      ),
       (Self::Activate(root, _), Observation::Selected(selection)) => {
         return activated(root, selection);
       }
@@ -238,7 +283,10 @@ impl Setup {
 }
 
 fn activated(root: Root, selection: Selection) -> Decision {
-  match (root.volume == selection.root.volume, root.generation == selection.root.generation) {
+  match (
+    root.volume == selection.root.volume,
+    root.generation == selection.root.generation,
+  ) {
     (true, true) => Ok(Next::Run(Startup::Boot(Boot::Enter(selection)))),
     (false, _) | (true, false) => Ok(Next::Finish(Outcome::Failed(Fault::DiskChanged))),
   }
@@ -247,7 +295,10 @@ fn activated(root: Root, selection: Selection) -> Decision {
 impl Boot {
   fn selection(self) -> Result<Selection, Never> {
     Ok(match self {
-      Self::Enter(boot) | Self::Mount(boot, _) | Self::StartServices(boot, _) | Self::Confirm(boot, _) => boot,
+      Self::Enter(boot)
+      | Self::Mount(boot, _)
+      | Self::StartServices(boot, _)
+      | Self::Confirm(boot, _) => boot,
     })
   }
 
@@ -255,10 +306,16 @@ impl Boot {
     let next = match (self, observation) {
       (Self::Enter(boot), Observation::Entered(kernel)) => Self::Mount(boot, kernel),
       (Self::Mount(boot, _), Observation::Mounted(store)) => Self::StartServices(boot, store),
-      (Self::StartServices(boot, _), Observation::Started(services)) => {
-        Self::Confirm(boot, System { root: boot.root, services })
+      (Self::StartServices(boot, _), Observation::Started(services)) => Self::Confirm(
+        boot,
+        System {
+          root: boot.root,
+          services,
+        },
+      ),
+      (Self::Confirm(_, system), Observation::Confirmed) => {
+        return Ok(Next::Run(Startup::Authenticate(system)));
       }
-      (Self::Confirm(_, system), Observation::Confirmed) => return Ok(Next::Run(Startup::Authenticate(system))),
       (Self::Enter(_) | Self::Mount(..) | Self::StartServices(..) | Self::Confirm(..), _) => {
         return Startup::Boot(self).failed(Fault::InvalidReply);
       }

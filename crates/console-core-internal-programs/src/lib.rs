@@ -386,7 +386,7 @@ impl InternalPrograms for LocalInternalPrograms {
   }
 
   fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata> {
-    console_operating_system_files::path_metadata(at)
+    console_operating_system_files_local::path_metadata(at)
   }
 }
 
@@ -467,10 +467,11 @@ struct Sibling<'a>(&'a Path);
 #[cfg(feature = "std")]
 impl<'a> Sibling<'a> {
   fn of(path: &'a Path) -> Result<Option<Self>, Never> {
-    let stays_beside = path.file_name().is_some()
-      && path
+    let stays_beside = path.file_name().is_some_and(|_| {
+      path
         .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    });
 
     Ok(stays_beside.then_some(Self(path)))
   }

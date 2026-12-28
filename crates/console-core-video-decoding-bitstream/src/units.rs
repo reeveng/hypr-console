@@ -9,8 +9,8 @@
 //! front of it instead, in as many bytes as the file's decoder configuration
 //! said, and is walked from one length to the next.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -86,19 +86,7 @@ pub fn length_prefixed_nals(sample: &[u8], length_size: u8) -> Result<Vec<&[u8]>
   match length_size {
     0 => Err(BitError::Unmeasured),
     _measured => {
-      let walked = iterate((sample, Vec::new()), |(rest, mut units)| {
-        Ok(match rest {
-          [] => Step::Halt(Ok(units)),
-          _ => match next_unit(rest, length_size) {
-            Ok((unit, after)) => {
-              units.push(unit);
-
-              Step::Again((after, units))
-            }
-            Err(fault) => Step::Halt(Err(fault)),
-          },
-        })
-      });
+      let Ok(walked) = length_prefixed_nals_for_measured(sample, length_size);
 
       match walked {
         Ok(units) => units,
@@ -106,6 +94,25 @@ pub fn length_prefixed_nals(sample: &[u8], length_size: u8) -> Result<Vec<&[u8]>
       }
     }
   }
+}
+
+fn length_prefixed_nals_for_measured(
+  sample: &[u8],
+  length_size: u8,
+) -> Result<Result<Result<Vec<&[u8]>, BitError>, Endless>, Never> {
+  Ok(iterate((sample, Vec::new()), |(rest, mut units)| {
+    Ok(match rest {
+      [] => Step::Halt(Ok(units)),
+      _ => match next_unit(rest, length_size) {
+        Ok((unit, after)) => {
+          units.push(unit);
+
+          Step::Again((after, units))
+        }
+        Err(fault) => Step::Halt(Err(fault)),
+      },
+    })
+  }))
 }
 
 fn next_unit(rest: &[u8], length_size: u8) -> Result<(&[u8], &[u8]), BitError> {

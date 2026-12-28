@@ -5,8 +5,8 @@
 //! out of the slice -- which is the whole claim this crate makes about itself,
 //! that the drawing can be pressed on a machine with nothing to draw on.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use std::error::Error;
 
 use console_core_color::{Oklch, Rgba};
@@ -67,7 +67,12 @@ fn slab() -> Result<Vec<u8>, Never> {
 }
 
 fn at(pixels: &[u8], point: Point<u32>) -> Result<Option<[u8; 4]>, Never> {
-  let Ok(position) = index(point.y.within_limits_multiply(WIDE).within_limits_add(point.x));
+  let Ok(position) = index(
+    point
+      .y
+      .within_limits_multiply(WIDE)
+      .within_limits_add(point.x),
+  );
 
   Ok(pixels.as_chunks::<4>().0.get(position).copied())
 }
@@ -637,14 +642,7 @@ fn a_full_frame_picture_matches_the_rasterizer_before_drawing_the_overlay()
   let overlay = red_square(10)?;
 
   for alpha in [255, 128] {
-    let mut bytes = [200_u8, 100, 50, 255].repeat(800);
-
-    match bytes.last_mut() {
-      Some(last) => {
-        *last = alpha;
-      }
-      ::core::option::Option::None => {}
-    }
+    let Ok(bytes) = check_alpha(alpha);
 
     let pixels = Pixels {
       width: WIDE,
@@ -677,6 +675,20 @@ fn a_full_frame_picture_matches_the_rasterizer_before_drawing_the_overlay()
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_alpha(alpha: u8) -> Result<Vec<u8>, Never> {
+  let mut bytes = [200_u8, 100, 50, 255].repeat(800);
+
+  match bytes.last_mut() {
+    Some(last) => {
+      *last = alpha;
+    }
+    ::core::option::Option::None => {}
+  }
+
+  Ok(bytes)
 }
 
 #[test]
@@ -743,7 +755,10 @@ fn compare_scaled_frame(from: Size<u32>, frame: Frame, alpha: u8) -> Result<(), 
 
   let origin = Point { x: 0, y: 0 };
   let source = checkerboard(from, alpha)?;
-  let area = frame.device.width.within_limits_multiply(frame.device.height);
+  let area = frame
+    .device
+    .width
+    .within_limits_multiply(frame.device.height);
   let Ok(pixels) = index(area);
   let mut actual = [20_u8, 30, 40, 255].repeat(pixels);
   let mut expected = actual.clone();
@@ -763,6 +778,17 @@ fn compare_scaled_frame(from: Size<u32>, frame: Frame, alpha: u8) -> Result<(), 
     })],
   )?;
 
+  compare_scaled_frame_alpha(from, frame, alpha, actual, expected)
+}
+
+#[cfg(test)]
+fn compare_scaled_frame_alpha(
+  from: Size<u32>,
+  frame: Frame,
+  alpha: u8,
+  actual: Vec<u8>,
+  expected: Vec<u8>,
+) -> Result<(), Box<dyn Error>> {
   match alpha {
     255 => {
       for (painted, reference) in actual
@@ -830,7 +856,7 @@ fn a_picture_that_is_partly_see_through_is_drawn_over_what_was_under_it()
 
   assert_eq!(alpha, 255, "what was under it is still opaque");
   assert!(
-    blue > 200 && green > 200 && red > 200,
+    [blue, green, red].into_iter().all(|value| value > 200),
     "and still the color it was"
   );
 
@@ -1184,7 +1210,9 @@ fn replacing_a_frame_filters_premultiplied_channels_and_ignores_padding()
     }
 
     for [r, g, b, a] in actual.as_chunks::<4>().0 {
-      assert!(r <= a && g <= a && b <= a);
+      assert!(r <= a);
+      assert!(g <= a);
+      assert!(b <= a);
     }
   }
 

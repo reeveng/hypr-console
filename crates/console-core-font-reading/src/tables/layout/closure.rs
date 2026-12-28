@@ -1,8 +1,8 @@
 //! Support Layout Closure
 
-use console_core_iteration::reject::*;
 use console_core_font_types::{BigEndian, GlyphId16, Offset16};
 use console_core_integer_sets::{Membership, Overlap};
+use console_core_iteration::reject::*;
 
 use super::{
   ArrayOfOffsets, ChainedClassSequenceRule, ChainedClassSequenceRuleSet, ChainedSequenceContext,
@@ -416,64 +416,98 @@ impl FeatureList<'_> {
 
     match membership {
       Membership::Exclusive => {
-        for feature_rec in (0..num_features).flat_map(|i| {
-          let Ok(value_41) = feature_indices.contains(i);
-
-          (value_41 == console_core_integer_sets::Presence::Present)
-            .then(|| {
-              let Ok(value_49) = console_core_number_conversion::index({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(i);
-                migrated_value
-              });
-
-              features_records.get(value_49)
-            })
-            .flatten()
-        }) {
-          let Ok(feature_offset) = feature_rec.feature_offset();
-          let Ok(feature_nullness) = feature_offset.nullness();
-
-          match feature_nullness {
-            console_core_font_types::Nullness::Null => {
-              continue;
-            }
-            console_core_font_types::Nullness::NonNull => {}
-          }
-
-          let feature = feature_rec.feature(font_data)?;
-          let Ok(collect_lookups) = feature.collect_lookups();
-          let Ok(()) = lookup_idxes.extend_unsorted(collect_lookups);
-        }
+        Self::collect_lookups_for_exclusive(
+          feature_indices,
+          features_records,
+          num_features,
+          font_data,
+          &mut lookup_idxes,
+        )?;
       }
       Membership::Inclusive => {
-        let Ok(value_26) = feature_indices.iter();
-
-        for feature_rec in value_26.flat_map(|i| {
-          let Ok(value_75) = console_core_number_conversion::index({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(i);
-            migrated_value
-          });
-
-          features_records.get(value_75)
-        }) {
-          let Ok(feature_offset) = feature_rec.feature_offset();
-          let Ok(feature_nullness) = feature_offset.nullness();
-
-          match feature_nullness {
-            console_core_font_types::Nullness::Null => {
-              continue;
-            }
-            console_core_font_types::Nullness::NonNull => {}
-          }
-
-          let feature = feature_rec.feature(font_data)?;
-          let Ok(collect_lookups) = feature.collect_lookups();
-          let Ok(()) = lookup_idxes.extend_unsorted(collect_lookups);
-        }
+        Self::collect_lookups_for_inclusive(
+          feature_indices,
+          features_records,
+          font_data,
+          &mut lookup_idxes,
+        )?;
       }
     }
 
     Ok(lookup_idxes)
+  }
+
+  fn collect_lookups_for_exclusive(
+    feature_indices: &IntSet<u16>,
+    features_records: &[crate::tables::layout::FeatureRecord],
+    num_features: u16,
+    font_data: crate::font_data::FontData<'_>,
+    lookup_idxes: &mut IntSet<u16>,
+  ) -> Result<(), ReadError> {
+    for feature_rec in (0..num_features).flat_map(|i| {
+      let Ok(value_41) = feature_indices.contains(i);
+
+      (value_41 == console_core_integer_sets::Presence::Present)
+        .then(|| {
+          let Ok(value_49) = console_core_number_conversion::index({
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(i);
+            migrated_value
+          });
+
+          features_records.get(value_49)
+        })
+        .flatten()
+    }) {
+      let Ok(feature_offset) = feature_rec.feature_offset();
+      let Ok(feature_nullness) = feature_offset.nullness();
+
+      match feature_nullness {
+        console_core_font_types::Nullness::Null => {
+          continue;
+        }
+        console_core_font_types::Nullness::NonNull => {}
+      }
+
+      let feature = feature_rec.feature(font_data)?;
+      let Ok(collect_lookups) = feature.collect_lookups();
+      let Ok(()) = lookup_idxes.extend_unsorted(collect_lookups);
+    }
+
+    Ok(())
+  }
+
+  fn collect_lookups_for_inclusive(
+    feature_indices: &IntSet<u16>,
+    features_records: &[crate::tables::layout::FeatureRecord],
+    font_data: crate::font_data::FontData<'_>,
+    lookup_idxes: &mut IntSet<u16>,
+  ) -> Result<(), ReadError> {
+    let Ok(value_26) = feature_indices.iter();
+
+    for feature_rec in value_26.flat_map(|i| {
+      let Ok(value_75) = console_core_number_conversion::index({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(i);
+        migrated_value
+      });
+
+      features_records.get(value_75)
+    }) {
+      let Ok(feature_offset) = feature_rec.feature_offset();
+      let Ok(feature_nullness) = feature_offset.nullness();
+
+      match feature_nullness {
+        console_core_font_types::Nullness::Null => {
+          continue;
+        }
+        console_core_font_types::Nullness::NonNull => {}
+      }
+
+      let feature = feature_rec.feature(font_data)?;
+      let Ok(collect_lookups) = feature.collect_lookups();
+      let Ok(()) = lookup_idxes.extend_unsorted(collect_lookups);
+    }
+
+    Ok(())
   }
 }
 
@@ -639,6 +673,14 @@ impl<'a> LookupClosureCtx<'a> {
 
     let Ok(visited) = self.visited_lookups.contains(lookup_index);
 
+    self.recurse_with_visited(lookup_index, visited)
+  }
+
+  fn recurse_with_visited(
+    &mut self,
+    lookup_index: u16,
+    visited: console_core_integer_sets::Presence,
+  ) -> Result<(), ReadError> {
     match visited {
       console_core_integer_sets::Presence::Present => return Ok(()),
       console_core_integer_sets::Presence::Absent => {}
@@ -655,6 +697,10 @@ impl<'a> LookupClosureCtx<'a> {
 
     let position = u64::from(lookup_index);
 
+    self.recurse_lookup_list(lookup_index, position)
+  }
+
+  fn recurse_lookup_list(&mut self, lookup_index: u16, position: u64) -> Result<(), ReadError> {
     match self.lookup_list {
       LayoutLookupList::Gpos(lookuplist) => {
         let Ok(lookups) = lookuplist.lookups();
@@ -1074,26 +1120,20 @@ impl Intersect for Format1Rule<'_> {
         input_sequence.intersects(glyph_set)
       }
       Self::Chain(table) => {
-        let Ok(backtrack_sequence) = table.backtrack_sequence();
-        let intersects = backtrack_sequence.intersects(glyph_set)?;
+        let Ok(backtrack) = table.backtrack_sequence();
+        let Ok(input) = table.input_sequence();
+        let Ok(lookahead) = table.lookahead_sequence();
 
-        Ok(
-          intersects
-            && {
-              ({
-                let Ok(explicit_value) = table.input_sequence();
-                explicit_value
-              })
-              .intersects(glyph_set)?
-            }
-            && {
-              ({
-                let Ok(explicit_value) = table.lookahead_sequence();
-                explicit_value
-              })
-              .intersects(glyph_set)?
-            },
-        )
+        for sequence in [backtrack, input, lookahead] {
+          let intersects = sequence.intersects(glyph_set)?;
+
+          match Overlap::from(intersects) {
+            Overlap::Disjoint => return Ok(false),
+            Overlap::Intersecting => {}
+          }
+        }
+
+        Ok(true)
       }
     }
   }
@@ -1341,39 +1381,28 @@ impl ChainedClassSequenceRule<'_> {
     backtrack_classes: &IntSet<u16>,
     lookahead_classes: &IntSet<u16>,
   ) -> Result<crate::Overlap, console_core_never::Never> {
-    let Ok(input_sequence) = self.input_sequence();
+    let Ok(input) = self.input_sequence();
+    let Ok(backtrack) = self.backtrack_sequence();
+    let Ok(lookahead) = self.lookahead_sequence();
+    let sequences = [
+      (input, input_classes),
+      (backtrack, backtrack_classes),
+      (lookahead, lookahead_classes),
+    ];
 
-    Ok(crate::Overlap::from(
-      input_sequence.iter().all(|c| {
-        let Ok(value_43) = c.get();
+    for (sequence, classes) in sequences {
+      for class in sequence {
+        let Ok(id) = class.get();
+        let Ok(presence) = classes.contains(id);
 
-        let Ok(value_69) = input_classes.contains(value_43);
+        match presence {
+          console_core_integer_sets::Presence::Absent => return Ok(crate::Overlap::Disjoint),
+          console_core_integer_sets::Presence::Present => {}
+        }
+      }
+    }
 
-        value_69 == console_core_integer_sets::Presence::Present
-      }) && ({
-        let Ok(explicit_value) = self.backtrack_sequence();
-        explicit_value
-      })
-      .iter()
-      .all(|c| {
-        let Ok(value_44) = c.get();
-
-        let Ok(value_70) = backtrack_classes.contains(value_44);
-
-        value_70 == console_core_integer_sets::Presence::Present
-      }) && ({
-        let Ok(explicit_value) = self.lookahead_sequence();
-        explicit_value
-      })
-      .iter()
-      .all(|c| {
-        let Ok(value_45) = c.get();
-
-        let Ok(value_71) = lookahead_classes.contains(value_45);
-
-        value_71 == console_core_integer_sets::Presence::Present
-      }),
-    ))
+    Ok(crate::Overlap::Intersecting)
   }
 }
 

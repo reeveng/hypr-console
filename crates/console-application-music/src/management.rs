@@ -1,11 +1,11 @@
 //! Navigation and requests for catalog work. Jobs carry the identity of their completion.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use console_core_never::Never;
+use console_core_state_machine::single_flight;
 use console_music_library::selection::Visibility;
 use console_panel_user_interface::page::PagePosition;
 use console_program_contract::ExitStatus;
@@ -113,161 +113,156 @@ pub struct ArtistStart {
   pub track: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Request {
-  Browse(Option<Key>),
-  BrowseArtist(Option<String>),
-  Opened,
-  Refresh,
-  Cover(crate::album_art::Lookup),
-  PlayAlbum(AlbumStart),
-  PlayArtist(ArtistStart),
-  OpenMetadata(FoundTrack),
-  OpenMusicBrainz {
-    query: Search,
-    cached: Cached,
-  },
-  MetadataBack,
-  ViewedMetadata(PagePosition),
-  SearchSong(Search),
-  ConfirmSong(crate::suggestions::Proposal),
-  Select(Vec<(PathBuf, Visibility)>),
-  Finished {
-    id: u64,
-    job: Task,
-    status: ExitStatus,
-  },
+console_core_state_machine::message_groups! {
+  #[derive(Clone, Debug, Eq, PartialEq)]
+  pub enum Request => enum Requests {
+    Browsing {
+      Browse(album: Option<Key>),
+      BrowseArtist(artist: Option<String>),
+    },
+    Catalog {
+      Opened,
+      Refresh,
+      Cover(album: crate::album_art::Lookup),
+    },
+    Playback {
+      PlayAlbum(start: AlbumStart),
+      PlayArtist(start: ArtistStart),
+    },
+    Metadata {
+      OpenMetadata(file: FoundTrack),
+      OpenMusicBrainz { query: Search, cached: Cached },
+      MetadataBack,
+      ViewedMetadata(position: PagePosition),
+      SearchSong(query: Search),
+    },
+    Jobs {
+      ConfirmSong(choice: crate::suggestions::Proposal),
+      Select(changes: Vec<(PathBuf, Visibility)>),
+      Finished { id: u64, job: Task, status: ExitStatus },
+    },
+  }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Work {
-  Refresh {
-    id: u64,
-  },
-  Cover {
-    id: u64,
-    album: crate::album_art::Lookup,
-  },
-  Select {
-    id: u64,
-    changes: Vec<(PathBuf, Visibility)>,
-  },
-  PlayAlbum(AlbumStart),
-  PlayArtist(ArtistStart),
-  SearchSong {
-    id: u64,
-    query: Search,
-  },
-  ConfirmSong {
-    id: u64,
-    choice: crate::suggestions::Proposal,
-  },
-  Redraw,
-  FocusFirst,
+console_core_state_machine::message_groups! {
+  #[derive(Clone, Debug, Eq, PartialEq)]
+  pub enum Work => pub(crate) enum Driver<'a> {
+    LibraryWork<'a> {
+      Refresh { id: u64 },
+      Cover { id: u64, album: crate::album_art::Lookup },
+      Select { id: u64, changes: Vec<(PathBuf, Visibility)> },
+    },
+    PlaySelection<'a> {
+      PlayAlbum(start: AlbumStart),
+      PlayArtist(start: ArtistStart),
+    },
+    SongWork<'a> {
+      SearchSong { id: u64, query: Search },
+      ConfirmSong { id: u64, choice: crate::suggestions::Proposal },
+    },
+    Presentation {
+      Redraw,
+      FocusFirst,
+    },
+  }
 }
 
 impl Management {
   pub fn update(mut self, request: Request) -> Result<(Self, Vec<Work>), Never> {
-    let work = match request {
-      Request::Browse(album) => {
-        self.album = album;
-        vec![Work::FocusFirst]
-      }
-      Request::BrowseArtist(artist) => {
-        self.artist = artist;
-        vec![Work::FocusFirst]
-      }
-      Request::Opened => match self.scan {
-        Status::Idle => {
-          let Ok(id) = self.next_id();
-          self.scan = Status::Pending(id);
-
-          vec![Work::Refresh { id }]
-        }
-        Status::Pending(_) | Status::Finished(_) => Vec::new(),
-      },
-      Request::Refresh => match self.scan {
-        Status::Pending(_) => Vec::new(),
-        Status::Idle | Status::Finished(_) => {
-          let Ok(id) = self.next_id();
-          self.scan = Status::Pending(id);
-
-          vec![Work::Refresh { id }, Work::Redraw]
-        }
-      },
-      Request::Cover(album) => match self.cover {
-        Status::Pending(_) => Vec::new(),
-        Status::Idle | Status::Finished(_) => {
-          let Ok(id) = self.next_id();
-          self.cover = Status::Pending(id);
-
-          vec![Work::Cover { id, album }, Work::Redraw]
-        }
-      },
-      Request::PlayAlbum(paths) => vec![Work::PlayAlbum(paths)],
-      Request::PlayArtist(start) => vec![Work::PlayArtist(start)],
-      Request::OpenMetadata(file) => {
-        let Ok(work) = self.open_metadata(file);
-        work
-      }
-      Request::OpenMusicBrainz { query, cached } => {
-        let Ok(work) = self.open_musicbrainz(query, cached);
-        work
-      }
-      Request::MetadataBack => {
-        let Ok(work) = self.metadata_back();
-        work
-      }
-      Request::ViewedMetadata(position) => {
-        let Ok(viewing) = self.metadata.detail();
-
-        match viewing {
-          None => self.metadata_position = Some(position),
-          Some(detail) => {
-            let _ = self.detail_positions.insert(detail, position);
-          }
-        }
-
-        Vec::new()
-      }
-      Request::SearchSong(query) => {
-        let Ok(work) = self.search(query);
-        work.into_iter().collect()
-      }
-      Request::ConfirmSong(choice) => match self.saving {
-        Status::Pending(_) => Vec::new(),
-        Status::Idle | Status::Finished(_) => {
-          let Ok(id) = self.next_id();
-          self.saving = Status::Pending(id);
-
-          vec![Work::ConfirmSong { id, choice }]
-        }
-      },
-      Request::Select(changes) => match self.saving {
-        Status::Pending(_) => Vec::new(),
-        Status::Idle | Status::Finished(_) => {
-          let Ok(id) = self.next_id();
-          self.saving = Status::Pending(id);
-
-          vec![Work::Select { id, changes }]
-        }
-      },
-      Request::Finished { id, job, status } => {
-        let Ok(completion) = match job {
-          Task::Scan => self.scan.finished(id, status),
-          Task::Cover => self.cover.finished(id, status),
-          Task::Selection => self.saving.finished(id, status),
-          Task::Search => self.search_finished(id, status),
-        };
-
-        match completion {
-          Completion::Applied => vec![Work::Redraw],
-          Completion::Stale => Vec::new(),
-        }
-      }
+    let Ok(work) = match Requests::from(request) {
+      Requests::Browsing(page) => self.browse(page),
+      Requests::Catalog(catalog) => self.catalog(catalog),
+      Requests::Playback(playback) => playback.start(),
+      Requests::Metadata(metadata) => self.metadata_request(metadata),
+      Requests::Jobs(job) => self.job(job),
     };
 
     Ok((self, work))
+  }
+
+  fn browse(&mut self, page: Browsing) -> Result<Vec<Work>, Never> {
+    match page {
+      Browsing::Browse(album) => self.album = album,
+      Browsing::BrowseArtist(artist) => self.artist = artist,
+    }
+
+    Ok(vec![Work::FocusFirst])
+  }
+
+  fn catalog(&mut self, catalog: Catalog) -> Result<Vec<Work>, Never> {
+    match catalog {
+      Catalog::Opened => match self.scan {
+        Status::Finished(_) => Ok(Vec::new()),
+        Status::Idle | Status::Pending(_) => self
+          .scan
+          .submit(&mut self.turn, |id| vec![Work::Refresh { id }]),
+      },
+      Catalog::Refresh => self.scan.submit(&mut self.turn, |id| {
+        vec![Work::Refresh { id }, Work::Redraw]
+      }),
+      Catalog::Cover(album) => self.cover.submit(&mut self.turn, |id| {
+        vec![Work::Cover { id, album }, Work::Redraw]
+      }),
+    }
+  }
+
+  fn metadata_request(&mut self, request: Metadata) -> Result<Vec<Work>, Never> {
+    match request {
+      Metadata::OpenMetadata(file) => self.open_metadata(file),
+      Metadata::OpenMusicBrainz { query, cached } => self.open_musicbrainz(query, cached),
+      Metadata::MetadataBack => self.metadata_back(),
+      Metadata::ViewedMetadata(position) => self.record_position(position),
+      Metadata::SearchSong(query) => {
+        let Ok(work) = self.search(query);
+
+        Ok(work.into_iter().collect())
+      }
+    }
+  }
+
+  fn record_position(&mut self, position: PagePosition) -> Result<Vec<Work>, Never> {
+    let Ok(viewing) = self.metadata.detail();
+
+    match viewing {
+      None => self.metadata_position = Some(position),
+      Some(detail) => {
+        let _ = self.detail_positions.insert(detail, position);
+      }
+    }
+
+    Ok(Vec::new())
+  }
+
+  fn job(&mut self, job: Jobs) -> Result<Vec<Work>, Never> {
+    match job {
+      Jobs::ConfirmSong(choice) => self
+        .saving
+        .submit(&mut self.turn, |id| vec![Work::ConfirmSong { id, choice }]),
+      Jobs::Select(changes) => self
+        .saving
+        .submit(&mut self.turn, |id| vec![Work::Select { id, changes }]),
+      Jobs::Finished {
+        id,
+        job: task,
+        status,
+      } => {
+        let Ok(completion) = self.finish(task, id, status);
+
+        Ok(match completion {
+          Completion::Applied => vec![Work::Redraw],
+          Completion::Stale => Vec::new(),
+        })
+      }
+    }
+  }
+
+  fn finish(&mut self, task: Task, id: u64, status: ExitStatus) -> Result<Completion, Never> {
+    match task {
+      Task::Scan => self.scan.finished(id, status),
+      Task::Cover => self.cover.finished(id, status),
+      Task::Selection => self.saving.finished(id, status),
+      Task::Search => self.search_finished(id, status),
+    }
   }
 
   fn next_id(&mut self) -> Result<u64, Never> {
@@ -286,16 +281,15 @@ impl Management {
   }
 
   pub fn lookup(&self, target: &FoundTrack) -> Result<Lookup, Never> {
-    Ok(match self.searches.get(&target.path) {
-      Some(SearchJob::Pending { file, .. }) => match RecordingMatch::from(file == target) {
-        RecordingMatch::Same => Lookup::Pending,
-        RecordingMatch::Different => Lookup::Ready,
-      },
-      Some(SearchJob::Failed(file)) => match RecordingMatch::from(file == target) {
-        RecordingMatch::Same => Lookup::Failed,
-        RecordingMatch::Different => Lookup::Ready,
-      },
-      None => Lookup::Ready,
+    let (file, lookup) = match self.searches.get(&target.path) {
+      Some(SearchJob::Pending { file, .. }) => (file, Lookup::Pending),
+      Some(SearchJob::Failed(file)) => (file, Lookup::Failed),
+      None => return Ok(Lookup::Ready),
+    };
+
+    Ok(match RecordingMatch::from(file == target) {
+      RecordingMatch::Same => lookup,
+      RecordingMatch::Different => Lookup::Ready,
     })
   }
 
@@ -327,6 +321,12 @@ impl Management {
       MetadataView::Recordings | MetadataView::MusicBrainz(_) => return Ok(Vec::new()),
     }
 
+    let Ok(work) = self.open_work(query, cached);
+
+    Ok(work)
+  }
+
+  fn open_work(&mut self, query: Search, cached: Cached) -> Result<Vec<Work>, Never> {
     let mut work = vec![Work::FocusFirst];
     let Ok(lookup) = self.lookup(&query.file);
 
@@ -379,10 +379,7 @@ impl Management {
   }
 
   fn search_finished(&mut self, id: u64, status: ExitStatus) -> Result<Completion, Never> {
-    let finished = self.searches.values().find_map(|search| match search {
-      SearchJob::Pending { id: expected, file } => (*expected == id).then_some(file),
-      SearchJob::Failed(_) => None,
-    });
+    let Ok(finished) = self.search_finished_find_map(id);
     let file = match finished {
       Some(found) => found.clone(),
       None => return Ok(Completion::Stale),
@@ -401,20 +398,64 @@ impl Management {
 
     Ok(Completion::Applied)
   }
+
+  fn search_finished_find_map(&mut self, id: u64) -> Result<Option<&FoundTrack>, Never> {
+    Ok(self.searches.values().find_map(|search| match search {
+      SearchJob::Pending { id: expected, file } => (*expected == id).then_some(file),
+      SearchJob::Failed(_) => None,
+    }))
+  }
+}
+
+impl Playback {
+  fn start(self) -> Result<Vec<Work>, Never> {
+    Ok(vec![match self {
+      Self::PlayAlbum(start) => Work::PlayAlbum(start),
+      Self::PlayArtist(start) => Work::PlayArtist(start),
+    }])
+  }
 }
 
 impl Status {
-  fn finished(&mut self, id: u64, status: ExitStatus) -> Result<Completion, Never> {
+  #[doc = "The UI retains the last exit status between jobs. Only pending work"]
+  #[doc = "occupies the worker slot."]
+  fn flight(&self) -> Result<single_flight::State<u64>, Never> {
     Ok(match self {
-      Self::Pending(expected) => match (*expected).cmp(&id) {
-        Ordering::Equal => {
-          *self = Self::Finished(status);
-          Completion::Applied
-        }
-        Ordering::Less | Ordering::Greater => Completion::Stale,
-      },
-      Self::Idle | Self::Finished(_) => Completion::Stale,
+      Self::Pending(id) => single_flight::State::Running(*id),
+      Self::Idle | Self::Finished(_) => single_flight::State::Idle,
     })
+  }
+
+  fn submit(
+    &mut self,
+    turn: &mut u64,
+    start: impl FnOnce(u64) -> Vec<Work>,
+  ) -> Result<Vec<Work>, Never> {
+    let Ok(mut flight) = self.flight();
+    let Ok(accepted) = flight.admit(turn.within_limits_add(1));
+
+    Ok(match accepted {
+      Some(id) => {
+        *turn = id;
+        *self = Self::Pending(id);
+        start(id)
+      }
+      None => Vec::new(),
+    })
+  }
+
+  fn finished(&mut self, id: u64, status: ExitStatus) -> Result<Completion, Never> {
+    let Ok(mut flight) = self.flight();
+    let Ok(completed) = flight.complete(id);
+
+    let completion = completed.map_or(Completion::Stale, |_| Completion::Applied);
+
+    match completion {
+      Completion::Applied => *self = Self::Finished(status),
+      Completion::Stale => {}
+    }
+
+    Ok(completion)
   }
 }
 
@@ -541,6 +582,35 @@ mod tests {
     assert!(reopened.is_empty());
     let Ok((_, retried)) = still_finished.update(Request::Refresh);
     assert!(retried.contains(&Work::Refresh { id: 2 }));
+  }
+
+  #[test]
+  fn scan_cover_and_save_can_run_together_and_only_starts_consume_ids() {
+    let album = crate::album_art::Lookup {
+      album: Key::Release(String::from("first")),
+      artist: String::from("Artist"),
+      title: String::from("Album"),
+    };
+    let Ok((scanning, _)) = Management::default().update(Request::Opened);
+    let Ok((covering, _)) = scanning.update(Request::Cover(album.clone()));
+    let Ok((still_covering, duplicate)) = covering.update(Request::Cover(album));
+    assert!(duplicate.is_empty());
+    let Ok((saving, _)) = still_covering.update(Request::Select(Vec::new()));
+    let Ok((busy, duplicate_save)) = saving.update(Request::Select(Vec::new()));
+    assert!(duplicate_save.is_empty());
+    assert_eq!(busy.scan, Status::Pending(1));
+    assert_eq!(busy.cover, Status::Pending(2));
+    assert_eq!(busy.saving, Status::Pending(3));
+
+    let Ok((finished, redraw)) = busy.update(Request::Finished {
+      id: 2,
+      job: Task::Cover,
+      status: ExitStatus::Success,
+    });
+    assert_eq!(redraw, [Work::Redraw]);
+    assert_eq!(finished.scan, Status::Pending(1));
+    assert_eq!(finished.cover, Status::Finished(ExitStatus::Success));
+    assert_eq!(finished.saving, Status::Pending(3));
   }
 
   #[test]

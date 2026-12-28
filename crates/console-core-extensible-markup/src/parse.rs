@@ -1,7 +1,7 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::{vec, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use core::cmp::Ordering;
 use core::fmt;
 use core::mem::take;
@@ -18,81 +18,62 @@ use crate::tokenizer::{self, Reference, StrSpan, Stream};
 
 type Result<T> = core::result::Result<T, Error>;
 
-#[derive(Debug)]
-pub enum Error {
-  InvalidXmlPrefixUri(TextPos),
-
-  UnexpectedXmlUri(TextPos),
-
-  UnexpectedXmlnsUri(TextPos),
-
-  InvalidElementNamePrefix(TextPos),
-
-  DuplicatedNamespace(String, TextPos),
-
-  UnknownNamespace(String, TextPos),
-
-  UnexpectedCloseTag(String, String, TextPos),
-
-  UnexpectedEntityCloseTag(TextPos),
-
-  UnknownEntityReference(String, TextPos),
-
-  MalformedEntityReference(TextPos),
-
-  EntityReferenceLoop(TextPos),
-
-  InvalidAttributeValue(TextPos),
-
-  DuplicatedAttribute(String, TextPos),
-
-  NoRootNode,
-
-  InvalidNormalizedText,
-
-  InvalidNamespaceIndex,
-
-  MissingTextNode,
-
-  MissingParentPrefix,
-
-  InvalidAttributeIndex,
-
-  RangeTooLarge,
-
-  UnclosedRootNode,
-
-  UnexpectedDeclaration(TextPos),
-
-  DtdDetected,
-
-  NodesLimitReached,
-
-  AttributesLimitReached,
-
-  NamespacesLimitReached,
-
-  InvalidName(TextPos),
-
-  NonXmlChar(char, TextPos),
-
-  InvalidChar(u8, u8, TextPos),
-
-  InvalidChar2(&'static str, u8, TextPos),
-
-  InvalidString(&'static str, TextPos),
-
-  InvalidExternalID(TextPos),
-
-  EntityResolver(TextPos, ResolutionError),
-
-  InvalidComment(TextPos),
-
-  InvalidCharacterData(TextPos),
-
-  UnknownToken(TextPos),
-
-  UnexpectedEndOfStream,
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    InvalidXmlPrefixUri(pos: TextPos) =>
+      ("'xml' namespace prefix mapped to wrong URI at {}", pos),
+    UnexpectedXmlUri(pos: TextPos) =>
+      ("the 'xml' namespace URI is used for not 'xml' prefix at {}", pos),
+    UnexpectedXmlnsUri(pos: TextPos) =>
+      ("the 'xmlns' URI is used at {}, but it must not be declared", pos),
+    InvalidElementNamePrefix(pos: TextPos) =>
+      ("the 'xmlns' prefix is used at {}, but it must not be", pos),
+    DuplicatedNamespace(name: String, pos: TextPos) =>
+      ("namespace '{}' at {} is already defined", name, pos),
+    UnknownNamespace(name: String, pos: TextPos) =>
+      ("an unknown namespace prefix '{}' at {}", name, pos),
+    UnexpectedCloseTag(expected: String, actual: String, pos: TextPos) =>
+      ("expected '{}' tag, not '{}' at {}", expected, actual, pos),
+    UnexpectedEntityCloseTag(pos: TextPos) => ("unexpected close tag at {}", pos),
+    UnknownEntityReference(name: String, pos: TextPos) =>
+      ("unknown entity reference '{}' at {}", name, pos),
+    MalformedEntityReference(pos: TextPos) => ("malformed entity reference at {}", pos),
+    EntityReferenceLoop(pos: TextPos) =>
+      ("a possible entity reference loop is detected at {}", pos),
+    InvalidAttributeValue(pos: TextPos) => ("unescaped '<' found at {}", pos),
+    DuplicatedAttribute(name: String, pos: TextPos) =>
+      ("attribute '{}' at {} is already defined", name, pos),
+    NoRootNode => "the document does not have a root node",
+    InvalidNormalizedText => "normalized XML text is not UTF-8",
+    InvalidNamespaceIndex => "XML namespace index is invalid",
+    MissingTextNode => "XML text continuation has no text node",
+    MissingParentPrefix => "XML closing tag has no parent prefix",
+    InvalidAttributeIndex => "XML attribute index is invalid",
+    RangeTooLarge => "XML source range exceeds the stored range width",
+    UnclosedRootNode => "the root node was opened but never closed",
+    UnexpectedDeclaration(pos: TextPos) => ("unexpected XML declaration at {}", pos),
+    DtdDetected => "XML with DTD detected",
+    NodesLimitReached => "nodes limit reached",
+    AttributesLimitReached => "more than 2^32 attributes were parsed",
+    NamespacesLimitReached => "more than 2^16 unique namespaces were parsed",
+    InvalidName(pos: TextPos) => ("invalid name token at {}", pos),
+    NonXmlChar(c: char, pos: TextPos) => ("a non-XML character {:?} found at {}", c, pos),
+    InvalidChar(expected: u8, actual: u8, pos: TextPos) =>
+      ("expected '{}' not '{}' at {}", char::from(*expected), char::from(*actual), pos),
+    InvalidChar2(expected: &'static str, actual: u8, pos: TextPos) =>
+      ("expected {} not '{}' at {}", expected, char::from(*actual), pos),
+    InvalidString(expected: &'static str, pos: TextPos) =>
+      ("expected '{}' at {}", expected, pos),
+    InvalidExternalID(pos: TextPos) => ("invalid ExternalID at {}", pos),
+    EntityResolver(pos: TextPos, msg: ResolutionError) =>
+      ("entity resolver failed at {}: {}", pos, msg),
+    InvalidComment(pos: TextPos) => ("comment at {} contains '--'", pos),
+    InvalidCharacterData(pos: TextPos) =>
+      ("']]>' at {} is not allowed inside a character data", pos),
+    UnknownToken(pos: TextPos) => ("unknown token at {}", pos),
+    UnexpectedEndOfStream => "unexpected end of stream",
+  }
 }
 
 impl Error {
@@ -164,140 +145,6 @@ impl Error {
         text_pos
       }
     })
-  }
-}
-
-impl core::fmt::Display for Error {
-  fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-    match self {
-      Error::InvalidXmlPrefixUri(pos) => {
-        write!(f, "'xml' namespace prefix mapped to wrong URI at {}", pos)
-      }
-      Error::UnexpectedXmlUri(pos) => {
-        write!(
-          f,
-          "the 'xml' namespace URI is used for not 'xml' prefix at {}",
-          pos
-        )
-      }
-      Error::UnexpectedXmlnsUri(pos) => {
-        write!(
-          f,
-          "the 'xmlns' URI is used at {}, but it must not be declared",
-          pos
-        )
-      }
-      Error::InvalidElementNamePrefix(pos) => {
-        write!(
-          f,
-          "the 'xmlns' prefix is used at {}, but it must not be",
-          pos
-        )
-      }
-      Error::DuplicatedNamespace(name, pos) => {
-        write!(f, "namespace '{}' at {} is already defined", name, pos)
-      }
-      Error::UnknownNamespace(name, pos) => {
-        write!(f, "an unknown namespace prefix '{}' at {}", name, pos)
-      }
-      Error::UnexpectedCloseTag(expected, actual, pos) => {
-        write!(
-          f,
-          "expected '{}' tag, not '{}' at {}",
-          expected, actual, pos
-        )
-      }
-      Error::UnexpectedEntityCloseTag(pos) => {
-        write!(f, "unexpected close tag at {}", pos)
-      }
-      Error::MalformedEntityReference(pos) => {
-        write!(f, "malformed entity reference at {}", pos)
-      }
-      Error::UnknownEntityReference(name, pos) => {
-        write!(f, "unknown entity reference '{}' at {}", name, pos)
-      }
-      Error::EntityReferenceLoop(pos) => {
-        write!(f, "a possible entity reference loop is detected at {}", pos)
-      }
-      Error::InvalidAttributeValue(pos) => {
-        write!(f, "unescaped '<' found at {}", pos)
-      }
-      Error::DuplicatedAttribute(name, pos) => {
-        write!(f, "attribute '{}' at {} is already defined", name, pos)
-      }
-      Error::InvalidNormalizedText => write!(f, "normalized XML text is not UTF-8"),
-      Error::InvalidNamespaceIndex => write!(f, "XML namespace index is invalid"),
-      Error::MissingTextNode => write!(f, "XML text continuation has no text node"),
-      Error::MissingParentPrefix => write!(f, "XML closing tag has no parent prefix"),
-      Error::InvalidAttributeIndex => write!(f, "XML attribute index is invalid"),
-      Error::RangeTooLarge => write!(f, "XML source range exceeds the stored range width"),
-      Error::NoRootNode => {
-        write!(f, "the document does not have a root node")
-      }
-      Error::UnclosedRootNode => {
-        write!(f, "the root node was opened but never closed")
-      }
-      Error::UnexpectedDeclaration(pos) => {
-        write!(f, "unexpected XML declaration at {}", pos)
-      }
-      Error::DtdDetected => {
-        write!(f, "XML with DTD detected")
-      }
-      Error::NodesLimitReached => {
-        write!(f, "nodes limit reached")
-      }
-      Error::AttributesLimitReached => {
-        write!(f, "more than 2^32 attributes were parsed")
-      }
-      Error::NamespacesLimitReached => {
-        write!(f, "more than 2^16 unique namespaces were parsed")
-      }
-      Error::InvalidName(pos) => {
-        write!(f, "invalid name token at {}", pos)
-      }
-      Error::NonXmlChar(c, pos) => {
-        write!(f, "a non-XML character {:?} found at {}", c, pos)
-      }
-      Error::InvalidChar(expected, actual, pos) => {
-        write!(
-          f,
-          "expected '{}' not '{}' at {}",
-          char::from(*expected),
-          char::from(*actual),
-          pos
-        )
-      }
-      Error::InvalidChar2(expected, actual, pos) => {
-        write!(
-          f,
-          "expected {} not '{}' at {}",
-          expected,
-          char::from(*actual),
-          pos
-        )
-      }
-      Error::InvalidString(expected, pos) => {
-        write!(f, "expected '{}' at {}", expected, pos)
-      }
-      Error::InvalidExternalID(pos) => {
-        write!(f, "invalid ExternalID at {}", pos)
-      }
-      Error::EntityResolver(pos, msg) => {
-        write!(f, "entity resolver failed at {}: {}", pos, msg)
-      }
-      Error::InvalidComment(pos) => {
-        write!(f, "comment at {} contains '--'", pos)
-      }
-      Error::InvalidCharacterData(pos) => {
-        write!(f, "']]>' at {} is not allowed inside a character data", pos)
-      }
-      Error::UnknownToken(pos) => {
-        write!(f, "unknown token at {}", pos)
-      }
-      Error::UnexpectedEndOfStream => {
-        write!(f, "unexpected end of stream")
-      }
-    }
   }
 }
 
@@ -687,24 +534,7 @@ impl<'input> tokenizer::XmlEvents<'input> for Context<'input> {
         let _first_definition = self.entities.entry(name).or_insert(definition);
       }
       tokenizer::Token::ElementStart(prefix, local, start) => {
-        self.reset_after_text()?;
-
-        match prefix {
-          XMLNS => {
-            let Ok(pos) = self.doc.text_pos_at(u64::wrapping_add(
-              {
-                let Ok(converted) = console_core_number_conversion::fitted::<_, u64>(start);
-                converted
-              },
-              {
-                let Ok(converted) = console_core_number_conversion::fitted::<_, u64>(1);
-                converted
-              },
-            ));
-            return Err(Error::InvalidElementNamePrefix(pos));
-          }
-          _ => {}
-        }
+        self.token_for_element_start(prefix, start)?;
 
         self.tag_name = TagNameSpan {
           prefix,
@@ -756,6 +586,32 @@ impl<'input> tokenizer::XmlEvents<'input> for Context<'input> {
       Some(entity_resolver) => entity_resolver(pub_id, uri),
       None => Ok(None),
     }
+  }
+}
+
+impl<'input> Context<'input> {
+  #[inline(always)]
+  fn token_for_element_start(&mut self, prefix: &str, start: u64) -> Result<()> {
+    self.reset_after_text()?;
+
+    match prefix {
+      XMLNS => {
+        let Ok(pos) = self.doc.text_pos_at(u64::wrapping_add(
+          {
+            let Ok(converted) = console_core_number_conversion::fitted::<_, u64>(start);
+            converted
+          },
+          {
+            let Ok(converted) = console_core_number_conversion::fitted::<_, u64>(1);
+            converted
+          },
+        ));
+        return Err(Error::InvalidElementNamePrefix(pos));
+      }
+      _ => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -854,15 +710,7 @@ fn process_element<'input>(
   token_range: Range<u64>,
   ctx: &mut Context<'input>,
 ) -> Result<()> {
-  match ctx.tag_name.name {
-    "" => {
-      let Ok(text_pos_at) = ctx.doc.text_pos_at(token_range.start);
-      return Err(Error::UnexpectedEntityCloseTag(text_pos_at));
-    }
-    _ => {}
-  }
-
-  let namespaces = ctx.resolve_namespaces()?;
+  let namespaces = process_namespaces(&token_range, ctx)?;
   let Ok(length) =
     console_core_number_conversion::fitted::<_, u64>(ctx.doc.namespaces.tree_order.len());
   ctx.namespace_start_idx = length;
@@ -919,6 +767,21 @@ fn process_element<'input>(
   Ok(())
 }
 
+fn process_namespaces<'input>(
+  token_range: &Range<u64>,
+  ctx: &mut Context<'input>,
+) -> Result<ShortRange> {
+  match ctx.tag_name.name {
+    "" => {
+      let Ok(text_pos_at) = ctx.doc.text_pos_at(token_range.start);
+      return Err(Error::UnexpectedEntityCloseTag(text_pos_at));
+    }
+    _ => {}
+  }
+
+  ctx.resolve_namespaces()
+}
+
 fn close_element(
   closing: QualifiedName<'_>,
   token_range: Range<u64>,
@@ -945,7 +808,7 @@ fn close_element(
       };
 
       match crate::NodeMatch::from(
-        opening.prefix == closing.prefix && opening.local == closing.local,
+        (&opening.prefix, &opening.local) == (&closing.prefix, &closing.local),
       ) {
         crate::NodeMatch::Different => {
           let Ok(expected) = gen_qname_string(opening);
@@ -1018,12 +881,7 @@ impl Context<'_> {
             .namespaces
             .exists(self.namespace_start_idx, namespace_2.name);
 
-          match exists {
-            crate::Presence::Absent => {
-              self.doc.namespaces.push_ref(i)?;
-            }
-            crate::Presence::Present => {}
-          }
+          self.resolve_urange(i, exists)?;
         }
       }
       Some(NodeKind::Root | NodeKind::PI(_) | NodeKind::Text(_) | NodeKind::Comment(_))
@@ -1035,6 +893,17 @@ impl Context<'_> {
     let short_range = ShortRange::try_from(self.namespace_start_idx..end)?;
 
     Ok(short_range)
+  }
+
+  fn resolve_urange(&mut self, i: u64, exists: crate::answers::Presence) -> Result<()> {
+    match exists {
+      crate::Presence::Absent => {
+        self.doc.namespaces.push_ref(i)?;
+      }
+      crate::Presence::Present => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -1190,17 +1059,7 @@ fn process_text<'input>(
       NextChunk::Text(fragment) => {
         next_byte = NextTextByte::Normalize;
 
-        let Ok(is_empty) = text_buffer.is_empty();
-
-        match is_empty {
-          crate::Emptiness::NonEmpty => {
-            let text_2 = text_buffer.finish()?;
-            ctx.append_text(Cow::Owned(text_2), range.clone())?;
-          }
-          crate::Emptiness::Empty => {}
-        }
-
-        ctx.loop_detector.inc_references(&stream)?;
+        process_text_buffer(&range, ctx, &mut text_buffer, &stream)?;
         ctx.loop_detector.inc_depth(&stream)?;
 
         let Ok(fragment_range) = fragment.range();
@@ -1228,6 +1087,34 @@ fn process_text<'input>(
     }
   }
 
+  process_text_with_text_buffer(range, ctx, &mut text_buffer)
+}
+
+fn process_text_buffer<'input>(
+  range: &Range<u64>,
+  ctx: &mut Context<'input>,
+  text_buffer: &mut TextBuffer,
+  stream: &Stream<'_>,
+) -> Result<()> {
+  let Ok(is_empty) = text_buffer.is_empty();
+
+  match is_empty {
+    crate::Emptiness::NonEmpty => {
+      let text_2 = text_buffer.finish()?;
+      ctx.append_text(Cow::Owned(text_2), range.clone())?;
+    }
+    crate::Emptiness::Empty => {}
+  }
+
+  ctx.loop_detector.inc_references(stream)?;
+  Ok(())
+}
+
+fn process_text_with_text_buffer<'input>(
+  range: Range<u64>,
+  ctx: &mut Context<'input>,
+  text_buffer: &mut TextBuffer,
+) -> Result<()> {
   let Ok(is_empty) = text_buffer.is_empty();
 
   match is_empty {
@@ -1296,30 +1183,37 @@ fn parse_next_chunk<'a>(
   let c = stream.curr_byte()?;
 
   match c {
-    b'&' => {
-      let Ok(stream_pos) = stream.pos();
-      let Ok(start) = console_core_number_conversion::fitted::<_, u64>(stream_pos);
-      let explicit_value_2 = stream.consume_reference()?;
-
-      match explicit_value_2 {
-        Some(Reference::Char(ch)) => Ok(NextChunk::Char(ch)),
-        Some(Reference::Entity(name)) => entities
-          .get(name)
-          .copied()
-          .map(NextChunk::Text)
-          .ok_or_else(|| {
-            let Ok(pos) = stream.gen_text_pos_from(start);
-            Error::UnknownEntityReference(String::from(name), pos)
-          }),
-        None => {
-          let Ok(pos) = stream.gen_text_pos_from(start);
-          Err(Error::MalformedEntityReference(pos))
-        }
-      }
-    }
+    b'&' => parse_consume_reference(stream, entities),
     _ => {
       let Ok(()) = stream.advance(1);
       Ok(NextChunk::Byte(c))
+    }
+  }
+}
+
+fn parse_consume_reference<'a>(
+  stream: &mut Stream<'a>,
+  entities: &Entities<'a>,
+) -> Result<NextChunk<'a>> {
+  let Ok(stream_pos) = stream.pos();
+  let Ok(start) = console_core_number_conversion::fitted::<_, u64>(stream_pos);
+  let explicit_value_2 = stream.consume_reference()?;
+
+  match explicit_value_2 {
+    Some(Reference::Char(ch)) => Ok(NextChunk::Char(ch)),
+    Some(Reference::Entity(name)) => {
+      entities
+        .get(name)
+        .copied()
+        .map(NextChunk::Text)
+        .ok_or_else(|| {
+          let Ok(pos) = stream.gen_text_pos_from(start);
+          Error::UnknownEntityReference(String::from(name), pos)
+        })
+    }
+    None => {
+      let Ok(pos) = stream.gen_text_pos_from(start);
+      Err(Error::MalformedEntityReference(pos))
     }
   }
 }
@@ -1513,13 +1407,21 @@ fn get_ns_idx_by_prefix(
 
   match idx {
     Some(idx_2) => Ok(Some(*idx_2)),
-    None => match prefix {
-      "" => Ok(None),
-      _ => {
-        let Ok(pos) = doc.text_pos_at(prefix_pos);
-        Err(Error::UnknownNamespace(prefix.to_string(), pos))
-      }
-    },
+    None => get_ns_idx_by_prefix_pos(prefix_pos, prefix, doc),
+  }
+}
+
+fn get_ns_idx_by_prefix_pos(
+  prefix_pos: u64,
+  prefix: &str,
+  doc: &Document<'_>,
+) -> Result<Option<NamespaceIdx>> {
+  match prefix {
+    "" => Ok(None),
+    _ => {
+      let Ok(pos) = doc.text_pos_at(prefix_pos);
+      Err(Error::UnknownNamespace(prefix.to_string(), pos))
+    }
   }
 }
 

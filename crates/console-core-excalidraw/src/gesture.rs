@@ -1,13 +1,13 @@
 //! A press owns one draft until release. Cancellation, tool changes and history
 //! commands discard the draft. Motion without a press has no effect.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::document::{Document, Operation};
 use crate::outline::{Kind, Path, outline};
 use crate::resize::Resize;
 use crate::{Request, Selection, Style, Tool};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -56,38 +56,7 @@ impl Draft {
       Tool::Line => Kind::Line,
       Tool::Move | Tool::Resize | Tool::Erase => {
         let Ok(target) = document.hit(at);
-        return Ok(match (target, tool) {
-          (Some((index, _)), Tool::Move) => {
-            let ends = [at, at];
-            let Ok(selection) = document.picked(index, selected, ends);
-            Some(Self::Move { selection, ends })
-          }
-          (Some((index, _)), Tool::Resize) => {
-            let Ok(original) = document.picked(index, selected, [at, at]);
-            let Ok(resize) = Resize::begin(&original, at);
-            Some(Self::Resize {
-              selection: original.clone(),
-              original,
-              resize,
-            })
-          }
-          (Some((index, _)), Tool::Erase) => {
-            let Ok(selection) = document.selection(index, Operation::Erase);
-            Some(Self::Erase(selection.into_keys().collect()))
-          }
-          (None, _)
-          | (
-            Some(_),
-            Tool::Pen
-            | Tool::Text
-            | Tool::Diamond
-            | Tool::Frame
-            | Tool::Rectangle
-            | Tool::Ellipse
-            | Tool::Arrow
-            | Tool::Line,
-          ) => None,
-        });
+        return Self::start_document(document, selected, tool, at, target);
       }
     };
     let ends = [at, at];
@@ -95,6 +64,47 @@ impl Draft {
     let Ok(()) = path.styled(kind, style);
 
     Ok(Some(Self::Draw { kind, ends, path }))
+  }
+
+  fn start_document(
+    document: &Document,
+    selected: &BTreeSet<u32>,
+    tool: Tool,
+    at: Point<i32>,
+    target: Option<(u32, &Path)>,
+  ) -> Result<Option<Self>, Never> {
+    Ok(match (target, tool) {
+      (Some((index, _)), Tool::Move) => {
+        let ends = [at, at];
+        let Ok(selection) = document.picked(index, selected, ends);
+        Some(Self::Move { selection, ends })
+      }
+      (Some((index, _)), Tool::Resize) => {
+        let Ok(original) = document.picked(index, selected, [at, at]);
+        let Ok(resize) = Resize::begin(&original, at);
+        Some(Self::Resize {
+          selection: original.clone(),
+          original,
+          resize,
+        })
+      }
+      (Some((index, _)), Tool::Erase) => {
+        let Ok(selection) = document.selection(index, Operation::Erase);
+        Some(Self::Erase(selection.into_keys().collect()))
+      }
+      (None, _)
+      | (
+        Some(_),
+        Tool::Pen
+        | Tool::Text
+        | Tool::Diamond
+        | Tool::Frame
+        | Tool::Rectangle
+        | Tool::Ellipse
+        | Tool::Arrow
+        | Tool::Line,
+      ) => None,
+    })
   }
 
   fn moved(&mut self, document: &Document, at: Point<i32>) -> Result<(), Never> {
@@ -109,20 +119,7 @@ impl Draft {
           Ordering::Less | Ordering::Greater => *end = at,
         }
 
-        match kind {
-          Kind::Freedraw => path.points.push(at),
-          Kind::Rectangle
-          | Kind::Diamond
-          | Kind::Text
-          | Kind::Frame
-          | Kind::Image
-          | Kind::Ellipse
-          | Kind::Arrow
-          | Kind::Line => {
-            let Ok(points) = outline(*kind, [*start, at]);
-            path.points = points;
-          }
-        }
+        let Ok(()) = Self::moved_for_draw(at, kind, start, path);
       }
       Self::Move {
         ends: [_, end],
@@ -147,17 +144,51 @@ impl Draft {
         }
       }
       Self::Erase(slots) => {
-        let Ok(target) = document.hit(at);
-
-        match target {
-          Some((index, _)) => {
-            let Ok(selection) = document.selection(index, Operation::Erase);
-            slots.extend(selection.into_keys());
-          }
-          None => {}
-        }
+        let Ok(()) = Self::moved_for_erase(document, at, slots);
       }
       Self::Label { .. } => {}
+    }
+
+    Ok(())
+  }
+
+  fn moved_for_draw(
+    at: Point<i32>,
+    kind: &mut Kind,
+    start: &mut Point<i32>,
+    path: &mut Path,
+  ) -> Result<(), Never> {
+    match kind {
+      Kind::Freedraw => path.points.push(at),
+      Kind::Rectangle
+      | Kind::Diamond
+      | Kind::Text
+      | Kind::Frame
+      | Kind::Image
+      | Kind::Ellipse
+      | Kind::Arrow
+      | Kind::Line => {
+        let Ok(points) = outline(*kind, [*start, at]);
+        path.points = points;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn moved_for_erase(
+    document: &Document,
+    at: Point<i32>,
+    slots: &mut BTreeSet<u32>,
+  ) -> Result<(), Never> {
+    let Ok(target) = document.hit(at);
+
+    match target {
+      Some((index, _)) => {
+        let Ok(selection) = document.selection(index, Operation::Erase);
+        slots.extend(selection.into_keys());
+      }
+      None => {}
     }
 
     Ok(())
@@ -170,16 +201,7 @@ impl Draft {
         path,
         ..
       } => {
-        match path.points.as_slice() {
-          [point] => {
-            let x = match point.x {
-              i32::MAX => point.x.within_limits_subtract(1),
-              _ => point.x.within_limits_add(1),
-            };
-            path.points.push(Point { x, y: point.y });
-          }
-          _ => {}
-        }
+        let Ok(()) = Self::released_for_draw(path);
 
         true
       }
@@ -205,6 +227,21 @@ impl Draft {
       }
       (_, false) => Action::Paint,
     })
+  }
+
+  fn released_for_draw(path: &mut Path) -> Result<(), Never> {
+    match path.points.as_slice() {
+      [point] => {
+        let x = match point.x {
+          i32::MAX => point.x.within_limits_subtract(1),
+          _ => point.x.within_limits_add(1),
+        };
+        path.points.push(Point { x, y: point.y });
+      }
+      _ => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -344,18 +381,7 @@ impl<'scene> SingleEffectMachine for Gesture<'scene> {
     let (next, effect) = match (state, request) {
       (held, Request::Style(next)) => (held, Some(Action::Style(next))),
       (_, Request::Choose(chosen)) => {
-        let action = match chosen {
-          Tool::Move | Tool::Resize => Action::Paint,
-          Tool::Pen
-          | Tool::Text
-          | Tool::Rectangle
-          | Tool::Diamond
-          | Tool::Ellipse
-          | Tool::Frame
-          | Tool::Arrow
-          | Tool::Line
-          | Tool::Erase => Action::Pick(BTreeSet::new()),
-        };
+        let Ok(action) = Self::handle_choose(chosen);
         (Pointer::Ready(chosen), Some(action))
       }
       (Pointer::Ready(_), Request::Selection(command)) => {
@@ -389,22 +415,7 @@ impl<'scene> SingleEffectMachine for Gesture<'scene> {
       ) => {
         let text = path.text.get_or_insert_with(String::new);
 
-        match input {
-          Request::Type(letter) => text.push(letter),
-          Request::Backspace => {
-            let _ = text.pop();
-          }
-          Request::Cancel
-          | Request::Up
-          | Request::Down(_)
-          | Request::Move(_)
-          | Request::Selection(_)
-          | Request::Style(_)
-          | Request::Choose(_)
-          | Request::Finish
-          | Request::Undo
-          | Request::Redo => {}
-        }
+        let Ok(()) = Self::handle_typing(input, text);
 
         let Ok(()) = path.text_bounds(at);
         (Pointer::Typing { index, at, path }, Some(Action::Paint))
@@ -451,5 +462,43 @@ impl<'scene> SingleEffectMachine for Gesture<'scene> {
       state: next,
       effect,
     })
+  }
+}
+
+impl<'scene> Gesture<'scene> {
+  fn handle_choose(chosen: Tool) -> Result<Action, Never> {
+    Ok(match chosen {
+      Tool::Move | Tool::Resize => Action::Paint,
+      Tool::Pen
+      | Tool::Text
+      | Tool::Rectangle
+      | Tool::Diamond
+      | Tool::Ellipse
+      | Tool::Frame
+      | Tool::Arrow
+      | Tool::Line
+      | Tool::Erase => Action::Pick(BTreeSet::new()),
+    })
+  }
+
+  fn handle_typing(input: Request, text: &mut String) -> Result<(), Never> {
+    match input {
+      Request::Type(letter) => text.push(letter),
+      Request::Backspace => {
+        let _ = text.pop();
+      }
+      Request::Cancel
+      | Request::Up
+      | Request::Down(_)
+      | Request::Move(_)
+      | Request::Selection(_)
+      | Request::Style(_)
+      | Request::Choose(_)
+      | Request::Finish
+      | Request::Undo
+      | Request::Redo => {}
+    }
+
+    Ok(())
   }
 }

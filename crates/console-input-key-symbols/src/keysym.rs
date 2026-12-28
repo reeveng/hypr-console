@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 #[path = "../../../generated/console-input-key-symbols/tables.rs"]
 #[rustfmt::skip]
@@ -148,6 +148,10 @@ impl Keysym {
       _ => {}
     }
 
+    Self::from_written_as(char, c)
+  }
+
+  fn from_written_as(char: char, c: u32) -> Result<Self, Never> {
     let Ok(written) = Self::written_as(char);
 
     Ok(match written {
@@ -202,15 +206,22 @@ impl Keysym {
           }
         }
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-          let Ok(narrow) = fitted::<u32, u16>(held);
-
-          match KEYSYM_TO_CHAR.binary_search_by(|k| k.keysym.cmp(&narrow)) {
-            Ok(at) => KEYSYM_TO_CHAR.get(at).map(|k| k.char),
-            Err(_not_in_the_table) => None,
-          }
+          let Ok(selected_narrow) = Self::charted_narrow(held);
+          selected_narrow
         }
       },
     )
+  }
+
+  fn charted_narrow(held: u32) -> Result<Option<char>, Never> {
+    Ok({
+      let Ok(narrow) = fitted::<u32, u16>(held);
+
+      match KEYSYM_TO_CHAR.binary_search_by(|k| k.keysym.cmp(&narrow)) {
+        Ok(at) => KEYSYM_TO_CHAR.get(at).map(|k| k.char),
+        Err(_not_in_the_table) => None,
+      }
+    })
   }
 
   fn data(self) -> Result<Option<&'static KeysymData>, Never> {
@@ -251,6 +262,10 @@ impl Keysym {
 
     let Ok(encoding) = self.encoding();
 
+    self.char_with_encoding(encoding)
+  }
+
+  fn char_with_encoding(self, encoding: Encoding) -> Result<Option<char>, Never> {
     match encoding {
       Encoding::Unicode => self.unicode_char(),
       Encoding::Legacy => self.charted(),
@@ -297,14 +312,16 @@ impl Keysym {
           }
         }
       }
-      Some(::core::cmp::Ordering::Greater) | None => {
-        let Ok(encoding) = self.encoding();
+      Some(::core::cmp::Ordering::Greater) | None => self.to_uppercase_encoding(),
+    }
+  }
 
-        match encoding {
-          Encoding::Unicode => self.unicode_uppercase(),
-          Encoding::Legacy => Ok(self),
-        }
-      }
+  fn to_uppercase_encoding(self) -> Result<Self, Never> {
+    let Ok(encoding) = self.encoding();
+
+    match encoding {
+      Encoding::Unicode => self.unicode_uppercase(),
+      Encoding::Legacy => Ok(self),
     }
   }
 
@@ -331,6 +348,11 @@ impl Keysym {
       (None, _) | (Some(_), Some(_)) => return Ok(self),
     };
 
+    Self::unicode_uppercase_with_upper(upper)
+  }
+
+  #[cold]
+  fn unicode_uppercase_with_upper(upper: u32) -> Result<Self, Never> {
     Ok(match upper {
       0..=0xff => Self(upper),
       0x100.. => Self(0x01_00_00_00 | upper),
@@ -379,7 +401,7 @@ impl Keysym {
 
   pub fn region(self) -> Result<Region, Never> {
     Ok(Region::from(
-      self >= syms::KP_Space && self <= syms::KP_Equal,
+      (syms::KP_Space..=syms::KP_Equal).contains(&self),
     ))
   }
 }
@@ -462,14 +484,11 @@ fn by_name<const CASE_INSENSITIVE: bool>(spelled: &[u8]) -> Result<Option<Keysym
     }
   };
 
-  Ok(match named {
-    None => None,
-    Some(found) => {
-      let Ok(definitive) = found.definitive();
+  Ok(named.and_then(|found| {
+    let Ok(definitive) = found.definitive();
 
-      definitive.map(|held| Keysym(held.keysym_or_definitive_idx))
-    }
-  })
+    definitive.map(|held| Keysym(held.keysym_or_definitive_idx))
+  }))
 }
 
 fn after<'a, const CASE_INSENSITIVE: bool>(
@@ -556,6 +575,12 @@ impl Display for Keysym {
 
     let Ok(encoding) = self.encoding();
 
+    self.fmt_with_encoding(f, encoding)
+  }
+}
+
+impl Keysym {
+  fn fmt_with_encoding(&self, f: &mut Formatter<'_>, encoding: Encoding) -> core::fmt::Result {
     match encoding {
       Encoding::Unicode => {
         let d = self.0 & 0xff_ff_ff;

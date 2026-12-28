@@ -303,7 +303,11 @@ fn holds(unit: &[u8]) -> Result<(), Never> {
     .reject(|byte| !byte.is_ascii())
     .map(|byte| char::from(*byte))
     .collect();
-  let ascii_out: String = decoded.text.chars().reject(|item| !char::is_ascii(item)).collect();
+  let ascii_out: String = decoded
+    .text
+    .chars()
+    .reject(|item| !char::is_ascii(item))
+    .collect();
 
   assert_eq!(
     ascii_out, ascii_in,
@@ -314,11 +318,7 @@ fn holds(unit: &[u8]) -> Result<(), Never> {
   let agrees = match (decoded.encoding, std::str::from_utf8(unit)) {
     (Encoding::Utf8, Ok(text)) => decoded.text == text,
     (Encoding::TruncatedUtf8, Err(fault)) => {
-      let kept = match unit.get(..fault.valid_up_to()).map(std::str::from_utf8) {
-        Some(Ok(before)) => format!("{before}\u{FFFD}"),
-        Some(Err(_not_utf8_before_the_cut)) => String::new(),
-        None => String::new(),
-      };
+      let Ok(kept) = holds_for_fault(unit, fault);
 
       fault.error_len().is_none() && kept == decoded.text
     }
@@ -349,6 +349,17 @@ fn holds(unit: &[u8]) -> Result<(), Never> {
   );
 
   Ok(())
+}
+
+#[cfg(test)]
+fn holds_for_fault(unit: &[u8], fault: std::str::Utf8Error) -> Result<String, Never> {
+  Ok(
+    match unit.get(..fault.valid_up_to()).map(std::str::from_utf8) {
+      Some(Ok(before)) => format!("{before}\u{FFFD}"),
+      Some(Err(_not_utf8_before_the_cut)) => String::new(),
+      None => String::new(),
+    },
+  )
 }
 
 #[test]

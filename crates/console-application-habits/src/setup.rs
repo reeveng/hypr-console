@@ -11,8 +11,8 @@ use std::process::{ExitStatus, Stdio};
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::{self, AppendFile};
-use console_core_iteration::RejectSome;
 use console_core_external_programs::{Effect, Program};
+use console_core_iteration::RejectSome;
 use console_program_lifetime::{let_go, wait_for_exit};
 
 use crate::dashboard::DashboardServices;
@@ -121,17 +121,26 @@ fn managed_recorder(
   probe.args(["--user", "is-active", "--quiet", "habits.service"]);
 
   Ok(match launcher.wait(&mut probe) {
-    Ok(status) => match status.code() {
-      Some(0) => RecorderService::Running,
-      Some(_) | None => {
-        console_core_logging::debug!("habits.service is not active after startup ({status})");
-        RecorderService::UseStandalone
-      }
-    },
+    Ok(status) => {
+      let Ok(recorder_service) = managed_recorder_code(status);
+      recorder_service
+    }
     Err(fault) => {
       console_core_logging::debug!(
         "could not check habits.service through the user manager: {fault}"
       );
+      RecorderService::UseStandalone
+    }
+  })
+}
+
+fn managed_recorder_code(
+  status: ExitStatus,
+) -> core::result::Result<RecorderService, console_core_never::Never> {
+  Ok(match status.code() {
+    Some(0) => RecorderService::Running,
+    Some(_) | None => {
+      console_core_logging::debug!("habits.service is not active after startup ({status})");
       RecorderService::UseStandalone
     }
   })

@@ -109,7 +109,13 @@ impl Ring {
     let Ok(start) = self.at(from);
     let Ok(end) = self.at(to);
 
-    self.at(self.0.get().within_limits_add(end).within_limits_subtract(start))
+    self.at(
+      self
+        .0
+        .get()
+        .within_limits_add(end)
+        .within_limits_subtract(start),
+    )
   }
 }
 

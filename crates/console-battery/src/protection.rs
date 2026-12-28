@@ -153,7 +153,7 @@ mod tests {
     use Safeguard::{Countdown, Immediate};
     use Step::{Low, Lower, Protect};
 
-    let critical = filling == Filling::No && percent <= 1;
+    let critical = matches!((filling, percent), (Filling::No, ..=1));
     let protect = action == Configured(Protect);
     let emergency = action == Emergency;
 
@@ -175,12 +175,12 @@ mod tests {
 
     for reading in samples {
       let connected = reading.filling != Filling::No;
-      let emergency = reading.percent.reject(|p| connected || *p > 1);
+      let emergency = reading.percent.reject(|_| connected).reject(|p| *p > 1);
       assert_eq!(reading.emergency(), Ok(emergency));
 
       let cancel = connected.then_some(PluggedIn(reading.percent));
       let escalate = emergency.map(Escalate);
-      assert!(cancel.is_none() || escalate.is_none());
+      assert!(!matches!((&cancel, &escalate), (Some(_), Some(_))));
       assert_eq!(
         Countdown.recheck(reading),
         Ok(cancel.or(escalate)),

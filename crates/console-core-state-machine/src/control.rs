@@ -110,7 +110,10 @@ impl SingleEffectMachine for Control {
 }
 
 fn stay(state: State) -> Result<Turn, Never> {
-  Ok(Turn { state, effect: None })
+  Ok(Turn {
+    state,
+    effect: None,
+  })
 }
 
 fn begin(destination: Destination) -> Result<Turn, Never> {
@@ -141,10 +144,17 @@ fn release(current: Attachment, destination: Destination) -> Result<Turn, Never>
   })
 }
 
-fn attached(state: State, request: Attachment, result: Result<Grant, Fault>) -> Result<Turn, Never> {
+fn attached(
+  state: State,
+  request: Attachment,
+  result: Result<Grant, Fault>,
+) -> Result<Turn, Never> {
   match (state == State::Attaching(request), result) {
     (false, _) => stay(state),
-    (true, Ok(channel)) => stay(State::Active(Lease { attachment: request, channel })),
+    (true, Ok(channel)) => stay(State::Active(Lease {
+      attachment: request,
+      channel,
+    })),
     (true, Err(fault)) => stay(State::Refused(fault)),
   }
 }
@@ -152,7 +162,11 @@ fn attached(state: State, request: Attachment, result: Result<Grant, Fault>) -> 
 fn released(state: State, request: Attachment, result: Result<(), Fault>) -> Result<Turn, Never> {
   let (current, destination) = match state {
     State::Releasing(current, destination) => (current, destination),
-    State::Local | State::Attaching(_) | State::Active(_) | State::Blocked(..) | State::Refused(_) => {
+    State::Local
+    | State::Attaching(_)
+    | State::Active(_)
+    | State::Blocked(..)
+    | State::Refused(_) => {
       return stay(state);
     }
   };
@@ -167,17 +181,31 @@ fn released(state: State, request: Attachment, result: Result<(), Fault>) -> Res
 fn invalidate(state: State, event: Event) -> Result<Turn, Never> {
   match state {
     State::Attaching(request) => invalidate_target(state, request, None, event),
-    State::Active(lease) => invalidate_target(state, lease.attachment, Some(lease.channel), event),
+    State::Active(lease) => {
+      invalidate_target(state, lease.attachment, Some(lease.channel), event)
+    }
     State::Releasing(_, Destination::Remote(next)) => invalidate_target(state, next, None, event),
-    State::Releasing(_, Destination::Local) | State::Blocked(..) | State::Local | State::Refused(_) => stay(state),
+    State::Releasing(_, Destination::Local)
+    | State::Blocked(..)
+    | State::Local
+    | State::Refused(_) => stay(state),
   }
 }
 
-fn invalidate_target(state: State, request: Attachment, channel: Option<Grant>, event: Event) -> Result<Turn, Never> {
+fn invalidate_target(
+  state: State,
+  request: Attachment,
+  channel: Option<Grant>,
+  event: Event,
+) -> Result<Turn, Never> {
   let disconnected = Event::Disconnected(request.operation);
   let revoked = Event::Revoked(request.grant);
 
-  match (event == disconnected, event == revoked, Some(event) == channel.map(Event::Revoked)) {
+  match (
+    event == disconnected,
+    event == revoked,
+    Some(event) == channel.map(Event::Revoked),
+  ) {
     (true, _, _) | (_, true, _) | (_, _, true) => select(state, Destination::Local),
     (false, false, false) => stay(state),
   }

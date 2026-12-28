@@ -50,6 +50,13 @@
 //! was -- is asked again, because a reading restored after a reboot is one that
 //! is confidently wrong.
 //!
+//! Compose [`deadline::Deadline`], [`latest::Latest`] and [`confirmed::Confirmed`]
+//! for timed work, serialized replacements and acknowledged settings. Each
+//! works without an allocator. Use [`distinct::Distinct`] to detect changes,
+//! [`batch::Batch`] to merge them until a flush, and [`single_flight::SingleFlight`]
+//! to ignore submissions while busy. [`join::Join`] combines independent replies
+//! in either order. See the crate README for examples and callers.
+//!
 //! The `state-machines.md` note in Orbit is the rest of the argument.
 
 #![no_std]
@@ -65,9 +72,13 @@ use alloc::{collections::BTreeSet, vec, vec::Vec};
 
 pub mod admission;
 pub mod assignment;
+pub mod batch;
 pub mod checkpoint;
+pub mod confirmed;
 pub mod control;
+pub mod deadline;
 mod dependency;
+pub mod distinct;
 #[cfg(feature = "alloc")]
 pub mod exploration;
 pub mod feed;
@@ -75,6 +86,8 @@ pub mod handoff;
 pub mod identity;
 #[cfg(feature = "alloc")]
 mod interleavings;
+pub mod join;
+pub mod latest;
 pub mod observation;
 pub mod pausable;
 pub mod portable;
@@ -87,6 +100,7 @@ mod schema;
 pub mod scope;
 pub mod sequence;
 mod single;
+pub mod single_flight;
 #[cfg(feature = "alloc")]
 mod snapshot;
 pub mod startup;
@@ -105,6 +119,82 @@ pub use snapshot::{SerializableMachine, Version, restore, snapshot};
 pub use transcript::{Observation, Step, Trace, Transcript, run, run_from, verify};
 
 pub use console_core_never::Never;
+
+#[doc = "Declare a message enum and an exhaustive view grouped by handler."]
+#[doc = "The original variants keep their order and payloads. Tuple field names"]
+#[doc = "are bindings for the conversion. The view moves each payload, or borrows"]
+#[doc = "it when the view and its groups carry a lifetime. A group containing"]
+#[doc = "only unit variants needs no lifetime. The handlers remain ordinary Rust."]
+#[macro_export]
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "a single declaration preserves public message variants while keeping handler groups and their exhaustive payload conversions in sync"
+  )
+)]
+macro_rules! message_groups {
+  (
+    $(#[$attr:meta])*
+    $public:vis enum $message:ident => $scope:vis enum $view:ident $(<$life:lifetime>)?
+    { $($groups:tt)* }
+  ) => {
+    $crate::message_groups! {
+      @declare [$($life)?] $(#[$attr])* $public enum $message =>
+      $scope enum $view $(<$life>)? { $($groups)* }
+    }
+  };
+  (
+    @declare $mode:tt $(#[$attr:meta])*
+    $public:vis enum $message:ident => $scope:vis enum $view:ident $(<$life:lifetime>)? {
+      $(
+        $group:ident $(<$borrow:lifetime>)? {
+          $(
+            $(#[doc = $doc:literal])*
+            $variant:ident
+            $(($($binding:ident: $payload:ty),+ $(,)?))?
+            $({$($key:ident: $field:ty),+ $(,)?})?
+          ),+ $(,)?
+        }
+      ),+ $(,)?
+    }
+  ) => {
+    $(#[$attr])*
+    $public enum $message {
+      $($(
+        $(#[doc = $doc])*
+        $variant $(($($payload),+))? $({$($key: $field),+})?,
+      )+)+
+    }
+
+    $scope enum $view $(<$life>)? {
+      $($group($group $(<$borrow>)?),)+
+    }
+
+    $(
+      $scope enum $group $(<$borrow>)? {
+        $(
+          $variant
+            $(($($crate::message_groups!(@field $mode $payload)),+))?
+            $({$($key: $crate::message_groups!(@field $mode $field)),+})?,
+        )+
+      }
+    )+
+
+    impl $(<$life>)? ::core::convert::From<$(&$life)? $message> for $view $(<$life>)? {
+      fn from(message: $(&$life)? $message) -> Self {
+        match message {
+          $($(
+            $message::$variant $(($($binding),+))? $({$($key),+})? =>
+              Self::$group($group::$variant $(($($binding),+))? $({$($key),+})?),
+          )+)+
+        }
+      }
+    }
+  };
+  (@field [] $ty:ty) => { $ty };
+  (@field [$life:lifetime] $ty:ty) => { &$life $ty };
+}
 
 #[cfg(feature = "alloc")]
 pub trait Machine {
@@ -248,6 +338,80 @@ impl<T> Queue<T> {
 
   pub fn drain(&mut self) -> Result<vec::Drain<'_, T>, Never> {
     Ok(self.items.drain(..))
+  }
+}
+
+#[cfg(test)]
+mod grouping {
+  message_groups! {
+    enum Request => enum Incoming {
+      Controls {
+        Start,
+        Stop,
+      },
+      Items {
+        Replace(old: u8, new: u8),
+        Remove { id: u8 },
+      },
+    }
+  }
+
+  message_groups! {
+    enum Reply => enum Outgoing<'a> {
+      Status {
+        Done,
+      },
+      Changed<'a> {
+        Moved { id: u8, at: u16 },
+        Removed(item: u8),
+      },
+    }
+  }
+
+  #[test]
+  fn routing_keeps_the_variant_and_moves_its_fields_in_order() {
+    assert!(matches!(
+      Incoming::from(Request::Start),
+      Incoming::Controls(Controls::Start)
+    ));
+    assert!(matches!(
+      Incoming::from(Request::Stop),
+      Incoming::Controls(Controls::Stop)
+    ));
+    assert!(matches!(
+      Incoming::from(Request::Replace(3, 5)),
+      Incoming::Items(Items::Replace(3, 5))
+    ));
+    assert!(matches!(
+      Incoming::from(Request::Remove { id: 8 }),
+      Incoming::Items(Items::Remove { id: 8 })
+    ));
+  }
+
+  #[test]
+  fn a_borrowed_view_points_into_the_original_message() {
+    let reply = Reply::Removed(21);
+    let original = match &reply {
+      Reply::Removed(item) => Some(item),
+      Reply::Moved { .. } | Reply::Done => None,
+    };
+    let routed = match Outgoing::from(&reply) {
+      Outgoing::Changed(Changed::Removed(item)) => Some(item),
+      Outgoing::Changed(Changed::Moved { .. }) | Outgoing::Status(Status::Done) => None,
+    };
+    assert_eq!(original, Some(&21));
+    assert_eq!(
+      original.map(core::ptr::from_ref),
+      routed.map(core::ptr::from_ref)
+    );
+    assert!(matches!(
+      Outgoing::from(&Reply::Done),
+      Outgoing::Status(Status::Done)
+    ));
+    assert!(matches!(
+      Outgoing::from(&Reply::Moved { id: 5, at: 13 }),
+      Outgoing::Changed(Changed::Moved { id: &5, at: &13 })
+    ));
   }
 }
 

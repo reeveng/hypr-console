@@ -70,26 +70,32 @@ fn decode(stream: &[u8]) -> Result<Decoded, Failure> {
   for read in packets {
     let packet = read?;
     let decoded = decoder.decode(&packet)?;
-    let mut samples: AudioBuffer<f32> = decoded.make_equivalent()?;
-
-    AudioBufferRef::convert(&decoded, &mut samples)?;
-
-    held.packets = held.packets.within_limits_add(1);
-    let Ok(value_2) = samples.frames();
-
-    held.frames = held.frames.within_limits_add(u64::from(value_2));
-
-    let Ok(planes) = samples.planes();
-    let Ok(channels) = planes.planes();
-
-    for sample in channels.iter().flat_map(|plane| plane.iter()) {
-      let Ok(next) = fold(held.digest, sample.to_bits());
-
-      held.digest = next;
-    }
+    decode_packets(&mut held, &decoded)?;
   }
 
   Ok(held)
+}
+
+fn decode_packets(held: &mut Decoded, decoded: &AudioBufferRef<'_>) -> Result<(), Failure> {
+  let mut samples: AudioBuffer<f32> = decoded.make_equivalent()?;
+
+  AudioBufferRef::convert(decoded, &mut samples)?;
+
+  held.packets = held.packets.within_limits_add(1);
+  let Ok(value_2) = samples.frames();
+
+  held.frames = held.frames.within_limits_add(u64::from(value_2));
+
+  let Ok(planes) = samples.planes();
+  let Ok(channels) = planes.planes();
+
+  for sample in channels.iter().flat_map(|plane| plane.iter()) {
+    let Ok(next) = fold(held.digest, sample.to_bits());
+
+    held.digest = next;
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]

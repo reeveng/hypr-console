@@ -207,8 +207,8 @@ impl Presentations {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn fast_controller_can_present_twice_before_slow_controller() -> Result<(), &'static str> {

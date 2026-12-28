@@ -4,10 +4,10 @@
 //! Row r is deblocked once rows 0..=r+1 are decoded (row r+1 still needs the unfiltered bottom samples
 //! of row r for intra prediction); SAO of row r runs once row r+1 is deblocked; then row r is final.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::picture::{ColMv, FrameRow};
 use crate::places::{read, write};
 use crate::slicedec::{F_CODED, F_INTRA, PicState, ReferencePrediction, SliceInfo};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -40,20 +40,7 @@ pub fn ctb_decoded(picture: &mut PicState, band: u64) -> Result<(), Never> {
 }
 
 fn advance(picture: &mut PicState) -> Result<(), Never> {
-  let height = picture.hctb;
-
-  for row in picture.rows_deblocked..height {
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &(picture.rows_complete),
-      &(row.wrapping_add(2).min(height)),
-    ) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        let Ok(()) = deblock::deblock(picture, row);
-        picture.rows_deblocked = row.wrapping_add(1);
-      }
-      Some(::core::cmp::Ordering::Less) | None => break,
-    }
-  }
+  let Ok(height) = advance_height(picture);
 
   for row in picture.rows_published..height {
     match ::core::cmp::PartialOrd::partial_cmp(
@@ -69,6 +56,25 @@ fn advance(picture: &mut PicState) -> Result<(), Never> {
   }
 
   Ok(())
+}
+
+fn advance_height(picture: &mut PicState) -> Result<u64, Never> {
+  let height = picture.hctb;
+
+  for row in picture.rows_deblocked..height {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(picture.rows_complete),
+      &(row.wrapping_add(2).min(height)),
+    ) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        let Ok(()) = deblock::deblock(picture, row);
+        picture.rows_deblocked = row.wrapping_add(1);
+      }
+      Some(::core::cmp::Ordering::Less) | None => break,
+    }
+  }
+
+  Ok(height)
 }
 
 pub fn finish(picture: &mut PicState) -> Result<(), Never> {
@@ -146,6 +152,13 @@ fn temporal_motion(picture: &PicState, position: Point<u64>) -> Result<ColMv, Ne
     None => return Ok(ColMv::default()),
   };
   let Ok(field) = read(&picture.mvf, block_index);
+  temporal_motion_with_field(slice_3, field)
+}
+
+fn temporal_motion_with_field(
+  slice_3: &SliceInfo,
+  field: crate::slicedec::MvField,
+) -> Result<ColMv, Never> {
   let mut out = ColMv {
     mv: field.mv,
     ref_poc: [0; 2],

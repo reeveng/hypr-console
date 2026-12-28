@@ -275,7 +275,6 @@ fn remember_skip(decoding: &mut Decoding, fault: Error) -> Result<(), Never> {
 }
 
 impl Decoding {
-
   fn heard(&mut self) -> Result<Audio, Never> {
     let packet = match self.reader.next_packet() {
       Ok(packet) => packet,

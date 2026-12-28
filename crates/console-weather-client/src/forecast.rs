@@ -23,8 +23,8 @@
 //! said it was describing, so a clock that was wrong when it was kept cannot
 //! make it look new.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -152,7 +152,9 @@ impl LocalTime {
   }
 
   pub fn on_the_hour(self) -> Result<LocalTime, Never> {
-    Ok(LocalTime(self.0.within_limits_subtract(self.0.rem_euclid(HOUR))))
+    Ok(LocalTime(
+      self.0.within_limits_subtract(self.0.rem_euclid(HOUR)),
+    ))
   }
 
   pub fn minute(self) -> Result<u8, Never> {
@@ -428,19 +430,17 @@ pub fn read(answer: &str) -> Result<Option<Forecast>, Never> {
     (None, _, _) | (_, None, _) | (_, _, None) => return Ok(None),
   };
   let Ok(current) = now(&parsed.current, offset);
-  let now = match current {
-    Some(current_weather) => current_weather,
-    None => return Ok(None),
-  };
-  let Ok(all_hours) = hours(&hourly, offset);
-  let Ok(hours) = from_midnight(all_hours, now.at);
-  let Ok(days) = days(&daily, offset);
+  Ok(current.map(|now| {
+    let Ok(all_hours) = hours(&hourly, offset);
+    let Ok(hours) = from_midnight(all_hours, now.at);
+    let Ok(days) = days(&daily, offset);
 
-  Ok(Some(Forecast {
-    asked: Unix(parsed.current.time),
-    now,
-    hours,
-    days,
+    Forecast {
+      asked: Unix(parsed.current.time),
+      now,
+      hours,
+      days,
+    }
   }))
 }
 
@@ -551,7 +551,10 @@ fn percent(said: Option<&Number>) -> Result<Option<Percent>, Never> {
   let Ok(full) = Percent::FULL.get();
   let bounds = 0.0..=f64::from(full);
 
-  match said.and_then(Number::as_f64).reject(|value| !bounds.contains(value)) {
+  match said
+    .and_then(Number::as_f64)
+    .reject(|value| !bounds.contains(value))
+  {
     Some(number) => {
       let Ok(whole) = whole_u8(number);
       Percent::of(whole)
@@ -578,8 +581,8 @@ fn code(said: Option<u64>) -> Result<Option<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_location::{Latitude, Longitude};
   use std::error::Error;
 

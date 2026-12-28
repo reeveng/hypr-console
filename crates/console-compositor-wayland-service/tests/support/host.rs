@@ -1,9 +1,8 @@
 //! A private Wayland host which delivers scripted seat events to nested mode.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-use console_core_time::DurationArithmetic;
 use super::{Failure, Result};
 use console_compositor_core::input::{Press, RelativeMotion};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use console_core_effect::{
   Clock, LiveClock, Step, iterate_effect,
@@ -13,11 +12,11 @@ use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_input_event_devices::keys::KeyCode;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling};
 use console_operating_system::latch::{self, Latch, LocalWakeups};
 use console_operating_system::unix_stream::{self, LocalSocket};
-use console_program_lifetime::threads::{LocalThreads, spawn};
 use console_operating_system::wayland::protocols::wp::pointer_constraints::zv1::server::{
   zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
@@ -27,8 +26,12 @@ use console_operating_system::wayland::protocols::wp::presentation_time::server:
 use console_operating_system::wayland::protocols::wp::relative_pointer::zv1::server::{
   zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
 };
-use console_operating_system::wayland::protocols::wp::viewporter::server::{wp_viewport, wp_viewporter};
-use console_operating_system::wayland::protocols::xdg::shell::server::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use console_operating_system::wayland::protocols::wp::viewporter::server::{
+  wp_viewport, wp_viewporter,
+};
+use console_operating_system::wayland::protocols::xdg::shell::server::{
+  xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 use console_operating_system::wayland::server::protocol::{
   wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_seat, wl_shm,
   wl_shm_pool, wl_surface, wl_touch,
@@ -37,7 +40,8 @@ use console_operating_system::wayland::server::{
   Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource,
 };
 use console_operating_system::wayland::surface::{PointerCapture, RelativePointerSupport};
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system_descriptors::{Conditions, WatchSource};
+use console_program_lifetime::threads::{LocalThreads, spawn};
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io;
@@ -562,6 +566,22 @@ impl State {
       None => return Ok(()),
     };
     self.damage = damage;
+    let Ok(()) = self.buffer_committed_pixels(&buffer);
+
+    let Ok(()) = self.notify_pixel_waiter();
+
+    match &mut self.buffer_release {
+      BufferRelease::Immediate => buffer.release(),
+      BufferRelease::Deferred(buffers) => buffers.push(buffer),
+    }
+
+    Ok(())
+  }
+
+  fn buffer_committed_pixels(
+    &mut self,
+    buffer: &console_operating_system::wayland::server::protocol::wl_buffer::WlBuffer,
+  ) -> core::result::Result<(), Never> {
     self.pixels = match (self.watched_pixels.as_slice(), buffer.data::<Buffer>()) {
       ([], _) => PixelSamples::Waiting,
       ([_, ..], None) => PixelSamples::Failed("host buffer storage missing".to_owned()),
@@ -574,38 +594,27 @@ impl State {
         Err(fault) => PixelSamples::Failed(fault.to_string()),
       },
     };
-
-    let Ok(()) = self.notify_pixel_waiter();
-
-    match &mut self.buffer_release {
-      BufferRelease::Immediate => buffer.release(),
-      BufferRelease::Deferred(buffers) => buffers.push(buffer),
-    }
-
     Ok(())
   }
 
   fn notify_pixel_waiter(&mut self) -> std::result::Result<(), Never> {
-    let ready = match (&self.pixel_waiter, &self.pixels) {
+    let outcome = match (&self.pixel_waiter, &self.pixels) {
       (Some(waiter), PixelSamples::Captured(pixels)) => {
         let Ok(at) = index(waiter.slot);
 
         match Equality::from(pixels.get(at) == Some(&waiter.expected)) {
-          Equality::Equal => Some(Ok(())),
-          Equality::Unequal => None,
+          Equality::Equal => Ok(()),
+          Equality::Unequal => return Ok(()),
         }
       }
-      (Some(_), PixelSamples::Failed(message)) => Some(Err(message.clone())),
-      (Some(_), PixelSamples::Waiting) | (None, _) => None,
+      (Some(_), PixelSamples::Failed(message)) => Err(message.clone()),
+      (Some(_), PixelSamples::Waiting) | (None, _) => return Ok(()),
     };
 
-    match ready {
-      Some(outcome) => match self.pixel_waiter.take() {
-        Some(waiter) => {
-          let _sent = waiter.reply.send(outcome);
-        }
-        None => {}
-      },
+    match self.pixel_waiter.take() {
+      Some(waiter) => {
+        let _sent = waiter.reply.send(outcome);
+      }
       None => {}
     }
 
@@ -682,10 +691,7 @@ impl State {
         pointer.frame();
       }
       Event::Button { code, press } => {
-        let state = match press {
-          Press::Down => wl_pointer::ButtonState::Pressed,
-          Press::Up => wl_pointer::ButtonState::Released,
-        };
+        let Ok(state) = Self::deliver_for_button(press);
         pointer.button(serial, serial, u32::from(code.0), state);
         pointer.frame();
       }
@@ -699,10 +705,7 @@ impl State {
         );
       }
       Event::KeyEdge { code, press } => {
-        let state = match press {
-          Press::Down => wl_keyboard::KeyState::Pressed,
-          Press::Up => wl_keyboard::KeyState::Released,
-        };
+        let Ok(state) = Self::deliver_for_key_edge(press);
         keyboard.key(serial, serial, u32::from(code.0), state);
       }
       Event::TouchDown { id, x, y } => {
@@ -742,6 +745,30 @@ impl State {
     }
 
     Ok(())
+  }
+
+  fn deliver_for_button(
+    press: Press,
+  ) -> core::result::Result<
+    console_operating_system::wayland::server::protocol::wl_pointer::ButtonState,
+    Never,
+  > {
+    Ok(match press {
+      Press::Down => wl_pointer::ButtonState::Pressed,
+      Press::Up => wl_pointer::ButtonState::Released,
+    })
+  }
+
+  fn deliver_for_key_edge(
+    press: Press,
+  ) -> core::result::Result<
+    console_operating_system::wayland::server::protocol::wl_keyboard::KeyState,
+    Never,
+  > {
+    Ok(match press {
+      Press::Down => wl_keyboard::KeyState::Pressed,
+      Press::Up => wl_keyboard::KeyState::Released,
+    })
   }
 }
 
@@ -913,10 +940,7 @@ requests!(
       ) => {
         let _surface = init.init(id, ());
       }
-      (
-        wl_compositor::REQ_CREATE_REGION_OPCODE,
-        wl_compositor::Request::CreateRegion { id },
-      ) => {
+      (wl_compositor::REQ_CREATE_REGION_OPCODE, wl_compositor::Request::CreateRegion { id }) => {
         let _region = init.init(id, ());
       }
       (_, _) => {}
@@ -971,10 +995,7 @@ requests!(
 );
 requests!(wl_shm::WlShm, (), |_state, _wire, request, _user, init| {
   match (request.opcode(), request) {
-    (
-      wl_shm::REQ_CREATE_POOL_OPCODE,
-      wl_shm::Request::CreatePool { id, fd, .. },
-    ) => {
+    (wl_shm::REQ_CREATE_POOL_OPCODE, wl_shm::Request::CreatePool { id, fd, .. }) => {
       let _pool = init.init(id, File::from(fd));
     }
     (_, _) => {}
@@ -1049,10 +1070,7 @@ requests!(
   (),
   |_state, wire, request, _user, init| {
     match (request.opcode(), request) {
-      (
-        xdg_surface::REQ_GET_TOPLEVEL_OPCODE,
-        xdg_surface::Request::GetToplevel { id },
-      ) => {
+      (xdg_surface::REQ_GET_TOPLEVEL_OPCODE, xdg_surface::Request::GetToplevel { id }) => {
         init.init(id, ()).configure(400, 240, Vec::new());
         wire.configure(1);
       }
@@ -1149,6 +1167,10 @@ impl Buffer {
       }
     }
 
+    self.pixel_with_width(point, width)
+  }
+
+  fn pixel_with_width(&self, point: Point<u32>, width: u32) -> io::Result<[u8; 4]> {
     let stride = u64::try_from(self.stride).map_err(io::Error::other)?;
     let start = u64::try_from(self.offset).map_err(io::Error::other)?;
 

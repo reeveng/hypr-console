@@ -105,14 +105,7 @@ impl Declared {
 
       for line in under {
         let Ok(said_2) = without_a_comment(line);
-        let (word, places) = match said_2.split_once(ONLY_IN) {
-          Some((word, places)) => {
-            let Ok(places_2) = where_it_belongs(places);
-
-            (word.trim(), places_2)
-          }
-          None => (said_2, Vec::new()),
-        };
+        let Ok((word, places)) = Self::parse_line(said_2);
 
         match places.len() {
           0 => {}
@@ -135,6 +128,17 @@ impl Declared {
     }
 
     Ok(Declared { under: held, scope })
+  }
+
+  fn parse_line(said_2: &str) -> Result<(&str, Vec<String>), Never> {
+    Ok(match said_2.split_once(ONLY_IN) {
+      Some((word, places)) => {
+        let Ok(places_2) = where_it_belongs(places);
+
+        (word.trim(), places_2)
+      }
+      None => (said_2, Vec::new()),
+    })
   }
 
   pub fn scope(&self, word: &str) -> Result<Scope, Never> {

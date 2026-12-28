@@ -4,8 +4,8 @@
 //! Adapted from rcore-os/virtio-drivers at bd4e84647b620c12322363b8d85f3a6adb79bb02.
 //! Copyright (c) 2019-2020 rCore Developers. See LICENSE-MIT.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_concurrency::pair::{Completions, DuplicateCompletion};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_state_machine::Never;
 
 use super::{BlockError, Slot};

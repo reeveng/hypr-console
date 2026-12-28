@@ -183,18 +183,16 @@ fn painted_row(
   strip: &Strip<'_>,
   filled: Ready,
 ) -> Result<Ready, Never> {
-  let painted = colors.0 == strip.fill
-    && colors.1 == strip.fill
-    && colors.2 == strip.ground
-    && colors.3 == strip.ground;
+  let painted = (&colors.0, &colors.1, &colors.2, &colors.3)
+    == (&strip.fill, &strip.fill, &strip.ground, &strip.ground);
 
   Ok(Ready::from(painted || filled == Ready::Yes))
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn every_row_looked_at_is_one_the_strip_covers() {

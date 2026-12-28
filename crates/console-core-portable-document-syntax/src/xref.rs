@@ -1,6 +1,5 @@
 //! Reading and querying the xref table of a PDF file.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::answers::ObjectStorage;
 use crate::byte_reader::Advance;
 use crate::crypto::{
@@ -35,6 +34,7 @@ use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, index};
@@ -216,18 +216,7 @@ fn scan_xref<'a>(
 
     match Equality::from(offset == position) {
       Equality::Equal => {
-        let Ok(()) = reader.forward_while(|byte| {
-          let Ok(whitespace) = is_white_space_character(byte);
-          whitespace == crate::IsWhiteSpaceCharacterAnswer::No
-        });
-        let Ok(skipped_position) = reader.fixed_offset();
-
-        match Equality::from(skipped_position == offset) {
-          Equality::Equal => {
-            let Ok(_) = reader.read_byte();
-          }
-          Equality::Unequal => {}
-        }
+        let Ok(()) = scan_xref_forward_while(&mut reader, offset);
       }
       Equality::Unequal => {}
     }
@@ -257,6 +246,23 @@ fn scan_xref<'a>(
   }
 
   Ok((map, selected))
+}
+
+fn scan_xref_forward_while(reader: &mut Reader<'_>, offset: u64) -> Result<(), Never> {
+  let Ok(()) = reader.forward_while(|byte| {
+    let Ok(whitespace) = is_white_space_character(byte);
+    whitespace == crate::IsWhiteSpaceCharacterAnswer::No
+  });
+  let Ok(skipped_position) = reader.fixed_offset();
+
+  match Equality::from(skipped_position == offset) {
+    Equality::Equal => {
+      let Ok(_) = reader.read_byte();
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(())
 }
 
 fn recover_object_header<'a>(
@@ -403,6 +409,14 @@ fn recover_stream_entries<'a>(
 
   let Ok(stream_number) = console_core_number_conversion::wrapped::<_, u32>(id.obj_number);
 
+  recover_stream_entries_with_stream_number(map, &objects_2, stream_number)
+}
+
+fn recover_stream_entries_with_stream_number(
+  map: &mut XrefMap,
+  objects_2: &ObjectStream<'_>,
+  stream_number: u32,
+) -> Result<(), Never> {
   for (idx, (number, _)) in objects_2.offsets.iter().enumerate() {
     let Ok(object_number) = console_core_number_conversion::wrapped::<_, i32>(*number);
     let Ok(object) = ObjectIdentifier::new(object_number, 0);
@@ -433,35 +447,70 @@ fn recovered_root_has_pages<'a>(
   trailer: &Dict<'a>,
 ) -> Result<ContainsKeyAnswer, Never> {
   let Ok(root) = trailer.get_raw::<Dict<'_>>(ROOT);
-  let reference = match root {
-    Some(MaybeRef::NotRef(catalog)) => return catalog.contains_key(PAGES),
-    Some(MaybeRef::Ref(reference)) => reference,
-    None => return Ok(ContainsKeyAnswer::No),
-  };
+  let Ok(location) = catalog_location(root, map);
 
-  match map.get(&ObjectIdentifier::from(reference)) {
-    Some(EntryType::Normal(offset)) => {
-      let Ok(native_offset) = index(*offset);
-      let Ok(mut reader) = Reader::new_with(data, native_offset);
-
-      match reader.read_with_context::<IndirectObject<Dict<'_>>>(context) {
-        Some(indirect) => {
-          let Ok(catalog) = indirect.get();
-          catalog.contains_key(PAGES)
-        }
-        None => Ok(ContainsKeyAnswer::No),
-      }
+  match location {
+    CatalogLocation::Inline(catalog) => catalog.contains_key(PAGES),
+    CatalogLocation::Normal(offset) => normal_root_has_pages(data, context, offset),
+    CatalogLocation::Compressed { offset, ordinal } => {
+      compressed_root_has_pages(data, context, offset, ordinal)
     }
+    CatalogLocation::Absent => Ok(ContainsKeyAnswer::No),
+  }
+}
+
+enum CatalogLocation<'a> {
+  Inline(Dict<'a>),
+  Normal(u64),
+  Compressed { offset: u64, ordinal: u32 },
+  Absent,
+}
+
+fn catalog_location<'a>(
+  root: Option<MaybeRef<Dict<'a>>>,
+  map: &XrefMap,
+) -> Result<CatalogLocation<'a>, Never> {
+  match root {
+    Some(MaybeRef::NotRef(catalog)) => Ok(CatalogLocation::Inline(catalog)),
+    Some(MaybeRef::Ref(reference)) => referenced_catalog(map, ObjectIdentifier::from(reference)),
+    None => Ok(CatalogLocation::Absent),
+  }
+}
+
+fn referenced_catalog<'a>(
+  map: &XrefMap,
+  id: ObjectIdentifier,
+) -> Result<CatalogLocation<'a>, Never> {
+  Ok(match map.get(&id) {
+    Some(EntryType::Normal(offset)) => CatalogLocation::Normal(*offset),
     Some(EntryType::ObjStream(number, ordinal)) => {
       let Ok(object_number) = console_core_number_conversion::wrapped::<_, i32>(*number);
       let Ok(stream_id) = ObjectIdentifier::new(object_number, 0);
 
       match map.get(&stream_id) {
-        Some(EntryType::Normal(offset)) => {
-          compressed_root_has_pages(data, context, *offset, *ordinal)
-        }
-        Some(EntryType::ObjStream(_, _)) | None => Ok(ContainsKeyAnswer::No),
+        Some(EntryType::Normal(offset)) => CatalogLocation::Compressed {
+          offset: *offset,
+          ordinal: *ordinal,
+        },
+        Some(EntryType::ObjStream(_, _)) | None => CatalogLocation::Absent,
       }
+    }
+    None => CatalogLocation::Absent,
+  })
+}
+
+fn normal_root_has_pages<'a>(
+  data: &'a [u8],
+  context: &ReaderContext<'a>,
+  offset: u64,
+) -> Result<ContainsKeyAnswer, Never> {
+  let Ok(native_offset) = index(offset);
+  let Ok(mut reader) = Reader::new_with(data, native_offset);
+
+  match reader.read_with_context::<IndirectObject<Dict<'_>>>(context) {
+    Some(indirect) => {
+      let Ok(catalog) = indirect.get();
+      catalog.contains_key(PAGES)
     }
     None => Ok(ContainsKeyAnswer::No),
   }
@@ -501,6 +550,10 @@ fn compressed_root_has_pages<'a>(
   };
   let Ok(catalog) = objects.get::<Dict<'_>>(ordinal);
 
+  finish_catalog(catalog)
+}
+
+fn finish_catalog(catalog: Option<Dict<'_>>) -> Result<ContainsKeyAnswer, Never> {
   match catalog {
     Some(dictionary) => dictionary.contains_key(PAGES),
     None => Ok(ContainsKeyAnswer::No),
@@ -998,14 +1051,11 @@ fn document_fields(xref: &XRef, data: &[u8]) -> Result<DocumentFields, XRefError
   let root_ref = root_id.ok_or(XRefError::Unknown)?;
   let Ok(root_dict) = trailer.get::<Dict<'_>>(ROOT);
   let root = root_dict.ok_or(XRefError::Unknown)?;
-  let Ok(info) = trailer.get::<Dict<'_>>(INFO);
-  let metadata = match info {
-    Some(info_2) => {
-      let Ok(metadata) = parse_metadata(&info_2);
-      metadata
-    }
-    None => Metadata::default(),
-  };
+  let Ok(information) = trailer.get::<Dict<'_>>(INFO);
+  let metadata = information.map_or_else(Metadata::default, |info| {
+    let Ok(metadata) = parse_metadata(&info);
+    metadata
+  });
   let Ok(pages_id) = root.get_ref(PAGES);
   let pages_ref = pages_id.ok_or(XRefError::Unknown)?;
   let Ok(layer_dictionary) = root.get::<Dict<'_>>(OCPROPERTIES);
@@ -1084,6 +1134,10 @@ pub(crate) fn find_last_xref_pos(data: &[u8]) -> Result<Option<u64>, Never> {
 
   reader.skip_white_spaces_and_comments();
 
+  find_reader(&mut reader)
+}
+
+fn find_reader(reader: &mut Reader<'_>) -> Result<Option<u64>, Never> {
   Ok(match reader.read_without_context::<i32>() {
     Some(offset) => match u64::try_from(offset) {
       Ok(value) => Some(value),
@@ -1258,6 +1312,14 @@ impl XRefEntry {
     };
     let Ok(offset) = parse_decimal([*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9].as_slice());
     let Ok(generation) = parse_decimal([*b0, *b1, *b2, *b3, *b4].as_slice());
+    Self::read_generation(usage, offset, generation)
+  }
+
+  fn read_generation(
+    usage: &u8,
+    offset: Option<u32>,
+    generation: Option<u32>,
+  ) -> Result<Option<Self>, Never> {
     let (position, generation_number) = match (offset, generation) {
       (Some(position), Some(generation_2)) => (position, generation_2),
       (None, _) | (_, None) => return Ok(None),
@@ -1267,6 +1329,10 @@ impl XRefEntry {
       Err(_generation_too_large) => return Ok(None),
     };
 
+    Self::read_gen_number(usage, position, gen_number)
+  }
+
+  fn read_gen_number(usage: &u8, position: u32, gen_number: i32) -> Result<Option<Self>, Never> {
     Ok(Some(Self {
       offset: u64::from(position),
       gen_number,
@@ -1388,12 +1454,10 @@ fn read_pending_section<'a>(
       Ok(offset) => offset,
       Err(_offset_outside_address_space) => return Ok(None),
     });
-  let Ok(mut reader) = Reader::new_with(
-    data,
-    match ::console_core_number_conversion::index(native) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    },
-  );
+  let Ok(mut reader) = Reader::new_with(data, {
+    let Ok(native_position) = ::console_core_number_conversion::index(native);
+    native_position
+  });
   reader.skip_white_spaces_and_comments();
   let Ok(context) = ReaderContext::dummy();
 
@@ -1512,19 +1576,28 @@ fn populate_from_xref_table<'a>(
         None => return Ok(None),
       };
 
-      match entry.usage {
-        EntryUsage::InUse => {
-          let Ok(object_number_2) =
-            console_core_number_conversion::wrapped::<_, i32>(object_number);
-          let Ok(identity) = ObjectIdentifier::new(object_number_2, entry.gen_number);
-          insert_map.insert(identity, EntryType::Normal(entry.offset));
-        }
-        EntryUsage::Inactive => {}
-      }
+      let Ok(()) = prepare_object_number(insert_map, object_number, &entry);
     }
   }
 
   trailer.data().map(Some)
+}
+
+fn prepare_object_number(
+  insert_map: &mut XrefMap,
+  object_number: u32,
+  entry: &XRefEntry,
+) -> Result<(), Never> {
+  match entry.usage {
+    EntryUsage::InUse => {
+      let Ok(object_number_2) = console_core_number_conversion::wrapped::<_, i32>(object_number);
+      let Ok(identity) = ObjectIdentifier::new(object_number_2, entry.gen_number);
+      insert_map.insert(identity, EntryType::Normal(entry.offset));
+    }
+    EntryUsage::Inactive => {}
+  }
+
+  Ok(())
 }
 
 struct XrefFields {
@@ -1565,10 +1638,7 @@ fn populate_from_xref_stream<'a>(
     }
   }
 
-  match fields.tag {
-    1 => {}
-    _other_tag_width => warn!("first field in xref stream was longer than 1"),
-  }
+  let Ok(()) = prepare_tag(&fields);
 
   let xref_data = match stream.decoded() {
     Ok(data) => data,
@@ -1617,6 +1687,15 @@ fn populate_from_xref_stream<'a>(
   }
 
   dict.data().map(Some)
+}
+
+fn prepare_tag(fields: &XrefFields) -> Result<(), Never> {
+  match fields.tag {
+    1 => {}
+    _other_tag_width => warn!("first field in xref stream was longer than 1"),
+  }
+
+  Ok(())
 }
 
 fn xref_stream_num(data: &[u8]) -> Result<Option<u32>, Never> {
@@ -1694,10 +1773,7 @@ fn xref_stream_subsection(
       }
     }
 
-    let Ok(field) = match tag {
-      1 => read_stream_number_or_zero(reader, fields.position),
-      _compressed => read_stream_number(reader, fields.position),
-    };
+    let Ok(field) = xref_stream_subsection_for_offset(reader, fields, tag);
     let first = match field {
       Some(first) => first,
       None => return Ok(Advance::Incomplete),
@@ -1721,6 +1797,17 @@ fn xref_stream_subsection(
   }
 
   Ok(Advance::Complete)
+}
+
+fn xref_stream_subsection_for_offset(
+  reader: &mut Reader<'_>,
+  fields: &XrefFields,
+  tag: u8,
+) -> Result<Option<u32>, Never> {
+  match tag {
+    1 => read_stream_number_or_zero(reader, fields.position),
+    _compressed => read_stream_number(reader, fields.position),
+  }
 }
 
 fn read_table_start(reader: &mut Reader<'_>) -> Result<Advance, Never> {
@@ -1753,6 +1840,14 @@ fn read_xref_table_trailer<'a>(
     None => return Ok(None),
   };
 
+  read_skip_white_spaces(reader, ctx, input)
+}
+
+fn read_skip_white_spaces<'a>(
+  reader: &mut Reader<'a>,
+  ctx: &ReaderContext<'a>,
+  input: &[u8],
+) -> Result<Option<Dict<'a>>, Never> {
   for _subsection_byte in input {
     let header = match reader.read_without_context::<SubsectionHeader>() {
       Some(header) => header,
@@ -1768,6 +1863,13 @@ fn read_xref_table_trailer<'a>(
   }
 
   reader.skip_white_spaces();
+  read_advance_tag(reader, ctx)
+}
+
+fn read_advance_tag<'a>(
+  reader: &mut Reader<'a>,
+  ctx: &ReaderContext<'a>,
+) -> Result<Option<Dict<'a>>, Never> {
   let Ok(trailer) = reader.advance_tag(b"trailer");
 
   match trailer {
@@ -1839,44 +1941,39 @@ impl<'a> ObjectStream<'a> {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(dict) = inner.dict();
     let Ok(count) = dict.get::<u64>(N);
-    let num_objects = match count {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(first) = dict.get::<u64>(FIRST);
-    let first_offset = match first {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+    Ok(count.and_then(|num_objects| {
+      let Ok(first) = dict.get::<u64>(FIRST);
+      let first_offset = first?;
 
-    let Ok(mut reader) = Reader::new(data);
-    let mut offsets = Vec::new();
+      let Ok(mut reader) = Reader::new(data);
+      let mut offsets = Vec::new();
 
-    for _ in 0..num_objects {
-      reader.skip_white_spaces_and_comments();
-      let obj_num = match reader.read_without_context::<u32>() {
-        Some(value) => value,
-        None => return Ok(None),
-      };
-      reader.skip_white_spaces_and_comments();
-      let relative = match reader.read_without_context::<u64>() {
-        Some(value) => value,
-        None => return Ok(None),
-      };
-      let offset = match first_offset.checked_add(relative) {
-        Some(offset) => offset,
-        None => return Ok(None),
-      };
-      offsets.push((obj_num, offset));
-    }
+      for _ in 0..num_objects {
+        reader.skip_white_spaces_and_comments();
+        let obj_num = match reader.read_without_context::<u32>() {
+          Some(value) => value,
+          None => return None,
+        };
+        reader.skip_white_spaces_and_comments();
+        let relative = match reader.read_without_context::<u64>() {
+          Some(value) => value,
+          None => return None,
+        };
+        let offset = match first_offset.checked_add(relative) {
+          Some(offset) => offset,
+          None => return None,
+        };
+        offsets.push((obj_num, offset));
+      }
 
-    let mut ctx_2 = ctx.clone();
-    let Ok(()) = ctx_2.set_object_storage(ObjectStorage::ObjectStream);
+      let mut ctx_2 = ctx.clone();
+      let Ok(()) = ctx_2.set_object_storage(ObjectStorage::ObjectStream);
 
-    Ok(Some(Self {
-      data,
-      ctx: ctx_2,
-      offsets,
+      Some(Self {
+        data,
+        ctx: ctx_2,
+        offsets,
+      })
     }))
   }
 
@@ -1891,6 +1988,17 @@ impl<'a> ObjectStream<'a> {
     };
     let Ok(number) = console_core_number_conversion::wrapped::<_, i32>(object_number);
     let Ok(id) = ObjectIdentifier::new(number, 0);
+    self.get_with_fixed_offset(fixed_offset, id)
+  }
+
+  fn get_with_fixed_offset<T>(
+    &self,
+    fixed_offset: u64,
+    id: ObjectIdentifier,
+  ) -> core::result::Result<Option<T>, console_core_never::Never>
+  where
+    T: ObjectLike<'a>,
+  {
     let mut context = self.ctx.clone();
 
     match context.push_parent(id) {

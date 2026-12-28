@@ -14,8 +14,8 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 
 use crate::client::{
   EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch, delegate_noop,
@@ -24,13 +24,13 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::io;
 
+use crate::buffer::ShmBuffer;
+use crate::memory::Shared;
+use crate::{Connections, Effect, client, protocols, registry};
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_number_conversion::{fitted, index};
 use console_core_pixel_buffers::StridedPixels;
-use crate::buffer::ShmBuffer;
-use crate::memory::Shared;
-use crate::{Connections, Effect, client, protocols, registry};
 
 use crate::toplevel_mapping::{
   hyprland_toplevel_mapping_manager_v1::HyprlandToplevelMappingManagerV1,
@@ -135,7 +135,8 @@ fn capture_with(
 ) -> Result<Vec<Capture>, Unpictured> {
   let connection = crate::connect()
     .run(connections)
-    .map_err(io::Error::other).map_err(Unpictured::Compositor)?;
+    .map_err(io::Error::other)
+    .map_err(Unpictured::Compositor)?;
   let (globals, mut queue) =
     registry::queue::<Taking>(&connection).map_err(|_| Unpictured::Global("list of globals"))?;
   let hand = queue.handle();
@@ -189,7 +190,10 @@ impl Listing {
     queue: &mut EventQueue<Taking>,
     taking: &mut Taking,
   ) -> Result<(), Unpictured> {
-    queue.roundtrip(taking).map_err(io::Error::other).map_err(Unpictured::Protocol)?;
+    queue
+      .roundtrip(taking)
+      .map_err(io::Error::other)
+      .map_err(Unpictured::Protocol)?;
 
     match &self.addresses {
       Some(manager) => {
@@ -200,7 +204,10 @@ impl Listing {
             manager.get_window_for_toplevel(&listed.handle, &hand, listed.handle.clone());
         }
 
-        queue.roundtrip(taking).map_err(io::Error::other).map_err(Unpictured::Protocol)?;
+        queue
+          .roundtrip(taking)
+          .map_err(io::Error::other)
+          .map_err(Unpictured::Protocol)?;
       }
       None => {}
     }
@@ -399,7 +406,8 @@ impl Awaited {
       Outcome::Waiting => {
         queue
           .blocking_dispatch(taking)
-          .map_err(io::Error::other).map_err(Unpictured::Protocol)?;
+          .map_err(io::Error::other)
+          .map_err(Unpictured::Protocol)?;
         Ok(Step::Again((queue, taking)))
       }
     }
@@ -458,9 +466,7 @@ fn smaller(captured: &Captured, widest: u32) -> io::Result<StridedPixels> {
   for rendered_row in 0..height {
     let line = rendered_row.within_limits_multiply(step);
     let offset = u64::from(line).within_limits_multiply(u64::from(row_bytes));
-    crate::memory::LocalSharedMemory::run(
-      captured.shared.read_pixels_at(&mut row, offset),
-    )?;
+    crate::memory::LocalSharedMemory::run(captured.shared.read_pixels_at(&mut row, offset))?;
     let (pixels, _padding) = row.as_chunks::<4>();
 
     for rendered_column in 0..width {

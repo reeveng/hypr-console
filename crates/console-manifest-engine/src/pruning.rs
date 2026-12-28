@@ -217,11 +217,23 @@ pub fn status(
     (Ownership::Unowned, Written::Always) => {}
   }
 
+  status_versions(on, known, user)
+}
+
+fn status_versions(on: &Path, known: Known<'_>, user: User<'_>) -> Result<Standing, Never> {
   let versions = match known {
     Known::Compiled => return Ok(Standing::Left),
     Known::Versions(versions) => versions,
   };
 
+  status_with_versions(on, user, versions)
+}
+
+fn status_with_versions(
+  on: &Path,
+  user: User<'_>,
+  versions: &[Vec<u8>],
+) -> Result<Standing, Never> {
   let held = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read(on),
   ) {
@@ -264,18 +276,21 @@ impl<'a> AtticEntry<'a> {
       Err(_relative) => on,
     };
 
-    (relative.file_name().is_some()
-      && relative
-        .components()
-        .all(|part| matches!(part, Component::Normal(_)))
-      && !relative.as_os_str().as_encoded_bytes().contains(&0))
-    .then_some(Self(relative))
-    .ok_or_else(|| {
+    let invalid = || {
       Unapplied::Pruning(
         on.to_path_buf(),
         "the path must name a file beneath the attic".to_string(),
       )
-    })
+    };
+    let _name = relative.file_name().ok_or_else(invalid)?;
+    relative
+      .components()
+      .all(|part| matches!(part, Component::Normal(_)))
+      .then_some(())
+      .ok_or_else(invalid)?;
+    (!relative.as_os_str().as_encoded_bytes().contains(&0))
+      .then_some(Self(relative))
+      .ok_or_else(invalid)
   }
 }
 
@@ -307,6 +322,14 @@ pub fn take(on: &Path, attic: &Path) -> Result<PathBuf, Unapplied> {
   )
   .map_err(|fault| Unapplied::Pruning(on.to_path_buf(), fault.to_string()))?;
 
+  take_moved(on, under, &moved)
+}
+
+fn take_moved(
+  on: &Path,
+  under: PathBuf,
+  moved: &std::process::Output,
+) -> Result<PathBuf, Unapplied> {
   match moved.status.code() {
     Some(0) => Ok(under),
     Some(_) | None => {
@@ -327,6 +350,24 @@ pub struct Pending {
 
 pub fn pending(root: &Path, now: &Manifest, user: User<'_>) -> Result<Pending, Unapplied> {
   let (recorded, unread) = recorded(root)?;
+  let answered = pending_answered(root)?;
+
+  let Ok(left) = leftovers(&recorded, now, &answered);
+  let mut standing_of = Vec::new();
+
+  for placed in left {
+    let Ok(stands) = status_of(root, &recorded, &placed, user);
+
+    standing_of.push((placed, stands));
+  }
+
+  Ok(Pending {
+    left: standing_of,
+    unread,
+  })
+}
+
+fn pending_answered(root: &Path) -> Result<BTreeSet<String>, Unapplied> {
   let Ok(under) = sweeping::beside(root);
   let Ok(mut answered) = sweeping::all_claimed(EVERY);
 
@@ -346,19 +387,7 @@ pub fn pending(root: &Path, now: &Manifest, user: User<'_>) -> Result<Pending, U
     },
   }
 
-  let Ok(left) = leftovers(&recorded, now, &answered);
-  let mut standing_of = Vec::new();
-
-  for placed in left {
-    let Ok(stands) = status_of(root, &recorded, &placed, user);
-
-    standing_of.push((placed, stands));
-  }
-
-  Ok(Pending {
-    left: standing_of,
-    unread,
-  })
+  Ok(answered)
 }
 
 fn status_of(
@@ -766,8 +795,7 @@ pub(crate) mod tests {
     let machine = a_machine("attic-destination")?;
     let live = machine.join("etc/old.conf");
     let attic = machine.join("attic");
-    place_file(&live, b"still here")?;
-    let archived = AtticEntry::from_live(&live)?;
+    let archived = prepare_archived(&live)?;
     let destination = attic.join(archived);
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_folders(&destination),
@@ -789,6 +817,13 @@ pub(crate) mod tests {
     )?;
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_archived(live: &PathBuf) -> Result<AtticEntry<'_>, Failure> {
+    place_file(live, b"still here")?;
+    let archived = AtticEntry::from_live(live)?;
+    Ok(archived)
   }
 
   #[test]

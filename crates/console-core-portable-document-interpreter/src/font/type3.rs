@@ -44,72 +44,70 @@ impl<'a> Type3<'a> {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok((encoding, encodings)) = read_encoding(dict);
     let Ok(measured_widths) = read_widths(dict, dict);
-    let (widths, missing_width) = match measured_widths {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(bbox_entry) =
-      dict.get::<console_core_portable_document_syntax::object::Rectangle>(FONT_BBOX);
-    let font_bbox = match bbox_entry {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => {
-        console_core_portable_document_syntax::object::Rectangle::ZERO
-      }
-    }
-    .to_kurbo();
-
-    let Ok(matrix_entry) = dict.get::<[f64; 6]>(FONT_MATRIX);
-    let matrix = Affine::new(match matrix_entry {
-      ::core::option::Option::Some(option_value) => option_value,
-      ::core::option::Option::None => [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
-    });
-
-    let char_procs = {
-      let mut procs = HashMap::new();
-      let Ok(procedures_entry) = dict.get::<Dict<'_>>(CHAR_PROCS);
-      let dict_2 = match procedures_entry {
-        Some(present_value) => present_value,
-        None => Default::default(),
-      };
-
-      let Ok(keys) = dict_2.keys();
-
-      for name in keys {
-        let Ok(procedure_stream) = dict_2.get::<Stream<'_>>(name.as_ref());
-
-        match procedure_stream {
-          Some(prog) => {
-            procs.insert(
-              ({
-                let Ok(explicit_value) = name.as_str();
-                explicit_value
-              })
-              .to_string(),
-              prog,
-            );
-          }
-          None => {}
+    Ok(measured_widths.map(|(widths, missing_width)| {
+      let Ok(bbox_entry) =
+        dict.get::<console_core_portable_document_syntax::object::Rectangle>(FONT_BBOX);
+      let font_bbox = match bbox_entry {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => {
+          console_core_portable_document_syntax::object::Rectangle::ZERO
         }
       }
+      .to_kurbo();
 
-      procs
-    };
+      let Ok(matrix_entry) = dict.get::<[f64; 6]>(FONT_MATRIX);
+      let matrix = Affine::new(match matrix_entry {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
+      });
 
-    let Ok(to_unicode) = read_to_unicode(dict, cmap_resolver);
+      let char_procs = {
+        let mut procs = HashMap::new();
+        let Ok(procedures_entry) = dict.get::<Dict<'_>>(CHAR_PROCS);
+        let dict_2 = match procedures_entry {
+          Some(present_value) => present_value,
+          None => Default::default(),
+        };
 
-    let Ok(glyph_simulator) = GlyphSimulator::new();
+        let Ok(keys) = dict_2.keys();
 
-    Ok(Some(Self {
-      glyph_simulator,
-      encoding,
-      font_bbox,
-      char_procs,
-      widths,
-      missing_width,
-      encodings,
-      matrix,
-      dict: dict.clone(),
-      to_unicode,
+        for name in keys {
+          let Ok(procedure_stream) = dict_2.get::<Stream<'_>>(name.as_ref());
+
+          match procedure_stream {
+            Some(prog) => {
+              procs.insert(
+                ({
+                  let Ok(explicit_value) = name.as_str();
+                  explicit_value
+                })
+                .to_string(),
+                prog,
+              );
+            }
+            None => {}
+          }
+        }
+
+        procs
+      };
+
+      let Ok(to_unicode) = read_to_unicode(dict, cmap_resolver);
+
+      let Ok(glyph_simulator) = GlyphSimulator::new();
+
+      Self {
+        glyph_simulator,
+        encoding,
+        font_bbox,
+        char_procs,
+        widths,
+        missing_width,
+        encodings,
+        matrix,
+        dict: dict.clone(),
+        to_unicode,
+      }
     }))
   }
 
@@ -237,12 +235,9 @@ impl<'a> Type3<'a> {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    let decoded = match match program.decoded() {
-      Ok(parsed_value) => Some(parsed_value),
-      Err(_invalid_stream_encoding) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let decoded = match program.decoded() {
+      Ok(parsed_value) => parsed_value,
+      Err(_invalid_stream_encoding) => return Ok(None),
     };
     let Ok(iter) = TypedIter::new(decoded.as_ref());
 

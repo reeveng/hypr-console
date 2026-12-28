@@ -62,13 +62,7 @@ impl Area {
       match old.iter().zip(new).position(|(a, b)| a != b) {
         Some(first) => {
           let Ok(left) = fitted::<_, u32>(first);
-          let last_changed = match old.iter().zip(new).rposition(|(a, b)| a != b) {
-            Some(last) => {
-              let Ok(last_pixel) = fitted::<_, u32>(last);
-              last_pixel
-            }
-            None => left,
-          };
+          let Ok(last_changed) = Self::between_for_old(old, new, left);
           let right = last_changed.within_limits_add(1);
           let Ok(top) = fitted::<_, u32>(row);
           let changed = Self {
@@ -77,19 +71,34 @@ impl Area {
             top,
             bottom: top.within_limits_add(1),
           };
-          damage = Some(match damage {
-            Some(area) => {
-              let Ok(combined) = area.union(changed);
-              combined
-            }
-            None => changed,
-          });
+          let Ok(()) = Self::between_on_old(&mut damage, changed);
         }
         None => {}
       }
     }
 
     Ok(damage)
+  }
+
+  fn between_for_old(old: &[[u8; 4]], new: &[[u8; 4]], left: u32) -> Result<u32, Never> {
+    Ok(match old.iter().zip(new).rposition(|(a, b)| a != b) {
+      Some(last) => {
+        let Ok(last_pixel) = fitted::<_, u32>(last);
+        last_pixel
+      }
+      None => left,
+    })
+  }
+
+  fn between_on_old(damage: &mut Option<Area>, changed: Area) -> Result<(), Never> {
+    *damage = Some(match *damage {
+      Some(area) => {
+        let Ok(combined) = area.union(changed);
+        combined
+      }
+      None => changed,
+    });
+    Ok(())
   }
 
   #[must_use]
@@ -115,8 +124,7 @@ impl Area {
   #[doc = "Copy this area between two pixel buffers with the same full-frame layout."]
   pub fn copy_from(self, size: Size<u32>, source: &[u8], target: &mut [u8]) -> io::Result<()> {
     require_size(size, source)?;
-    require_size(size, target)?;
-    let rows = self.rows(size)?;
+    let rows = self.copy_rows(size, target)?;
     let Ok(stride) = index(rows.stride);
     let Ok(top) = index(rows.top);
     let Ok(height) = index(rows.height);
@@ -141,10 +149,22 @@ impl Area {
     Ok(())
   }
 
+  fn copy_rows(self, size: Size<u32>, target: &mut [u8]) -> io::Result<Rows> {
+    require_size(size, target)?;
+    self.rows(size)
+  }
+
   fn rows(self, size: Size<u32>) -> io::Result<Rows> {
-    let nonempty = self.left < self.right && self.top < self.bottom;
-    let in_bounds = self.right <= size.width && self.bottom <= size.height;
-    let bounds = AreaBounds::from(nonempty && in_bounds);
+    let nonempty = [(self.left, self.right), (self.top, self.bottom)]
+      .into_iter()
+      .all(|(lower, upper)| lower < upper);
+    let in_bounds = [(self.right, size.width), (self.bottom, size.height)]
+      .into_iter()
+      .all(|(lower, upper)| lower <= upper);
+    let bounds = match AreaBounds::from(nonempty) {
+      AreaBounds::Within => AreaBounds::from(in_bounds),
+      AreaBounds::Outside => AreaBounds::Outside,
+    };
 
     match bounds {
       AreaBounds::Within => {}
@@ -188,7 +208,12 @@ impl Geometry {
       bottom: bottom.min(self.device.height),
     };
 
-    Ok((area.left < area.right && area.top < area.bottom).then_some(area))
+    Ok(
+      [(area.left, area.right), (area.top, area.bottom)]
+        .into_iter()
+        .all(|(lower, upper)| lower < upper)
+        .then_some(area),
+    )
   }
 }
 
@@ -230,10 +255,14 @@ impl Tile {
       top: y_axis.device.start,
       bottom: y_axis.device.end,
     };
-    let fits = area.left >= available.left
-      && area.right <= available.right
-      && area.top >= available.top
-      && area.bottom <= available.bottom;
+    let fits = [
+      area.left >= available.left,
+      area.right <= available.right,
+      area.top >= available.top,
+      area.bottom <= available.bottom,
+    ]
+    .into_iter()
+    .all(core::convert::identity);
     let Ok(x_origin) = fitted::<_, i32>(x_axis.points.start);
     let Ok(y_origin) = fitted::<_, i32>(y_axis.points.start);
     let part = Part {
@@ -242,8 +271,14 @@ impl Tile {
         y: y_origin,
       },
       size: Size {
-        width: x_axis.points.end.within_limits_subtract(x_axis.points.start),
-        height: y_axis.points.end.within_limits_subtract(y_axis.points.start),
+        width: x_axis
+          .points
+          .end
+          .within_limits_subtract(x_axis.points.start),
+        height: y_axis
+          .points
+          .end
+          .within_limits_subtract(y_axis.points.start),
       },
     };
 
@@ -265,37 +300,31 @@ struct AxisLengths {
 impl AlignedAxis {
   fn of(lengths: AxisLengths, changed: std::ops::Range<u32>) -> Result<Option<Self>, Never> {
     let Ok(common) = common_divisor(lengths);
-    let divisor = match common {
-      Some(divisor) => divisor,
-      None => return Ok(None),
-    };
-    let device_step = lengths
-      .device
-      .checked_div(divisor.get())
-      .and_then(NonZeroU32::new);
-    let logical_step = lengths.points.checked_div(divisor.get());
-    let (step, logical) = match (device_step, logical_step) {
-      (Some(step), Some(logical)) => (step, logical),
-      (None, _) | (_, None) => return Ok(None),
-    };
-    const TEXTURE_FILTER_BORDER: u32 = 2;
-    let near = match changed
-      .start
-      .within_limits_subtract(TEXTURE_FILTER_BORDER)
-      .checked_div(step.get())
-    {
-      Some(near) => near,
-      None => return Ok(None),
-    };
-    let far = changed
-      .end
-      .within_limits_add(TEXTURE_FILTER_BORDER)
-      .min(lengths.device)
-      .div_ceil(step.get());
+    Ok(common.and_then(|divisor| {
+      let device_step = lengths
+        .device
+        .checked_div(divisor.get())
+        .and_then(NonZeroU32::new);
+      let logical_step = lengths.points.checked_div(divisor.get());
+      let (step, logical) = match (device_step, logical_step) {
+        (Some(step), Some(logical)) => (step, logical),
+        (None, _) | (_, None) => return None,
+      };
+      const TEXTURE_FILTER_BORDER: u32 = 2;
+      let near = changed
+        .start
+        .within_limits_subtract(TEXTURE_FILTER_BORDER)
+        .checked_div(step.get())?;
+      let far = changed
+        .end
+        .within_limits_add(TEXTURE_FILTER_BORDER)
+        .min(lengths.device)
+        .div_ceil(step.get());
 
-    Ok(Some(Self {
-      points: near.within_limits_multiply(logical)..far.within_limits_multiply(logical),
-      device: near.within_limits_multiply(step.get())..far.within_limits_multiply(step.get()),
+      Some(Self {
+        points: near.within_limits_multiply(logical)..far.within_limits_multiply(logical),
+        device: near.within_limits_multiply(step.get())..far.within_limits_multiply(step.get()),
+      })
     }))
   }
 }
@@ -388,12 +417,7 @@ impl Patch {
   }
 
   pub fn crop(&self, area: Area) -> io::Result<Self> {
-    let bounds = AreaBounds::from(
-      area.left >= self.area.left
-        && area.top >= self.area.top
-        && area.right <= self.area.right
-        && area.bottom <= self.area.bottom,
-    );
+    let Ok(bounds) = self.crop_bounds(area);
 
     match bounds {
       AreaBounds::Within => {}
@@ -410,6 +434,26 @@ impl Patch {
     let cropped = Self::extract(size, &self.pixels, local)?;
 
     Ok(Self { area, ..cropped })
+  }
+
+  fn crop_bounds(&self, area: Area) -> core::result::Result<AreaBounds, Never> {
+    Ok(match AreaBounds::from(area.left >= self.area.left) {
+      AreaBounds::Within => match AreaBounds::from(area.top >= self.area.top) {
+        AreaBounds::Within => {
+          let Ok(area_bounds) = self.crop_bounds_for_within(area);
+          area_bounds
+        }
+        AreaBounds::Outside => AreaBounds::Outside,
+      },
+      AreaBounds::Outside => AreaBounds::Outside,
+    })
+  }
+
+  fn crop_bounds_for_within(&self, area: Area) -> Result<AreaBounds, Never> {
+    Ok(match AreaBounds::from(area.right <= self.area.right) {
+      AreaBounds::Within => AreaBounds::from(area.bottom <= self.area.bottom),
+      AreaBounds::Outside => AreaBounds::Outside,
+    })
   }
 
   pub fn tile_size(&self) -> Result<Size<u32>, Never> {
@@ -854,9 +898,7 @@ impl Retained {
       Change::Full => crate::memory::LocalSharedMemory::run(buffer.write_pixels(&self.pixels))?,
       Change::Partial(area) => {
         let rows = area.rows(self.size)?;
-        let coalesce = PartialUpload::from(
-          rows.height > 1 && rows.wide.within_limits_multiply(4) >= rows.stride.within_limits_multiply(3),
-        );
+        let Ok(coalesce) = Self::prepare_partial(&rows);
 
         match coalesce {
           PartialUpload::ContiguousBand => {
@@ -897,6 +939,15 @@ impl Retained {
     *revision = commit.revision;
 
     Ok(commit.damage)
+  }
+
+  fn prepare_partial(rows: &Rows) -> core::result::Result<PartialUpload, Never> {
+    Ok(match PartialUpload::from(rows.height > 1) {
+      PartialUpload::ContiguousBand => PartialUpload::from(
+        rows.wide.within_limits_multiply(4) >= rows.stride.within_limits_multiply(3),
+      ),
+      PartialUpload::PerRow => PartialUpload::PerRow,
+    })
   }
 
   #[must_use]
@@ -948,8 +999,7 @@ mod tests {
     };
     let mut retained = Retained::default();
     let mut spare = retained.inherit(size, vec![7; 32])?;
-    let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
-    crate::memory::LocalSharedMemory::run(destination.write_pixels(&[7; 32]))?;
+    let destination = prepare_destination()?;
 
     let Ok(()) = retained.discard();
     let Ok(empty) = retained.size();
@@ -964,6 +1014,13 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(test)]
+  fn prepare_destination() -> io::Result<Shared> {
+    let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
+    crate::memory::LocalSharedMemory::run(destination.write_pixels(&[7; 32]))?;
+    Ok(destination)
+  }
+
   #[test]
   fn adopting_a_displayed_frame_keeps_the_first_update_damage_local() -> io::Result<()> {
     let size = Size {
@@ -974,6 +1031,25 @@ mod tests {
     let shown = retained.inherit(size, vec![7; 32])?;
     let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     let mut reusable = BufferRevision::default();
+    let cursor = prepare_cursor(&mut retained)?;
+    let damage = retained.prepare(&destination, &mut reusable, shown)?;
+    let mut actual = [0; 32];
+    crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
+
+    assert_eq!(damage, Change::Partial(cursor));
+    assert_eq!(
+      actual,
+      [
+        7, 7, 7, 7, 255, 255, 255, 255, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 255, 255, 255, 255,
+        7, 7, 7, 7, 7, 7, 7, 7,
+      ],
+    );
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_cursor(retained: &mut Retained) -> io::Result<Area> {
     let cursor = Area {
       left: 1,
       top: 0,
@@ -991,20 +1067,7 @@ mod tests {
 
       Ok(())
     })?;
-    let damage = retained.prepare(&destination, &mut reusable, shown)?;
-    let mut actual = [0; 32];
-    crate::memory::LocalSharedMemory::run(destination.read_pixels_at(&mut actual, 0))?;
-
-    assert_eq!(damage, Change::Partial(cursor));
-    assert_eq!(
-      actual,
-      [
-        7, 7, 7, 7, 255, 255, 255, 255, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 255, 255, 255, 255,
-        7, 7, 7, 7, 7, 7, 7, 7,
-      ],
-    );
-
-    Ok(())
+    Ok(cursor)
   }
 
   #[test]
@@ -1051,12 +1114,7 @@ mod tests {
     };
     let destination = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     let mut retained = Retained::default();
-    retained.replace(size, vec![0; 32])?;
-    let mut older = BufferRevision::default();
-    let mut shown = BufferRevision::default();
-    retained.copy_to(&destination, &mut older)?;
-    let initial_frame = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
-    retained.copy_to(&initial_frame, &mut shown)?;
+    let (mut older, mut shown) = prepare_older(size, &destination, &mut retained)?;
 
     let first = Area {
       left: 0,
@@ -1071,11 +1129,8 @@ mod tests {
       bottom: 2,
     };
     let first_patch = Patch::extract(size, &[1; 32], first)?;
-    let second_patch = Patch::extract(size, &[2; 32], second)?;
-    retained.patch(&first_patch)?;
-    let another = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
-    retained.copy_to(&another, &mut shown)?;
-    retained.patch(&second_patch)?;
+    let second_patch =
+      prepare_second_patch(size, &mut retained, &mut shown, second, &first_patch)?;
 
     let damage = retained.prepare(&destination, &mut older, shown)?;
     let mut actual = [0; 32];
@@ -1088,5 +1143,36 @@ mod tests {
     assert_eq!(actual, expected);
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_older(
+    size: Size<u32>,
+    destination: &Shared,
+    retained: &mut Retained,
+  ) -> io::Result<(BufferRevision, BufferRevision)> {
+    retained.replace(size, vec![0; 32])?;
+    let mut older = BufferRevision::default();
+    let mut shown = BufferRevision::default();
+    retained.copy_to(destination, &mut older)?;
+    let initial_frame = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
+    retained.copy_to(&initial_frame, &mut shown)?;
+    Ok((older, shown))
+  }
+
+  #[cfg(test)]
+  fn prepare_second_patch(
+    size: Size<u32>,
+    retained: &mut Retained,
+    shown: &mut BufferRevision,
+    second: Area,
+    first_patch: &Patch,
+  ) -> io::Result<Patch> {
+    let second_patch = Patch::extract(size, &[2; 32], second)?;
+    retained.patch(first_patch)?;
+    let another = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
+    retained.copy_to(&another, shown)?;
+    retained.patch(&second_patch)?;
+    Ok(second_patch)
   }
 }

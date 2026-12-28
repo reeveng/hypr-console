@@ -128,12 +128,14 @@ pub fn apply_lock_timing(
 
 fn report_lock_timing_failure(said: &str) -> Result<(), console_core_never::Never> {
   console_core_logging::warn!("applying screen and lock preferences: {said}");
-  console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
-    console_notifications_client::Application("Settings"),
-    "idle-settings",
-    console_notifications_client::saying::Content {
-      summary: "Could not apply inactivity settings",
-      body: said,
-    },
-  ))
+  console_notifications_client::LocalNotifications::run(
+    console_notifications_client::saying::report(
+      console_notifications_client::Application("Settings"),
+      "idle-settings",
+      console_notifications_client::saying::Content {
+        summary: "Could not apply inactivity settings",
+        body: said,
+      },
+    ),
+  )
 }

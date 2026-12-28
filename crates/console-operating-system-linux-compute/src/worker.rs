@@ -5,6 +5,7 @@
 //! GPU2 uses the same request header and replies with a `D` byte and a DMA-BUF
 //! descriptor, or the same error frame. Requests and replies are serialized.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::ffi::CStr;
@@ -62,9 +63,10 @@ impl Paths {
 
   fn write(self, to: &mut impl Write) -> io::Result<()> {
     to.write_all(
-      &match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u32>(self.0.len())
-      {
-        ::core::result::Result::Ok(converted_position) => converted_position,
+      &{
+        let Ok(converted_position) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::u32>(self.0.len());
+        converted_position
       }
       .to_le_bytes(),
     )?;
@@ -72,10 +74,10 @@ impl Paths {
     for path in &self.0 {
       let path_2 = path.as_os_str().as_bytes();
       to.write_all(
-        &match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u32>(
-          path_2.len(),
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
+        &{
+          let Ok(converted_position) =
+            ::console_core_number_conversion::wrapped::<_, ::core::primitive::u32>(path_2.len());
+          converted_position
         }
         .to_le_bytes(),
       )?;
@@ -166,14 +168,7 @@ impl Session {
 struct Transfer<'a>(&'a TimedPipe);
 
 impl Write for Transfer<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "std::io::Write fixes the adapter's return type; the pipe counts transferred bytes in u32"
-    )
-  )]
-  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<NativeSize> {
     let written = LocalPipes::run(self.0.write_some(bytes, WORKER_IO_TIMEOUT))?;
     let Ok(native) = index(written);
     Ok(native)
@@ -215,18 +210,7 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
   let mut tag = [0];
   let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
   let mut ancillary = RecvAncillaryBuffer::new(&mut storage);
-  LocalPipes::run(from.wait_readable(WORKER_IO_TIMEOUT))?;
-  let reply = recvmsg(
-    from,
-    &mut [IoSliceMut::new(&mut tag)],
-    &mut ancillary,
-    RecvFlags::CMSG_CLOEXEC,
-  )?;
-
-  match reply.bytes {
-    0 => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-    _ => {}
-  }
+  let reply = read_descriptor_for_reply(from, &mut tag, &mut ancillary)?;
 
   match (reply.flags & (ReturnFlags::TRUNC | ReturnFlags::CTRUNC)).bits() {
     0 => {}
@@ -274,6 +258,27 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
     }
     _ => Err(invalid()),
   }
+}
+
+fn read_descriptor_for_reply(
+  from: &TimedReadPipe,
+  tag: &mut [u8; 1],
+  ancillary: &mut RecvAncillaryBuffer<'_>,
+) -> io::Result<rustix::net::RecvMsg> {
+  LocalPipes::run(from.wait_readable(WORKER_IO_TIMEOUT))?;
+  let reply = recvmsg(
+    from,
+    &mut [IoSliceMut::new(tag)],
+    ancillary,
+    RecvFlags::CMSG_CLOEXEC,
+  )?;
+
+  match reply.bytes {
+    0 => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+    _ => {}
+  }
+
+  Ok(reply)
 }
 
 fn read_reply(from: &TimedReadPipe, expected_words: u32) -> io::Result<Vec<u32>> {
@@ -331,6 +336,10 @@ fn read_words(
     }
   }
 
+  read_reported(from, reported)
+}
+
+fn read_reported(from: &TimedReadPipe, reported: u32) -> io::Result<Vec<u32>> {
   let mut result = Vec::new();
   let mut bytes = EMPTY_TRANSFER_BUFFER;
   let Ok(transfer_words) = fitted::<_, u32>(EMPTY_TRANSFER_BUFFER.len());
@@ -387,6 +396,21 @@ mod tests {
 
   #[test]
   fn worker_faults_keep_encoding_and_length_errors_distinct() -> io::Result<()> {
+    let mut frame = prepare_frame()?;
+    frame.extend(1025u32.to_le_bytes());
+    let receiving = fixture(&frame)?;
+    let reply = read_reply(&receiving, 0);
+
+    match reply {
+      Err(fault) => assert_eq!(fault.kind(), io::ErrorKind::InvalidData),
+      Ok(_) => return Err(io::Error::other("accepted an oversized worker fault")),
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_frame() -> io::Result<Vec<u8>> {
     for (bytes, kind) in [
       (b"device lost".as_slice(), io::ErrorKind::Other),
       (b"\xff".as_slice(), io::ErrorKind::InvalidData),
@@ -405,16 +429,6 @@ mod tests {
       }
     }
 
-    let mut frame = Vec::from(FAULT_PREFIX);
-    frame.extend(1025u32.to_le_bytes());
-    let receiving = fixture(&frame)?;
-    let reply = read_reply(&receiving, 0);
-
-    match reply {
-      Err(fault) => assert_eq!(fault.kind(), io::ErrorKind::InvalidData),
-      Ok(_) => return Err(io::Error::other("accepted an oversized worker fault")),
-    }
-
-    Ok(())
+    Ok(Vec::from(FAULT_PREFIX))
   }
 }

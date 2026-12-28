@@ -184,6 +184,13 @@ fn estimate_from(diagnostic: &str) -> Result<Estimate, Never> {
     sizes.split_once(" download, ")
   });
 
+  estimate_from_with_sizes(diagnostic, sizes)
+}
+
+fn estimate_from_with_sizes(
+  diagnostic: &str,
+  sizes: Option<(&str, &str)>,
+) -> Result<Estimate, Never> {
   Ok(match sizes {
     Some((download, unpacked)) => Estimate::Fetch {
       download: download.to_owned(),
@@ -304,6 +311,19 @@ impl Profile {
   }
 
   fn lock_locally(&self) -> io::Result<File> {
+    let lock_path = self.profile_lock_path()?;
+    let lock = LocalFiles::run(open_lock_file(&lock_path))?;
+    run_shared(filesystem::try_lock(), &lock).map_err(|fault| match fault {
+      TryLockError::WouldBlock => {
+        io::Error::other("Another store window is changing your packages.")
+      }
+      TryLockError::Error(other) => other,
+    })?;
+
+    Ok(lock)
+  }
+
+  fn profile_lock_path(&self) -> io::Result<PathBuf> {
     let directory = self
       .path
       .parent()
@@ -316,15 +336,7 @@ impl Profile {
     lock_name.push(".lock");
     let lock_path = self.path.with_file_name(lock_name);
     LocalFiles::run(filesystem::create_folders(directory))?;
-    let lock = LocalFiles::run(open_lock_file(&lock_path))?;
-    run_shared(filesystem::try_lock(), &lock).map_err(|fault| match fault {
-      TryLockError::WouldBlock => {
-        io::Error::other("Another store window is changing your packages.")
-      }
-      TryLockError::Error(other) => other,
-    })?;
-
-    Ok(lock)
+    Ok(lock_path)
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -430,7 +442,11 @@ pub fn availability<Service: NixService>() -> impl Effect<Installed, Never, Serv
   }
 }
 
-pub fn build_browser_engines(source: &Path, engines: &str, link: &Path) -> Result<Command, Never> {
+pub fn build_browser_engines(
+  source: &Path,
+  engines: &str,
+  link: &Path,
+) -> Result<Command, Never> {
   let Ok(mut build) = command();
   build
     .args(["build", "--file"])
@@ -547,14 +563,21 @@ fn search_access(response: &Output) -> Result<SearchAccess, Never> {
 
 fn system_store_access(diagnostic: &str) -> Result<SearchAccess, Never> {
   let unavailable = diagnostic.lines().any(|line| {
-    let denied = line.contains("Permission denied") || line.contains("Operation not permitted");
+    let denied = ["Permission denied", "Operation not permitted"]
+      .into_iter()
+      .any(|needle| line.contains(needle));
     let store_lock = line.contains("opening lock file")
-      && (line.contains("\"/nix/store/") || line.contains("'/nix/store/"))
-      && (line.contains(".lock\"") || line.contains(".lock'"));
+      && ["\"/nix/store/", "'/nix/store/"]
+        .into_iter()
+        .any(|needle| line.contains(needle))
+      && [".lock\"", ".lock'"]
+        .into_iter()
+        .any(|needle| line.contains(needle));
     let local = (line.contains("/nix/var/nix/db/") || store_lock)
       && (denied || line.contains("Read-only file system"));
-    let daemon = line.contains("connect to socket")
-      && line.contains("daemon-socket/socket")
+    let daemon = ["connect to socket", "daemon-socket/socket"]
+      .into_iter()
+      .all(|needle| line.contains(needle))
       && (denied
         || line.contains("No such file or directory")
         || line.contains("Connection refused"));
@@ -670,13 +693,7 @@ fn search_entries(response: &[u8]) -> io::Result<Vec<SearchMatch>> {
   let mut by_attribute = BTreeMap::new();
 
   for (key, mut entry) in entries {
-    let pname = property(&mut entry, "pname")?;
-    let name = pname.ok_or_else(|| {
-      io::Error::new(
-        io::ErrorKind::InvalidData,
-        "A Nix search result has no package name.",
-      )
-    })?;
+    let name = search_entries_for_key(&mut entry)?;
     let description = text(&mut entry, "description")?;
     let version = text(&mut entry, "version")?;
     let Ok(attribute) = short_attribute(&key);
@@ -695,6 +712,16 @@ fn search_entries(response: &[u8]) -> io::Result<Vec<SearchMatch>> {
   }
 
   Ok(by_attribute.into_values().collect())
+}
+
+fn search_entries_for_key(entry: &mut Map<String, Value>) -> io::Result<String> {
+  let pname = property(entry, "pname")?;
+  pname.ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::InvalidData,
+      "A Nix search result has no package name.",
+    )
+  })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -744,16 +771,8 @@ fn profile_entries(response: &[u8]) -> io::Result<Vec<ProfileEntry>> {
       )
     })?;
     let activation = property::<bool>(&mut properties, "active")?;
-    let active = match activation {
-      Some(enabled) => Activation::from(enabled),
-      None => Activation::Enabled,
-    };
-    let full_key = match attr_path.as_deref() {
-      Some(path) => path,
-      None => &name,
-    };
-    let Ok(short) = short_attribute(full_key);
-    let attribute = short.to_owned();
+    let active = activation.map_or(Activation::Enabled, |enabled| Activation::from(enabled));
+    let Ok(attribute) = profile_entries_attribute(&name, &attr_path);
     rows.push(ProfileEntry {
       name,
       attribute,
@@ -763,6 +782,18 @@ fn profile_entries(response: &[u8]) -> io::Result<Vec<ProfileEntry>> {
   }
 
   Ok(rows)
+}
+
+fn profile_entries_attribute(
+  name: &str,
+  attr_path: &Option<String>,
+) -> core::result::Result<String, Never> {
+  let full_key = match attr_path.as_deref() {
+    Some(path) => path,
+    None => name,
+  };
+  let Ok(short) = short_attribute(full_key);
+  Ok(short.to_owned())
 }
 
 #[cfg(test)]

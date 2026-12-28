@@ -56,16 +56,8 @@ pub struct Options<'a> {
 impl Options<'_> {
   #[must_use]
   fn flags(self) -> Result<Vec<String>, Never> {
-    let urgency = match self.urgency {
-      Urgency::ServerDefault => None,
-      Urgency::Normal => Some("--urgency=normal".to_string()),
-      Urgency::Low => Some("--urgency=low".to_string()),
-      Urgency::Critical => Some("--urgency=critical".to_string()),
-    };
-    let print_id = match self.id_output {
-      IdOutput::Omitted => None,
-      IdOutput::Requested => Some("--print-id".to_string()),
-    };
+    let Ok(urgency) = self.flags_urgency();
+    let Ok(print_id) = self.flags_print_id();
     let history = match self.history {
       History::Retain => None,
       History::Transient => Some("--hint=int:transient:1".to_string()),
@@ -94,6 +86,22 @@ impl Options<'_> {
     options.extend(self.replace_id.map(|id| format!("--replace-id={id}")));
 
     Ok(options)
+  }
+
+  fn flags_urgency(self) -> Result<Option<String>, Never> {
+    Ok(match self.urgency {
+      Urgency::ServerDefault => None,
+      Urgency::Normal => Some("--urgency=normal".to_string()),
+      Urgency::Low => Some("--urgency=low".to_string()),
+      Urgency::Critical => Some("--urgency=critical".to_string()),
+    })
+  }
+
+  fn flags_print_id(self) -> Result<Option<String>, Never> {
+    Ok(match self.id_output {
+      IdOutput::Omitted => None,
+      IdOutput::Requested => Some("--print-id".to_string()),
+    })
   }
 
   pub fn effect(

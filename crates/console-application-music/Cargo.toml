@@ -61,7 +61,7 @@ console-core-never.workspace = true
 console-core-localization.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-places.workspace = true
-console-core-randomness.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
 console-waiting.workspace = true
 console-program-contract.workspace = true
 console-core-number-conversion.workspace = true

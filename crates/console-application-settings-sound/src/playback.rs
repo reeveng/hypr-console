@@ -1,8 +1,8 @@
 //! Settings for processing the mixed playback before it reaches the output.
 
-use console_core_arithmetic::WithinLimits;
 use crate::{Band, Sound, rows::playback_switch};
 use console_application_settings_controls::Reading;
+use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_controls::Slider;
 use console_core_never::Never;
@@ -17,7 +17,8 @@ const STEPS: NonZeroU32 = match NonZeroU32::new(
   {
     let Ok(value) = WithinLimits(MAX_GAIN).subtract(MIN_GAIN);
     value
-  }.unsigned_abs(),
+  }
+  .unsigned_abs(),
 ) {
   Some(steps) => steps,
   None => NonZeroU32::MIN,

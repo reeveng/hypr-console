@@ -72,14 +72,16 @@ pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, 
   |services: &mut Dependency| {
     let Ok(root) = LocalFiles::run(console_repository::installed_root());
     let marker = Path::new(root).join(console_repository::RELEASE_MARKER);
-    let installed = match services.read_text(&marker) {
-      Ok(text) => Some(text),
-      Err(_no_release_marker) => None,
-    };
+    let installed = services
+      .read_text(&marker)
+      .map_or_else(|_no_release_marker| None, Some);
     let release = installed.and_then(|text| {
       let revision = text.lines().nth(1)?;
 
-      (revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()))
+      revision
+        .as_bytes()
+        .as_array::<40>()
+        .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
         .then(|| revision.to_owned())
     });
 
@@ -193,7 +195,11 @@ pub fn presented_searches(entries: &[Entry]) -> Result<Vec<PresentedSearch<'_>>,
 
           remaining
             .iter()
-            .find(|frame| frame.started <= started && finished <= frame.committed)
+            .find(|frame| {
+              [(frame.started, started), (finished, frame.committed)]
+                .into_iter()
+                .all(|(lower, upper)| lower <= upper)
+            })
             .map(|frame| frame.entry)
         })();
 

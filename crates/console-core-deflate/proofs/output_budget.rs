@@ -1,8 +1,8 @@
 //! DEFLATE writes stay within the caller's expanded-output budget.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{BackReference, DeflateError, Output};
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 
 #[kani::proof]
 fn output_budget_arithmetic_cannot_wrap_or_exceed_the_limit() {

@@ -2,7 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-
 use wayland_client;
 
 pub mod __interfaces {

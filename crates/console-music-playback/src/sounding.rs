@@ -249,13 +249,14 @@ pub struct Sounding {
   worker: Option<Worker>,
 }
 
-pub struct LocalPlayback;
+#[derive(Default)]
+pub struct LocalPlayback(HostWorkers);
 
 impl LocalPlayback {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide_service(Self::default()).run(&mut ())
   }
 }
 
@@ -263,11 +264,11 @@ impl Workers for LocalPlayback {
   type StartError = io::Error;
 
   fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
-    HostWorkers.parallelism()
+    self.0.parallelism()
   }
 
   fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-    HostWorkers.start(name, work)
+    self.0.start(name, work)
   }
 }
 
@@ -770,7 +771,7 @@ fn join_closed(workers: &impl Workers, worker: Worker, lifetime: Lifetime) -> Re
 impl Drop for Sounding {
   fn drop(&mut self) {
     let Ok(()) = console_core_state_machine::portable::run_on_drop(
-      |player: &mut Self| player.stop_output(&HostWorkers),
+      |player: &mut Self| player.stop_output(&HostWorkers::default()),
       self,
       "an abandoned player must signal closure and wait for acknowledgement before joining the stopped worker",
     );
@@ -1015,7 +1016,10 @@ fn wait_for_task(telling: &Playback) -> Result<Option<Task>, Never> {
   let ready_to_run = telling.woken.wait_while(state, |current| {
     let Ok(available) = ready(current);
 
-    current.lifetime == Lifetime::Running && available == Ready::No
+    matches!(
+      (current.lifetime, available),
+      (Lifetime::Running, Ready::No)
+    )
   });
   let Ok(held) = recovered(ready_to_run);
 
@@ -1185,7 +1189,12 @@ fn pour_song(
     sounded: Some(starting.waiting),
   };
   let poured = console_core_iteration::iterate(pouring, |pouring_2| {
-    poured(starting.telling, starting.job.turn, starting.progress, pouring_2)
+    poured(
+      starting.telling,
+      starting.job.turn,
+      starting.progress,
+      pouring_2,
+    )
   });
 
   match poured {
@@ -1478,18 +1487,20 @@ fn write_fault<Write>(
   writing: Writing<'_, Write>,
   fault: io::Error,
 ) -> Result<Step<Writing<'_, Write>, io::Result<Delivered>>, Never> {
-  Ok(match (
-    fault.kind() == ErrorKind::TimedOut,
-    matches!(fault.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock),
-  ) {
-    (_, true) => Step::Again(writing),
-    (true, false) => {
-      let Ok(step) = timed_out(writing, fault);
+  Ok(
+    match (
+      fault.kind() == ErrorKind::TimedOut,
+      matches!(fault.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock),
+    ) {
+      (_, true) => Step::Again(writing),
+      (true, false) => {
+        let Ok(step) = timed_out(writing, fault);
 
-      step
-    }
-    (false, false) => Step::Halt(Err(fault)),
-  })
+        step
+      }
+      (false, false) => Step::Halt(Err(fault)),
+    },
+  )
 }
 
 fn timed_out<Write>(

@@ -138,8 +138,17 @@ mod tests {
   #[test]
   fn containment_requires_every_requested_bit() {
     assert_eq!(BitMask(0u8).contains(BitMask(0)), Ok(Membership::Included));
-    assert_eq!(BitMask(0b110u16).contains(BitMask(0b011)), Ok(Membership::Excluded));
-    assert_eq!(BitMask(0b111u32).contains(BitMask(0b101)), Ok(Membership::Included));
-    assert_eq!(BitMask(0u64).contains(BitMask(::core::primitive::u64::wrapping_shl(1, 63_u32))), Ok(Membership::Excluded));
+    assert_eq!(
+      BitMask(0b110u16).contains(BitMask(0b011)),
+      Ok(Membership::Excluded)
+    );
+    assert_eq!(
+      BitMask(0b111u32).contains(BitMask(0b101)),
+      Ok(Membership::Included)
+    );
+    assert_eq!(
+      BitMask(0u64).contains(BitMask(::core::primitive::u64::wrapping_shl(1, 63_u32))),
+      Ok(Membership::Excluded)
+    );
   }
 }

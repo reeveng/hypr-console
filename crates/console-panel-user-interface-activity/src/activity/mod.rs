@@ -1,10 +1,10 @@
 //! Draw an activity dashboard and its pointer targets from the same layout.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 mod browsing;
 mod data;
 mod theme;
@@ -108,10 +108,9 @@ pub fn keyboard(
     (Keysym::_3, _) => Activate(Action::Scope(Scope::Month)),
     (Keysym::Left, Page::Timeline) => Activate(Action::Step(-1)),
     (Keysym::Right, Page::Timeline) => Activate(Action::Step(1)),
-    (Keysym::Return | Keysym::KP_Enter | Keysym::space, _) => match focus {
-      Some(action) => Activate(action),
-      None => Ignore,
-    },
+    (Keysym::Return | Keysym::KP_Enter | Keysym::space, _) => {
+      focus.map_or(Ignore, |action| Activate(action))
+    }
     (Keysym::Tab, _) => Focus(FocusDirection::Next),
     (Keysym::ISO_Left_Tab, _) => Focus(FocusDirection::Previous),
     (Keysym::Down, _) => Scroll(45),
@@ -174,7 +173,10 @@ impl<'a> Scene<'a> {
   ) -> Result<std::ops::Range<u32>, Never> {
     let Ok(bottom) = self.viewport.bottom();
     let top = self.viewport.origin.y;
-    let before = top.within_limits_subtract(origin.y).max(0).within_limits_divide(stride);
+    let before = top
+      .within_limits_subtract(origin.y)
+      .max(0)
+      .within_limits_divide(stride);
     let after = bottom
       .within_limits_subtract(origin.y)
       .max(0)
@@ -441,37 +443,7 @@ fn bars(
   match app.scope {
     Scope::Today => {
       let ticks = app.today_ticks;
-      return Ok(
-        ticks
-          .iter()
-          .zip(
-            ticks
-              .iter()
-              .skip(1)
-              .map(|(seconds, _)| *seconds)
-              .chain([last_day.period.end]),
-          )
-          .enumerate()
-          .map(|(index, ((start_2, label), end))| {
-            let Ok(position) = fitted::<_, u32>(index);
-            let label_2 = match (density, position.wrapping_rem(2)) {
-              (ChartDensity::Compact, 1) => String::new(),
-              (_, _) => label.clone(),
-            };
-            let period = Period {
-              start: *start_2,
-              end,
-            };
-            let Ok(seconds) = app.source.total(period);
-            Bar {
-              day: app.current_day,
-              seconds,
-              title: label.clone(),
-              label: label_2,
-            }
-          })
-          .collect(),
-      );
+      return bars_for_today(app, density, last_day, ticks);
     }
     Scope::Week | Scope::Month => {}
   }
@@ -504,13 +476,55 @@ fn bars(
   )
 }
 
+fn bars_for_today(
+  app: &View<'_>,
+  density: ChartDensity,
+  last_day: Day<'_>,
+  ticks: &[(u64, String)],
+) -> core::result::Result<Vec<Bar>, console_core_never::Never> {
+  Ok(
+    ticks
+      .iter()
+      .zip(
+        ticks
+          .iter()
+          .skip(1)
+          .map(|(seconds, _)| *seconds)
+          .chain([last_day.period.end]),
+      )
+      .enumerate()
+      .map(|(index, ((start_2, label), end))| {
+        let Ok(position) = fitted::<_, u32>(index);
+        let label_2 = match (density, position.wrapping_rem(2)) {
+          (ChartDensity::Compact, 1) => String::new(),
+          (_, _) => label.clone(),
+        };
+        let period = Period {
+          start: *start_2,
+          end,
+        };
+        let Ok(seconds) = app.source.total(period);
+        Bar {
+          day: app.current_day,
+          seconds,
+          title: label.clone(),
+          label: label_2,
+        }
+      })
+      .collect(),
+  )
+}
+
 fn overview(
   scene: &mut Scene<'_>,
   column: Area,
 ) -> core::result::Result<i32, console_core_never::Never> {
   let app = scene.app;
   let Ok(day_count) = app.scope.days();
-  let start = app.current_day.wrapping_add(1).within_limits_subtract(day_count);
+  let start = app
+    .current_day
+    .wrapping_add(1)
+    .within_limits_subtract(day_count);
   let Ok(earliest) = app.source.day(start);
   let Ok(latest) = app.source.day(app.current_day);
   let (first_day, today_day) = match (earliest, latest) {
@@ -638,7 +652,11 @@ fn overview_heading(
     Align::Left,
   );
 
-  Ok(tabs_top.within_limits_add(strip::HEIGHT).within_limits_add(32))
+  Ok(
+    tabs_top
+      .within_limits_add(strip::HEIGHT)
+      .within_limits_add(32),
+  )
 }
 
 fn scope_choices(scene: &mut Scene<'_>, anchor: Point<i32>) -> Result<(), Never> {
@@ -756,6 +774,20 @@ struct RankScale {
   density: ChartDensity,
 }
 
+fn rank_label_width(span: i32, density: ChartDensity) -> std::result::Result<i32, Never> {
+  let percent = match density {
+    ChartDensity::Compact => 65,
+    ChartDensity::Comfortable => 45,
+  };
+
+  Ok(
+    span
+      .wrapping_sub(72)
+      .wrapping_mul(percent)
+      .wrapping_div(100),
+  )
+}
+
 fn ranked_lane(
   scene: &mut Scene<'_>,
   strip: Area,
@@ -771,20 +803,17 @@ fn ranked_lane(
   let Ok(edge) = strip.right();
   let right = edge.within_limits_subtract(inset);
   let RankScale { high, density } = scale;
-  let label_width = i32::wrapping_div(
-    i32::wrapping_mul(
-      i32::wrapping_sub(i32::wrapping_sub(right, left), 72),
-      match density {
-        ChartDensity::Compact => 65,
-        ChartDensity::Comfortable => 45,
-      },
-    ),
-    100,
-  );
+  let Ok(label_width) = rank_label_width(right.wrapping_sub(left), density);
   let track = Area {
     origin: Point {
       x: i32::wrapping_add(i32::wrapping_add(left, label_width), 10),
-      y: y.within_limits_add(strip.size.height.within_limits_subtract(4).within_limits_divide(2)),
+      y: y.within_limits_add(
+        strip
+          .size
+          .height
+          .within_limits_subtract(4)
+          .within_limits_divide(2),
+      ),
     },
     size: Size {
       width: i32::wrapping_sub(
@@ -880,10 +909,7 @@ fn trend(
   let colors = scene.palette;
   let width = area.size.width.max(1);
   let Ok(bar_count) = fitted::<_, i32>(bars.len());
-  let plateau = match bars.iter().map(|bar| bar.seconds).max() {
-    Some(present) => present,
-    None => 0,
-  };
+  let Ok(plateau) = trend_plateau(bars);
   let Ok(bottom) = area.bottom();
   let Ok(()) = scene.canvas.line(
     Point {
@@ -925,6 +951,13 @@ fn trend(
   Ok(())
 }
 
+fn trend_plateau(bars: &[Bar]) -> core::result::Result<u64, Never> {
+  Ok(match bars.iter().map(|bar| bar.seconds).max() {
+    Some(present) => present,
+    None => 0,
+  })
+}
+
 struct TrendChart {
   area: Area,
   width: i32,
@@ -952,7 +985,13 @@ fn trend_bar(
   };
   let hover = scene.app.hover == Some(action);
   let focus = Equality::from(scene.app.focus == Some(action));
-  let is_today = bar.day == scene.app.current_day && scene.app.scope != Scope::Today;
+  let is_today = matches!(
+    (
+      bar.day == scene.app.current_day,
+      scene.app.scope != Scope::Today
+    ),
+    (true, true)
+  );
   let ratio = Proportion {
     value: bar.seconds,
     maximum: plateau,
@@ -967,7 +1006,10 @@ fn trend_bar(
   );
   let ink = match (
     bar.seconds,
-    hover || matches!(focus, Equality::Equal) || is_today,
+    matches!(
+      (hover, focus, is_today),
+      (true, _, _) | (_, Equality::Equal, _) | (_, _, true)
+    ),
   ) {
     (0, _) => colors.rule,
     (_, true) => colors.accent,
@@ -1131,6 +1173,10 @@ fn empty(
     Align::Left,
   );
 
+  empty_kind(scene, area, kind)
+}
+
+fn empty_kind(scene: &mut Scene<'_>, area: Area, kind: Kind) -> std::result::Result<(), Never> {
   match kind {
     Kind::Websites => {
       let Ok(()) = scene.text(
@@ -1207,10 +1253,11 @@ fn timeline_heading(
   let area = Area {
     origin: heading.origin,
     size: Size {
-      width: heading
-        .size
-        .width
-        .within_limits_subtract(strip::HEIGHT.within_limits_multiply(2).within_limits_add(strip::GAP)),
+      width: heading.size.width.within_limits_subtract(
+        strip::HEIGHT
+          .within_limits_multiply(2)
+          .within_limits_add(strip::GAP),
+      ),
       height: heading.size.height,
     },
   };
@@ -1486,13 +1533,10 @@ fn timeline_ticks(
     let Ok(()) = scene.text(
       Area {
         origin: Point {
-          x: i32::wrapping_sub(
-            x,
-            match index {
-              0 => 0,
-              _ => 16,
-            },
-          ),
+          x: i32::wrapping_sub(x, {
+            let Ok(resolved) = timeline_ticks_for_label(index);
+            resolved
+          }),
           y: i32::wrapping_sub(row_top, 24),
         },
         size: Size {
@@ -1526,6 +1570,13 @@ fn timeline_ticks(
   }
 
   Ok(())
+}
+
+fn timeline_ticks_for_label(index: u32) -> Result<i32, Never> {
+  Ok(match index {
+    0 => 0,
+    _ => 16,
+  })
 }
 
 struct TimelineLane {
@@ -1563,7 +1614,7 @@ fn timeline_lane(
       lane: number,
       period: *item,
     };
-    let hot = app.hover == Some(action) || app.focus == Some(action);
+    let hot = [&app.hover, &app.focus].contains(&&Some(action));
     let selected = app.details.reject(|(period, _)| period != item);
 
     match selected {
@@ -1612,16 +1663,26 @@ fn timeline_lane(
         },
       });
 
-      match inside {
-        Some(hit_2) => {
-          let Ok(()) = scene.canvas.hit(hit_2, action);
-        }
-        None => {}
-      };
+      let Ok(()) = timeline_lane_for_periods(scene, action, inside);
     }
   }
 
   Ok(detail)
+}
+
+fn timeline_lane_for_periods(
+  scene: &mut Scene<'_>,
+  action: Action,
+  inside: Option<console_core_geometry::Rectangle<i32>>,
+) -> Result<(), Never> {
+  match inside {
+    Some(hit_2) => {
+      let Ok(()) = scene.canvas.hit(hit_2, action);
+    }
+    None => {}
+  };
+
+  Ok(())
 }
 
 fn timeline_lane_heading(

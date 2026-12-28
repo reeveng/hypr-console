@@ -39,10 +39,10 @@
 //! before it draws: digits first, then letters, then everything that begins
 //! with neither.
 
+pub use crate::frame::{Active, Alignment, ButtonStyle, Placed};
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-pub use crate::frame::{Active, Alignment, ButtonStyle, Placed};
 
 use crate::icons::Icon;
 use crate::tasks::Task;
@@ -284,7 +284,8 @@ const THOUSANDTHS: NonZeroU32 = match NonZeroU32::new(1000) {
 
 impl Bar {
   pub fn slider(self) -> Result<Slider, Never> {
-    let whole = u128::from(self.at.min(self.of)).within_limits_multiply(u128::from(THOUSANDTHS.get()));
+    let whole =
+      u128::from(self.at.min(self.of)).within_limits_multiply(u128::from(THOUSANDTHS.get()));
     let share = match whole.checked_div(u128::from(self.of)) {
       Some(share) => share,
       None => 0,
@@ -772,34 +773,50 @@ impl Row {
   }
 
   pub fn acts(&self) -> Result<Action, Never> {
-    Ok(Action::from(
-      self.does.is_some()
-        || self.level.is_some()
-        || self.seek.is_some()
-        || self.choices.is_some(),
-    ))
+    Ok(Action::from(!matches!(
+      (&self.does, &self.level, &self.seek, &self.choices),
+      (None, None, None, None)
+    )))
   }
 
   pub(crate) fn interaction(&self) -> Result<Action, Never> {
     let Ok(acts) = self.acts();
-    let interactive = !self.naming
-      && !self.nothing
-      && (acts == Action::Yes || self.more.is_some() || self.key.is_some() || self.typing);
+    let passive = matches!(
+      (acts, &self.more, &self.key, self.typing),
+      (Action::None, None, None, false)
+    );
 
-    Ok(Action::from(interactive))
+    Ok(Action::from(matches!(
+      (self.naming, self.nothing, passive),
+      (false, false, false)
+    )))
   }
 
   pub fn heading(&self) -> Result<Heading, Never> {
     let Ok(acts) = self.acts();
 
-    let over = self.naming
-      || self.nothing
-      || (acts == Action::None && self.aside.is_empty() && !self.typing);
-
-    Ok(Heading::from(over))
+    Ok(
+      match (
+        self.naming,
+        self.nothing,
+        acts,
+        self.aside.as_str(),
+        self.typing,
+      ) {
+        (true, _, _, _, _) | (_, true, _, _, _) | (_, _, Action::None, "", false) => Heading::Yes,
+        (false, false, _, _, _) => Heading::No,
+      },
+    )
   }
 
   pub fn looks_like(&self, other: &Row) -> Result<Same, Never> {
+    let Ok(mine) = self.appearance();
+    let Ok(theirs) = other.appearance();
+
+    Ok(Same::from(mine == theirs))
+  }
+
+  fn appearance(&self) -> Result<impl PartialEq + '_, Never> {
     let Row {
       says,
       aside,
@@ -826,41 +843,30 @@ impl Row {
       control,
       choices,
     } = self;
-    let Ok(mine) = across.as_ref().map(Across::looks).transpose();
-    let Ok(theirs) = other.buttons.as_ref().map(Across::looks).transpose();
+    let Ok(buttons) = across.as_ref().map(Across::looks).transpose();
+    let selection = choices
+      .as_ref()
+      .map(|options| (&options.said, options.chosen));
+    let content = (says, aside, ends, picture, tail, cells, headline);
+    let actions = (
+      does.is_some(),
+      level.is_some(),
+      more.is_some(),
+      seek.is_some(),
+      opens,
+      key,
+    );
+    let layout = (typing, naming, nothing, middle, stacked, space_above, chief);
 
-    let alike = says == &other.says
-      && aside == &other.aside
-      && does.is_some() == other.does.is_some()
-      && level.is_some() == other.level.is_some()
-      && ends == &other.ends
-      && more.is_some() == other.more.is_some()
-      && picture == &other.picture
-      && tail == &other.tail
-      && opens == &other.opens
-      && typing == &other.typing
-      && naming == &other.naming
-      && nothing == &other.nothing
-      && seek.is_some() == other.seek.is_some()
-      && middle == &other.middle
-      && stacked == &other.stacked
-      && space_above == &other.space_above
-      && mine == theirs
-      && cells == &other.cells
-      && chief == &other.chief
-      && headline == &other.headline
-      && key == &other.key
-      && while_running == &other.while_running
-      && control == &other.control
-      && choices
-        .as_ref()
-        .map(|choices_2| (&choices_2.said, choices_2.chosen))
-        == other
-          .choices
-          .as_ref()
-          .map(|choices_3| (&choices_3.said, choices_3.chosen));
-
-    Ok(Same::from(alike))
+    Ok((
+      content,
+      actions,
+      layout,
+      buttons,
+      while_running,
+      control,
+      selection,
+    ))
   }
 }
 
@@ -1053,7 +1059,11 @@ pub fn bare(row: &Row) -> Result<Bare, Never> {
 }
 
 pub fn ends_of(row: &Row) -> Result<(&str, &str), Never> {
-  Ok(match &row.ends {
+  ends_text(row.ends.as_ref())
+}
+
+pub(crate) fn ends_text(ends: Option<&(String, String)>) -> Result<(&str, &str), Never> {
+  Ok(match ends {
     Some((less, more)) => (less.as_str(), more.as_str()),
     None => (crate::marks::LESS, crate::marks::MORE),
   })

@@ -20,8 +20,8 @@
 //! the end are zeros, and a block that took one of them is the stream cut
 //! short, whatever it made of them.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 
 use console_core_iteration::{Endless, Step, iterate};
@@ -105,10 +105,10 @@ impl Output {
     } = reference;
     let past = self.room(long)?;
 
-    let from = match self.written.checked_sub(back) {
-      Some(from) => from,
-      None => return Err(DeflateError::Corrupt),
-    };
+    let from = self
+      .written
+      .checked_sub(back)
+      .ok_or(DeflateError::Corrupt)?;
 
     let Ok(start) = index(from);
     let Ok(end) = index(from.within_limits_add(long));
@@ -229,27 +229,48 @@ fn decoded_symbol(
   let Ok(()) = bits.fill();
   let symbol = decode_symbol(bits, &codes.lengths)?;
 
+  decoded_symbol_continues(bits, output, codes, symbol)
+}
+
+#[inline(always)]
+fn decoded_symbol_continues(
+  bits: &mut Bits<'_>,
+  output: &mut Output,
+  codes: &Tables,
+  symbol: u16,
+) -> Result<Block, DeflateError> {
   match (symbol, u8::try_from(symbol)) {
     (_, Ok(byte)) => output.push(byte)?,
     (END_OF_BLOCK, Err(_past_a_byte)) => return Ok(Block::Ended),
     (_, Err(_past_a_byte)) => {
-      let long = read_extra(
-        bits,
-        &LENGTH_BASE,
-        &LENGTH_EXTRA,
-        symbol.within_limits_subtract(FIRST_LENGTH),
-      )?;
-      let near = decode_symbol(bits, &codes.distances)?;
-      let back = read_extra(bits, &DISTANCE_BASE, &DISTANCE_EXTRA, near)?;
-
-      output.copy_back(BackReference {
-        distance: back,
-        length: long,
-      })?;
+      decoded_symbol_for_past_a_byte(bits, output, codes, symbol)?;
     }
   }
 
   Ok(Block::Continues)
+}
+
+#[inline(always)]
+fn decoded_symbol_for_past_a_byte(
+  bits: &mut Bits<'_>,
+  output: &mut Output,
+  codes: &Tables,
+  symbol: u16,
+) -> Result<(), DeflateError> {
+  let long = read_extra(
+    bits,
+    &LENGTH_BASE,
+    &LENGTH_EXTRA,
+    symbol.within_limits_subtract(FIRST_LENGTH),
+  )?;
+  let near = decode_symbol(bits, &codes.distances)?;
+  let back = read_extra(bits, &DISTANCE_BASE, &DISTANCE_EXTRA, near)?;
+
+  output.copy_back(BackReference {
+    distance: back,
+    length: long,
+  })?;
+  Ok(())
 }
 
 fn stored_block(bits: &mut Bits<'_>, output: &mut Output) -> Result<(), DeflateError> {
@@ -257,10 +278,10 @@ fn stored_block(bits: &mut Bits<'_>, output: &mut Output) -> Result<(), DeflateE
   let Ok(from) = index(here);
   let Ok(bytes) = bits.bytes();
 
-  let (said, rest) = match bytes.get(from..).and_then(<[u8]>::split_first_chunk::<4>) {
-    Some(split) => split,
-    None => return Err(DeflateError::Truncated),
-  };
+  let (said, rest) = bytes
+    .get(from..)
+    .and_then(<[u8]>::split_first_chunk::<4>)
+    .ok_or(DeflateError::Truncated)?;
 
   let [low, high, check_low, check_high] = *said;
   let long = u16::from_le_bytes([low, high]);
@@ -271,10 +292,7 @@ fn stored_block(bits: &mut Bits<'_>, output: &mut Output) -> Result<(), DeflateE
 
   let Ok(taken) = index(long);
 
-  let taken_3 = match rest.get(..taken) {
-    Some(taken_2) => taken_2,
-    None => return Err(DeflateError::Truncated),
-  };
+  let taken_3 = rest.get(..taken).ok_or(DeflateError::Truncated)?;
 
   output.copy(taken_3)?;
 
@@ -353,22 +371,7 @@ fn repeated(
 }
 
 fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateError> {
-  let told = taken(bits, 4)?;
-  let mut short = [0u8; 19];
-
-  let Ok(told_2) = index(told.within_limits_add(4));
-
-  for order in LENGTHS_IN_ORDER.iter().take(told_2) {
-    let length = taken(bits, 3)?;
-    let Ok(at) = index(*order);
-
-    match (short.get_mut(at), u8::try_from(length)) {
-      (Some(slot), Ok(length_2)) => *slot = length_2,
-      (None, _) | (_, Err(_)) => return Err(DeflateError::Corrupt),
-    }
-  }
-
-  let short_2 = code(&short)?;
+  let short_2 = read_code_lengths_for_short(bits)?;
 
   let read = iterate((bits, Vec::new(), 0u32), |(bits_2, mut lengths, had)| {
     match ::core::cmp::PartialOrd::partial_cmp(&(had), &(all)) {
@@ -388,6 +391,38 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
     })
   });
 
+  read_had(all, read)
+}
+
+fn read_code_lengths_for_short(bits: &mut Bits<'_>) -> Result<Code, DeflateError> {
+  let short = read_short(bits)?;
+
+  code(&short)
+}
+
+fn read_short(bits: &mut Bits<'_>) -> Result<[u8; 19], DeflateError> {
+  let told = taken(bits, 4)?;
+  let mut short = [0u8; 19];
+
+  let Ok(told_2) = index(told.within_limits_add(4));
+
+  for order in LENGTHS_IN_ORDER.iter().take(told_2) {
+    let length = taken(bits, 3)?;
+    let Ok(at) = index(*order);
+
+    match (short.get_mut(at), u8::try_from(length)) {
+      (Some(slot), Ok(length_2)) => *slot = length_2,
+      (None, _) | (_, Err(_)) => return Err(DeflateError::Corrupt),
+    }
+  }
+
+  Ok(short)
+}
+
+fn read_had(
+  all: u32,
+  read: core::result::Result<core::result::Result<(Vec<u8>, u32), DeflateError>, Endless>,
+) -> Result<Vec<u8>, DeflateError> {
   let read_3 = match read {
     Ok(read_2) => read_2,
     Err(Endless) => Err(DeflateError::Corrupt),
@@ -403,16 +438,12 @@ fn read_code_lengths(bits: &mut Bits<'_>, all: u32) -> Result<Vec<u8>, DeflateEr
 fn dynamic_tables(bits: &mut Bits<'_>) -> Result<Tables, DeflateError> {
   let literal = taken(bits, 5)?;
   let literal_2 = literal.within_limits_add(u32::from(FIRST_LENGTH));
-  let distance = taken(bits, 5)?;
-  let distance_2 = distance.within_limits_add(1);
-
-  let lengths = read_code_lengths(bits, literal_2.within_limits_add(distance_2))?;
+  let lengths = dynamic_tables_lengths(bits, literal_2)?;
   let Ok(split) = index(literal_2);
 
-  let (literals, distances) = match lengths.split_at_checked(split) {
-    Some(both) => both,
-    None => return Err(DeflateError::Corrupt),
-  };
+  let (literals, distances) = lengths
+    .split_at_checked(split)
+    .ok_or(DeflateError::Corrupt)?;
 
   let lengths_2 = code(literals)?;
   let distances_2 = code(distances)?;
@@ -421,6 +452,13 @@ fn dynamic_tables(bits: &mut Bits<'_>) -> Result<Tables, DeflateError> {
     lengths: lengths_2,
     distances: distances_2,
   })
+}
+
+fn dynamic_tables_lengths(bits: &mut Bits<'_>, literal_2: u32) -> Result<Vec<u8>, DeflateError> {
+  let distance = taken(bits, 5)?;
+  let distance_2 = distance.within_limits_add(1);
+
+  read_code_lengths(bits, literal_2.within_limits_add(distance_2))
 }
 
 const INITIAL_OUTPUT_BYTES: u32 = 64 * 1024;
@@ -435,6 +473,22 @@ pub(crate) fn stream(packed: &[u8], size: u32) -> Result<(Vec<u8>, u32), Deflate
     Err(_too_long) => return Err(DeflateError::TooLarge),
   };
 
+  let Ok(inflated) = stream_inflated(packed, size, bits);
+
+  match inflated {
+    Ok(inflated_2) => inflated_2,
+    Err(Endless) => Err(DeflateError::Corrupt),
+  }
+}
+
+fn stream_inflated(
+  packed: &[u8],
+  size: u32,
+  bits: Bits<'_>,
+) -> core::result::Result<
+  core::result::Result<core::result::Result<(Vec<u8>, u32), DeflateError>, Endless>,
+  Never,
+> {
   let Ok(room) = index(size.min(INITIAL_OUTPUT_BYTES));
   let output = Output {
     bytes: Vec::with_capacity(packed.len().min(room)),
@@ -442,7 +496,7 @@ pub(crate) fn stream(packed: &[u8], size: u32) -> Result<(Vec<u8>, u32), Deflate
     most: size,
   };
 
-  let inflated = iterate((bits, output), |(mut bits_2, mut output_2)| {
+  Ok(iterate((bits, output), |(mut bits_2, mut output_2)| {
     Ok(match (block(&mut bits_2, &mut output_2), bits_2.within()) {
       (Ok(Block::Continues), Ok(())) => Step::Again((bits_2, output_2)),
       (Ok(Block::Ended), Ok(())) => {
@@ -453,12 +507,7 @@ pub(crate) fn stream(packed: &[u8], size: u32) -> Result<(Vec<u8>, u32), Deflate
       (Err(fault), Ok(())) => Step::Halt(Err(fault)),
       (_, Err(PastTheEnd)) => Step::Halt(Err(DeflateError::Truncated)),
     })
-  });
-
-  match inflated {
-    Ok(inflated_2) => inflated_2,
-    Err(Endless) => Err(DeflateError::Corrupt),
-  }
+  }))
 }
 
 fn block(bits: &mut Bits<'_>, output: &mut Output) -> Result<Block, DeflateError> {
@@ -480,6 +529,13 @@ fn block(bits: &mut Bits<'_>, output: &mut Output) -> Result<Block, DeflateError
     _ => return Err(DeflateError::Corrupt),
   }
 
+  Ok({
+    let Ok(selected) = block_continues(last);
+    selected
+  })
+}
+
+fn block_continues(last: u32) -> core::result::Result<Block, Never> {
   Ok(match last {
     1 => Block::Ended,
     _ => Block::Continues,

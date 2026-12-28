@@ -2,11 +2,11 @@
 //! isolated attempt. Replacing a worker retires its ability to complete
 //! the job. Only the destination receives the publication grant.
 
-use core::cmp::Ordering;
 use crate::handoff::{Plan, Source};
 use crate::identity::{Device, Generation, Grant, Operation};
 use crate::sequence::{Next, Stage};
 use crate::{EffectDependencies, Never, Service};
+use core::cmp::Ordering;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Attempt {

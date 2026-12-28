@@ -1,8 +1,8 @@
 //! Write the checked repository palette into the Console manifest files.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use console_core_color::Short;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -19,40 +19,21 @@ pub(crate) enum Effect {
   Check,
 }
 
-#[derive(Debug)]
-pub(crate) enum Unspent {
-  Rootless(console_repository::NotFound),
-  Undeclared(std::io::Error),
-  Unparsed(toml::de::Error),
-  Color(Short),
-  FallsShort(String),
-  Read(PathBuf, std::io::Error),
-  NoRegion(PathBuf),
-  Holding(PathBuf, std::io::Error),
-  Writing(console_core_atomic_writes::Unwritten),
-}
-
-impl std::fmt::Display for Unspent {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unspent::Rootless(fault) => write!(to, "{fault}"),
-      Unspent::Undeclared(fault) => {
-        write!(to, "theme/palette.toml could not be read: {fault}")
-      }
-      Unspent::Unparsed(fault) => write!(to, "theme/palette.toml does not parse: {fault}"),
-      Unspent::Color(fault) => write!(to, "{fault}"),
-      Unspent::FallsShort(complaint) => write!(to, "{complaint}"),
-      Unspent::Read(at, inner) => write!(to, "{} could not be read: {inner}", at.display()),
-      Unspent::NoRegion(at) => write!(
-        to,
-        "{} has no single {}..{} to write into",
-        at.display(),
-        region::BEGIN,
-        region::END
-      ),
-      Unspent::Holding(at, inner) => write!(to, "{} could not be made: {inner}", at.display()),
-      Unspent::Writing(inner) => write!(to, "{inner}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub(crate) enum Unspent {
+    Rootless(fault: console_repository::NotFound) => "{fault}",
+    Undeclared(fault: std::io::Error) => "theme/palette.toml could not be read: {fault}",
+    Unparsed(fault: toml::de::Error) => "theme/palette.toml does not parse: {fault}",
+    Color(fault: Short) => "{fault}",
+    FallsShort(complaint: String) => "{complaint}",
+    Read(at: PathBuf, inner: std::io::Error) =>
+      ("{} could not be read: {inner}", at.display()),
+    NoRegion(at: PathBuf) =>
+      ("{} has no single {}..{} to write into", at.display(), region::BEGIN, region::END),
+    Holding(at: PathBuf, inner: std::io::Error) =>
+      ("{} could not be made: {inner}", at.display()),
+    Writing(inner: console_core_atomic_writes::Unwritten) => "{inner}",
   }
 }
 
@@ -150,14 +131,14 @@ fn rewrite(doing: Effect, written: &Written, body: &str) -> Result<PathBuf, Unsp
 fn changed_paths(asked: Vec<(Written, String)>, doing: Effect) -> Result<Vec<PathBuf>, Unspent> {
   asked
     .into_iter()
-    .reject(|(written, body)| {
-      !match console_core_atomic_writes::LocalFiles::run(
+    .reject(
+      |(written, body)| !match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::read(&written.path),
       ) {
         Ok(held) => held != body.as_bytes(),
         Err(_unreadable) => true,
-      }
-    })
+      },
+    )
     .map(|(written, body)| rewrite(doing, &written, &body))
     .collect()
 }

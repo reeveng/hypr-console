@@ -1,11 +1,11 @@
 //! The head table borrows its validated wire bytes and decodes fixed-width fields.
 
-use console_core_iteration::reject::*;
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{Emptiness, FontData, FontRead, Overlap, Presence, ReadError};
 use console_core_font_types::{
   BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag,
 };
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::ops::Range;
 

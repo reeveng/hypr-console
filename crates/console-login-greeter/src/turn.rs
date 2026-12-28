@@ -68,6 +68,10 @@ pub fn changed(before: &[u8], now: &[u8], drawn: Size<u32>) -> Result<Option<Row
     }
   }
 
+  changed_find_map(before, now, drawn)
+}
+
+fn changed_find_map(before: &[u8], now: &[u8], drawn: Size<u32>) -> Result<Option<Rows>, Never> {
   let Ok(across) = index(drawn.width.within_limits_multiply(PIXEL));
   let pairs = || {
     before
@@ -162,8 +166,8 @@ pub fn rotate(picture: &[u8], panel: Size<u32>) -> Result<Vec<u8>, RowLayoutErro
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   #[test]
   fn a_wide_panel_is_drawn_on_as_it_is() -> Result<(), RowLayoutError> {
@@ -209,7 +213,10 @@ mod tests {
     };
     let Ok(drawn) = drawn_at(panel);
     let Ok(from) = console_core_number_conversion::index(
-      2_u32.within_limits_multiply(5).within_limits_add(1).within_limits_multiply(4),
+      2_u32
+        .within_limits_multiply(5)
+        .within_limits_add(1)
+        .within_limits_multiply(4),
     );
     let mut picture = [0_u8; 60];
 
@@ -365,5 +372,4 @@ mod tests {
 
     Ok(())
   }
-
 }

@@ -102,24 +102,24 @@ const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
   (Asked::Place, |line| {
     let [value] = line.exactly(["EDGE"])?;
 
-      line
-        .validate(word(Operand("EDGE"), value, Placement::from_word))
-        .map(Request::Place)
-    }),
+    line
+      .validate(word(Operand("EDGE"), value, Placement::from_word))
+      .map(Request::Place)
+  }),
   (Asked::Thickness, |line| {
     let [value] = line.exactly(["SIZE"])?;
 
-      line
-        .validate(word(Operand("SIZE"), value, Thickness::from_word))
-        .map(Request::Thickness)
-    }),
+    line
+      .validate(word(Operand("SIZE"), value, Thickness::from_word))
+      .map(Request::Thickness)
+  }),
   (Asked::Battery, |line| {
     let [value] = line.exactly(["STYLE"])?;
 
-      line
-        .validate(word(Operand("STYLE"), value, BatteryDisplay::from_word))
-        .map(Request::Battery)
-    }),
+    line
+      .validate(word(Operand("STYLE"), value, BatteryDisplay::from_word))
+      .map(Request::Battery)
+  }),
   (Asked::Item, |line| {
     let Ok(operands) = line.operands();
     line.validate(widget_request(operands, "ITEM", |operand, name| {
@@ -206,11 +206,10 @@ fn carried(path: &Path, request: Request) -> Result<Vec<String>, BarFault> {
     Request::Place(placement) => place_bar(path, placement),
     Request::Thickness(thickness) => thicken(path, thickness),
     Request::Battery(display) => battery_bar(path, display),
-    Request::Widget(widget, shown) => {
-      change(path, |preferences| {
-        let Ok(()) = set_widget(preferences, &widget, shown);
-      }).and_then(|()| describe(path))
-    }
+    Request::Widget(widget, shown) => change(path, |preferences| {
+      let Ok(()) = set_widget(preferences, &widget, shown);
+    })
+    .and_then(|()| describe(path)),
   }
 }
 

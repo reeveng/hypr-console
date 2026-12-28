@@ -33,16 +33,7 @@ pub fn press(
   heard: SettingsEvent,
   showing: &dyn Showing,
 ) -> Result<(), Never> {
-  let effects = match held.address.send(Event::Custom(heard)) {
-    Ok(effects) => effects,
-    Err(_the_actor_has_gone) => {
-      console_core_logging::warn!(
-        "settings-panel: the panel's own state is missing, so the press did nothing"
-      );
-
-      Vec::new()
-    }
-  };
+  let Ok(effects) = press_effects(held, heard);
 
   for effect in effects {
     match effect {
@@ -80,6 +71,22 @@ pub fn press(
   }
 
   Ok(())
+}
+
+fn press_effects(
+  held: &Navigation,
+  heard: SettingsEvent,
+) -> Result<Vec<Effect<SettingsEffect>>, Never> {
+  Ok(match held.address.send(Event::Custom(heard)) {
+    Ok(effects) => effects,
+    Err(_the_actor_has_gone) => {
+      console_core_logging::warn!(
+        "settings-panel: the panel's own state is missing, so the press did nothing"
+      );
+
+      Vec::new()
+    }
+  })
 }
 
 pub fn went_up(held: &Navigation, showing: &dyn Showing) -> Result<(), Never> {

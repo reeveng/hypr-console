@@ -19,9 +19,9 @@
 //! child that decodes and fits -- and for a Cluster, a Timestamp among its
 //! first children once a CRC-32 or a Void is stepped over.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use console_core_byte_sources::{SourceError, SourceErrorKind};
 
@@ -179,6 +179,10 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       }
     }
 
+    self.peek_to(span, end)
+  }
+
+  fn peek_to(&mut self, span: Span, end: u64) -> Result<&[u8], Error> {
     let Ok(from) = index(span.start.within_limits_subtract(self.start));
     let Ok(to) = index(end.within_limits_subtract(self.start));
 
@@ -204,15 +208,17 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
 
         Ok(held.to_vec())
       }
-      Some(::core::cmp::Ordering::Greater) | None => {
-        let mut read = Vec::new();
-
-        resize_read_buffer(&mut read, wanted)?;
-        self.source.read_at(span.start, &mut read)?;
-
-        Ok(read)
-      }
+      Some(::core::cmp::Ordering::Greater) | None => self.read_wanted(span, wanted),
     }
+  }
+
+  fn read_wanted(&mut self, span: Span, wanted: u64) -> Result<Vec<u8>, Error> {
+    let mut read = Vec::new();
+
+    resize_read_buffer(&mut read, wanted)?;
+    self.source.read_at(span.start, &mut read)?;
+
+    Ok(read)
   }
 
   pub(crate) fn value(&mut self, header: &Header, limit: u64) -> Result<&[u8], Error> {
@@ -233,23 +239,20 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       start: span.start,
       end: span.start.within_limits_add(LONGEST_HEADER),
     })?;
-    let Ok(identified) = read_id(bytes);
-    let (id, id_len) = match identified {
-      Some(identified_2) => identified_2,
-      None => return Ok(None),
-    };
-    let Ok(after_id) = index(id_len);
-    let Ok(sized) = read_size(match bytes.get(after_id..) {
-      Some(rest) => rest,
-      None => &[],
-    });
-    let (size, size_len) = match sized {
-      Some(sized_2) => sized_2,
-      None => return Ok(None),
-    };
-    let header_len = u64::from(id_len.within_limits_add(size_len));
+    Self::header_read_id(span, bytes)
+  }
 
-    Ok(
+  fn header_read_id(span: Span, bytes: &[u8]) -> Result<Option<Header>, Error> {
+    let Ok(identified) = read_id(bytes);
+    Ok(identified.and_then(|(id, id_len)| {
+      let Ok(after_id) = index(id_len);
+      let Ok(sized) = read_size(match bytes.get(after_id..) {
+        Some(rest) => rest,
+        None => &[],
+      });
+      let (size, size_len) = sized?;
+      let header_len = u64::from(id_len.within_limits_add(size_len));
+
       match ::core::cmp::PartialOrd::partial_cmp(
         &(span.start.within_limits_add(header_len)),
         &(span.end),
@@ -261,15 +264,18 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
           size,
           header_len,
         }),
-      },
-    )
+      }
+    }))
   }
 
   pub(crate) fn resync(&mut self, span: Span) -> Result<Option<u64>, Error> {
     let Ok(stride) = index(WINDOW.within_limits_subtract(ID_WIDTH.within_limits_subtract(1)));
 
-    for chunk_at in
-      (span.start..span.end.within_limits_subtract(ID_WIDTH.within_limits_subtract(1))).step_by(stride.max(1))
+    for chunk_at in (span.start
+      ..span
+        .end
+        .within_limits_subtract(ID_WIDTH.within_limits_subtract(1)))
+      .step_by(stride.max(1))
     {
       let peeked = self.peek(Span {
         start: chunk_at,
@@ -337,6 +343,15 @@ impl<'a, S: ByteSource + ?Sized> Window<'a, S> {
       Some(header) => header,
       None => return Ok(Candidate::Implausible),
     };
+    self.plausible_with_header(span, id, header)
+  }
+
+  fn plausible_with_header(
+    &mut self,
+    span: Span,
+    id: u32,
+    header: Header,
+  ) -> Result<Candidate, Error> {
     let Ok(bounds) = header.overruns(span.end);
 
     match (header.id == id, bounds, header.size, id) {

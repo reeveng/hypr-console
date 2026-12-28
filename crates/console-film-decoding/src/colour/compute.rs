@@ -13,9 +13,7 @@ use std::path::Path;
 use console_concurrency::Cores;
 use console_core_never::Never;
 use console_operating_system::compute_map;
-use console_operating_system::program_runtime::compute::{
-  self, Map, MapProgram, Target, Vulkan,
-};
+use console_operating_system::program_runtime::compute::{self, Map, MapProgram, Target, Vulkan};
 
 use super::{
   Bitmap, Colour, Layout, Matrix, Picture, Planes, Sample, Size, Strides, Turn, rows_of, weights,
@@ -143,6 +141,24 @@ fn append_plane<T: Sample>(
   let offset = u32::try_from(input.len()).map_err(|_layout| InvalidPlane)?;
   let Ok(candidate) = rows_of(size, storage.stride);
   let layout = candidate.ok_or(InvalidPlane)?;
+  let (word, shift) = append_word(input, plane, storage, &layout)?;
+
+  match shift {
+    0 => {}
+    _ => {
+      input.push(word);
+    }
+  }
+
+  Ok(offset)
+}
+
+fn append_word<T: Sample>(
+  input: &mut Vec<u32>,
+  plane: &[T],
+  storage: PlaneStorage,
+  layout: &console_core_pixel_buffers::RowLayout,
+) -> io::Result<(u32, u32)> {
   let rows = layout.rows(plane).map_err(|_layout| InvalidPlane)?;
   let mut word = 0;
   let mut shift = 0;
@@ -161,14 +177,7 @@ fn append_plane<T: Sample>(
     }
   }
 
-  match shift {
-    0 => {}
-    _ => {
-      input.push(word);
-    }
-  }
-
-  Ok(offset)
+  Ok((word, shift))
 }
 
 fn calculate<T: Sample>(
@@ -228,27 +237,8 @@ fn packed<T: Sample>(
     strides,
     depth,
   } = *layout;
-  stored
-    .width
-    .checked_mul(stored.height)
-    .ok_or(InvalidPlane)?;
-  chroma
-    .width
-    .checked_mul(chroma.height)
-    .ok_or(InvalidPlane)?;
-  stored.width.checked_mul(chroma.width).ok_or(InvalidPlane)?;
-  stored
-    .height
-    .checked_mul(chroma.height)
-    .ok_or(InvalidPlane)?;
-
-  let Ok(weights) = weights(colour, presentation.original_height);
-  let orientation = match presentation.turn {
-    Turn::Upright => 0,
-    Turn::Quarter => 1,
-    Turn::Half => 2,
-    Turn::ThreeQuarters => 3,
-  };
+  let weights = packed_weights(colour, &presentation, stored, chroma)?;
+  let Ok(orientation) = packed_orientation(&presentation);
   let mut input = vec![
     chroma.width,
     chroma.height,
@@ -276,8 +266,8 @@ fn packed<T: Sample>(
     depth,
   };
   let luma_offset = append_plane(&mut input, luma, stored, luma_storage)?;
-  let blue_offset = append_plane(&mut input, blue, chroma, chroma_storage)?;
-  let red_offset = append_plane(&mut input, red, chroma, chroma_storage)?;
+  let (blue_offset, red_offset) =
+    packed_blue_offset(blue, red, chroma, &mut input, chroma_storage)?;
 
   match input.get_mut(9..12) {
     Some([luma_slot, blue_slot, red_slot]) => {
@@ -289,6 +279,51 @@ fn packed<T: Sample>(
   }
 
   Ok(input)
+}
+
+fn packed_weights(
+  colour: Colour,
+  presentation: &Presentation,
+  stored: Size<u32>,
+  chroma: Size<u32>,
+) -> io::Result<crate::colour::Weights> {
+  stored
+    .width
+    .checked_mul(stored.height)
+    .ok_or(InvalidPlane)?;
+  chroma
+    .width
+    .checked_mul(chroma.height)
+    .ok_or(InvalidPlane)?;
+  stored.width.checked_mul(chroma.width).ok_or(InvalidPlane)?;
+  stored
+    .height
+    .checked_mul(chroma.height)
+    .ok_or(InvalidPlane)?;
+
+  let Ok(weights) = weights(colour, presentation.original_height);
+  Ok(weights)
+}
+
+fn packed_orientation(presentation: &Presentation) -> core::result::Result<u32, Never> {
+  Ok(match presentation.turn {
+    Turn::Upright => 0,
+    Turn::Quarter => 1,
+    Turn::Half => 2,
+    Turn::ThreeQuarters => 3,
+  })
+}
+
+fn packed_blue_offset<T: Sample>(
+  blue: &[T],
+  red: &[T],
+  chroma: Size<u32>,
+  input: &mut Vec<u32>,
+  chroma_storage: PlaneStorage,
+) -> io::Result<(u32, u32)> {
+  let blue_offset = append_plane(input, blue, chroma, chroma_storage)?;
+  let red_offset = append_plane(input, red, chroma, chroma_storage)?;
+  Ok((blue_offset, red_offset))
 }
 
 compute_map! {

@@ -28,241 +28,227 @@ pub(crate) fn decode(
   params: &Dict<'_>,
   image_params: &ImageDecodeParams,
 ) -> core::result::Result<Option<FilterResult<'static>>, console_core_never::Never> {
-  let Ok(param) = params.get::<i32>(K);
-  let k = match param {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => 0,
+  let Ok(k) = params.get::<i32>(K);
+  let Ok(row_count) = params.get::<u32>(ROWS);
+  let Ok(end) = params.get::<PdfBoolean>(END_OF_BLOCK);
+  let Ok(black) = params.get::<PdfBoolean>(BLACK_IS_1);
+  let Ok(alignment) = params.get::<PdfBoolean>(ENCODED_BYTE_ALIGN);
+  let Ok(column_count) = params.get::<u64>(COLUMNS);
+  let Ok(encoding) = fax_encoding(k);
+  let Ok((columns, rows)) = fax_dimensions(column_count, row_count, image_params.height);
+  let Ok((end_of_block, row_alignment)) = row_settings(end, alignment);
+  let settings = DecodeSettings {
+    columns,
+    rows,
+    end_of_block,
+    row_alignment,
+    encoding,
   };
-
-  let Ok(dictionary_rows) = params.get::<u32>(ROWS);
-  let rows = match dictionary_rows {
-    Some(rows) => rows,
-    None => image_params.height,
-  };
-  let Ok(end_of_block) = params.get::<PdfBoolean>(END_OF_BLOCK);
-  let Ok(black_is_one) = params.get::<PdfBoolean>(BLACK_IS_1);
-  let Ok(byte_alignment) = params.get::<PdfBoolean>(ENCODED_BYTE_ALIGN);
-  let polarity = match black_is_one {
+  let polarity = match black {
     Some(PdfBoolean::True) => FaxPolarity::BlackIsOne,
     Some(PdfBoolean::False) | None => FaxPolarity::WhiteIsOne,
   };
 
-  let Ok(dictionary_columns) = params.get::<u64>(COLUMNS);
-  let declared_columns = match dictionary_columns {
-    Some(columns) => columns,
+  let Ok(size) = super::ccitt_size_ok(settings.columns, settings.rows);
+
+  match size {
+    crate::CcittSizeOkAnswer::No => Ok(None),
+    crate::CcittSizeOkAnswer::Yes => decode_samples(data, settings, image_params, polarity),
+  }
+}
+
+fn fax_encoding(k: Option<i32>) -> Result<EncodingMode, Never> {
+  Ok(match k {
+    Some(..0) => EncodingMode::Group4,
+    Some(0) | None => EncodingMode::Group3OneDimensional,
+    Some(1..) => EncodingMode::Group3TwoDimensional,
+  })
+}
+
+fn fax_dimensions(
+  column_count: Option<u64>,
+  row_count: Option<u32>,
+  height: u32,
+) -> Result<(u32, u32), Never> {
+  let declared = match column_count {
+    Some(count) => count,
     None => 1728,
   };
-  let Ok(columns) = console_core_number_conversion::wrapped::<_, u32>(declared_columns);
-  let settings = DecodeSettings {
-    columns,
-    rows,
-    end_of_block: match end_of_block {
-      Some(PdfBoolean::False) => EndOfBlock::NotExpected,
-      Some(PdfBoolean::True) | None => EndOfBlock::Expected,
-    },
-    row_alignment: match byte_alignment {
-      Some(PdfBoolean::True) => RowAlignment::Byte,
-      Some(PdfBoolean::False) | None => RowAlignment::Bit,
-    },
-    encoding: match k.cmp(&0) {
-      core::cmp::Ordering::Less => EncodingMode::Group4,
-      core::cmp::Ordering::Equal => EncodingMode::Group3OneDimensional,
-      core::cmp::Ordering::Greater => EncodingMode::Group3TwoDimensional,
-    },
+  let Ok(columns) = console_core_number_conversion::wrapped::<_, u32>(declared);
+  let rows = match row_count {
+    Some(count) => count,
+    None => height,
   };
+  Ok((columns, rows))
+}
 
-  let Ok(ccitt_size_ok) = super::ccitt_size_ok(settings.columns, settings.rows);
+fn row_settings(
+  end: Option<PdfBoolean>,
+  alignment: Option<PdfBoolean>,
+) -> Result<(EndOfBlock, RowAlignment), Never> {
+  let expected = match end {
+    Some(PdfBoolean::False) => EndOfBlock::NotExpected,
+    Some(PdfBoolean::True) | None => EndOfBlock::Expected,
+  };
+  let aligned = match alignment {
+    Some(PdfBoolean::True) => RowAlignment::Byte,
+    Some(PdfBoolean::False) | None => RowAlignment::Bit,
+  };
+  Ok((expected, aligned))
+}
 
-  match ccitt_size_ok {
-    crate::CcittSizeOkAnswer::No => {
+fn decode_samples(
+  data: &[u8],
+  settings: DecodeSettings,
+  image_params: &ImageDecodeParams,
+  polarity: FaxPolarity,
+) -> Result<Option<FilterResult<'static>>, Never> {
+  let Ok(mut decoder) = FaxDecoder::new(image_params.samples, polarity);
+  let Ok(mut context) = DecoderContext::new(settings);
+  let result = console_core_facsimile_images::decode(data, &mut decoder, &mut context);
+
+  match (result, decoder.decoded_rows) {
+    (Err(error), 0) => {
+      warn!("couldn't decode the first CCITT row {:?}", error);
       return Ok(None);
     }
-    crate::CcittSizeOkAnswer::Yes => {}
+    (Err(error), recovered) => warn!("fax decoding ended after {} rows {:?}", recovered, error),
+    (Ok(_decoded_bits), _) => {}
   }
 
-  let (decoded, bpc) = match image_params.samples {
-    ImageSamples::PaletteIndices => {
-      struct BitPackDecoder {
-        polarity: FaxPolarity,
-        output: Vec<u8>,
-        decoded_rows: u32,
-        buffer: u8,
-        bit_count: u8,
-      }
-
-      impl BitPackDecoder {
-        fn push_bit(
-          &mut self,
-          sample: crate::IsOneAnswer,
-        ) -> core::result::Result<(), console_core_never::Never> {
-          let bit = match sample {
-            crate::IsOneAnswer::Yes => 1,
-            crate::IsOneAnswer::No => 0,
-          };
-          self.buffer = u8::wrapping_shl(self.buffer, 1_u32) | bit;
-
-          {
-            let numeric_amount = 1;
-            let numeric_target = &mut (self.bit_count);
-            *numeric_target = u8::wrapping_add(*numeric_target, numeric_amount);
-          };
-
-          match self.bit_count {
-            8 => {
-              self.output.push(self.buffer);
-              self.buffer = 0;
-              self.bit_count = 0;
-            }
-            _ => {}
-          }
-
-          Ok(())
-        }
-
-        fn flush(&mut self) -> core::result::Result<(), console_core_never::Never> {
-          match ::core::cmp::PartialOrd::partial_cmp(&(self.bit_count), &(0)) {
-            Some(::core::cmp::Ordering::Greater) => {
-              let padded = u8::wrapping_shl(self.buffer, {
-                let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
-                  u8::wrapping_sub(8, self.bit_count),
-                );
-                numeric_value
-              });
-              self.output.push(padded);
-              self.buffer = 0;
-              self.bit_count = 0;
-            }
-            Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-          }
-
-          Ok(())
-        }
-      }
-
-      impl Decoder for BitPackDecoder {
-        fn push_pixel(&mut self, color: Color) -> Result<(), Never> {
-          let Ok(sample) = is_one(color, &self.polarity);
-          let Ok(()) = self.push_bit(sample);
-          Ok(())
-        }
-
-        fn push_pixel_chunk(&mut self, color: Color, chunk_count: u32) -> Result<(), Never> {
-          let Ok(byte) = sample_byte(color, &self.polarity);
-          self.output.extend(iter::repeat_n(byte, {
-            let Ok(numeric_value) = console_core_number_conversion::wrapped_index(chunk_count);
-            numeric_value
-          }));
-          Ok(())
-        }
-
-        fn next_line(&mut self) -> Result<(), Never> {
-          {
-            let numeric_amount = 1;
-            let numeric_target = &mut (self.decoded_rows);
-            *numeric_target = u32::wrapping_add(*numeric_target, numeric_amount);
-          };
-
-          let Ok(()) = self.flush();
-          Ok(())
-        }
-      }
-
-      let mut decoder = BitPackDecoder {
-        polarity,
-        output: Vec::new(),
-        decoded_rows: 0,
-        buffer: 0,
-        bit_count: 0,
-      };
-      let Ok(mut context) = DecoderContext::new(settings);
-      let result = console_core_facsimile_images::decode(data, &mut decoder, &mut context);
-
-      match (result, decoder.decoded_rows) {
-        (Err(error), 0) => {
-          warn!("couldn't decode the first CCITT row {:?}", error);
-          return Ok(None);
-        }
-        (Err(error), recovered_rows) => warn!(
-          "fax decoding ended after {} rows {:?}",
-          recovered_rows, error
-        ),
-        (Ok(_decoded_bits), _) => {}
-      }
-
-      (decoder.output, 1)
-    }
-    ImageSamples::Direct => {
-      struct Luma8Decoder {
-        polarity: FaxPolarity,
-        output: Vec<u8>,
-        decoded_rows: u32,
-      }
-
-      impl Decoder for Luma8Decoder {
-        fn push_pixel(&mut self, color: Color) -> Result<(), Never> {
-          let Ok(byte) = sample_byte(color, &self.polarity);
-          self.output.push(byte);
-          Ok(())
-        }
-
-        fn push_pixel_chunk(&mut self, color: Color, chunk_count: u32) -> Result<(), Never> {
-          let Ok(byte) = sample_byte(color, &self.polarity);
-          self.output.extend(iter::repeat_n(
-            byte,
-            ({
-              let Ok(numeric_value) = console_core_number_conversion::wrapped_index(chunk_count);
-              numeric_value
-            })
-            .wrapping_mul(8),
-          ));
-          Ok(())
-        }
-
-        fn next_line(&mut self) -> Result<(), Never> {
-          {
-            let numeric_amount = 1;
-            let numeric_target = &mut (self.decoded_rows);
-            *numeric_target = u32::wrapping_add(*numeric_target, numeric_amount);
-          };
-
-          Ok(())
-        }
-      }
-
-      let mut decoder = Luma8Decoder {
-        polarity,
-        output: Vec::new(),
-        decoded_rows: 0,
-      };
-      let Ok(mut context) = DecoderContext::new(settings);
-      let result = console_core_facsimile_images::decode(data, &mut decoder, &mut context);
-
-      match (result, decoder.decoded_rows) {
-        (Err(error), 0) => {
-          warn!("couldn't decode the first CCITT row {:?}", error);
-          return Ok(None);
-        }
-        (Err(error), recovered_rows) => warn!(
-          "fax decoding ended after {} rows {:?}",
-          recovered_rows, error
-        ),
-        (Ok(_decoded_bits), _) => {}
-      }
-
-      (decoder.output, 8)
-    }
+  let bits_per_component = match decoder.samples {
+    FaxSamples::Packed { .. } => 1,
+    FaxSamples::Luma => 8,
   };
-
   Ok(Some(FilterResult {
-    data: Cow::Owned(decoded),
+    data: Cow::Owned(decoder.output),
     image_data: Some(ImageData {
       alpha: None,
       color_space: Some(ImageColorSpace::Gray),
-      bits_per_component: bpc,
+      bits_per_component,
       width: settings.columns,
       height: image_params.height,
     }),
   }))
+}
+
+enum FaxSamples {
+  Packed { buffer: u8, bit_count: u8 },
+  Luma,
+}
+
+struct FaxDecoder {
+  samples: FaxSamples,
+  polarity: FaxPolarity,
+  output: Vec<u8>,
+  decoded_rows: u32,
+}
+
+impl FaxDecoder {
+  fn new(format: ImageSamples, polarity: FaxPolarity) -> Result<Self, Never> {
+    let samples = match format {
+      ImageSamples::PaletteIndices => FaxSamples::Packed {
+        buffer: 0,
+        bit_count: 0,
+      },
+      ImageSamples::Direct => FaxSamples::Luma,
+    };
+
+    Ok(Self {
+      samples,
+      polarity,
+      output: Vec::new(),
+      decoded_rows: 0,
+    })
+  }
+}
+
+impl Decoder for FaxDecoder {
+  fn push_pixel(&mut self, color: Color) -> Result<(), Never> {
+    let Ok(byte) = sample_byte(color, &self.polarity);
+
+    match &mut self.samples {
+      FaxSamples::Luma => self.output.push(byte),
+      FaxSamples::Packed { buffer, bit_count } => {
+        *buffer = buffer.wrapping_shl(1) | (byte & 1);
+        *bit_count = bit_count.wrapping_add(1);
+        match *bit_count {
+          8 => {
+            self.output.push(*buffer);
+            *buffer = 0;
+            *bit_count = 0;
+          }
+          _ => {}
+        }
+      }
+    }
+
+    Ok(())
+  }
+
+  fn push_pixel_chunk(&mut self, color: Color, chunk_count: u32) -> Result<(), Never> {
+    let Ok(byte) = sample_byte(color, &self.polarity);
+    let chunks = u64::from(chunk_count);
+    let bytes = match self.samples {
+      FaxSamples::Luma => chunks.wrapping_mul(8),
+      FaxSamples::Packed { .. } => chunks,
+    };
+    let Ok(count) = console_core_number_conversion::wrapped_index(bytes);
+    self.output.extend(iter::repeat_n(byte, count));
+    Ok(())
+  }
+
+  fn next_line(&mut self) -> Result<(), Never> {
+    self.decoded_rows = self.decoded_rows.wrapping_add(1);
+
+    match &mut self.samples {
+      FaxSamples::Luma | FaxSamples::Packed { bit_count: 0, .. } => {}
+      FaxSamples::Packed { buffer, bit_count } => {
+        let padding = 8_u32.wrapping_sub(u32::from(*bit_count));
+        self.output.push(buffer.wrapping_shl(padding));
+        *buffer = 0;
+        *bit_count = 0;
+      }
+    }
+
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn packed_rows_preserve_full_chunks_and_pad_only_partial_bytes() {
+    let Ok(mut decoder) = FaxDecoder::new(ImageSamples::PaletteIndices, FaxPolarity::BlackIsOne);
+    let Ok(()) = decoder.push_pixel_chunk(Color::Black, 2);
+    let Ok(()) = decoder.next_line();
+
+    for color in [Color::Black, Color::White, Color::Black] {
+      let Ok(()) = decoder.push_pixel(color);
+    }
+
+    let Ok(()) = decoder.next_line();
+
+    for _pixel in 0..8 {
+      let Ok(()) = decoder.push_pixel(Color::White);
+    }
+
+    let Ok(()) = decoder.next_line();
+    assert_eq!(decoder.output, [0xff, 0xff, 0xa0, 0]);
+    assert_eq!(decoder.decoded_rows, 3);
+  }
+
+  #[test]
+  fn luma_chunks_emit_eight_samples_per_byte_with_the_requested_polarity() {
+    let Ok(mut decoder) = FaxDecoder::new(ImageSamples::Direct, FaxPolarity::WhiteIsOne);
+    let Ok(()) = decoder.push_pixel_chunk(Color::Black, 1);
+    let Ok(()) = decoder.push_pixel(Color::White);
+    let Ok(()) = decoder.next_line();
+    assert_eq!(decoder.output, [0, 0, 0, 0, 0, 0, 0, 0, 0xff]);
+    assert_eq!(decoder.decoded_rows, 1);
+  }
 }
 
 fn is_one(

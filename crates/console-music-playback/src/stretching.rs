@@ -289,8 +289,8 @@ fn rising(half: u32) -> Result<Vec<f32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   const RATE: u32 = 8_000;
 
@@ -308,7 +308,8 @@ mod tests {
     let rising = samples
       .iter()
       .zip(samples.iter().skip(1))
-      .reject(|(before, after)| !(**before < 0.0) || !(**after >= 0.0));
+      .reject(|(before, _)| !(**before < 0.0))
+      .reject(|(_, after)| !(**after >= 0.0));
     let Ok(count) = fitted::<_, u32>(rising.count());
 
     Ok(count)

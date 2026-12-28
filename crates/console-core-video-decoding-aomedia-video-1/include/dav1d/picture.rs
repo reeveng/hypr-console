@@ -1,8 +1,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(not(feature = "c-ffi"))]
 use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use std::cell::Cell;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1434,7 +1434,7 @@ the reservation or read the thread policy at this call site."###]
     let Ok(end) = console_core_number_conversion::fixed_index(range.end);
 
     match (
-      start == 0 && end == total,
+      (&start, &end) == (&0, &total),
       matches!(self.guard_mode(), Ok(PictureGuardMode::SeparateRows)),
     ) {
       (false, true) => {}
@@ -1442,15 +1442,11 @@ the reservation or read the thread policy at this call site."###]
     }
 
     let Ok(pixel_size) = console_core_number_conversion::fixed_index(mem::size_of::<BD::Pixel>());
-    let Ok(stride) =
-      ::console_core_number_conversion::fixed_offset(match self.pixel_stride::<BD>() {
-        ::core::result::Result::Ok(stride) => stride,
-      });
-    let Ok(pixel_stride) = console_core_number_conversion::fixed_offset(
-      match ::console_core_number_conversion::wrapped_offset(stride) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    );
+    let Ok(stride) = self.fixed_pixel_stride::<BD>();
+    let Ok(pixel_stride) = console_core_number_conversion::fixed_offset({
+      let Ok(native_position) = ::console_core_number_conversion::wrapped_offset(stride);
+      native_position
+    });
     let row_bytes = pixel_stride.unsigned_abs().wrapping_mul(pixel_size);
     let bytes = end.within_limits_subtract(start).wrapping_mul(pixel_size);
     let loc = core::panic::Location::caller();
@@ -1938,10 +1934,7 @@ from the picture, because the compact buffer has its own stride."###]
     extent: Size<u64>,
   ) -> Result<PictureBlockHull, RowLayoutError> {
     let Ok(origin) = console_core_number_conversion::fixed_index(self.offset);
-    let Ok(pixel_stride) =
-      console_core_number_conversion::fixed_offset(match self.data.pixel_stride::<BD>() {
-        Ok(samples) => samples,
-      });
+    let Ok(pixel_stride) = self.data.fixed_pixel_stride::<BD>();
 
     match (extent.width, extent.height) {
       (0, _) | (_, 0) => {
@@ -3523,11 +3516,10 @@ fn describe_picture_planes(
   };
   let [y, u, v] = data.map(|pointer| pointer.map(NonNull::cast));
 
-  let missing_chroma = picture.p.layout != Rav1dPixelLayout::I400 && (u.is_none() || v.is_none());
-
-  (!(y.is_none() || missing_chroma))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  match (picture.p.layout, &y, &u, &v) {
+    (Rav1dPixelLayout::I400, Some(_), ..) | (_, Some(_), Some(_), Some(_)) => {}
+    _ => return Err(EINVAL),
+  }
 
   Ok([
     CPlane {
@@ -3599,16 +3591,7 @@ impl Rav1dPicAllocator {
         // SAFETY: The initialized picture has empty allocation fields and a live callback cookie.
         let status = unsafe { (self.alloc_picture_callback)(&mut pic_c, self.cookie) };
 
-        match Rav1dResult::try_from(status) {
-          Ok(result) => result,
-          Err(unrecognized) => {
-            console_core_logging::warn!(
-              "AV1 picture allocator returned status {}",
-              unrecognized.0
-            );
-            Err(Rav1dError::EGeneric)
-          }
-        }
+        Self::alloc_picture_data_egeneric(status)
       }
     };
     let data = pic_c.data;
@@ -3655,6 +3638,16 @@ impl Rav1dPicAllocator {
       allocator: self.clone(),
     }));
     Ok(picture)
+  }
+
+  fn alloc_picture_data_egeneric(status: Dav1dResult) -> Result<(), Rav1dError> {
+    match Rav1dResult::try_from(status) {
+      Ok(result) => result,
+      Err(unrecognized) => {
+        console_core_logging::warn!("AV1 picture allocator returned status {}", unrecognized.0);
+        Err(Rav1dError::EGeneric)
+      }
+    }
   }
 
   pub fn dealloc_picture_data(
@@ -4103,7 +4096,13 @@ mod row_guard_policy_tests {
         let stdout = core::str::from_utf8(&out.stdout);
         let stderr = core::str::from_utf8(&out.stderr);
         assert!(
-          matches!(stdout, Ok(output) if output.contains(marker)) && out.status.success(),
+          matches!(
+            (
+              stdout.is_ok_and(|output| output.contains(marker)),
+              out.status.success()
+            ),
+            (true, true)
+          ),
           "child did not finish fixture {name} successfully. status={:?}\nstdout={stdout:?}\nstderr={stderr:?}",
           out.status,
         );
@@ -4563,7 +4562,7 @@ mod row_guard_policy_tests {
         max_frame_delay: 1,
         ..Default::default()
       },
-      &console_concurrency::HostWorkers,
+      &console_concurrency::HostWorkers::default(),
     )
     .map_err(|fault| FixtureError::Decode(fault.decompose().0))?;
     let single_threaded = LocalThreads::run(threads::spawn(std::thread::Builder::new(), || {

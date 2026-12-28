@@ -1566,13 +1566,9 @@ mod tests {
     let Ok(notch) = Output::relative(RelativeAxisCode::REL_HWHEEL.0, 1);
     let notches = match turned.first() {
       Some(Effect::Frame(notches)) => notches.as_slice(),
-      Some(
-        Effect::Run(_)
-        | Effect::Dispatch(_)
-        | Effect::Tell(_)
-        | Effect::Input(_),
-      )
-      | None => &[],
+      Some(Effect::Run(_) | Effect::Dispatch(_) | Effect::Tell(_) | Effect::Input(_)) | None => {
+        &[]
+      }
     };
 
     assert!(

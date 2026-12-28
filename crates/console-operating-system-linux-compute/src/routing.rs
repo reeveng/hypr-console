@@ -234,37 +234,53 @@ impl History {
 
   fn usable(&self, backend: Backend) -> Result<Eligibility, Never> {
     let Ok(samples) = self.samples.get(backend);
-    Ok(Eligibility::from(
-      !samples.mismatch && self.turns >= samples.retry.due,
-    ))
+    Ok(match Eligibility::from(!samples.mismatch) {
+      Eligibility::Ready => Eligibility::from(self.turns >= samples.retry.due),
+      Eligibility::Deferred => Eligibility::Deferred,
+    })
   }
 
   fn available(&self, policy: RoutingPolicy, device: Device) -> Result<Available, Never> {
     let Ok(cpu) = self.usable(Backend::Cpu);
     let Ok(serial_average) = self.average(Backend::SerialCpu);
-    let multicore = matches!(cpu, Eligibility::Ready)
-      && serial_average.is_some_and(|elapsed| elapsed >= policy.min_parallel_time);
+    let multicore = match cpu {
+      Eligibility::Ready => Eligibility::from(
+        serial_average.is_some_and(|elapsed| elapsed >= policy.min_parallel_time),
+      ),
+      Eligibility::Deferred => Eligibility::Deferred,
+    };
     let mut available = Available {
-      cpu: Eligibility::from(multicore),
+      cpu: multicore,
       vulkan: Eligibility::Deferred,
     };
 
     match device {
       Device::CpuOnly => {}
       Device::Vulkan => {
-        let Ok(usable) = self.usable(Backend::Vulkan);
-        let Ok(best_cpu) = self.preferred(available);
-        let Ok(cpu_average) = self.average(Backend::Cpu);
-        let Ok(best_average) = self.average(best_cpu);
-        available.vulkan = Eligibility::from(
-          matches!(usable, Eligibility::Ready)
-            && (!multicore || cpu_average.is_some())
-            && best_average.is_some_and(|elapsed| elapsed >= policy.min_cpu_time),
-        );
+        let Ok(vulkan) = self.vulkan_eligibility(available, policy);
+        available.vulkan = vulkan;
       }
     }
 
     Ok(available)
+  }
+
+  fn vulkan_eligibility(
+    &self,
+    available: Available,
+    policy: RoutingPolicy,
+  ) -> Result<Eligibility, Never> {
+    let Ok(usable) = self.usable(Backend::Vulkan);
+    let Ok(best_cpu) = self.preferred(available);
+    let Ok(cpu_average) = self.average(Backend::Cpu);
+    let Ok(best_average) = self.average(best_cpu);
+
+    Ok(match (usable, available.cpu, cpu_average) {
+      (Eligibility::Deferred, _, _) | (_, Eligibility::Ready, None) => Eligibility::Deferred,
+      (Eligibility::Ready, Eligibility::Deferred, _) | (Eligibility::Ready, _, Some(_)) => {
+        Eligibility::from(best_average.is_some_and(|elapsed| elapsed >= policy.min_cpu_time))
+      }
+    })
   }
 
   fn preferred(&self, available: Available) -> Result<Backend, Never> {
@@ -278,24 +294,34 @@ impl History {
         Eligibility::Ready => {}
       }
 
-      let Ok(winner_average) = self.average(winner);
-      let Ok(candidate_average) = self.average(candidate);
-
-      match (winner_average, candidate_average) {
-        (Some(baseline), Some(elapsed)) => {
-          let measured = elapsed.as_nanos().wrapping_mul(10);
-          let threshold = baseline.as_nanos().wrapping_mul(9);
-
-          match measured.cmp(&threshold) {
-            Ordering::Less => winner = candidate,
-            Ordering::Equal | Ordering::Greater => {}
-          }
-        }
-        (None, _) | (_, None) => {}
-      }
+      let Ok(()) = self.preferred_for_candidate(&mut winner, candidate);
     }
 
     Ok(winner)
+  }
+
+  fn preferred_for_candidate(
+    &self,
+    winner: &mut Backend,
+    candidate: Backend,
+  ) -> Result<(), Never> {
+    let Ok(winner_average) = self.average(*winner);
+    let Ok(candidate_average) = self.average(candidate);
+
+    match (winner_average, candidate_average) {
+      (Some(baseline), Some(elapsed)) => {
+        let measured = elapsed.as_nanos().wrapping_mul(10);
+        let threshold = baseline.as_nanos().wrapping_mul(9);
+
+        match measured.cmp(&threshold) {
+          Ordering::Less => *winner = candidate,
+          Ordering::Equal | Ordering::Greater => {}
+        }
+      }
+      (None, _) | (_, None) => {}
+    }
+
+    Ok(())
   }
 
   fn choose(&self, available: Available, preferred: Backend) -> Result<Backend, Never> {
@@ -393,11 +419,7 @@ impl<'a> Router<'a> {
     clock: &impl MonotonicClock<Instant = Instant>,
   ) -> io::Result<Routed<T>> {
     let id = self.start()?;
-    let intent = match (compare.as_ref(), self.gpu) {
-      (Some(_), _) => Intent::Verify,
-      (None, Some(_)) => Intent::Automatic(Device::Vulkan),
-      (None, None) => Intent::Automatic(Device::CpuOnly),
-    };
+    let Ok(intent) = self.drive_intent(&compare);
     let start = Start {
       id,
       policy: self.policy,
@@ -466,6 +488,17 @@ impl<'a> Router<'a> {
     };
     *saved = turn.state;
     outcome
+  }
+
+  fn drive_intent<T>(
+    &mut self,
+    compare: &Option<&mut Comparison<'_, T>>,
+  ) -> core::result::Result<Intent, Never> {
+    Ok(match (compare.as_ref(), self.gpu) {
+      (Some(_), _) => Intent::Verify,
+      (None, Some(_)) => Intent::Automatic(Device::Vulkan),
+      (None, None) => Intent::Automatic(Device::CpuOnly),
+    })
   }
 
   fn start(&mut self) -> io::Result<ComputeId> {
@@ -590,6 +623,11 @@ mod tests {
       max_probe_interval: cap,
       ..RoutingPolicy::default()
     };
+    check_policy(policy)
+  }
+
+  #[cfg(test)]
+  fn check_policy(policy: RoutingPolicy) -> io::Result<()> {
     let mut state = Profile::default();
     let elapsed = BackendValues {
       serial: Duration::from_millis(20),
@@ -738,6 +776,11 @@ mod tests {
     })?;
     assert_eq!(third.id, ComputeId(3));
     let Ok(recorded) = router.history(WORK);
+    check_recorded(recorded)
+  }
+
+  #[cfg(test)]
+  fn check_recorded(recorded: Option<&History>) -> io::Result<()> {
     let history = recorded.ok_or_else(|| io::Error::other("missing timed routes"))?;
     let Ok(serial) = history.recent(Backend::SerialCpu);
     let Ok(vulkan) = history.recent(Backend::Vulkan);

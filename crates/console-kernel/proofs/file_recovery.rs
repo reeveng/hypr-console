@@ -215,7 +215,8 @@ fn a_deleted_file_id_stays_retired_after_recovery_and_name_reuse() {
   match recovered.create(removed.name, kani::any()) {
     Some((new, id)) => {
       assert_eq!(id, old.next);
-      assert!(id.0 > removed.id.0 && id.0 > second.unwrap().id.0);
+      assert!(id.0 > removed.id.0);
+      assert!(id.0 > second.unwrap().id.0);
       assert_eq!(new.files[1], second);
       assert!(new.change(removed.id, Change::Delete).is_none());
       media.begin();

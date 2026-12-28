@@ -97,7 +97,9 @@ fn name_setting(line: &CommandLine<MachineSetting>) -> Result<Setting, Validatio
 
 fn main() -> ExitCode {
   let Ok(code) =
-    console_application_settings::command::run(std::env::args(), &COMMAND, setting, |asked| apply(&asked));
+    console_application_settings::command::run(std::env::args(), &COMMAND, setting, |asked| {
+      apply(&asked)
+    });
 
   code
 }
@@ -118,30 +120,17 @@ enum CommandFailure {
   InvalidText(&'static str, std::string::FromUtf8Error),
 }
 
-#[derive(Debug)]
-enum Unset {
-  Command(CommandFailure),
-  Read(String, String),
-  NotSupported(String),
-  NoSuchZone(String),
-  NotAName(String),
-  Writing(console_core_atomic_writes::Unwritten),
-}
-
-impl std::fmt::Display for Unset {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unset::Command(fault) => fault.fmt(to),
-      Unset::Read(at, fault) => write!(to, "{at} will not be read: {fault}"),
-      Unset::NotSupported(line) => write!(to, "{line} is not a language {SUPPORTED} names"),
-      Unset::NoSuchZone(zone) => write!(to, "{zone} is not a zone this machine has heard of"),
-      Unset::NotAName(name) => write!(
-        to,
-        "{name} is not a name a network can look up: letters, digits and hyphens, not \
-                 starting or ending with one"
-      ),
-      Unset::Writing(fault) => fault.fmt(to),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Unset {
+    Command(fault: CommandFailure) => fault,
+    Read(at: String, fault: String) => "{at} will not be read: {fault}",
+    NotSupported(line: String) => "{line} is not a language {SUPPORTED} names",
+    NoSuchZone(zone: String) => "{zone} is not a zone this machine has heard of",
+    NotAName(name: String) =>
+      "{name} is not a name a network can look up: letters, digits and hyphens, not \
+                 starting or ending with one",
+    Writing(fault: console_core_atomic_writes::Unwritten) => fault,
   }
 }
 

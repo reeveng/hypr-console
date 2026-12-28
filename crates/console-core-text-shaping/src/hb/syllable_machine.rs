@@ -18,15 +18,7 @@ pub(super) struct Step {
 
 impl Transitions {
   pub fn step(&self, state: u8, transition: Option<u16>) -> Result<Step, ReadError> {
-    let index = match transition {
-      Some(index) => index,
-      None => {
-        let final_transition = self.finish.font_record(state)?;
-        final_transition
-          .checked_sub(1)
-          .ok_or(ReadError::OutOfBounds)?
-      }
-    };
+    let index = self.step_transition(state, transition)?;
     let target = ::core::result::Result::<&_, _>::copied(self.targets.font_record(index))?;
     let action = self.actions.font_record(index)?;
     let start = self.starts.font_record(state)?;
@@ -36,6 +28,18 @@ impl Transitions {
       action: *action,
       start: *start,
       reset: *reset,
+    })
+  }
+
+  fn step_transition(&self, state: u8, transition: Option<u16>) -> Result<u16, ReadError> {
+    Ok(match transition {
+      Some(index) => index,
+      None => {
+        let final_transition = self.finish.font_record(state)?;
+        final_transition
+          .checked_sub(1)
+          .ok_or(ReadError::OutOfBounds)?
+      }
     })
   }
 }

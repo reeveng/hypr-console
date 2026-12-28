@@ -395,13 +395,15 @@ fn owned_shaper(
   source: OwnedFaceData,
   index: u32,
 ) -> Result<Option<OwnedFace>, console_core_never::Never> {
-  Ok(match OwnedFace::try_new(source, move |owner| build_owned_shaper(owner, index)) {
-    Ok(dep) => Some(dep),
-    Err(fault) => {
-      console_core_logging::debug!("Font metadata unavailable: {fault:?}");
-      None
-    }
-  })
+  Ok(
+    match OwnedFace::try_new(source, move |owner| build_owned_shaper(owner, index)) {
+      Ok(dep) => Some(dep),
+      Err(fault) => {
+        console_core_logging::debug!("Font metadata unavailable: {fault:?}");
+        None
+      }
+    },
+  )
 }
 
 fn build_owned_shaper(owner: &OwnedFaceData, index: u32) -> Result<Shaper<'_>, ReadError> {

@@ -2,6 +2,11 @@
 
 use super::*;
 
+fn event_id() -> EventId {
+  let Ok(id) = EventId::from_bits(kani::any());
+  id
+}
+
 fn queue_with<T: Copy>(before: [Option<T>; 2], seed: T) -> Queue<T, 2> {
   let mut queue = Queue::EMPTY;
   if kani::any() {
@@ -140,7 +145,7 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
   };
   let value: u32 = kani::any();
   let Ok(packet) = Envelope::from_context(
-    EventId(kani::any()),
+    event_id(),
     sending,
     Completion {
       correlation: claimed,
@@ -149,7 +154,7 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
   );
   let Ok(result) = slot.complete(packet);
 
-  if matching == claimed && sending == source {
+  if (&matching, &sending) == (&claimed, &source) {
     assert_eq!(
       result,
       Settlement::Complete {
@@ -158,7 +163,7 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
       }
     );
     let Ok(duplicate) = Envelope::from_context(
-      EventId(kani::any()),
+      event_id(),
       source,
       Completion {
         correlation: matching,
@@ -180,7 +185,7 @@ fn a_completion_settles_only_its_matching_slot_and_refunds_exactly_once() {
       }
     );
   }
-  kani::cover!(matching == claimed && sending == source);
+  kani::cover!((&matching, &sending) == (&claimed, &source));
 }
 
 #[kani::proof]
@@ -229,7 +234,7 @@ fn interleaved_completions_and_cancellations_refund_only_the_live_reservation() 
           _ => (Source::Kernel, current),
         };
         let Ok(packet) = Envelope::from_context(
-          EventId(kani::any()),
+          event_id(),
           source,
           Completion {
             correlation,
@@ -320,7 +325,7 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
     Ok(new) => {
       assert!(new.generation.0 > old.generation.0);
       let Ok(late) = Envelope::from_context(
-        EventId(kani::any()),
+        event_id(),
         replies_from,
         Completion {
           correlation: old,
@@ -330,7 +335,7 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
       let Ok(after) = slot.complete(late);
       assert_eq!(after, Settlement::Ignored);
       let Ok(correct) = Envelope::from_context(
-        EventId(kani::any()),
+        event_id(),
         replies_from,
         Completion {
           correlation: new,
@@ -355,7 +360,7 @@ fn cancellation_and_reuse_reject_old_completions_and_generation_never_wraps() {
 }
 
 fn input() -> InputEvent {
-  let id = EventId(kani::any());
+  let id = Sequence(kani::any());
   let input = if kani::any() {
     Input::Position {
       device: DeviceId(kani::any()),
@@ -447,5 +452,8 @@ fn overload_preserves_edges_and_only_replaces_a_newer_snapshot_for_the_same_devi
   }
   assert_eq!(empty, None);
   kani::cover!(replaced && occupied == 2);
-  kani::cover!(matches!(incoming.input, Input::Key { .. }) && occupied == 2);
+  kani::cover!(matches!(
+    (&incoming.input, occupied),
+    (Input::Key { .. }, 2)
+  ));
 }

@@ -93,8 +93,11 @@ impl<A: Copy + PartialEq> Components<A> {
 
   fn button(&mut self, area: Area, link: Link<'_, A>, kind: Button) -> Result<(), Never> {
     let colors = self.colors;
-    let active = self.canvas.interaction.focus == Some(link.action)
-      || self.canvas.interaction.hover == Some(link.action);
+    let active = [
+      &self.canvas.interaction.focus,
+      &self.canvas.interaction.hover,
+    ]
+    .contains(&&Some(link.action));
     let (fill, ink) = match (kind, active) {
       (Button::Primary, _) => (colors.pink, colors.night),
       (Button::Normal, _) => (colors.panel, colors.text),

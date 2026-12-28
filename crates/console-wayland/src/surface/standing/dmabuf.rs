@@ -220,13 +220,33 @@ impl Surface {
     }
 
     let Ok(candidate) = PreparedFrame::prepare(frame);
+    self.present_dma_buf_with_candidate(part, &manager, &parent, candidate)
+  }
+
+  fn present_dma_buf_with_candidate(
+    &mut self,
+    part: Part,
+    manager: &wayland_client::protocol::wl_subcompositor::WlSubcompositor,
+    parent: &wayland_client::protocol::wl_surface::WlSurface,
+    candidate: Option<PreparedFrame<'_>>,
+  ) -> Result<Visible, SurfaceError> {
     let prepared = match candidate {
       Some(verified) => verified,
       None => return Ok(Visible::NotYet),
     };
+    self.present_dma_buf_with_prepared(part, manager, parent, &prepared)
+  }
+
+  fn present_dma_buf_with_prepared(
+    &mut self,
+    part: Part,
+    manager: &wayland_client::protocol::wl_subcompositor::WlSubcompositor,
+    parent: &wayland_client::protocol::wl_surface::WlSurface,
+    prepared: &PreparedFrame<'_>,
+  ) -> Result<Visible, SurfaceError> {
     let hand = self.queue.handle();
     let Ok(painting) = start_painting(self.bound.timing.as_ref());
-    let offered = self.import_frame(&hand, &prepared)?;
+    let offered = self.import_frame(&hand, prepared)?;
     let buffer = match offered {
       Some(buffer) => buffer,
       None => return Ok(Visible::NotYet),
@@ -235,9 +255,9 @@ impl Surface {
     let layer = self.bound.region.get_or_insert_with(|| {
       let Ok(layer) = RegionLayer::create(
         &self.bound.compositor,
-        &manager,
+        manager,
         &self.bound.viewporter,
-        &parent,
+        parent,
         &hand,
       );
       layer
@@ -259,7 +279,7 @@ impl Surface {
       region: Some(&child),
     });
     child.commit();
-    let Ok(()) = position.commit(&parent);
+    let Ok(()) = position.commit(parent);
 
     let _sent = self.flush()?;
     Ok(Visible::Yes)

@@ -4,8 +4,8 @@
 //! (`layer_num`, resolution, component, precinct) in a specific order that
 //! determines in which order the data appears in the codestream.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 use super::tile::{ComponentTile, ResolutionTile, Tile};
 use console_core_number_conversion::{index, wrapped};
@@ -172,7 +172,12 @@ fn position_progression_common<'a>(
   let Ok(component_tiles) = input.tile.component_tiles();
 
   let Ok(min_component) = index(input.components.start);
-  let Ok(component_count) = index(input.components.end.within_limits_subtract(input.components.start));
+  let Ok(component_count) = index(
+    input
+      .components
+      .end
+      .within_limits_subtract(input.components.start),
+  );
   let Ok(min_resolution) = index(input.resolutions.start);
   let Ok(resolution_count) = index(
     input
@@ -202,11 +207,13 @@ fn position_progression_common<'a>(
         .map(|d| PrecinctStore {
           precinct_y: d.r_y,
           precinct_x: d.r_x,
-          component_idx: (match wrapped::<_, u8>(component_idx) {
-            Ok(converted) => converted,
+          component_idx: ({
+            let Ok(converted) = wrapped::<_, u8>(component_idx);
+            converted
           }),
-          resolution: (match wrapped::<_, u8>(resolution) {
-            Ok(converted) => converted,
+          resolution: ({
+            let Ok(converted) = wrapped::<_, u8>(resolution);
+            converted
           }),
           precinct_idx: d.idx,
         }),

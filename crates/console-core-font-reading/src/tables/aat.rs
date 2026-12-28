@@ -83,24 +83,29 @@ impl<T: LookupValue> FixedSize for LookupSegment2<T> {
     .wrapping_add(T::RAW_BYTE_LEN);
 }
 
+fn segment_for<Segment>(
+  segments: &[Segment],
+  index: u16,
+  first_glyph: fn(&Segment) -> Result<u16, Never>,
+) -> Result<&Segment, ReadError> {
+  let Ok(position) = console_core_number_conversion::fixed_index(
+    match segments.binary_search_by(|segment| {
+      let Ok(first) = first_glyph(segment);
+
+      first.cmp(&index)
+    }) {
+      Ok(position) => position,
+      Err(insertion) => insertion.within_limits_subtract(1),
+    },
+  );
+  let Ok(native) = console_core_number_conversion::index(position);
+  segments.get(native).ok_or(ReadError::OutOfBounds)
+}
+
 impl Lookup2<'_> {
   pub fn value<T: LookupValue>(&self, index: u16) -> Result<T, ReadError> {
     let segments = self.segments::<T>()?;
-    let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
-      match segments.binary_search_by(|segment| {
-        let Ok(value_3) = segment.first_glyph.get();
-
-        value_3.cmp(&index)
-      }) {
-        Ok(ix) => ix,
-        Err(ix) => ix.within_limits_subtract(1),
-      },
-    );
-    let segment = segments
-      .get(match ::console_core_number_conversion::index(ix) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      })
-      .ok_or(ReadError::OutOfBounds)?;
+    let segment = segment_for(segments, index, |entry| entry.first_glyph.get())?;
     let Ok(value_42) = segment.first_glyph.get();
     let Ok(value_43) = segment.last_glyph.get();
 
@@ -134,21 +139,7 @@ impl Lookup2<'_> {
 impl Lookup4<'_> {
   pub fn value<T: LookupValue>(&self, index: u16) -> Result<T, ReadError> {
     let Ok(segments) = self.segments();
-    let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
-      match segments.binary_search_by(|segment| {
-        let Ok(value_7) = segment.first_glyph.get();
-
-        value_7.cmp(&index)
-      }) {
-        Ok(ix) => ix,
-        Err(ix) => ix.within_limits_subtract(1),
-      },
-    );
-    let segment = segments
-      .get(match ::console_core_number_conversion::index(ix) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      })
-      .ok_or(ReadError::OutOfBounds)?;
+    let segment = segment_for(segments, index, |entry| entry.first_glyph.get())?;
     let Ok(value_44) = segment.first_glyph.get();
     let Ok(value_45) = segment.last_glyph.get();
 
@@ -496,6 +487,37 @@ pub struct StateTable<'a> {
   entry_table: &'a [u8],
 }
 
+struct ClassColumn(u16);
+
+fn state_cell<T: Copy>(
+  cells: &[T],
+  classes: u64,
+  state: u16,
+  ClassColumn(class): ClassColumn,
+) -> Result<T, ReadError> {
+  let column = u64::from(class);
+  let offset = match column.cmp(&classes) {
+    core::cmp::Ordering::Less => column,
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => u64::from(class::OUT_OF_BOUNDS),
+  };
+  let cell = u64::from(state).wrapping_mul(classes).wrapping_add(offset);
+  let Ok(position) = console_core_number_conversion::index(cell);
+
+  cells.get(position).copied().ok_or(ReadError::OutOfBounds)
+}
+
+fn read_state_entry<T: FixedSize + bytemuck::AnyBitPattern>(
+  entries: &[u8],
+  index: u64,
+) -> Result<StateEntry<T>, ReadError> {
+  let offset = index.wrapping_mul(StateEntry::<T>::RAW_BYTE_LEN);
+  let Ok(range) = console_core_number_conversion::indices_from(offset..);
+  let bytes = entries.get(range).ok_or(ReadError::OutOfBounds)?;
+  let Ok(data) = FontData::new(bytes);
+
+  StateEntry::read(data)
+}
+
 impl StateTable<'_> {
   pub const HEADER_LEN: u64 = u16::RAW_BYTE_LEN * 4;
 
@@ -526,53 +548,13 @@ impl StateTable<'_> {
 
   #[inline(always)]
   pub fn entry(&self, state: u16, class: u8) -> Result<StateEntry, ReadError> {
-    let mut class_2 = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(class);
-      migrated_value
-    };
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(class_2), &(self.n_classes)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        class_2 = {
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u64>(class::OUT_OF_BOUNDS);
-          migrated_value
-        };
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
-    let Ok(value_37) =
-      console_core_number_conversion::index(::core::primitive::u64::wrapping_add(
-        ::core::primitive::u64::wrapping_mul(
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(state);
-            migrated_value
-          },
-          self.n_classes,
-        ),
-        class_2,
-      ));
-
-    let entry_ix = {
-      let state_array = self
-        .state_array
-        .get(value_37)
-        .copied()
-        .ok_or(ReadError::OutOfBounds)?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(state_array);
-      migrated_value
-    };
-    let entry_offset = ::core::primitive::u64::wrapping_mul(entry_ix, 4);
-    let Ok(value_38) = console_core_number_conversion::indices_from(entry_offset..);
-
-    let entry_data = self
-      .entry_table
-      .get(value_38)
-      .ok_or(ReadError::OutOfBounds)?;
-    let Ok(value_20) = FontData::new(entry_data);
-
-    let mut entry = StateEntry::read(value_20)?;
+    let index = state_cell(
+      self.state_array,
+      self.n_classes,
+      state,
+      ClassColumn(u16::from(class)),
+    )?;
+    let mut entry = read_state_entry(self.entry_table, u64::from(index))?;
 
     let Ok(state_array_offset) = self.header.state_array_offset();
     let Ok(value_21) = state_array_offset.to_u32();
@@ -702,56 +684,10 @@ where
     )
   )]
   pub fn entry(&self, state: u16, class: u16) -> Result<StateEntry<T>, ReadError> {
-    let mut class_2 = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(class);
-      migrated_value
-    };
+    let cell = state_cell(self.state_array, self.n_classes, state, ClassColumn(class))?;
+    let Ok(index) = cell.get();
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(class_2), &(self.n_classes)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        class_2 = {
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u64>(class::OUT_OF_BOUNDS);
-          migrated_value
-        };
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
-    let state_ix = ::core::primitive::u64::wrapping_add(
-      ::core::primitive::u64::wrapping_mul(
-        {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(state);
-          migrated_value
-        },
-        self.n_classes,
-      ),
-      class_2,
-    );
-    let Ok(value_39) = console_core_number_conversion::index(state_ix);
-
-    let state_array = self
-      .state_array
-      .get(value_39)
-      .copied()
-      .ok_or(ReadError::OutOfBounds)?;
-    let Ok(value_23) = state_array.get();
-
-    let entry_ix = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_23);
-      migrated_value
-    };
-    let entry_offset =
-      ::core::primitive::u64::wrapping_mul(entry_ix, StateEntry::<T>::RAW_BYTE_LEN);
-    let Ok(value_40) = console_core_number_conversion::indices_from(entry_offset..);
-
-    let entry_data = self
-      .entry_table
-      .get(value_40)
-      .ok_or(ReadError::OutOfBounds)?;
-    let Ok(value_24) = FontData::new(entry_data);
-
-    StateEntry::read(value_24)
+    read_state_entry(self.entry_table, u64::from(index))
   }
 }
 
@@ -1110,13 +1046,7 @@ mod tests {
       ),
     )?;
 
-    for (id, expected_class) in [(50, 4), (80, 5), (201, 4)] {
-      let Ok(glyph) = GlyphId::new(id);
-      let class = table.class(glyph)?;
-      assert_eq!(class, expected_class);
-    }
-
-    let entry = table.entry(0, 4)?;
+    let entry = extended_state_table_expected_class(&table)?;
     assert_eq!(entry.new_state, 0);
     assert_eq!(entry.payload.current_index, !0);
 
@@ -1127,6 +1057,19 @@ mod tests {
     assert_eq!(entry_3.new_state, 0);
     assert_eq!(entry_3.payload.current_index, 0);
     ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn extended_state_table_expected_class(
+    table: &ExtendedStateTable<'_, ContextualData>,
+  ) -> ::core::result::Result<StateEntry<ContextualData>, crate::read::ReadError> {
+    for (id, expected_class) in [(50, 4), (80, 5), (201, 4)] {
+      let Ok(glyph) = GlyphId::new(id);
+      let class = table.class(glyph)?;
+      assert_eq!(class, expected_class);
+    }
+
+    table.entry(0, 4)
   }
 
   #[derive(Copy, Clone, Debug, bytemuck::AnyBitPattern)]
@@ -1183,6 +1126,8 @@ mod tests {
     let cases = [
       ((0, 4), (2, 0x8112)),
       ((2, 1), (2, 0x8114)),
+      ((2, 7), (2, 0x8114)),
+      ((2, u8::MAX), (2, 0x8114)),
       ((1, 3), (0, 0x0000)),
       ((2, 5), (0, 0x8116)),
     ];

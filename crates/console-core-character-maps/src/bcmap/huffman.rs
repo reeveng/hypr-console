@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 
 use console_core_number_conversion::index;
 
@@ -74,13 +74,25 @@ fn table(reader: &mut Reader<'_>, kind: Symbol) -> Result<Huffman, ParseError> {
     _some => {}
   }
 
+  table_counts(reader, kind, longest, &mut counts, &mut symbols)?;
+
+  Ok(Huffman { counts, symbols })
+}
+
+fn table_counts(
+  reader: &mut Reader<'_>,
+  kind: Symbol,
+  longest: u8,
+  counts: &mut Vec<u16>,
+  symbols: &mut Vec<u32>,
+) -> Result<(), ParseError> {
   for _length in 0..longest {
     let count = reader.u16()?;
 
     counts.push(count);
   }
 
-  for count in &counts {
+  for count in counts {
     for _symbol in 0..*count {
       let found = symbol(reader, kind)?;
 
@@ -88,5 +100,5 @@ fn table(reader: &mut Reader<'_>, kind: Symbol) -> Result<Huffman, ParseError> {
     }
   }
 
-  Ok(Huffman { counts, symbols })
+  Ok(())
 }

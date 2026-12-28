@@ -60,30 +60,48 @@ impl Default for Standing {
   }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MusicEvent {
-  Typed(String),
-  Back,
-  Arrived { unread: u32 },
-  Along { by: i32, of: u32 },
-  Shuffling(Order),
-  Repeating(Over),
-  Chose { path: PathBuf, kind: Kind },
-  Shown(PathBuf),
-  Queue(Edit),
-  Manage(management::Request),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum MusicEvent => enum Input<'a> {
+    Typing<'a> {
+      Typed(word: String),
+      Back,
+    },
+    Navigation<'a> {
+      Arrived { unread: u32 },
+      Along { by: i32, of: u32 },
+    },
+    Transport<'a> {
+      Shuffling(order: Order),
+      Repeating(over: Over),
+    },
+    LibraryAction<'a> {
+      Chose { path: PathBuf, kind: Kind },
+      Shown(path: PathBuf),
+      Queue(edit: Edit),
+      Manage(request: management::Request),
+    },
+  }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MusicEffect {
-  Replace(u32),
-  Notify(String),
-  ForgetTyping,
-  Shuffle(Order),
-  Repeat(Over),
-  Manage(Work),
-  Play(PathBuf),
-  Queue(Edit),
+console_core_state_machine::message_groups! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum MusicEffect => pub(crate) enum Output<'a> {
+    PanelUpdate<'a> {
+      Replace(row: u32),
+      Notify(said: String),
+      ForgetTyping,
+    },
+    PlayerSetting<'a> {
+      Shuffle(order: Order),
+      Repeat(over: Over),
+    },
+    LibraryCommand<'a> {
+      Manage(work: Work),
+      Play(path: PathBuf),
+      Queue(edit: Edit),
+    },
+  }
 }
 
 impl EffectDependencies for MusicEffect {
@@ -99,17 +117,23 @@ impl EffectDependencies for MusicEffect {
         Service::Process,
         Service::Notifications,
       ],
-      Self::Manage(work) => match work {
-        Work::FocusFirst | Work::Redraw => &[Service::Panels],
-        Work::Refresh { .. } => &[Service::FileSystem, Service::Process],
-        Work::Cover { .. } | Work::SearchSong { .. } => {
-          &[Service::FileSystem, Service::Network, Service::Process]
-        }
-        Work::Select { .. } | Work::ConfirmSong { .. } => &[Service::FileSystem],
-        Work::PlayAlbum(_) | Work::PlayArtist(_) => {
-          &[Service::FileSystem, Service::MediaPlayer, Service::Process]
-        }
-      },
+      Self::Manage(work) => return work.services(),
+    })
+  }
+}
+
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Work::FocusFirst | Work::Redraw => &[Service::Panels],
+      Work::Refresh { .. } => &[Service::FileSystem, Service::Process],
+      Work::Cover { .. } | Work::SearchSong { .. } => {
+        &[Service::FileSystem, Service::Network, Service::Process]
+      }
+      Work::Select { .. } | Work::ConfirmSong { .. } => &[Service::FileSystem],
+      Work::PlayAlbum(_) | Work::PlayArtist(_) => {
+        &[Service::FileSystem, Service::MediaPlayer, Service::Process]
+      }
     })
   }
 }
@@ -157,10 +181,9 @@ fn initial() -> Result<Transition<Standing, Effect<MusicEffect>>, Never> {
   Ok(opening)
 }
 
-fn decide(
-  state: &Standing,
-  event: &Event<MusicEvent>,
-) -> Result<Transition<Standing, Effect<MusicEffect>>, Never> {
+type Decision = Transition<Standing, Effect<MusicEffect>>;
+
+fn decide(state: &Standing, event: &Event<MusicEvent>) -> Result<Decision, Never> {
   let heard = match event {
     Event::Custom(heard) => heard,
     Event::Opened
@@ -176,8 +199,21 @@ fn decide(
     }
   };
 
-  let Ok(turn) = match heard {
-    MusicEvent::Typed(word) => match state.typed.cmp(word) {
+  decide_music(state, heard)
+}
+
+fn decide_music(state: &Standing, event: &MusicEvent) -> Result<Decision, Never> {
+  match Input::from(event) {
+    Input::Typing(typing) => type_query(state, typing),
+    Input::Navigation(navigation) => navigate(state, navigation),
+    Input::Transport(transport) => adjust_playback(state, transport),
+    Input::LibraryAction(action) => use_library(state, action),
+  }
+}
+
+fn type_query(state: &Standing, typing: Typing<'_>) -> Result<Decision, Never> {
+  match typing {
+    Typing::Typed(word) => match state.typed.cmp(word) {
       Ordering::Equal => Transition::without_effects(state.clone()),
       Ordering::Less | Ordering::Greater => Transition::new(
         Standing {
@@ -188,21 +224,29 @@ fn decide(
       ),
     },
 
-    MusicEvent::Back => match state.typed.trim().as_bytes() {
-      [] => Transition::without_effects(state.clone()),
-      [_, ..] => Transition::new(
-        Standing {
-          typed: String::new(),
-          ..state.clone()
-        },
-        vec![
-          Effect::Custom(MusicEffect::ForgetTyping),
-          Effect::Custom(MusicEffect::Replace(LINE)),
-        ],
-      ),
-    },
+    Typing::Back => clear_query(state),
+  }
+}
 
-    MusicEvent::Arrived { unread } => match (state.read, unread) {
+fn clear_query(state: &Standing) -> Result<Decision, Never> {
+  match state.typed.trim().as_bytes() {
+    [] => Transition::without_effects(state.clone()),
+    [_, ..] => Transition::new(
+      Standing {
+        typed: String::new(),
+        ..state.clone()
+      },
+      vec![
+        Effect::Custom(MusicEffect::ForgetTyping),
+        Effect::Custom(MusicEffect::Replace(LINE)),
+      ],
+    ),
+  }
+}
+
+fn navigate(state: &Standing, navigation: Navigation<'_>) -> Result<Decision, Never> {
+  match navigation {
+    Navigation::Arrived { unread } => match (state.read, unread) {
       (Read::Requested, _) | (Read::NotYet, 0) => Transition::without_effects(state.clone()),
       (Read::NotYet, unread_2) => {
         let Ok(note) = how_many(*unread_2);
@@ -221,7 +265,7 @@ fn decide(
       }
     },
 
-    MusicEvent::Along { by, of } => {
+    Navigation::Along { by, of } => {
       let Ok(press) = along(
         ButtonPress {
           at: state.press,
@@ -235,25 +279,36 @@ fn decide(
         ..state.clone()
       })
     }
+  }
+}
 
-    MusicEvent::Shuffling(order) => Transition::new(
-      state.clone(),
-      vec![Effect::Custom(MusicEffect::Shuffle(match order {
-        Order::Any => Order::AsListed,
-        Order::AsListed => Order::Any,
-      }))],
-    ),
+fn adjust_playback(state: &Standing, transport: Transport<'_>) -> Result<Decision, Never> {
+  let setting = match transport {
+    Transport::Shuffling(order) => MusicEffect::Shuffle(match order {
+      Order::Any => Order::AsListed,
+      Order::AsListed => Order::Any,
+    }),
+    Transport::Repeating(over) => {
+      let Ok(next) = next_repeat(*over);
 
-    MusicEvent::Repeating(over) => Transition::new(
-      state.clone(),
-      vec![Effect::Custom(MusicEffect::Repeat(match over {
-        Over::On => Over::Round,
-        Over::Round => Over::Again,
-        Over::Again => Over::On,
-      }))],
-    ),
+      MusicEffect::Repeat(next)
+    }
+  };
 
-    MusicEvent::Chose {
+  Transition::new(state.clone(), vec![Effect::Custom(setting)])
+}
+
+fn next_repeat(over: Over) -> Result<Over, Never> {
+  Ok(match over {
+    Over::On => Over::Round,
+    Over::Round => Over::Again,
+    Over::Again => Over::On,
+  })
+}
+
+fn use_library(state: &Standing, action: LibraryAction<'_>) -> Result<Decision, Never> {
+  match action {
+    LibraryAction::Chose {
       path,
       kind: _the_player_is_told_the_library_either_way,
     } => Transition::new(
@@ -261,11 +316,11 @@ fn decide(
       vec![Effect::Custom(MusicEffect::Play(path.clone()))],
     ),
 
-    MusicEvent::Queue(edit) => Transition::new(
+    LibraryAction::Queue(edit) => Transition::new(
       state.clone(),
       vec![Effect::Custom(MusicEffect::Queue(edit.clone()))],
     ),
-    MusicEvent::Manage(request) => {
+    LibraryAction::Manage(request) => {
       let Ok((management, work)) = state.management.clone().update(request.clone());
       let effects = work
         .into_iter()
@@ -280,21 +335,23 @@ fn decide(
         effects,
       )
     }
-    MusicEvent::Shown(path) => match path.to_str() {
-      Some(text) => {
-        let Ok(files) = Command::internal(FILES, &[text]);
+    LibraryAction::Shown(path) => show_in_files(state, path),
+  }
+}
 
-        Transition::new(state.clone(), vec![Effect::Spawn(files)])
-      }
-      None => {
-        console_core_logging::warn!("cannot send a non-UTF-8 path to Files: {path:?}");
+fn show_in_files(state: &Standing, path: &std::path::Path) -> Result<Decision, Never> {
+  match path.to_str() {
+    Some(text) => {
+      let Ok(files) = Command::internal(FILES, &[text]);
 
-        Transition::without_effects(state.clone())
-      }
-    },
-  };
+      Transition::new(state.clone(), vec![Effect::Spawn(files)])
+    }
+    None => {
+      console_core_logging::warn!("cannot send a non-UTF-8 path to Files: {path:?}");
 
-  Ok(turn)
+      Transition::without_effects(state.clone())
+    }
+  }
 }
 
 pub fn closes(state: &Standing) -> Result<Closes, Never> {

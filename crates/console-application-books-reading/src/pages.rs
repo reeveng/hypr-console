@@ -88,16 +88,7 @@ impl Paginator {
   }
 
   fn add(&mut self, text: &str, style: Style, block: u32, wrap: Wrap<'_>) -> Result<(), Never> {
-    let tall = match style {
-      Style::Body => self.layout.line_height,
-      Style::Heading => self.layout.heading_height,
-    };
-
-    let gap = match (self.lines.is_empty(), style) {
-      (true, _) => 0,
-      (false, Style::Body) => self.layout.line_height.within_limits_divide(2),
-      (false, Style::Heading) => self.layout.line_height,
-    };
+    let Ok((tall, gap)) = self.add_tall(style);
 
     self.y = self.y.within_limits_add(gap);
 
@@ -138,9 +129,34 @@ impl Paginator {
 
     Ok(())
   }
+
+  fn add_tall(&mut self, style: Style) -> Result<(u32, u32), Never> {
+    let tall = match style {
+      Style::Body => self.layout.line_height,
+      Style::Heading => self.layout.heading_height,
+    };
+
+    let gap = match (self.lines.is_empty(), style) {
+      (true, _) => 0,
+      (false, Style::Body) => self.layout.line_height.within_limits_divide(2),
+      (false, Style::Heading) => self.layout.line_height,
+    };
+    Ok((tall, gap))
+  }
 }
 
 pub fn paginate(blocks: &[Block], layout: Layout, wrap: Wrap<'_>) -> Result<Vec<Page>, Never> {
+  let Ok(mut paginator) = layout_blocks(blocks, layout, wrap);
+
+  let Ok(()) = paginator.next_page();
+
+  Ok(match paginator.pages.len() {
+    0 => vec![Page::Text(Vec::new())],
+    1.. => paginator.pages,
+  })
+}
+
+fn layout_blocks(blocks: &[Block], layout: Layout, wrap: Wrap<'_>) -> Result<Paginator, Never> {
   let mut paginator = Paginator {
     pages: Vec::new(),
     lines: Vec::new(),
@@ -162,12 +178,7 @@ pub fn paginate(blocks: &[Block], layout: Layout, wrap: Wrap<'_>) -> Result<Vec<
     };
   }
 
-  let Ok(()) = paginator.next_page();
-
-  Ok(match paginator.pages.len() {
-    0 => vec![Page::Text(Vec::new())],
-    1.. => paginator.pages,
-  })
+  Ok(paginator)
 }
 
 #[cfg(test)]

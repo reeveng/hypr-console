@@ -45,7 +45,7 @@ fn serial(list: [Draw; 2], mut pixels: Frame) -> Frame {
 fn tile(list: [Draw; 2], [a, b, c, d]: Frame, which: Tile) -> Pixels {
   let sample = |index, base| {
     list.into_iter().fold(base, |under, draw| {
-      if draw.start <= index && index < draw.end {
+      if (draw.start..draw.end).contains(&index) {
         draw.over(under)
       } else {
         under

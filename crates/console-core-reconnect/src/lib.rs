@@ -150,9 +150,9 @@ pub fn retry_scheduled<Context, A, E>(
 
 #[cfg(test)]
 mod tests {
+  use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
   use console_core_time::DurationArithmetic;
-  use super::*;
 
   use console_core_schedules::{Decision, Elapsed};
 

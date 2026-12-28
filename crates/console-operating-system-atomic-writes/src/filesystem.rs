@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use console_core_number_conversion::checked_index;
-pub use console_operating_system_files::transactions::Ownership;
-use console_operating_system_files::transactions::{self, PathAccess};
+pub use console_operating_system_files_local::transactions::Ownership;
+use console_operating_system_files_local::transactions::{self, PathAccess};
 
 use crate::{Effect, LocalFiles};
 
@@ -251,7 +251,7 @@ impl FileSystem for LocalFiles {
       PathAccess::Ordinary => {}
     }
 
-    console_operating_system_files::path_metadata(at)
+    console_operating_system_files_local::path_metadata(at)
   }
 
   fn link_metadata(&mut self, at: &Path) -> io::Result<Metadata> {
@@ -390,22 +390,7 @@ pub fn copy_range<'input, 'output>(
   use std::os::fd::BorrowedFd;
 
   move |(source, destination): &mut (BorrowedFd<'_>, BorrowedFd<'_>)| {
-    let length = range
-      .end
-      .checked_sub(range.start)
-      .ok_or(io::ErrorKind::InvalidInput)?;
-    let count = checked_index(length).map_err(|_too_wide| io::ErrorKind::InvalidInput)?;
-    let mut from = range.start;
-    let mut written = 0;
-    let _copied = rustix::fs::copy_file_range(
-      *source,
-      Some(&mut from),
-      *destination,
-      Some(&mut written),
-      count,
-    )?;
-
-    Ok(written)
+    transactions::copy_range(range, (*source, *destination))
   }
 }
 
@@ -504,7 +489,7 @@ fn create_private(
     }
     (Ok(PathAccess::Scoped), PrivateCreation::Tree) => privileged::create_private_folders(at),
     (Ok(PathAccess::Ordinary), requested) => {
-      let Ok(mut builder) = console_operating_system_files::private_directory_builder();
+      let Ok(mut builder) = console_operating_system_files_local::private_directory_builder();
 
       match requested {
         PrivateCreation::Leaf => {}
@@ -575,8 +560,13 @@ pub fn read_link<Dependency: FileSystem>(
 }
 
 #[must_use = "read the requested bytes through the supplied file"]
-pub fn read_exact_at<'file>(offset: u64, into: &mut [u8]) -> impl Effect<(), io::Error, &'file File> {
-  move |file: &mut &'file File| console_operating_system_files::read_exact_at(file, offset, into)
+pub fn read_exact_at<'file>(
+  offset: u64,
+  into: &mut [u8],
+) -> impl Effect<(), io::Error, &'file File> {
+  move |file: &mut &'file File| {
+    console_operating_system_files_local::read_exact_at(file, offset, into)
+  }
 }
 
 #[cfg(unix)]
@@ -589,7 +579,7 @@ pub fn write_all_at<'file>(offset: u64, bytes: &[u8]) -> impl Effect<(), io::Err
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn file_metadata<'file>() -> impl Effect<Metadata, io::Error, &'file File> {
-  |file: &mut &'file File| console_operating_system_files::metadata(file)
+  |file: &mut &'file File| console_operating_system_files_local::metadata(file)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -652,7 +642,9 @@ pub fn open_append(
     let path = at.as_ref();
     let Ok((flags, mode)) = file.flags();
 
-    console_operating_system_files::transactions::open_append(
+    let Ok(access) = transactions::path_access();
+    transactions::open_append(
+      access,
       path,
       flags,
       mode,
@@ -725,53 +717,79 @@ pub fn write_lock_record<'file>(
 pub fn read_lock_record<'file, const LIMIT: usize>() -> impl Effect<String, io::Error, &'file File>
 {
   |file: &mut &'file File| {
-    use rustix::fs;
-    use rustix::io::{Errno, pread};
-
-    let metadata = fs::fstat(*file)?;
-
-    match fs::FileType::from_raw_mode(metadata.st_mode) {
-      fs::FileType::RegularFile => {}
-      fs::FileType::Directory
-      | fs::FileType::Symlink
-      | fs::FileType::Fifo
-      | fs::FileType::Socket
-      | fs::FileType::CharacterDevice
-      | fs::FileType::BlockDevice
-      | fs::FileType::Unknown => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-    }
-
+    require_regular(file)?;
     let mut bytes = [0; LIMIT];
-    let mut filled = 0u64;
-
-    for _attempt in 0..LIMIT {
-      let start = checked_index(filled).map_err(|_too_wide| io::ErrorKind::InvalidInput)?;
-      let remaining = match bytes.get_mut(start..) {
-        Some([]) | None => break,
-        Some(unfilled) => unfilled,
-      };
-
-      match pread(*file, remaining, filled) {
-        Ok(0) => break,
-        Ok(read) => {
-          let count = u64::try_from(read).map_err(|_too_wide| io::ErrorKind::InvalidData)?;
-          filled = filled.within_limits_add(count);
-        }
-        Err(Errno::INTR) => continue,
-        Err(fault) => match filled {
-          0 => return Err(io::Error::from(fault)),
-          1.. => break,
-        },
-      }
-    }
-
-    let end = checked_index(filled).map_err(|_too_wide| io::ErrorKind::InvalidData)?;
-    let prefix = bytes.get(..end).ok_or(io::ErrorKind::InvalidData)?;
-    let text = std::str::from_utf8(prefix)
-      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
-
-    Ok(text.to_owned())
+    let filled = read_prefix_at_start(file, &mut bytes)?;
+    lock_text(&bytes, filled)
   }
+}
+
+fn require_regular(file: &File) -> io::Result<()> {
+  let metadata = rustix::fs::fstat(file)?;
+  (rustix::fs::FileType::from_raw_mode(metadata.st_mode) == rustix::fs::FileType::RegularFile)
+    .then_some(())
+    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+enum Progress {
+  Continue(u64),
+  Done,
+}
+
+#[doc = "Each interrupted read consumes one attempt, even before the first byte."]
+fn read_prefix_at_start<const LIMIT: usize>(
+  file: &File,
+  bytes: &mut [u8; LIMIT],
+) -> io::Result<u64> {
+  let mut filled = 0u64;
+
+  for _attempt in 0..LIMIT {
+    let progress = read_more(file, bytes, filled)?;
+
+    match progress {
+      Progress::Done => break,
+      Progress::Continue(next) => filled = next,
+    }
+  }
+
+  Ok(filled)
+}
+
+fn read_more(file: &File, bytes: &mut [u8], filled: u64) -> io::Result<Progress> {
+  let start = checked_index(filled).map_err(|_too_wide| io::ErrorKind::InvalidInput)?;
+  let remaining = match bytes.get_mut(start..) {
+    Some([]) | None => return Ok(Progress::Done),
+    Some(unfilled) => unfilled,
+  };
+
+  progress(
+    filled,
+    rustix::io::pread(file, remaining, filled).map(|read| {
+      let Ok(count) = console_core_number_conversion::fixed_index(read);
+      count
+    }),
+  )
+}
+
+fn progress(filled: u64, read: rustix::io::Result<u64>) -> io::Result<Progress> {
+  use rustix::io::Errno;
+
+  match (read, filled) {
+    (Ok(0), _) => Ok(Progress::Done),
+    (Ok(count), _) => Ok(Progress::Continue(filled.within_limits_add(count))),
+    (Err(Errno::INTR), _) => Ok(Progress::Continue(filled)),
+    (Err(fault), 0) => Err(io::Error::from(fault)),
+    (Err(_fault_after_partial_read), 1..) => Ok(Progress::Done),
+  }
+}
+
+fn lock_text(bytes: &[u8], filled: u64) -> io::Result<String> {
+  let end = checked_index(filled).map_err(|_too_wide| io::ErrorKind::InvalidData)?;
+  let prefix = bytes.get(..end).ok_or(io::ErrorKind::InvalidData)?;
+  let text = std::str::from_utf8(prefix)
+    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
+
+  Ok(text.to_owned())
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -807,6 +825,18 @@ pub fn open_read_only<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<File, io::Error, Dependency> {
   move |files: &mut Dependency| files.open_read_only(at.as_ref())
+}
+
+#[doc = "Create a private staging file exclusively so the writer can verify its contents before publication."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn create_stage(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
+  move |_files: &mut LocalFiles| {
+    use rustix::fs::{Mode, OFlags};
+
+    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+    let descriptor = rustix::fs::open(at, flags, Mode::RUSR | Mode::WUSR)?;
+    Ok(File::from(descriptor))
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -888,28 +918,18 @@ pub fn read_directory<Dependency: FileSystem>(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use rustix::fs::{MemfdFlags, memfd_create};
-  use std::os::fd::AsFd;
-  use std::os::unix::fs::FileExt;
 
   #[test]
-  fn range_copy_reports_short_input_without_moving_either_cursor() -> io::Result<()> {
-    let input = memfd_create("source", MemfdFlags::CLOEXEC)?;
-    let output = memfd_create("destination", MemfdFlags::CLOEXEC)?;
-    let mut source = File::from(input);
-    let mut destination = File::from(output);
-    source.write_all(b"prefix:abc")?;
-    destination.write_all(b"......")?;
-    let mut files = (source.as_fd(), destination.as_fd());
-    let copied = copy_range(7..13).run(&mut files)?;
-    let mut bytes = [0; 6];
-    destination.read_exact_at(&mut bytes, 0)?;
-    assert_eq!(copied, 3);
-    assert_eq!(&bytes, b"abc...");
-    let input_position = source.stream_position()?;
-    let output_position = destination.stream_position()?;
-    assert_eq!((input_position, output_position), (10, 6));
+  fn interrupted_reads_retry_but_only_a_short_read_can_mask_a_fault() {
+    use Progress::{Continue, Done};
+    use rustix::io::Errno;
 
-    Ok(())
+    assert!(matches!(progress(0, Err(Errno::INTR)), Ok(Continue(0))));
+    assert!(matches!(progress(3, Err(Errno::INTR)), Ok(Continue(3))));
+    let failure = progress(0, Err(Errno::IO)).map_err(|fault| fault.raw_os_error());
+    assert!(matches!(failure, Err(Some(code)) if code == Errno::IO.raw_os_error()));
+    assert!(matches!(progress(3, Err(Errno::IO)), Ok(Done)));
+    assert!(matches!(progress(3, Ok(2)), Ok(Continue(5))));
+    assert!(matches!(progress(3, Ok(0)), Ok(Done)));
   }
 }

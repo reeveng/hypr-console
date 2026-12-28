@@ -26,8 +26,8 @@
 //! `send`, and the effects it answers with are carried out in the callback
 //! holding the surface.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::path::Path;
 
 use crate::getting;
@@ -104,11 +104,13 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
     }
     Effect::Custom(DownloadsEffect::Refresh) => showing.refresh(),
     Effect::Custom(DownloadsEffect::Notify(said)) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Downloads"),
-        said,
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Downloads"),
+          said,
+          None,
+        ),
+      );
     }
     Effect::Custom(DownloadsEffect::ForgetTyping) => showing.forget_typing(),
 
@@ -151,6 +153,10 @@ fn looked(kind: Kind, result: Option<Looked>) -> Result<Looked, Never> {
     ::core::option::Option::None => {}
   }
 
+  looked_found_at(kind)
+}
+
+fn looked_found_at(kind: Kind) -> Result<Looked, Never> {
   let Ok(cache) = store::cache();
 
   let cache_3 = match cache {
@@ -180,7 +186,13 @@ fn folder(kind: Kind) -> Result<String, Never> {
   })
 }
 
-fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches, jobs: &background_job::Snapshot) -> Result<Vec<Row>, Never> {
+fn rows_of(
+  held: &Panel,
+  tab: u32,
+  kind: Kind,
+  searches: &Searches,
+  jobs: &background_job::Snapshot,
+) -> Result<Vec<Row>, Never> {
   let Ok(Tab {
     typed,
     asking,
@@ -201,6 +213,7 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches, jobs: &backg
       };
 
       let Ok(into) = download_folder(kind);
+      let downloaded = std::cell::OnceCell::new();
       let Ok(looking_for) = looking_for(held, tab, kind, searches);
 
       let Ok(wanted) = media(kind);
@@ -215,7 +228,15 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches, jobs: &backg
               Work::Download(console_program_contract::background_job::DownloadJob::Media { media, url, .. }) if *media == wanted && *url == found.url
             )
           });
-          let Ok(thing) = download_row(active, found, || thing(held, tab, kind, Line(at), found, &cache_3, &into));
+          let Ok(thing) = download_row(active, found, || {
+            let present = downloaded.get_or_init(|| {
+              let ids = looked.found.iter().map(|item| item.id.as_str());
+              let Ok(present) = LocalFiles::run(getting::present(&into, ids));
+              present
+            });
+            let Ok(have) = present.has(&found.id);
+            thing(held, tab, kind, Line(at), found, &cache_3, have)
+          });
 
           thing
         },
@@ -248,9 +269,8 @@ fn thing(
   at: Line,
   found: &Found,
   cache: &Path,
-  into: &Path,
+  have: getting::Have,
 ) -> Result<Row, Never> {
-  let Ok(have) = LocalFiles::run(getting::holds(into, &found.id));
   let Ok(aside) = looking::aside(kind, found, have);
   let Ok(chose) = chose(held, tab, kind, found);
   let Ok(picture) = picture(cache, found);
@@ -368,15 +388,16 @@ fn fetched_together(
   let Ok(current) = at(held, tab);
   let Ok(looked) = looked(kind, current.result);
   let wanted: std::collections::BTreeSet<&String> = keys.iter().collect();
+  let Ok(into) = download_folder(kind);
+  let Ok(present) = LocalFiles::run(getting::present(&into, keys.iter().map(String::as_str)));
+  let Ok(destination) = folder(kind);
 
   for found in looked
     .found
     .iter()
     .reject(|found| !wanted.contains(&found.id))
   {
-    let Ok(into) = download_folder(kind);
-    let Ok(have) = LocalFiles::run(getting::holds(&into, &found.id));
-    let Ok(folder) = folder(kind);
+    let Ok(have) = present.has(&found.id);
 
     let Ok(()) = press(
       held,
@@ -385,7 +406,7 @@ fn fetched_together(
         kind,
         found: found.clone(),
         have,
-        into: folder,
+        into: destination.clone(),
       },
       showing,
     );
@@ -473,7 +494,12 @@ fn page(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Page,
   let searches_2 = searches.clone();
   let Ok(observe) = background_job::observer(
     background_job::LocalJobs,
-    background_job::Query::Matching(|work| matches!(work, Work::Download(console_program_contract::background_job::DownloadJob::Media { .. }))),
+    background_job::Query::Matching(|work| {
+      matches!(
+        work,
+        Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
+      )
+    }),
   );
   let Ok(asked) = Rows::computed(move || {
     let Ok(rows) = rows_of(&reading, tab, kind, &searches_2, &observe());

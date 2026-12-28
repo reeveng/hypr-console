@@ -44,7 +44,11 @@ impl Workspace {
         ..bounds.origin
       },
       size: Size {
-        height: bounds.size.height.within_limits_subtract(HEADER_HEIGHT).max(0),
+        height: bounds
+          .size
+          .height
+          .within_limits_subtract(HEADER_HEIGHT)
+          .max(0),
         ..bounds.size
       },
     };
@@ -245,12 +249,7 @@ pub fn focus_outline<A: Copy + PartialEq>(
     None => return Ok(()),
   };
   let Ok(size) = area.pixel_size();
-  let existing = frame.shapes.iter_mut().rev().find_map(|shape| match shape {
-    Shape::Panel(panel) => (panel.at == area.origin && panel.size == size).then_some(panel),
-    Shape::Text(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => {
-      None
-    }
-  });
+  let Ok(existing) = focus_outline_existing(frame, area, size);
 
   match existing {
     Some(panel) => {
@@ -274,6 +273,19 @@ pub fn focus_outline<A: Copy + PartialEq>(
   frame.shapes.extend(lines.map(Shape::Line));
 
   Ok(())
+}
+
+fn focus_outline_existing<A: Copy + PartialEq>(
+  frame: &mut Frame<A>,
+  area: console_core_geometry::Rectangle<i32>,
+  size: Size<u32>,
+) -> Result<Option<&mut Panel>, Never> {
+  Ok(frame.shapes.iter_mut().rev().find_map(|shape| match shape {
+    Shape::Panel(panel) => ((&panel.at, &panel.size) == (&area.origin, &size)).then_some(panel),
+    Shape::Text(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => {
+      None
+    }
+  }))
 }
 
 #[derive(Clone, Copy)]
@@ -357,18 +369,18 @@ impl Table<'_> {
     text_height: u32,
   ) -> Result<(), Never> {
     let Ok(count) = console_core_number_conversion::fitted::<_, i32>(self.columns.len());
-    let mut remaining = area.size.width.within_limits_subtract(INSET.within_limits_multiply(2));
-    let mut flexible = 0i32;
-
-    for column in self.columns {
-      match column.width {
-        ColumnWidth::Fixed(width) => remaining = remaining.within_limits_subtract(width.max(0)),
-        ColumnWidth::Flexible => flexible = flexible.within_limits_add(1),
-      }
-    }
+    let mut remaining = area
+      .size
+      .width
+      .within_limits_subtract(INSET.within_limits_multiply(2));
+    let Ok(flexible) = self.draw_flexible(&mut remaining);
 
     let flexible_width = remaining
-      .within_limits_subtract(count.within_limits_subtract(1).within_limits_multiply(COLUMN_GAP))
+      .within_limits_subtract(
+        count
+          .within_limits_subtract(1)
+          .within_limits_multiply(COLUMN_GAP),
+      )
       .max(0)
       .within_limits_divide(flexible.max(1));
     let end = area.size.width.within_limits_subtract(INSET);
@@ -386,6 +398,19 @@ impl Table<'_> {
     }
 
     Ok(())
+  }
+
+  fn draw_flexible(&self, remaining: &mut i32) -> Result<i32, Never> {
+    let mut flexible = 0i32;
+
+    for column in self.columns {
+      match column.width {
+        ColumnWidth::Fixed(width) => *remaining = remaining.within_limits_subtract(width.max(0)),
+        ColumnWidth::Flexible => flexible = flexible.within_limits_add(1),
+      }
+    }
+
+    Ok(flexible)
   }
 }
 
@@ -419,7 +444,11 @@ pub fn properties<A: Copy + PartialEq>(
   colors: &Wearing,
 ) -> Result<(), Never> {
   let Ok(()) = canvas.panel(area, colors.ground, 12, Some(colors.fill));
-  let lines = area.size.height.max(0).within_limits_divide(PROPERTY_HEIGHT);
+  let lines = area
+    .size
+    .height
+    .max(0)
+    .within_limits_divide(PROPERTY_HEIGHT);
   let Ok(visible) = console_core_number_conversion::index(lines.cast_unsigned());
   let mut y = area.origin.y.within_limits_add(9);
   let width = area

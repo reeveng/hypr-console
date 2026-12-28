@@ -122,21 +122,27 @@ pub(crate) fn read_context<T: Copy, const N: usize>(
 pub(crate) fn get_intra_ctx(neighbors: BlockNeighbors<'_>) -> Rav1dResult<u8> {
   match neighbors.availability {
     NeighborAvailability::Neither => Ok(0),
-    NeighborAvailability::Top => {
-      let sample = read_context(&neighbors.above.intra, neighbors.location.x)?;
-      Ok(sample.wrapping_mul(2))
-    }
+    NeighborAvailability::Top => get_intra_ctx_for_top(neighbors),
     NeighborAvailability::Left => {
       let sample = read_context(&neighbors.left.intra, neighbors.location.y)?;
       Ok(sample.wrapping_mul(2))
     }
-    NeighborAvailability::Both => {
-      let above = read_context(&neighbors.above.intra, neighbors.location.x)?;
-      let left = read_context(&neighbors.left.intra, neighbors.location.y)?;
-      let sum = above.wrapping_add(left);
-      Ok(sum.wrapping_add(u8::from(sum == 2)))
-    }
+    NeighborAvailability::Both => get_intra_ctx_for_both(neighbors),
   }
+}
+
+#[inline]
+fn get_intra_ctx_for_top(neighbors: BlockNeighbors<'_>) -> Rav1dResult<u8> {
+  let sample = read_context(&neighbors.above.intra, neighbors.location.x)?;
+  Ok(sample.wrapping_mul(2))
+}
+
+#[inline]
+fn get_intra_ctx_for_both(neighbors: BlockNeighbors<'_>) -> Rav1dResult<u8> {
+  let above = read_context(&neighbors.above.intra, neighbors.location.x)?;
+  let left = read_context(&neighbors.left.intra, neighbors.location.y)?;
+  let sum = above.wrapping_add(left);
+  Ok(sum.wrapping_add(u8::from(sum == 2)))
 }
 
 #[inline]
@@ -161,6 +167,11 @@ pub(crate) fn get_partition_ctx(
     BlockLevel::Bl16x16 => 1,
     BlockLevel::Bl8x8 => 0,
   };
+  get_partition_ctx_with_shift(neighbors, shift)
+}
+
+#[inline]
+fn get_partition_ctx_with_shift(neighbors: BlockNeighbors<'_>, shift: u32) -> Rav1dResult<u8> {
   let above = read_context(&neighbors.above.partition, neighbors.location.x)?;
   let left = read_context(&neighbors.left.partition, neighbors.location.y)?;
   let above_bit = above.wrapping_shr(shift) & 1;
@@ -222,10 +233,7 @@ pub fn get_uv_inter_txtp(
 
     match Equality::from(uvt_dim.max == tx_32x32) {
       Equality::Equal => {
-        return Ok(match Equality::from(ytxtp == IDTX) {
-          Equality::Equal => IDTX,
-          Equality::Unequal => DCT_DCT,
-        });
+        return get_uv_inter_txtp_ytxtp(ytxtp);
       }
       Equality::Unequal => {}
     }
@@ -234,6 +242,16 @@ pub fn get_uv_inter_txtp(
       (Equality::Equal, H_FLIPADST | V_FLIPADST | H_ADST | V_ADST) => DCT_DCT,
       (_, _) => ytxtp,
     }
+  })
+}
+
+#[inline]
+fn get_uv_inter_txtp_ytxtp(
+  ytxtp: TxfmType,
+) -> core::result::Result<TxfmType, console_core_never::Never> {
+  Ok(match Equality::from(ytxtp == IDTX) {
+    Equality::Equal => IDTX,
+    Equality::Unequal => DCT_DCT,
   })
 }
 
@@ -272,6 +290,15 @@ pub(crate) fn get_filter_ctx(
 ) -> Rav1dResult<u8> {
   let top = filter_for_reference(neighbors.above, neighbors.location.x, axis, reference)?;
   let left = filter_for_reference(neighbors.left, neighbors.location.y, axis, reference)?;
+  get_filter_ctx_with_top(references, top, left)
+}
+
+#[inline]
+fn get_filter_ctx_with_top(
+  references: ReferenceArity,
+  top: Rav1dFilterMode,
+  left: Rav1dFilterMode,
+) -> Rav1dResult<u8> {
   let selected = match [top, left] {
     [Rav1dFilterMode::N_SWITCHABLE_FILTERS, known]
     | [known, Rav1dFilterMode::N_SWITCHABLE_FILTERS] => known,
@@ -389,6 +416,10 @@ impl NeighborPrediction {
       _ => return Ok(Self::Intra),
     }
 
+    Self::read_rref(block, position)
+  }
+
+  fn read_rref(block: &BlockContext, position: i32) -> Rav1dResult<Self> {
     let [first_reference, second_reference] = &block.r#ref;
     let first = read_context(first_reference, position)?;
     let compound = read_context(&block.comp_type, position)?;
@@ -485,23 +516,29 @@ fn pair_direction(
 pub(crate) fn get_comp_dir_ctx(neighbors: BlockNeighbors<'_>) -> Rav1dResult<u8> {
   match neighbors.availability {
     NeighborAvailability::Neither => Ok(2),
-    NeighborAvailability::Top => {
-      let above = NeighborPrediction::read(neighbors.above, neighbors.location.x)?;
-      let Ok(score) = above.score();
-      Ok(score)
-    }
+    NeighborAvailability::Top => get_comp_dir_ctx_for_top(neighbors),
     NeighborAvailability::Left => {
       let left = NeighborPrediction::read(neighbors.left, neighbors.location.y)?;
       let Ok(score) = left.score();
       Ok(score)
     }
-    NeighborAvailability::Both => {
-      let above = NeighborPrediction::read(neighbors.above, neighbors.location.x)?;
-      let left = NeighborPrediction::read(neighbors.left, neighbors.location.y)?;
-      let Ok(score) = pair_direction([above, left]);
-      Ok(score)
-    }
+    NeighborAvailability::Both => get_comp_dir_ctx_for_both(neighbors),
   }
+}
+
+#[inline]
+fn get_comp_dir_ctx_for_top(neighbors: BlockNeighbors<'_>) -> Rav1dResult<u8> {
+  let above = NeighborPrediction::read(neighbors.above, neighbors.location.x)?;
+  let Ok(score) = above.score();
+  Ok(score)
+}
+
+#[inline]
+fn get_comp_dir_ctx_for_both(neighbors: BlockNeighbors<'_>) -> Rav1dResult<u8> {
+  let above = NeighborPrediction::read(neighbors.above, neighbors.location.x)?;
+  let left = NeighborPrediction::read(neighbors.left, neighbors.location.y)?;
+  let Ok(score) = pair_direction([above, left]);
+  Ok(score)
 }
 
 pub(crate) struct OrderHintComparison {
@@ -547,9 +584,10 @@ impl CompoundReference {
   }
 
   fn joint_weight(self) -> Result<u8, console_core_never::Never> {
-    Ok(u8::from(
-      self.mode >= Some(CompInterType::Avg) || self.reference == 6,
-    ))
+    Ok(match (self.mode, self.reference) {
+      (_, 6) | (Some(CompInterType::Avg | CompInterType::Seg | CompInterType::Wedge), _) => 1,
+      _ => 0,
+    })
   }
 
   fn mask_weight(self) -> Result<u8, console_core_never::Never> {
@@ -659,6 +697,10 @@ impl ReferenceCounts {
       _ => return Err(EINVAL),
     }
 
+    self.record_coordinate(block, coordinate)
+  }
+
+  fn record_coordinate(&mut self, block: &BlockContext, coordinate: u8) -> Rav1dResult {
     let Ok(position) = console_core_number_conversion::index(coordinate);
 
     match *block.intra.index(position) {
@@ -737,29 +779,48 @@ pub(crate) fn get_cur_frame_segid(
   cur_seg_map: &DisjointMutSlice<SegmentId>,
   stride: u64,
 ) -> Rav1dResult<(SegmentId, u8)> {
-  let column = u64::try_from(b.x).map_err(|_negative_column| EINVAL)?;
-  let row = u64::try_from(b.y).map_err(|_negative_row| EINVAL)?;
-  let current = row
-    .checked_mul(stride)
-    .and_then(|offset| offset.checked_add(column))
-    .ok_or(EINVAL)?;
+  let current = get_cur_frame_segid_checked_mul(b, stride)?;
 
   match neighbors {
     NeighborAvailability::Neither => Ok((SegmentId::default(), 0)),
-    NeighborAvailability::Left => {
-      let offset = current.checked_sub(1).ok_or(EINVAL)?;
-      let segment = segment_from_neighbor(cur_seg_map, offset)?;
-      Ok((segment, 0))
-    }
+    NeighborAvailability::Left => get_cur_frame_segid_segment_from_neighbor(cur_seg_map, current),
     NeighborAvailability::Top => {
       let offset = current.checked_sub(stride).ok_or(EINVAL)?;
-      let segment = segment_from_neighbor(cur_seg_map, offset)?;
-      Ok((segment, 0))
+      get_cur_frame_segid_for_top(cur_seg_map, offset)
     }
     NeighborAvailability::Both => {
       segment_from_corner(cur_seg_map, SegmentMapPosition { current, stride })
     }
   }
+}
+
+#[inline]
+fn get_cur_frame_segid_checked_mul(b: Bxy, stride: u64) -> Rav1dResult<u64> {
+  let column = u64::try_from(b.x).map_err(|_negative_column| EINVAL)?;
+  let row = u64::try_from(b.y).map_err(|_negative_row| EINVAL)?;
+  row
+    .checked_mul(stride)
+    .and_then(|offset| offset.checked_add(column))
+    .ok_or(EINVAL)
+}
+
+#[inline]
+fn get_cur_frame_segid_segment_from_neighbor(
+  cur_seg_map: &DisjointMutSlice<SegmentId>,
+  current: u64,
+) -> Rav1dResult<(SegmentId, u8)> {
+  let offset = current.checked_sub(1).ok_or(EINVAL)?;
+  let segment = segment_from_neighbor(cur_seg_map, offset)?;
+  Ok((segment, 0))
+}
+
+#[inline]
+fn get_cur_frame_segid_for_top(
+  cur_seg_map: &DisjointMutSlice<SegmentId>,
+  offset: u64,
+) -> Rav1dResult<(SegmentId, u8)> {
+  let segment = segment_from_neighbor(cur_seg_map, offset)?;
+  Ok((segment, 0))
 }
 
 fn segment_from_neighbor(
@@ -796,6 +857,14 @@ fn segment_from_corner(
   let left = segment_from_neighbor(map, left_offset)?;
   let top = segment_from_neighbor(map, top_offset)?;
   let corner = segment_from_neighbor(map, corner_offset)?;
+  segment_from_corner_prediction(left, top, corner)
+}
+
+fn segment_from_corner_prediction(
+  left: SegmentId,
+  top: SegmentId,
+  corner: SegmentId,
+) -> Rav1dResult<(SegmentId, u8)> {
   let context = match (left == top, left == corner, top == corner) {
     (true, true, _) => 2,
     (true, _, _) | (_, true, _) | (_, _, true) => 1,
@@ -1026,16 +1095,7 @@ mod left_split_parity {
           (mode, reference)
         }
       };
-      let secondary = match compound {
-        Some(_mode) => {
-          let code = rng.below(7)?;
-          let Ok(reference) = console_core_number_conversion::wrapped::<_, i8>(code);
-          reference
-        }
-        None => -1,
-      };
-
-      let luma_code = rng.below(luma_modes)?;
+      let (secondary, luma_code) = random_ctx_secondary(rng, luma_modes, compound)?;
       let Ok(luma) = console_core_number_conversion::wrapped::<_, u8>(luma_code);
       let chroma_code = rng.below(chroma_modes)?;
       let Ok(chroma) = console_core_number_conversion::wrapped::<_, u8>(chroma_code);
@@ -1058,13 +1118,37 @@ mod left_split_parity {
       write_context(horizontal_filter, position, horizontal)?;
     }
 
+    random_ctx_rng(rng, &mut block)?;
+
+    Ok(block)
+  }
+
+  fn random_ctx_secondary(
+    rng: &mut Rng,
+    luma_modes: u32,
+    compound: Option<CompInterType>,
+  ) -> Rav1dResult<(i8, u32)> {
+    let secondary = match compound {
+      Some(_mode) => {
+        let code = rng.below(7)?;
+        let Ok(reference) = console_core_number_conversion::wrapped::<_, i8>(code);
+        reference
+      }
+      None => -1,
+    };
+
+    let luma_code = rng.below(luma_modes)?;
+    Ok((secondary, luma_code))
+  }
+
+  fn random_ctx_rng(rng: &mut Rng, block: &mut BlockContext) -> Rav1dResult<()> {
     for position in 0u8..16 {
       let code = rng.below(32)?;
       let Ok(value) = console_core_number_conversion::wrapped::<_, u8>(code);
       write_context(&mut block.partition, position, value)?;
     }
 
-    Ok(block)
+    Ok(())
   }
 
   #[derive(Default)]
@@ -1164,11 +1248,7 @@ mod left_split_parity {
   }
 
   fn probe_filter(rng: &mut Rng) -> Rav1dResult<(ReferenceArity, FilterAxis, i8)> {
-    let arity = rng.below(2)?;
-    let references = match arity {
-      1 => ReferenceArity::Compound,
-      _ => ReferenceArity::Single,
-    };
+    let references = probe_filter_references(rng)?;
     let filter_axis = rng.below(2)?;
     let axis = match filter_axis {
       1 => FilterAxis::Horizontal,
@@ -1178,6 +1258,14 @@ mod left_split_parity {
     let Ok(reference_code) = console_core_number_conversion::wrapped::<_, i8>(reference);
     let selected_reference = reference_code.wrapping_sub(1);
     Ok((references, axis, selected_reference))
+  }
+
+  fn probe_filter_references(rng: &mut Rng) -> Rav1dResult<ReferenceArity> {
+    let arity = rng.below(2)?;
+    Ok(match arity {
+      1 => ReferenceArity::Compound,
+      _ => ReferenceArity::Single,
+    })
   }
 
   fn probe_order_hints(rng: &mut Rng) -> Rav1dResult<CompoundOrderHints> {
@@ -1246,15 +1334,7 @@ mod left_split_parity {
       let left = random_ctx(&mut rng)?;
       let block_location = probe_location(&mut rng, 32)?;
       let partition_location = probe_location(&mut rng, 16)?;
-      let has_top = rng.below(2)?;
-      let has_left = rng.below(2)?;
-      let availability = NeighborAvailability::from((has_top == 1, has_left == 1));
-      availability_seen |= match availability {
-        NeighborAvailability::Neither => 0b0001,
-        NeighborAvailability::Left => 0b0010,
-        NeighborAvailability::Top => 0b0100,
-        NeighborAvailability::Both => 0b1000,
-      };
+      let availability = sample_availability(&mut rng, &mut availability_seen)?;
       let blocks = BlockNeighbors {
         above: &above,
         left: &left,
@@ -1308,6 +1388,22 @@ mod left_split_parity {
     Ok(())
   }
 
+  fn sample_availability(
+    rng: &mut Rng,
+    availability_seen: &mut u8,
+  ) -> Rav1dResult<NeighborAvailability> {
+    let has_top = rng.below(2)?;
+    let has_left = rng.below(2)?;
+    let availability = NeighborAvailability::from((has_top == 1, has_left == 1));
+    *availability_seen |= match availability {
+      NeighborAvailability::Neither => 0b0001,
+      NeighborAvailability::Left => 0b0010,
+      NeighborAvailability::Top => 0b0100,
+      NeighborAvailability::Both => 0b1000,
+    };
+    Ok(availability)
+  }
+
   #[test]
   fn trial_floor_is_not_vacuous() -> Rav1dResult {
     let mut rng = Rng(0x5eed_1eaf_c0ff_ee01);
@@ -1321,15 +1417,7 @@ mod left_split_parity {
       let Ok(yb4) = console_core_number_conversion::wrapped::<_, i32>(below);
       let rng_below = rng.below(32)?;
       let Ok(xb4) = console_core_number_conversion::wrapped::<_, i32>(rng_below);
-      let top = rng.below(2)?;
-      let left = rng.below(2)?;
-      let neighbors = NeighborAvailability::from((top == 1, left == 1));
-      tl_combos |= match neighbors {
-        NeighborAvailability::Neither => 0b0001,
-        NeighborAvailability::Left => 0b0010,
-        NeighborAvailability::Top => 0b0100,
-        NeighborAvailability::Both => 0b1000,
-      };
+      let neighbors = sample_availability(&mut rng, &mut tl_combos)?;
       let comp_dir_ctx = get_comp_dir_ctx(BlockNeighbors {
         above: &a,
         left: &l,
@@ -1408,7 +1496,7 @@ mod left_split_parity {
     }
 
     assert!(
-      nonzero > 0 && zero > 0,
+      nonzero.min(zero) > 0,
       "only one branch ran: {nonzero} / {zero}"
     );
     Ok(())

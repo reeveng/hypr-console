@@ -1,8 +1,8 @@
 //! Find the part of an output affected by changes to its paint order or pictures.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Border, PictureRevision, SceneRevision};
 use console_compositor_core::output::{AxisProjection, OutputGeometry};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Point, Rectangle, Size};
 use console_core_never::Never;
@@ -175,64 +175,87 @@ impl PictureRevision {
     offset: Point<i32>,
     geometry: OutputGeometry,
   ) -> Result<Option<Bounds<u32>>, Never> {
-    let same_placement = Equality::from(
-      self.surface == previous.surface
-        && self.area == previous.area
-        && self.transform == previous.transform
-        && self.source == previous.source
-        && self.border == previous.border
-        && self.buffer_size == previous.buffer_size
-        && self.revision == previous.revision.wrapping_add(1)
-        && self.transform == PictureTransform::NORMAL
-        && self.source.is_none(),
-    );
+    let same_placement = match Equality::from(
+      (
+        &self.surface,
+        &self.area,
+        &self.transform,
+        &self.source,
+        &self.border,
+        &self.buffer_size,
+        &self.revision,
+        &self.transform,
+      ) == (
+        &previous.surface,
+        &previous.area,
+        &previous.transform,
+        &previous.source,
+        &previous.border,
+        &previous.buffer_size,
+        &previous.revision.wrapping_add(1),
+        &PictureTransform::NORMAL,
+      ),
+    ) {
+      Equality::Equal => Equality::from(self.source.is_none()),
+      Equality::Unequal => Equality::Unequal,
+    };
 
     match same_placement {
       Equality::Unequal => return Ok(None),
       Equality::Equal => {}
     }
 
-    let damage = match self.damage {
-      Some(rect) => rect,
-      None => return Ok(None),
-    };
-    let local_area = Rectangle {
-      origin: Point {
-        x: self.area.origin.x.within_limits_subtract(offset.x),
-        y: self.area.origin.y.within_limits_subtract(offset.y),
-      },
-      ..self.area
-    };
-    let Ok(placement) = local_area.bounds();
-    let Ok(region) = damage.bounds();
-    let Ok(x) = damage_on_axis(
-      AxisProjection {
-        logical: geometry.logical.width,
-        pixels: geometry.pixels.width,
-      },
-      placement.x0..placement.x1,
-      self.buffer_size.width,
-      region.x0..region.x1,
-    );
-    let Ok(y) = damage_on_axis(
-      AxisProjection {
-        logical: geometry.logical.height,
-        pixels: geometry.pixels.height,
-      },
-      placement.y0..placement.y1,
-      self.buffer_size.height,
-      region.y0..region.y1,
-    );
+    self.finish_damage(offset, geometry)
+  }
 
-    Ok(match Equality::from(x.start < x.end && y.start < y.end) {
-      Equality::Equal => Some(Bounds {
-        x0: x.start,
-        y0: y.start,
-        x1: x.end,
-        y1: y.end,
-      }),
-      Equality::Unequal => None,
-    })
+  fn finish_damage(
+    &self,
+    offset: Point<i32>,
+    geometry: OutputGeometry,
+  ) -> Result<Option<Bounds<u32>>, Never> {
+    Ok(self.damage.and_then(|damage| {
+      let local_area = Rectangle {
+        origin: Point {
+          x: self.area.origin.x.within_limits_subtract(offset.x),
+          y: self.area.origin.y.within_limits_subtract(offset.y),
+        },
+        ..self.area
+      };
+      let Ok(placement) = local_area.bounds();
+      let Ok(region) = damage.bounds();
+      let Ok(x) = damage_on_axis(
+        AxisProjection {
+          logical: geometry.logical.width,
+          pixels: geometry.pixels.width,
+        },
+        placement.x0..placement.x1,
+        self.buffer_size.width,
+        region.x0..region.x1,
+      );
+      let Ok(y) = damage_on_axis(
+        AxisProjection {
+          logical: geometry.logical.height,
+          pixels: geometry.pixels.height,
+        },
+        placement.y0..placement.y1,
+        self.buffer_size.height,
+        region.y0..region.y1,
+      );
+
+      match Equality::from(
+        [(x.start, x.end), (y.start, y.end)]
+          .into_iter()
+          .all(|(lower, upper)| lower < upper),
+      ) {
+        Equality::Equal => Some(Bounds {
+          x0: x.start,
+          y0: y.start,
+          x1: x.end,
+          y1: y.end,
+        }),
+        Equality::Unequal => None,
+      }
+    }))
   }
 }
 

@@ -48,8 +48,11 @@ fn nothing_hands_gtk_an_icon_name_it_spelled_itself() -> Result<(), Failure> {
 
     for door in &doors {
       for rest in said.split(door.as_str()).skip(1) {
-        let spelled =
-          rest.trim_start().starts_with('"') || rest.trim_start().starts_with("Some(\"");
+        let argument = rest.trim_start();
+        let spelled = match argument.strip_prefix("Some(") {
+          Some(value) => value.starts_with('"'),
+          None => argument.starts_with('"'),
+        };
 
         strange.extend(spelled.then(|| format!("{}: {door}", at.display())));
       }

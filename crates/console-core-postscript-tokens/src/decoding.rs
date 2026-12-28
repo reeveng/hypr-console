@@ -16,8 +16,8 @@
 //! a string is written into is the caller's, so each takes anything a byte
 //! can be added to rather than a vector of its own.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 

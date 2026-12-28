@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::Keycode;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;

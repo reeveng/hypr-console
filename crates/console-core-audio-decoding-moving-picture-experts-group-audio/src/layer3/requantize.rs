@@ -114,16 +114,18 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
   fn big_value(&mut self, value: u32, linbits: Linbits) -> Result<()> {
     match value {
       0 => self.push(0.0),
-      _ => {
-        let extra = self.extension(value, linbits)?;
-        let sign = self.sign()?;
-        let Ok(at) = index(value.within_limits_add(extra));
+      _ => self.big_value_extra(value, linbits),
+    }
+  }
 
-        match self.pow43.get(at) {
-          Some(&magnitude) => self.push(sign * magnitude),
-          None => decode_error("mpa: spectral value out of range"),
-        }
-      }
+  fn big_value_extra(&mut self, value: u32, linbits: Linbits) -> Result<()> {
+    let extra = self.extension(value, linbits)?;
+    let sign = self.sign()?;
+    let Ok(at) = index(value.within_limits_add(extra));
+
+    match self.pow43.get(at) {
+      Some(&magnitude) => self.push(sign * magnitude),
+      None => decode_error("mpa: spectral value out of range"),
     }
   }
 
@@ -150,7 +152,11 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
       }
       1.. => {
         'pairs: for _ in 0..288u32 {
-          match HuffmanRoom::from(self.position < end && self.bits_read < self.limit) {
+          match HuffmanRoom::from(
+            [(self.position, end), (self.bits_read, self.limit)]
+              .into_iter()
+              .all(|(lower, upper)| lower < upper),
+          ) {
             HuffmanRoom::Available => self.pair(codebook, linbits)?,
             HuffmanRoom::Exhausted => break 'pairs,
           }
@@ -188,9 +194,12 @@ impl<B: ReadBitsLtr> Reading<'_, B> {
 
   fn quads(&mut self, codebook: &Codebook<Entry16x16>) -> Result<()> {
     'quads: for _ in 0..144u32 {
-      match HuffmanRoom::from(self.position <= LAST_QUAD_START && self.bits_read < self.limit) {
-        HuffmanRoom::Available => self.quad(codebook)?,
-        HuffmanRoom::Exhausted => break 'quads,
+      match (
+        HuffmanRoom::from(self.position <= LAST_QUAD_START),
+        HuffmanRoom::from(self.bits_read < self.limit),
+      ) {
+        (HuffmanRoom::Available, HuffmanRoom::Available) => self.quad(codebook)?,
+        (HuffmanRoom::Exhausted, _) | (_, HuffmanRoom::Exhausted) => break 'quads,
       }
     }
 
@@ -232,15 +241,7 @@ pub fn read_huffman_samples<B: ReadBitsLtr>(
     576u32.min(big_values_len),
   ];
 
-  for (&table_select, &end) in channel.table_select.iter().zip(regions.iter()) {
-    let (codebook, linbits) = codebooks.big_values(table_select)?;
-
-    reading.region(codebook, Linbits(linbits), end)?;
-  }
-
-  let count1 = codebooks.count1(channel.count1table_select)?;
-
-  reading.quads(count1)?;
+  read_table_select(channel, codebooks, &mut reading, regions)?;
 
   let Reading {
     bs: bs_2,
@@ -267,6 +268,24 @@ pub fn read_huffman_samples<B: ReadBitsLtr>(
   Ok(position_2)
 }
 
+fn read_table_select<B: ReadBitsLtr>(
+  channel: &GranuleChannel,
+  codebooks: &Codebooks,
+  reading: &mut Reading<'_, B>,
+  regions: [u32; 3],
+) -> Result<()> {
+  for (&table_select, &end) in channel.table_select.iter().zip(regions.iter()) {
+    let (codebook, linbits) = codebooks.big_values(table_select)?;
+
+    reading.region(codebook, Linbits(linbits), end)?;
+  }
+
+  let count1 = codebooks.count1(channel.count1table_select)?;
+
+  reading.quads(count1)?;
+  Ok(())
+}
+
 fn scale(buf: &mut [f32; 576], band: Range<u32>, rzero: u32, exponent: i32) -> Infallible<()> {
   let Ok(gain) = narrow_f32(f64::powf(2.0, 0.25 * f64::from(exponent)));
   let Ok(from) = index(band.start);
@@ -286,10 +305,7 @@ fn requantize_long(
 ) -> Infallible<()> {
   let a = i32::from(channel.global_gain).wrapping_sub(210);
 
-  let shift = match channel.scalefac_scale {
-    Switch::On => 2,
-    Switch::Off => 1,
-  };
+  let Ok(shift) = scalefactor_shift(channel);
 
   let edges = bands.iter().zip(bands.iter().skip(1));
 
@@ -301,10 +317,7 @@ fn requantize_long(
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    let emphasis_2 = match channel.preflag {
-      Switch::On => emphasis,
-      Switch::Off => 0,
-    };
+    let Ok(emphasis_2) = requantize_long_for_emphasis(channel, emphasis);
 
     let b = i32::from(factor.wrapping_add(emphasis_2).wrapping_shl(shift));
 
@@ -312,6 +325,25 @@ fn requantize_long(
   }
 
   Ok(())
+}
+
+fn scalefactor_shift(
+  channel: &GranuleChannel,
+) -> core::result::Result<u32, console_core_never::Never> {
+  Ok(match channel.scalefac_scale {
+    Switch::On => 2,
+    Switch::Off => 1,
+  })
+}
+
+fn requantize_long_for_emphasis(
+  channel: &GranuleChannel,
+  emphasis: u8,
+) -> core::result::Result<u8, console_core_never::Never> {
+  Ok(match channel.preflag {
+    Switch::On => emphasis,
+    Switch::Off => 0,
+  })
 }
 
 fn requantize_short(
@@ -325,10 +357,7 @@ fn requantize_short(
   let mut window_gains = [gain0, gain1, gain2]
     .map(|subblock| gain.wrapping_sub(8i32.wrapping_mul(i32::from(subblock))));
 
-  let shift = match channel.scalefac_scale {
-    Switch::On => 2,
-    Switch::Off => 1,
-  };
+  let Ok(shift) = scalefactor_shift(channel);
 
   let Ok(skip) = index(switch);
 
@@ -358,21 +387,27 @@ pub fn requantize(
 ) -> Infallible<()> {
   match channel.block_type {
     BlockType::Short => requantize_short(channel, bands.short, 0, buf),
-    BlockType::Mixed => {
-      let Ok(switch) = index(bands.mixed_switch);
-
-      for long in bands.mixed.get(..switch).into_iter() {
-        requantize_long(channel, long, buf)?;
-      }
-
-      for short in bands.mixed.get(switch..).into_iter() {
-        requantize_short(channel, short, bands.mixed_switch, buf)?;
-      }
-
-      Ok(())
-    }
+    BlockType::Mixed => requantize_for_mixed(bands, channel, buf),
     BlockType::Long | BlockType::Start | BlockType::End => {
       requantize_long(channel, bands.long, buf)
     }
   }
+}
+
+fn requantize_for_mixed(
+  bands: &Bands,
+  channel: &GranuleChannel,
+  buf: &mut [f32; 576],
+) -> Infallible<()> {
+  let Ok(switch) = index(bands.mixed_switch);
+
+  for long in bands.mixed.get(..switch).into_iter() {
+    requantize_long(channel, long, buf)?;
+  }
+
+  for short in bands.mixed.get(switch..).into_iter() {
+    requantize_short(channel, short, bands.mixed_switch, buf)?;
+  }
+
+  Ok(())
 }

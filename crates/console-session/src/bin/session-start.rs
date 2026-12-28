@@ -35,22 +35,14 @@ fn chosen(arguments: &[OsString]) -> Result<ExitCode, Never> {
   }
 }
 
-fn named(
-  first: &OsString,
-  rest: &[OsString],
-  arguments: &[OsString],
-) -> Result<ExitCode, Never> {
+fn named(first: &OsString, rest: &[OsString], arguments: &[OsString]) -> Result<ExitCode, Never> {
   match first.to_str() {
     Some(name) => dispatch(name, rest, arguments),
     None => Ok(ExitCode::from(2)),
   }
 }
 
-fn dispatch(
-  name: &str,
-  rest: &[OsString],
-  arguments: &[OsString],
-) -> Result<ExitCode, Never> {
+fn dispatch(name: &str, rest: &[OsString], arguments: &[OsString]) -> Result<ExitCode, Never> {
   match (name, rest) {
     ("--desktop", options) => report(desktop::start(options).run(&mut LocalPlaces)),
     (switching_compositor::REQUEST, []) => report(

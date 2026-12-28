@@ -1,33 +1,29 @@
 //! Name detection for fonts that require hinting to be run for correct
 //! contours (FreeType calls these "tricky" fonts).
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::HintReliance;
 use crate::{FontRef, MetadataProvider, Tag, string::NameId};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 #[must_use]
 pub(super) fn require_interpreter(
   font: &FontRef,
 ) -> Result<crate::explicit_answers::HintRequirement, Never> {
-  Ok(crate::explicit_answers::HintRequirement::from(
-    matches!(
-      {
-        let Ok(explicit_value) = is_hint_reliant_by_name(font);
-        explicit_value
-      },
-      HintReliance::Reliant
-    ) || matches!(
-      {
-        let Ok(explicit_value) = matches_hint_reliant_id_list({
-          let Ok(explicit_value) = FontId::from_font(font);
-          explicit_value
-        });
-        explicit_value
-      },
-      HintReliance::Reliant
-    ),
-  ))
+  use crate::explicit_answers::HintRequirement;
+  let Ok(by_name) = is_hint_reliant_by_name(font);
+
+  match by_name {
+    HintReliance::Reliant => Ok(HintRequirement::Required),
+    HintReliance::Independent => {
+      let Ok(id) = FontId::from_font(font);
+      let Ok(by_id) = matches_hint_reliant_id_list(id);
+      Ok(match by_id {
+        HintReliance::Reliant => HintRequirement::Required,
+        HintReliance::Independent => HintRequirement::Optional,
+      })
+    }
+  }
 }
 
 #[must_use]
@@ -84,10 +80,7 @@ fn fill_family_bytes(
   Ok(Some(len))
 }
 
-fn family_bytes_as_str<'a>(
-  buf: &'a [u8],
-  len: u64,
-) -> Result<Option<&'a str>, Never> {
+fn family_bytes_as_str<'a>(buf: &'a [u8], len: u64) -> Result<Option<&'a str>, Never> {
   let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
   let bytes = match buf.get(indices_to) {
     Some(prefix) => prefix,
@@ -131,15 +124,21 @@ fn skip_pdf_random_tag(name: &str) -> Result<&str, Never> {
   pdf_name_tail(name, bytes)
 }
 
-fn pdf_prefix_state(
-  bytes: &[u8],
-) -> Result<crate::explicit_answers::Alternatives, Never> {
-  Ok(crate::explicit_answers::Alternatives::from(
-    (match <[_]>::first_chunk::<8>(bytes) {
-      Some(&[_, _, _, _, _, _, checked_element_6, _]) => checked_element_6 != b'+',
-      None => true,
-    }) || !bytes.iter().take(6).all(|b| b.is_ascii_uppercase()),
-  ))
+fn pdf_prefix_state(bytes: &[u8]) -> Result<crate::explicit_answers::Alternatives, Never> {
+  Ok(match bytes {
+    [
+      b'A'..=b'Z',
+      b'A'..=b'Z',
+      b'A'..=b'Z',
+      b'A'..=b'Z',
+      b'A'..=b'Z',
+      b'A'..=b'Z',
+      b'+',
+      _,
+      ..,
+    ] => crate::explicit_answers::Alternatives::None,
+    _ => crate::explicit_answers::Alternatives::Any,
+  })
 }
 
 fn pdf_name_tail<'a>(name: &'a str, bytes: &'a [u8]) -> Result<&'a str, Never> {
@@ -206,13 +205,15 @@ fn table_bytes<'a>(
   font: &FontRef<'a>,
   tag: Tag,
 ) -> Result<Option<console_core_font_reading::FontData<'a>>, Never> {
-  Ok(match match font.table_data(tag) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  })
+  Ok(
+    match match font.table_data(tag) {
+      Ok(value_) => Some(value_),
+      Err(_unreadable_font_data) => None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    },
+  )
 }
 
 impl TableId {

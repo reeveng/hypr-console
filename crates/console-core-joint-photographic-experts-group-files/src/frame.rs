@@ -16,9 +16,9 @@
 //! be drawn wider than eight is it drawn at eight and stretched the rest of
 //! the way.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use core::cmp::Ordering;
 
 use console_core_geometry::Size;
@@ -91,10 +91,9 @@ struct Measured {
 }
 
 pub(crate) fn frame(process: Process, payload: &[u8]) -> Result<Frame, JpegError> {
-  let (header, listed) = match payload.split_first_chunk::<6>() {
-    Some(split) => split,
-    None => return Err(JpegError::Truncated),
-  };
+  let (header, listed) = payload
+    .split_first_chunk::<6>()
+    .ok_or(JpegError::Truncated)?;
 
   let [precision, tall_high, tall_low, wide_high, wide_low, count] = *header;
   let height = u32::from(u16::from_be_bytes([tall_high, tall_low]));
@@ -155,7 +154,12 @@ pub(crate) fn eighths(stored: Size<u32>, covering: Size<u32>) -> Result<u32, Nev
   let covers = [1u32, 2, 4].into_iter().find(|eighths| {
     let Ok(scaled) = scaled(stored, *eighths);
 
-    scaled.width >= covering.width && scaled.height >= covering.height
+    [
+      (scaled.width, covering.width),
+      (scaled.height, covering.height),
+    ]
+    .into_iter()
+    .all(|(upper, lower)| upper >= lower)
   });
 
   Ok(match covers {
@@ -185,7 +189,10 @@ pub(crate) fn geometry(frame: &Frame, eighths: u32) -> Result<Geometry, JpegErro
   });
 
   let units = Size {
-    width: frame.size.width.div_ceil(most.width.within_limits_multiply(BLOCK)),
+    width: frame
+      .size
+      .width
+      .div_ceil(most.width.within_limits_multiply(BLOCK)),
     height: frame
       .size
       .height
@@ -241,12 +248,15 @@ pub(crate) fn geometry(frame: &Frame, eighths: u32) -> Result<Geometry, JpegErro
 }
 
 fn axis(axis: Axis) -> Result<Measured, JpegError> {
-  let ratio = match axis.most.checked_div(axis.sampling) {
-    Some(ratio) => ratio,
-    None => return Err(JpegError::Corrupt),
-  };
+  let ratio = axis
+    .most
+    .checked_div(axis.sampling)
+    .ok_or(JpegError::Corrupt)?;
 
-  match (ratio, ratio.within_limits_multiply(axis.sampling).cmp(&axis.most)) {
+  match (
+    ratio,
+    ratio.within_limits_multiply(axis.sampling).cmp(&axis.most),
+  ) {
     (1 | 2 | 4, Ordering::Equal) => {}
     (_, _) => return Err(JpegError::Unsupported(Unsupported::Sampling)),
   }
@@ -274,7 +284,10 @@ fn axis(axis: Axis) -> Result<Measured, JpegError> {
 pub(crate) fn plane(layout: Layout) -> Result<Size<u32>, Never> {
   Ok(Size {
     width: layout.grid.width.within_limits_multiply(layout.drawn.width),
-    height: layout.grid.height.within_limits_multiply(layout.drawn.height),
+    height: layout
+      .grid
+      .height
+      .within_limits_multiply(layout.drawn.height),
   })
 }
 

@@ -3,7 +3,6 @@
 //! (band assembly, loop filter, publication, output picture) that runs behind the next frame
 //! (frame threading).
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::error::{Error, Invalid, MissingReference, Result};
 use crate::frame::{
   BAND_PAD, Band, Frame, FrameInfo, FrameKind, MiGrid, MiInfo, MiPlace, Pools, SampleRange,
@@ -20,6 +19,7 @@ use crate::probs::{Counts, FrameContext, adapt_coef_probs, adapt_noncoef_probs};
 use crate::tables::*;
 use crate::tile::{FrameShared, ProbabilityCounts, RefUse, TileBand, TileDecoder};
 use crate::{ColorInfo, DecodeQuality, Picture, Plane};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
@@ -289,7 +289,7 @@ fn split_tiles<'a>(
 
   for row in 0..rows {
     for (column, strip) in (0u64..).zip(&mut strips) {
-      let length = TileLength::from(row == last_row && column == last_column);
+      let length = TileLength::from((&row, &column) == (&last_row, &last_column));
       let tile = payload.tile(length)?;
       strip.tiles.push(tile);
     }
@@ -451,8 +451,7 @@ impl Decoder {
     let Ok(initial) = fixed_index(self.pending.len());
 
     for _ in 0..initial {
-      let Ok(pending) = fixed_index(self.pending.len());
-      let mode = Drain::from(requested == Drain::All || pending > max_lag);
+      let Ok(mode) = self.drain_pending(requested, max_lag);
 
       let front = {
         let optional_front = self.pending.pop_front();
@@ -500,6 +499,18 @@ impl Decoder {
     Ok(output)
   }
 
+  fn drain_pending(
+    &mut self,
+    requested: Drain,
+    max_lag: u64,
+  ) -> core::result::Result<Drain, Never> {
+    let Ok(pending) = fixed_index(self.pending.len());
+    Ok(match Drain::from(requested == Drain::All) {
+      Drain::All => Drain::All,
+      Drain::Ready => Drain::from(pending > max_lag),
+    })
+  }
+
   fn decode_frame(&mut self, data: &[u8], pts: i64) -> Result<()> {
     let refs = self
       .slots
@@ -510,25 +521,22 @@ impl Decoder {
       Parsed::Existing { slot } => return self.show_existing(slot, pts),
       Parsed::Frame(header) => *header,
     };
+    self.decode_header(data, pts, &mut header)
+  }
+
+  fn decode_header(&mut self, data: &[u8], pts: i64, header: &mut FrameHeader) -> Result<()> {
     valid_size(header.size)?;
-    let Ok(previous) = self.prepare_frame(&header);
-    let (compressed, payload) = compressed_header(data, &header)?;
-    let Ok(context_slot) = index(header.frame_context_idx);
-    let mut context = match self.st.contexts.get(context_slot) {
-      Some(found) => found.clone(),
-      None => FrameContext::default(),
-    };
-    let Ok(()) = parse_compressed(compressed, &mut header, &mut context);
-    let Ok(()) = self.count_frame(&header);
-    let counting = match (header.resilience, header.adaptation) {
-      (Resilience::Resilient, _) | (_, Adaptation::Parallel) => ProbabilityCounts::Ignore,
-      (Resilience::Dependent, Adaptation::Backward) => ProbabilityCounts::Collect,
-    };
-    let Ok(segment_quantizers) = segment_quantizers(&header, &self.st.seg);
-    let refs_2 = self.frame_references(&header)?;
+    let Ok(previous) = self.prepare_frame(header);
+    let (compressed, payload) = compressed_header(data, header)?;
+    let Ok(mut context) = self.decode_frame_context_idx(header);
+    let Ok(()) = parse_compressed(compressed, header, &mut context);
+    let Ok(()) = self.count_frame(header);
+    let Ok(counting) = Self::decode_counting(header);
+    let Ok(segment_quantizers) = segment_quantizers(header, &self.st.seg);
+    let refs_2 = self.frame_references(header)?;
     let Ok(prev_mi) = previous.grid(&self.prev_mi);
     let shared = FrameShared {
-      h: &header,
+      h: header,
       fc: &context,
       seg: &self.st.seg,
       prev_seg_ids: &self.prev_seg_ids,
@@ -538,7 +546,7 @@ impl Decoder {
       counting,
       pools: &self.bufs,
     };
-    let columns = split_tiles(payload, &header)?;
+    let columns = split_tiles(payload, header)?;
     let Ok(decoded_columns) = self.decode_columns(&columns, &shared);
     let DecodedStrips { mut strips, counts } = self.collect_strips(decoded_columns, counting)?;
     let dimensions = MiPlace {
@@ -547,10 +555,28 @@ impl Decoder {
     };
     let Ok((mi, segments)) = assemble_mi(&mut strips, dimensions, &self.bufs);
     let grid = GridRef::new(mi);
-    let Ok(frame) = self.start_post(&header, &grid, strips, pts);
-    let Ok(()) = self.save_context(&header, context, &counts, counting);
-    let Ok(()) = self.store_references(&header, frame, grid, segments);
+    let Ok(frame) = self.start_post(header, &grid, strips, pts);
+    let Ok(()) = self.save_context(header, context, &counts, counting);
+    let Ok(()) = self.store_references(header, frame, grid, segments);
     Ok(())
+  }
+
+  fn decode_frame_context_idx(
+    &mut self,
+    header: &FrameHeader,
+  ) -> core::result::Result<FrameContext, Never> {
+    let Ok(context_slot) = index(header.frame_context_idx);
+    Ok(match self.st.contexts.get(context_slot) {
+      Some(found) => found.clone(),
+      None => FrameContext::default(),
+    })
+  }
+
+  fn decode_counting(header: &FrameHeader) -> core::result::Result<ProbabilityCounts, Never> {
+    Ok(match (header.resilience, header.adaptation) {
+      (Resilience::Resilient, _) | (_, Adaptation::Parallel) => ProbabilityCounts::Ignore,
+      (Resilience::Dependent, Adaptation::Backward) => ProbabilityCounts::Collect,
+    })
   }
 
   fn show_existing(&mut self, slot: u8, pts: i64) -> Result<()> {
@@ -597,19 +623,39 @@ impl Decoder {
       }
     }
 
-    let previous = PreviousGrid::from(
-      !size_changed
-        && self.last_visibility == Visibility::Shown
-        && header.resilience == Resilience::Dependent
-        && header.kind == FrameKind::Inter
-        && self
-          .prev_mi
-          .as_ref()
-          .is_some_and(|grid| grid.rows == dimensions.row && grid.cols == dimensions.col),
-    );
+    let previous = match PreviousGrid::from(!size_changed) {
+      PreviousGrid::Use => match PreviousGrid::from(self.last_visibility == Visibility::Shown) {
+        PreviousGrid::Use => {
+          let Ok(previous_grid) = self.prepare_resilience(header, dimensions);
+          previous_grid
+        }
+        PreviousGrid::Reset => PreviousGrid::Reset,
+      },
+      PreviousGrid::Reset => PreviousGrid::Reset,
+    };
     self.last_size = Some(header.size);
     self.last_visibility = header.visibility;
     Ok(previous)
+  }
+
+  fn prepare_resilience(
+    &mut self,
+    header: &FrameHeader,
+    dimensions: MiPlace,
+  ) -> core::result::Result<PreviousGrid, Never> {
+    Ok(
+      match PreviousGrid::from(header.resilience == Resilience::Dependent) {
+        PreviousGrid::Use => {
+          match PreviousGrid::from(header.kind == FrameKind::Inter) {
+            PreviousGrid::Use => PreviousGrid::from(self.prev_mi.as_ref().is_some_and(|grid| {
+              (&grid.rows, &grid.cols) == (&dimensions.row, &dimensions.col)
+            })),
+            PreviousGrid::Reset => PreviousGrid::Reset,
+          }
+        }
+        PreviousGrid::Reset => PreviousGrid::Reset,
+      },
+    )
   }
 
   fn frame_references<'a>(&'a self, header: &FrameHeader) -> Result<[Option<RefUse<'a>>; 3]> {
@@ -634,8 +680,8 @@ impl Decoder {
       .ok_or(MissingReference::EmptySlot { slot })?;
     let reference = frame.info;
 
-    (reference.bit_depth == header.color.bit_depth
-      && reference.subsampling == header.color.subsampling)
+    ((&reference.bit_depth, &reference.subsampling)
+      == (&header.color.bit_depth, &header.color.subsampling))
       .then_some(())
       .ok_or_else(|| {
         <crate::error::Error as ::core::convert::From<crate::error::Invalid>>::from(
@@ -730,12 +776,7 @@ impl Decoder {
         _ => {}
       }
 
-      match mode {
-        ProbabilityCounts::Collect => {
-          let Ok(()) = counts.add(&strip.counts);
-        }
-        ProbabilityCounts::Ignore => {}
-      }
+      let Ok(()) = Self::collect_strips_for_failed(mode, &mut counts, &strip);
 
       self.stats.compound_blocks = self
         .stats
@@ -759,6 +800,21 @@ impl Decoder {
     }
   }
 
+  fn collect_strips_for_failed(
+    mode: ProbabilityCounts,
+    counts: &mut Counts,
+    strip: &TileBand,
+  ) -> core::result::Result<(), Never> {
+    match mode {
+      ProbabilityCounts::Collect => {
+        let Ok(()) = counts.add(&strip.counts);
+      }
+      ProbabilityCounts::Ignore => {}
+    }
+
+    Ok(())
+  }
+
   fn start_post(
     &mut self,
     header: &FrameHeader,
@@ -777,15 +833,7 @@ impl Decoder {
     };
     let Ok(buffer) = Frame::new(info, SharedPools::clone(&self.bufs));
     let frame = FrameRef::new(buffer);
-    let quality = match (
-      self.draft,
-      header.refresh_frame_flags,
-      header.visibility,
-      self.st.lf.level,
-    ) {
-      (DecodeQuality::Draft, 0, Visibility::Shown, 1..) => DecodeQuality::Draft,
-      _ => DecodeQuality::Full,
-    };
+    let Ok(quality) = self.start_post_quality(header);
     self.stats.draft_frames = self
       .stats
       .draft_frames
@@ -820,6 +868,23 @@ impl Decoder {
     };
     let Ok(()) = self.run_post(job);
     Ok(frame)
+  }
+
+  fn start_post_quality(
+    &mut self,
+    header: &FrameHeader,
+  ) -> core::result::Result<DecodeQuality, Never> {
+    Ok(
+      match (
+        self.draft,
+        header.refresh_frame_flags,
+        header.visibility,
+        self.st.lf.level,
+      ) {
+        (DecodeQuality::Draft, 0, Visibility::Shown, 1..) => DecodeQuality::Draft,
+        _ => DecodeQuality::Full,
+      },
+    )
   }
 
   fn save_context(
@@ -875,12 +940,7 @@ impl Decoder {
     grid: GridRef,
     segments: Vec<u8>,
   ) -> std::result::Result<(), Never> {
-    match (self.st.seg.status, self.st.seg.map) {
-      (SegmentationStatus::Enabled, MapUpdate::Explicit | MapUpdate::Temporal) => {
-        self.prev_seg_ids = segments
-      }
-      _ => {}
-    }
+    let Ok(()) = self.store_references_segments(segments);
 
     for (bit, slot) in (0u32..).zip(&mut self.slots) {
       match header.refresh_frame_flags.wrapping_shr(bit) & 1 {
@@ -896,6 +956,24 @@ impl Decoder {
       None => {}
     }
 
+    self.store_references_visibility(header)
+  }
+
+  fn store_references_segments(&mut self, segments: Vec<u8>) -> core::result::Result<(), Never> {
+    match (self.st.seg.status, self.st.seg.map) {
+      (SegmentationStatus::Enabled, MapUpdate::Explicit | MapUpdate::Temporal) => {
+        self.prev_seg_ids = segments
+      }
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn store_references_visibility(
+    &mut self,
+    header: &FrameHeader,
+  ) -> std::result::Result<(), Never> {
     let total = match header.visibility {
       Visibility::Shown => &mut self.stats.shown,
       Visibility::Hidden => &mut self.stats.hidden,
@@ -1021,19 +1099,7 @@ impl Decoder {
   fn count_frame(&mut self, header: &FrameHeader) -> std::result::Result<(), Never> {
     let stats = &mut self.stats;
     stats.frames = stats.frames.wrapping_add(1);
-    let kind = match header.kind {
-      FrameKind::Key => &mut stats.key_frames,
-      FrameKind::IntraOnly => &mut stats.intra_only,
-      FrameKind::Inter => &mut stats.inter_frames,
-    };
-    *kind = kind.wrapping_add(1);
-    let resilient = header.resilience == Resilience::Resilient;
-    let parallel = header.adaptation == Adaptation::Parallel;
-    let Ok(quantization) = header.quantization();
-    stats.error_resilient = stats.error_resilient.wrapping_add(u64::from(resilient));
-    stats.no_backward_adaptation = stats
-      .no_backward_adaptation
-      .wrapping_add(u64::from(resilient || parallel));
+    let Ok(quantization) = Self::count_quantization(header, stats);
     stats.lossless_frames = stats.lossless_frames.wrapping_add(u64::from(
       quantization == crate::transform::Quantization::Lossless,
     ));
@@ -1080,6 +1146,26 @@ impl Decoder {
     }
 
     Ok(())
+  }
+
+  fn count_quantization(
+    header: &FrameHeader,
+    stats: &mut DecodeStats,
+  ) -> core::result::Result<crate::transform::Quantization, Never> {
+    let kind = match header.kind {
+      FrameKind::Key => &mut stats.key_frames,
+      FrameKind::IntraOnly => &mut stats.intra_only,
+      FrameKind::Inter => &mut stats.inter_frames,
+    };
+    *kind = kind.wrapping_add(1);
+    let resilient = header.resilience == Resilience::Resilient;
+    let parallel = header.adaptation == Adaptation::Parallel;
+    let Ok(quantization) = header.quantization();
+    stats.error_resilient = stats.error_resilient.wrapping_add(u64::from(resilient));
+    stats.no_backward_adaptation = stats
+      .no_backward_adaptation
+      .wrapping_add(u64::from((resilient, parallel) != (false, false)));
+    Ok(quantization)
   }
 }
 
@@ -1290,11 +1376,20 @@ impl PostJob {
           let Ok(source) = span(samples, from..from.wrapping_add(width));
           let Ok(destination) = span_mut(dest, to..to.wrapping_add(width));
 
-          for (out, &sample) in destination.iter_mut().zip(source) {
-            *out = sample;
-          }
+          let Ok(()) = Self::assemble_band_for_row(source, destination);
         }
       }
+    }
+
+    Ok(())
+  }
+
+  fn assemble_band_for_row(
+    source: &[u16],
+    destination: &mut [u16],
+  ) -> core::result::Result<(), Never> {
+    for (out, &sample) in destination.iter_mut().zip(source) {
+      *out = sample;
     }
 
     Ok(())
@@ -1314,12 +1409,7 @@ impl PostJob {
       let Ok(mut band) = frame.new_band();
       let Ok(()) = self.assemble_band(&mut band, row);
 
-      match &self.lf {
-        Some(filter) => {
-          let Ok(()) = self.filter_band(&mut band, held.as_mut(), row, filter);
-        }
-        None => {}
-      }
+      let Ok(()) = self.run_row(&mut held, row, &mut band);
 
       match held.replace(band) {
         Some(previous) => {
@@ -1341,6 +1431,22 @@ impl PostJob {
       let Ok(finished) = picture.finish();
       finished
     }))
+  }
+
+  fn run_row(
+    &self,
+    held: &mut Option<Band>,
+    row: u64,
+    band: &mut Band,
+  ) -> core::result::Result<(), Never> {
+    match &self.lf {
+      Some(filter) => {
+        let Ok(()) = self.filter_band(band, held.as_mut(), row, filter);
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   fn filter_band(
@@ -1564,12 +1670,18 @@ impl PictureBuilder {
           Plane::U16(samples_3) => {
             let Ok(destination) = span_mut(samples_3, visible);
 
-            for (out, &sample) in destination.iter_mut().zip(source) {
-              *out = sample;
-            }
+            let Ok(()) = Self::add_samples(source, destination);
           }
         }
       }
+    }
+
+    Ok(())
+  }
+
+  fn add_samples(source: &[u16], destination: &mut [u16]) -> core::result::Result<(), Never> {
+    for (out, &sample) in destination.iter_mut().zip(source) {
+      *out = sample;
     }
 
     Ok(())

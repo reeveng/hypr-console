@@ -1,8 +1,9 @@
 //! Support for rendering variable composite glyphs from the VARC table.
 
-use crate::explicit_answers::{Flag, Membership, Minimum, Requirements, UpperBound};
+use crate::explicit_answers::{Flag, Membership, Minimum, UpperBound};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
+use console_core_font_reading::types::Point;
 use console_core_never::Never;
 
 use alloc::vec::Vec;
@@ -150,7 +151,10 @@ struct TransformVariation<'a, 'b> {
   component: &'a VarcComponent<'b>,
   coords: &'a [F2Dot14],
   transform: &'a mut DecomposedTransform,
-  store_regions: Option<(&'a MultiItemVariationStore<'b>, &'a SparseVariationRegionList<'b>)>,
+  store_regions: Option<(
+    &'a MultiItemVariationStore<'b>,
+    &'a SparseVariationRegionList<'b>,
+  )>,
 }
 
 struct ConditionEval<'a> {
@@ -196,15 +200,13 @@ struct ComponentMatrix<'a, 'b> {
 }
 
 fn coords_are_the_same(flags: VarcFlags) -> Result<Flag, Never> {
-  Ok(Flag::from(
-    !({
-      let Ok(explicit_value) = flags.contains(VarcFlags::HAVE_AXES);
-      explicit_value == console_core_font_reading::Presence::Present
-    }) && !({
-      let Ok(explicit_value) = flags.contains(VarcFlags::RESET_UNSPECIFIED_AXES);
-      explicit_value == console_core_font_reading::Presence::Present
-    }),
-  ))
+  use console_core_font_reading::Presence;
+  let Ok(axes) = flags.contains(VarcFlags::HAVE_AXES);
+  let Ok(reset) = flags.contains(VarcFlags::RESET_UNSPECIFIED_AXES);
+  Ok(match (axes, reset) {
+    (Presence::Absent, Presence::Absent) => Flag::Set,
+    _ => Flag::Clear,
+  })
 }
 
 struct ChildCoverage<'a> {
@@ -215,12 +217,15 @@ struct ChildCoverage<'a> {
 }
 
 fn child_coverage(request: ChildCoverage<'_>) -> Result<Option<u16>, Never> {
-  Ok(match Requirements::from(
-    request.component_gid != request.glyph_id && !request.stack.contains(&request.component_gid),
-  ) {
-    Requirements::Met => request.coverage.get(request.component_gid),
-    Requirements::Unmet => None,
-  })
+  Ok(
+    match (
+      request.component_gid == request.glyph_id,
+      request.stack.contains(&request.component_gid),
+    ) {
+      (false, false) => request.coverage.get(request.component_gid),
+      _ => None,
+    },
+  )
 }
 
 struct GlyphPlacement<'a> {
@@ -578,8 +583,7 @@ impl<'a> Outlines<'a> {
 
     for component in glyph.components() {
       let component_2 = component?;
-      let component_memory =
-        self.memory_for_component(glyph_id, component_2.gid(), stack)?;
+      let component_memory = self.memory_for_component(glyph_id, component_2.gid(), stack)?;
       max_memory = max_memory.max(component_memory);
     }
 
@@ -714,12 +718,7 @@ impl<'a> Outlines<'a> {
   ) -> Result<(), DrawError> {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(stack.len());
 
-    match Minimum::from(fixed_index >= GLYF_COMPOSITE_RECURSION_LIMIT) {
-      Minimum::Reached => {
-        return Err(DrawError::RecursionLimitExceeded(glyph_id));
-      }
-      Minimum::NotReached => {}
-    }
+    Self::check_composite_depth(glyph_id, fixed_index)?;
 
     let glyph = self.varc.glyph({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(coverage_index);
@@ -759,6 +758,17 @@ impl<'a> Outlines<'a> {
     }
 
     stack.pop();
+    Ok(())
+  }
+
+  fn check_composite_depth(glyph_id: GlyphId, fixed_index: u64) -> Result<(), DrawError> {
+    match Minimum::from(fixed_index >= GLYF_COMPOSITE_RECURSION_LIMIT) {
+      Minimum::Reached => {
+        return Err(DrawError::RecursionLimitExceeded(glyph_id));
+      }
+      Minimum::NotReached => {}
+    }
+
     Ok(())
   }
 
@@ -877,10 +887,7 @@ impl<'a> Outlines<'a> {
     }
   }
 
-  fn component_matrix(
-    &self,
-    request: ComponentMatrix<'_, 'a>,
-  ) -> Result<Affine, DrawError> {
+  fn component_matrix(&self, request: ComponentMatrix<'_, 'a>) -> Result<Affine, DrawError> {
     let mut transform = *request.component.transform();
     self.apply_transform_variations(
       TransformVariation {
@@ -1250,6 +1257,16 @@ impl<'a> Outlines<'a> {
       Some(condition_index) => condition_index,
       None => return Ok(PatternMatch::Matched),
     };
+    self.finish_condition_index(coords, eval, store_regions, condition_index)
+  }
+
+  fn finish_condition_index(
+    &self,
+    coords: &[F2Dot14],
+    eval: ConditionEval<'_>,
+    store_regions: Option<(&MultiItemVariationStore<'a>, &SparseVariationRegionList<'a>)>,
+    condition_index: u32,
+  ) -> Result<PatternMatch, DrawError> {
     let own_condition_list = self.varc.condition_list()?;
     let condition_list = match own_condition_list {
       Some(condition_list) => condition_list,
@@ -1624,10 +1641,14 @@ fn prepare_tuple_out(out: &mut DeltaVec, tuple_len: u64) -> Result<(), ReadError
   Ok(())
 }
 
-fn tuple_is_empty(tuple_len: u64, var_idx: u32) -> Result<crate::explicit_answers::Alternatives, Never> {
-  Ok(crate::explicit_answers::Alternatives::from(
-    tuple_len == 0 || var_idx == NO_VARIATION_INDEX,
-  ))
+fn tuple_is_empty(
+  tuple_len: u64,
+  var_idx: u32,
+) -> Result<crate::explicit_answers::Alternatives, Never> {
+  Ok(match (tuple_len, var_idx) {
+    (0, _) | (_, NO_VARIATION_INDEX) => crate::explicit_answers::Alternatives::Any,
+    _ => crate::explicit_answers::Alternatives::None,
+  })
 }
 
 struct RegionDeltaApply<'a, 'b> {
@@ -1860,22 +1881,22 @@ impl<P: OutlinePen + ?Sized> OutlinePen for TransformPen<'_, P> {
     self.pen.quad_to(cx0_2, cy0_2, x_2, y_2);
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-    let (cx0_2, cy0_2) = {
-      let Ok(explicit_value) =
-        self.transform(console_core_font_reading::types::Point { x: cx0, y: cy0 });
-      explicit_value
-    };
-    let (cx1_2, cy1_2) = {
-      let Ok(explicit_value) =
-        self.transform(console_core_font_reading::types::Point { x: cx1, y: cy1 });
-      explicit_value
-    };
-    let (x_2, y_2) = {
-      let Ok(explicit_value) = self.transform(console_core_font_reading::types::Point { x, y });
-      explicit_value
-    };
-    self.pen.curve_to(cx0_2, cy0_2, cx1_2, cy1_2, x_2, y_2);
+  console_core_font_reading::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    first: Point<f32>,
+    second: Point<f32>,
+    end: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let Ok((x0, y0)) = self.transform(first);
+    let Ok((x1, y1)) = self.transform(second);
+    let Ok((x, y)) = self.transform(end);
+    self.pen.curve_to_points(
+      Point { x: x0, y: y0 },
+      Point { x: x1, y: y1 },
+      Point { x, y },
+    )
   }
 
   fn close(&mut self) {
@@ -2489,13 +2510,15 @@ mod tests {
       region_count,
     }: TupleLenFromDecodedArguments,
   ) -> Result<Option<u64>, Never> {
-    Ok(match (
-      length.checked_rem(region_count),
-      length.checked_div(region_count),
-    ) {
-      (Some(0), Some(n @ 1..)) => Some(n),
-      _ => None,
-    })
+    Ok(
+      match (
+        length.checked_rem(region_count),
+        length.checked_div(region_count),
+      ) {
+        (Some(0), Some(n @ 1..)) => Some(n),
+        _ => None,
+      },
+    )
   }
 
   struct TupleLenFromDecodedArguments {
@@ -2532,7 +2555,11 @@ mod tests {
       Some(tuple_len_2) => compare_manual_tuple(
         env,
         data_2,
-        ManualTupleIds { outer, inner, tuple_len: tuple_len_2 },
+        ManualTupleIds {
+          outer,
+          inner,
+          tuple_len: tuple_len_2,
+        },
         &decoded,
       ),
       None => Ok(Flag::Clear),
@@ -2603,10 +2630,7 @@ mod tests {
     Ok(Flag::Set)
   }
 
-  fn exercise_manual_outers(
-    env: ManualDecodeEnv<'_>,
-    tried: &mut u64,
-  ) -> Result<(), ReadError> {
+  fn exercise_manual_outers(env: ManualDecodeEnv<'_>, tried: &mut u64) -> Result<(), ReadError> {
     let Ok(array) = env.store.variation_data();
     let Ok(items) = array.iter();
 
@@ -2622,10 +2646,7 @@ mod tests {
     env: ManualDecodeEnv<'_>,
     tried: &mut u64,
     outer: u64,
-    data: Result<
-      console_core_font_reading::tables::varc::MultiItemVariationData<'_>,
-      ReadError,
-    >,
+    data: Result<console_core_font_reading::tables::varc::MultiItemVariationData<'_>, ReadError>,
   ) -> Result<(), ReadError> {
     let data_2 = data?;
     let Ok(region_indices) = data_2.region_indices();
@@ -2651,7 +2672,15 @@ mod tests {
     let Ok(delta_set_count) = console_core_number_conversion::wrapped::<_, u64>(count);
 
     for inner in 0..delta_set_count.min(3) {
-      let exercised = exercise_manual_inner(env, data_2, self::ExerciseManualInnerArguments { outer, inner, region_count })?;
+      let exercised = exercise_manual_inner(
+        env,
+        data_2,
+        self::ExerciseManualInnerArguments {
+          outer,
+          inner,
+          region_count,
+        },
+      )?;
 
       match exercised {
         Flag::Set => *tried = tried.wrapping_add(1),
@@ -2747,9 +2776,7 @@ mod tests {
     deltas: &mut DeltaVec,
   ) -> Result<(), DrawError> {
     match request.component.transform_var_index() {
-      Some(var_idx) => {
-        apply_reference_transform_deltas(request, var_idx, scalar_cache, deltas)
-      }
+      Some(var_idx) => apply_reference_transform_deltas(request, var_idx, scalar_cache, deltas),
       None => Ok(()),
     }
   }
@@ -2881,9 +2908,7 @@ mod tests {
     Ok(coords)
   }
 
-  fn region_count_of(
-    regions: &Option<SparseVariationRegionList<'_>>,
-  ) -> Result<u64, Never> {
+  fn region_count_of(regions: &Option<SparseVariationRegionList<'_>>) -> Result<u64, Never> {
     Ok(match regions {
       Some(region_list) => {
         let Ok(count) = region_list.region_count();
@@ -3027,7 +3052,12 @@ mod tests {
   fn apply_transform_variations_matches_reference_path()
   -> Result<(), crate::outline::error::DrawError> {
     let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
-    let Ok(outlines_value) = Outlines::new(&font);
+    apply_font(&font)
+  }
+
+  #[cfg(test)]
+  fn apply_font(font: &FontRef<'_>) -> Result<(), crate::outline::error::DrawError> {
+    let Ok(outlines_value) = Outlines::new(font);
     let outlines = outlines_value.ok_or(console_core_font_reading::ReadError::MalformedData(
       "missing glyph fixture data",
     ))?;

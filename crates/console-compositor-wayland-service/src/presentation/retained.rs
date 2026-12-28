@@ -1,6 +1,5 @@
 //! Keep the upright scene and repair the changes missed by each scanout buffer.
 
-use console_core_iteration::reject::*;
 use super::cursor_background::{CursorBackground, cursor_area};
 use super::{
   FrameLayout, INVALID_SCANOUT, PIXEL_BYTES, Scanout, paint_cursor, paint_scene_clipped,
@@ -9,6 +8,7 @@ use super::{
 use crate::desktop::{CursorImage, Desktop, SceneDamage, SceneRevision, output::Display};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_screen_orientation::Transform;
 use console_operating_system::kms::Slot;
@@ -142,12 +142,7 @@ impl RetainedScanout {
     slot: Slot,
     painter: (&mut Context, PaintScene<Context>),
   ) -> io::Result<()> {
-    match Equality::from(display.panel_size == layout.extent) {
-      Equality::Equal => {}
-      Equality::Unequal => return Err(io::Error::other(INVALID_SCANOUT)),
-    }
-
-    let scanout = Scanout::from_buffer(layout, target)?;
+    let scanout = Self::paint_scanout(display, target, layout)?;
     let extent = display.geometry.pixels;
     let pitch = extent
       .width
@@ -172,6 +167,19 @@ impl RetainedScanout {
     });
 
     self.write(scanout, slot, display, picture, cursor)
+  }
+
+  fn paint_scanout(
+    display: Display,
+    target: &mut [u8],
+    layout: FrameLayout,
+  ) -> io::Result<Scanout<'_>> {
+    match Equality::from(display.panel_size == layout.extent) {
+      Equality::Equal => {}
+      Equality::Unequal => return Err(io::Error::other(INVALID_SCANOUT)),
+    }
+
+    Scanout::from_buffer(layout, target)
   }
 
   fn repaint<Context>(

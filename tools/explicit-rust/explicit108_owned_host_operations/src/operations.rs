@@ -32,7 +32,8 @@ const FILE_DESCRIPTORS: Boundary = Boundary {
   owners: &[
     "console-operating-system-atomic-writes",
     "console-core-directory-listing",
-    "console-operating-system-files",
+    "console-operating-system-unix-files",
+    "console-operating-system-linux-files",
     "console-operating-system-linux",
     "console-operating-system-linux-process-supervision",
   ],
@@ -206,9 +207,22 @@ fn filesystem(path: &str) -> Option<Boundary> {
       ],
       ..FILESYSTEM
     }),
-    "std::fs::File::open" | "std::fs::File::metadata" | "std::os::unix::fs::symlink"
-    | "std::os::unix::fs::chown" => Some(Boundary {
-      owners: &["console-operating-system-atomic-writes", "console-operating-system-files"],
+    "std::os::unix::fs::symlink" | "std::os::unix::fs::chown" => Some(Boundary {
+      owners: &[
+        "console-operating-system-atomic-writes",
+        "console-operating-system-unix-files",
+      ],
+      ..FILESYSTEM
+    }),
+    "std::fs::File::open"
+    | "std::fs::File::metadata"
+    | "std::fs::metadata"
+    | "std::fs::read_dir"
+    | "std::fs::remove_dir" => Some(Boundary {
+      owners: &[
+        "console-operating-system-atomic-writes",
+        "console-operating-system-files-local",
+      ],
       ..FILESYSTEM
     }),
     "std::fs::File::create"
@@ -247,15 +261,23 @@ fn filesystem(path: &str) -> Option<Boundary> {
             ..FILE_DESCRIPTORS
           }),
           "openat" | "openat2" | "fstat" | "statat" | "read_from" => Some(FILE_DESCRIPTORS),
-          "fsync" => Some(Boundary {
-            owners: &["console-operating-system-atomic-writes", "console-operating-system-files"],
+          "copy_file_range" => Some(Boundary {
+            owners: &["console-operating-system-linux-files"],
             ..FILESYSTEM
           }),
-          "access" | "accessat" | "chmod" | "chmodat" | "chown" | "chownat"
-          | "copy_file_range" | "fchmod" | "fchown" | "fdatasync" | "link"
-          | "linkat" | "lstat" | "mkdir" | "mkdirat" | "readlink" | "readlinkat" | "rename"
-          | "renameat" | "renameat_with" | "rmdir" | "stat" | "symlink" | "symlinkat"
-          | "truncate" | "unlink" | "unlinkat" => Some(FILESYSTEM),
+          "fsync" => Some(Boundary {
+            owners: &[
+              "console-operating-system-atomic-writes",
+              "console-operating-system-unix-files",
+            ],
+            ..FILESYSTEM
+          }),
+          "access" | "accessat" | "chmod" | "chmodat" | "chown" | "chownat" | "fchmod"
+          | "fchown" | "fdatasync" | "link" | "linkat" | "lstat" | "mkdir" | "mkdirat"
+          | "readlink" | "readlinkat" | "rename" | "renameat" | "renameat_with" | "rmdir"
+          | "stat" | "symlink" | "symlinkat" | "truncate" | "unlink" | "unlinkat" => {
+            Some(FILESYSTEM)
+          }
           _ => None,
         };
       }

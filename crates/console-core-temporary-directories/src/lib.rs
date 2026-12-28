@@ -21,7 +21,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_core_randomness::{Randomness, SystemRandomness};
+use console_core_randomness::{Claim, SystemRandomness, Uuid, reserve_identifier};
 
 #[derive(Debug)]
 pub enum Unmade {
@@ -55,7 +55,7 @@ impl DirectoryName {
     }
   }
 
-  fn with_suffix(&self, suffix: u128) -> Result<Self, Never> {
+  fn with_suffix(&self, suffix: &Uuid<DirectoryName>) -> Result<Self, Never> {
     Ok(Self(format!("{}-{suffix:032x}", self.0)))
   }
 }
@@ -142,7 +142,7 @@ pub fn private_under<DirectoryService: TemporaryDirectories>(
 #[must_use = "this effect does nothing until it is run"]
 pub fn create_private(at: &Path) -> impl Effect<(), std::io::Error, LocalTemporaryDirectories> {
   move |_: &mut LocalTemporaryDirectories| {
-    let Ok(builder) = console_operating_system_files::private_directory_builder();
+    let Ok(builder) = console_operating_system_files_local::private_directory_builder();
 
     builder.create(at)
   }
@@ -180,6 +180,10 @@ fn make_fresh(named: &str) -> Result<PathBuf, Unmade> {
     },
   }
 
+  make_create_dir_all(at)
+}
+
+fn make_create_dir_all(at: PathBuf) -> Result<PathBuf, Unmade> {
   match std::fs::create_dir_all(&at) {
     Ok(()) => Ok(at),
     Err(fault) => Err(Unmade::Making(at, fault)),
@@ -199,38 +203,33 @@ fn make_private(named: &str) -> Result<PathBuf, Unmade> {
 
 fn make_private_under(root: &Path, named: &str) -> Result<PathBuf, Unmade> {
   let name = DirectoryName::new(named, std::process::id())?;
-  let Ok(builder) = console_operating_system_files::private_directory_builder();
+  make_private_directory_builder(root, &name)
+}
 
-  for _ in 0..8 {
-    let mut random = [0; 16];
-    SystemRandomness
-      .fill(&mut random)
-      .map_err(|fault| Unmade::Making(root.to_path_buf(), fault))?;
+fn make_private_directory_builder(root: &Path, name: &DirectoryName) -> Result<PathBuf, Unmade> {
+  let Ok(builder) = console_operating_system_files_local::private_directory_builder();
 
-    let Ok(qualified) = name.with_suffix(u128::from_be_bytes(random));
+  let id = reserve_identifier(&mut SystemRandomness, |candidate| {
+    let Ok(qualified) = name.with_suffix(candidate);
     let directory = root.join(qualified);
 
     match builder.create(&directory) {
-      Ok(()) => return Ok(directory),
+      Ok(()) => Ok(Claim::Reserved),
       Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          return Err(Unmade::Making(directory, fault));
-        }
+        std::cmp::Ordering::Equal => Ok(Claim::Occupied),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(fault),
       },
     }
-  }
-
-  Err(Unmade::Making(
-    root.to_path_buf(),
-    std::io::Error::from(ErrorKind::AlreadyExists),
-  ))
+  })
+  .map_err(|fault| Unmade::Making(root.to_path_buf(), fault))?;
+  let Ok(qualified) = name.with_suffix(&id);
+  Ok(root.join(qualified))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_operating_system_files::{read_directory, remove_empty_directory};
+  use console_operating_system_files_local::{read_directory, remove_empty_directory};
 
   type Failure = Box<dyn std::error::Error>;
 

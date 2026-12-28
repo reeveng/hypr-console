@@ -1,7 +1,7 @@
 //! A synthetic moving pattern encoded with libvpx exercises inter frames at
 //! 320×200 and 256×160 that reference both sizes.
 
-use std::{fmt, hint::black_box};
+use std::hint::black_box;
 
 use console_core_number_conversion::{checked_index, fixed_index};
 use console_core_video_decoding_vp9::{DecodeStats, Decoder, Error};
@@ -11,28 +11,16 @@ const CLIP: &[u8] = include_bytes!("fixtures/scaled-reference.ivf");
 const FILE_HEADER: u32 = 32;
 const PACKET_HEADER: u32 = 12;
 
-#[derive(Debug)]
-enum FixtureError {
-  InvalidHeader,
-  TruncatedPacket,
-  PacketSize,
-  TimestampOverflow,
-  UnexpectedStatistics(Box<DecodeStats>),
-  Decode(Error),
-}
-
-impl fmt::Display for FixtureError {
-  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::InvalidHeader => output.write_str("invalid VP9 IVF file header"),
-      Self::TruncatedPacket => output.write_str("truncated IVF packet"),
-      Self::PacketSize => output.write_str("IVF packet exceeds addressable memory"),
-      Self::TimestampOverflow => output.write_str("frame index exceeds the timestamp range"),
-      Self::UnexpectedStatistics(stats) => {
-        write!(output, "unexpected fixture statistics: {stats:?}")
-      }
-      Self::Decode(error) => write!(output, "fixture decode failed: {error}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum FixtureError {
+    InvalidHeader => "invalid VP9 IVF file header",
+    TruncatedPacket => "truncated IVF packet",
+    PacketSize => "IVF packet exceeds addressable memory",
+    TimestampOverflow => "frame index exceeds the timestamp range",
+    UnexpectedStatistics(stats: Box<DecodeStats>) =>
+      "unexpected fixture statistics: {stats:?}",
+    Decode(error: Error) => "fixture decode failed: {error}",
   }
 }
 

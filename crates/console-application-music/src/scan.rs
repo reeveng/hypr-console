@@ -122,7 +122,10 @@ pub fn activity<Dependency: ScanServices>() -> impl Effect<Activity, Never, Depe
   }
 }
 
-fn observe_scan(directory: Option<&Path>, files: &mut impl FileSystem) -> Result<Activity, Never> {
+fn observe_scan(
+  directory: Option<&Path>,
+  files: &mut impl FileSystem,
+) -> Result<Activity, Never> {
   let active = match directory {
     Some(cache) => observed(&cache.join(LOCK_NAME), files),
     None => return Ok(Activity::Unknown),
@@ -147,7 +150,11 @@ fn observed(at: &Path, files: &mut impl FileSystem) -> io::Result<Activity> {
     },
   };
 
-  match run_shared(filesystem::try_lock_shared(), &file) {
+  observed_with_file(&file)
+}
+
+fn observed_with_file(file: &File) -> io::Result<Activity> {
+  match run_shared(filesystem::try_lock_shared(), file) {
     Ok(()) => Ok(Activity::Idle),
     Err(std::fs::TryLockError::WouldBlock) => Ok(Activity::Running),
     Err(std::fs::TryLockError::Error(fault)) => Err(fault),
@@ -165,15 +172,7 @@ mod tests {
 
   #[test]
   fn a_second_scan_observes_the_first_until_it_finishes() -> io::Result<()> {
-    let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("music-library-scan"),
-    )
-    .map_err(io::Error::other)?;
-    let at = cache.join(LOCK_NAME);
-    let before = observed(&at, &mut LocalFiles)?;
-    assert_eq!(before, Activity::Idle);
-
-    let first = acquire(&at, &mut LocalFiles)?;
+    let (at, first) = check_cache()?;
     let guard = match first {
       Claim::Started(guard) => guard,
       Claim::AlreadyRunning => {
@@ -187,9 +186,28 @@ mod tests {
     assert!(matches!(overlapping, Claim::AlreadyRunning));
     drop(guard);
 
-    let after = observed(&at, &mut LocalFiles)?;
+    check_observed(&at)
+  }
+
+  #[cfg(test)]
+  fn check_cache() -> io::Result<(PathBuf, Claim)> {
+    let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("music-library-scan"),
+    )
+    .map_err(io::Error::other)?;
+    let at = cache.join(LOCK_NAME);
+    let before = observed(&at, &mut LocalFiles)?;
+    assert_eq!(before, Activity::Idle);
+
+    let first = acquire(&at, &mut LocalFiles)?;
+    Ok((at, first))
+  }
+
+  #[cfg(test)]
+  fn check_observed(at: &PathBuf) -> io::Result<()> {
+    let after = observed(at, &mut LocalFiles)?;
     assert_eq!(after, Activity::Idle);
-    let retry = acquire(&at, &mut LocalFiles)?;
+    let retry = acquire(at, &mut LocalFiles)?;
     assert!(matches!(retry, Claim::Started(_)));
 
     Ok(())

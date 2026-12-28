@@ -4,6 +4,8 @@
 //! [`paths_geometry_constructors!`] retains positional constructors and
 //! transform methods used by path and rasterizer clients. [`paths_builder_coordinates!`] keeps the
 //! positional path drawing methods available to existing Rust callers.
+//! [`font_curve_coordinates!`] forwards the scalar curve callback to the
+//! named point method. Implement that method on the same pen or sink.
 
 #![no_std]
 
@@ -185,6 +187,26 @@ macro_rules! paths_builder_coordinates {
       pub fn cubic_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) -> ::core::result::Result<(), ::console_core_never::Never> {
         self.cubic_to_pt(Point { x: x1, y: y1 }, Point { x: x2, y: y2 }, Point { x, y })
       }
+    }
+  };
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "23 font pens and command sinks share this adapter for their two public scalar callback signatures"
+  )
+)]
+#[macro_export]
+macro_rules! font_curve_coordinates {
+  ($method:ident, $unit:ty, $point:ident) => {
+    fn curve_to(&mut self, x0: $unit, y0: $unit, x1: $unit, y1: $unit, x: $unit, y: $unit) {
+      let ::core::result::Result::Ok(()) = self.$method(
+        $point { x: x0, y: y0 },
+        $point { x: x1, y: y1 },
+        $point { x, y },
+      );
     }
   };
 }

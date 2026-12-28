@@ -10,8 +10,6 @@ use console_core_shapes::{Panel, Picture, Pixels, Shape};
 use console_draw_painting::{Cannot, Frame, onto_region, over_picture, over_region};
 use console_draw_surface::Part;
 
-use console_core_computer_concepts::Equality;
-
 enum Blit {
   Visible,
   Fallback,
@@ -66,12 +64,24 @@ impl<'a> Painting<'a> {
     onto_region(target, frame, &first.below, origin)?;
     first.paint(target, frame, origin, &mut scratch)?;
 
-    for photo in rest {
-      over_region(target, frame, &photo.below, origin)?;
-      photo.paint(target, frame, origin, &mut scratch)?;
-    }
+    Self::paint_photo(target, frame, origin, rest, &mut scratch)?;
 
     over_region(target, frame, &self.above, origin)
+  }
+
+  fn paint_photo(
+    target: &mut [u8],
+    frame: Frame,
+    origin: Point<i32>,
+    rest: &[Photo<'_>],
+    scratch: &mut Vec<[u8; 4]>,
+  ) -> Result<(), Cannot> {
+    for photo in rest {
+      over_region(target, frame, &photo.below, origin)?;
+      photo.paint(target, frame, origin, scratch)?;
+    }
+
+    Ok(())
   }
 }
 
@@ -83,16 +93,18 @@ struct Placement {
 fn placement(frame: Frame, at: Point<i32>, size: Size<u32>) -> Result<Option<Placement>, Never> {
   let right = i64::from(at.x).within_limits_add(i64::from(size.width));
   let bottom = i64::from(at.y).within_limits_add(i64::from(size.height));
-  let inside = at.x >= 0
-    && at.y >= 0
-    && right <= i64::from(frame.points.width)
-    && bottom <= i64::from(frame.points.height)
-    && size.width > 0
-    && size.height > 0;
 
-  match Equality::from(inside) {
-    Equality::Unequal => return Ok(None),
-    Equality::Equal => {}
+  match (at.x, at.y, size.width, size.height) {
+    (0.., 0.., 1.., 1..) => {}
+    _ => return Ok(None),
+  }
+
+  match (
+    right <= i64::from(frame.points.width),
+    bottom <= i64::from(frame.points.height),
+  ) {
+    (true, true) => {}
+    _ => return Ok(None),
   }
 
   let sx = f64::from(frame.device.width) / f64::from(frame.points.width);
@@ -103,7 +115,7 @@ fn placement(frame: Frame, at: Point<i32>, size: Size<u32>) -> Result<Option<Pla
   let Ok(end_y) = whole_u32((f64::from(at.y) + f64::from(size.height)) * sy);
   let width = end_x.within_limits_subtract(x);
   let height = end_y.within_limits_subtract(y);
-  Ok((width > 0 && height > 0).then_some(Placement {
+  Ok(matches!((width, height), (1.., 1..)).then_some(Placement {
     at: Point { x, y },
     size: Size { width, height },
   }))
@@ -151,14 +163,15 @@ impl Placement {
     const MAX_PREVIEW_PIXELS: u64 = 4096 * 2160;
     let Ok(count) = self.size.area();
     let Ok(length) = index(count);
-    let packed = cfg!(target_endian = "little")
-      && source.width.checked_mul(4) == Some(source.stride)
-      && count <= MAX_PREVIEW_PIXELS
-      && length <= target.len().within_limits_divide(4);
 
-    match Equality::from(packed) {
-      Equality::Unequal => return Ok(Blit::Fallback),
-      Equality::Equal => {}
+    match (
+      cfg!(target_endian = "little"),
+      source.width.checked_mul(4) == Some(source.stride),
+      count,
+      length <= target.len().within_limits_divide(4),
+    ) {
+      (true, true, ..=MAX_PREVIEW_PIXELS, true) => {}
+      _ => return Ok(Blit::Fallback),
     }
 
     let Ok(size) = source.size();
@@ -175,6 +188,15 @@ impl Placement {
       Err(_needs_compositing) => return Ok(Blit::Fallback),
     }
 
+    self.blit_chunks_exact_mut(target, device, scratch)
+  }
+
+  fn blit_chunks_exact_mut(
+    &self,
+    target: &mut [u8],
+    device: Size<u32>,
+    scratch: &mut Vec<[u8; 4]>,
+  ) -> Result<Blit, Never> {
     let Ok(stride) = index(device.width);
     let Ok(left) = index(self.at.x);
     let Ok(top) = index(self.at.y);

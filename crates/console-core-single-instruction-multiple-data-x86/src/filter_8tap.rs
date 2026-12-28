@@ -1,5 +1,5 @@
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use super::FilterTaps;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_number_conversion::{fixed_index, index};
 use core::arch::x86_64::*;
 use core::cmp::Ordering;

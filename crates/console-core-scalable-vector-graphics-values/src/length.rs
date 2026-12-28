@@ -182,70 +182,174 @@ impl Iterator for LengthListParser<'_> {
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloc::string::ToString;
-    use core::str::FromStr;
+  use super::*;
+  use alloc::string::ToString;
+  use core::str::FromStr;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_p {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(Length::from_str($text), Ok($result));
-            }
-        )
-    }
+  parse_case!(
+    parse_1,
+    Length::from_str("1"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::None
+    })
+  );
+  parse_case!(
+    parse_2,
+    Length::from_str("1em"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Em
+    })
+  );
+  parse_case!(
+    parse_3,
+    Length::from_str("1ex"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Ex
+    })
+  );
+  parse_case!(
+    parse_4,
+    Length::from_str("1px"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Px
+    })
+  );
+  parse_case!(
+    parse_5,
+    Length::from_str("1in"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Inches
+    })
+  );
+  parse_case!(
+    parse_6,
+    Length::from_str("1cm"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Cm
+    })
+  );
+  parse_case!(
+    parse_7,
+    Length::from_str("1mm"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Mm
+    })
+  );
+  parse_case!(
+    parse_8,
+    Length::from_str("1pt"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Pt
+    })
+  );
+  parse_case!(
+    parse_9,
+    Length::from_str("1pc"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Pc
+    })
+  );
+  parse_case!(
+    parse_10,
+    Length::from_str("1%"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Percent
+    })
+  );
+  parse_case!(
+    parse_11,
+    Length::from_str("1e0"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::None
+    })
+  );
+  parse_case!(
+    parse_12,
+    Length::from_str("1.0e0"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::None
+    })
+  );
+  parse_case!(
+    parse_13,
+    Length::from_str("1.0e0em"),
+    Ok(Length {
+      number: 1.0,
+      unit: LengthUnit::Em
+    })
+  );
 
-    test_p!(parse_1,  "1",   Length { number: 1.0, unit: LengthUnit::None });
-    test_p!(parse_2,  "1em", Length { number: 1.0, unit: LengthUnit::Em });
-    test_p!(parse_3,  "1ex", Length { number: 1.0, unit: LengthUnit::Ex });
-    test_p!(parse_4,  "1px", Length { number: 1.0, unit: LengthUnit::Px });
-    test_p!(parse_5,  "1in", Length { number: 1.0, unit: LengthUnit::Inches });
-    test_p!(parse_6,  "1cm", Length { number: 1.0, unit: LengthUnit::Cm });
-    test_p!(parse_7,  "1mm", Length { number: 1.0, unit: LengthUnit::Mm });
-    test_p!(parse_8,  "1pt", Length { number: 1.0, unit: LengthUnit::Pt });
-    test_p!(parse_9,  "1pc", Length { number: 1.0, unit: LengthUnit::Pc });
-    test_p!(parse_10, "1%",  Length { number: 1.0, unit: LengthUnit::Percent });
-    test_p!(parse_11, "1e0", Length { number: 1.0, unit: LengthUnit::None });
-    test_p!(parse_12, "1.0e0", Length { number: 1.0, unit: LengthUnit::None });
-    test_p!(parse_13, "1.0e0em", Length { number: 1.0, unit: LengthUnit::Em });
+  #[test]
+  fn parse_14() {
+    let mut s = Stream::from("1,");
+    assert_eq!(
+      s.parse_length(),
+      Ok(Length {
+        number: 1.0,
+        unit: LengthUnit::None
+      })
+    );
+  }
 
-    #[test]
-    fn parse_14() {
-        let mut s = Stream::from("1,");
-        assert_eq!(s.parse_length(), Ok(Length { number: 1.0, unit: LengthUnit::None }));
-    }
+  #[test]
+  fn parse_15() {
+    let mut s = Stream::from("1 ,");
+    assert_eq!(
+      s.parse_length(),
+      Ok(Length {
+        number: 1.0,
+        unit: LengthUnit::None
+      })
+    );
+  }
 
-    #[test]
-    fn parse_15() {
-        let mut s = Stream::from("1 ,");
-        assert_eq!(s.parse_length(), Ok(Length { number: 1.0, unit: LengthUnit::None }));
-    }
+  #[test]
+  fn parse_16() {
+    let mut s = Stream::from("1 1");
+    assert_eq!(
+      s.parse_length(),
+      Ok(Length {
+        number: 1.0,
+        unit: LengthUnit::None
+      })
+    );
+  }
 
-    #[test]
-    fn parse_16() {
-        let mut s = Stream::from("1 1");
-        assert_eq!(s.parse_length(), Ok(Length { number: 1.0, unit: LengthUnit::None }));
-    }
+  #[test]
+  fn err_1() {
+    let mut s = Stream::from("1q");
+    assert_eq!(
+      s.parse_length(),
+      Ok(Length {
+        number: 1.0,
+        unit: LengthUnit::None
+      })
+    );
+    assert_eq!(
+      s.parse_length().map_err(|fault| fault.to_string()),
+      Err("invalid number at position 2".to_string())
+    );
+  }
 
-    #[test]
-    fn err_1() {
-        let mut s = Stream::from("1q");
-        assert_eq!(s.parse_length(), Ok(Length { number: 1.0, unit: LengthUnit::None }));
-        assert_eq!(s.parse_length().map_err(|fault| fault.to_string()), Err("invalid number at position 2".to_string()));
-    }
-
-    #[test]
-    fn err_2() {
-        assert_eq!(Length::from_str("1mmx").map_err(|fault| fault.to_string()), Err("unexpected data at position 4".to_string()));
-    }
+  #[test]
+  fn err_2() {
+    assert_eq!(
+      Length::from_str("1mmx").map_err(|fault| fault.to_string()),
+      Err("unexpected data at position 4".to_string())
+    );
+  }
 }

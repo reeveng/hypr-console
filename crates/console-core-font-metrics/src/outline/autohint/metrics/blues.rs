@@ -1,8 +1,8 @@
 //! Latin blue values.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_font_reading::array::FontSlice;
+use console_core_iteration::reject::*;
 
 use super::{
   super::{
@@ -337,7 +337,7 @@ fn compute_default_blues(
       *count = u64::wrapping_add(*count, 1);
     }
 
-    match crate::explicit_answers::Requirements::from(n_flats == 0 && n_rounds == 0) {
+    match crate::explicit_answers::Requirements::from(matches!((n_flats, n_rounds), (0, 0))) {
       crate::explicit_answers::Requirements::Met => continue,
       crate::explicit_answers::Requirements::Unmet => {}
     }
@@ -484,7 +484,7 @@ fn compute_cjk_blues(
       }
     }
 
-    match crate::explicit_answers::Requirements::from(n_flats == 0 && n_fills == 0) {
+    match crate::explicit_answers::Requirements::from(matches!((n_flats, n_fills), (0, 0))) {
       crate::explicit_answers::Requirements::Met => continue,
       crate::explicit_answers::Requirements::Unmet => {}
     }
@@ -645,6 +645,30 @@ impl BlueSegment {
   fn around(contour: &[UnscaledPoint], best: u64) -> Result<(Self, u64), ReadError> {
     let origin = contour.font_record(best)?;
     let mut segment = Self::at(contour, best)?;
+    let Ok(mut next) = Self::around_cycle_backward(contour, best, origin, &mut segment);
+    let Ok(following) = cycle_forward(contour, best);
+
+    for (index, point) in following {
+      next = index;
+      let Ok(stop) = ends_segment(origin, point);
+
+      match stop {
+        Requirements::Met => break,
+        Requirements::Unmet => {}
+      }
+
+      let Ok(()) = segment.include(point, index);
+    }
+
+    Ok((segment, next))
+  }
+
+  fn around_cycle_backward(
+    contour: &[UnscaledPoint],
+    best: u64,
+    origin: &UnscaledPoint,
+    segment: &mut BlueSegment,
+  ) -> Result<u64, Never> {
     let Ok(previous) = cycle_backward(contour, best);
 
     for (index, point) in previous {
@@ -667,22 +691,7 @@ impl BlueSegment {
       }
     }
 
-    let mut next = 0;
-    let Ok(following) = cycle_forward(contour, best);
-
-    for (index, point) in following {
-      next = index;
-      let Ok(stop) = ends_segment(origin, point);
-
-      match stop {
-        Requirements::Met => break,
-        Requirements::Unmet => {}
-      }
-
-      let Ok(()) = segment.include(point, index);
-    }
-
-    Ok((segment, next))
+    Ok(0)
   }
 
   fn roundness(&self, contour: &[UnscaledPoint], threshold: i32) -> Result<Flag, ReadError> {
@@ -701,6 +710,10 @@ impl BlueSegment {
       None => {}
     }
 
+    self.roundness_font_record(contour)
+  }
+
+  fn roundness_font_record(&self, contour: &[UnscaledPoint]) -> Result<Flag, ReadError> {
     let left = contour.font_record(self.first)?;
     let right = contour.font_record(self.last)?;
     let Ok(first) = left.is_on_curve();
@@ -715,7 +728,10 @@ impl BlueSegment {
 fn ends_segment(first: &UnscaledPoint, last: &UnscaledPoint) -> Result<Requirements, Never> {
   let dy = i32::from(last.y).wrapping_sub(i32::from(first.y)).abs();
   let dx = i32::from(last.x).wrapping_sub(i32::from(first.x)).abs();
-  Ok(Requirements::from(dy > 5 && dx <= 20_i32.wrapping_mul(dy)))
+  Ok(match (dy, dx <= 20_i32.wrapping_mul(dy)) {
+    (6.., true) => Requirements::Met,
+    _ => Requirements::Unmet,
+  })
 }
 
 struct BlueSearch<'a> {
@@ -739,11 +755,9 @@ impl BlueSearch<'_> {
     });
     let distance = i32::from(last.x).wrapping_sub(i32::from(first.x)).abs();
 
-    match Requirements::from(
-      distance < self.length && matches!(enough, SegmentLength::LongEnough),
-    ) {
-      Requirements::Unmet => return Ok(Some(self.initial)),
-      Requirements::Met => {}
+    match (distance < self.length, enough) {
+      (true, SegmentLength::LongEnough) => {}
+      _ => return Ok(Some(self.initial)),
     }
 
     let origin = points.font_record(best)?;
@@ -756,10 +770,7 @@ impl BlueSearch<'_> {
     let mut candidate = None;
 
     for _step in 0..=points.len().within_limits_multiply(2) {
-      let mut segment = match candidate.take() {
-        Some(found) => found,
-        None => BlueSegment::at(points, index)?,
-      };
+      let mut segment = Self::find_segment(points, index, &mut candidate)?;
       let checked_value = index
         .wrapping_add(1)
         .checked_rem(len)
@@ -783,13 +794,13 @@ impl BlueSearch<'_> {
           let Ok(()) = segment.include(end, index);
           let dx = i32::from(end.x).wrapping_sub(i32::from(start.x)).abs();
 
-          match Requirements::from((start.x < end.x) == left_to_right && dx >= self.length) {
-            Requirements::Met => {
+          match ((start.x < end.x) == left_to_right, dx >= self.length) {
+            (true, true) => {
               let dy = i32::from(end.y).wrapping_sub(i32::from(start.y)).abs();
               self.extend(&mut segment, dy)?;
               return Ok(Some(segment));
             }
-            Requirements::Unmet => candidate = Some(segment),
+            _ => candidate = Some(segment),
           }
         }
       }
@@ -801,6 +812,17 @@ impl BlueSearch<'_> {
     }
 
     Ok(Some(self.initial))
+  }
+
+  fn find_segment(
+    points: &[UnscaledPoint],
+    index: u64,
+    candidate: &mut Option<BlueSegment>,
+  ) -> Result<BlueSegment, ReadError> {
+    Ok(match candidate.take() {
+      Some(found) => found,
+      None => BlueSegment::at(points, index)?,
+    })
   }
 
   fn extend(&self, segment: &mut BlueSegment, distance: i32) -> Result<(), ReadError> {
@@ -819,9 +841,9 @@ impl BlueSearch<'_> {
       let end = points.font_record(index)?;
       let dy = i32::from(end.y).wrapping_sub(i32::from(start.y)).abs();
 
-      match Requirements::from(dy > 5 && dx <= 20_i32.wrapping_mul(distance)) {
-        Requirements::Met => break,
-        Requirements::Unmet => {}
+      match (dy, dx <= 20_i32.wrapping_mul(distance)) {
+        (6.., true) => break,
+        _ => {}
       }
 
       segment.on_last = Some(index);
@@ -869,11 +891,11 @@ impl BlueBounds {
         let y = i32::from(point.y).wrapping_add(y_offset);
         let (better, upper) = match is_top_like {
           crate::explicit_answers::TopLikeClass::TopLike => {
-            let higher = best.is_none() || Some(point.y) > *best;
+            let higher = best.is_none_or(|current| point.y > current);
             (higher, higher)
           }
           crate::explicit_answers::TopLikeClass::Other => {
-            let lower = best.is_none() || Some(point.y) < *best;
+            let lower = best.is_none_or(|current| point.y < current);
             (lower, !lower)
           }
         };
@@ -900,10 +922,7 @@ impl BlueBounds {
     };
 
     let Ok(indices) = console_core_number_conversion::indices(best_contour_range);
-    let best_contour = match outline.points.get(indices) {
-      Some(element) => element,
-      None => return Err(ReadError::OutOfBounds),
-    };
+    let best_contour = outline.points.get(indices).ok_or(ReadError::OutOfBounds)?;
     let (initial, next) = BlueSegment::around(best_contour, best_point_ix)?;
     let Ok(long) = blue_zones.is_long();
     let segment = match long {
@@ -928,6 +947,14 @@ impl BlueBounds {
     let round = segment.roundness(best_contour, thresholds.flat)?;
     let Ok(neutral) = blue_zones.is_neutral();
 
+    Self::sample_with_neutral(segment, round, neutral)
+  }
+
+  fn sample_with_neutral(
+    segment: BlueSegment,
+    round: Flag,
+    neutral: NeutralClass,
+  ) -> Result<Option<BlueSample>, ReadError> {
     match (round, neutral) {
       (Flag::Set, NeutralClass::Neutral) => return Ok(None),
       _ => {}
@@ -1015,23 +1042,20 @@ fn adjust_overlapping_blues(mut blues: UnscaledBlues) -> Result<UnscaledBlues, N
         None => return Ok(blues),
       };
       let Ok(is_top_like) = first.zones.is_top_like();
-      let a = match is_top_like {
-        crate::explicit_answers::TopLikeClass::TopLike => first.position,
-        crate::explicit_answers::TopLikeClass::Other => first.overshoot,
+      let a = {
+        let Ok(selected_is_top_like) = prepare_overshoot(first, is_top_like);
+        selected_is_top_like
       };
-      let Ok(second_is_top_like) = second.zones.is_top_like();
-      let b = match second_is_top_like {
-        crate::explicit_answers::TopLikeClass::TopLike => second.position,
-        crate::explicit_answers::TopLikeClass::Other => second.overshoot,
-      };
+      let Ok(b) = prepare_second_is_top_like(second);
 
       match crate::explicit_answers::Minimum::from(b >= a) {
         crate::explicit_answers::Minimum::Reached => break 'over_j_2,
         crate::explicit_answers::Minimum::NotReached => {}
       }
 
-      let Ok(pair) =
-        console_core_number_conversion::indices(j.within_limits_subtract(1)..j.within_limits_add(1));
+      let Ok(pair) = console_core_number_conversion::indices(
+        j.within_limits_subtract(1)..j.within_limits_add(1),
+      );
 
       match sorted_indices.get_mut(pair) {
         Some(neighbors) => neighbors.reverse(),
@@ -1058,15 +1082,7 @@ fn adjust_overlapping_blues(mut blues: UnscaledBlues) -> Result<UnscaledBlues, N
       Err(_out_of_bounds) => return Ok(blues),
     };
     let Ok(is_top_like) = first.zones.is_top_like();
-    let a = match is_top_like {
-      crate::explicit_answers::TopLikeClass::TopLike => first.overshoot,
-      crate::explicit_answers::TopLikeClass::Other => first.position,
-    };
-    let Ok(second_is_top_like) = second.zones.is_top_like();
-    let b = match second_is_top_like {
-      crate::explicit_answers::TopLikeClass::TopLike => second.overshoot,
-      crate::explicit_answers::TopLikeClass::Other => second.position,
-    };
+    let Ok((a, b)) = prepare_is_top_like(first, second, is_top_like);
 
     match crate::explicit_answers::UpperBound::from(a > b) {
       crate::explicit_answers::UpperBound::Above => {
@@ -1077,16 +1093,61 @@ fn adjust_overlapping_blues(mut blues: UnscaledBlues) -> Result<UnscaledBlues, N
           Err(_out_of_bounds) => return Ok(blues),
         };
 
-        match first_is_top_like {
-          crate::explicit_answers::TopLikeClass::TopLike => target.overshoot = b,
-          crate::explicit_answers::TopLikeClass::Other => target.position = b,
-        }
+        let Ok(()) = prepare_first_is_top_like(b, first_is_top_like, target);
       }
       crate::explicit_answers::UpperBound::NotAbove => {}
     }
   }
 
   Ok(blues)
+}
+
+fn prepare_overshoot(
+  first: &UnscaledBlue,
+  is_top_like: crate::explicit_answers::TopLikeClass,
+) -> Result<i32, Never> {
+  Ok(match is_top_like {
+    crate::explicit_answers::TopLikeClass::TopLike => first.position,
+    crate::explicit_answers::TopLikeClass::Other => first.overshoot,
+  })
+}
+
+fn prepare_second_is_top_like(second: &UnscaledBlue) -> Result<i32, Never> {
+  let Ok(second_is_top_like) = second.zones.is_top_like();
+  Ok(match second_is_top_like {
+    crate::explicit_answers::TopLikeClass::TopLike => second.position,
+    crate::explicit_answers::TopLikeClass::Other => second.overshoot,
+  })
+}
+
+fn prepare_is_top_like(
+  first: &UnscaledBlue,
+  second: &UnscaledBlue,
+  is_top_like: crate::explicit_answers::TopLikeClass,
+) -> Result<(i32, i32), Never> {
+  let a = match is_top_like {
+    crate::explicit_answers::TopLikeClass::TopLike => first.overshoot,
+    crate::explicit_answers::TopLikeClass::Other => first.position,
+  };
+  let Ok(second_is_top_like) = second.zones.is_top_like();
+  let b = match second_is_top_like {
+    crate::explicit_answers::TopLikeClass::TopLike => second.overshoot,
+    crate::explicit_answers::TopLikeClass::Other => second.position,
+  };
+  Ok((a, b))
+}
+
+fn prepare_first_is_top_like(
+  b: i32,
+  first_is_top_like: crate::explicit_answers::TopLikeClass,
+  target: &mut UnscaledBlue,
+) -> Result<(), Never> {
+  match first_is_top_like {
+    crate::explicit_answers::TopLikeClass::TopLike => target.overshoot = b,
+    crate::explicit_answers::TopLikeClass::Other => target.position = b,
+  }
+
+  Ok(())
 }
 
 fn default_blue(
@@ -1133,6 +1194,13 @@ fn default_blue(
 
   let Ok(is_x_height) = blue_zones.is_x_height();
 
+  default_blue_with_is_x_height(&mut blue, is_x_height)
+}
+
+fn default_blue_with_is_x_height(
+  blue: &mut UnscaledBlue,
+  is_x_height: crate::explicit_answers::XHeightClass,
+) -> Result<UnscaledBlue, Never> {
   match is_x_height {
     crate::explicit_answers::XHeightClass::XHeight => {
       blue.zones |= BlueZones::ADJUSTMENT;
@@ -1140,7 +1208,7 @@ fn default_blue(
     crate::explicit_answers::XHeightClass::Other => {}
   }
 
-  Ok(blue)
+  Ok(*blue)
 }
 
 fn cjk_blue_levels(

@@ -30,7 +30,6 @@ mod pagination;
 
 use std::cmp::Ordering;
 use std::error::Error;
-use std::fmt;
 use std::io::{self, Read};
 
 pub use packets::{Each, Packets};
@@ -73,29 +72,16 @@ pub enum Placement {
   InsideStream,
 }
 
-#[derive(Debug)]
-pub enum PageError {
-  MissingCapturePattern,
-  UnknownVersion,
-  NoSegments,
-  TooFewPackets,
-  NoSuchPacket,
-  Io(std::io::Error),
-}
-
-impl fmt::Display for PageError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      PageError::MissingCapturePattern => write!(to, "the page does not begin with OggS"),
-      PageError::UnknownVersion => write!(
-        to,
-        "the page is written in a version of Ogg other than the only one there is"
-      ),
-      PageError::NoSegments => write!(to, "the page's lacing lists no segments"),
-      PageError::TooFewPackets => write!(to, "the stream ends before the packets asked for"),
-      PageError::NoSuchPacket => write!(to, "there is no packet at that place to replace"),
-      PageError::Io(fault) => write!(to, "{fault}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum PageError {
+    MissingCapturePattern => "the page does not begin with OggS",
+    UnknownVersion =>
+      "the page is written in a version of Ogg other than the only one there is",
+    NoSegments => "the page's lacing lists no segments",
+    TooFewPackets => "the stream ends before the packets asked for",
+    NoSuchPacket => "there is no packet at that place to replace",
+    Io(fault: std::io::Error) => "{fault}",
   }
 }
 

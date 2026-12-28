@@ -1,6 +1,5 @@
 //! Reading the pages of a PDF document.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::content::{TypedIter, UntypedIter};
 use crate::object::Array;
 use crate::object::Dict;
@@ -18,6 +17,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(not(feature = "std"))]
 use core::cell::OnceCell;
 use core::ops::Deref;
@@ -352,10 +352,8 @@ impl<'a> Page<'a> {
 
           match explicit_value {
             Some(stream) => convert_single(stream),
-            None => match match self.inner.get::<Array<'_>>(CONTENTS) {
-              Ok(explicit_value_2) => explicit_value_2,
-            } {
-              Some(array) => {
+            None => match self.inner.get::<Array<'_>>(CONTENTS) {
+              Ok(Some(array)) => {
                 let streams = ({
                   let Ok(explicit_value_3) = array.iter::<Stream<'_>>();
                   explicit_value_3
@@ -372,7 +370,7 @@ impl<'a> Page<'a> {
 
                 Some(collected)
               }
-              None => {
+              Ok(None) => {
                 warn!("contents entry of page was neither stream nor array of streams");
 
                 None

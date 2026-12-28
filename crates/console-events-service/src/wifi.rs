@@ -12,8 +12,8 @@ use console_core_effect::LiveClock;
 use console_core_never::Never;
 use console_program_contract::EventGroup;
 
-use console_events_client::again::{SCAN_COMPLETE, Worth};
 use crate::sources::{self, Worker};
+use console_events_client::again::{SCAN_COMPLETE, Worth};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";

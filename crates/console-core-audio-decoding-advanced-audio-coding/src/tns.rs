@@ -78,25 +78,9 @@ impl Filter {
     resolution: Resolution,
   ) -> Result<Self> {
     let downward = bs.read_flag()?;
-    let direction = match downward {
-      Bit::One => Direction::Downward,
-      Bit::Zero => Direction::Upward,
-    };
+    let Ok(direction) = Self::read_direction(downward);
     let compress = bs.read_flag()?;
-    let (resolution_bits, factor_base) = match resolution {
-      Resolution::Fine => (4u32, 8u8),
-      Resolution::Coarse => (3, 4),
-    };
-    let bits = match compress {
-      Bit::One => resolution_bits.within_limits_subtract(1),
-      Bit::Zero => resolution_bits,
-    };
-    let reflection = Reflection {
-      bits,
-      order: extent.order,
-      factor_base,
-    }
-    .read(bs)?;
+    let reflection = Self::read_reflection(bs, &extent, resolution, compress)?;
     let coef = lpc(&reflection, extent.order)?;
 
     Ok(Self {
@@ -105,6 +89,35 @@ impl Filter {
       direction,
       coef,
     })
+  }
+
+  fn read_direction(downward: Bit) -> core::result::Result<Direction, console_core_never::Never> {
+    Ok(match downward {
+      Bit::One => Direction::Downward,
+      Bit::Zero => Direction::Upward,
+    })
+  }
+
+  fn read_reflection<B: ReadBitsLtr>(
+    bs: &mut B,
+    extent: &Extent,
+    resolution: Resolution,
+    compress: Bit,
+  ) -> Result<[f32; 20]> {
+    let (resolution_bits, factor_base) = match resolution {
+      Resolution::Fine => (4u32, 8u8),
+      Resolution::Coarse => (3, 4),
+    };
+    let bits = match compress {
+      Bit::One => resolution_bits.within_limits_subtract(1),
+      Bit::Zero => resolution_bits,
+    };
+    Reflection {
+      bits,
+      order: extent.order,
+      factor_base,
+    }
+    .read(bs)
   }
 }
 
@@ -166,16 +179,22 @@ fn lpc(reflection: &[f32; 20], order: u32) -> Result<Coefficients> {
       scratch.put(i, earlier + latest * mirrored)?;
     }
 
-    for j in 0..last {
-      let moved = scratch.at(j.within_limits_add(1))?;
-
-      coef.put(j, moved)?;
-    }
+    lpc_for_stage(&mut coef, scratch, last)?;
 
     coef.put(last, latest)?;
   }
 
   Ok(coef)
+}
+
+fn lpc_for_stage(coef: &mut [f32; 21], scratch: [f32; 21], last: u32) -> Result<()> {
+  for j in 0..last {
+    let moved = scratch.at(j.within_limits_add(1))?;
+
+    coef.put(j, moved)?;
+  }
+
+  Ok(())
 }
 
 #[derive(Copy, Clone)]
@@ -207,17 +226,7 @@ impl Tns {
 
     for window in 0..windows {
       let count = bs.read_bits_leq32(count_bits)?;
-      let resolution = match count {
-        0 => Resolution::Coarse,
-        _ => {
-          let fine = bs.read_flag()?;
-
-          match fine {
-            Bit::One => Resolution::Fine,
-            Bit::Zero => Resolution::Coarse,
-          }
-        }
-      };
+      let resolution = Self::read_window(bs, count)?;
 
       filter_counts.put(window, count)?;
 
@@ -231,6 +240,20 @@ impl Tns {
     Ok(Self {
       filter_counts,
       filters,
+    })
+  }
+
+  fn read_window<B: ReadBitsLtr>(bs: &mut B, count: u32) -> Result<Resolution> {
+    Ok(match count {
+      0 => Resolution::Coarse,
+      _ => {
+        let fine = bs.read_flag()?;
+
+        match fine {
+          Bit::One => Resolution::Fine,
+          Bit::Zero => Resolution::Coarse,
+        }
+      }
     })
   }
 
@@ -264,7 +287,10 @@ impl Tns {
             let low = bands.at(bottom.min(limit))?;
             let high = bands.at(top.min(limit))?;
 
-            filter.apply(base.within_limits_add(low)..base.within_limits_add(high), coeffs)?;
+            filter.apply(
+              base.within_limits_add(low)..base.within_limits_add(high),
+              coeffs,
+            )?;
           }
         }
       }

@@ -125,7 +125,10 @@ impl From<bool> for Quoting {
 }
 
 fn quote(word: &str) -> Result<String, Never> {
-  let plain = !word.is_empty() && !word.chars().any(|letter| RESERVED.contains(letter));
+  let plain = word
+    .as_bytes()
+    .first()
+    .is_some_and(|_| !word.chars().any(|letter| RESERVED.contains(letter)));
 
   match Quoting::from(plain) {
     Quoting::Plain => return Ok(word.to_string()),
@@ -186,6 +189,13 @@ pub fn without_field_codes(command: &str) -> Result<String, Never> {
     },
   );
 
+  without_field_codes_with_pending(&mut said, pending)
+}
+
+fn without_field_codes_with_pending(
+  said: &mut String,
+  pending: Pending,
+) -> Result<String, Never> {
   match pending {
     Pending::Percent => said.push('%'),
     Pending::None => {}

@@ -1,6 +1,7 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::font::outline::OutlinePath;
 use crate::font::{FontData, UNITS_PER_EM, owned_font_data, retained_font_data};
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_font_metrics::attribute::Style;
 use console_core_font_metrics::console_core_font_reading::FontRead;
 use console_core_font_metrics::console_core_font_reading::TableProvider;
 use console_core_font_metrics::console_core_font_reading::ps::cff::{
@@ -175,6 +176,13 @@ impl CffFontBlob {
       }
     };
 
+    self.glyph_names_with_charset(charset)
+  }
+
+  fn glyph_names_with_charset(
+    &self,
+    charset: &Charset<'_>,
+  ) -> core::result::Result<Vec<(GlyphId, String)>, console_core_never::Never> {
     Ok(
       charset
         .iter()
@@ -293,6 +301,15 @@ impl OpenTypeFontBlob {
 
   pub(crate) fn font_data(&self) -> core::result::Result<FontData, console_core_never::Never> {
     retained_font_data(self.0.yoke.backing_cart())
+  }
+
+  pub(super) fn slant(&self) -> core::result::Result<crate::Slant, console_core_never::Never> {
+    let Ok(font) = self.font_ref();
+
+    Ok(match font.attributes().style {
+      Style::Normal => crate::Slant::Upright,
+      Style::Italic | Style::Oblique(_) => crate::Slant::Italic,
+    })
   }
 
   pub(crate) fn font_ref(&self) -> core::result::Result<&FontRef<'_>, console_core_never::Never> {
@@ -415,10 +432,7 @@ fn record_custom_names(
   };
   let Ok(strings_3) = string_data.iter();
   let custom: Vec<_> = strings_3
-    .map(|entry| match entry {
-      Ok(name) => Some(name.as_str()),
-      Err(_unreadable_glyph_name) => None,
-    })
+    .map(|entry| entry.map_or_else(|_unreadable_glyph_name| None, |name| Some(name.as_str())))
     .collect();
 
   for (glyph, name_index) in (0_u32..).zip(name_indices.iter()) {
@@ -452,21 +466,7 @@ enum FontDataFault {
 }
 
 fn parse_opentype(bytes: &[u8], index: u32) -> Result<OTFYoke<'_>, FontDataFault> {
-  let font_ref = FontRef::from_index(bytes, index)
-    .map_err(|_invalid_face_index| FontDataFault::OpenTypeFace)?;
-  let version = match font_ref.post() {
-    Ok(post) => {
-      let Ok(version) = post.version();
-      let Ok(parts) = version.to_major_minor();
-      Some(parts)
-    }
-    Err(_font_has_no_post_table) => None,
-  };
-
-  match version {
-    Some((1, 0) | (2, 0) | (2, 5) | (3, 0)) | None => {}
-    Some(_unsupported) => return Err(FontDataFault::PostScriptVersion),
-  }
+  let font_ref = parse_font_ref(bytes, index)?;
 
   let outline_glyphs = font_ref.outline_glyphs();
   let options = HintingOptions {
@@ -501,6 +501,26 @@ fn parse_opentype(bytes: &[u8], index: u32) -> Result<OTFYoke<'_>, FontDataFault
     hinting_instance,
     glyph_metrics,
   })
+}
+
+fn parse_font_ref(bytes: &[u8], index: u32) -> Result<FontRef<'_>, FontDataFault> {
+  let font_ref = FontRef::from_index(bytes, index)
+    .map_err(|_invalid_face_index| FontDataFault::OpenTypeFace)?;
+  let version = match font_ref.post() {
+    Ok(post) => {
+      let Ok(version) = post.version();
+      let Ok(parts) = version.to_major_minor();
+      Some(parts)
+    }
+    Err(_font_has_no_post_table) => None,
+  };
+
+  match version {
+    Some((1, 0) | (2, 0) | (2, 5) | (3, 0)) | None => {}
+    Some(_unsupported) => return Err(FontDataFault::PostScriptVersion),
+  }
+
+  Ok(font_ref)
 }
 
 enum HintingRequirement {

@@ -27,11 +27,10 @@ pub use console_application_settings_sound::rows::sound_effects;
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+  use console_core_iteration::reject::*;
   use std::collections::BTreeSet;
 
-  use console_panel_user_interface::reading::appearance::{self, Appearance, Paint, TYPEFACES, Typeface};
   use console_application_settings_battery::rows::inactivity_rows;
   use console_application_settings_controls::rows::adjustment;
   use console_application_settings_controls::words::Word;
@@ -45,6 +44,9 @@ mod tests {
   use console_night_light_client::NightShift;
   use console_panel_user_interface::page::{
     Action, Active, Control, Handler, Heading, Level, NOW, Row, Showing,
+  };
+  use console_panel_user_interface::reading::appearance::{
+    self, Appearance, Paint, TYPEFACES, Typeface,
   };
   use console_response_times::measuring::Measuring;
 

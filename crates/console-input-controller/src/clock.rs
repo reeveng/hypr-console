@@ -79,8 +79,8 @@ fn sampled(booted: Duration, running: Duration) -> Result<Instant, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use super::*;
+  use console_core_time::DurationArithmetic;
   use console_waiting::clock::{Clock, LiveClock};
 
   #[test]

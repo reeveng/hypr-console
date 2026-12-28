@@ -109,7 +109,7 @@ impl EdgeClipper {
     Ok(())
   }
 
-  fn clip_quad(mut self, points: [Point; 3]) -> Result<Option<ClippedEdges>, Never> {
+  fn clip_quad(self, points: [Point; 3]) -> Result<Option<ClippedEdges>, Never> {
     let Ok(rect) = FloatRectangle::from_points(&points);
     let bounds = match rect {
       Some(extent) => extent,
@@ -126,6 +126,14 @@ impl EdgeClipper {
       RowOverlap::Intersects | RowOverlap::Unordered => {}
     }
 
+    self.clip_quad_with_limits(points, limits)
+  }
+
+  fn clip_quad_with_limits(
+    mut self,
+    points: [Point; 3],
+    limits: ClipLimits,
+  ) -> Result<Option<ClippedEdges>, Never> {
     let Ok(zero) = Point::zero();
     let mut y_parts = [zero; 5];
     let Ok(y_splits) = path_geometry::chop_quad_at_y_extrema(&points, &mut y_parts);
@@ -187,6 +195,16 @@ impl EdgeClipper {
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
+    self.clip_mono_quad_with_order(points, limits, order, right)
+  }
+
+  fn clip_mono_quad_with_order(
+    &mut self,
+    points: [Point; 3],
+    limits: ClipLimits,
+    order: PointOrder,
+    right: Point,
+  ) -> Result<(), Never> {
     match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(limits.right.0)) {
       Some(::core::cmp::Ordering::Greater) => self.limit_quad_right(points, limits.right, order),
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
@@ -320,18 +338,40 @@ impl EdgeClipper {
       (false, false) => {}
     }
 
+    let Ok(()) = self.clip_mono_cubic_partial_cmp(&mut points, limits, order, left);
+
+    self.clip_mono_cubic_with_order(points, limits, order, right)
+  }
+
+  fn clip_mono_cubic_partial_cmp(
+    &mut self,
+    points: &mut [Point; 4],
+    limits: ClipLimits,
+    order: PointOrder,
+    left: Point,
+  ) -> Result<(), Never> {
     match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(limits.left.0)) {
       Some(::core::cmp::Ordering::Less) => {
         let Ok([first_2, _, _, mut cross, mut control, second, end_2]) =
-          split_cubic(&points, Boundary::Vertical(limits.left));
+          split_cubic(points, Boundary::Vertical(limits.left));
         let Ok(()) = self.push_vertical(limits.left, [Row(first_2.y), Row(cross.y)], order);
         cross.x = limits.left.0;
         control.x = control.x.max(limits.left.0);
-        points = [cross, control, second, end_2];
+        *points = [cross, control, second, end_2];
       }
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
+    Ok(())
+  }
+
+  fn clip_mono_cubic_with_order(
+    &mut self,
+    points: [Point; 4],
+    limits: ClipLimits,
+    order: PointOrder,
+    right: Point,
+  ) -> Result<(), Never> {
     match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(limits.right.0)) {
       Some(::core::cmp::Ordering::Greater) => {
         let Ok([start_2, first_3, mut second, mut cross, _, _, end_3]) =
@@ -457,6 +497,14 @@ fn clip_quad_rows(points: &mut [Point; 3], limits: ClipLimits) -> Result<(), Nev
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
+  clip_quad_rows_partial_cmp(points, limits, end)
+}
+
+fn clip_quad_rows_partial_cmp(
+  points: &mut [Point; 3],
+  limits: ClipLimits,
+  end: Point,
+) -> Result<(), Never> {
   match ::core::cmp::PartialOrd::partial_cmp(&(end.y), &(limits.bottom.0)) {
     Some(::core::cmp::Ordering::Greater) => {
       match split_quad(points, Boundary::Horizontal(limits.bottom)) {
@@ -513,6 +561,14 @@ fn clip_cubic_rows(points: &mut [Point; 4], limits: ClipLimits) -> Result<(), Ne
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
+  clip_cubic_rows_partial_cmp(points, limits, end)
+}
+
+fn clip_cubic_rows_partial_cmp(
+  points: &mut [Point; 4],
+  limits: ClipLimits,
+  end: Point,
+) -> Result<(), Never> {
   match ::core::cmp::PartialOrd::partial_cmp(&(end.y), &(limits.bottom.0)) {
     Some(::core::cmp::Ordering::Greater) => {
       let Ok([first, control, mut second, mut cross, _, _, _]) =

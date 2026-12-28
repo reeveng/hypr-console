@@ -14,7 +14,9 @@
 use console_core_arguments::{
   Command, CommandLine, NoSubcommand, Operands, Reason, ValidationError, read,
 };
-use console_notifications_client::saying::{Content, StatePath, fault, for_the_journal, journal, raise};
+use console_notifications_client::saying::{
+  Content, StatePath, fault, for_the_journal, journal, raise,
+};
 
 const NO_BODY: &str = "";
 

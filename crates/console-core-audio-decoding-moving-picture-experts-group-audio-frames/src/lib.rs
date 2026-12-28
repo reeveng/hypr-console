@@ -40,32 +40,30 @@ pub fn frame_timing(
   }
 
   let candidate = header::parse_candidate(word)?;
-  let header = match candidate {
-    Some(header) => header,
-    None => return Ok(None),
-  };
-  let Ok(info) = xing::read_info_tag(bytes, &header);
-  let Ok(vbri) = xing::read_vbri_tag(bytes, &header);
-  let declared_frames = match info {
-    Some(info_2) => match (info_2.num_frames, info_2.num_bytes) {
-      (Some(frames @ 1..), Some(1..)) => Some(frames),
-      (Some(_), Some(0) | None) | (Some(0) | None, _) => None,
-    },
-    None => match vbri {
-      Some(vbri_2) => match (vbri_2.num_mpeg_frames, vbri_2.num_bytes) {
-        (frames @ 1.., 1..) => Some(frames),
-        (0, _) | (_, 0) => None,
+  Ok(candidate.map(|header| {
+    let Ok(info) = xing::read_info_tag(bytes, &header);
+    let Ok(vbri) = xing::read_vbri_tag(bytes, &header);
+    let declared_frames = match info {
+      Some(info_2) => match (info_2.num_frames, info_2.num_bytes) {
+        (Some(frames @ 1..), Some(1..)) => Some(frames),
+        (Some(_), Some(0) | None) | (Some(0) | None, _) => None,
       },
-      None => None,
-    },
-  };
+      None => match vbri {
+        Some(vbri_2) => match (vbri_2.num_mpeg_frames, vbri_2.num_bytes) {
+          (frames @ 1.., 1..) => Some(frames),
+          (0, _) | (_, 0) => None,
+        },
+        None => None,
+      },
+    };
 
-  Ok(Some(FrameTiming {
-    bytes: header.frame_size.within_limits_add(header::MPEG_HEADER_LEN),
-    sample_rate: header.sample_rate,
-    samples: header.duration,
-    bitrate: header.bitrate,
-    stream: word & 0x001e_0c00,
-    declared_frames,
+    FrameTiming {
+      bytes: header.frame_size.within_limits_add(header::MPEG_HEADER_LEN),
+      sample_rate: header.sample_rate,
+      samples: header.duration,
+      bitrate: header.bitrate,
+      stream: word & 0x001e_0c00,
+      declared_frames,
+    }
   }))
 }

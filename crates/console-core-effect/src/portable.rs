@@ -79,7 +79,11 @@ where
   move |provider: &mut Provider| {
     let Ok(result) = console_core_state_machine::scope::run(
       provider,
-      |owner| acquire.run(owner).map_err(|error| Err(ScopeError::Acquire(error))),
+      |owner| {
+        acquire
+          .run(owner)
+          .map_err(|error| Err(ScopeError::Acquire(error)))
+      },
       |owner, handle| body(*handle).run(owner),
       |owner, handle, outcome| match (outcome, release(handle).run(owner)) {
         (result, Ok(())) => result.map_err(ScopeError::Use),

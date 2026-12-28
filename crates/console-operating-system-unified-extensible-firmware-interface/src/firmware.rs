@@ -36,9 +36,10 @@ use core::slice;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 use console_core_never::Never;
+use console_core_number_conversion::checked_index;
 use console_core_state_machine::portable::Effect;
 use console_kernel::memory::{MemoryError, MemoryMap};
-use console_kernel::screen::{Panel, Pixels};
+use console_operating_system_consoleos::display::{Panel, Pixels};
 
 use crate::acpi;
 
@@ -93,29 +94,29 @@ impl BootFirmware for LiveBootFirmware {
   }
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn publish<Firmware: BootFirmware>() -> impl Effect<(), Never, Firmware> {
   Firmware::publish
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn graphics<Firmware: BootFirmware>() -> impl Effect<Option<Graphics>, Never, Firmware> {
   Firmware::graphics
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn hardware_description<Firmware: BootFirmware>()
 -> impl Effect<Option<acpi::Root>, Never, Firmware> {
   Firmware::hardware_description
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn calculator_configuration<Firmware: BootFirmware>()
 -> impl Effect<configuration::Calculator, Never, Firmware> {
   Firmware::calculator_configuration
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn exit_boot_services<Firmware: BootFirmware>(
   image: *const c_void,
 ) -> impl Effect<MemoryMap<'static>, FirmwareError, Firmware> {
@@ -140,14 +141,14 @@ impl FirmwareMemory for LiveFirmwareMemory {
   }
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn pool_allocate<Memory: FirmwareMemory>(
   layout: Layout,
 ) -> impl Effect<*mut u8, Never, Memory> {
   move |memory: &mut Memory| memory.allocate(layout)
 }
 
-#[must_use]
+#[must_use = "run while UEFI boot services are live"]
 pub fn pool_free<Memory: FirmwareMemory>(at: *mut u8) -> impl Effect<(), Never, Memory> {
   move |memory: &mut Memory| memory.free(at)
 }
@@ -306,13 +307,6 @@ const _: [(); 24] = [(); size_of::<ConfigurationTable>()];
 const _: [(); 16] = [(); core::mem::offset_of!(ConfigurationTable, address)];
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "UEFI's validated configuration table count becomes a Rust slice length"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit096_no_unchecked_memory",
   expect(
     explicit096_no_unchecked_memory,
@@ -338,10 +332,7 @@ fn find_hardware_description(system: *const SystemTable) -> Result<Option<acpi::
     (_, _) => return Ok(None),
   }
 
-  let count = match usize::try_from(table.configuration_count) {
-    Ok(count) => count,
-    Err(_too_wide) => return Ok(None),
-  };
+  let Ok(count) = console_core_number_conversion::index(table.configuration_count);
 
   // SAFETY: UEFI owns configuration_count live ConfigurationTable entries during this call.
   let entries = unsafe { slice::from_raw_parts(table.configuration_table, count) };
@@ -458,7 +449,6 @@ fn publish_services(system: *const SystemTable) -> Result<(), Never> {
     reason = "the GOP adapter borrows the firmware system table and its firmware-owned handle buffer"
   )
 )]
-
 fn find_graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> {
   // SAFETY: efi_main passes the live UEFI system table before boot services exit.
   let table = unsafe { &*system };
@@ -474,13 +464,6 @@ fn find_graphics(system: *const SystemTable) -> Result<Option<Graphics>, Never> 
   graphics_handles(table, services)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "a firmware handle count becomes a Rust slice length at this ABI boundary"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -514,8 +497,7 @@ fn graphics_handles(
     _unavailable => return Ok(None),
   };
 
-  let represented = usize::try_from(count);
-  let found = match represented {
+  let found = match checked_index(count) {
     Ok(length) => {
       // SAFETY: success gives one firmware allocation with length initialized handles, retained through the search.
       let listed = unsafe { slice::from_raw_parts(candidates, length) };
@@ -623,54 +605,42 @@ fn framebuffer(
   mode: &GraphicsMode,
   information: &ModeInformation,
 ) -> Result<Option<Graphics>, Never> {
-  let stride = u64::from(information.pixels_per_scan_line);
-  let height = u64::from(information.vertical_resolution);
-  let width = u64::from(information.horizontal_resolution);
+  let base = mode.frame_buffer_base;
   let pixels = mode.frame_buffer_size.div_euclid(BYTES_IN_A_PIXEL);
-  let supported = matches!(information.pixel_format, RED_GREEN_BLUE | BLUE_GREEN_RED);
-  let aligned = mode.frame_buffer_base.is_multiple_of(BYTES_IN_A_PIXEL);
 
-  let Ok(geometry) = framebuffer_geometry((width, height), (stride, pixels));
-
-  match FramebufferSupport::from(
-    supported
-      && aligned
-      && mode.frame_buffer_base != 0
-      && matches!(geometry, FramebufferSupport::Supported),
+  match (
+    information.pixel_format,
+    base,
+    base.is_multiple_of(BYTES_IN_A_PIXEL),
   ) {
-    FramebufferSupport::Supported => Ok(Some(Graphics {
-      base: mode.frame_buffer_base,
-      pixels,
-      panel: Panel {
-        width: Pixels(width),
-        height: Pixels(height),
-        scan_line: Pixels(stride),
-      },
-    })),
-    FramebufferSupport::Unsupported => Ok(None),
+    (RED_GREEN_BLUE | BLUE_GREEN_RED, 1.., true) => {
+      let Ok(geometry) = framebuffer_geometry(information, pixels);
+      Ok(geometry.map(|panel| Graphics {
+        base,
+        pixels,
+        panel,
+      }))
+    }
+    _ => Ok(None),
   }
 }
 
 fn framebuffer_geometry(
-  (width, height): (u64, u64),
-  (stride, pixels): (u64, u64),
-) -> Result<FramebufferSupport, Never> {
-  Ok(FramebufferSupport::from(
-    width != 0 && height != 0 && stride >= width && stride.within_limits_multiply(height) <= pixels,
-  ))
-}
+  information: &ModeInformation,
+  pixels: u64,
+) -> Result<Option<Panel>, Never> {
+  let stride = u64::from(information.pixels_per_scan_line);
+  let height = u64::from(information.vertical_resolution);
+  let width = u64::from(information.horizontal_resolution);
+  let needed = stride.within_limits_multiply(height);
 
-enum FramebufferSupport {
-  Supported,
-  Unsupported,
-}
-
-impl From<bool> for FramebufferSupport {
-  fn from(supported: bool) -> Self {
-    match supported {
-      true => Self::Supported,
-      false => Self::Unsupported,
-    }
+  match (width, height, stride >= width, needed <= pixels) {
+    (1.., 1.., true, true) => Ok(Some(Panel {
+      width: Pixels(width),
+      height: Pixels(height),
+      scan_line: Pixels(stride),
+    })),
+    _ => Ok(None),
   }
 }
 

@@ -1,6 +1,8 @@
 use console_core_arithmetic::WithinLimitsAdd;
-use console_program_contract::services::admission::{self, Action, Activity, Admitted, Inbox};
 use console_core_never::Never;
+use console_core_state_machine::SingleEffectMachine;
+use console_core_state_machine::prompt::{self, Answer};
+use console_program_contract::services::admission::{self, Action, Activity, Admitted, Inbox};
 use console_program_contract::services::connectivity::Peers;
 use console_program_contract::services::control::{
   Access, Attachment, Candidate, Consent, Cursor, Directory, Fault, Frame, Lease, RemoteDesktop,
@@ -8,14 +10,20 @@ use console_program_contract::services::control::{
 };
 use console_program_contract::services::feed::{Feed, Follower, Notice, Sequence, Watch};
 use console_program_contract::services::identity::{Device, Grant, Operation, Session, Surface};
-use console_core_state_machine::prompt::{self, Answer};
 use console_program_contract::services::registration::{Close, Name, Sight, Stack};
 use console_program_contract::services::work::{Progress, WorkQueue};
-use console_program_contract::services::{deliver, Delivery, Events, Subscription, Terminal};
-use console_core_state_machine::SingleEffectMachine;
+use console_program_contract::services::{Delivery, Events, Subscription, Terminal, deliver};
 
-pub const FIRST: Target = Target { device: Device(11), session: Session(12), surface: Surface(13) };
-pub const SECOND: Target = Target { device: Device(21), session: Session(22), surface: Surface(23) };
+pub const FIRST: Target = Target {
+  device: Device(11),
+  session: Session(12),
+  surface: Surface(13),
+};
+pub const SECOND: Target = Target {
+  device: Device(21),
+  session: Session(22),
+  surface: Surface(23),
+};
 pub const WORK: Name = Name(1);
 
 pub fn desktop_name() -> Result<Name, Never> {
@@ -78,16 +86,24 @@ impl Network {
   }
 
   fn authorize(&self, request: Attachment) -> Result<(), Fault> {
-    self.paired.contains(&request.target.device).then_some(()).ok_or(Fault::Denied)?;
+    self
+      .paired
+      .contains(&request.target.device)
+      .then_some(())
+      .ok_or(Fault::Denied)?;
     let scope = Scope::Desktop(request.target, request.access);
-    self.permissions.iter()
+    self
+      .permissions
+      .iter()
       .find(|permission| **permission == (request.grant, scope))
       .map(|_| ())
       .ok_or(Fault::Denied)
   }
 
   fn current(&self, lease: Lease) -> Result<(), Fault> {
-    (self.focused == Some(lease)).then_some(()).ok_or(Fault::Stale)?;
+    (self.focused == Some(lease))
+      .then_some(())
+      .ok_or(Fault::Stale)?;
     self.authorize(lease.attachment)
   }
 
@@ -146,7 +162,10 @@ impl Network {
     }
   }
 
-  fn apply_inbox(&mut self, event: admission::Event<Device>) -> Result<Option<Action<Device>>, Fault> {
+  fn apply_inbox(
+    &mut self,
+    event: admission::Event<Device>,
+  ) -> Result<Option<Action<Device>>, Fault> {
     let Ok(turn) = Inbox::<Device, 4>::handle(self.inbox, event);
     self.inbox = turn.state;
 
@@ -158,7 +177,9 @@ impl Network {
     let Ok(activity) = self.inbox.activity();
 
     match (activity, self.result) {
-      (Activity::Running(current), Some(session)) => self.complete_or_accept(current, operation, session, record),
+      (Activity::Running(current), Some(session)) => {
+        self.complete_or_accept(current, operation, session, record)
+      }
       (Activity::Running(current), None) => running_or_accept(current, operation, record),
       (Activity::Idle | Activity::Stopping(_), _) => Ok(Progress::Accepted(record.body)),
     }
@@ -184,7 +205,9 @@ impl Network {
 }
 
 fn desktop_permission(device: Device, target: Target, access: Access) -> Result<Grant, Fault> {
-  (target.device == device).then_some(()).ok_or(Fault::Denied)?;
+  (target.device == device)
+    .then_some(())
+    .ok_or(Fault::Denied)?;
 
   Ok(match access {
     Access::Interactive => Grant(target.surface.0),
@@ -214,19 +237,30 @@ impl Peers for Network {
   type Error = Fault;
 
   fn confirm_peer(&mut self, identity: Consent) -> Result<Device, Fault> {
-    (identity.confirmation == Grant(30)).then_some(()).ok_or(Fault::Denied)?;
+    (identity.confirmation == Grant(30))
+      .then_some(())
+      .ok_or(Fault::Denied)?;
     let device = Device(identity.candidate.0);
     self.paired.push(device);
     Ok(device)
   }
 
   fn share(&mut self, device: Device, grant: Grant, scope: Scope) -> Result<Grant, Fault> {
-    (grant == super::boot::LOGIN.access).then_some(()).ok_or(Fault::Denied)?;
-    self.paired.iter().find(|peer| **peer == device).ok_or(Fault::Denied)?;
+    (grant == super::boot::LOGIN.access)
+      .then_some(())
+      .ok_or(Fault::Denied)?;
+    self
+      .paired
+      .iter()
+      .find(|peer| **peer == device)
+      .ok_or(Fault::Denied)?;
     let derived = permission(device, scope)?;
     self.permissions.push((derived, scope));
     let Ok(name) = name_of(scope);
-    self.grants.register(name, derived).map_err(|_| Fault::Denied)?;
+    self
+      .grants
+      .register(name, derived)
+      .map_err(|_| Fault::Denied)?;
     Ok(derived)
   }
 
@@ -269,15 +303,24 @@ impl Directory for Network {
   }
 
   fn reconnect(&mut self, device: Device) -> Result<Grant, Fault> {
-    self.paired.iter().find(|peer| **peer == device).ok_or(Fault::Denied)?;
+    self
+      .paired
+      .iter()
+      .find(|peer| **peer == device)
+      .ok_or(Fault::Denied)?;
     Ok(Grant(34))
   }
 
   fn targets(&mut self, peer: Grant, _: Cursor) -> Result<Option<(Target, Cursor)>, Fault> {
-    Ok(self.permissions.iter().find_map(|(grant, scope)| match scope {
-      Scope::Desktop(target, _) => (*grant == peer).then_some((*target, Cursor(1))),
-      Scope::Work(_) | Scope::Collection(_) => None,
-    }))
+    Ok(
+      self
+        .permissions
+        .iter()
+        .find_map(|(grant, scope)| match scope {
+          Scope::Desktop(target, _) => (*grant == peer).then_some((*target, Cursor(1))),
+          Scope::Work(_) | Scope::Collection(_) => None,
+        }),
+    )
   }
 
   fn forget(&mut self, device: Device) -> Result<(), Fault> {
@@ -296,13 +339,18 @@ impl RemoteDesktop for Network {
     self.focused.is_none().then_some(()).ok_or(Fault::Busy)?;
     let channel = Grant(40);
     self.last_input = None;
-    self.focused = Some(Lease { attachment: request, channel });
+    self.focused = Some(Lease {
+      attachment: request,
+      channel,
+    });
     Ok(channel)
   }
 
   fn release(&mut self, request: Attachment) -> Result<(), Fault> {
     let active = self.focused.ok_or(Fault::Stale)?;
-    (active.attachment == request).then_some(()).ok_or(Fault::Stale)?;
+    (active.attachment == request)
+      .then_some(())
+      .ok_or(Fault::Stale)?;
     self.held = None;
     self.focused = None;
     Ok(())
@@ -314,13 +362,28 @@ impl RemoteDesktop for Network {
 
   fn frame(&mut self, lease: Lease, _: SequenceNumber) -> Result<Frame<Surface>, Fault> {
     self.current(lease)?;
-    Ok(Frame { lease, sequence: SequenceNumber(1), contents: lease.attachment.target.surface })
+    Ok(Frame {
+      lease,
+      sequence: SequenceNumber(1),
+      contents: lease.attachment.target.surface,
+    })
   }
 
-  fn forward(&mut self, lease: Lease, sequence: SequenceNumber, input: Button) -> Result<(), Fault> {
+  fn forward(
+    &mut self,
+    lease: Lease,
+    sequence: SequenceNumber,
+    input: Button,
+  ) -> Result<(), Fault> {
     self.current(lease)?;
-    (lease.attachment.access == Access::Interactive).then_some(()).ok_or(Fault::Denied)?;
-    self.last_input.is_none_or(|last| last.0 < sequence.0).then_some(()).ok_or(Fault::Stale)?;
+    (lease.attachment.access == Access::Interactive)
+      .then_some(())
+      .ok_or(Fault::Denied)?;
+    self
+      .last_input
+      .is_none_or(|last| last.0 < sequence.0)
+      .then_some(())
+      .ok_or(Fault::Stale)?;
     self.last_input = Some(sequence);
     self.held = match input {
       Button::Press => Some(lease.attachment.target.device),
@@ -348,7 +411,10 @@ impl WorkQueue for Network {
     work: Device,
   ) -> Result<Progress<Session, Fault>, Fault> {
     (grant == Grant(32)).then_some(()).ok_or(Fault::Denied)?;
-    let record = Admitted { operation, body: work };
+    let record = Admitted {
+      operation,
+      body: work,
+    };
     self.apply_inbox(admission::Event::Admit(record))?;
     let Ok(notice) = self.inbox.notice();
 
@@ -535,7 +601,10 @@ fn held_job(job: Option<Operation>, operation: Operation) -> Result<Admitted<Dev
   let Ok(fit) = same_job(job, operation);
 
   match fit {
-    Fit::Same => Ok(Admitted { operation, body: FIRST.device }),
+    Fit::Same => Ok(Admitted {
+      operation,
+      body: FIRST.device,
+    }),
     Fit::Other => Err(Fault::Stale),
   }
 }

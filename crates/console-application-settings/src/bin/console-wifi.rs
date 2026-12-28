@@ -3,7 +3,8 @@
 //!
 //!     console-wifi
 //!     console-wifi on | off | list | scan | share
-//!     console-wifi join NAME [PASSWORD]
+//!     console-wifi join NAME
+//!     console-wifi join NAME -    (read one password line from a pipe)
 //!     console-wifi forget NAME
 //!
 //! With no words this is the roaming daemon the unit starts. With words it is

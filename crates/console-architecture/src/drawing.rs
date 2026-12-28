@@ -26,8 +26,8 @@
 //! stylesheets import and asks it for the names, so `theme/palette.toml` is
 //! still the one place a colour is decided.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_never::Never;
@@ -279,7 +279,8 @@ fn packages_of_binaries(facts: &[Fact]) -> Result<BTreeMap<String, String>, Neve
   Ok(
     facts
       .iter()
-      .reject(|fact| fact.kind != Kind::Builds || fact.target == facts::LIBRARY)
+      .reject(|fact| fact.kind != Kind::Builds)
+      .reject(|fact| fact.target == facts::LIBRARY)
       .map(|fact| (fact.target.clone(), fact.package.clone()))
       .collect(),
   )
@@ -288,7 +289,9 @@ fn packages_of_binaries(facts: &[Fact]) -> Result<BTreeMap<String, String>, Neve
 fn unit(drawing: &mut Drawing, unit: &Unit, architecture: &Architecture) -> Result<(), Never> {
   let Ok(id) = unit_id(&unit.name);
   let Ok(binaries) = packages_of_binaries(&architecture.facts);
-  let of = architecture.enabled.iter()
+  let of = architecture
+    .enabled
+    .iter()
     .find(|name| **name == unit.name)
     .map_or(Of::Unit, |_| Of::EnabledUnit);
   let Ok(()) = drawing.node(Node {

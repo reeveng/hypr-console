@@ -1,15 +1,17 @@
 //! Connect the Wayland drag adapter to the desktop's pointer and surface state.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::clipboard::{DragProgress, DragStart};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_operating_system::wayland::server::DisplayHandle;
 use console_operating_system::wayland::server::protocol::{wl_data_device, wl_data_source};
 
 impl Desktop {
   pub fn data_drag_changed(&mut self, progress: DragProgress) -> Result<(), Never> {
     match progress {
-      DragProgress::Ended => self.change = SceneChange::Visibility,
+      DragProgress::Ended => {
+        let Ok(()) = self.request_repaint();
+      }
       DragProgress::Continuing => {}
     }
 
@@ -62,6 +64,10 @@ impl Desktop {
       }
     }
 
+    self.start_data_drag_with_icon_id(icon_id)
+  }
+
+  fn start_data_drag_with_icon_id(&mut self, icon_id: Option<ObjectId>) -> Result<(), Never> {
     let icon_surface = match icon_id {
       Some(id) => {
         let Ok(surface) = self.surface_mut(&id);
@@ -75,7 +81,7 @@ impl Desktop {
       None => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
     self.capture_drag_pointer()
   }
 
@@ -130,7 +136,7 @@ impl Desktop {
 
         match progress {
           DragProgress::Ended => {
-            self.change = SceneChange::Visibility;
+            let Ok(()) = self.request_repaint();
             return self.refresh_focus(time);
           }
           DragProgress::Continuing => {}

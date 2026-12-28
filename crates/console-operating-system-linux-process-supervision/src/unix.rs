@@ -273,7 +273,9 @@ mod tests {
     let mut clock = TestClock::default();
     let budget = Duration::from_millis(10);
     let Ok(()) = clock.adjust(budget);
-    let exit = wait_with_deadline(budget, &clock, |_| Err(io::Error::from(io::ErrorKind::Interrupted)))?;
+    let exit = wait_with_deadline(budget, &clock, |_| {
+      Err(io::Error::from(io::ErrorKind::Interrupted))
+    })?;
     assert!(matches!(exit, Exit::Pending));
     Ok(())
   }

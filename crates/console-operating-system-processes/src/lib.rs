@@ -13,6 +13,9 @@ pub mod commands;
 #[cfg(unix)]
 pub mod pipe;
 
+mod private_line;
+pub use private_line::PrivateLine;
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn wait_for_exit() -> impl Effect<ExitStatus, io::Error, Command> {
   cfg_select! {

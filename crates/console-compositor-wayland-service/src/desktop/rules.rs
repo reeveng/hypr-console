@@ -1,15 +1,15 @@
 //! Apply configured rules at first map. A launch request belongs to one
 //! process and one window, even when mapping races the control message.
 
-use console_core_iteration::reject::*;
 use super::{ActionError, Desktop, DesktopAction, Target, Window, WindowMode};
 use console_compositor_commands::window::{InvalidPlacement, Placement, Rule};
 use console_compositor_layout::workspaces::{Pinning, Visit};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_operating_system::wayland::server::Resource;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::os::fd::OwnedFd;
@@ -51,10 +51,7 @@ impl Launch {
     let mut watch = [WatchSource::from((&self.process, Conditions::READABLE))];
 
     Ok(Equality::from(matches!(
-      wait_sources(
-        &mut watch,
-        Some(&console_core_time::Duration::new(0, 0))
-      ),
+      wait_sources(&mut watch, Some(&console_core_time::Duration::new(0, 0))),
       Ok(0)
     )))
   }
@@ -80,15 +77,7 @@ impl Desktop {
   }
 
   pub fn launched(&mut self, pid: i32, placement: Placement) -> Result<(), InvalidLaunch> {
-    placement.validate().map_err(InvalidLaunch::Placement)?;
-    let process = std::num::NonZeroI32::new(pid).ok_or(InvalidLaunch::ProcessId)?;
-    let descriptor =
-      console_operating_system::processes::observe_exit(process).map_err(InvalidLaunch::ProcessUnavailable)?;
-    let mapped = self
-      .windows
-      .iter()
-      .find(|window| window.frame.is_some() && window.process() == Ok(Some(pid)))
-      .map(|window| window.managed.id);
+    let (descriptor, mapped) = self.launched_descriptor(pid, &placement)?;
 
     match mapped {
       Some(id) => {
@@ -119,6 +108,24 @@ impl Desktop {
     }
   }
 
+  fn launched_descriptor(
+    &mut self,
+    pid: i32,
+    placement: &Placement,
+  ) -> Result<(OwnedFd, Option<u64>), InvalidLaunch> {
+    placement.validate().map_err(InvalidLaunch::Placement)?;
+    let process = std::num::NonZeroI32::new(pid).ok_or(InvalidLaunch::ProcessId)?;
+    let descriptor = console_operating_system::processes::observe_exit(process)
+      .map_err(InvalidLaunch::ProcessUnavailable)?;
+    let mapped = self
+      .windows
+      .iter()
+      .reject(|window| window.frame.is_none())
+      .find(|window| window.process() == Ok(Some(pid)))
+      .map(|window| window.managed.id);
+    Ok((descriptor, mapped))
+  }
+
   pub(super) fn apply_rules(&mut self, id: u64) -> Result<(), Never> {
     let window = match self.windows.iter().find(|window| window.managed.id == id) {
       Some(window) => window,
@@ -135,10 +142,7 @@ impl Desktop {
       })
       .cloned();
     let Ok(process) = window.process();
-    let pending = match process {
-      Some(pid) => self.rules.launches.remove(&pid),
-      None => None,
-    };
+    let Ok(pending) = self.apply_pending(process);
     let requested = pending
       .reject(|launch| launch.live() != Ok(Equality::Equal))
       .map(|launch| launch.placement);
@@ -153,6 +157,13 @@ impl Desktop {
     }
 
     Ok(())
+  }
+
+  fn apply_pending(&mut self, process: Option<i32>) -> Result<Option<Launch>, Never> {
+    Ok(match process {
+      Some(pid) => self.rules.launches.remove(&pid),
+      None => None,
+    })
   }
 
   fn place_window(&mut self, id: u64, placement: Placement) -> Result<(), ActionError> {
@@ -184,7 +195,11 @@ impl Desktop {
       Some(name) => {
         let output = self.outputs.iter().find(|output| {
           let Ok(label) = output.name();
-          label == name || output.id.0.to_string() == name
+
+          match console_core_computer_concepts::Equality::from(label == name) {
+            console_core_computer_concepts::Equality::Equal => true,
+            console_core_computer_concepts::Equality::Unequal => output.id.0.to_string() == name,
+          }
         });
         let Ok(current) = self.workspaces.workspace_of(id);
 

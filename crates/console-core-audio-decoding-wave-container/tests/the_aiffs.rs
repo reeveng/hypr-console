@@ -154,8 +154,7 @@ fn piece_bytes(piece: &Piece) -> Result<Vec<u8>, TryFromIntError> {
       rate,
       tail,
     } => {
-      let written = rate_bytes(rate)?;
-      let extra = tail_bytes(tail)?;
+      let (written, extra) = piece_bytes_for_comm(rate, tail)?;
       let mut body = channels.to_be_bytes().to_vec();
 
       body.extend(1000u32.to_be_bytes());
@@ -191,16 +190,16 @@ fn piece_bytes(piece: &Piece) -> Result<Vec<u8>, TryFromIntError> {
   }
 }
 
+fn piece_bytes_for_comm(rate: &Rate, tail: &Tail) -> Result<(Vec<u8>, Vec<u8>), TryFromIntError> {
+  let written = rate_bytes(rate)?;
+  let extra = tail_bytes(tail)?;
+  Ok((written, extra))
+}
+
 fn file_bytes(case: &Case) -> Result<Vec<u8>, TryFromIntError> {
   let mut body = Vec::new();
 
-  for piece in case.pieces {
-    let bytes = piece_bytes(piece)?;
-
-    body.extend(bytes);
-  }
-
-  let body_len = length(&body)?;
+  let body_len = file_bytes_body_len(case, &mut body)?;
   let declared = body_len.within_limits_add(4);
   let mut file = b"FORM".to_vec();
 
@@ -216,6 +215,16 @@ fn file_bytes(case: &Case) -> Result<Vec<u8>, TryFromIntError> {
   }
 
   Ok(file)
+}
+
+fn file_bytes_body_len(case: &Case, body: &mut Vec<u8>) -> Result<u32, TryFromIntError> {
+  for piece in case.pieces {
+    let bytes = piece_bytes(piece)?;
+
+    body.extend(bytes);
+  }
+
+  length(body)
 }
 
 mod fixtures {

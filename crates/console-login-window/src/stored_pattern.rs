@@ -142,38 +142,18 @@ impl PatternAttempts {
   }
 }
 
-#[derive(Debug)]
-pub enum PatternStoreError {
-  Reading(PathBuf, io::Error),
-  NotAFile(PathBuf),
-  InvalidHash(PathBuf),
-  Hashing,
-  Writing(Unwritten),
-  Closing(PathBuf, io::Error),
-  Removing(PathBuf, io::Error),
-}
-
-impl std::fmt::Display for PatternStoreError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      PatternStoreError::Reading(path, why) => {
-        write!(to, "cannot read {}: {why}", path.display())
-      }
-      PatternStoreError::NotAFile(path) => write!(to, "{} is not a plain file", path.display()),
-      PatternStoreError::InvalidHash(path) => write!(
-        to,
-        "{} does not contain a valid pattern hash",
-        path.display()
-      ),
-      PatternStoreError::Hashing => write!(to, "libcrypt would not hash the pattern"),
-      PatternStoreError::Writing(why) => write!(to, "{why}"),
-      PatternStoreError::Closing(path, why) => {
-        write!(to, "cannot keep {} to its owner: {why}", path.display())
-      }
-      PatternStoreError::Removing(path, why) => {
-        write!(to, "cannot remove {}: {why}", path.display())
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum PatternStoreError {
+    Reading(path: PathBuf, why: io::Error) => ("cannot read {}: {why}", path.display()),
+    NotAFile(path: PathBuf) => ("{} is not a plain file", path.display()),
+    InvalidHash(path: PathBuf) =>
+      ("{} does not contain a valid pattern hash", path.display()),
+    Hashing => "libcrypt would not hash the pattern",
+    Writing(why: Unwritten) => "{why}",
+    Closing(path: PathBuf, why: io::Error) =>
+      ("cannot keep {} to its owner: {why}", path.display()),
+    Removing(path: PathBuf, why: io::Error) => ("cannot remove {}: {why}", path.display()),
   }
 }
 
@@ -195,7 +175,7 @@ pub fn stored<Dependency: Reader>(
 fn read(home: &Path, files: &mut impl Reader) -> Result<StoredPattern, PatternStoreError> {
   let Ok(path) = at(home);
 
-  use console_operating_system_files::transactions::PathFailure;
+  use console_operating_system::files::transactions::PathFailure;
 
   let bytes = match read_prefix(&path, MAX_HASH_FILE.within_limits_add(1)).run(files) {
     Ok(bytes) => bytes,
@@ -207,8 +187,15 @@ fn read(home: &Path, files: &mut impl Reader) -> Result<StoredPattern, PatternSt
       PathFailure::Other => return Err(PatternStoreError::Reading(path, why)),
     },
   };
+  read_path(path, &bytes)
+}
+
+fn read_path(
+  path: PathBuf,
+  bytes: &std::vec::Vec<u8>,
+) -> Result<StoredPattern, PatternStoreError> {
   let Ok(length) = fitted::<_, u32>(bytes.len());
-  let hash = match std::str::from_utf8(&bytes) {
+  let hash = match std::str::from_utf8(bytes) {
     Ok(text) => text.trim(),
     Err(_invalid_utf8) => return Err(PatternStoreError::InvalidHash(path)),
   };
@@ -241,14 +228,14 @@ fn validate_hash(hash: &str) -> Result<(), InvalidHash> {
     (_, _, _, _, _, _) => return Err(InvalidHash),
   };
 
-  let valid = !parameters.is_empty()
-    && !salt.is_empty()
-    && digest.len() == 43
-    && [parameters, salt, digest].into_iter().all(|field| {
-      field
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
-    });
+  let valid = matches!(
+    (&(parameters.len(), salt.len()), digest.len()),
+    ((1.., 1..), 43)
+  ) && [parameters, salt, digest].into_iter().all(|field| {
+    field
+      .bytes()
+      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'/'))
+  });
 
   match HashSyntax::from(valid) {
     HashSyntax::Valid => Ok(()),
@@ -311,6 +298,10 @@ pub fn matches(letters: &str, hash: &Hash) -> Result<Matched, Never> {
     Err(_hash_rejected) => return Ok(Matched::No),
   };
   let (ours, theirs) = (again.as_bytes(), hash.0.as_bytes());
+  matches_with_theirs(ours, theirs)
+}
+
+fn matches_with_theirs(ours: &[u8], theirs: &[u8]) -> Result<Matched, Never> {
   let apart = ours
     .iter()
     .zip(theirs)

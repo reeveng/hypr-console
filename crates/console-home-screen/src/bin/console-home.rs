@@ -135,11 +135,11 @@
 //! machine can be asked whether someone is holding an application instead of
 //! being photographed to find out.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system::{Effect, descriptor_wait, latch, run_shared, unix_datagram};
 use std::cmp::Ordering;
@@ -176,9 +176,9 @@ use console_home_screen::{
   on_a_bare_square, paned,
 };
 use console_onscreen::{Hand, Over, PadInput, WakeState, homeward, over_the_desktop};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 use console_panel_user_interface::pictures::Side;
 use console_program_contract::EventGroup;
-use console_operating_system_descriptors::{WatchSource, Conditions};
 
 #[path = "console-home/host.rs"]
 mod host;
@@ -820,7 +820,11 @@ impl Screen {
     self.take_reread(home, services)
   }
 
-  fn take_reread(&mut self, mut home: HomeScreen, services: &mut impl Services) -> Result<(), Never> {
+  fn take_reread(
+    &mut self,
+    mut home: HomeScreen,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
     let Ok(()) = home.update_application_names(|name| self.applications.contains_key(name));
     let fitted = home.fitted(self.grid)?;
 
@@ -998,7 +1002,11 @@ fn middle(centred: Centred) -> Result<i32, Never> {
   let Ok(room_2) = out(room);
   let Ok(thing_2) = out(thing);
 
-  Ok(room_2.within_limits_subtract(thing_2).within_limits_divide(2))
+  Ok(
+    room_2
+      .within_limits_subtract(thing_2)
+      .within_limits_divide(2),
+  )
 }
 
 fn plate(laid: &Layout, rounding: i32) -> Result<Panel, Never> {
@@ -1346,7 +1354,10 @@ fn held_picture(
   held: &HeldSquare<'_>,
   services: &mut impl Services,
 ) -> Result<Option<Shape>, Never> {
-  let at = screen.applications.get(held.name).map(|(_, at)| at.as_str());
+  let at = screen
+    .applications
+    .get(held.name)
+    .map(|(_, at)| at.as_str());
 
   match (at, look.side) {
     (Some(at_2), 1..) => icon(at_2, &held.laid.icon, &mut drawn.wanted, services),
@@ -1491,7 +1502,11 @@ fn dots(
       .within_limits_subtract(gap)
       .within_limits_divide(2),
   );
-  let Ok(centred) = out(available.within_limits_subtract(diameter).within_limits_divide(2));
+  let Ok(centred) = out(
+    available
+      .within_limits_subtract(diameter)
+      .within_limits_divide(2),
+  );
   let Ok(step_2) = out(step);
   let mut x = at.x.within_limits_subtract(half);
   let mut drawn = Vec::new();
@@ -1559,7 +1574,10 @@ struct InkWears {
   here: Oklch,
 }
 
-fn plate_wears(spent: &BTreeMap<String, String>, ground: &str) -> Result<PlateWears, PaletteError> {
+fn plate_wears(
+  spent: &BTreeMap<String, String>,
+  ground: &str,
+) -> Result<PlateWears, PaletteError> {
   let plate = washed(spent, "night", Ground(ground), Opacity(0.34))?;
   let bare = washed(spent, "panel", Ground(ground), Opacity(0.55))?;
   let edge = palette::find_color(spent, "mint")?;
@@ -1746,18 +1764,19 @@ fn stirring(services: &mut impl Services) -> Result<Option<Changes>, Never> {
     }
   };
 
-  let Ok(subscription) =
-    console_events_client::again::refresh_on(&EventGroup::Compositor, worth_asking_after, move || {
-      match run_shared(latch::offer(), &tell) {
-        Ok(latch::Notification::Active) => Delivery::Sent,
-        Ok(latch::Notification::Closed) => Delivery::Closed,
-        Err(fault) => {
-          eprintln!("console-home: waking for a compositor event: {fault}");
-          Delivery::Closed
-        }
+  let Ok(subscription) = console_events_client::again::refresh_on(
+    &EventGroup::Compositor,
+    worth_asking_after,
+    move || match run_shared(latch::offer(), &tell) {
+      Ok(latch::Notification::Active) => Delivery::Sent,
+      Ok(latch::Notification::Closed) => Delivery::Closed,
+      Err(fault) => {
+        eprintln!("console-home: waking for a compositor event: {fault}");
+        Delivery::Closed
       }
-    })
-    .run(services.events());
+    },
+  )
+  .run(services.events());
 
   Ok(Some(Changes {
     reading: hear,
@@ -2065,7 +2084,9 @@ fn ready(
     watch
       .iter()
       .enumerate()
-      .reject(|(_, fd)| fd.observed & (Conditions::READABLE | Conditions::CLOSED) == Conditions::EMPTY)
+      .reject(|(_, fd)| {
+        fd.observed & (Conditions::READABLE | Conditions::CLOSED) == Conditions::EMPTY
+      })
       .map(|(which, _)| {
         let Ok(which_2) = fitted(which);
 
@@ -2516,10 +2537,13 @@ fn present(
   let resized = Change::from(
     drew
       .as_ref()
-      .is_none_or(|old| old.scene.size != size || old.scene.grid != screen.grid),
+      .is_none_or(|old| (&old.scene.size, &old.scene.grid) != (&size, &screen.grid)),
   );
   let refresh = match drew.as_ref() {
-    Some(old) => Refresh::from(old.scene != scene || old.retry.is_some_and(|retry| now >= retry)),
+    Some(old) => match Refresh::from(old.scene != scene) {
+      Refresh::Grid => Refresh::Grid,
+      Refresh::Highlight => Refresh::from(old.retry.is_some_and(|retry| now >= retry)),
+    },
     None => Refresh::Grid,
   };
 
@@ -2577,8 +2601,7 @@ fn present(
   let Ok(shows) = screen.shows();
   let focus = match shows {
     Shows::AHighlight => frame.drawing.touching.iter().find(|tile| {
-      tile.spot == screen.here
-        && tile.carried == Carried::No
+      (&tile.spot, &tile.carried) == (&screen.here, &Carried::No)
         && tile.plate.size.width >= 4
         && tile.plate.size.height >= 4
     }),
@@ -2586,7 +2609,12 @@ fn present(
   };
   let focused = focus.map(|tile| tile.spot);
 
-  match Change::from(refresh == Refresh::Grid || frame.focus != focused) {
+  let refresh_change = match Change::from(refresh == Refresh::Grid) {
+    Change::Modified => Change::Modified,
+    Change::Unchanged => Change::from(frame.focus != focused),
+  };
+
+  match refresh_change {
     Change::Modified => {
       let Ok(highlight) = focus.map(|tile| highlight(tile, wears)).transpose();
       frame.show(surface, highlight.as_ref(), refresh)?;
@@ -2625,8 +2653,14 @@ fn highlight(tile: &Tile, wears: &Wears) -> Result<Highlight, Never> {
           y: plate.at.y.within_limits_add(step),
         },
         size: Size {
-          width: plate.size.width.within_limits_subtract(inset.within_limits_multiply(2)),
-          height: plate.size.height.within_limits_subtract(inset.within_limits_multiply(2)),
+          width: plate
+            .size
+            .width
+            .within_limits_subtract(inset.within_limits_multiply(2)),
+          height: plate
+            .size
+            .height
+            .within_limits_subtract(inset.within_limits_multiply(2)),
         },
         ..plate
       };

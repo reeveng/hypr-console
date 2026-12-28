@@ -312,10 +312,7 @@ fn from_av1(
   let colour = frame.color_info().map_err(DecodeFault::Av1)?;
   let Ok(matrix) = av1_matrix(colour.matrix_coefficients);
 
-  let range = match colour.color_range {
-    console_core_video_decoding_aomedia_video_1::ColorRange::Full => Range::Full,
-    console_core_video_decoding_aomedia_video_1::ColorRange::Limited => Range::Studio,
-  };
+  let Ok(range) = from_range(colour);
 
   let Ok(width) = frame.width();
   let Ok(height) = frame.height();
@@ -359,6 +356,15 @@ fn from_av1(
   })
 }
 
+fn from_range(
+  colour: console_core_video_decoding_aomedia_video_1::ColorInfo,
+) -> Result<Range, Never> {
+  Ok(match colour.color_range {
+    console_core_video_decoding_aomedia_video_1::ColorRange::Full => Range::Full,
+    console_core_video_decoding_aomedia_video_1::ColorRange::Limited => Range::Studio,
+  })
+}
+
 fn av1_ready(
   decoder: &mut console_core_video_decoding_aomedia_video_1::Decoder,
   into: &mut Vec<Decoded>,
@@ -378,6 +384,12 @@ fn av1_ready(
       })
     });
 
+  av1_ready_with_taken(taken)
+}
+
+fn av1_ready_with_taken(
+  taken: Result<Result<(), DecodeFault>, console_core_iteration::Endless>,
+) -> Result<(), DecodeFault> {
   match taken {
     Ok(answer) => answer,
     Err(_endless) => Ok(()),

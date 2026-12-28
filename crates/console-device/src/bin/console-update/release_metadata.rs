@@ -64,10 +64,7 @@ fn rate_limit(output: &str, now: u64) -> Result<Option<String>, Never> {
   };
   let Ok(retry_seconds) = seconds(retry);
   let Ok(reset_time) = seconds(reset);
-  let until_reset = match remaining {
-    "0" => reset_time.map(|timestamp| timestamp.within_limits_subtract(now)),
-    _ => None,
-  };
+  let Ok(until_reset) = rate_limit_until_reset(now, remaining, reset_time);
 
   match (status, remaining, retry_seconds) {
     ("429", _, _) | ("403", "0", _) | ("403", _, Some(_)) => {}
@@ -75,13 +72,28 @@ fn rate_limit(output: &str, now: u64) -> Result<Option<String>, Never> {
   }
 
   let delay = retry_seconds.into_iter().chain(until_reset).max();
-  let wait = match delay.map(|value| value.div_ceil(60)) {
+  let Ok(wait) = rate_limit_wait(delay);
+
+  Ok(Some(wait))
+}
+
+fn rate_limit_until_reset(
+  now: u64,
+  remaining: &str,
+  reset_time: Option<u64>,
+) -> Result<Option<u64>, Never> {
+  Ok(match remaining {
+    "0" => reset_time.map(|timestamp| timestamp.within_limits_subtract(now)),
+    _ => None,
+  })
+}
+
+fn rate_limit_wait(delay: Option<u64>) -> Result<String, Never> {
+  Ok(match delay.map(|value| value.div_ceil(60)) {
     None | Some(0) => "Wait at least a minute before trying again.".to_owned(),
     Some(1) => "Try again in about a minute.".to_owned(),
     Some(minutes) => format!("Try again in about {minutes} minutes."),
-  };
-
-  Ok(Some(wait))
+  })
 }
 
 fn seconds(header: &str) -> Result<Option<u64>, Never> {

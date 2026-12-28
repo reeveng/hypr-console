@@ -194,10 +194,17 @@ fn a_fusion_certificate_authorizes_only_the_exact_live_route() {
     send: kani::any(),
     receive: kani::any(),
   };
-  let matches_route = live.sender == claimed.sender
-    && live.receiver == claimed.receiver
-    && live.channel == claimed.channel
-    && live.generation == claimed.generation;
+  let matches_route = (
+    &live.sender,
+    &live.receiver,
+    &live.channel,
+    &live.generation,
+  ) == (
+    &claimed.sender,
+    &claimed.receiver,
+    &claimed.channel,
+    &claimed.generation,
+  );
   assert_eq!(
     graph.verify(Certificate(claimed)).is_some(),
     matches_route && graph.send && graph.receive

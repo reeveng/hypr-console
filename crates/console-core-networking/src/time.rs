@@ -20,12 +20,18 @@ pub struct Instant {
 }
 
 impl Instant {
-  pub const fn within_limits_subtract(self, delay: Duration) -> Result<Self, console_core_never::Never> {
+  pub const fn within_limits_subtract(
+    self,
+    delay: Duration,
+  ) -> Result<Self, console_core_never::Never> {
     let Ok(micros) = WithinLimits(self.micros).subtract_unsigned(delay.micros);
     Ok(Self { micros })
   }
 
-  pub const fn within_limits_add(self, delay: Duration) -> Result<Self, console_core_never::Never> {
+  pub const fn within_limits_add(
+    self,
+    delay: Duration,
+  ) -> Result<Self, console_core_never::Never> {
     let Ok(micros) = WithinLimits(self.micros).add_unsigned(delay.micros);
     Ok(Self { micros })
   }
@@ -169,7 +175,10 @@ impl Duration {
     Ok(Self { micros })
   }
 
-  pub const fn within_limits_subtract(self, delay: Self) -> Result<Self, console_core_never::Never> {
+  pub const fn within_limits_subtract(
+    self,
+    delay: Self,
+  ) -> Result<Self, console_core_never::Never> {
     let Ok(micros) = WithinLimits(self.micros).subtract(delay.micros);
     Ok(Self { micros })
   }

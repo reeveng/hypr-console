@@ -116,6 +116,10 @@ impl Intensity<'_> {
       None => return decode_error("mpa: intensity position out of range"),
     };
 
+    self.share_with_is_pos(pair, range, is_pos)
+  }
+
+  fn share_with_is_pos(&self, pair: &mut Pair<'_>, range: &Range<u32>, is_pos: u8) -> Result<()> {
     let Ok(table_position) = index(is_pos);
 
     match (
@@ -159,10 +163,7 @@ impl Intensity<'_> {
     pair: &mut Pair<'_>,
     range: &Range<u32>,
   ) -> Result<Band> {
-    let Ok(now) = match state {
-      Band::Sounding => Ok(Band::Sounding),
-      Band::Silent => silence(pair.right, range),
-    };
+    let Ok(now) = Self::window_now(state, pair, range);
 
     match now {
       Band::Silent => self.share(at, pair, range)?,
@@ -175,6 +176,17 @@ impl Intensity<'_> {
     }
 
     Ok(now)
+  }
+
+  fn window_now(
+    state: Band,
+    pair: &mut Pair<'_>,
+    range: &Range<u32>,
+  ) -> core::result::Result<Band, console_core_never::Never> {
+    match state {
+      Band::Sounding => Ok(Band::Sounding),
+      Band::Silent => silence(pair.right, range),
+    }
   }
 
   fn long_block(
@@ -381,6 +393,16 @@ pub fn stereo(
     (_, _) => {}
   }
 
+  stereo_with_intensity_coding(mid_side_coding, intensity_coding, first, second, end)
+}
+
+fn stereo_with_intensity_coding(
+  mid_side_coding: Switch,
+  intensity_coding: Switch,
+  first: &mut crate::layer3::frame::GranuleChannel,
+  second: &mut crate::layer3::frame::GranuleChannel,
+  end: u32,
+) -> Result<()> {
   match (intensity_coding, mid_side_coding) {
     (Switch::Off, Switch::Off) => {}
     (_, _) => {

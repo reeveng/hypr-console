@@ -1,5 +1,6 @@
 //! The wallpaper protocol over a Unix datagram socket for one Wayland display.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
@@ -15,14 +16,7 @@ use console_operating_system::{Effect, run_shared};
 
 use crate::{Motion, Request, invalid};
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "this fixed byte capacity is the length of a Rust array"
-  )
-)]
-pub const PACKET_BYTES: usize = 48 * 1024;
+pub const PACKET_BYTES: NativeSize = 48 * 1024;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(4);
 const LOAD_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -221,14 +215,7 @@ fn refused_reply(text: &[u8]) -> io::Result<String> {
   Err(io::Error::other(error))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the Unix datagram interface supplies the number of bytes as a Rust slice length"
-  )
-)]
-pub fn complete(buffer: &[u8], length: usize) -> io::Result<&[u8]> {
+pub fn complete(buffer: &[u8], length: NativeSize) -> io::Result<&[u8]> {
   match length.cmp(&buffer.len()) {
     Ordering::Less => buffer
       .get(..length)

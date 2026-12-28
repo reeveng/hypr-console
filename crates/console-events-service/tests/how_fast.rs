@@ -1,8 +1,8 @@
 //! Not a check. A number, for as long as someone is looking at one.
 
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_iteration::reject::*;
 use console_core_time::ElapsedTime;
-use console_core_arithmetic::WithinLimitsMultiply;
 pub mod pool;
 
 use console_core_time::Duration;
@@ -64,8 +64,10 @@ fn how_many(named: &str, usual: u64) -> Result<u64, Never> {
   )
 )]
 fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
-  let Ok(subscriber) =
-    console_events_client::subscription::LocalSubscriptions::run(connect_at(at, &[EventGroup::Sound]));
+  let Ok(subscriber) = console_events_client::subscription::LocalSubscriptions::run(connect_at(
+    at,
+    &[EventGroup::Sound],
+  ));
   let Ok(heard) = subscriber.received();
 
   for word in heard {
@@ -90,13 +92,7 @@ fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
   )
 )]
 fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
-  let stream = console_operating_system::unix_stream::LocalSocket::run(
-    console_operating_system::unix_stream::connect(at),
-  )?;
-
-  stream.set_read_timeout(Some(A_WHILE))?;
-
-  let asked = wire::encoded(&Message::Subscribe(EventGroup::Sound))?;
+  let (stream, asked) = bytes_only_stream(at)?;
   let mut asking = stream.try_clone()?;
 
   asking.write_all(format!("{asked}\n").as_bytes())?;
@@ -127,6 +123,19 @@ fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
     Ok(read_2) => read_2,
     Err(Endless) => Ok(()),
   }
+}
+
+fn bytes_only_stream(
+  at: &Path,
+) -> Result<(std::os::unix::net::UnixStream, std::string::String), Failure> {
+  let stream = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::connect(at),
+  )?;
+
+  stream.set_read_timeout(Some(A_WHILE))?;
+
+  let asked = wire::encoded(&Message::Subscribe(EventGroup::Sound))?;
+  Ok((stream, asked))
 }
 
 fn until_counted(

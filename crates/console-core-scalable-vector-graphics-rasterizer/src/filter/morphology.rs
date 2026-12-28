@@ -1,8 +1,8 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Error, ImageAxis, ImageRefMut};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, nearest_f32_from_u64, toward_zero_u32};

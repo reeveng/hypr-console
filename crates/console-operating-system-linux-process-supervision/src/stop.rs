@@ -8,7 +8,7 @@ use crate::unix_stream::LocalSocket;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_iteration::reject::*;
 use console_core_time::{Duration, DurationArithmetic};
-use console_operating_system_files::transactions::remove_if_same_entry;
+use console_operating_system_files_local::transactions::remove_if_same_entry;
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::io;
@@ -18,9 +18,9 @@ use std::path::Path;
 
 use crate::{LocalSignals, ProcessSignals};
 use console_core_iteration::{Step, iterate};
+use console_operating_system_linux_processes::when_present;
 use console_waiting::clock::{Clock, LiveClock};
 use rustix::fs::{AtFlags, Mode, OFlags, Stat, fstat, open, statat};
-use console_operating_system_linux_processes::when_present;
 use rustix::net::{
   AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, listen, socket_with,
 };
@@ -111,29 +111,42 @@ impl StopSocket {
       .ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let directory = private_directory(parent)?;
-    let address = SocketAddrUnix::new(path)?;
-    let socket = socket_with(
-      AddressFamily::UNIX,
-      SocketType::STREAM,
-      SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
-      None,
-    )?;
-    bind(&socket, &address)?;
+    let socket = bind_socket(path)?;
     let entry = statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    Self::listen(socket, directory, name.to_os_string(), entry)
+  }
+
+  fn listen(
+    socket: OwnedFd,
+    directory: OwnedFd,
+    name: OsString,
+    entry: Stat,
+  ) -> io::Result<Self> {
     let stopping = Self {
       socket,
       directory,
-      name: name.to_os_string(),
+      name,
       entry,
     };
     listen(&stopping.socket, 1)?;
-
     Ok(stopping)
   }
 
   fn remove_entry(&self) -> rustix::io::Result<()> {
     remove_if_same_entry(self.directory.as_fd(), &self.name, &self.entry)
   }
+}
+
+fn bind_socket(path: &Path) -> io::Result<OwnedFd> {
+  let address = SocketAddrUnix::new(path)?;
+  let socket = socket_with(
+    AddressFamily::UNIX,
+    SocketType::STREAM,
+    SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+    None,
+  )?;
+  bind(&socket, &address)?;
+  Ok(socket)
 }
 
 impl AsFd for StopSocket {
@@ -209,16 +222,25 @@ fn stop_with(
   controls: &mut impl StopControls,
 ) -> io::Result<()> {
   let identified = when_present(controls.identify(process))?;
-  let process_3 = match identified {
-    Some(process_2) => process_2,
-    None => return Ok(()),
-  };
+
+  match identified {
+    Some(descriptor) => stop_identified(path, descriptor.as_fd(), patience, controls),
+    None => Ok(()),
+  }
+}
+
+fn stop_identified(
+  path: &Path,
+  process: BorrowedFd<'_>,
+  patience: Duration,
+  controls: &mut impl StopControls,
+) -> io::Result<()> {
   let stopped = iterate((Request::Connecting, controls), |(request, controls_2)| {
     let Ok(elapsed) = controls_2.elapsed();
     let remaining = patience.within_limits_subtract(elapsed);
 
     Ok(
-      match advance(path, process_3.as_fd(), request, remaining, controls_2) {
+      match advance(path, process, request, remaining, controls_2) {
         Ok(Step::Again(next)) => Step::Again((next, controls_2)),
         Ok(Step::Halt(outcome)) => Step::Halt(outcome),
         Err(fault) => Step::Halt(Err(fault)),
@@ -244,10 +266,18 @@ fn advance(
   let exited = controls.exited(process, wait)?;
 
   match exited {
-    Exit::Exited => return Ok(Step::Halt(Ok(()))),
-    Exit::Pending => {}
+    Exit::Exited => Ok(Step::Halt(Ok(()))),
+    Exit::Pending => pending(path, process, request, remaining, controls),
   }
+}
 
+fn pending(
+  path: &Path,
+  process: BorrowedFd<'_>,
+  request: Request,
+  remaining: Duration,
+  controls: &mut impl StopControls,
+) -> io::Result<Step<Request, io::Result<()>>> {
   match remaining {
     Duration::ZERO => {
       return Err(io::Error::new(
@@ -270,11 +300,18 @@ fn request_stop(
   remaining: Duration,
   controls: &mut impl StopControls,
 ) -> io::Result<Step<Request, io::Result<()>>> {
-  let fault = match controls.connect(path) {
-    Ok(connection) => return Ok(Step::Again(Request::Waiting(connection))),
-    Err(fault) => fault,
-  };
+  match controls.connect(path) {
+    Ok(connection) => Ok(Step::Again(Request::Waiting(connection))),
+    Err(fault) => retry_connection(fault, process, remaining, controls),
+  }
+}
 
+fn retry_connection(
+  fault: io::Error,
+  process: BorrowedFd<'_>,
+  remaining: Duration,
+  controls: &mut impl StopControls,
+) -> io::Result<Step<Request, io::Result<()>>> {
   let wait = matches!(
     fault.kind(),
     io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::WouldBlock

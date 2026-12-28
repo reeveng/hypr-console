@@ -1,8 +1,8 @@
 //! Font transform types.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::num;
 use crate::Cursor;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_font_types::Fixed;
 
 pub type FontMatrix = console_core_font_types::Matrix<Fixed>;
@@ -182,12 +182,9 @@ impl ScaledFontMatrix {
     let mut min_scaling = i32::MAX;
 
     for (value, scaling) in values.iter_mut().zip(&mut scalings) {
-      let (v, s) = match match num::parse_fixed_dynamic(cursor) {
-        Ok(value_2) => Some(value_2),
-        Err(_invalid_transform_component) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      let (v, s) = match num::parse_fixed_dynamic(cursor) {
+        Ok(value_2) => value_2,
+        Err(_invalid_transform_component) => return Ok(None),
       };
 
       match ::core::cmp::Ord::cmp(
@@ -248,6 +245,13 @@ impl ScaledFontMatrix {
       *value = component;
     }
 
+    Self::parse_max_scaling(values, max_scaling)
+  }
+
+  fn parse_max_scaling(
+    values: [Fixed; 6],
+    max_scaling: i32,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(matrix) = FontMatrix::from_elements(values);
 
     match matrix_condition(&matrix) {
@@ -262,15 +266,13 @@ impl ScaledFontMatrix {
       migrated_value
     });
 
-    let scale = match num::BCD_POWER_TENS.get(value_26).copied() {
-      Some(scale) => scale,
-      None => return Ok(None),
-    };
-    let value_13 = matrix;
+    Ok(num::BCD_POWER_TENS.get(value_26).copied().map(|scale| {
+      let value_13 = matrix;
 
-    Ok(Some(Self {
-      matrix: value_13,
-      scale,
+      Self {
+        matrix: value_13,
+        scale,
+      }
     }))
   }
 
@@ -287,21 +289,7 @@ impl ScaledFontMatrix {
 
     let mut matrix = value_50;
     let mut scaled_upem = self.scale;
-    let Ok(factor) = match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(*match &matrix {
-        [_, _, _, element_2, ..] => element_2,
-      }),
-      &::core::convert::identity(Fixed::ZERO),
-    ) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (*match &matrix {
-        [_, _, _, element_2, ..] => element_2,
-      })
-      .abs(),
-      ::core::cmp::Ordering::Equal => (*match &matrix {
-        [_, element_2, ..] => element_2,
-      })
-      .abs(),
-    };
+    let Ok(factor) = Self::normalize_factor(matrix);
 
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(factor),
@@ -338,6 +326,29 @@ impl ScaledFontMatrix {
     Self {
       matrix: value_21,
       scale: scaled_upem,
+    }
+  }
+
+  fn normalize_factor(
+    matrix: [Fixed; 6],
+  ) -> core::result::Result<Fixed, console_core_never::Never> {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(*{
+        let [_, _, _, element_2, ..] = &matrix;
+        element_2
+      }),
+      &::core::convert::identity(Fixed::ZERO),
+    ) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => (*{
+        let [_, _, _, element_2, ..] = &matrix;
+        element_2
+      })
+      .abs(),
+      ::core::cmp::Ordering::Equal => (*{
+        let [_, element_2, ..] = &matrix;
+        element_2
+      })
+      .abs(),
     }
   }
 }

@@ -1,7 +1,7 @@
 //! Deblocking filter (8.7) for progressive frames, 4:2:0, 8-bit.
 
-use console_core_iteration::reject::*;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 #[cfg(test)]
@@ -69,9 +69,13 @@ impl From<bool> for MotionSimilarity {
 fn motion_matches(p: Motion, q: Motion) -> Result<MotionSimilarity, Never> {
   let [px, py] = p.vector;
   let [qx, qy] = q.vector;
-  Ok(MotionSimilarity::from(
-    p.reference == q.reference && px.abs_diff(qx) < 4 && py.abs_diff(qy) < 4,
-  ))
+  Ok(match MotionSimilarity::from(p.reference == q.reference) {
+    MotionSimilarity::WithinThreshold => match MotionSimilarity::from(px.abs_diff(qx) < 4) {
+      MotionSimilarity::WithinThreshold => MotionSimilarity::from(py.abs_diff(qy) < 4),
+      MotionSimilarity::Different => MotionSimilarity::Different,
+    },
+    MotionSimilarity::Different => MotionSimilarity::Different,
+  })
 }
 
 #[inline]
@@ -87,8 +91,7 @@ fn motion_bs(p: [Option<Motion>; 2], q: [Option<Motion>; 2]) -> Result<u8, Never
       let Ok(same1) = motion_matches(a1, b1);
       let Ok(swapped0) = motion_matches(a0, b1);
       let Ok(swapped1) = motion_matches(a1, b0);
-      [same0, same1] == [MotionSimilarity::WithinThreshold; 2]
-        || [swapped0, swapped1] == [MotionSimilarity::WithinThreshold; 2]
+      [[same0, same1], [swapped0, swapped1]].contains(&[MotionSimilarity::WithinThreshold; 2])
     }
     _ => false,
   };
@@ -419,9 +422,13 @@ fn filter_lane(
 ) -> Result<[i16; 8], Never> {
   let [p3, p2, p1, p0, q0, q1, q2, q3] = samples;
   let enabled = LaneMask::from(
-    p0.wrapping_sub(q0).abs() < params.alpha
-      && p1.wrapping_sub(p0).abs() < params.beta
-      && q1.wrapping_sub(q0).abs() < params.beta,
+    [
+      (p0.wrapping_sub(q0).abs(), params.alpha),
+      (p1.wrapping_sub(p0).abs(), params.beta),
+      (q1.wrapping_sub(q0).abs(), params.beta),
+    ]
+    .into_iter()
+    .all(|(difference, threshold)| difference < threshold),
   ) & params.enabled;
   let Ok(filtered) = match kind {
     EdgeKind::Strong => filter_strong(samples, params, plane),
@@ -548,14 +555,7 @@ fn filter_edge<const N: usize>(
         *row = *source;
       }
 
-      for (column, x) in samples.iter_mut().zip(0u8..8) {
-        let Ok(position) = index(x);
-
-        for (sample, row) in column.iter_mut().zip(&rows) {
-          let value = row.get(position).ok_or(EdgeSamples::OutsidePlane)?;
-          *sample = i16::from(*value);
-        }
-      }
+      filter_edge_for_vertical(&mut samples, rows)?;
 
       let Ok(()) = filter_lanes(&mut samples, params, plane);
 
@@ -589,10 +589,7 @@ fn filter_edge<const N: usize>(
       }
 
       let Ok(()) = filter_lanes(&mut samples, params, plane);
-      let rows = match plane {
-        FilterPlane::Luma => 1u8..7,
-        FilterPlane::Chroma => 3u8..5,
-      };
+      let Ok(rows) = filter_edge_for_horizontal(plane);
 
       for row in rows {
         let Ok(position) = index(row);
@@ -612,6 +609,33 @@ fn filter_edge<const N: usize>(
   }
 
   Ok(())
+}
+
+#[inline(always)]
+fn filter_edge_for_vertical<const N: usize>(
+  samples: &mut [[i16; N]; 8],
+  rows: [[u8; 8]; N],
+) -> Result<(), EdgeSamples> {
+  for (column, x) in samples.iter_mut().zip(0u8..8) {
+    let Ok(position) = index(x);
+
+    for (sample, row) in column.iter_mut().zip(&rows) {
+      let value = row.get(position).ok_or(EdgeSamples::OutsidePlane)?;
+      *sample = i16::from(*value);
+    }
+  }
+
+  Ok(())
+}
+
+#[inline(always)]
+fn filter_edge_for_horizontal(
+  plane: FilterPlane,
+) -> core::result::Result<std::ops::Range<u8>, Never> {
+  Ok(match plane {
+    FilterPlane::Luma => 1u8..7,
+    FilterPlane::Chroma => 3u8..5,
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -700,7 +724,37 @@ fn strengths(
   q: (&MbState, &SliceInfo),
 ) -> Result<[Strength; 4], Never> {
   let (q_mb, _) = q;
-  let edge = match p {
+  let Ok(edge) = strengths_edge(direction, p, q, q_mb);
+  let Ok(layout) = q_mb.motion_layout();
+  let [first, second, third] = [1, 2, 3].map(|position| {
+    match (
+      matches!(
+        (q_mb.transform_size, position & 1),
+        (TransformSize::EightByEight, 1)
+      ),
+      MacroblockPrediction::from(q_mb.kind),
+    ) {
+      (true, MacroblockPrediction::Intra | MacroblockPrediction::Inter) => [0; 4],
+      (false, MacroblockPrediction::Intra) => [3; 4],
+      (false, MacroblockPrediction::Inter) => match (layout, q_mb.nz_mask) {
+        (MotionLayout::Uniform, 0) => [0; 4],
+        _ => {
+          let Ok(strength) = edge_strength(direction, q, q, position);
+          strength
+        }
+      },
+    }
+  });
+  Ok([edge, first, second, third])
+}
+
+fn strengths_edge(
+  direction: Orientation,
+  p: Option<(&MbState, &SliceInfo)>,
+  q: (&MbState, &SliceInfo),
+  q_mb: &MbState,
+) -> Result<[u8; 4], Never> {
+  Ok(match p {
     Some(p_block @ (p_mb, _)) => match (
       MacroblockPrediction::from(p_mb.kind),
       MacroblockPrediction::from(q_mb.kind),
@@ -716,25 +770,7 @@ fn strengths(
       }
     },
     None => [0; 4],
-  };
-  let Ok(layout) = q_mb.motion_layout();
-  let [first, second, third] = [1, 2, 3].map(|position| {
-    match (
-      q_mb.transform_size == TransformSize::EightByEight && position & 1 != 0,
-      MacroblockPrediction::from(q_mb.kind),
-    ) {
-      (true, MacroblockPrediction::Intra | MacroblockPrediction::Inter) => [0; 4],
-      (false, MacroblockPrediction::Intra) => [3; 4],
-      (false, MacroblockPrediction::Inter) => match (layout, q_mb.nz_mask) {
-        (MotionLayout::Uniform, 0) => [0; 4],
-        _ => {
-          let Ok(strength) = edge_strength(direction, q, q, position);
-          strength
-        }
-      },
-    }
-  });
-  Ok([edge, first, second, third])
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -822,7 +858,11 @@ impl EdgeParams {
         beta: average.wrapping_add(offsets.beta).clamp(0, 51),
       },
     );
-    Ok(params.reject(|thresholds| bs == [0; 4] || thresholds.alpha == 0 || thresholds.beta == 0))
+    Ok(
+      params
+        .reject(|_| bs == [0; 4])
+        .reject(|thresholds| [thresholds.alpha, thresholds.beta].contains(&0)),
+    )
   }
 }
 
@@ -848,10 +888,7 @@ impl DeblockEdges {
       None,
       None,
     ]) {
-      let p_qp = match p {
-        Some(value) => value,
-        None => q.luma,
-      };
+      let Ok(p_qp) = Self::luma_for_strength(q, p);
       let Ok(parameters) =
         EdgeParams::for_quantizers(strength, QuantizerPair { p: p_qp, q: q.luma }, offsets);
       let params = match parameters {
@@ -877,6 +914,13 @@ impl DeblockEdges {
     }
 
     Ok(())
+  }
+
+  fn luma_for_strength(q: Quantization, p: Option<i32>) -> Result<i32, Never> {
+    Ok(match p {
+      Some(value) => value,
+      None => q.luma,
+    })
   }
 
   fn chroma(
@@ -984,7 +1028,13 @@ pub fn deblock_mb(pic: &mut PicState, address: u32) -> Result<(), Never> {
   ]
   .map(|(direction, neighbor)| {
     let previous = neighbor.reject(|(mb, _)| {
-      slice.disable_deblocking_filter_idc == 2 && mb.slice_num != state.slice_num
+      matches!(
+        (
+          slice.disable_deblocking_filter_idc,
+          mb.slice_num != state.slice_num
+        ),
+        (2, true)
+      )
     });
     let Ok(strengths) = strengths(direction, previous, q);
     DeblockEdges {
@@ -998,6 +1048,16 @@ pub fn deblock_mb(pic: &mut PicState, address: u32) -> Result<(), Never> {
     beta: slice.beta_offset,
   };
   let quantizer = Quantization::from(state);
+  deblock_mb_with_quantizer(pic, origin, edges, offsets, quantizer)
+}
+
+fn deblock_mb_with_quantizer(
+  pic: &mut PicState,
+  origin: Point<u64>,
+  edges: [DeblockEdges; 2],
+  offsets: Thresholds,
+  quantizer: Quantization,
+) -> Result<(), Never> {
   let luma_stride = u64::from(pic.planes.width);
   let chroma_stride = u64::from(pic.planes.cwidth);
 
@@ -1121,6 +1181,13 @@ mod tests {
 
     let Ok(()) = filter_lanes(&mut lanes, &params, plane);
 
+    compare_filter_with_lanes(expected, lanes)
+  }
+
+  fn compare_filter_with_lanes<const N: usize>(
+    expected: [[u8; 8]; N],
+    lanes: [[i16; N]; 8],
+  ) -> Result<(), TestError> {
     for (column, coordinate) in lanes.iter().zip(0u8..8) {
       let Ok(position) = index(coordinate);
 
@@ -1153,13 +1220,24 @@ mod tests {
       let params = parameters.ok_or(TestError::ThresholdIndices)?;
       let Ok(lines) = random.sample_lines::<16>();
 
-      match iteration.wrapping_rem(3) {
-        0 => {
-          let chroma = lines.first_chunk::<8>().ok_or(TestError::ChromaLaneCount)?;
-          compare_filter(*chroma, params, FilterPlane::Chroma)?;
-        }
-        _ => compare_filter(lines, params, FilterPlane::Luma)?,
+      check_iteration(iteration, params, lines)?;
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_iteration(
+    iteration: u32,
+    params: EdgeParams,
+    lines: [[u8; 8]; 16],
+  ) -> Result<(), TestError> {
+    match iteration.wrapping_rem(3) {
+      0 => {
+        let chroma = lines.first_chunk::<8>().ok_or(TestError::ChromaLaneCount)?;
+        compare_filter(*chroma, params, FilterPlane::Chroma)?;
       }
+      _ => compare_filter(lines, params, FilterPlane::Luma)?,
     }
 
     Ok(())
@@ -1249,14 +1327,7 @@ mod speed {
       .flat_map(|params_2| [params_2; 4]);
 
     for (lane, (strength, clip)) in (0u64..16).zip(segments) {
-      let mut samples = [0; 8];
-
-      for (value, pixel) in samples.iter_mut().zip(0u64..8) {
-        let offset = scalar_sample(placement, direction, Point { x: pixel, y: lane })?;
-        let Ok(position) = index(offset);
-        let sample = pixels.get(position).ok_or(EdgeSamples::OutsidePlane)?;
-        *value = *sample;
-      }
+      let mut samples = run_clip(pixels, placement, direction, lane)?;
 
       let Ok(()) = filter8(
         &mut samples,
@@ -1279,31 +1350,55 @@ mod speed {
     Ok(())
   }
 
+  fn run_clip(
+    pixels: &mut [u8],
+    placement: FilterPlacement,
+    direction: Orientation,
+    lane: u64,
+  ) -> Result<[u8; 8], EdgeSamples> {
+    let mut samples = [0; 8];
+
+    for (value, pixel) in samples.iter_mut().zip(0u64..8) {
+      let offset = scalar_sample(placement, direction, Point { x: pixel, y: lane })?;
+      let Ok(position) = index(offset);
+      let sample = pixels.get(position).ok_or(EdgeSamples::OutsidePlane)?;
+      *value = *sample;
+    }
+
+    Ok(samples)
+  }
+
   fn run_scalar(pixels: &mut [u8]) -> Result<u32, EdgeSamples> {
     let mut count = 0u32;
 
     for _ in 0..20 {
-      for y in 1..HEIGHT.wrapping_shr(4) {
-        for x in 1..STRIDE.wrapping_shr(4) {
-          let placement = FilterPlacement {
-            stride: STRIDE,
-            origin: Point {
-              x: x.wrapping_mul(16),
-              y: y.wrapping_mul(16),
-            },
-          };
+      run_pixels(pixels, &mut count)?;
+    }
 
-          for params in EDGES {
-            for direction in [Orientation::Vertical, Orientation::Horizontal] {
-              run_scalar_edge(pixels, placement, direction, params)?;
-              count = count.wrapping_add(1);
-            }
+    Ok(count)
+  }
+
+  fn run_pixels(pixels: &mut [u8], count: &mut u32) -> Result<(), EdgeSamples> {
+    for y in 1..HEIGHT.wrapping_shr(4) {
+      for x in 1..STRIDE.wrapping_shr(4) {
+        let placement = FilterPlacement {
+          stride: STRIDE,
+          origin: Point {
+            x: x.wrapping_mul(16),
+            y: y.wrapping_mul(16),
+          },
+        };
+
+        for params in EDGES {
+          for direction in [Orientation::Vertical, Orientation::Horizontal] {
+            run_scalar_edge(pixels, placement, direction, params)?;
+            *count = count.wrapping_add(1);
           }
         }
       }
     }
 
-    Ok(count)
+    Ok(())
   }
 
   #[test]

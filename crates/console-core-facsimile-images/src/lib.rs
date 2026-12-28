@@ -180,7 +180,11 @@ pub fn decode(
 fn most_lines(context: &DecoderContext, reader: &BitReader<'_>) -> Result<u64, Never> {
   let Ok(left) = reader.bits_left();
 
-  Ok(left.within_limits_add(1).max(u64::from(context.settings.rows)))
+  Ok(
+    left
+      .within_limits_add(1)
+      .max(u64::from(context.settings.rows)),
+  )
 }
 
 fn group3(
@@ -228,11 +232,19 @@ fn tagged_line(
 fn group3_block(context: &DecoderContext, reader: &mut BitReader<'_>) -> Result<Block, Never> {
   let Ok(ends) = reader.read_eols();
   let Ok(left) = reader.bits_left();
-  let returned =
-    context.settings.end_of_block == EndOfBlock::Expected && ends >= RETURN_TO_CONTROL;
+  let returned = matches!(
+    (context.settings.end_of_block, ends),
+    (EndOfBlock::Expected, RETURN_TO_CONTROL..)
+  );
   let counted = context.decoded_rows == context.settings.rows;
 
-  Ok(Block::from(returned || counted || left == 0))
+  Ok(match Block::from(returned) {
+    Block::Ended => Block::Ended,
+    Block::Continues => match Block::from(counted) {
+      Block::Ended => Block::Ended,
+      Block::Continues => Block::from(left == 0),
+    },
+  })
 }
 
 fn group4(
@@ -257,9 +269,12 @@ fn group4(
 
     let Ok(left) = reader.bits_left();
 
-    match Block::from(context.decoded_rows == context.settings.rows || left == 0) {
-      Block::Ended => return Ok(()),
-      Block::Continues => {}
+    match (
+      Block::from(context.decoded_rows == context.settings.rows),
+      Block::from(left == 0),
+    ) {
+      (Block::Ended, _) | (_, Block::Ended) => return Ok(()),
+      (Block::Continues, Block::Continues) => {}
     }
 
     two_dimensional_line(context, reader, decoder)?;

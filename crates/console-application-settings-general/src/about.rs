@@ -79,9 +79,22 @@ pub fn compositor_row() -> Result<Row, Never> {
 
 fn build_label(generation: Option<&Generation>) -> Result<String, Never> {
   let Ok(root) = console_repository::LocalFiles::run(console_repository::installed_root());
+  let Ok(release) = build_release(generation, root);
+
+  Ok(match (release, generation) {
+    (Some(tag), _) => tag,
+    (None, Some(installed)) => match installed.state {
+      generations::State::Finished => format!("Local build {}", installed.commit),
+      generations::State::Started => format!("Update incomplete ({})", installed.commit),
+    },
+    (None, None) => "Version unrecorded".to_owned(),
+  })
+}
+
+fn build_release(generation: Option<&Generation>, root: &Path) -> Result<Option<String>, Never> {
   let marker = root.join(console_repository::RELEASE_MARKER);
   let Ok(record) = LocalFiles::run(console_core_atomic_writes::read(&marker));
-  let release = match record {
+  Ok(match record {
     console_core_atomic_writes::Stored::Text(text) => {
       let Ok(tag) = release_tag(&text, generation);
       tag.map(str::to_owned)
@@ -91,15 +104,6 @@ fn build_label(generation: Option<&Generation>) -> Result<String, Never> {
       console_core_logging::warn!("settings-panel: reading Console release record: {fault}");
       None
     }
-  };
-
-  Ok(match (release, generation) {
-    (Some(tag), _) => tag,
-    (None, Some(installed)) => match installed.state {
-      generations::State::Finished => format!("Local build {}", installed.commit),
-      generations::State::Started => format!("Update incomplete ({})", installed.commit),
-    },
-    (None, None) => "Version unrecorded".to_owned(),
   })
 }
 
@@ -113,18 +117,23 @@ fn release_tag<'a>(
     _ => return Ok(None),
   };
 
-  let valid_commit = commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
-  let matching_build = generation.is_none_or(|held| {
-    held.state == generations::State::Finished
-      && !held.commit.is_empty()
-      && commit.starts_with(&held.commit)
+  let valid_commit = match commit.len() {
+    40 => commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+    _ => false,
+  };
+  let matching_build = generation.is_none_or(|held| match (held.state, held.commit.len()) {
+    (generations::State::Finished, 1..) => commit.starts_with(&held.commit),
+    _ => false,
   });
 
   Ok(
-    ((tag.starts_with("console-v") || tag.starts_with("legion-go-v"))
-      && valid_commit
-      && matching_build)
-      .then_some(tag),
+    (match (valid_commit, matching_build) {
+      (true, true) => ["console-v", "legion-go-v"]
+        .into_iter()
+        .any(|prefix| tag.starts_with(prefix)),
+      _ => false,
+    })
+    .then_some(tag),
   )
 }
 

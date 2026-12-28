@@ -9,7 +9,7 @@
 //! # fn get_colr_bb(font: console_core_font_reading::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId, size: Size) -> Result<(), PaintError> {
 //! let Ok(glyph) = font.color_glyphs()
 //!     .get_with_format(glyph_id, ColorGlyphFormat::ColrV1);
-//! let glyph = glyph.expect("Glyph not found");
+//! let glyph = glyph.ok_or(PaintError::GlyphNotFound(glyph_id))?;
 //! let Ok(bounds) = glyph.bounding_box(&Location::default(), size);
 //! match bounds {
 //!   Some(bounding_box) => {
@@ -30,7 +30,7 @@
 //! # fn paint_colr(font: console_core_font_reading::FontRef, color_painter_impl : &mut impl ColorPainter, glyph_id : GlyphId) -> Result<(), PaintError> {
 //! let Ok(glyph) = font.color_glyphs()
 //!     .get_with_format(glyph_id, ColorGlyphFormat::ColrV1);
-//! let color_glyph = glyph.expect("Glyph not found");
+//! let color_glyph = glyph.ok_or(PaintError::GlyphNotFound(glyph_id))?;
 //! color_glyph.paint(&Location::default(), color_painter_impl)
 //! # }
 //! ```
@@ -491,12 +491,9 @@ impl<'a> ColorGlyphCollection<'a> {
 
     let root_paint_ref = match glyph_format {
       ColorGlyphFormat::ColrV0 => {
-        let layer_range = match match match colr.v0_base_glyph(glyph_id) {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        let layer_range = match match colr.v0_base_glyph(glyph_id) {
+          ::core::result::Result::Ok(value_) => value_,
+          ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
         } {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
@@ -504,12 +501,9 @@ impl<'a> ColorGlyphCollection<'a> {
         ColorGlyphRoot::V0Range(layer_range)
       }
       ColorGlyphFormat::ColrV1 => {
-        let (paint, paint_id) = match match match colr.v1_base_glyph(glyph_id) {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        let (paint, paint_id) = match match colr.v1_base_glyph(glyph_id) {
+          ::core::result::Result::Ok(value_) => value_,
+          ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
         } {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
@@ -699,53 +693,26 @@ impl<'a> ColorPalettes<'a> {
     &self,
     index: u16,
   ) -> core::result::Result<Option<ColorPalette<'_>>, console_core_never::Never> {
-    let cpal = match self.cpal.clone() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(self.cpal.clone().and_then(|cpal| {
+      let Ok(indices) = cpal.color_record_indices();
+      let Ok(position) = console_core_number_conversion::index(index);
+      let entry = indices.get(position)?;
+      let Ok(first_record) = entry.get();
+      let Ok(first) = console_core_number_conversion::index(first_record);
+      let Ok(count) = cpal.num_palette_entries();
+      let Ok(length) = console_core_number_conversion::index(count);
+      let records = match cpal.color_records_array() {
+        Ok(records) => records,
+        Err(_unreadable_font_data) => return None,
+      };
+      let colors = records?;
+      let sub_array = colors.get(first..first.wrapping_add(length))?;
 
-    let Ok(color_record_indices) = cpal.color_record_indices();
-    let start_index: &BigEndian<u16> = match color_record_indices.get({
-      let Ok(position) = console_core_number_conversion::index({
-        let Ok(converted_position) =
-          ::console_core_number_conversion::index::<::core::primitive::u16>(index);
-        converted_position
-      });
-      position
-    }) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let ::core::result::Result::Ok(start_index_2) =
-      ::console_core_number_conversion::index::<::core::primitive::u16>({
-        let Ok(value) = start_index.get();
-        value
-      });
-    let Ok(cpal_num_palette_entries) = cpal.num_palette_entries();
-    let ::core::result::Result::Ok(num_palette_entries) =
-      ::console_core_number_conversion::index::<::core::primitive::u16>(cpal_num_palette_entries);
-
-    let color_records_array = match match match cpal.color_records_array() {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let sub_array = match color_records_array
-      .get(start_index_2..start_index_2.wrapping_add(num_palette_entries))
-    {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    Ok(Some(ColorPalette {
-      cpal,
-      sub_array,
-      index,
+      Some(ColorPalette {
+        cpal,
+        sub_array,
+        index,
+      })
     }))
   }
 
@@ -761,12 +728,9 @@ impl<'a> ColorPalettes<'a> {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
       };
-      let Ok(value) = (match (match match match checked_value.palette_entry_labels_array() {
-        Ok(value) => Some(value),
-        Err(_missing_palette_labels) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      let Ok(value) = (match (match match checked_value.palette_entry_labels_array() {
+        Ok(value) => value,
+        Err(_missing_palette_labels) => return Ok(None),
       } {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
@@ -874,49 +838,28 @@ mod tests {
   }
 
   #[test]
-  fn paintcolrglyph_cycle_test() -> ::core::result::Result<(), &'static str> {
-    let colr_font = console_core_font_fixtures::COLRV0V1_VARIABLE;
-    let font =
-      FontRef::new(colr_font).map_err(|_unreadable_fixture| "could not read glyph fixture")?;
-    let cycle_glyph_id = match font.charmap().map(*match PAINTCOLRGLYPH_CYCLE.first() {
-      Some(item) => item,
-      None => return Err("missing cycle test glyph"),
-    }) {
-      Ok(::core::option::Option::Some(read_value)) => read_value,
-      Ok(::core::option::Option::None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
+  fn paintcolrglyph_cycle_test() -> Result<(), console_core_font_reading::ReadError> {
+    use console_core_font_reading::ReadError;
+
+    let font = FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE)?;
+    let &character = PAINTCOLRGLYPH_CYCLE
+      .first()
+      .ok_or(ReadError::MalformedData("missing cycle test glyph"))?;
+    let Ok(mapped) = font.charmap().map(character);
+    let glyph_id = mapped.ok_or(ReadError::MalformedData("missing cycle character mapping"))?;
     let Ok(colrv1_glyph) = font
       .color_glyphs()
-      .get_with_format(cycle_glyph_id, crate::color::ColorGlyphFormat::ColrV1);
-
-    assert!(colrv1_glyph.is_some());
+      .get_with_format(glyph_id, crate::color::ColorGlyphFormat::ColrV1);
+    let glyph = colrv1_glyph.ok_or(ReadError::MalformedData("missing COLRv1 cycle glyph"))?;
     let Ok(mut color_painter) = DummyColorPainter::new();
-
-    let result = match colrv1_glyph {
-      ::core::option::Option::Some(read_value) => read_value,
-      ::core::option::Option::None => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    }
-    .paint(LocationRef::default(), &mut color_painter);
+    let result = glyph.paint(LocationRef::default(), &mut color_painter);
 
     assert!(matches!(
       result,
       Err(crate::color::PaintError::PaintCycleDetected)
     ));
-    ::core::result::Result::Ok(())
+
+    Ok(())
   }
 
   #[test]

@@ -39,6 +39,10 @@ impl Engine<'_> {
   pub(super) fn op_rcvt(&mut self) -> OpResult {
     let operand = self.value_stack.pop()?;
     let Ok(location) = console_core_number_conversion::wrapped::<_, u64>(operand);
+    self.op_rcvt_with_location(location)
+  }
+
+  fn op_rcvt_with_location(&mut self, location: u64) -> OpResult {
     let maybe_value = self.cvt.get(location);
     let value = match self.graphics.is_pedantic {
       crate::Pedantry::Strict => maybe_value?,

@@ -6,11 +6,11 @@
 use console_core_checksums::fnv1a;
 use console_core_computer_concepts::Equality;
 use console_core_effect::portable::Effect;
+use console_core_never::Never;
+use console_kernel::document_store::{Document, Publication, Store};
 use console_program_contract::services::storage::{
   Block, BlockDevice, flush, read_blocks, write_blocks,
 };
-use console_core_never::Never;
-use console_kernel::document_store::{Document, Publication, Store};
 
 const BODY: Block = Block(0);
 const SELECTOR: Block = Block(1);
@@ -92,7 +92,7 @@ fn decode(body: &[u8; 512], selector: &[u8; 512]) -> Result<Document, Damaged> {
   let document = published.ok_or(Damaged)?;
   let Ok((expected_body, expected_selector)) = encode(document);
 
-  match Equality::from(*body == expected_body && *selector == expected_selector) {
+  match Equality::from((body, selector) == (&expected_body, &expected_selector)) {
     Equality::Equal => Ok(document),
     Equality::Unequal => Err(Damaged),
   }

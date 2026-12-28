@@ -101,7 +101,9 @@ pub fn sheet(room: Size<u32>, wearing: &Wearing) -> Result<Sheet, Never> {
   let Ok(card_wide) = fitted::<u32, i32>(wide);
   let Ok(margin) = fitted::<u32, i32>(MARGIN);
   let Ok(padding) = fitted::<u32, i32>(PADDING);
-  let left = room_wide.within_limits_subtract(card_wide).within_limits_divide(2);
+  let left = room_wide
+    .within_limits_subtract(card_wide)
+    .within_limits_divide(2);
 
   let card = Panel {
     at: Point { x: left, y: margin },
@@ -143,13 +145,19 @@ pub fn sheet(room: Size<u32>, wearing: &Wearing) -> Result<Sheet, Never> {
     screenshot: button(first, down),
     screenshot_area: button(first.within_limits_add(step), down),
     capture_text: button(first, down.within_limits_add(row_step)),
-    close: button(first.within_limits_add(step), down.within_limits_add(row_step)),
+    close: button(
+      first.within_limits_add(step),
+      down.within_limits_add(row_step),
+    ),
     task_manager: Panel {
       size: Size {
         width: wide.within_limits_subtract(PADDING.within_limits_multiply(2)),
         height: BUTTON_TALL,
       },
-      ..button(first, down.within_limits_add(row_step.within_limits_multiply(2)))
+      ..button(
+        first,
+        down.within_limits_add(row_step.within_limits_multiply(2)),
+      )
     },
   })
 }
@@ -229,14 +237,16 @@ fn label(button: Panel, label: Size<u32>, said: &str, wearing: &Wearing) -> Resu
   let Ok(button_tall) = fitted::<u32, i32>(button.size.height);
   let Ok(label_wide) = fitted::<u32, i32>(label.width);
   let Ok(label_tall) = fitted::<u32, i32>(label.height);
-  let across = button
-    .at
-    .x
-    .within_limits_add(button_wide.within_limits_subtract(label_wide).within_limits_divide(2));
-  let down = button
-    .at
-    .y
-    .within_limits_add(button_tall.within_limits_subtract(label_tall).within_limits_divide(2));
+  let across = button.at.x.within_limits_add(
+    button_wide
+      .within_limits_subtract(label_wide)
+      .within_limits_divide(2),
+  );
+  let down = button.at.y.within_limits_add(
+    button_tall
+      .within_limits_subtract(label_tall)
+      .within_limits_divide(2),
+  );
 
   Ok(Shape::Text(Text {
     at: Point { x: across, y: down },

@@ -1,6 +1,5 @@
 //! Axes of variation in a variable font.
 
-use console_core_iteration::reject::*;
 use alloc::vec;
 use console_core_font_reading::{
   FontRef, TableProvider,
@@ -8,6 +7,7 @@ use console_core_font_reading::{
   tables::fvar::{self, Fvar},
   types::{Fixed, Tag},
 };
+use console_core_iteration::reject::*;
 
 use crate::{
   instance::{Location, NormalizedCoord},
@@ -582,7 +582,10 @@ impl<'a> NamedInstance<'a> {
   #[doc = " # use console_core_font_metrics::prelude::*;"]
   #[doc = " # fn wrapper(font: &FontRef) {"]
   #[doc = " let Ok(instance) = font.named_instances().get(0);"]
-  #[doc = " let instance = instance.expect(\"No named instance\");"]
+  #[doc = " let instance = match instance {"]
+  #[doc = "     Some(instance) => instance,"]
+  #[doc = "     None => return,"]
+  #[doc = " };"]
   #[doc = " let Ok(location) = instance.location();"]
   #[doc = " # }"]
   #[doc = " ```"]
@@ -608,7 +611,10 @@ impl<'a> NamedInstance<'a> {
   #[doc = " # use console_core_font_metrics::prelude::*;"]
   #[doc = " # fn wrapper(font: &FontRef) {"]
   #[doc = " let Ok(instance) = font.named_instances().get(0);"]
-  #[doc = " let instance = instance.expect(\"No named instance\");"]
+  #[doc = " let instance = match instance {"]
+  #[doc = "     Some(instance) => instance,"]
+  #[doc = "     None => return,"]
+  #[doc = " };"]
   #[doc = " let Ok(coords) = instance.user_coords();"]
   #[doc = " let mut location = vec![NormalizedCoord::default(); coords.count()];"]
   #[doc = " let Ok(()) = instance.location_to_slice(&mut location);"]
@@ -829,7 +835,8 @@ mod tests {
   }
 
   #[test]
-  fn resolves_axis_settings() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+  fn resolves_axis_settings() -> ::core::result::Result<(), console_core_font_reading::ReadError>
+  {
     let font = FontRef::from_index(VAZIRMATN_VAR, 0)?;
 
     let axes = {
@@ -875,7 +882,8 @@ mod tests {
     );
 
     let drop_duplicate_and_missing: Vec<_> = ({
-      let Ok(explicit_value) = axes.resolve_settings(&[("wght", 400.0), ("opsz", 100.0), ("wght", 120.5)]);
+      let Ok(explicit_value) =
+        axes.resolve_settings(&[("wght", 400.0), ("opsz", 100.0), ("wght", 120.5)]);
       explicit_value
     })
     .collect();

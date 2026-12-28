@@ -18,10 +18,10 @@ use std::sync::mpsc::Receiver;
 use std::thread::Builder;
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_events_service::serving;
-use console_events_service::sources;
 use console_events_client::subscription::{Received, connect_at};
 use console_events_client::wire::{self, Message};
+use console_events_service::serving;
+use console_events_service::sources;
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads;
 use console_waiting::{Outcome, Ready, Schedule, until_handed};
@@ -33,8 +33,10 @@ fn a_program_hears_what_the_machine_said_and_whoever_comes_late_hears_it_first()
   let at = socket("test")?;
   let handed = serve_at(&at)?;
 
-  let Ok(early) =
-    console_events_client::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
+  let Ok(early) = console_events_client::subscription::LocalSubscriptions::run(connect_at(
+    &at,
+    &[EventGroup::Sound],
+  ));
   let Ok(early_2) = early.received();
   let saying = handed
     .recv_timeout(BEFORE_LONG)
@@ -51,8 +53,10 @@ fn a_program_hears_what_the_machine_said_and_whoever_comes_late_hears_it_first()
     "a program that asked for an event group was told nothing when the machine said something"
   );
 
-  let Ok(late) =
-    console_events_client::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
+  let Ok(late) = console_events_client::subscription::LocalSubscriptions::run(connect_at(
+    &at,
+    &[EventGroup::Sound],
+  ));
   let Ok(late_2) = late.received();
 
   assert_eq!(
@@ -94,29 +98,49 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
   }))?;
   let Ok(()) = threads::let_go(relay);
 
-  up(&at)?;
+  check_books(&at, books)
+}
+
+#[cfg(test)]
+fn check_books(at: &std::path::PathBuf, books: std::path::PathBuf) -> Result<(), Failure> {
+  up(at)?;
 
   let watched = EventGroup::Path(books.clone());
   let Ok(listening) = console_events_client::subscription::LocalSubscriptions::run(connect_at(
-    &at,
+    at,
     &[watched.clone(), EventGroup::Units],
   ));
   let Ok(heard) = listening.received();
 
-  let Ok(got_in) = heard_before(heard, BEFORE_LONG, |received| match received {
-    Received::Connected => Some(()),
-    Received::Event(_) => None,
-  });
+  let Ok(got_in) = prepare_got_in(heard);
 
   got_in.ok_or("never got in")?;
 
-  let _telling = try_speaking_for_the_machine(&at)?;
+  let _telling = try_speaking_for_the_machine(at)?;
 
   let knock = books.join("knock");
   check_knock(&knock, heard, &watched)?;
 
   let Ok(_stirred_by_the_knock) = heard_before(heard, Duration::from_millis(300), |_| None::<()>);
 
+  check_shelf(at, &books, watched, heard)
+}
+
+#[cfg(test)]
+fn prepare_got_in(heard: &Receiver<Received>) -> Result<Option<()>, console_core_never::Never> {
+  heard_before(heard, BEFORE_LONG, |received| match received {
+    Received::Connected => Some(()),
+    Received::Event(_) => None,
+  })
+}
+
+#[cfg(test)]
+fn check_shelf(
+  at: &std::path::PathBuf,
+  books: &std::path::PathBuf,
+  watched: EventGroup,
+  heard: &Receiver<Received>,
+) -> Result<(), Failure> {
   let shelf = books.join("Stoics");
   let book = shelf.join("Meditations [2680].epub");
 
@@ -154,8 +178,8 @@ fn what_lands_anywhere_under_a_watched_folder_is_heard_and_a_program_cannot_spea
     "a book thrown away went unheard"
   );
 
-  LocalFiles::run(filesystem::remove_folder_tree(&books))?;
-  LocalFiles::run(filesystem::remove_file(&at))?;
+  LocalFiles::run(filesystem::remove_folder_tree(books))?;
+  LocalFiles::run(filesystem::remove_file(at))?;
 
   Ok(())
 }
@@ -190,6 +214,13 @@ fn check_knock(
       })
     },
   ));
+  check_knocked(seen, knocked)
+}
+
+fn check_knocked(
+  seen: (Option<std::io::Error>, Option<Change>),
+  knocked: Outcome,
+) -> Result<(), Failure> {
   let (unwritten, spoken_for) = seen;
 
   match (unwritten, spoken_for, knocked) {

@@ -11,13 +11,13 @@
 //! A deletion that splits a UTF-8 character is skipped. Committed characters
 //! can still be inserted at a valid caret.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use alloc::collections::VecDeque;
@@ -163,14 +163,7 @@ impl TextField {
 
     match key {
       Keysym::BackSpace => {
-        return Ok(match self.caret.checked_sub(1) {
-          Some(before) => {
-            let Ok(edited) = self.remove(before..self.caret);
-
-            edited
-          }
-          None => Typed::None,
-        });
+        return self.typed_for_back_space();
       }
       Keysym::Delete => {
         return Ok(
@@ -193,6 +186,21 @@ impl TextField {
       _ => {}
     }
 
+    self.typed_char(key)
+  }
+
+  fn typed_for_back_space(&mut self) -> Result<Typed, Never> {
+    Ok(match self.caret.checked_sub(1) {
+      Some(before) => {
+        let Ok(edited) = self.remove(before..self.caret);
+
+        edited
+      }
+      None => Typed::None,
+    })
+  }
+
+  fn typed_char(&mut self, key: Keysym) -> Result<Typed, Never> {
     let Ok(written) = key.char();
 
     match written.reject(|letter| letter.is_control()) {
@@ -213,7 +221,9 @@ impl TextField {
       | (Keysym::y | Keysym::Y, KeyPress::CONTROL, 0) => self.replay(HistoryDirection::Redo),
       (Keysym::BackSpace, KeyPress::CONTROL, _) => self.delete_previous_word(),
       (Keysym::Left | Keysym::Right, KeyPress::CONTROL, _) => self.move_word(press),
-      (Keysym::Left, 0, SHIFT) => self.move_caret(self.caret.within_limits_subtract(1), Movement::Extend),
+      (Keysym::Left, 0, SHIFT) => {
+        self.move_caret(self.caret.within_limits_subtract(1), Movement::Extend)
+      }
       (Keysym::Right, 0, SHIFT) => {
         self.move_caret(self.caret.within_limits_add(1), Movement::Extend)
       }
@@ -438,6 +448,14 @@ impl TextField {
       Some(edit) => edit,
       None => return Ok(Typed::None),
     };
+    self.replay_with_edit(direction, edit)
+  }
+
+  fn replay_with_edit(
+    &mut self,
+    direction: HistoryDirection,
+    edit: Edit,
+  ) -> Result<Typed, Never> {
     let (current, replacement, (caret, anchor)) = match direction {
       HistoryDirection::Undo => (&edit.inserted, &edit.removed, edit.before),
       HistoryDirection::Redo => (&edit.removed, &edit.inserted, (edit.after, None)),

@@ -125,9 +125,7 @@ impl Binding {
     let Ok(played) = self.played();
     let held_words: BTreeSet<&str> = held.iter().copied().collect();
 
-    let ours = played == Played::ByAPress
-      && self.on == on
-      && self.pressed == pressed
+    let ours = (played, self.on, self.pressed.as_str()) == (Played::ByAPress, on, pressed)
       && self
         .held
         .iter()

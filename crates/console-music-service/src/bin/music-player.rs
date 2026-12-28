@@ -26,10 +26,10 @@ use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationE
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_core_state_machine::Machine;
+use console_music_playback::sounding::{Completion, LocalPlayback, Progress, Sounding};
 use console_music_service::bus::{
   LocalPlayer, Modified, PlaybackRequest, PlayerState, changed, handle_message, moved,
 };
-use console_music_playback::sounding::{Completion, LocalPlayback, Progress, Sounding};
 use console_operating_system::{run_shared, unix_datagram};
 #[path = "music-player/checkpoints.rs"]
 #[doc = "Uses no services."]
@@ -182,18 +182,20 @@ fn wake_fault(
   state: (&UnixDatagram, u8),
   fault: std::io::Error,
 ) -> Result<Step<(&UnixDatagram, u8), ()>, Never> {
-  Ok(match (
-    fault.kind() == ErrorKind::Interrupted,
-    fault.kind() == ErrorKind::WouldBlock,
-  ) {
-    (true, _) => Step::Again(state),
-    (false, true) => Step::Halt(()),
-    (false, false) => {
-      console_core_logging::warn!("could not wake the player for an audio update: {fault}");
+  Ok(
+    match (
+      fault.kind() == ErrorKind::Interrupted,
+      fault.kind() == ErrorKind::WouldBlock,
+    ) {
+      (true, _) => Step::Again(state),
+      (false, true) => Step::Halt(()),
+      (false, false) => {
+        console_core_logging::warn!("could not wake the player for an audio update: {fault}");
 
-      Step::Halt(())
-    }
-  })
+        Step::Halt(())
+      }
+    },
+  )
 }
 
 fn main() -> ExitCode {
@@ -403,7 +405,12 @@ fn answering_ready(starting: Starting, bus: Bus) -> Result<Answering, Connection
     ordered,
   } = starting;
   let (wakeup, mut services, mut player) = player_ready(folder)?;
-  apply_requested(&mut player, &mut services, ordered.as_ref(), song.as_deref())?;
+  apply_requested(
+    &mut player,
+    &mut services,
+    ordered.as_ref(),
+    song.as_deref(),
+  )?;
   let Ok((hearing, saying)) = bus.split();
 
   Ok(Answering {
@@ -419,9 +426,7 @@ fn answering_ready(starting: Starting, bus: Bus) -> Result<Answering, Connection
 fn player_ready(
   folder: Option<PathBuf>,
 ) -> Result<(UnixDatagram, LocalPlayer, PlayerState), ConnectionError> {
-  use console_operating_system::unix_datagram::{
-    DatagramPair, LocalDatagrams, PairMode, pair,
-  };
+  use console_operating_system::unix_datagram::{DatagramPair, LocalDatagrams, PairMode, pair};
 
   let DatagramPair {
     receiver: wakeup,

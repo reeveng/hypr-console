@@ -324,16 +324,9 @@ fn reserved_zero(reader: &mut BitReader<'_>, invalid: Invalid) -> Result<()> {
 }
 
 fn color_config(reader: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> {
-  let deep = match profile {
-    0 | 1 => 0,
-    _deeper => reader.read_bits(1)?,
-  };
+  let deep = color_config_deep(reader, profile)?;
 
-  let bit_depth = match (profile, deep) {
-    (0 | 1, _deep) => 8,
-    (_deeper, 0) => 10,
-    (_deeper, _twelve) => 12,
-  };
+  let Ok(bit_depth) = color_config_bit_depth(profile, deep);
 
   let color_space = number(reader, 3)?;
 
@@ -352,23 +345,12 @@ fn color_config(reader: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> 
 
     (_yuv, 1 | 3) => {
       let range = reader.read_flag()?;
-      let x = reader.read_bits(1)?;
-      let y = reader.read_bits(1)?;
-
-      match (x, y) {
-        (1, 1) => return Err(Error::Invalid(Invalid::SubsampledInProfile { profile })),
-        (_across, _down) => {}
-      }
-
-      reserved_zero(reader, Invalid::ReservedColorBit)?;
+      let (x, y) = color_config_for_yuv(reader, profile)?;
 
       Ok(ColorConfig {
         bit_depth,
         color_space,
-        color_range: match range {
-          Bit::Zero => SampleRange::Limited,
-          Bit::One => SampleRange::Full,
-        },
+        color_range: SampleRange::from(range),
         subsampling: Subsampling { x, y },
       })
     }
@@ -379,14 +361,48 @@ fn color_config(reader: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> 
       Ok(ColorConfig {
         bit_depth,
         color_space,
-        color_range: match range {
-          Bit::Zero => SampleRange::Limited,
-          Bit::One => SampleRange::Full,
-        },
+        color_range: SampleRange::from(range),
         subsampling: HALVED,
       })
     }
   }
+}
+
+impl From<Bit> for SampleRange {
+  fn from(range: Bit) -> Self {
+    match range {
+      Bit::Zero => Self::Limited,
+      Bit::One => Self::Full,
+    }
+  }
+}
+
+fn color_config_deep(reader: &mut BitReader<'_>, profile: u8) -> Result<u32> {
+  Ok(match profile {
+    0 | 1 => 0,
+    _deeper => reader.read_bits(1)?,
+  })
+}
+
+fn color_config_bit_depth(profile: u8, deep: u32) -> core::result::Result<u8, Never> {
+  Ok(match (profile, deep) {
+    (0 | 1, _deep) => 8,
+    (_deeper, 0) => 10,
+    (_deeper, _twelve) => 12,
+  })
+}
+
+fn color_config_for_yuv(reader: &mut BitReader<'_>, profile: u8) -> Result<(u32, u32)> {
+  let x = reader.read_bits(1)?;
+  let y = reader.read_bits(1)?;
+
+  match (x, y) {
+    (1, 1) => return Err(Error::Invalid(Invalid::SubsampledInProfile { profile })),
+    (_across, _down) => {}
+  }
+
+  reserved_zero(reader, Invalid::ReservedColorBit)?;
+  Ok((x, y))
 }
 
 fn frame_size(reader: &mut BitReader<'_>) -> Result<Size<u32>> {
@@ -433,24 +449,7 @@ pub fn parse_uncompressed(
   state: &mut HeaderState,
   refs: &[Option<Size<u32>>; 8],
 ) -> Result<Parsed> {
-  let Ok(mut reader) = BitReader::new(data);
-  let marker = reader.read_bits(2)?;
-
-  match marker {
-    2 => {}
-    _other => return Err(Error::Invalid(Invalid::FrameMarker)),
-  }
-
-  let low = number(&mut reader, 1)?;
-  let high = number(&mut reader, 1)?;
-  let profile = high.wrapping_shl(1) | low;
-
-  match profile {
-    3 => {
-      reserved_zero(&mut reader, Invalid::ReservedProfileBit)?;
-    }
-    _other => {}
-  }
+  let (mut reader, profile) = parse_uncompressed_for_reader(data)?;
 
   let existing = reader.read_bits(1)?;
 
@@ -466,28 +465,84 @@ pub fn parse_uncompressed(
 
   state.last_kind = state.kind;
 
+  parse_uncompressed_with_profile(state, refs, &mut reader, profile)
+}
+
+fn parse_uncompressed_for_reader(data: &[u8]) -> Result<(BitReader<'_>, u8)> {
+  let mut reader = parse_reader(data)?;
+
+  let profile = parse_profile(&mut reader)?;
+  Ok((reader, profile))
+}
+
+fn parse_uncompressed_with_profile(
+  state: &mut HeaderState,
+  refs: &[Option<Size<u32>>; 8],
+  reader: &mut BitReader<'_>,
+  profile: u8,
+) -> Result<Parsed> {
   let mut header = FrameHeader {
     profile,
     ..FrameHeader::default()
   };
 
-  frame_kind(&mut reader, &mut header, state, refs)?;
+  frame_kind(reader, &mut header, state, refs)?;
 
   let Ok(()) = compute_image_size(&mut header);
 
-  adaptation(&mut reader, &mut header, state)?;
-  loop_filter_params(&mut reader, &mut state.lf)?;
-  quantization_params(&mut reader, &mut header)?;
-  segmentation_params(&mut reader, &mut state.seg)?;
-  tile_info(&mut reader, &mut header)?;
-
-  let bits = reader.read_bits(16)?;
+  adaptation(reader, &mut header, state)?;
+  let bits = parse_bits(state, reader, &mut header)?;
   header.header_size_in_bytes = bits;
 
   let Ok(read_so_far) = reader.position();
 
   header.uncompressed_size = read_so_far.div_ceil(8);
 
+  parse_header(state, header)
+}
+
+fn parse_reader(data: &[u8]) -> Result<BitReader<'_>> {
+  let Ok(mut reader) = BitReader::new(data);
+  let marker = reader.read_bits(2)?;
+
+  match marker {
+    2 => {}
+    _other => return Err(Error::Invalid(Invalid::FrameMarker)),
+  }
+
+  Ok(reader)
+}
+
+fn parse_profile(reader: &mut BitReader<'_>) -> Result<u8> {
+  let low = number(reader, 1)?;
+  let high = number(reader, 1)?;
+  let profile = high.wrapping_shl(1) | low;
+
+  match profile {
+    3 => {
+      reserved_zero(reader, Invalid::ReservedProfileBit)?;
+    }
+    _other => {}
+  }
+
+  Ok(profile)
+}
+
+fn parse_bits(
+  state: &mut HeaderState,
+  reader: &mut BitReader<'_>,
+  header: &mut FrameHeader,
+) -> Result<u32> {
+  loop_filter_params(reader, &mut state.lf)?;
+  quantization_params(reader, header)?;
+  segmentation_params(reader, &mut state.seg)?;
+  tile_info(reader, header)?;
+
+  let bits = reader.read_bits(16)?;
+  Ok(bits)
+}
+
+fn parse_header(state: &mut HeaderState, header: FrameHeader) -> Result<Parsed> {
   match header.kind {
     FrameKind::Key | FrameKind::IntraOnly => state.color = header.color,
     FrameKind::Inter => {}
@@ -510,6 +565,22 @@ fn frame_kind(
   refs: &[Option<Size<u32>>; 8],
 ) -> Result<()> {
   let non_key = reader.read_bits(1)?;
+  let resilient = frame_kind_resilient(reader, header)?;
+
+  let Ok(()) = frame_kind_resilience(header, resilient);
+
+  match non_key {
+    0 => key_frame(reader, header),
+
+    _non_key => {
+      let intra_only = frame_kind_on_non_key(reader, header)?;
+
+      frame_kind_for_non_key(reader, header, state, refs, intra_only)
+    }
+  }
+}
+
+fn frame_kind_resilient(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<u32> {
   let shown = reader.read_bits(1)?;
   let resilient = reader.read_bits(1)?;
 
@@ -517,31 +588,42 @@ fn frame_kind(
     0 => Visibility::Hidden,
     _shown => Visibility::Shown,
   };
+  Ok(resilient)
+}
 
+fn frame_kind_resilience(
+  header: &mut FrameHeader,
+  resilient: u32,
+) -> core::result::Result<(), Never> {
   header.resilience = match resilient {
     0 => Resilience::Dependent,
     _resilient => Resilience::Resilient,
   };
+  Ok(())
+}
 
-  match non_key {
-    0 => key_frame(reader, header),
+fn frame_kind_on_non_key(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<u32> {
+  Ok(match header.visibility {
+    Visibility::Shown => 0,
+    Visibility::Hidden => reader.read_bits(1)?,
+  })
+}
 
-    _non_key => {
-      let intra_only = match header.visibility {
-        Visibility::Shown => 0,
-        Visibility::Hidden => reader.read_bits(1)?,
-      };
+fn frame_kind_for_non_key(
+  reader: &mut BitReader<'_>,
+  header: &mut FrameHeader,
+  state: &HeaderState,
+  refs: &[Option<Size<u32>>; 8],
+  intra_only: u32,
+) -> Result<()> {
+  header.reset_frame_context = match header.resilience {
+    Resilience::Resilient => 0,
+    Resilience::Dependent => number(reader, 2)?,
+  };
 
-      header.reset_frame_context = match header.resilience {
-        Resilience::Resilient => 0,
-        Resilience::Dependent => number(reader, 2)?,
-      };
-
-      match intra_only {
-        0 => inter_frame(reader, header, state, refs),
-        _intra_only => intra_only_frame(reader, header),
-      }
-    }
+  match intra_only {
+    0 => inter_frame(reader, header, state, refs),
+    _intra_only => intra_only_frame(reader, header),
   }
 }
 
@@ -575,6 +657,13 @@ fn intra_only_frame(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Res
     _later => color_config(reader, header.profile)?,
   };
 
+  intra_only_frame_frame_size(reader, header)
+}
+
+fn intra_only_frame_frame_size(
+  reader: &mut BitReader<'_>,
+  header: &mut FrameHeader,
+) -> Result<()> {
   let checked_value = number(reader, 8)?;
   header.refresh_frame_flags = checked_value;
   let checked_value_2 = frame_size(reader)?;
@@ -593,6 +682,60 @@ fn inter_frame(
 ) -> Result<()> {
   header.kind = FrameKind::Inter;
   header.color = state.color;
+  inter_frame_refresh_frame_flags(reader, header)?;
+
+  header.size_source = SizeSource::Written;
+
+  for slot in header.ref_frame_idx {
+    let found = reader.read_bits(1)?;
+
+    match found {
+      0 => {}
+
+      _found => {
+        inter_frame_for_slot(header, refs, slot)?;
+
+        header.size_source = SizeSource::Reference;
+
+        break;
+      }
+    }
+  }
+
+  inter_frame_reader(reader, header)
+}
+
+fn inter_frame_for_slot(
+  header: &mut FrameHeader,
+  refs: &[Option<Size<u32>>; 8],
+  slot: u8,
+) -> Result<()> {
+  let Ok(at) = console_core_number_conversion::index(slot);
+
+  match refs.get(at).copied().flatten() {
+    Some(size) => header.size = size,
+    None => {
+      return Err(Error::MissingReference(
+        MissingReference::SizeFromEmptySlot { slot },
+      ));
+    }
+  }
+
+  Ok(())
+}
+
+fn inter_frame_reader(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<()> {
+  inter_frame_size_source(reader, header)?;
+
+  let switchable = inter_frame_switchable(reader, header)?;
+
+  inter_frame_with_switchable(reader, header, switchable)
+}
+
+fn inter_frame_refresh_frame_flags(
+  reader: &mut BitReader<'_>,
+  header: &mut FrameHeader,
+) -> Result<()> {
   let checked_value = number(reader, 8)?;
   header.refresh_frame_flags = checked_value;
 
@@ -607,33 +750,10 @@ fn inter_frame(
     *bias = checked_value_3;
   }
 
-  header.size_source = SizeSource::Written;
+  Ok(())
+}
 
-  for slot in header.ref_frame_idx {
-    let found = reader.read_bits(1)?;
-
-    match found {
-      0 => {}
-
-      _found => {
-        let Ok(at) = console_core_number_conversion::index(slot);
-
-        match refs.get(at).copied().flatten() {
-          Some(size) => header.size = size,
-          None => {
-            return Err(Error::MissingReference(
-              MissingReference::SizeFromEmptySlot { slot },
-            ));
-          }
-        }
-
-        header.size_source = SizeSource::Reference;
-
-        break;
-      }
-    }
-  }
-
+fn inter_frame_size_source(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<()> {
   match header.size_source {
     SizeSource::Written => {
       let decoded = frame_size(reader)?;
@@ -642,6 +762,10 @@ fn inter_frame(
     SizeSource::Reference => {}
   }
 
+  Ok(())
+}
+
+fn inter_frame_switchable(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<u32> {
   let checked_value_4 = render_size(reader, header.size)?;
   header.render = checked_value_4;
 
@@ -653,7 +777,14 @@ fn inter_frame(
   };
 
   let switchable = reader.read_bits(1)?;
+  Ok(switchable)
+}
 
+fn inter_frame_with_switchable(
+  reader: &mut BitReader<'_>,
+  header: &mut FrameHeader,
+  switchable: u32,
+) -> Result<()> {
   header.interp_filter = match switchable {
     0 => {
       let literal = reader.read_bits(2)?;
@@ -675,17 +806,7 @@ fn adaptation(
   match header.resilience {
     Resilience::Dependent => {
       let refresh = reader.read_bits(1)?;
-      let parallel = reader.read_bits(1)?;
-
-      header.refresh = match refresh {
-        0 => ContextRefresh::Retain,
-        _refresh => ContextRefresh::Refresh,
-      };
-
-      header.adaptation = match parallel {
-        0 => Adaptation::Backward,
-        _parallel => Adaptation::Parallel,
-      };
+      adaptation_for_dependent(reader, header, refresh)?;
     }
     Resilience::Resilient => {
       header.refresh = ContextRefresh::Retain;
@@ -696,6 +817,29 @@ fn adaptation(
   let checked_value = number(reader, 2)?;
   header.frame_context_idx = checked_value;
 
+  adaptation_header(header, state)
+}
+
+fn adaptation_for_dependent(
+  reader: &mut BitReader<'_>,
+  header: &mut FrameHeader,
+  refresh: u32,
+) -> Result<()> {
+  let parallel = reader.read_bits(1)?;
+
+  header.refresh = match refresh {
+    0 => ContextRefresh::Retain,
+    _refresh => ContextRefresh::Refresh,
+  };
+
+  header.adaptation = match parallel {
+    0 => Adaptation::Backward,
+    _parallel => Adaptation::Parallel,
+  };
+  Ok(())
+}
+
+fn adaptation_header(header: &mut FrameHeader, state: &mut HeaderState) -> Result<()> {
   match (header.kind, header.resilience) {
     (FrameKind::Inter, Resilience::Dependent) => {}
 
@@ -721,12 +865,7 @@ fn reset_contexts(
       }
     }
     (_kind, _resilience, 2) => {
-      let Ok(at) = console_core_number_conversion::index(header.frame_context_idx);
-
-      match state.contexts.get_mut(at) {
-        Some(context) => *context = FrameContext::default(),
-        None => {}
-      }
+      let Ok(()) = reset_contexts_for_resilience(header, state);
     }
     (_kind, _resilience, _kept) => {}
   }
@@ -734,44 +873,83 @@ fn reset_contexts(
   Ok(())
 }
 
+fn reset_contexts_for_resilience(
+  header: &FrameHeader,
+  state: &mut HeaderState,
+) -> core::result::Result<(), Never> {
+  let Ok(at) = console_core_number_conversion::index(header.frame_context_idx);
+
+  match state.contexts.get_mut(at) {
+    Some(context) => *context = FrameContext::default(),
+    None => {}
+  }
+
+  Ok(())
+}
+
 fn loop_filter_params(reader: &mut BitReader<'_>, filter: &mut LoopFilterParams) -> Result<()> {
+  let checked_value_3 = loop_filter_params_read_flag(reader, filter)?;
+  let update = loop_filter_params_update(reader, filter, checked_value_3)?;
+
+  match update {
+    Bit::Zero => {}
+
+    Bit::One => {
+      loop_filter_params_delta(reader, filter)?;
+    }
+  }
+
+  Ok(())
+}
+
+fn loop_filter_params_read_flag(
+  reader: &mut BitReader<'_>,
+  filter: &mut LoopFilterParams,
+) -> Result<Bit> {
   let checked_value = number(reader, 6)?;
   filter.level = checked_value;
   let checked_value_2 = number(reader, 3)?;
   filter.sharpness = checked_value_2;
 
   let checked_value_3 = reader.read_flag()?;
+  Ok(checked_value_3)
+}
+
+fn loop_filter_params_update(
+  reader: &mut BitReader<'_>,
+  filter: &mut LoopFilterParams,
+  checked_value_3: Bit,
+) -> Result<Bit> {
   filter.deltas = match checked_value_3 {
     Bit::Zero => LoopFilterDeltas::Disabled,
     Bit::One => LoopFilterDeltas::Enabled,
   };
 
-  let update = match filter.deltas {
+  Ok(match filter.deltas {
     LoopFilterDeltas::Disabled => Bit::Zero,
     LoopFilterDeltas::Enabled => reader.read_flag()?,
-  };
+  })
+}
 
-  match update {
-    Bit::Zero => {}
+fn loop_filter_params_delta(
+  reader: &mut BitReader<'_>,
+  filter: &mut LoopFilterParams,
+) -> Result<()> {
+  for delta in filter
+    .ref_deltas
+    .iter_mut()
+    .chain(filter.mode_deltas.iter_mut())
+  {
+    let changed = reader.read_bits(1)?;
 
-    Bit::One => {
-      for delta in filter
-        .ref_deltas
-        .iter_mut()
-        .chain(filter.mode_deltas.iter_mut())
-      {
-        let changed = reader.read_bits(1)?;
+    match changed {
+      0 => {}
 
-        match changed {
-          0 => {}
+      _changed => {
+        let value = read_s(reader, 6)?;
+        let Ok(narrowed) = fitted::<i32, i8>(value);
 
-          _changed => {
-            let value = read_s(reader, 6)?;
-            let Ok(narrowed) = fitted::<i32, i8>(value);
-
-            *delta = narrowed;
-          }
-        }
+        *delta = narrowed;
       }
     }
   }
@@ -796,46 +974,60 @@ fn segmentation_params(
   reader: &mut BitReader<'_>,
   segmentation: &mut Segmentation,
 ) -> Result<()> {
-  let checked_value = reader.read_flag()?;
-  segmentation.status = match checked_value {
-    Bit::Zero => SegmentationStatus::Disabled,
-    Bit::One => SegmentationStatus::Enabled,
-  };
+  segmentation_params_read_flag(reader, segmentation)?;
   segmentation.map = MapUpdate::Retained;
 
   match segmentation.status {
     SegmentationStatus::Disabled => Ok(()),
 
     SegmentationStatus::Enabled => {
-      let update = reader.read_bits(1)?;
+      let data = segmentation_params_for_enabled(reader, segmentation)?;
 
-      match update {
-        0 => {}
-        _update => segment_map(reader, segmentation)?,
-      }
-
-      let data = reader.read_bits(1)?;
-
-      match data {
-        0 => Ok(()),
-        _data => segment_features(reader, segmentation),
-      }
+      segmentation_params_reader(reader, segmentation, data)
     }
   }
 }
 
-fn segment_map(reader: &mut BitReader<'_>, segmentation: &mut Segmentation) -> Result<()> {
-  for probability in segmentation.tree_probs.iter_mut() {
-    let prob = read_prob(reader)?;
-    *probability = prob;
+fn segmentation_params_read_flag(
+  reader: &mut BitReader<'_>,
+  segmentation: &mut Segmentation,
+) -> Result<()> {
+  let checked_value = reader.read_flag()?;
+  segmentation.status = match checked_value {
+    Bit::Zero => SegmentationStatus::Disabled,
+    Bit::One => SegmentationStatus::Enabled,
+  };
+  Ok(())
+}
+
+fn segmentation_params_for_enabled(
+  reader: &mut BitReader<'_>,
+  segmentation: &mut Segmentation,
+) -> Result<u32> {
+  let update = reader.read_bits(1)?;
+
+  match update {
+    0 => {}
+    _update => segment_map(reader, segmentation)?,
   }
 
-  let temporal = reader.read_bits(1)?;
+  let data = reader.read_bits(1)?;
+  Ok(data)
+}
 
-  segmentation.map = match temporal {
-    0 => MapUpdate::Explicit,
-    _temporal => MapUpdate::Temporal,
-  };
+fn segmentation_params_reader(
+  reader: &mut BitReader<'_>,
+  segmentation: &mut Segmentation,
+  data: u32,
+) -> Result<()> {
+  match data {
+    0 => Ok(()),
+    _data => segment_features(reader, segmentation),
+  }
+}
+
+fn segment_map(reader: &mut BitReader<'_>, segmentation: &mut Segmentation) -> Result<()> {
+  let temporal = segment_map_temporal(reader, segmentation)?;
 
   for probability in segmentation.pred_probs.iter_mut() {
     *probability = match temporal {
@@ -847,13 +1039,28 @@ fn segment_map(reader: &mut BitReader<'_>, segmentation: &mut Segmentation) -> R
   Ok(())
 }
 
+fn segment_map_temporal(
+  reader: &mut BitReader<'_>,
+  segmentation: &mut Segmentation,
+) -> Result<u32> {
+  for probability in segmentation.tree_probs.iter_mut() {
+    let prob = read_prob(reader)?;
+    *probability = prob;
+  }
+
+  let temporal = reader.read_bits(1)?;
+
+  segmentation.map = match temporal {
+    0 => MapUpdate::Explicit,
+    _temporal => MapUpdate::Temporal,
+  };
+  Ok(temporal)
+}
+
 fn segment_features(reader: &mut BitReader<'_>, segmentation: &mut Segmentation) -> Result<()> {
   let absolute = reader.read_bits(1)?;
 
-  segmentation.values = match absolute {
-    0 => FeatureValues::Delta,
-    _absolute => FeatureValues::Absolute,
-  };
+  let Ok(()) = segment_features_values(segmentation, absolute);
 
   for features in segmentation.features.iter_mut() {
     for (feature, (bits, sign)) in features.iter_mut().zip(SEGMENTATION_FEATURE_SYNTAX) {
@@ -865,16 +1072,13 @@ fn segment_features(reader: &mut BitReader<'_>, segmentation: &mut Segmentation)
         _enabled => {
           let magnitude = reader.read_bits(bits)?;
 
-          let negative = match sign {
-            FeatureSign::Signed => reader.read_bits(1)?,
-            FeatureSign::Unsigned => 0,
-          };
+          let negative = segment_features_for_enabled(reader, sign)?;
 
           let Ok(value) = fitted::<u32, i16>(magnitude);
 
-          Some(match negative {
-            0 => value,
-            _negative => value.wrapping_neg(),
+          Some({
+            let Ok(selected_negative) = segment_features_negative(negative, value);
+            selected_negative
           })
         }
       };
@@ -884,19 +1088,34 @@ fn segment_features(reader: &mut BitReader<'_>, segmentation: &mut Segmentation)
   Ok(())
 }
 
+fn segment_features_for_enabled(reader: &mut BitReader<'_>, sign: FeatureSign) -> Result<u32> {
+  Ok(match sign {
+    FeatureSign::Signed => reader.read_bits(1)?,
+    FeatureSign::Unsigned => 0,
+  })
+}
+
+fn segment_features_negative(negative: u32, value: i16) -> core::result::Result<i16, Never> {
+  Ok(match negative {
+    0 => value,
+    _negative => value.wrapping_neg(),
+  })
+}
+
+fn segment_features_values(
+  segmentation: &mut Segmentation,
+  absolute: u32,
+) -> core::result::Result<(), Never> {
+  segmentation.values = match absolute {
+    0 => FeatureValues::Delta,
+    _absolute => FeatureValues::Absolute,
+  };
+  Ok(())
+}
+
 fn tile_info(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<()> {
   let columns = header.sb64_cols;
-  let min_log2 = (0_u32..)
-    .take(32)
-    .find(|log2| MAX_TILE_WIDTH_B64.wrapping_shl(*log2) >= columns);
-  let max_log2 = (1_u32..)
-    .take(32)
-    .find(|log2| columns.wrapping_shr(*log2) < MIN_TILE_WIDTH_B64);
-
-  let (low, high) = match (min_log2, max_log2) {
-    (Some(low), Some(high)) => (low, high.wrapping_sub(1)),
-    (_low, _high) => (0, 0),
-  };
+  let Ok((low, high)) = tile_info_low(columns);
 
   header.tile_cols_log2 = low;
 
@@ -909,6 +1128,24 @@ fn tile_info(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<()>
     }
   }
 
+  tile_info_read_bits(reader, header)
+}
+
+fn tile_info_low(columns: u32) -> core::result::Result<(u32, u32), Never> {
+  let min_log2 = (0_u32..)
+    .take(32)
+    .find(|log2| MAX_TILE_WIDTH_B64.wrapping_shl(*log2) >= columns);
+  let max_log2 = (1_u32..)
+    .take(32)
+    .find(|log2| columns.wrapping_shr(*log2) < MIN_TILE_WIDTH_B64);
+
+  Ok(match (min_log2, max_log2) {
+    (Some(low), Some(high)) => (low, high.wrapping_sub(1)),
+    (_low, _high) => (0, 0),
+  })
+}
+
+fn tile_info_read_bits(reader: &mut BitReader<'_>, header: &mut FrameHeader) -> Result<()> {
   let rows = reader.read_bits(1)?;
 
   header.tile_rows_log2 = match rows {
@@ -976,6 +1213,13 @@ fn decode_term_subexp(decoder: &mut BoolDecoder<'_>) -> std::result::Result<u32,
 
   let Ok(third) = decoder.read_literal(1);
 
+  decode_read_literal(decoder, third)
+}
+
+fn decode_read_literal(
+  decoder: &mut BoolDecoder<'_>,
+  third: u32,
+) -> std::result::Result<u32, Never> {
   match third {
     0 => {
       let Ok(value) = decoder.read_literal(5);
@@ -1081,31 +1325,13 @@ pub fn parse_compressed(
     Quantization::Lossless => 0,
 
     Quantization::Lossy => {
-      let Ok(mode) = decoder.read_literal(2);
-
-      let Ok(extra) = match mode {
-        3 => decoder.read_literal(1),
-        _smaller => Ok(0),
-      };
-
-      let Ok(narrowed) = fitted::<u32, u8>(mode.wrapping_add(extra));
+      let Ok(narrowed) = parse_lossy(&mut decoder);
 
       narrowed
     }
   };
 
-  match header.tx_mode {
-    TX_MODE_SELECT => {
-      for (size, rows) in context.tx.iter_mut().enumerate().skip(1) {
-        for row in rows.iter_mut() {
-          for probability in row.iter_mut().take(size) {
-            let Ok(()) = diff_update_prob(&mut decoder, probability);
-          }
-        }
-      }
-    }
-    _fixed => {}
-  }
+  let Ok(()) = parse_tx_mode(header, context, &mut decoder);
 
   let Ok(()) = coefficient_probs(&mut decoder, header, context);
   let Ok(()) = diff_update_all(&mut decoder, &mut context.skip);
@@ -1114,6 +1340,38 @@ pub fn parse_compressed(
     FrameKind::Key | FrameKind::IntraOnly => Ok(()),
     FrameKind::Inter => inter_probs(&mut decoder, header, context),
   }
+}
+
+fn parse_lossy(decoder: &mut BoolDecoder<'_>) -> core::result::Result<u8, Never> {
+  let Ok(mode) = decoder.read_literal(2);
+
+  let Ok(extra) = match mode {
+    3 => decoder.read_literal(1),
+    _smaller => Ok(0),
+  };
+
+  fitted::<u32, u8>(mode.wrapping_add(extra))
+}
+
+fn parse_tx_mode(
+  header: &mut FrameHeader,
+  context: &mut FrameContext,
+  decoder: &mut BoolDecoder<'_>,
+) -> core::result::Result<(), Never> {
+  match header.tx_mode {
+    TX_MODE_SELECT => {
+      for (size, rows) in context.tx.iter_mut().enumerate().skip(1) {
+        for row in rows.iter_mut() {
+          for probability in row.iter_mut().take(size) {
+            let Ok(()) = diff_update_prob(decoder, probability);
+          }
+        }
+      }
+    }
+    _fixed => {}
+  }
+
+  Ok(())
 }
 
 fn coefficient_probs(
@@ -1183,6 +1441,14 @@ fn inter_probs(
     _other => {}
   }
 
+  inter_probs_diff_update_all(decoder, header, context)
+}
+
+fn inter_probs_diff_update_all(
+  decoder: &mut BoolDecoder<'_>,
+  header: &mut FrameHeader,
+  context: &mut FrameContext,
+) -> std::result::Result<(), Never> {
   match header.reference_mode {
     1 => {}
     _single => {
@@ -1215,18 +1481,7 @@ fn frame_reference_mode(
     (true, true) => {}
 
     (_golden, _altref) => {
-      let Ok(compound) = decoder.read_literal(1);
-
-      let Ok(select) = match compound {
-        0 => Ok(0),
-        _compound => decoder.read_literal(1),
-      };
-
-      header.reference_mode = match (compound, select) {
-        (0, _select) => 0,
-        (_compound, 0) => 1,
-        (_compound, _select) => 2,
-      };
+      let Ok(()) = frame_reference_mode_for_altref(decoder, header);
 
       (header.comp_fixed_ref, header.comp_var_ref) = match (golden == last, altref == last) {
         (true, _altref) => (ALTREF_FRAME, [LAST_FRAME, GOLDEN_FRAME]),
@@ -1236,6 +1491,25 @@ fn frame_reference_mode(
     }
   }
 
+  Ok(())
+}
+
+fn frame_reference_mode_for_altref(
+  decoder: &mut BoolDecoder<'_>,
+  header: &mut FrameHeader,
+) -> core::result::Result<(), Never> {
+  let Ok(compound) = decoder.read_literal(1);
+
+  let Ok(select) = match compound {
+    0 => Ok(0),
+    _compound => decoder.read_literal(1),
+  };
+
+  header.reference_mode = match (compound, select) {
+    (0, _select) => 0,
+    (_compound, 0) => 1,
+    (_compound, _select) => 2,
+  };
   Ok(())
 }
 

@@ -64,13 +64,9 @@ impl<'a> ColrInstance<'a> {
 
     let mut deltas = [FloatItemDelta::ZERO; N];
 
-    match crate::explicit_answers::Alternatives::from(
-      self.coords.is_empty() || var_index_base == NO_VARIATION_DELTAS,
-    ) {
-      crate::explicit_answers::Alternatives::Any => Ok(deltas),
-      crate::explicit_answers::Alternatives::None => {
-        self.fill_var_deltas(var_index_base, &mut deltas)
-      }
+    match (self.coords.is_empty(), var_index_base) {
+      (true, _) | (_, NO_VARIATION_DELTAS) => Ok(deltas),
+      _ => self.fill_var_deltas(var_index_base, &mut deltas),
     }
   }
 
@@ -213,8 +209,7 @@ fn write_unmapped_var_delta<'a>(
   let delta_ix = DeltaSetIndex {
     outer: 0,
     inner: ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u16>(var_index);
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(var_index);
       migrated_value
     }),
   };
@@ -388,9 +383,10 @@ impl ColorStops<'_> {
 
   #[must_use]
   pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
-    Ok(crate::explicit_answers::Emptiness::from(
-      self.stops.is_empty() && self.var_stops.is_empty(),
-    ))
+    Ok(crate::explicit_answers::Emptiness::from(matches!(
+      (self.stops.len(), self.var_stops.len()),
+      (0, 0)
+    )))
   }
 }
 
@@ -580,13 +576,10 @@ pub fn resolve_paint<'a>(
   }
 }
 
-fn resolve_colr_layers<'a>(
-  layers: &PaintColrLayers<'a>,
-) -> Result<ResolvedPaint<'a>, ReadError> {
+fn resolve_colr_layers<'a>(layers: &PaintColrLayers<'a>) -> Result<ResolvedPaint<'a>, ReadError> {
   let start = {
     let Ok(first_layer_index) = layers.first_layer_index();
-    let Ok(migrated_value) =
-      console_core_number_conversion::wrapped::<_, u64>(first_layer_index);
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(first_layer_index);
     migrated_value
   };
 
@@ -910,9 +903,7 @@ fn resolve_colr_glyph<'a>(glyph: &PaintColrGlyph) -> Result<ResolvedPaint<'a>, R
   })
 }
 
-fn resolve_transform<'a>(
-  transform: &PaintTransform<'a>,
-) -> Result<ResolvedPaint<'a>, ReadError> {
+fn resolve_transform<'a>(transform: &PaintTransform<'a>) -> Result<ResolvedPaint<'a>, ReadError> {
   let affine = transform.transform()?;
   let paint_2 = transform.paint()?;
 
@@ -993,9 +984,7 @@ fn resolve_var_transform<'a>(
   })
 }
 
-fn resolve_translate<'a>(
-  transform: &PaintTranslate<'a>,
-) -> Result<ResolvedPaint<'a>, ReadError> {
+fn resolve_translate<'a>(transform: &PaintTranslate<'a>) -> Result<ResolvedPaint<'a>, ReadError> {
   let transform_paint = transform.paint()?;
 
   Ok(ResolvedPaint::Translate {
@@ -1475,9 +1464,7 @@ fn resolve_var_skew_around_center<'a>(
   })
 }
 
-fn resolve_composite<'a>(
-  composite: &PaintComposite<'a>,
-) -> Result<ResolvedPaint<'a>, ReadError> {
+fn resolve_composite<'a>(composite: &PaintComposite<'a>) -> Result<ResolvedPaint<'a>, ReadError> {
   let source_paint = composite.source_paint()?;
   let backdrop_paint = composite.backdrop_paint()?;
 

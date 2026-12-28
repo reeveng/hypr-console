@@ -31,48 +31,40 @@ impl Type3 {
     dict: &Dict<'a>,
   ) -> core::result::Result<Option<(Self, Vec<Object<'a>>)>, console_core_never::Never> {
     let Ok(explicit_value) = Clamper::new(dict);
-    let clamper = match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(listed) = dict.get::<Array<'a>>(FUNCTIONS);
-    let functions = match listed {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(inner) = functions.iter::<Object<'a>>();
-    let domain = *match clamper.domain.first() {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let mut bounds = vec![domain.0 - 0.0001];
-    let Ok(explicit_value_2) = dict.get::<Array<'_>>(BOUNDS);
+    Ok(explicit_value.and_then(|clamper| {
+      let Ok(listed) = dict.get::<Array<'a>>(FUNCTIONS);
+      let functions = listed?;
+      let Ok(inner) = functions.iter::<Object<'a>>();
+      let domain = *match clamper.domain.first() {
+        Some(value) => value,
+        None => return None,
+      };
+      let mut bounds = vec![domain.0 - 0.0001];
+      let Ok(explicit_value_2) = dict.get::<Array<'_>>(BOUNDS);
 
-    match explicit_value_2 {
-      Some(a) => {
-        let Ok(iter) = a.iter::<f32>();
-        bounds.extend(iter);
+      match explicit_value_2 {
+        Some(a) => {
+          let Ok(iter) = a.iter::<f32>();
+          bounds.extend(iter);
+        }
+        None => {}
       }
-      None => {}
-    }
 
-    bounds.push(domain.1 + 0.0001);
+      bounds.push(domain.1 + 0.0001);
 
-    let Ok(explicit_value_4) = dict.get::<TupleVec>(ENCODE);
-    let encode = match explicit_value_4 {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+      let Ok(explicit_value_4) = dict.get::<TupleVec>(ENCODE);
+      let encode = explicit_value_4?;
 
-    Ok(Some((
-      Self {
-        functions: Vec::new(),
-        clamper,
-        bounds,
-        encode,
-      },
-      inner.collect(),
-    )))
+      Some((
+        Self {
+          functions: Vec::new(),
+          clamper,
+          bounds,
+          encode,
+        },
+        inner.collect(),
+      ))
+    }))
   }
 
   pub(crate) fn select(
@@ -83,41 +75,30 @@ impl Type3 {
     let Ok(()) = self.clamper.clamp_input(&mut input_2);
     let [clamped] = input_2;
     let Ok(explicit_value) = find_interval(&self.bounds, PdfSample(clamped));
-    let interval = match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let following = match interval.checked_add(1) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(at) = console_core_number_conversion::index(interval);
-    let Ok(next) = console_core_number_conversion::index(following);
-    let bounds_i = *match self.bounds.get(next) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let bounds_i_minus_1 = *match self.bounds.get(at) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let encoding = match self.encode.get(at) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let function = match self.functions.get(at) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(encoded) = interpolate(
-      PdfSample(clamped),
-      Interpolation {
-        domain: [bounds_i_minus_1, bounds_i],
-        range: [encoding.0, encoding.1],
-      },
-    );
+    Ok(explicit_value.and_then(|interval| {
+      let following = interval.checked_add(1)?;
+      let Ok(at) = console_core_number_conversion::index(interval);
+      let Ok(next) = console_core_number_conversion::index(following);
+      let bounds_i = *match self.bounds.get(next) {
+        Some(value) => value,
+        None => return None,
+      };
+      let bounds_i_minus_1 = *match self.bounds.get(at) {
+        Some(value) => value,
+        None => return None,
+      };
+      let encoding = self.encode.get(at)?;
+      let function = self.functions.get(at)?;
+      let Ok(encoded) = interpolate(
+        PdfSample(clamped),
+        Interpolation {
+          domain: [bounds_i_minus_1, bounds_i],
+          range: [encoding.0, encoding.1],
+        },
+      );
 
-    Ok(Some((function, encoded)))
+      Some((function, encoded))
+    }))
   }
 }
 
@@ -134,9 +115,12 @@ fn find_interval(
     None => return Ok(None),
   };
 
-  match BoundsPosition::from(x < first || x >= last) {
-    BoundsPosition::Outside => return Ok(None),
-    BoundsPosition::Inside => {}
+  match (
+    BoundsPosition::from(x < first),
+    BoundsPosition::from(x >= last),
+  ) {
+    (BoundsPosition::Outside, _) | (_, BoundsPosition::Outside) => return Ok(None),
+    (BoundsPosition::Inside, BoundsPosition::Inside) => {}
   }
 
   let Ok(above) =

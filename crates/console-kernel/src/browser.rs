@@ -310,18 +310,17 @@ fn finish_browser(
   kernel.close(root, parent.job)?;
 
   let root_budget = kernel.budget(root, root_job)?;
-  check_root_budget(kernel, budget_before, objects_before, root_budget)
+  check_released(kernel, (budget_before, objects_before), root_budget)
 }
 
-fn check_root_budget(
-  kernel: &mut Kernel,
-  budget_before: console_kernel_handles::Budget,
-  objects_before: u64,
-  root_budget: console_kernel_handles::Budget,
+fn check_released<B: PartialEq>(
+  kernel: &Kernel,
+  before: (B, u64),
+  budgets: B,
 ) -> Result<(), SiteIsolationError> {
   let remaining_objects = kernel.object_count()?;
 
-  match Equality::from(root_budget == budget_before && remaining_objects == objects_before) {
+  match Equality::from((budgets, remaining_objects) == before) {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(BAD_STATE),
   }
@@ -445,22 +444,9 @@ fn check_site_closed(
 ) -> Result<(), SiteIsolationError> {
   check_process_ended(kernel, replacement)?;
 
-  check_tab_budget(kernel, browser, before, objects)
-}
-
-fn check_tab_budget(
-  kernel: &mut Kernel,
-  browser: &Browser,
-  before: console_kernel_handles::Budget,
-  objects: u64,
-) -> Result<(), SiteIsolationError> {
   let budget = browser.budget(kernel)?;
-  let after = kernel.object_count()?;
 
-  match Equality::from(budget == before && after == objects) {
-    Equality::Equal => Ok(()),
-    Equality::Unequal => Err(BAD_STATE),
-  }
+  check_released(kernel, (before, objects), budget)
 }
 
 fn exchange_frame(
@@ -555,32 +541,11 @@ fn check_frame_released(
 ) -> Result<(), SiteIsolationError> {
   let browser_after = browser.budget(kernel)?;
   let site_after = browser.site_budget(kernel, site)?;
-  compare_budgets(
+  check_released(
     kernel,
-    (browser_before, site_before, objects),
-    browser_after,
-    site_after,
+    ((browser_before, site_before), objects),
+    (browser_after, site_after),
   )
-}
-
-fn compare_budgets(
-  kernel: &mut Kernel,
-  (browser_before, site_before, objects): (
-    console_kernel_handles::Budget,
-    console_kernel_handles::Budget,
-    u64,
-  ),
-  browser_after: console_kernel_handles::Budget,
-  site_after: console_kernel_handles::Budget,
-) -> Result<(), SiteIsolationError> {
-  let remaining_objects = kernel.object_count()?;
-
-  match Equality::from(
-    browser_after == browser_before && site_after == site_before && remaining_objects == objects,
-  ) {
-    Equality::Equal => Ok(()),
-    Equality::Unequal => Err(BAD_STATE),
-  }
 }
 
 impl Renderer {

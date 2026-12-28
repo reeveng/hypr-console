@@ -140,9 +140,9 @@ fn sixteen(terminal: &Terminal) -> Result<impl Iterator<Item = String> + '_, Nev
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::measure::measure;
+  use console_core_iteration::reject::*;
   use console_operating_system_palette::configuration::Configuration;
   use console_operating_system_palette::palette;
   use std::error::Error;

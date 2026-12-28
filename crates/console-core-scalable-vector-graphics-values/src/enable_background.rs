@@ -30,6 +30,12 @@ impl core::str::FromStr for EnableBackground {
       None => {}
     }
 
+    Self::new_background(&mut stream)
+  }
+}
+
+impl EnableBackground {
+  fn new_background(stream: &mut Stream<'_>) -> Result<Self, Error> {
     stream
       .consume_string(b"new")
       .map_err(|_no_background_keyword| Error::InvalidValue)?;
@@ -41,21 +47,22 @@ impl core::str::FromStr for EnableBackground {
       crate::End::Pending => {}
     }
 
-    let x = stream.parse_list_number()?;
-    let y = stream.parse_list_number()?;
-    let width = stream.parse_list_number()?;
-    let height = stream.parse_list_number()?;
+    Self::region(stream)
+  }
+
+  fn region(stream: &mut Stream<'_>) -> Result<Self, Error> {
+    let region = stream.parse_region()?;
     let Ok(()) = stream.skip_spaces();
     stream.require_end()?;
-
-    (width > 0.0 && height > 0.0)
-      .then_some(Self::NewWithRegion {
-        x,
-        y,
-        width,
-        height,
-      })
-      .ok_or(Error::InvalidValue)
+    let checked = region
+      .positive_size()
+      .map_err(|_invalid_size| Error::InvalidValue)?;
+    Ok(Self::NewWithRegion {
+      x: checked.x,
+      y: checked.y,
+      width: checked.w,
+      height: checked.h,
+    })
   }
 }
 

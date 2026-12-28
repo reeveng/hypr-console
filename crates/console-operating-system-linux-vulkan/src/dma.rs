@@ -1,18 +1,19 @@
 //! Read explicitly linear Linux graphics buffers through Vulkan transfer commands.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{
   device::{Buffer, Device},
   fault,
 };
 use ash::vk;
-use console_core_geometry::Size;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
+use console_core_pixel_buffers::BYTES_PER_PIXEL;
+pub use console_core_pixel_buffers::LinearLayout;
 use console_core_state_machine::portable::Effect;
 use console_core_time::Duration;
+use console_operating_system_linux_descriptor_polling::{Conditions, WatchSource};
 use console_operating_system_linux_descriptor_polling::{Polling, Readiness, Wake, wait};
-use console_operating_system_linux_descriptor_polling::{WatchSource, Conditions};
 use rustix::fs::{SeekFrom, seek};
 use rustix::ioctl::{Opcode, Updater, ioctl, opcode};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
@@ -28,31 +29,21 @@ struct ExportFence {
 
 const EXPORT_FENCE: Opcode = opcode::read_write::<ExportFence>(b'b', 2);
 
-#[derive(Clone, Copy)]
-pub struct LinearLayout {
-  pub size: Size<u32>,
-  pub stride: u32,
-  pub offset: u32,
-}
+impl TryFrom<LinearLayout> for CopyPlan {
+  type Error = io::Error;
 
-impl LinearLayout {
-  pub(super) fn validate(self) -> io::Result<CopyPlan> {
-    let row_bytes = u64::from(self.size.width).within_limits_multiply(4);
-    let stride = u64::from(self.stride);
-    let valid = row_bytes > 0
-      && self.size.height > 0
-      && row_bytes <= stride
-      && self.stride.is_multiple_of(4)
-      && self.offset.is_multiple_of(4);
-    valid.then_some(()).ok_or_else(|| {
+  fn try_from(layout: LinearLayout) -> io::Result<Self> {
+    let rows = layout.rows().map_err(|_| {
       io::Error::other("invalid linear graphics buffer stride, dimensions, or offset")
     })?;
+    let Ok(span) = rows.span();
 
-    Ok(CopyPlan {
-      row_bytes,
-      stride,
-      rows: u64::from(self.size.height),
-      offset: u64::from(self.offset),
+    Ok(Self {
+      row_bytes: u64::from(layout.size.width).within_limits_multiply(u64::from(BYTES_PER_PIXEL)),
+      stride: u64::from(layout.stride),
+      rows: u64::from(layout.size.height),
+      offset: span.start,
+      required: span.end,
     })
   }
 }
@@ -63,22 +54,12 @@ pub(super) struct CopyPlan {
   stride: u64,
   rows: u64,
   offset: u64,
+  required: u64,
 }
 
 impl CopyPlan {
   pub(super) fn packed_bytes(self) -> Result<u64, Never> {
     Ok(self.row_bytes.within_limits_multiply(self.rows))
-  }
-
-  fn buffer_length(self) -> Result<u64, Never> {
-    let before_last = self.rows.within_limits_subtract(1).within_limits_multiply(self.stride);
-
-    Ok(
-      self
-        .offset
-        .within_limits_add(before_last)
-        .within_limits_add(self.row_bytes),
-    )
   }
 
   #[doc = "Record packed copies once and padded copies in fixed-size batches."]
@@ -121,7 +102,9 @@ impl CopyPlan {
       match batch.get_mut(..length) {
         Some(regions) => {
           for (slot, row) in regions.iter_mut().zip(first..self.rows) {
-            let from = self.offset.within_limits_add(self.stride.within_limits_multiply(row));
+            let from = self
+              .offset
+              .within_limits_add(self.stride.within_limits_multiply(row));
             let to = self.row_bytes.within_limits_multiply(row);
             *slot = vk::BufferCopy::default()
               .src_offset(from)
@@ -227,13 +210,9 @@ pub(super) fn import(
     .external_memory
     .as_ref()
     .ok_or_else(|| io::Error::other("Vulkan DMA buffer transfer is unsupported"))?;
-  let Ok(required) = plan.buffer_length();
+  let required = plan.required;
   let held = rustix::io::fcntl_dupfd_cloexec(descriptor, 0)?;
-  let size = seek(&held, SeekFrom::End(0))?;
-  let _restored = seek(&held, SeekFrom::Start(0))?;
-  (size >= required)
-    .then_some(())
-    .ok_or_else(|| io::Error::other("linear graphics buffer extends beyond its descriptor"))?;
+  let size = import_size(required, &held)?;
   let handle_type = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
   let mut external_buffer =
     vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle_type);
@@ -307,9 +286,19 @@ pub(super) fn import(
   Ok(buffer)
 }
 
+fn import_size(required: u64, held: &OwnedFd) -> io::Result<u64> {
+  let size = seek(held, SeekFrom::End(0))?;
+  let _restored = seek(held, SeekFrom::Start(0))?;
+  (size >= required)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("linear graphics buffer extends beyond its descriptor"))?;
+  Ok(size)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_geometry::Size;
   use console_operating_system_linux_descriptor_polling::LocalPolling;
   use rustix::event::{EventfdFlags, eventfd};
 
@@ -323,7 +312,8 @@ mod tests {
       stride: 12,
       offset: 4,
     };
-    let plan = layout.validate()?;
+    let plan = CopyPlan::try_from(layout)?;
+    assert_eq!(plan.required, 396);
     let mut batches = Vec::new();
     let Ok(()) = plan.copy_regions(&mut batches, |out, regions| out.push(regions.to_vec()));
     let (first, last) = match batches.as_slice() {
@@ -352,7 +342,11 @@ mod tests {
     struct Interrupted;
 
     impl Polling for Interrupted {
-      fn wait(&mut self, _: &mut [WatchSource<'_>], timeout: Option<Duration>) -> io::Result<Wake> {
+      fn wait(
+        &mut self,
+        _: &mut [WatchSource<'_>],
+        timeout: Option<Duration>,
+      ) -> io::Result<Wake> {
         assert_eq!(timeout, Some(Duration::from_millis(100)));
         Ok(Wake::Interrupted)
       }

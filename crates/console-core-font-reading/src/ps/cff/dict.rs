@@ -400,17 +400,15 @@ pub fn entries<'a>(
           match Equality::from(op == Operator::BlueScale) {
             Equality::Equal => match last_bcd_components.take() {
               Some(bcd_components) => {
-                (match stack.pop_fixed() {
-                  Ok(value) => Some(value),
-                  Err(_invalid_bcd_operand) => None,
-                })?;
-                (match stack.push({
-                  let Ok(explicit_value) = bcd_components.value(true);
-                  explicit_value
-                }) {
-                  Ok(value) => Some(value),
-                  Err(_operand_stack_full) => None,
-                })?;
+                (stack
+                  .pop_fixed()
+                  .map_or_else(|_invalid_bcd_operand| None, Some))?;
+                (stack
+                  .push({
+                    let Ok(explicit_value) = bcd_components.value(true);
+                    explicit_value
+                  })
+                  .map_or_else(|_operand_stack_full| None, Some))?;
               }
               None => {}
             },
@@ -509,18 +507,7 @@ fn parse_entry(op: Operator, stack: &mut Stack) -> Result<Entry, Error> {
       migrated_value
     }),
     PrivateDictRange => {
-      let len = {
-        let checked_value = stack.get_i32(0)?;
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(checked_value);
-        migrated_value
-      };
-      let start = {
-        let checked_value_2 = stack.get_i32(1)?;
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(checked_value_2);
-        migrated_value
-      };
-      let end = start.checked_add(len).ok_or(ReadError::OutOfBounds)?;
+      let (start, end) = parse_private_dict_range(stack)?;
       Entry::PrivateDictRange(start..end)
     }
     VariationStoreOffset => Entry::VariationStoreOffset({
@@ -763,6 +750,21 @@ fn parse_entry(op: Operator, stack: &mut Stack) -> Result<Entry, Error> {
       )));
     }
   })
+}
+
+fn parse_private_dict_range(stack: &mut Stack) -> Result<(u64, u64), Error> {
+  let len = {
+    let checked_value = stack.get_i32(0)?;
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(checked_value);
+    migrated_value
+  };
+  let start = {
+    let checked_value_2 = stack.get_i32(1)?;
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(checked_value_2);
+    migrated_value
+  };
+  let end = start.checked_add(len).ok_or(ReadError::OutOfBounds)?;
+  Ok((start, end))
 }
 
 #[cfg(test)]

@@ -32,7 +32,12 @@ struct Fields {
 
 impl Fields {
   fn frame_bytes(&self) -> Result<u16, Never> {
-    Ok(self.channels.within_limits_multiply(self.bits).div_euclid(8))
+    Ok(
+      self
+        .channels
+        .within_limits_multiply(self.bits)
+        .div_euclid(8),
+    )
   }
 
   fn pcm(
@@ -154,14 +159,7 @@ pub fn read_aifc(
 ) -> console_core_audio_decoding_interfaces::errors::Result<Common> {
   let (fields, sample_rate) = read_fields(reader)?;
   let compression = reader.read_quad_bytes()?;
-  let name_len = reader.read_byte()?;
-
-  reader.ignore_bytes(u64::from(name_len))?;
-
-  match name_len & 1 {
-    0 => reader.ignore_bytes(1)?,
-    _ => (),
-  }
+  skip_compression_name(reader)?;
 
   let (encoding, block_align) = match &compression {
     b"none" | b"NONE" => fields.integer()?,
@@ -180,4 +178,19 @@ pub fn read_aifc(
     encoding,
     packet_info,
   })
+}
+
+fn skip_compression_name(
+  reader: &mut MediaSourceStream,
+) -> console_core_audio_decoding_interfaces::errors::Result<()> {
+  let name_len = reader.read_byte()?;
+
+  reader.ignore_bytes(u64::from(name_len))?;
+
+  match name_len & 1 {
+    0 => reader.ignore_bytes(1)?,
+    _ => (),
+  }
+
+  Ok(())
 }

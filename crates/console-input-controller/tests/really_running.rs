@@ -3,8 +3,8 @@
 //! The test VM supplies its own writable /dev/uinput. These checks fail when
 //! the daemon cannot find the emulated devices or publish its virtual pointer.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 mod live;
 mod workspace;
 
@@ -77,9 +77,9 @@ fn a_finger_on_the_pad_really_moves_a_pointer() -> Result<(), Failure> {
 
   assert!(across > 0, "the pointer did not move");
   assert!(
-    moved
-      .iter()
-      .all(|(code, _)| *code == RelativeAxisCode::REL_X.0 || *code == RelativeAxisCode::REL_Y.0),
+    moved.iter().all(
+      |(code, _)| [&RelativeAxisCode::REL_X.0, &RelativeAxisCode::REL_Y.0].contains(&&(*code))
+    ),
     "a finger turned something that is not the pointer"
   );
 

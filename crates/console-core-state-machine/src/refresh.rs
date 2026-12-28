@@ -141,7 +141,11 @@ fn completed<T>(
   }
 }
 
-fn follow_up<T>(policy: Policy, value: T, effects: &mut Queue<Effect<T>>) -> Result<Phase, Never> {
+fn follow_up<T>(
+  policy: Policy,
+  value: T,
+  effects: &mut Queue<Effect<T>>,
+) -> Result<Phase, Never> {
   match policy.publish {
     Publish::Each => {
       let Ok(()) = effects.offer(Effect::Publish(policy.publishing, value));
@@ -179,7 +183,8 @@ mod tests {
     assert_eq!(first.effects, [Effect::Read(POLICY.reading)]);
     let Ok(changed) = Reader::transition(first.state, Request::Refresh);
     let Ok(again) = Reader::transition(changed.state, Request::Refresh);
-    assert!(changed.effects.is_empty() && again.effects.is_empty());
+    assert!(changed.effects.is_empty());
+    assert!(again.effects.is_empty());
     let Ok(old) = Reader::transition(again.state, Request::Completed(1));
     assert_eq!(old.effects, [Effect::Read(POLICY.reading)]);
     assert_eq!(old.state.activity(), Ok(Activity::InFlight));

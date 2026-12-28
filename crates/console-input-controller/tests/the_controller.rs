@@ -6,8 +6,8 @@
 //! turns. Nothing between the two ends is stood in for, so a test that passes
 //! here is a statement about the profile as much as about the daemon.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 mod harness;
 mod workspace;
 
@@ -849,7 +849,11 @@ fn the_keyboard_runs_no_hook_when_it_appears_or_goes() -> Result<(), Failure> {
   let hooks: Vec<&str> = held
     .lines()
     .reject(|line| line.trim_start().starts_with('#'))
-    .reject(|line| !line.contains("WVKBD_ON_") && !line.contains("osk-hook"))
+    .reject(|line| {
+      ["WVKBD_ON_", "osk-hook"]
+        .into_iter()
+        .all(|needle| !line.contains(needle))
+    })
     .collect();
 
   assert!(

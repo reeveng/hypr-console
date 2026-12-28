@@ -20,8 +20,8 @@
 //! answers the empty square that asks for one. All three are held to what this
 //! says.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -294,7 +294,9 @@ impl Spot {
 
   pub fn on_the_grid(self, shape: Shape) -> Result<On, Never> {
     Ok(On::from(
-      self.row < shape.rows && self.column < shape.columns,
+      [(self.row, shape.rows), (self.column, shape.columns)]
+        .into_iter()
+        .all(|(lower, upper)| lower < upper),
     ))
   }
 
@@ -365,7 +367,10 @@ pub fn moved(spot: Spot, way: Way, panes: u32, shape: Shape) -> Result<Spot, Nev
       ..spot
     },
     Way::Down => Spot {
-      row: spot.row.within_limits_add(1).min(rows.within_limits_subtract(1)),
+      row: spot
+        .row
+        .within_limits_add(1)
+        .min(rows.within_limits_subtract(1)),
       ..spot
     },
     Way::Left => {
@@ -428,7 +433,10 @@ pub enum Along {
 pub fn paned(spot: Spot, along: Along, panes: u32) -> Result<Spot, Never> {
   let pane = match along {
     Along::Before => spot.pane.within_limits_subtract(1),
-    Along::After => spot.pane.within_limits_add(1).min(panes.within_limits_subtract(1)),
+    Along::After => spot
+      .pane
+      .within_limits_add(1)
+      .min(panes.within_limits_subtract(1)),
   };
 
   Ok(Spot { pane, ..spot })
@@ -520,10 +528,12 @@ fn read_line(placed: &mut BTreeMap<Spot, String>, line: &str) -> Result<(), Neve
 fn four_fields<'a>(
   fields: &mut impl Iterator<Item = &'a str>,
 ) -> Result<Option<(&'a str, &'a str, &'a str, &'a str)>, Never> {
-  Ok(match (fields.next(), fields.next(), fields.next(), fields.next()) {
-    (Some(pane), Some(row), Some(column), Some(name)) => Some((pane, row, column, name)),
-    (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => None,
-  })
+  Ok(
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+      (Some(pane), Some(row), Some(column), Some(name)) => Some((pane, row, column, name)),
+      (None, _, _, _) | (_, None, _, _) | (_, _, None, _) | (_, _, _, None) => None,
+    },
+  )
 }
 
 fn read_numbers(
@@ -552,7 +562,9 @@ fn read_numbers(
 
       Ok(())
     }
-    (Err(_not_a_number), _, _) | (_, Err(_not_a_number), _) | (_, _, Err(_not_a_number)) => Ok(()),
+    (Err(_not_a_number), _, _) | (_, Err(_not_a_number), _) | (_, _, Err(_not_a_number)) => {
+      Ok(())
+    }
   }
 }
 
@@ -577,7 +589,8 @@ impl HomeScreen {
   ) -> Result<(), Never> {
     let renamed: BTreeMap<&str, &str> = console_applications::counts::RENAMED
       .into_iter()
-      .reject(|(old, new)| installed(old) || !installed(new))
+      .reject(|(old, _)| installed(old))
+      .reject(|(_, new)| !installed(new))
       .collect();
 
     for name in self.placed.values_mut() {
@@ -659,7 +672,6 @@ fn place_adrift(
 }
 
 impl HomeScreen {
-
   pub fn every(&self) -> Result<impl Iterator<Item = (Spot, &str)>, Never> {
     Ok(
       self
@@ -810,8 +822,8 @@ impl From<bool> for Holding {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use std::io;
 
   #[derive(Default)]
@@ -1174,7 +1186,9 @@ mod tests {
 
     assert_eq!(names.len(), 2, "{names:?}");
     assert!(
-      names.contains(&"Files") && names.contains(&"Steam"),
+      [&"Files", &"Steam"]
+        .into_iter()
+        .all(|needle| names.contains(needle)),
       "{names:?}"
     );
     assert_eq!(
@@ -1377,7 +1391,10 @@ mod tests {
     let Ok(every) = home.every();
     let panes: Vec<u32> = every.map(|(spot, _)| spot.pane).collect();
 
-    assert_eq!(u32::try_from(panes.len()), Ok(ROWS.within_limits_multiply(COLUMNS)));
+    assert_eq!(
+      u32::try_from(panes.len()),
+      Ok(ROWS.within_limits_multiply(COLUMNS))
+    );
     assert!(panes.iter().all(|pane| *pane == 0));
   }
 

@@ -2,13 +2,13 @@
 //! releasing a replica preserves it. A damaged or offline collection never
 //! reads as an empty directory.
 
-use console_core_computer_concepts::ByteCount;
-use console_core_state_machine::identity::{Device, Grant, Operation};
-use console_core_time::Duration;
-use console_core_effect::portable::Effect;
-use crate::replication::{File, Local, Placement, Replica, Version};
 use super::storage::Opened;
 use super::{Delivery, Subscription};
+use crate::replication::{File, Local, Placement, Replica, Version};
+use console_core_computer_concepts::ByteCount;
+use console_core_effect::portable::Effect;
+use console_core_state_machine::identity::{Device, Grant, Operation};
+use console_core_time::Duration;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Fault {
@@ -18,7 +18,11 @@ pub enum Fault {
   Offline,
   Damaged,
   Stale,
-  Conflict { file: File, local: [u8; 32], remote: [u8; 32] },
+  Conflict {
+    file: File,
+    local: [u8; 32],
+    remote: [u8; 32],
+  },
   DurabilityUnknown(Operation),
 }
 
@@ -50,16 +54,34 @@ pub enum Change {
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Mutation<'a> {
-  Create { collection: Grant, name: &'a str, bytes: &'a [u8] },
-  Duplicate { source: Opened, collection: Grant },
+  Create {
+    collection: Grant,
+    name: &'a str,
+    bytes: &'a [u8],
+  },
+  Duplicate {
+    source: Opened,
+    collection: Grant,
+  },
   Trash(Opened),
-  Restore { grant: Grant, version: Version },
+  Restore {
+    grant: Grant,
+    version: Version,
+  },
   Delete(Opened),
-  Resolve { document: Opened, other: Version, merged: &'a [u8] },
+  Resolve {
+    document: Opened,
+    other: Version,
+    merged: &'a [u8],
+  },
 }
 
 pub trait Library {
-  fn list(&mut self, listing: Listing, name: &mut [u8]) -> Result<Option<(Entry, ByteCount)>, Fault>;
+  fn list(
+    &mut self,
+    listing: Listing,
+    name: &mut [u8],
+  ) -> Result<Option<(Entry, ByteCount)>, Fault>;
 
   fn watch(&mut self, collection: Grant) -> Result<Subscription, Fault>;
 
@@ -86,7 +108,9 @@ pub fn watch<P: Library>(collection: Grant) -> impl Effect<Subscription, Fault, 
 }
 
 #[must_use = "receive the next change or a gap requiring a new listing"]
-pub fn next_change<P: Library>(subscription: Subscription) -> impl Effect<Delivery<Change>, Fault, P> {
+pub fn next_change<P: Library>(
+  subscription: Subscription,
+) -> impl Effect<Delivery<Change>, Fault, P> {
   move |provider: &mut P| provider.next_change(subscription)
 }
 
@@ -168,7 +192,10 @@ pub fn verify<P: Maintenance>(replica: Replica) -> impl Effect<Version, Fault, P
 }
 
 #[must_use = "replace a damaged replica from a verified copy"]
-pub fn repair<P: Maintenance>(damaged: Replica, verified: Replica) -> impl Effect<Replica, Fault, P> {
+pub fn repair<P: Maintenance>(
+  damaged: Replica,
+  verified: Replica,
+) -> impl Effect<Replica, Fault, P> {
   move |provider: &mut P| provider.repair(damaged, verified)
 }
 

@@ -340,17 +340,16 @@ fn extend_left<BD: BitDepth>(
   geometry: EdgeExtent,
   repeat: BD::Pixel,
 ) -> Rav1dResult {
-  let present = config.has_left
-    && geometry.available > geometry.output
-    && matches!(
-      config
-        .available
-        .availability(EdgeFlags::I444_LEFT_HAS_BOTTOM),
-      Ok(EdgeAvailability::Present)
-    );
+  let Ok(extension) = config
+    .available
+    .availability(EdgeFlags::I444_LEFT_HAS_BOTTOM);
 
-  match EdgeAvailability::from(present) {
-    EdgeAvailability::Present => {
+  match (
+    config.has_left,
+    geometry.available > geometry.output,
+    extension,
+  ) {
+    (true, true, EdgeAvailability::Present) => {
       let Ok(pitch) = fixed_pixel_pitch::<BD>(source);
       let Ok(rows) = wrapped::<_, i64>(geometry.output);
       let Ok(offset) = wrapped_offset(rows.wrapping_mul(pitch).wrapping_sub(1));
@@ -358,7 +357,7 @@ fn extend_left<BD: BitDepth>(
       let available = geometry.available.wrapping_sub(geometry.output);
       read_left_column::<BD>(&column, bottom_left, geometry.output.min(available))
     }
-    EdgeAvailability::Absent => {
+    _ => {
       bottom_left.fill(repeat);
       Ok(())
     }
@@ -417,15 +416,14 @@ fn extend_top<Pixel: Copy>(
   geometry: EdgeExtent,
   repeat: Pixel,
 ) -> Rav1dResult {
-  let present = !matches!(&config.above, AboveEdge::Absent)
-    && geometry.available > geometry.output
-    && matches!(
-      config.available.availability(EdgeFlags::I444_TOP_HAS_RIGHT),
-      Ok(EdgeAvailability::Present)
-    );
+  let Ok(extension) = config.available.availability(EdgeFlags::I444_TOP_HAS_RIGHT);
 
-  match EdgeAvailability::from(present) {
-    EdgeAvailability::Present => {
+  match (
+    &config.above,
+    geometry.available > geometry.output,
+    extension,
+  ) {
+    (AboveEdge::Reconstructed | AboveEdge::Prefiltered(_), true, EdgeAvailability::Present) => {
       let available = geometry.available.wrapping_sub(geometry.output);
       let count = geometry.output.min(available);
       let start = geometry
@@ -435,23 +433,9 @@ fn extend_top<Pixel: Copy>(
       let above = input.above.get(visible).ok_or(Rav1dError::EINVAL)?;
       copy_padded_row(top_right, above)
     }
-    EdgeAvailability::Absent => {
+    _ => {
       top_right.fill(repeat);
       Ok(())
-    }
-  }
-}
-
-enum CornerFilter {
-  Apply,
-  Preserve,
-}
-
-impl From<bool> for CornerFilter {
-  fn from(apply: bool) -> Self {
-    match apply {
-      true => Self::Apply,
-      false => Self::Preserve,
     }
   }
 }
@@ -480,12 +464,10 @@ fn prepare_corner<BD: BitDepth>(
     (AboveEdge::Absent, EdgeAvailability::Absent) => input.midpoint.as_::<BD::Pixel>(),
   };
 
-  let filter = mode == Z2_PRED
-    && config.transform.width.wrapping_add(config.transform.height) >= 6
-    && config.filter_corner != 0;
+  let span = config.transform.width.wrapping_add(config.transform.height);
 
-  match CornerFilter::from(filter) {
-    CornerFilter::Apply => {
+  match (mode, span, config.filter_corner) {
+    (Z2_PRED, 6.., 1..) => {
       let ends = (*left).as_::<c_int>().wrapping_add((*right).as_::<c_int>());
       let sides = ends.wrapping_mul(5);
       let center_weighted = (*center).as_::<c_int>().wrapping_mul(6);
@@ -495,7 +477,7 @@ fn prepare_corner<BD: BitDepth>(
         .wrapping_shr(4);
       *center = filtered.as_::<BD::Pixel>();
     }
-    CornerFilter::Preserve => {}
+    _ => {}
   }
 
   Ok(())
@@ -511,9 +493,10 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
 ) -> Rav1dResult<IntraPredMode> {
   let Point { x, y } = config.position;
 
-  (x < config.frame.width && y < config.frame.height)
-    .then_some(())
-    .ok_or_else(|| Rav1dError::EINVAL)?;
+  match (x < config.frame.width, y < config.frame.height) {
+    (true, true) => {}
+    _ => return Err(Rav1dError::EINVAL),
+  }
 
   let Ok(refined_mode) = prepare_intra_mode(&config, mode, angle);
   let Ok(required) = edge_requirements(refined_mode);
@@ -523,38 +506,33 @@ pub(crate) fn rav1d_prepare_intra_edges<BD: BitDepth>(
   let Ok(available_y) = wrapped::<_, u64>(span_y);
   let Ok(width) = wrapped::<_, u64>(config.transform.width.wrapping_mul(4));
   let Ok(height) = wrapped::<_, u64>(config.transform.height.wrapping_mul(4));
-  let need_top = !matches!(&config.above, AboveEdge::Absent)
-    && (required & (TOP_EDGE | CORNER_EDGE) != 0
-      || required & LEFT_EDGE != 0 && !config.has_left);
+  let top_sources = match EdgeAvailability::from(config.has_left) {
+    EdgeAvailability::Present => TOP_EDGE | CORNER_EDGE,
+    EdgeAvailability::Absent => TOP_EDGE | CORNER_EDGE | LEFT_EDGE,
+  };
+  let shift = u64::from(u8::from(config.has_left));
+  let Ok(count) = index(width.wrapping_mul(2).min(available_x).wrapping_add(shift));
   let reconstructed_samples;
-  let dst_top: &[BD::Pixel] = match EdgeAvailability::from(need_top) {
-    EdgeAvailability::Present => {
-      let shift = u64::from(u8::from(config.has_left));
-      let Ok(count) = index(width.wrapping_mul(2).min(available_x).wrapping_add(shift));
-
-      match &config.above {
-        AboveEdge::Prefiltered(top) => {
-          let Ok(column) = wrapped::<_, u64>(x.wrapping_mul(4));
-          let offset = column
-            .wrapping_sub(shift)
-            .wrapping_add_signed(top.row_start);
-          let Ok(start) = index(offset);
-          &*top.samples.slice_as((start.., ..count))
-        }
-        AboveEdge::Reconstructed => {
-          let Ok(stride) = fixed_pixel_pitch::<BD>(source);
-          let Ok(corner_offset) = wrapped::<_, i64>(shift);
-          let displacement = stride.wrapping_neg().wrapping_sub(corner_offset);
-          let Ok(pixel_offset) = wrapped_offset(displacement);
-          let Ok(near) = source.at(pixel_offset);
-          let samples = near.slice::<BD>(count)?;
-          reconstructed_samples = samples;
-          &reconstructed_samples
-        }
-        AboveEdge::Absent => return Err(Rav1dError::EINVAL),
-      }
+  let dst_top: &[BD::Pixel] = match (&config.above, required & top_sources) {
+    (AboveEdge::Absent, _) | (_, 0) => &[],
+    (AboveEdge::Prefiltered(top), _) => {
+      let Ok(column) = wrapped::<_, u64>(x.wrapping_mul(4));
+      let offset = column
+        .wrapping_sub(shift)
+        .wrapping_add_signed(top.row_start);
+      let Ok(start) = index(offset);
+      &*top.samples.slice_as((start.., ..count))
     }
-    EdgeAvailability::Absent => &[],
+    (AboveEdge::Reconstructed, _) => {
+      let Ok(stride) = fixed_pixel_pitch::<BD>(source);
+      let Ok(corner_offset) = wrapped::<_, i64>(shift);
+      let displacement = stride.wrapping_neg().wrapping_sub(corner_offset);
+      let Ok(pixel_offset) = wrapped_offset(displacement);
+      let Ok(near) = source.at(pixel_offset);
+      let samples = near.slice::<BD>(count)?;
+      reconstructed_samples = samples;
+      &reconstructed_samples
+    }
   };
   let Ok(bits) = wrapped::<_, u32>(bd.bitdepth());
   let input = EdgeSamples {

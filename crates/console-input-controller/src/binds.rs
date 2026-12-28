@@ -96,8 +96,8 @@
 //! which is what makes that last one converge on a machine already holding a
 //! hundred copies rather than merely stopping the next one arriving.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::collections::HashSet;
 
 use console_compositor::{BindingFlag, Script, TileChange, TileEdge};
@@ -267,9 +267,9 @@ fn pressed_action(
       BindingAction::Run(words)
     }
     effect::Effect::Dispatch(action) => BindingAction::Dispatch(*action),
-    effect::Effect::Frame(_)
-    | effect::Effect::Tell(_)
-    | effect::Effect::Input(_) => return Ok(BindStep::Skip),
+    effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Input(_) => {
+      return Ok(BindStep::Skip);
+    }
   };
   let Ok(locked) = job.action.locked();
   let Ok(repeats) = job.action.repeats();
@@ -458,7 +458,13 @@ fn stale_about(
       || there.about.strip_suffix(WORKSPACE_POSITION) == Some(previous.as_str())
   });
 
-  Ok(Stale::from(same_about || former_about || replaced_about))
+  Ok(match Stale::from(same_about) {
+    Stale::Yes => Stale::Yes,
+    Stale::No => match Stale::from(former_about) {
+      Stale::Yes => Stale::Yes,
+      Stale::No => Stale::from(replaced_about),
+    },
+  })
 }
 
 fn replaced_shortcut(about: &str) -> Result<Option<String>, Never> {
@@ -685,7 +691,6 @@ fn complained(said: console_compositor::DispatchResult, about: &Script) -> Resul
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
 
   use console_core_number_conversion::fitted;
@@ -929,8 +934,7 @@ mod tests {
   #[test]
   fn what_answers_in_the_dark_says_so_and_what_repeats_says_that() -> Result<(), Failure> {
     let Ok(every) = defaults();
-    let louder = tail("volume-up")?;
-    let mute_key = tail("mute")?;
+    let (louder, mute_key) = prepare_louder()?;
     let browse = keys_of(("super", "b"))?;
     let volume = one(&every, &louder)?;
     let mute = one(&every, &mute_key)?;
@@ -945,7 +949,9 @@ mod tests {
     let repeating = "repeating = true";
 
     assert!(
-      volume_lua.contains(locked) && volume_lua.contains(repeating),
+      [locked, repeating]
+        .into_iter()
+        .all(|needle| volume_lua.contains(needle)),
       "{volume_lua}"
     );
     assert!(
@@ -953,10 +959,19 @@ mod tests {
       "{mute_lua}"
     );
     assert!(
-      !browser_lua.contains(locked) && !browser_lua.contains(repeating),
+      [locked, repeating]
+        .into_iter()
+        .all(|needle| !browser_lua.contains(needle)),
       "{browser_lua}"
     );
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_louder() -> Result<(String, String), Failure> {
+    let louder = tail("volume-up")?;
+    let mute_key = tail("mute")?;
+    Ok((louder, mute_key))
   }
 
   #[test]

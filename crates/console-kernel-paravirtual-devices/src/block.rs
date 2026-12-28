@@ -67,11 +67,10 @@ impl SingleEffectMachine for Batch {
   fn handle(state: State, request: Request) -> Result<SingleTransition<State, Read>, Never> {
     let next = match (state, request) {
       (State::Submitting, Request::Submitted) => State::Reading(Completions::Waiting),
-      (State::Reading(completed), Request::Received(slot)) => match completed.record(slot) {
-        Ok(Completions::Both) => State::Complete,
-        Ok(recorded) => State::Reading(recorded),
-        Err(DuplicateCompletion) => State::Reading(completed),
-      },
+      (State::Reading(completed), Request::Received(slot)) => {
+        let Ok(selected_record) = Self::handle_record(completed, slot);
+        selected_record
+      }
       (State::Submitting | State::Reading(_), Request::Failed(fault)) => State::Failed(fault),
       (unchanged, Request::Submitted | Request::Received(_) | Request::Failed(_)) => unchanged,
     };
@@ -79,6 +78,16 @@ impl SingleEffectMachine for Batch {
     Ok(SingleTransition {
       state: next,
       effect: None,
+    })
+  }
+}
+
+impl Batch {
+  fn handle_record(completed: Completions, slot: Slot) -> Result<State, Never> {
+    Ok(match completed.record(slot) {
+      Ok(Completions::Both) => State::Complete,
+      Ok(recorded) => State::Reading(recorded),
+      Err(DuplicateCompletion) => State::Reading(completed),
     })
   }
 }

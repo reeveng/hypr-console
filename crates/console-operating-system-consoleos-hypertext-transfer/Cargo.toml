@@ -1,0 +1,12 @@
+[package]
+name = "console-operating-system-consoleos-hypertext-transfer"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
+
+[lints]
+workspace = true

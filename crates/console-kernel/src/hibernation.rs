@@ -63,8 +63,9 @@ impl Image {
   pub fn header(&self, site: &Checkpoint<'_>) -> Result<Sector, Invalid> {
     let Ok([.., instruction, flags, stack]) = self.words();
 
-    match Equality::from(instruction == site.instruction && stack == site.stack && flags == 0x202)
-    {
+    match Equality::from(
+      (&instruction, &stack, &flags) == (&site.instruction, &site.stack, &0x202),
+    ) {
       Equality::Equal => {}
       Equality::Unequal => return Err(Invalid::Frame),
     }

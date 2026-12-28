@@ -8,7 +8,9 @@ pub mod pair;
 #[cfg(feature = "host")]
 mod host;
 #[cfg(feature = "host")]
-pub use console_core_parallel_execution::{Failed, Worker, WorkerState, Workers};
+pub use console_core_parallel_execution::{Failed, Worker, WorkerId, WorkerState, Workers};
+#[cfg(feature = "host")]
+pub use console_core_randomness::{SharedRegistry, Uuid};
 #[cfg(feature = "host")]
 pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "host")]

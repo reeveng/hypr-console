@@ -83,7 +83,12 @@ impl<'a> Decoder<'a> {
 
     self.a = self.a.wrapping_sub(entry.qe);
 
-    match SymbolPath::from(self.c.wrapping_shr(16) < self.a && self.a & 0x8000 != 0) {
+    let wrapping_shr_symbol_path = match SymbolPath::from(self.c.wrapping_shr(16) < self.a) {
+      SymbolPath::KeepMostProbable => SymbolPath::from(self.a & 0x8000 != 0),
+      SymbolPath::UpdateContext => SymbolPath::UpdateContext,
+    };
+
+    match wrapping_shr_symbol_path {
       SymbolPath::KeepMostProbable => return Ok(mps),
       SymbolPath::UpdateContext => {}
     }
@@ -123,10 +128,7 @@ impl<'a> Decoder<'a> {
       Some((_current, remaining)) => remaining,
       None => &[],
     };
-    let next = match remaining.first() {
-      Some(byte) => u32::from(*byte),
-      None => 0xFF,
-    };
+    let next = remaining.first().map_or(0xFF, |byte| u32::from(*byte));
     let Ok(current) = self.current_byte();
 
     match (current, next) {

@@ -13,7 +13,7 @@ use console_core_bytes::hex::{self, Case};
 use console_core_never::Never;
 use console_core_places::Base;
 use console_core_places::{LocalPlaces, Locations};
-use console_core_randomness::{Randomness, SystemRandomness};
+use console_core_randomness::SharedRegistry;
 use console_operating_system_wall_clock::{UnixTime, wall_time};
 use console_operating_system_wall_clock_local::SystemWallClock;
 use core::fmt;
@@ -58,7 +58,7 @@ pub trait OrbitServices {
 
   fn observation_time(&mut self) -> Result<Option<u64>, Never>;
 
-  fn report_id(&mut self) -> io::Result<[u8; 16]>;
+  fn report_id(&mut self, ids: &SharedRegistry) -> io::Result<[u8; 16]>;
 }
 
 pub struct LocalOrbit(LocalFiles);
@@ -73,6 +73,8 @@ impl LocalOrbit {
     |_: &mut ()| Ok(Self(LocalFiles))
   }
 }
+
+enum OrbitReport {}
 
 impl OrbitServices for LocalOrbit {
   type Files = LocalFiles;
@@ -121,11 +123,10 @@ impl OrbitServices for LocalOrbit {
     })
   }
 
-  fn report_id(&mut self) -> io::Result<[u8; 16]> {
-    let mut id = [0; 16];
-    SystemRandomness.fill(&mut id)?;
-
-    Ok(id)
+  fn report_id(&mut self, ids: &SharedRegistry) -> io::Result<[u8; 16]> {
+    let report = ids.identifier::<OrbitReport>()?;
+    let Ok(id) = report.bits();
+    Ok(id.to_be_bytes())
   }
 }
 
@@ -189,6 +190,7 @@ impl Destination {
       let Ok(runtime) = console_core_places::application_runtime().run(places);
 
       Ok(state.map(|state_base| Outbox {
+        ids: SharedRegistry::default(),
         state: state_base.join("error-reports").join(&self.namespace),
         runtime:
           runtime.map(|runtime_base| runtime_base.join("error-reports").join(&self.namespace)),
@@ -205,6 +207,7 @@ fn invalid_dsn<T>() -> io::Result<T> {
 }
 
 pub struct Outbox {
+  ids: SharedRegistry,
   state: PathBuf,
   runtime: Option<PathBuf>,
 }
@@ -385,7 +388,8 @@ pub(super) fn keep(
   match outbox {
     Some(queue) => {
       let kept = LocalOrbit::run(|services: &mut LocalOrbit| {
-        let report = envelope(level, module, message, services)?;
+        let id = services.report_id(&queue.ids)?;
+        let report = envelope(level, module, message, services, id)?;
         queue.queue(report.as_bytes(), services)
       });
 
@@ -409,8 +413,8 @@ fn envelope(
   module: &str,
   message: fmt::Arguments<'_>,
   services: &mut impl OrbitServices,
+  id: [u8; 16],
 ) -> io::Result<String> {
-  let id = services.report_id()?;
   let Ok(event_id) = hex::encode(&id, Case::Lower);
   #[cfg_attr(
     dylint_lib = "explicit051_no_machine_width",

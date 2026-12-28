@@ -235,6 +235,10 @@ impl TextState<'_> {
       }
       None => Vec2::ZERO,
     };
+    self.apply_writing_mode(code, advance)
+  }
+
+  fn apply_writing_mode(&mut self, code: CharacterCode, advance: Vec2) -> Result<(), Never> {
     let word_space = match (code.value, code.length) {
       (32, 1) => self.word_space.0,
       _ => 0.0,
@@ -371,45 +375,13 @@ fn handle_gs_single<'a>(
     "ca" => set_number(dict, &key, &mut graphics.non_stroke_alpha.0),
     "LC" => {
       let Ok(found) = dict.get::<Number>(&key);
-      let number = match found {
-        Some(number) => number,
-        None => return Ok(GraphicsStateEntry::Invalid),
-      };
-      let Ok(cap) = convert_line_cap(LineCap(number));
-
-      graphics.stroke_props.line_cap = cap;
-
-      Ok(GraphicsStateEntry::Applied)
+      handle_gs_single_with_graphics(graphics, found)
     }
     "LJ" => {
       let Ok(found) = dict.get::<Number>(&key);
-      let number = match found {
-        Some(number) => number,
-        None => return Ok(GraphicsStateEntry::Invalid),
-      };
-      let Ok(join) = convert_line_join(LineJoin(number));
-
-      graphics.stroke_props.line_join = join;
-
-      Ok(GraphicsStateEntry::Applied)
+      handle_convert_line_join(graphics, found)
     }
-    "TR" | "TR2" => {
-      let Ok(transfer) = read_transfer_function(dict);
-
-      match transfer {
-        Transfer::Function(function) => {
-          graphics.transfer_function = Some(function);
-
-          Ok(GraphicsStateEntry::Applied)
-        }
-        Transfer::Identity => {
-          graphics.transfer_function = None;
-
-          Ok(GraphicsStateEntry::Applied)
-        }
-        Transfer::Invalid => Ok(GraphicsStateEntry::Invalid),
-      }
-    }
+    "TR" | "TR2" => handle_graphics(dict, graphics),
     "BM" => {
       let Ok(mode) = read_blend_mode(dict, &key);
 
@@ -421,6 +393,57 @@ fn handle_gs_single<'a>(
     "SMask" => set_soft_mask(dict, context, parent_resources),
     "Font" => set_font(dict, context),
     _ => Ok(GraphicsStateEntry::Ignored),
+  }
+}
+
+fn handle_gs_single_with_graphics(
+  graphics: &mut GraphicsState<'_>,
+  found: Option<Number>,
+) -> Result<GraphicsStateEntry, Never> {
+  let number = match found {
+    Some(number) => number,
+    None => return Ok(GraphicsStateEntry::Invalid),
+  };
+  let Ok(cap) = convert_line_cap(LineCap(number));
+
+  graphics.stroke_props.line_cap = cap;
+
+  Ok(GraphicsStateEntry::Applied)
+}
+
+fn handle_convert_line_join(
+  graphics: &mut GraphicsState<'_>,
+  found: Option<Number>,
+) -> Result<GraphicsStateEntry, Never> {
+  let number = match found {
+    Some(number) => number,
+    None => return Ok(GraphicsStateEntry::Invalid),
+  };
+  let Ok(join) = convert_line_join(LineJoin(number));
+
+  graphics.stroke_props.line_join = join;
+
+  Ok(GraphicsStateEntry::Applied)
+}
+
+fn handle_graphics<'a>(
+  dict: &Dict<'a>,
+  graphics: &mut GraphicsState<'_>,
+) -> Result<GraphicsStateEntry, Never> {
+  let Ok(transfer) = read_transfer_function(dict);
+
+  match transfer {
+    Transfer::Function(function) => {
+      graphics.transfer_function = Some(function);
+
+      Ok(GraphicsStateEntry::Applied)
+    }
+    Transfer::Identity => {
+      graphics.transfer_function = None;
+
+      Ok(GraphicsStateEntry::Applied)
+    }
+    Transfer::Invalid => Ok(GraphicsStateEntry::Invalid),
   }
 }
 
@@ -505,6 +528,10 @@ fn read_blend_mode(dict: &Dict<'_>, key: &Name<'_>) -> Result<BlendMode, Never> 
     (None, None) => {}
   }
 
+  read_candidates(candidates)
+}
+
+fn read_candidates(candidates: Vec<Name<'_>>) -> Result<BlendMode, Never> {
   for candidate in candidates {
     let Ok(word) = candidate.as_str();
     let Ok(mode) = convert_blend_mode(word);
@@ -537,6 +564,14 @@ fn read_dash(
   };
   let Ok(dashes_2) = dashes.into_array();
   let Ok(phase_2) = phase.into_number();
+  read_phase(stroke_props, dashes_2, phase_2)
+}
+
+fn read_phase(
+  stroke_props: &mut StrokeProps,
+  dashes_2: Option<Array<'_>>,
+  phase_2: Option<Number>,
+) -> Result<GraphicsStateEntry, Never> {
   let (dashes_4, phase_4) = match (dashes_2, phase_2) {
     (Some(dashes_3), Some(phase_3)) => (dashes_3, phase_3),
     _ => return Ok(GraphicsStateEntry::Invalid),

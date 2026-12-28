@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 use core::hash::{Hash, Hasher};
 use core::num::FpCategory;
@@ -129,40 +129,49 @@ impl FeatureTag {
     Ok(Self(*tag))
   }
 
-  pub const KERNING: Self = match Self::new(b"kern") {
-    Ok(value) => value,
+  pub const KERNING: Self = {
+    let Ok(value) = Self::new(b"kern");
+    value
   };
 
-  pub const STANDARD_LIGATURES: Self = match Self::new(b"liga") {
-    Ok(value) => value,
+  pub const STANDARD_LIGATURES: Self = {
+    let Ok(value) = Self::new(b"liga");
+    value
   };
 
-  pub const CONTEXTUAL_LIGATURES: Self = match Self::new(b"clig") {
-    Ok(value) => value,
+  pub const CONTEXTUAL_LIGATURES: Self = {
+    let Ok(value) = Self::new(b"clig");
+    value
   };
 
-  pub const CONTEXTUAL_ALTERNATES: Self = match Self::new(b"calt") {
-    Ok(value) => value,
+  pub const CONTEXTUAL_ALTERNATES: Self = {
+    let Ok(value) = Self::new(b"calt");
+    value
   };
 
-  pub const DISCRETIONARY_LIGATURES: Self = match Self::new(b"dlig") {
-    Ok(value) => value,
+  pub const DISCRETIONARY_LIGATURES: Self = {
+    let Ok(value) = Self::new(b"dlig");
+    value
   };
 
-  pub const SMALL_CAPS: Self = match Self::new(b"smcp") {
-    Ok(value) => value,
+  pub const SMALL_CAPS: Self = {
+    let Ok(value) = Self::new(b"smcp");
+    value
   };
 
-  pub const ALL_SMALL_CAPS: Self = match Self::new(b"c2sc") {
-    Ok(value) => value,
+  pub const ALL_SMALL_CAPS: Self = {
+    let Ok(value) = Self::new(b"c2sc");
+    value
   };
 
-  pub const STYLISTIC_SET_1: Self = match Self::new(b"ss01") {
-    Ok(value) => value,
+  pub const STYLISTIC_SET_1: Self = {
+    let Ok(value) = Self::new(b"ss01");
+    value
   };
 
-  pub const STYLISTIC_SET_2: Self = match Self::new(b"ss02") {
-    Ok(value) => value,
+  pub const STYLISTIC_SET_2: Self = {
+    let Ok(value) = Self::new(b"ss02");
+    value
   };
 
   pub const fn as_bytes(&self) -> Result<&[u8; 4], console_core_never::Never> {
@@ -230,7 +239,11 @@ pub struct LetterSpacing(pub f32);
 
 impl PartialEq for LetterSpacing {
   fn eq(&self, other: &Self) -> bool {
-    self.0.partial_cmp(&other.0) == Some(Ordering::Equal) || (self.0.is_nan() && other.0.is_nan())
+    match self.0.partial_cmp(&other.0) {
+      Some(Ordering::Equal) => true,
+      Some(Ordering::Less | Ordering::Greater) => false,
+      None => [self.0, other.0].into_iter().all(f32::is_nan),
+    }
   }
 }
 
@@ -516,10 +529,8 @@ impl<'a> Attrs<'a> {
   ) -> Result<crate::Compatibility, console_core_never::Never> {
     {
       Ok(crate::Compatibility::from(
-        self.family == other.family
-          && self.stretch == other.stretch
-          && self.style == other.style
-          && self.weight == other.weight,
+        (&self.family, &self.stretch, &self.style, &self.weight)
+          == (&other.family, &other.stretch, &other.style, &other.weight),
       ))
     }
   }
@@ -680,9 +691,7 @@ impl AttrsList {
   ) -> Result<(), console_core_never::Never> {
     match self.spans.last_mut() {
       Some((previous, previous_attrs)) => {
-        let adjacent = previous.end == range.start;
-
-        match Equality::from(adjacent && *previous_attrs == attrs) {
+        match Equality::from((previous.end, &*previous_attrs) == (range.start, &attrs)) {
           Equality::Equal => {
             previous.end = range.end;
             return Ok(());

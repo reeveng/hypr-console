@@ -66,13 +66,15 @@ fn copied(reply: Reply) -> std::io::Result<()> {
 }
 
 fn panel_reply(request: Request) -> Result<Option<Reply>, Never> {
-  Ok(match LocalClipboard::run(console_clipboard_client::ask(request)) {
-    Ok(reply) => Some(reply),
-    Err(fault) => {
-      console_core_logging::debug!("clipboard panel request failed: {:?}", fault.kind());
-      None
-    }
-  })
+  Ok(
+    match LocalClipboard::run(console_clipboard_client::ask(request)) {
+      Ok(reply) => Some(reply),
+      Err(fault) => {
+        console_core_logging::debug!("clipboard panel request failed: {:?}", fault.kind());
+        None
+      }
+    },
+  )
 }
 
 fn privacy(capture: Capture) -> Result<Row, Never> {
@@ -86,12 +88,13 @@ fn privacy(capture: Capture) -> Result<Row, Never> {
     match reply {
       Some(Reply::Finished) => showing.replace(0),
       Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
             console_notifications_client::Application("Clipboard"),
             "Couldn’t change clipboard privacy",
             None,
-          ));
+          ),
+        );
       }
     }
   });
@@ -117,23 +120,7 @@ fn rows(paste: &SyncSender<String>) -> Result<Vec<Row>, Never> {
 
   let Ok(privacy_row) = privacy(capture);
   let mut rows = vec![privacy_row];
-  let clear_history = match (entries.as_slice(), capture) {
-    ([], Capture::Paused) => {
-      let Ok(hidden) = Row::placeholder("History is hidden while paused");
-      rows.push(hidden);
-      ClearHistory::Available
-    }
-    ([], Capture::Recording) => {
-      let Ok(empty) = Row::placeholder("Nothing copied yet");
-      rows.push(empty);
-      ClearHistory::Unavailable
-    }
-    ([_, ..], Capture::Paused | Capture::Recording) => {
-      let Ok(heading) = Row::naming("Recent copies", Aside(""));
-      rows.push(heading);
-      ClearHistory::Available
-    }
-  };
+  let Ok(clear_history) = rows_clear_history(capture, &entries, &mut rows);
 
   for entry in entries {
     let Ok(row) = restore_row(entry, paste.clone());
@@ -150,6 +137,30 @@ fn rows(paste: &SyncSender<String>) -> Result<Vec<Row>, Never> {
   }
 
   Ok(rows)
+}
+
+fn rows_clear_history(
+  capture: Capture,
+  entries: &Vec<Preview>,
+  rows: &mut Vec<Row>,
+) -> Result<ClearHistory, Never> {
+  Ok(match (entries.as_slice(), capture) {
+    ([], Capture::Paused) => {
+      let Ok(hidden) = Row::placeholder("History is hidden while paused");
+      rows.push(hidden);
+      ClearHistory::Available
+    }
+    ([], Capture::Recording) => {
+      let Ok(empty) = Row::placeholder("Nothing copied yet");
+      rows.push(empty);
+      ClearHistory::Unavailable
+    }
+    ([_, ..], Capture::Paused | Capture::Recording) => {
+      let Ok(heading) = Row::naming("Recent copies", Aside(""));
+      rows.push(heading);
+      ClearHistory::Available
+    }
+  })
 }
 
 fn restore_row(entry: Preview, paste: SyncSender<String>) -> Result<Row, Never> {
@@ -178,12 +189,13 @@ fn restore_row(entry: Preview, paste: SyncSender<String>) -> Result<Row, Never> 
         ActionOutcome::Close
       }
       Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
             console_notifications_client::Application("Clipboard"),
             "That clipboard item is no longer available",
             None,
-          ));
+          ),
+        );
         showing.replace(0);
         ActionOutcome::Stay
       }
@@ -206,12 +218,13 @@ fn clear_row() -> Result<Row, Never> {
         match reply {
           Some(Reply::Finished) => confirming.replace(0),
           Some(Reply::List { .. } | Reply::Text(_) | Reply::Unavailable) | None => {
-            let Ok(()) =
-              console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+            let Ok(()) = console_notifications_client::LocalNotifications::run(
+              console_notifications_client::notify(
                 console_notifications_client::Application("Clipboard"),
                 "Couldn’t clear clipboard history",
                 None,
-              ));
+              ),
+            );
           }
         }
       }),
@@ -244,9 +257,23 @@ fn paste_after_close(queued: &Receiver<String>) -> Result<(), Never> {
     Ok(address) => address,
     Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => return Ok(()),
   };
+  let Ok(closed) = paste_after_close_closed();
+
+  match closed {
+    Outcome::Happened => {}
+    Outcome::RanOut => return Ok(()),
+  }
+
+  let Ok(pasted) =
+    console_compositor::LocalCompositor::run(console_compositor::paste_into(&address));
+
+  paste_after_close_with_pasted(pasted)
+}
+
+fn paste_after_close_closed() -> Result<Outcome, Never> {
   let Ok(patience) =
     Schedule::asking_every(Duration::from_millis(300), Duration::from_millis(10));
-  let Ok(closed) = console_waiting::clock::LiveClock::run(until(patience, || {
+  console_waiting::clock::LiveClock::run(until(patience, || {
     let layers = match console_compositor::LocalCompositor::run(console_compositor::ask(Layers)) {
       Ok(layers) => layers,
       Err(_the_compositor_is_unavailable) => return Ok(Ready::NotYet),
@@ -258,16 +285,10 @@ fn paste_after_close(queued: &Receiver<String>) -> Result<(), Never> {
       Some(_surface) => Ready::NotYet,
       None => Ready::Yes,
     })
-  }));
+  }))
+}
 
-  match closed {
-    Outcome::Happened => {}
-    Outcome::RanOut => return Ok(()),
-  }
-
-  let Ok(pasted) =
-    console_compositor::LocalCompositor::run(console_compositor::paste_into(&address));
-
+fn paste_after_close_with_pasted(pasted: DispatchResult) -> Result<(), Never> {
   match pasted {
     DispatchResult::Success => {}
     DispatchResult::Failure(fault) => {

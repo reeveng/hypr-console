@@ -54,7 +54,7 @@ impl Retirement {
   }
 
   fn acknowledge(&mut self, frame: u64, epoch: u64, core: u32) {
-    if frame == self.frame && epoch == self.epoch {
+    if (&frame, &epoch) == (&self.frame, &self.epoch) {
       if let Some(bit) = 1_u64.checked_shl(core) {
         self.pending &= !bit;
       }
@@ -68,7 +68,7 @@ impl Retirement {
   }
 
   fn scrub(&mut self, zero_frame: impl FnOnce(u64)) {
-    if self.pending == 0 && self.dma.is_none() && !self.scrubbed {
+    if matches!((self.pending, &self.dma), (0, None)) && !self.scrubbed {
       zero_frame(self.frame);
       self.scrubbed = true;
     }
@@ -121,7 +121,7 @@ fn only_a_matching_acknowledgement_can_clear_its_own_core() {
 
   retirement.acknowledge(acknowledgement_frame, acknowledgement_epoch, core);
   let other_bit = 1_u64 << other;
-  let received = acknowledgement_frame == frame && acknowledgement_epoch == retirement.epoch;
+  let received = (&acknowledgement_frame, &acknowledgement_epoch) == (&frame, &retirement.epoch);
   let cleared_this_bit = received && other == core;
 
   assert_eq!(

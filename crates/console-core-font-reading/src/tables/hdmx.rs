@@ -26,10 +26,9 @@ impl<'a> Hdmx<'a> {
       }
 
       let mid = lo.midpoint(hi);
-      let record = match records.get(mid) {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
+      let record = records
+        .get(mid)
+        .map_or_else(|_unreadable_font_data| None, Some)?;
 
       match record.pixel_size.cmp(&size) {
         Ordering::Less => lo = ::core::primitive::u64::wrapping_add(mid, 1),

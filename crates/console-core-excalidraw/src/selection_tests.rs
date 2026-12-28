@@ -10,10 +10,23 @@ fn copies_have_independent_links_and_one_history_entry() -> Result<(), serde_jso
   ]}"#;
   let mut editor = Editor::open(scene)?;
   let original = editor.scene()?;
+  let saved = prepare_saved(&mut editor)?;
+  assert_eq!(saved, Some(Effect::Save));
+  let copied = prepare_copied(&mut editor)?;
+  let redone = verify_undo_and_redo(&mut editor, original)?;
+  assert_eq!(redone, copied);
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_saved(editor: &mut Editor) -> Result<Option<Effect>, serde_json::Error> {
   let repaint = editor.send(Request::Selection(Selection::All))?;
   assert_eq!(repaint, Some(Effect::Repaint));
-  let saved = editor.send(Request::Selection(Selection::Duplicate))?;
-  assert_eq!(saved, Some(Effect::Save));
+  editor.send(Request::Selection(Selection::Duplicate))
+}
+
+#[cfg(test)]
+fn prepare_copied(editor: &mut Editor) -> Result<std::string::String, serde_json::Error> {
   let copied = editor.scene()?;
   let mut reopened = Editor::open(&copied)?;
   let Ok(paths) = reopened.paths();
@@ -49,12 +62,18 @@ fn copies_have_independent_links_and_one_history_entry() -> Result<(), serde_jso
   );
 
   let _ = editor.send(Request::Undo)?;
+  Ok(copied)
+}
+
+#[cfg(test)]
+fn verify_undo_and_redo(
+  editor: &mut Editor,
+  original: std::string::String,
+) -> Result<std::string::String, serde_json::Error> {
   let undone = editor.scene()?;
   assert_eq!(undone, original);
   let _ = editor.send(Request::Redo)?;
-  let redone = editor.scene()?;
-  assert_eq!(redone, copied);
-  Ok(())
+  editor.scene()
 }
 
 #[test]
@@ -68,6 +87,17 @@ fn marquee_edits_only_selected_objects_and_keeps_style_attributes()
   let mut editor = Editor::open(scene)?;
   let original = editor.scene()?;
 
+  let unchanged = prepare_unchanged(&mut editor)?;
+  assert_eq!(unchanged, original);
+
+  let styled = prepare_styled(&mut editor)?;
+  let restored = editor.scene()?;
+  assert_eq!(restored, styled);
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_unchanged(editor: &mut Editor) -> Result<std::string::String, serde_json::Error> {
   for input in [
     Request::Choose(Tool::Move),
     Request::Down(Point { x: 115, y: 60 }),
@@ -83,9 +113,11 @@ fn marquee_edits_only_selected_objects_and_keeps_style_attributes()
     selected,
     Some([Point { x: 0, y: 0 }, Point { x: 110, y: 40 }])
   );
-  let unchanged = editor.scene()?;
-  assert_eq!(unchanged, original);
+  editor.scene()
+}
 
+#[cfg(test)]
+fn prepare_styled(editor: &mut Editor) -> Result<std::string::String, serde_json::Error> {
   for input in [
     Request::Selection(Selection::Group),
     Request::Selection(Selection::Clear),
@@ -114,7 +146,5 @@ fn marquee_edits_only_selected_objects_and_keeps_style_attributes()
   let Ok(remaining) = editor.paths();
   assert_eq!(remaining.count(), 1);
   let _ = editor.send(Request::Undo)?;
-  let restored = editor.scene()?;
-  assert_eq!(restored, styled);
-  Ok(())
+  Ok(styled)
 }

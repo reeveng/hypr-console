@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{Error, Result};
+use console_core_arithmetic::WithinLimitsAdd;
 
 use crate::network_byte_order::NetworkEndian;
 use core::fmt;
@@ -153,6 +153,10 @@ impl<T: AsRef<[u8]>> InternetProtocolVersion6Option<T> {
       }
     }
 
+    Self::check_df(data, len)
+  }
+
+  fn check_df(data: &[u8], len: u32) -> Result<()> {
     match crate::explicit_answers::Flag::from(len == field::LENGTH) {
       crate::explicit_answers::Flag::Set => {
         return Err(Error);
@@ -313,6 +317,16 @@ impl<'a> InternetProtocolVersion6OptionRepresentation<'a> {
 
     let Ok(option_type) = opt.option_type();
 
+    Self::parse_option_type(opt, option_type)
+  }
+
+  fn parse_option_type<T>(
+    opt: &InternetProtocolVersion6Option<&'a T>,
+    option_type: InternetProtocolVersion6OptionType,
+  ) -> Result<InternetProtocolVersion6OptionRepresentation<'a>>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
     match option_type {
       InternetProtocolVersion6OptionType::Pad1 => {
         Ok(InternetProtocolVersion6OptionRepresentation::Pad1)
@@ -322,25 +336,7 @@ impl<'a> InternetProtocolVersion6OptionRepresentation<'a> {
 
         Ok(InternetProtocolVersion6OptionRepresentation::PadN(data_len))
       }
-      InternetProtocolVersion6OptionType::RouterAlert => {
-        let match_value = {
-          let Ok(data_len) = opt.data_len();
-          crate::explicit_answers::Flag::from(
-            data_len == InternetProtocolVersion6OptionRouterAlert::DATA_LEN,
-          )
-        };
-
-        match match_value {
-          crate::explicit_answers::Flag::Set => {
-            let Ok(data) = opt.data();
-            let Ok(raw) = NetworkEndian::read_u16(data);
-            Ok(InternetProtocolVersion6OptionRepresentation::RouterAlert(
-              InternetProtocolVersion6OptionRouterAlert::from(raw),
-            ))
-          }
-          crate::explicit_answers::Flag::Clear => Err(Error),
-        }
-      }
+      InternetProtocolVersion6OptionType::RouterAlert => Self::parse_router_alert(opt),
       InternetProtocolVersion6OptionType::Rpl => {
         let Ok(length) = opt.data_len();
         let Ok(data) = opt.data();
@@ -362,6 +358,31 @@ impl<'a> InternetProtocolVersion6OptionRepresentation<'a> {
           data,
         })
       }
+    }
+  }
+
+  fn parse_router_alert<T>(
+    opt: &InternetProtocolVersion6Option<&'a T>,
+  ) -> Result<InternetProtocolVersion6OptionRepresentation<'a>>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let match_value = {
+      let Ok(data_len) = opt.data_len();
+      crate::explicit_answers::Flag::from(
+        data_len == InternetProtocolVersion6OptionRouterAlert::DATA_LEN,
+      )
+    };
+
+    match match_value {
+      crate::explicit_answers::Flag::Set => {
+        let Ok(data) = opt.data();
+        let Ok(raw) = NetworkEndian::read_u16(data);
+        Ok(InternetProtocolVersion6OptionRepresentation::RouterAlert(
+          InternetProtocolVersion6OptionRouterAlert::from(raw),
+        ))
+      }
+      crate::explicit_answers::Flag::Clear => Err(Error),
     }
   }
 

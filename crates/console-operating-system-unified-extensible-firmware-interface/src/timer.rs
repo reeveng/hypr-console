@@ -107,7 +107,24 @@ pub(super) struct SchedulingTimer(LocalController);
 
 #[cfg(any(feature = "native-task-scheduling", feature = "virtio-block-smoke"))]
 impl SchedulingTimer {
-  #[must_use]
+  #[cfg(feature = "virtio-block-smoke")]
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "this instruction window atomically enables interrupts and halts"
+    )
+  )]
+  pub(super) fn park(&self) -> Result<(), Never> {
+    // SAFETY: the caller holds IF clear and has armed the periodic deadline
+    // timer. The STI interrupt shadow covers HLT, so even an interrupt pending
+    // in the controller before this instruction wakes the CPU.
+    unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
+
+    Ok(())
+  }
+
+  #[must_use = "run on the local interrupt timer"]
   pub(super) fn start<Timer: InterruptTimer>() -> impl Effect<Self, TimerError, Timer> {
     Timer::start
   }
@@ -167,13 +184,13 @@ const TIMEOUT_CYCLES: u64 = 4_000_000_000;
 )]
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
-#[must_use]
+#[must_use = "run on the local interrupt timer"]
 pub(super) fn tick<Timer: InterruptTimer>() -> impl Effect<(), Never, Timer> {
   Timer::tick
 }
 
 #[cfg(feature = "virtio-block-smoke")]
-#[must_use]
+#[must_use = "run on the local interrupt timer"]
 pub(super) fn end_interrupt<Timer: InterruptTimer>() -> impl Effect<(), Never, Timer> {
   Timer::end_interrupt
 }
@@ -186,12 +203,12 @@ fn acknowledge_interrupt() -> Result<(), Never> {
 }
 
 #[cfg(feature = "virtio-block-smoke")]
-#[must_use]
+#[must_use = "run on the local interrupt timer"]
 pub(super) fn ticks<Timer: InterruptTimer>() -> impl Effect<u64, Never, Timer> {
   Timer::ticks
 }
 
-#[must_use]
+#[must_use = "run on the local interrupt timer"]
 pub(super) fn count<Timer: InterruptTimer>(
   wanted: u64,
 ) -> impl Effect<Counted, TimerError, Timer> {
@@ -252,7 +269,11 @@ fn wait(until: u64) -> Result<(), Never> {
     // SAFETY: RDTSC reads the same counter as above and does not access memory.
     let elapsed = unsafe { _rdtsc() }.wrapping_sub(started);
 
-    TICKS.load(Ordering::SeqCst) >= until || elapsed >= TIMEOUT_CYCLES
+    let ticks = TICKS.load(Ordering::SeqCst);
+    !matches!(
+      (ticks.cmp(&until), elapsed.cmp(&TIMEOUT_CYCLES)),
+      (core::cmp::Ordering::Less, core::cmp::Ordering::Less)
+    )
   });
 
   // SAFETY: masking interrupts touches no memory, and the rest of the boot runs as it did before the timer was tried.

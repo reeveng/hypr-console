@@ -71,6 +71,30 @@ fn moving_a_job_moves_it_and_nothing_else() -> Result<(), Failure> {
   let mut here = stage()?;
 
   here.trigger("l2", TriggerTravel(1.0))?;
+  let read = check_written_and_read(&mut here)?;
+  let Ok(()) = bound_by(&mut here, &read);
+
+  here.trigger("r2", TriggerTravel(1.0))?;
+  here.press("a")?;
+  let Ok(()) = here.settle(TURNS);
+  let Ok(screenshot_starts) = here.names();
+
+  assert!(
+    screenshot_starts.contains(&"console-screenshot".to_string()),
+    "moved onto r2 + a, the screenshot is taken there"
+  );
+  let Ok(sent) = here.check_sent(EventType::KEY, KeyCode::BTN_LEFT.0, 1);
+
+  assert_eq!(
+    sent,
+    Ready::NotYet,
+    "the chord that takes the picture does not also click"
+  );
+  check_trigger(&mut here)
+}
+
+#[cfg(test)]
+fn check_written_and_read(here: &mut Here) -> Result<Tasks, Failure> {
   here.press("right-paddle-bottom")?;
   let Ok(()) = here.settle(TURNS);
   let Ok(started) = here.names();
@@ -97,24 +121,11 @@ fn moving_a_job_moves_it_and_nothing_else() -> Result<(), Failure> {
   let Ok(moved) = every(&table_2);
   let Ok(()) = said.remove(&moved, "screenshot", &off);
   let read = written_and_read(&said)?;
-  let Ok(()) = bound_by(&mut here, &read);
+  Ok(read)
+}
 
-  here.trigger("r2", TriggerTravel(1.0))?;
-  here.press("a")?;
-  let Ok(()) = here.settle(TURNS);
-  let Ok(screenshot_starts) = here.names();
-
-  assert!(
-    screenshot_starts.contains(&"console-screenshot".to_string()),
-    "moved onto r2 + a, the screenshot is taken there"
-  );
-  let Ok(sent) = here.check_sent(EventType::KEY, KeyCode::BTN_LEFT.0, 1);
-
-  assert_eq!(
-    sent,
-    Ready::NotYet,
-    "the chord that takes the picture does not also click"
-  );
+#[cfg(test)]
+fn check_trigger(here: &mut Here) -> Result<(), Failure> {
   here.trigger("r2", TriggerTravel(0.0))?;
   let Ok(()) = here.fresh();
 
@@ -165,9 +176,7 @@ fn chorded(here: &mut Here) -> Result<Vec<String>, Failure> {
 
 #[test]
 fn the_move_holds_wherever_a_person_goes() -> Result<(), Failure> {
-  let mut here = stage()?;
-  let said = Tasks::read("[jobs]\nscreenshot = \"r2 + a\"\n")?;
-  let Ok(()) = bound_by(&mut here, &said);
+  let mut here = check_bound_by()?;
   let started = chorded(&mut here)?;
 
   assert!(
@@ -180,6 +189,14 @@ fn the_move_holds_wherever_a_person_goes() -> Result<(), Failure> {
   under_the_keyboard(&mut here)?;
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_bound_by() -> Result<Here, Failure> {
+  let mut here = stage()?;
+  let said = Tasks::read("[jobs]\nscreenshot = \"r2 + a\"\n")?;
+  let Ok(()) = bound_by(&mut here, &said);
+  Ok(here)
 }
 
 #[cfg(test)]
@@ -242,24 +259,7 @@ fn on_the_home_screen(here: &mut Here) -> Result<(), Failure> {
   assert_eq!(mode_2, Mode::Standing, "the word woke it");
   let Ok(()) = here.fresh();
 
-  here.press("a")?;
-  let Ok(()) = here.settle(TURNS);
-  let Ok(square_inputs) = here.pad_inputs();
-
-  assert!(
-    square_inputs.contains(&PadInput::Pressed),
-    "standing on a square, a is the square's"
-  );
-  let Ok(sent) = here.check_sent(EventType::KEY, KeyCode::BTN_LEFT.0, 1);
-
-  assert_eq!(
-    sent,
-    Ready::NotYet,
-    "standing on a square, a is not a click"
-  );
-  let Ok(()) = here.fresh();
-
-  let started = chorded(here)?;
+  let started = on_the_home_screen_started(here)?;
 
   assert!(
     started.contains(&SCREENSHOT.to_string()),
@@ -291,6 +291,29 @@ fn on_the_home_screen(here: &mut Here) -> Result<(), Failure> {
   let Ok(()) = here.fresh();
 
   Ok(())
+}
+
+#[cfg(test)]
+fn on_the_home_screen_started(here: &mut Here) -> Result<Vec<String>, Failure> {
+  here.press("a")?;
+  let Ok(()) = here.settle(TURNS);
+  let Ok(square_inputs) = here.pad_inputs();
+
+  assert!(
+    square_inputs.contains(&PadInput::Pressed),
+    "standing on a square, a is the square's"
+  );
+  let Ok(sent) = here.check_sent(EventType::KEY, KeyCode::BTN_LEFT.0, 1);
+
+  assert_eq!(
+    sent,
+    Ready::NotYet,
+    "standing on a square, a is not a click"
+  );
+  let Ok(()) = here.fresh();
+
+  let started = chorded(here)?;
+  Ok(started)
 }
 
 #[cfg(test)]
@@ -336,6 +359,11 @@ fn the_file_says_several_buttons_a_chord_or_nothing_at_all() -> Result<(), Failu
   here.trigger("l2", TriggerTravel(1.0))?;
   here.press("b")?;
   let Ok(()) = here.settle(TURNS);
+  check_chord_starts(&mut here)
+}
+
+#[cfg(test)]
+fn check_chord_starts(here: &mut Here) -> Result<(), Failure> {
   let Ok(chord_starts) = here.names();
 
   assert_eq!(

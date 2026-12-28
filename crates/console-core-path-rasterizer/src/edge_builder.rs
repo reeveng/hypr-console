@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 
 use console_core_geometry::Size;
@@ -36,10 +36,7 @@ impl ShiftedIntRect {
     let Ok(y) = rect.y();
     let Ok(width) = rect.width();
     let Ok(height) = rect.height();
-    let checked_scale = match u32::try_from(shift) {
-      Ok(bits) => 1u32.checked_shl(bits),
-      Err(_negative_shift) => None,
-    };
+    let Ok(checked_scale) = Self::prepare_checked_scale(shift);
     let scale = match checked_scale {
       Some(value) => value,
       None => return Ok(None),
@@ -60,6 +57,13 @@ impl ShiftedIntRect {
       shifted,
       original: *rect,
     }))
+  }
+
+  fn prepare_checked_scale(shift: i32) -> Result<Option<u32>, Never> {
+    Ok(match u32::try_from(shift) {
+      Ok(bits) => 1u32.checked_shl(bits),
+      Err(_negative_shift) => None,
+    })
   }
 
   pub fn shifted(&self) -> core::result::Result<&ScreenIntRect, console_core_never::Never> {
@@ -137,16 +141,18 @@ impl BasicEdgeBuilder {
         IsFiniteAnswer::Yes => {}
       }
 
-      let Ok(()) = match edge {
-        PathEdge::Line(start, end) => self.push_line(&[start, end]),
-        PathEdge::Quad(start, control, end) => self.push_quad(&[start, control, end]),
-        PathEdge::Cubic(start, first, second, end) => {
-          self.push_cubic(&[start, first, second, end])
-        }
-      };
+      let Ok(()) = self.build_edge(edge);
     }
 
     Ok(crate::BuildAnswer::Yes)
+  }
+
+  fn build_edge(&mut self, edge: PathEdge) -> Result<(), Never> {
+    match edge {
+      PathEdge::Line(start, end) => self.push_line(&[start, end]),
+      PathEdge::Quad(start, control, end) => self.push_quad(&[start, control, end]),
+      PathEdge::Cubic(start, first, second, end) => self.push_cubic(&[start, first, second, end]),
+    }
   }
 
   fn build_unclipped(&mut self, path: &Path) -> Result<(), Never> {
@@ -195,26 +201,11 @@ impl BasicEdgeBuilder {
     &mut self,
     points: &[Point; 2],
   ) -> core::result::Result<(), console_core_never::Never> {
-    let Ok(line_edge) = LineEdge::new(
-      match points {
-        &[_explicit_element, ..] => _explicit_element,
-      },
-      match points {
-        &[_, _explicit_element, ..] => _explicit_element,
-      },
-      self.clip_shift,
-    );
+    let Ok(line_edge) = self.push_line_edge(points);
 
     match line_edge {
       Some(edge) => {
-        let Ok(is_vertical) = edge.is_vertical();
-        let combine = match (is_vertical, self.edges.last_mut()) {
-          (crate::IsVerticalAnswer::Yes, Some(Edge::Line(last))) => {
-            let Ok(outcome) = combine_vertical(&edge, last);
-            outcome
-          }
-          _ => Combine::No,
-        };
+        let Ok(combine) = self.push_edge(&edge);
 
         match combine {
           Combine::Total => {
@@ -228,6 +219,29 @@ impl BasicEdgeBuilder {
     }
 
     Ok(())
+  }
+
+  fn push_line_edge(&mut self, points: &[Point; 2]) -> Result<Option<LineEdge>, Never> {
+    LineEdge::new(
+      match points {
+        &[_explicit_element, ..] => _explicit_element,
+      },
+      match points {
+        &[_, _explicit_element, ..] => _explicit_element,
+      },
+      self.clip_shift,
+    )
+  }
+
+  fn push_edge(&mut self, edge: &LineEdge) -> Result<Combine, Never> {
+    let Ok(is_vertical) = edge.is_vertical();
+    Ok(match (is_vertical, self.edges.last_mut()) {
+      (crate::IsVerticalAnswer::Yes, Some(Edge::Line(last))) => {
+        let Ok(outcome) = combine_vertical(edge, last);
+        outcome
+      }
+      _ => Combine::No,
+    })
   }
 
   fn push_quad(
@@ -273,22 +287,7 @@ fn combine_vertical(edge: &LineEdge, last: &mut LineEdge) -> Result<Combine, Nev
 
   match Equality::from(edge.winding == last.winding) {
     Equality::Equal => {
-      return Ok(
-        match (
-          edge.last_y.wrapping_add(1) == last.first_y,
-          edge.first_y == last.last_y.wrapping_add(1),
-        ) {
-          (true, _) => {
-            last.first_y = edge.first_y;
-            Combine::Partial
-          }
-          (false, true) => {
-            last.last_y = edge.last_y;
-            Combine::Partial
-          }
-          (false, false) => Combine::No,
-        },
-      );
+      return combine_vertical_edge(edge, last);
     }
     Equality::Unequal => {}
   }
@@ -314,6 +313,25 @@ fn combine_vertical(edge: &LineEdge, last: &mut LineEdge) -> Result<Combine, Nev
   }
 
   Ok(Combine::Partial)
+}
+
+fn combine_vertical_edge(edge: &LineEdge, last: &mut LineEdge) -> Result<Combine, Never> {
+  Ok(
+    match (
+      edge.last_y.wrapping_add(1) == last.first_y,
+      edge.first_y == last.last_y.wrapping_add(1),
+    ) {
+      (true, _) => {
+        last.first_y = edge.first_y;
+        Combine::Partial
+      }
+      (false, true) => {
+        last.last_y = edge.last_y;
+        Combine::Partial
+      }
+      (false, false) => Combine::No,
+    },
+  )
 }
 
 pub fn edge_iter(path: &Path) -> Result<PathEdgeIter<'_>, Never> {

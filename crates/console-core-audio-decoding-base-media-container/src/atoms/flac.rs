@@ -46,6 +46,15 @@ impl Atom for FlacAtom {
       }
     }
 
+    Self::read_block_header(reader, block_header)
+  }
+}
+
+impl FlacAtom {
+  fn read_block_header<B: ReadBytes>(
+    reader: &mut B,
+    block_header: MetadataBlockHeader,
+  ) -> Result<Self> {
     match u64::from(block_header.block_len) {
       StreamInfo::BLOCK_SIZE => {}
       _ => return decode_error("isomp4 (flac): invalid stream info block length"),

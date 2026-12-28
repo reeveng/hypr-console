@@ -28,13 +28,7 @@ pub(super) fn apply(
   field: ImageRef<'_>,
   destination: ImageRefMut<'_>,
 ) -> Result<(), Error> {
-  let size = source.dimensions()?;
-  let field_size = field.dimensions()?;
-  let destination_size = destination.dimensions()?;
-
-  (size == field_size && size == destination_size)
-    .then_some(())
-    .ok_or(Error::InvalidRegion)?;
+  let size = destination.shared_size(source, field)?;
 
   let Ok(horizontal) = map.x_channel_selector();
   let Ok(vertical) = map.y_channel_selector();
@@ -57,11 +51,17 @@ pub(super) fn apply(
       };
       let Ok(sample) = source.sample(position);
 
-      match sample {
-        Some(pixel) => *output = pixel,
-        None => {}
-      }
+      let Ok(()) = apply_sample(output, sample);
     }
+  }
+
+  Ok(())
+}
+
+fn apply_sample(output: &mut [u8; 4], sample: Option<[u8; 4]>) -> Result<(), Never> {
+  match sample {
+    Some(pixel) => *output = pixel,
+    None => {}
   }
 
   Ok(())

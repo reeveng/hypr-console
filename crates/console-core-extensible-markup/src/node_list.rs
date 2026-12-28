@@ -1,9 +1,9 @@
 //! The document root is held separately so every constructed tree has one.
 //! Remaining nodes keep their document order in a contiguous allocation.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{Error, NodeData, NodeId};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 

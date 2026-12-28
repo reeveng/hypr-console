@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -13,6 +13,7 @@ use console_core_number_conversion::{fitted, index};
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Picture, Row, Showing, Subject};
 
+use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::applets;
 use console_status_bar::arrangement::{Movement, Section, Widget};
 use console_status_bar::preferences::{
@@ -20,7 +21,6 @@ use console_status_bar::preferences::{
 };
 #[cfg(test)]
 use console_status_bar::settings::Indicator;
-use console_panel_user_interface::settings::SettingsTab;
 
 pub fn rows() -> Result<Vec<Row>, Never> {
   rows_with::<console_application_settings_controls::Linux>()
@@ -394,11 +394,13 @@ fn save<P: crate::StatusBar>(
   match P::update(at, change) {
     Ok(()) => showing.refresh(),
     Err(error) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        "Could not save status bar settings",
-        Some(&error.to_string()),
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          "Could not save status bar settings",
+          Some(&error.to_string()),
+        ),
+      );
     }
   }
 
@@ -466,19 +468,14 @@ mod tests {
     assert_eq!(applet.control, Some(Control::Switch(Switch::Off)));
     assert_eq!(applet.picture, Picture::Named(Icon::Applet));
 
-    assert!(
-      rows
-        .iter()
-        .all(|entry| entry.does.is_none() || matches!(entry.picture, Picture::Named(_)))
-    );
+    assert!(rows.iter().all(|entry| matches!(
+      (&entry.does, &entry.picture),
+      (None, _) | (_, Picture::Named(_))
+    )));
 
     for tab in SettingsTab::EVERY {
       let Ok(title) = tab.title();
-      let Ok(indicator) = tab.indicator();
-      let expected = match (tab, indicator) {
-        (SettingsTab::Battery, _) | (_, None) => Switch::Off,
-        (_, Some(_indicator)) => Switch::On,
-      };
+      let Ok(expected) = check_tab(tab);
       let setting = row(&title)?;
       assert_eq!(setting.control, Some(Control::Switch(expected)), "{tab:?}");
     }
@@ -498,11 +495,30 @@ mod tests {
 
     let display = row("Display")?;
 
+    check_display(&at, clock, applet, display)
+  }
+
+  #[cfg(test)]
+  fn check_tab(tab: SettingsTab) -> core::result::Result<Switch, Never> {
+    let Ok(indicator) = tab.indicator();
+    Ok(match (tab, indicator) {
+      (SettingsTab::Battery, _) | (_, None) => Switch::Off,
+      (_, Some(_indicator)) => Switch::On,
+    })
+  }
+
+  #[cfg(test)]
+  fn check_display(
+    at: &PathBuf,
+    clock: &Row,
+    applet: &Row,
+    display: &Row,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     for switch in [clock, applet, display] {
       choose(switch)?;
     }
 
-    let saved = Preferences::load(&at)?;
+    let saved = Preferences::load(at)?;
     assert_eq!(saved.placement, Placement::Bottom);
     assert_eq!(saved.visibility(Item::Clock), Ok(Visibility::Hidden));
     assert_eq!(saved.applet_visibility("example"), Ok(Visibility::Shown));
@@ -556,6 +572,43 @@ mod tests {
   #[test]
   fn thickness_battery_and_resource_controls_extend_a_saved_configuration()
   -> Result<(), Box<dyn std::error::Error>> {
+    let (folder, at) = prepare_folder()?;
+    let preferences = Preferences::load(&at)?;
+    assert_eq!(preferences.thickness, Thickness::Large);
+    assert_eq!(preferences.battery_display, BatteryDisplay::Percentage);
+    assert_eq!(
+      preferences.widget_visibility(&Widget::Resource(Resource::Processor)),
+      Ok(Visibility::Shown)
+    );
+    assert_eq!(
+      preferences.visibility(Item::Battery),
+      Ok(Visibility::Hidden)
+    );
+
+    let cpu_widget = Widget::Resource(Resource::Processor);
+    let clock = Widget::BuiltIn(Item::Clock);
+    let known = BTreeSet::from([cpu_widget.clone(), clock.clone()]);
+    Preferences::update(&at, |current| {
+      let Ok(()) = current.move_widget(&cpu_widget, Movement::To(Section::Center), &known);
+      let Ok(()) = current.move_widget(&cpu_widget, Movement::Earlier, &known);
+    })?;
+    let saved = Preferences::load(&at)?;
+    let Ok([start, center, end]) = saved.arrange([(clock, "Clock"), (cpu_widget, "CPU")]);
+    assert!(matches!((start.len(), end.len()), (0, 0)));
+    assert_eq!(center, ["CPU", "Clock"]);
+
+    let Ok(updated) = rows_at(&at, std::slice::from_ref(&folder), &[]);
+    assert!(
+      updated
+        .iter()
+        .any(|row| (row.says.as_str(), row.opens, row.aside.as_str()) == ("CPU", true, "Center"))
+    );
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_folder() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
     let (folder, at) = settings_fixture()?;
     let Ok(rows) = rows_at(&at, std::slice::from_ref(&folder), &[]);
     let picker = |title: &str| {
@@ -578,37 +631,6 @@ mod tests {
       .ok_or("missing CPU switch")?;
     assert_eq!(cpu.control, Some(Control::Switch(Switch::Off)));
     choose(cpu)?;
-    let preferences = Preferences::load(&at)?;
-    assert_eq!(preferences.thickness, Thickness::Large);
-    assert_eq!(preferences.battery_display, BatteryDisplay::Percentage);
-    assert_eq!(
-      preferences.widget_visibility(&Widget::Resource(Resource::Processor)),
-      Ok(Visibility::Shown)
-    );
-    assert_eq!(
-      preferences.visibility(Item::Battery),
-      Ok(Visibility::Hidden)
-    );
-
-    let cpu_widget = Widget::Resource(Resource::Processor);
-    let clock = Widget::BuiltIn(Item::Clock);
-    let known = BTreeSet::from([cpu_widget.clone(), clock.clone()]);
-    Preferences::update(&at, |current| {
-      let Ok(()) = current.move_widget(&cpu_widget, Movement::To(Section::Center), &known);
-      let Ok(()) = current.move_widget(&cpu_widget, Movement::Earlier, &known);
-    })?;
-    let saved = Preferences::load(&at)?;
-    let Ok([start, center, end]) = saved.arrange([(clock, "Clock"), (cpu_widget, "CPU")]);
-    assert!(start.is_empty() && end.is_empty());
-    assert_eq!(center, ["CPU", "Clock"]);
-
-    let Ok(updated) = rows_at(&at, std::slice::from_ref(&folder), &[]);
-    assert!(
-      updated
-        .iter()
-        .any(|row| row.says == "CPU" && row.opens && row.aside == "Center")
-    );
-
-    Ok(())
+    Ok((folder, at))
   }
 }

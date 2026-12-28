@@ -52,11 +52,11 @@
 //! kept and never showed, so a whole evening of timeouts read as bad Wi-Fi. The
 //! link is printed on its own line whenever ssh says one.
 
-use console_core_iteration::reject::*;
 use console_compositor::{Query, Request};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::{Program, shell};
 use console_core_internal_programs::InternalProgram;
+use console_core_iteration::reject::*;
 use console_core_number_conversion::fitted;
 use console_core_time::monotonic_time;
 
@@ -909,7 +909,9 @@ impl<'watch> Device<'watch> {
     let asked = format!("{call} {quoted} {} 2>&1", value.0);
     let Ok(said) = self.ssh(&asked);
 
-    said.find("Call failed").map_or(Ok(()), |_| failed(format!("{capability} was not sent: {}", said.trim())))
+    said.find("Call failed").map_or(Ok(()), |_| {
+      failed(format!("{capability} was not sent: {}", said.trim()))
+    })
   }
 
   pub fn tap(&mut self, _at: Point<i32>) -> CheckResult {
@@ -1415,7 +1417,9 @@ impl<'watch> Device<'watch> {
 
     let Ok(said) = self.chorded(&chord);
 
-    said.find("Call failed").map_or(Ok(()), |_| failed(format!("{chord:?} was not sent: {}", said.trim())))
+    said.find("Call failed").map_or(Ok(()), |_| {
+      failed(format!("{chord:?} was not sent: {}", said.trim()))
+    })
   }
 
   pub fn windows_here(&mut self) -> Result<i64, Never> {
@@ -2090,7 +2094,6 @@ fn calling(capabilities: &[String]) -> Result<Vec<String>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;

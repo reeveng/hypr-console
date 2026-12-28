@@ -19,6 +19,13 @@ impl<'a> Colr<'a> {
         return Ok(None);
       }
     };
+    Self::v0_base_glyph_with_glyph_id(records, glyph_id_3)
+  }
+
+  fn v0_base_glyph_with_glyph_id(
+    records: &[crate::tables::colr::BaseGlyph],
+    glyph_id_3: console_core_font_types::GlyphId16,
+  ) -> Result<Option<Range<u64>>, ReadError> {
     let record = match records.binary_search_by(|rec| {
       let Ok(rec_glyph_id) = rec.glyph_id();
 

@@ -280,7 +280,8 @@ fn every((under, ending): (&str, &str)) -> Result<Vec<PathBuf>, Failure> {
   Ok(
     carried
       .into_iter()
-      .reject(|(_, live)| !live.contains(under) || !live.ends_with(ending))
+      .reject(|(_, live)| !live.contains(under))
+      .reject(|(_, live)| !live.ends_with(ending))
       .map(|(path, _)| path)
       .collect(),
   )
@@ -440,7 +441,11 @@ fn the_keyboard_follows_nothing_because_it_takes_the_devices_itself() -> Result<
   let held = read("files/etc/systemd/user/console-input-keyboard.service")?;
   let ordered: Vec<&str> = held
     .lines()
-    .reject(|line| !line.starts_with("After=") && !line.starts_with("Requires="))
+    .reject(|line| {
+      !["After=", "Requires="]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+    })
     .collect();
 
   assert!(
@@ -503,8 +508,7 @@ fn files_in_the_users_home_are_installed_as_the_user() -> Result<(), Failure> {
 
 #[test]
 fn every_program_the_device_builds_is_one_this_repository_holds() -> Result<(), Failure> {
-  let held = read("desktop.conf")?;
-  let machines = read("machines.conf")?;
+  let (held, machines) = prepare_machines()?;
   let Ok(overlays) = console_manifest_engine::machines::of_every(&machines);
   let programs = programs()?;
   let made: BTreeSet<String> = programs.into_iter().collect();
@@ -521,6 +525,13 @@ fn every_program_the_device_builds_is_one_this_repository_holds() -> Result<(), 
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_machines() -> Result<(String, String), Failure> {
+  let held = read("desktop.conf")?;
+  let machines = read("machines.conf")?;
+  Ok((held, machines))
 }
 
 #[test]
@@ -592,6 +603,67 @@ fn assert_all_listed(listed: &BTreeSet<String>) -> Result<(), Failure> {
   }
 
   Ok(())
+}
+
+#[test]
+fn wifi_privacy_rotates_link_and_lease_identifiers_together() -> Result<(), Failure> {
+  use console_manifest_engine::manifest::{Manifest, Written};
+
+  let path = "/etc/NetworkManager/conf.d/60-console-wifi-privacy.conf";
+  let source = manifest()?;
+  let desktop = Manifest::read(&source)?;
+  let Ok(policy) = desktop.write_policy(path);
+  assert_eq!(policy, Written::Once);
+
+  let config = read(&format!("files{path}"))?;
+  let settings = prepare_settings(&config)?;
+
+  let device = "[device-console-wifi-privacy]";
+  assert_eq!(settings.get(&(device, "match-device")), Some(&"type:wifi"));
+  assert_eq!(
+    settings.get(&(device, "wifi.scan-rand-mac-address")),
+    Some(&"yes")
+  );
+
+  for (key, value) in [
+    ("match-device", "type:wifi"),
+    ("wifi.cloned-mac-address", "random"),
+    ("connection.stable-id", "${RANDOM}"),
+    ("ipv4.dhcp-client-id", "stable"),
+    ("ipv4.dhcp-send-hostname", "false"),
+    ("ipv6.dhcp-duid", "stable-uuid"),
+    ("ipv6.dhcp-iaid", "stable"),
+    ("ipv6.dhcp-send-hostname", "false"),
+    ("ipv6.addr-gen-mode", "stable-privacy"),
+    ("ipv6.ip6-privacy", "2"),
+  ] {
+    assert_eq!(
+      settings.get(&("[connection-console-wifi-privacy]", key)),
+      Some(&value),
+      "{key}"
+    );
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_settings(config: &str) -> Result<BTreeMap<(&str, &str), &str>, Failure> {
+  let mut section = "";
+  let mut settings = BTreeMap::new();
+
+  for line in config.lines().map(str::trim) {
+    match line.as_bytes().first() {
+      None | Some(b'#') => continue,
+      Some(b'[') => section = line,
+      Some(_) => {
+        let (key, value) = line.split_once('=').ok_or("missing Wi-Fi setting value")?;
+        settings.insert((section, key), value);
+      }
+    }
+  }
+
+  Ok(settings)
 }
 
 #[test]
@@ -670,6 +742,11 @@ fn every_program_a_unit_starts_is_carried() -> Result<(), Failure> {
   let held = manifest()?;
   let listed = carried_or_declared(&held)?;
 
+  check_listed(&listed)
+}
+
+#[cfg(test)]
+fn check_listed(listed: &BTreeSet<String>) -> Result<(), Failure> {
   let found = every(("/etc/systemd/user/", ""))?;
 
   for unit in found {
@@ -703,6 +780,11 @@ fn every_program_a_carried_script_reaches_for_is_carried() -> Result<(), Failure
 
   let found = every(("/usr/local/bin/", ""))?;
 
+  check_script_commands(&listed, found)
+}
+
+#[cfg(test)]
+fn check_script_commands(listed: &BTreeSet<String>, found: Vec<PathBuf>) -> Result<(), Failure> {
   for path in found {
     let said = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(&path),
@@ -735,7 +817,10 @@ fn reaches_for(said: &str) -> Result<BTreeSet<String>, Never> {
       .map(|rest| {
         let name: String = rest
           .chars()
-          .take_while(|letter| letter.is_alphanumeric() || *letter == '-' || *letter == '_')
+          .take_while(|letter| match letter {
+            '-' | '_' => true,
+            other => other.is_alphanumeric(),
+          })
           .collect();
 
         format!("/usr/local/bin/{name}")
@@ -759,7 +844,9 @@ fn every_shell_script_parses() -> Result<(), Failure> {
     let first = said.lines().next().map_or("", str::trim);
 
     match ScriptHeader::from(
-      first.starts_with("#!") && (first.contains("/sh") || first.contains("bash")),
+      first
+        .strip_prefix("#!")
+        .is_some_and(|shell| ["/sh", "bash"].iter().any(|name| shell.contains(name))),
     ) {
       ScriptHeader::Shell => {}
       ScriptHeader::Other => continue,
@@ -769,6 +856,11 @@ fn every_shell_script_parses() -> Result<(), Failure> {
   }
 
   let Ok(root) = root();
+  check_root(root)
+}
+
+#[cfg(test)]
+fn check_root(root: PathBuf) -> Result<(), Failure> {
   let scripts = written_in(&root.join("crates"), &["sh"])?;
 
   for path in scripts.into_iter().reject(|path| {
@@ -860,14 +952,16 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
       Ok(held) => held,
       Err(_not_text_this_can_read) => continue,
     };
-    let asking = held.lines().map(str::trim).reject(|line| {
-      line.starts_with('#') || !(line.contains("pkill") || line.contains("pgrep"))
-    });
+    let asking = held
+      .lines()
+      .map(str::trim)
+      .reject(|line| line.starts_with('#'))
+      .reject(|line| !["pkill", "pgrep"].iter().any(|name| line.contains(name)));
 
     'lines: for line in asking {
       let words: Vec<&str> = line.split_whitespace().collect();
 
-      match TestCommand::from(words.contains(&"-x") && !words.contains(&"-f")) {
+      match TestCommand::from((words.contains(&"-x"), words.contains(&"-f")) == (true, false)) {
         TestCommand::ExecutableProbe => {}
         TestCommand::Other => continue 'lines,
       }
@@ -907,7 +1001,7 @@ fn the_keyboard_the_desktop_asks_is_one_the_manifest_installs() -> Result<(), Fa
     .any(|name| installed == format!("/usr/local/bin/{name}"));
 
   assert!(
-    carried || made,
+    [carried, made].contains(&true),
     "the manifest neither carries nor builds {installed}, so the toggle asks a program \
          no one has"
   );
@@ -966,7 +1060,9 @@ fn waking_the_display_does_not_require_a_backlight() -> Result<(), Failure> {
   let (_, wake) = said
     .split_once("fn wake_if_undim<")
     .ok_or("display wake handler")?;
-  let wake_body = wake.split_once("\nfn ").map_or(wake, |(handler, _)| handler);
+  let wake_body = wake
+    .split_once("\nfn ")
+    .map_or(wake, |(handler, _)| handler);
   assert!(
     wake_body.contains("Brightness::Undim => panel_on(&mut services.compositor)"),
     "undim must send the wake command to the compositor"
@@ -1025,7 +1121,7 @@ fn keys_in(asked: &str) -> Result<Vec<String>, Never> {
       .map(|before| {
         before
           .trim_end()
-          .rsplit(|letter: char| !(letter.is_ascii_alphanumeric() || letter == '_'))
+          .rsplit(|letter: char| !matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'))
           .next()
           .map_or(String::new(), str::to_owned)
       })
@@ -1071,12 +1167,11 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
         None => continue 'dispatches,
       };
 
-      match Dispatch::from(
-        named
-          .chars()
-          .all(|letter| letter.is_ascii_lowercase() || letter == '.' || letter == '_')
-          && table.starts_with('{'),
-      ) {
+      let valid = named
+        .chars()
+        .all(|letter| matches!(letter, 'a'..='z' | '.' | '_'));
+
+      match Dispatch::from((valid, table.starts_with('{')) == (true, true)) {
         Dispatch::Table => {}
         Dispatch::Other => continue 'dispatches,
       }
@@ -1085,8 +1180,10 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
       let Ok(keys) = keys_in(asked);
 
       for key in keys {
-        let known = READ.contains(&key.as_str())
-          || (named == "send_key_state" && matches!(key.as_str(), "mods" | "key" | "state"));
+        let known = match (named, key.as_str()) {
+          ("send_key_state", "mods" | "key" | "state") => true,
+          (_, field) => READ.contains(&field),
+        };
 
         match LinterKey::from(known) {
           LinterKey::Known => {}
@@ -1116,34 +1213,53 @@ fn crate_manifests() -> Result<Vec<(String, PathBuf)>, Failure> {
   let mut holds = Vec::new();
 
   for (at, held) in crates {
-    let bins = match held.get("bin").and_then(toml::Value::as_array) {
-      Some(bins) => bins.clone(),
-      None => Vec::new(),
-    };
+    let Ok(bins) = crate_manifests_for_crates(&held);
 
     for one in bins {
-      let name = one.get("name").and_then(toml::Value::as_str);
-      let path = one.get("path").and_then(toml::Value::as_str);
-
-      match (name, path) {
-        (Some(name_2), Some(path_2)) => {
-          let source = reading::beneath(&at, path_2)?;
-
-          holds.push((name_2.to_owned(), source));
-        }
-        (Some(_) | None, None) | (None, Some(_)) => {}
-      }
+      crate_manifests_for_bins(&mut holds, &at, &one)?;
     }
   }
 
   Ok(holds)
 }
 
+fn crate_manifests_for_crates(
+  held: &toml::map::Map<String, toml::Value>,
+) -> Result<Vec<toml::Value>, Never> {
+  Ok(match held.get("bin").and_then(toml::Value::as_array) {
+    Some(bins) => bins.clone(),
+    None => Vec::new(),
+  })
+}
+
+fn crate_manifests_for_bins(
+  holds: &mut Vec<(String, PathBuf)>,
+  at: &Path,
+  one: &toml::Value,
+) -> Result<(), Failure> {
+  let name = one.get("name").and_then(toml::Value::as_str);
+  let path = one.get("path").and_then(toml::Value::as_str);
+
+  match (name, path) {
+    (Some(name_2), Some(path_2)) => {
+      let source = reading::beneath(at, path_2)?;
+
+      holds.push((name_2.to_owned(), source));
+    }
+    (Some(_) | None, None) | (None, Some(_)) => {}
+  }
+
+  Ok(())
+}
+
 fn identifier(from: &str) -> Result<String, Never> {
   Ok(
     from
       .chars()
-      .take_while(|one| one.is_alphanumeric() || *one == '_')
+      .take_while(|one| match one {
+        '_' => true,
+        other => other.is_alphanumeric(),
+      })
       .collect(),
   )
 }
@@ -1159,7 +1275,10 @@ fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
         let after_2 = after.strip_prefix("::")?;
         let Ok(module) = identifier(after_2);
 
-        (!module.is_empty() && !module.starts_with(char::is_uppercase))
+        module
+          .chars()
+          .next()
+          .is_some_and(|first| !first.is_uppercase())
           .then(|| (whole.replace('_', "-"), module))
       })
       .collect(),
@@ -1180,16 +1299,22 @@ fn reached_by(bin: &Path) -> Result<String, Failure> {
     let module_name = BuildName::parse(&module)?;
     let source = crates.join(crate_name).join("src").join(module_name);
 
-    for at in [source.with_extension("rs"), source.join("mod.rs")] {
-      match LocalFiles::run(console_core_atomic_writes::read(&at)) {
-        Ok(Stored::Text(text)) => held.push_str(&text),
-        Ok(Stored::Absent) => {}
-        Ok(Stored::Failed(why)) => return Err(Failure::from(why)),
-      }
-    }
+    reached_by_for_module(&mut held, &source)?;
   }
 
   Ok(held)
+}
+
+fn reached_by_for_module(held: &mut String, source: &Path) -> Result<(), Failure> {
+  for at in [source.with_extension("rs"), source.join("mod.rs")] {
+    match LocalFiles::run(console_core_atomic_writes::read(&at)) {
+      Ok(Stored::Text(text)) => held.push_str(&text),
+      Ok(Stored::Absent) => {}
+      Ok(Stored::Failed(why)) => return Err(Failure::from(why)),
+    }
+  }
+
+  Ok(())
 }
 
 const FORCES: [&str; 15] = [
@@ -1230,8 +1355,16 @@ fn read_for(unit: &Path) -> Result<Vec<PathBuf>, Failure> {
     Some(whose) => whose,
     None => return Ok(Vec::new()),
   };
+  let mut theirs = read_theirs(whose)?;
+
+  theirs.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
+
+  Ok(theirs)
+}
+
+fn read_theirs(whose: &str) -> Result<Vec<PathBuf>, Failure> {
   let every = every(("etc/systemd/user", ".conf"))?;
-  let mut theirs: Vec<PathBuf> = every
+  let theirs: Vec<PathBuf> = every
     .into_iter()
     .reject(|path| {
       let over = path
@@ -1239,15 +1372,14 @@ fn read_for(unit: &Path) -> Result<Vec<PathBuf>, Failure> {
         .and_then(Path::file_name)
         .and_then(std::ffi::OsStr::to_str);
 
-      !match over.and_then(|name| name.strip_suffix(".service.d")) {
-        Some(stem) => stem == whose || (stem.ends_with('-') && whose.starts_with(stem)),
-        None => false,
-      }
+      !over
+        .and_then(|name| name.strip_suffix(".service.d"))
+        .is_some_and(|stem| match stem.strip_suffix('-') {
+          Some(_prefix) => whose.starts_with(stem),
+          None => stem == whose,
+        })
     })
     .collect();
-
-  theirs.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
-
   Ok(theirs)
 }
 
@@ -1312,10 +1444,20 @@ fn crossing() -> Result<BTreeSet<String>, Failure> {
     "nothing in the tree crosses to Game Mode"
   );
 
+  let Ok(crosses) = extend_crossing_paths(&reached, &crossing);
+
+  Ok(crosses)
+}
+
+#[cfg(test)]
+fn extend_crossing_paths(
+  reached: &[(String, String)],
+  crossing: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, Never> {
   let mut crosses = crossing.clone();
 
-  for (name, near) in &reached {
-    for far in &crossing {
+  for (name, near) in reached {
+    for far in crossing {
       match Dependency::from(near.contains(far.as_str())) {
         Dependency::Present => {
           crosses.insert(name.clone());
@@ -1330,21 +1472,7 @@ fn crossing() -> Result<BTreeSet<String>, Failure> {
 
 #[test]
 fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), Failure> {
-  let switcher = read("crates/console-session-cachyos/src/lib.rs")?;
-
-  assert!(
-    switcher.contains("Program::Pkexec"),
-    "the switcher no longer becomes root, and what is below is only about the fact that it does"
-  );
-
-  let confining = read("files/etc/systemd/user/console-.service.d/confining.conf")?;
-
-  assert!(
-    confining.contains("NoNewPrivileges=yes"),
-    "nothing takes the setuid bit away any more, so nothing has to be given it back"
-  );
-
-  let crosses = crossing()?;
+  let crosses = prepare_crosses()?;
 
   let found = every(("etc/systemd/user", ".service"))?;
 
@@ -1363,9 +1491,7 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
       DependencyOverlap::Overlapping => {}
     }
 
-    let file_name = unit.file_name().ok_or("a unit name")?;
-    let named = file_name.to_str().ok_or("a unit name in UTF-8")?;
-    let standing = still_seccomp(&unit)?;
+    let (named, standing) = prepare_named(&unit)?;
 
     assert!(
       standing.is_empty(),
@@ -1379,6 +1505,34 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_crosses() -> Result<BTreeSet<String>, Failure> {
+  let switcher = read("crates/console-session-cachyos/src/lib.rs")?;
+
+  assert!(
+    switcher.contains("Program::Pkexec"),
+    "the switcher no longer becomes root, and what is below is only about the fact that it does"
+  );
+
+  let confining = read("files/etc/systemd/user/console-.service.d/confining.conf")?;
+
+  assert!(
+    confining.contains("NoNewPrivileges=yes"),
+    "nothing takes the setuid bit away any more, so nothing has to be given it back"
+  );
+
+  let crosses = crossing()?;
+  Ok(crosses)
+}
+
+#[cfg(test)]
+fn prepare_named(unit: &Path) -> Result<(&str, BTreeSet<String>), Failure> {
+  let file_name = unit.file_name().ok_or("a unit name")?;
+  let named = file_name.to_str().ok_or("a unit name in UTF-8")?;
+  let standing = still_seccomp(unit)?;
+  Ok((named, standing))
 }
 
 #[test]

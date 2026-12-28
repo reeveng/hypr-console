@@ -38,7 +38,10 @@ impl AudioKey {
 
   pub(super) fn parse(text: &str) -> Result<Option<Self>, Never> {
     Ok(
-      (text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+      text
+        .as_bytes()
+        .as_array::<64>()
+        .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
         .then(|| Self(text.to_ascii_lowercase())),
     )
   }

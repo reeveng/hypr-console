@@ -96,26 +96,36 @@ impl Elsewhere {
     for program in EVERY {
       let Ok(spelled) = program.name();
       let Ok(origin) = program.origin();
-      let Ok(words) = split(&spelled.replace('-', "_"));
-
-      for word in words {
-        let _ = named.insert(word, Name::AProgram);
-      }
-
-      match origin {
-        Origin::Package(package) => {
-          let Ok(words_2) = split(&package.replace('-', "_"));
-
-          for word in words_2 {
-            let _ = named.entry(word).or_insert(Name::APackage);
-          }
-        }
-        Origin::Arch => {}
-        Origin::Developing | Origin::Handheld | Origin::Optional => {}
-      }
+      let Ok(()) = Self::discover_for_program(&mut named, spelled, origin);
     }
 
     Ok(Elsewhere { named })
+  }
+
+  fn discover_for_program(
+    named: &mut BTreeMap<String, Name>,
+    spelled: &str,
+    origin: Origin,
+  ) -> Result<(), Never> {
+    let Ok(words) = split(&spelled.replace('-', "_"));
+
+    for word in words {
+      let _ = named.insert(word, Name::AProgram);
+    }
+
+    match origin {
+      Origin::Package(package) => {
+        let Ok(words_2) = split(&package.replace('-', "_"));
+
+        for word in words_2 {
+          let _ = named.entry(word).or_insert(Name::APackage);
+        }
+      }
+      Origin::Arch => {}
+      Origin::Developing | Origin::Handheld | Origin::Optional => {}
+    }
+
+    Ok(())
   }
 
   pub fn names(&self, word: &str) -> Result<Option<Name>, Never> {

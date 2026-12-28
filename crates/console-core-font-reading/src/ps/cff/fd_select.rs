@@ -41,25 +41,11 @@ impl FdSelect<'_> {
       Self::Format3(fds) => {
         let Ok(ranges) = fds.ranges();
         let Ok(gid) = glyph_id.to_u32();
-        let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
-          match ranges.binary_search_by(|range| {
-            let value_2 = &gid;
-
-            ({
-              let Ok(first_range) = range.first();
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u32>(first_range);
-              migrated_value
-            })
-            .cmp(value_2)
-          }) {
-            Ok(ix) => ix,
-            Err(ix) => ix.within_limits_subtract(1),
-          },
-        );
+        let Ok(ix) = Self::font_index_on_format(ranges, gid);
         Some({
-          let checked_value = ranges.get(match ::console_core_number_conversion::index(ix) {
-            ::core::result::Result::Ok(native_position) => native_position,
+          let checked_value = ranges.get({
+            let Ok(native_position) = ::console_core_number_conversion::index(ix);
+            native_position
           })?;
           let Ok(ranges_fd) = checked_value.fd();
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ranges_fd);
@@ -70,26 +56,55 @@ impl FdSelect<'_> {
       Self::Format4(fds) => {
         let Ok(ranges) = fds.ranges();
         let Ok(gid) = glyph_id.to_u32();
-        let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
-          match ranges.binary_search_by(|range| {
-            let value_3 = &gid;
-
-            let Ok(first_range) = range.first();
-
-            first_range.cmp(value_3)
-          }) {
-            Ok(ix) => ix,
-            Err(ix) => ix.within_limits_subtract(1),
-          },
-        );
-        let checked_value_2 = ranges.get(match ::console_core_number_conversion::index(ix) {
-          ::core::result::Result::Ok(native_position) => native_position,
+        let Ok(ix) = Self::font_index_for_format(ranges, gid);
+        let checked_value_2 = ranges.get({
+          let Ok(native_position) = ::console_core_number_conversion::index(ix);
+          native_position
         })?;
         let Ok(ranges_fd) = checked_value_2.fd();
 
         Some(ranges_fd)
       }
     }
+  }
+
+  fn font_index_on_format(
+    ranges: &[crate::ps::cff::v1::FdSelectRange3],
+    gid: u32,
+  ) -> Result<u64, console_core_never::Never> {
+    ::console_core_number_conversion::fixed_index(
+      match ranges.binary_search_by(|range| {
+        let value_2 = &gid;
+
+        ({
+          let Ok(first_range) = range.first();
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(first_range);
+          migrated_value
+        })
+        .cmp(value_2)
+      }) {
+        Ok(ix) => ix,
+        Err(ix) => ix.within_limits_subtract(1),
+      },
+    )
+  }
+
+  fn font_index_for_format(
+    ranges: &[crate::ps::cff::v1::FdSelectRange4],
+    gid: u32,
+  ) -> Result<u64, console_core_never::Never> {
+    ::console_core_number_conversion::fixed_index(
+      match ranges.binary_search_by(|range| {
+        let value_3 = &gid;
+
+        let Ok(first_range) = range.first();
+
+        first_range.cmp(value_3)
+      }) {
+        Ok(ix) => ix,
+        Err(ix) => ix.within_limits_subtract(1),
+      },
+    )
   }
 }
 
@@ -151,22 +166,7 @@ mod tests {
         let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
         buf.extend([0u8]);
 
-        let Ok(length) = console_core_number_conversion::index(glyph_count);
-        let mut fds = vec![0u8; length.min(65_535)];
-
-        for (range, font_index) in map {
-          for gid in range.clone() {
-            let slot = crate::test_support::fixture_value(
-              fds.get_mut(
-                match ::console_core_number_conversion::index::<::core::primitive::u16>(gid) {
-                  ::core::result::Result::Ok(converted_position) => converted_position,
-                },
-              ),
-              "FDSelect fixture glyph index",
-            )?;
-            *slot = *font_index;
-          }
-        }
+        let fds = make_fds(map, glyph_count)?;
 
         buf.extend(fds);
         buf
@@ -216,5 +216,29 @@ mod tests {
       };
       [format0, format3, format4]
     })
+  }
+
+  fn make_fds(
+    map: &[(Range<u16>, u8)],
+    glyph_count: u16,
+  ) -> Result<std::vec::Vec<u8>, crate::test_support::Failure> {
+    let Ok(length) = console_core_number_conversion::index(glyph_count);
+    let mut fds = vec![0u8; length.min(65_535)];
+
+    for (range, font_index) in map {
+      for gid in range.clone() {
+        let slot = crate::test_support::fixture_value(
+          fds.get_mut({
+            let Ok(converted_position) =
+              ::console_core_number_conversion::index::<::core::primitive::u16>(gid);
+            converted_position
+          }),
+          "FDSelect fixture glyph index",
+        )?;
+        *slot = *font_index;
+      }
+    }
+
+    Ok(fds)
   }
 }

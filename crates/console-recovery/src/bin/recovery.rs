@@ -82,8 +82,8 @@ impl Interpreter for Console {
     match self.listener.take() {
       Some(Listener { stop, worker }) => {
         drop(stop);
-        HostWorkers
-          .join(worker)
+        worker
+          .join()
           .map_err(|_failed| io::Error::other("the recovery input worker panicked"))
       }
       None => Ok(()),
@@ -164,11 +164,17 @@ impl Console {
     match self.said {
       Readiness::Ready => {}
       Readiness::NotYet => {
-        match console_readiness::LocalServiceManager::run(console_readiness::ready()) {
-          Ok(()) => self.said = Readiness::Ready,
-          Err(why) => eprintln!("recovery: cannot tell systemd the menu is up: {why}"),
-        }
+        let Ok(()) = self.show_not_yet();
       }
+    }
+
+    Ok(())
+  }
+
+  fn show_not_yet(&mut self) -> Result<(), Never> {
+    match console_readiness::LocalServiceManager::run(console_readiness::ready()) {
+      Ok(()) => self.said = Readiness::Ready,
+      Err(why) => eprintln!("recovery: cannot tell systemd the menu is up: {why}"),
     }
 
     Ok(())

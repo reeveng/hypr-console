@@ -96,7 +96,18 @@ impl console_core_font_metrics::outline::OutlinePen for Builder<'_> {
     let Ok(()) = append_path_command(self.path, format_args!("Q {cx0} {cy0} {x} {y} "));
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+  console_core_font_metrics::console_core_font_reading::font_curve_coordinates!(
+    curve_to_points,
+    f32,
+    Point
+  );
+
+  fn curve_to_points(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<f32>,
+    Point { x: cx1, y: cy1 }: Point<f32>,
+    Point { x, y }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(()) = self.add_point(Point { x: cx0, y: cy0 });
     let Ok(()) = self.add_point(Point { x: cx1, y: cy1 });
     let Ok(()) = self.add_point(Point { x, y });
@@ -104,6 +115,7 @@ impl console_core_font_metrics::outline::OutlinePen for Builder<'_> {
       self.path,
       format_args!("C {cx0} {cy0} {cx1} {cy1} {x} {y} "),
     );
+    Ok(())
   }
 
   fn close(&mut self) {
@@ -223,13 +235,21 @@ impl<'a> GlyphPainter<'a> {
       let Ok(color) = self.palette_index_to_color(stop.palette_index, PaintAlpha(stop.alpha));
       let opacity = f32::from(color.alpha) / 255.0;
 
-      self.svg.start_element("stop")?;
-      self.svg.write_attribute("offset", &stop.offset)?;
+      self.write_gradient_stop(stop)?;
       self.svg.write_color_attribute("stop-color", color)?;
       self.svg.write_attribute("stop-opacity", &opacity)?;
       self.svg.end_element()?;
     }
 
+    Ok(())
+  }
+
+  fn write_gradient_stop(
+    &mut self,
+    stop: &ColorStop,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
+    self.svg.start_element("stop")?;
+    self.svg.write_attribute("offset", &stop.offset)?;
     Ok(())
   }
 
@@ -261,37 +281,34 @@ impl<'a> GlyphPainter<'a> {
     };
     self.gradient_index = self.gradient_index.wrapping_add(1);
 
+    self.paint_geometry(geometry, &id)?;
+
+    self.transform_gradient(stops, extend, id)
+  }
+
+  fn paint_geometry(
+    &mut self,
+    geometry: GradientGeometry,
+    id: &str,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     match geometry {
       GradientGeometry::Linear { start, end } => {
-        self.svg.start_element("linearGradient")?;
-        self.svg.write_attribute("id", &id)?;
-
-        for (name, value) in [
-          ("x1", start.x),
-          ("y1", start.y),
-          ("x2", end.x),
-          ("y2", end.y),
-        ] {
-          self.svg.write_attribute(name, &value)?;
-        }
+        self.paint_linear(id, start, end)?;
       }
       GradientGeometry::Radial { start, end } => {
-        self.svg.start_element("radialGradient")?;
-        self.svg.write_attribute("id", &id)?;
-
-        for (name, value) in [
-          ("cx", end.center.x),
-          ("cy", end.center.y),
-          ("r", end.radius),
-          ("fr", start.radius),
-          ("fx", start.center.x),
-          ("fy", start.center.y),
-        ] {
-          self.svg.write_attribute(name, &value)?;
-        }
+        self.paint_radial(id, &start, &end)?;
       }
     }
 
+    Ok(())
+  }
+
+  fn transform_gradient(
+    &mut self,
+    stops: &[ColorStop],
+    extend: Extend,
+    id: String,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     let Ok(gradient_transform) = paint_transform(self.outline_transform, self.transform);
     self
       .svg
@@ -301,6 +318,57 @@ impl<'a> GlyphPainter<'a> {
       .svg
       .write_transform_attribute("gradientTransform", gradient_transform)?;
     self.write_gradient_stops(stops)?;
+    self.paint_end_element(id)
+  }
+
+  fn paint_linear(
+    &mut self,
+    id: &str,
+    start: Point<f32>,
+    end: Point<f32>,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
+    self.svg.start_element("linearGradient")?;
+    self.svg.write_attribute("id", id)?;
+
+    for (name, value) in [
+      ("x1", start.x),
+      ("y1", start.y),
+      ("x2", end.x),
+      ("y2", end.y),
+    ] {
+      self.svg.write_attribute(name, &value)?;
+    }
+
+    Ok(())
+  }
+
+  fn paint_radial(
+    &mut self,
+    id: &str,
+    start: &GradientCircle,
+    end: &GradientCircle,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
+    self.svg.start_element("radialGradient")?;
+    self.svg.write_attribute("id", id)?;
+
+    for (name, value) in [
+      ("cx", end.center.x),
+      ("cy", end.center.y),
+      ("r", end.radius),
+      ("fr", start.radius),
+      ("fx", start.center.x),
+      ("fy", start.center.y),
+    ] {
+      self.svg.write_attribute(name, &value)?;
+    }
+
+    Ok(())
+  }
+
+  fn paint_end_element(
+    &mut self,
+    id: String,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.svg.end_element()?;
     self.svg.start_element("path")?;
     self
@@ -455,6 +523,13 @@ impl GlyphPainter<'_> {
       .svg
       .write_transform_attribute("transform", self.outline_transform)?;
     self.svg.write_attribute("d", &path)?;
+    self.clip_with_path_end_element(id)
+  }
+
+  fn clip_with_path_end_element(
+    &mut self,
+    id: String,
+  ) -> Result<(), console_core_extensible_markup_writer::Error> {
     self.svg.end_element()?;
     self.svg.end_element()?;
     self.svg.start_element("g")?;

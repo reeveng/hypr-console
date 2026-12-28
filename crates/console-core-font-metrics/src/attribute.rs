@@ -46,7 +46,7 @@ impl Attributes {
       Err(_missing_os2_table) => {
         let Ok(explicit_value) = Self::new_step(font);
         explicit_value
-      },
+      }
     })
   }
 

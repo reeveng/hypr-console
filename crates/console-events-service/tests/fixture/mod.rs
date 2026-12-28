@@ -1,7 +1,7 @@
 //! A fake compositor and real relay in their own runtime directory.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -18,9 +18,9 @@ use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_events_client::ipc::{Client, Reply, Request, Trace, Workspace};
 use console_operating_system::{latch, unix_stream};
+use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
 use console_program_lifetime::{Detached, Effect, LocalChildren, let_go, threads};
 use console_waiting::{Outcome, Ready, Schedule, until};
-use console_operating_system_descriptors::{Readiness, WatchSource, Conditions, wait_sources};
 use serde_json::json;
 
 pub type Failure = Box<dyn std::error::Error>;
@@ -129,13 +129,7 @@ impl Fixture {
     let runtime = Runtime::named(name)?;
     let Ok(directory) = runtime.directory();
     let at = directory.join("hypr").join(SIGNATURE);
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&at),
-    )?;
-    let events = console_operating_system::unix_stream::LocalSocket::run(
-      console_operating_system::unix_stream::bind(at.join(".socket2.sock")),
-    )?;
-    events.set_nonblocking(true)?;
+    let events = Self::start_events(&at)?;
     let requests = at.join(".socket.sock");
     let query = console_operating_system::unix_stream::LocalSocket::run(
       console_operating_system::unix_stream::bind(&requests),
@@ -175,6 +169,17 @@ impl Fixture {
     })
   }
 
+  fn start_events(at: &PathBuf) -> Result<UnixListener, Failure> {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(at),
+    )?;
+    let events = console_operating_system::unix_stream::LocalSocket::run(
+      console_operating_system::unix_stream::bind(at.join(".socket2.sock")),
+    )?;
+    events.set_nonblocking(true)?;
+    Ok(events)
+  }
+
   pub fn source(&self) -> Result<UnixStream, Failure> {
     let mut watched = [WatchSource::from((&self.events, Conditions::READABLE))];
     let timeout = console_core_time::Duration::new(5, 0);
@@ -199,12 +204,7 @@ impl Fixture {
   }
 
   pub fn watch(&self) -> Result<(Client, UnixStream, u64), Failure> {
-    let mut watch =
-      console_events_client::ipc::LocalEvents::run(Client::at(&self.socket, Trace::Disabled))?;
-    let initial = console_events_client::ipc::Effect::run(
-      console_events_client::ipc::Client::call(Request::WatchWorkspace, TIMEOUT),
-      &mut watch,
-    )?;
+    let (mut watch, initial) = self.watch_initial()?;
     let upstream = self.source()?;
 
     match initial {
@@ -217,6 +217,16 @@ impl Fixture {
         Err(Failure::from("the fixture relay did not start stale"))
       }
     }
+  }
+
+  fn watch_initial(&self) -> Result<(Client, Reply), Failure> {
+    let mut watch =
+      console_events_client::ipc::LocalEvents::run(Client::at(&self.socket, Trace::Disabled))?;
+    let initial = console_events_client::ipc::Effect::run(
+      console_events_client::ipc::Client::call(Request::WatchWorkspace, TIMEOUT),
+      &mut watch,
+    )?;
+    Ok((watch, initial))
   }
 }
 

@@ -1,0 +1,48 @@
+[package]
+name = "console-operating-system-consoleos"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-operating-system-consoleos-background-job = { path = "../console-operating-system-consoleos-background-job" }
+console-operating-system-consoleos-battery = { path = "../console-operating-system-consoleos-battery" }
+console-operating-system-consoleos-calendar = { path = "../console-operating-system-consoleos-calendar" }
+console-operating-system-consoleos-camera = { path = "../console-operating-system-consoleos-camera" }
+console-operating-system-consoleos-compute = { path = "../console-operating-system-consoleos-compute" }
+console-operating-system-consoleos-descriptor-polling = { path = "../console-operating-system-consoleos-descriptor-polling" }
+console-operating-system-consoleos-display = { path = "../console-operating-system-consoleos-display" }
+console-operating-system-consoleos-document-handlers = { path = "../console-operating-system-consoleos-document-handlers" }
+console-operating-system-consoleos-events = { path = "../console-operating-system-consoleos-events" }
+console-operating-system-consoleos-file-watching = { path = "../console-operating-system-consoleos-file-watching" }
+console-operating-system-consoleos-files = { path = "../console-operating-system-consoleos-files" }
+console-operating-system-consoleos-hypertext-transfer = { path = "../console-operating-system-consoleos-hypertext-transfer" }
+console-operating-system-consoleos-input = { path = "../console-operating-system-consoleos-input" }
+console-operating-system-consoleos-interprocess-communication = { path = "../console-operating-system-consoleos-interprocess-communication" }
+console-operating-system-consoleos-login = { path = "../console-operating-system-consoleos-login" }
+console-operating-system-consoleos-mounts = { path = "../console-operating-system-consoleos-mounts" }
+console-operating-system-consoleos-notifications = { path = "../console-operating-system-consoleos-notifications" }
+console-operating-system-consoleos-pixel-buffers = { path = "../console-operating-system-consoleos-pixel-buffers" }
+console-operating-system-consoleos-process-groups = { path = "../console-operating-system-consoleos-process-groups" }
+console-operating-system-consoleos-process-supervision = { path = "../console-operating-system-consoleos-process-supervision" }
+console-operating-system-consoleos-processes = { path = "../console-operating-system-consoleos-processes" }
+console-operating-system-consoleos-processor-budget = { path = "../console-operating-system-consoleos-processor-budget" }
+console-operating-system-consoleos-program-runtime = { path = "../console-operating-system-consoleos-program-runtime" }
+console-operating-system-consoleos-real-time-communication = { path = "../console-operating-system-consoleos-real-time-communication" }
+console-operating-system-consoleos-resource-usage = { path = "../console-operating-system-consoleos-resource-usage" }
+console-operating-system-consoleos-screen-capture = { path = "../console-operating-system-consoleos-screen-capture" }
+console-operating-system-consoleos-timers = { path = "../console-operating-system-consoleos-timers" }
+console-operating-system-consoleos-wall-clock = { path = "../console-operating-system-consoleos-wall-clock" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-kernel = { path = "../console-kernel" }
+console-program-contract = { path = "../console-program-contract", default-features = false }
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-time.workspace = true
+console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
+console-operating-system-file-watching.workspace = true

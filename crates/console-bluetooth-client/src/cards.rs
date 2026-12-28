@@ -39,15 +39,7 @@ pub fn told(answer: &Answer) -> Result<Option<Notification>, Never> {
     ExitStatus::Failure(_) | ExitStatus::Interrupt => {}
   }
 
-  let Ok(read) = read(&answer.error_output);
-
-  let card = match read {
-    Some(card) => card,
-    None => Card {
-      summary: UNSAID.to_string(),
-      body: String::new(),
-    },
-  };
+  let Ok(card) = told_card(answer);
 
   let body = match card.body.len() {
     0 => None,
@@ -58,4 +50,16 @@ pub fn told(answer: &Answer) -> Result<Option<Notification>, Never> {
     summary: card.summary,
     body,
   }))
+}
+
+fn told_card(answer: &Answer) -> Result<Card, Never> {
+  let Ok(read) = read(&answer.error_output);
+
+  Ok(match read {
+    Some(card) => card,
+    None => Card {
+      summary: UNSAID.to_string(),
+      body: String::new(),
+    },
+  })
 }

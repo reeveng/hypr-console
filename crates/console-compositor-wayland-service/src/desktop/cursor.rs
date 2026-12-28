@@ -62,20 +62,46 @@ impl Desktop {
     surface: Option<&wl_surface::WlSurface>,
     hotspot: Point<i32>,
   ) -> Result<(), Rejected> {
-    let access = match &self.seat {
-      Some(seat) => {
-        let Ok(access) = seat.cursor_access(pointer, serial);
-        access
-      }
-      None => SelectionAccess::Denied,
-    };
+    let Ok(access) = self.set_access(pointer, serial);
 
     match access {
       SelectionAccess::Denied => return Ok(()),
       SelectionAccess::Granted => {}
     }
 
-    let cursor = match surface {
+    let cursor = self.set_surface(surface, hotspot)?;
+
+    match &mut self.seat {
+      Some(seat) => {
+        let Ok(()) = seat.update_cursor(cursor);
+        let Ok(()) = self.request_repaint();
+      }
+      ::core::option::Option::None => {}
+    }
+
+    Ok(())
+  }
+
+  fn set_access(
+    &mut self,
+    pointer: &wl_pointer::WlPointer,
+    serial: u32,
+  ) -> Result<SelectionAccess, Never> {
+    Ok(match &self.seat {
+      Some(seat) => {
+        let Ok(access) = seat.cursor_access(pointer, serial);
+        access
+      }
+      None => SelectionAccess::Denied,
+    })
+  }
+
+  fn set_surface(
+    &mut self,
+    surface: Option<&wl_surface::WlSurface>,
+    hotspot: Point<i32>,
+  ) -> Result<CursorSelection, Rejected> {
+    Ok(match surface {
       Some(surface_2) => {
         let id = surface_2.id();
         let slot = self.surface(id.clone())?;
@@ -93,17 +119,7 @@ impl Desktop {
         CursorSelection::Surface(id)
       }
       None => CursorSelection::Hidden,
-    };
-
-    match &mut self.seat {
-      Some(seat) => {
-        let Ok(()) = seat.update_cursor(cursor);
-        self.change = SceneChange::Visibility;
-      }
-      ::core::option::Option::None => {}
-    }
-
-    Ok(())
+    })
   }
 
   pub(super) fn cursor_moved(&mut self) -> Result<(), Never> {
@@ -119,7 +135,7 @@ impl Desktop {
         SceneChange::Pixels
       }
     };
-    self.change = self.change.max(change);
+    let Ok(()) = self.change.accumulate(change);
 
     Ok(())
   }
@@ -131,6 +147,14 @@ impl Desktop {
       None => return Ok(CursorImage::Hidden),
     };
 
+    self.cursor_image_on_lock_status(display, at_2)
+  }
+
+  fn cursor_image_on_lock_status(
+    &self,
+    display: Display,
+    at_2: Point<i32>,
+  ) -> Result<CursorImage<'_>, Never> {
     match self.lock_status() {
       Ok(LockStatus::Unlocked) => {}
       Ok(LockStatus::Locked) => {
@@ -173,6 +197,14 @@ impl Desktop {
       Some(CursorSelection::Hidden) => return Ok(CursorImage::Hidden),
       Some(CursorSelection::Default) | None => return Ok(CursorImage::Default(at)),
     };
+    self.cursor_image_surface_ref(at, id)
+  }
+
+  fn cursor_image_surface_ref(
+    &self,
+    at: Point<i32>,
+    id: &ObjectId,
+  ) -> Result<CursorImage<'_>, Never> {
     let Ok(surface) = self.surface_ref(id);
     let (slot, hotspot, frame) = match surface {
       Some(slot) => match (&slot.role, &slot.frame) {

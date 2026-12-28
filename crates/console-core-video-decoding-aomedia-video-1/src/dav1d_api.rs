@@ -145,7 +145,7 @@ pub unsafe extern "C" fn dav1d_get_frame_delay(
     let c_settings = unsafe { settings_ptr.as_ptr().read() };
     let rust_settings = c_settings.into_rust()?;
 
-    rav1d_get_frame_delay(&rust_settings, &HostWorkers)
+    rav1d_get_frame_delay(&rust_settings, &HostWorkers::default())
   })())
 }
 
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn dav1d_open(
     // SAFETY: The C settings record is initialized and owns no resources.
     let c_settings = unsafe { settings_ptr.as_ptr().read() };
     let rust_settings = c_settings.into_rust()?;
-    let (decoder, workers) = match rav1d_open(&rust_settings, &HostWorkers) {
+    let (decoder, workers) = match rav1d_open(&rust_settings, &HostWorkers::default()) {
       Ok(opened) => opened,
       Err(open_failure) => {
         // SAFETY: The caller supplies writable handle storage, which may be uninitialized.
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn dav1d_parse_sequence_header(
   Dav1dResult::from((|| {
     let output_slot = validate_input!(output.ok_or(EINVAL))?;
     let input_buffer = validate_input!(input.ok_or(EINVAL))?;
-    validate_input!((size > 0 && size <= MAX_C_BUFFER_BYTES, EINVAL))?;
+    validate_input!(((1..=MAX_C_BUFFER_BYTES).contains(&size), EINVAL))?;
     // SAFETY: The caller lends a readable packet of the checked size.
     let bytes = unsafe { slice::from_raw_parts(input_buffer.as_ptr(), size) };
     let header = rav1d_parse_sequence_header(bytes)?;
@@ -879,7 +879,7 @@ mod tests {
       max_frame_delay: 1,
       ..Rav1dSettings::default()
     };
-    let (decoder, workers) = rav1d_open(&settings, &HostWorkers)?;
+    let (decoder, workers) = rav1d_open(&settings, &HostWorkers::default())?;
     assert!(workers.is_empty());
     let stream = include_bytes!("../tests/crash_vectors/tile_threading_cdef_lpf_race.obu");
     let Ok(storage) = CBox::from_box(Box::<[u8]>::from(stream.as_slice()));

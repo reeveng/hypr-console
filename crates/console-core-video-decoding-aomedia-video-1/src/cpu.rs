@@ -272,7 +272,10 @@ pub(crate) enum SimdAvailability {
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 impl CpuFlags {
-  pub(crate) fn availability(self, required: Self) -> Result<SimdAvailability, console_core_never::Never> {
+  pub(crate) fn availability(
+    self,
+    required: Self,
+  ) -> Result<SimdAvailability, console_core_never::Never> {
     Ok(match required.difference(self).bits() {
       0 => SimdAvailability::Available,
       _ => SimdAvailability::Unavailable,

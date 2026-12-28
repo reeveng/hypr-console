@@ -127,15 +127,18 @@ impl Point {
   }
 
   pub fn is_zero(&self) -> core::result::Result<crate::IsZeroAnswer, console_core_never::Never> {
-    Ok(crate::IsZeroAnswer::from(
-      ::core::matches!(
+    Ok(
+      match crate::IsZeroAnswer::from(::core::matches!(
         ::core::primitive::f32::classify(self.x),
         ::core::num::FpCategory::Zero
-      ) && ::core::matches!(
-        ::core::primitive::f32::classify(self.y),
-        ::core::num::FpCategory::Zero
-      ),
-    ))
+      )) {
+        crate::IsZeroAnswer::Yes => crate::IsZeroAnswer::from(::core::matches!(
+          ::core::primitive::f32::classify(self.y),
+          ::core::num::FpCategory::Zero
+        )),
+        crate::IsZeroAnswer::No => crate::IsZeroAnswer::No,
+      },
+    )
   }
 
   pub fn is_finite(
@@ -168,12 +171,18 @@ impl Point {
     other: Point,
     CoordinateTolerance(tolerance): CoordinateTolerance,
   ) -> core::result::Result<crate::EqualsWithinToleranceAnswer, console_core_never::Never> {
-    Ok(crate::EqualsWithinToleranceAnswer::from(
-      (self.x - other.x).is_nearly_zero_within_tolerance(tolerance)
-        == crate::ScalarProximity::WithinTolerance
-        && (self.y - other.y).is_nearly_zero_within_tolerance(tolerance)
+    Ok(
+      match crate::EqualsWithinToleranceAnswer::from(
+        (self.x - other.x).is_nearly_zero_within_tolerance(tolerance)
           == crate::ScalarProximity::WithinTolerance,
-    ))
+      ) {
+        crate::EqualsWithinToleranceAnswer::Yes => crate::EqualsWithinToleranceAnswer::from(
+          (self.y - other.y).is_nearly_zero_within_tolerance(tolerance)
+            == crate::ScalarProximity::WithinTolerance,
+        ),
+        crate::EqualsWithinToleranceAnswer::No => crate::EqualsWithinToleranceAnswer::No,
+      },
+    )
   }
 
   pub fn normalize(
@@ -217,17 +226,27 @@ impl Point {
   pub(crate) fn can_normalize(
     &self,
   ) -> core::result::Result<crate::CanNormalizeAnswer, console_core_never::Never> {
-    Ok(crate::CanNormalizeAnswer::from(
-      self.x.is_finite()
-        && self.y.is_finite()
-        && (!::core::matches!(
-          ::core::primitive::f32::classify(self.x),
-          ::core::num::FpCategory::Zero
-        ) || !::core::matches!(
-          ::core::primitive::f32::classify(self.y),
-          ::core::num::FpCategory::Zero
-        )),
-    ))
+    Ok(
+      match crate::CanNormalizeAnswer::from(
+        [&self.x, &self.y]
+          .into_iter()
+          .all(|coordinate| coordinate.is_finite()),
+      ) {
+        crate::CanNormalizeAnswer::Yes => {
+          match crate::CanNormalizeAnswer::from(!::core::matches!(
+            ::core::primitive::f32::classify(self.x),
+            ::core::num::FpCategory::Zero
+          )) {
+            crate::CanNormalizeAnswer::Yes => crate::CanNormalizeAnswer::Yes,
+            crate::CanNormalizeAnswer::No => crate::CanNormalizeAnswer::from(!::core::matches!(
+              ::core::primitive::f32::classify(self.y),
+              ::core::num::FpCategory::Zero
+            )),
+          }
+        }
+        crate::CanNormalizeAnswer::No => crate::CanNormalizeAnswer::No,
+      },
+    )
   }
 
   pub fn length(&self) -> core::result::Result<f32, console_core_never::Never> {

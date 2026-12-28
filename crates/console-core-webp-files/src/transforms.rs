@@ -20,11 +20,11 @@
 //! most sixteen, four or two colours; an index past the end of the palette is
 //! transparent black.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-#[cfg(not(any(feature = "std", test)))]
-use alloc::vec::Vec;
 
 use core::cmp::Ordering;
 
@@ -325,8 +325,11 @@ fn half_gradient(around: (u32, u32)) -> Result<u32, Never> {
     .zip(corner.to_be_bytes())
   {
     let middle_3 = i32::from(middle_2);
-    let guess =
-      middle_3.within_limits_add(middle_3.within_limits_subtract(i32::from(corner_2)).wrapping_div(2));
+    let guess = middle_3.within_limits_add(
+      middle_3
+        .within_limits_subtract(i32::from(corner_2))
+        .wrapping_div(2),
+    );
     let Ok(bounded) = fitted::<i32, u8>(guess);
 
     *channel = bounded;
@@ -398,10 +401,7 @@ fn unpacked(mut pixels: Vec<u32>, palette: &Palette) -> Result<Vec<u32>, WebpErr
   let colour = |at: u32| -> u32 {
     let Ok(at_2) = index(at);
 
-    match palette.colours.get(at_2) {
-      Some(colour) => *colour,
-      None => 0,
-    }
+    palette.colours.get(at_2).map_or(0, |colour| *colour)
   };
 
   match palette.bits {
@@ -418,14 +418,17 @@ fn unpacked(mut pixels: Vec<u32>, palette: &Palette) -> Result<Vec<u32>, WebpErr
       let mask = 1u32.wrapping_shl(each).wrapping_sub(1);
       let Ok(width) = index(palette.size.width);
       let Ok(packed) = index(palette.size.width.div_ceil(per));
-      let area = u64::from(palette.size.width).within_limits_multiply(u64::from(palette.size.height));
+      let area =
+        u64::from(palette.size.width).within_limits_multiply(u64::from(palette.size.height));
       let mut unpacked = crate::reserved(area)?;
 
       for row in pixels.chunks_exact(packed.max(1)) {
         let indices = row.iter().flat_map(|argb| {
           let indices = argb.wrapping_shr(8) & 0xFF;
 
-          (0..per).map(move |slot| colour(indices.wrapping_shr(slot.within_limits_multiply(each)) & mask))
+          (0..per).map(move |slot| {
+            colour(indices.wrapping_shr(slot.within_limits_multiply(each)) & mask)
+          })
         });
 
         unpacked.extend(indices.take(width));

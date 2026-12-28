@@ -1,15 +1,29 @@
-import * as Option from "effect/Option"
+import { match } from "effect/Boolean";
+import { constVoid, flow, type FunctionN } from "effect/Function";
+import { getOrUndefined, none } from "effect/Option";
+import { singleton } from "effect/Record";
 
-export const when = (condition: boolean): Option.Option<void> =>
-  condition ? Option.some(undefined) : Option.none()
+/** Adapt a positional callback from an external API to a named argument. */
+export function withInput<Key extends string, Input, Output>({
+  key,
+  run,
+}: {
+  key: Key;
+  run: ({ ...fields }: Record<Key, Input>) => Output;
+}): FunctionN<[Input], Output> {
+  const receiver = getOrUndefined(none<unknown>());
 
-export const rejectSome = <A>(discard: (item: A) => boolean) =>
-  Option.flatMap((item: A) => discard(item) ? Option.none() : Option.some(item))
+  return flow((singleton<Key, Input>).bind(receiver, key), run);
+}
 
-export function reject<A>(items: readonly A[], discard: (item: A) => boolean): A[] {
-  const kept: A[] = []
-  for (const item of items) {
-    if (!discard(item)) kept.push(item)
-  }
-  return kept
+function raise(this: { message: string }): never {
+  throw new Error(this.message);
+}
+
+export function ensure({ condition, message }: { condition: boolean; message: string }) {
+  match(condition, { onFalse: raise.bind({ message }), onTrue: constVoid });
+}
+
+export function perform({ condition, run }: { condition: boolean; run: () => unknown }) {
+  match(condition, { onFalse: constVoid, onTrue: run });
 }

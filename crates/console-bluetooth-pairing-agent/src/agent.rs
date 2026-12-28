@@ -101,10 +101,7 @@ fn already(went: Result<(), Error>, there: ErrorKind) -> Result<Went, Never> {
     Err(error) => error,
   };
 
-  let arrived = match &error {
-    Error::Bluez { kind, .. } => Equality::from(*kind == there),
-    Error::Bus { .. } => Equality::Unequal,
-  };
+  let Ok(arrived) = already_arrived(there, &error);
 
   match arrived {
     Equality::Equal => Ok(Went::Succeeded),
@@ -114,6 +111,13 @@ fn already(went: Result<(), Error>, there: ErrorKind) -> Result<Went, Never> {
       Ok(Went::Failed(reason))
     }
   }
+}
+
+fn already_arrived(there: ErrorKind, error: &Error) -> Result<Equality, Never> {
+  Ok(match error {
+    Error::Bluez { kind, .. } => Equality::from(*kind == there),
+    Error::Bus { .. } => Equality::Unequal,
+  })
 }
 
 pub fn paired(went: Result<(), Error>) -> Result<Went, Never> {
@@ -162,9 +166,9 @@ pub fn pin_answer(device: &Device, pins: &Pins) -> Result<PinAnswer, Never> {
 
 #[cfg(test)]
 mod tests {
+  use super::*;
   use console_bluetooth_client::agent::{PinEntry, pin_entry};
   use console_bluetooth_client::device::PairingMethod;
-  use super::*;
 
   const INTRODUCED: Address = Address([0xE0, 0xC1, 0x02, 0x00, 0xB0, 0xC3]);
 

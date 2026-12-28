@@ -138,17 +138,26 @@ pub struct Parent {
   pub channel: HandleValue,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SiteIsolationError {
-  Kernel(HandleError),
-  TabNotFound,
-  SiteNotFound,
-  PermissionNotFound,
-  SandboxDiffers,
-  AlreadyLent,
-  NotLent,
-  UnexpectedMessage,
-  NoResources,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum SiteIsolationError {
+    Kernel(fault: HandleError) => "the kernel refused: {fault}",
+    TabNotFound => "there is no such tab",
+    SiteNotFound => "no tab is open on that site",
+    PermissionNotFound => "the browser was never lent that permission",
+    SandboxDiffers => "the site already has a sandbox, and it is not the one asked for",
+    AlreadyLent => "the site has already been lent that permission",
+    NotLent => "the site was not lent that permission",
+    UnexpectedMessage => "the message did not carry the one handle it was read for",
+    NoResources => "the browser has run out of numbers for tabs",
+  }
+  fn format_site_isolation_error;
+}
+
+impl fmt::Display for SiteIsolationError {
+  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    format_site_isolation_error(self, output)
+  }
 }
 
 enum SandboxMatch {
@@ -233,9 +242,7 @@ impl Browser {
     opening: Opening<'_>,
     job: HandleValue,
   ) -> Result<(Browser, Parent), SiteIsolationError> {
-    kernel.set_policy(opening.by, job, opening.denied)?;
-
-    let created = kernel.create_process(opening.by, job)?;
+    let created = Self::start_created(kernel, opening, job)?;
     let parent = Parent {
       job,
       process: created.process,
@@ -253,6 +260,17 @@ impl Browser {
     }
   }
 
+  fn start_created(
+    kernel: &mut Kernel,
+    opening: Opening<'_>,
+    job: HandleValue,
+  ) -> Result<CreatedProcess, SiteIsolationError> {
+    kernel.set_policy(opening.by, job, opening.denied)?;
+
+    let created = kernel.create_process(opening.by, job)?;
+    Ok(created)
+  }
+
   fn born(
     kernel: &mut Kernel,
     by: ProcessId,
@@ -266,6 +284,16 @@ impl Browser {
       None => return Err(SiteIsolationError::UnexpectedMessage),
     };
 
+    Self::born_from_rights(kernel, by, parent)?;
+
+    Self::born_with_bootstrap(kernel, process, bootstrap)
+  }
+
+  fn born_from_rights(
+    kernel: &mut Kernel,
+    by: ProcessId,
+    parent: Parent,
+  ) -> Result<(), SiteIsolationError> {
     let Ok(managing) = Rights::from_rights(&[Right::ManageJob, Right::Transfer]);
     let lent = kernel.duplicate(by, parent.job, managing)?;
 
@@ -278,6 +306,14 @@ impl Browser {
       }
     }
 
+    Ok(())
+  }
+
+  fn born_with_bootstrap(
+    kernel: &mut Kernel,
+    process: ProcessId,
+    bootstrap: HandleValue,
+  ) -> Result<Browser, SiteIsolationError> {
     let message = kernel.read(process, bootstrap)?;
 
     match message.handles.as_slice() {
@@ -328,11 +364,27 @@ impl Browser {
   ) -> Result<Tab, SiteIsolationError> {
     let tab = Tab(self.next_tab);
 
-    let next = match self.next_tab.checked_add(1) {
-      Some(next) => next,
-      None => return Err(SiteIsolationError::NoResources),
-    };
+    let next = self
+      .next_tab
+      .checked_add(1)
+      .ok_or(SiteIsolationError::NoResources)?;
 
+    self.open_sites(kernel, site, sandbox, tab)?;
+
+    self.next_tab = next;
+
+    let _fresh = self.tabs.insert(tab, site.clone());
+
+    Ok(tab)
+  }
+
+  fn open_sites(
+    &mut self,
+    kernel: &mut Kernel,
+    site: &Site,
+    sandbox: Sandbox,
+    tab: Tab,
+  ) -> Result<(), SiteIsolationError> {
     match self.sites.get_mut(site) {
       Some(isolated) => match SandboxMatch::from(isolated.sandbox == sandbox) {
         SandboxMatch::Same => {
@@ -347,11 +399,7 @@ impl Browser {
       }
     }
 
-    self.next_tab = next;
-
-    let _fresh = self.tabs.insert(tab, site.clone());
-
-    Ok(tab)
+    Ok(())
   }
 
   fn isolate(
@@ -376,13 +424,20 @@ impl Browser {
         tabs: BTreeSet::new(),
         lent: BTreeMap::new(),
       }),
-      Err(fault) => {
-        kernel.kill(by, job)?;
-        kernel.close(by, job)?;
-
-        Err(SiteIsolationError::Kernel(fault))
-      }
+      Err(fault) => Self::isolate_for_fault(kernel, by, job, fault),
     }
+  }
+
+  fn isolate_for_fault(
+    kernel: &mut Kernel,
+    by: ProcessId,
+    job: HandleValue,
+    fault: HandleError,
+  ) -> Result<Isolated, SiteIsolationError> {
+    kernel.kill(by, job)?;
+    kernel.close(by, job)?;
+
+    Err(SiteIsolationError::Kernel(fault))
   }
 
   pub fn close_tab(&mut self, kernel: &mut Kernel, tab: Tab) -> Result<(), SiteIsolationError> {
@@ -391,17 +446,26 @@ impl Browser {
       None => return Err(SiteIsolationError::TabNotFound),
     };
 
-    let isolated = match self.sites.get_mut(&site) {
-      Some(isolated) => isolated,
-      None => return Err(SiteIsolationError::SiteNotFound),
-    };
+    self.close_tab_with_site(kernel, tab, &site)
+  }
+
+  fn close_tab_with_site(
+    &mut self,
+    kernel: &mut Kernel,
+    tab: Tab,
+    site: &Site,
+  ) -> Result<(), SiteIsolationError> {
+    let isolated = self
+      .sites
+      .get_mut(site)
+      .ok_or(SiteIsolationError::SiteNotFound)?;
 
     let _open = isolated.tabs.remove(&tab);
 
     match SiteTabs::from(isolated.tabs.is_empty()) {
       SiteTabs::Empty => match Browser::end(kernel, self.process, isolated) {
         Ok(()) => {
-          let _ended = self.sites.remove(&site);
+          let _ended = self.sites.remove(site);
         }
         Err(fault) => {
           let _still_open = isolated.tabs.insert(tab);
@@ -504,10 +568,10 @@ impl Browser {
       None => return Err(SiteIsolationError::PermissionNotFound),
     };
 
-    let isolated = match self.sites.get_mut(site) {
-      Some(isolated) => isolated,
-      None => return Err(SiteIsolationError::SiteNotFound),
-    };
+    let isolated = self
+      .sites
+      .get_mut(site)
+      .ok_or(SiteIsolationError::SiteNotFound)?;
 
     let vacant = match isolated.lent.entry(permission.clone()) {
       Entry::Occupied(_) => return Err(SiteIsolationError::AlreadyLent),
@@ -533,13 +597,20 @@ impl Browser {
 
         Ok(())
       }
-      Err(fault) => {
-        kernel.revoke(self.process, kept)?;
-        kernel.close(self.process, kept)?;
-
-        Err(SiteIsolationError::Kernel(fault))
-      }
+      Err(fault) => self.lend_for_fault(kernel, kept, fault),
     }
+  }
+
+  fn lend_for_fault(
+    &mut self,
+    kernel: &mut Kernel,
+    kept: HandleValue,
+    fault: HandleError,
+  ) -> Result<(), SiteIsolationError> {
+    kernel.revoke(self.process, kept)?;
+    kernel.close(self.process, kept)?;
+
+    Err(SiteIsolationError::Kernel(fault))
   }
 
   pub fn withdraw(
@@ -623,31 +694,5 @@ impl Browser {
 impl From<HandleError> for SiteIsolationError {
   fn from(fault: HandleError) -> SiteIsolationError {
     SiteIsolationError::Kernel(fault)
-  }
-}
-
-impl fmt::Display for SiteIsolationError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      SiteIsolationError::Kernel(fault) => write!(to, "the kernel refused: {fault}"),
-      SiteIsolationError::TabNotFound => to.write_str("there is no such tab"),
-      SiteIsolationError::SiteNotFound => to.write_str("no tab is open on that site"),
-      SiteIsolationError::PermissionNotFound => {
-        to.write_str("the browser was never lent that permission")
-      }
-      SiteIsolationError::SandboxDiffers => {
-        to.write_str("the site already has a sandbox, and it is not the one asked for")
-      }
-      SiteIsolationError::AlreadyLent => {
-        to.write_str("the site has already been lent that permission")
-      }
-      SiteIsolationError::NotLent => to.write_str("the site was not lent that permission"),
-      SiteIsolationError::UnexpectedMessage => {
-        to.write_str("the message did not carry the one handle it was read for")
-      }
-      SiteIsolationError::NoResources => {
-        to.write_str("the browser has run out of numbers for tabs")
-      }
-    }
   }
 }

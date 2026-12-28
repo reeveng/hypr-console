@@ -119,8 +119,8 @@
 //! does, and how much longer. `over` is that question, and the answer goes on
 //! the line beside the check's own name.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_time::{Duration, DurationArithmetic};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;

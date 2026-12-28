@@ -279,10 +279,10 @@ fn bordered<const SIDE: usize>(
 
       *corner = match column {
         0 => LEFT_OF_THE_PICTURE,
-        _ => match left.checked_sub(1).and_then(|at_2| above_line.get(at_2)) {
-          Some(pixel) => *pixel,
-          None => LEFT_OF_THE_PICTURE,
-        },
+        _ => left
+          .checked_sub(1)
+          .and_then(|at_2| above_line.get(at_2))
+          .map_or(LEFT_OF_THE_PICTURE, |pixel| *pixel),
       };
 
       let (row_above, past) = inside.split_at_mut(SIDE.min(inside.len()));
@@ -295,10 +295,7 @@ fn bordered<const SIDE: usize>(
         (_, _) => {}
       }
 
-      let last = match row_above.last() {
-        Some(last) => *last,
-        None => ABOVE_THE_PICTURE,
-      };
+      let Ok(last) = bordered_row_above(row_above);
 
       let right = match column.within_limits_add(1).cmp(&columns) {
         Ordering::Less => match above_line
@@ -311,10 +308,7 @@ fn bordered<const SIDE: usize>(
         Ordering::Equal | Ordering::Greater => [last; 4],
       };
 
-      match past.first_chunk_mut::<4>() {
-        Some(into) => *into = right,
-        None => {}
-      }
+      let Ok(()) = bordered_first_chunk_mut(past, right);
     }
   }
 
@@ -323,14 +317,30 @@ fn bordered<const SIDE: usize>(
       Some(edge) => {
         *edge = match column {
           0 => LEFT_OF_THE_PICTURE,
-          _ => match left.checked_sub(1).and_then(|at_3| plane_row.get(at_3)) {
-            Some(pixel) => *pixel,
-            None => LEFT_OF_THE_PICTURE,
-          },
+          _ => left
+            .checked_sub(1)
+            .and_then(|at_3| plane_row.get(at_3))
+            .map_or(LEFT_OF_THE_PICTURE, |pixel| *pixel),
         };
       }
       None => {}
     }
+  }
+
+  Ok(())
+}
+
+fn bordered_row_above(row_above: &mut [u8]) -> Result<u8, Never> {
+  Ok(match row_above.last() {
+    Some(last) => *last,
+    None => ABOVE_THE_PICTURE,
+  })
+}
+
+fn bordered_first_chunk_mut(past: &mut [u8], right: [u8; 4]) -> Result<(), Never> {
+  match past.first_chunk_mut::<4>() {
+    Some(into) => *into = right,
+    None => {}
   }
 
   Ok(())

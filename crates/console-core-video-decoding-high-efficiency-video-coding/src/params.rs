@@ -1,14 +1,14 @@
 //! Parameter sets: VPS (7.3.2.1), SPS (7.3.2.2), PPS (7.3.2.3), profile/tier/level, scaling lists
 //! (7.3.4), short-term reference picture sets (7.3.7) and VUI (E.2.1).
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::error::{Error, Result, ensure, invalid, unsupported};
 use crate::places::{read, write};
 use crate::spec_tables::{DEFAULT_SCALING_INTER, DEFAULT_SCALING_INTRA};
 use crate::tables::scan_diag;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Bit;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use console_core_video_decoding_bitstream::BitReader;
@@ -803,7 +803,9 @@ fn parse_absolute_rps(r: &mut BitReader) -> Result<StRps> {
   let negative = r.read_ue()?;
   let positive = r.read_ue()?;
   ensure(
-    negative <= 16 && positive <= 16 && negative.wrapping_add(positive) <= 16,
+    negative
+      .checked_add(positive)
+      .is_some_and(|count| count <= 16),
     || "too many pictures in RPS",
   )?;
   let s0 = read_rps_deltas(r, negative, RpsDirection::Negative)?;
@@ -1011,10 +1013,9 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
   };
   let width = r.read_ue()?;
   let height = r.read_ue()?;
-  ensure(
-    width > 0 && height > 0 && width <= 16888 && height <= 16888,
-    || format!("picture size {width}x{height} out of range"),
-  )?;
+  ensure(matches!((width, height), (1..=16888, 1..=16888)), || {
+    format!("picture size {width}x{height} out of range")
+  })?;
   let conformance_window = r.read_flag()?;
   let conf_win = match conformance_window {
     Bit::One => {
@@ -1033,7 +1034,7 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
   let r_ue = r.read_ue()?;
   let bit_depth_chroma = u32::wrapping_add(r_ue, 8);
   ensure(
-    bit_depth_luma <= 16 && bit_depth_chroma <= 16,
+    bit_depth_luma.max(bit_depth_chroma) <= 16,
     || "bit depth out of range",
   )?;
   let checked_value = r.read_ue()?;
@@ -1094,7 +1095,7 @@ fn read_sps_coding(r: &mut BitReader, format: &SpsFormat) -> Result<SpsCoding> {
   }
 
   ensure(
-    dpb <= 16 && reorder <= 16,
+    dpb.max(reorder) <= 16,
     || "sps_max_dec_pic_buffering out of range",
   )?;
   let checked_value_2 = r.read_ue()?;
@@ -1106,23 +1107,24 @@ fn read_sps_coding(r: &mut BitReader, format: &SpsFormat) -> Result<SpsCoding> {
   let checked_value_10 = r.read_ue()?;
   let log2_max_tb = u32::wrapping_add(log2_min_tb, checked_value_10);
   ensure(
-    (4..=6).contains(&log2_ctb) && log2_min_cb <= log2_ctb,
+    (4_u32.max(log2_min_cb)..=6).contains(&log2_ctb),
     || "CTB size out of range",
   )?;
   ensure(
-    log2_min_tb < log2_min_cb && log2_max_tb <= log2_ctb.min(5),
+    (log2_min_tb < log2_min_cb, log2_max_tb <= log2_ctb.min(5)) == (true, true),
     || "transform block sizes out of range",
   )?;
+  let block = 1_u32.wrapping_shl(log2_min_cb);
   ensure(
-    ::core::primitive::u32::wrapping_rem(width, u32::wrapping_shl(1, log2_min_cb)) == 0
-      && ::core::primitive::u32::wrapping_rem(height, u32::wrapping_shl(1, log2_min_cb)) == 0,
+    [width, height]
+      .into_iter()
+      .all(|side| side.is_multiple_of(block)),
     || "picture size not a multiple of MinCbSizeY",
   )?;
   let max_th_depth_inter = r.read_ue()?;
   let max_th_depth_intra = r.read_ue()?;
   ensure(
-    max_th_depth_inter <= u32::wrapping_sub(log2_ctb, log2_min_tb)
-      && max_th_depth_intra <= u32::wrapping_sub(log2_ctb, log2_min_tb),
+    max_th_depth_inter.max(max_th_depth_intra) <= log2_ctb.wrapping_sub(log2_min_tb),
     || "transform hierarchy depth out of range",
   )?;
   Ok(SpsCoding {
@@ -1208,7 +1210,12 @@ fn read_sps_tools(
       let checked_value_3 = r.read_flag()?;
       pcm_loop_filter_disabled = checked_value_3;
       ensure(
-        pcm_bit_depth_luma <= bit_depth_luma && pcm_bit_depth_chroma <= bit_depth_chroma,
+        [
+          (pcm_bit_depth_luma, bit_depth_luma),
+          (pcm_bit_depth_chroma, bit_depth_chroma),
+        ]
+        .into_iter()
+        .all(|(depth, limit)| depth <= limit),
         || "PCM bit depth out of range",
       )?;
       ensure(log2_max_pcm <= log2_ctb.min(5), || "PCM size out of range")?;
@@ -1560,7 +1567,7 @@ fn read_pps_prefix(r: &mut BitReader) -> Result<PpsPrefix> {
   let r_ue = r.read_ue()?;
   let num_ref_idx_l1_default = u32::wrapping_add(r_ue, 1);
   ensure(
-    num_ref_idx_l0_default <= 15 && num_ref_idx_l1_default <= 15,
+    num_ref_idx_l0_default.max(num_ref_idx_l1_default) <= 15,
     || "num_ref_idx_default_active out of range",
   )?;
   Ok(PpsPrefix {
@@ -1610,7 +1617,7 @@ fn read_pps_quantization(r: &mut BitReader) -> Result<PpsQuantization> {
   let cb_qp_offset = r.read_se()?;
   let cr_qp_offset = r.read_se()?;
   ensure(
-    (-12..=12).contains(&cb_qp_offset) && (-12..=12).contains(&cr_qp_offset),
+    matches!((cb_qp_offset, cr_qp_offset), (-12..=12, -12..=12)),
     || "chroma QP offset out of range",
   )?;
   let checked_value_12 = r.read_flag()?;
@@ -1686,7 +1693,7 @@ fn read_pps_tiles(r: &mut BitReader) -> Result<PpsTiles> {
   result.num_tile_columns = columns.wrapping_add(1);
   result.num_tile_rows = rows.wrapping_add(1);
   ensure(
-    result.num_tile_columns <= 64 && result.num_tile_rows <= 64,
+    result.num_tile_columns.max(result.num_tile_rows) <= 64,
     || "too many tiles",
   )?;
   let uniform = r.read_flag()?;
@@ -1752,7 +1759,7 @@ fn read_pps_deblocking(r: &mut BitReader) -> Result<PpsDeblocking> {
           let checked_value_4 = r.read_se()?;
           tc_offset_div2 = checked_value_4;
           ensure(
-            (-6..=6).contains(&beta_offset_div2) && (-6..=6).contains(&tc_offset_div2),
+            matches!((beta_offset_div2, tc_offset_div2), (-6..=6, -6..=6)),
             || "deblocking offsets out of range",
           )?;
         }
@@ -1958,7 +1965,9 @@ impl Layout {
     let columns = pps.num_tile_columns;
     let rows = pps.num_tile_rows;
     ensure(
-      columns <= width_ctbs && rows <= height_ctbs,
+      [(columns, width_ctbs), (rows, height_ctbs)]
+        .into_iter()
+        .all(|(tiles, blocks)| tiles <= blocks),
       || "more tiles than CTBs",
     )?;
     let col_bd = tile_boundaries(
@@ -2120,4 +2129,19 @@ fn write_tile(
 struct WriteTileArguments {
   picture_width: u32,
   tile: u32,
+}
+
+#[test]
+fn reference_picture_limit_counts_both_directions_before_reading_deltas() -> Result<()> {
+  let Ok(mut full) = BitReader::new(&[0x12, 0x27, 0xff, 0xff, 0xff, 0xfc]);
+  let set = parse_absolute_rps(&mut full)?;
+  assert_eq!(set.s0.last(), Some(&(-8, true)));
+  assert_eq!(set.s1.last(), Some(&(8, true)));
+
+  let Ok(mut over) = BitReader::new(&[0x12, 0x28]);
+  assert!(matches!(
+    parse_absolute_rps(&mut over),
+    Err(Error::Invalid(_))
+  ));
+  Ok(())
 }

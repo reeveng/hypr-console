@@ -41,6 +41,9 @@ dylint_linting::impl_late_lint! {
     /// A `From<bool>` implementation may match its input directly when each
     /// arm maps it to a distinct unit variant of the resulting enum.
     ///
+    /// Both `&&` and `||` hide the branch that skips the right operand.
+    /// Keep conditional work in the arm or state transition that permits it.
+    ///
     /// A match guard is the same `if` written on an arm: `Variant if cond =>`
     /// asks a question whose false answer is spelled by falling through to
     /// whatever arm comes next, which is the outcome without a name again.
@@ -53,7 +56,7 @@ dylint_linting::impl_late_lint! {
     /// the tree is still walking toward it.
     pub EXPLICIT019_NO_IF,
     Deny,
-    "use an enum match for a binary decision",
+    "use named outcomes for decisions and short-circuit branches",
     Explicit019NoIf {
         replacements: HashMap::new(),
         conversions: HashMap::new(),
@@ -651,6 +654,23 @@ impl<'tcx> LateLintPass<'tcx> for Explicit019NoIf {
         // A `while` desugars to an `if` no one wrote, and a macro's `if` is
         // the macro author's; what is linted is what someone typed here.
         if expr.span.from_expansion() {
+            return;
+        }
+
+        if let ExprKind::Binary(op, ..) = expr.kind {
+            let message = match op.node {
+                BinOpKind::And => "`&&` skips the right operand when the left is false",
+                BinOpKind::Or => "`||` skips the right operand when the left is true",
+                _ => return,
+            };
+            span_lint_and_help(
+                cx,
+                EXPLICIT019_NO_IF,
+                op.span,
+                message,
+                None,
+                "match on named outcomes and keep conditional work in the relevant arm or state transition",
+            );
             return;
         }
 

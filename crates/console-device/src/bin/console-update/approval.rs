@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::io::ErrorKind;
 use std::os::fd::OwnedFd;
@@ -90,15 +90,7 @@ impl Order {
   fn parse(format: Input, request: &str) -> Result<Self, UpdateError> {
     let submitted = request.strip_suffix('\n').ok_or(INVALID)?;
     let (requested, credentials) = submitted.split_once('\n').ok_or(INVALID)?;
-    let (method, secret) = match format {
-      Input::Pattern | Input::SystemUpgrade => (UpdateAuthentication::Pattern, credentials),
-      Input::Selected => {
-        let (key, secret) = credentials.split_once('\n').ok_or(INVALID)?;
-        let Ok(found) = UpdateAuthentication::from_key(key);
-        let method = found.ok_or(INVALID)?;
-        (method, secret)
-      }
-    };
+    let (method, secret) = Self::parse_method(format, credentials)?;
     let action = match (format, requested) {
       (Input::SystemUpgrade, console_core_internal_programs::SYSTEM_UPGRADE_REQUEST) => {
         Action::SystemUpgrade
@@ -134,6 +126,21 @@ impl Order {
       credential: CredentialBytes(secret.as_bytes().to_vec()),
     })
   }
+
+  fn parse_method(
+    format: Input,
+    credentials: &str,
+  ) -> Result<(UpdateAuthentication, &str), UpdateError> {
+    Ok(match format {
+      Input::Pattern | Input::SystemUpgrade => (UpdateAuthentication::Pattern, credentials),
+      Input::Selected => {
+        let (key, secret) = credentials.split_once('\n').ok_or(INVALID)?;
+        let Ok(found) = UpdateAuthentication::from_key(key);
+        let method = found.ok_or(INVALID)?;
+        (method, secret)
+      }
+    })
+  }
 }
 
 fn validate_pattern(pattern: &str) -> Result<(), UpdateError> {
@@ -145,7 +152,7 @@ fn validate_pattern(pattern: &str) -> Result<(), UpdateError> {
   validate_pattern_continued(pattern)
 }
 
-fn validate_pattern_continued(pattern: &str, ) -> Result<(), UpdateError> {
+fn validate_pattern_continued(pattern: &str) -> Result<(), UpdateError> {
   let mut seen = 0_u16;
 
   for dot in pattern.bytes() {
@@ -187,6 +194,14 @@ pub(super) fn configure(releases: &Path, change: Configuration) -> Result<(), Up
     Configuration::Allow(method) => (method, Some(())),
     Configuration::Disallow(method) => (method, None),
   };
+  configure_with_allowing(releases, method, allowing)
+}
+
+fn configure_with_allowing(
+  releases: &Path,
+  method: UpdateAuthentication,
+  allowing: Option<()>,
+) -> Result<(), UpdateError> {
   let Ok(configured) = marker_path(releases, method);
 
   match (configured, allowing) {
@@ -227,7 +242,14 @@ fn available(releases: &Path, method: UpdateAuthentication) -> Result<Availabili
     }
   };
 
-  let enabled = optional(&path)?;
+  available_with_path(method, &path)
+}
+
+fn available_with_path(
+  method: UpdateAuthentication,
+  path: &PathBuf,
+) -> Result<Availability, UpdateError> {
+  let enabled = optional(path)?;
 
   match enabled.as_deref() {
     Some("enabled") => pam_credential_available(method),
@@ -236,8 +258,7 @@ fn available(releases: &Path, method: UpdateAuthentication) -> Result<Availabili
 }
 
 fn pam_credential_available(method: UpdateAuthentication) -> Result<Availability, UpdateError> {
-  let _service = pam_service(method)?;
-  let account = desktop_account()?;
+  let account = prepare_account(method)?;
   let person = account_name(&account)?;
 
   match method {
@@ -249,6 +270,12 @@ fn pam_credential_available(method: UpdateAuthentication) -> Result<Availability
     UpdateAuthentication::Password => password_available(person),
     UpdateAuthentication::Pattern => Ok(Availability::Unavailable),
   }
+}
+
+fn prepare_account(method: UpdateAuthentication) -> Result<String, UpdateError> {
+  let _service = pam_service(method)?;
+  let account = desktop_account()?;
+  Ok(account)
 }
 
 fn fingerprint_available(person: &str) -> Result<Availability, console_core_never::Never> {
@@ -314,15 +341,7 @@ pub(super) fn enrolled(releases: &Path) -> Result<Enrollment, UpdateError> {
 }
 
 pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
-  let account = desktop_account()?;
-  let home = account
-    .split(':')
-    .nth(5)
-    .map(Path::new)
-    .reject(|path| !path.is_absolute())
-    .ok_or("the desktop account has no home directory")?;
-
-  let stored = console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(home))?;
+  let stored = enroll_stored()?;
   let hash = match stored {
     StoredPattern::Hash(hash) => hash,
     StoredPattern::Absent => {
@@ -336,6 +355,19 @@ pub(super) fn enroll(releases: &Path) -> Result<(), UpdateError> {
   write(&releases.join(ENROLLED), &hash.0)?;
   println!("The login pattern is enrolled for Console updates.");
   Ok(())
+}
+
+fn enroll_stored() -> Result<StoredPattern, UpdateError> {
+  let account = desktop_account()?;
+  let home = account
+    .split(':')
+    .nth(5)
+    .map(Path::new)
+    .reject(|path| !path.is_absolute())
+    .ok_or("the desktop account has no home directory")?;
+
+  let stored = console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(home))?;
+  Ok(stored)
 }
 
 pub(super) fn forget(releases: &Path) -> Result<(), UpdateError> {
@@ -386,17 +418,24 @@ fn verify_with(
     }
   }
 
+  verify_pam(order.method, BorrowedSecret(secret))
+}
+
+fn verify_pam(
+  method: UpdateAuthentication,
+  secret: BorrowedSecret<'_>,
+) -> Result<(), UpdateError> {
   let account = desktop_account()?;
   let person = account_name(&account)?;
-  let service = pam_service(order.method)?;
+  let service = pam_service(method)?;
   let request = Request {
     service,
     person,
     rules: Rules::System,
   };
-  let verified = match order.method {
+  let verified = match method {
     UpdateAuthentication::Pattern | UpdateAuthentication::Password => {
-      console_login_session::LocalPam::run(authenticate(request, BorrowedSecret(secret)))
+      console_login_session::LocalPam::run(authenticate(request, secret))
     }
     UpdateAuthentication::Fingerprint => {
       console_login_session::LocalPam::run(authenticate_without_secret(request))
@@ -431,8 +470,10 @@ fn verify_pattern(
     Some(last) => {
       let seconds = last.parse::<u64>()?;
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(now), &(seconds.within_limits_add(WAIT_SECONDS)))
-      {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(now),
+        &(seconds.within_limits_add(WAIT_SECONDS)),
+      ) {
         Some(::core::cmp::Ordering::Less) => {
           return Err(UpdateError::from(
             "wait a few seconds before trying the update pattern again",
@@ -447,6 +488,10 @@ fn verify_pattern(
   write(&attempt, &now.to_string())?;
   let Ok(matched) = stored_pattern::matches(pattern, &hash);
 
+  verify_pattern_with_matched(matched)
+}
+
+fn verify_pattern_with_matched(matched: Matched) -> Result<(), UpdateError> {
   match matched {
     Matched::Yes => Ok(()),
     Matched::No => Err(UpdateError::from("the update pattern did not match")),
@@ -474,7 +519,7 @@ fn validate(hash: &str) -> Result<(), UpdateError> {
         && [settings, salt, checksum].iter().all(|part| {
           part
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/'))
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'/'))
         });
 
       match Validation::from(valid) {

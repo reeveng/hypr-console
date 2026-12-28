@@ -374,16 +374,37 @@ fn refill_word(bytes: &[u8], shift: i32) -> Result<WordRefill<'_>, console_core_
     None => return Ok(WordRefill::Bytewise),
   };
   let keep_bits = shift_bits.wrapping_div(8).wrapping_add(1).wrapping_mul(8);
+  let Ok(placed) = refill_word_placed(shift, word, keep_bits);
+  refill_word_with_placed(bytes, shift, keep_bits, placed)
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline]
+fn refill_word_placed(
+  shift: i32,
+  word: &[u8; 8],
+  keep_bits: u32,
+) -> core::result::Result<u64, console_core_never::Never> {
   let mask = match keep_bits {
     64 => u64::MAX,
     _ => u64::MAX.wrapping_shl(64u32.wrapping_sub(keep_bits)),
   };
   let bits = !u64::from_be_bytes(*word) & mask;
   let placement = shift.wrapping_sub(56);
-  let placed = match u32::try_from(placement) {
+  Ok(match u32::try_from(placement) {
     Ok(left) => bits.wrapping_shl(left),
     Err(_right_shift) => bits.wrapping_shr(placement.unsigned_abs()),
-  };
+  })
+}
+
+#[cfg(target_pointer_width = "64")]
+#[inline]
+fn refill_word_with_placed(
+  bytes: &[u8],
+  shift: i32,
+  keep_bits: u32,
+  placed: u64,
+) -> Result<WordRefill<'_>, console_core_never::Never> {
   let Ok(take) = index(keep_bits.wrapping_div(8));
   let remaining = match bytes.get(take..) {
     Some(rest) => rest,
@@ -543,21 +564,8 @@ fn select_interval(
   cdf: &[u16],
   threshold_count: u8,
 ) -> EntropyResult<SymbolInterval> {
-  match threshold_count {
-    0..=15 => {}
-    _ => return Err(EntropyError::InvalidData),
-  }
-
-  let Ok(counter_position) = index(threshold_count);
-  let table = cdf
-    .get(..=counter_position)
-    .ok_or(EntropyError::InvalidData)?;
-  let (&observations, _thresholds) = table.split_last().ok_or(EntropyError::InvalidData)?;
-
-  match observations {
-    0..=32 => {}
-    _ => return Err(EntropyError::InvalidData),
-  }
+  let table = select_interval_table(cdf, threshold_count)?;
+  select_interval_split_last(table)?;
 
   let Ok(coded) = window_prefix(s.dif);
   let probability_range = s.rng.wrapping_shr(8);
@@ -583,6 +591,29 @@ fn select_interval(
   }
 
   Err(EntropyError::InvalidData)
+}
+
+fn select_interval_table(cdf: &[u16], threshold_count: u8) -> EntropyResult<&[u16]> {
+  match threshold_count {
+    0..=15 => {}
+    _ => return Err(EntropyError::InvalidData),
+  }
+
+  let Ok(counter_position) = index(threshold_count);
+  cdf
+    .get(..=counter_position)
+    .ok_or(EntropyError::InvalidData)
+}
+
+fn select_interval_split_last(table: &[u16]) -> EntropyResult<()> {
+  let (&observations, _thresholds) = table.split_last().ok_or(EntropyError::InvalidData)?;
+
+  match observations {
+    0..=32 => {}
+    _ => return Err(EntropyError::InvalidData),
+  }
+
+  Ok(())
 }
 
 #[inline(always)]
@@ -710,21 +741,7 @@ fn select_eight_interval(
   cdf: &[u16],
   threshold_count: u8,
 ) -> EntropyResult<SymbolInterval> {
-  match threshold_count {
-    1..=7 => {}
-    _ => return Err(EntropyError::InvalidData),
-  }
-
-  let Ok(counter_position) = index(threshold_count);
-  let table = cdf
-    .get(..=counter_position)
-    .ok_or(EntropyError::InvalidData)?;
-  let (&observations, probabilities) = table.split_last().ok_or(EntropyError::InvalidData)?;
-
-  match observations {
-    0..=32 => {}
-    _ => return Err(EntropyError::InvalidData),
-  }
+  let probabilities = select_eight_interval_cdf(cdf, threshold_count)?;
 
   let Ok(coded) = window_prefix(s.dif);
   let probability_range = s.rng.wrapping_shr(8);
@@ -758,6 +775,34 @@ fn select_eight_interval(
     bottom,
     top,
   })
+}
+
+fn select_eight_interval_cdf(cdf: &[u16], threshold_count: u8) -> EntropyResult<&[u16]> {
+  let table = select_eight_interval_table(cdf, threshold_count)?;
+  select_eight_interval_probabilities(table)
+}
+
+fn select_eight_interval_table(cdf: &[u16], threshold_count: u8) -> EntropyResult<&[u16]> {
+  match threshold_count {
+    1..=7 => {}
+    _ => return Err(EntropyError::InvalidData),
+  }
+
+  let Ok(counter_position) = index(threshold_count);
+  cdf
+    .get(..=counter_position)
+    .ok_or(EntropyError::InvalidData)
+}
+
+fn select_eight_interval_probabilities(table: &[u16]) -> EntropyResult<&[u16]> {
+  let (&observations, probabilities) = table.split_last().ok_or(EntropyError::InvalidData)?;
+
+  match observations {
+    0..=32 => {}
+    _ => return Err(EntropyError::InvalidData),
+  }
+
+  Ok(probabilities)
 }
 
 impl<Data: Deref<Target = [u8]>> RangeDecoder<Data> {
@@ -847,8 +892,8 @@ pub fn decode_hi_tok(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
   use std::vec::Vec;
 
   fn next_sample(seed: &mut u64) -> core::result::Result<u32, console_core_never::Never> {
@@ -884,35 +929,7 @@ mod tests {
     let data = bytes.as_slice();
 
     for updates in [CdfUpdates::Frozen, CdfUpdates::Allowed] {
-      for threshold_count in 1u8..=7 {
-        let Ok(mut actual) = RangeDecoder::new(data, updates);
-        let Ok(mut general) = RangeDecoder::new(data, updates);
-        let mut table = [0xcede; 8];
-        let Ok(observation_position) = index(threshold_count);
-        let used = table
-          .get_mut(..=observation_position)
-          .ok_or(EntropyError::InvalidData)?;
-        let (observations, probabilities) =
-          used.split_last_mut().ok_or(EntropyError::InvalidData)?;
-        *observations = 0;
-
-        for (entry, probability) in probabilities
-          .iter_mut()
-          .zip([22_528, 18_432, 14_336, 10_240, 6144, 4096, 2048])
-        {
-          *entry = probability;
-        }
-
-        let mut reference = table;
-
-        for _sample in 0..2048 {
-          let decoded = decode_symbol_adapt8(&mut actual, &mut table, threshold_count);
-          let expected = decode_symbol_adapt16(&mut general, &mut reference, threshold_count);
-          assert_eq!(decoded, expected);
-          assert_eq!(table, reference);
-          assert_eq!(state(&actual), state(&general));
-        }
-      }
+      check_updates(data, updates)?;
     }
 
     let Ok(mut decoder) = RangeDecoder::new(data, CdfUpdates::Allowed);
@@ -923,6 +940,41 @@ mod tests {
     assert_eq!(state(&decoder), beginning);
     assert_eq!(short_table, [4096]);
     assert!(matches!(decoder.check(), Err(EntropyError::InvalidData)));
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_updates(data: &[u8], updates: CdfUpdates) -> EntropyResult {
+    for threshold_count in 1u8..=7 {
+      let Ok(mut actual) = RangeDecoder::new(data, updates);
+      let Ok(mut general) = RangeDecoder::new(data, updates);
+      let mut table = [0xcede; 8];
+      let Ok(observation_position) = index(threshold_count);
+      let used = table
+        .get_mut(..=observation_position)
+        .ok_or(EntropyError::InvalidData)?;
+      let (observations, probabilities) =
+        used.split_last_mut().ok_or(EntropyError::InvalidData)?;
+      *observations = 0;
+
+      for (entry, probability) in probabilities
+        .iter_mut()
+        .zip([22_528, 18_432, 14_336, 10_240, 6144, 4096, 2048])
+      {
+        *entry = probability;
+      }
+
+      let mut reference = table;
+
+      for _sample in 0..2048 {
+        let decoded = decode_symbol_adapt8(&mut actual, &mut table, threshold_count);
+        let expected = decode_symbol_adapt16(&mut general, &mut reference, threshold_count);
+        assert_eq!(decoded, expected);
+        assert_eq!(table, reference);
+        assert_eq!(state(&actual), state(&general));
+      }
+    }
+
     Ok(())
   }
 

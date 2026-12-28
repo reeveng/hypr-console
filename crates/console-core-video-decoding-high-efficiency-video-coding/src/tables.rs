@@ -166,6 +166,25 @@ mod tests {
 
   #[test]
   fn dct_matrix_properties() {
+    let Ok(()) = dct_matrix_properties_row_a();
+
+    for (n, row) in TRANS_MATRIX.iter().enumerate() {
+      for (m, (&a, &b)) in row.iter().zip(row.iter().rev()).take(16).enumerate() {
+        let (a_2, b_2) = (i32::from(a), i32::from(b));
+        assert_eq!(
+          a_2,
+          match n.wrapping_rem(2) {
+            0 => b_2,
+            _ => b_2.wrapping_neg(),
+          },
+          "{n} {m}"
+        );
+      }
+    }
+  }
+
+  #[cfg(test)]
+  fn dct_matrix_properties_row_a() -> core::result::Result<(), Never> {
     for (a, row_a) in TRANS_MATRIX.iter().enumerate() {
       for (b, row_b) in TRANS_MATRIX.iter().enumerate() {
         let d: i64 = row_a
@@ -188,19 +207,7 @@ mod tests {
       }
     }
 
-    for (n, row) in TRANS_MATRIX.iter().enumerate() {
-      for (m, (&a, &b)) in row.iter().zip(row.iter().rev()).take(16).enumerate() {
-        let (a_2, b_2) = (i32::from(a), i32::from(b));
-        assert_eq!(
-          a_2,
-          match n.wrapping_rem(2) {
-            0 => b_2,
-            _ => b_2.wrapping_neg(),
-          },
-          "{n} {m}"
-        );
-      }
-    }
+    Ok(())
   }
 
   #[test]

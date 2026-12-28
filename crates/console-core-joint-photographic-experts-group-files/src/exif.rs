@@ -178,6 +178,14 @@ fn tagged(order: Order, tiff: &[u8], first: Option<u32>) -> Result<Option<u16>, 
     (None, _) | (_, None) => return Ok(None),
   };
 
+  tagged_with_entries(order, count_3, entries_3)
+}
+
+fn tagged_with_entries(
+  order: Order,
+  count_3: u16,
+  entries_3: &[u8],
+) -> Result<Option<u16>, Never> {
   let Ok(count_4) = index(count_3);
 
   Ok(
@@ -301,7 +309,9 @@ mod tests {
 
       assert_eq!(read.len(), 6, "{way:?}");
       assert!(
-        read.iter().all(|point| point.x < 3 && point.y < 2),
+        read
+          .iter()
+          .all(|point| matches!((point.x, point.y), (..3, ..2))),
         "{way:?}"
       );
     }

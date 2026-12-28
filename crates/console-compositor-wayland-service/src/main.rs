@@ -62,7 +62,7 @@ use console_operating_system::wayland::server::Display;
 use console_operating_system::wayland::server::backend::ClientData;
 use console_operating_system::wayland::server::protocol::wl_seat;
 use console_operating_system::wayland::surface::{Closed, PresentationFeedback};
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -183,10 +183,7 @@ fn options() -> io::Result<Options> {
     )
   };
   let mut args = std::env::args_os().skip(1).peekable();
-  let xwayland = match args.next_if(|argument| argument == "--xwayland") {
-    Some(_flag) => Compatibility::Xwayland,
-    None => Compatibility::Native,
-  };
+  let Ok(xwayland) = options_xwayland(&mut args);
   let recovery = path_argument(&mut args, "--lock-recovery").map_err(|()| usage())?;
   let lock_recovery = recovery
     .map(|path| {
@@ -245,6 +242,15 @@ fn options() -> io::Result<Options> {
   }
 }
 
+fn options_xwayland(
+  args: &mut Peekable<std::iter::Skip<std::env::ArgsOs>>,
+) -> core::result::Result<Compatibility, Never> {
+  Ok(match args.next_if(|argument| argument == "--xwayland") {
+    Some(_flag) => Compatibility::Xwayland,
+    None => Compatibility::Native,
+  })
+}
+
 fn path_argument(
   args: &mut Peekable<impl Iterator<Item = OsString>>,
   flag: &str,
@@ -263,9 +269,7 @@ fn path_argument(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-fn serve<Dependency: Services>(
-  options: Options,
-) -> impl Effect<(), Failure, Dependency> {
+fn serve<Dependency: Services>(options: Options) -> impl Effect<(), Failure, Dependency> {
   move |host: &mut Dependency| run(options, host)
 }
 
@@ -467,12 +471,7 @@ fn make_desktop(
       let Ok(()) = desktop.pace_buffers_with_host();
       let Ok(feedback) = host.presentation_feedback();
 
-      match feedback {
-        PresentationFeedback::Available => {}
-        PresentationFeedback::Unavailable => {
-          let Ok(()) = desktop.disable_locking();
-        }
-      }
+      let Ok(()) = make_nested(&mut desktop, feedback);
     }
     Output::Headless | Output::Native(_) => {}
     #[cfg(feature = "kms")]
@@ -490,6 +489,20 @@ fn make_desktop(
   }
 
   Ok(desktop)
+}
+
+fn make_nested(
+  desktop: &mut Desktop,
+  feedback: PresentationFeedback,
+) -> core::result::Result<(), Never> {
+  match feedback {
+    PresentationFeedback::Available => {}
+    PresentationFeedback::Unavailable => {
+      let Ok(()) = desktop.disable_locking();
+    }
+  }
+
+  Ok(())
 }
 
 struct Peer {
@@ -597,16 +610,13 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     let Ok(repeat) = self.desktop.controller.advance(now);
     let Ok(()) = self.control.deliver_shortcuts(&mut self.desktop);
     let Ok(retired) = self.desktop.reap_output_globals(&display, now);
-    let deadline = match advance_idle
+    let deadline = advance_idle
       .into_iter()
       .chain(retired)
       .chain(retry_lock)
       .chain(repeat)
       .min()
-    {
-      Some(remaining) => Deadline::After(remaining),
-      None => Deadline::Disarmed,
-    };
+      .map_or(Deadline::Disarmed, |remaining| Deadline::After(remaining));
 
     match (self.idle_timer_state, deadline) {
       (TimerState::Disarmed, Deadline::Disarmed) => {}
@@ -690,18 +700,7 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     let command = dispatch.run(&mut (&mut self.control, &mut self.output))?;
     let Ok(()) = self.queue_pending_scripts();
 
-    match command {
-      Command::Continue => match self
-        .configuration
-        .reload_if_changed(&mut self.desktop, &mut self.configuration_files)
-      {
-        Ok(()) => {}
-        Err(fault) => {
-          console_core_logging::warn!("compositor: configuration reload failed: {fault}")
-        }
-      },
-      Command::Stop => {}
-    }
+    let Ok(()) = self.control_turn_command(command);
 
     match (command, &mut self.output) {
       (Command::Continue, Output::Headless) => {
@@ -720,6 +719,23 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
     }
 
     Ok(command)
+  }
+
+  fn control_turn_command(&mut self, command: Command) -> core::result::Result<(), Never> {
+    match command {
+      Command::Continue => match self
+        .configuration
+        .reload_if_changed(&mut self.desktop, &mut self.configuration_files)
+      {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("compositor: configuration reload failed: {fault}")
+        }
+      },
+      Command::Stop => {}
+    }
+
+    Ok(())
   }
 
   fn queue_pending_scripts(&mut self) -> Result<(), Never> {
@@ -771,7 +787,9 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
 
         match visible {
           console_operating_system::wayland::surface::Visible::Yes => {}
-          console_operating_system::wayland::surface::Visible::NotYet => return Ok(Command::Continue),
+          console_operating_system::wayland::surface::Visible::NotYet => {
+            return Ok(Command::Continue);
+          }
         }
       }
       Output::Native(host) => {
@@ -880,10 +898,10 @@ impl<Dependency: Services> Runtime<'_, Dependency> {
           }
         };
         let wake = descriptor_wait::wait(watched, None).run(self.host.polling())?;
-        let display_only = watched.split_first().reject(|(display, others)| {
-          display.observed != Conditions::READABLE
-            || !others.iter().all(|fd| fd.observed == Conditions::EMPTY)
-        });
+        let display_only = watched
+          .split_first()
+          .reject(|(display, _)| display.observed != Conditions::READABLE)
+          .reject(|(_, others)| others.iter().any(|fd| fd.observed != Conditions::EMPTY));
         self.wakeup = match (wake, display_only) {
           (descriptor_wait::Wake::Ready, Some(_)) => Wakeup::WaylandOnly,
           _ => Wakeup::General,

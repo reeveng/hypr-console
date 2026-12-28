@@ -4,6 +4,7 @@ let
   cfg = config.services.consoleDesktop;
   consoleSource = specialArgs.consoleSource or ../.;
   source = cfg.source;
+  wifiPrivacy = "NetworkManager/conf.d/60-console-wifi-privacy.conf";
   manifest = import ./manifest.nix (source + "/desktop.conf");
   runtime = import ./runtime.nix { inherit pkgs manifest; };
   environment = runtime.environment;
@@ -142,6 +143,11 @@ in
       type = lib.types.path;
       default = if builtins.isAttrs consoleSource then consoleSource.outPath else consoleSource;
     };
+    privateWifi = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Rotate Wi-Fi identifiers on activation and withhold DHCP hostnames system-wide.";
+    };
     browserEngines = lib.mkOption {
       type = lib.types.nonEmptyListOf (lib.types.enum [ "webkit" "servo" "chromium" ]);
       default = [ "webkit" ];
@@ -238,6 +244,9 @@ in
       "console-sleep/30min.conf"
       "console-sleep/60min.conf"
     ]) // {
+      ${wifiPrivacy} = lib.mkIf cfg.privateWifi {
+        source = source + "/files/etc/${wifiPrivacy}";
+      };
       "console-auth/console-fingerprint" = lib.mkIf config.services.fprintd.enable {
         text = builtins.replaceStrings
           [ "pam_fprintd.so" "pam_permit.so" ]

@@ -1,3 +1,5 @@
+#![cfg(feature = "alloc")]
+
 use console_core_state_machine::exploration::{
   Counts, Exhausted, Limits, Model, Unknown, Verdict, explore, replay, sample,
 };
@@ -88,8 +90,10 @@ fn check_effects(
         .then_some(())
         .ok_or(Violation::Shutdown)
     }
-    (Activity::Idle, Request::Refresh) => (activity == Activity::InFlight
-      && effects == [Effect::Read(&[Service::FileSystem])])
+    (Activity::Idle, Request::Refresh) => matches!(
+      (activity, effects),
+      (Activity::InFlight, [Effect::Read([Service::FileSystem])])
+    )
     .then_some(())
     .ok_or(Violation::UnexpectedRead),
     (Activity::InFlight, Request::Completed(value)) => publication(*value, activity, effects),

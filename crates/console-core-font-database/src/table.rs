@@ -5,9 +5,9 @@
 //! has no room for another face.
 //! Removing a face at the last odd version retires its slot.
 
+use alloc::vec::Vec;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use alloc::vec::Vec;
 use core::{fmt, num::NonZeroU32};
 
 use console_core_never::Never;
@@ -32,7 +32,11 @@ impl ID {
   }
 
   fn for_slot(index: NonZeroU32, generation: u64) -> Result<Self, Never> {
-    let Ok(version) = fitted(generation.within_limits_multiply(2).within_limits_subtract(1));
+    let Ok(version) = fitted(
+      generation
+        .within_limits_multiply(2)
+        .within_limits_subtract(1),
+    );
 
     Ok(Self {
       index: index.get(),
@@ -147,20 +151,7 @@ impl<S: AsRef<[FaceSlot]>> FaceTable<S> {
 
 impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
   pub(crate) fn try_insert(&mut self, mut face: FaceInfo) -> Result<ID, FaceTableFull> {
-    let (key, reused) = match self.free {
-      Some(free) => (free, SlotUse::Reused),
-      None => {
-        let key = self.initialized.within_limits_add(1);
-
-        match key {
-          u32::MAX => return Err(FaceTableFull),
-          _ => {
-            let fresh = NonZeroU32::new(key).ok_or(FaceTableFull)?;
-            (fresh, SlotUse::Uninitialized)
-          }
-        }
-      }
-    };
+    let (key, reused) = self.try_key()?;
     let Ok(offset) = index(key.get().within_limits_subtract(1));
     let slot = self.slots.as_mut().get_mut(offset).ok_or(FaceTableFull)?;
     let Ok(entry) = slot.0.entry();
@@ -178,6 +169,33 @@ impl<S: AsMut<[FaceSlot]>> FaceTable<S> {
       })
       .map_err(|_| FaceTableFull)?;
 
+    self.try_generation(key, reused, next_free, generation)
+  }
+
+  fn try_key(&mut self) -> Result<(std::num::NonZero<u32>, SlotUse), FaceTableFull> {
+    Ok(match self.free {
+      Some(free) => (free, SlotUse::Reused),
+      None => {
+        let key = self.initialized.within_limits_add(1);
+
+        match key {
+          u32::MAX => return Err(FaceTableFull),
+          _ => {
+            let fresh = NonZeroU32::new(key).ok_or(FaceTableFull)?;
+            (fresh, SlotUse::Uninitialized)
+          }
+        }
+      }
+    })
+  }
+
+  fn try_generation(
+    &mut self,
+    key: std::num::NonZero<u32>,
+    reused: SlotUse,
+    next_free: Option<std::num::NonZero<u32>>,
+    generation: u64,
+  ) -> Result<ID, FaceTableFull> {
     match reused {
       SlotUse::Reused => self.free = next_free,
       SlotUse::Uninitialized => self.initialized = key.get(),
@@ -282,9 +300,9 @@ enum SlotUse {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use crate::{Database, Pitch, Source, Stretch, Style, Weight, shared_font_data};
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   fn face(collection_index: u32) -> Result<FaceInfo, Never> {
     let Ok(data) = shared_font_data([]);

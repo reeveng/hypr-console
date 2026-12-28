@@ -42,9 +42,9 @@
 //! takes one picture of one session and cannot put a panel away and open
 //! another, so a check written for it would be a check about a sleep.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_test_stages::checking::{
   Body, Check, CheckResult, Why, empty, failed, happened, not_empty, same,

@@ -9,8 +9,8 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::{Duration, MonotonicClock};
-use console_operating_system_wall_clock::{UnixTime, WallClock};
 use console_operating_system_linux_wall_clock::LinuxWallClock;
+use console_operating_system_wall_clock::{UnixTime, WallClock};
 use rustix::io::Errno;
 use rustix::time::{
   ClockId, DynamicClockId, Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec,

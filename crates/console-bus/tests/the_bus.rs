@@ -255,6 +255,15 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
   assert_eq!(seven, &Value::Signed32(7));
   assert_eq!(hints_2.len(), 2);
 
+  let Ok(urgency) = prepare_urgency(hints_2);
+
+  assert_eq!(urgency, Some(2));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_urgency(hints_2: &[Value]) -> Result<Option<i64>, Never> {
   let mut urgency = None;
 
   for hint in hints_2 {
@@ -275,7 +284,5 @@ fn a_call_with_a_dictionary_in_it_arrives_whole() -> Result<(), Box<dyn Error>> 
     }
   }
 
-  assert_eq!(urgency, Some(2));
-
-  Ok(())
+  Ok(urgency)
 }

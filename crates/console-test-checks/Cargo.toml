@@ -17,6 +17,7 @@ name = "console-check"
 path = "src/bin/console-check.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true

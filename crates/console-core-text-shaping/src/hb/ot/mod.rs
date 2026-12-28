@@ -71,14 +71,12 @@ impl OtCache {
               items
             })
             .map(|set| {
-              match match set {
-                Ok(value) => Some(value),
-                Err(_invalid_coverage) => None,
-              }
-              .map(|coverage| {
-                let Ok(explicit_value) = hb_set_digest_t::from_coverage(&coverage);
-                explicit_value
-              }) {
+              match set
+                .map_or_else(|_invalid_coverage| None, Some)
+                .map(|coverage| {
+                  let Ok(explicit_value) = hb_set_digest_t::from_coverage(&coverage);
+                  explicit_value
+                }) {
                 Some(found_value) => found_value,
                 None => Default::default(),
               }
@@ -147,33 +145,30 @@ pub struct GdefTable<'a> {
 impl<'a> GdefTable<'a> {
   #[must_use]
   fn new(gdef: Gdef<'a>) -> Result<Self, Never> {
-    let classes = match gdef.glyph_class_def() {
-      Ok(value) => Some(value),
-      Err(_invalid_class_definition) => None,
-    }
-    .flatten();
-    let mark_classes = match gdef.mark_attach_class_def() {
-      Ok(value) => Some(value),
-      Err(_invalid_class_definition) => None,
-    }
-    .flatten();
-    let mark_sets = match gdef.mark_glyph_sets_def() {
-      Ok(value) => Some(value),
-      Err(_missing_mark_sets) => None,
-    }
-    .flatten()
-    .map(|sets| {
-      (
-        ({
-          let Ok(data) = sets.offset_data();
-          data
-        }),
-        ({
-          let Ok(value) = sets.coverage_offsets();
-          value
-        }),
-      )
-    });
+    let classes = gdef
+      .glyph_class_def()
+      .map_or_else(|_invalid_class_definition| None, Some)
+      .flatten();
+    let mark_classes = gdef
+      .mark_attach_class_def()
+      .map_or_else(|_invalid_class_definition| None, Some)
+      .flatten();
+    let mark_sets = gdef
+      .mark_glyph_sets_def()
+      .map_or_else(|_missing_mark_sets| None, Some)
+      .flatten()
+      .map(|sets| {
+        (
+          ({
+            let Ok(data) = sets.offset_data();
+            data
+          }),
+          ({
+            let Ok(value) = sets.coverage_offsets();
+            value
+          }),
+        )
+      });
 
     Ok(Self {
       table: Some(gdef),
@@ -258,11 +253,10 @@ impl<'a> OtTables<'a> {
     };
     let var_store = match coords_2 {
       [_, ..] => gdef.table.as_ref().and_then(|gdef_2| {
-        match gdef_2.item_var_store() {
-          Ok(value__) => Some(value__),
-          Err(_unreadable_font_data_) => None,
-        }
-        .flatten()
+        gdef_2
+          .item_var_store()
+          .map_or_else(|_unreadable_font_data_| None, Some)
+          .flatten()
       }),
       [] => None,
     };
@@ -286,61 +280,42 @@ impl<'a> OtTables<'a> {
     coords: &'a [F2Dot14],
     feature_variations: [Option<u32>; 2],
   ) -> Result<Self, Never> {
-    let gsub = match font.gsub() {
-      Ok(value) => Some(value),
-      Err(_missing_gsub_table) => None,
-    }
-    .map(|table| GsubTable {
-      table,
-      lookups: &cache.gsub,
-    });
-    let gpos = match font.gpos() {
-      Ok(value) => Some(value),
-      Err(_missing_gpos_table) => None,
-    }
-    .map(|table| GposTable {
-      table,
-      lookups: &cache.gpos,
-    });
+    let gsub = font
+      .gsub()
+      .map_or_else(|_missing_gsub_table| None, Some)
+      .map(|table| GsubTable {
+        table,
+        lookups: &cache.gsub,
+      });
+    let gpos = font
+      .gpos()
+      .map_or_else(|_missing_gpos_table| None, Some)
+      .map(|table| GposTable {
+        table,
+        lookups: &cache.gpos,
+      });
     let coords_2 = match Alternatives::from(coords.iter().any(|coord| *coord != F2Dot14::ZERO)) {
       Alternatives::Any => coords,
       Alternatives::None => &[],
     };
     let gdef = match font.gdef() {
       Ok(gdef) => {
-        let gsub_len = match gsub.as_ref().map(|t| {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-            let Ok(table_offset_data) = t.table.offset_data();
-            let Ok(value) = table_offset_data.len();
-            value
-          });
-          migrated_value
-        }) {
-          Some(present) => present,
-          None => 0,
-        };
-        let gpos_len = match gpos.as_ref().map(|t| {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-            let Ok(table_offset_data_2) = t.table.offset_data();
-            let Ok(value) = table_offset_data_2.len();
-            value
-          });
-          migrated_value
-        }) {
-          Some(present) => present,
-          None => 0,
-        };
+        let gsub_data = gsub.as_ref().map(|substitution| {
+          let Ok(data) = substitution.table.offset_data();
+          data
+        });
+        let gpos_data = gpos.as_ref().map(|positioning| {
+          let Ok(data) = positioning.table.offset_data();
+          data
+        });
+        let Ok(gsub_len) = Self::layout_table_length(gsub_data);
+        let Ok(gpos_len) = Self::layout_table_length(gpos_data);
+        let Ok(gdef_data) = gdef.offset_data();
+        let Ok(gdef_len) = Self::layout_table_length(Some(gdef_data));
 
         {
           let Ok(explicit_value) = is_gdef_blocklisted(crate::arguments::LayoutTableSizes {
-            gdef_len: {
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-                let Ok(gdef_offset_data) = gdef.offset_data();
-                let Ok(value) = gdef_offset_data.len();
-                value
-              });
-              migrated_value
-            },
+            gdef_len,
             gsub_len,
             gpos_len,
           });
@@ -358,11 +333,10 @@ impl<'a> OtTables<'a> {
     };
     let var_store = match coords_2 {
       [_, ..] => gdef.table.as_ref().and_then(|gdef_2| {
-        match gdef_2.item_var_store() {
-          Ok(value__) => Some(value__),
-          Err(_unreadable_font_data_) => None,
-        }
-        .flatten()
+        gdef_2
+          .item_var_store()
+          .map_or_else(|_unreadable_font_data_| None, Some)
+          .flatten()
       }),
       [] => None,
     };
@@ -377,6 +351,16 @@ impl<'a> OtTables<'a> {
       coords: coords_2,
       feature_variations,
     })
+  }
+
+  fn layout_table_length(data: Option<FontData<'_>>) -> Result<u32, Never> {
+    match data {
+      Some(table) => {
+        let Ok(length) = table.len();
+        console_core_number_conversion::wrapped::<_, u32>(length)
+      }
+      None => Ok(0),
+    }
   }
 
   #[must_use]
@@ -422,17 +406,8 @@ impl<'a> OtTables<'a> {
     }
 
     let props = {
-      let Ok(explicit_value) = self.glyph_class(glyph_2);
-
-      match explicit_value {
-        1 => GlyphPropsFlags::BASE_GLYPH.bits(),
-        2 => GlyphPropsFlags::LIGATURE.bits(),
-        3 => {
-          let Ok(class) = self.glyph_mark_attachment_class(glyph_2);
-          u16::wrapping_shl(class, 8_u32) | GlyphPropsFlags::MARK.bits()
-        }
-        _ => 0,
-      }
+      let Ok(selected_glyph_class) = self.glyph_class_flags(glyph_2);
+      selected_glyph_class
     };
 
     let Ok(()) = self
@@ -446,6 +421,22 @@ impl<'a> OtTables<'a> {
       });
 
     Ok(props)
+  }
+
+  fn glyph_class_flags(&self, glyph_2: u32) -> Result<u16, Never> {
+    Ok({
+      let Ok(explicit_value) = self.glyph_class(glyph_2);
+
+      match explicit_value {
+        1 => GlyphPropsFlags::BASE_GLYPH.bits(),
+        2 => GlyphPropsFlags::LIGATURE.bits(),
+        3 => {
+          let Ok(class) = self.glyph_mark_attachment_class(glyph_2);
+          u16::wrapping_shl(class, 8_u32) | GlyphPropsFlags::MARK.bits()
+        }
+        _ => 0,
+      }
+    })
   }
 
   #[inline(never)]
@@ -629,28 +620,24 @@ impl<'a> LayoutTable<'a> {
   #[must_use]
   fn script_list(&self) -> Result<Option<ScriptList<'a>>, Never> {
     Ok(match self {
-      Self::Gsub(gsub) => match gsub.script_list() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      },
-      Self::Gpos(gpos) => match gpos.script_list() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      },
+      Self::Gsub(gsub) => gsub
+        .script_list()
+        .map_or_else(|_unreadable_font_data| None, Some),
+      Self::Gpos(gpos) => gpos
+        .script_list()
+        .map_or_else(|_unreadable_font_data| None, Some),
     })
   }
 
   #[must_use]
   fn feature_list(&self) -> Result<Option<FeatureList<'a>>, Never> {
     Ok(match self {
-      Self::Gsub(gsub) => match gsub.feature_list() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      },
-      Self::Gpos(gpos) => match gpos.feature_list() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      },
+      Self::Gsub(gsub) => gsub
+        .feature_list()
+        .map_or_else(|_unreadable_font_data| None, Some),
+      Self::Gpos(gpos) => gpos
+        .feature_list()
+        .map_or_else(|_unreadable_font_data| None, Some),
     })
   }
 
@@ -721,19 +708,17 @@ impl<'a> LayoutTable<'a> {
           Err(_out_of_bounds) => return Ok(None),
         };
 
-        match record.lang_sys({
-          let Ok(value) = script.offset_data();
-          value
-        }) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
+        record
+          .lang_sys({
+            let Ok(value) = script.offset_data();
+            value
+          })
+          .map_or_else(|_unreadable_font_data| None, Some)
       }
-      None => match script.default_lang_sys() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      }
-      .flatten(),
+      None => script
+        .default_lang_sys()
+        .map_or_else(|_unreadable_font_data| None, Some)
+        .flatten(),
     })
   }
 
@@ -829,12 +814,8 @@ impl<'a> LayoutTable<'a> {
             };
             let Ok(filter_range_min_value) = format1.filter_range_min_value();
 
-            coord >= filter_range_min_value
-              && coord
-                <= ({
-                  let Ok(explicit_value) = format1.filter_range_max_value();
-                  explicit_value
-                })
+            let Ok(filter_range_max_value) = format1.filter_range_max_value();
+            (filter_range_min_value..=filter_range_max_value).contains(&coord)
           }
           Condition::Format2VariableValue(_)
           | Condition::Format3And(_)
@@ -874,15 +855,12 @@ impl<'a> LayoutTable<'a> {
       Ok(explicit_value) => explicit_value,
       Err(_out_of_bounds) => return Ok(None),
     };
-    let subst_table = match match match record.feature_table_substitution({
+    let subst_table = match match record.feature_table_substitution({
       let Ok(value) = feature_variations.offset_data();
       value
     }) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -895,7 +873,7 @@ impl<'a> LayoutTable<'a> {
 
         subst_feature_index
       }) {
-        Ok(ix) => match {
+        Ok(ix) => {
           let checked_value = match subst_records.font_record(ix) {
             Ok(explicit_value) => explicit_value,
             Err(_out_of_bounds) => return Ok(None),
@@ -905,10 +883,8 @@ impl<'a> LayoutTable<'a> {
         .alternate_feature({
           let Ok(value) = subst_table.offset_data();
           value
-        }) {
-          Ok(value) => Some(value),
-          Err(_invalid_record) => None,
-        },
+        })
+        .map_or_else(|_invalid_record| None, Some),
         Err(_insertion_point) => None,
       },
     )
@@ -958,17 +934,23 @@ impl<'a> LayoutTable<'a> {
         explicit_value
       }
       Self::Gpos(gpos) => {
-        let explicit_value = match gpos.lookup_list().map(|list| {
-          let Ok(lookup_count) = list.lookup_count();
-
-          lookup_count
-        }) {
-          Ok(value) => value,
-          Err(_invalid_lookup) => Default::default(),
-        };
+        let Ok(explicit_value) = Self::lookup_gpos(gpos);
         explicit_value
       }
     })
+  }
+
+  fn lookup_gpos(gpos: &Gpos<'_>) -> Result<u16, Never> {
+    Ok(
+      match gpos.lookup_list().map(|list| {
+        let Ok(lookup_count) = list.lookup_count();
+
+        lookup_count
+      }) {
+        Ok(value) => value,
+        Err(_invalid_lookup) => Default::default(),
+      },
+    )
   }
 
   #[doc = " Returns true + index and tag of the first found script tag in the given GSUB or GPOS table"]
@@ -1044,6 +1026,10 @@ impl<'a> LayoutTable<'a> {
     };
     let Ok(idx) = sys.required_feature_index();
 
+    self.finish_tag(idx)
+  }
+
+  fn finish_tag(&self, idx: u16) -> Result<Option<(u16, Tag)>, Never> {
     match idx {
       0xFFFF => return Ok(None),
       _ => {}
@@ -1119,6 +1105,14 @@ fn coverage_index_cached(
   }
 
   let index = coverage(gid);
+  coverage_index_cached_with_key(cache, key, index)
+}
+
+fn coverage_index_cached_with_key(
+  cache: &MappingCache,
+  key: u32,
+  index: Option<u16>,
+) -> Result<Option<u16>, Never> {
   let value = match index {
     None => MappingCache::MAX_VALUE,
     Some(position) => {
@@ -1145,10 +1139,10 @@ fn coverage_binary_cached(
   >>::from(gid));
 
   Ok(match explicit_value {
-    Some(index) => match Equality::from(index == BinaryCache::MAX_VALUE) {
-      Equality::Equal => None,
-      Equality::Unequal => Some(()),
-    },
+    Some(index) => {
+      let Ok(max_value) = coverage_binary_cached_max_value(index);
+      max_value
+    }
     None => {
       let index = coverage(gid);
 
@@ -1175,6 +1169,13 @@ fn coverage_binary_cached(
         }
       }
     }
+  })
+}
+
+fn coverage_binary_cached_max_value(index: u32) -> Result<Option<()>, Never> {
+  Ok(match Equality::from(index == BinaryCache::MAX_VALUE) {
+    Equality::Equal => None,
+    Equality::Unequal => Some(()),
   })
 }
 
@@ -1246,34 +1247,28 @@ impl CoverageInfo {
       _ => {}
     }
 
-    let format = match match parent_data.read_at::<u16>({
+    let format = match parent_data.read_at::<u16>({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(offset);
       migrated_value
     }) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
 
-    match Requirements::from(format != 1 && format != 2) {
+    match Requirements::from(!matches!(format, 1 | 2)) {
       Requirements::Met => return Ok(None),
       Requirements::Unmet => {}
     }
 
-    let count = match match parent_data.read_at::<u16>(
+    let count = match parent_data.read_at::<u16>(
       ({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(offset);
         migrated_value
       })
       .wrapping_add(2),
     ) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
 
     Ok(Some(Self {
@@ -1303,37 +1298,33 @@ impl CoverageInfo {
 
     Ok(match self.format {
       1 => {
-        let glyphs = match match parent_data.read_array::<BigEndian<GlyphId16>>(
+        let glyphs = match parent_data.read_array::<BigEndian<GlyphId16>>(
           (data_offset)
             ..((::core::num::Wrapping(data_offset)
               + ::core::num::Wrapping(u64::wrapping_mul(len, 2)))
             .0),
         ) {
-          Ok(value) => Some(value),
-          Err(_invalid_record) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(value) => value,
+          Err(_invalid_record) => return Ok(None),
         };
-        match glyphs.binary_search_by_key(&gid_2, |g| {
-          let Ok(value) = ({
-            let Ok(value) = g.get();
+        glyphs
+          .binary_search_by_key(&gid_2, |g| {
+            let Ok(value) = ({
+              let Ok(value) = g.get();
+              value
+            })
+            .to_u32();
             value
           })
-          .to_u32();
-          value
-        }) {
-          Ok(value__) => Some(value__),
-          Err(_insertion_position) => None,
-        }
-        .map(|idx| {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
-          migrated_value
-        })
+          .map_or_else(|_insertion_position| None, Some)
+          .map(|idx| {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
+            migrated_value
+          })
       }
       _ => {
         use core::cmp::Ordering;
-        let records = match match parent_data.read_array::<RangeRecord>(
+        let records = match parent_data.read_array::<RangeRecord>(
           (data_offset)
             ..((::core::num::Wrapping(data_offset)
               + ::core::num::Wrapping(
@@ -1347,65 +1338,61 @@ impl CoverageInfo {
               ))
             .0),
         ) {
-          Ok(value) => Some(value),
-          Err(_invalid_record) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(value) => value,
+          Err(_invalid_record) => return Ok(None),
         };
-        match records.binary_search_by(|rec| {
-          match LowerBound::from(
-            ({
-              let Ok(end_glyph_id) = rec.end_glyph_id();
-              let Ok(value) = end_glyph_id.to_u32();
-              value
-            }) < (gid_2),
-          ) {
-            LowerBound::Below => Ordering::Less,
-            LowerBound::NotBelow => {
-              match UpperBound::from(
-                ({
-                  let Ok(value) = ({
-                    let Ok(explicit_value) = rec.start_glyph_id();
-                    explicit_value
-                  })
-                  .to_u32();
-                  value
-                }) > (gid_2),
-              ) {
-                UpperBound::Above => Ordering::Greater,
-                UpperBound::NotAbove => Ordering::Equal,
+        records
+          .binary_search_by(|rec| {
+            match LowerBound::from(
+              ({
+                let Ok(end_glyph_id) = rec.end_glyph_id();
+                let Ok(value) = end_glyph_id.to_u32();
+                value
+              }) < (gid_2),
+            ) {
+              LowerBound::Below => Ordering::Less,
+              LowerBound::NotBelow => {
+                match UpperBound::from(
+                  ({
+                    let Ok(value) = ({
+                      let Ok(explicit_value) = rec.start_glyph_id();
+                      explicit_value
+                    })
+                    .to_u32();
+                    value
+                  }) > (gid_2),
+                ) {
+                  UpperBound::Above => Ordering::Greater,
+                  UpperBound::NotAbove => Ordering::Equal,
+                }
               }
             }
-          }
-        }) {
-          Ok(value__) => Some(value__),
-          Err(_insertion_position) => None,
-        }
-        .and_then(|idx| {
-          let Ok(position) = console_core_number_conversion::index(idx);
-          records.get(position)
-        })
-        .map(|rec| {
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u16>(u32::wrapping_sub(
-              u32::wrapping_add(
+          })
+          .map_or_else(|_insertion_position| None, Some)
+          .and_then(|idx| {
+            let Ok(position) = console_core_number_conversion::index(idx);
+            records.get(position)
+          })
+          .map(|rec| {
+            let Ok(migrated_value) =
+              console_core_number_conversion::wrapped::<_, u16>(u32::wrapping_sub(
+                u32::wrapping_add(
+                  {
+                    let Ok(start_coverage_index) = rec.start_coverage_index();
+                    let Ok(migrated_value) =
+                      console_core_number_conversion::wrapped::<_, u32>(start_coverage_index);
+                    migrated_value
+                  },
+                  gid_2,
+                ),
                 {
-                  let Ok(start_coverage_index) = rec.start_coverage_index();
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, u32>(start_coverage_index);
-                  migrated_value
+                  let Ok(start_glyph_id) = rec.start_glyph_id();
+                  let Ok(value) = start_glyph_id.to_u32();
+                  value
                 },
-                gid_2,
-              ),
-              {
-                let Ok(start_glyph_id) = rec.start_glyph_id();
-                let Ok(value) = start_glyph_id.to_u32();
-                value
-              },
-            ));
-          migrated_value
-        })
+              ));
+            migrated_value
+          })
       }
     })
   }
@@ -1428,18 +1415,15 @@ impl ClassDefInfo {
       _ => {}
     }
 
-    let format = match match parent_data.read_at::<u16>({
+    let format = match parent_data.read_at::<u16>({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(offset);
       migrated_value
     }) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
 
-    match Requirements::from(format != 1 && format != 2) {
+    match Requirements::from(!matches!(format, 1 | 2)) {
       Requirements::Met => return Ok(None),
       Requirements::Unmet => {}
     }
@@ -1447,32 +1431,23 @@ impl ClassDefInfo {
     let (start_glyph_id, count) = match format {
       1 => {
         let Ok(offset_u64) = console_core_number_conversion::wrapped::<_, u64>(offset);
-        let start_glyph_id = match match parent_data.read_at::<u16>(offset_u64.wrapping_add(2)) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        let start_glyph_id = match parent_data.read_at::<u16>(offset_u64.wrapping_add(2)) {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
         };
         let Ok(offset_u64_2) = console_core_number_conversion::wrapped::<_, u64>(offset);
-        let count = match match parent_data.read_at::<u16>(offset_u64_2.wrapping_add(4)) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        let count = match parent_data.read_at::<u16>(offset_u64_2.wrapping_add(4)) {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
         };
         (start_glyph_id, count)
       }
       _ => match format {
         2 => {
           let Ok(offset_u64_3) = console_core_number_conversion::wrapped::<_, u64>(offset);
-          let count = match match parent_data.read_at::<u16>(offset_u64_3.wrapping_add(2)) {
-            Ok(value_) => Some(value_),
-            Err(_unreadable_font_data) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
+          let count = match parent_data.read_at::<u16>(offset_u64_3.wrapping_add(2)) {
+            Ok(value_) => value_,
+            Err(_unreadable_font_data) => return Ok(None),
           };
           (0, count)
         }
@@ -1559,44 +1534,43 @@ impl ClassDefInfo {
           Ok(records) => records,
           Err(_invalid_record) => return Ok(0),
         };
-        match records.binary_search_by(|rec| {
-          match LowerBound::from(
-            ({
-              let Ok(end_glyph_id) = rec.end_glyph_id();
-              let Ok(value) = end_glyph_id.to_u32();
-              value
-            }) < (gid_2),
-          ) {
-            LowerBound::Below => Ordering::Less,
-            LowerBound::NotBelow => {
-              match UpperBound::from(
-                ({
-                  let Ok(value) = ({
-                    let Ok(explicit_value) = rec.start_glyph_id();
-                    explicit_value
-                  })
-                  .to_u32();
-                  value
-                }) > (gid_2),
-              ) {
-                UpperBound::Above => Ordering::Greater,
-                UpperBound::NotAbove => Ordering::Equal,
+        records
+          .binary_search_by(|rec| {
+            match LowerBound::from(
+              ({
+                let Ok(end_glyph_id) = rec.end_glyph_id();
+                let Ok(value) = end_glyph_id.to_u32();
+                value
+              }) < (gid_2),
+            ) {
+              LowerBound::Below => Ordering::Less,
+              LowerBound::NotBelow => {
+                match UpperBound::from(
+                  ({
+                    let Ok(value) = ({
+                      let Ok(explicit_value) = rec.start_glyph_id();
+                      explicit_value
+                    })
+                    .to_u32();
+                    value
+                  }) > (gid_2),
+                ) {
+                  UpperBound::Above => Ordering::Greater,
+                  UpperBound::NotAbove => Ordering::Equal,
+                }
               }
             }
-          }
-        }) {
-          Ok(value__) => Some(value__),
-          Err(_insertion_position) => None,
-        }
-        .and_then(|idx| {
-          let Ok(position) = console_core_number_conversion::index(idx);
-          records.get(position)
-        })
-        .map_or(0, |record| {
-          let Ok(class) = record.class();
+          })
+          .map_or_else(|_insertion_position| None, Some)
+          .and_then(|idx| {
+            let Ok(position) = console_core_number_conversion::index(idx);
+            records.get(position)
+          })
+          .map_or(0, |record| {
+            let Ok(class) = record.class();
 
-          class
-        })
+            class
+          })
       }
     })
   }

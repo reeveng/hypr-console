@@ -68,13 +68,13 @@ impl Engine<'_> {
   pub(super) fn op_and(&mut self) -> OpResult {
     self
       .value_stack
-      .apply_binary(|a, b| Ok(i32::from(a != 0 && b != 0)))
+      .apply_binary(|a, b| Ok(i32::from(![&a, &b].contains(&&0))))
   }
 
   pub(super) fn op_or(&mut self) -> OpResult {
     self
       .value_stack
-      .apply_binary(|a, b| Ok(i32::from(a != 0 || b != 0)))
+      .apply_binary(|a, b| Ok(i32::from(!matches!((a, b), (0, 0)))))
   }
 
   pub(super) fn op_not(&mut self) -> OpResult {
@@ -187,13 +187,12 @@ mod tests {
     for a in -10..=10 {
       for b in -10..=10 {
         let input = &[a, b];
-        let a_2 = a != 0;
-        let b_2 = b != 0;
-        engine.test_exec(input, a_2 && b_2, |engine_2| {
+        let nonzero = [a != 0, b != 0];
+        engine.test_exec(input, nonzero == [true, true], |engine_2| {
           engine_2.op_and().required()?;
           Ok(())
         })?;
-        engine.test_exec(input, a_2 || b_2, |engine_3| {
+        engine.test_exec(input, nonzero != [false, false], |engine_3| {
           engine_3.op_or().required()?;
           Ok(())
         })?;

@@ -16,7 +16,7 @@ flowchart TD
         Entry["Boot entry<br/>UEFI platform crate"]
         Kernel["Own memory, traps and timer<br/>console-kernel + UEFI adapter"]
         Stop["Report the boot fault and stop"]
-        Calculator["USB keyboard launcher<br/>Embedded ring-3 Calculator"]
+        Calculator["USB keyboard launcher<br/>Ring-3 Calculator"]
         Preview["Browser and renderer preview<br/>QEMU scheduling and storage experiments"]
         Supervisor["Program record<br/>console-kernel-programs"]
         Storage["Ring-3 Rust service<br/>One durable document"]
@@ -24,9 +24,32 @@ flowchart TD
 
         Entry -->|ExitBootServices succeeds| Kernel
         Entry -->|Handoff fails| Stop
-        Kernel -->|Installed Calculator image| Calculator
+        Kernel -->|ConsoleOS disk| Disk["Check layout, executable and settings"]
+        Disk -->|Rejected| Stop
+        Disk -->|Public or authenticated seat| Workspace["Launcher, editor, reader and calendar"]
+        Workspace --> Calculator
+        Workspace --> Text["Editor and reader in private user mappings"]
+        Text -->|One-time grant| Service["Replaceable storage process"]
+        Service -->|Checked operation| Draft["Versioned draft and receipt"]
+        Service -->|Fault and reap| Replacement["New storage process with fresh authority"]
+        Replacement -->|Retry same save| Draft
+        Workspace -->|Power button| Suspend["S0 idle with applications parked"]
+        Suspend -->|Power button| Locked
+        Workspace -->|Open local page| Renderer["Restartable browser renderer"]
+        Workspace -->|Run child| Pipe["Scheduled task and bounded progress pipe"]
+        Workspace -->|QEMU test adapter| Fetch["DHCP, pinned DNS and local TFTP transfer"]
+        Workspace -->|Save placement| Layout["Per-account layout and scroll"]
+        Layout -->|Restore only into a fresh session| Workspace
+        Workspace -->|Display unplug| Internal["Return focus to the internal panel"]
+        Workspace -->|Sign out| Cleanup["Reap tasks and clear private views"]
+        Cleanup -->|New login| Workspace
+        Workspace -->|Install or upgrade| Probe["Approved package and private running image"]
+        Workspace -->|Lock| Locked["Input restricted to account access"]
+        Locked -->|Same key| Workspace
+        Kernel -->|Nix embedded generation| Calculator
         Kernel -->|Preview or experiment build| Preview
-        Calculator -.-> Supervisor
+        Calculator -->|Evaluate| Supervisor
+        Calculator -->|ConsoleOS format changes| Settings["Two alternating VirtIO sectors"]
         Kernel -->|QEMU native-session volume| Supervisor
         Supervisor -->|Sealed program and scoped file| Storage
         Storage -.-> Session
@@ -49,6 +72,8 @@ flowchart TD
 ```
 
 In the native path, the firmware adapter hands the memory map to the kernel and transfers allocation from the firmware pool to the kernel heap. The UEFI package is `console-operating-system-unified-extensible-firmware-interface` and builds the `console-kernel` executable. The preview and standalone experiments have separate entry conditions. `just kernel-session` combines [program admission](../../crates/console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/session.rs), scheduling and [durable publication](../../os_design.md#a-native-session-with-an-installed-rust-service) in QEMU. The Linux session uses Hyprland today. `console-compositor-wayland-service` is a separate prototype that joins the portable `console-compositor-core` and `console-compositor-layout` with Wayland and Linux display adapters. [Native boot](../../crates/console-operating-system-unified-extensible-firmware-interface/src/boot.rs#L48), [Native image build](../../crates/console-operating-system-unified-extensible-firmware-interface/distribution/generation.nix), [Shipped session](../../files/usr/share/wayland-sessions/console.desktop#L5), [Compositor prototype](../../crates/console-compositor-wayland-service/README.md#L1)
+
+[ConsoleOS](../../crates/console-operating-system-consoleos/README.md) boots a raw disk under QEMU. The build host checks the guest dependencies. The native loader validates the disk, compares Calculator with the approved executable and reads the saved format before opening the launcher. Each evaluation checks the executable grant, runs in user mode and joins the context. The installed disk and the separate scheduler experiment both test storage replacement.
 
 ## Contracts, providers, and distributions
 
@@ -111,10 +136,37 @@ flowchart LR
         console_operating_system_audio["console-operating-system-audio"]
         console_operating_system_calculator["console-operating-system-calculator"]
         console_operating_system_configuration["console-operating-system-configuration"]
+        console_operating_system_consoleos["console-operating-system-consoleos"]
+        console_operating_system_consoleos_background_job["console-operating-system-consoleos-background-job"]
+        console_operating_system_consoleos_battery["console-operating-system-consoleos-battery"]
+        console_operating_system_consoleos_calendar["console-operating-system-consoleos-calendar"]
+        console_operating_system_consoleos_camera["console-operating-system-consoleos-camera"]
+        console_operating_system_consoleos_compute["console-operating-system-consoleos-compute"]
+        console_operating_system_consoleos_display["console-operating-system-consoleos-display"]
+        console_operating_system_consoleos_document_handlers["console-operating-system-consoleos-document-handlers"]
+        console_operating_system_consoleos_events["console-operating-system-consoleos-events"]
+        console_operating_system_consoleos_file_watching["console-operating-system-consoleos-file-watching"]
+        console_operating_system_consoleos_files["console-operating-system-consoleos-files"]
+        console_operating_system_consoleos_input["console-operating-system-consoleos-input"]
+        console_operating_system_consoleos_interprocess_communication["console-operating-system-consoleos-interprocess-communication"]
+        console_operating_system_consoleos_login["console-operating-system-consoleos-login"]
+        console_operating_system_consoleos_notifications["console-operating-system-consoleos-notifications"]
+        console_operating_system_consoleos_pixel_buffers["console-operating-system-consoleos-pixel-buffers"]
+        console_operating_system_consoleos_process_groups["console-operating-system-consoleos-process-groups"]
+        console_operating_system_consoleos_process_supervision["console-operating-system-consoleos-process-supervision"]
+        console_operating_system_consoleos_processes["console-operating-system-consoleos-processes"]
+        console_operating_system_consoleos_processor_budget["console-operating-system-consoleos-processor-budget"]
+        console_operating_system_consoleos_program_runtime["console-operating-system-consoleos-program-runtime"]
+        console_operating_system_consoleos_real_time_communication["console-operating-system-consoleos-real-time-communication"]
+        console_operating_system_consoleos_resource_usage["console-operating-system-consoleos-resource-usage"]
+        console_operating_system_consoleos_screen_capture["console-operating-system-consoleos-screen-capture"]
+        console_operating_system_consoleos_timers["console-operating-system-consoleos-timers"]
+        console_operating_system_consoleos_wall_clock["console-operating-system-consoleos-wall-clock"]
         console_operating_system_descriptors["console-operating-system-descriptors"]
         console_operating_system_error_reporting["console-operating-system-error-reporting"]
         console_operating_system_error_upload["console-operating-system-error-upload"]
         console_operating_system_files["console-operating-system-files"]
+        console_operating_system_host_files["console-operating-system-host-files"]
         console_operating_system_kernel_compute["console-operating-system-kernel-compute"]
         console_operating_system_linux["console-operating-system-linux"]
         console_operating_system_linux_background_job["console-operating-system-linux-background-job"]
@@ -194,14 +246,73 @@ flowchart LR
     console_operating_system_wall_clock_local --> console_operating_system_standard_library_wall_clock
     console_operating_system_wall_clock_local --> console_operating_system_wall_clock
     console_operating_system_atomic_writes --> console_core_state_machine
-    console_operating_system_atomic_writes --> console_operating_system_files
+    console_operating_system_atomic_writes --> console_operating_system_host_files
     console_operating_system_audio --> console_core_state_machine
     console_operating_system_audio --> console_program_lifetime
     console_operating_system_calculator --> console_application_calculator_configuration
     console_operating_system_configuration --> console_program_runtime
+    console_operating_system_consoleos --> console_operating_system_consoleos_background_job
+    console_operating_system_consoleos --> console_operating_system_consoleos_battery
+    console_operating_system_consoleos --> console_operating_system_consoleos_calendar
+    console_operating_system_consoleos --> console_operating_system_consoleos_camera
+    console_operating_system_consoleos --> console_operating_system_consoleos_compute
+    console_operating_system_consoleos --> console_operating_system_consoleos_display
+    console_operating_system_consoleos --> console_operating_system_consoleos_document_handlers
+    console_operating_system_consoleos --> console_operating_system_consoleos_events
+    console_operating_system_consoleos --> console_operating_system_consoleos_file_watching
+    console_operating_system_consoleos --> console_operating_system_consoleos_files
+    console_operating_system_consoleos --> console_operating_system_consoleos_input
+    console_operating_system_consoleos --> console_operating_system_consoleos_interprocess_communication
+    console_operating_system_consoleos --> console_operating_system_consoleos_login
+    console_operating_system_consoleos --> console_operating_system_consoleos_notifications
+    console_operating_system_consoleos --> console_operating_system_consoleos_pixel_buffers
+    console_operating_system_consoleos --> console_operating_system_consoleos_process_groups
+    console_operating_system_consoleos --> console_operating_system_consoleos_process_supervision
+    console_operating_system_consoleos --> console_operating_system_consoleos_processes
+    console_operating_system_consoleos --> console_operating_system_consoleos_processor_budget
+    console_operating_system_consoleos --> console_operating_system_consoleos_program_runtime
+    console_operating_system_consoleos --> console_operating_system_consoleos_real_time_communication
+    console_operating_system_consoleos --> console_operating_system_consoleos_resource_usage
+    console_operating_system_consoleos --> console_operating_system_consoleos_screen_capture
+    console_operating_system_consoleos --> console_operating_system_consoleos_timers
+    console_operating_system_consoleos --> console_operating_system_consoleos_wall_clock
+    console_operating_system_consoleos_background_job --> console_program_contract
+    console_operating_system_consoleos_battery --> console_operating_system_battery
+    console_operating_system_consoleos_calendar --> console_operating_system_calendar
+    console_operating_system_consoleos_calendar --> console_operating_system_wall_clock
+    console_operating_system_consoleos_camera --> console_program_contract
+    console_operating_system_consoleos_compute --> console_kernel
+    console_operating_system_consoleos_display --> console_kernel
+    console_operating_system_consoleos_document_handlers --> console_kernel
+    console_operating_system_consoleos_events --> console_kernel
+    console_operating_system_consoleos_file_watching --> console_operating_system_file_watching
+    console_operating_system_consoleos_files --> console_core_state_machine
+    console_operating_system_consoleos_files --> console_program_contract
+    console_operating_system_consoleos_input --> console_kernel
+    console_operating_system_consoleos_input --> console_program_contract
+    console_operating_system_consoleos_interprocess_communication --> console_kernel
+    console_operating_system_consoleos_login --> console_program_contract
+    console_operating_system_consoleos_notifications --> console_program_contract
+    console_operating_system_consoleos_process_groups --> console_kernel
+    console_operating_system_consoleos_process_supervision --> console_core_state_machine
+    console_operating_system_consoleos_process_supervision --> console_kernel
+    console_operating_system_consoleos_processes --> console_kernel
+    console_operating_system_consoleos_processor_budget --> console_operating_system_processor_budget
+    console_operating_system_consoleos_program_runtime --> console_core_state_machine
+    console_operating_system_consoleos_program_runtime --> console_kernel
+    console_operating_system_consoleos_program_runtime --> console_operating_system_consoleos_login
+    console_operating_system_consoleos_program_runtime --> console_operating_system_consoleos_process_supervision
+    console_operating_system_consoleos_real_time_communication --> console_program_contract
+    console_operating_system_consoleos_resource_usage --> console_kernel
+    console_operating_system_consoleos_screen_capture --> console_operating_system_consoleos_pixel_buffers
+    console_operating_system_consoleos_screen_capture --> console_program_contract
+    console_operating_system_consoleos_timers --> console_program_contract
+    console_operating_system_consoleos_wall_clock --> console_operating_system_wall_clock
     console_operating_system_error_reporting --> console_operating_system_wall_clock
     console_operating_system_error_reporting --> console_operating_system_wall_clock_local
     console_operating_system_error_upload --> console_program_lifetime
+    console_operating_system_files --> console_core_state_machine
+    console_operating_system_host_files --> console_operating_system_files
     console_operating_system_kernel_compute --> console_core_state_machine
     console_operating_system_kernel_compute --> console_kernel
     console_operating_system_linux --> console_core_state_machine
@@ -254,7 +365,7 @@ flowchart LR
     console_operating_system_linux_compute --> console_operating_system_processor_budget_local
     console_operating_system_linux_compute --> console_program_lifetime
     console_operating_system_linux_descriptor_polling --> console_operating_system_descriptors
-    console_operating_system_linux_display --> console_operating_system_files
+    console_operating_system_linux_display --> console_operating_system_host_files
     console_operating_system_linux_display --> console_operating_system_linux_descriptor_polling
     console_operating_system_linux_display --> console_operating_system_linux_input
     console_operating_system_linux_display --> console_operating_system_linux_vulkan
@@ -264,24 +375,24 @@ flowchart LR
     console_operating_system_linux_events --> console_program_lifetime
     console_operating_system_linux_file_watching --> console_core_state_machine
     console_operating_system_linux_file_watching --> console_operating_system_file_watching
-    console_operating_system_linux_file_watching --> console_operating_system_files
+    console_operating_system_linux_file_watching --> console_operating_system_host_files
     console_operating_system_linux_file_watching --> console_operating_system_linux_interprocess_communication
     console_operating_system_linux_file_watching --> console_operating_system_unix
     console_operating_system_linux_files --> console_operating_system_unix
     console_operating_system_linux_gio --> console_program_contract
     console_operating_system_linux_hypertext_transfer --> console_operating_system_linux_interprocess_communication
     console_operating_system_linux_input --> console_core_state_machine
-    console_operating_system_linux_input --> console_operating_system_files
+    console_operating_system_linux_input --> console_operating_system_host_files
     console_operating_system_linux_interprocess_communication --> console_core_state_machine
     console_operating_system_linux_interprocess_communication --> console_operating_system_descriptors
     console_operating_system_linux_interprocess_communication --> console_operating_system_unix
     console_operating_system_linux_login --> console_core_state_machine
-    console_operating_system_linux_login --> console_operating_system_files
+    console_operating_system_linux_login --> console_operating_system_host_files
     console_operating_system_linux_mounts --> console_operating_system_linux_descriptor_polling
     console_operating_system_linux_mounts --> console_operating_system_linux_interprocess_communication
     console_operating_system_linux_notifications --> console_program_contract
     console_operating_system_linux_process_supervision --> console_operating_system_descriptors
-    console_operating_system_linux_process_supervision --> console_operating_system_files
+    console_operating_system_linux_process_supervision --> console_operating_system_host_files
     console_operating_system_linux_process_supervision --> console_operating_system_linux_interprocess_communication
     console_operating_system_linux_process_supervision --> console_operating_system_linux_processes
     console_operating_system_linux_process_supervision --> console_program_lifetime
@@ -312,7 +423,7 @@ flowchart LR
     console_operating_system_linux_timers --> console_operating_system_linux_wall_clock
     console_operating_system_linux_timers --> console_operating_system_wall_clock
     console_operating_system_linux_vulkan --> console_core_state_machine
-    console_operating_system_linux_vulkan --> console_operating_system_files
+    console_operating_system_linux_vulkan --> console_operating_system_host_files
     console_operating_system_linux_vulkan --> console_operating_system_linux_descriptor_polling
     console_operating_system_linux_wall_clock --> console_operating_system_wall_clock
     console_operating_system_processes --> console_core_state_machine
@@ -325,6 +436,7 @@ flowchart LR
     console_operating_system_unified_extensible_firmware_interface --> console_core_state_machine
     console_operating_system_unified_extensible_firmware_interface --> console_kernel
     console_operating_system_unified_extensible_firmware_interface --> console_network_service
+    console_operating_system_unified_extensible_firmware_interface --> console_operating_system_consoleos
     console_operating_system_unified_extensible_firmware_interface --> console_operating_system_sleep
     console_operating_system_unified_extensible_firmware_interface --> console_program_contract
     console_operating_system_unified_extensible_firmware_interface --> console_program_runtime
@@ -351,19 +463,23 @@ The diagram executes `console-kernel::interprocess_communication::Call` with exa
 
 ## One contract on two platforms
 
-Calculator's number format is a working example. The shared machine moves from `Reading` or `Saving` to `Complete` after a typed reply. The Linux implementation uses an atomic settings file. The native launcher uses a nonvolatile UEFI variable.
+Calculator's number format uses the same contract across three storage providers. The shared machine moves from `Reading` or `Saving` to `Complete` after a typed reply. Linux uses an atomic settings file. The embedded preview uses a nonvolatile UEFI variable. The installed ConsoleOS image uses alternating sectors in the active account.
 
 ```mermaid
 sequenceDiagram
     participant App as console-application-calculator-configuration
     participant File as console-program-runtime File contract
     participant Linux as console-operating-system-linux
+    participant Native as ConsoleOS account storage
     participant UEFI as UEFI platform crate
     App->>File: Read or Replace settings record
     alt Linux session
         File->>Linux: Read or atomically replace user file
         Linux-->>File: File operation result
-    else Native launcher
+    else Installed ConsoleOS
+        File->>Native: Read a checked pair or write the next sector
+        Native-->>File: Read result or result after flush
+    else Embedded preview
         File->>UEFI: GetVariable or SetVariable
         UEFI-->>File: Firmware operation result
     end
@@ -378,9 +494,9 @@ Here, self-hosted means booting an installed native image, launching a supported
 
 | Boundary | Evidence in the checkout | Integration still needed |
 | --- | --- | --- |
-| Program loading and supervision | `console-kernel-programs` admits a program from a retained generation, launches it with that closure and one settings file, restarts it as a new context, and reopens the file after its contexts are dropped. The UEFI image still embeds Calculator. | The QEMU session grants the installed storage service one sealed executable. Extend this to multi-object closures and independently supervised applications. [Programs](../../crates/console-kernel-programs/src/lib.rs#L1), [Image generation](../../crates/console-operating-system-unified-extensible-firmware-interface/distribution/generation.nix#L53), [Restart experiment](../../os_design.md#native-scheduling-and-interprocess-communication-milestone) |
-| Durable storage and updates | `console-kernel-files` models file identity and versions. `console-kernel-software` models immutable program closures and grants. `console-kernel-programs` serves the granted settings file and retains the generation a running program started on across a trial and a reboot of the record. The QEMU session opens one installed service and its saved record from VirtIO after reboot. | Generalize the fixed layout to multiple files and recoverable generation selection. [File model](../../crates/console-kernel-files/src/lib.rs#L12), [Software model](../../crates/console-kernel-software/src/lib.rs#L42), [Programs](../../crates/console-kernel-programs/src/lib.rs#L1), [Disk recovery](../../crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_block/recovery.rs#L42) |
+| Program loading and supervision | `console-kernel-programs` admits a program from a retained generation, launches it with that closure and one settings file, restarts it as a new context, and reopens the file after its contexts are dropped. The ConsoleOS loader runs the approved Calculator from the disk. The older Nix build embeds its program set. | The QEMU session grants the installed storage service one sealed executable. Extend this to multi-object closures and independently supervised applications. [Programs](../../crates/console-kernel-programs/src/lib.rs#L1), [Image generation](../../crates/console-operating-system-unified-extensible-firmware-interface/distribution/generation.nix#L53), [Restart experiment](../../os_design.md#native-scheduling-and-interprocess-communication-milestone) |
+| Durable storage and updates | `console-kernel-files` models file identity and versions. `console-kernel-software` models immutable program closures and grants. `console-kernel-programs` serves the granted settings file and retains the generation a running program started on across a trial and a reboot of the record. The ConsoleOS session reopens a configuration record after reboot. The separate QEMU storage test reopens one installed service and its saved record. | Generalize the fixed layout to multiple files and recoverable generation selection. [File model](../../crates/console-kernel-files/src/lib.rs#L12), [Software model](../../crates/console-kernel-software/src/lib.rs#L42), [Programs](../../crates/console-kernel-programs/src/lib.rs#L1), [Disk recovery](../../crates/console-operating-system-unified-extensible-firmware-interface/src/virtio_block/recovery.rs#L42) |
 | Display and input | The native preview draws a framebuffer and handles a USB boot keyboard. The Console compositor prototype has nested Wayland and direct Linux display modes. | Connect compositor state to native display, input, and shared-buffer providers for a supported device. [Native preview](../../crates/console-operating-system-unified-extensible-firmware-interface/src/boot.rs#L450), [Linux display provider](../../crates/console-compositor-wayland-service/README.md#linux-drmkms) |
 | Networking and device access | [`just kernel-network`](../../os_design.md#replacing-a-network-service) drives `console-network-service` over VirtIO with two client routes, bounded polling, reset and replacement. | Move clients and the driver into independent address spaces. Add interrupt wakeups, calibrated time and hardware DMA retirement. [Network host interface](../../crates/console-network-service/src/lib.rs#L77), [Device access model](../../os_design.md#memory-and-device-access) |
 
-Calculator already provides a small app for this path. `console-kernel-programs` loads one from an installed generation, bounds it to that closure, and reopens its settings after a reboot of the record. Connecting the interactive launcher and network service to the same supervised boot remains open.
+The interactive ConsoleOS session stores preferences, a draft, a package, a small directory, appearance and window placement in separate pairs of sectors per account. A preempted worker runs while the editor awaits a save result. The reader can scroll and request one read. The same guest can keep a child waiting for input across a lock, replace a failed renderer and recover a local transfer after a link outage. The editor, reader and storage service use private user mappings. A trusted supervisor copies bounded requests and performs synchronous disk operations. A general filesystem, arbitrary desktop applications and a compositor remain open. See [acceptance coverage](../consoleos-acceptance.md#what-can-run-today).

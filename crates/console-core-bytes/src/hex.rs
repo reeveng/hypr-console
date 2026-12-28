@@ -1,9 +1,9 @@
 //! Strict ASCII hexadecimal digits, pairs and whole byte sequences.
 
 #[cfg(feature = "alloc")]
-use console_core_arithmetic::WithinLimitsMultiply;
-#[cfg(feature = "alloc")]
 use alloc::{string::String, vec::Vec};
+#[cfg(feature = "alloc")]
+use console_core_arithmetic::WithinLimitsMultiply;
 use core::fmt;
 
 use console_core_never::Never;

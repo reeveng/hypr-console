@@ -3,8 +3,8 @@
 //! Controls serialize across processes through the systemd call. The exit
 //! helper needs only the short record lock, never held while waiting for it.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -14,23 +14,27 @@ use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::{
   Effect, LocalFiles, filesystem, gone, open_lock_file, read_bounded_text, whole,
+  whole_without_overwriting,
 };
-use console_program_contract::pausable::{Intent, Operation, Request, Scheduler, Task};
 use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_places::{Base, LocalPlaces};
-use console_core_randomness::{Randomness, SystemRandomness};
+use console_core_randomness::{Randomness, SystemRandomness, reserve_identifier};
 use console_core_state_machine::SingleEffectMachine;
+use console_core_universally_unique_identifiers::Claim;
 use console_program_contract::background_job::{
-  Activity, Control, FileOperation, Id, Key, Media, Outcome, Status, Work,
+  Activity, BuiltInJob, Control, DownloadJob, FileOperation, Id, Key, Media, Outcome, Status,
+  Work, WorkPolicy,
+};
+use console_program_contract::pausable::{
+  Intent, Operation, Request, Scheduler, StartDenied, Task,
 };
 use console_program_contract::{Command, EventGroup, ExitStatus};
 use console_program_runtime::commands::{self, Streams};
 
 use console_operating_system_linux_program_runtime::commands::{Linux, Timing};
 
-use super::{Records, ServiceExit, operate, parse_id};
+use super::{JobName, Records, ServiceExit, operate, parse_key};
 
 pub use console_program_contract::background_job::MUSIC;
 const LIMIT: u32 = 64 * 1024;
@@ -43,247 +47,58 @@ pub struct Entry {
   binding: Option<String>,
 }
 
+mod policy;
+mod specification;
+
+use policy::{Completion, Recovery};
+
 impl Entry {
-  pub fn name(&self) -> Result<String, Never> {
-    Ok(match self.work {
-      Work::Download(console_program_contract::background_job::DownloadJob::Media { .. }) => format!("download-{:032x}", self.key.0),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic) => MUSIC.0.to_owned(),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic) => "music-library-analysis".to_owned(),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => "dictation-model".to_owned(),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => "dictation-engine".to_owned(),
-      Work::Artwork { .. }
-      | Work::File { .. }
-      | Work::Install { .. }
-      | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-        ..
-      }) => format!("work-{:032x}", self.key.0),
-    })
+  fn authorize(&self, request: Request) -> io::Result<()> {
+    match (WorkPolicy::from(&self.work), request) {
+      (WorkPolicy::Installation, Request::Manage(_)) => {
+        let activity = self.activity()?;
+
+        match activity {
+          Activity::Running => Err(io::Error::other("installation is in progress")),
+          Activity::Idle => Ok(()),
+        }
+      }
+      _ => Ok(()),
+    }
   }
 
   pub fn activity(&self) -> io::Result<Activity> {
-    match &self.work {
-      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-        ..
-      }) => {
+    let browser = self.browser_activity()?;
+
+    match browser {
+      Activity::Running => Ok(Activity::Running),
+      Activity::Idle => self.service_activity(),
+    }
+  }
+
+  fn browser_activity(&self) -> io::Result<Activity> {
+    match self.work {
+      Work::Download(DownloadJob::Browser { .. }) => {
         let store = Store::open()?;
-
-        let checked_value = store.browser_activity(self.key)?;
-
-        match checked_value {
-          Activity::Running => return Ok(Activity::Running),
-          Activity::Idle => {}
-        }
+        store.browser_activity(self.key)
       }
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
+      Work::BuiltIn(_)
       | Work::Artwork { .. }
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
-      | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
       | Work::Install { .. }
       | Work::File { .. }
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => {}
+      | Work::Download(DownloadJob::Media { .. }) => Ok(Activity::Idle),
     }
+  }
 
+  fn service_activity(&self) -> io::Result<Activity> {
+    let records = self.records()?;
+    records.status().map(Activity::from)
+  }
+
+  fn records(&self) -> io::Result<Records> {
     let Ok(name) = self.name();
-    let records = Records::open(&name)?;
-
-    let status = records.status()?;
-
-    Ok(match status {
-      Status::Running(_) => Activity::Running,
-      Status::Idle | Status::Finished { .. } => Activity::Idle,
-    })
-  }
-
-  pub fn command(&self) -> Result<Command, Never> {
-    let token = format!("{:032x}", self.key.0);
-
-    match &self.work {
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic) => Command::internal(InternalProgram::MusicIndex, &["--analyze"]),
-      Work::Artwork { lookup, .. } => {
-        Command::internal(InternalProgram::MusicIndex, &["--cover", lookup])
-      }
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => Command::internal(InternalProgram::Dictate, &["--prepare-model"]),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => Command::internal(InternalProgram::Dictate, &["--prepare-engine"]),
-      Work::Install { .. } => {
-        Command::internal(InternalProgram::SoftwareStore, &[WORKER, &token])
-      }
-      Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => {
-        Command::internal(InternalProgram::BrowserChromium, &[WORKER, &token])
-      }
-      Work::File { path, operation } => match operation {
-        FileOperation::ConvertFolder => {
-          Command::internal(InternalProgram::DownloadsFormat, &[WORKER, path])
-        }
-        FileOperation::RenderWallpaper => {
-          Command::internal(InternalProgram::WallpaperRender, &["--take", path])
-        }
-        FileOperation::Extract { folder } => {
-          Command::internal(InternalProgram::FilesUnzip, &[WORKER, path, folder])
-        }
-        FileOperation::Copy { .. } | FileOperation::Move { .. } => {
-          Command::internal(InternalProgram::Files, &[WORKER, &token])
-        }
-      },
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic) => {
-        Command::internal(InternalProgram::DownloadsFormat, &["--music-library"])
-      }
-      Work::Download(console_program_contract::background_job::DownloadJob::Media {
-        media,
-        url,
-        title,
-      }) => {
-        let flag = match media {
-          Media::Audio => "--audio",
-          Media::Video => "--video",
-          Media::Book => "--book",
-        };
-
-        Command::internal(InternalProgram::DownloadsGet, &[flag, url, title])
-      }
-    }
-  }
-
-  fn encode(&self) -> io::Result<String> {
-    let state = match self.intent {
-      Intent::Ready => "ready",
-      Intent::Retry => "retry",
-      Intent::LastAttempt => "last",
-      Intent::Failed => "failed",
-      Intent::Paused => "paused",
-      Intent::Removed => return Err(io::Error::from(INVALID)),
-    };
-    let record = match &self.work {
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic) => format!("{state}\0analyze"),
-      Work::Artwork { album, lookup } => format!("{state}\0cover\0{album}\0{lookup}"),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => format!("{state}\0model"),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => format!("{state}\0engine"),
-      Work::Install { package, title } => format!("{state}\0install\0{package}\0{title}"),
-      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-        id,
-        address,
-        filename,
-      }) => format!("{state}\0browser\0{id}\0{address}\0{filename}"),
-      Work::File { path, operation } => {
-        let binding = self.binding.as_ref().ok_or(INVALID)?;
-        let (tag, other) = match operation {
-          FileOperation::ConvertFolder => ("convert", ""),
-          FileOperation::RenderWallpaper => ("wallpaper", ""),
-          FileOperation::Extract { folder } => ("extract", folder.as_str()),
-          FileOperation::Copy { into } => ("copy", into.as_str()),
-          FileOperation::Move { into } => ("move", into.as_str()),
-        };
-        format!("{state}\0file\0{tag}\0{binding}\0{path}\0{other}")
-      }
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic) => format!("{state}\0music"),
-      Work::Download(console_program_contract::background_job::DownloadJob::Media { media, url, title }) => {
-        let kind = match media {
-          Media::Audio => "audio",
-          Media::Video => "video",
-          Media::Book => "book",
-        };
-
-        format!("{state}\0{kind}\0{url}\0{title}")
-      }
-    };
-    let size = u32::try_from(record.len()).map_err(|_| io::Error::from(INVALID))?;
-    (size <= LIMIT).then_some(()).ok_or(INVALID)?;
-    let checked = Self::decode(self.key, &record)?;
-    (checked == *self)
-      .then_some(record)
-      .ok_or_else(|| io::Error::from(INVALID))
-  }
-
-  fn decode(key: Key, record: &str) -> io::Result<Self> {
-    let (state, payload) = record.split_once('\0').ok_or(INVALID)?;
-    let intent = match state {
-      "ready" => Intent::Ready,
-      "retry" => Intent::Retry,
-      "last" => Intent::LastAttempt,
-      "failed" => Intent::Failed,
-      "paused" => Intent::Paused,
-      _ => return Err(io::Error::from(INVALID)),
-    };
-    let mut binding = None;
-    let fields: Vec<_> = payload.split('\0').collect();
-    let work = match fields.as_slice() {
-      ["music"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
-      ["analyze"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic),
-      ["cover", album, lookup] => Work::Artwork {
-        album: (*album).to_owned(),
-        lookup: (*lookup).to_owned(),
-      },
-      ["model"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel),
-      ["engine"] => Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine),
-      ["install", package, title] => Work::Install {
-        package: (*package).to_owned(),
-        title: (*title).to_owned(),
-      },
-      ["browser", id, address, filename] => Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-        id: (*id).to_owned(),
-        address: (*address).to_owned(),
-        filename: (*filename).to_owned(),
-      }),
-      ["file", tag, stamp, path, other] => {
-        let operation = match (*tag, *other) {
-          ("convert", "") => FileOperation::ConvertFolder,
-          ("wallpaper", "") => FileOperation::RenderWallpaper,
-          ("extract", folder) => {
-            (Path::new(folder).parent() == Path::new(path).parent())
-              .then_some(())
-              .ok_or(INVALID)?;
-            FileOperation::Extract {
-              folder: folder.to_owned(),
-            }
-          }
-          ("copy", into) => {
-            Path::new(into).is_absolute().then_some(()).ok_or(INVALID)?;
-            FileOperation::Copy {
-              into: into.to_owned(),
-            }
-          }
-          ("move", into) => {
-            Path::new(into).is_absolute().then_some(()).ok_or(INVALID)?;
-            FileOperation::Move {
-              into: into.to_owned(),
-            }
-          }
-          _ => return Err(io::Error::from(INVALID)),
-        };
-        (Path::new(path).is_absolute() && !stamp.is_empty())
-          .then_some(())
-          .ok_or(INVALID)?;
-        binding = Some((*stamp).to_owned());
-        Work::File {
-          path: (*path).to_owned(),
-          operation,
-        }
-      }
-      [kind, url, title] => {
-        let media = match *kind {
-          "audio" => Media::Audio,
-          "video" => Media::Video,
-          "book" => Media::Book,
-          _ => return Err(io::Error::from(INVALID)),
-        };
-        (!url.is_empty() && !url.starts_with('-'))
-          .then_some(())
-          .ok_or(INVALID)?;
-        Work::Download(console_program_contract::background_job::DownloadJob::Media {
-          media,
-          url: (*url).to_owned(),
-          title: (*title).to_owned(),
-        })
-      }
-      _ => return Err(io::Error::from(INVALID)),
-    };
-
-    Ok(Self {
-      key,
-      work,
-      intent,
-      binding,
-    })
+    let valid = JobName::try_from(name.as_str())?;
+    Records::open(valid)
   }
 }
 
@@ -312,39 +127,41 @@ fn identity(path: &str) -> io::Result<String> {
 
 fn binding(work: &Work) -> io::Result<Option<String>> {
   match work {
-    Work::File { path, operation } => {
-      let mut source = identity(path)?;
-
-      match operation {
-        FileOperation::Copy { into } | FileOperation::Move { into } => {
-          let target = identity(into)?;
-          source.push_str(&format!("/{target}"));
-        }
-        FileOperation::Extract { .. }
-        | FileOperation::RenderWallpaper
-        | FileOperation::ConvertFolder => {}
-      }
-
-      Ok(Some(source))
+    Work::File { path, operation } => file_binding(path, operation).map(Some),
+    Work::BuiltIn(_) | Work::Artwork { .. } | Work::Download(_) | Work::Install { .. } => {
+      Ok(None)
     }
-    Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
-    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
-    | Work::Artwork { .. }
-    | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
-    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
-    | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
-    | Work::Install { .. }
-    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => Ok(None),
+  }
+}
+
+fn file_binding(path: &str, operation: &FileOperation) -> io::Result<String> {
+  let source = identity(path)?;
+
+  match operation {
+    FileOperation::Copy { into } | FileOperation::Move { into } => {
+      let target = identity(into)?;
+      Ok(format!("{source}/{target}"))
+    }
+    FileOperation::Extract { .. }
+    | FileOperation::RenderWallpaper
+    | FileOperation::ConvertFolder => Ok(source),
   }
 }
 
 impl Entry {
   pub fn capture(work: Work) -> io::Result<Self> {
-    let mut bytes = [0; 16];
-    SystemRandomness.fill(&mut bytes)?;
+    Self::capture_with(work, &mut SystemRandomness, |_| Ok(Claim::Reserved))
+  }
+
+  fn capture_with(
+    work: Work,
+    source: &mut impl Randomness<Error = io::Error>,
+    claim: impl FnMut(&Key) -> io::Result<Claim>,
+  ) -> io::Result<Self> {
     let binding = binding(&work)?;
+    let key = reserve_identifier(source, claim)?;
     Ok(Self {
-      key: Key(u128::from_le_bytes(bytes)),
+      key,
       binding,
       work,
       intent: Intent::Ready,
@@ -360,24 +177,35 @@ impl Entry {
 }
 
 pub fn worker(token: &str) -> io::Result<Entry> {
-  let Id(value) = parse_id(token)?;
+  let key = parse_key(token)?;
   let store = Store::open()?;
-  let candidate = store.read(Key(value))?;
-  let entry = candidate.ok_or(io::ErrorKind::NotFound)?;
+  let entry = store.required(key)?;
 
-  match entry.intent {
-    Intent::Ready | Intent::Retry | Intent::LastAttempt => entry.verify()?,
-    Intent::Paused | Intent::Failed | Intent::Removed => {
-      return Err(io::Error::from(io::ErrorKind::Interrupted));
-    }
-  }
-
+  entry
+    .intent
+    .permit_start()
+    .map_err(|_denied| io::ErrorKind::Interrupted)?;
+  entry.verify()?;
   Ok(entry)
 }
 
 const INVALID: io::ErrorKind = io::ErrorKind::InvalidData;
 
 struct Store(PathBuf);
+
+struct KeyName(String);
+
+impl From<Key> for KeyName {
+  fn from(key: Key) -> Self {
+    Self(format!("{key:032x}"))
+  }
+}
+
+impl AsRef<Path> for KeyName {
+  fn as_ref(&self) -> &Path {
+    Path::new(&self.0)
+  }
+}
 
 enum Lock {
   Control,
@@ -394,38 +222,74 @@ impl Store {
     Ok(Self(folder))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "the only variable component is a u128 formatted as hexadecimal"
-    )
-  )]
-  fn path(&self, Key(key): Key) -> Result<PathBuf, Never> {
-    Ok(self.0.join(format!("{key:032x}.job")))
+  fn path(&self, key: Key) -> Result<PathBuf, Never> {
+    Ok(self.0.join(KeyName::from(key)).with_extension("job"))
   }
 
   fn read(&self, key: Key) -> io::Result<Option<Entry>> {
     let Ok(path) = self.path(key);
 
-    match LocalFiles::run(read_bounded_text(&path, LIMIT)) {
-      Ok(record) => Entry::decode(key, &record).map(Some),
-      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        Ordering::Equal => Ok(None),
-        Ordering::Less | Ordering::Greater => Err(fault),
-      },
+    let record = super::optional(LocalFiles::run(read_bounded_text(&path, LIMIT)))?;
+    record.map(|text| Entry::decode(key, &text)).transpose()
+  }
+
+  fn required(&self, key: Key) -> io::Result<Entry> {
+    let candidate = self.read(key)?;
+    candidate.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+  }
+
+  fn retired(&self, key: Key) -> Result<PathBuf, Never> {
+    Ok(self.0.join("retired").join(KeyName::from(key)))
+  }
+
+  fn claim(&self, key: Key) -> io::Result<Claim> {
+    let Ok(prior) = self.retired(key);
+    let Ok(active) = self.path(key);
+
+    for path in [prior, active] {
+      match LocalFiles::run(filesystem::link_metadata(&path)) {
+        Ok(_) => return Ok(Claim::Occupied),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+          Ordering::Equal => continue,
+          Ordering::Less | Ordering::Greater => return Err(fault),
+        },
+      }
     }
+
+    Ok(Claim::Reserved)
+  }
+
+  #[doc = "Keep the records lock from the collision check through publication."]
+  fn insert(
+    &self,
+    work: Work,
+    source: &mut impl Randomness<Error = io::Error>,
+  ) -> io::Result<Entry> {
+    let _writing = self.lock(Lock::Records)?;
+    let entry = Entry::capture_with(work, source, |key| self.claim(*key))?;
+    let Ok(path) = self.path(entry.key);
+    let record = entry.encode()?;
+    LocalFiles::run(whole_without_overwriting(&path, record.as_bytes()))
+      .map_err(io::Error::other)?;
+
+    Ok(entry)
+  }
+
+  #[doc = "Persist the UUID before removing the payload so a crash cannot free the key."]
+  fn retire(&self, key: Key, path: &Path) -> io::Result<()> {
+    let Ok(marker) = self.retired(key);
+    LocalFiles::run(filesystem::create_private_folders(&self.0.join("retired")))?;
+    LocalFiles::run(whole(&marker, &[])).map_err(io::Error::other)?;
+    LocalFiles::run(gone(path)).map_err(io::Error::other)?;
+    LocalFiles::run(console_core_atomic_writes::sync_parent_directory(path))
+      .map_err(io::Error::other)
   }
 
   fn save(&self, entry: &Entry) -> io::Result<()> {
     let Ok(path) = self.path(entry.key);
 
     match entry.intent {
-      Intent::Removed => {
-        LocalFiles::run(gone(&path)).map_err(io::Error::other)?;
-        LocalFiles::run(console_core_atomic_writes::sync_parent_directory(&path))
-          .map_err(io::Error::other)
-      }
+      Intent::Removed => self.retire(entry.key, &path),
       Intent::Ready | Intent::Paused | Intent::Retry | Intent::LastAttempt | Intent::Failed => {
         let record = entry.encode()?;
 
@@ -459,7 +323,7 @@ impl Store {
       entries.extend(entry);
     }
 
-    entries.sort_by_key(|entry| entry.key.0);
+    entries.sort_by_key(|entry| entry.key);
     Ok(entries)
   }
 
@@ -469,14 +333,14 @@ impl Store {
     on_fault: &impl Fn(&std::ffi::OsStr, io::Error) -> io::Result<()>,
   ) -> io::Result<Option<Entry>> {
     let stem = match name.to_str().and_then(|text| text.strip_suffix(".job")) {
-        Some(stem) => stem,
-        None => return Ok(None),
-      };
+      Some(stem) => stem,
+      None => return Ok(None),
+    };
 
-      match parse_id(stem).and_then(|Id(key)| self.read(Key(key))) {
-        Ok(entry) => Ok(entry),
-        Err(fault) => on_fault(name, fault).map(|()| None),
-      }
+    match parse_key(stem).and_then(|key| self.read(key)) {
+      Ok(entry) => Ok(entry),
+      Err(fault) => on_fault(name, fault).map(|()| None),
+    }
   }
 
   fn lock(&self, lock: Lock) -> io::Result<File> {
@@ -492,15 +356,16 @@ impl Store {
 
   fn browser_activity(&self, key: Key) -> io::Result<Activity> {
     let Ok(path) = self.path(key);
-    let file = match LocalFiles::run(filesystem::open_read_only(&path)) {
-      Ok(file) => file,
-      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        Ordering::Equal => return Ok(Activity::Idle),
-        Ordering::Less | Ordering::Greater => return Err(fault),
-      },
-    };
+    let record = super::optional(LocalFiles::run(filesystem::open_read_only(&path)))?;
 
-    match filesystem::try_lock_shared().run(&mut &file) {
+    match record {
+      Some(file) => Self::renderer_lock(&file),
+      None => Ok(Activity::Idle),
+    }
+  }
+
+  fn renderer_lock(mut file: &File) -> io::Result<Activity> {
+    match filesystem::try_lock_shared().run(&mut file) {
       Ok(()) => Ok(Activity::Idle),
       Err(std::fs::TryLockError::WouldBlock) => Ok(Activity::Running),
       Err(std::fs::TryLockError::Error(fault)) => Err(fault),
@@ -528,23 +393,15 @@ impl Store {
   fn transition(&self, key: Key, request: Request) -> io::Result<Option<(Entry, Operation)>> {
     let _writing = self.lock(Lock::Records)?;
     let saved = self.read(key)?;
-    let mut entry = match saved {
-      Some(entry) => entry,
-      None => return Ok(None),
-    };
 
-    match (&entry.work, &request) {
-      (Work::Install { .. }, Request::Manage(_)) => {
-        let activity = entry.activity()?;
-
-        match activity {
-          Activity::Running => return Err(io::Error::other("installation is in progress")),
-          Activity::Idle => {}
-        }
-      }
-      _ => {}
+    match saved {
+      Some(entry) => self.apply(entry, request),
+      None => Ok(None),
     }
+  }
 
+  fn apply(&self, mut entry: Entry, request: Request) -> io::Result<Option<(Entry, Operation)>> {
+    entry.authorize(request)?;
     let Ok(turn) = Task::handle(entry.intent, request);
 
     match entry.intent.cmp(&turn.state) {
@@ -590,7 +447,7 @@ pub struct BrowserTransfer {
 
 impl BrowserTransfer {
   pub fn track(work: Work) -> io::Result<Self> {
-    matches!(&work, Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }))
+    matches!(&work, Work::Download(DownloadJob::Browser { .. }))
       .then_some(())
       .ok_or(INVALID)?;
     let store = Store::open()?;
@@ -599,8 +456,7 @@ impl BrowserTransfer {
   }
 
   fn attach(store: &Store, work: Work) -> io::Result<Self> {
-    let entry = Entry::capture(work)?;
-    store.save(&entry)?;
+    let entry = store.insert(work, &mut SystemRandomness)?;
     let Ok(path) = store.path(entry.key);
     let record = LocalFiles::run(filesystem::open_read_only(path))?;
     filesystem::lock().run(&mut &record)?;
@@ -622,15 +478,12 @@ impl BrowserTransfer {
     let store = Store::open()?;
     let _control = store.lock(Lock::Control)?;
 
-    let checked_value = self.activity()?;
-
-    match checked_value {
-      Activity::Running => {
-        save()?;
-        store.change(self.key, Request::Succeeded)
-      }
-      Activity::Idle => Err(io::Error::from(io::ErrorKind::Interrupted)),
-    }
+    let activity = self.activity()?;
+    (activity == Activity::Running)
+      .then_some(())
+      .ok_or(io::ErrorKind::Interrupted)?;
+    save()?;
+    store.change(self.key, Request::Succeeded)
   }
 }
 
@@ -652,79 +505,75 @@ pub fn entries() -> io::Result<Vec<Entry>> {
   store.entries()
 }
 
+#[derive(Default)]
+struct RecoveryPass {
+  network: Option<Connectivity>,
+  files: Vec<Entry>,
+}
+
+impl RecoveryPass {
+  fn visit(&mut self, store: &Store, entry: Entry) -> io::Result<()> {
+    let Ok(action) = policy::recovery(WorkPolicy::from(&entry.work), entry.intent);
+
+    match action {
+      Recovery::Skip => Ok(()),
+      Recovery::QueueFile => {
+        self.files.push(entry);
+        Ok(())
+      }
+      Recovery::Resume => store.resume(&entry),
+      Recovery::CheckNetwork => self.resume_online(store, &entry),
+    }
+  }
+
+  fn resume_online(&mut self, store: &Store, entry: &Entry) -> io::Result<()> {
+    let Ok(available) = network_for(entry, &mut self.network);
+
+    match available {
+      Some(Connectivity::Try) => store.resume(entry),
+      None | Some(Connectivity::Offline) => Ok(()),
+    }
+  }
+
+  fn finish(self, store: &Store) -> io::Result<()> {
+    match self.files.as_slice() {
+      [] => Ok(()),
+      files => {
+        let _control = store.lock(Lock::Control)?;
+        dispatch_files(store, files)
+      }
+    }
+  }
+}
+
+impl Store {
+  fn resume(&self, entry: &Entry) -> io::Result<()> {
+    let _control = self.lock(Lock::Control)?;
+
+    match recover(self, entry) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("resuming background job {:?}: {fault}", entry.key)
+      }
+    }
+
+    Ok(())
+  }
+}
+
 impl Scheduler<Work> for super::BackgroundJobs {
   type Error = io::Error;
 
   fn recover(&mut self) -> io::Result<()> {
     let store = Store::open()?;
     let entries = store.entries()?;
-
-    let mut network = None;
-    let mut files = Vec::new();
+    let mut pass = RecoveryPass::default();
 
     for entry in entries {
-      match (&entry.work, entry.intent) {
-        (_, Intent::Paused | Intent::Failed | Intent::Removed) => continue,
-        (
-          Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
-          | Work::Artwork { .. }
-          | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
-          | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
-          | Work::Install { .. }
-          | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-            ..
-          }),
-          Intent::Ready | Intent::Retry | Intent::LastAttempt,
-        ) => {
-          match entry.activity() {
-            Ok(Activity::Running) => continue,
-            Ok(Activity::Idle) => {}
-            Err(fault) => {
-              console_core_logging::warn!("checking job activity: {fault}");
-              continue;
-            }
-          }
-
-          let observed = network.get_or_insert_with(|| {
-            let Ok(status) = connectivity();
-
-            status
-          });
-
-          match observed {
-            Connectivity::Offline => continue,
-            Connectivity::Try => {}
-          }
-        }
-        (
-          Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
-          | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic),
-          Intent::Ready | Intent::Retry | Intent::LastAttempt,
-        ) => {}
-        (Work::File { .. }, Intent::Ready | Intent::Retry | Intent::LastAttempt) => {
-          files.push(entry);
-          continue;
-        }
-      }
-
-      let _control = store.lock(Lock::Control)?;
-
-      match recover(&store, &entry) {
-        Ok(()) => {}
-        Err(fault) => {
-          console_core_logging::warn!("resuming background job {:?}: {fault}", entry.key)
-        }
-      }
+      pass.visit(&store, entry)?;
     }
 
-    match files.as_slice() {
-      [] => Ok(()),
-      [_, ..] => {
-        let _control = store.lock(Lock::Control)?;
-
-        dispatch_files(&store, &files)
-      }
-    }
+    pass.finish(&store)
   }
 
   fn schedule(&mut self, work: &Work) -> io::Result<()> {
@@ -735,7 +584,13 @@ impl Scheduler<Work> for super::BackgroundJobs {
     let store = Store::open()?;
     let _control = store.lock(Lock::Control)?;
 
-    let pending = store.transition(key, Request::Manage(control))?;
+    store.manage(key, control)
+  }
+}
+
+impl Store {
+  fn manage(&self, key: Key, control: Control) -> io::Result<()> {
+    let pending = self.transition(key, Request::Manage(control))?;
 
     match pending {
       Some((
@@ -745,11 +600,11 @@ impl Scheduler<Work> for super::BackgroundJobs {
         },
         Operation::Start,
       )) => {
-        let entries = store.entries()?;
+        let entries = self.entries()?;
 
-        dispatch_files(&store, &entries)
+        dispatch_files(self, &entries)
       }
-      Some((entry, operation)) => store.perform(entry, operation),
+      Some((entry, operation)) => self.perform(entry, operation),
       None => Ok(()),
     }
   }
@@ -760,51 +615,79 @@ pub fn batch(items: &[Work]) -> io::Result<()> {
   let store = Store::open()?;
   let _control = store.lock(Lock::Control)?;
   let entries = store.entries()?;
-  let mut known = BTreeMap::new();
+  let Ok(selection) = Selection::persist(&store, &entries, items);
+  selection.launch(&store, &entries, items)
+}
 
-  for entry in &entries {
-    let Ok(identity) = Identity::of(&entry.work);
-    known.insert(identity, entry.clone());
-  }
+struct Selection {
+  added: Vec<Entry>,
+  ready: Vec<Entry>,
+  outcome: io::Result<()>,
+}
 
-  let mut added = Vec::new();
-  let mut ready = Vec::new();
-  let mut failure = None;
+impl Selection {
+  fn persist(store: &Store, existing: &[Entry], items: &[Work]) -> Result<Self, Never> {
+    let mut known = BTreeMap::new();
 
-  for work in items {
-    let Ok(identity) = Identity::of(work);
+    for entry in existing {
+      let Ok(identity) = Identity::of(&entry.work);
+      known.insert(identity, entry.clone());
+    }
 
-    match known.entry(identity) {
-      std::collections::btree_map::Entry::Occupied(slot) => {
-        ready.extend((!matches!(work, Work::File { .. })).then(|| slot.get().clone()));
+    let mut selection = Self {
+      added: Vec::new(),
+      ready: Vec::new(),
+      outcome: Ok(()),
+    };
+
+    for work in items {
+      let Ok(identity) = Identity::of(work);
+
+      match selection.include(store, work, known.entry(identity)) {
+        Ok(()) => {}
+        Err(fault) => selection.outcome = Err(fault),
       }
-      std::collections::btree_map::Entry::Vacant(slot) => match create(&store, work) {
-        Ok(entry) => {
-          ready.extend((!matches!(work, Work::File { .. })).then(|| entry.clone()));
-          added.push(entry.clone());
-          slot.insert(entry);
-        }
-        Err(fault) => failure = Some(fault),
-      },
     }
+
+    Ok(selection)
   }
 
-  for entry in ready {
-    match recover(&store, &entry) {
-      Ok(()) => {}
-      Err(fault) => failure = Some(fault),
-    }
+  fn include(
+    &mut self,
+    store: &Store,
+    work: &Work,
+    destination: std::collections::btree_map::Entry<'_, Identity<'_>, Entry>,
+  ) -> io::Result<()> {
+    use std::collections::btree_map::Entry::{Occupied, Vacant};
+    let entry = match destination {
+      Occupied(slot) => slot.into_mut(),
+      Vacant(slot) => {
+        let added = create(store, work)?;
+        self.added.push(added.clone());
+        slot.insert(added)
+      }
+    };
+    self
+      .ready
+      .extend((WorkPolicy::from(work) != WorkPolicy::File).then(|| entry.clone()));
+    Ok(())
   }
 
-  items
-    .iter()
-    .any(|work| matches!(work, Work::File { .. }))
-    .then(|| dispatch_files(&store, entries.iter().chain(&added)))
-    .transpose()?;
+  fn launch(mut self, store: &Store, existing: &[Entry], items: &[Work]) -> io::Result<()> {
+    for entry in self.ready {
+      match recover(store, &entry) {
+        Ok(()) => {}
+        Err(fault) => self.outcome = Err(fault),
+      }
+    }
 
-  match failure {
-    Some(fault) => Err(fault),
-    None => Ok(()),
+    items
+      .iter()
+      .any(|work| WorkPolicy::from(work) == WorkPolicy::File)
+      .then(|| dispatch_files(store, existing.iter().chain(&self.added)))
+      .transpose()?;
+
+    self.outcome
   }
 }
 
@@ -814,23 +697,34 @@ fn dispatch_files<'a>(
   store: &Store,
   entries: impl IntoIterator<Item = &'a Entry>,
 ) -> io::Result<()> {
+  let Ok((available, waiting)) = file_capacity(entries);
+
+  start_waiting(store, available, waiting)
+}
+
+fn file_capacity<'a>(
+  entries: impl IntoIterator<Item = &'a Entry>,
+) -> Result<(u32, Vec<&'a Entry>), Never> {
   let mut available = FILE_WORKERS;
-  let mut failure = None;
   let mut waiting = Vec::new();
 
   for entry in entries
     .into_iter()
-    .reject(|entry| !matches!(entry.work, Work::File { .. }))
+    .reject(|entry| WorkPolicy::from(&entry.work) != WorkPolicy::File)
   {
-    match (entry.intent, entry.activity()) {
+    match (entry.intent.permit_start(), entry.activity()) {
       (_, Ok(Activity::Running)) => available = available.within_limits_subtract(1),
-      (Intent::Ready | Intent::Retry | Intent::LastAttempt, Ok(Activity::Idle)) => {
-        waiting.push(entry)
-      }
-      (Intent::Paused | Intent::Failed | Intent::Removed, Ok(Activity::Idle)) => {}
+      (Ok(()), Ok(Activity::Idle)) => waiting.push(entry),
+      (Err(StartDenied::Suspended | StartDenied::RequiresAttention), Ok(Activity::Idle)) => {}
       (_, Err(fault)) => console_core_logging::warn!("checking file worker: {fault}"),
     }
   }
+
+  Ok((available, waiting))
+}
+
+fn start_waiting(store: &Store, mut available: u32, waiting: Vec<&Entry>) -> io::Result<()> {
+  let mut outcome = Ok(());
 
   for entry in waiting {
     match available {
@@ -842,15 +736,12 @@ fn dispatch_files<'a>(
       Ok(()) => available = available.within_limits_subtract(1),
       Err(fault) => {
         console_core_logging::warn!("starting file worker: {fault}");
-        failure = Some(fault);
+        outcome = Err(fault);
       }
     }
   }
 
-  match failure {
-    Some(fault) => Err(fault),
-    None => Ok(()),
-  }
+  outcome
 }
 
 #[doc = "An exit helper must never block on a control operation waiting for systemd to stop this service. The session watch also checks for pending files."]
@@ -868,21 +759,51 @@ fn next_files(store: &Store) -> io::Result<()> {
   dispatch_files(store, &entries)
 }
 
-fn start(work: &Work) -> io::Result<Entry> {
+fn start(work: &Work) -> io::Result<(Records, Id)> {
   let store = Store::open()?;
   let _control = store.lock(Lock::Control)?;
+  let entry = find_or_create(&store, work)?;
+  require_startable(entry.intent)?;
+  capture_attempt(&store, &entry)
+}
+
+fn find_or_create(store: &Store, work: &Work) -> io::Result<Entry> {
   let entries = store.entries()?;
   let Ok(identity) = Identity::of(work);
-  let entry = match entries.into_iter().find(|entry| {
+
+  match entries.into_iter().find(|entry| {
     let Ok(other) = Identity::of(&entry.work);
 
-    matches!(other.cmp(&identity), Ordering::Equal)
+    other == identity
   }) {
-    Some(entry) => entry,
-    None => create(&store, work)?,
-  };
-  recover(&store, &entry)?;
-  Ok(entry)
+    Some(entry) => Ok(entry),
+    None => create(store, work),
+  }
+}
+
+fn create(store: &Store, work: &Work) -> io::Result<Entry> {
+  store.insert(work.clone(), &mut SystemRandomness)
+}
+
+fn require_startable(intent: Intent) -> io::Result<()> {
+  match intent.permit_start() {
+    Err(StartDenied::Suspended) => Err(io::Error::from(io::ErrorKind::Interrupted)),
+    Err(StartDenied::RequiresAttention) => {
+      Err(io::Error::other("retry the job in Background Jobs"))
+    }
+    Ok(()) => Ok(()),
+  }
+}
+
+#[doc = "Read both observations under the control lock so no other controller can replace the run."]
+fn capture_attempt(store: &Store, entry: &Entry) -> io::Result<(Records, Id)> {
+  let records = entry.records()?;
+  let prior = records.status()?;
+  recover(store, entry)?;
+  let observed = records.status()?;
+  let id = recovered_id(prior, observed)?;
+
+  Ok((records, id))
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -901,55 +822,75 @@ impl<'a> Identity<'a> {
         path,
         operation: FileOperation::Extract { .. },
       } => Self::Extract(path),
-      Work::Download(console_program_contract::background_job::DownloadJob::Media {
-        media,
-        url,
-        ..
-      }) => Self::Download(*media, url),
+      Work::Download(DownloadJob::Media { media, url, .. }) => Self::Download(*media, url),
       Work::File { .. }
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+      | Work::BuiltIn(BuiltInJob::AnalyzeMusic)
+      | Work::BuiltIn(BuiltInJob::ConvertMusic)
       | Work::Artwork { .. }
-      | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-        ..
-      })
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine) => Self::Exact(work),
+      | Work::Download(DownloadJob::Browser { .. })
+      | Work::BuiltIn(BuiltInJob::DictationModel)
+      | Work::BuiltIn(BuiltInJob::DictationEngine) => Self::Exact(work),
     })
   }
 }
 
-fn create(store: &Store, work: &Work) -> io::Result<Entry> {
-  let entry = Entry::capture(work.clone())?;
-  store.save(&entry)?;
-  Ok(entry)
+struct Attempt {
+  id: Id,
+  outcome: Option<Outcome>,
+}
+
+impl TryFrom<Status> for Attempt {
+  type Error = io::Error;
+
+  fn try_from(status: Status) -> io::Result<Self> {
+    match status {
+      Status::Running(Some(id)) => Ok(Self { id, outcome: None }),
+      Status::Finished { id, outcome } => Ok(Self {
+        id,
+        outcome: Some(outcome),
+      }),
+      Status::Idle | Status::Running(None) => Err(io::Error::from(io::ErrorKind::Interrupted)),
+    }
+  }
+}
+
+fn recovered_id(prior: Status, observed: Status) -> io::Result<Id> {
+  let attempt = Attempt::try_from(observed)?;
+  let completed = match prior {
+    Status::Finished { id, .. } => Some(id),
+    Status::Idle | Status::Running(_) => None,
+  };
+
+  Some(attempt.id)
+    .reject(|id| Some(*id) == completed)
+    .ok_or_else(|| io::Error::from(io::ErrorKind::Interrupted))
+}
+
+fn attempt_outcome(expected: Id, observed: Status) -> io::Result<Option<Outcome>> {
+  let attempt = Attempt::try_from(observed)?;
+
+  match attempt.id.cmp(&expected) {
+    Ordering::Equal => Ok(attempt.outcome),
+    Ordering::Less | Ordering::Greater => Err(io::Error::from(io::ErrorKind::Interrupted)),
+  }
 }
 
 #[doc = "Wait for one attempt. Dropping the caller leaves the service and recovery independent."]
 pub fn run_and_wait(work: &Work) -> io::Result<()> {
   use console_core_time::Duration;
   use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
-  let entry = start(work)?;
-
-  match entry.intent {
-    Intent::Paused | Intent::Removed => return Err(io::Error::from(io::ErrorKind::Interrupted)),
-    Intent::Failed => return Err(io::Error::other("retry the job in Background Jobs")),
-    Intent::Ready | Intent::Retry | Intent::LastAttempt => {}
-  }
-
-  let Ok(name) = entry.name();
-  let mut records = Records::open(&name)?;
+  let (mut records, invocation) = start(work)?;
   let Ok(schedule) =
     Schedule::asking_every(Duration::from_secs(86400), Duration::from_millis(500));
   let outcome = LiveClock::run(until_some_handed_result(schedule, &mut records, |job| {
-    let checked_value = job.status()?;
-    Ok::<_, io::Error>(match checked_value {
-      Status::Running(_) => None,
-      Status::Idle => Some(Outcome::Cancelled),
-      Status::Finished { outcome, .. } => Some(outcome),
-    })
+    let observed = job.status()?;
+    attempt_outcome(invocation, observed)
   }))?;
 
+  wait_result(outcome)
+}
+
+fn wait_result(outcome: Option<Outcome>) -> io::Result<()> {
   match outcome {
     Some(Outcome::Succeeded) => Ok(()),
     Some(Outcome::Failed) => Err(io::Error::other("background job failed")),
@@ -962,6 +903,25 @@ pub fn run_and_wait(work: &Work) -> io::Result<()> {
 enum Connectivity {
   Try,
   Offline,
+}
+
+fn network_for(
+  entry: &Entry,
+  network: &mut Option<Connectivity>,
+) -> Result<Option<Connectivity>, Never> {
+  match entry.activity() {
+    Ok(Activity::Idle) => {}
+    Ok(Activity::Running) => return Ok(None),
+    Err(fault) => {
+      console_core_logging::warn!("checking job activity: {fault}");
+      return Ok(None);
+    }
+  }
+
+  Ok(Some(*network.get_or_insert_with(|| {
+    let Ok(status) = connectivity();
+    status
+  })))
 }
 
 fn connectivity() -> Result<Connectivity, Never> {
@@ -993,48 +953,51 @@ fn recover(store: &Store, entry: &Entry) -> io::Result<()> {
 pub fn finished(name: &str, key: Key, invocation: Id, exit: ServiceExit) -> io::Result<()> {
   let store = Store::open()?;
   let saved = store.read(key)?;
-  let entry = match saved {
-    Some(entry) => entry,
-    None => return Ok(()),
-  };
-  let Ok(expected) = entry.name();
-  let records = Records::open(&expected)?;
-  let current = records.active_id()?;
 
-  match (expected.as_str(), current).cmp(&(name, Some(invocation))) {
-    Ordering::Equal => {}
-    Ordering::Less | Ordering::Greater => return Ok(()),
+  match saved {
+    Some(entry) => entry.finish(&store, name, invocation, exit),
+    None => Ok(()),
   }
+}
 
-  let request = match exit {
-    ServiceExit::Succeeded => Request::Succeeded,
-    ServiceExit::Killed => Request::Interrupted,
-    ServiceExit::Failed => match entry.work {
-      Work::Install { .. } | Work::File { .. } => Request::RequiresAttention,
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic)
-      | Work::Artwork { .. }
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
-      | Work::Download(console_program_contract::background_job::DownloadJob::Media { .. })
-      | Work::Download(console_program_contract::background_job::DownloadJob::Browser {
-        ..
-      })
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
-      | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel) => Request::Failed,
-    },
-  };
+impl Entry {
+  fn finish(
+    &self,
+    store: &Store,
+    name: &str,
+    invocation: Id,
+    exit: ServiceExit,
+  ) -> io::Result<()> {
+    let Ok(expected) = self.name();
+    let valid = JobName::try_from(expected.as_str())?;
+    let records = Records::open(valid)?;
+    let current = records.active_id()?;
 
-  store.change(key, request)?;
-
-  match (entry.work, exit) {
-    (Work::File { .. }, ServiceExit::Succeeded | ServiceExit::Failed) => {
-      match next_files(&store) {
-        Ok(()) => {}
-        Err(fault) => console_core_logging::warn!("continuing file jobs: {fault}"),
+    match (expected.as_str(), current).cmp(&(name, Some(invocation))) {
+      Ordering::Equal => {
+        let Ok(completion) = policy::completion(WorkPolicy::from(&self.work), exit);
+        store.complete(self.key, completion)
       }
-
-      Ok(())
+      Ordering::Less | Ordering::Greater => Ok(()),
     }
-    _ => Ok(()),
+  }
+}
+
+impl Store {
+  fn complete(&self, key: Key, completion: Completion) -> io::Result<()> {
+    match completion {
+      Completion::Record(request) => self.change(key, request),
+      Completion::RecordAndDispatchFiles(request) => {
+        self.change(key, request)?;
+
+        match next_files(self) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::warn!("continuing file jobs: {fault}"),
+        }
+
+        Ok(())
+      }
+    }
   }
 }
 
@@ -1045,6 +1008,175 @@ mod tests {
   use console_core_temporary_directories::{LocalTemporaryDirectories, private};
 
   #[test]
+  fn a_waiter_only_observes_its_own_attempt() -> io::Result<()> {
+    let Ok(expected) = Id::from_bits(7);
+    let Ok(replacement) = Id::from_bits(8);
+    let pending = attempt_outcome(expected, Status::Running(Some(expected)))?;
+    assert_eq!(pending, None);
+
+    for outcome in [Outcome::Cancelled, Outcome::Failed, Outcome::Succeeded] {
+      let own = Status::Finished {
+        id: expected,
+        outcome,
+      };
+      let completed = attempt_outcome(expected, own)?;
+      assert_eq!(completed, Some(outcome));
+      let other = Status::Finished {
+        id: replacement,
+        outcome,
+      };
+      assert!(
+        matches!(attempt_outcome(expected, other), Err(e) if e.kind() == io::ErrorKind::Interrupted)
+      );
+    }
+
+    for absent in [
+      Status::Idle,
+      Status::Running(None),
+      Status::Running(Some(replacement)),
+    ] {
+      assert!(
+        matches!(attempt_outcome(expected, absent), Err(e) if e.kind() == io::ErrorKind::Interrupted)
+      );
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn recovery_never_claims_an_already_finished_invocation() -> io::Result<()> {
+    let Ok(old) = Id::from_bits(7);
+    let Ok(new) = Id::from_bits(8);
+    let finished = Status::Finished {
+      id: old,
+      outcome: Outcome::Succeeded,
+    };
+
+    for stale in [
+      Status::Idle,
+      Status::Running(None),
+      Status::Running(Some(old)),
+      finished,
+    ] {
+      assert!(
+        matches!(recovered_id(finished, stale), Err(e) if e.kind() == io::ErrorKind::Interrupted)
+      );
+    }
+
+    for prior in [
+      Status::Idle,
+      Status::Running(None),
+      Status::Running(Some(new)),
+      finished,
+    ] {
+      for observed in [
+        Status::Running(Some(new)),
+        Status::Finished {
+          id: new,
+          outcome: Outcome::Failed,
+        },
+      ] {
+        let captured = recovered_id(prior, observed)?;
+        assert_eq!(captured, new);
+      }
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_colliding_draw_cannot_replace_or_reuse_a_persisted_job()
+  -> Result<(), Box<dyn std::error::Error>> {
+    struct Draws(std::vec::IntoIter<u8>);
+
+    impl Randomness for Draws {
+      type Error = std::io::Error;
+
+      fn fill(&mut self, bytes: &mut [u8]) -> io::Result<()> {
+        let byte = self.0.next().ok_or(io::ErrorKind::UnexpectedEof)?;
+        bytes.fill(byte);
+        Ok(())
+      }
+    }
+
+    let path = LocalTemporaryDirectories::run(private("job-identity"))?;
+    let Ok(owner) = TemporaryPath::directory(path.clone(), |_, fault| {
+      console_core_logging::warn!("cleaning up job identity test: {fault}")
+    });
+    let store = Store(path);
+    let work = Work::BuiltIn(BuiltInJob::AnalyzeMusic);
+    let (prior, retired) = existing_jobs(&store, &work)?;
+    let mut draws = Draws(vec![0x11, 0x22, 0x33].into_iter());
+    let saved = store.insert(work, &mut draws)?;
+    assert_eq!(
+      saved.key.to_string(),
+      "33333333-3333-4333-b333-333333333333"
+    );
+    check_persisted_jobs(&store, prior, retired, saved)?;
+    owner.remove()?;
+    Ok(())
+  }
+
+  #[doc = "Model records left by another process, absent from the in-memory set."]
+  fn existing_jobs(store: &Store, work: &Work) -> io::Result<(Entry, Key)> {
+    let Ok(active) = Key::from_bits(0x11111111_1111_4111_9111_111111111111);
+    let Ok(retired) = Key::from_bits(0x22222222_2222_4222_a222_222222222222);
+    let prior = Entry {
+      key: active,
+      work: work.clone(),
+      binding: None,
+      intent: Intent::Paused,
+    };
+    store.save(&prior)?;
+    store.save(&Entry {
+      key: retired,
+      intent: Intent::Removed,
+      ..prior.clone()
+    })?;
+    Ok((prior, retired))
+  }
+
+  fn check_persisted_jobs(
+    store: &Store,
+    prior: Entry,
+    retired: Key,
+    saved: Entry,
+  ) -> io::Result<()> {
+    let original = store.read(prior.key)?;
+    let removed = store.read(retired)?;
+    let inserted = store.read(saved.key)?;
+    assert_eq!(original, Some(prior));
+    assert_eq!(removed, None);
+    assert_eq!(inserted, Some(saved));
+    Ok(())
+  }
+
+  #[test]
+  fn a_failed_file_does_not_discard_the_rest_of_a_selection()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let path = LocalTemporaryDirectories::run(private("job-selection"))?;
+    let Ok(owner) = TemporaryPath::directory(path.clone(), |_, fault| {
+      console_core_logging::warn!("cleaning up job selection: {fault}")
+    });
+    let absent = path.join("missing");
+    let name = absent.to_str().ok_or("test needs a text path")?;
+    let missing = Work::File {
+      path: name.to_owned(),
+      operation: FileOperation::ConvertFolder,
+    };
+    let store = Store(path);
+    let music = Work::BuiltIn(BuiltInJob::AnalyzeMusic);
+    let Ok(selection) = Selection::persist(&store, &[], &[missing, music.clone(), music]);
+    assert!(matches!(selection.outcome, Err(error) if error.kind() == io::ErrorKind::NotFound));
+    let saved = store.entries()?;
+    assert_eq!(saved, selection.added);
+    assert_eq!(saved.len(), 1);
+    assert!(selection.ready.iter().eq(saved.iter().chain(&saved)));
+    owner.remove()?;
+    Ok(())
+  }
+
+  #[test]
   fn recovery_keeps_exact_arguments_and_paused_work_until_completion()
   -> Result<(), Box<dyn std::error::Error>> {
     let path = LocalTemporaryDirectories::run(private("job-recovery"))?;
@@ -1052,13 +1184,14 @@ mod tests {
       console_core_logging::warn!("cleaning up job recovery test: {fault}")
     });
     let store = Store(path);
-    let work = Work::Download(console_program_contract::background_job::DownloadJob::Media {
+    let work = Work::Download(DownloadJob::Media {
       media: Media::Audio,
       url: "https://example.invalid/watch?v=abc&part=1".to_owned(),
       title: "--A title\nwith a second line".to_owned(),
     });
+    let Ok(key) = Key::from_bits(7);
     let entry = Entry {
-      key: Key(7),
+      key,
       binding: None,
       work,
       intent: Intent::Ready,
@@ -1066,8 +1199,7 @@ mod tests {
     store.save(&entry)?;
     store.change(entry.key, Request::Interrupted)?;
     let reopened = Store(owner.to_path_buf());
-    let read = reopened.read(entry.key)?;
-    let saved = read.ok_or("lost a download")?;
+    let saved = reopened.required(entry.key)?;
     assert_eq!(saved, entry);
     let Ok(command) = saved.command();
     assert_eq!(
@@ -1078,20 +1210,24 @@ mod tests {
         "--A title\nwith a second line"
       ]
     );
+    finish_alongside_paused_job(&reopened, entry.key)?;
+    owner.remove().map_err(Into::into)
+  }
+
+  fn finish_alongside_paused_job(reopened: &Store, download: Key) -> io::Result<()> {
+    let Ok(paused_key) = Key::from_bits(9);
     let paused = Entry {
-      key: Key(9),
+      key: paused_key,
       binding: None,
-      work: Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
+      work: Work::BuiltIn(BuiltInJob::ConvertMusic),
       intent: Intent::Paused,
     };
     reopened.save(&paused)?;
     reopened.change(paused.key, Request::Recover(Activity::Idle))?;
-    reopened.change(entry.key, Request::Succeeded)?;
-    reopened.change(entry.key, Request::Failed)?;
+    reopened.change(download, Request::Succeeded)?;
+    reopened.change(download, Request::Failed)?;
     let remaining = reopened.entries()?;
     assert_eq!(remaining, [paused]);
-    owner.remove()?;
-
     Ok(())
   }
 
@@ -1104,10 +1240,30 @@ mod tests {
     });
     let text = path.to_str().ok_or("test needs a text path")?;
     let store = Store(path.clone());
+    let Ok(jobs) = restartable_jobs(text);
+
+    for work in jobs {
+      check_round_trip(&store, work)?;
+    }
+
+    owner.remove().map_err(Into::into)
+  }
+
+  fn check_round_trip(store: &Store, work: Work) -> io::Result<()> {
+    let entry = Entry::capture(work)?;
+    store.save(&entry)?;
+    let restored = store.required(entry.key)?;
+    assert_eq!(restored, entry);
+    let Ok(command) = restored.command();
+    assert!(command.arguments.iter().all(|arg| !arg.contains("secret")));
+    Ok(())
+  }
+
+  fn restartable_jobs(text: &str) -> Result<Vec<Work>, Never> {
     let mut jobs = vec![
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::AnalyzeMusic),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel),
-      Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine),
+      Work::BuiltIn(BuiltInJob::AnalyzeMusic),
+      Work::BuiltIn(BuiltInJob::DictationModel),
+      Work::BuiltIn(BuiltInJob::DictationEngine),
       Work::Artwork {
         album: "two\nlines".to_owned(),
         lookup: "{}".to_owned(),
@@ -1116,7 +1272,7 @@ mod tests {
         package: "nix\tfirefox".to_owned(),
         title: "Firefox".to_owned(),
       },
-      Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+      Work::Download(DownloadJob::Browser {
         id: "original".to_owned(),
         address: "https://example.org/a?secret".to_owned(),
         filename: "a.zip".to_owned(),
@@ -1142,18 +1298,7 @@ mod tests {
       });
     }
 
-    for work in jobs {
-      let entry = Entry::capture(work)?;
-      store.save(&entry)?;
-      let saved = store.read(entry.key)?;
-      let restored = saved.ok_or("missing request")?;
-      assert_eq!(restored, entry);
-      let Ok(command) = restored.command();
-      assert!(command.arguments.iter().all(|arg| !arg.contains("secret")));
-    }
-
-    owner.remove()?;
-    Ok(())
+    Ok(jobs)
   }
 
   #[test]
@@ -1164,21 +1309,30 @@ mod tests {
       console_core_logging::warn!("cleaning up browser transfer test: {fault}")
     });
     let store = Store(path);
-    let work = Work::Download(console_program_contract::background_job::DownloadJob::Browser {
+    let work = Work::Download(DownloadJob::Browser {
       id: "test".to_owned(),
       address: "https://example.org/a".to_owned(),
       filename: "a".to_owned(),
     });
-    let first = BrowserTransfer::attach(&store, work.clone())?;
+    check_lease_release(&store, work.clone())?;
+    check_lease_replacement(&store, work)?;
+    owner.remove().map_err(Into::into)
+  }
+
+  fn check_lease_release(store: &Store, work: Work) -> io::Result<()> {
+    let first = BrowserTransfer::attach(store, work)?;
     let key = first.key;
     let active = store.browser_activity(key)?;
     assert_eq!(active, Activity::Running);
     drop(first);
     let available = store.browser_activity(key)?;
     assert_eq!(available, Activity::Idle);
-    let second = BrowserTransfer::attach(&store, work)?;
-    let saved = store.read(second.key)?;
-    let mut entry = saved.ok_or("missing job")?;
+    Ok(())
+  }
+
+  fn check_lease_replacement(store: &Store, work: Work) -> io::Result<()> {
+    let second = BrowserTransfer::attach(store, work)?;
+    let mut entry = store.required(second.key)?;
     entry.intent = Intent::Paused;
     store.save(&entry)?;
     entry.intent = Intent::Ready;
@@ -1186,7 +1340,6 @@ mod tests {
     let expired = second.activity()?;
     assert_eq!(expired, Activity::Idle);
     drop(second);
-    owner.remove()?;
     Ok(())
   }
 
@@ -1198,11 +1351,10 @@ mod tests {
       console_core_logging::warn!("cleaning up job observation test: {fault}")
     });
     let store = Store(path);
-    let valid = Entry::capture(Work::BuiltIn(
-      console_program_contract::background_job::BuiltInJob::ConvertMusic,
-    ))?;
+    let valid = Entry::capture(Work::BuiltIn(BuiltInJob::ConvertMusic))?;
     store.save(&valid)?;
-    let Ok(broken) = store.path(Key(1));
+    let Ok(broken_key) = Key::from_bits(1);
+    let Ok(broken) = store.path(broken_key);
     LocalFiles::run(whole(&broken, b"broken")).map_err(io::Error::other)?;
 
     assert!(matches!(store.observed_entries(), Err(fault) if fault.kind() == INVALID));
@@ -1213,13 +1365,17 @@ mod tests {
 
   #[test]
   fn a_saved_record_cannot_choose_a_program_or_add_arguments() {
+    let Ok(invalid_key) = Key::from_bits(10);
+
     for record in [
       "ready\0shell\0cmd",
       "ready\0audio\0--flag\0title",
       "ready\0book\0url\0title\0extra",
       "unknown\0music",
     ] {
-      assert!(matches!(Entry::decode(Key(10), record), Err(fault) if fault.kind() == INVALID));
+      assert!(
+        matches!(Entry::decode(invalid_key, record), Err(fault) if fault.kind() == INVALID)
+      );
     }
   }
 }

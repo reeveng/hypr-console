@@ -28,10 +28,10 @@
 //! one thing kept: a zone's name in the defaults, which is still not an
 //! address. With nothing chosen the clock's zone answers, as it always has.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::path::Path;
 use std::time::Instant;
@@ -230,7 +230,7 @@ pub fn known_location<Settings: Store, Files: FileSystem + Reader>()
 fn read_location(
   services: &mut (impl Store, impl FileSystem + Reader),
 ) -> Result<Option<Coordinates>, Never> {
-  let zone = place().run(services)?;
+  let Ok(zone) = place().run(services);
 
   let zone_3 = match zone {
     Some(zone_2) => zone_2,
@@ -250,7 +250,7 @@ fn read_location(
       }
     };
 
-    let found = at(Zone(&zone_3), &table)?;
+    let Ok(found) = at(Zone(&zone_3), &table);
 
     match found {
       Some(found_2) => return Ok(Some(found_2)),
@@ -327,7 +327,7 @@ pub fn at(zone: Zone<'_>, table: &str) -> Result<Option<Coordinates>, Never> {
       Ordering::Less | Ordering::Greater => continue,
     }
 
-    let found = pair(place)?;
+    let Ok(found) = pair(place);
 
     match found {
       Some(found_2) => return Ok(Some(found_2)),
@@ -348,12 +348,7 @@ fn pair(said: &str) -> Result<Option<Coordinates>, Never> {
 
   let rest = letters.as_str();
 
-  let split = match rest.split_once('+') {
-    Some((before, after)) => Some((before, '+', after)),
-    None => rest
-      .split_once('-')
-      .map(|(before, after)| (before, '-', after)),
-  };
+  let Ok(split) = pair_split(rest);
 
   let (before, sign, after) = match split {
     Some(split_2) => split_2,
@@ -365,12 +360,28 @@ fn pair(said: &str) -> Result<Option<Coordinates>, Never> {
 
   let latitude = degrees(&latitude_text)?;
 
+  pair_with_latitude(&longitude_text, latitude)
+}
+
+fn pair_split(rest: &str) -> Result<Option<(&str, char, &str)>, Never> {
+  Ok(match rest.split_once('+') {
+    Some((before, after)) => Some((before, '+', after)),
+    None => rest
+      .split_once('-')
+      .map(|(before, after)| (before, '-', after)),
+  })
+}
+
+fn pair_with_latitude(
+  longitude_text: &str,
+  latitude: Option<f64>,
+) -> Result<Option<Coordinates>, Never> {
   let latitude_3 = match latitude {
     Some(latitude_2) => latitude_2,
     None => return Ok(None),
   };
 
-  let longitude = degrees(&longitude_text)?;
+  let longitude = degrees(longitude_text)?;
 
   let longitude_3 = match longitude {
     Some(longitude_2) => longitude_2,
@@ -384,60 +395,47 @@ fn pair(said: &str) -> Result<Option<Coordinates>, Never> {
 }
 
 fn degrees(said: &str) -> Result<Option<f64>, Never> {
-  let first = match said.as_bytes().first() {
-    Some(first) => first,
-    None => return Ok(None),
-  };
+  Ok(said.as_bytes().first().and_then(|first| {
+    let sign = match first {
+      b'+' => 1.0,
+      b'-' => -1.0,
+      _ => return None,
+    };
 
-  let sign = match first {
-    b'+' => 1.0,
-    b'-' => -1.0,
-    _ => return Ok(None),
-  };
+    let digits = said
+      .get(1..)
+      .reject(|digits| !digits.bytes().all(|byte| byte.is_ascii_digit()))?;
 
-  let digits = match said
-    .get(1..)
-    .reject(|digits| !digits.bytes().all(|byte| byte.is_ascii_digit()))
-  {
-    Some(digits) => digits,
-    None => return Ok(None),
-  };
+    let parts = match digits.len() {
+      4 | 5 => digits.split_at_checked(digits.len().within_limits_subtract(2)),
+      6 | 7 => digits.split_at_checked(digits.len().within_limits_subtract(4)),
+      _ => None,
+    };
+    let (written_whole, rest) = parts?;
 
-  let parts = match digits.len() {
-    4 | 5 => digits.split_at_checked(digits.len().within_limits_subtract(2)),
-    6 | 7 => digits.split_at_checked(digits.len().within_limits_subtract(4)),
-    _ => None,
-  };
-  let (written_whole, rest) = match parts {
-    Some(split) => split,
-    None => return Ok(None),
-  };
+    let first_two = rest.get(..2)?;
 
-  let first_two = match rest.get(..2) {
-    Some(first_two) => first_two,
-    None => return Ok(None),
-  };
+    let (minutes, whole) = match (
+      first_two.parse::<FiniteF64>(),
+      written_whole.parse::<FiniteF64>(),
+    ) {
+      (Ok(read_minutes), Ok(read_whole)) => (f64::from(read_minutes), f64::from(read_whole)),
+      (Err(_not_a_finite_number), _) | (_, Err(_not_a_finite_number)) => return None,
+    };
 
-  let (minutes, whole) = match (
-    first_two.parse::<FiniteF64>(),
-    written_whole.parse::<FiniteF64>(),
-  ) {
-    (Ok(read_minutes), Ok(read_whole)) => (f64::from(read_minutes), f64::from(read_whole)),
-    (Err(_not_a_finite_number), _) | (_, Err(_not_a_finite_number)) => return Ok(None),
-  };
-
-  let seconds: f64 = match rest.get(2..) {
-    Some(said_2) => match said_2.len() {
-      0 => 0.0,
-      1.. => match said_2.parse::<FiniteF64>() {
-        Ok(seconds) => f64::from(seconds),
-        Err(_not_a_finite_number) => return Ok(None),
+    let seconds: f64 = match rest.get(2..) {
+      Some(said_2) => match said_2.len() {
+        0 => 0.0,
+        1.. => match said_2.parse::<FiniteF64>() {
+          Ok(seconds) => f64::from(seconds),
+          Err(_not_a_finite_number) => return None,
+        },
       },
-    },
-    None => 0.0,
-  };
+      None => 0.0,
+    };
 
-  Ok(Some(sign * (whole + minutes / 60.0 + seconds / 3600.0)))
+    Some(sign * (whole + minutes / 60.0 + seconds / 3600.0))
+  }))
 }
 
 #[cfg(test)]

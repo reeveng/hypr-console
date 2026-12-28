@@ -79,7 +79,7 @@ impl BufferLine {
 
       Ok(
         match Equality::from(
-          text_2 == self.text && ending == self.ending && attrs_list == self.attrs_list,
+          (text_2, &ending, &attrs_list) == (self.text.as_str(), &self.ending, &self.attrs_list),
         ) {
           Equality::Unequal => {
             self.text.clear();
@@ -252,9 +252,7 @@ fn shifted_range(
   other_range: &core::ops::Range<u32>,
   len: u32,
 ) -> Result<core::ops::Range<u32>, console_core_never::Never> {
-  Ok(
-    u32::within_limits_add(other_range.start, len)..u32::within_limits_add(other_range.end, len),
-  )
+  Ok(u32::within_limits_add(other_range.start, len)..u32::within_limits_add(other_range.end, len))
 }
 
 impl BufferLine {

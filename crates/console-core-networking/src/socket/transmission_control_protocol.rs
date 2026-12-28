@@ -1,5 +1,5 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::storage::BufferRegion;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use core::fmt;
 use core::fmt::Display;
 
@@ -220,18 +220,28 @@ impl RoundTripTimeEstimator {
       },
     ) {
       crate::explicit_answers::Flag::Set => {
-        self.max_seq_sent = Some(seq);
-
-        match self.timestamp.as_ref() {
-          None => {
-            self.timestamp = Some((timestamp, seq));
-            net_trace!("rtte: sampling at seq={:?}", seq);
-          }
-          Some(_present) => {}
-        }
+        let Ok(()) = self.on_send_max_seq_sent(timestamp, seq);
       }
       crate::explicit_answers::Flag::Clear => {}
     };
+
+    Ok(())
+  }
+
+  fn on_send_max_seq_sent(
+    &mut self,
+    timestamp: Instant,
+    seq: TransmissionControlProtocolSeqNumber,
+  ) -> Result<(), console_core_never::Never> {
+    self.max_seq_sent = Some(seq);
+
+    match self.timestamp.as_ref() {
+      None => {
+        self.timestamp = Some((timestamp, seq));
+        net_trace!("rtte: sampling at seq={:?}", seq);
+      }
+      Some(_present) => {}
+    }
 
     Ok(())
   }
@@ -992,14 +1002,21 @@ impl<'a> Socket<'a> {
       _ => {}
     }
 
+    self.listen_with_local_endpoint(local_endpoint_2)
+  }
+
+  fn listen_with_local_endpoint(
+    &mut self,
+    local_endpoint_2: InternetListenEndpoint,
+  ) -> Result<(), ListenError> {
     {
       let Ok(is_open) = self.is_open();
 
       match is_open {
         crate::explicit_answers::Openness::Open => {
-          match crate::explicit_answers::Flag::from(
-            matches!(self.state, State::PassiveOpen) && self.listen_endpoint == local_endpoint_2,
-          ) {
+          let Ok(flag) = self.prepare_open(local_endpoint_2);
+
+          match flag {
             crate::explicit_answers::Flag::Set => {
               return Ok(());
             }
@@ -1019,6 +1036,20 @@ impl<'a> Socket<'a> {
     Ok(())
   }
 
+  fn prepare_open(
+    &mut self,
+    local_endpoint_2: InternetListenEndpoint,
+  ) -> Result<crate::explicit_answers::Flag, console_core_never::Never> {
+    Ok(
+      match crate::explicit_answers::Flag::from(matches!(self.state, State::PassiveOpen)) {
+        crate::explicit_answers::Flag::Set => {
+          crate::explicit_answers::Flag::from(self.listen_endpoint == local_endpoint_2)
+        }
+        crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+      },
+    )
+  }
+
   pub fn connect<T, U>(
     &mut self,
     cx: &mut Context,
@@ -1034,64 +1065,11 @@ impl<'a> Socket<'a> {
     let local_endpoint_2: InternetListenEndpoint =
       Into::<crate::wire::InternetListenEndpoint>::into(local_endpoint);
 
-    {
-      let Ok(is_open) = self.is_open();
+    let port_flag = self.connect_port_flag(remote_endpoint_2)?;
 
-      match is_open {
-        crate::explicit_answers::Openness::Open => {
-          return Err(ConnectError::InvalidState);
-        }
-        crate::explicit_answers::Openness::Closed => {}
-      }
-    }
+    Self::connect_for_port_flag(local_endpoint_2, port_flag)?;
 
-    match crate::explicit_answers::Flag::from(
-      remote_endpoint_2.port == 0
-        || matches!(
-          {
-            let Ok(explicit_value) = remote_endpoint_2.addr.is_unspecified();
-            explicit_value
-          },
-          crate::explicit_answers::Specification::Unspecified
-        ),
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        return Err(ConnectError::Unaddressable);
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-
-    match local_endpoint_2.port {
-      0 => {
-        return Err(ConnectError::Unaddressable);
-      }
-      1.. => {}
-    }
-
-    let local_endpoint_3 = InternetEndpoint {
-      addr: match local_endpoint_2.addr {
-        Some(addr) => {
-          {
-            let Ok(is_unspecified) = addr.is_unspecified();
-
-            match is_unspecified {
-              crate::explicit_answers::Specification::Unspecified => {
-                return Err(ConnectError::Unaddressable);
-              }
-              crate::explicit_answers::Specification::Specified => {}
-            }
-          }
-
-          addr
-        }
-        None => {
-          let Ok(source_address) = cx.get_source_address(&remote_endpoint_2.addr);
-
-          source_address.ok_or(ConnectError::Unaddressable)?
-        }
-      },
-      port: local_endpoint_2.port,
-    };
+    let local_endpoint_3 = Self::connect_local_endpoint(cx, remote_endpoint_2, local_endpoint_2)?;
 
     {
       let match_value = {
@@ -1120,6 +1098,87 @@ impl<'a> Socket<'a> {
     self.local_seq_no = seq;
     self.remote_last_seq = seq;
     Ok(())
+  }
+
+  fn connect_port_flag(
+    &mut self,
+    remote_endpoint_2: InternetEndpoint,
+  ) -> Result<crate::explicit_answers::Flag, ConnectError> {
+    {
+      let Ok(is_open) = self.is_open();
+
+      match is_open {
+        crate::explicit_answers::Openness::Open => {
+          return Err(ConnectError::InvalidState);
+        }
+        crate::explicit_answers::Openness::Closed => {}
+      }
+    }
+
+    Ok(
+      match crate::explicit_answers::Flag::from(remote_endpoint_2.port == 0) {
+        crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::Set,
+        crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::from(matches!(
+          {
+            let Ok(explicit_value) = remote_endpoint_2.addr.is_unspecified();
+            explicit_value
+          },
+          crate::explicit_answers::Specification::Unspecified
+        )),
+      },
+    )
+  }
+
+  fn connect_for_port_flag(
+    local_endpoint_2: InternetListenEndpoint,
+    port_flag: crate::explicit_answers::Flag,
+  ) -> Result<(), ConnectError> {
+    match port_flag {
+      crate::explicit_answers::Flag::Set => {
+        return Err(ConnectError::Unaddressable);
+      }
+      crate::explicit_answers::Flag::Clear => {}
+    }
+
+    match local_endpoint_2.port {
+      0 => {
+        return Err(ConnectError::Unaddressable);
+      }
+      1.. => {}
+    }
+
+    Ok(())
+  }
+
+  fn connect_local_endpoint(
+    cx: &mut Context,
+    remote_endpoint_2: InternetEndpoint,
+    local_endpoint_2: InternetListenEndpoint,
+  ) -> Result<InternetEndpoint, ConnectError> {
+    Ok(InternetEndpoint {
+      addr: match local_endpoint_2.addr {
+        Some(addr) => {
+          {
+            let Ok(is_unspecified) = addr.is_unspecified();
+
+            match is_unspecified {
+              crate::explicit_answers::Specification::Unspecified => {
+                return Err(ConnectError::Unaddressable);
+              }
+              crate::explicit_answers::Specification::Specified => {}
+            }
+          }
+
+          addr
+        }
+        None => {
+          let Ok(source_address) = cx.get_source_address(&remote_endpoint_2.addr);
+
+          source_address.ok_or(ConnectError::Unaddressable)?
+        }
+      },
+      port: local_endpoint_2.port,
+    })
   }
 
   #[cfg(test)]
@@ -1371,16 +1430,19 @@ impl<'a> Socket<'a> {
           _ => {}
         }
 
-        match crate::explicit_answers::Flag::from(
-          self.remote_win_len == 0
-            && matches!(
+        let remote_win_len_flag =
+          match crate::explicit_answers::Flag::from(self.remote_win_len == 0) {
+            crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::from(matches!(
               {
                 let Ok(explicit_value) = self.timer.is_idle();
                 explicit_value
               },
               crate::explicit_answers::TimerIdle::Idle
-            ),
-        ) {
+            )),
+            crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+          };
+
+        match remote_win_len_flag {
           crate::explicit_answers::Flag::Set => {
             let Ok(delay) = self.rtte.retransmission_timeout();
             net_trace!("starting zero-window-probe timer for t+{}", delay);

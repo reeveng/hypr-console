@@ -225,6 +225,15 @@ fn with_paint(
     }
   };
 
+  check_shader(&setup, shape, target, shader)
+}
+
+fn check_shader(
+  setup: &PaintSetup<'_>,
+  shape: ShapePaint<'_>,
+  target: &mut PixmapMut<'_>,
+  shader: Option<Shader<'_>>,
+) -> Result<(), Never> {
   let shader_3 = match shader {
     Some(shader_2) => shader_2,
     None => return Ok(()),

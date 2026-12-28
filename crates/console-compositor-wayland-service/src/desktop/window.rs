@@ -1,6 +1,5 @@
 //! Translate protocol requests into portable window transitions.
 
-use console_core_iteration::reject::*;
 use super::*;
 use console_compositor_core::window::ManagedWindow;
 use console_operating_system::wayland::surface::standing::UploadedFrame;
@@ -35,15 +34,29 @@ impl ReadTiming {
       _ => return Ok(Self::OnCommit),
     };
 
-    let full = Equality::from(
-      frame.size == size
-        && damage.is_none_or(|area| {
-          area.origin == Point::default()
-            && area.size.width >= size.width
-            && area.size.height >= size.height
-        }),
-    );
+    let Ok(full) = Self::for_update_full(damage, frame, size);
 
+    Self::for_update_with_full(full)
+  }
+
+  fn for_update_full(
+    damage: Option<Rectangle<u32>>,
+    frame: &Frame,
+    size: Size<u32>,
+  ) -> Result<Equality, Never> {
+    Ok(match Equality::from(frame.size == size) {
+      Equality::Equal => Equality::from(damage.is_none_or(|area| {
+        (
+          area.origin,
+          area.size.width >= size.width,
+          area.size.height >= size.height,
+        ) == (Point::default(), true, true)
+      })),
+      Equality::Unequal => Equality::Unequal,
+    })
+  }
+
+  fn for_update_with_full(full: Equality) -> Result<Self, Never> {
     Ok(match full {
       Equality::Equal => Self::OnDraw,
       Equality::Unequal => Self::OnCommit,
@@ -102,17 +115,7 @@ impl Window {
     damage: Option<Rectangle<u32>>,
     conversion: &color::Conversion,
   ) -> Result<(MappingChange, BufferUpdate), Never> {
-    let before = Presence::from(self.frame.is_some());
-    let request = match &incoming {
-      Attachment::Unchanged => Request::Commit,
-      Attachment::Detach => Request::Detach,
-      Attachment::Buffer(_) => Request::Attach,
-    };
-
-    match (&self.protocol, request) {
-      (Protocol::X11 { .. }, Request::Attach) => self.phase = Phase::Ready(self.managed.desired),
-      _ => {}
-    }
+    let Ok((before, request)) = self.commit_frame(&incoming);
 
     let Ok(result) = Toplevel::handle(self.phase, request);
     self.phase = result.state;
@@ -155,20 +158,7 @@ impl Window {
       }
     };
 
-    let buffer = match &pending {
-      Attachment::Buffer(attached) => {
-        let Ok(encoding) = color::Encoding::committed(&self.surface);
-
-        Some(BufferRead {
-          buffer: attached,
-          encoding,
-          damage,
-          conversion,
-        })
-      }
-      Attachment::Detach | Attachment::Unchanged => None,
-    };
-    let Ok(update) = self.perform(result.effect, buffer);
+    let Ok(update) = self.commit_update(damage, conversion, &result, &pending);
 
     #[cfg(feature = "kms")]
     let to_release = match (&pending, &update, self.managed.desired.mode) {
@@ -192,6 +182,59 @@ impl Window {
     let to_release = pending;
     let Ok(()) = release(to_release);
     let after = Presence::from(self.frame.is_some());
+    Self::commit_with_update(before, update, after)
+  }
+
+  fn commit_frame(
+    &mut self,
+    incoming: &Attachment,
+  ) -> Result<(Presence, console_compositor_core::SurfaceRequest<Configure>), Never> {
+    let before = Presence::from(self.frame.is_some());
+    let request = match incoming {
+      Attachment::Unchanged => Request::Commit,
+      Attachment::Detach => Request::Detach,
+      Attachment::Buffer(_) => Request::Attach,
+    };
+
+    match (&self.protocol, request) {
+      (Protocol::X11 { .. }, Request::Attach) => self.phase = Phase::Ready(self.managed.desired),
+      _ => {}
+    }
+
+    Ok((before, request))
+  }
+
+  fn commit_update(
+    &mut self,
+    damage: Option<Rectangle<u32>>,
+    conversion: &color::Conversion,
+    result: &console_core_state_machine::SingleTransition<
+      Phase,
+      console_compositor_core::SurfaceEffect<Configure>,
+    >,
+    pending: &Attachment,
+  ) -> Result<BufferUpdate, Never> {
+    let buffer = match pending {
+      Attachment::Buffer(attached) => {
+        let Ok(encoding) = color::Encoding::committed(&self.surface);
+
+        Some(BufferRead {
+          buffer: attached,
+          encoding,
+          damage,
+          conversion,
+        })
+      }
+      Attachment::Detach | Attachment::Unchanged => None,
+    };
+    self.perform(result.effect, buffer)
+  }
+
+  fn commit_with_update(
+    before: Presence,
+    update: BufferUpdate,
+    after: Presence,
+  ) -> Result<(MappingChange, BufferUpdate), Never> {
     let mapping = match (before, after) {
       (Presence::Absent, Presence::Present) => MappingChange::Mapped,
       (Presence::Present, Presence::Absent) => MappingChange::Unmapped,
@@ -207,16 +250,7 @@ impl Window {
     let pending = match self.pending_buffer.take() {
       Some(PendingBuffer::Client(pending)) => pending,
       Some(PendingBuffer::Uploaded(upload)) => {
-        match self.frame.as_mut() {
-          Some(frame) => match upload.read(&mut frame.pixels) {
-            Ok(()) => {}
-            Err(fault) => {
-              frame.pixels.fill(0);
-              console_core_logging::warn!("could not read back the submitted frame: {fault}");
-            }
-          },
-          None => {}
-        }
+        let Ok(()) = self.resolve_uploaded(&upload);
 
         return Ok(());
       }
@@ -228,6 +262,21 @@ impl Window {
       damage: None,
       conversion,
     });
+
+    Ok(())
+  }
+
+  fn resolve_uploaded(&mut self, upload: &UploadedFrame) -> Result<(), Never> {
+    match self.frame.as_mut() {
+      Some(frame) => match upload.read(&mut frame.pixels) {
+        Ok(()) => {}
+        Err(fault) => {
+          frame.pixels.fill(0);
+          console_core_logging::warn!("could not read back the submitted frame: {fault}");
+        }
+      },
+      None => {}
+    }
 
     Ok(())
   }
@@ -409,13 +458,23 @@ impl Desktop {
       _ => return Ok(None),
     };
     let Ok(area) = display.area();
-    let eligible = picture.surface == &window.surface
-      && picture.area == area
-      && picture.frame.size == extent
-      && picture.frame.format == crate::buffers::PixelFormat::Opaque
-      && picture.transform == PictureTransform::NORMAL
-      && picture.source.is_none()
-      && picture.border.is_none();
+    let eligible = (
+      &picture.surface,
+      &picture.area,
+      &picture.frame.size,
+      &picture.frame.format,
+      &picture.transform,
+      picture.source.is_none(),
+      picture.border.is_none(),
+    ) == (
+      &(&window.surface),
+      &area,
+      &extent,
+      &crate::buffers::PixelFormat::Opaque,
+      &PictureTransform::NORMAL,
+      true,
+      true,
+    );
 
     Ok(eligible.then_some(source))
   }
@@ -496,15 +555,29 @@ impl Desktop {
     };
     let Ok(area) = display.area();
 
-    match Equality::from(
-      window.managed.desired.mode == WindowMode::Fullscreen
-        && picture.surface == &window.surface
-        && picture.frame.size == display.panel_size
-        && picture.area == area
-        && picture.transform == PictureTransform::NORMAL
-        && picture.source.is_none()
-        && picture.border.is_none(),
+    let equality = match Equality::from(
+      (
+        &window.managed.desired.mode,
+        &picture.surface,
+        &picture.frame.size,
+        &picture.area,
+        &picture.transform,
+      ) == (
+        &WindowMode::Fullscreen,
+        &(&window.surface),
+        &display.panel_size,
+        &area,
+        &PictureTransform::NORMAL,
+      ),
     ) {
+      Equality::Equal => match Equality::from(picture.source.is_none()) {
+        Equality::Equal => Equality::from(picture.border.is_none()),
+        Equality::Unequal => Equality::Unequal,
+      },
+      Equality::Unequal => Equality::Unequal,
+    };
+
+    match equality {
       Equality::Unequal => return Ok(None),
       Equality::Equal => {}
     }

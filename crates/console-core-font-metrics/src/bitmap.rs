@@ -1,8 +1,8 @@
 //! Bitmap strikes and glyphs.
 
-use console_core_arithmetic::WithinLimitsMultiply;
 use crate::explicit_answers::Flag;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_never::Never;
 
 use super::{MetadataProvider, instance::Size, metrics::GlyphMetrics};
@@ -196,10 +196,14 @@ struct StrikeChoice {
 
 impl StrikeChoice {
   fn prefers_candidate(&self) -> Result<crate::explicit_answers::Alternatives, Never> {
-    Ok(crate::explicit_answers::Alternatives::from(
-      (self.candidate >= self.requested && self.candidate < self.selected)
-        || (self.selected < self.requested && self.candidate > self.selected),
-    ))
+    let preferred = match self.selected.partial_cmp(&self.requested) {
+      Some(core::cmp::Ordering::Less) => self.candidate > self.selected,
+      Some(core::cmp::Ordering::Greater) => {
+        (self.requested..self.selected).contains(&self.candidate)
+      }
+      Some(core::cmp::Ordering::Equal) | None => false,
+    };
+    Ok(crate::explicit_answers::Alternatives::from(preferred))
   }
 }
 
@@ -403,11 +407,15 @@ fn sbix_png_glyph<'a>(
   }
 }
 
-fn glyph_is_png(glyph: &sbix::GlyphData<'_>) -> Result<console_core_computer_concepts::Equality, Never> {
+fn glyph_is_png(
+  glyph: &sbix::GlyphData<'_>,
+) -> Result<console_core_computer_concepts::Equality, Never> {
   let Ok(graphic_type) = glyph.graphic_type();
   let Ok(png) = Tag::new(b"png ");
 
-  Ok(console_core_computer_concepts::Equality::from(graphic_type == png))
+  Ok(console_core_computer_concepts::Equality::from(
+    graphic_type == png,
+  ))
 }
 
 fn png_dimension(data: &[u8], offset: u64) -> Result<Option<u32>, Never> {
@@ -415,7 +423,10 @@ fn png_dimension(data: &[u8], offset: u64) -> Result<Option<u32>, Never> {
   present_table(reader.read_at::<u32>(offset))
 }
 
-fn sbix_bounds(metrics: &GlyphMetrics<'_>, glyph_id: GlyphId) -> Result<crate::metrics::BoundingBox, Never> {
+fn sbix_bounds(
+  metrics: &GlyphMetrics<'_>,
+  glyph_id: GlyphId,
+) -> Result<crate::metrics::BoundingBox, Never> {
   Ok(match metrics.bounds(glyph_id) {
     Ok(Some(found_value)) => found_value,
     Ok(None) => Default::default(),
@@ -454,7 +465,9 @@ fn sbix_png_bitmap<'a>(
 
   match equality {
     console_core_computer_concepts::Equality::Unequal => Ok(None),
-    console_core_computer_concepts::Equality::Equal => sbix_png_pixels(sbix, metrics, glyph_id, glyph),
+    console_core_computer_concepts::Equality::Equal => {
+      sbix_png_pixels(sbix, metrics, glyph_id, glyph)
+    }
   }
 }
 
@@ -924,7 +937,15 @@ fn unpack_mask_row(
     let pixel = pixels
       .next()
       .ok_or(MaskDataDecodeError::InvalidDimensions)?;
-    write_mask_pixel(walk, self::WriteMaskPixelArguments { bpp: mask_data.bpp, mask, scale }, pixel)?;
+    write_mask_pixel(
+      walk,
+      self::WriteMaskPixelArguments {
+        bpp: mask_data.bpp,
+        mask,
+        scale,
+      },
+      pixel,
+    )?;
   }
 
   Ok(())
@@ -944,7 +965,13 @@ fn unpack_packed_mask(
   let mut pixels = output.iter_mut();
 
   for _row in 0..dimensions.height {
-    unpack_mask_row(mask_data, &mut walk, &mut pixels, dimensions.width, scale_pair)?;
+    unpack_mask_row(
+      mask_data,
+      &mut walk,
+      &mut pixels,
+      dimensions.width,
+      scale_pair,
+    )?;
   }
 
   Ok(())

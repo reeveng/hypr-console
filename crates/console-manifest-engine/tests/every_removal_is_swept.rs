@@ -165,18 +165,7 @@ fn ever(root: &Path) -> Result<Carried, Box<dyn Error>> {
   };
 
   for said in revisions.lines() {
-    let (revision, when) = match said.split_once(' ') {
-      Some(both) => both,
-      None => {
-        let fault: Box<dyn Error> = Box::new(Unread::NotACommit(said.to_string()));
-
-        return Err(fault);
-      }
-    };
-    let committed = when
-      .trim()
-      .parse::<u64>()
-      .map_err(|_| Unread::NotATime(revision.to_string(), when.to_string()))?;
+    let (revision, committed) = ever_for_lines(said)?;
     let Ok(recorded) = recording_state(committed);
 
     'files: for file in FILES {
@@ -198,6 +187,22 @@ fn ever(root: &Path) -> Result<Carried, Box<dyn Error>> {
   }
 
   Ok(carried_then)
+}
+
+fn ever_for_lines(said: &str) -> Result<(&str, u64), Box<dyn Error>> {
+  let (revision, when) = match said.split_once(' ') {
+    Some(both) => both,
+    None => {
+      let fault: Box<dyn Error> = Box::new(Unread::NotACommit(said.to_string()));
+
+      return Err(fault);
+    }
+  };
+  let committed = when
+    .trim()
+    .parse::<u64>()
+    .map_err(|_| Unread::NotATime(revision.to_string(), when.to_string()))?;
+  Ok((revision, committed))
 }
 
 fn now(root: &Path) -> Result<BTreeSet<String>, Box<dyn Error>> {

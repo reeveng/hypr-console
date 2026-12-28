@@ -12,13 +12,14 @@ host-services = ["FileSystem", "System"]
 [target.'cfg(target_os = "linux")'.dependencies]
 ash = { version = "0.38", default-features = false, features = ["linked", "std"] }
 console-core-geometry.workspace = true
+console-core-pixel-buffers.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 console-operating-system-linux-descriptor-polling.workspace = true
 rustix.workspace = true
 

@@ -1,24 +1,24 @@
 //! End-to-end stateful UI input-to-pixel benchmark against the nested compositor.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_time::DurationArithmetic;
 use super::super::{Failure, LocalTemporaryDirectories, Result, host, private};
 use super::report;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_color::Oklch;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_draw_painting::{Frame, onto, over};
+use console_operating_system::wayland::surface::retained::Area;
+use console_operating_system::wayland::surface::{PointerEvent, Surface, Window};
 use console_response_times::frames::{
   BudgetOutcome, EndToEndFeedback, FeedbackTimestamps, INPUT_FEEDBACK_BUDGET,
 };
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system::wayland::surface::retained::Area;
-use console_operating_system::wayland::surface::{PointerEvent, Surface, Window};
 
 const ROWS: u32 = 8;
 const ROW_HEIGHT: u32 = 60;
@@ -324,8 +324,13 @@ fn paint_dirty_rows(surface: &mut Surface, state: &ListState, changed: [u32; 2])
       Ok(())
     })
   });
-  let _visible = console_operating_system::wayland::Effect::run(draw, &mut (surface, &mut fault))?;
+  let _visible =
+    console_operating_system::wayland::Effect::run(draw, &mut (surface, &mut fault))?;
 
+  paint_fault(fault)
+}
+
+fn paint_fault(fault: Option<String>) -> Result<()> {
   match fault {
     Some(message) => Err(Failure::from(message)),
     None => Ok(()),
@@ -372,12 +377,7 @@ fn measure_click(
   host.send(host::Event::Click)?;
   wait_for_surface_click(surface)?;
   let Ok(dispatched_at) = SystemMonotonicClock::observe();
-  let Ok((previous, next, active)) = state.on_key();
-
-  match mode {
-    PaintMode::FullRedraw => paint_full(surface, state)?,
-    PaintMode::RetainedDirtyRows => paint_dirty_rows(surface, state, [previous, next])?,
-  }
+  let (next, active) = measure_active(mode, surface, state)?;
 
   let Ok(committed_at) = SystemMonotonicClock::observe();
   let Ok(expected) = active.expected_pixel();
@@ -391,6 +391,21 @@ fn measure_click(
   });
 
   parsed.ok_or_else(|| Failure::from("non-monotonic benchmark timestamps"))
+}
+
+fn measure_active(
+  mode: PaintMode,
+  surface: &mut Surface,
+  state: &mut ListState,
+) -> Result<(u32, RowActive)> {
+  let Ok((previous, next, active)) = state.on_key();
+
+  match mode {
+    PaintMode::FullRedraw => paint_full(surface, state)?,
+    PaintMode::RetainedDirtyRows => paint_dirty_rows(surface, state, [previous, next])?,
+  }
+
+  Ok((next, active))
 }
 
 fn run_mode(mode: PaintMode) -> Result<()> {

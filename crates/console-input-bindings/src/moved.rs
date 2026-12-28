@@ -203,7 +203,7 @@ fn quote_char(character: char, quoted: &mut String) -> Result<(), Never> {
 fn toml_key(key: &str) -> Result<String, Never> {
   let bare = key
     .bytes()
-    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+    .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_'));
 
   match (bare && !key.is_empty()).then(|| key.to_owned()) {
     Some(unquoted) => return Ok(unquoted),
@@ -240,10 +240,26 @@ fn same_keys(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {
   let Ok(left_mask) = keys::mask(&left.held);
   let Ok(right_mask) = keys::mask(&right.held);
 
-  Ok(BindingMatch::from(
-    left.pressed == right.pressed
-      && (left.held == right.held || (left_mask.is_some() && left_mask == right_mask)),
-  ))
+  Ok(match BindingMatch::from(left.pressed == right.pressed) {
+    BindingMatch::Same => match BindingMatch::from(left.held == right.held) {
+      BindingMatch::Same => BindingMatch::Same,
+      BindingMatch::Different => {
+        let Ok(binding_match) = same_keys_left_mask(left_mask, right_mask);
+        binding_match
+      }
+    },
+    BindingMatch::Different => BindingMatch::Different,
+  })
+}
+
+fn same_keys_left_mask(
+  left_mask: Option<u64>,
+  right_mask: Option<u64>,
+) -> Result<BindingMatch, Never> {
+  Ok(match BindingMatch::from(left_mask.is_some()) {
+    BindingMatch::Same => BindingMatch::from(left_mask == right_mask),
+    BindingMatch::Different => BindingMatch::Different,
+  })
 }
 
 fn same_binding(left: &Binding, right: &Binding) -> Result<BindingMatch, Never> {

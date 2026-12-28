@@ -6,14 +6,276 @@
 
 use super::{
   super::{
-    graphics::{CompatibilityPhase, CoordAxis},
+    graphics::{CompatibilityPhase, CoordAxis, GraphicsState},
     zone::{PointAccess, PointDisplacement, PointTouch, ZonePointer},
   },
   Engine, F26Dot6, HintErrorKind, OpResult, math,
 };
 use crate::Execution;
 use console_core_computer_concepts::Equality;
+use console_core_never::Never;
 use core::cmp::Ordering;
+
+struct RelativeDistance {
+  original: F26Dot6,
+  target: F26Dot6,
+}
+
+impl GraphicsState<'_> {
+  fn update_relative_references(&mut self, point: u64, set_reference: u8) -> Result<(), Never> {
+    self.rp1 = self.rp0;
+    self.rp2 = point;
+
+    match set_reference {
+      0 => {}
+      _ => self.rp0 = point,
+    }
+
+    Ok(())
+  }
+
+  fn current_distance(&self, point: u64) -> Result<F26Dot6, HintErrorKind> {
+    let Ok(points) = self.zp1();
+    let current = points.point(point)?;
+    let Ok(references) = self.zp0();
+    let reference = references.point(self.rp0)?;
+    let Ok(distance) = self.project(current, reference);
+
+    Ok(distance)
+  }
+
+  fn original_distance(&self, point: u64) -> Result<F26Dot6, HintErrorKind> {
+    let Ok(points) = self.zp1();
+    let original = points.original(point)?;
+    let Ok(references) = self.zp0();
+    let reference = references.original(self.rp0)?;
+    let Ok(distance) = self.dual_project(original, reference);
+
+    Ok(distance)
+  }
+
+  fn direct_distance(&self, point: u64) -> Result<F26Dot6, HintErrorKind> {
+    match (self.zp0, self.zp1) {
+      (ZonePointer::Twilight, _) | (ZonePointer::Glyph, ZonePointer::Twilight) => {
+        self.original_distance(point)
+      }
+      (ZonePointer::Glyph, ZonePointer::Glyph) => {
+        let Ok(points) = self.zp1();
+        let Ok(original) = points.unscaled(point);
+        let Ok(references) = self.zp0();
+        let Ok(reference) = references.unscaled(self.rp0);
+        let Ok(unscaled) = self.dual_project_unscaled(original, reference);
+        let Ok(scale) = self.unscaled_to_pixels();
+        let Ok(bits) = math::mul(math::Product {
+          left: unscaled,
+          right: scale,
+        });
+        let Ok(distance) = F26Dot6::from_bits(bits);
+
+        Ok(distance)
+      }
+    }
+  }
+
+  fn signed_width(&self, distance: F26Dot6) -> Result<F26Dot6, Never> {
+    Ok(match distance.cmp(&F26Dot6::ZERO) {
+      Ordering::Less => -self.single_width,
+      Ordering::Greater | Ordering::Equal => self.single_width,
+    })
+  }
+
+  fn snap_direct_distance(&self, distance: F26Dot6) -> Result<F26Dot6, Never> {
+    let cutin = self.single_width_cutin;
+
+    match cutin.cmp(&F26Dot6::ZERO) {
+      Ordering::Less | Ordering::Equal => return Ok(distance),
+      Ordering::Greater => {}
+    }
+
+    match distance.cmp(&(self.single_width + cutin)) {
+      Ordering::Greater | Ordering::Equal => Ok(distance),
+      Ordering::Less => self.snap_above_lower_limit(distance),
+    }
+  }
+
+  fn snap_above_lower_limit(&self, distance: F26Dot6) -> Result<F26Dot6, Never> {
+    match distance.cmp(&(self.single_width - self.single_width_cutin)) {
+      Ordering::Greater => self.signed_width(distance),
+      Ordering::Less | Ordering::Equal => Ok(distance),
+    }
+  }
+
+  fn relative_distance(
+    &self,
+    opcode: u8,
+    distances: RelativeDistance,
+  ) -> Result<F26Dot6, HintErrorKind> {
+    let rounded = match opcode & 4 {
+      0 => distances.target,
+      _ => self.round(distances.target)?,
+    };
+
+    Ok(match opcode & 8 {
+      0 => rounded,
+      _ => {
+        let Ok(minimum) = self.enforce_minimum_distance(rounded, distances);
+
+        minimum
+      }
+    })
+  }
+
+  fn enforce_minimum_distance(
+    &self,
+    rounded: F26Dot6,
+    distances: RelativeDistance,
+  ) -> Result<F26Dot6, Never> {
+    Ok(match distances.original.cmp(&F26Dot6::ZERO) {
+      Ordering::Less => rounded.min(-self.min_distance),
+      Ordering::Equal | Ordering::Greater => rounded.max(self.min_distance),
+    })
+  }
+
+  fn move_to_distance(&mut self, point: u64, distance: F26Dot6, set_reference: u8) -> OpResult {
+    let current = self.current_distance(point)?;
+    let Ok(displacement) = distance.wrapping_sub(current);
+
+    self.move_relative(point, displacement, set_reference)
+  }
+
+  fn move_relative(&mut self, point: u64, displacement: F26Dot6, set_reference: u8) -> OpResult {
+    self.move_point(self.zp1, point, displacement)?;
+    let Ok(()) = self.update_relative_references(point, set_reference);
+
+    Ok(())
+  }
+
+  fn move_by_stack_distance(
+    &mut self,
+    point: u64,
+    distance: F26Dot6,
+    set_reference: u8,
+  ) -> OpResult {
+    match self.zp1 {
+      ZonePointer::Twilight => self.set_twilight_distance(point, distance)?,
+      ZonePointer::Glyph => {}
+    }
+
+    self.move_to_distance(point, distance, set_reference)
+  }
+
+  fn set_twilight_distance(&mut self, point: u64, distance: F26Dot6) -> OpResult {
+    let Ok(references) = self.zp0();
+    let reference = references.original(self.rp0)?;
+    let Ok(points) = self.zp1_mut();
+    let current = points.point_mut(point)?;
+    *current = reference;
+    self.move_original(self.zp1, point, distance)?;
+    let Ok(originals) = self.zp1();
+    let moved = originals.original(point)?;
+    let Ok(targets) = self.zp1_mut();
+    let target = targets.point_mut(point)?;
+    *target = moved;
+
+    Ok(())
+  }
+
+  fn set_twilight_control_value(&mut self, point: u64, distance: F26Dot6) -> OpResult {
+    let vector = self.freedom_vector;
+    let Ok(bits) = distance.to_bits();
+    let Ok(references) = self.zp0();
+    let reference = references.original(self.rp0)?;
+    let Ok(points) = self.zp1_mut();
+    let original = points.original_mut(point)?;
+    let Ok(x) = math::mul(math::Product {
+      left: bits,
+      right: vector.x,
+    });
+    let Ok(dx) = F26Dot6::from_bits(x);
+    original.x = reference.x + dx;
+    let Ok(y) = math::mul(math::Product {
+      left: bits,
+      right: vector.y,
+    });
+    let Ok(dy) = F26Dot6::from_bits(y);
+    original.y = reference.y + dy;
+    let moved = *original;
+    let Ok(targets) = self.zp1_mut();
+    let target = targets.point_mut(point)?;
+    *target = moved;
+
+    Ok(())
+  }
+
+  fn control_value_target(
+    &self,
+    opcode: u8,
+    distances: &RelativeDistance,
+  ) -> Result<F26Dot6, Never> {
+    let Ok(original_bits) = distances.original.to_bits();
+    let Ok(cvt_bits) = distances.target.to_bits();
+
+    let target = match (self.auto_flip, (original_bits ^ cvt_bits) < 0) {
+      (crate::AutomaticFlip::Enabled, true) => -distances.target,
+      (crate::AutomaticFlip::Enabled, false) | (crate::AutomaticFlip::Disabled, _) => {
+        distances.target
+      }
+    };
+
+    match (opcode & 4, self.zp0 == self.zp1) {
+      (0, _) | (_, false) => Ok(target),
+      (_, true) => self.apply_control_value_cutin(RelativeDistance {
+        original: distances.original,
+        target,
+      }),
+    }
+  }
+
+  fn apply_control_value_cutin(&self, distances: RelativeDistance) -> Result<F26Dot6, Never> {
+    let Ok(difference) = distances.target.wrapping_sub(distances.original);
+    let Ok(delta) = difference.abs();
+
+    Ok(match delta.cmp(&self.control_value_cutin) {
+      Ordering::Greater => distances.original,
+      Ordering::Less | Ordering::Equal => distances.target,
+    })
+  }
+
+  fn move_by_control_value(&mut self, point: u64, target: F26Dot6, opcode: u8) -> OpResult {
+    match self.zp1 {
+      ZonePointer::Twilight => self.set_twilight_control_value(point, target)?,
+      ZonePointer::Glyph => {}
+    }
+
+    let original = self.original_distance(point)?;
+    let current = self.current_distance(point)?;
+
+    let Ok(adjusted) = self.control_value_target(opcode, &RelativeDistance { original, target });
+
+    self.move_controlled_point(
+      point,
+      current,
+      opcode,
+      RelativeDistance {
+        original,
+        target: adjusted,
+      },
+    )
+  }
+
+  fn move_controlled_point(
+    &mut self,
+    point: u64,
+    current: F26Dot6,
+    opcode: u8,
+    distances: RelativeDistance,
+  ) -> OpResult {
+    let distance = self.relative_distance(opcode, distances)?;
+    let Ok(displacement) = distance.wrapping_sub(current);
+
+    self.move_relative(point, displacement, opcode & 16)
+  }
+}
 
 impl Engine<'_> {
   pub(super) fn op_flippt(&mut self) -> OpResult {
@@ -37,6 +299,10 @@ impl Engine<'_> {
       CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {}
     }
 
+    self.op_flippt_zone_mut(count)
+  }
+
+  fn op_flippt_zone_mut(&mut self, count: u64) -> OpResult {
     let Ok(zone) = self.graphics.zone_mut(ZonePointer::Glyph);
 
     for _ in 0..count {
@@ -86,23 +352,7 @@ impl Engine<'_> {
       }
     }
 
-    let point_disp = gs.point_displacement(opcode)?;
-    let start = match contour_ix {
-      0 => 0,
-      _ => u64::wrapping_add(
-        {
-          let Ok(value) = console_core_number_conversion::wrapped::<_, u64>({
-            {
-              let Ok(value) = gs.zp2();
-              value
-            }
-            .contour(u64::wrapping_sub(contour_ix, 1))?
-          });
-          value
-        },
-        1,
-      ),
-    };
+    let (point_disp, start) = Self::op_shc_point_disp(opcode, gs, contour_ix)?;
     let Ok(end) = console_core_number_conversion::fitted::<_, u64>(match gs.zp2 {
       ZonePointer::Twilight => {
         let Ok(value) = gs.zp2();
@@ -151,10 +401,44 @@ impl Engine<'_> {
     Ok(())
   }
 
+  fn op_shc_point_disp(
+    opcode: u8,
+    gs: &mut GraphicsState<'_>,
+    contour_ix: u64,
+  ) -> Result<(PointDisplacement, u64), HintErrorKind> {
+    let point_disp = gs.point_displacement(opcode)?;
+    let start = match contour_ix {
+      0 => 0,
+      _ => u64::wrapping_add(
+        {
+          let Ok(value) = console_core_number_conversion::wrapped::<_, u64>({
+            {
+              let Ok(value) = gs.zp2();
+              value
+            }
+            .contour(u64::wrapping_sub(contour_ix, 1))?
+          });
+          value
+        },
+        1,
+      ),
+    };
+    Ok((point_disp, start))
+  }
+
   pub(super) fn op_shz(&mut self, opcode: u8) -> OpResult {
     let zone_index = self.value_stack.pop()?;
     let _validated_zone = ZonePointer::try_from(zone_index)?;
     let gs = &mut self.graphics;
+    let (point_disp, end) = Self::op_shz_point_disp(opcode, gs)?;
+
+    Self::op_shz_with_point_disp(gs, &point_disp, end)
+  }
+
+  fn op_shz_point_disp(
+    opcode: u8,
+    gs: &mut GraphicsState<'_>,
+  ) -> Result<(PointDisplacement, u64), HintErrorKind> {
     let point_disp = gs.point_displacement(opcode)?;
     let Ok(zp2) = gs.zp2();
     let end = match gs.zp2 {
@@ -167,7 +451,14 @@ impl Engine<'_> {
         None => 0,
       },
     };
+    Ok((point_disp, end))
+  }
 
+  fn op_shz_with_point_disp(
+    gs: &mut GraphicsState<'_>,
+    point_disp: &PointDisplacement,
+    end: u64,
+  ) -> OpResult {
     let Ok(native_reference) = console_core_number_conversion::index(point_disp.point_ix);
     let Ok(reference) = console_core_number_conversion::fixed_index(native_reference);
     let same_zone = Equality::from(point_disp.zone == gs.zp2);
@@ -191,9 +482,7 @@ impl Engine<'_> {
 
   pub(super) fn op_shpix(&mut self) -> OpResult {
     let gs = &mut self.graphics;
-    let in_twilight = matches!(gs.zp0, crate::truetype::zone::ZonePointer::Twilight)
-      || matches!(gs.zp1, crate::truetype::zone::ZonePointer::Twilight)
-      || matches!(gs.zp2, crate::truetype::zone::ZonePointer::Twilight);
+    let in_twilight = [gs.zp0, gs.zp1, gs.zp2].contains(&ZonePointer::Twilight);
     let amount = self.value_stack.pop()?;
     let Ok(dx) = F26Dot6::from_bits({
       let Ok(math_result_1) = math::mul14(math::Product {
@@ -213,8 +502,10 @@ impl Engine<'_> {
     gs.loop_counter = 1;
     let Ok(phase) = gs.compatibility_phase();
 
-    let composite_vertical =
-      matches!(gs.glyph_kind, crate::GlyphKind::Composite) && gs.freedom_vector.y != 0;
+    let composite_vertical = matches!(
+      (gs.glyph_kind, gs.freedom_vector.y),
+      (crate::GlyphKind::Composite, ..=-1 | 1..)
+    );
 
     for _ in 0..count {
       let point = self.value_stack.pop_index()?;
@@ -246,83 +537,15 @@ impl Engine<'_> {
   }
 
   pub(super) fn op_msirp(&mut self, opcode: u8) -> OpResult {
-    let gs = &mut self.graphics;
     let distance = self.value_stack.pop_f26dot6()?;
-    let point_ix = self.value_stack.pop_index()?;
-
-    let Ok(access) = gs.point_access([(gs.zp1, point_ix), (gs.zp0, gs.rp0)]);
+    let point = self.value_stack.pop_index()?;
+    let gs = &mut self.graphics;
+    let Ok(access) = gs.point_access([(gs.zp1, point), (gs.zp0, gs.rp0)]);
 
     match access {
-      PointAccess::SkipOutOfBounds => {
-        return Ok(());
-      }
-      PointAccess::Check => {}
+      PointAccess::SkipOutOfBounds => Ok(()),
+      PointAccess::Check => gs.move_by_stack_distance(point, distance, opcode & 1),
     }
-
-    match gs.zp1 {
-      ZonePointer::Twilight => {
-        *{
-          {
-            let Ok(value) = gs.zp1_mut();
-            value
-          }
-          .point_mut(point_ix)?
-        } = {
-          {
-            let Ok(value) = gs.zp0();
-            value
-          }
-          .original(gs.rp0)?
-        };
-        gs.move_original(gs.zp1, point_ix, distance)?;
-        *{
-          {
-            let Ok(value) = gs.zp1_mut();
-            value
-          }
-          .point_mut(point_ix)?
-        } = {
-          {
-            let Ok(value) = gs.zp1();
-            value
-          }
-          .original(point_ix)?
-        };
-      }
-      ZonePointer::Glyph => {}
-    }
-
-    let Ok(d) = gs.project(
-      {
-        {
-          let Ok(value) = gs.zp1();
-          value
-        }
-        .point(point_ix)?
-      },
-      {
-        {
-          let Ok(value) = gs.zp0();
-          value
-        }
-        .point(gs.rp0)?
-      },
-    );
-    gs.move_point(gs.zp1, point_ix, {
-      let Ok(value) = distance.wrapping_sub(d);
-      value
-    })?;
-    gs.rp1 = gs.rp0;
-    gs.rp2 = point_ix;
-
-    match opcode & 1 {
-      0 => {}
-      _ => {
-        gs.rp0 = point_ix;
-      }
-    }
-
-    Ok(())
   }
 
   pub(super) fn op_mdap(&mut self, opcode: u8) -> OpResult {
@@ -340,7 +563,19 @@ impl Engine<'_> {
       PointAccess::Check => {}
     }
 
-    let distance = match opcode & 1 {
+    let distance = Self::op_mdap_distance(opcode, gs, p)?;
+    gs.move_point(gs.zp0, p, distance)?;
+    gs.rp0 = p;
+    gs.rp1 = p;
+    Ok(())
+  }
+
+  fn op_mdap_distance(
+    opcode: u8,
+    gs: &mut GraphicsState<'_>,
+    p: u64,
+  ) -> Result<F26Dot6, HintErrorKind> {
+    Ok(match opcode & 1 {
       0 => F26Dot6::ZERO,
       _ => {
         let Ok(cur_dist) = gs.project(
@@ -360,11 +595,7 @@ impl Engine<'_> {
           distance
         }
       }
-    };
-    gs.move_point(gs.zp0, p, distance)?;
-    gs.rp0 = p;
-    gs.rp1 = p;
-    Ok(())
+    })
   }
 
   pub(super) fn op_miap(&mut self, opcode: u8) -> OpResult {
@@ -422,26 +653,7 @@ impl Engine<'_> {
 
     match Equality::from((opcode & 1) == 0) {
       Equality::Unequal => {
-        let delta = {
-          let Ok(value) = distance.wrapping_sub(original_distance);
-          value
-        }
-        .abs();
-
-        match ::core::cmp::PartialOrd::partial_cmp(
-          &({
-            let Ok(value) = delta;
-            value
-          }),
-          &(gs.control_value_cutin),
-        ) {
-          Some(::core::cmp::Ordering::Greater) => {
-            distance = original_distance;
-          }
-          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-        }
-
-        let rounded = gs.round(distance)?;
+        let rounded = Self::op_miap_rounded(gs, &mut distance, original_distance)?;
         distance = rounded;
       }
       Equality::Equal => {}
@@ -456,298 +668,102 @@ impl Engine<'_> {
     Ok(())
   }
 
-  pub(super) fn op_mdrp(&mut self, opcode: u8) -> OpResult {
-    let gs = &mut self.graphics;
-    let p = self.value_stack.pop_index()?;
+  fn op_miap_rounded(
+    gs: &mut GraphicsState<'_>,
+    distance: &mut F26Dot6,
+    original_distance: F26Dot6,
+  ) -> Result<F26Dot6, HintErrorKind> {
+    let delta = {
+      let Ok(value) = distance.wrapping_sub(original_distance);
+      value
+    }
+    .abs();
 
-    let Ok(access) = gs.point_access([(gs.zp1, p), (gs.zp0, gs.rp0)]);
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &({
+        let Ok(value) = delta;
+        value
+      }),
+      &(gs.control_value_cutin),
+    ) {
+      Some(::core::cmp::Ordering::Greater) => {
+        *distance = original_distance;
+      }
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+    }
+
+    gs.round(*distance)
+  }
+
+  pub(super) fn op_mdrp(&mut self, opcode: u8) -> OpResult {
+    let point = self.value_stack.pop_index()?;
+    let gs = &mut self.graphics;
+    let Ok(access) = gs.point_access([(gs.zp1, point), (gs.zp0, gs.rp0)]);
 
     match access {
       PointAccess::SkipOutOfBounds => {
-        gs.rp1 = gs.rp0;
-        gs.rp2 = p;
+        let Ok(()) = gs.update_relative_references(point, opcode & 16);
 
-        match opcode & 16 {
-          0 => {}
-          _ => {
-            gs.rp0 = p;
-          }
-        }
-
-        return Ok(());
+        Ok(())
       }
-      PointAccess::Check => {}
-    }
-
-    let mut original_distance = match (gs.zp0, gs.zp1) {
-      (ZonePointer::Twilight, _) | (ZonePointer::Glyph, ZonePointer::Twilight) => {
-        let Ok(value) = gs.dual_project(
-          {
-            {
-              let Ok(value) = gs.zp1();
-              value
-            }
-            .original(p)?
+      PointAccess::Check => {
+        let measured = gs.direct_distance(point)?;
+        let Ok(original) = gs.snap_direct_distance(measured);
+        let distance = gs.relative_distance(
+          opcode,
+          RelativeDistance {
+            original,
+            target: original,
           },
-          {
-            {
-              let Ok(value) = gs.zp0();
-              value
-            }
-            .original(gs.rp0)?
-          },
-        );
-        value
-      }
-      (ZonePointer::Glyph, ZonePointer::Glyph) => {
-        let Ok(v1) = {
-          let Ok(value) = gs.zp1();
-          value
-        }
-        .unscaled(p);
-        let Ok(v2) = {
-          let Ok(value) = gs.zp0();
-          value
-        }
-        .unscaled(gs.rp0);
-        let Ok(dist) = gs.dual_project_unscaled(v1, v2);
+        )?;
 
-        {
-          let Ok(value) = F26Dot6::from_bits({
-            let Ok(math_result_5) = math::mul(math::Product {
-              left: dist,
-              right: {
-                let Ok(value) = gs.unscaled_to_pixels();
-                value
-              },
-            });
-            math_result_5
-          });
-          value
-        }
-      }
-    };
-    let cutin = gs.single_width_cutin;
-    let value = gs.single_width;
-
-    let snapped = (cutin > F26Dot6::ZERO
-      && original_distance < value + cutin
-      && original_distance > value - cutin)
-      .then_some(value);
-
-    match snapped {
-      Some(width) => {
-        original_distance = match original_distance.cmp(&F26Dot6::ZERO) {
-          Ordering::Greater | Ordering::Equal => width,
-          Ordering::Less => -width,
-        };
-      }
-      None => {}
-    }
-
-    let rounding = match opcode & 4 {
-      0 => Ok(original_distance),
-      _ => gs.round(original_distance),
-    };
-    let mut distance = rounding?;
-
-    match opcode & 8 {
-      0 => {}
-      _ => {
-        let min_distance = gs.min_distance;
-        distance =
-          match ::core::cmp::PartialOrd::partial_cmp(&(original_distance), &(F26Dot6::ZERO)) {
-            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-              distance.max(min_distance)
-            }
-            Some(::core::cmp::Ordering::Less) | None => distance.min(-min_distance),
-          };
+        gs.move_to_distance(point, distance, opcode & 16)
       }
     }
-
-    original_distance = {
-      let Ok(value_4) = gs.project(
-        {
-          {
-            let Ok(value_2) = gs.zp1();
-            value_2
-          }
-          .point(p)?
-        },
-        {
-          {
-            let Ok(value_3) = gs.zp0();
-            value_3
-          }
-          .point(gs.rp0)?
-        },
-      );
-      value_4
-    };
-    gs.move_point(gs.zp1, p, {
-      let Ok(value_5) = distance.wrapping_sub(original_distance);
-      value_5
-    })?;
-    gs.rp1 = gs.rp0;
-    gs.rp2 = p;
-
-    match opcode & 16 {
-      0 => {}
-      _ => {
-        gs.rp0 = p;
-      }
-    }
-
-    Ok(())
   }
 
   pub(super) fn op_mirp(&mut self, opcode: u8) -> OpResult {
+    let operand = self.value_stack.pop()?;
+    let Ok(index) = console_core_number_conversion::wrapped::<_, u64>(operand.wrapping_add(1));
+    let point = self.value_stack.pop_index()?;
+    let Ok(length) = self.cvt.len();
     let gs = &mut self.graphics;
-    let cvt_operand = self.value_stack.pop()?;
-    let Ok(n) = console_core_number_conversion::wrapped::<_, u64>(cvt_operand.wrapping_add(1));
-    let p = self.value_stack.pop_index()?;
+    let Ok(access) = gs.point_access([(gs.zp1, point), (gs.zp0, gs.rp0)]);
 
-    let Ok(cvt_len) = self.cvt.len();
-
-    let Ok(access) = gs.point_access([(gs.zp1, p), (gs.zp0, gs.rp0)]);
-
-    match (access, gs.is_pedantic, n.cmp(&cvt_len)) {
+    match (access, gs.is_pedantic, index.cmp(&length)) {
       (PointAccess::SkipOutOfBounds, _, _)
       | (PointAccess::Check, crate::Pedantry::Lenient, Ordering::Greater) => {
-        gs.rp1 = gs.rp0;
+        let Ok(()) = gs.update_relative_references(point, opcode & 16);
 
-        match opcode & 16 {
-          0 => {}
-          _ => {
-            gs.rp0 = p;
-          }
-        }
-
-        gs.rp2 = p;
         return Ok(());
       }
-      _ => {}
+      (PointAccess::Check, crate::Pedantry::Lenient, Ordering::Less | Ordering::Equal)
+      | (PointAccess::Check, crate::Pedantry::Strict, _) => {}
     }
 
-    let mut cvt_distance = match n {
+    let distance = self.control_value_distance(index)?;
+
+    self.graphics.move_by_control_value(point, distance, opcode)
+  }
+
+  fn control_value_distance(&self, index: u64) -> Result<F26Dot6, HintErrorKind> {
+    let distance = match index {
       0 => F26Dot6::ZERO,
-      _ => self.cvt.get(u64::wrapping_sub(n, 1))?,
+      _ => self.cvt.get(index.wrapping_sub(1))?,
     };
 
-    let Ok(width_difference) = cvt_distance.wrapping_sub(gs.single_width);
-    let Ok(abs_difference) = width_difference.abs();
+    let gs = &self.graphics;
+    let Ok(delta) = distance.wrapping_sub(gs.single_width);
+    let Ok(difference) = delta.abs();
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(abs_difference), &(gs.single_width_cutin)) {
-      Some(::core::cmp::Ordering::Less) => {
-        cvt_distance = match cvt_distance.cmp(&F26Dot6::ZERO) {
-          core::cmp::Ordering::Less => -gs.single_width,
-          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => gs.single_width,
-        };
+    match difference.cmp(&gs.single_width_cutin) {
+      Ordering::Less => {
+        let Ok(width) = gs.signed_width(distance);
+
+        Ok(width)
       }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+      Ordering::Equal | Ordering::Greater => Ok(distance),
     }
-
-    match gs.zp1 {
-      ZonePointer::Twilight => {
-        let fv = gs.freedom_vector;
-        let point = {
-          let Ok(d) = cvt_distance.to_bits();
-          let p2 = {
-            let Ok(value_4) = gs.zp0();
-            value_4
-          }
-          .original(gs.rp0)?;
-          let p1 = {
-            let Ok(value_5) = gs.zp1_mut();
-            value_5
-          }
-          .original_mut(p)?;
-          p1.x = p2.x + {
-            let Ok(value_6) = F26Dot6::from_bits({
-              let Ok(math_result_6) = math::mul(math::Product {
-                left: (d),
-                right: fv.x,
-              });
-              math_result_6
-            });
-            value_6
-          };
-          p1.y = p2.y + {
-            let Ok(value_7) = F26Dot6::from_bits({
-              let Ok(math_result_7) = math::mul(math::Product {
-                left: (d),
-                right: fv.y,
-              });
-              math_result_7
-            });
-            value_7
-          };
-          *p1
-        };
-        *{
-          {
-            let Ok(value_8) = gs.zp1_mut();
-            value_8
-          }
-          .point_mut(p)?
-        } = point;
-      }
-      ZonePointer::Glyph => {}
-    }
-
-    let Ok(point_zone) = gs.zp1();
-    let Ok(reference_zone) = gs.zp0();
-    let original_point = point_zone.original(p)?;
-    let original_reference = reference_zone.original(gs.rp0)?;
-    let Ok(original_distance) = gs.dual_project(original_point, original_reference);
-    let current_point = point_zone.point(p)?;
-    let current_reference = reference_zone.point(gs.rp0)?;
-    let Ok(current_distance) = gs.project(current_point, current_reference);
-    let Ok(original_bits) = original_distance.to_bits();
-    let Ok(cvt_bits) = cvt_distance.to_bits();
-
-    match (gs.auto_flip, (original_bits ^ cvt_bits) < 0) {
-      (crate::AutomaticFlip::Enabled, true) => cvt_distance = -cvt_distance,
-      (crate::AutomaticFlip::Enabled, false) | (crate::AutomaticFlip::Disabled, _) => {}
-    }
-
-    match (opcode & 4, gs.zp0 == gs.zp1) {
-      (0, _) | (_, false) => {}
-      (_, true) => {
-        let Ok(difference) = cvt_distance.wrapping_sub(original_distance);
-        let Ok(width_delta) = difference.abs();
-        cvt_distance = match width_delta.cmp(&gs.control_value_cutin) {
-          core::cmp::Ordering::Greater => original_distance,
-          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => cvt_distance,
-        };
-      }
-    }
-
-    let rounding = match opcode & 4 {
-      0 => Ok(cvt_distance),
-      _ => gs.round(cvt_distance),
-    };
-    let rounded = rounding?;
-    let distance = match opcode & 8 {
-      0 => rounded,
-      _ => match original_distance.cmp(&F26Dot6::ZERO) {
-        core::cmp::Ordering::Less => rounded.min(-gs.min_distance),
-        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => rounded.max(gs.min_distance),
-      },
-    };
-    let Ok(displacement) = distance.wrapping_sub(current_distance);
-    gs.move_point(gs.zp1, p, displacement)?;
-    gs.rp1 = gs.rp0;
-
-    match opcode & 16 {
-      0 => {}
-      _ => {
-        gs.rp0 = p;
-      }
-    }
-
-    gs.rp2 = p;
-    Ok(())
   }
 
   pub(super) fn op_alignrp(&mut self) -> OpResult {
@@ -757,22 +773,7 @@ impl Engine<'_> {
 
     for _ in 0..count {
       let p = self.value_stack.pop_index()?;
-      let Ok(distance) = gs.project(
-        {
-          {
-            let Ok(value) = gs.zp1();
-            value
-          }
-          .point(p)?
-        },
-        {
-          {
-            let Ok(value) = gs.zp0();
-            value
-          }
-          .point(gs.rp0)?
-        },
-      );
+      let distance = gs.current_distance(p)?;
       gs.move_point(gs.zp1, p, -distance)?;
     }
 
@@ -921,6 +922,10 @@ impl Engine<'_> {
 
   pub(super) fn op_alignpts(&mut self) -> OpResult {
     let p2 = self.value_stack.pop_index()?;
+    self.op_alignpts_pop_index(p2)
+  }
+
+  fn op_alignpts_pop_index(&mut self, p2: u64) -> OpResult {
     let p1 = self.value_stack.pop_index()?;
     let gs = &mut self.graphics;
     let Ok(distance) = F26Dot6::from_bits(i32::wrapping_div(
@@ -968,9 +973,7 @@ impl Engine<'_> {
       PointAccess::Check => {}
     }
 
-    let in_twilight = matches!(gs.zp0, crate::truetype::zone::ZonePointer::Twilight)
-      || matches!(gs.zp1, crate::truetype::zone::ZonePointer::Twilight)
-      || matches!(gs.zp2, crate::truetype::zone::ZonePointer::Twilight);
+    let in_twilight = [gs.zp0, gs.zp1, gs.zp2].contains(&ZonePointer::Twilight);
     let orus_base = match TwilightZone::from(in_twilight) {
       TwilightZone::Selected => {
         let Ok(value) = gs.zp0();
@@ -1073,7 +1076,23 @@ impl Engine<'_> {
       let Ok(original_distance) = gs.dual_project(original_point, orus_base);
       let Ok(cur_distance) = gs.project(current_point, cur_base);
 
-      let new_distance = match (
+      let Ok(new_distance) = Self::op_ip_new_distance(old_range, cur_range, original_distance);
+      gs.move_point(gs.zp2, point, {
+        let Ok(value) = new_distance.wrapping_sub(cur_distance);
+        value
+      })?;
+    }
+
+    Ok(())
+  }
+
+  fn op_ip_new_distance(
+    old_range: F26Dot6,
+    cur_range: F26Dot6,
+    original_distance: F26Dot6,
+  ) -> Result<F26Dot6, Never> {
+    Ok(
+      match (
         original_distance == F26Dot6::ZERO,
         old_range == F26Dot6::ZERO,
       ) {
@@ -1091,14 +1110,8 @@ impl Engine<'_> {
           let Ok(distance) = F26Dot6::from_bits(bits);
           distance
         }
-      };
-      gs.move_point(gs.zp2, point, {
-        let Ok(value) = new_distance.wrapping_sub(cur_distance);
-        value
-      })?;
-    }
-
-    Ok(())
+      },
+    )
   }
 
   pub(super) fn op_iup(&mut self, opcode: u8) -> OpResult {
@@ -1115,6 +1128,14 @@ impl Engine<'_> {
       (_, CoordAxis::Y | CoordAxis::Both) => gs.did_iup_y = crate::InterpolationProgress::Applied,
     }
 
+    Self::op_iup_with_phase(gs, axis, phase)
+  }
+
+  fn op_iup_with_phase(
+    gs: &mut GraphicsState<'_>,
+    axis: CoordAxis,
+    phase: CompatibilityPhase,
+  ) -> OpResult {
     match phase {
       CompatibilityPhase::AfterInterpolation => {}
       CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {
@@ -1138,6 +1159,10 @@ impl Engine<'_> {
       (false, false) => None,
     };
 
+    self.op_utp_with_coord_axis(p, coord_axis)
+  }
+
+  fn op_utp_with_coord_axis(&mut self, p: u64, coord_axis: Option<CoordAxis>) -> OpResult {
     match coord_axis {
       Some(coord_axis_2) => {
         {
@@ -1224,10 +1249,17 @@ mod tests {
     );
 
     engine.op_flippt().required()?;
-    let flags = &match &engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    flip_point_with_glyph_zone(glyph_zone)
+  }
+
+  #[cfg(test)]
+  fn flip_point_with_glyph_zone(
+    glyph_zone: &crate::truetype::zone::Zone<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
+    let flags = &glyph_zone.flags;
 
     for (i, flag) in { flags.get(..10).required()? }.iter().enumerate() {
       assert_eq!(
@@ -1271,10 +1303,17 @@ mod tests {
     engine.graphics.did_iup_y = crate::InterpolationProgress::Applied;
 
     engine.op_flippt().required()?;
-    let flags = &match &engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    check_glyph_zone(glyph_zone)
+  }
+
+  #[cfg(test)]
+  fn check_glyph_zone(
+    glyph_zone: &crate::truetype::zone::Zone<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
+    let flags = &glyph_zone.flags;
 
     let visible_flags = flags.get(..10).required()?;
 
@@ -1299,13 +1338,9 @@ mod tests {
     engine.value_stack.push(20).required()?;
     engine.op_fliprgon().required()?;
 
-    for (i, flag) in match &engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags
-    .iter()
-    .enumerate()
-    {
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+
+    for (i, flag) in glyph_zone.flags.iter().enumerate() {
       assert_eq!(
         matches!(
           flag.curve_membership(),
@@ -1315,23 +1350,28 @@ mod tests {
       );
     }
 
+    flip_range_on_off_with_engine(&mut engine)
+  }
+
+  #[cfg(test)]
+  fn flip_range_on_off_with_engine(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
     engine.value_stack.push(12).required()?;
     engine.value_stack.push(15).required()?;
     engine.op_fliprgoff().required()?;
 
-    for (i, flag) in match &engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags
-    .iter()
-    .enumerate()
-    {
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+
+    for (i, flag) in glyph_zone_2.flags.iter().enumerate() {
       assert_eq!(
         matches!(
           flag.curve_membership(),
           console_core_font_reading::tables::glyf::CurveMembership::OnCurve
         ),
-        (10..=11).contains(&i) || (16..=20).contains(&i)
+        matches!(i, 10..=11 | 16..=20)
       );
     }
 
@@ -1353,37 +1393,37 @@ mod tests {
     engine.value_stack.push(20).required()?;
     engine.op_fliprgon().required()?;
 
-    for flag in match &engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags
-    .iter()
-    {
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+
+    for flag in glyph_zone.flags.iter() {
       assert!(!matches!(
         flag.curve_membership(),
         console_core_font_reading::tables::glyf::CurveMembership::OnCurve
       ));
     }
 
-    for flag in match &mut engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags
-    .iter_mut()
-    {
+    let Ok(glyph_zone_2) = engine.graphics.zone_mut(ZonePointer::Glyph);
+
+    for flag in glyph_zone_2.flags.iter_mut() {
       flag.set_on_curve();
     }
+
+    check_engine(&mut engine)
+  }
+
+  #[cfg(test)]
+  fn check_engine(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
 
     engine.value_stack.push(12).required()?;
     engine.value_stack.push(15).required()?;
     engine.op_fliprgoff().required()?;
 
-    for flag in match &engine.graphics.zones {
-      [_, element, ..] => element,
-    }
-    .flags
-    .iter()
-    {
+    let Ok(glyph_zone_3) = engine.graphics.zone(ZonePointer::Glyph);
+
+    for flag in glyph_zone_3.flags.iter() {
       assert!(matches!(
         flag.curve_membership(),
         console_core_font_reading::tables::glyf::CurveMembership::OnCurve
@@ -1458,11 +1498,8 @@ mod tests {
     engine.graphics.zp0 = ZonePointer::Glyph;
     engine.graphics.zp2 = ZonePointer::Glyph;
     engine.graphics.rp2 = 1;
-    let point = (*match &mut engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point_mut(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone_mut(ZonePointer::Glyph);
+    let point = glyph_zone.point_mut(1).required()?;
     point.x = {
       let Ok(value) = F26Dot6::from_bits(132);
       value
@@ -1473,11 +1510,8 @@ mod tests {
     };
     engine.value_stack.push(1).required()?;
     engine.op_shp(0).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -1635,11 +1669,8 @@ mod tests {
     });
     engine.graphics.backward_compatibility = crate::BackwardCompatibility::Disabled;
     engine.graphics.zp2 = ZonePointer::Glyph;
-    let point = (*match &mut engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point_mut(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone_mut(ZonePointer::Glyph);
+    let point = glyph_zone.point_mut(1).required()?;
     point.x = {
       let Ok(value) = F26Dot6::from_bits(132);
       value
@@ -1653,11 +1684,8 @@ mod tests {
 
     engine.value_stack.push(42).required()?;
     engine.op_shpix().required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -1688,11 +1716,8 @@ mod tests {
     engine.graphics.backward_compatibility = crate::BackwardCompatibility::Disabled;
     engine.graphics.zp0 = ZonePointer::Glyph;
     engine.graphics.zp1 = ZonePointer::Glyph;
-    let point = (*match &mut engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point_mut(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone_mut(ZonePointer::Glyph);
+    let point = glyph_zone.point_mut(1).required()?;
     point.x = {
       let Ok(value) = F26Dot6::from_bits(132);
       value
@@ -1702,15 +1727,7 @@ mod tests {
       value
     };
 
-    engine.value_stack.push(1).required()?;
-
-    engine.value_stack.push(-42).required()?;
-    engine.op_msirp(0).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let point_2 = msirp_point(&mut engine)?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -1734,6 +1751,20 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(test)]
+  fn msirp_point(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+  ) -> Result<Point<F26Dot6>, crate::TestFailure> {
+    use crate::test_support::Required;
+
+    engine.value_stack.push(1).required()?;
+
+    engine.value_stack.push(-42).required()?;
+    engine.op_msirp(0).required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    glyph_zone_2.point(1).required()
+  }
+
   #[test]
   fn mdap() -> Result<(), crate::TestFailure> {
     use crate::test_support::Required;
@@ -1750,11 +1781,8 @@ mod tests {
     engine.set_glyph_point(1, (132, -256))?;
     engine.value_stack.push(1).required()?;
     engine.op_mdap(1).required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -1772,11 +1800,8 @@ mod tests {
     engine.set_glyph_point(2, (132, -256))?;
     engine.value_stack.push(2).required()?;
     engine.op_mdap(0).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(2)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(2).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -1819,11 +1844,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     engine.value_stack.push(1).required()?;
     engine.op_miap(1).required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -1842,11 +1864,8 @@ mod tests {
     engine.value_stack.push(2).required()?;
     engine.value_stack.push(1).required()?;
     engine.op_miap(0).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(2)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(2).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -1902,11 +1921,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     let Ok(opcode_mdrp00000) = Opcode::MDRP00000.to_byte();
     engine.op_mdrp(opcode_mdrp00000).required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -1925,11 +1941,8 @@ mod tests {
     engine.value_stack.push(2).required()?;
     let Ok(opcode_mdrp01000) = Opcode::MDRP01000.to_byte();
     engine.op_mdrp(opcode_mdrp01000).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(2)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(2).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -1965,11 +1978,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     let Ok(opcode_mdrp00000) = Opcode::MDRP00000.to_byte();
     engine.op_mdrp(opcode_mdrp00000).required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -1988,11 +1998,8 @@ mod tests {
     engine.value_stack.push(2).required()?;
     let Ok(opcode_mdrp00100) = Opcode::MDRP00100.to_byte();
     engine.op_mdrp(opcode_mdrp00100).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(2)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(2).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -2059,11 +2066,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     let Ok(opcode_mirp00000) = Opcode::MIRP00000.to_byte();
     engine.op_mirp(opcode_mirp00000).required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -2083,11 +2087,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     let Ok(opcode_mirp01000) = Opcode::MIRP01000.to_byte();
     engine.op_mirp(opcode_mirp01000).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(2)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(2).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -2132,11 +2133,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     let Ok(opcode_mirp00000) = Opcode::MIRP00000.to_byte();
     engine.op_mirp(opcode_mirp00000).required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -2156,11 +2154,8 @@ mod tests {
     engine.value_stack.push(1).required()?;
     let Ok(opcode_mirp00100) = Opcode::MIRP00100.to_byte();
     engine.op_mirp(opcode_mirp00100).required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(2)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.point(2).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point_2.map(|coordinate| {
@@ -2196,11 +2191,8 @@ mod tests {
     engine.set_glyph_point(1, (-72, 109))?;
     engine.value_stack.push(1).required()?;
     engine.op_alignrp().required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -2220,8 +2212,6 @@ mod tests {
 
   #[test]
   fn isect() -> Result<(), crate::TestFailure> {
-    use crate::test_support::Required;
-
     let mut mock = MockEngine::default();
     let Ok(mut engine) = mock.engine();
     engine.graphics.zp0 = ZonePointer::Glyph;
@@ -2234,16 +2224,7 @@ mod tests {
     engine.set_glyph_point(2, (0, 100))?;
     engine.set_glyph_point(3, (100, 0))?;
 
-    for ix in [4, 0, 1, 2, 3] {
-      engine.value_stack.push(ix).required()?;
-    }
-
-    engine.op_isect().required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(4)
-    .required()?;
+    let point = isect_point(&mut engine)?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -2259,6 +2240,21 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn isect_point(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+  ) -> Result<Point<F26Dot6>, crate::TestFailure> {
+    use crate::test_support::Required;
+
+    for ix in [4, 0, 1, 2, 3] {
+      engine.value_stack.push(ix).required()?;
+    }
+
+    engine.op_isect().required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    glyph_zone.point(4).required()
   }
 
   #[test]
@@ -2279,16 +2275,19 @@ mod tests {
     engine.value_stack.push(0).required()?;
     engine.value_stack.push(1).required()?;
     engine.op_alignpts().required()?;
-    let p1 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(0)
-    .required()?;
-    let p2 = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    alignpts_with_engine(engine)
+  }
+
+  #[cfg(test)]
+  fn alignpts_with_engine(
+    engine: crate::truetype::engine::Engine<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let p1 = glyph_zone.point(0).required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone(ZonePointer::Glyph);
+    let p2 = glyph_zone_2.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = p1.map(|coordinate| {
@@ -2339,11 +2338,8 @@ mod tests {
     engine.set_glyph_point(1, (132, -231))?;
     engine.value_stack.push(1).required()?;
     engine.op_ip().required()?;
-    let point = (*match &engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone(ZonePointer::Glyph);
+    let point = glyph_zone.point(1).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {

@@ -103,23 +103,13 @@ impl FromStr for Mime {
   fn from_str(text: &str) -> Result<Self, Self::Err> {
     let trimmed = text.trim_matches(WHITESPACE);
     let (type_, remainder) = trimmed.split_once('/').ok_or(MimeParsingError(()))?;
-    let (raw_subtype, parameters_text) = match remainder.split_once(';') {
-      Some((subtype, parameters)) => (subtype, Some(parameters)),
-      None => (remainder, None),
-    };
+    let Ok((raw_subtype, parameters_text)) = Self::from_raw_subtype(remainder);
     let subtype = raw_subtype.trim_end_matches(WHITESPACE);
 
     let type_token = http_token(type_)?;
     let subtype_token = http_token(subtype)?;
 
-    let mut parameters = Vec::new();
-
-    match parameters_text {
-      Some(source) => {
-        let Ok(()) = parse_parameters(source, &mut parameters);
-      }
-      None => {}
-    }
+    let Ok(parameters) = Self::from_parameters(parameters_text);
 
     let normalized = alloc::format!("{type_token}/{subtype_token}").to_ascii_lowercase();
     let Ok(detected) = MimeType::parse(&normalized);
@@ -129,6 +119,28 @@ impl FromStr for Mime {
       media_type,
       parameters,
     })
+  }
+}
+
+impl Mime {
+  fn from_raw_subtype(remainder: &str) -> Result<(&str, Option<&str>), Never> {
+    Ok(match remainder.split_once(';') {
+      Some((subtype, parameters)) => (subtype, Some(parameters)),
+      None => (remainder, None),
+    })
+  }
+
+  fn from_parameters(parameters_text: Option<&str>) -> Result<Vec<(String, String)>, Never> {
+    let mut parameters = Vec::new();
+
+    match parameters_text {
+      Some(source) => {
+        let Ok(()) = parse_parameters(source, &mut parameters);
+      }
+      None => {}
+    }
+
+    Ok(parameters)
   }
 }
 
@@ -187,14 +199,18 @@ fn parse_value<'a>(
     }
     None => {
       let trimmed = value.trim_end_matches(WHITESPACE);
-      let Ok(content) = parameter_content(trimmed);
-
-      Ok(match (trimmed, content) {
-        ("", _) | (_, ParameterContent::Invalid) => None,
-        (nonempty, ParameterContent::Valid) => Some(nonempty.to_owned()),
-      })
+      parse_trimmed(trimmed)
     }
   }
+}
+
+fn parse_trimmed(trimmed: &str) -> Result<Option<String>, Never> {
+  let Ok(content) = parameter_content(trimmed);
+
+  Ok(match (trimmed, content) {
+    ("", _) | (_, ParameterContent::Invalid) => None,
+    (nonempty, ParameterContent::Valid) => Some(nonempty.to_owned()),
+  })
 }
 
 fn quoted_value<'a>(

@@ -277,9 +277,7 @@ pub fn swept() -> Result<(), Never> {
 
     match named {
       Some(unit) => {
-        let Ok(()) = LocalSystemd::run(console_operating_system::systemd::nothing_left_in(
-          &unit,
-        ));
+        let Ok(()) = LocalSystemd::run(console_operating_system::systemd::nothing_left_in(&unit));
       }
       None => {}
     }
@@ -438,10 +436,15 @@ fn locked(stages: &Path) -> Result<Starting, Never> {
 
 fn exclusive(file: File) -> Result<Option<File>, Never> {
   Ok(
-    match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), &file) {
+    match console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::lock(),
+      &file,
+    ) {
       Ok(()) => Some(file),
       Err(cause) => {
-        console_core_logging::warn!("console-desktop: the startup lock would not be taken: {cause}");
+        console_core_logging::warn!(
+          "console-desktop: the startup lock would not be taken: {cause}"
+        );
 
         None
       }

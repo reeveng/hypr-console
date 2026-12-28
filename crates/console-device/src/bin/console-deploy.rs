@@ -77,7 +77,7 @@ impl Locking {
     Self::take_continued(self, at)
   }
 
-  fn take_continued(&mut self, at: &Path, ) -> Result<DeployingEvent, LockError> {
+  fn take_continued(&mut self, at: &Path) -> Result<DeployingEvent, LockError> {
     match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(at),
     ) {
@@ -95,7 +95,7 @@ impl Locking {
     Self::take_continued_continued(self, at)
   }
 
-  fn take_continued_continued(&mut self, at: &Path, ) -> Result<DeployingEvent, LockError> {
+  fn take_continued_continued(&mut self, at: &Path) -> Result<DeployingEvent, LockError> {
     let _ = &self;
     let host = here()?;
     let Ok(since) = today();

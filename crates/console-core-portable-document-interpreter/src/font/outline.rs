@@ -4,6 +4,7 @@ use crate::font::true_type::TrueTypeFont;
 use crate::font::type1::Type1Font;
 use console_core_character_maps::BfString;
 use console_core_font_metrics::GlyphId;
+use console_core_font_metrics::console_core_font_reading::types::Point;
 use console_core_font_metrics::outline::OutlinePen;
 use kurbo::BezPath;
 use std::rc::Rc;
@@ -63,14 +64,27 @@ impl OutlinePen for OutlinePath {
     }
   }
 
+  console_core_font_metrics::console_core_font_reading::font_curve_coordinates!(
+    curve_to_points,
+    f32,
+    Point
+  );
+
   #[inline]
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+  fn curve_to_points(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<f32>,
+    Point { x: cx1, y: cy1 }: Point<f32>,
+    Point { x, y }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     match self.0.elements().len() {
       1.. => {
         self.0.curve_to((cx0, cy0), (cx1, cy1), (x, y));
       }
       0 => {}
     }
+
+    Ok(())
   }
 
   #[inline]

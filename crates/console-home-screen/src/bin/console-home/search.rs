@@ -78,8 +78,9 @@ fn handle_idle<Job>(
 
       Ok(State::Starting)
     }
-    Request::Started(_)
-    | Request::Result(Search::Going | Search::Finished | Search::Failed) => Ok(State::Idle),
+    Request::Started(_) | Request::Result(Search::Going | Search::Finished | Search::Failed) => {
+      Ok(State::Idle)
+    }
   }
 }
 

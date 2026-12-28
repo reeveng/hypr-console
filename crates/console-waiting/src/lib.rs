@@ -169,10 +169,10 @@ pub fn confirm<TimeSource: Clock, Subject, Target, Sample, Failure>(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use alloc::{string::String, vec, vec::Vec};
   use clock::TestClock;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_time::{Duration, DurationArithmetic};
   use core::cell::Cell;
 

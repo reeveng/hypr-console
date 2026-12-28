@@ -17,8 +17,8 @@
 //! first line and the body under it.
 
 use console_bluetooth_client::adapter::Power;
-use console_core_never::Never;
 use console_bluetooth_client::cards::Card;
+use console_core_never::Never;
 
 use crate::errors::Error;
 
@@ -94,9 +94,9 @@ pub fn entering(name: &str, code: &Code) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
+  use super::*;
   use console_bluetooth_client::cards::{told, written};
   use console_program_contract::{Answer, ExitStatus};
-  use super::*;
 
   use crate::errors::Reason;
 

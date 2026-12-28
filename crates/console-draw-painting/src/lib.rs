@@ -145,17 +145,7 @@ impl std::fmt::Display for Cannot {
 
 impl std::error::Error for Cannot {}
 
-pub fn measure_text(run: Run<'_>, font: &Font) -> Result<Size<u32>, Never> {
-  let Ok(layout) = text::layout(run.said, font, run.weight, run.width);
-
-  layout.measured()
-}
-
-pub fn wrapped(run: Run<'_>, font: &Font) -> Result<Vec<String>, Never> {
-  let Ok(layout) = text::layout(run.said, font, run.weight, run.width);
-
-  layout.wrapped()
-}
+pub use text::{measure_text, wrapped};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lines(pub u32);
@@ -179,18 +169,24 @@ pub fn at_most(run: Run<'_>, font: &Font, most: Lines) -> Result<String, Never> 
     None => "",
   };
 
-  let shortened = match (last.rsplit_once(' '), last.char_indices().rev().nth(1)) {
-    (Some((before_2, _word)), _) => before_2.trim_end(),
-    (None, Some((cut, _))) => match last.get(..cut) {
-      Some(kept) => kept,
-      None => "",
-    },
-    (None, None) => "",
-  };
+  let Ok(shortened) = at_most_shortened(last);
 
   said.push(format!("{shortened}{CUT}"));
 
   Ok(said.join("\n"))
+}
+
+fn at_most_shortened(last: &str) -> Result<&str, Never> {
+  Ok(
+    match (last.rsplit_once(' '), last.char_indices().rev().nth(1)) {
+      (Some((before_2, _word)), _) => before_2.trim_end(),
+      (None, Some((cut, _))) => match last.get(..cut) {
+        Some(kept) => kept,
+        None => "",
+      },
+      (None, None) => "",
+    },
+  )
 }
 
 enum Ground<'a> {
@@ -376,6 +372,10 @@ fn draw_line(canvas: &mut Canvas<'_>, line: &Line) -> Result<(), Never> {
     panel::PanelPaint::Fallback => {}
   }
 
+  draw_color(canvas, line, color)
+}
+
+fn draw_color(canvas: &mut Canvas<'_>, line: &Line, color: Color) -> Result<(), Never> {
   let Ok(width) = narrow_f32(f64::from(line.width));
   let Ok(from_x) = narrow_f32(f64::from(line.from.x));
   let Ok(from_y) = narrow_f32(f64::from(line.from.y));
@@ -487,7 +487,16 @@ fn panel_path(
   let Ok(color_2) = raster::buffer_color(color);
   let ::core::result::Result::Ok(()) = paint.set_color(color_2);
 
-  let Ok(()) = match stroke {
+  panel_path_with_paint(canvas, stroke, &path_3, &paint)
+}
+
+fn panel_path_with_paint(
+  canvas: &mut Canvas<'_>,
+  stroke: Option<f32>,
+  path_3: &Path,
+  paint: &Paint<'_>,
+) -> Result<(), Never> {
+  match stroke {
     Some(width_2) => {
       let mask = match canvas.clip.as_mut() {
         Some(clip) => {
@@ -499,8 +508,8 @@ fn panel_path(
       };
 
       canvas.pixels.stroke_path(
-        &path_3,
-        &paint,
+        path_3,
+        paint,
         &Stroke {
           width: width_2,
           ..Stroke::default()
@@ -509,10 +518,8 @@ fn panel_path(
         mask,
       )
     }
-    None => canvas.fill_path(&path_3, &paint, FillRule::Winding),
-  };
-
-  Ok(())
+    None => canvas.fill_path(path_3, paint, FillRule::Winding),
+  }
 }
 
 fn draw_text(canvas: &mut Canvas<'_>, words: &Text) -> Result<(), Cannot> {
@@ -628,12 +635,18 @@ fn cropped(canvas: &mut Canvas<'_>, crop: Cropped<&Pixels>) -> Result<(), Cannot
     seen,
   } = crop;
 
-  match Drawable::from(
-    picture.pixels.width > 0
-      && picture.pixels.height > 0
-      && seen.width > 0.0
-      && seen.height > 0.0,
-  ) {
+  let cropped_drawable = match Drawable::from(picture.pixels.width > 0) {
+    Drawable::Yes => match Drawable::from(picture.pixels.height > 0) {
+      Drawable::Yes => {
+        let Ok(selected_width) = cropped_width(seen);
+        selected_width
+      }
+      Drawable::No => Drawable::No,
+    },
+    Drawable::No => Drawable::No,
+  };
+
+  match cropped_drawable {
     Drawable::Yes => {}
     Drawable::No => return Ok(()),
   }
@@ -642,10 +655,9 @@ fn cropped(canvas: &mut Canvas<'_>, crop: Cropped<&Pixels>) -> Result<(), Cannot
   let Ok(size) = bounds.size();
 
   match Drawable::from(
-    bounds.x0.is_finite()
-      && bounds.y0.is_finite()
-      && size.width.is_finite()
-      && size.height.is_finite(),
+    [&bounds.x0, &bounds.y0, &size.width, &size.height]
+      .into_iter()
+      .all(|coordinate| coordinate.is_finite()),
   ) {
     Drawable::Yes => {}
     Drawable::No => return Ok(()),
@@ -691,6 +703,13 @@ fn cropped(canvas: &mut Canvas<'_>, crop: Cropped<&Pixels>) -> Result<(), Cannot
   Ok(())
 }
 
+fn cropped_width(seen: Size<f64>) -> Result<Drawable, Never> {
+  Ok(match Drawable::from(seen.width > 0.0) {
+    Drawable::Yes => Drawable::from(seen.height > 0.0),
+    Drawable::No => Drawable::No,
+  })
+}
+
 fn fill_picture(
   canvas: &mut Canvas<'_>,
   geometry: PictureGeometry,
@@ -721,12 +740,11 @@ fn fill_picture(
 }
 
 fn triangle_path(triangle: Triangle<f64>) -> Result<Option<Path>, Never> {
-  match Drawable::from(
-    triangle
-      .vertices
-      .iter()
-      .all(|point| point.x.is_finite() && point.y.is_finite()),
-  ) {
+  match Drawable::from(triangle.vertices.iter().all(|point| {
+    [&point.x, &point.y]
+      .into_iter()
+      .all(|coordinate| coordinate.is_finite())
+  })) {
     Drawable::Yes => {}
     Drawable::No => return Ok(None),
   }

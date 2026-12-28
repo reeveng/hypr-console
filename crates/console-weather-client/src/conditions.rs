@@ -223,16 +223,20 @@ fn current<S: Service>(
     Ok(said) => {
       let read = read(&said)?;
 
-      match read {
-        Some(weather) => {
-          *told = Notified::NotYet;
-
-          Ok(Some(weather))
-        }
-        None => complain(told, "open-meteo answered with something this cannot read"),
-      }
+      current_told(told, read)
     }
     Err(fault) => complain(told, &fault.to_string()),
+  }
+}
+
+fn current_told(told: &mut Notified, read: Option<Weather>) -> Result<Option<Weather>, Never> {
+  match read {
+    Some(weather) => {
+      *told = Notified::NotYet;
+
+      Ok(Some(weather))
+    }
+    None => complain(told, "open-meteo answered with something this cannot read"),
   }
 }
 

@@ -490,6 +490,10 @@ charges, cancellation and results must agree with the separate operations.
 
 ## Acceptance traces
 
+For single-machine tests, start with the [ConsoleOS acceptance cases](docs/consoleos-acceptance.md).
+They connect everyday actions to native kernel checks and spell out what
+still needs a running desktop or a physical device.
+
 Replay the decisions with supplied observations, then run the same scenarios
 against providers. Interrupt a durable change on either side of publication
 and reopen through the ordinary service. The library, scope, and move traces

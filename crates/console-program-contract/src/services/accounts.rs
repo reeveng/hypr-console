@@ -2,9 +2,9 @@
 //! A grant can be delegated only to a live recipient and only with narrower
 //! or equal rights. Revocation includes descendants still in transit.
 
-use console_core_state_machine::identity::{Context, Grant, Operation, Session, User};
-use console_core_effect::portable::Effect;
 use super::startup::Login;
+use console_core_effect::portable::Effect;
+use console_core_state_machine::identity::{Context, Grant, Operation, Session, User};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Fault {
@@ -97,7 +97,10 @@ pub fn challenge<P: Accounts>(user: User) -> impl Effect<Operation, Fault, P> {
 }
 
 #[must_use = "bind a fresh session to the confirmed identity"]
-pub fn authenticate<P: Accounts>(request: Operation, proof: Grant) -> impl Effect<Login, Fault, P> {
+pub fn authenticate<P: Accounts>(
+  request: Operation,
+  proof: Grant,
+) -> impl Effect<Login, Fault, P> {
   move |provider: &mut P| provider.authenticate(request, proof)
 }
 

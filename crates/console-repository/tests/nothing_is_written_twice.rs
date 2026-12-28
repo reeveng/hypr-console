@@ -29,8 +29,8 @@
 //! folding an old one is deleting its line. A group on either that no longer
 //! matches is a line to delete, the way an edge in `the_families` is.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -52,7 +52,7 @@ const MET: u32 = 8;
 const ALIKE_NUMERATOR: u32 = 7;
 const ALIKE_DENOMINATOR: u32 = 10;
 
-const ALIKE: [(&[&str], &str); 174] = [
+const ALIKE: [(&[&str], &str); 169] = [
   (
     &[
       "crates/console-input-controller/tests/workspace/mod.rs::root",
@@ -137,13 +137,6 @@ const ALIKE: [(&[&str], &str); 174] = [
       "crates/console-input-keymaps/src/xkb/rmlvo/parser.rs::consume_token",
     ],
     "the keymap grammar and the rules grammar each have their own tokens and punctuation, and a step over two token types is two steps",
-  ),
-  (
-    &[
-      "crates/console-input-keymaps/src/xkb/kccgst/parser/error.rs::write_actual",
-      "crates/console-input-keymaps/src/xkb/rmlvo/parser/error.rs::write_actual",
-    ],
-    "each names the tokens of its own grammar, and the rules grammar has group names where the keymap grammar has strings, key names and numbers",
   ),
   (
     &[
@@ -375,9 +368,7 @@ const ALIKE: [(&[&str], &str); 174] = [
     "AV1 codec kernels repeat the same shape per bit depth, instruction set, and transform size; each variant is a separate function and must stay apart.",
   ),
   (
-    &[
-      "crates/console-core-font-reading/src/tables/colr/closure.rs::v1_closure",
-    ],
+    &["crates/console-core-font-reading/src/tables/colr/closure.rs::v1_closure"],
     "font table accessors are generated from one template, one function per table, each returning its own byte range or inner value.",
   ),
   (
@@ -438,11 +429,7 @@ const ALIKE: [(&[&str], &str); 174] = [
       "crates/console-core-font-reading/src/tables/glyf.rs::component_glyphs_and_flags",
       "crates/console-core-font-reading/src/tables/glyf.rs::components",
       "crates/console-core-font-reading/src/tables/gpos/closure.rs::closure_lookups",
-      "crates/console-core-font-reading/src/tables/gpos/closure.rs::collect_features",
-      "crates/console-core-font-reading/src/tables/gpos/closure.rs::collect_lookups",
       "crates/console-core-font-reading/src/tables/gsub/closure.rs::closure_lookups",
-      "crates/console-core-font-reading/src/tables/gsub/closure.rs::collect_features",
-      "crates/console-core-font-reading/src/tables/gsub/closure.rs::collect_lookups",
       "crates/console-core-font-reading/src/tables/layout.rs::population",
       "crates/console-core-font-reading/src/tables/layout/closure.rs::coverage",
       "crates/console-core-font-reading/src/tables/layout/feature.rs::get",
@@ -495,8 +482,6 @@ const ALIKE: [(&[&str], &str); 174] = [
       "crates/console-core-paths/src/rect.rs::bbox_transform",
       "crates/console-core-paths/src/rect.rs::round",
       "crates/console-core-paths/src/rect.rs::round_out",
-      "crates/console-core-paths/src/transform.rs::is_skew",
-      "crates/console-core-paths/src/transform.rs::is_translate",
       "crates/console-core-portable-document-interpreter/src/color.rs::from_rgb8",
       "crates/console-core-portable-document-interpreter/src/color.rs::from_rgba8",
       "crates/console-core-portable-document-interpreter/src/font/standard_font.rs::as_str",
@@ -529,8 +514,6 @@ const ALIKE: [(&[&str], &str); 174] = [
       "crates/console-core-scalable-vector-graphics-values/src/stream.rs::parse_list_number_or_percent",
       "crates/console-core-scalable-vector-graphics/src/parser/filter.rs::find_filter_with_primitives",
       "crates/console-core-scalable-vector-graphics/src/parser/paint_server.rs::find_pattern_with_children",
-      "crates/console-core-scalable-vector-graphics/src/parser/paint_server.rs::process_fill",
-      "crates/console-core-scalable-vector-graphics/src/parser/paint_server.rs::process_stroke",
       "crates/console-core-scalable-vector-graphics/src/parser/paint_server.rs::resolve_filter_attr",
       "crates/console-core-scalable-vector-graphics/src/parser/paint_server.rs::resolve_lg_attr",
       "crates/console-core-scalable-vector-graphics/src/parser/paint_server.rs::resolve_pattern_attr",
@@ -699,22 +682,13 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-core-font-database/src/language.rs::primary_language",
-      "crates/console-core-font-database/src/language.rs::region",
-    ],
-    "The locale table projects language and region separately for each supported language identifier.",
-  ),
-  (
-    &[
       "crates/console-core-font-metrics/src/outline/autohint/metrics/blues.rs::cycle_backward",
       "crates/console-core-font-metrics/src/outline/autohint/metrics/blues.rs::cycle_forward",
     ],
     "The forward and backward contour walkers wrap at opposite endpoints.",
   ),
   (
-    &[
-      "crates/console-core-font-metrics/src/variation.rs::len",
-    ],
+    &["crates/console-core-font-metrics/src/variation.rs::len"],
     "Named instances and variation axes count different records in the variation table.",
   ),
   (
@@ -746,9 +720,7 @@ const ALIKE: [(&[&str], &str); 174] = [
     "Font reads differ in the result type, offset width or length guarantee required by the caller.",
   ),
   (
-    &[
-      "crates/console-core-font-reading/src/ps/hinting.rs::values",
-    ],
+    &["crates/console-core-font-reading/src/ps/hinting.rs::values"],
     "Font reads differ in the result type, offset width or length guarantee required by the caller.",
   ),
   (
@@ -768,9 +740,7 @@ const ALIKE: [(&[&str], &str); 174] = [
     "Each OpenType subtable format has its own fields, sizes and offset base.",
   ),
   (
-    &[
-      "crates/console-core-font-reading/src/tables/cmap.rs::map_codepoint",
-    ],
+    &["crates/console-core-font-reading/src/tables/cmap.rs::map_codepoint"],
     "Each OpenType subtable format has its own fields, sizes and offset base.",
   ),
   (
@@ -795,9 +765,7 @@ const ALIKE: [(&[&str], &str); 174] = [
     "The closure walkers budget different lookup types and the coverage formats store different representations of glyph sets.",
   ),
   (
-    &[
-      "crates/console-core-font-reading/src/tables/layout.rs::overlap",
-    ],
+    &["crates/console-core-font-reading/src/tables/layout.rs::overlap"],
     "The closure walkers budget different lookup types and the coverage formats store different representations of glyph sets.",
   ),
   (
@@ -904,13 +872,6 @@ const ALIKE: [(&[&str], &str); 174] = [
     &[
       "crates/console-core-networking/src/socket/user_datagram_protocol.rs::peek_slice",
       "crates/console-core-networking/src/socket/user_datagram_protocol.rs::receive_slice",
-    ],
-    "The socket states and buffer operations distinguish a connection from a listener and a peek from consuming data.",
-  ),
-  (
-    &[
-      "crates/console-core-networking/src/socket/user_datagram_protocol.rs::send",
-      "crates/console-core-networking/src/socket/user_datagram_protocol.rs::send_with",
     ],
     "The socket states and buffer operations distinguish a connection from a listener and a peek from consuming data.",
   ),
@@ -1218,9 +1179,7 @@ const ALIKE: [(&[&str], &str); 174] = [
     "Packet options expose payloads after different fixed header layouts.",
   ),
   (
-    &[
-      "crates/console-core-path-rasterizer/src/edge.rs::update",
-    ],
+    &["crates/console-core-path-rasterizer/src/edge.rs::update"],
     "Quadratic and cubic edges use different polynomial degrees and subdivision steps.",
   ),
   (
@@ -1281,14 +1240,6 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
   (
     &[
-      "crates/console-core-paths/src/transform.rs::is_scale",
-      "crates/console-core-paths/src/transform.rs::is_skew",
-      "crates/console-core-paths/src/transform.rs::is_translate",
-    ],
-    "Each predicate selects a different part of the affine transform.",
-  ),
-  (
-    &[
       "crates/console-core-portable-document-interpreter/src/font/outline.rs::char_code_to_unicode",
       "crates/console-core-portable-document-interpreter/src/font/outline.rs::outline_glyph",
     ],
@@ -1343,13 +1294,6 @@ const ALIKE: [(&[&str], &str); 174] = [
       "crates/console-core-text-shaping/src/hb/ot/mod.rs::feature",
       "crates/console-core-text-shaping/src/hb/ot/mod.rs::feature_tag",
       "crates/console-core-text-shaping/src/hb/ot/mod.rs::script",
-    ],
-    "Glyph bounds and script or feature records have distinct units and table types.",
-  ),
-  (
-    &[
-      "crates/console-core-text-shaping/src/hb/ot/mod.rs::feature_list",
-      "crates/console-core-text-shaping/src/hb/ot/mod.rs::script_list",
     ],
     "Glyph bounds and script or feature records have distinct units and table types.",
   ),
@@ -1710,8 +1654,7 @@ const ALIKE: [(&[&str], &str); 174] = [
   ),
 ];
 
-const NOT_YET: [&[&str]; 0] = [
-];
+const NOT_YET: [&[&str]; 0] = [];
 
 const KEYWORDS: [&str; 30] = [
   "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "false",
@@ -1774,19 +1717,23 @@ fn meaning(
 ) -> Result<Meaning, Never> {
   let called = after.is_some_and(|after_2| match after_2 {
     TokenTree::Group(group) => group.delimiter() == Delimiter::Parenthesis,
-    TokenTree::Punct(punct) => punct.as_char() == ':' || punct.as_char() == '!',
+    TokenTree::Punct(punct) => matches!(punct.as_char(), ':' | '!'),
     TokenTree::Ident(_) | TokenTree::Literal(_) => false,
   });
 
   let reached = before.is_some_and(|before_2| match before_2 {
-    TokenTree::Punct(punct) => punct.as_char() == '.' || punct.as_char() == ':',
+    TokenTree::Punct(punct) => matches!(punct.as_char(), '.' | ':'),
     TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Literal(_) => false,
   });
 
-  let meant = KEYWORDS.contains(&said)
-    || said.starts_with(|first: char| first.is_uppercase())
-    || called
-    || reached;
+  let meant = [
+    KEYWORDS.contains(&said),
+    said.starts_with(|first: char| first.is_uppercase()),
+    called,
+    reached,
+  ]
+  .into_iter()
+  .any(core::convert::identity);
 
   Ok(Meaning::from(meant))
 }
@@ -1891,8 +1838,12 @@ enum Caller {
 }
 
 fn asked_by(attributes: &[syn::Attribute]) -> Result<Caller, Never> {
-  Ok(attributes.iter().find(|attribute| attribute.path().is_ident("test"))
-    .map_or(Caller::ByTheTree, |_| Caller::ByATest))
+  Ok(
+    attributes
+      .iter()
+      .find(|attribute| attribute.path().is_ident("test"))
+      .map_or(Caller::ByTheTree, |_| Caller::ByATest),
+  )
 }
 
 struct Reading<'a> {
@@ -2089,12 +2040,17 @@ fn compare(one: &Written, other: &Written) -> Result<Option<Pair>, Never> {
   }
 
   let Ok(shared) = fitted::<_, u32>(one.shape.intersection(&other.shape).count());
-  let either = first.within_limits_add(second).within_limits_subtract(shared).max(1);
+  let either = first
+    .within_limits_add(second)
+    .within_limits_subtract(shared)
+    .max(1);
   let score = f64::from(shared) / f64::from(either);
   let threshold = f64::from(ALIKE_NUMERATOR) / f64::from(ALIKE_DENOMINATOR);
 
-  Ok((shared >= MET && score >= threshold)
-    .then(|| (one.named.clone(), other.named.clone(), score)))
+  Ok(
+    ((shared >= MET, score >= threshold) == (true, true))
+      .then(|| (one.named.clone(), other.named.clone(), score)),
+  )
 }
 
 fn without_line(named: &str) -> Result<&str, Never> {
@@ -2111,7 +2067,7 @@ fn groups(pairs: &[Pair]) -> Result<Vec<BTreeSet<String>>, Never> {
   for (one, other, _) in pairs {
     let (touching, apart): (Vec<BTreeSet<String>>, Vec<BTreeSet<String>>) = held
       .into_iter()
-      .partition(|group| group.contains(one) || group.contains(other));
+      .partition(|group| [one, other].into_iter().any(|entry| group.contains(entry)));
 
     let mut joined: BTreeSet<String> = touching.into_iter().flatten().collect();
     joined.insert(one.clone());
@@ -2188,7 +2144,9 @@ fn every_group_let_stay_is_still_alike() {
     .flat_map(|(one, other, _)| {
       let (Ok(one_2), Ok(other_2)) = (without_line(one), without_line(other));
 
-      allowed.get(&(one_2, other_2)).map(|&(left, right)| [left, right])
+      allowed
+        .get(&(one_2, other_2))
+        .map(|&(left, right)| [left, right])
     })
     .flatten()
     .collect();

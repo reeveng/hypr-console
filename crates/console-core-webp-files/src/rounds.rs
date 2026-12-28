@@ -40,10 +40,10 @@
 //! one left of it and the one above and to its right, so every one is drawn --
 //! but the loop filter leaves alone the macroblocks right of the part.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 use core::cmp::Ordering;
 #[cfg(feature = "std")]
@@ -234,17 +234,11 @@ struct Cuts {
   drawn: (u32, u32),
 }
 
-pub(crate) fn decoded(
-  bitstream: &[u8],
-  transparency: Option<&[u8]>,
-  drawing: (Spread<'_>, Destination<'_>),
-) -> Result<(Size<u32>, Vec<u8>), WebpError> {
-  let (spread, mut destination) = drawing;
-  let Opened {
-    size,
-    filter,
-    parsing,
-  } = lossy::opened(bitstream)?;
+fn decoding_layout(
+  size: Size<u32>,
+  filter: Filter,
+  destination: &Destination<'_>,
+) -> Result<(Layout, u32), Never> {
   let columns = size.width.div_ceil(16);
   let rows = size.height.div_ceil(16);
   let whole = Rectangle {
@@ -252,7 +246,7 @@ pub(crate) fn decoded(
     size,
   };
 
-  let kept = match &destination {
+  let kept = match destination {
     Destination::Picture => whole,
     Destination::Bands(_, kept) => *kept,
   };
@@ -274,18 +268,35 @@ pub(crate) fn decoded(
     filter,
     kept,
   };
-  let macroblocks =
-    u64::from(columns).within_limits_multiply(u64::from(layout.bands.min(HELD).within_limits_multiply(ROUND)));
+  let coloured_rows = match destination {
+    Destination::Picture => size.height,
+    Destination::Bands(_, _) => 1,
+  };
+
+  Ok((layout, coloured_rows))
+}
+
+pub(crate) fn decoded(
+  bitstream: &[u8],
+  transparency: Option<&[u8]>,
+  drawing: (Spread<'_>, Destination<'_>),
+) -> Result<(Size<u32>, Vec<u8>), WebpError> {
+  let (spread, mut destination) = drawing;
+  let Opened {
+    size,
+    filter,
+    parsing,
+  } = lossy::opened(bitstream)?;
+  let Ok((layout, coloured_rows)) = decoding_layout(size, filter, &destination);
+  let Layout { columns, kept, .. } = layout;
+  let macroblocks = u64::from(columns).within_limits_multiply(u64::from(
+    layout.bands.min(HELD).within_limits_multiply(ROUND),
+  ));
   let luma_area = macroblocks.within_limits_multiply(256);
   let chroma_area = macroblocks.within_limits_multiply(64);
   let luma_line = u64::from(columns).within_limits_multiply(16);
   let chroma_line = u64::from(columns).within_limits_multiply(8);
   let line = u64::from(kept.size.width).within_limits_multiply(4);
-
-  let coloured_rows = match destination {
-    Destination::Picture => size.height,
-    Destination::Bands(_, _) => 1,
-  };
 
   let planes = Planes::zeroed(PlaneBytes {
     luma: luma_area,
@@ -459,7 +470,11 @@ fn tasks<'a>(
         _ => (first_row, ABOVE_AN_EDGE),
       };
 
-      let right = layout.kept.origin.x.within_limits_add(layout.kept.size.width);
+      let right = layout
+        .kept
+        .origin
+        .x
+        .within_limits_add(layout.kept.size.width);
       let luma_reach = right.within_limits_add(3).div_ceil(16).min(layout.columns);
       let chroma_reach = right
         .div_ceil(2)
@@ -603,7 +618,10 @@ fn kept_rows(band: u32, layout: Layout) -> Result<(u32, u32), Never> {
     .within_limits_add(layout.kept.size.height)
     .min(layout.size.height);
   let from = band.within_limits_multiply(tall).max(top);
-  let to = band.within_limits_add(1).within_limits_multiply(tall).min(bottom);
+  let to = band
+    .within_limits_add(1)
+    .within_limits_multiply(tall)
+    .min(bottom);
 
   Ok((from, to.max(from)))
 }
@@ -624,15 +642,23 @@ fn cuts(
   let drawn = match drawing {
     Some(band) => (
       band.within_limits_multiply(tall),
-      band.within_limits_add(1).within_limits_multiply(tall).min(lines),
+      band
+        .within_limits_add(1)
+        .within_limits_multiply(tall)
+        .min(lines),
     ),
     None => (lines, lines),
   };
 
   let smoothed = match smoothing {
     Some(band) => (
-      band.within_limits_multiply(tall).within_limits_subtract(ABOVE_AN_EDGE),
-      band.within_limits_add(1).within_limits_multiply(tall).min(lines),
+      band
+        .within_limits_multiply(tall)
+        .within_limits_subtract(ABOVE_AN_EDGE),
+      band
+        .within_limits_add(1)
+        .within_limits_multiply(tall)
+        .min(lines),
     ),
     None => (drawn.0, drawn.0),
   };
@@ -678,7 +704,8 @@ fn carved(plane: &mut [u8], cutting: (u32, Cuts, u32)) -> Result<Carved<'_>, Nev
     held,
   ) = cutting;
   let line = u64::from(stride);
-  let at = |line_at: u32| u64::from(line_at.within_limits_subtract(held)).within_limits_multiply(line);
+  let at =
+    |line_at: u32| u64::from(line_at.within_limits_subtract(held)).within_limits_multiply(line);
   let Ok(coloured_from) = index(at(coloured.0));
   let Ok(coloured_to) = index(at(coloured.1));
   let Ok(smoothed_from) = index(at(smoothed.0));

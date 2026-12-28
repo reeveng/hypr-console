@@ -266,15 +266,14 @@ impl Preferences {
   }
 
   pub fn update(at: &Path, change: impl FnOnce(&mut Self)) -> io::Result<()> {
-
-    let folder = at.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      folder,
-    ))?;
+    let folder = Self::update_folder(at)?;
     let directory = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::open_read_only(folder),
     )?;
-    console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), &directory)?;
+    console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::lock(),
+      &directory,
+    )?;
 
     let mut preferences = Self::load(at)?;
     change(&mut preferences);
@@ -282,6 +281,14 @@ impl Preferences {
 
     LocalFiles::run(console_core_atomic_writes::whole(at, text.as_bytes()))
       .map_err(io::Error::other)
+  }
+
+  fn update_folder(at: &Path) -> io::Result<&Path> {
+    let folder = at.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      folder,
+    ))?;
+    Ok(folder)
   }
 
   pub fn visibility(&self, item: Item) -> Result<Visibility, Never> {
@@ -328,6 +335,10 @@ impl Preferences {
     Ok(Visibility::from(self.enabled_applets.contains(id)))
   }
 
+  pub(crate) fn enabled_applets(&self) -> Result<impl Iterator<Item = &str>, Never> {
+    Ok(self.enabled_applets.iter().map(String::as_str))
+  }
+
   pub fn toggle_applet(&mut self, id: &str) -> Result<(), Never> {
     match Visibility::from(!self.enabled_applets.remove(id)) {
       Visibility::Shown => {
@@ -363,6 +374,20 @@ impl Preferences {
         Ok(Visibility::from(self.enabled_resources.contains(resource)))
       }
     }
+  }
+
+  pub(crate) fn positioned_applets(&self) -> Result<BTreeSet<String>, Never> {
+    let Ok(sections) = self.arrangement.sections();
+    Ok(
+      sections
+        .into_iter()
+        .flatten()
+        .flat_map(|widget| match widget {
+          Widget::Applet(id) => Some(id.clone()),
+          Widget::BuiltIn(_) | Widget::Settings(_) | Widget::Resource(_) => None,
+        })
+        .collect(),
+    )
   }
 
   pub fn arrange<T>(

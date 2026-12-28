@@ -114,14 +114,7 @@ impl Manifest {
         let Ok(identifier) = attribute(attributes, "id");
         let Ok(link) = attribute(attributes, "href");
         let Ok(media_type) = console_core_markup_tokens::attribute(attributes, "media-type");
-        let mime = match media_type {
-          Some(written) => {
-            let Ok(detected) = MimeType::parse(written);
-
-            detected
-          }
-          None => None,
-        };
+        let Ok(mime) = Self::start_tag_mime(media_type);
         let Ok(properties) = attribute(attributes, "properties");
 
         self.items.push(Item {
@@ -137,16 +130,33 @@ impl Manifest {
         self.spine.push(identifier);
       }
       "meta" => {
-        let Ok(named) = attribute(attributes, "name");
-        let Ok(content) = attribute(attributes, "content");
-
-        match named.as_str() {
-          "cover" => self.cover_identifier = Some(content),
-          _ => {}
-        }
+        let Ok(()) = self.start_tag_named(attributes);
       }
       "title" => self.current_field = Some(MetadataField::Title),
       "creator" => self.current_field = Some(MetadataField::Creator),
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn start_tag_mime(media_type: Option<&str>) -> Result<Option<MimeType>, Never> {
+    Ok(match media_type {
+      Some(written) => {
+        let Ok(detected) = MimeType::parse(written);
+
+        detected
+      }
+      None => None,
+    })
+  }
+
+  fn start_tag_named(&mut self, attributes: &[(String, String)]) -> Result<(), Never> {
+    let Ok(named) = attribute(attributes, "name");
+    let Ok(content) = attribute(attributes, "content");
+
+    match named.as_str() {
+      "cover" => self.cover_identifier = Some(content),
       _ => {}
     }
 
@@ -185,11 +195,14 @@ impl Manifest {
       .as_deref()
       .and_then(|identifier| self.items.iter().find(|item| item.identifier == identifier));
     let guessed = self.items.iter().find(|item| {
-      item
-        .mime
-        .as_ref()
-        .is_some_and(|mime| mime.family() == Ok("image"))
-        && item.identifier.to_lowercase().contains("cover")
+      item.mime.as_ref().is_some_and(|mime| {
+        let Ok(family) = mime.family();
+
+        match family {
+          "image" => item.identifier.to_lowercase().contains("cover"),
+          _ => false,
+        }
+      })
     });
 
     Ok(told.or(named).or(guessed))
@@ -208,32 +221,10 @@ pub fn parse(package: Package<'_>) -> Result<Publication, PublicationError> {
     contents: package_2,
   } = package;
   let Ok(tokens) = console_core_markup_tokens::tokenize(package_2);
-  let mut manifest = Manifest::default();
-
-  for piece in &tokens {
-    let Ok(()) = match piece {
-      Token::StartTag { name, attributes } => manifest.start_tag(name, attributes),
-      Token::EndTag { .. } => {
-        manifest.current_field = None;
-
-        Ok(())
-      }
-      Token::Text(words) => manifest.text(words),
-    };
-  }
+  let Ok(manifest) = parse_manifest(&tokens);
 
   let Ok(cover) = manifest.cover();
-  let cover_2 = match cover {
-    Some(item) => {
-      let Ok(joined) = resolve(Relative {
-        base: package_at,
-        path: &item.link,
-      });
-
-      Some(joined)
-    }
-    None => None,
-  };
+  let Ok(cover_2) = parse_cover(package_at, cover);
 
   let mut chapters = Vec::new();
   let by_identifier: BTreeMap<&str, &Item> = manifest
@@ -265,6 +256,41 @@ pub fn parse(package: Package<'_>) -> Result<Publication, PublicationError> {
       chapters,
     }),
   }
+}
+
+fn parse_manifest(tokens: &[Token]) -> core::result::Result<Manifest, Never> {
+  let mut manifest = Manifest::default();
+
+  for piece in tokens {
+    let Ok(()) = match piece {
+      Token::StartTag { name, attributes } => manifest.start_tag(name, attributes),
+      Token::EndTag { .. } => {
+        manifest.current_field = None;
+
+        Ok(())
+      }
+      Token::Text(words) => manifest.text(words),
+    };
+  }
+
+  Ok(manifest)
+}
+
+fn parse_cover(
+  package_at: &str,
+  cover: Option<&Item>,
+) -> core::result::Result<Option<String>, Never> {
+  Ok(match cover {
+    Some(item) => {
+      let Ok(joined) = resolve(Relative {
+        base: package_at,
+        path: &item.link,
+      });
+
+      Some(joined)
+    }
+    None => None,
+  })
 }
 
 #[cfg(test)]

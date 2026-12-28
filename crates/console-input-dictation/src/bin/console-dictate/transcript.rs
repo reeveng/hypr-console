@@ -1,7 +1,5 @@
 //! One stopped recording per run. Its driver owns the file until cleanup.
-use console_core_state_machine::{
-  Never, SingleEffectMachine, SingleTransition, effect_services,
-};
+use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Transcript {

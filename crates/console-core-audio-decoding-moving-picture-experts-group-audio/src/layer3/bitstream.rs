@@ -84,13 +84,41 @@ fn switched_regions<B: ReadBitsLtr>(
     (_, _) => return decode_error("mpa: invalid block_type"),
   };
 
+  switched_regions_with_block_type(bs, version, bands, block_type_code, block_type)
+}
+
+fn switched_regions_with_block_type<B: ReadBitsLtr>(
+  bs: &mut B,
+  version: Version,
+  bands: &[u32; 23],
+  block_type_code: u8,
+  block_type: BlockType,
+) -> Result<Regions> {
   let first = bs.field::<u8>(5)?;
   let second = bs.field::<u8>(5)?;
   let gain0 = bs.field::<u8>(3)?;
   let gain1 = bs.field::<u8>(3)?;
   let gain2 = bs.field::<u8>(3)?;
 
-  let region1_start = match (version, block_type_code) {
+  let Ok(region1_start) =
+    switched_regions_region1_start(version, bands, block_type_code, block_type);
+
+  Ok(Regions {
+    block_type,
+    table_select: [first, second, 0],
+    subblock_gain: [gain0, gain1, gain2],
+    region1_start,
+    region2_start: WHOLE_SPECTRUM,
+  })
+}
+
+fn switched_regions_region1_start(
+  version: Version,
+  bands: &[u32; 23],
+  block_type_code: u8,
+  block_type: BlockType,
+) -> core::result::Result<u32, console_core_never::Never> {
+  Ok(match (version, block_type_code) {
     (Version::Mpeg2p5, _) => {
       let region0_count = match block_type {
         BlockType::Short => 6,
@@ -103,14 +131,6 @@ fn switched_regions<B: ReadBitsLtr>(
     }
     (Version::Mpeg1, _) | (Version::Mpeg2, 0b10) => 36,
     (Version::Mpeg2, _) => 54,
-  };
-
-  Ok(Regions {
-    block_type,
-    table_select: [first, second, 0],
-    subblock_gain: [gain0, gain1, gain2],
-    region1_start,
-    region2_start: WHOLE_SPECTRUM,
   })
 }
 
@@ -123,12 +143,11 @@ fn long_regions<B: ReadBitsLtr>(bs: &mut B, bands: &[u32; 23]) -> Result<Regions
   let region1 = bs.field::<u32>(3)?;
 
   let region0_count = region0.within_limits_add(1);
-  let region0_1_count = region1.within_limits_add(region0_count).within_limits_add(1);
+  let region0_1_count = region1
+    .within_limits_add(region0_count)
+    .within_limits_add(1);
 
-  let Ok(region2_start) = match region0_1_count {
-    0..=LONG_BAND_COUNT => band_start(bands, region0_1_count),
-    _ => Ok(WHOLE_SPECTRUM),
-  };
+  let Ok(region2_start) = long_regions_region2_start(bands, region0_1_count);
   let Ok(region1_start) = band_start(bands, region0_count);
 
   Ok(Regions {
@@ -138,6 +157,16 @@ fn long_regions<B: ReadBitsLtr>(bs: &mut B, bands: &[u32; 23]) -> Result<Regions
     region1_start,
     region2_start,
   })
+}
+
+fn long_regions_region2_start(
+  bands: &[u32; 23],
+  region0_1_count: u32,
+) -> core::result::Result<u32, console_core_never::Never> {
+  match region0_1_count {
+    0..=LONG_BAND_COUNT => band_start(bands, region0_1_count),
+    _ => Ok(WHOLE_SPECTRUM),
+  }
 }
 
 fn granule_channel<B: ReadBitsLtr>(
@@ -155,24 +184,13 @@ fn granule_channel<B: ReadBitsLtr>(
 
   let global_gain = bs.field::<u8>(8)?;
 
-  let compress_width = match header.version {
-    Version::Mpeg1 => 4,
-    Version::Mpeg2 | Version::Mpeg2p5 => 9,
-  };
+  let Ok(compress_width) = granule_channel_compress_width(header);
 
   let scalefac_compress = bs.field::<u16>(compress_width)?;
 
-  let window_switching = bs.read_flag()?;
+  let regions = granule_channel_regions(bs, header, bands)?;
 
-  let regions = match window_switching {
-    Bit::One => switched_regions(bs, header.version, bands),
-    Bit::Zero => long_regions(bs, bands),
-  }?;
-
-  let preflag = match header.version {
-    Version::Mpeg1 => bs.switch()?,
-    Version::Mpeg2 | Version::Mpeg2p5 => Switch::Off,
-  };
+  let preflag = granule_channel_preflag(bs, header)?;
 
   let scalefac_scale = bs.switch()?;
   let count1table_select = bs.field::<u8>(1)?;
@@ -192,6 +210,35 @@ fn granule_channel<B: ReadBitsLtr>(
     count1table_select,
     scalefacs: [0; 39],
     rzero: 0,
+  })
+}
+
+fn granule_channel_compress_width(
+  header: &FrameHeader,
+) -> core::result::Result<u32, console_core_never::Never> {
+  Ok(match header.version {
+    Version::Mpeg1 => 4,
+    Version::Mpeg2 | Version::Mpeg2p5 => 9,
+  })
+}
+
+fn granule_channel_regions<B: ReadBitsLtr>(
+  bs: &mut B,
+  header: &FrameHeader,
+  bands: &[u32; 23],
+) -> Result<Regions> {
+  let window_switching = bs.read_flag()?;
+
+  match window_switching {
+    Bit::One => switched_regions(bs, header.version, bands),
+    Bit::Zero => long_regions(bs, bands),
+  }
+}
+
+fn granule_channel_preflag<B: ReadBitsLtr>(bs: &mut B, header: &FrameHeader) -> Result<Switch> {
+  Ok(match header.version {
+    Version::Mpeg1 => bs.switch()?,
+    Version::Mpeg2 | Version::Mpeg2p5 => Switch::Off,
   })
 }
 
@@ -256,39 +303,55 @@ pub fn read_side_info<B: ReadBitsLtr>(
         ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. } => 3,
       };
 
-      bs.ignore_bits(private_bits)?;
-
-      let first = selectors(bs)?;
-      let second = second_selectors(bs, header)?;
-
-      let granule0 = granule(bs, header, bands)?;
-      let granule1 = granule(bs, header, bands)?;
-
-      Ok(FrameData {
-        main_data_begin,
-        scfsi: [first, second],
-        granules: [granule0, granule1],
-      })
+      read_mpeg(bs, header, bands, main_data_begin, private_bits)
     }
-    Version::Mpeg2 | Version::Mpeg2p5 => {
-      let main_data_begin = bs.field::<u16>(8)?;
-
-      let private_bits = match header.channel_mode {
-        ChannelMode::Mono => 1,
-        ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. } => 2,
-      };
-
-      bs.ignore_bits(private_bits)?;
-
-      let granule0 = granule(bs, header, bands)?;
-
-      Ok(FrameData {
-        main_data_begin,
-        scfsi: [[ScaleFactorGroup::Read; 4]; 2],
-        granules: [granule0, Granule::default()],
-      })
-    }
+    Version::Mpeg2 | Version::Mpeg2p5 => read_ignore_bits(bs, header, bands),
   }
+}
+
+fn read_mpeg<B: ReadBitsLtr>(
+  bs: &mut B,
+  header: &FrameHeader,
+  bands: &[u32; 23],
+  main_data_begin: u16,
+  private_bits: u32,
+) -> Result<FrameData> {
+  bs.ignore_bits(private_bits)?;
+
+  let first = selectors(bs)?;
+  let second = second_selectors(bs, header)?;
+
+  let granule0 = granule(bs, header, bands)?;
+  let granule1 = granule(bs, header, bands)?;
+
+  Ok(FrameData {
+    main_data_begin,
+    scfsi: [first, second],
+    granules: [granule0, granule1],
+  })
+}
+
+fn read_ignore_bits<B: ReadBitsLtr>(
+  bs: &mut B,
+  header: &FrameHeader,
+  bands: &[u32; 23],
+) -> Result<FrameData> {
+  let main_data_begin = bs.field::<u16>(8)?;
+
+  let private_bits = match header.channel_mode {
+    ChannelMode::Mono => 1,
+    ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. } => 2,
+  };
+
+  bs.ignore_bits(private_bits)?;
+
+  let granule0 = granule(bs, header, bands)?;
+
+  Ok(FrameData {
+    main_data_begin,
+    scfsi: [[ScaleFactorGroup::Read; 4]; 2],
+    granules: [granule0, Granule::default()],
+  })
 }
 
 fn fill<B: ReadBitsLtr>(
@@ -396,11 +459,7 @@ pub fn read_scale_factors_mpeg1<B: ReadBitsLtr>(
 }
 
 fn mpeg2_layout(channel: &GranuleChannel, intensity: Switch) -> Result<([u32; 4], [u32; 4])> {
-  let block_index: u32 = match channel.block_type {
-    BlockType::Mixed => 2,
-    BlockType::Short => 1,
-    BlockType::Long | BlockType::Start | BlockType::End => 0,
-  };
+  let Ok(block_index) = mpeg2_layout_block_index(channel);
 
   let sfc = u32::from(channel.scalefac_compress);
 
@@ -478,6 +537,21 @@ fn mpeg2_layout(channel: &GranuleChannel, intensity: Switch) -> Result<([u32; 4]
     .get(table_2)
     .and_then(|row| row.get(block_index_2));
 
+  band_layout(slen, nsfb)
+}
+
+fn mpeg2_layout_block_index(
+  channel: &GranuleChannel,
+) -> core::result::Result<u32, console_core_never::Never> {
+  let block_index: u32 = match channel.block_type {
+    BlockType::Mixed => 2,
+    BlockType::Short => 1,
+    BlockType::Long | BlockType::Start | BlockType::End => 0,
+  };
+  Ok(block_index)
+}
+
+fn band_layout(slen: [u32; 4], nsfb: Option<&[u32; 4]>) -> Result<([u32; 4], [u32; 4])> {
   match nsfb {
     Some(&nsfb_2) => Ok((slen, nsfb_2)),
     None => decode_error("mpa: invalid scalefac_compress"),
@@ -491,6 +565,23 @@ pub fn read_scale_factors_mpeg2<B: ReadBitsLtr>(
 ) -> Result<u32> {
   let (slen, nsfb) = mpeg2_layout(channel, intensity)?;
 
+  let Ok(mut bits_read) = read_intensity(channel, intensity);
+  let mut start = 0u32;
+
+  for (&width, &count) in slen.iter().zip(nsfb.iter()) {
+    let read = fill(bs, channel, [start, count], width)?;
+
+    bits_read = bits_read.within_limits_add(read);
+    start = start.within_limits_add(count);
+  }
+
+  Ok(bits_read)
+}
+
+fn read_intensity(
+  channel: &mut GranuleChannel,
+  intensity: Switch,
+) -> core::result::Result<u32, console_core_never::Never> {
   match intensity {
     Switch::On => {}
     Switch::Off => {
@@ -502,15 +593,5 @@ pub fn read_scale_factors_mpeg2<B: ReadBitsLtr>(
     }
   }
 
-  let mut bits_read = 0u32;
-  let mut start = 0u32;
-
-  for (&width, &count) in slen.iter().zip(nsfb.iter()) {
-    let read = fill(bs, channel, [start, count], width)?;
-
-    bits_read = bits_read.within_limits_add(read);
-    start = start.within_limits_add(count);
-  }
-
-  Ok(bits_read)
+  Ok(0u32)
 }

@@ -58,35 +58,17 @@ const ENCRYPTED: u16 = 1;
 
 const MAX_ENTRY_BYTES: u32 = 256 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ZipError {
-  NotAZip,
-  Truncated,
-  Corrupt,
-  LargerThanDeclared,
-  UnsupportedMethod(u16),
-  Encrypted,
-  TooLarge,
-  Uncoded,
-}
-
-impl core::fmt::Display for ZipError {
-  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      ZipError::NotAZip => write!(to, "this is not a zip file"),
-      ZipError::Truncated => write!(to, "the file ends before what it says is in it"),
-      ZipError::Corrupt => write!(to, "what is packed in here is damaged"),
-      ZipError::LargerThanDeclared => write!(to, "this unpacks to more than it says it holds"),
-      ZipError::UnsupportedMethod(method) => {
-        write!(to, "this is packed a way nothing here reads ({method})")
-      }
-      ZipError::Encrypted => write!(to, "this is locked with a password"),
-      ZipError::TooLarge => write!(to, "the ZIP entry or archive exceeds its size limit"),
-      ZipError::Uncoded => write!(
-        to,
-        "a symbol came up that the code being written has no code for"
-      ),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum ZipError {
+    NotAZip => "this is not a zip file",
+    Truncated => "the file ends before what it says is in it",
+    Corrupt => "what is packed in here is damaged",
+    LargerThanDeclared => "this unpacks to more than it says it holds",
+    UnsupportedMethod(method: u16) => "this is packed a way nothing here reads ({method})",
+    Encrypted => "this is locked with a password",
+    TooLarge => "the ZIP entry or archive exceeds its size limit",
+    Uncoded => "a symbol came up that the code being written has no code for",
   }
 }
 
@@ -167,12 +149,7 @@ fn length_of(bytes: &[u8]) -> Result<u32, ZipError> {
 }
 
 fn end_of_central_directory(bytes: &[u8]) -> Result<u32, ZipError> {
-  let long = length_of(bytes)?;
-
-  let last = match long.checked_sub(END_OF_CENTRAL_DIRECTORY_LENGTH) {
-    Some(last) => last,
-    None => return Err(ZipError::NotAZip),
-  };
+  let last = prepare_length_of(bytes)?;
 
   let furthest = last.within_limits_subtract(LONGEST_COMMENT);
 
@@ -188,6 +165,14 @@ fn end_of_central_directory(bytes: &[u8]) -> Result<u32, ZipError> {
   Err(ZipError::NotAZip)
 }
 
+fn prepare_length_of(bytes: &[u8]) -> Result<u32, ZipError> {
+  let long = length_of(bytes)?;
+
+  long
+    .checked_sub(END_OF_CENTRAL_DIRECTORY_LENGTH)
+    .ok_or(ZipError::NotAZip)
+}
+
 fn method_of(method: u16) -> Result<Method, ZipError> {
   match method {
     0 => Ok(Method::Stored),
@@ -197,14 +182,7 @@ fn method_of(method: u16) -> Result<Method, ZipError> {
 }
 
 fn central_directory_entry(bytes: &[u8], at: u32) -> Result<(Entry, u32), ZipError> {
-  let signature = read_u32(bytes, at)?;
-
-  match signature {
-    CENTRAL_DIRECTORY_ENTRY => {}
-    _other => return Err(ZipError::Corrupt),
-  }
-
-  let flags = read_u16(bytes, at.within_limits_add(8))?;
+  let flags = prepare_flags(bytes, at)?;
   let method = read_u16(bytes, at.within_limits_add(10))?;
   let crc = read_u32(bytes, at.within_limits_add(16))?;
   let packed = read_u32(bytes, at.within_limits_add(20))?;
@@ -256,6 +234,17 @@ fn central_directory_entry(bytes: &[u8], at: u32) -> Result<(Entry, u32), ZipErr
   ))
 }
 
+fn prepare_flags(bytes: &[u8], at: u32) -> Result<u16, ZipError> {
+  let signature = read_u32(bytes, at)?;
+
+  match signature {
+    CENTRAL_DIRECTORY_ENTRY => {}
+    _other => return Err(ZipError::Corrupt),
+  }
+
+  read_u16(bytes, at.within_limits_add(8))
+}
+
 pub fn entries(bytes: &[u8]) -> Result<Vec<Entry>, ZipError> {
   let end = end_of_central_directory(bytes)?;
   let many = read_u16(bytes, end.within_limits_add(10))?;
@@ -287,10 +276,23 @@ impl From<bool> for Integrity {
 }
 
 pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, ZipError> {
-  let budget = entry.size.min(MAX_ENTRY_BYTES);
-  (budget == entry.size)
-    .then_some(())
-    .ok_or(ZipError::TooLarge)?;
+  let name_length = local_name_length(bytes, entry)?;
+  let unpacked = unpack_entry(bytes, entry, name_length)?;
+
+  let long = length_of(&unpacked)?;
+  let Ok(crc) = console_core_checksums::crc32::of(&unpacked);
+
+  match Integrity::from((long, crc) == (entry.size, entry.crc)) {
+    Integrity::Verified => Ok(unpacked),
+    Integrity::Damaged => Err(ZipError::Corrupt),
+  }
+}
+
+fn local_name_length(bytes: &[u8], entry: &Entry) -> Result<u16, ZipError> {
+  match entry.size {
+    ..=MAX_ENTRY_BYTES => {}
+    _ => return Err(ZipError::TooLarge),
+  }
 
   let signature = read_u32(bytes, entry.header)?;
 
@@ -299,12 +301,16 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, ZipError> {
     _other => return Err(ZipError::Corrupt),
   }
 
-  let named = read_u16(bytes, entry.header.within_limits_add(26))?;
+  read_u16(bytes, entry.header.within_limits_add(26))
+}
+
+fn unpack_entry(bytes: &[u8], entry: &Entry, name_length: u16) -> Result<Vec<u8>, ZipError> {
+  let budget = entry.size.min(MAX_ENTRY_BYTES);
   let extra = read_u16(bytes, entry.header.within_limits_add(28))?;
   let from = entry
     .header
     .within_limits_add(30)
-    .within_limits_add(u32::from(named))
+    .within_limits_add(u32::from(name_length))
     .within_limits_add(u32::from(extra));
   let packed = slice(
     bytes,
@@ -314,18 +320,10 @@ pub fn extract(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, ZipError> {
     },
   )?;
 
-  let unpacked = match entry.method {
+  Ok(match entry.method {
     Method::Stored => packed.to_vec(),
     Method::Deflated => inflate::inflate(packed, budget)?,
-  };
-
-  let long = length_of(&unpacked)?;
-  let Ok(crc) = console_core_checksums::crc32::of(&unpacked);
-
-  match Integrity::from(long == entry.size && crc == entry.crc) {
-    Integrity::Verified => Ok(unpacked),
-    Integrity::Damaged => Err(ZipError::Corrupt),
-  }
+  })
 }
 
 pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<Option<&'a Entry>, Never> {
@@ -334,10 +332,10 @@ pub fn find<'a>(entries: &'a [Entry], name: &str) -> Result<Option<&'a Entry>, N
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use alloc::boxed::Box;
   use alloc::{string::ToString, vec};
+  use console_core_arithmetic::WithinLimitsAdd;
   use core::error::Error;
 
   const BOOK: &[u8] = include_bytes!("../tests/two-things.zip");

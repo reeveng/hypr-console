@@ -147,8 +147,8 @@ impl Conversion {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
 
   #[test]
   fn reference_white_and_black_survive_pq_conversion() {

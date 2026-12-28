@@ -121,11 +121,7 @@ fn fingerprint(name: &str) -> Result<u64, Error> {
   let shown = String::from(name);
   let Ok(wanted) = CMapName::from_bytes(name.as_bytes());
   let Ok(found) = load_embedded(wanted);
-  let data = found.ok_or_else(|| Error::NotEmbedded(shown.clone()))?;
-  let cmap = CMap::parse(data, |base| match load_embedded(base) {
-    Ok(embedded) => embedded,
-  })
-  .map_err(|_unreadable| Error::NotParsed(shown))?;
+  let cmap = fingerprint_cmap(shown, found)?;
   let Ok(mut held) = Fingerprint::new();
   let metadata = &cmap.metadata;
 
@@ -157,6 +153,19 @@ fn fingerprint(name: &str) -> Result<u64, Error> {
     }
   }
 
+  fingerprint_with_cmap(&cmap, &mut held)
+}
+
+fn fingerprint_cmap(shown: String, found: Option<&[u8]>) -> Result<CMap, Error> {
+  let data = found.ok_or_else(|| Error::NotEmbedded(shown.clone()))?;
+  CMap::parse(data, |base| {
+    let Ok(embedded) = load_embedded(base);
+    embedded
+  })
+  .map_err(|_unreadable| Error::NotParsed(shown))
+}
+
+fn fingerprint_with_cmap(cmap: &CMap, held: &mut Fingerprint) -> Result<u64, Error> {
   for code in 0u32..=0x1FFFF {
     let Ok(mapping) = cmap.lookup_bf_string(code);
 
@@ -182,6 +191,16 @@ fn fingerprint(name: &str) -> Result<u64, Error> {
 
 #[test]
 fn every_embedded_map_answers_as_it_did_when_it_came_in() -> Result<(), Error> {
+  let drifted = prepare_drifted()?;
+
+  match drifted.as_slice() {
+    [] => Ok(()),
+    [_, ..] => Err(Error::Drifted(drifted.join("\n"))),
+  }
+}
+
+#[cfg(test)]
+fn prepare_drifted() -> Result<Vec<String>, Error> {
   let mut drifted = Vec::new();
 
   for (name, expected) in ANSWERS {
@@ -195,8 +214,5 @@ fn every_embedded_map_answers_as_it_did_when_it_came_in() -> Result<(), Error> {
     }
   }
 
-  match drifted.as_slice() {
-    [] => Ok(()),
-    [_, ..] => Err(Error::Drifted(drifted.join("\n"))),
-  }
+  Ok(drifted)
 }

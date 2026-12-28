@@ -106,9 +106,9 @@ fn read_page_header(fields: [u8; 23]) -> Result<(PageHeader, [u8; 27])> {
     sequence: u32::from_le_bytes([q0, q1, q2, q3]),
     crc: u32::from_le_bytes([c0, c1, c2, c3]),
     n_segments,
-    packet_start: match flags & 0x01 {
-      0 => PacketStart::Fresh,
-      _set => PacketStart::Continued,
+    packet_start: {
+      let Ok(selected_flags) = read_flags(flags);
+      selected_flags
     },
     stream_start: match flags & 0x02 {
       0 => StreamStart::Later,
@@ -127,6 +127,13 @@ fn read_page_header(fields: [u8; 23]) -> Result<(PageHeader, [u8; 27])> {
   ];
 
   Ok((header, unchecked))
+}
+
+fn read_flags(flags: u8) -> core::result::Result<PacketStart, console_core_never::Never> {
+  Ok(match flags & 0x01 {
+    0 => PacketStart::Fresh,
+    _set => PacketStart::Continued,
+  })
 }
 
 fn sync_page<B: ReadBytes>(reader: &mut B) -> Result<()> {
@@ -226,6 +233,13 @@ impl PageReader {
 
     reader.read_buf_exact(&mut fields)?;
 
+    self.try_fields(reader, sync_pos, fields)
+  }
+
+  fn try_fields<B>(&mut self, reader: &mut B, sync_pos: u64, fields: [u8; 23]) -> Result<()>
+  where
+    B: ReadBytes + SeekBuffered,
+  {
     let (header, unchecked) = read_page_header(fields)?;
     let Ok(mut crc32) = Crc32::new(0);
     let Ok(()) = crc32.process_buf_bytes(&unchecked);

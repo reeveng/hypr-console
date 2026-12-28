@@ -61,7 +61,7 @@ enum Spelled {
 fn classify_name(named: &str) -> Result<Spelled, Never> {
   let invalid = named
     .chars()
-    .find(|character| !character.is_ascii_alphanumeric() && *character != '-');
+    .find(|character| !matches!(*character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-'));
 
   Ok(match (named, invalid) {
     ("", _) | (_, Some(_)) => Spelled::LikeSomethingElse,

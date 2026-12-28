@@ -120,10 +120,8 @@ where
     at()
       .map_err(|why| CompositorError::Locating(io::Error::other(why)))
       .and_then(|path| {
-        let connected = console_operating_system::Effect::run(
-          connect_nonblocking(&path),
-          &mut LocalSocket,
-        );
+        let connected =
+          console_operating_system::Effect::run(connect_nonblocking(&path), &mut LocalSocket);
 
         connected.map_err(|fault| CompositorError::Opening(path, fault))
       })
@@ -165,7 +163,8 @@ fn start_with(
     };
     policy.boot(checked, move |socket| stream(socket, &say, &input), observe)
   };
-  let (stop, run) = console_events_transport::worker(runtime, io, make, CompositorError::Waiting)?;
+  let (stop, run) =
+    console_events_transport::worker(runtime, io, make, CompositorError::Waiting)?;
   let Ok(worker) = Worker::new(stop, move || match run() {
     Exit::Success(()) => Exit::Success(()),
     Exit::Failure(cause) => {

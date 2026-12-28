@@ -28,9 +28,9 @@
 //! call is held to two things at every step: the fault is one the call is
 //! documented to give, and nothing the caller can see has changed.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
@@ -351,11 +351,17 @@ fn founded(seed: u64, rules: Rules) -> Result<World, HandleError> {
     step: 0,
   };
 
-  for _top in 0..3_u8 {
-    planted(&mut world)?;
-  }
+  founded_top(&mut world)?;
 
   Ok(world)
+}
+
+fn founded_top(world: &mut World) -> Result<(), HandleError> {
+  for _top in 0..3_u8 {
+    planted(world)?;
+  }
+
+  Ok(())
 }
 
 fn planted(world: &mut World) -> Result<(), HandleError> {
@@ -369,17 +375,22 @@ fn planted(world: &mut World) -> Result<(), HandleError> {
   world.tops.push(top);
 
   for _process in 0..2_u8 {
-    let started = world.kernel.create_process(world.root, top)?;
-    let owning = world.kernel.handle_rights(world.root, world.lent)?;
-    let copy = world.kernel.duplicate(world.root, world.lent, owning)?;
-
-    world
-      .kernel
-      .write(world.root, started.channel, b"lent", &[copy])?;
-
-    joined_up(world, world.root, started)?;
+    planted_for_process(world, top)?;
   }
 
+  Ok(())
+}
+
+fn planted_for_process(world: &mut World, top: HandleValue) -> Result<(), HandleError> {
+  let started = world.kernel.create_process(world.root, top)?;
+  let owning = world.kernel.handle_rights(world.root, world.lent)?;
+  let copy = world.kernel.duplicate(world.root, world.lent, owning)?;
+
+  world
+    .kernel
+    .write(world.root, started.channel, b"lent", &[copy])?;
+
+  joined_up(world, world.root, started)?;
   Ok(())
 }
 
@@ -446,6 +457,26 @@ fn carried(
   sorted: &Sorted,
   through: Option<HandleValue>,
 ) -> Result<Vec<HandleValue>, HandleError> {
+  let Ok(movable) = carried_movable(world, sorted, through);
+  let mut moving = Vec::new();
+
+  for handle in movable {
+    let rolled = dice.below(6)?;
+
+    match (rolled, moving.len() < 3) {
+      (0, true) => moving.push(handle),
+      (0, false) | (1.., _) => {}
+    }
+  }
+
+  Ok(moving)
+}
+
+fn carried_movable(
+  world: &World,
+  sorted: &Sorted,
+  through: Option<HandleValue>,
+) -> Result<Vec<HandleValue>, Never> {
   let fixed = through.map(|end| world.pinned.contains(&(sorted.by, end)));
 
   let movable: Vec<HandleValue> = match (world.rules.ends, fixed) {
@@ -465,18 +496,7 @@ fn carried(
       .reject(|handle| Some(*handle) == through)
       .collect(),
   };
-  let mut moving = Vec::new();
-
-  for handle in movable {
-    let rolled = dice.below(6)?;
-
-    match (rolled, moving.len() < 3) {
-      (0, true) => moving.push(handle),
-      (0, false) | (1.., _) => {}
-    }
-  }
-
-  Ok(moving)
+  Ok(movable)
 }
 
 fn dealt(world: &mut World, dice: &mut Dice, by: ProcessId) -> Result<Option<Hand>, HandleError> {
@@ -487,11 +507,21 @@ fn dealt(world: &mut World, dice: &mut Dice, by: ProcessId) -> Result<Option<Han
   };
   let sorted = sorted(world, by, held)?;
   let channel = dice.one_of(&sorted.channels)?;
+  dealt_with_channel(world, dice, by, &sorted, channel)
+}
+
+fn dealt_with_channel(
+  world: &mut World,
+  dice: &mut Dice,
+  by: ProcessId,
+  sorted: &Sorted,
+  channel: Option<HandleValue>,
+) -> Result<Option<Hand>, HandleError> {
   let job = dice.one_of(&sorted.jobs)?;
   let task = dice.one_of(&sorted.tasks)?;
   let copied = dice.one_of(&sorted.copies)?;
   let any = dice.one_of(&sorted.free)?;
-  let moving = carried(world, dice, &sorted, channel)?;
+  let moving = carried(world, dice, sorted, channel)?;
 
   Ok(Some(Hand {
     by,
@@ -508,6 +538,11 @@ fn dealt(world: &mut World, dice: &mut Dice, by: ProcessId) -> Result<Option<Han
 fn new_job(world: &mut World, dice: &mut Dice, hand: &Hand) -> Result<(), HandleError> {
   let picked = dice.one_of(&SHARES)?;
 
+  from_picked(world, hand, picked)
+}
+
+#[cfg(test)]
+fn from_picked(world: &mut World, hand: &Hand, picked: Option<u64>) -> Result<(), HandleError> {
   match (hand.job, picked) {
     (Some(parent), Some(share)) => {
       let above = world.kernel.budget(hand.by, parent)?;
@@ -562,8 +597,12 @@ fn written(world: &mut World, dice: &mut Dice, hand: &Hand) -> Result<(), Handle
   };
   let bytes: Vec<u8> = (0..length).map(|_place| 7_u8).collect();
 
+  written_channel(world, hand, &bytes)
+}
+
+fn written_channel(world: &mut World, hand: &Hand, bytes: &[u8]) -> Result<(), HandleError> {
   match hand.channel {
-    Some(through) => world.kernel.write(hand.by, through, &bytes, &hand.moving),
+    Some(through) => world.kernel.write(hand.by, through, bytes, &hand.moving),
     None => Ok(()),
   }
 }
@@ -584,16 +623,20 @@ fn duplicated(world: &mut World, dice: &mut Dice, hand: &Hand) -> Result<(), Han
 
   match (hand.copied, picked) {
     (Some((of, granted)), Some(narrowing)) => {
-      let Ok(narrowed) = match narrowing {
-        Narrowing::Whole => Ok(granted),
-        Narrowing::Unwritable => granted.difference(Right::Write),
-        Narrowing::Unmovable => granted.difference(Right::Transfer),
-      };
+      let Ok(narrowed) = duplicated_for_narrowing(granted, narrowing);
       let _copy = world.kernel.duplicate(hand.by, of, narrowed)?;
 
       Ok(())
     }
     (None, _) | (_, None) => Ok(()),
+  }
+}
+
+fn duplicated_for_narrowing(granted: Rights, narrowing: Narrowing) -> Result<Rights, Never> {
+  match narrowing {
+    Narrowing::Whole => Ok(granted),
+    Narrowing::Unwritable => granted.difference(Right::Write),
+    Narrowing::Unmovable => granted.difference(Right::Transfer),
   }
 }
 
@@ -665,13 +708,20 @@ fn refused(world: &mut World, refusal: &Refusal) -> Result<(), HandleError> {
 fn pressed(world: &mut World, dice: &mut Dice) -> Result<(), HandleError> {
   let chosen = dice.one_of(&world.actors)?;
 
-  let by = match chosen {
-    Some(by) => by,
-    None => return Err(HandleError::ProcessNotFound),
-  };
+  let by = chosen.ok_or(HandleError::ProcessNotFound)?;
   let offered = dealt(world, dice, by)?;
   let picked = dice.one_of(&ATTACKS)?;
 
+  pressed_with_picked(world, dice, by, offered, picked)
+}
+
+fn pressed_with_picked(
+  world: &mut World,
+  dice: &mut Dice,
+  by: ProcessId,
+  offered: Option<Hand>,
+  picked: Option<Attack>,
+) -> Result<(), HandleError> {
   match (offered, picked) {
     (Some(hand), Some(attack)) => {
       let before = seen(world, by)?;
@@ -704,24 +754,36 @@ fn within(world: &mut World, by: ProcessId) -> Result<u64, HandleError> {
   let mut to_something_else = 0_u64;
 
   for handle in held {
-    match world.kernel.budget(by, handle) {
-      Ok(budget) => {
-        assert!(
-          budget.charged <= budget.share,
-          "seed {}, step {}: a job is charged {:?}",
-          world.seed,
-          world.step,
-          budget
-        );
-      }
-      Err(HandleError::WrongType(_not_a_job)) => {
-        to_something_else = to_something_else.within_limits_add(1)
-      }
-      Err(fault) => return Err(fault),
-    }
+    within_for_handle(world, by, &mut to_something_else, handle)?;
   }
 
   Ok(to_something_else)
+}
+
+#[cfg(test)]
+fn within_for_handle(
+  world: &mut World,
+  by: ProcessId,
+  to_something_else: &mut u64,
+  handle: HandleValue,
+) -> Result<(), HandleError> {
+  match world.kernel.budget(by, handle) {
+    Ok(budget) => {
+      assert!(
+        budget.charged <= budget.share,
+        "seed {}, step {}: a job is charged {:?}",
+        world.seed,
+        world.step,
+        budget
+      );
+    }
+    Err(HandleError::WrongType(_not_a_job)) => {
+      *to_something_else = to_something_else.within_limits_add(1)
+    }
+    Err(fault) => return Err(fault),
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -764,6 +826,13 @@ fn settled(world: &mut World) -> Result<(), HandleError> {
     world.seed
   );
 
+  settled_top(world)?;
+
+  settled_handles(world)
+}
+
+#[cfg(test)]
+fn settled_top(world: &mut World) -> Result<(), HandleError> {
   for top in world.tops.clone() {
     world.kernel.kill(world.root, top)?;
   }
@@ -780,9 +849,17 @@ fn settled(world: &mut World) -> Result<(), HandleError> {
     }
   }
 
+  Ok(())
+}
+
+#[cfg(test)]
+fn settled_handles(world: &mut World) -> Result<(), HandleError> {
   let held = world.kernel.handles(world.root)?;
 
-  for handle in held.into_iter().reject(|handle| world.home.contains(handle)) {
+  for handle in held
+    .into_iter()
+    .reject(|handle| world.home.contains(handle))
+  {
     world.kernel.close(world.root, handle)?;
   }
 
@@ -857,23 +934,11 @@ fn a_revoke_reaches_every_copy_however_it_travelled_and_wherever_it_is_waiting()
   } = Kernel::boot(MACHINE)?;
   let job = kernel.create_job(root, root_job, SHARE)?;
   let borrower = kernel.create_process(root, job)?;
-  let lent = kernel.create_memory(root, PAGE)?;
-  let owning = kernel.handle_rights(root, lent)?;
-
-  let given = kernel.duplicate(root, lent, owning)?;
-  kernel.write(root, borrower.channel, b"", &[given])?;
+  let (lent, owning) = prepare_lent(&mut kernel, root, borrower)?;
   let only = bootstrap(&mut kernel, borrower.id)?;
-  let theirs = received(&mut kernel, borrower.id, only)?;
-  let kept = kernel.duplicate(borrower.id, theirs, owning)?;
-  kernel.close(borrower.id, theirs)?;
-  let returned = kernel.duplicate(borrower.id, kept, owning)?;
-  kernel.write(borrower.id, only, b"", &[returned])?;
+  let kept = prepare_kept(&mut kernel, borrower, owning, only)?;
 
-  let (outer, outer_far) = kernel.create_channel(root)?;
-  let (inner, inner_far) = kernel.create_channel(root)?;
-  let buried = kernel.duplicate(root, lent, owning)?;
-  kernel.write(root, inner, b"", &[buried])?;
-  kernel.write(root, outer, b"", &[inner_far])?;
+  let outer_far = prepare_outer_far(&mut kernel, root, lent, owning)?;
 
   let copied = kernel.duplicate(root, lent, owning)?;
   let running = kernel.replace_as_executable(root, copied, executable_resource)?;
@@ -909,6 +974,50 @@ fn a_revoke_reaches_every_copy_however_it_travelled_and_wherever_it_is_waiting()
   );
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_lent(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  borrower: CreatedProcess,
+) -> Result<(HandleValue, Rights), HandleError> {
+  let lent = kernel.create_memory(root, PAGE)?;
+  let owning = kernel.handle_rights(root, lent)?;
+
+  let given = kernel.duplicate(root, lent, owning)?;
+  kernel.write(root, borrower.channel, b"", &[given])?;
+  Ok((lent, owning))
+}
+
+#[cfg(test)]
+fn prepare_kept(
+  kernel: &mut Kernel,
+  borrower: CreatedProcess,
+  owning: Rights,
+  only: HandleValue,
+) -> Result<HandleValue, HandleError> {
+  let theirs = received(kernel, borrower.id, only)?;
+  let kept = kernel.duplicate(borrower.id, theirs, owning)?;
+  kernel.close(borrower.id, theirs)?;
+  let returned = kernel.duplicate(borrower.id, kept, owning)?;
+  kernel.write(borrower.id, only, b"", &[returned])?;
+  Ok(kept)
+}
+
+#[cfg(test)]
+fn prepare_outer_far(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  lent: HandleValue,
+  owning: Rights,
+) -> Result<HandleValue, HandleError> {
+  let (outer, outer_far) = kernel.create_channel(root)?;
+  let (inner, inner_far) = kernel.create_channel(root)?;
+  let buried = kernel.duplicate(root, lent, owning)?;
+  kernel.write(root, inner, b"", &[buried])?;
+  kernel.write(root, outer, b"", &[inner_far])?;
+  Ok(outer_far)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -948,16 +1057,7 @@ fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
   let before = books(&mut kernel, root, root_job)?;
   let job = kernel.create_job(root, root_job, SHARE)?;
   let renderer = kernel.create_process(root, job)?;
-  let channel = bootstrap(&mut kernel, renderer.id)?;
-  let frame = kernel.create_memory(renderer.id, PAGE)?;
-
-  let contents = kernel.write_memory(renderer.id, frame)?;
-  contents.fill(0xa5);
-
-  let Ok(readable) = Rights::from_rights(&[Right::Read, Right::Transfer]);
-  let loan = kernel.duplicate(renderer.id, frame, readable)?;
-
-  kernel.write(renderer.id, channel, b"frame", &[loan])?;
+  let frame = frame_transfer_create_memory(&mut kernel, renderer)?;
 
   let browser_handles = kernel.handles(root)?;
   let mut received = None;
@@ -1009,14 +1109,44 @@ fn frame_transfer(order: [FrameStep; 3]) -> Result<(), HandleError> {
   let retained = kernel.handles(root)?;
   assert_eq!(retained, browser_handles, "{order:?}");
 
+  frame_transfer_close(&mut kernel, root, job, renderer, frame)?;
+
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before), "{order:?}");
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn frame_transfer_create_memory(
+  kernel: &mut Kernel,
+  renderer: CreatedProcess,
+) -> Result<HandleValue, HandleError> {
+  let channel = bootstrap(kernel, renderer.id)?;
+  let frame = kernel.create_memory(renderer.id, PAGE)?;
+
+  let contents = kernel.write_memory(renderer.id, frame)?;
+  contents.fill(0xa5);
+
+  let Ok(readable) = Rights::from_rights(&[Right::Read, Right::Transfer]);
+  let loan = kernel.duplicate(renderer.id, frame, readable)?;
+
+  kernel.write(renderer.id, channel, b"frame", &[loan])?;
+  Ok(frame)
+}
+
+#[cfg(test)]
+fn frame_transfer_close(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  job: HandleValue,
+  renderer: CreatedProcess,
+  frame: HandleValue,
+) -> Result<(), HandleError> {
   kernel.close(renderer.id, frame)?;
   kernel.kill(root, job)?;
   kernel.close(root, renderer.channel)?;
   kernel.close(root, renderer.process)?;
   kernel.close(root, job)?;
-
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before), "{order:?}");
-
   Ok(())
 }
 
@@ -1032,6 +1162,17 @@ fn a_reader_that_never_reads_costs_its_writer_one_window_and_no_more() -> Result
   let writers = kernel.create_job(root, root_job, ByteCount(16_777_216))?;
   let writer = kernel.create_process(root, writers)?;
   let out = bootstrap(&mut kernel, writer.id)?;
+  check_quiet(&mut kernel, root, writers, writer, out)
+}
+
+#[cfg(test)]
+fn check_quiet(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  writers: HandleValue,
+  writer: CreatedProcess,
+  out: HandleValue,
+) -> Result<(), HandleError> {
   let quiet = kernel.budget(root, writers)?;
   let longest = [7_u8; 65_536];
   let mut accepted = 0_u64;
@@ -1047,7 +1188,9 @@ fn a_reader_that_never_reads_costs_its_writer_one_window_and_no_more() -> Result
 
   let Ok(most) = plus(
     quiet,
-    WINDOW.within_limits_add(u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(MESSAGE_COST.0)),
+    WINDOW.within_limits_add(
+      u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(MESSAGE_COST.0),
+    ),
   );
 
   assert_eq!(
@@ -1112,15 +1255,8 @@ fn a_reader_that_never_reads_holds_no_more_than_one_window_of_a_dead_writers_par
   } = Kernel::boot(MACHINE)?;
   let quiet = kernel.budget(root, root_job)?;
   let writers = kernel.create_job(root, root_job, ByteCount(67_108_864))?;
-  let writer = kernel.create_process(root, writers)?;
-  let out = bootstrap(&mut kernel, writer.id)?;
-
-  kernel.write(writer.id, out, b"!", &[])?;
-  kernel.kill(root, writers)?;
-  kernel.close(root, writers)?;
-  kernel.close(root, writer.process)?;
-
-  let held = kernel.budget(root, root_job)?;
+  let writer = prepare_writer(&mut kernel, root, writers)?;
+  let held = check_close(&mut kernel, root, root_job, writer)?;
   let reading = OBJECT_COST.0.within_limits_add(HANDLE_COST.0);
   let Ok(most) = plus(quiet, WINDOW.within_limits_add(reading));
 
@@ -1134,6 +1270,33 @@ fn a_reader_that_never_reads_holds_no_more_than_one_window_of_a_dead_writers_par
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_writer(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  writers: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
+  let writer = kernel.create_process(root, writers)?;
+  let out = bootstrap(kernel, writer.id)?;
+
+  kernel.write(writer.id, out, b"!", &[])?;
+  kernel.kill(root, writers)?;
+  kernel.close(root, writers)?;
+  Ok(writer)
+}
+
+#[cfg(test)]
+fn check_close(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  root_job: HandleValue,
+  writer: CreatedProcess,
+) -> Result<Budget, HandleError> {
+  kernel.close(root, writer.process)?;
+
+  kernel.budget(root, root_job)
+}
+
 #[test]
 fn a_channel_end_waiting_inside_another_channel_goes_when_the_outer_one_does()
 -> Result<(), HandleError> {
@@ -1145,17 +1308,39 @@ fn a_channel_end_waiting_inside_another_channel_goes_when_the_outer_one_does()
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
   let (inner, inner_far) = kernel.create_channel(root)?;
+  let (outer, outer_far) = check_create_channel(&mut kernel, root, inner, inner_far)?;
+  check_kernel(&mut kernel, root, outer, outer_far)?;
+
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_create_channel(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  inner: HandleValue,
+  inner_far: HandleValue,
+) -> Result<(HandleValue, HandleValue), HandleError> {
   let (outer, outer_far) = kernel.create_channel(root)?;
   let memory = kernel.create_memory(root, PAGE)?;
 
   kernel.write(root, inner, b"inner", &[memory])?;
   kernel.write(root, outer, b"outer", &[inner_far])?;
   kernel.close(root, inner)?;
+  Ok((outer, outer_far))
+}
+
+#[cfg(test)]
+fn check_kernel(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  outer: HandleValue,
+  outer_far: HandleValue,
+) -> Result<(), HandleError> {
   kernel.close(root, outer)?;
   kernel.close(root, outer_far)?;
-
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
-
   Ok(())
 }
 
@@ -1192,6 +1377,16 @@ fn the_second_of_two_ends_is_refused_the_queue_that_is_already_on_its_way_into_i
     ..
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
+  let one_far = prepare_one_far(&mut kernel, root)?;
+  kernel.close(root, one_far)?;
+
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_one_far(kernel: &mut Kernel, root: ProcessId) -> Result<HandleValue, HandleError> {
   let (one, one_far) = kernel.create_channel(root)?;
   let (other, other_far) = kernel.create_channel(root)?;
 
@@ -1203,11 +1398,7 @@ fn the_second_of_two_ends_is_refused_the_queue_that_is_already_on_its_way_into_i
   );
   kernel.close(root, one)?;
   kernel.close(root, other)?;
-  kernel.close(root, one_far)?;
-
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
-
-  Ok(())
+  Ok(one_far)
 }
 
 #[test]
@@ -1221,6 +1412,20 @@ fn a_job_cannot_tie_a_channel_in_a_knot_and_gives_its_share_back_when_it_is_kill
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
   let job = kernel.create_job(root, root_job, SHARE)?;
+  let hostile = prepare_hostile(&mut kernel, root, job)?;
+  kernel.close(root, hostile.channel)?;
+
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_hostile(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  job: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
   let hostile = kernel.create_process(root, job)?;
   let (near, far) = kernel.create_channel(hostile.id)?;
 
@@ -1231,11 +1436,7 @@ fn a_job_cannot_tie_a_channel_in_a_knot_and_gives_its_share_back_when_it_is_kill
   kernel.kill(root, job)?;
   kernel.close(root, job)?;
   kernel.close(root, hostile.process)?;
-  kernel.close(root, hostile.channel)?;
-
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
-
-  Ok(())
+  Ok(hostile)
 }
 
 #[test]
@@ -1248,10 +1449,7 @@ fn a_message_that_says_nothing_is_still_read_after_the_job_that_wrote_it_is_gone
     ..
   } = Kernel::boot(MACHINE)?;
   let job = kernel.create_job(root, root_job, SHARE)?;
-  let writer = kernel.create_process(root, job)?;
-  let out = bootstrap(&mut kernel, writer.id)?;
-
-  kernel.write(writer.id, out, b"", &[])?;
+  let writer = check_create_process(&mut kernel, root, job)?;
   kernel.exit(writer.id)?;
   kernel.close(root, job)?;
 
@@ -1266,6 +1464,19 @@ fn a_message_that_says_nothing_is_still_read_after_the_job_that_wrote_it_is_gone
   Ok(())
 }
 
+#[cfg(test)]
+fn check_create_process(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  job: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
+  let writer = kernel.create_process(root, job)?;
+  let out = bootstrap(kernel, writer.id)?;
+
+  kernel.write(writer.id, out, b"", &[])?;
+  Ok(writer)
+}
+
 #[test]
 fn a_channel_holding_nothing_from_a_job_that_is_gone_can_still_be_closed()
 -> Result<(), HandleError> {
@@ -1277,18 +1488,28 @@ fn a_channel_holding_nothing_from_a_job_that_is_gone_can_still_be_closed()
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
   let job = kernel.create_job(root, root_job, SHARE)?;
-  let writer = kernel.create_process(root, job)?;
-  let out = bootstrap(&mut kernel, writer.id)?;
-
-  kernel.write(writer.id, out, b"", &[])?;
-  kernel.exit(writer.id)?;
-  kernel.close(root, job)?;
+  let writer = check_writer(&mut kernel, root, job)?;
   kernel.close(root, writer.process)?;
 
   assert_eq!(kernel.close(root, writer.channel), Ok(()));
   assert_eq!(books(&mut kernel, root, root_job), Ok(before));
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_writer(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  job: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
+  let writer = kernel.create_process(root, job)?;
+  let out = bootstrap(kernel, writer.id)?;
+
+  kernel.write(writer.id, out, b"", &[])?;
+  kernel.exit(writer.id)?;
+  kernel.close(root, job)?;
+  Ok(writer)
 }
 
 fn joined(
@@ -1302,6 +1523,14 @@ fn joined(
   kernel.write(root, inside.channel, b"", &[near])?;
   kernel.write(root, outside.channel, b"", &[far])?;
 
+  joined_with_outside(kernel, inside, outside)
+}
+
+fn joined_with_outside(
+  kernel: &mut Kernel,
+  inside: CreatedProcess,
+  outside: CreatedProcess,
+) -> Result<(HandleValue, HandleValue), HandleError> {
   let inside_only = bootstrap(kernel, inside.id)?;
   let outside_only = bootstrap(kernel, outside.id)?;
   let theirs = received(kernel, inside.id, inside_only)?;
@@ -1371,16 +1600,28 @@ fn a_job_killed_with_messages_in_flight_both_ways_leaves_what_it_sent_and_nothin
   kernel.close(outside.id, survived)?;
   assert_shared_charge(&mut kernel, root, killed, ByteCount(0))?;
 
-  kernel.kill(root, beside)?;
-  kernel.close(root, killed)?;
-  kernel.close(root, beside)?;
-  kernel.close(root, inside.process)?;
-  kernel.close(root, inside.channel)?;
+  check_kill(&mut kernel, root, killed, beside, inside)?;
   kernel.close(root, outside.process)?;
   kernel.close(root, outside.channel)?;
 
   assert_eq!(books(&mut kernel, root, root_job), Ok(before));
 
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_kill(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  killed: HandleValue,
+  beside: HandleValue,
+  inside: CreatedProcess,
+) -> Result<(), HandleError> {
+  kernel.kill(root, beside)?;
+  kernel.close(root, killed)?;
+  kernel.close(root, beside)?;
+  kernel.close(root, inside.process)?;
+  kernel.close(root, inside.channel)?;
   Ok(())
 }
 
@@ -1415,18 +1656,50 @@ fn a_killed_job_whose_handle_arrives_later_in_a_message_is_still_a_killed_job()
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
   let job = kernel.create_job(root, root_job, SHARE)?;
+  let inside = check_handle_rights(&mut kernel, root, job)?;
+
+  check_inside(&mut kernel, root, root_job, before, inside)
+}
+
+#[cfg(test)]
+fn check_handle_rights(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  job: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
   let managing = kernel.handle_rights(root, job)?;
   let lent = kernel.duplicate(root, job, managing)?;
-  let inside = kernel.create_process(root, job)?;
-  let only = bootstrap(&mut kernel, inside.id)?;
-
-  kernel.write(root, inside.channel, b"", &[lent])?;
-  let theirs = received(&mut kernel, inside.id, only)?;
-  kernel.write(inside.id, only, b"yours", &[theirs])?;
+  let inside = prepare_inside(kernel, root, job, lent)?;
   kernel.kill(root, job)?;
   kernel.close(root, job)?;
+  Ok(inside)
+}
 
-  let late = received(&mut kernel, root, inside.channel)?;
+#[cfg(test)]
+fn prepare_inside(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  job: HandleValue,
+  lent: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
+  let inside = kernel.create_process(root, job)?;
+  let only = bootstrap(kernel, inside.id)?;
+
+  kernel.write(root, inside.channel, b"", &[lent])?;
+  let theirs = received(kernel, inside.id, only)?;
+  kernel.write(inside.id, only, b"yours", &[theirs])?;
+  Ok(inside)
+}
+
+#[cfg(test)]
+fn check_inside(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  root_job: HandleValue,
+  before: Books,
+  inside: CreatedProcess,
+) -> Result<(), HandleError> {
+  let late = received(kernel, root, inside.channel)?;
 
   assert_eq!(
     kernel.budget(root, late),
@@ -1448,7 +1721,7 @@ fn a_killed_job_whose_handle_arrives_later_in_a_message_is_still_a_killed_job()
   kernel.close(root, inside.process)?;
   kernel.close(root, inside.channel)?;
 
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+  assert_eq!(books(&mut *kernel, root, root_job), Ok(before));
 
   Ok(())
 }
@@ -1463,18 +1736,28 @@ fn a_job_whose_only_handle_is_waiting_for_a_process_inside_it_goes_with_that_pro
     ..
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
-  let job = kernel.create_job(root, root_job, SHARE)?;
-  let inside = kernel.create_process(root, job)?;
-
-  kernel.write(root, inside.channel, b"take it", &[job])?;
-  kernel.kill(root, inside.process)?;
-  kernel.kill(root, inside.process)?;
+  let inside = check_create_job(&mut kernel, root, root_job)?;
   kernel.close(root, inside.process)?;
   kernel.close(root, inside.channel)?;
 
   assert_eq!(books(&mut kernel, root, root_job), Ok(before));
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_create_job(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  root_job: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
+  let job = kernel.create_job(root, root_job, SHARE)?;
+  let inside = kernel.create_process(root, job)?;
+
+  kernel.write(root, inside.channel, b"take it", &[job])?;
+  kernel.kill(root, inside.process)?;
+  kernel.kill(root, inside.process)?;
+  Ok(inside)
 }
 
 #[test]
@@ -1486,8 +1769,22 @@ fn a_job_with_no_share_can_be_made_and_can_hold_nothing() -> Result<(), HandleEr
     ..
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
+  let empty = check_root(&mut kernel, root, root_job)?;
+  kernel.close(root, empty)?;
+
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_root(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  root_job: HandleValue,
+) -> Result<HandleValue, HandleError> {
   let empty = kernel.create_job(root, root_job, ByteCount(0))?;
-  let made = books(&mut kernel, root, root_job)?;
+  let made = books(kernel, root, root_job)?;
 
   assert_eq!(
     kernel.create_process(root, empty),
@@ -1497,7 +1794,7 @@ fn a_job_with_no_share_can_be_made_and_can_hold_nothing() -> Result<(), HandleEr
     kernel.create_job(root, empty, ByteCount(1)),
     Err(HandleError::OverBudget)
   );
-  assert_eq!(books(&mut kernel, root, root_job), Ok(made));
+  assert_eq!(books(&mut *kernel, root, root_job), Ok(made));
   assert_eq!(
     kernel.budget(root, empty),
     Ok(Budget {
@@ -1514,11 +1811,7 @@ fn a_job_with_no_share_can_be_made_and_can_hold_nothing() -> Result<(), HandleEr
   );
   kernel.kill(root, empty)?;
   kernel.close(root, under)?;
-  kernel.close(root, empty)?;
-
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
-
-  Ok(())
+  Ok(empty)
 }
 
 #[test]
@@ -1588,6 +1881,20 @@ fn a_child_given_its_parents_whole_share_leaves_the_parent_room_for_nothing()
   } = Kernel::boot(MACHINE)?;
   let before = books(&mut kernel, root, root_job)?;
   let above = kernel.create_job(root, root_job, SHARE)?;
+  let started = prepare_started(&mut kernel, root, above)?;
+  check_started(&mut kernel, root, started)?;
+
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_started(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  above: HandleValue,
+) -> Result<CreatedProcess, HandleError> {
   let under = kernel.create_job(root, above, SHARE)?;
 
   assert_eq!(
@@ -1615,11 +1922,17 @@ fn a_child_given_its_parents_whole_share_leaves_the_parent_room_for_nothing()
   );
   kernel.close(root, above)?;
   kernel.close(root, under)?;
+  Ok(started)
+}
+
+#[cfg(test)]
+fn check_started(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  started: CreatedProcess,
+) -> Result<(), HandleError> {
   kernel.close(root, started.process)?;
   kernel.close(root, started.channel)?;
-
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
-
   Ok(())
 }
 
@@ -1633,19 +1946,31 @@ fn a_reader_that_cannot_afford_what_a_message_carries_leaves_it_whole_and_its_wr
     ..
   } = Kernel::boot(MACHINE)?;
   let writers = kernel.create_job(root, root_job, SHARE)?;
-  let cramped = kernel.create_job(root, root_job, HANDLE_COST)?;
-  let writer = kernel.create_process(root, writers)?;
-  let only = bootstrap(&mut kernel, writer.id)?;
+  let (writer, readers) = prepare_readers(&mut kernel, root, root_job, writers)?;
+  let lighter = prepare_lighter(&mut kernel, root, writers, writer, readers)?;
 
-  kernel.write(root, writer.channel, b"", &[cramped])?;
+  assert_eq!(kernel.budget(root, writers), Ok(lighter));
+  assert_eq!(
+    kernel.budget(writer.id, readers),
+    Ok(Budget {
+      share: HANDLE_COST,
+      charged: ByteCount(0)
+    })
+  );
 
-  let readers = received(&mut kernel, writer.id, only)?;
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_lighter(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  writers: HandleValue,
+  writer: CreatedProcess,
+  readers: HandleValue,
+) -> Result<Budget, HandleError> {
   let reader = kernel.create_process(writer.id, readers)?;
-  let into = bootstrap(&mut kernel, reader.id)?;
-  let one = kernel.create_memory(writer.id, PAGE)?;
-  let other = kernel.create_memory(writer.id, PAGE)?;
-
-  kernel.write(writer.id, reader.channel, b"eight by", &[one, other])?;
+  let into = check_create_memory(kernel, writer, reader)?;
 
   let paying = kernel.budget(root, writers)?;
 
@@ -1673,17 +1998,38 @@ fn a_reader_that_cannot_afford_what_a_message_carries_leaves_it_whole_and_its_wr
     .within_limits_add(8)
     .within_limits_add(MESSAGE_COST.0);
   let Ok(lighter) = minus(paying, dropped);
+  Ok(lighter)
+}
 
-  assert_eq!(kernel.budget(root, writers), Ok(lighter));
-  assert_eq!(
-    kernel.budget(writer.id, readers),
-    Ok(Budget {
-      share: HANDLE_COST,
-      charged: ByteCount(0)
-    })
-  );
+#[cfg(test)]
+fn prepare_readers(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  root_job: HandleValue,
+  writers: HandleValue,
+) -> Result<(CreatedProcess, HandleValue), HandleError> {
+  let cramped = kernel.create_job(root, root_job, HANDLE_COST)?;
+  let writer = kernel.create_process(root, writers)?;
+  let only = bootstrap(kernel, writer.id)?;
 
-  Ok(())
+  kernel.write(root, writer.channel, b"", &[cramped])?;
+
+  let readers = received(kernel, writer.id, only)?;
+  Ok((writer, readers))
+}
+
+#[cfg(test)]
+fn check_create_memory(
+  kernel: &mut Kernel,
+  writer: CreatedProcess,
+  reader: CreatedProcess,
+) -> Result<HandleValue, HandleError> {
+  let into = bootstrap(kernel, reader.id)?;
+  let one = kernel.create_memory(writer.id, PAGE)?;
+  let other = kernel.create_memory(writer.id, PAGE)?;
+
+  kernel.write(writer.id, reader.channel, b"eight by", &[one, other])?;
+  Ok(into)
 }
 
 #[test]
@@ -1698,13 +2044,29 @@ fn a_dead_job_is_kept_for_as_long_as_another_job_holds_memory_it_paid_for()
   let before = books(&mut kernel, root, root_job)?;
   let above = kernel.create_job(root, root_job, SHARE)?;
   let under = kernel.create_job(root, above, QUARTER)?;
-  let maker = kernel.create_process(root, under)?;
-  let only = bootstrap(&mut kernel, maker.id)?;
-  let made = kernel.create_memory(maker.id, PAGE)?;
+  let ours = check_maker(&mut kernel, root, above, under)?;
+  kernel.close(root, above)?;
+  assert_eq!(
+    kernel.object_count(),
+    Ok(before.objects.within_limits_add(3))
+  );
+  kernel.handle_rights(root, ours)?;
+  kernel.close(root, ours)?;
 
-  kernel.write(maker.id, only, b"keep", &[made])?;
-  let ours = received(&mut kernel, root, maker.channel)?;
-  kernel.kill(root, above)?;
+  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_maker(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  above: HandleValue,
+  under: HandleValue,
+) -> Result<HandleValue, HandleError> {
+  let maker = kernel.create_process(root, under)?;
+  let ours = prepare_ours(kernel, root, above, maker)?;
   kernel.close(root, maker.process)?;
   kernel.close(root, maker.channel)?;
 
@@ -1718,12 +2080,21 @@ fn a_dead_job_is_kept_for_as_long_as_another_job_holds_memory_it_paid_for()
     })
   );
   kernel.close(root, under)?;
-  kernel.close(root, above)?;
-  assert_eq!(kernel.object_count(), Ok(before.objects.within_limits_add(3)));
-  kernel.handle_rights(root, ours)?;
-  kernel.close(root, ours)?;
+  Ok(ours)
+}
 
-  assert_eq!(books(&mut kernel, root, root_job), Ok(before));
+#[cfg(test)]
+fn prepare_ours(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  above: HandleValue,
+  maker: CreatedProcess,
+) -> Result<HandleValue, HandleError> {
+  let only = bootstrap(kernel, maker.id)?;
+  let made = kernel.create_memory(maker.id, PAGE)?;
 
-  Ok(())
+  kernel.write(maker.id, only, b"keep", &[made])?;
+  let ours = received(kernel, root, maker.channel)?;
+  kernel.kill(root, above)?;
+  Ok(ours)
 }

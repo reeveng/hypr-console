@@ -171,10 +171,7 @@ fn note(
   )))
 }
 
-fn recorded(
-  path: &Path,
-  files: &mut (impl Reader + FileSystem),
-) -> Result<SystemTime, Never> {
+fn recorded(path: &Path, files: &mut (impl Reader + FileSystem)) -> Result<SystemTime, Never> {
   Ok(
     match filesystem::metadata(path)
       .run(files)

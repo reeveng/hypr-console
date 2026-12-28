@@ -134,6 +134,10 @@ pub fn format_of(name: &str) -> Result<Option<Format>, Never> {
     None => return Ok(None),
   };
 
+  format_of_with_ending(&ending)
+}
+
+fn format_of_with_ending(ending: &String) -> Result<Option<Format>, Never> {
   Ok(match ending.as_str() {
     "epub" => Some(Format::Publication),
     "pdf" => Some(Format::PortableDocument),
@@ -206,14 +210,7 @@ pub fn books(
       None => continue,
     };
 
-    let (title, cover) = match catalog.get(name) {
-      Some(cataloged) => (cataloged.title.clone(), cataloged.cover.clone()),
-      None => {
-        let Ok(title) = console_core_file_names::title(name);
-
-        (title, None)
-      }
-    };
+    let Ok((title, cover)) = books_for_names(catalog, name);
 
     books.push(Book {
       path: folder.join(file_name),
@@ -227,6 +224,20 @@ pub fn books(
   books.sort_by_key(|book| book.title.to_lowercase());
 
   Ok(books)
+}
+
+fn books_for_names(
+  catalog: &BTreeMap<String, CatalogEntry>,
+  name: &str,
+) -> Result<(String, Option<PathBuf>), Never> {
+  Ok(match catalog.get(name) {
+    Some(cataloged) => (cataloged.title.clone(), cataloged.cover.clone()),
+    None => {
+      let Ok(title) = console_core_file_names::title(name);
+
+      (title, None)
+    }
+  })
 }
 
 pub fn search<'a>(books: &'a [Book], search: &str) -> Result<Vec<&'a Book>, Never> {

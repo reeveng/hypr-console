@@ -15,7 +15,6 @@
 //! begins and the next one ends.
 
 use console_core_external_programs::LocalPrograms;
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
@@ -49,32 +48,19 @@ struct Clip {
   path: PathBuf,
 }
 
-#[derive(Debug)]
-enum RecordingError {
-  Active(PathBuf),
-  Inactive,
-  Start(PathBuf, io::Error),
-  Stop(PathBuf, io::Error),
-  ExitedEarly(PathBuf, ExitStatus),
-  Exited(PathBuf, ExitStatus),
-}
-
-impl fmt::Display for RecordingError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Active(at) => write!(to, "already recording {}", at.display()),
-      Self::Inactive => to.write_str("there is no recording to stop"),
-      Self::Start(at, error) => write!(to, "could not start recording {}: {error}", at.display()),
-      Self::Stop(at, error) => write!(to, "could not finish recording {}: {error}", at.display()),
-      Self::ExitedEarly(at, status) => write!(
-        to,
-        "the recorder for {} exited before it was asked to stop ({status})",
-        at.display()
-      ),
-      Self::Exited(at, status) => {
-        write!(to, "the recorder for {} exited with {status}", at.display())
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum RecordingError {
+    Active(at: PathBuf) => ("already recording {}", at.display()),
+    Inactive => "there is no recording to stop",
+    Start(at: PathBuf, error: io::Error) =>
+      ("could not start recording {}: {error}", at.display()),
+    Stop(at: PathBuf, error: io::Error) =>
+      ("could not finish recording {}: {error}", at.display()),
+    ExitedEarly(at: PathBuf, status: ExitStatus) =>
+      ("the recorder for {} exited before it was asked to stop ({status})", at.display()),
+    Exited(at: PathBuf, status: ExitStatus) =>
+      ("the recorder for {} exited with {status}", at.display()),
   }
 }
 
@@ -111,6 +97,10 @@ impl Clip {
     let status = LocalAudio::run(child.finish(RECORDING_STOP_TIMEOUT))
       .map_err(|error| RecordingError::Stop(path.clone(), error))?;
 
+    Self::stop_with_path(path, status)
+  }
+
+  fn stop_with_path(path: PathBuf, status: ExitStatus) -> Result<(), RecordingError> {
     match status.code() {
       Some(0) => Ok(()),
       Some(_) | None => Err(RecordingError::Exited(path, status)),
@@ -158,12 +148,7 @@ impl Interpreter for Machine {
       }
 
       CompareEffect::StartRecording(into) => {
-        match &self.recording {
-          Some(recording) => return Err(RecordingError::Active(recording.path.clone())),
-          None => {}
-        }
-
-        let started = Clip::start(into)?;
+        let started = self.interpret_for_start_recording(into)?;
         self.recording = Some(started);
 
         CompareEvent::RecordingStarted
@@ -185,6 +170,17 @@ impl Interpreter for Machine {
       Some(recording) => recording.stop(),
       None => Ok(()),
     }
+  }
+}
+
+impl Machine {
+  fn interpret_for_start_recording(&mut self, into: &PathBuf) -> Result<Clip, RecordingError> {
+    match &self.recording {
+      Some(recording) => return Err(RecordingError::Active(recording.path.clone())),
+      None => {}
+    }
+
+    Clip::start(into)
   }
 }
 
@@ -271,6 +267,14 @@ fn timed(arguments: &[String]) -> Result<Timing, Never> {
     best = Some(best.map_or(took, |best_2: u128| best_2.min(took)));
   }
 
+  timed_with_heard(first, best, heard)
+}
+
+fn timed_with_heard(
+  first: Option<u128>,
+  best: Option<u128>,
+  heard: String,
+) -> Result<Timing, Never> {
   let first_3 = match first {
     Some(first_2) => first_2,
     None => NOTHING_TIMED,
@@ -367,10 +371,7 @@ fn main() -> ExitCode {
   };
   let mut machine = Machine { recording: None };
   let Ok(code) = console_operating_system::Effect::run(
-    console_operating_system::program_runtime::run::<Compare, Machine>(
-      COMMAND.name,
-      &comparison,
-    ),
+    console_operating_system::program_runtime::run::<Compare, Machine>(COMMAND.name, &comparison),
     &mut machine,
   );
 

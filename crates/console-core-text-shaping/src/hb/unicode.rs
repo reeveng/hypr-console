@@ -446,40 +446,16 @@ impl CharExt for Codepoint {
   #[doc = " E0100..E01EF  # Mn [240] VARIATION SELECTOR-17..VARIATION SELECTOR-256"]
   #[doc = " E01F0..E0FFF  # Cn [3600] <reserved-E01F0>..<reserved-E0FFF>"]
   fn is_default_ignorable(&self) -> crate::explicit_answers::DefaultHandling {
-    let ch = *self;
-    let plane = u32::wrapping_shr(ch, 16_u32);
-
-    crate::explicit_answers::DefaultHandling::from(match plane {
-      0 => {
-        let page = u32::wrapping_shr(ch, 8_u32);
-
-        match page {
-          0x00 => ch == 0x00AD,
-          0x03 => ch == 0x034F,
-          0x06 => ch == 0x061C,
-          0x17 => (0x17B4..=0x17B5).contains(&ch),
-          0x18 => (0x180B..=0x180E).contains(&ch),
-          0x20 => {
-            (0x200B..=0x200F).contains(&ch)
-              || (0x202A..=0x202E).contains(&ch)
-              || (0x2060..=0x206F).contains(&ch)
-          }
-          0xFE => (0xFE00..=0xFE0F).contains(&ch) || ch == 0xFEFF,
-          0xFF => (0xFFF0..=0xFFF8).contains(&ch),
-          _ => false,
-        }
-      }
-      _ => match plane {
-        0x01 => (0x1D173..=0x1D17A).contains(&ch),
-        0x0E => (0xE0000..=0xE0FFF).contains(&ch),
-        _ => false,
-      },
-    })
+    crate::explicit_answers::DefaultHandling::from(matches!(*self,
+      0x00AD | 0x034F | 0x061C | 0x17B4..=0x17B5 | 0x180B..=0x180E |
+      0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F |
+      0xFE00..=0xFE0F | 0xFEFF | 0xFFF0..=0xFFF8 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF
+    ))
   }
 
   fn is_variation_selector(&self) -> crate::explicit_answers::VariationRole {
     crate::explicit_answers::VariationRole::from(
-      (0x0FE00..=0x0FE0F).contains(self) || (0xE0100..=0xE01EF).contains(self),
+      matches!(*self, 0xFE00..=0xFE0F | 0xE0100..=0xE01EF),
     )
   }
 
@@ -558,36 +534,35 @@ pub fn compose(
 
   let u: u32;
 
-  match Requirements::from((a & 0xFFFF_F800) == 0x0000 && (b & 0xFFFF_FF80) == 0x0300) {
+  match Requirements::from((a & 0xFFFF_F800, b & 0xFFFF_FF80) == (0, 0x0300)) {
     Requirements::Met => {
       let Ok(k) = HB_CODEPOINT_ENCODE3_11_7_14(crate::arguments::PackedFields {
         high: a,
         middle: b,
         low: 0,
       });
-      let v = match _hb_ucd_dm2_u32_map.binary_search_by(|probe| {
-        let key = probe
-          & ({
-            let Ok(explicit_value) =
-              HB_CODEPOINT_ENCODE3_11_7_14(crate::arguments::PackedFields {
-                high: 0x001F_FFFF,
-                middle: 0x001F_FFFF,
-                low: 0,
-              });
-            explicit_value
-          });
-        key.cmp(&k)
-      }) {
-        Ok(value_) => Some(value_),
-        Err(_insertion_position) => None,
-      }
-      .and_then(|index| {
-        <[_]>::get(&_hb_ucd_dm2_u32_map, {
-          let Ok(position) = console_core_number_conversion::index(index);
-          position
+      let v = _hb_ucd_dm2_u32_map
+        .binary_search_by(|probe| {
+          let key = probe
+            & ({
+              let Ok(explicit_value) =
+                HB_CODEPOINT_ENCODE3_11_7_14(crate::arguments::PackedFields {
+                  high: 0x001F_FFFF,
+                  middle: 0x001F_FFFF,
+                  low: 0,
+                });
+              explicit_value
+            });
+          key.cmp(&k)
         })
-        .copied()
-      });
+        .map_or_else(|_insertion_position| None, Some)
+        .and_then(|index| {
+          <[_]>::get(&_hb_ucd_dm2_u32_map, {
+            let Ok(position) = console_core_number_conversion::index(index);
+            position
+          })
+          .copied()
+        });
 
       match v {
         Some(value) => {
@@ -605,28 +580,27 @@ pub fn compose(
         middle: b,
         low: 0,
       });
-      let v = match _hb_ucd_dm2_u64_map.binary_search_by(|probe| {
-        let key = probe
-          & ({
-            let Ok(explicit_value) = HB_CODEPOINT_ENCODE3(crate::arguments::PackedFields {
-              high: 0x001F_FFFF,
-              middle: 0x001F_FFFF,
-              low: 0,
+      let v = _hb_ucd_dm2_u64_map
+        .binary_search_by(|probe| {
+          let key = probe
+            & ({
+              let Ok(explicit_value) = HB_CODEPOINT_ENCODE3(crate::arguments::PackedFields {
+                high: 0x001F_FFFF,
+                middle: 0x001F_FFFF,
+                low: 0,
+              });
+              explicit_value
             });
-            explicit_value
-          });
-        key.cmp(&k)
-      }) {
-        Ok(value_) => Some(value_),
-        Err(_insertion_position) => None,
-      }
-      .and_then(|index| {
-        <[_]>::get(&_hb_ucd_dm2_u64_map, {
-          let Ok(position) = console_core_number_conversion::index(index);
-          position
+          key.cmp(&k)
         })
-        .copied()
-      });
+        .map_or_else(|_insertion_position| None, Some)
+        .and_then(|index| {
+          <[_]>::get(&_hb_ucd_dm2_u64_map, {
+            let Ok(position) = console_core_number_conversion::index(index);
+            position
+          })
+          .copied()
+        });
 
       match v {
         Some(value) => {
@@ -650,43 +624,22 @@ pub fn compose(
 fn compose_hangul(
   crate::arguments::Composition { base: a, next: b }: crate::arguments::Composition,
 ) -> Result<Option<Codepoint>, ::console_core_never::Never> {
-  let l = a;
-  let v = b;
+  let leading = a.wrapping_sub(L_BASE);
+  let vowel = b.wrapping_sub(V_BASE);
+  let syllable = a.wrapping_sub(S_BASE);
+  let trailing = b.wrapping_sub(T_BASE);
 
-  Ok(
-    match Requirements::from(
-      L_BASE <= l
-        && l < u32::wrapping_add(L_BASE, L_COUNT)
-        && V_BASE <= v
-        && v < u32::wrapping_add(V_BASE, V_COUNT),
-    ) {
-      Requirements::Met => {
-        let r = u32::wrapping_add(
-          u32::wrapping_add(
-            S_BASE,
-            u32::wrapping_mul(u32::wrapping_sub(l, L_BASE), N_COUNT),
-          ),
-          u32::wrapping_mul(u32::wrapping_sub(v, V_BASE), T_COUNT),
-        );
-        Some(r)
-      }
-      Requirements::Unmet => {
-        match Requirements::from(
-          S_BASE <= l
-            && l <= u32::wrapping_sub(u32::wrapping_add(S_BASE, S_COUNT), T_COUNT)
-            && T_BASE <= v
-            && v < u32::wrapping_add(T_BASE, T_COUNT)
-            && u32::wrapping_sub(l, S_BASE).wrapping_rem(T_COUNT) == 0,
-        ) {
-          Requirements::Met => {
-            let r = u32::wrapping_add(l, u32::wrapping_sub(v, T_BASE));
-            Some(r)
-          }
-          Requirements::Unmet => None,
-        }
-      }
-    },
-  )
+  Ok(match (leading, vowel, syllable, trailing) {
+    (..L_COUNT, ..V_COUNT, ..) => Some(
+      S_BASE
+        .wrapping_add(leading.wrapping_mul(N_COUNT))
+        .wrapping_add(vowel.wrapping_mul(T_COUNT)),
+    ),
+    (_, _, ..S_COUNT, ..T_COUNT) => {
+      (syllable.wrapping_rem(T_COUNT) == 0).then(|| a.wrapping_add(trailing))
+    }
+    _ => None,
+  })
 }
 
 #[must_use]
@@ -785,6 +738,12 @@ pub fn decompose(
     i = i.wrapping_sub(amount);
   };
 
+  decompose_hb_codepoint_decode3(i)
+}
+
+fn decompose_hb_codepoint_decode3(
+  i: u64,
+) -> Result<Option<(Codepoint, Codepoint)>, console_core_never::Never> {
   let v = *match _hb_ucd_dm2_u64_map.font_record(i) {
     Ok(element) => element,
     Err(_out_of_bounds) => return Ok(None),
@@ -840,4 +799,52 @@ pub mod hb_gc {
   pub const HB_UNICODE_GENERAL_CATEGORY_MATH_SYMBOL: u32 = 25;
   pub const HB_UNICODE_GENERAL_CATEGORY_OTHER_SYMBOL: u32 = 26;
   pub const HB_UNICODE_GENERAL_CATEGORY_SPACE_SEPARATOR: u32 = 29;
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{CharExt, compose_hangul, decompose_hangul};
+  use crate::arguments::Composition;
+  use crate::explicit_answers::{DefaultHandling, VariationRole};
+
+  #[test]
+  fn every_precomposed_hangul_syllable_round_trips() -> Result<(), &'static str> {
+    for syllable in 0xAC00..=0xD7A3 {
+      let Ok(pair) = decompose_hangul(syllable);
+      let (base, next) = pair.ok_or("missing Hangul decomposition")?;
+      let Ok(composed) = compose_hangul(Composition { base, next });
+      assert_eq!(composed, Some(syllable));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn hangul_composition_rejects_out_of_range_jamo_and_a_second_final() {
+    for (base, next) in [
+      (0x10FF, 0x1161),
+      (0x1113, 0x1161),
+      (0x1100, 0x1160),
+      (0x1100, 0x1176),
+      (0xAC01, 0x11A8),
+      (0xAC00, 0x11C3),
+      (0xD7A4, 0x11A8),
+    ] {
+      let Ok(composed) = compose_hangul(Composition { base, next });
+      assert_eq!(composed, None);
+    }
+  }
+
+  #[test]
+  fn variation_selectors_are_a_subset_of_default_ignorables() {
+    for code in [0xFE00_u32, 0xFE0F, 0xE0100, 0xE01EF] {
+      assert_eq!(code.is_variation_selector(), VariationRole::Selector);
+      assert_eq!(code.is_default_ignorable(), DefaultHandling::Ignorable);
+    }
+
+    for code in [0x200B_u32, 0xFEFF, 0xE00FF, 0xE01F0] {
+      assert_eq!(code.is_variation_selector(), VariationRole::Other);
+      assert_eq!(code.is_default_ignorable(), DefaultHandling::Ignorable);
+    }
+  }
 }

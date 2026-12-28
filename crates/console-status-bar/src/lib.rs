@@ -54,9 +54,17 @@ fn read_optional(at: &Path, limit: u32) -> io::Result<Option<String>> {
     },
   };
 
+  read_run_shared(&file)?;
+
+  let text = console_core_bounded_reads::run(file, console_core_bounded_reads::text(limit))?;
+
+  Ok(Some(text))
+}
+
+fn read_run_shared(file: &std::fs::File) -> io::Result<()> {
   let metadata = console_core_atomic_writes::run_shared(
     console_core_atomic_writes::filesystem::file_metadata(),
-    &file,
+    file,
   )?;
 
   match RegularFile::from(metadata.is_file()) {
@@ -69,9 +77,7 @@ fn read_optional(at: &Path, limit: u32) -> io::Result<Option<String>> {
     }
   }
 
-  let text = console_core_bounded_reads::run(file, console_core_bounded_reads::text(limit))?;
-
-  Ok(Some(text))
+  Ok(())
 }
 
 enum RegularFile {

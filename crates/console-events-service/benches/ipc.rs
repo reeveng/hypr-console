@@ -164,7 +164,8 @@ fn console_point(criterion: &mut Criterion, binary: &Path) -> Result<(), Never> 
 }
 
 fn client(at: &Path) -> Result<Client, Failure> {
-  console_events_client::ipc::LocalEvents::run(Client::at(at, Trace::Disabled)).map_err(Failure::from)
+  console_events_client::ipc::LocalEvents::run(Client::at(at, Trace::Disabled))
+    .map_err(Failure::from)
 }
 
 fn ping(peer: &mut Client) -> Result<(), Failure> {
@@ -241,12 +242,8 @@ fn expected(peer: &mut BufReader<UnixStream>, event: &str) -> Result<(), Failure
     console_core_bounded_reads::LineEnding::Required,
   );
   let words = console_core_bounded_reads::Effect::run(frame.read(), peer)?;
-  let bytes = words.ok_or(io::Error::from(io::ErrorKind::UnexpectedEof))?;
-  let line = std::str::from_utf8(bytes)?;
-  let payload = match event.strip_suffix('\n') {
-    Some(content) => content,
-    None => event,
-  };
+  let line = expected_line(words)?;
+  let Ok(payload) = expected_payload(event);
   let actual = line
     .strip_prefix("publish compositor ")
     .ok_or_else(|| Failure::from(format!("expected {event:?}, got {line:?}")))?;
@@ -257,6 +254,19 @@ fn expected(peer: &mut BufReader<UnixStream>, event: &str) -> Result<(), Failure
       Err(Failure::from(format!("expected {event:?}, got {line:?}")))
     }
   }
+}
+
+fn expected_line(words: Option<&[u8]>) -> Result<&str, Failure> {
+  let bytes = words.ok_or(io::Error::from(io::ErrorKind::UnexpectedEof))?;
+  let line = std::str::from_utf8(bytes)?;
+  Ok(line)
+}
+
+fn expected_payload(event: &str) -> Result<&str, Never> {
+  Ok(match event.strip_suffix('\n') {
+    Some(content) => content,
+    None => event,
+  })
 }
 
 struct Burst {
@@ -273,8 +283,7 @@ impl Burst {
     let mut peers = (0..LISTENERS)
       .map(|_listener| legacy(&fixture.socket))
       .collect::<Result<Vec<_>, _>>()?;
-    let mut upstream = fixture.source()?;
-    upstream.write_all(b"ready>>now\n")?;
+    let upstream = Self::open_upstream(&fixture)?;
 
     for peer in &mut peers {
       expected(peer, "ready>>now\n")?;
@@ -292,6 +301,12 @@ impl Burst {
       events,
       bytes,
     })
+  }
+
+  fn open_upstream(fixture: &Fixture) -> Result<UnixStream, Failure> {
+    let mut upstream = fixture.source()?;
+    upstream.write_all(b"ready>>now\n")?;
+    Ok(upstream)
   }
 
   fn deliver(&mut self) -> Result<(), Failure> {
@@ -344,14 +359,23 @@ impl Connection {
         (upstream, Feed::Snapshot { client, generation })
       }
       Recovery::Legacy => {
-        let mut peer = legacy(&fixture.socket)?;
-        let mut upstream = fixture.source()?;
-        upstream.write_all(b"ready>>now\n")?;
-        expected(&mut peer, "ready>>now\n")?;
+        let (peer, upstream) = Self::open_legacy(&fixture)?;
         (upstream, Feed::Legacy(peer))
       }
     };
-    Ok(Self { fixture, upstream, feed })
+    Ok(Self {
+      fixture,
+      upstream,
+      feed,
+    })
+  }
+
+  fn open_legacy(fixture: &Fixture) -> Result<(BufReader<UnixStream>, UnixStream), Failure> {
+    let mut peer = legacy(&fixture.socket)?;
+    let mut upstream = fixture.source()?;
+    upstream.write_all(b"ready>>now\n")?;
+    expected(&mut peer, "ready>>now\n")?;
+    Ok((peer, upstream))
   }
 
   fn reconnect(self) -> Result<(Duration, Fixture), Failure> {
@@ -386,11 +410,7 @@ impl Connection {
       }
       Feed::Legacy(mut peer) => {
         let mut connected = fixture.source()?;
-        connected.write_all(b"workspacev2>>2,2\n")?;
-        expected(&mut peer, "workspacev2>>2,2\n")?;
-        let (snapshot, _timing) = console_compositor::LocalCompositor::run(
-          workspace_snapshot::capture_at(&fixture.requests, QueryPlan::Separate),
-        )?;
+        let snapshot = Self::reconnect_for_legacy(&fixture, &mut peer, &mut connected)?;
         black_box(snapshot);
       }
     }
@@ -402,6 +422,19 @@ impl Connection {
       },
       fixture,
     ))
+  }
+
+  fn reconnect_for_legacy(
+    fixture: &Fixture,
+    peer: &mut BufReader<UnixStream>,
+    connected: &mut UnixStream,
+  ) -> Result<Snapshot, Failure> {
+    connected.write_all(b"workspacev2>>2,2\n")?;
+    expected(peer, "workspacev2>>2,2\n")?;
+    let (snapshot, _timing) = console_compositor::LocalCompositor::run(
+      workspace_snapshot::capture_at(&fixture.requests, QueryPlan::Separate),
+    )?;
+    Ok(snapshot)
   }
 }
 
@@ -495,7 +528,7 @@ fn live_workspace(criterion: &mut Criterion) -> Result<(), Never> {
   live_workspace_continued(criterion)
 }
 
-fn live_workspace_continued(criterion: &mut Criterion, ) -> Result<(), Never> {
+fn live_workspace_continued(criterion: &mut Criterion) -> Result<(), Never> {
   criterion.bench_function("workspace/live_shared_snapshot", |bench| {
     let Ok(peer) = checked(
       console_events_client::ipc::LocalEvents::run(Client::session(Trace::Disabled))
@@ -628,11 +661,7 @@ fn resource(process: &Process) -> Result<Resource, Never> {
       None => {}
     }
 
-    match (woken, wakeups) {
-      (Some(count), Some(total)) => wakeups = Some(total.within_limits_add(count)),
-      (Some(first), None) => wakeups = Some(first),
-      (None, _) => {}
-    }
+    let Ok(()) = resource_for_task(&mut wakeups, woken);
   }
 
   Ok(Resource {
@@ -640,6 +669,16 @@ fn resource(process: &Process) -> Result<Resource, Never> {
     switches,
     wakeups,
   })
+}
+
+fn resource_for_task(wakeups: &mut Option<u64>, woken: Option<u64>) -> Result<(), Never> {
+  match (woken, *wakeups) {
+    (Some(count), Some(total)) => *wakeups = Some(total.within_limits_add(count)),
+    (Some(first), None) => *wakeups = Some(first),
+    (None, _) => {}
+  }
+
+  Ok(())
 }
 
 fn read_counter(file: &Path, field: &str) -> Result<Option<u64>, Never> {

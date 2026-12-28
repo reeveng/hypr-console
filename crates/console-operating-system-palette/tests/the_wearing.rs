@@ -4,7 +4,9 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{copy, create_folders, read_text, remove_folder_tree};
+use console_core_atomic_writes::filesystem::{
+  copy, create_folders, read_text, remove_folder_tree,
+};
 use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
 use console_operating_system_palette::wear;
 

@@ -16,6 +16,7 @@ use console_browser_renderer::{Instruction, LocalRenderer, MAX_SIDE, invalid};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::nearest_f32_from_f64;
+use console_core_state_machine::batch::Batch;
 use console_core_time::{Duration, DurationArithmetic};
 use console_core_web_engine::page_tools::{self, TextRequest};
 use console_core_web_engine::{
@@ -53,13 +54,6 @@ impl EventLoopWaker for Wake {
   fn wake(&self) {
     let _notification = console_operating_system_descriptors::write_available(self.0.as_ref(), &[1]);
   }
-}
-
-#[derive(Clone, Copy, Default)]
-enum FrameSignal {
-  #[default]
-  Idle,
-  Pending,
 }
 
 enum FramePublication {
@@ -102,11 +96,25 @@ impl Click {
 struct Updates {
   click: Cell<Click>,
   events: Cell<Vec<Event>>,
-  frame: Cell<FrameSignal>,
+  frame: Cell<Batch<()>>,
   crashed: Cell<Option<String>>,
 }
 
 impl Updates {
+  fn frame_ready(&self) -> Result<(), Never> {
+    let mut pending = self.frame.get();
+    let Ok(()) = pending.accumulate(());
+    self.frame.set(pending);
+    Ok(())
+  }
+
+  fn take_frame(&self, publication: &FramePublication) -> Result<Option<()>, Never> {
+    match publication {
+      FramePublication::AwaitingRelease => Ok(None),
+      FramePublication::Available => self.frame.take().flush(),
+    }
+  }
+
   fn record(&self, event: Event) -> Result<(), Never> {
     let mut events = self.events.take();
     events.push(event);
@@ -178,7 +186,7 @@ impl WebViewDelegate for Updates {
   }
 
   fn notify_new_frame_ready(&self, _: WebView) {
-    self.frame.set(FrameSignal::Pending);
+    let Ok(()) = self.frame_ready();
   }
 
   fn notify_crashed(&self, _: WebView, reason: String, _: Option<String>) {
@@ -464,14 +472,14 @@ impl Renderer<'_> {
   }
 
   fn publish_picture(&mut self) -> io::Result<()> {
-    match (&self.publication, self.updates.frame.get()) {
-      (FramePublication::Available, FrameSignal::Pending) => {
-        self.updates.frame.set(FrameSignal::Idle);
+    let Ok(frame) = self.updates.take_frame(&self.publication);
+
+    match frame {
+      Some(()) => {
         let publication = send_frame(self.socket, self.view, self.context)?;
         self.publication = publication;
       }
-      (FramePublication::Available, FrameSignal::Idle)
-      | (FramePublication::AwaitingRelease, FrameSignal::Idle | FrameSignal::Pending) => {}
+      None => {}
     }
 
     Ok(())
@@ -554,8 +562,10 @@ impl Renderer<'_> {
 
       match wait_sources(&mut sources, timeout.as_ref()) {
         Ok(_ready_sources) => {}
-        Err(fault) if fault.kind() == std::io::ErrorKind::Interrupted => return Ok(None),
-        Err(poll_failure) => return Err(io::Error::from(poll_failure)),
+        Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
+          std::cmp::Ordering::Equal => return Ok(None),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
+        },
       }
 
       let [commands, signal] = sources;
@@ -697,4 +707,20 @@ fn main() -> ExitCode {
   let result = console_browser_renderer::Effect::run(run(), &mut std::io::stdin());
   let Ok(exit) = console_browser_renderer::worker_exit("Servo", result);
   exit
+}
+
+#[test]
+fn ready_frames_coalesce_until_the_previous_picture_is_released() {
+  let updates = Updates::default();
+  let Ok(()) = updates.frame_ready();
+  let Ok(()) = updates.frame_ready();
+  assert_eq!(
+    updates.take_frame(&FramePublication::AwaitingRelease),
+    Ok(None)
+  );
+  assert_eq!(
+    updates.take_frame(&FramePublication::Available),
+    Ok(Some(()))
+  );
+  assert_eq!(updates.take_frame(&FramePublication::Available), Ok(None));
 }

@@ -699,17 +699,37 @@ fn a_flac_picture_is_read_with_what_it_says_of_itself() -> Result<(), Failure> {
     .get(..40)
     .ok_or("the block is shorter than its picture")?;
 
-  let front_said = picture_said(&front)?;
-  assert_eq!(front_said, FLAC_FRONT);
-  let without_a_usage_said = picture_said(&without_a_usage)?;
-  assert_eq!(without_a_usage_said, FLAC_WITHOUT_A_USAGE);
-  let indexed_said = picture_said(&indexed)?;
+  let indexed_said = prepare_indexed_said(&front, &without_a_usage, &indexed)?;
   assert_eq!(indexed_said, FLAC_INDEXED);
-  let without_a_width_said = picture_said(&without_a_width)?;
+  check_cut(&without_a_width, &ended_early, &unprintable, cut)
+}
+
+#[cfg(test)]
+fn prepare_indexed_said(
+  front: &[u8],
+  without_a_usage: &[u8],
+  indexed: &[u8],
+) -> Result<String, Failure> {
+  let front_said = picture_said(front)?;
+  assert_eq!(front_said, FLAC_FRONT);
+  let without_a_usage_said = picture_said(without_a_usage)?;
+  assert_eq!(without_a_usage_said, FLAC_WITHOUT_A_USAGE);
+  let indexed_said = picture_said(indexed)?;
+  Ok(indexed_said)
+}
+
+#[cfg(test)]
+fn check_cut(
+  without_a_width: &[u8],
+  ended_early: &[u8],
+  unprintable: &[u8],
+  cut: &[u8],
+) -> Result<(), Failure> {
+  let without_a_width_said = picture_said(without_a_width)?;
   assert_eq!(without_a_width_said, FLAC_WITHOUT_A_WIDTH);
-  let ended_early_said = picture_said(&ended_early)?;
+  let ended_early_said = picture_said(ended_early)?;
   assert_eq!(ended_early_said, FLAC_ENDED_EARLY);
-  let unprintable_fault = picture_fault(&unprintable)?;
+  let unprintable_fault = picture_fault(unprintable)?;
   assert_eq!(unprintable_fault, FLAC_UNPRINTABLE);
   let cut_fault = picture_fault(cut)?;
   assert_eq!(cut_fault, FLAC_CUT);

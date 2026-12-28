@@ -1,7 +1,6 @@
 //! Wayland data offers for the portable drag gesture. Payloads stay between
 //! clients, while the adapter owns their wire objects and offer lifetimes.
 
-use console_core_iteration::reject::*;
 use super::*;
 use crate::protocol::unsupported_request;
 use crate::seat::{EventStamp, PointerTarget};
@@ -165,17 +164,19 @@ impl Clipboard {
       None => return Ok(()),
     };
     let destination = hit.and_then(|pointer| {
-      let permitted = active.drag.source.is_some()
-        || active
-          .drag
-          .origin
-          .id()
-          .same_client_as(&pointer.surface.id());
-      let device = self.devices.iter().rev().find(|device| {
-        permitted && device.is_alive() && device.id().same_client_as(&pointer.surface.id())
-      });
+      let destination_id = pointer.surface.id();
+      let local = active.drag.origin.id().same_client_as(&destination_id);
 
-      device.map(|device_2| (device_2, pointer))
+      match (active.drag.source.as_ref(), local) {
+        (None, false) => None,
+        _ => self
+          .devices
+          .iter()
+          .rev()
+          .reject(|device| !device.is_alive())
+          .find(|device| device.id().same_client_as(&destination_id))
+          .map(|device| (device, pointer)),
+      }
     });
     let focus = destination
       .as_ref()
@@ -209,6 +210,14 @@ impl Clipboard {
       Some(active) => active,
       None => return Ok(DragProgress::Continuing),
     };
+    self.release_drag_with_active(button, active)
+  }
+
+  fn release_drag_with_active(
+    &mut self,
+    button: u16,
+    active: Active,
+  ) -> Result<DragProgress, Never> {
     let Ok(permission) = active.permission();
     let Ok(release) = active.gesture.release(button, permission);
 
@@ -355,22 +364,29 @@ impl Clipboard {
           dnd_actions,
           preferred_action,
         },
-      ) => {
-        let permission = destination_actions(dnd_actions, preferred_action);
-
-        match permission {
-          Ok((actions, preferred)) => self.negotiate_drag(&resource.id(), actions, preferred),
-          Err(error) => {
-            resource.post_error(error, "invalid destination drag actions");
-            Ok(())
-          }
-        }
-      }
+      ) => self.drag_request_for_set_actions(resource, dnd_actions, preferred_action),
       (wl_data_offer::REQ_FINISH_SINCE.., wl_data_offer::Request::Finish) => {
         self.finish_drag(resource)
       }
       (wl_data_offer::REQ_DESTROY_SINCE.., wl_data_offer::Request::Destroy) => Ok(()),
       (_, _) => unsupported_request(resource, opcode),
+    }
+  }
+
+  fn drag_request_for_set_actions(
+    &mut self,
+    resource: &wl_data_offer::WlDataOffer,
+    dnd_actions: WEnum<DndAction>,
+    preferred_action: WEnum<DndAction>,
+  ) -> Result<(), Never> {
+    let permission = destination_actions(dnd_actions, preferred_action);
+
+    match permission {
+      Ok((actions, preferred)) => self.negotiate_drag(&resource.id(), actions, preferred),
+      Err(error) => {
+        resource.post_error(error, "invalid destination drag actions");
+        Ok(())
+      }
     }
   }
 
@@ -383,10 +399,7 @@ impl Clipboard {
 
     match entered {
       Some(target) => {
-        let offered = match &target.offer {
-          DestinationOffer::Offered(offer) => Some(offer.resource.id()),
-          DestinationOffer::Local | DestinationOffer::Declined => None,
-        };
+        let Ok(offered) = Self::drag_offer_destroyed_offered(target);
 
         match Equality::from(offered.as_ref() == Some(id)) {
           Equality::Equal => target.offer = DestinationOffer::Declined,
@@ -396,6 +409,17 @@ impl Clipboard {
       None => {}
     }
 
+    self.drag_offer_destroyed_drops(id)
+  }
+
+  fn drag_offer_destroyed_offered(target: &mut Destination) -> Result<Option<ObjectId>, Never> {
+    Ok(match &target.offer {
+      DestinationOffer::Offered(offer) => Some(offer.resource.id()),
+      DestinationOffer::Local | DestinationOffer::Declined => None,
+    })
+  }
+
+  fn drag_offer_destroyed_drops(&mut self, id: &ObjectId) -> Result<(), Never> {
     match self.drops.remove(id) {
       Some(transfer) => match transfer.resource.version() {
         wl_data_offer::REQ_FINISH_SINCE.. => transfer.cancel(),
@@ -558,28 +582,26 @@ impl Active {
       (_, _) => return Ok(None),
     };
     let Ok(offered) = create_offer(&self.drag.display, &client, device, contents, Offer::Drag);
-    let resource = match offered {
-      Some(resource) => resource,
-      None => return Ok(None),
-    };
-    let action = match resource.version() {
-      wl_data_offer::EVT_SOURCE_ACTIONS_SINCE.. => {
-        let Ok(actions) = wire_actions(self.actions);
-        resource.source_actions(actions);
-        None
-      }
-      _ => {
-        let Ok(chosen) = self.actions.matching(Action::Copy);
-        let Ok(()) = send_source_action(source, chosen);
+    Ok(offered.map(|resource| {
+      let action = match resource.version() {
+        wl_data_offer::EVT_SOURCE_ACTIONS_SINCE.. => {
+          let Ok(actions) = wire_actions(self.actions);
+          resource.source_actions(actions);
+          None
+        }
+        _ => {
+          let Ok(chosen) = self.actions.matching(Action::Copy);
+          let Ok(()) = send_source_action(source, chosen);
 
-        chosen
-      }
-    };
+          chosen
+        }
+      };
 
-    Ok(Some(DragOffer {
-      resource,
-      action,
-      accepted: None,
+      DragOffer {
+        resource,
+        action,
+        accepted: None,
+      }
     }))
   }
 
@@ -608,7 +630,12 @@ impl Active {
     };
     let Ok(()) = destination.leave();
 
-    match self.drag.source.as_ref().reject(|source| !source.is_alive()) {
+    match self
+      .drag
+      .source
+      .as_ref()
+      .reject(|source| !source.is_alive())
+    {
       Some(source) => {
         source.target(None);
         send_source_action(source, None)
@@ -644,9 +671,13 @@ impl Active {
   }
 
   fn performed(&self) -> Result<(), Never> {
-    match self.drag.source.as_ref().reject(|source| {
-      !source.is_alive() || !(source.version() >= wl_data_source::EVT_DND_DROP_PERFORMED_SINCE)
-    }) {
+    match self
+      .drag
+      .source
+      .as_ref()
+      .reject(|source| !source.is_alive())
+      .reject(|source| source.version() < wl_data_source::EVT_DND_DROP_PERFORMED_SINCE)
+    {
       Some(source) => source.dnd_drop_performed(),
       None => {}
     }
@@ -715,7 +746,8 @@ impl DragOffer {
   fn permission(&self, source: &wl_data_source::WlDataSource) -> Result<DropPermission, Never> {
     let live_action = self
       .action
-      .reject(|_| !source.is_alive() || !self.resource.is_alive());
+      .reject(|_| !source.is_alive())
+      .reject(|_| !self.resource.is_alive());
 
     Ok(
       match (self.resource.version(), live_action, &self.accepted) {
@@ -823,9 +855,9 @@ impl Dropped {
   }
 
   fn finish(self, completion: Completion) -> Result<(), Never> {
-    let eligible = Some(self.source).reject(|source| {
-      !source.is_alive() || !(source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE)
-    });
+    let eligible = Some(self.source)
+      .reject(|source| !source.is_alive())
+      .reject(|source| source.version() < wl_data_source::EVT_DND_FINISHED_SINCE);
 
     match eligible {
       Some(source) => {
@@ -864,9 +896,9 @@ fn send_source_action(
 }
 
 fn cancel_source(source: Option<wl_data_source::WlDataSource>) -> Result<(), Never> {
-  let versioned = source.reject(|origin| {
-    !origin.is_alive() || !(origin.version() >= wl_data_source::EVT_DND_DROP_PERFORMED_SINCE)
-  });
+  let versioned = source
+    .reject(|origin| !origin.is_alive())
+    .reject(|origin| origin.version() < wl_data_source::EVT_DND_DROP_PERFORMED_SINCE);
 
   match versioned {
     Some(origin) => origin.cancelled(),

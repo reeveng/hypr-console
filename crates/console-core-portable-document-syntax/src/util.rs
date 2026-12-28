@@ -1,8 +1,8 @@
-#[cfg(not(feature = "unsafe"))]
-use console_core_iteration::RejectSome;
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
+#[cfg(not(feature = "unsafe"))]
+use console_core_iteration::RejectSome;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 #[cfg(not(feature = "std"))]

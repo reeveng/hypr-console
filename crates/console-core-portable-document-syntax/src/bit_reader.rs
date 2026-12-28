@@ -1,9 +1,9 @@
 //! A simple bit reader and writer.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::byte_reader::Advance;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::{BitCount, BitPosition, ByteCount, BytePosition};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -51,19 +51,14 @@ impl<'a> BitReader<'a> {
     let sample = match bit_size {
       0 | 33..=u8::MAX => return Ok(None),
       8 => {
-        let Ok(position) = ::console_core_number_conversion::fixed_index(match self.byte_pos() {
-          ::core::result::Result::Ok(position) => position,
-        });
+        let Ok(current) = self.cur_byte();
 
-        match self
-          .data
-          .get(match ::console_core_number_conversion::index(position) {
-            ::core::result::Result::Ok(native_position) => native_position,
-          }) {
-          Some(byte) => u32::from(*byte),
+        match current {
+          Some(byte) => u32::from(byte),
           None => return Ok(None),
         }
       }
+
       1..=32 => {
         let Ok(bits) = self.read_unaligned(bit_size);
 
@@ -79,17 +74,7 @@ impl<'a> BitReader<'a> {
   }
 
   fn read_unaligned(&self, width: u8) -> Result<Option<u32>, Never> {
-    let Ok(position) = ::console_core_number_conversion::fixed_index(match self.byte_pos() {
-      ::core::result::Result::Ok(position) => position,
-    });
-    let Ok(bit_position) = ::console_core_number_conversion::fixed_index(match self.bit_pos() {
-      ::core::result::Result::Ok(bit_position) => bit_position,
-    });
-    let Ok(bit_offset) = console_core_number_conversion::wrapped::<_, u8>(
-      match ::console_core_number_conversion::index(bit_position) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    );
+    let Ok((position, bit_offset)) = self.read_bit_offset();
     let Ok(ByteCount(covered)) =
       BitCount(u64::from(bit_offset.within_limits_add(width))).bytes_rounded_up();
     let Ok(byte_count) = index(covered);
@@ -118,6 +103,21 @@ impl<'a> BitReader<'a> {
     let Ok(mask) = bit_mask(width);
 
     Ok(Some(sample & mask))
+  }
+
+  fn read_bit_offset(&self) -> Result<(u64, u8), Never> {
+    let Ok(position) = ::console_core_number_conversion::fixed_index(match self.byte_pos() {
+      ::core::result::Result::Ok(position) => position,
+    });
+    let Ok(bit_position) = ::console_core_number_conversion::fixed_index(match self.bit_pos() {
+      ::core::result::Result::Ok(bit_position) => bit_position,
+    });
+    let Ok(bit_offset) = console_core_number_conversion::wrapped::<_, u8>(
+      match ::console_core_number_conversion::index(bit_position) {
+        ::core::result::Result::Ok(native_position) => native_position,
+      },
+    );
+    Ok((position, bit_offset))
   }
 
   pub fn peak(
@@ -287,6 +287,10 @@ impl<'a> BitWriter<'a> {
     index(self.cur_pos)
   }
 
+  pub(crate) fn bit_position(&self) -> Result<BitPosition, Never> {
+    Ok(BitPosition(self.cur_pos))
+  }
+
   #[inline]
   pub fn get_data(&self) -> core::result::Result<&[u8], console_core_never::Never> {
     Ok(self.data)
@@ -350,8 +354,9 @@ impl<'a> BitWriter<'a> {
       });
 
     match self.data.get_mut(
-      start..match ::console_core_number_conversion::index(end) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      start..{
+        let Ok(native_position) = ::console_core_number_conversion::index(end);
+        native_position
       },
     ) {
       Some(data) => data.fill(byte),

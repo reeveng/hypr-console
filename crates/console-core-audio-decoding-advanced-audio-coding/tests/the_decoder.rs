@@ -72,6 +72,14 @@ fn decode(file: &[u8]) -> Result<Decoded, Failure> {
   let track = value_4.first().ok_or("no track")?;
   let parameters = track.codec_params.clone();
   let mut decoder = AacDecoder::try_new(&parameters, &DecoderOptions::default())?;
+  decode_decoder(reader, &parameters, &mut decoder)
+}
+
+fn decode_decoder(
+  reader: AdtsReader,
+  parameters: &console_core_audio_decoding_interfaces::codecs::CodecParameters,
+  decoder: &mut AacDecoder,
+) -> Result<Decoded, Failure> {
   let mut bytes = Vec::new();
   let mut packets = 0u32;
 

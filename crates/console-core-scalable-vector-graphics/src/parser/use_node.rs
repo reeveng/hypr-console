@@ -472,7 +472,13 @@ fn clipped_svg(
   cache: &mut converter::Cache,
   parent: &mut Group,
 ) -> core::result::Result<(), console_core_never::Never> {
-  let Ok(mut g) = clip_element(clip.node, clip.clip_rect, clip.placed.orig, clip.state, cache);
+  let Ok(mut g) = clip_element(
+    clip.node,
+    clip.clip_rect,
+    clip.placed.orig,
+    clip.state,
+    cache,
+  );
   let Ok(pre_concat) = parent.abs_transform.pre_concat(clip.placed.orig);
   g.abs_transform = pre_concat;
   let Ok(()) = convert_children(
@@ -545,7 +551,13 @@ fn append_clipped_symbol(
   cache: &mut converter::Cache,
   parent: &mut Group,
 ) -> Result<(), console_core_never::Never> {
-  let Ok(mut group) = clip_element(call.node, call.clip_rect, call.transforms.group, state, cache);
+  let Ok(mut group) = clip_element(
+    call.node,
+    call.clip_rect,
+    call.transforms.group,
+    state,
+    cache,
+  );
   group.abs_transform = parent.abs_transform;
   let Ok(symbol) = converter::convert_group(
     converter::GroupCall {
@@ -660,19 +672,18 @@ fn convert_children(
 ) -> core::result::Result<(), console_core_never::Never> {
   let parent_abs_transform = parent.abs_transform;
   let Ok(requirement) = child_requirement(walk.transform);
-  let Ok(convert_group) =
-    converter::convert_group(
-      converter::GroupCall {
-        node: walk.node,
-        requirement,
-        collect_children: &|cache_2, g| {
-          let Ok(()) = place_child_group(walk, parent_abs_transform, state, cache_2, g);
-        },
+  let Ok(convert_group) = converter::convert_group(
+    converter::GroupCall {
+      node: walk.node,
+      requirement,
+      collect_children: &|cache_2, g| {
+        let Ok(()) = place_child_group(walk, parent_abs_transform, state, cache_2, g);
       },
-      state,
-      cache,
-      parent,
-    );
+    },
+    state,
+    cache,
+    parent,
+  );
 
   attach_child_group(parent, convert_group)
 }

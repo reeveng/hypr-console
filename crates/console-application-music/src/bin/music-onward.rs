@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use console_music_client::player;
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError, read};
+use console_music_client::player;
 
 const SONG_URI: Flag = Flag {
   spelling: "--song-uri",

@@ -1,7 +1,7 @@
 //! Registered executables, exact deployment paths and additional build inputs.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
 use std::path::Path;
@@ -224,13 +224,7 @@ fn inspect(
   errors: &mut impl Write,
   programs: &mut impl DependencyProbe,
 ) -> io::Result<ExitCode> {
-  let (mode, requested) = match arguments
-    .split_first()
-    .reject(|(flag, _)| *flag != "--report-only")
-  {
-    Some((_, rest)) => (OnUnavailable::Report, rest),
-    None => (OnUnavailable::Fail, arguments),
-  };
+  let Ok((mode, requested)) = inspect_requested(arguments);
 
   match requested {
     [] => profiles(invocation, mode, [Profile::Desktop], output, programs),
@@ -275,6 +269,18 @@ fn inspect(
       )
     }
   }
+}
+
+fn inspect_requested(arguments: &[OsString]) -> Result<(OnUnavailable, &[OsString]), Never> {
+  Ok(
+    match arguments
+      .split_first()
+      .reject(|(flag, _)| *flag != "--report-only")
+    {
+      Some((_, rest)) => (OnUnavailable::Report, rest),
+      None => (OnUnavailable::Fail, arguments),
+    },
+  )
 }
 
 fn usage_error(invocation: Invocation, errors: &mut impl Write) -> io::Result<ExitCode> {
@@ -344,15 +350,7 @@ fn report<'a>(
       }
       (_, None) => String::new(),
     };
-    let label = match kind {
-      Executable => "executable",
-      Kind::Path => "path",
-      PkgConfig => "pkg-config",
-    };
-    let name_for_display = match name.to_str() {
-      Some(text) => std::borrow::Cow::Borrowed(text),
-      None => std::borrow::Cow::Owned(format!("{name:?}")),
-    };
+    let Ok((label, name_for_display)) = report_for_origin(kind, name);
 
     match check(kind, name, programs) {
       Ok(Installed::Yes) => writeln!(output, "present  {label} {name_for_display}{source}")?,
@@ -394,6 +392,22 @@ fn report<'a>(
   })
 }
 
+fn report_for_origin(
+  kind: Kind,
+  name: &OsStr,
+) -> Result<(&str, std::borrow::Cow<'_, str>), Never> {
+  let label = match kind {
+    Executable => "executable",
+    Kind::Path => "path",
+    PkgConfig => "pkg-config",
+  };
+  let name_for_display = match name.to_str() {
+    Some(text) => std::borrow::Cow::Borrowed(text),
+    None => std::borrow::Cow::Owned(format!("{name:?}")),
+  };
+  Ok((label, name_for_display))
+}
+
 fn check(kind: Kind, name: &OsStr, programs: &mut impl DependencyProbe) -> io::Result<Installed> {
   match kind {
     Executable => presence(provide(name).run(programs)),
@@ -408,12 +422,16 @@ fn check(kind: Kind, name: &OsStr, programs: &mut impl DependencyProbe) -> io::R
         io::Error::new(error.kind(), format!("cannot run pkg-config: {error}"))
       })?;
 
-      match status.code() {
-        Some(0) => Ok(Installed::Yes),
-        Some(1) => Ok(Installed::No),
-        Some(_) | None => Err(io::Error::other(format!("pkg-config exited with {status}"))),
-      }
+      check_pkg_config(status)
     }
+  }
+}
+
+fn check_pkg_config(status: ExitStatus) -> io::Result<Installed> {
+  match status.code() {
+    Some(0) => Ok(Installed::Yes),
+    Some(1) => Ok(Installed::No),
+    Some(_) | None => Err(io::Error::other(format!("pkg-config exited with {status}"))),
   }
 }
 

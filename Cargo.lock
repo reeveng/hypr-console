@@ -223,7 +223,7 @@ dependencies = [
  "polling",
  "rustix",
  "slab",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -281,7 +281,7 @@ dependencies = [
  "rustix",
  "signal-hook-registry",
  "slab",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -627,6 +627,7 @@ dependencies = [
  "console-core-color",
  "console-core-electronic-publication-files",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-file-names",
  "console-core-finite-numbers",
  "console-core-fonts",
@@ -1112,6 +1113,7 @@ dependencies = [
  "console-core-color",
  "console-core-controls",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-initialization-files",
  "console-core-internal-programs",
@@ -1331,6 +1333,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-controls",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
@@ -1533,6 +1536,7 @@ dependencies = [
  "console-core-state-machine",
  "console-events-client",
  "console-notifications-client",
+ "console-operating-system",
  "console-panel-user-interface",
  "console-program-contract",
 ]
@@ -1586,6 +1590,7 @@ name = "console-audio-streams"
 version = "0.1.0"
 dependencies = [
  "console-core-audio-stream-contract",
+ "console-core-failures",
  "console-core-state-machine",
  "console-operating-system-audio",
  "console-program-contract",
@@ -1650,6 +1655,7 @@ dependencies = [
  "console-bluetooth-client",
  "console-bus",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-internal-programs",
  "console-core-iteration",
  "console-core-media-access-control-addresses",
@@ -1732,7 +1738,7 @@ dependencies = [
  "console-core-state-machine",
  "console-core-web-engine",
  "console-operating-system-descriptors",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -1759,7 +1765,6 @@ dependencies = [
  "console-core-web-engine",
  "console-operating-system",
  "console-operating-system-descriptors",
- "console-operating-system-files",
  "console-operating-system-wall-clock",
  "console-program-contract",
  "console-waiting",
@@ -1774,6 +1779,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-computer-concepts",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -1880,6 +1886,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-effect",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
@@ -1897,7 +1904,6 @@ dependencies = [
  "console-monitor",
  "console-operating-system",
  "console-operating-system-descriptors",
- "console-operating-system-files",
  "console-operating-system-palette",
  "console-palette",
  "console-program-lifetime",
@@ -2033,6 +2039,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-parallel-execution",
+ "console-core-randomness",
  "console-core-state-machine",
  "console-core-time",
  "console-waiting",
@@ -2322,6 +2329,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-computer-concepts",
  "console-core-deflate",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
@@ -2481,6 +2489,7 @@ dependencies = [
  "console-core-arithmetic",
  "console-core-computer-concepts",
  "console-core-facsimile-images",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-mq-decoding",
@@ -2501,6 +2510,7 @@ dependencies = [
 name = "console-core-bounded-reads"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-bytes",
  "console-core-never",
@@ -2512,12 +2522,13 @@ dependencies = [
 name = "console-core-byte-sources"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-atomic-writes",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-temporary-directories",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -2532,7 +2543,7 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -2550,6 +2561,7 @@ name = "console-core-cascading-style-sheets"
 version = "0.2.2"
 dependencies = [
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
@@ -2564,6 +2576,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-checksums",
  "console-core-deflate",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -2652,6 +2665,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-checksums",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -2667,7 +2681,7 @@ dependencies = [
  "console-core-never",
  "console-core-state-machine",
  "console-core-temporary-directories",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -2746,7 +2760,9 @@ dependencies = [
 name = "console-core-extensible-markup"
 version = "0.21.1"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -2758,6 +2774,7 @@ name = "console-core-extensible-markup-writer"
 version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -2771,7 +2788,7 @@ dependencies = [
  "console-core-processes",
  "console-core-shells",
  "console-core-state-machine",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -2824,6 +2841,7 @@ dependencies = [
 name = "console-core-fixed-capacity-vectors"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
 ]
 
@@ -2833,6 +2851,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-atomic-writes",
  "console-core-extensible-markup",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
@@ -2858,7 +2877,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-operation-slots",
  "console-core-places",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "serde",
  "serde_json",
 ]
@@ -2889,6 +2908,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-font-fixtures",
  "console-core-font-reading",
  "console-core-iteration",
@@ -2906,6 +2926,7 @@ dependencies = [
  "console-core-atomic-writes",
  "console-core-computer-concepts",
  "console-core-curve-geometry",
+ "console-core-failures",
  "console-core-font-fixtures",
  "console-core-font-hinting",
  "console-core-font-reading",
@@ -2928,6 +2949,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-checksums",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-font-fixtures",
  "console-core-font-types",
  "console-core-integer-sets",
@@ -3123,7 +3145,7 @@ dependencies = [
  "console-core-arguments",
  "console-core-never",
  "console-core-state-machine",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -3145,6 +3167,7 @@ dependencies = [
 name = "console-core-iteration"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-never",
 ]
@@ -3155,6 +3178,7 @@ version = "0.3.5"
 dependencies = [
  "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-international-color-consortium-profiles",
  "console-core-iteration",
@@ -3170,6 +3194,7 @@ name = "console-core-joint-photographic-experts-group-files"
 version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-never",
@@ -3193,6 +3218,7 @@ dependencies = [
 name = "console-core-line-breaking"
 version = "0.1.5"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -3252,6 +3278,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
  "console-core-extensible-binary-meta-language",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -3453,6 +3480,7 @@ dependencies = [
 name = "console-core-networking"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-effect",
  "console-core-fixed-capacity-vectors",
@@ -3482,6 +3510,7 @@ version = "0.8.0"
 dependencies = [
  "console-core-arithmetic",
  "console-core-checksums",
+ "console-core-failures",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -3498,6 +3527,7 @@ name = "console-core-parallel-execution"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-universally-unique-identifiers",
 ]
 
 [[package]]
@@ -3605,7 +3635,7 @@ dependencies = [
  "console-core-never",
  "console-core-temporary-directories",
  "console-core-words",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -3732,6 +3762,7 @@ dependencies = [
  "console-core-checksums",
  "console-core-computer-concepts",
  "console-core-deflate",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-never",
@@ -3767,6 +3798,7 @@ name = "console-core-prefix-codes"
 version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -3794,7 +3826,13 @@ dependencies = [
 name = "console-core-randomness"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
+ "console-core-synchronization",
+ "console-core-universally-unique-identifiers",
  "console-operating-system-randomness",
+ "criterion",
+ "rand_chacha",
+ "rand_core",
 ]
 
 [[package]]
@@ -4047,7 +4085,7 @@ dependencies = [
  "console-core-never",
  "console-core-randomness",
  "console-core-state-machine",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -4116,6 +4154,7 @@ dependencies = [
  "console-core-arithmetic",
  "console-core-bytes",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-font-reading",
  "console-core-integer-sets",
  "console-core-iteration",
@@ -4169,6 +4208,14 @@ dependencies = [
  "console-core-bytes",
  "console-core-never",
  "console-core-percent-decoding",
+]
+
+[[package]]
+name = "console-core-universally-unique-identifiers"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
 ]
 
 [[package]]
@@ -4233,6 +4280,7 @@ dependencies = [
  "console-core-checksums",
  "console-core-computer-concepts",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
@@ -4266,6 +4314,7 @@ dependencies = [
  "console-core-byte-sources",
  "console-core-bytes",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-never",
@@ -4310,6 +4359,7 @@ dependencies = [
  "console-core-byte-sources",
  "console-core-checksums",
  "console-core-extensible-binary-meta-language",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-matroska-blocks",
  "console-core-never",
@@ -4325,6 +4375,7 @@ dependencies = [
  "console-core-arithmetic",
  "console-core-boolean-decoding",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
@@ -4430,6 +4481,7 @@ dependencies = [
  "console-core-arithmetic",
  "console-core-checksums",
  "console-core-deflate",
+ "console-core-failures",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -4480,6 +4532,7 @@ dependencies = [
  "console-core-arguments",
  "console-core-arithmetic",
  "console-core-atomic-writes",
+ "console-core-bitmap-font",
  "console-core-bounded-reads",
  "console-core-computer-concepts",
  "console-core-directory-listing",
@@ -4489,18 +4542,22 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-places",
  "console-core-processes",
+ "console-core-randomness",
  "console-core-state-machine",
  "console-core-temporary-directories",
  "console-core-time",
  "console-core-words",
  "console-operating-system",
+ "console-operating-system-descriptors",
  "console-package-manager",
  "console-program-contract",
  "console-program-lifetime",
  "console-repository",
  "console-waiting",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -4595,6 +4652,7 @@ dependencies = [
  "console-compositor",
  "console-core-bounded-reads",
  "console-core-effect",
+ "console-core-failures",
  "console-core-interprocess-communication",
  "console-core-iteration",
  "console-core-logging",
@@ -4631,6 +4689,7 @@ dependencies = [
  "console-core-bounded-reads",
  "console-core-effect",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
@@ -4662,6 +4721,7 @@ dependencies = [
 name = "console-events-transport"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-bounded-reads",
  "console-core-effect",
  "console-core-iteration",
@@ -4700,7 +4760,7 @@ dependencies = [
  "console-core-subtitle-files",
  "console-core-video-decoding",
  "console-operating-system",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -4768,6 +4828,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
  "console-core-atomic-writes",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
@@ -4793,6 +4854,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-directory-listing",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-internal-programs",
  "console-core-iteration",
@@ -4832,6 +4894,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-computer-concepts",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-internal-programs",
  "console-core-iteration",
  "console-core-never",
@@ -4842,7 +4905,6 @@ dependencies = [
  "console-defaults",
  "console-notifications-client",
  "console-operating-system",
- "console-operating-system-files",
  "console-program-contract",
  "console-program-lifetime",
  "console-response-times",
@@ -5035,6 +5097,7 @@ dependencies = [
  "console-core-bytes",
  "console-core-color",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-internal-programs",
  "console-core-iteration",
@@ -5068,6 +5131,7 @@ dependencies = [
  "console-compositor",
  "console-core-arguments",
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
@@ -5112,6 +5176,7 @@ dependencies = [
 name = "console-kernel"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-bitmap-font",
  "console-core-checksums",
@@ -5125,6 +5190,7 @@ dependencies = [
  "console-core-screen-orientation",
  "console-core-state-machine",
  "console-core-uniform-resource-locators",
+ "console-core-universally-unique-identifiers",
  "console-core-web-engine",
  "console-kernel-files",
  "console-kernel-handles",
@@ -5140,6 +5206,7 @@ name = "console-kernel-files"
 version = "0.1.0"
 dependencies = [
  "console-core-checksums",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
 ]
@@ -5150,6 +5217,7 @@ version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
@@ -5191,6 +5259,7 @@ name = "console-kernel-site-isolation"
 version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
+ "console-core-failures",
  "console-core-never",
  "console-kernel-handles",
 ]
@@ -5200,6 +5269,7 @@ name = "console-kernel-software"
 version = "0.1.0"
 dependencies = [
  "console-core-checksums",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-kernel-files",
@@ -5304,6 +5374,7 @@ dependencies = [
  "console-core-arithmetic",
  "console-core-color",
  "console-core-computer-concepts",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
@@ -5321,7 +5392,6 @@ dependencies = [
  "console-login-window",
  "console-operating-system",
  "console-operating-system-battery",
- "console-operating-system-files",
  "console-operating-system-palette",
  "console-palette",
  "console-program-contract",
@@ -5346,7 +5416,9 @@ dependencies = [
 name = "console-login-session"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-atomic-writes",
+ "console-core-failures",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-state-machine",
@@ -5364,6 +5436,7 @@ dependencies = [
  "console-core-bounded-reads",
  "console-core-computer-concepts",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-internal-programs",
  "console-core-interprocess-communication",
  "console-core-iteration",
@@ -5379,7 +5452,6 @@ dependencies = [
  "console-login-session",
  "console-operating-system",
  "console-operating-system-descriptors",
- "console-operating-system-files",
  "console-program-lifetime",
  "console-readiness",
  "console-session",
@@ -5411,6 +5483,7 @@ dependencies = [
  "console-core-bounded-reads",
  "console-core-directory-listing",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-fonts",
  "console-core-initialization-files",
  "console-core-internal-programs",
@@ -5472,6 +5545,7 @@ dependencies = [
  "console-core-atomic-writes",
  "console-core-directory-listing",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-iteration",
  "console-core-never",
  "console-core-state-machine",
@@ -5735,6 +5809,7 @@ dependencies = [
  "console-compositor",
  "console-core-arithmetic",
  "console-core-atomic-writes",
+ "console-core-failures",
  "console-core-internal-programs",
  "console-core-iteration",
  "console-core-never",
@@ -5748,8 +5823,11 @@ dependencies = [
 name = "console-operating-system"
 version = "0.1.0"
 dependencies = [
+ "console-core-randomness",
  "console-core-state-machine",
+ "console-core-universally-unique-identifiers",
  "console-operating-system-calendar-local",
+ "console-operating-system-files-local",
  "console-operating-system-linux",
  "console-operating-system-macos",
  "console-operating-system-processor-budget-local",
@@ -5767,7 +5845,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-state-machine",
  "console-core-temporary-directories",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "rustix",
 ]
 
@@ -5846,6 +5924,279 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-consoleos"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry",
+ "console-core-never",
+ "console-core-time",
+ "console-hypertext-transfer-client",
+ "console-kernel",
+ "console-operating-system-consoleos-background-job",
+ "console-operating-system-consoleos-battery",
+ "console-operating-system-consoleos-calendar",
+ "console-operating-system-consoleos-camera",
+ "console-operating-system-consoleos-compute",
+ "console-operating-system-consoleos-descriptor-polling",
+ "console-operating-system-consoleos-display",
+ "console-operating-system-consoleos-document-handlers",
+ "console-operating-system-consoleos-events",
+ "console-operating-system-consoleos-file-watching",
+ "console-operating-system-consoleos-files",
+ "console-operating-system-consoleos-hypertext-transfer",
+ "console-operating-system-consoleos-input",
+ "console-operating-system-consoleos-interprocess-communication",
+ "console-operating-system-consoleos-login",
+ "console-operating-system-consoleos-mounts",
+ "console-operating-system-consoleos-notifications",
+ "console-operating-system-consoleos-pixel-buffers",
+ "console-operating-system-consoleos-process-groups",
+ "console-operating-system-consoleos-process-supervision",
+ "console-operating-system-consoleos-processes",
+ "console-operating-system-consoleos-processor-budget",
+ "console-operating-system-consoleos-program-runtime",
+ "console-operating-system-consoleos-real-time-communication",
+ "console-operating-system-consoleos-resource-usage",
+ "console-operating-system-consoleos-screen-capture",
+ "console-operating-system-consoleos-timers",
+ "console-operating-system-consoleos-wall-clock",
+ "console-operating-system-file-watching",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-background-job"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts",
+ "console-core-never",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-battery"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-battery",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-calendar"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-never",
+ "console-operating-system-calendar",
+ "console-operating-system-wall-clock",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-camera"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-compute"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-descriptor-polling"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-display"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-document-handlers"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-events"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-file-watching"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-file-watching",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-checksums",
+ "console-core-computer-concepts",
+ "console-core-number-conversion",
+ "console-core-state-machine",
+ "console-operating-system-files",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-hypertext-transfer"
+version = "0.1.0"
+dependencies = [
+ "console-hypertext-transfer-client",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-input"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-screen-orientation",
+ "console-kernel",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-interprocess-communication"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-login"
+version = "0.1.0"
+dependencies = [
+ "console-core-checksums",
+ "console-core-computer-concepts",
+ "console-core-never",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-mounts"
+version = "0.1.0"
+dependencies = [
+ "console-core-computer-concepts",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-notifications"
+version = "0.1.0"
+dependencies = [
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-pixel-buffers"
+version = "0.1.0"
+dependencies = [
+ "console-core-pixel-buffers",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-process-groups"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-process-supervision"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine",
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-processes"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-processor-budget"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-processor-budget",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-program-runtime"
+version = "0.1.0"
+dependencies = [
+ "console-core-checksums",
+ "console-core-never",
+ "console-core-state-machine",
+ "console-kernel",
+ "console-operating-system-consoleos-login",
+ "console-operating-system-consoleos-process-supervision",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-real-time-communication"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-resource-usage"
+version = "0.1.0"
+dependencies = [
+ "console-kernel",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-screen-capture"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-consoleos-pixel-buffers",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-timers"
+version = "0.1.0"
+dependencies = [
+ "console-core-time",
+ "console-program-contract",
+]
+
+[[package]]
+name = "console-operating-system-consoleos-wall-clock"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
+ "console-operating-system-wall-clock",
+]
+
+[[package]]
 name = "console-operating-system-dependency-check"
 version = "0.1.0"
 dependencies = [
@@ -5856,13 +6207,14 @@ dependencies = [
  "console-core-never",
  "console-core-processes",
  "console-core-temporary-directories",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
 name = "console-operating-system-descriptors"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-time",
@@ -5920,10 +6272,23 @@ dependencies = [
 name = "console-operating-system-files"
 version = "0.1.0"
 dependencies = [
- "console-core-arithmetic",
  "console-core-iteration",
  "console-core-never",
- "rustix",
+ "console-core-number-conversion",
+ "console-core-state-machine",
+]
+
+[[package]]
+name = "console-operating-system-files-local"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
+ "console-operating-system-linux-files",
+ "console-operating-system-macos-files",
+ "console-operating-system-unix-files",
+ "console-operating-system-windows-files",
 ]
 
 [[package]]
@@ -5947,7 +6312,7 @@ dependencies = [
  "console-core-time",
  "console-kernel",
  "console-operating-system",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "console-program-contract",
  "console-waiting",
 ]
@@ -5961,11 +6326,13 @@ dependencies = [
  "console-core-atomic-writes",
  "console-core-effect",
  "console-core-external-programs",
+ "console-core-file-names",
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-places",
  "console-core-processes",
+ "console-core-randomness",
  "console-core-state-machine",
  "console-core-synchronization",
  "console-core-temporary-directories",
@@ -5999,6 +6366,7 @@ dependencies = [
  "console-operating-system-linux-timers",
  "console-operating-system-linux-wall-clock",
  "console-operating-system-process-supervision-local",
+ "console-operating-system-unix",
  "console-operating-system-wall-clock",
  "console-operating-system-wall-clock-local",
  "console-program-contract",
@@ -6027,6 +6395,7 @@ dependencies = [
  "console-core-state-machine",
  "console-core-temporary-directories",
  "console-core-time",
+ "console-core-universally-unique-identifiers",
  "console-operating-system-linux-program-runtime",
  "console-program-contract",
  "console-program-runtime",
@@ -6091,6 +6460,7 @@ name = "console-operating-system-linux-compute"
 version = "0.1.0"
 dependencies = [
  "console-concurrency",
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-effect",
  "console-core-external-programs",
@@ -6134,7 +6504,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-places",
  "console-core-time",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "console-operating-system-linux-descriptor-polling",
  "console-operating-system-linux-input",
  "console-operating-system-linux-vulkan",
@@ -6179,7 +6549,7 @@ dependencies = [
  "console-core-temporary-directories",
  "console-core-time",
  "console-operating-system-file-watching",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "console-operating-system-linux-interprocess-communication",
  "console-operating-system-unix",
  "rustix",
@@ -6189,14 +6559,10 @@ dependencies = [
 name = "console-operating-system-linux-files"
 version = "0.1.0"
 dependencies = [
- "console-core-atomic-writes",
- "console-core-effect",
- "console-core-file-names",
+ "console-core-iteration",
  "console-core-never",
- "console-core-places",
- "console-core-randomness",
- "console-core-temporary-directories",
- "console-operating-system-unix",
+ "console-core-number-conversion",
+ "console-operating-system-files",
  "rustix",
 ]
 
@@ -6218,7 +6584,7 @@ dependencies = [
  "console-core-effect",
  "console-core-external-programs",
  "console-core-interprocess-communication",
- "console-core-number-conversion",
+ "console-core-never",
  "console-core-processes",
  "console-core-time",
  "console-hypertext-transfer-client",
@@ -6239,7 +6605,7 @@ dependencies = [
  "console-core-temporary-directories",
  "console-core-time",
  "console-input-event-devices",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "rustix",
 ]
 
@@ -6247,6 +6613,7 @@ dependencies = [
 name = "console-operating-system-linux-interprocess-communication"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-bounded-reads",
  "console-core-interprocess-communication",
  "console-core-iteration",
@@ -6266,6 +6633,7 @@ dependencies = [
 name = "console-operating-system-linux-login"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-computer-concepts",
  "console-core-external-programs",
  "console-core-geometry",
@@ -6273,7 +6641,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-state-machine",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "console-program-lifetime",
  "rustix",
 ]
@@ -6301,6 +6669,7 @@ dependencies = [
 name = "console-operating-system-linux-process-supervision"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-atomic-writes",
  "console-core-bounded-reads",
  "console-core-external-programs",
@@ -6311,7 +6680,7 @@ dependencies = [
  "console-core-processes",
  "console-core-time",
  "console-operating-system-descriptors",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "console-operating-system-linux-interprocess-communication",
  "console-operating-system-linux-processes",
  "console-program-lifetime",
@@ -6404,6 +6773,7 @@ dependencies = [
  "console-core-atomic-writes",
  "console-core-computer-concepts",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-finite-numbers",
  "console-core-iteration",
  "console-core-logging",
@@ -6479,10 +6849,11 @@ dependencies = [
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-pixel-buffers",
  "console-core-screen-orientation",
  "console-core-state-machine",
  "console-core-time",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "console-operating-system-linux-descriptor-polling",
  "rustix",
 ]
@@ -6505,6 +6876,14 @@ dependencies = [
  "console-core-external-programs",
  "console-core-logging",
  "console-core-never",
+ "console-operating-system-macos-files",
+]
+
+[[package]]
+name = "console-operating-system-macos-files"
+version = "0.1.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]
@@ -6519,6 +6898,7 @@ dependencies = [
  "console-core-directory-listing",
  "console-core-effect",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-internal-programs",
  "console-core-iteration",
  "console-core-logging",
@@ -6548,6 +6928,7 @@ dependencies = [
 name = "console-operating-system-processes"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-computer-concepts",
  "console-core-iteration",
@@ -6583,6 +6964,7 @@ dependencies = [
 name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "rustix",
 ]
 
@@ -6662,7 +7044,8 @@ dependencies = [
  "console-core-time",
  "console-kernel",
  "console-network-service",
- "console-operating-system-files",
+ "console-operating-system-consoleos",
+ "console-operating-system-files-local",
  "console-operating-system-sleep",
  "console-program-contract",
  "console-program-lifetime",
@@ -6681,8 +7064,19 @@ dependencies = [
  "console-core-processes",
  "console-core-temporary-directories",
  "console-core-time",
+ "console-operating-system-unix-files",
  "console-program-contract",
  "console-program-lifetime",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-unix-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
  "rustix",
 ]
 
@@ -6713,6 +7107,16 @@ dependencies = [
  "console-core-external-programs",
  "console-core-logging",
  "console-core-never",
+ "console-operating-system-windows-files",
+]
+
+[[package]]
+name = "console-operating-system-windows-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
 ]
 
 [[package]]
@@ -6785,7 +7189,7 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-places",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -6893,6 +7297,7 @@ dependencies = [
  "console-core-controls",
  "console-core-effect",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-finite-numbers",
  "console-core-fonts",
  "console-core-geometry",
@@ -7106,6 +7511,7 @@ dependencies = [
 name = "console-paper-client"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-never",
  "console-core-places",
  "console-core-time",
@@ -7140,6 +7546,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-peer-connections"
+version = "0.1.0"
+dependencies = [
+ "console-core-application-programming-interface-compatibility",
+ "console-core-arguments",
+ "console-core-atomic-writes",
+ "console-core-bounded-reads",
+ "console-core-never",
+ "console-core-temporary-directories",
+ "console-core-time",
+ "console-core-words",
+ "console-waiting",
+ "ring",
+ "rustls",
+]
+
+[[package]]
 name = "console-pictures"
 version = "0.1.0"
 dependencies = [
@@ -7147,6 +7570,7 @@ dependencies = [
  "console-core-arithmetic",
  "console-core-atomic-writes",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
@@ -7180,6 +7604,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-state-machine",
  "console-core-time",
+ "console-core-universally-unique-identifiers",
  "console-events-wire",
 ]
 
@@ -7187,6 +7612,7 @@ dependencies = [
 name = "console-program-lifetime"
 version = "0.1.0"
 dependencies = [
+ "console-concurrency",
  "console-core-arithmetic",
  "console-core-logging",
  "console-core-never",
@@ -7505,6 +7931,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-effect",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-filesystem-contract",
  "console-core-fonts",
  "console-core-geometry",
@@ -7567,7 +7994,6 @@ dependencies = [
  "console-default-applications",
  "console-notifications-client",
  "console-operating-system",
- "console-operating-system-files",
  "console-program-contract",
  "console-program-lifetime",
  "console-waiting",
@@ -7611,6 +8037,7 @@ dependencies = [
  "console-core-atomic-writes",
  "console-core-computer-concepts",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-initialization-files",
  "console-core-internal-programs",
@@ -7662,6 +8089,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-directory-listing",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-filesystem-contract",
  "console-core-finite-numbers",
  "console-core-geometry",
@@ -7680,7 +8108,6 @@ dependencies = [
  "console-onscreen",
  "console-operating-system",
  "console-operating-system-descriptors",
- "console-operating-system-files",
  "console-operating-system-palette",
  "console-palette",
  "console-panel-user-interface",
@@ -7721,6 +8148,7 @@ dependencies = [
  "console-core-computer-concepts",
  "console-core-directory-listing",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-initialization-files",
  "console-core-internal-programs",
@@ -7798,6 +8226,7 @@ dependencies = [
  "console-core-checksums",
  "console-core-color",
  "console-core-external-programs",
+ "console-core-failures",
  "console-core-geometry",
  "console-core-internal-programs",
  "console-core-iteration",
@@ -8179,7 +8608,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8373,6 +8802,17 @@ checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
  "rustix",
  "windows-link",
+]
+
+[[package]]
+name = "getrandom"
+version = "0.2.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "wasi",
 ]
 
 [[package]]
@@ -8843,7 +9283,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9133,7 +9573,7 @@ dependencies = [
  "hermit-abi",
  "pin-project-lite",
  "rustix",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9143,6 +9583,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
  "zerovec",
+]
+
+[[package]]
+name = "ppv-lite86"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
+dependencies = [
+ "zerocopy",
 ]
 
 [[package]]
@@ -9219,6 +9668,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "rand_chacha"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "436542124ba846055e06bed3f40c2705a86c310daa8bb89c8304ff34f0e4a69c"
+dependencies = [
+ "ppv-lite86",
+ "rand_core",
+]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
 name = "rav1d-disjoint-mut"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9271,6 +9736,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "ring"
+version = "0.17.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "getrandom 0.2.17",
+ "libc",
+ "untrusted",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9280,7 +9759,41 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rustls"
+version = "0.23.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+dependencies = [
+ "once_cell",
+ "ring",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "rustls-pki-types"
+version = "1.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "rustls-webpki"
+version = "0.103.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+dependencies = [
+ "ring",
+ "rustls-pki-types",
+ "untrusted",
 ]
 
 [[package]]
@@ -9556,6 +10069,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "subtle"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9595,10 +10114,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9791,7 +10310,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9823,6 +10342,12 @@ name = "unsafe-libyaml"
 version = "0.2.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
+
+[[package]]
+name = "untrusted"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "url"
@@ -9930,6 +10455,12 @@ dependencies = [
  "same-file",
  "winapi-util",
 ]
+
+[[package]]
+name = "wasi"
+version = "0.11.1+wasi-snapshot-preview1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "wasm-bindgen"
@@ -10124,7 +10655,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10156,12 +10687,85 @@ dependencies = [
 
 [[package]]
 name = "windows-sys"
+version = "0.52.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
+dependencies = [
+ "windows-targets",
+]
+
+[[package]]
+name = "windows-sys"
 version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
 ]
+
+[[package]]
+name = "windows-targets"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973"
+dependencies = [
+ "windows_aarch64_gnullvm",
+ "windows_aarch64_msvc",
+ "windows_i686_gnu",
+ "windows_i686_gnullvm",
+ "windows_i686_msvc",
+ "windows_x86_64_gnu",
+ "windows_x86_64_gnullvm",
+ "windows_x86_64_msvc",
+]
+
+[[package]]
+name = "windows_aarch64_gnullvm"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
+
+[[package]]
+name = "windows_aarch64_msvc"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
+
+[[package]]
+name = "windows_i686_gnu"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
+
+[[package]]
+name = "windows_i686_gnullvm"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0eee52d38c090b3caa76c563b86c3a4bd71ef1a819287c19d586d7334ae8ed66"
+
+[[package]]
+name = "windows_i686_msvc"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+
+[[package]]
+name = "windows_x86_64_gnu"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
+
+[[package]]
+name = "windows_x86_64_gnullvm"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
+
+[[package]]
+name = "windows_x86_64_msvc"
+version = "0.52.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winnow"
@@ -10246,7 +10850,7 @@ dependencies = [
  "tracing",
  "uds_windows",
  "uuid",
- "windows-sys",
+ "windows-sys 0.61.2",
  "winnow",
  "zbus_macros",
  "zbus_names",
@@ -10364,6 +10968,12 @@ dependencies = [
  "syn 3.0.10",
  "synstructure",
 ]
+
+[[package]]
+name = "zeroize"
+version = "1.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 
 [[package]]
 name = "zerotrie"

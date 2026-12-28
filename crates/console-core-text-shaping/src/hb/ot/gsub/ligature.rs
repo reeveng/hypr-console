@@ -19,39 +19,13 @@ const MAX_LIGATURE_CACHE_WORK: u64 = 16_384;
 impl WouldApply for Ligature<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
     let Ok(components) = self.component_glyph_ids();
-    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
-
-    GlyphMatch::from(
-      fixed_index == {
-        let Ok(length) = console_core_number_conversion::fixed_index(components.len());
-        length
-      }
-      .wrapping_add(1)
-        && components
-          .iter()
-          .map(|comp| {
-            GlyphId::from({
-              let Ok(value) = comp.get();
-              value
-            })
-          })
-          .enumerate()
-          .all(|(i, comp)| {
-            *match ctx.glyphs.get({
-              let Ok(position) = console_core_number_conversion::index(u64::wrapping_add(
-                {
-                  let Ok(converted) = console_core_number_conversion::fixed_index(i);
-                  converted
-                },
-                1,
-              ));
-              position
-            }) {
-              Some(item) => item,
-              None => return false,
-            } == comp
-          }),
-    )
+    let Ok(tail) = ctx.input_tail(components);
+    GlyphMatch::from(tail.is_some_and(|glyphs| {
+      glyphs.iter().zip(components).all(|(glyph, component)| {
+        let Ok(value) = component.get();
+        *glyph == GlyphId::from(value)
+      })
+    }))
   }
 }
 
@@ -245,16 +219,14 @@ impl ApplyLigatureSet for LigatureSet<'_> {
         }) {
           let Ok(components) = lig.component_glyph_ids();
 
-          match crate::explicit_answers::Alternatives::from(
-            components.is_empty()
-              || ({
-                let checked_value_3 = components.first()?;
-                let Ok(value) = (*checked_value_3).get();
-                value
-              }) == second,
-          ) {
-            crate::explicit_answers::Alternatives::Any => {}
-            crate::explicit_answers::Alternatives::None => {
+          let compatible = components.first().is_none_or(|component| {
+            let Ok(value) = component.get();
+            value == second
+          });
+
+          match GlyphMatch::from(compatible) {
+            GlyphMatch::Matched => {}
+            GlyphMatch::Mismatched => {
               unsafe_to_concat = true;
               continue;
             }

@@ -102,13 +102,7 @@ fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error>
   };
 
   let variants = held?;
-  let mut spelled = Vec::new();
-
-  for variant in variants {
-    let said = variant_words(variant)?;
-
-    spelled.push(said);
-  }
+  let spelled = expand_derive_spelled(variants)?;
 
   let every = gather_words(&asked.ident, &spelled)?;
   let holding = &asked.ident;
@@ -152,7 +146,56 @@ fn expand_derive(asked: &DeriveInput) -> Result<proc_macro2::TokenStream, Error>
   })
 }
 
+fn expand_derive_spelled(
+  variants: &Punctuated<Variant, syn::token::Comma>,
+) -> Result<Vec<Spelled>, Error> {
+  let mut spelled = Vec::new();
+
+  for variant in variants {
+    let said = variant_words(variant)?;
+
+    spelled.push(said);
+  }
+
+  Ok(spelled)
+}
+
 fn variant_words(variant: &Variant) -> Result<Spelled, Error> {
+  let mut words = variant_words_unit(variant)?;
+
+  for attribute in variant
+    .attrs
+    .iter()
+    .reject(|attribute| !attribute.path().is_ident("words"))
+  {
+    variant_words_on_attribute(&mut words, attribute)?;
+  }
+
+  for (name, _) in &words {
+    variant_words_once(&words, name)?;
+  }
+
+  Ok(Spelled {
+    variant: variant.ident.clone(),
+    words,
+  })
+}
+
+fn variant_words_on_attribute(
+  words: &mut Vec<(Ident, LitStr)>,
+  attribute: &syn::Attribute,
+) -> Result<(), Error> {
+  let said =
+    attribute.parse_args_with(Punctuated::<MetaNameValue, Token![,]>::parse_terminated)?;
+
+  for one in said {
+    variant_words_for_attribute(words, &one)?;
+  }
+
+  Ok(())
+}
+
+fn variant_words_unit(variant: &Variant) -> Result<Vec<(Ident, LitStr)>, Error> {
   let unit = match &variant.fields {
     Fields::Unit => Ok(()),
     Fields::Named(_) | Fields::Unnamed(_) => Err(Error::new_spanned(
@@ -163,48 +206,39 @@ fn variant_words(variant: &Variant) -> Result<Spelled, Error> {
 
   unit?;
 
-  let mut words = Vec::new();
+  Ok(Vec::new())
+}
 
-  for attribute in variant
-    .attrs
-    .iter()
-    .reject(|attribute| !attribute.path().is_ident("words"))
-  {
-    let said =
-      attribute.parse_args_with(Punctuated::<MetaNameValue, Token![,]>::parse_terminated)?;
+fn variant_words_for_attribute(
+  words: &mut Vec<(Ident, LitStr)>,
+  one: &MetaNameValue,
+) -> Result<(), Error> {
+  let named = match one.path.get_ident() {
+    Some(name) => Ok(name.clone()),
+    None => Err(Error::new_spanned(
+      &one.path,
+      "a word is said as `name = \"the word\"`",
+    )),
+  };
 
-    for one in said {
-      let named = match one.path.get_ident() {
-        Some(name) => Ok(name.clone()),
-        None => Err(Error::new_spanned(
-          &one.path,
-          "a word is said as `name = \"the word\"`",
-        )),
-      };
+  let name = named?;
+  let word = syn::parse2::<LitStr>(one.value.to_token_stream())?;
 
-      let name = named?;
-      let word = syn::parse2::<LitStr>(one.value.to_token_stream())?;
+  words.push((name, word));
+  Ok(())
+}
 
-      words.push((name, word));
-    }
-  }
+fn variant_words_once(words: &[(Ident, LitStr)], name: &Ident) -> Result<(), Error> {
+  let once = match words.iter().reject(|(called, _)| called != name).count() {
+    1 => Ok(()),
+    _ => Err(Error::new_spanned(
+      name,
+      format!("`{name}` is said twice by this variant"),
+    )),
+  };
 
-  for (name, _) in &words {
-    let once = match words.iter().reject(|(called, _)| called != name).count() {
-      1 => Ok(()),
-      _ => Err(Error::new_spanned(
-        name,
-        format!("`{name}` is said twice by this variant"),
-      )),
-    };
-
-    once?;
-  }
-
-  Ok(Spelled {
-    variant: variant.ident.clone(),
-    words,
-  })
+  once?;
+  Ok(())
 }
 
 fn gather_words(holding: &Ident, spelled: &[Spelled]) -> Result<Vec<Word>, Error> {

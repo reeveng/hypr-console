@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use crate::byte_reader::{Advance, Reader};
+use console_core_iteration::reject::*;
 use core::str::FromStr;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
@@ -49,14 +49,9 @@ impl DateTime {
         numeric_value
       });
       let checked_value = reader_bytes?;
-      let checked_value_2 = match core::str::from_utf8(checked_value) {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
-      }?;
-      let num = match u16::from_str(checked_value_2) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-      }?;
+      let checked_value_2 =
+        core::str::from_utf8(checked_value).map_or_else(|_invalid_utf8| None, Some)?;
+      let num = u16::from_str(checked_value_2).map_or_else(|_invalid_integer| None, Some)?;
 
       Some(num).reject(|number| !(min..=max).contains(number))
     };

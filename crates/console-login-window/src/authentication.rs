@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_operating_system_files::transactions;
 use console_operating_system::Effect;
-use console_operating_system_files::transactions::EntryKind;
+use console_operating_system::files::transactions;
+use console_operating_system::files::transactions::EntryKind;
 
 use crate::system::LoginResources;
 
@@ -66,9 +66,9 @@ impl PamService {
         ) {
           console_core_computer_concepts::Equality::Equal => Availability::Unavailable,
           console_core_computer_concepts::Equality::Unequal => {
-          console_core_logging::warn!("cannot open PAM service {name}: {fault}");
-          Availability::Unavailable
-        }
+            console_core_logging::warn!("cannot open PAM service {name}: {fault}");
+            Availability::Unavailable
+          }
         },
       })
     }

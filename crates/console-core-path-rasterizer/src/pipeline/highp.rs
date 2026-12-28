@@ -2990,58 +2990,12 @@ fn gamma_compress_srgb(p: &mut Pipeline) -> core::result::Result<(), console_cor
 
 #[inline(always)]
 fn cond_to_mask(cond: u32x8) -> core::result::Result<u32x8, console_core_never::Never> {
-  let cond_2: [u32; 8] = bytemuck::cast(cond);
-
-  Ok(bytemuck::cast([
-    match match cond_2 {
-      [element, ..] => element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, element, ..] => element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, _, element, ..] => element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, _, _, element, ..] => element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, _, _, _, _explicit_element, ..] => _explicit_element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, _, _, _, _, _explicit_element, ..] => _explicit_element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-    match match cond_2 {
-      [_, _, _, _, _, _, _, _explicit_element, ..] => _explicit_element,
-    } {
-      0 => 0,
-      _ => !0,
-    },
-  ]))
+  let lanes: [u32; 8] = bytemuck::cast(cond);
+  let mask = lanes.map(|lane| match lane {
+    0 => 0_u32,
+    _ => u32::MAX,
+  });
+  Ok(bytemuck::cast(mask))
 }
 
 #[inline(always)]

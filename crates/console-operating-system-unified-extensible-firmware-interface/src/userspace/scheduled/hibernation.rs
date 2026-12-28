@@ -1,8 +1,8 @@
 //! Two separate QEMU boots, with only the marked VirtIO disk in common.
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{BootstrapProcessor, Context, Program, Reserved, RestrictedExecution, programs};
 use crate::userspace::paging::STACK_TOP;
 use crate::virtio_block::{Error, recovery::hibernation::ScratchDisk};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_kernel::hibernation::Checkpoint;
 use console_kernel::interrupts::{Address, USER_SYSCALL};
 use console_operating_system_sleep::{Effect, Progress, hibernate, restore};
@@ -29,7 +29,7 @@ impl fmt::Display for Failure {
   }
 }
 
-#[must_use]
+#[must_use = "provide the reserved task memory for hibernation"]
 pub(crate) fn check(trap_stack: Address) -> impl Effect<Outcome, Failure, Reserved> {
   move |memory: &mut Reserved| run(memory, trap_stack)
 }
@@ -89,7 +89,7 @@ fn prepare_hibernation(
   BootstrapProcessor::run(memory.prepare())
     .map_err(super::Error::from)
     .map_err(Failure::Task)?;
-  let program = Program::Hibernate.bytes().map_err(Failure::Task)?;
+  let program = Program::HIBERNATE.bytes().map_err(Failure::Task)?;
   let instruction = programs::resume_address().map_err(Failure::Task)?;
   let mut disk = ScratchDisk(Checkpoint {
     program,

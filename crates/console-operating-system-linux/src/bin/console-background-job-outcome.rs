@@ -5,9 +5,8 @@ use std::process::ExitCode;
 
 use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_linux::program_runtime::background_job::{
-  ServiceExit, ServiceReport, parse_id, queue, record,
+  ServiceExit, ServiceReport, parse_id, parse_key, queue, record,
 };
-use console_program_contract::background_job::{Id, Key};
 
 fn main() -> ExitCode {
   let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -25,9 +24,8 @@ fn write_report(arguments: &[String], environment: &mut impl Locations) -> io::R
   let (stage, name, key) = match arguments {
     [stage, name] => (stage, name, None),
     [stage, name, key] => {
-      let Id(value) = parse_id(key)?;
-
-      (stage, name, Some(Key(value)))
+      let job = parse_key(key)?;
+      (stage, name, Some(job))
     }
     _ => return Err(io::Error::other("a job report needs a stage and job name")),
   };
@@ -40,13 +38,7 @@ fn write_report(arguments: &[String], environment: &mut impl Locations) -> io::R
       let Ok(result) = environment.variable_text("SERVICE_RESULT");
       let Ok(code) = environment.variable_text("EXIT_CODE");
       let Ok(status) = environment.variable_text("EXIT_STATUS");
-      let outcome = match (result.as_deref(), code.as_deref(), status.as_deref()) {
-        (Some("success"), Some("exited"), Some("0")) => ServiceExit::Succeeded,
-        (Some("success" | "signal"), Some("killed"), Some("TERM" | "KILL" | "INT")) => {
-          ServiceExit::Killed
-        }
-        _ => ServiceExit::Failed,
-      };
+      let Ok(outcome) = write_scheduled(&result, &code, &status);
 
       match scheduled {
         Some(job) => queue::finished(name, job, id, outcome)?,
@@ -59,4 +51,20 @@ fn write_report(arguments: &[String], environment: &mut impl Locations) -> io::R
   };
 
   record(name, id, report)
+}
+
+fn write_scheduled(
+  result: &Option<String>,
+  code: &Option<String>,
+  status: &Option<String>,
+) -> Result<ServiceExit, console_core_never::Never> {
+  Ok(
+    match (result.as_deref(), code.as_deref(), status.as_deref()) {
+      (Some("success"), Some("exited"), Some("0")) => ServiceExit::Succeeded,
+      (Some("success" | "signal"), Some("killed"), Some("TERM" | "KILL" | "INT")) => {
+        ServiceExit::Killed
+      }
+      _ => ServiceExit::Failed,
+    },
+  )
 }

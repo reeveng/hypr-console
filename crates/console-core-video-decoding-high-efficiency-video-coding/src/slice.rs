@@ -1,6 +1,5 @@
 //! NAL unit header (7.3.1.2) and slice segment header (7.3.6).
 
-use console_core_iteration::reject::*;
 use crate::decoder::ParameterSnapshot;
 use crate::error::{Result, ensure, invalid};
 use crate::mvpred::MotionList;
@@ -8,6 +7,7 @@ use crate::params::{
   ColourPlaneLayout, PictureTool, Pps, PredictionWeighting, Sps, StRps, SyntaxField,
 };
 use console_core_computer_concepts::Bit;
+use console_core_iteration::reject::*;
 use console_core_number_conversion::{index, wrapped};
 use console_core_video_decoding_bitstream::BitReader;
 
@@ -69,26 +69,7 @@ pub struct NalHeader {
 impl NalHeader {
   pub fn parse(b: &[u8]) -> Result<NalHeader> {
     ensure(b.len() >= 2, || "NAL unit too short")?;
-    ensure(
-      *match <[_]>::get(b, 0) {
-        ::core::option::Option::Some(indexed_value) => indexed_value,
-        ::core::option::Option::None => {
-          return ::core::result::Result::Err(crate::error::Error::Invalid(
-            ::core::convert::From::from("index or range outside the buffer"),
-          ));
-        }
-      } & 0x80
-        == 0,
-      || "forbidden_zero_bit set",
-    )?;
-    let tid = *match <[_]>::get(b, 1) {
-      ::core::option::Option::Some(indexed_value) => indexed_value,
-      ::core::option::Option::None => {
-        return ::core::result::Result::Err(crate::error::Error::Invalid(
-          ::core::convert::From::from("index or range outside the buffer"),
-        ));
-      }
-    } & 7;
+    let tid = Self::parse_tid(b)?;
     ensure(tid != 0, || "nuh_temporal_id_plus1 is 0")?;
     Ok(NalHeader {
       nal_type: u8::wrapping_shr(
@@ -125,6 +106,31 @@ impl NalHeader {
       ),
       temporal_id: u8::wrapping_sub(tid, 1),
     })
+  }
+
+  fn parse_tid(b: &[u8]) -> Result<u8> {
+    ensure(
+      *match <[_]>::get(b, 0) {
+        ::core::option::Option::Some(indexed_value) => indexed_value,
+        ::core::option::Option::None => {
+          return ::core::result::Result::Err(crate::error::Error::Invalid(
+            ::core::convert::From::from("index or range outside the buffer"),
+          ));
+        }
+      } & 0x80
+        == 0,
+      || "forbidden_zero_bit set",
+    )?;
+    Ok(
+      *match <[_]>::get(b, 1) {
+        ::core::option::Option::Some(indexed_value) => indexed_value,
+        ::core::option::Option::None => {
+          return ::core::result::Result::Err(crate::error::Error::Invalid(
+            ::core::convert::From::from("index or range outside the buffer"),
+          ));
+        }
+      } & 7,
+    )
   }
 
   #[must_use]
@@ -496,6 +502,23 @@ fn read_independent_fields(
     _ => return invalid(format!("slice_type {st}")),
   };
 
+  read_kind(header)?;
+
+  let plane_layout = read_plane_layout(r, header, pps, sps)?;
+
+  match plane_layout {
+    ColourPlaneLayout::Separate => r.skip(2)?,
+    ColourPlaneLayout::Combined => {}
+  }
+
+  read_header(r, header, sps)?;
+
+  read_sao(r, header, sps)?;
+
+  finish_read_slice_quantization(r, header, pps, sps)
+}
+
+fn read_kind(header: &mut SliceHeader) -> Result<()> {
   match header.nal.kind() {
     NalKind::RandomAccess(_) => ensure(
       header.slice_type == SliceType::I,
@@ -504,6 +527,15 @@ fn read_independent_fields(
     NalKind::Rasl | NalKind::Radl | NalKind::OtherVcl | NalKind::NonVcl => {}
   }
 
+  Ok(())
+}
+
+fn read_plane_layout(
+  r: &mut BitReader,
+  header: &mut SliceHeader,
+  pps: &Pps,
+  sps: &Sps,
+) -> Result<ColourPlaneLayout> {
   match pps.output_flag_present {
     SyntaxField::Present => {
       let output = r.read_flag()?;
@@ -513,12 +545,10 @@ fn read_independent_fields(
   }
 
   let Ok(plane_layout) = sps.colour_plane_layout();
+  Ok(plane_layout)
+}
 
-  match plane_layout {
-    ColourPlaneLayout::Separate => r.skip(2)?,
-    ColourPlaneLayout::Combined => {}
-  }
-
+fn read_header(r: &mut BitReader, header: &mut SliceHeader, sps: &Sps) -> Result<()> {
   match header.nal.kind() {
     NalKind::RandomAccess(RandomAccess::Idr) => {}
     NalKind::RandomAccess(RandomAccess::Bla | RandomAccess::Cra | RandomAccess::Reserved)
@@ -528,11 +558,24 @@ fn read_independent_fields(
     | NalKind::NonVcl => read_picture_references(r, header, sps)?,
   }
 
+  Ok(())
+}
+
+fn read_sao(r: &mut BitReader, header: &mut SliceHeader, sps: &Sps) -> Result<()> {
   match sps.sao {
     PictureTool::Enabled => read_sao_flags(r, header, sps)?,
     PictureTool::Disabled => {}
   }
 
+  Ok(())
+}
+
+fn finish_read_slice_quantization(
+  r: &mut BitReader,
+  header: &mut SliceHeader,
+  pps: &Pps,
+  sps: &Sps,
+) -> Result<()> {
   match header.slice_type {
     SliceType::I => {}
     SliceType::P | SliceType::B => read_inter_prediction(r, header, pps, sps)?,
@@ -575,14 +618,7 @@ fn read_slice_quantization(
 
   match pps.slice_chroma_qp_offsets_present {
     SyntaxField::Present => {
-      let cb = r.read_se()?;
-      let cr = r.read_se()?;
-      ensure(
-        (-12..=12).contains(&cb) && (-12..=12).contains(&cr),
-        || "slice chroma QP offset out of range",
-      )?;
-      header.cb_qp_offset = cb;
-      header.cr_qp_offset = cr;
+      prepare_read_se(r, header)?;
     }
     SyntaxField::Absent => {}
   }
@@ -590,29 +626,49 @@ fn read_slice_quantization(
   Ok(())
 }
 
+fn prepare_read_se(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
+  let cb = r.read_se()?;
+  let cr = r.read_se()?;
+  ensure(
+    [cb, cr]
+      .into_iter()
+      .all(|coordinate| (-12..=12).contains(&coordinate)),
+    || "slice chroma QP offset out of range",
+  )?;
+  header.cb_qp_offset = cb;
+  header.cr_qp_offset = cr;
+  Ok(())
+}
+
 fn read_slice_deblocking(r: &mut BitReader, header: &mut SliceHeader, pps: &Pps) -> Result<()> {
-  let override_flag = match pps.deblocking_override_enabled {
-    PictureTool::Enabled => r.read_flag()?,
-    PictureTool::Disabled => Bit::Zero,
-  };
+  let override_flag = read_override_flag(r, pps)?;
 
   match override_flag {
     Bit::One => overrides_for_deblocking(r, header)?,
     Bit::Zero => {}
   }
 
-  let across = pps.loop_filter_across_slices
-    && (header.sao_luma || header.sao_chroma || !header.deblocking_disabled);
-
-  match SyntaxField::from(across) {
-    SyntaxField::Present => {
+  match (
+    pps.loop_filter_across_slices,
+    header.sao_luma,
+    header.sao_chroma,
+    header.deblocking_disabled,
+  ) {
+    (false, ..) | (true, false, false, true) => {}
+    (true, ..) => {
       let across_slices = r.read_flag()?;
       header.loop_filter_across_slices = across_slices == Bit::One;
     }
-    SyntaxField::Absent => {}
   }
 
   Ok(())
+}
+
+fn read_override_flag(r: &mut BitReader, pps: &Pps) -> Result<Bit> {
+  Ok(match pps.deblocking_override_enabled {
+    PictureTool::Enabled => r.read_flag()?,
+    PictureTool::Disabled => Bit::Zero,
+  })
 }
 
 fn overrides_for_deblocking(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
@@ -622,17 +678,24 @@ fn overrides_for_deblocking(r: &mut BitReader, header: &mut SliceHeader) -> Resu
   match disabled {
     Bit::One => {}
     Bit::Zero => {
-      let beta = r.read_se()?;
-      let tc = r.read_se()?;
-      ensure(
-        (-6..=6).contains(&beta) && (-6..=6).contains(&tc),
-        || "deblocking offsets out of range",
-      )?;
-      header.beta_offset_div2 = beta;
-      header.tc_offset_div2 = tc;
+      prepare_zero(r, header)?;
     }
   }
 
+  Ok(())
+}
+
+fn prepare_zero(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
+  let beta = r.read_se()?;
+  let tc = r.read_se()?;
+  ensure(
+    [beta, tc]
+      .into_iter()
+      .all(|coordinate| (-6..=6).contains(&coordinate)),
+    || "deblocking offsets out of range",
+  )?;
+  header.beta_offset_div2 = beta;
+  header.tc_offset_div2 = tc;
   Ok(())
 }
 
@@ -662,6 +725,16 @@ fn read_picture_references(r: &mut BitReader, header: &mut SliceHeader, sps: &Sp
     }
   }
 
+  read_long_term_refs_present(r, header, sps)?;
+
+  read_temporal_mvp(r, header, sps)
+}
+
+fn read_long_term_refs_present(
+  r: &mut BitReader,
+  header: &mut SliceHeader,
+  sps: &Sps,
+) -> Result<()> {
   match sps.long_term_refs_present {
     SyntaxField::Present => {
       let entries = read_long_term(r, sps)?;
@@ -670,6 +743,10 @@ fn read_picture_references(r: &mut BitReader, header: &mut SliceHeader, sps: &Sp
     SyntaxField::Absent => {}
   }
 
+  Ok(())
+}
+
+fn read_temporal_mvp(r: &mut BitReader, header: &mut SliceHeader, sps: &Sps) -> Result<()> {
   match PictureTool::from(sps.temporal_mvp) {
     PictureTool::Enabled => {
       let enabled = r.read_flag()?;
@@ -687,6 +764,21 @@ fn read_inter_prediction(
   pps: &Pps,
   sps: &Sps,
 ) -> Result<()> {
+  read_active(r, header, pps)?;
+
+  read_slice_type(r, header)?;
+
+  read_cabac_init_present(r, header, pps)?;
+
+  match PictureTool::from(header.temporal_mvp) {
+    PictureTool::Enabled => read_collocated(r, header)?,
+    PictureTool::Disabled => {}
+  }
+
+  read_five_minus(r, header, pps, sps)
+}
+
+fn read_active(r: &mut BitReader, header: &mut SliceHeader, pps: &Pps) -> Result<()> {
   let active = read_reference_counts(r, pps, header.slice_type)?;
   header.num_ref_idx = active;
   let Ok(total) = header.num_pic_total_curr();
@@ -703,6 +795,10 @@ fn read_inter_prediction(
     (SyntaxField::Present, false) | (SyntaxField::Absent, _) => {}
   }
 
+  Ok(())
+}
+
+fn read_slice_type(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
   match header.slice_type {
     SliceType::B => {
       let zero = r.read_flag()?;
@@ -711,6 +807,10 @@ fn read_inter_prediction(
     SliceType::I | SliceType::P => {}
   }
 
+  Ok(())
+}
+
+fn read_cabac_init_present(r: &mut BitReader, header: &mut SliceHeader, pps: &Pps) -> Result<()> {
   match pps.cabac_init_present {
     SyntaxField::Present => {
       let init = r.read_flag()?;
@@ -719,11 +819,15 @@ fn read_inter_prediction(
     SyntaxField::Absent => {}
   }
 
-  match PictureTool::from(header.temporal_mvp) {
-    PictureTool::Enabled => read_collocated(r, header)?,
-    PictureTool::Disabled => {}
-  }
+  Ok(())
+}
 
+fn read_five_minus(
+  r: &mut BitReader,
+  header: &mut SliceHeader,
+  pps: &Pps,
+  sps: &Sps,
+) -> Result<()> {
   match (header.slice_type, pps.weighted_pred, pps.weighted_bipred) {
     (SliceType::P, PredictionWeighting::Weighted, _)
     | (SliceType::B, _, PredictionWeighting::Weighted) => {
@@ -743,19 +847,7 @@ fn read_inter_prediction(
 }
 
 fn read_collocated(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
-  match header.slice_type {
-    SliceType::B => {
-      let from_list0 = r.read_flag()?;
-      header.collocated_from_l0 = from_list0 == Bit::One;
-    }
-    SliceType::I | SliceType::P => {}
-  }
-
-  let [list0, list1] = header.num_ref_idx;
-  let count = match MotionList::from(u64::from(!header.collocated_from_l0)) {
-    MotionList::First => list0,
-    MotionList::Second => list1,
-  };
+  let count = read_collocated_for_slice_type(r, header)?;
 
   match ::core::cmp::PartialOrd::partial_cmp(&(count), &(1)) {
     Some(::core::cmp::Ordering::Greater) => {
@@ -769,28 +861,54 @@ fn read_collocated(r: &mut BitReader, header: &mut SliceHeader) -> Result<()> {
   Ok(())
 }
 
+fn read_collocated_for_slice_type(r: &mut BitReader, header: &mut SliceHeader) -> Result<u32> {
+  match header.slice_type {
+    SliceType::B => {
+      let from_list0 = r.read_flag()?;
+      header.collocated_from_l0 = from_list0 == Bit::One;
+    }
+    SliceType::I | SliceType::P => {}
+  }
+
+  let [list0, list1] = header.num_ref_idx;
+  Ok(
+    match MotionList::from(u64::from(!header.collocated_from_l0)) {
+      MotionList::First => list0,
+      MotionList::Second => list1,
+    },
+  )
+}
+
 fn read_reference_counts(r: &mut BitReader, pps: &Pps, slice: SliceType) -> Result<[u32; 2]> {
   let signal = r.read_flag()?;
-  let front = match signal {
+  let front = read_front(r, pps, signal)?;
+  let back = read_back(r, pps, slice, signal)?;
+  ensure(
+    matches!((front, back), (..=15, ..=15)),
+    || "num_ref_idx_active out of range",
+  )?;
+  Ok([front, back])
+}
+
+fn read_front(r: &mut BitReader, pps: &Pps, signal: Bit) -> Result<u32> {
+  Ok(match signal {
     Bit::One => {
       let count = r.read_ue()?;
       count.wrapping_add(1)
     }
     Bit::Zero => pps.num_ref_idx_l0_default,
-  };
-  let back = match (slice, signal) {
+  })
+}
+
+fn read_back(r: &mut BitReader, pps: &Pps, slice: SliceType, signal: Bit) -> Result<u32> {
+  Ok(match (slice, signal) {
     (SliceType::B, Bit::One) => {
       let count = r.read_ue()?;
       count.wrapping_add(1)
     }
     (SliceType::B, Bit::Zero) => pps.num_ref_idx_l1_default,
     (SliceType::I | SliceType::P, _) => 0,
-  };
-  ensure(
-    front <= 15 && back <= 15,
-    || "num_ref_idx_active out of range",
-  )?;
-  Ok([front, back])
+  })
 }
 
 fn read_reference_modifications(
@@ -827,6 +945,12 @@ fn read_reference_order(
     Bit::One => {}
   }
 
+  let positions = read_positions(r, count, input)?;
+
+  Ok(Some(positions))
+}
+
+fn read_positions(r: &mut BitReader, count: u32, input: ListModification) -> Result<Vec<u32>> {
   let mut positions = Vec::new();
 
   for _ in 0..count {
@@ -835,18 +959,14 @@ fn read_reference_order(
     positions.push(value);
   }
 
-  Ok(Some(positions))
+  Ok(positions)
 }
 
 type LongTermEntry = (u32, bool, bool, u32);
 
 fn read_long_term(r: &mut BitReader, sps: &Sps) -> Result<Vec<LongTermEntry>> {
   let Ok(sps_count) = wrapped::<_, u32>(sps.lt_ref_pics.len());
-  let num_lt_sps = match sps_count {
-    0 => 0,
-    _ => r.read_ue()?,
-  };
-  ensure(num_lt_sps <= sps_count, || "num_long_term_sps out of range")?;
+  let num_lt_sps = read_num_lt_sps(r, sps_count)?;
   let num_lt_pics = r.read_ue()?;
   let count = num_lt_sps.wrapping_add(num_lt_pics);
   ensure(count <= 32, || "too many long-term pictures")?;
@@ -871,11 +991,7 @@ fn read_long_term(r: &mut BitReader, sps: &Sps) -> Result<Vec<LongTermEntry>> {
         (lsb, used == Bit::One)
       }
     };
-    let msb = r.read_flag()?;
-    let cycle = match msb {
-      Bit::One => r.read_ue()?,
-      Bit::Zero => 0,
-    };
+    let (msb, cycle) = read_msb(r)?;
     msb_acc = match (i, i.cmp(&num_lt_sps)) {
       (0, _) | (_, core::cmp::Ordering::Equal) => cycle,
       (_, _) => msb_acc.wrapping_add(cycle),
@@ -884,6 +1000,24 @@ fn read_long_term(r: &mut BitReader, sps: &Sps) -> Result<Vec<LongTermEntry>> {
   }
 
   Ok(entries)
+}
+
+fn read_num_lt_sps(r: &mut BitReader, sps_count: u32) -> Result<u32> {
+  let num_lt_sps = match sps_count {
+    0 => 0,
+    _ => r.read_ue()?,
+  };
+  ensure(num_lt_sps <= sps_count, || "num_long_term_sps out of range")?;
+  Ok(num_lt_sps)
+}
+
+fn read_msb(r: &mut BitReader) -> Result<(Bit, u32)> {
+  let msb = r.read_flag()?;
+  let cycle = match msb {
+    Bit::One => r.read_ue()?,
+    Bit::Zero => 0,
+  };
+  Ok((msb, cycle))
 }
 
 #[derive(Clone, Copy)]
@@ -899,9 +1033,23 @@ struct WeightDenominators {
 
 fn parse_pwt(r: &mut BitReader, sh: &SliceHeader, sps: &Sps) -> Result<PredWeightTable> {
   let luma = r.read_ue()?;
+  let chroma = parse_chroma(r, sps, luma)?;
+  let scale = WeightDenominators { luma, chroma };
+  let (front, back) = parse_front(r, sh, &scale)?;
+  Ok(PredWeightTable {
+    luma_log2_denom: luma,
+    chroma_log2_denom: match chroma {
+      ChromaWeights::Absent => 0,
+      ChromaWeights::Present(chroma_3) => chroma_3,
+    },
+    l: [front, back],
+  })
+}
+
+fn parse_chroma(r: &mut BitReader, sps: &Sps, luma: u32) -> Result<ChromaWeights> {
   ensure(luma <= 7, || "luma_log2_weight_denom out of range")?;
   let Ok(chroma_array_type) = sps.chroma_array_type();
-  let chroma = match chroma_array_type {
+  Ok(match chroma_array_type {
     0 => ChromaWeights::Absent,
     _ => {
       let change = r.read_se()?;
@@ -914,28 +1062,27 @@ fn parse_pwt(r: &mut BitReader, sh: &SliceHeader, sps: &Sps) -> Result<PredWeigh
       let Ok(chroma_2) = wrapped::<_, u32>(chroma);
       ChromaWeights::Present(chroma_2)
     }
-  };
-  let denoms = WeightDenominators { luma, chroma };
+  })
+}
+
+fn parse_front(
+  r: &mut BitReader,
+  sh: &SliceHeader,
+  scale: &WeightDenominators,
+) -> Result<(Vec<WpEntry>, Vec<WpEntry>)> {
   let [count0, count1] = sh.num_ref_idx;
-  let front = read_weights(r, count0, &denoms)?;
+  let front = read_weights(r, count0, scale)?;
   let back = match sh.slice_type {
-    SliceType::B => read_weights(r, count1, &denoms)?,
+    SliceType::B => read_weights(r, count1, scale)?,
     SliceType::I | SliceType::P => Vec::new(),
   };
-  Ok(PredWeightTable {
-    luma_log2_denom: luma,
-    chroma_log2_denom: match chroma {
-      ChromaWeights::Absent => 0,
-      ChromaWeights::Present(chroma_3) => chroma_3,
-    },
-    l: [front, back],
-  })
+  Ok((front, back))
 }
 
 fn read_weights(
   r: &mut BitReader,
   count: u32,
-  denoms: &WeightDenominators,
+  scale: &WeightDenominators,
 ) -> Result<Vec<WpEntry>> {
   let mut weights = Vec::new();
 
@@ -947,17 +1094,7 @@ fn read_weights(
     });
   }
 
-  let chroma_denom = match denoms.chroma {
-    ChromaWeights::Absent => 0,
-    ChromaWeights::Present(chroma) => {
-      for weight in &mut weights {
-        let chroma_flag = r.read_flag()?;
-        weight.chroma_flag = chroma_flag == Bit::One;
-      }
-
-      chroma
-    }
-  };
+  let chroma_denom = read_chroma_denom(r, scale, &mut weights)?;
 
   for weight in &mut weights {
     weight.luma = match SyntaxField::from(weight.luma_flag) {
@@ -965,31 +1102,56 @@ fn read_weights(
         let delta = r.read_se()?;
         let offset = r.read_se()?;
         ensure(
-          (-128..=127).contains(&delta) && (-128..=127).contains(&offset),
+          [delta, offset]
+            .into_iter()
+            .all(|coordinate| (-128..=127).contains(&coordinate)),
           || "luma weight out of range",
         )?;
-        (1i32.wrapping_shl(denoms.luma).wrapping_add(delta), offset)
+        (1i32.wrapping_shl(scale.luma).wrapping_add(delta), offset)
       }
-      SyntaxField::Absent => (1i32.wrapping_shl(denoms.luma), 0),
+      SyntaxField::Absent => (1i32.wrapping_shl(scale.luma), 0),
     };
-    weight.chroma = match SyntaxField::from(weight.chroma_flag) {
-      SyntaxField::Present => {
-        let cb = read_chroma_weight(r, chroma_denom)?;
-        let cr = read_chroma_weight(r, chroma_denom)?;
-        [cb, cr]
-      }
-      SyntaxField::Absent => [(1i32.wrapping_shl(chroma_denom), 0); 2],
-    };
+    read_weight(r, chroma_denom, weight)?;
   }
 
   Ok(weights)
+}
+
+fn read_chroma_denom(
+  r: &mut BitReader,
+  scale: &WeightDenominators,
+  weights: &mut Vec<WpEntry>,
+) -> Result<u32> {
+  Ok(match scale.chroma {
+    ChromaWeights::Absent => 0,
+    ChromaWeights::Present(chroma) => {
+      for weight in weights {
+        let chroma_flag = r.read_flag()?;
+        weight.chroma_flag = chroma_flag == Bit::One;
+      }
+
+      chroma
+    }
+  })
+}
+
+fn read_weight(r: &mut BitReader, chroma_denom: u32, weight: &mut WpEntry) -> Result<()> {
+  weight.chroma = match SyntaxField::from(weight.chroma_flag) {
+    SyntaxField::Present => {
+      let cb = read_chroma_weight(r, chroma_denom)?;
+      let cr = read_chroma_weight(r, chroma_denom)?;
+      [cb, cr]
+    }
+    SyntaxField::Absent => [(1i32.wrapping_shl(chroma_denom), 0); 2],
+  };
+  Ok(())
 }
 
 fn read_chroma_weight(r: &mut BitReader, denom: u32) -> Result<(i32, i32)> {
   let delta = r.read_se()?;
   let delta_offset = r.read_se()?;
   ensure(
-    (-128..=127).contains(&delta) && (-512..512).contains(&delta_offset),
+    matches!((delta, delta_offset), (-128..=127, -512..=511)),
     || "chroma weight out of range",
   )?;
   let weight = 1i32.wrapping_shl(denom).wrapping_add(delta);

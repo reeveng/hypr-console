@@ -60,6 +60,22 @@ LL | |     }
    |
    = help: match on an enum that names the outcomes
 
+warning: `||` skips the right operand when the left is true
+  --> $DIR/bool_match.rs:26:19
+   |
+LL |         && right) || left
+   |                   ^^
+   |
+   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+
+warning: `&&` skips the right operand when the left is false
+  --> $DIR/bool_match.rs:26:9
+   |
+LL |         && right) || left
+   |         ^^
+   |
+   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+
 warning: `if` leaves an outcome implicit: the path not taken has no name here
   --> $DIR/bool_match.rs:46:5
    |
@@ -176,5 +192,5 @@ LL | |     };
    |
    = help: match on an enum that names the outcomes
 
-warning: 14 warnings emitted
+warning: 16 warnings emitted
 

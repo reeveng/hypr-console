@@ -31,9 +31,9 @@
 //! level has the frame's deltas added before it is held between 0 and 63, not
 //! after.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{boxed::Box, vec::Vec};
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 
 use console_core_boolean_decoding::Booleans;
 use console_core_geometry::Size;
@@ -216,10 +216,7 @@ impl Parsing<'_> {
     for (row, line) in (first_row..).zip(band.macroblocks.chunks_exact_mut(wide.max(1))) {
       let Ok(at) = index(row & mask);
 
-      let tokens = match self.partitions.get_mut(at) {
-        Some(tokens) => tokens,
-        None => return Err(WebpError::Corrupt),
-      };
+      let tokens = self.partitions.get_mut(at).ok_or(WebpError::Corrupt)?;
 
       let mut left = Context::default();
 
@@ -236,10 +233,7 @@ impl Parsing<'_> {
           None => Steps::default(),
         };
 
-        let split = match chosen.luma {
-          Prediction::Whole(_) => 0,
-          Prediction::Split(_) => 1,
-        };
+        let Ok(split) = Self::read_macroblock(chosen);
 
         let Ok(kinds) = match chosen.skip {
           0 => residuals(
@@ -254,10 +248,10 @@ impl Parsing<'_> {
         let anything = kinds.iter().any(|kind| *kind != Kind::Empty);
 
         let strength = match self.strengths.get(segment) {
-          Some([whole, subblocks]) => match split {
-            0 => *whole,
-            _ => *subblocks,
-          },
+          Some([whole, subblocks]) => {
+            let Ok(selected_split) = Self::read_split(split, whole, subblocks);
+            selected_split
+          }
           None => Strength::default(),
         };
 
@@ -274,6 +268,20 @@ impl Parsing<'_> {
     }
 
     Ok(())
+  }
+
+  fn read_split(split: u32, whole: &Strength, subblocks: &Strength) -> Result<Strength, Never> {
+    Ok(match split {
+      0 => *whole,
+      _ => *subblocks,
+    })
+  }
+
+  fn read_macroblock(chosen: Modes) -> Result<u32, Never> {
+    Ok(match chosen.luma {
+      Prediction::Whole(_) => 0,
+      Prediction::Split(_) => 1,
+    })
   }
 }
 
@@ -326,23 +334,13 @@ fn framed(bitstream: &[u8]) -> Result<Frame<'_>, WebpError> {
 fn partitions(rest: &[u8], count: u32) -> Result<Vec<Booleans<'_>>, WebpError> {
   let Ok(sized) = index(count.within_limits_subtract(1).within_limits_multiply(3));
 
-  let (sizes, mut data) = match rest.split_at_checked(sized) {
-    Some(split) => split,
-    None => return Err(WebpError::Truncated),
-  };
+  let (sizes, mut data) = rest.split_at_checked(sized).ok_or(WebpError::Truncated)?;
 
   let mut partitions = Vec::new();
 
   for [s0, s1, s2] in sizes.as_chunks::<3>().0 {
     let Ok(size) = console_core_bytes::endian::u24_le([*s0, *s1, *s2]);
-    let Ok(long) = index(size);
-    let (partition, after) = match <[_]>::split_at_checked(data, long) {
-      ::core::option::Option::Some(split_halves) => split_halves,
-      ::core::option::Option::None => {
-        let (split_whole, split_empty) = <[_]>::as_chunks::<1>(data);
-        (split_whole.as_flattened(), split_empty)
-      }
-    };
+    let Ok((partition, after)) = partitions_partition(data, size);
     let Ok(booleans) = Booleans::new(partition);
 
     partitions.push(booleans);
@@ -359,6 +357,17 @@ fn partitions(rest: &[u8], count: u32) -> Result<Vec<Booleans<'_>>, WebpError> {
       Ok(partitions)
     }
   }
+}
+
+fn partitions_partition(data: &[u8], size: u32) -> Result<(&[u8], &[u8]), Never> {
+  let Ok(long) = index(size);
+  Ok(match <[_]>::split_at_checked(data, long) {
+    ::core::option::Option::Some(split_halves) => split_halves,
+    ::core::option::Option::None => {
+      let (split_whole, split_empty) = <[_]>::as_chunks::<1>(data);
+      (split_whole.as_flattened(), split_empty)
+    }
+  })
 }
 
 fn header(booleans: &mut Booleans<'_>) -> Result<Header, Never> {
@@ -408,6 +417,12 @@ fn segments(booleans: &mut Booleans<'_>) -> Result<Segments, Never> {
     _ => segments.enabled = 1,
   }
 
+  let Ok(mapped) = segments_even(booleans, &mut segments);
+
+  segments_booleans(booleans, &mut segments, mapped)
+}
+
+fn segments_even(booleans: &mut Booleans<'_>, segments: &mut Segments) -> Result<u32, Never> {
   let Ok(mapped) = booleans.even();
   let Ok(valued) = booleans.even();
 
@@ -432,6 +447,14 @@ fn segments(booleans: &mut Booleans<'_>) -> Result<Segments, Never> {
     }
   }
 
+  Ok(mapped)
+}
+
+fn segments_booleans(
+  booleans: &mut Booleans<'_>,
+  segments: &mut Segments,
+  mapped: u32,
+) -> Result<Segments, Never> {
   match mapped {
     0 => {}
     _ => {
@@ -455,7 +478,7 @@ fn segments(booleans: &mut Booleans<'_>) -> Result<Segments, Never> {
     }
   }
 
-  Ok(segments)
+  Ok(*segments)
 }
 
 fn filtering(booleans: &mut Booleans<'_>) -> Result<Filtering, Never> {
@@ -503,19 +526,28 @@ fn filter_adjustments(
   }
 
   for delta in references.iter_mut().chain(modes.iter_mut()) {
-    let Ok(sent) = booleans.even();
-
-    match sent {
-      0 => {}
-      _ => {
-        let Ok(value) = signed(booleans, 6);
-
-        *delta = value;
-      }
-    }
+    let Ok(()) = filter_adjustments_for_delta(booleans, delta);
   }
 
   Ok((references, modes))
+}
+
+fn filter_adjustments_for_delta(
+  booleans: &mut Booleans<'_>,
+  delta: &mut i32,
+) -> Result<(), Never> {
+  let Ok(sent) = booleans.even();
+
+  match sent {
+    0 => {}
+    _ => {
+      let Ok(value) = signed(booleans, 6);
+
+      *delta = value;
+    }
+  }
+
+  Ok(())
 }
 
 fn steps(booleans: &mut Booleans<'_>, segments: &Segments) -> Result<[Steps; 4], Never> {
@@ -591,17 +623,7 @@ fn update_coefficient(
 }
 
 fn positions(booleans: &mut Booleans<'_>) -> Result<Box<[Positions; 4]>, Never> {
-  let mut bands = COEFFICIENTS;
-
-  for (kind, updates) in bands.iter_mut().zip(&UPDATES) {
-    for (band, updates_2) in kind.iter_mut().zip(updates) {
-      for (context, updates_3) in band.iter_mut().zip(updates_2) {
-        for (chance, update) in context.iter_mut().zip(updates_3) {
-          let Ok(()) = update_coefficient(booleans, chance, *update);
-        }
-      }
-    }
-  }
+  let Ok(bands) = positions_bands(booleans);
 
   Ok(Box::new(bands.map(|kind| {
     BANDS.map(|band| {
@@ -615,6 +637,22 @@ fn positions(booleans: &mut Booleans<'_>) -> Result<Box<[Positions; 4]>, Never> 
   })))
 }
 
+fn positions_bands(booleans: &mut Booleans<'_>) -> Result<[[[[u8; 11]; 3]; 8]; 4], Never> {
+  let mut bands = COEFFICIENTS;
+
+  for (kind, updates) in bands.iter_mut().zip(&UPDATES) {
+    for (band, updates_2) in kind.iter_mut().zip(updates) {
+      for (context, updates_3) in band.iter_mut().zip(updates_2) {
+        for (chance, update) in context.iter_mut().zip(updates_3) {
+          let Ok(()) = update_coefficient(booleans, chance, *update);
+        }
+      }
+    }
+  }
+
+  Ok(bands)
+}
+
 #[inline(never)]
 fn modes(
   booleans: &mut Booleans<'_>,
@@ -623,59 +661,15 @@ fn modes(
 ) -> Result<Modes, Never> {
   let (above, left) = contexts;
 
-  let Ok(segment) = match header.segments.map {
-    Some([high, low, higher]) => {
-      let Ok(upper) = booleans.bit(high);
+  let Ok(segment) = modes_segment(booleans, header);
 
-      match upper {
-        0 => booleans.bit(low),
-        _ => {
-          let Ok(lower) = booleans.bit(higher);
-
-          Ok(lower.wrapping_add(2))
-        }
-      }
-    }
-    None => Ok(0),
-  };
-
-  let Ok(skip) = match header.skip {
-    Some(chance) => booleans.bit(chance),
-    None => Ok(0),
-  };
+  let Ok(skip) = modes_skip(booleans, header);
 
   let Ok(whole) = booleans.bit(145);
 
   let luma = match whole {
     0 => {
-      let mut subblocks = [Sub::Average; 16];
-
-      for (row, left_2) in subblocks
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(left.iter_mut())
-      {
-        for (subblock, above_2) in row.iter_mut().zip(above.iter_mut()) {
-          let Ok(from_above) = index(u32::from(*above_2));
-          let Ok(from_left) = index(u32::from(*left_2));
-
-          let chances = match SUBBLOCK_MODES
-            .get(from_above)
-            .and_then(|by_left| by_left.get(from_left))
-          {
-            Some(chances) => chances,
-            None => &[128; 9],
-          };
-
-          let Ok(mode) = subblock_mode(booleans, chances);
-          let Ok(number) = numbered(mode);
-
-          *subblock = mode;
-          *above_2 = number;
-          *left_2 = number;
-        }
-      }
+      let Ok(subblocks) = modes_subblocks(booleans, above, left);
 
       Prediction::Split(subblocks)
     }
@@ -686,18 +680,12 @@ fn modes(
         0 => {
           let Ok(vertical) = booleans.bit(163);
 
-          Ok::<Whole, Never>(match vertical {
-            0 => Whole::Average,
-            _ => Whole::Vertical,
-          })
+          modes_vertical(vertical)
         }
         _ => {
           let Ok(true_motion) = booleans.even();
 
-          Ok(match true_motion {
-            0 => Whole::Horizontal,
-            _ => Whole::TrueMotion,
-          })
+          modes_true_motion(true_motion)
         }
       };
 
@@ -720,6 +708,87 @@ fn modes(
   })
 }
 
+#[inline(never)]
+fn modes_vertical(vertical: u32) -> Result<Whole, Never> {
+  Ok::<Whole, Never>(match vertical {
+    0 => Whole::Average,
+    _ => Whole::Vertical,
+  })
+}
+
+#[inline(never)]
+fn modes_true_motion(true_motion: u32) -> Result<Whole, Never> {
+  Ok(match true_motion {
+    0 => Whole::Horizontal,
+    _ => Whole::TrueMotion,
+  })
+}
+
+#[inline(never)]
+fn modes_segment(booleans: &mut Booleans<'_>, header: &Header) -> Result<u32, Never> {
+  match header.segments.map {
+    Some([high, low, higher]) => {
+      let Ok(upper) = booleans.bit(high);
+
+      match upper {
+        0 => booleans.bit(low),
+        _ => {
+          let Ok(lower) = booleans.bit(higher);
+
+          Ok(lower.wrapping_add(2))
+        }
+      }
+    }
+    None => Ok(0),
+  }
+}
+
+#[inline(never)]
+fn modes_skip(booleans: &mut Booleans<'_>, header: &Header) -> Result<u32, Never> {
+  match header.skip {
+    Some(chance) => booleans.bit(chance),
+    None => Ok(0),
+  }
+}
+
+#[inline(never)]
+fn modes_subblocks(
+  booleans: &mut Booleans<'_>,
+  above: &mut [u8; 4],
+  left: &mut [u8; 4],
+) -> Result<[Sub; 16], Never> {
+  let mut subblocks = [Sub::Average; 16];
+
+  for (row, left_2) in subblocks
+    .as_chunks_mut::<4>()
+    .0
+    .iter_mut()
+    .zip(left.iter_mut())
+  {
+    for (subblock, above_2) in row.iter_mut().zip(above.iter_mut()) {
+      let Ok(from_above) = index(u32::from(*above_2));
+      let Ok(from_left) = index(u32::from(*left_2));
+
+      let chances = match SUBBLOCK_MODES
+        .get(from_above)
+        .and_then(|by_left| by_left.get(from_left))
+      {
+        Some(chances) => chances,
+        None => &[128; 9],
+      };
+
+      let Ok(mode) = subblock_mode(booleans, chances);
+      let Ok(number) = numbered(mode);
+
+      *subblock = mode;
+      *above_2 = number;
+      *left_2 = number;
+    }
+  }
+
+  Ok(subblocks)
+}
+
 fn chroma_mode(booleans: &mut Booleans<'_>) -> Result<Whole, Never> {
   let Ok(average) = booleans.bit(142);
 
@@ -730,6 +799,10 @@ fn chroma_mode(booleans: &mut Booleans<'_>) -> Result<Whole, Never> {
 
   let Ok(vertical) = booleans.bit(114);
 
+  chroma_mode_with_vertical(booleans, vertical)
+}
+
+fn chroma_mode_with_vertical(booleans: &mut Booleans<'_>, vertical: u32) -> Result<Whole, Never> {
   match vertical {
     0 => return Ok(Whole::Vertical),
     _ => {}
@@ -783,17 +856,7 @@ fn subblock_mode(booleans: &mut Booleans<'_>, chances: &[u8; 9]) -> Result<Sub, 
     0 => {
       let Ok(bit_5) = booleans.bit(horizontal);
 
-      match bit_5 {
-        0 => return Ok(Sub::Horizontal),
-        _ => {}
-      }
-
-      let Ok(bit_6) = booleans.bit(down_right);
-
-      Ok(match bit_6 {
-        0 => Sub::DownRight,
-        _ => Sub::VerticalRight,
-      })
+      subblock_mode_with_bit(booleans, down_right, bit_5)
     }
     _ => {
       let Ok(bit_7) = booleans.bit(down_left);
@@ -805,19 +868,45 @@ fn subblock_mode(booleans: &mut Booleans<'_>, chances: &[u8; 9]) -> Result<Sub, 
 
       let Ok(bit_8) = booleans.bit(vertical_left);
 
-      match bit_8 {
-        0 => return Ok(Sub::VerticalLeft),
-        _ => {}
-      }
-
-      let Ok(bit_9) = booleans.bit(horizontal_down);
-
-      Ok(match bit_9 {
-        0 => Sub::HorizontalDown,
-        _ => Sub::HorizontalUp,
-      })
+      subblock_mode_bit(booleans, horizontal_down, bit_8)
     }
   }
+}
+
+fn subblock_mode_with_bit(
+  booleans: &mut Booleans<'_>,
+  down_right: u8,
+  bit_5: u32,
+) -> Result<Sub, Never> {
+  match bit_5 {
+    0 => return Ok(Sub::Horizontal),
+    _ => {}
+  }
+
+  let Ok(bit_6) = booleans.bit(down_right);
+
+  Ok(match bit_6 {
+    0 => Sub::DownRight,
+    _ => Sub::VerticalRight,
+  })
+}
+
+fn subblock_mode_bit(
+  booleans: &mut Booleans<'_>,
+  horizontal_down: u8,
+  bit_8: u32,
+) -> Result<Sub, Never> {
+  match bit_8 {
+    0 => return Ok(Sub::VerticalLeft),
+    _ => {}
+  }
+
+  let Ok(bit_9) = booleans.bit(horizontal_down);
+
+  Ok(match bit_9 {
+    0 => Sub::HorizontalDown,
+    _ => Sub::HorizontalUp,
+  })
 }
 
 fn numbered(mode: Sub) -> Result<u8, Never> {
@@ -921,25 +1010,9 @@ fn residuals(
       above.second = had;
       left.second = had;
 
-      let Ok(averages) = match count {
-        2.. => inverse::walsh(&second),
-        0 | 1 => {
-          let [average, ..] = second;
+      let Ok(averages) = residuals_averages(second, count);
 
-          Ok([i32::from(average).wrapping_add(3).wrapping_shr(3); 16])
-        }
-      };
-
-      for (block, average) in blocks.iter_mut().zip(averages) {
-        match block.first_mut() {
-          Some(first) => {
-            let Ok(average_2) = truncated(average);
-
-            *first = average_2;
-          }
-          None => {}
-        }
-      }
+      let Ok(()) = residuals_average(blocks, averages);
 
       (1, details)
     }
@@ -984,6 +1057,46 @@ fn residuals(
     (red_blocks, red_kinds, (&mut above.red, &mut left.red)),
   ];
 
+  let Ok(()) = residuals_left_bits(tokens, steps, chromas, planes);
+
+  Ok(kinds)
+}
+
+#[inline(never)]
+fn residuals_averages(second: [i16; 16], count: u32) -> Result<[i32; 16], Never> {
+  match count {
+    2.. => inverse::walsh(&second),
+    0 | 1 => {
+      let [average, ..] = second;
+
+      Ok([i32::from(average).wrapping_add(3).wrapping_shr(3); 16])
+    }
+  }
+}
+
+#[inline(never)]
+fn residuals_average(blocks: &mut [[i16; 16]; 24], averages: [i32; 16]) -> Result<(), Never> {
+  for (block, average) in blocks.iter_mut().zip(averages) {
+    match block.first_mut() {
+      Some(first) => {
+        let Ok(average_2) = truncated(average);
+
+        *first = average_2;
+      }
+      None => {}
+    }
+  }
+
+  Ok(())
+}
+
+#[inline(never)]
+fn residuals_left_bits(
+  tokens: &mut Booleans<'_>,
+  steps: &Steps,
+  chromas: &[[[u8; 11]; 3]; 16],
+  planes: [(&mut [[i16; 16]], &mut [Kind], (&mut u32, &mut u32)); 2],
+) -> Result<(), Never> {
   for (plane_blocks, plane_kinds, (above_bits, left_bits)) in planes {
     for ((row_blocks, row_kinds), y) in plane_blocks
       .as_chunks_mut::<2>()
@@ -1013,7 +1126,7 @@ fn residuals(
     }
   }
 
-  Ok(kinds)
+  Ok(())
 }
 
 #[inline(always)]
@@ -1063,27 +1176,7 @@ fn coefficients(
 
     let Ok(bigger) = tokens.bit(one);
 
-    let value = match bigger {
-      0 => {
-        context_2 = 1;
-
-        1
-      }
-      _ => {
-        context_2 = 2;
-
-        let Ok(value) = larger(tokens, large);
-
-        value
-      }
-    };
-
-    let Ok(negative) = tokens.even();
-
-    let value_2 = match negative {
-      0 => value,
-      _ => value.wrapping_neg(),
-    };
+    let Ok(value_2) = coefficients_for_zigzag(tokens, &mut context_2, large, bigger);
 
     let step = match at {
       0 => average_step,
@@ -1107,6 +1200,36 @@ fn coefficients(
   Ok(16)
 }
 
+#[inline(always)]
+fn coefficients_for_zigzag(
+  tokens: &mut Booleans<'_>,
+  context_2: &mut u32,
+  large: [u8; 8],
+  bigger: u32,
+) -> Result<i32, Never> {
+  let value = match bigger {
+    0 => {
+      *context_2 = 1;
+
+      1
+    }
+    _ => {
+      *context_2 = 2;
+
+      let Ok(value) = larger(tokens, large);
+
+      value
+    }
+  };
+
+  let Ok(negative) = tokens.even();
+
+  Ok(match negative {
+    0 => value,
+    _ => value.wrapping_neg(),
+  })
+}
+
 #[inline(never)]
 fn larger(tokens: &mut Booleans<'_>, chances: [u8; 8]) -> Result<i32, Never> {
   let [
@@ -1126,14 +1249,7 @@ fn larger(tokens: &mut Booleans<'_>, chances: [u8; 8]) -> Result<i32, Never> {
     0 => {
       let Ok(three) = tokens.bit(three_or_four);
 
-      return match three {
-        0 => Ok(2),
-        _ => {
-          let Ok(four_2) = tokens.bit(four);
-
-          Ok(3i32.wrapping_add(i32::from(four_2 != 0)))
-        }
-      };
+      return larger_with_four(tokens, four, three);
     }
     _ => {}
   }
@@ -1144,23 +1260,7 @@ fn larger(tokens: &mut Booleans<'_>, chances: [u8; 8]) -> Result<i32, Never> {
     0 => {
       let Ok(second) = tokens.bit(ten_or_fewer);
 
-      return match second {
-        0 => {
-          let Ok(extra) = tokens.bit(159);
-
-          Ok(5i32.wrapping_add(i32::from(extra != 0)))
-        }
-        _ => {
-          let Ok(high) = tokens.bit(165);
-          let Ok(low) = tokens.bit(145);
-
-          Ok(
-            7i32
-              .wrapping_add(i32::from(high != 0).wrapping_mul(2))
-              .wrapping_add(i32::from(low != 0)),
-          )
-        }
-      };
+      return larger_extra(tokens, second);
     }
     _ => {}
   }
@@ -1173,6 +1273,44 @@ fn larger(tokens: &mut Booleans<'_>, chances: [u8; 8]) -> Result<i32, Never> {
   };
 
   let category = high.wrapping_mul(2).wrapping_add(low);
+  larger_with_category(tokens, category)
+}
+
+#[inline(never)]
+fn larger_with_four(tokens: &mut Booleans<'_>, four: u8, three: u32) -> Result<i32, Never> {
+  match three {
+    0 => Ok(2),
+    _ => {
+      let Ok(four_2) = tokens.bit(four);
+
+      Ok(3i32.wrapping_add(i32::from(four_2 != 0)))
+    }
+  }
+}
+
+#[inline(never)]
+fn larger_extra(tokens: &mut Booleans<'_>, second: u32) -> Result<i32, Never> {
+  match second {
+    0 => {
+      let Ok(extra) = tokens.bit(159);
+
+      Ok(5i32.wrapping_add(i32::from(extra != 0)))
+    }
+    _ => {
+      let Ok(high) = tokens.bit(165);
+      let Ok(low) = tokens.bit(145);
+
+      Ok(
+        7i32
+          .wrapping_add(i32::from(high != 0).wrapping_mul(2))
+          .wrapping_add(i32::from(low != 0)),
+      )
+    }
+  }
+}
+
+#[inline(never)]
+fn larger_with_category(tokens: &mut Booleans<'_>, category: u32) -> Result<i32, Never> {
   let Ok(at) = index(category);
   let mut extra = 0i32;
 

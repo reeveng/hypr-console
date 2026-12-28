@@ -314,7 +314,6 @@ fn missing_reading(panel: &Panel) -> Result<ExitCode, Never> {
   Ok(ExitCode::FAILURE)
 }
 
-
 fn apply_step<
   Places: Locations,
   Files: FileSystem + Reader + Writer + BacklightControl,
@@ -544,10 +543,7 @@ fn store_following(
   }
 }
 
-fn ensure_folder(
-  at: &Path,
-  files: &mut impl FileSystem,
-) -> Result<Stored, Never> {
+fn ensure_folder(at: &Path, files: &mut impl FileSystem) -> Result<Stored, Never> {
   match at.parent() {
     Some(directory) => make_folder(at, directory, files),
     None => Ok(Stored::Continue),
@@ -572,11 +568,7 @@ fn make_folder(
   }
 }
 
-fn write_following(
-  at: &Path,
-  written: &str,
-  files: &mut impl Writer,
-) -> Result<Stored, Never> {
+fn write_following(at: &Path, written: &str, files: &mut impl Writer) -> Result<Stored, Never> {
   match console_core_atomic_writes::whole(at, format!("{written}\n").as_bytes()).run(files) {
     Ok(()) => Ok(Stored::Continue),
     Err(fault) => {
@@ -747,14 +739,19 @@ fn follow(
     }
   };
 
-  watch(panel, &home, sensor, Watch { places, files, clock })
+  watch(
+    panel,
+    &home,
+    sensor,
+    Watch {
+      places,
+      files,
+      clock,
+    },
+  )
 }
 
-fn watch<
-  Places: Locations,
-  Files: FileSystem + Reader + BacklightControl,
-  Time: Clock,
->(
+fn watch<Places: Locations, Files: FileSystem + Reader + BacklightControl, Time: Clock>(
   panel: &Panel,
   home: &Path,
   sensor: light::Sensor,
@@ -826,13 +823,14 @@ impl Follower<'_> {
 
     match turn.effect {
       Some(Work::RetryAfter(gap)) => {
-        clock.pause(gap)?;
+        let Ok(()) = clock.pause(gap);
       }
       None | Some(Work::Apply(_)) => {}
     }
 
     Ok(match turn.state {
-      State::Watching(level) => level,
+      State::Current(level) => Some(level),
+      State::Unknown | State::Invalidated(_) => None,
       State::Applying { previous, .. } => previous,
     })
   }
@@ -941,10 +939,7 @@ fn moving_fault(kept: &Path, fault: std::io::Error) -> Result<Option<ExitCode>, 
   }
 }
 
-fn dim_panel(
-  panel: &Panel,
-  files: &mut impl BacklightControl,
-) -> Result<ExitCode, Never> {
+fn dim_panel(panel: &Panel, files: &mut impl BacklightControl) -> Result<ExitCode, Never> {
   let dimmed = panel.dimmed()?;
   let moved = panel.set(dimmed).run(files)?;
 
@@ -1049,11 +1044,11 @@ fn set_restored(
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use super::*;
   use console_core_arguments::{Reason, ValidationError, read_with};
   use console_core_atomic_writes::Stored;
   use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_core_time::DurationArithmetic;
   use console_waiting::clock::TestClock;
   use std::ffi::OsString;
   use std::path::PathBuf;
@@ -1088,7 +1083,10 @@ mod tests {
     reading: PathBuf,
   }
 
-  fn prepare(root: &Path, files: &mut LocalFiles) -> Result<Prepared, Box<dyn std::error::Error>> {
+  fn prepare(
+    root: &Path,
+    files: &mut LocalFiles,
+  ) -> Result<Prepared, Box<dyn std::error::Error>> {
     let Ok(panel) = Panel::of(root.join("backlight"), screen::Top(1000));
     let sensor = light::Sensor {
       at: root.join("light"),

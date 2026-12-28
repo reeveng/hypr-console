@@ -9,8 +9,8 @@ pub mod user {
 
   pub use console_package_manager_nix::{
     Activation, Estimate, Installable, LocalNix, NixService, Profile, ProfileEntry, SearchMatch,
-    TestBuild, availability, build_browser_engines, build_test, check_daemon_store, installed_size,
-    search,
+    TestBuild, availability, build_browser_engines, build_test, check_daemon_store,
+    installed_size, search,
   };
 }
 

@@ -114,6 +114,13 @@ mod tests {
     assert_eq!(axis_record.axis_ordering(), Ok(0));
     let entry =
       crate::test_support::fixture_value(table.offset_to_axis_values(), "fixture value")?;
+    smoke_test_fixture_value(entry)
+  }
+
+  #[cfg(test)]
+  fn smoke_test_fixture_value(
+    entry: Option<crate::tables::stat::AxisValueArray<'_>>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let axis_values = crate::test_support::fixture_value(entry, "fixture value")?;
     let Ok(axis_values_axis_values) = axis_values.axis_values();
     let Ok(iter) = axis_values_axis_values.iter();

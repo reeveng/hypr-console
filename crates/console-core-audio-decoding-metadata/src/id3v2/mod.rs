@@ -76,31 +76,45 @@ pub(crate) fn leading<R: Read + Seek>(
   let mut tag: Option<Id3v2> = None;
 
   'tags: for _tag in 0..length.wrapping_div(10).within_limits_add(1) {
-    let at = source.at()?;
-    let signature = source.upto(3)?;
-
-    source.seek_to(at)?;
+    let signature = leading_on_tag(source)?;
 
     match signature.as_slice() {
       b"ID3" => {}
       _other => break 'tags,
     }
 
-    let header = read_header(source)?;
-    let parsed = Id3v2::read(source, &header)?;
-    let Ok(footer) = header.footer();
-
-    source.seek_forward(footer)?;
-
-    match &mut tag {
-      Some(existing) => {
-        let Ok(()) = existing.merge(parsed);
-      }
-      None => tag = Some(parsed),
-    }
+    leading_for_tag(source, &mut tag)?;
   }
 
   Ok(tag)
+}
+
+fn leading_on_tag<R: Read + Seek>(source: &mut Source<'_, R>) -> Result<Vec<u8>, ParseError> {
+  let at = source.at()?;
+  let signature = source.upto(3)?;
+
+  source.seek_to(at)?;
+  Ok(signature)
+}
+
+fn leading_for_tag<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+  tag: &mut Option<Id3v2>,
+) -> Result<(), ParseError> {
+  let header = read_header(source)?;
+  let parsed = Id3v2::read(source, &header)?;
+  let Ok(footer) = header.footer();
+
+  source.seek_forward(footer)?;
+
+  match tag {
+    Some(existing) => {
+      let Ok(()) = existing.merge(parsed);
+    }
+    None => *tag = Some(parsed),
+  }
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -195,6 +209,10 @@ impl Id3v2 {
       | (Replacing::Plain, _, _) => None,
     };
 
+    self.insert_with_restored(restored)
+  }
+
+  fn insert_with_restored(&mut self, restored: Option<Frame>) -> Result<(), Never> {
     match restored {
       Some(restored_2) => {
         let Ok(_) = self.replaced_by(restored_2);
@@ -307,6 +325,14 @@ impl Id3v2 {
       }
     };
 
+    self.dated_with_encoding(encoding, written)
+  }
+
+  fn dated_with_encoding(
+    &mut self,
+    encoding: crate::text::Encoding,
+    written: Timestamp,
+  ) -> Result<(), Never> {
     match written.month {
       Some(_month) => return Ok(()),
       None => {}
@@ -319,6 +345,28 @@ impl Id3v2 {
     let Ok(day) = self.first_text("TDAT");
     let Ok(day_2) = pair(day.as_deref());
 
+    let Ok(time) = self.dated_time(&mut date, day_2);
+
+    let Ok(()) = self.insert(
+      Frame {
+        id: String::from("TDRC"),
+        flags: Flags::default(),
+        body: Body::Timestamp {
+          encoding,
+          timestamp: date,
+        },
+      },
+      Replacing::Plain,
+    );
+
+    self.dated_with_time(day_2, time)
+  }
+
+  fn dated_time(
+    &mut self,
+    date: &mut Timestamp,
+    day_2: Option<(u8, u8)>,
+  ) -> Result<Option<(u8, u8)>, Never> {
     let time = match day_2 {
       Some((day_3, month)) => {
         date.day = Some(day_3);
@@ -341,18 +389,14 @@ impl Id3v2 {
       None => {}
     }
 
-    let Ok(()) = self.insert(
-      Frame {
-        id: String::from("TDRC"),
-        flags: Flags::default(),
-        body: Body::Timestamp {
-          encoding,
-          timestamp: date,
-        },
-      },
-      Replacing::Plain,
-    );
+    Ok(time)
+  }
 
+  fn dated_with_time(
+    &mut self,
+    day_2: Option<(u8, u8)>,
+    time: Option<(u8, u8)>,
+  ) -> Result<(), Never> {
     match day_2 {
       Some(_used) => {
         let Ok(_removed) = self.removed("TDAT");
@@ -382,23 +426,20 @@ impl Id3v2 {
 }
 
 fn pair(written: Option<&str>) -> Result<Option<(u8, u8)>, Never> {
-  let written_3 = match written {
-    Some(written_2) => written_2,
-    None => return Ok(None),
-  };
+  Ok(written.and_then(|written_3| {
+    let halves = match written_3.as_bytes() {
+      [0..=127, 0..=127, 0..=127, 0..=127] => written_3.split_at_checked(2),
+      _other => None,
+    };
 
-  let halves = match written_3.as_bytes() {
-    [0..=127, 0..=127, 0..=127, 0..=127] => written_3.split_at_checked(2),
-    _other => None,
-  };
-
-  Ok(match halves {
-    Some((first, second)) => match (first.parse::<u8>(), second.parse::<u8>()) {
-      (Ok(first_2), Ok(second_2)) => Some((first_2, second_2)),
-      (Err(_unread), _) | (_, Err(_unread)) => None,
-    },
-    None => None,
-  })
+    match halves {
+      Some((first, second)) => match (first.parse::<u8>(), second.parse::<u8>()) {
+        (Ok(first_2), Ok(second_2)) => Some((first_2, second_2)),
+        (Err(_unread), _) | (_, Err(_unread)) => None,
+      },
+      None => None,
+    }
+  }))
 }
 
 fn said(tag: &mut Tag, frame: Frame) -> Result<(), Never> {
@@ -424,10 +465,7 @@ fn said(tag: &mut Tag, frame: Frame) -> Result<(), Never> {
       content,
       ..
     } => {
-      let Ok(key) = match description.as_str() {
-        "" => Ok(None),
-        field_name => keys::named(keys::ID3V2, field_name),
-      };
+      let Ok(key) = said_for_user_text(&description);
 
       let Ok(()) = values(tag, key, &content);
     }
@@ -438,17 +476,30 @@ fn said(tag: &mut Tag, frame: Frame) -> Result<(), Never> {
     }
     Body::Picture { picture, .. } => tag.pictures.push(picture),
     Body::Timestamp { timestamp, .. } => {
-      let Ok(key) = keys::named(keys::ID3V2, &id);
-      let Ok(validity) = timestamp.verified();
-
-      match (key, validity) {
-        (Some(key_2), Validity::Valid) => {
-          let Ok(()) = tag.push_text(key_2, timestamp.to_string());
-        }
-        (Some(_), Validity::Invalid) | (None, _) => {}
-      }
+      let Ok(()) = said_for_timestamp(tag, &id, timestamp);
     }
     Body::Url(_) | Body::UserUrl { .. } | Body::Opaque(_) | Body::Binary(_) => {}
+  }
+
+  Ok(())
+}
+
+fn said_for_user_text(description: &String) -> Result<Option<ItemKey>, Never> {
+  match description.as_str() {
+    "" => Ok(None),
+    field_name => keys::named(keys::ID3V2, field_name),
+  }
+}
+
+fn said_for_timestamp(tag: &mut Tag, id: &str, timestamp: Timestamp) -> Result<(), Never> {
+  let Ok(key) = keys::named(keys::ID3V2, id);
+  let Ok(validity) = timestamp.verified();
+
+  match (key, validity) {
+    (Some(key_2), Validity::Valid) => {
+      let Ok(()) = tag.push_text(key_2, timestamp.to_string());
+    }
+    (Some(_), Validity::Invalid) | (None, _) => {}
   }
 
   Ok(())
@@ -517,15 +568,22 @@ pub(crate) fn parse_genre(genre: &str) -> Result<&str, Never> {
 
   Ok(match (genre.parse::<u8>(), genre) {
     (Ok(number), _genre) => {
-      let Ok(name) = genre_name(number);
-
-      match name {
-        Some(standard) => standard,
-        None => genre,
-      }
+      let Ok(selected_genre_name) = parse_genre_name(genre, number);
+      selected_genre_name
     }
     (Err(_not_a_number), "RX") => "Remix",
     (Err(_not_a_number), "CR") => "Cover",
     (Err(_not_a_number), _genre) => genre,
+  })
+}
+
+fn parse_genre_name(genre: &str, number: u8) -> Result<&str, Never> {
+  Ok({
+    let Ok(name) = genre_name(number);
+
+    match name {
+      Some(standard) => standard,
+      None => genre,
+    }
   })
 }

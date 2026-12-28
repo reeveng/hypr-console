@@ -266,7 +266,7 @@ impl QuadraticEdge {
     let Ok(top) = fdot6::round(start.y);
     let Ok(bottom) = fdot6::round(end.y);
 
-    match (top < bottom, start.y <= middle.y && middle.y <= end.y) {
+    match (top < bottom, (start.y..=end.y).contains(&middle.y)) {
       (true, true) => {}
       (false, _) | (_, false) => return Ok(None),
     }
@@ -299,6 +299,10 @@ impl QuadraticEdge {
     };
     let Ok(updated) = edge.update();
 
+    Self::from_edge(edge, updated)
+  }
+
+  fn from_edge(edge: QuadraticEdge, updated: UpdateAnswer) -> Result<Option<Self>, Never> {
     Ok(match updated {
       UpdateAnswer::Yes => Some(edge),
       UpdateAnswer::No => None,
@@ -432,7 +436,9 @@ impl CubicEdge {
     let bits = CubicBits {
       subdivision: step,
       coefficient_shift,
-      step_shift: step.within_limits_add(coefficient_shift).within_limits_subtract(10),
+      step_shift: step
+        .within_limits_add(coefficient_shift)
+        .within_limits_subtract(10),
     };
     let Ok(horizontal) = CubicAxis::new(xs, bits);
     let Ok(vertical) = CubicAxis::new(ys, bits);
@@ -448,6 +454,10 @@ impl CubicEdge {
     };
     let Ok(updated) = edge.update();
 
+    Self::new_with_edge(edge, updated)
+  }
+
+  fn new_with_edge(edge: CubicEdge, updated: UpdateAnswer) -> Result<Option<Self>, Never> {
     Ok(match updated {
       UpdateAnswer::Yes => Some(edge),
       UpdateAnswer::No => None,

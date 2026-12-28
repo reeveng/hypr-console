@@ -1,8 +1,8 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Error, ImageRefMut};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
@@ -301,6 +301,10 @@ fn tile_axis(
     StitchTilesAnswer::Yes => {}
   }
 
+  tile_axis_toward_zero_i(span, frequency)
+}
+
+fn tile_axis_toward_zero_i(span: u32, frequency: Frequency) -> Result<TileAxis, Never> {
   let span_2 = f64::from(span);
   let original = frequency.0;
   let chosen = match original.zero_proximity(4) {

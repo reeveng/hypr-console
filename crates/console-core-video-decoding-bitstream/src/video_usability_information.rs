@@ -51,18 +51,27 @@ pub fn read_aspect_ratio(reader: &mut BitReader<'_>) -> Result<AspectRatio, BitE
       (width, height)
     }
     _ => {
-      let Ok(at) = index(identifier);
-
-      match SAMPLE_ASPECT_RATIOS.get(at) {
-        Some(&ratio) => ratio,
-        None => (0, 0),
-      }
+      let Ok(u16u) = read_identifier(identifier);
+      u16u
     }
   };
 
   Ok(AspectRatio {
     identifier,
     sample_aspect_ratio,
+  })
+}
+
+fn read_identifier(
+  identifier: u8,
+) -> core::result::Result<(u16, u16), console_core_never::Never> {
+  Ok({
+    let Ok(at) = index(identifier);
+
+    match SAMPLE_ASPECT_RATIOS.get(at) {
+      Some(&ratio) => ratio,
+      None => (0, 0),
+    }
   })
 }
 

@@ -28,6 +28,7 @@ pub use gesture::{
   SwipeThreshold, Travel, swipe, travel,
 };
 
+use console_core_state_machine::distinct::{self, Changed, Distinct};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -73,10 +74,7 @@ impl<T: Copy + PartialEq> Hover<T> {
   }
 
   pub fn observe(&mut self, target: Option<T>) -> Result<Option<RepaintHover>, Never> {
-    let Ok(next) = Self::handle(Self(self.0), target);
-    *self = next.state;
-
-    Ok(next.effect)
+    Self::apply_to(self, target)
   }
 }
 
@@ -97,9 +95,18 @@ impl<T: PartialEq> SingleEffectMachine for Hover<T> {
     state: Self,
     target: Option<T>,
   ) -> Result<SingleTransition<Self, RepaintHover>, Never> {
+    let Ok(next) = Distinct::handle(
+      Distinct::Current(state.0),
+      distinct::Request::Observe(target),
+    );
+    let current = match next.state {
+      Distinct::Current(value) => value,
+      Distinct::Unknown => None,
+    };
+
     Ok(SingleTransition {
-      effect: (state.0 != target).then_some(RepaintHover),
-      state: Self(target),
+      effect: next.effect.map(|Changed| RepaintHover),
+      state: Self(current),
     })
   }
 }

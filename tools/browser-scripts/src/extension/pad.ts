@@ -1,79 +1,86 @@
-import * as Match from "effect/Match";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { pipe } from "effect/Function";
-
-import { reject, rejectSome, when } from "../decision";
-import type { Answers, BrowserApi, MessageOf } from "./api";
+/** Arrows move between targets or spell labels. A chooses, B backs out and Y shows labels. */
+import { page, publish, PAD_INSTALLED } from "../host.ts";
+import { match } from "effect/Boolean";
+import { constant, constNull, constVoid, type FunctionN, untupled } from "effect/Function";
+import { type, when, exhaustive } from "effect/Match";
+import { isUnknown, isNullish, isNotNullish, isFunction, isObject } from "effect/Predicate";
+import { fromNullishOr, getOrThrowWith, liftPredicate, toArray } from "effect/Option";
+import { sort } from "effect/Array";
+import { ensure, perform, withInput } from "../decision.ts";
+import type { Answers, BrowserApi, MessageOf } from "./api.ts";
 
 type Way = "u" | "r" | "d" | "l";
 type HintMode = "take" | "new";
 type PageElement = HTMLElement & { readonly disabled?: boolean };
 
-interface PadLogic {
+type PadLogic = {
   readonly memory: WebAssembly.Memory;
-  hint_label(count: number, index: number): bigint;
-  geometry_buffer(count: number): number;
-  place_hints(width: number, height: number): void;
-  walk_toward(x: number, y: number, dx: number, dy: number, standing: number): number;
-}
+  readonly hint_label: FunctionN<[count: number, index: number], bigint>;
+  readonly geometry_buffer: FunctionN<[count: number], number>;
+  readonly place_hints: FunctionN<[width: number, height: number], void>;
+  readonly walk_toward: FunctionN<
+    [x: number, y: number, dx: number, dy: number, standing: number],
+    number
+  >;
+};
 
-interface Item {
+type Item = {
   readonly element: PageElement;
   readonly rect: DOMRect;
-}
+};
 
-interface Mark {
+type Mark = {
   readonly label: string;
   readonly node: HTMLElement;
   readonly wrote: HTMLElement;
-}
+};
 
-interface TargetMark extends Mark {
+type TargetMark = Mark & {
   readonly target: PageElement;
   readonly take?: never;
-  rect: DOMRect;
-}
+  readonly rect: DOMRect;
+};
 
-interface DeedMark extends Mark {
+type DeedMark = Mark & {
   readonly target?: never;
   readonly take: () => unknown;
-}
+};
 
-interface Hints {
+type Hints = {
   readonly mode: HintMode;
   readonly marks: readonly (TargetMark | DeedMark)[];
   readonly bar: HTMLElement;
   readonly wasm: PadLogic;
-  typed: string;
-}
+  readonly typed: string;
+};
 
-interface CardRow {
+type Purpose = "query" | "tab";
+type CardRow = {
+  readonly purpose: Purpose;
   readonly key: string;
   readonly says: string;
-  readonly aside?: string;
-  readonly now?: boolean;
-  readonly needs?: boolean;
-  readonly does: (text: string) => unknown;
-}
+  readonly aside: string;
+  readonly now: boolean;
+  readonly does: ({ text }: { text: string }) => unknown;
+};
 
-interface CardRequest {
+type CardRequest = {
   readonly title: string;
   readonly typing?: string;
   readonly note?: string;
   readonly standing?: string;
-  rows(): Promise<readonly CardRow[]>;
-}
+  readonly rows: () => Promise<readonly CardRow[]>;
+};
 
-interface Card {
+type Card = {
   readonly node: HTMLElement;
   readonly list: HTMLElement;
   readonly field: HTMLInputElement | null;
-  rows: { row: CardRow; node: HTMLElement }[];
-  at: number;
-}
+  readonly rows: { row: CardRow; node: HTMLElement }[];
+  readonly at: number;
+};
 
-interface PadState {
+type PadState = {
   host: HTMLDivElement | null;
   root: ShadowRoot | null;
   hints: Hints | null;
@@ -81,848 +88,1279 @@ interface PadState {
   card: Card | null;
   found: { readonly query: string; readonly many: number; at: number } | null;
   pointer: { readonly x: number; readonly y: number } | null;
-  noting: ReturnType<typeof setTimeout> | undefined;
+  noting?: number;
+};
+
+declare const browser: BrowserApi;
+const FIRST = 0;
+const NEXT = 1;
+const BEFORE = -1;
+const UP = "u";
+const DOWN = "d";
+const LEFT = "l";
+const RIGHT = "r";
+const WAYS: readonly Way[] = [UP, RIGHT, DOWN, LEFT];
+const ARROWS: Readonly<Partial<Record<string, Way>>> = {
+  ArrowDown: DOWN,
+  ArrowLeft: LEFT,
+  ArrowRight: RIGHT,
+  ArrowUp: UP,
+};
+const GLYPH: Readonly<Record<string, string>> = {
+  [DOWN]: "↓",
+  [LEFT]: "←",
+  [RIGHT]: "→",
+  [UP]: "↑",
+};
+const AXIS = {
+  [DOWN]: [FIRST, NEXT],
+  [LEFT]: [BEFORE, FIRST],
+  [RIGHT]: [NEXT, FIRST],
+  [UP]: [FIRST, BEFORE],
+} as const;
+const ROW_STEP = { [DOWN]: NEXT, [UP]: BEFORE } as const;
+const PRESSABLE = [
+  "a[href]",
+  "button",
+  "input:not([type=hidden])",
+  "select",
+  "textarea",
+  "summary",
+  "label[for]",
+  "video",
+  "audio",
+  "[role=button]",
+  "[role=link]",
+  "[role=tab]",
+  "[role=checkbox]",
+  "[role=radio]",
+  "[role=switch]",
+  "[role=menuitem]",
+  "[role=option]",
+  "[onclick]",
+  '[contenteditable=""]',
+  "[contenteditable=true]",
+  '[tabindex]:not([tabindex="-1"])',
+].join(",");
+const BLOCKED_INPUTS = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "file",
+  "range",
+  "color",
+]);
+
+let state: PadState = {
+  card: constNull(),
+  found: constNull(),
+  hints: constNull(),
+  host: constNull(),
+  pointer: constNull(),
+  root: constNull(),
+  standing: constNull(),
+};
+
+const CENTER = 2;
+const SIZE = 4;
+const STRIDE = 6;
+const TOLERANCE = 6;
+const TIMEOUT = 12_000;
+const NOTE_TIME = 4000;
+const POINTER_DISTANCE = 12;
+const SCROLL_X = 0.4;
+const SCROLL_Y = 0.6;
+const END = 1n;
+const RADIX = 4n;
+const TOUCH = 5;
+
+function update({ ...changes }: Partial<PadState>) {
+  state = { ...state, ...changes };
 }
 
-declare global {
-  interface Window {
-    __consolePad?: true;
+async function ask<Name extends keyof Answers>({
+  ...said
+}: { readonly say: Name } & MessageOf<Name>): Promise<Answers[Name] | null> {
+  try {
+    return await browser.runtime.sendMessage<Name>(said);
+  } catch {
+    return constNull();
   }
 }
 
-declare const browser: BrowserApi;
+function make<Tag extends keyof HTMLElementTagNameMap>({
+  kind,
+  style,
+  text = "",
+}: {
+  kind: Tag;
+  style: string;
+  text?: string;
+}) {
+  const node = document.createElement(kind);
 
-/* The pad, in a page.
- *
- * Everywhere else on this desktop the d-pad moves between things and A takes
- * the one it is standing on. A page was the exception: the stick pushed a
- * pointer at a link and A clicked wherever the pointer had got to, which is
- * the one place on the machine where getting somewhere was aiming rather than
- * choosing. This is that promise kept inside a page.
- *
- * Nothing here asks for a button of its own. The pad already sends a page four
- * things -- the arrows, Escape, a left click and a right click -- and every
- * word below is written in those four:
- *
- *   Y        the right click, which the guide calls "more options", and which
- *            here labels every single thing on the page that can be pressed
- *   D-pad    the arrows, which walk between those things, or type a label
- *   A        the left click, which takes what is being stood on rather than
- *            whatever the pointer happens to be over
- *   B        Escape, which puts a label away, then a card, then the highlight,
- *            and having nothing left to put away, goes back a page
- *
- * A label is written in arrows because arrows are what the d-pad sends. Vimium
- * writes them in letters and a letter costs the on-screen keyboard, which is
- * the slowest thing on this device and the whole reason this exists.
- *
- * The pointer is not taken away. It moves, the highlight goes, and where you
- * are is where your finger is -- the same answer the panels give a thumb.
- */
+  node.setAttribute("class", style);
+  node.append(text);
 
-const WAYS: readonly Way[] = ["u", "r", "d", "l"]
-const ARROWS: Readonly<Partial<Record<string, Way>>> = {
-  ArrowUp: "u", ArrowRight: "r", ArrowDown: "d", ArrowLeft: "l",
-}
-const GLYPH: Readonly<Record<string, string>> = { u: "↑", r: "→", d: "↓", l: "←" }
-const AXIS = { u: [0, -1], r: [1, 0], d: [0, 1], l: [-1, 0] } as const
-const ROW_STEP = { u: -1, d: 1 } as const
-const PRESSABLE = [
-  "a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary",
-  "label[for]", "video", "audio", "[role=button]", "[role=link]", "[role=tab]",
-  "[role=checkbox]", "[role=radio]", "[role=switch]", "[role=menuitem]", "[role=option]",
-  "[onclick]", '[contenteditable=""]', "[contenteditable=true]", '[tabindex]:not([tabindex="-1"])',
-].join(",")
-const BLOCKED_INPUTS = ["checkbox", "radio", "button", "submit", "reset", "file", "range", "color"]
-
-const state: PadState = {
-  host: null, root: null, hints: null, standing: null, card: null, found: null,
-  pointer: null, noting: undefined,
+  return node;
 }
 
-function ask<Name extends keyof Answers>(
-  said: { readonly say: Name } & MessageOf<Name>,
-): Promise<Answers[Name] | null> {
-  return Effect.runPromise(pipe(
-    Effect.tryPromise(() => browser.runtime.sendMessage<Name>(said)),
-    Effect.orElseSucceed(() => null),
-  ))
+function span({ style, text }: { style: string; text: string }) {
+  return make({ kind: "span", style, text });
 }
 
-function make<Tag extends keyof HTMLElementTagNameMap>(
-  kind: Tag, className: string, text?: string,
-): HTMLElementTagNameMap[Tag] {
-  const node = document.createElement(kind)
-  node.className = className
-  node.textContent = text ?? null
-  return node
+function div({ style, text }: { style: string; text?: string }) {
+  return make({ kind: "div", style, text });
 }
 
-function tap(glyph: string, about: string, does: () => unknown) {
-  const button = make("button", "tap", glyph)
-  button.title = about
-  button.setAttribute("aria-label", about)
-  button.addEventListener("click", (event) => {
-    event.stopPropagation()
-    does()
-  })
-  return button
+type Action = () => unknown;
+
+function clicked(this: { does: Action }, { event }: { event: Event }) {
+  event.stopPropagation();
+  this.does();
 }
 
-let loadingSheets: Promise<readonly string[]> | undefined
-
-function styles() {
-  loadingSheets ??= Effect.runPromise(pipe(
-    Effect.forEach(["palette.css", "pad.css"], (name) => Effect.tryPromise(async () => {
-      const response = await fetch(browser.runtime.getURL(name))
-      return response.text()
-    }), { concurrency: "unbounded" }),
-    Effect.tapError(() => Effect.sync(() => { loadingSheets = undefined })),
-  ))
-  return loadingSheets
+function onClick({ node, does }: { node: HTMLElement; does: Action }) {
+  node.addEventListener("click", withInput({ key: "event", run: clicked.bind({ does }) }));
 }
 
-function attached(root: ShadowRoot): ShadowRoot {
-  pipe(
-    Option.fromNullishOr(state.host),
-    rejectSome((host) => host.isConnected),
-    Option.map((host) => (document.body ?? document.documentElement).appendChild(host)),
-  )
-  return root
+function tap({ glyph, about, does }: { glyph: string; about: string; does: Action }) {
+  const node = make({ kind: "button", style: "tap", text: glyph });
+
+  node.setAttribute("title", about);
+  node.setAttribute("aria-label", about);
+  onClick({ does, node });
+
+  return node;
 }
 
-function mount(sheets: readonly string[]) {
-  const host = document.createElement("div")
-  host.id = "console-pad"
-  const root = host.attachShadow({ mode: "open" })
-  // Constructed stylesheets work in pages with a strict content security policy.
-  Effect.runSync(pipe(
-    Effect.try(() => {
-      root.adoptedStyleSheets = sheets.map((text) => {
-        const sheet = new CSSStyleSheet()
-        sheet.replaceSync(text)
-        return sheet
-      })
-    }),
-    Effect.orElseSucceed(() => {
-      for (const text of sheets) root.appendChild(make("style", "", text))
-    }),
-  ))
-  root.appendChild(make("div", "bars"))
-  state.host = host
-  state.root = root
-  return attached(root)
+async function resource({ name }: { name: string }) {
+  const response = await fetch(browser.runtime.getURL(name), {
+    signal: AbortSignal.timeout(TIMEOUT),
+  });
+
+  ensure({ condition: response.ok, message: `Cannot load ${name} (HTTP ${response.status})` });
+
+  return response;
 }
 
-async function surface(): Promise<ShadowRoot> {
-  return pipe(Option.fromNullishOr(state.root), Option.match({
-    onSome: attached,
-    onNone: async () => {
-      const sheets = await styles()
-      return pipe(Option.fromNullishOr(state.root), Option.match({
-        onSome: attached,
-        onNone: () => mount(sheets),
-      }))
-    },
-  }))
+async function styleSheet(name: string) {
+  const response = await resource({ name });
+
+  return response.text();
 }
 
-const bars = (root: ShadowRoot) => pipe(
-  Option.fromNullishOr(root.querySelector(".bars")),
-  Option.getOrThrow,
-)
+function constructed(text: string) {
+  const sheet = new CSSStyleSheet();
 
-let padLogic: Promise<PadLogic> | undefined
-
-function logic(): Promise<PadLogic> {
-  padLogic ??= Effect.runPromise(pipe(
-    Effect.tryPromise(() => fetch(browser.runtime.getURL("pad.wasm"))),
-    Effect.filterOrFail((response) => response.ok,
-      (response) => new Error("Cannot load pad.wasm: " + response.status)),
-    Effect.flatMap((response) => Effect.tryPromise(() => response.arrayBuffer())),
-    Effect.flatMap((bytes) => Effect.tryPromise(() => WebAssembly.instantiate(bytes))),
-    Effect.map(({ instance }) => instance.exports as unknown as PadLogic),
-    Effect.tapError(() => Effect.sync(() => { padLogic = undefined })),
-  ))
-  return padLogic
+  return sheet.replace(text);
 }
 
-function labels(wasm: PadLogic, count: number) {
-  return Array.from({ length: count }, (_, index) => {
-    let bits = wasm.hint_label(count, index)
-    let label = ""
-    while (bits > 1n) {
-      label = WAYS[Number(bits & 3n)] + label
-      bits >>= 2n
+let mounting: Promise<ShadowRoot> | null = constNull();
+
+async function mount() {
+  try {
+    const sheets = await Promise.all(["palette.css", "pad.css"].map(styleSheet));
+    const host = document.createElement("div");
+
+    host.setAttribute("id", "console-pad");
+    const root = host.attachShadow({ mode: "open" });
+
+    try {
+      const styles = await Promise.all(sheets.map(constructed));
+
+      root.adoptedStyleSheets.push(...styles);
+    } catch {
+      for (const text of sheets) {
+        root.append(make({ kind: "style", style: "", text }));
+      }
     }
-    return label
-  })
+
+    root.append(div({ style: "bars" }));
+    update({ host, root });
+
+    return root;
+  } catch (error) {
+    mounting = constNull();
+
+    throw error;
+  }
 }
 
-function drawn(label: string, typed: string) {
-  const node = make("span", "label")
-  Array.from(label).forEach((way, index) => {
-    const progress = pipe(when(index < typed.length), Option.match({
-      onSome: () => "said", onNone: () => "owed",
-    }))
-    node.appendChild(make("b", progress, GLYPH[way]))
-  })
-  return node
+async function surface() {
+  mounting ??= mount();
+  const root = await mounting;
+  const parent = document.querySelector("body") ?? document.documentElement;
+
+  perform({ condition: !root.host.isConnected, run: parent.append.bind(parent, root.host) });
+
+  return root;
 }
 
-function geometry(wasm: PadLogic, items: readonly { rect: DOMRect }[]) {
-  const address = wasm.geometry_buffer(items.length)
-  const fields = new Float64Array(wasm.memory.buffer, address, items.length * 6)
-  items.forEach(({ rect }, index) => {
-    fields.set([rect.left, rect.top, rect.width, rect.height], index * 6)
-  })
-  return fields
+function bars({ root }: { root: ShadowRoot }) {
+  return root.querySelector<HTMLElement>(".bars")!;
 }
 
-function settle(wasm: PadLogic, marks: readonly TargetMark[]) {
-  const fields = geometry(wasm, marks)
-  marks.forEach(({ node }, index) => {
-    const { width, height } = node.getBoundingClientRect()
-    fields.set([width, height], index * 6 + 4)
-  })
-  wasm.place_hints(innerWidth, innerHeight)
-  marks.forEach(({ node }, index) => {
-    node.style.left = fields[index * 6] + "px"
-    node.style.top = fields[index * 6 + 1] + "px"
-  })
+let loading: Promise<PadLogic> | null = constNull();
+
+function valid(candidate: unknown): candidate is PadLogic {
+  return (
+    isObject(candidate) &&
+    candidate.memory instanceof WebAssembly.Memory &&
+    isFunction(candidate.hint_label) &&
+    isFunction(candidate.geometry_buffer) &&
+    isFunction(candidate.place_hints) &&
+    isFunction(candidate.walk_toward)
+  );
 }
 
-const inViewport = (rect: DOMRect) =>
-  rect.width >= 4 && rect.height >= 4 && rect.bottom > 0 && rect.right > 0 &&
-  rect.top < innerHeight && rect.left < innerWidth
-
-const visibleStyle = (element: PageElement) => {
-  const style = getComputedStyle(element)
-  return style.visibility === "visible" && style.display !== "none" && Number(style.opacity) !== 0
+function invalidModule() {
+  return new Error("Missing pad navigation exports");
 }
 
-const seen = (element: PageElement | null) => pipe(
-  Option.fromNullishOr(element),
-  rejectSome((node) => !node.isConnected || !!node.disabled || node.getAttribute("aria-hidden") === "true"),
-  Option.flatMap((node) => pipe(
-    Option.liftPredicate(inViewport)(node.getBoundingClientRect()),
-    rejectSome<DOMRect>(() => !visibleStyle(node)),
-  )),
-)
+async function load() {
+  try {
+    const response = await resource({ name: "pad.wasm" });
+    const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
 
-function pressable(): Item[] {
-  const found = Array.from(document.querySelectorAll<PageElement>(PRESSABLE)).flatMap((element) => pipe(
-    seen(element),
-    rejectSome<DOMRect>(() => state.host?.contains(element) === true),
-    Option.map((rect) => ({ element, rect })),
-    Option.toArray,
-  ))
-  // Prefer the inner target when a larger target covers the same place.
-  return reject(found, ({ element, rect }) => found.some((other) =>
-    other.element !== element && element.contains(other.element) &&
-    Math.abs(other.rect.width - rect.width) < 6 && Math.abs(other.rect.height - rect.height) < 6
-  )).sort((one, two) => one.rect.top - two.rect.top || one.rect.left - two.rect.left)
+    return getOrThrowWith(liftPredicate(instance.exports, valid), invalidModule);
+  } catch (error) {
+    loading = constNull();
+
+    throw error;
+  }
 }
 
-const deeds = () => [
-  { says: "Look for something", does: () => raise(searching()) },
-  { says: "Find on this page", does: () => raise(searching("page")) },
-  { says: "The tabs", does: () => raise(tabbing()) },
-  { says: "The address bar", does: () => ask({ say: "address" }) },
-  { says: "The browser's menu", does: () => ask({ say: "menu" }) },
-  { says: "A new tab", does: () => ask({ say: "new" }) },
-  { says: "Close this tab", does: () => ask({ say: "close" }) },
-  { says: "The tab that was closed", does: () => ask({ say: "reopen" }) },
-  { says: "Load it again", does: () => location.reload() },
-  { says: "The top of the page", does: () => scrollTo({ top: 0, behavior: "auto" }) },
-]
+function logic() {
+  loading ??= load();
+
+  return loading;
+}
+
+function labelAt({ wasm, count, index }: { wasm: PadLogic; count: number; index: number }) {
+  let label = "";
+
+  for (let bits = wasm.hint_label(count, index); bits > END; bits /= RADIX) {
+    label = `${WAYS[Number(bits % RADIX)]}${label}`;
+  }
+
+  return label;
+}
+
+function drawn({ label, typed = "" }: { label: string; typed?: string }) {
+  const node = span({ style: "label", text: "" });
+
+  for (let index = FIRST; index < label.length; index += NEXT) {
+    const way = label[index];
+    const style = match(index < typed.length, {
+      onFalse: constant("owed"),
+      onTrue: constant("said"),
+    });
+
+    node.append(make({ kind: "b", style, text: GLYPH[way] }));
+  }
+
+  return node;
+}
+
+function geometry({ wasm, items }: { wasm: PadLogic; items: readonly { rect: DOMRect }[] }) {
+  const address = wasm.geometry_buffer(items.length);
+  const fields = new Float64Array(wasm.memory.buffer, address, items.length * STRIDE);
+
+  for (const [index, { rect }] of items.entries()) {
+    fields.set([rect.left, rect.top, rect.width, rect.height], index * STRIDE);
+  }
+
+  return fields;
+}
+
+function position({ node, left, top }: { node: HTMLElement; left: number; top: number }) {
+  node.style.setProperty("left", `${left}px`);
+  node.style.setProperty("top", `${top}px`);
+}
+
+function settle({ wasm, marks }: { wasm: PadLogic; marks: readonly TargetMark[] }) {
+  const fields = geometry({ items: marks, wasm });
+
+  for (const [index, { node }] of marks.entries()) {
+    const { width, height } = node.getBoundingClientRect();
+
+    fields.set([width, height], index * STRIDE + SIZE);
+  }
+
+  wasm.place_hints(innerWidth, innerHeight);
+
+  for (const [index, { node }] of marks.entries()) {
+    position({ left: fields[index * STRIDE], node, top: fields[index * STRIDE + NEXT] });
+  }
+}
+
+function bounds({ node }: { node: PageElement }) {
+  const rect = node.getBoundingClientRect();
+  const visible =
+    rect.width >= SIZE &&
+    rect.height >= SIZE &&
+    rect.bottom > FIRST &&
+    rect.right > FIRST &&
+    rect.top < innerHeight &&
+    rect.left < innerWidth;
+
+  return match(visible, { onFalse: constNull, onTrue: styled.bind(globalThis, { node, rect }) });
+}
+
+function styled({ node, rect }: { node: PageElement; rect: DOMRect }) {
+  const style = getComputedStyle(node);
+
+  return match(
+    style.visibility === "visible" && style.display !== "none" && Number(style.opacity) !== FIRST,
+    { onFalse: constNull, onTrue: constant(rect) },
+  );
+}
+
+function seen({ node }: { node: PageElement | null }) {
+  const enabled = Boolean(
+    node &&
+    node.isConnected &&
+    node.disabled !== true &&
+    node.getAttribute("aria-hidden") !== "true",
+  );
+
+  return match(enabled, { onFalse: constNull, onTrue: bounds.bind(globalThis, { node: node! }) });
+}
+
+function covers(this: Item, other: Item) {
+  const { element, rect } = this;
+
+  return (
+    other.element !== element &&
+    element.contains(other.element) &&
+    Math.abs(other.rect.width - rect.width) < TOLERANCE &&
+    Math.abs(other.rect.height - rect.height) < TOLERANCE
+  );
+}
+
+function inner(this: Item[], item: Item) {
+  return match(this.some(covers.bind(item)), { onFalse: constant([item]), onTrue: constant([]) });
+}
+
+const ORDER = [BEFORE, FIRST, NEXT] as const;
+
+function readingOrder({ [FIRST]: one, [NEXT]: two }: [Item, Item]) {
+  const distance = one.rect.top - two.rect.top || one.rect.left - two.rect.left;
+
+  return ORDER[Math.sign(distance) + NEXT];
+}
+
+function pressable() {
+  const found: Item[] = [];
+
+  for (const element of document.querySelectorAll<PageElement>(PRESSABLE)) {
+    const rect = seen({ node: element });
+
+    perform({
+      condition: Boolean(rect) && !(state.host && state.host.contains(element)),
+      run: found.push.bind(found, { element, rect: rect! }),
+    });
+  }
+
+  return sort(found.flatMap(inner.bind(found)), untupled(readingOrder));
+}
+
+type Deed = { says: string; does: Action };
+
+function searchCard() {
+  void raise(searching({}));
+}
+
+function pageCard() {
+  void raise(searching({ standing: "page" }));
+}
+
+function tabCard() {
+  void raise({ note: "The one you are on is in mint.", rows: tabRows, title: "The tabs" });
+}
+
+function topOfPage() {
+  globalThis.scrollTo({ behavior: "auto", top: FIRST });
+}
+
+function deeds(): Deed[] {
+  return [
+    { does: searchCard, says: "Look for something" },
+    { does: pageCard, says: "Find on this page" },
+    { does: tabCard, says: "The tabs" },
+    { does: ask.bind(globalThis, { say: "address" }), says: "The address bar" },
+    { does: ask.bind(globalThis, { say: "menu" }), says: "The browser's menu" },
+    { does: ask.bind(globalThis, { say: "new" }), says: "A new tab" },
+    { does: ask.bind(globalThis, { say: "close" }), says: "Close this tab" },
+    { does: ask.bind(globalThis, { say: "reopen" }), says: "The tab that was closed" },
+    { does: location.reload.bind(location), says: "Load it again" },
+    {
+      does: topOfPage,
+      says: "The top of the page",
+    },
+  ];
+}
 
 const hintCopy = {
-  take: { instruction: "Press what is written on it", dismiss: "Press Y for a new tab. Press B to put them away." },
-  new: { instruction: "Open in a new tab", dismiss: "Y or B puts them away" },
-}
-const targetMark = (mark: TargetMark | DeedMark): mark is TargetMark => mark.target !== undefined
-const targets = (hint: Hints) => hint.marks.flatMap((mark) => targetMark(mark) ? [mark] : [])
+  new: { dismiss: "Y or B puts them away", instruction: "Open in a new tab" },
+  take: {
+    dismiss: "Press Y for a new tab. Press B to put them away.",
+    instruction: "Press what is written on it",
+  },
+};
 
-async function hints(mode: HintMode) {
-  const [root, wasm] = await Promise.all([surface(), logic()])
-  away()
-  const items = Match.value(mode).pipe(
-    Match.when("new", () => reject(pressable(), ({ element }) => element.closest("a[href]") === null)),
-    Match.when("take", pressable),
-    Match.exhaustive,
-  )
-  const actions = Match.value(mode).pipe(
-    Match.when("new", () => []),
-    Match.when("take", deeds),
-    Match.exhaustive,
-  )
-  const named = labels(wasm, actions.length + items.length)
-  const copy = hintCopy[mode]
-  const bar = make("div", "bar")
-  bar.classList.toggle("new", mode === "new")
-  bar.appendChild(make("span", "saying", copy.instruction))
-  const actionMarks = actions.map(({ says, does }, index): DeedMark => {
-    const label = named[index]
-    const node = make("span", "deed")
-    const wrote = drawn(label, "")
-    node.append(wrote, make("span", "says", says))
-    node.addEventListener("click", (event) => {
-      event.stopPropagation()
-      away()
-      does()
-    })
-    bar.appendChild(node)
-    return { label, node, wrote, take: does }
-  })
-  bar.append(make("span", "quiet", copy.dismiss), tap("×", "put the labels away", away))
-  bars(root).appendChild(bar)
-  const itemMarks = items.map(({ element, rect }, index): TargetMark => {
-    const label = named[index + actions.length]
-    const node = drawn(label, "")
-    node.classList.add("hint")
-    node.classList.toggle("new", mode === "new")
-    root.appendChild(node)
-    return { label, node, wrote: node, target: element, rect }
-  })
-  settle(wasm, itemMarks)
-  state.hints = { mode, marks: [...actionMarks, ...itemMarks], typed: "", bar, wasm }
-  unstand()
+type AnyMark = TargetMark | DeedMark;
+
+function targetMark(mark: AnyMark): mark is TargetMark {
+  return isNotNullish(mark.target);
+}
+
+function targets(mark: AnyMark) {
+  return toArray(liftPredicate(mark, targetMark));
+}
+
+function links(item: Item) {
+  return match(Boolean(item.element.closest("a[href]")), {
+    onFalse: constant([]),
+    onTrue: constant([item]),
+  });
+}
+
+function linkItems() {
+  return pressable().flatMap(links);
+}
+
+function execute({ does }: Deed) {
+  away();
+  does();
+}
+
+function actionMark({
+  bar,
+  label,
+  deed,
+}: {
+  bar: HTMLElement;
+  label: string;
+  deed: Deed;
+}): DeedMark {
+  const node = span({ style: "deed", text: "" });
+  const wrote = drawn({ label });
+
+  node.append(wrote, span({ style: "says", text: deed.says }));
+  onClick({ does: execute.bind(globalThis, deed), node });
+  bar.append(node);
+
+  return { label, node, take: deed.does, wrote };
+}
+
+async function hints({ mode }: { mode: HintMode }) {
+  const [root, wasm] = await Promise.all([surface(), logic()]);
+
+  away();
+  const items = match(mode === "new", { onFalse: pressable, onTrue: linkItems });
+  const actions = match(mode === "take", { onFalse: constant([]), onTrue: deeds });
+  const count = items.length + actions.length;
+  const copy = hintCopy[mode];
+  const bar = div({ style: "bar" });
+
+  bar.classList.toggle("new", mode === "new");
+  bar.append(span({ style: "saying", text: copy.instruction }));
+  const commands: DeedMark[] = [];
+
+  for (const [index, deed] of actions.entries()) {
+    const label = labelAt({ count, index, wasm });
+
+    commands.push(actionMark({ bar, deed, label }));
+  }
+
+  bar.append(
+    span({ style: "quiet", text: copy.dismiss }),
+    tap({ about: "put the labels away", does: away, glyph: "×" }),
+  );
+  bars({ root }).append(bar);
+  const marks: TargetMark[] = [];
+
+  for (const [index, { element, rect }] of items.entries()) {
+    const label = labelAt({ count, index: index + actions.length, wasm });
+    const node = drawn({ label });
+
+    node.classList.add("hint");
+    node.classList.toggle("new", mode === "new");
+    root.append(node);
+    marks.push({ label, node, rect, target: element, wrote: node });
+  }
+
+  settle({ marks, wasm });
+  update({ hints: { bar, marks: [...commands, ...marks], mode, typed: "", wasm } });
+  unstand();
 }
 
 function away() {
-  const previous = state.hints
-  state.hints = null
-  for (const hint of Option.toArray(Option.fromNullishOr(previous))) {
-    targets(hint).forEach(({ node }) => node.remove())
-    hint.bar.remove()
+  for (const hint of toArray(fromNullishOr(state.hints))) {
+    for (const { node } of hint.marks.flatMap(targets)) {
+      node.remove();
+    }
+
+    hint.bar.remove();
+  }
+
+  update({ hints: constNull() });
+}
+
+function toggleHints() {
+  const { hints: active } = state;
+
+  match(Boolean(active && active.mode === "new"), { onFalse: showHints, onTrue: away });
+}
+
+function showHints() {
+  const mode = match(Boolean(state.hints), {
+    onFalse: constant<HintMode>("take"),
+    onTrue: constant<HintMode>("new"),
+  });
+
+  void hints({ mode });
+}
+
+function chooseMark({ mark, mode }: { mark: AnyMark; mode: HintMode }) {
+  away();
+  match(targetMark(mark), {
+    onFalse: mark.take ?? constVoid,
+    onTrue: take.bind(globalThis, { element: mark.target!, mode }),
+  });
+}
+
+function sameLabel(this: { typed: string }, { label }: Mark) {
+  return label === this.typed;
+}
+
+function starts(this: { proposed: string }, { label }: Mark) {
+  return label.startsWith(this.proposed);
+}
+
+function redraw({ wrote, label, typed }: { wrote: HTMLElement; label: string; typed: string }) {
+  wrote.replaceChildren(...drawn({ label, typed }).childNodes);
+}
+
+function narrow({ hint, typed }: { hint: Hints; typed: string }) {
+  update({ hints: { ...hint, typed } });
+
+  for (const { label, node, wrote } of hint.marks) {
+    const shown = label.startsWith(typed);
+
+    node.classList.toggle("gone", !shown);
+    perform({ condition: shown, run: redraw.bind(globalThis, { label, typed, wrote }) });
   }
 }
 
-function again() {
-  Match.value(state.hints?.mode).pipe(
-    Match.when("take", () => { void hints("new") }),
-    Match.when("new", away),
-    Match.orElse(() => undefined),
-  )
+function typeLabel({ hint, way }: { hint: Hints; way: Way }) {
+  const proposed = `${hint.typed}${way}`;
+  const typed = match(hint.marks.some(starts.bind({ proposed })), {
+    onFalse: constant(""),
+    onTrue: constant(proposed),
+  });
+  const mark = hint.marks.find(sameLabel.bind({ typed }));
+
+  match(Boolean(mark), {
+    onFalse: narrow.bind(globalThis, { hint, typed }),
+    onTrue: chooseMark.bind(globalThis, { mark: mark!, mode: hint.mode }),
+  });
 }
 
-function typed(hint: Hints, way: Way) {
-  const proposed = hint.typed + way
-  const matching = reject(hint.marks, (mark) => !mark.label.startsWith(proposed))
-  hint.typed = pipe(when(matching.length > 0), Option.match({
-    onSome: () => proposed, onNone: () => "",
-  }))
-  pipe(
-    Option.fromNullishOr(matching.find((mark) => mark.label === hint.typed)),
-    Option.match({
-      onSome: (mark) => {
-        away()
-        Match.value(mark).pipe(
-          Match.when(targetMark, (target) => take(target.target, hint.mode)),
-          Match.orElse((deed) => { deed.take() }),
-        )
-      },
-      onNone: () => hint.marks.forEach(({ label, node, wrote }) => {
-        const shown = label.startsWith(hint.typed)
-        node.classList.toggle("gone", !shown)
-        for (const content of Option.toArray(Option.map(when(shown), () => wrote))) {
-          content.replaceChildren(...drawn(label, hint.typed).childNodes)
-        }
-      }),
-    }),
-  )
+function placeBox({ node, rect }: { node: HTMLElement; rect: DOMRect }) {
+  position({ left: rect.left, node, top: rect.top });
+  node.style.setProperty("width", `${rect.width}px`);
+  node.style.setProperty("height", `${rect.height}px`);
 }
 
-const boxAt = (root: ShadowRoot) => pipe(
-  Option.fromNullishOr(root.querySelector<HTMLElement>(".standing")),
-  Option.getOrElse(() => root.appendChild(make("div", "standing"))),
-)
-
-function placeBox(box: HTMLElement, rect: DOMRect) {
-  box.style.left = rect.left + "px"
-  box.style.top = rect.top + "px"
-  box.style.width = rect.width + "px"
-  box.style.height = rect.height + "px"
+function current({ element }: Item) {
+  return element === state.standing;
 }
 
-async function walk(way: Way) {
-  const [root, wasm] = await Promise.all([surface(), logic()])
-  const from = seen(state.standing)
-  const items = pressable()
-  pipe(
-    from,
-    Option.match({
-      onSome: (rect) => toward(wasm, rect, items, way),
-      onNone: () => { unstand(); return items[0]?.element },
-    }),
-    Option.fromNullishOr,
-    Option.match({
-      onSome: (element) => {
-        state.standing = element
-        element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" })
-        placeBox(boxAt(root), element.getBoundingClientRect())
-        state.pointer = null
-      },
-      onNone: () => {
-        const [x, y] = AXIS[way]
-        scrollBy({ left: x * innerWidth * 0.4, top: y * innerHeight * 0.6, behavior: "auto" })
-      },
-    }),
-  )
+type Movement = { way: Way; wasm: PadLogic; items: Item[]; from: DOMRect };
+
+function toward({ way, wasm, items, from }: Movement) {
+  const [dx, dy] = AXIS[way];
+
+  geometry({ items, wasm });
+  const index = items.findIndex(current);
+  const next = wasm.walk_toward(
+    from.left + from.width / CENTER,
+    from.top + from.height / CENTER,
+    dx,
+    dy,
+    index,
+  );
+
+  return items[next];
 }
 
-function toward(wasm: PadLogic, from: DOMRect, items: readonly Item[], way: Way) {
-  const [dx, dy] = AXIS[way]
-  geometry(wasm, items)
-  const current = items.findIndex(({ element }) => element === state.standing)
-  const next = wasm.walk_toward(from.left + from.width / 2, from.top + from.height / 2, dx, dy, current)
-  return items[next]?.element
+function initial({ items }: { items: Item[] }) {
+  unstand();
+
+  return items[FIRST];
+}
+
+function stand({ root, item }: { root: ShadowRoot; item: Item }) {
+  const { element } = item;
+
+  update({ pointer: constNull(), standing: element });
+  element.scrollIntoView({ behavior: "auto", block: "nearest", inline: "nearest" });
+  const node =
+    root.querySelector<HTMLElement>(".standing") ?? appendBar({ parent: root, style: "standing" });
+
+  placeBox({ node, rect: element.getBoundingClientRect() });
+}
+
+function scroll({ way }: { way: Way }) {
+  const [horizontal, vertical] = AXIS[way];
+
+  globalThis.scrollBy({
+    behavior: "auto",
+    left: horizontal * innerWidth * SCROLL_X,
+    top: vertical * innerHeight * SCROLL_Y,
+  });
+}
+
+async function walk({ way }: { way: Way }) {
+  const [root, wasm] = await Promise.all([surface(), logic()]);
+  const from = seen({ node: state.standing });
+  const items = pressable();
+  const item = match(Boolean(from), {
+    onFalse: initial.bind(globalThis, { items }),
+    onTrue: toward.bind(globalThis, { from: from!, items, wasm, way }),
+  });
+
+  match(Boolean(item), {
+    onFalse: scroll.bind(globalThis, { way }),
+    onTrue: stand.bind(globalThis, { item, root }),
+  });
+}
+
+function removeAll({ selector }: { selector: string }) {
+  for (const root of toArray(fromNullishOr(state.root))) {
+    for (const node of root.querySelectorAll(selector)) {
+      node.remove();
+    }
+  }
 }
 
 function unstand() {
-  state.standing = null
-  state.root?.querySelectorAll(".standing").forEach((box) => box.remove())
+  update({ standing: constNull() });
+  removeAll({ selector: ".standing" });
 }
 
-const editable = (node: Element | null): boolean =>
-  node instanceof HTMLElement && (node.isContentEditable || node instanceof HTMLTextAreaElement ||
-    (node instanceof HTMLInputElement && !BLOCKED_INPUTS.includes(node.type)))
-
-const steered = (node: Element | null) => editable(node) || node instanceof HTMLSelectElement ||
-  (node instanceof HTMLInputElement && node.type === "range")
-
-const owns = (node: Element | null): node is HTMLElement =>
-  node instanceof HTMLElement && (steered(node) || node instanceof HTMLVideoElement)
-
-function take(element: PageElement, mode: HintMode) {
-  const link = pipe(
-    Option.fromNullishOr(element.closest<HTMLAnchorElement>("a[href]")?.href),
-    rejectSome((url) => mode !== "new" || url.length === 0),
-  )
-  pipe(link, Option.match({
-    onSome: (url) => {
-      void ask({ say: "open", url }).then((outcome) => {
-        if (outcome?.state === "completed") {
-          note("It is in a new tab, behind this one")
-        } else {
-          note("The link could not be opened")
-        }
-      })
-    },
-    onNone: () => Match.value(element.localName).pipe(
-      Match.when(() => editable(element), () => {
-        element.focus({ preventScroll: true })
-        void ask({ say: "keyboard" })
-        void note("Type. X puts the keyboard away, B leaves the field")
-      }),
-      Match.when(() => steered(element), () => {
-        element.focus({ preventScroll: true })
-        void note("The d-pad changes it, B when you are done")
-      }),
-      Match.orElse(() => {
-        element.focus?.({ preventScroll: true })
-        element.click?.()
-      }),
-    ),
-  }))
+function editable(node: Element | null): node is HTMLElement {
+  return (
+    node instanceof HTMLElement &&
+    (node.isContentEditable ||
+      node instanceof HTMLTextAreaElement ||
+      (node instanceof HTMLInputElement && !BLOCKED_INPUTS.has(node.type)))
+  );
 }
 
-async function raise(asked: CardRequest) {
-  const root = await surface()
-  away()
-  shut()
-  const node = make("div", "card")
-  const top = make("div", "top")
-  const out = make("button", "shut", "×")
-  out.addEventListener("click", (event) => {
-    event.stopPropagation()
-    shut()
-  })
-  top.append(make("span", "title", asked.title), out)
-  node.appendChild(top)
-  const field = pipe(
-    Option.fromNullishOr(asked.typing),
-    Option.map((placeholder) => {
-      const input = make("input", "field")
-      input.type = "text"
-      input.placeholder = placeholder
-      node.appendChild(input)
-      void ask({ say: "keyboard" })
-      return input
-    }),
-    Option.getOrNull,
-  )
-  const list = make("div", "rows")
-  node.appendChild(list)
-  for (const text of Option.toArray(Option.fromNullishOr(asked.note))) {
-    node.appendChild(make("div", "quiet", text))
+function steered(node: Element | null): node is HTMLElement {
+  return (
+    editable(node) ||
+    node instanceof HTMLSelectElement ||
+    (node instanceof HTMLInputElement && node.type === "range")
+  );
+}
+
+function owns(node: Element | null): node is HTMLElement {
+  return steered(node) || node instanceof HTMLVideoElement;
+}
+
+async function openLink({ url }: { url: string }) {
+  const result = await ask({ say: "open", url });
+  const text = match(Boolean(result && result.state === "completed"), {
+    onFalse: constant("The link could not be opened"),
+    onTrue: constant("It is in a new tab, behind this one"),
+  });
+
+  await note({ text });
+}
+
+function typeHere() {
+  void ask({ say: "keyboard" });
+  void note({ text: "Type. X puts the keyboard away, B leaves the field" });
+}
+
+function steer() {
+  void note({ text: "The d-pad changes it, B when you are done" });
+}
+
+function focusable(node: unknown): node is HTMLElement {
+  return isObject(node) && isFunction(node.focus);
+}
+
+function clickable(node: unknown): node is HTMLElement {
+  return isObject(node) && isFunction(node.click);
+}
+
+function activate({ element }: { element: PageElement }) {
+  perform({ condition: focusable(element), run: focus.bind(globalThis, { element }) });
+  match(steered(element), {
+    onFalse: press.bind(globalThis, { element }),
+    onTrue: controls.bind(globalThis, { element }),
+  });
+}
+
+function controls({ element }: { element: PageElement }) {
+  match(editable(element), { onFalse: steer, onTrue: typeHere });
+}
+
+function focus({ element }: { element: HTMLElement }) {
+  element.focus({ preventScroll: true });
+}
+
+function clickElement({ element }: { element: HTMLElement }) {
+  element.click();
+}
+
+function press({ element }: { element: HTMLElement }) {
+  perform({ condition: clickable(element), run: clickElement.bind(globalThis, { element }) });
+}
+
+function take({ element, mode }: { element: PageElement; mode: HintMode }) {
+  const link = element.closest<HTMLAnchorElement>("a[href]");
+  const url = (link && link.href) ?? "";
+
+  void match(mode === "new" && Boolean(url), {
+    onFalse: activate.bind(globalThis, { element }),
+    onTrue: openLink.bind(globalThis, { url }),
+  });
+}
+
+function addField({ node, placeholder }: { node: HTMLElement; placeholder: string }) {
+  const field = make({ kind: "input", style: "field" });
+
+  field.setAttribute("type", "text");
+  field.setAttribute("placeholder", placeholder);
+  node.append(field);
+  void ask({ say: "keyboard" });
+
+  return field;
+}
+
+async function raise({ title, typing, note: help, standing, rows }: CardRequest) {
+  const root = await surface();
+
+  away();
+  shut();
+  const node = div({ style: "card" });
+  const heading = div({ style: "top" });
+  const out = make({ kind: "button", style: "shut", text: "×" });
+
+  onClick({ does: shut, node: out });
+  heading.append(span({ style: "title", text: title }), out);
+  node.append(heading);
+  const field = match(isNotNullish(typing), {
+    onFalse: constNull,
+    onTrue: addField.bind(globalThis, { node, placeholder: typing! }),
+  });
+  const list = div({ style: "rows" });
+
+  node.append(list);
+
+  for (const text of toArray(fromNullishOr(help))) {
+    node.append(div({ style: "quiet", text }));
   }
-  root.appendChild(node)
-  const card: Card = { node, list, field, rows: [], at: 0 }
-  state.card = card
-  const choices = await asked.rows()
-  for (const current of Option.toArray(Option.map(when(state.card === card), () => card))) {
-    rows(current, choices)
-    field?.focus({ preventScroll: true })
-    current.at = Math.max(0, choices.findIndex((choice) => choice.key === asked.standing))
-    mark(current)
+
+  root.append(node);
+  const card: Card = { at: FIRST, field, list, node, rows: [] };
+
+  update({ card });
+  const choices = await rows();
+
+  perform({
+    condition: state.card === card,
+    run: fill.bind(globalThis, { card, choices, standing }),
+  });
+}
+
+function rowClick({ at }: { at: number }) {
+  for (const card of toArray(fromNullishOr(state.card))) {
+    const selected = { ...card, at };
+
+    update({ card: selected });
+    chose(selected);
   }
 }
 
-function rows(card: Card, choices: readonly CardRow[]) {
-  card.rows = choices.map((row, index) => {
-    const node = make("div", "row")
-    const label = pipe(when(row.now === true), Option.match({
-      onSome: () => "now",
-      onNone: () => "says",
-    }))
-    node.appendChild(make("span", label, row.says))
-    for (const aside of Option.toArray(pipe(Option.fromNullishOr(row.aside), rejectSome((text) => text.length === 0)))) {
-      node.appendChild(make("span", "aside", aside))
-    }
-    node.addEventListener("click", (event) => {
-      event.stopPropagation()
-      card.at = index
-      chose(card)
-    })
-    return { row, node }
-  })
-  card.list.replaceChildren(...card.rows.map(({ node }) => node))
+function rowNode({ row, index }: { row: CardRow; index: number }) {
+  const node = div({ style: "row" });
+  const style = match(row.now, { onFalse: constant("says"), onTrue: constant("now") });
+
+  node.append(span({ style, text: row.says }));
+  perform({
+    condition: Boolean(row.aside),
+    run: node.append.bind(node, span({ style: "aside", text: row.aside })),
+  });
+  onClick({ does: rowClick.bind(globalThis, { at: index }), node });
+
+  return node;
 }
 
-function mark(card: Card) {
-  card.rows.forEach(({ node }, index) => node.classList.toggle("on", index === card.at))
-  card.rows[card.at]?.node.scrollIntoView({ block: "nearest", behavior: "auto" })
+function fill({
+  card,
+  choices,
+  standing,
+}: {
+  card: Card;
+  choices: readonly CardRow[];
+  standing?: string;
+}) {
+  const rows: Card["rows"] = [];
+  let at = FIRST;
+
+  for (const [index, row] of choices.entries()) {
+    const node = rowNode({ index, row });
+
+    card.list.append(node);
+    rows.push({ node, row });
+    at = match(row.key === standing, { onFalse: constant(at), onTrue: constant(index) });
+  }
+
+  for (const field of toArray(fromNullishOr(card.field))) {
+    focus({ element: field });
+  }
+
+  markCard({ ...card, at, rows });
 }
 
-function step(card: Card, by: number) {
-  const count = card.rows.length
-  for (const total of Option.toArray(Option.map(when(count > 0), () => count))) {
-    card.at = (card.at + by + total) % total
-    mark(card)
+function markCard({ ...card }: Card) {
+  update({ card });
+
+  for (const [index, { node }] of card.rows.entries()) {
+    node.classList.toggle("on", index === card.at);
+  }
+
+  for (const { node } of toArray(fromNullishOr(card.rows[card.at]))) {
+    node.scrollIntoView({ behavior: "auto", block: "nearest" });
   }
 }
 
-function chose(card: Card) {
-  const said = card.field?.value.trim() ?? ""
-  for (const { row } of Option.toArray(Option.fromNullishOr(card.rows[card.at]))) {
-    Match.value({ row, said }).pipe(
-      Match.when(({ row, said }) => row.needs === true && said === "", () => {
-        void note("Type what you are looking for first")
-      }),
-      Match.orElse(() => { row.does(said) }),
-    )
+function step({ card, by }: { card: Card; by: number }) {
+  const count = card.rows.length;
+  const at = (card.at + by + count) % Math.max(NEXT, count);
+
+  perform({ condition: count > FIRST, run: markCard.bind(globalThis, { ...card, at }) });
+}
+
+function missing() {
+  void note({ text: "Type what you are looking for first" });
+}
+
+function chose({ rows, at, field }: Card) {
+  const text = (field && field.value.trim()) ?? "";
+
+  for (const { row } of toArray(fromNullishOr(rows[at]))) {
+    match(row.purpose === "query" && !text, {
+      onFalse: row.does.bind(row, { text }),
+      onTrue: missing,
+    });
   }
 }
 
 function shut() {
-  state.card?.node.remove()
-  state.card = null
+  for (const { node } of toArray(fromNullishOr(state.card))) {
+    node.remove();
+  }
+
+  update({ card: constNull() });
 }
 
-function searching(standing?: string): CardRequest {
+function searching({ standing }: { standing?: string }): CardRequest {
   return {
+    note: "Type, then take the row you want. X puts the keyboard away.",
+    rows: searchRows,
+    standing,
     title: "Look for something",
     typing: "What are you after?",
-    note: "Type, then take the row you want. X puts the keyboard away.",
-    standing,
-    rows: async () => {
-      const engines = await ask({ say: "engines" }) ?? []
-      const choices: CardRow[] = engines.map((engine) => ({
-        key: engine.name,
-        says: engine.name,
-        aside: pipe(when(engine.here), Option.map(() => "the usual one"), Option.getOrUndefined),
-        now: engine.here,
-        needs: true,
-        does: (query) => {
-          shut()
-          void ask({ say: "ask", query, engine: engine.name })
-        },
-      }))
-      const local = pipe(
-        Option.liftPredicate((host: string) => host.length > 0)(location.host),
-        Option.map((host): CardRow => ({
-          key: "site",
-          says: "On " + host,
-          needs: true,
-          does: (query) => {
-            shut()
-            void ask({ say: "ask", query: "site:" + host + " " + query })
-          },
-        })),
-        Option.toArray,
-      )
-      return [...choices, ...local, {
-        key: "page",
-        says: "On this page",
-        needs: true,
-        does: (query) => {
-          shut()
-          void find(query)
-        },
-      }]
-    },
-  }
+  };
 }
 
-function tabbing(): CardRequest {
+type Query = { text: string };
+
+function searchEngine(this: { name: string }, { text }: Query) {
+  shut();
+  void ask({ engine: this.name, query: text, say: "ask" });
+}
+
+function searchSite(this: { host: string }, { text }: Query) {
+  shut();
+  void ask({ query: `site:${this.host} ${text}`, say: "ask" });
+}
+
+function searchPage({ text }: Query) {
+  shut();
+  void find({ query: text });
+}
+
+function engineRow({ name, here }: { name: string; here: boolean }): CardRow {
+  const aside = match(here, { onFalse: constant(""), onTrue: constant("the usual one") });
+
   return {
-    title: "The tabs",
-    note: "The one you are on is in mint.",
-    rows: async () => (await ask({ say: "tabs" }) ?? []).map((tab) => ({
-      key: String(tab.id),
-      says: tab.title || tab.host || "a tab",
-      aside: tab.host,
-      now: tab.here,
-      does: () => {
-        shut()
-        void ask({ say: "go", id: tab.id })
-      },
-    })),
+    aside,
+    does: searchEngine.bind({ name }),
+    key: name,
+    now: here,
+    purpose: "query",
+    says: name,
+  };
+}
+
+async function searchRows() {
+  const engines = (await ask({ say: "engines" })) ?? [];
+  const rows = engines.map(engineRow);
+  const { host } = location;
+  const site: CardRow = {
+    aside: "",
+    does: searchSite.bind({ host }),
+    key: "site",
+    now: false,
+    purpose: "query",
+    says: `On ${host}`,
+  };
+
+  perform({ condition: Boolean(host), run: rows.push.bind(rows, site) });
+  rows.push({
+    aside: "",
+    does: searchPage,
+    key: "page",
+    now: false,
+    purpose: "query",
+    says: "On this page",
+  });
+
+  return rows;
+}
+
+function go({ id }: { id: number }) {
+  shut();
+  void ask({ id, say: "go" });
+}
+
+async function tabRows() {
+  const tabs = (await ask({ say: "tabs" })) ?? [];
+  const rows: CardRow[] = [];
+
+  for (const { id, title, host, here } of tabs) {
+    rows.push({
+      aside: host,
+      does: go.bind(globalThis, { id }),
+      key: String(id),
+      now: here,
+      purpose: "tab",
+      says: title || host || "a tab",
+    });
+  }
+
+  return rows;
+}
+
+type Found = NonNullable<PadState["found"]>;
+
+async function find({ query }: { query: string }) {
+  const answer = await ask({ query, say: "find" });
+  const many = (answer && answer.many) ?? FIRST;
+
+  await match(many > FIRST, {
+    onFalse: note.bind(globalThis, { text: `Nothing on this page says ${query}` }),
+    onTrue: show.bind(globalThis, { at: FIRST, many, query }),
+  });
+}
+
+async function show({ ...found }: Found) {
+  update({ found });
+  await ask({ at: found.at, say: "show" });
+  await saying();
+}
+
+function nextMatch({ by }: { by: number }) {
+  for (const found of toArray(fromNullishOr(state.found))) {
+    const at = (found.at + by + found.many) % found.many;
+
+    void show({ ...found, at });
   }
 }
 
-async function find(query: string) {
-  const answer = await ask({ say: "find", query })
-  await Match.value(answer?.many ?? 0).pipe(
-    Match.when((many) => many > 0, async (many) => {
-      state.found = { query, many, at: 0 }
-      await ask({ say: "show", at: 0 })
-      await saying()
-    }),
-    Match.orElse(() => note("Nothing on this page says " + query)),
-  )
+type Bar = "finding" | "noting";
+
+function appendBar({ parent, style }: { parent: ShadowRoot | HTMLElement; style: string }) {
+  const node = div({ style });
+
+  parent.append(node);
+
+  return node;
 }
 
-async function next(found: NonNullable<PadState["found"]>, by: number) {
-  found.at = (found.at + by + found.many) % found.many
-  await ask({ say: "show", at: found.at })
-  await saying()
+function byName({ root, name }: { root: ShadowRoot; name: Bar }) {
+  return (
+    root.querySelector(`.${name}`) ?? appendBar({ parent: bars({ root }), style: `bar ${name}` })
+  );
 }
-
-const byName = (root: ShadowRoot, name: "finding" | "noting") => pipe(
-  Option.fromNullishOr(root.querySelector("." + name)),
-  Option.getOrElse(() => bars(root).appendChild(make("div", "bar " + name))),
-)
 
 async function saying() {
-  const root = await surface()
-  for (const found of Option.toArray(Option.fromNullishOr(state.found))) {
-    byName(root, "finding").replaceChildren(
-      make("span", "saying", (found.at + 1) + " of " + found.many),
-      make("span", "says", found.query),
-      tap("↑", "the match before this one", () => next(found, -1)),
-      tap("↓", "the next match", () => next(found, 1)),
-      make("span", "quiet", "Press ↑ or ↓ to move. Press B when you are done."),
-      tap("×", "done looking", unfind),
-    )
+  const root = await surface();
+
+  for (const found of toArray(fromNullishOr(state.found))) {
+    const bar = byName({ name: "finding", root });
+
+    bar.replaceChildren(
+      span({ style: "saying", text: `${found.at + NEXT} of ${found.many}` }),
+      span({ style: "says", text: found.query }),
+      tap({
+        about: "the match before this one",
+        does: nextMatch.bind(globalThis, { by: BEFORE }),
+        glyph: "↑",
+      }),
+      tap({ about: "the next match", does: nextMatch.bind(globalThis, { by: NEXT }), glyph: "↓" }),
+      span({ style: "quiet", text: "Press ↑ or ↓ to move. Press B when you are done." }),
+      tap({ about: "done looking", does: unfind, glyph: "×" }),
+    );
   }
 }
 
 function unfind() {
-  state.found = null
-  void ask({ say: "unfind" })
-  state.root?.querySelectorAll(".finding").forEach((bar) => bar.remove())
+  update({ found: constNull() });
+  void ask({ say: "unfind" });
+  removeAll({ selector: ".finding" });
 }
 
-async function note(said: string) {
-  const root = await surface()
-  const bar = byName(root, "noting")
-  bar.replaceChildren(make("span", "saying", said))
-  clearTimeout(state.noting)
-  state.noting = setTimeout(() => bar.remove(), 4000)
+async function note({ text }: Query) {
+  const root = await surface();
+  const bar = byName({ name: "noting", root });
+
+  bar.replaceChildren(span({ style: "saying", text }));
+  globalThis.clearTimeout(state.noting);
+  update({ noting: globalThis.setTimeout(bar.remove.bind(bar), NOTE_TIME) });
 }
 
-type Foreground =
-  | { readonly kind: "hints"; readonly hint: Hints }
-  | { readonly kind: "card"; readonly card: Card }
-  | { readonly kind: "find"; readonly found: NonNullable<PadState["found"]> }
-  | { readonly kind: "page" }
+function backPage() {
+  const active = document.activeElement;
 
-function foreground(): Foreground {
-  return pipe(
-    Option.fromNullishOr(state.hints),
-    Option.map((hint) => ({ kind: "hints", hint } as const)),
-    Option.orElse(() => pipe(
-      Option.fromNullishOr(state.card),
-      Option.map((card) => ({ kind: "card", card } as const)),
-    )),
-    Option.orElse(() => pipe(
-      Option.fromNullishOr(state.found),
-      Option.map((found) => ({ kind: "find", found } as const)),
-    )),
-    Option.getOrElse(() => ({ kind: "page" } as const)),
-  )
+  match(owns(active), { onFalse: backOrClear, onTrue: HTMLElement.prototype.blur.bind(active) });
 }
 
-function back() {
-  Match.value(foreground().kind).pipe(
-    Match.when("hints", away),
-    Match.when("card", shut),
-    Match.when("find", unfind),
-    Match.when("page", () => pipe(
-      Option.fromNullishOr(document.activeElement),
-      Option.flatMap(Option.liftPredicate(owns)),
-      Option.match({
-        onSome: (active) => active.blur(),
-        onNone: () => pipe(Option.fromNullishOr(state.standing), Option.match({
-          onSome: unstand,
-          onNone: () => history.back(),
-        })),
-      }),
-    )),
-    Match.exhaustive,
-  )
+function backOrClear() {
+  match(Boolean(state.standing), { onFalse: history.back.bind(history), onTrue: unstand });
 }
 
-function swallow(event: Event) {
-  event.preventDefault()
-  event.stopPropagation()
+const back = type<PadState>().pipe(
+  when({ hints: isNotNullish }, away),
+  when({ card: isNotNullish }, shut),
+  when({ found: isNotNullish }, unfind),
+  when(isUnknown, backPage),
+  exhaustive,
+);
+
+type Input = { event: Event };
+
+function swallow({ event }: Input) {
+  event.preventDefault();
+  event.stopPropagation();
 }
 
-const isRowKey = (way: Way): way is "u" | "d" => way === "u" || way === "d"
+type Arrow = Input & { way: Way };
+type RowKey = typeof UP | typeof DOWN;
 
-function arrow(event: KeyboardEvent, way: Way) {
-  const front = foreground()
-  Match.value(front.kind).pipe(
-    Match.when("hints", () => {
-      swallow(event)
-      for (const hint of Option.toArray(Option.fromNullishOr(state.hints))) typed(hint, way)
-    }),
-    Match.when("card", () => pipe(Option.fromNullishOr(state.card), Option.map((card) => {
-      Match.value(way).pipe(
-        Match.when(isRowKey, (row) => { swallow(event); step(card, ROW_STEP[row]) }),
-        Match.orElse(() => undefined),
-      )
-    }))),
-    Match.when("find", () => pipe(Option.fromNullishOr(state.found), Option.map((found) => {
-      Match.value(way).pipe(
-        Match.when(isRowKey, (row) => { swallow(event); void next(found, ROW_STEP[row]) }),
-        Match.orElse(() => undefined),
-      )
-    }))),
-    Match.when("page", () => {
-      const active = document.activeElement
-      pipe(when(active === state.host || !owns(active)), Option.map(() => {
-        swallow(event)
-        void walk(way)
-      }))
-    }),
-    Match.exhaustive,
-  )
+function isRowKey(way: Way): way is RowKey {
+  return way === UP || way === DOWN;
 }
 
-function keydown(event: KeyboardEvent) {
-  Match.value(event.key).pipe(
-    Match.when(() => event.altKey || event.ctrlKey || event.metaKey, () => undefined),
-    Match.when("Escape", () => pipe(when(document.fullscreenElement === null), Option.map(() => {
-      swallow(event)
-      back()
-    }))),
-    Match.when("Enter", () => pipe(Option.fromNullishOr(state.card), Option.map((card) => {
-      swallow(event)
-      chose(card)
-    }))),
-    Match.orElse((key) => pipe(
-      Option.fromNullishOr(ARROWS[key]),
-      Option.map((way) => arrow(event, way)),
-    )),
-  )
+function hintArrow({ event, way, hints: hint }: Arrow & { hints: Hints }) {
+  swallow({ event });
+  typeLabel({ hint, way });
 }
 
-function contextMenu(event: MouseEvent & { mozInputSource?: number }) {
-  // A touch long-press still opens the browser's usual context menu.
-  Match.value(event.mozInputSource).pipe(
-    Match.when(5, () => undefined),
-    Match.orElse(() => {
-      swallow(event)
-      Match.value(foreground().kind).pipe(
-        Match.when("card", () => undefined),
-        Match.when("hints", again),
-        Match.orElse(() => { void hints("take") }),
-      )
-    }),
-  )
+function rowArrow({ event, way, card }: Arrow & { card: Card | null }) {
+  for (const key of toArray(liftPredicate(way, isRowKey))) {
+    swallow({ event });
+    const by = ROW_STEP[key];
+
+    match(Boolean(card), {
+      onFalse: nextMatch.bind(globalThis, { by }),
+      onTrue: step.bind(globalThis, { by, card: card! }),
+    });
+  }
 }
 
-function click(event: MouseEvent) {
-  const path = event.composedPath()
-  Match.value(foreground().kind).pipe(
-    Match.when(() => state.host !== null && path.includes(state.host), () => undefined),
-    Match.when("card", () => pipe(Option.fromNullishOr(state.card), Option.map((card) => {
-      swallow(event)
-      chose(card)
-    }))),
-    Match.when("hints", () => swallow(event)),
-    Match.orElse(() => pipe(Option.fromNullishOr(state.standing), Option.map((standing) => {
-      swallow(event)
-      unstand()
-      take(standing, "take")
-    }))),
-  )
+function move({ way, event }: Arrow) {
+  swallow({ event });
+  void walk({ way });
 }
 
-function mousemove(event: MouseEvent) {
-  const point = { x: event.clientX, y: event.clientY }
-  pipe(
-    Option.fromNullishOr(state.pointer),
-    rejectSome(() => state.standing === null),
-    Option.match({
-      onSome: (pointer) => {
-        const distance = Math.abs(point.x - pointer.x) + Math.abs(point.y - pointer.y)
-        Match.value(distance).pipe(Match.when((far) => far > 12, unstand), Match.orElse(() => undefined))
-      },
-      onNone: () => { state.pointer = point },
-    }),
-  )
+function pageArrow({ ...arrow }: Arrow) {
+  const active = document.activeElement;
+
+  perform({ condition: active === state.host || !owns(active), run: move.bind(globalThis, arrow) });
 }
 
-let movement: "ready" | "queued" = "ready"
+const direct = type<Arrow & PadState>().pipe(
+  when({ hints: isNotNullish }, hintArrow),
+  when({ card: isNotNullish }, rowArrow),
+  when({ found: isNotNullish }, rowArrow),
+  when(isUnknown, pageArrow),
+  exhaustive,
+);
+
+function escape({ event }: Input) {
+  swallow({ event });
+  back(state);
+}
+
+function enter({ event }: Input) {
+  for (const card of toArray(fromNullishOr(state.card))) {
+    swallow({ event });
+    chose(card);
+  }
+}
+
+type Key = { event: KeyboardEvent };
+
+function escapeKey({ event }: Key) {
+  perform({
+    condition: isNullish(document.fullscreenElement),
+    run: escape.bind(globalThis, { event }),
+  });
+}
+
+function arrowKey({ event }: Key) {
+  for (const way of toArray(fromNullishOr(ARROWS[event.key]))) {
+    direct({ ...state, event, way });
+  }
+}
+
+const key = type<Key>().pipe(
+  when({ event: { key: "Escape" } }, escapeKey),
+  when({ event: { key: "Enter" } }, enter),
+  when(isUnknown, arrowKey),
+  exhaustive,
+);
+
+function keydown({ event }: Key) {
+  perform({
+    condition: !event.altKey && !event.ctrlKey && !event.metaKey,
+    run: key.bind(globalThis, { event }),
+  });
+}
+
+function menu({ event }: Input) {
+  swallow({ event });
+  perform({ condition: !state.card || Boolean(state.hints), run: toggleHints });
+}
+
+/** A touch long press still opens the native menu. */
+function contextMenu({ event }: { event: MouseEvent & { mozInputSource?: number } }) {
+  perform({ condition: event.mozInputSource !== TOUCH, run: menu.bind(globalThis, { event }) });
+}
+
+function takeStanding({ event }: Input) {
+  for (const element of toArray(fromNullishOr(state.standing))) {
+    swallow({ event });
+    unstand();
+    take({ element, mode: "take" });
+  }
+}
+
+const select = type<PadState & Input>().pipe(
+  when({ hints: isNotNullish }, swallow),
+  when({ card: isNotNullish }, enter),
+  when(isUnknown, takeStanding),
+  exhaustive,
+);
+
+function click({ event }: Input) {
+  const inside = state.host && event.composedPath().includes(state.host);
+
+  perform({ condition: inside !== true, run: select.bind(globalThis, { ...state, event }) });
+}
+
+type Point = NonNullable<PadState["pointer"]>;
+
+function movedFrom({ point, pointer }: { point: Point; pointer: Point }) {
+  const distance = Math.abs(point.x - pointer.x) + Math.abs(point.y - pointer.y);
+
+  perform({ condition: distance > POINTER_DISTANCE, run: unstand });
+}
+
+function mousemove({ event }: { event: MouseEvent }) {
+  const point = { x: event.clientX, y: event.clientY };
+  const { pointer, standing } = state;
+
+  match(Boolean(pointer && standing), {
+    onFalse: update.bind(globalThis, { pointer: point }),
+    onTrue: movedFrom.bind(globalThis, { point, pointer: pointer! }),
+  });
+}
+
+type MovementState = "ready" | "queued";
+let movement: MovementState = "ready";
+
+function visibleMark(item: TargetMark) {
+  const rect = seen({ node: item.target });
+
+  item.node.classList.toggle("gone", !rect);
+
+  return match(Boolean(rect), {
+    onFalse: constant([]),
+    onTrue: constant([{ ...item, rect: rect! }]),
+  });
+}
+
+function redrawSurface() {
+  movement = "ready";
+
+  for (const hint of toArray(fromNullishOr(state.hints))) {
+    const marks = hint.marks.flatMap(targets).flatMap(visibleMark);
+
+    settle({ marks, wasm: hint.wasm });
+  }
+
+  for (const root of toArray(fromNullishOr(state.root))) {
+    for (const node of root.querySelectorAll<HTMLElement>(".standing")) {
+      const rect = seen({ node: state.standing });
+
+      match(Boolean(rect), {
+        onFalse: unstand,
+        onTrue: placeBox.bind(globalThis, { node, rect: rect! }),
+      });
+    }
+  }
+}
+
+function queueMovement() {
+  movement = "queued";
+  globalThis.requestAnimationFrame(redrawSurface);
+}
 
 function moved() {
-  Match.value(movement).pipe(
-    Match.when("ready", () => {
-      movement = "queued"
-      requestAnimationFrame(() => {
-        movement = "ready"
-        for (const hint of Option.toArray(Option.fromNullishOr(state.hints))) {
-          const visible = targets(hint).flatMap((mark) => {
-            const rect = seen(mark.target)
-            mark.node.classList.toggle("gone", Option.isNone(rect))
-            return pipe(rect, Option.map((bounds) => { mark.rect = bounds; return mark }), Option.toArray)
-          })
-          settle(hint.wasm, visible)
-        }
-        for (const box of Option.toArray(Option.fromNullishOr(state.root?.querySelector<HTMLElement>(".standing")))) {
-          pipe(seen(state.standing), Option.match({ onSome: (rect) => placeBox(box, rect), onNone: unstand }))
-        }
-      })
-    }),
-    Match.when("queued", () => undefined),
-    Match.exhaustive,
-  )
+  perform({ condition: movement === "ready", run: queueMovement });
+}
+
+function onReady() {
+  globalThis.addEventListener("DOMContentLoaded", searchCard, { once: true });
+}
+
+function newPage() {
+  match(document.readyState === "loading", { onFalse: searchCard, onTrue: onReady });
 }
 
 function start() {
-  window.__consolePad = true
-  window.addEventListener("keydown", keydown, true)
-  window.addEventListener("contextmenu", contextMenu, true)
-  window.addEventListener("click", click, true)
-  window.addEventListener("mousemove", mousemove, true)
-  window.addEventListener("scroll", moved, true)
-  window.addEventListener("resize", moved, true)
-
-  Match.value([document.documentElement.dataset.console, document.readyState] as const).pipe(
-    Match.when(["new", "loading"], () => {
-      window.addEventListener("DOMContentLoaded", () => { void raise(searching()) }, { once: true })
-    }),
-    Match.when(["new", Match.any], () => { void raise(searching()) }),
-    Match.orElse(() => undefined),
-  )
+  publish({ [PAD_INSTALLED]: true });
+  globalThis.addEventListener("keydown", withInput({ key: "event", run: keydown }), true);
+  globalThis.addEventListener("contextmenu", withInput({ key: "event", run: contextMenu }), true);
+  globalThis.addEventListener("click", withInput({ key: "event", run: click }), true);
+  globalThis.addEventListener("mousemove", withInput({ key: "event", run: mousemove }), true);
+  globalThis.addEventListener("scroll", moved, true);
+  globalThis.addEventListener("resize", moved, true);
+  perform({ condition: document.documentElement.dataset.console === "new", run: newPage });
 }
 
-pipe(Option.fromNullishOr(window.__consolePad), Option.match({
-  onNone: start,
-  onSome: () => undefined,
-}))
+perform({ condition: isNullish(page[PAD_INSTALLED]), run: start });

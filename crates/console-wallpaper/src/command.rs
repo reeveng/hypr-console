@@ -83,9 +83,19 @@ pub fn request(words: &[String]) -> Result<Request, ValidationError> {
 
 const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
   (Asked::List, |line| line.exactly([]).map(|[]| Request::List)),
-  (Asked::Choose, |line| line.exactly(["NAME"]).map(|[name]| Request::Choose(name.clone()))),
-  (Asked::Scene, |line| line.exactly(["NAME"]).map(|[name]| Request::Scene(name.clone()))),
-  (Asked::Follow, |line| line.exactly([]).map(|[]| Request::Follow)),
+  (Asked::Choose, |line| {
+    line
+      .exactly(["NAME"])
+      .map(|[name]| Request::Choose(name.clone()))
+  }),
+  (Asked::Scene, |line| {
+    line
+      .exactly(["NAME"])
+      .map(|[name]| Request::Scene(name.clone()))
+  }),
+  (Asked::Follow, |line| {
+    line.exactly([]).map(|[]| Request::Follow)
+  }),
 ];
 
 #[test]
@@ -168,7 +178,11 @@ fn picture_mark(wanted: &Wanted, name: &str) -> Result<&'static str, Never> {
   })
 }
 
-fn picture_lines(pictures: &[String], wanted: &Wanted, lines: &mut Vec<String>) -> Result<(), Never> {
+fn picture_lines(
+  pictures: &[String],
+  wanted: &Wanted,
+  lines: &mut Vec<String>,
+) -> Result<(), Never> {
   for name in pictures {
     let Ok(mark) = picture_mark(wanted, name);
 

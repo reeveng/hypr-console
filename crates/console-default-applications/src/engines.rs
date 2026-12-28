@@ -138,12 +138,14 @@ impl From<bool> for Typed {
 }
 
 fn destination(input: &str) -> Result<Typed, Never> {
-  let supplied = input.split_once("://").reject(|(scheme, _)| {
-    !scheme.starts_with(|letter: char| letter.is_ascii_alphabetic())
-      || !scheme
+  let supplied = input
+    .split_once("://")
+    .reject(|(scheme, _)| !scheme.starts_with(|letter: char| letter.is_ascii_alphabetic()))
+    .reject(|(scheme, _)| {
+      !scheme
         .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || matches!(letter, '+' | '-' | '.'))
-  });
+        .all(|letter| matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '+' | '-' | '.'))
+    });
 
   match (input, supplied) {
     ("", _) => Ok(Typed::Invalid),
@@ -164,8 +166,13 @@ fn authority(rest: &str) -> Result<&str, Never> {
 
 fn explicit_site((scheme, rest): (&str, &str)) -> Result<Typed, Never> {
   let Ok(site) = authority(rest);
-  let web = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
-  let malformed = site.is_empty() || site.contains(char::is_whitespace);
+  let web = ["https", "http"]
+    .into_iter()
+    .any(|candidate| scheme.eq_ignore_ascii_case(candidate));
+  let malformed = site
+    .as_bytes()
+    .first()
+    .is_none_or(|_| site.contains(char::is_whitespace));
   Ok(match (web, malformed) {
     (true, true) => Typed::Invalid,
     _ => Typed::Address,
@@ -185,7 +192,8 @@ fn implicit_site(site: &str) -> Result<Typed, Never> {
     "tel",
   ];
   let scheme = site.split_once(':').map(|(name, _)| name);
-  let protected = scheme.reject(|name| !RESERVED.iter().any(|key| key.eq_ignore_ascii_case(name)));
+  let protected =
+    scheme.reject(|name| !RESERVED.iter().any(|key| key.eq_ignore_ascii_case(name)));
 
   match (
     protected,
@@ -254,15 +262,27 @@ fn a_host(said: &str) -> Result<Typed, Never> {
 }
 
 fn domain(host: &str) -> Result<Typed, Never> {
-  let named = host.rsplit_once('.').is_some_and(|(_, last)| {
-    last.len() > 1
-      && last.chars().all(char::is_alphabetic)
-      && host
-        .split('.')
-        .all(|label| !label.is_empty() && !label.contains(char::is_whitespace))
-  });
-
-  Ok(Typed::from(host.eq_ignore_ascii_case("localhost") || named))
+  let named = host
+    .rsplit_once('.')
+    .reject(|(_, last)| last.len() <= 1)
+    .reject(|(_, last)| !last.chars().all(char::is_alphabetic))
+    .is_some_and(|_| {
+      host.split('.').all(|label| {
+        label
+          .as_bytes()
+          .first()
+          .is_some_and(|_| !label.contains(char::is_whitespace))
+      })
+    });
+  Ok(
+    match host
+      .eq_ignore_ascii_case("localhost")
+      .then_some(Typed::ASite)
+    {
+      Some(local) => local,
+      None => Typed::from(named),
+    },
+  )
 }
 
 fn encoded(said: &str) -> Result<String, Never> {

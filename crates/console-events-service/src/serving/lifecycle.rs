@@ -1,8 +1,8 @@
-use console_core_time::DurationArithmetic;
 use super::{
   BTreeMap, Change, Door, Duration, EventGroup, Pool, Publication, REQUEST_TIME, Rejected, Who,
 };
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+use console_core_time::DurationArithmetic;
 
 pub(super) struct Relay {
   pub door: Door,
@@ -70,10 +70,7 @@ impl Machine for Relay {
   fn handle(mut state: Self, request: Input, effects: &mut Queue<Work>) -> Result<Self, Never> {
     match request {
       Input::Woke(now) => {
-        state.door = match state.door {
-          Door::Resting => Door::Retrying,
-          Door::Open | Door::Retrying => state.door,
-        };
+        let Ok(()) = Self::handle_woke(&mut state);
 
         for (&who, &due) in &state.deadlines {
           match due.cmp(&now) {
@@ -87,7 +84,7 @@ impl Machine for Relay {
       Input::Rejected(failure, fault) => match (state.door, failure) {
         (Door::Open, Rejected::Gone) => {
           state.door = Door::Resting;
-          effects.offer(Work::Warn(fault))?;
+          let Ok(()) = effects.offer(Work::Warn(fault));
         }
         (_, Rejected::Gone) => state.door = Door::Resting,
         (Door::Retrying, Rejected::NotYet) => state.door = Door::Open,
@@ -105,12 +102,13 @@ impl Machine for Relay {
       }
       Input::Gone(who) => {
         state.deadlines.remove(&who);
-        state.pool.remove(who)?;
+        let Ok(()) = state.pool.remove(who);
       }
       Input::Subscribe(who, group) => {
-        let replay = state.pool.subscribe(who, group.clone())?;
+        let Ok(replay) = state.pool.subscribe(who, group.clone());
 
-        effects.offer_all((!state.held.contains(&group)).then_some(Work::Hold(group)))?;
+        let Ok(()) =
+          effects.offer_all((!state.held.contains(&group)).then_some(Work::Hold(group)));
 
         match replay {
           Some(change) => effects.offer(Work::Replay(who, change))?,
@@ -128,6 +126,16 @@ impl Machine for Relay {
     }
 
     Ok(state)
+  }
+}
+
+impl Relay {
+  fn handle_woke(state: &mut Self) -> Result<(), Never> {
+    state.door = match state.door {
+      Door::Resting => Door::Retrying,
+      Door::Open | Door::Retrying => state.door,
+    };
+    Ok(())
   }
 }
 

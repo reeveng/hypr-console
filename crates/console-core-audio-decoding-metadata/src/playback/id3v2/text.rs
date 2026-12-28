@@ -28,6 +28,10 @@ pub(super) fn read_encoding(
 ) -> Result<Encoding, Error> {
   let byte = reader.read_byte()?;
 
+  read_encoding_with_byte(invalid, byte)
+}
+
+fn read_encoding_with_byte(invalid: &'static str, byte: u8) -> Result<Encoding, Error> {
   match byte {
     0 => Ok(Encoding::Iso8859_1),
     1 => Ok(Encoding::Utf16Bom),

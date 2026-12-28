@@ -21,10 +21,10 @@ pub(super) fn row(snapshot: &Snapshot) -> Result<Row, Never> {
   };
 
   let job = match (
-    listing
-      .entries
-      .iter()
-      .find(|entry| entry.work == Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)),
+    listing.entries.iter().find(|entry| {
+      entry.work
+        == Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
+    }),
     listing.named,
   ) {
     (Some(entry), _) => return job_row(entry),
@@ -52,7 +52,8 @@ fn conversion_row(job: Status) -> Result<Row, Never> {
 
       Row::new("Convert Music to Opus", Aside(aside), confirm)
     }
-    Status::Running(id) => {
+    Status::Running(None) => Row::text("Converting Music to Opus", Aside(YET)),
+    Status::Running(Some(id)) => {
       let Ok(progress) = Row::text("Converting Music to Opus", Aside(YET));
 
       progress.offering(move |showing| {
@@ -61,13 +62,7 @@ fn conversion_row(job: Status) -> Result<Row, Never> {
           Subject(""),
           &[STOP],
           Box::new(move |confirmed, _| {
-            let action = match id {
-              Some(active) => Action::StopRun {
-                job: MUSIC,
-                id: active,
-              },
-              None => Action::Stop(MUSIC),
-            };
+            let action = Action::StopRun { job: MUSIC, id };
             let Ok(()) = confirmed.submit_background_job(Submission {
               action,
               application: MUSIC_LIBRARY,
@@ -116,12 +111,22 @@ mod tests {
   use console_panel_user_interface::background_job::Listing;
 
   #[test]
+  fn a_named_conversion_requires_a_run_id_before_offering_stop() {
+    let Ok(unidentified) = conversion_row(Status::Running(None));
+    let Ok(id) = console_program_contract::background_job::Id::from_bits(1);
+    let Ok(active) = conversion_row(Status::Running(Some(id)));
+    assert!(unidentified.more.is_none());
+    assert!(active.more.is_some());
+  }
+
+  #[test]
   fn an_unconfirmed_conversion_never_offers_to_start_or_stop() {
     let Ok(listing) = Listing {
       entries: Vec::new(),
       active: Vec::new(),
       named: Some(Status::Idle),
-    }.retain();
+    }
+    .retain();
     let current = Snapshot::Ready(listing);
     let Ok(idle) = row(&current);
     assert!(idle.does.is_some());
@@ -129,6 +134,6 @@ mod tests {
     let Ok(()) = state.begin();
     let Ok(()) = state.resolve(Err(std::io::ErrorKind::PermissionDenied));
     let Ok(unknown) = row(&state);
-    assert!(unknown.does.is_none() && unknown.more.is_none());
+    assert!(matches!((&unknown.does, &unknown.more), (None, None)));
   }
 }

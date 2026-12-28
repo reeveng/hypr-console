@@ -6,12 +6,17 @@ use console_core_temporary_directories::fresh;
 
 type Failure = Box<dyn std::error::Error>;
 
-#[test]
-fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
+fn fresh_store(name: &str) -> Result<KeyValueStore, Failure> {
   let directory =
-    console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("store-round"))?;
+    console_core_temporary_directories::LocalTemporaryDirectories::run(fresh(name))?;
   let Ok(store) = KeyValueStore::file_system(directory.join("kept"));
 
+  Ok(store)
+}
+
+#[test]
+fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
+  let store = fresh_store("store-round")?;
   let write = store.set("books", b"page 412");
   let unset = LocalFiles::run(store.get("books"))?;
 
@@ -23,6 +28,11 @@ fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
 
   assert_eq!(set.as_deref(), Some(b"page 412".as_slice()));
 
+  check_removal(&store)
+}
+
+#[cfg(test)]
+fn check_removal(store: &KeyValueStore) -> Result<(), Failure> {
   LocalFiles::run(store.remove("books"))?;
 
   let removed = LocalFiles::run(store.get("books"))?;
@@ -34,9 +44,7 @@ fn what_is_set_is_what_is_got_until_it_is_removed() -> Result<(), Failure> {
 
 #[test]
 fn a_key_is_a_name_and_never_a_path() -> Result<(), Failure> {
-  let directory =
-    console_core_temporary_directories::LocalTemporaryDirectories::run(fresh("store-names"))?;
-  let Ok(store) = KeyValueStore::file_system(directory.join("kept"));
+  let store = fresh_store("store-names")?;
 
   for key in [
     "../escaped",

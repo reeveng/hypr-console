@@ -26,7 +26,11 @@ pub(super) fn source_over_solid_bgra_avx2(
   let Ok(uncovered_bits) = u16_bits(uncovered);
   let uncovered_lanes = _mm256_set1_epi16(uncovered_bits);
   let [c0, c1, c2, c3] = pixel.map(|channel| {
-    let Ok(bits) = u16_bits(u16::from(channel).within_limits_multiply(alpha).within_limits_add(128));
+    let Ok(bits) = u16_bits(
+      u16::from(channel)
+        .within_limits_multiply(alpha)
+        .within_limits_add(128),
+    );
     bits
   });
   let src_bias = _mm256_setr_epi16(
@@ -72,7 +76,11 @@ pub(super) fn source_over_solid_bgra_avx512(
   let Ok(uncovered_bits) = u16_bits(uncovered);
   let uncovered_lanes = _mm512_set1_epi16(uncovered_bits);
   let [c0, c1, c2, c3] = pixel.map(|channel| {
-    let Ok(bits) = u16_bits(u16::from(channel).within_limits_multiply(alpha).within_limits_add(128));
+    let Ok(bits) = u16_bits(
+      u16::from(channel)
+        .within_limits_multiply(alpha)
+        .within_limits_add(128),
+    );
     bits
   });
   let bias128 = _mm_setr_epi16(c0, c1, c2, c3, c0, c1, c2, c3);

@@ -426,8 +426,10 @@ pub(crate) fn read_queue<Dependency: BookmarkStorage>()
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum QueueSaved {
   Yes,
+  #[default]
   No,
 }
 

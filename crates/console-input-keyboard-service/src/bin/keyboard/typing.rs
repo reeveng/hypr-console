@@ -33,13 +33,13 @@
 //! in, and a repeat of that would be a keymap upload at every interval, so it
 //! types once.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_interprocess_communication::shared_memory::SealedMemoryProvider;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_time::ElapsedTime;
 use console_core_time::{Effect, MonotonicClock};
 use std::os::fd::AsFd;
 use std::time::Instant;
@@ -50,12 +50,14 @@ use console_operating_system::wayland::keyboard::{Stroke, VirtualKeyboard};
 use console_operating_system::wayland::{client, protocols_misc};
 use protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1;
 
-use console_input_keyboard_service::key_repeat::RepeatMode;
-use console_input_keyboard_service::keymap::{Keymap, Layer};
-use console_input_keyboard_service::layout::{Drops, Kind, Layout, LayoutKind, LayoutRole, modifiers, of};
 use crate::shared_memory::keymap_file;
 use crate::surface::Board;
 use console_core_walking::{Ring, Step, where_it_is};
+use console_input_keyboard_service::key_repeat::RepeatMode;
+use console_input_keyboard_service::keymap::{Keymap, Layer};
+use console_input_keyboard_service::layout::{
+  Drops, Kind, Layout, LayoutKind, LayoutRole, modifiers, of,
+};
 
 const THE_FIRST_ONE: u32 = 0;
 
@@ -116,7 +118,9 @@ pub fn repeat_mode(
 ) -> Result<RepeatMode, Never> {
   let types = match kind {
     Kind::Code {
-      code: console_input_keyboard_service::layout::key::BACKSPACE | console_input_keyboard_service::layout::key::DELETE,
+      code:
+        console_input_keyboard_service::layout::key::BACKSPACE
+        | console_input_keyboard_service::layout::key::DELETE,
       ..
     } => RepeatMode::Deleting,
     Kind::Code { .. } => RepeatMode::Repeating,
@@ -776,7 +780,10 @@ mod tests {
   {
     let full = named("full")?;
 
-    for code in [console_input_keyboard_service::layout::key::BACKSPACE, console_input_keyboard_service::layout::key::DELETE] {
+    for code in [
+      console_input_keyboard_service::layout::key::BACKSPACE,
+      console_input_keyboard_service::layout::key::DELETE,
+    ] {
       let deleting = Kind::Code { code, held: None };
       assert_eq!(
         super::repeat_mode(deleting, full, full),

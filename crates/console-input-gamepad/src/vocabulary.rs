@@ -319,7 +319,9 @@ mod tests {
     let said = fault.to_string();
 
     assert!(
-      said.contains("triangle") && said.contains("dpad-up"),
+      ["triangle", "dpad-up"]
+        .into_iter()
+        .all(|needle| said.contains(needle)),
       "{said}"
     );
   }

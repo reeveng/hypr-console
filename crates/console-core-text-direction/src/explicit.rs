@@ -14,8 +14,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Explicit_Levels_and_Directions>
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -152,11 +152,11 @@ fn stepped(stack: &mut Stack, class: BidiClass) -> Result<Set, Never> {
     | BidiClass::S
     | BidiClass::WS
     | BidiClass::ON => {
-      let Ok(overridden) = top.status.overriding();
+      let Ok(current_class) = top.status.overriding();
 
       Ok(Set {
         level: Some(top.level),
-        class: overridden,
+        class: current_class,
       })
     }
   }
@@ -169,22 +169,11 @@ fn initiated(
   status: Status,
 ) -> Result<Set, Never> {
   let Ok(next) = top.level.next_explicit(direction);
-  let Ok(overridden) = top.status.overriding();
-  let processed = match status {
-    Status::Isolate => overridden,
-    Status::Neutral | Status::RightToLeft | Status::LeftToRight => Some(BidiClass::BN),
-  };
+  let Ok(current_class) = top.status.overriding();
+  let Ok(processed) = class_for_status(status, current_class);
   let level = match (next, stack.overflow_isolates, stack.overflow_embeddings) {
     (Some(deeper), 0, 0) => {
-      let level = match status {
-        Status::Isolate => {
-          let Ok(depth) = fitted::<_, u32>(stack.above.len());
-
-          stack.isolates.push(depth);
-          top.level
-        }
-        Status::Neutral | Status::RightToLeft | Status::LeftToRight => deeper,
-      };
+      let Ok(level) = initiated_for_deeper(stack, top, status, deeper);
 
       stack.above.push(Entry {
         level: deeper,
@@ -214,6 +203,33 @@ fn initiated(
   })
 }
 
+fn class_for_status(
+  status: Status,
+  current_class: Option<BidiClass>,
+) -> Result<Option<BidiClass>, Never> {
+  Ok(match status {
+    Status::Isolate => current_class,
+    Status::Neutral | Status::RightToLeft | Status::LeftToRight => Some(BidiClass::BN),
+  })
+}
+
+fn initiated_for_deeper(
+  stack: &mut Stack,
+  top: Entry,
+  status: Status,
+  deeper: Level,
+) -> Result<Level, Never> {
+  Ok(match status {
+    Status::Isolate => {
+      let Ok(depth) = fitted::<_, u32>(stack.above.len());
+
+      stack.isolates.push(depth);
+      top.level
+    }
+    Status::Neutral | Status::RightToLeft | Status::LeftToRight => deeper,
+  })
+}
+
 fn isolate_closed(stack: &mut Stack) -> Result<Set, Never> {
   match stack.overflow_isolates.checked_sub(1) {
     Some(fewer) => stack.overflow_isolates = fewer,
@@ -229,11 +245,11 @@ fn isolate_closed(stack: &mut Stack) -> Result<Set, Never> {
   }
 
   let Ok(top) = stack.top();
-  let Ok(overridden) = top.status.overriding();
+  let Ok(current_class) = top.status.overriding();
 
   Ok(Set {
     level: Some(top.level),
-    class: overridden,
+    class: current_class,
   })
 }
 

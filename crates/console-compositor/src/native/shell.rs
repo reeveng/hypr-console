@@ -1,8 +1,8 @@
 //! One observation of the desktop, including the mapping used by window previews.
 
-use console_core_arithmetic::{SignedValue, WithinLimitsAdd};
 use super::*;
 use crate::{Filling, Floating, Pinned, Window, setup::WorkspaceLocation};
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd};
 use std::collections::HashMap;
 
 #[derive(Deserialize)]
@@ -74,7 +74,10 @@ impl WorkspaceKey {
           None => label,
         };
         (
-          hash.within_limits_absolute_value().max(1).within_limits_reverse_sign(),
+          hash
+            .within_limits_absolute_value()
+            .max(1)
+            .within_limits_reverse_sign(),
           name.to_owned(),
         )
       }
@@ -137,11 +140,13 @@ impl Shell {
       Some(id) => id,
       None => return Ok(None),
     };
-    Ok(self.workspaces.iter().find_map(|entry| match &entry.id {
-      WorkspaceKey::Label(name) => {
-        (entry.display == Some(output) && name.starts_with("special:")).then(|| name.clone())
+    Ok(self.workspaces.iter().find_map(|entry| {
+      match &entry.id {
+        WorkspaceKey::Label(name) => ((entry.display, name.starts_with("special:"))
+          == (Some(output), true))
+          .then(|| name.clone()),
+        WorkspaceKey::Number(_) => None,
       }
-      WorkspaceKey::Number(_) => None,
     }))
   }
 
@@ -204,8 +209,7 @@ impl Shell {
         let Ok(workspace) = entry.workspace();
         let output = entry.display?;
         let id = i64::from(output);
-        (!workspace.named.starts_with("special:") && workspace.named != "special")
-          .then_some((id, workspace))
+        (workspace.named.split(':').next() != Some("special")).then_some((id, workspace))
       })
       .collect();
 
@@ -445,9 +449,8 @@ fn changed_window(changes: &mut Vec<String>, old: &Window, window: &Window) -> R
     Equality::Equal => {}
   }
 
-  changes.extend(
-    (old.floating != window.floating).then(|| format!("changefloatingmode>>{address}")),
-  );
+  changes
+    .extend((old.floating != window.floating).then(|| format!("changefloatingmode>>{address}")));
   changes.extend((old.pinned != window.pinned).then(|| format!("pin>>{address}")));
   changes.extend((old.filling != window.filling).then(|| "fullscreen>>".to_owned()));
 
@@ -456,21 +459,17 @@ fn changed_window(changes: &mut Vec<String>, old: &Window, window: &Window) -> R
 
 fn title_changed(old: &Window, window: &Window) -> Result<Equality, Never> {
   Ok(Equality::from(
-    old.title == window.title && old.first_class == window.first_class,
+    (&old.title, &old.first_class) == (&window.title, &window.first_class),
   ))
 }
 
 fn place_changed(old: &Window, window: &Window) -> Result<Equality, Never> {
   Ok(Equality::from(
-    old.workspace == window.workspace && old.at == window.at && old.size == window.size,
+    (&old.workspace, &old.at, &old.size) == (&window.workspace, &window.at, &window.size),
   ))
 }
 
-fn session_changes(
-  shell: &Shell,
-  next: &Shell,
-  changes: &mut Vec<String>,
-) -> Result<(), Error> {
+fn session_changes(shell: &Shell, next: &Shell, changes: &mut Vec<String>) -> Result<(), Error> {
   changes.extend((shell.focused != next.focused).then(|| "activewindowv2>>".to_owned()));
   workspace_changes(shell, next, changes)?;
   let Ok(()) = layer_changes(shell, next, changes);
@@ -489,11 +488,7 @@ fn workspace_changes(
   Ok(())
 }
 
-fn layer_changes(
-  shell: &Shell,
-  next: &Shell,
-  changes: &mut Vec<String>,
-) -> Result<(), Never> {
+fn layer_changes(shell: &Shell, next: &Shell, changes: &mut Vec<String>) -> Result<(), Never> {
   let old: std::collections::HashSet<_> = shell.layers.iter().collect();
   let new: std::collections::HashSet<_> = next.layers.iter().collect();
   changes.extend(old.difference(&new).map(|_| "closelayer>>".to_owned()));
@@ -502,11 +497,7 @@ fn layer_changes(
   Ok(())
 }
 
-fn display_changes(
-  shell: &Shell,
-  next: &Shell,
-  changes: &mut Vec<String>,
-) -> Result<(), Error> {
+fn display_changes(shell: &Shell, next: &Shell, changes: &mut Vec<String>) -> Result<(), Error> {
   let before = shell.displays()?;
   let after = next.displays()?;
   changes.extend(

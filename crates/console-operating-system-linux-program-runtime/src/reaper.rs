@@ -50,7 +50,9 @@ const CHECK_WITHOUT_PIDFD: Timespec = Timespec {
 };
 
 #[must_use = "this effect does nothing until it is run"]
-pub(super) fn reap(child: Detached) -> impl console_core_effect::portable::Effect<(), Never, LocalReaper> {
+pub(super) fn reap(
+  child: Detached,
+) -> impl console_core_effect::portable::Effect<(), Never, LocalReaper> {
   move |reaper: &mut LocalReaper| reaper.register(child)
 }
 
@@ -161,6 +163,13 @@ impl Reaper {
       })
     }));
 
+    Self::submit_with_registration(pending, registration)
+  }
+
+  fn submit_with_registration(
+    pending: Option<Detached>,
+    registration: Outcome,
+  ) -> Result<Registration, Never> {
     Ok(match (registration, pending) {
       (_, None) => Registration::Queued,
       (Outcome::RanOut, Some(unregistered)) => Registration::Busy(unregistered),
@@ -213,6 +222,13 @@ fn serve(incoming: &Receiver<Detached>, wake: &OwnedFd) -> Result<(), Never> {
     })
   });
 
+  serve_waited(incoming, waited)
+}
+
+fn serve_waited(
+  incoming: &Receiver<Detached>,
+  waited: core::result::Result<Vec<Detached>, console_core_iteration::Endless>,
+) -> Result<(), Never> {
   match waited {
     Ok(children) => serve_without_pidfds(incoming, children),
     Err(fault) => {
@@ -269,10 +285,7 @@ fn running(child: &mut Detached) -> Result<ChildState, Never> {
 impl WatchedChild {
   fn watch(handle: Detached) -> Result<Self, Never> {
     let Ok(id) = handle.id();
-    let pid = match i32::try_from(id) {
-      Ok(raw) => Pid::from_raw(raw),
-      Err(_outside_integer_range) => None,
-    };
+    let Ok(pid) = Self::watch_pid(id);
     let ready = match pid {
       Some(process) => match pidfd_open(process, PidfdFlags::empty()) {
         Ok(descriptor) => Some(descriptor),
@@ -285,6 +298,13 @@ impl WatchedChild {
     };
 
     Ok(Self { handle, ready })
+  }
+
+  fn watch_pid(id: u32) -> Result<Option<Pid>, Never> {
+    Ok(match i32::try_from(id) {
+      Ok(raw) => Pid::from_raw(raw),
+      Err(_outside_integer_range) => None,
+    })
   }
 }
 
@@ -313,8 +333,17 @@ mod tests {
     let pid = Pid::from_raw(raw).ok_or(io::ErrorKind::InvalidData)?;
     let Ok(()) = super::super::commands::reap_in_background(quick);
 
+    let Ok(reaped) = prepare_reaped(pid);
+    drop(input_2);
+
+    assert_eq!(reaped, Outcome::Happened);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_reaped(pid: Pid) -> core::result::Result<Outcome, Never> {
     let Ok(patience) = Schedule::of(Duration::from_secs(3));
-    let Ok(reaped) = LiveClock::run(until(patience, || {
+    LiveClock::run(until(patience, || {
       let state = waitid(
         WaitId::Pid(pid),
         WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
@@ -328,10 +357,6 @@ mod tests {
           Ready::NotYet
         }
       })
-    }));
-    drop(input_2);
-
-    assert_eq!(reaped, Outcome::Happened);
-    Ok(())
+    }))
   }
 }

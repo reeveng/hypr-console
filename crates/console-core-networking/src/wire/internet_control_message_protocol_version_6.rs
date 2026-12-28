@@ -317,19 +317,19 @@ impl<T: AsRef<[u8]>> InternetControlMessageProtocolVersion6Packet<T> {
       | InternetControlMessageProtocolVersion6Message::NeighborAdvert
       | InternetControlMessageProtocolVersion6Message::Redirect
       | InternetControlMessageProtocolVersion6Message::MulticastListenerDiscoveryReport => {
-        match crate::explicit_answers::Flag::from(
-          len < field::HEADER_END
-            || len < {
-              let Ok(explicit_value) = self.header_len();
-              explicit_value
-            },
-        ) {
-          crate::explicit_answers::Flag::Set => {
-            return Err(Error);
-          }
-          crate::explicit_answers::Flag::Clear => {}
+        match len.cmp(&field::HEADER_END) {
+          core::cmp::Ordering::Less => return Err(Error),
+          core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => {}
+        }
+
+        let Ok(required) = self.header_len();
+
+        match len.cmp(&required) {
+          core::cmp::Ordering::Less => return Err(Error),
+          core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => {}
         }
       }
+
       InternetControlMessageProtocolVersion6Message::RplControl => return Err(Error),
       InternetControlMessageProtocolVersion6Message::Unknown(_) => return Err(Error),
     }
@@ -832,31 +832,10 @@ impl<'a> InternetControlMessageProtocolVersion6Representation<'a> {
       Ok((payload, repr))
     }
 
-    {
-      let match_value = {
-        let Ok(rx) = checksum_caps
-          .internet_control_message_protocol_version_6
-          .rx();
-
-        crate::explicit_answers::Flag::from(
-          matches!(rx, crate::explicit_answers::ChecksumComputation::Computed)
-            && !matches!(
-              {
-                let Ok(explicit_value) = packet.verify_checksum(src_addr, dst_addr);
-                explicit_value
-              },
-              crate::explicit_answers::ChecksumValidity::Valid
-            ),
-        )
-      };
-
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
-          return Err(Error);
-        }
-        crate::explicit_answers::Flag::Clear => {}
-      }
-    }
+    super::check_received_checksum(
+      checksum_caps.internet_control_message_protocol_version_6,
+      || packet.verify_checksum(src_addr, dst_addr),
+    )?;
 
     let Ok(packet_msg_type) = packet.msg_type();
     let Ok(msg_code) = packet.msg_code();

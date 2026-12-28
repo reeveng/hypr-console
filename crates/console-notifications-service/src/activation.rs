@@ -1,10 +1,10 @@
 //! Resolve a notification's source against the windows open when it is clicked.
 
-use console_core_iteration::reject::*;
 use console_bus::connection::{BUS, BUS_PATH, Bus, ConnectionError, Connector};
 use console_bus::messages::{Kind, Message, Value, Whom};
 use console_compositor::socket::Connection;
 use console_compositor::{Clients, DispatchResult, HyprctlError, Window};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use console_notifications_client::saying::Effect;

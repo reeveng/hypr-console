@@ -8,7 +8,10 @@ license.workspace = true
 [package.metadata.console]
 host-services = ["System"]
 
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+getrandom = { version = "=0.4.3", features = ["std"] }
+
+[target.'cfg(any(all(target_os = "linux", not(target_env = "gnu")), target_os = "android"))'.dependencies]
 rustix = { workspace = true, features = ["rand"] }
 
 [lints]

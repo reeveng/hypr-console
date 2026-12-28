@@ -56,10 +56,10 @@ impl<'a> BoolDecoder<'a> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use crate::places::length;
   use crate::testing::Xorshift;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   struct SpecDecoder<'a> {
     data: &'a [u8],

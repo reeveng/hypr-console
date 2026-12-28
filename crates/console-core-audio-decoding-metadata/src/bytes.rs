@@ -173,20 +173,7 @@ impl<'r, R: Read + Seek> Source<'r, R> {
   }
 
   pub(crate) fn exact(&mut self, count: u64) -> Result<Vec<u8>, std::io::Error> {
-    let left = self.left()?;
-
-    match count.cmp(&left) {
-      Ordering::Greater => {
-        let end = self.length;
-
-        self.seek_to(end)?;
-
-        return Err(std::io::Error::from(ErrorKind::UnexpectedEof));
-      }
-      Ordering::Less | Ordering::Equal => {}
-    }
-
-    let mut buffer = [0u8; 16_384];
+    let mut buffer = self.exact_buffer(count)?;
     let Ok(block) = length(&buffer);
     let mut bytes = Vec::new();
     let mut remaining = count;
@@ -205,6 +192,24 @@ impl<'r, R: Read + Seek> Source<'r, R> {
     }
 
     Ok(bytes)
+  }
+
+  fn exact_buffer(&mut self, count: u64) -> Result<[u8; 16384], std::io::Error> {
+    let left = self.left()?;
+
+    match count.cmp(&left) {
+      Ordering::Greater => {
+        let end = self.length;
+
+        self.seek_to(end)?;
+
+        return Err(std::io::Error::from(ErrorKind::UnexpectedEof));
+      }
+      Ordering::Less | Ordering::Equal => {}
+    }
+
+    let buffer = [0u8; 16_384];
+    Ok(buffer)
   }
 
   pub(crate) fn upto(&mut self, count: u64) -> Result<Vec<u8>, std::io::Error> {

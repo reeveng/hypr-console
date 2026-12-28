@@ -35,17 +35,20 @@
 //! # Example
 //!
 //! ```no_run
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let path_to_my_font_file = std::path::Path::new("");
 //! use console_core_font_reading::{FontRef, TableProvider};
-//! let font_bytes = std::fs::read(path_to_my_font_file).unwrap();
+//! let font_bytes = std::fs::read(path_to_my_font_file)?;
 //! // Single fonts only. for font collections (.ttc) use FontRef::from_index
-//! let font = FontRef::new(&font_bytes).expect("failed to read font data");
-//! let head = font.head().expect("missing 'head' table");
-//! let maxp = font.maxp().expect("missing 'maxp' table");
+//! let font = FontRef::new(&font_bytes)?;
+//! let head = font.head()?;
+//! let maxp = font.maxp()?;
 //!
 //! let Ok(revision) = head.font_revision();
 //! let Ok(glyphs) = maxp.num_glyphs();
 //! println!("font version {revision} containing {glyphs} glyphs");
+//! # Ok(())
+//! # }
 //! ```
 //!
 //!
@@ -101,17 +104,22 @@ pub use read::{ComputeSize, FontRead, FontReadWithArgs, ReadArgs, ReadError, Var
 pub use table_provider::{TableProvider, TopLevelTable};
 pub use table_ref::MinByteRange;
 
+#[doc(hidden)]
+pub use console_core_application_programming_interface_compatibility::font_curve_coordinates;
+
 pub mod types {
   pub use console_core_font_types::*;
 }
 
 #[doc(hidden)]
 pub(crate) mod codegen_prelude {
-  pub use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   pub use crate::array::{ComputedArray, VarLenArray};
   pub use crate::font_data::{Cursor, FontData};
   pub use crate::offset::{Offset, ResolveNullableOffset, ResolveOffset};
   pub use crate::offset_array::{ArrayOfNullableOffsets, ArrayOfOffsets};
+  pub use console_core_arithmetic::{
+    WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+  };
 
   pub use crate::read::{
     ComputeSize, Discriminant, FontRead, FontReadWithArgs, Format, ReadArgs, ReadError, VarSize,

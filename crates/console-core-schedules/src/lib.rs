@@ -40,9 +40,9 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
-use console_core_time::DurationArithmetic;
 use console_core_never::Never;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 
 pub const BETWEEN: Duration = Duration::from_millis(50);
 
@@ -238,13 +238,7 @@ impl Schedule {
 impl Driver {
   pub fn next(&mut self, elapsed: Elapsed) -> Result<Decision, Never> {
     let Ok(gap) = self.after_quiet(elapsed.this_try);
-    let lasted = match self.schedule.lasting {
-      Lasting::Forever => Lasted::Within,
-      Lasting::UpTo(until) => match elapsed.total.cmp(&until) {
-        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Lasted::Over,
-        core::cmp::Ordering::Less => Lasted::Within,
-      },
-    };
+    let Ok(lasted) = self.next_lasted(elapsed);
 
     Ok(match lasted {
       Lasted::Over => Decision::Finished,
@@ -255,6 +249,16 @@ impl Driver {
 
         Decision::Continue(gap)
       }
+    })
+  }
+
+  fn next_lasted(&mut self, elapsed: Elapsed) -> Result<Lasted, Never> {
+    Ok(match self.schedule.lasting {
+      Lasting::Forever => Lasted::Within,
+      Lasting::UpTo(until) => match elapsed.total.cmp(&until) {
+        core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Lasted::Over,
+        core::cmp::Ordering::Less => Lasted::Within,
+      },
     })
   }
 
@@ -295,8 +299,8 @@ fn grown(spacing: Spacing, gap: Duration) -> Result<Duration, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use super::*;
+  use console_core_time::DurationArithmetic;
 
   #[test]
   fn retry_distinguishes_deadline_probes_from_full_backoff() -> Result<(), &'static str> {

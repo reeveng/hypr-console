@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
-host-services = ["Configuration", "Console"]
+host-services = ["Configuration", "Console", "FileSystem"]
 test-host-services = ["Process", "System"]
 
 [[bin]]
@@ -85,6 +85,9 @@ console-program-lifetime.workspace = true
 console-program-runtime = { workspace = true, features = ["background-jobs"] }
 console-response-times.workspace = true
 console-waiting.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
+console-core-file-names.workspace = true
+console-operating-system-unix.workspace = true
 
 [dev-dependencies]
 rustix.workspace = true

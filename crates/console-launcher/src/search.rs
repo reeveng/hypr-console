@@ -52,14 +52,7 @@ pub(super) struct Workers {
 impl Workers {
   pub(super) fn read(&self, menu: &MenuActor, sources: Sources) -> Result<(), Never> {
     let Ok(path_search) = Source::Paths.state(sources);
-    let path_revision = match path_search {
-      State::Included => {
-        let Ok(revision) = paths::revision();
-
-        Some(revision)
-      }
-      State::Excluded => None,
-    };
+    let Ok(path_revision) = Self::read_path_revision(path_search);
     let effects = match menu.send(Request::ReadSearch {
       path_revision,
       sources,
@@ -78,6 +71,17 @@ impl Workers {
     }
 
     Ok(())
+  }
+
+  fn read_path_revision(path_search: State) -> Result<Option<u64>, Never> {
+    Ok(match path_search {
+      State::Included => {
+        let Ok(revision) = paths::revision();
+
+        Some(revision)
+      }
+      State::Excluded => None,
+    })
   }
 
   fn schedule(&self, menu: &MenuActor, source: Source) -> Result<(), Never> {
@@ -122,12 +126,16 @@ fn failed(menu: &MenuActor, source: Source, fault: SearchFault) -> Result<(), Ne
     Some(ticket) => ticket,
     None => return Ok(()),
   };
-  let matches = match source {
-    Source::Settings => Matches::Settings(Err(fault)),
-    Source::Paths => Matches::Paths(Err(fault)),
-  };
+  let Ok(matches) = failed_matches(source, fault);
 
   finished(menu, Answer { ticket, matches })
+}
+
+fn failed_matches(source: Source, fault: SearchFault) -> Result<Matches, Never> {
+  Ok(match source {
+    Source::Settings => Matches::Settings(Err(fault)),
+    Source::Paths => Matches::Paths(Err(fault)),
+  })
 }
 
 fn worker(
@@ -153,6 +161,13 @@ fn worker(
     finished(&menu_actor, Answer { ticket, matches })
   }));
 
+  worker_with_started(name, started)
+}
+
+fn worker_with_started(
+  name: &'static str,
+  started: core::result::Result<Latest, std::io::Error>,
+) -> Result<Option<Latest>, Never> {
   Ok(match started {
     Ok(worker) => Some(worker),
     Err(fault) => {
@@ -302,6 +317,10 @@ impl<Value> Progress<Value> {
       Self::Finished(completed) => completed,
     };
 
+    Self::results_with_completed(completed)
+  }
+
+  fn results_with_completed(completed: &Completed<Value>) -> Result<Option<&Value>, Never> {
     Ok(match &completed.outcome {
       Ok(value) => Some(value),
       Err(_unavailable) => None,
@@ -410,15 +429,7 @@ impl Results {
 
     match rows.as_slice() {
       [] => {
-        let Ok(settings_status) = self.settings.status();
-        let Ok(path_status) = self.paths.status();
-        let said = match (settings_status, path_status) {
-          (Status::Pending, _) | (_, Status::Pending) => "Searching…",
-          (Status::Unavailable, _) | (_, Status::Unavailable) => {
-            "Some search sources are unavailable"
-          }
-          (Status::Idle | Status::Ready, Status::Idle | Status::Ready) => "No results",
-        };
+        let Ok(said) = self.sections_settings_status();
         let Ok(placeholder) = Row::placeholder(said);
         rows.push(placeholder);
       }
@@ -426,6 +437,18 @@ impl Results {
     }
 
     Ok(rows)
+  }
+
+  fn sections_settings_status(&self) -> Result<&str, Never> {
+    let Ok(settings_status) = self.settings.status();
+    let Ok(path_status) = self.paths.status();
+    Ok(match (settings_status, path_status) {
+      (Status::Pending, _) | (_, Status::Pending) => "Searching…",
+      (Status::Unavailable, _) | (_, Status::Unavailable) => {
+        "Some search sources are unavailable"
+      }
+      (Status::Idle | Status::Ready, Status::Idle | Status::Ready) => "No results",
+    })
   }
 
   fn path_rows(&self, sources: Sources, kind: Kind) -> Result<Vec<Row>, Never> {

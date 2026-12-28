@@ -143,11 +143,15 @@ fn write_open_node(
     Ok(crate::NodeMatch::Matches) => {
       write_open_element(node, f, depth)?;
 
-      match node.has_children() {
-        Ok(crate::Presence::Present) => Ok(depth.within_limits_add(2)),
-        Ok(crate::Presence::Absent) => Ok(depth),
-      }
+      write_matches(node, depth)
     }
+  }
+}
+
+fn write_matches(node: SvgNode, depth: u16) -> Result<u16, std::fmt::Error> {
+  match node.has_children() {
+    Ok(crate::Presence::Present) => Ok(depth.within_limits_add(2)),
+    Ok(crate::Presence::Absent) => Ok(depth),
   }
 }
 
@@ -161,7 +165,18 @@ fn write_close_element(
     Ok(crate::NodeMatch::Matches) => {}
   }
 
-  let child_depth = match node.has_children() {
+  let child_depth = write_child_depth(node, f, depth)?;
+  write_debug_line(f, child_depth, format_args!("}}"))?;
+
+  Ok(child_depth)
+}
+
+fn write_child_depth(
+  node: SvgNode,
+  f: &mut std::fmt::Formatter,
+  depth: u16,
+) -> Result<u16, std::fmt::Error> {
+  Ok(match node.has_children() {
     Ok(crate::Presence::Present) => {
       let indentation = depth.within_limits_subtract(2);
       write_debug_line(f, indentation, format_args!("    ]"))?;
@@ -169,10 +184,7 @@ fn write_close_element(
       indentation
     }
     Ok(crate::Presence::Absent) => depth,
-  };
-  write_debug_line(f, child_depth, format_args!("}}"))?;
-
-  Ok(child_depth)
+  })
 }
 
 fn write_debug_line(
@@ -201,20 +213,37 @@ fn write_open_element(
     [] => {}
     [_, ..] => {
       let attr_depth = depth.within_limits_add(1);
-      write_debug_line(f, attr_depth, format_args!("attributes: ["))?;
-
-      for attribute in attributes {
-        write_debug_line(
-          f,
-          attr_depth.within_limits_add(1),
-          format_args!("{attribute:?}"),
-        )?;
-      }
-
-      write_debug_line(f, attr_depth, format_args!("]"))?;
+      write_attribute_list(f, attributes, attr_depth)?;
     }
   }
 
+  write_has_children(node, f, depth)
+}
+
+fn write_attribute_list(
+  f: &mut std::fmt::Formatter,
+  attributes: &[Attribute<'_>],
+  attr_depth: u16,
+) -> std::fmt::Result {
+  write_debug_line(f, attr_depth, format_args!("attributes: ["))?;
+
+  for attribute in attributes {
+    write_debug_line(
+      f,
+      attr_depth.within_limits_add(1),
+      format_args!("{attribute:?}"),
+    )?;
+  }
+
+  write_debug_line(f, attr_depth, format_args!("]"))?;
+  Ok(())
+}
+
+fn write_has_children(
+  node: SvgNode,
+  f: &mut std::fmt::Formatter,
+  depth: u16,
+) -> std::fmt::Result {
   match node.has_children() {
     Ok(crate::Presence::Present) => write_debug_line(f, depth, format_args!("    children: [")),
     Ok(crate::Presence::Absent) => Ok(()),
@@ -299,7 +328,11 @@ impl Eq for SvgNode<'_, '_> {}
 impl PartialEq for SvgNode<'_, '_> {
   #[inline]
   fn eq(&self, other: &Self) -> bool {
-    self.id == other.id && std::ptr::eq(self.doc, other.doc) && std::ptr::eq(self.d, other.d)
+    (
+      self.id,
+      std::ptr::eq(self.doc, other.doc),
+      std::ptr::eq(self.d, other.d),
+    ) == (other.id, true, true)
   }
 }
 
@@ -850,9 +883,7 @@ impl<'a, 'input: 'a> Iterator for HrefIter<'a, 'input> {
     };
     let Ok(link_id) = link.id();
 
-    let cycle = HrefCycle::from(
-      link_id == self.origin || link_id == current || !self.visited.insert(link_id),
-    );
+    let Ok(cycle) = self.next_cycle(current, link_id);
 
     match cycle {
       HrefCycle::Acyclic => {
@@ -869,6 +900,17 @@ impl<'a, 'input: 'a> Iterator for HrefIter<'a, 'input> {
         None
       }
     }
+  }
+}
+
+impl<'a, 'input: 'a> HrefIter<'a, 'input> {
+  fn next_cycle(&mut self, current: NodeId, link_id: NodeId) -> Result<HrefCycle, Never> {
+    Ok(
+      match HrefCycle::from([&self.origin, &current].contains(&&link_id)) {
+        HrefCycle::Cyclic => HrefCycle::Cyclic,
+        HrefCycle::Acyclic => HrefCycle::from(!self.visited.insert(link_id)),
+      },
+    )
   }
 }
 
@@ -1163,23 +1205,29 @@ impl<'a, 'input: 'a> FromValue<'a, 'input> for Transform {
     let ts = parsed?;
 
     let Ok(ts_2) = Transform::from_row(
-      match ::console_core_number_conversion::nearest_f32_from_f64(ts.a) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      {
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(ts.a);
+        _converted_number
       },
-      match ::console_core_number_conversion::nearest_f32_from_f64(ts.b) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      {
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(ts.b);
+        _converted_number
       },
-      match ::console_core_number_conversion::nearest_f32_from_f64(ts.c) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      {
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(ts.c);
+        _converted_number
       },
-      match ::console_core_number_conversion::nearest_f32_from_f64(ts.d) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      {
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(ts.d);
+        _converted_number
       },
-      match ::console_core_number_conversion::nearest_f32_from_f64(ts.e) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      {
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(ts.e);
+        _converted_number
       },
-      match ::console_core_number_conversion::nearest_f32_from_f64(ts.f) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      {
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(ts.f);
+        _converted_number
       },
     );
 

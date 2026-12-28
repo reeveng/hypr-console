@@ -67,35 +67,19 @@ enum Handled {
   Stopped(Result<(), GreeterError>),
 }
 
-enum GreeterError {
-  Palette(WearingError),
-  Display(Unshown),
-  Watching(io::Error),
-  Waiting(io::Error),
-  WindowGone,
-  Receiving(io::Error),
-  Sending(io::Error),
-  Drawing(Cannot),
-  DisplayLayout(console_core_pixel_buffers::RowLayoutError),
-  Stopped(String),
-}
-
-impl std::fmt::Display for GreeterError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      GreeterError::Palette(why) => write!(to, "{why}"),
-      GreeterError::Display(why) => write!(to, "{why}"),
-      GreeterError::Watching(why) => write!(to, "cannot watch the pad: {why}"),
-      GreeterError::Waiting(why) => write!(to, "cannot wait for a press: {why}"),
-      GreeterError::WindowGone => write!(to, "the login window went away"),
-      GreeterError::Receiving(why) => write!(to, "cannot hear the login window: {why}"),
-      GreeterError::Sending(why) => write!(to, "the login window did not hear: {why}"),
-      GreeterError::Drawing(why) => write!(to, "{why}"),
-      GreeterError::DisplayLayout(why) => {
-        write!(to, "cannot copy the login frame to the panel ({why:?})")
-      }
-      GreeterError::Stopped(why) => write!(to, "{why}"),
-    }
+console_core_failures::failure! {
+  enum GreeterError {
+    Palette(why: WearingError) => "{why}",
+    Display(why: Unshown) => "{why}",
+    Watching(why: io::Error) => "cannot watch the pad: {why}",
+    Waiting(why: io::Error) => "cannot wait for a press: {why}",
+    WindowGone => "the login window went away",
+    Receiving(why: io::Error) => "cannot hear the login window: {why}",
+    Sending(why: io::Error) => "the login window did not hear: {why}",
+    Drawing(why: Cannot) => "{why}",
+    DisplayLayout(why: console_core_pixel_buffers::RowLayoutError) =>
+      "cannot copy the login frame to the panel ({why:?})",
+    Stopped(why: String) => "{why}",
   }
 }
 
@@ -127,10 +111,7 @@ fn main() -> ExitCode {
   };
   let Ok(fell) = line.presence(FELL);
 
-  let opening = match fell {
-    Presence::Present => Status::Fell,
-    Presence::Absent => Status::Waiting,
-  };
+  let Ok(opening) = main_opening(fell);
   use console_operating_system::Effect;
 
   let host = Host {
@@ -150,6 +131,13 @@ fn main() -> ExitCode {
       ExitCode::FAILURE
     }
   }
+}
+
+fn main_opening(fell: Presence) -> Result<Status, Never> {
+  Ok(match fell {
+    Presence::Present => Status::Fell,
+    Presence::Absent => Status::Waiting,
+  })
 }
 
 fn worn(palette: &mut LocalPalette) -> Result<(Wearing, showing::Wearing), WearingError> {
@@ -177,10 +165,8 @@ fn run<B: bar::GreeterBar>(
       state: initial,
       effects: _,
     }) = Greeter::initial_transition(opening, None);
-    let Ok(standing) =
-      console_operating_system::Effect::run(clock::current(), &mut host.clock);
-    let Ok(read_out) =
-      console_operating_system::Effect::run(bar::read_all(), &mut host.bar);
+    let Ok(standing) = console_operating_system::Effect::run(clock::current(), &mut host.clock);
+    let Ok(read_out) = console_operating_system::Effect::run(bar::read_all(), &mut host.bar);
     let stdin = io::stdin();
     let from_window = Reader::new(stdin.lock(), REPLY_BYTES).map_err(GreeterError::Receiving)?;
 
@@ -234,17 +220,17 @@ fn drive(
   stdin: BorrowedFd<'_>,
 ) -> Result<(), GreeterError> {
   let greeted = iterate((running, host), |(current, services)| {
-      let Ok(step) = advance(current, worn, stdin, services);
-      Ok(match step {
-        Step::Again(next) => Step::Again((next, services)),
-        Step::Halt(outcome) => Step::Halt(outcome),
-      })
-    });
+    let Ok(step) = advance(current, worn, stdin, services);
+    Ok(match step {
+      Step::Again(next) => Step::Again((next, services)),
+      Step::Halt(outcome) => Step::Halt(outcome),
+    })
+  });
 
-    match greeted {
-      Ok(outcome) => outcome,
-      Err(Endless) => Ok(()),
-    }
+  match greeted {
+    Ok(outcome) => outcome,
+    Err(Endless) => Ok(()),
+  }
 }
 
 fn advance<'a>(
@@ -358,15 +344,12 @@ fn handled(
 
       for effect in effects {
         match effect {
-          Effect::Custom(GreeterEffect::Send(message)) => {
-            match send(&message) {
-              Ok(()) => {}
-              Err(why) => return Ok(Step::Halt(Err(GreeterError::Sending(why)))),
-            }
-          }
+          Effect::Custom(GreeterEffect::Send(message)) => match send(&message) {
+            Ok(()) => {}
+            Err(why) => return Ok(Step::Halt(Err(GreeterError::Sending(why)))),
+          },
           Effect::Custom(GreeterEffect::Bar(asked)) => {
-            let Ok(heard) =
-              console_operating_system::Effect::run(bar::carried(asked), service);
+            let Ok(heard) = console_operating_system::Effect::run(bar::carried(asked), service);
 
             later.extend(heard.into_iter().map(Event::Custom));
           }
@@ -432,23 +415,7 @@ fn lines(from_window: &mut Reader<io::StdinLock<'_>>) -> Result<Vec<ToGreeter>, 
   let mut received = Vec::new();
 
   for _part in 0..32 {
-    match from_window.read() {
-      Ok(Some(line)) => {
-        let Ok(message) = to_greeter(&line);
-        received.extend(message);
-      }
-      Ok(None) => {}
-      Err(fault) => {
-        return Err(match fault.kind().cmp(&io::ErrorKind::UnexpectedEof) {
-          ::core::cmp::Ordering::Equal => GreeterError::WindowGone,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            GreeterError::Receiving(fault)
-          }
-        });
-      }
-    }
-
-    let Ok(buffered) = from_window.buffered();
+    let buffered = lines_for_part(from_window, &mut received)?;
 
     match buffered {
       Buffered::Empty => break,
@@ -457,6 +424,30 @@ fn lines(from_window: &mut Reader<io::StdinLock<'_>>) -> Result<Vec<ToGreeter>, 
   }
 
   Ok(received)
+}
+
+fn lines_for_part(
+  from_window: &mut Reader<io::StdinLock<'_>>,
+  received: &mut Vec<ToGreeter>,
+) -> Result<Buffered, GreeterError> {
+  match from_window.read() {
+    Ok(Some(line)) => {
+      let Ok(message) = to_greeter(&line);
+      received.extend(message);
+    }
+    Ok(None) => {}
+    Err(fault) => {
+      return Err(match fault.kind().cmp(&io::ErrorKind::UnexpectedEof) {
+        ::core::cmp::Ordering::Equal => GreeterError::WindowGone,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          GreeterError::Receiving(fault)
+        }
+      });
+    }
+  }
+
+  let Ok(buffered) = from_window.buffered();
+  Ok(buffered)
 }
 
 fn draw(

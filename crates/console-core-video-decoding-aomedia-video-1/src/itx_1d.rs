@@ -37,10 +37,10 @@
 //! e.g. x86 assembly, integer overflows are not considered UB, but they merely
 //! wrap around.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::include::common::intops::iclip;
 use crate::src::error::{Rav1dError, Rav1dResult};
 use crate::src::itx::CoefficientBounds;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_video_interpolation::round_shift;
 use console_core_video_inverse_transforms::{
@@ -112,13 +112,7 @@ fn merge_dct_halves<const N: usize>(
 ) -> Rav1dResult {
   let mut even = [0; N];
 
-  for (sample, position) in even.iter_mut().zip((0u8..).step_by(2)) {
-    let checked_value = read_coefficient(lane, stride, position)?;
-    *sample = checked_value;
-  }
-
-  let last =
-    u8::try_from(N.within_limits_multiply(2).within_limits_subtract(1)).map_err(|_| Rav1dError::ERANGE)?;
+  let last = merge_dct_halves_sample(lane, stride, &mut even)?;
 
   for ((even_sample, odd_sample), position) in
     even.into_iter().zip(odd.into_iter().rev()).zip(0u8..)
@@ -138,6 +132,21 @@ fn merge_dct_halves<const N: usize>(
   }
 
   Ok(())
+}
+
+#[inline]
+fn merge_dct_halves_sample<const N: usize>(
+  lane: &mut [i32],
+  stride: NonZeroU32,
+  even: &mut [i32; N],
+) -> Rav1dResult<u8> {
+  for (sample, position) in even.iter_mut().zip((0u8..).step_by(2)) {
+    let checked_value = read_coefficient(lane, stride, position)?;
+    *sample = checked_value;
+  }
+
+  u8::try_from(N.within_limits_multiply(2).within_limits_subtract(1))
+    .map_err(|_| Rav1dError::ERANGE)
 }
 
 #[inline(never)]
@@ -2068,7 +2077,8 @@ impl From<StrideError> for Rav1dError {
   )
 )]
 fn native_lane_stride<const N: usize>(stride: NonZeroU32) -> Rav1dResult<NonZeroUsize> {
-  let last = u32::try_from(N.within_limits_subtract(1)).map_err(|_overflow| Rav1dError::ERANGE)?;
+  let last =
+    u32::try_from(N.within_limits_subtract(1)).map_err(|_overflow| Rav1dError::ERANGE)?;
   let _last_offset = stride.get().checked_mul(last).ok_or(Rav1dError::ERANGE)?;
   let native = console_core_number_conversion::checked_index(stride.get())
     .map_err(|_overflow| Rav1dError::ERANGE)?;

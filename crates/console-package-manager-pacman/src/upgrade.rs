@@ -531,16 +531,18 @@ enum YearLength {
 }
 
 fn year_length(year: i32) -> Result<YearLength, Never> {
-  Ok(match (
-    year.rem_euclid(400),
-    year.rem_euclid(100),
-    year.rem_euclid(4),
-  ) {
-    (0, _, _) => YearLength::Leap,
-    (_, 0, _) => YearLength::Common,
-    (_, _, 0) => YearLength::Leap,
-    (_, _, _) => YearLength::Common,
-  })
+  Ok(
+    match (
+      year.rem_euclid(400),
+      year.rem_euclid(100),
+      year.rem_euclid(4),
+    ) {
+      (0, _, _) => YearLength::Leap,
+      (_, 0, _) => YearLength::Common,
+      (_, _, 0) => YearLength::Leap,
+      (_, _, _) => YearLength::Common,
+    },
+  )
 }
 
 fn days_in(month: i32, length: YearLength) -> Result<i32, Never> {
@@ -603,7 +605,11 @@ fn civil_from_unix_days(unix_days: u64) -> Result<Date, Never> {
     month_part,
   });
 
-  dated(Civil { year, month_part, day })
+  dated(Civil {
+    year,
+    month_part,
+    day,
+  })
 }
 
 fn year_of_era(day_of_era: i64) -> Result<i64, Never> {

@@ -101,14 +101,7 @@ fn read_class(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Class, Error>
 }
 
 fn read_partitions(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Class>, Error> {
-  let count = bs.bits_u8(5)?;
-  let mut class_list = Vec::new();
-
-  for _ in 0..count {
-    let class = bs.bits_u8(4)?;
-
-    class_list.push(class);
-  }
+  let class_list = read_class_list(bs)?;
 
   let classes_wanted = match class_list.iter().max() {
     Some(highest) => u32::from(*highest).within_limits_add(1),
@@ -126,6 +119,19 @@ fn read_partitions(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Clas
     .iter()
     .map(|class| entry(&classes, u32::from(*class)).cloned())
     .collect()
+}
+
+fn read_class_list(bs: &mut BitReaderRtl<'_>) -> Result<Vec<u8>, Error> {
+  let count = bs.bits_u8(5)?;
+  let mut class_list = Vec::new();
+
+  for _ in 0..count {
+    let class = bs.bits_u8(4)?;
+
+    class_list.push(class);
+  }
+
+  Ok(class_list)
 }
 
 enum FrequencyPoint {
@@ -198,7 +204,9 @@ fn neighborhood<'a>(
 fn render_point(low: Point, high: Point, x: u32) -> Result<i32, Error> {
   let dy = high.y.within_limits_subtract(low.y);
   let adx = high.x.within_limits_subtract(low.x);
-  let err = dy.unsigned_abs().within_limits_multiply(x.within_limits_subtract(low.x));
+  let err = dy
+    .unsigned_abs()
+    .within_limits_multiply(x.within_limits_subtract(low.x));
   let off = match err.checked_div(adx) {
     Some(off) => off,
     None => return decode_error("vorbis: floor1 points share a position"),
@@ -229,9 +237,11 @@ fn render_line(from: Point, to: Point, n: u32, v: &mut [f32]) -> Result<(), Erro
     Ordering::Less => base.within_limits_subtract(1),
     Ordering::Equal | Ordering::Greater => base.within_limits_add(1),
   };
-  let ady = dy
-    .within_limits_absolute_value()
-    .within_limits_subtract(base.within_limits_absolute_value().within_limits_multiply(adx));
+  let ady = dy.within_limits_absolute_value().within_limits_subtract(
+    base
+      .within_limits_absolute_value()
+      .within_limits_multiply(adx),
+  );
   let first = entry_mut(v, from.x)?;
 
   let level = inverse_db(from.y)?;
@@ -306,12 +316,7 @@ impl Floor1 {
   pub(crate) fn read(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Floor1, Error> {
     let partitions = read_partitions(bs, codebooks)?;
     let multiplier_bits = bs.read_bits_leq32(2)?;
-    let range = match multiplier_bits {
-      0 => 256,
-      1 => 128,
-      2 => 86,
-      _ => 64,
-    };
+    let Ok(range) = Self::read_range(multiplier_bits);
     let Ok(multiplier) = fitted::<u32, i32>(multiplier_bits);
     let x_list = read_x_list(bs, &partitions)?;
     let neighbors = x_list
@@ -345,6 +350,15 @@ impl Floor1 {
       decoding: Decoding::Needed,
     })
   }
+
+  fn read_range(multiplier_bits: u32) -> Result<u32, Never> {
+    Ok(match multiplier_bits {
+      0 => 256,
+      1 => 128,
+      2 => 86,
+      _ => 64,
+    })
+  }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -360,14 +374,16 @@ fn corrected(val: i32, prediction: Prediction) -> Result<i32, Never> {
   let room = 2i32.within_limits_multiply(highroom.min(lowroom));
 
   Ok(match (val.cmp(&room), highroom.cmp(&lowroom), val & 1) {
-    (Ordering::Equal | Ordering::Greater, Ordering::Greater, _) => {
-      val.within_limits_subtract(lowroom).within_limits_add(predicted)
-    }
+    (Ordering::Equal | Ordering::Greater, Ordering::Greater, _) => val
+      .within_limits_subtract(lowroom)
+      .within_limits_add(predicted),
     (Ordering::Equal | Ordering::Greater, Ordering::Less | Ordering::Equal, _) => predicted
       .within_limits_subtract(val)
       .within_limits_add(highroom)
       .within_limits_subtract(1),
-    (Ordering::Less, _, 1) => predicted.within_limits_subtract(val.within_limits_add(1).wrapping_shr(1)),
+    (Ordering::Less, _, 1) => {
+      predicted.within_limits_subtract(val.within_limits_add(1).wrapping_shr(1))
+    }
     (Ordering::Less, _, _) => predicted.within_limits_add(val.wrapping_shr(1)),
   })
 }
@@ -534,6 +550,10 @@ impl Floor1 {
       }
     }
 
+    Self::synthesis_step2_with_high(n, floor, high)
+  }
+
+  fn synthesis_step2_with_high(n: u32, floor: &mut [f32], high: Point) -> Result<(), Error> {
     match high.x.cmp(&n) {
       Ordering::Less => render_line(high, Point { x: n, y: high.y }, n, floor),
       Ordering::Equal | Ordering::Greater => Ok(()),

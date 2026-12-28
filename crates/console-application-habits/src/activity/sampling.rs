@@ -1,12 +1,13 @@
-use console_core_arithmetic::WithinLimitsDivide;
 use super::{Activity, DAY, Instant, Sample, Span, between, report};
+use console_core_arithmetic::WithinLimitsDivide;
+use console_core_state_machine::distinct::Distinct;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 
 #[derive(Default)]
 pub(super) struct Sampling {
   day: u64,
   previous: Option<Sample>,
-  last_fault: Option<String>,
+  last_fault: Distinct<String>,
   pending: Option<(u64, u64)>,
 }
 
@@ -65,29 +66,21 @@ impl Machine for Sampling {
       (Request::Tick { wall, interval }, None) => {
         let day = wall.within_limits_divide(DAY);
 
-        match day.cmp(&state.day) {
-          std::cmp::Ordering::Equal => {}
-          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-            effects.offer(Work::RefreshNames)?;
-            state.day = day;
-          }
-        }
+        let Ok(()) = Self::handle_tick(&mut state, effects, day);
 
         state.pending = Some((wall, interval));
-        effects.offer(Work::Observe(wall))?;
+        let Ok(()) = effects.offer(Work::Observe(wall));
       }
       (Request::Observed { at, result }, Some((wall, interval))) => {
         state.pending = None;
         let (activity, status) = match result {
           Ok(observation) => {
-            state.last_fault = None;
+            let Ok(()) = state.last_fault.invalidate();
             observation
           }
           Err(message) => {
-            effects.offer_all(
-              (state.last_fault.as_ref() != Some(&message)).then(|| Work::Warn(message.clone())),
-            )?;
-            state.last_fault = Some(message);
+            let Ok(changed) = state.last_fault.changed(message);
+            let Ok(()) = effects.offer_all(changed.cloned().map(Work::Warn));
             (None, "Waiting for Hyprland")
           }
         };
@@ -101,15 +94,15 @@ impl Machine for Sampling {
           None => None,
         };
 
-        effects.offer_all(span.map(Work::Retain))?;
-        effects.offer_all([
+        let Ok(()) = effects.offer_all(span.map(Work::Retain));
+        let Ok(()) = effects.offer_all([
           Work::Publish(report::Recorder {
             updated: wall,
             interval,
             status: status.to_owned(),
           }),
           Work::Wait(at),
-        ])?;
+        ]);
         state.previous = Some(current);
       }
     }
@@ -118,10 +111,24 @@ impl Machine for Sampling {
   }
 }
 
+impl Sampling {
+  fn handle_tick(state: &mut Self, effects: &mut Queue<Work>, day: u64) -> Result<(), Never> {
+    match day.cmp(&state.day) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        effects.offer(Work::RefreshNames)?;
+        state.day = day;
+      }
+    }
+
+    Ok(())
+  }
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn rollover_refreshes_before_observing_and_repeated_failures_warn_once() {
@@ -130,19 +137,19 @@ mod tests {
     let Ok(at) =
       console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
 
-    for (wall, warn) in [(DAY, true), (DAY.within_limits_add(1), false)] {
+    for (offset, result, warn) in [
+      (0, Err(String::from("offline")), true),
+      (1, Err(String::from("offline")), false),
+      (2, Ok((None, "connected")), false),
+      (3, Err(String::from("offline")), true),
+    ] {
+      let wall = DAY.within_limits_add(offset);
       let Ok(tick) = Sampling::transition(state, Request::Tick { wall, interval: 1 });
       assert_eq!(
         matches!(tick.effects.first(), Some(Work::RefreshNames)),
-        warn
+        wall == DAY
       );
-      let Ok(reply) = Sampling::transition(
-        tick.state,
-        Request::Observed {
-          at,
-          result: Err(String::from("offline")),
-        },
-      );
+      let Ok(reply) = Sampling::transition(tick.state, Request::Observed { at, result });
       assert_eq!(matches!(reply.effects.first(), Some(Work::Warn(_))), warn);
       assert!(matches!(reply.effects.last(), Some(Work::Wait(_))));
       state = reply.state;

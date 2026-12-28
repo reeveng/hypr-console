@@ -38,7 +38,7 @@ use crate::src::looprestoration::{
   BoxRadius, LooprestorationParams, REST_UNIT_STRIDE, RESTORATION_INTERIOR, RestorationDeltas,
   RestorationDispatch, RestorationKernel, RestorationMoments, RestorationPadding,
   RestorationPixels, RestorationRequest, RestorationRow, SGR_STRIDE, SgrSelection, SgrStencil,
-  padding, restoration_rows, restoration_rows_mut,
+  check_restoration_extent, padding, restoration_rows, restoration_rows_mut,
 };
 #[cfg(all(test, target_arch = "x86_64"))]
 use crate::src::looprestoration::{LrEdgeFlags, RestorationInteriorRow};
@@ -143,11 +143,8 @@ fn wiener_filter7_8bpc_avx2_inner(
 ) -> Result<(), RowLayoutError> {
   let extent = request.size;
   let destination = request.picture;
-  let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
-    .then_some(())
-    .ok_or_else(|| RowLayoutError::Bounds)?;
+  check_restoration_extent(extent).map_err(|_invalid| RowLayoutError::Bounds)?;
 
   let mut tmp: RestorationPixels<_> = [0u8; _];
 
@@ -379,11 +376,8 @@ fn wiener_filter7_8bpc_avx512_inner(
 ) -> Result<(), RowLayoutError> {
   let extent = request.size;
   let destination = request.picture;
-  let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
-    .then_some(())
-    .ok_or_else(|| RowLayoutError::Bounds)?;
+  check_restoration_extent(extent).map_err(|_invalid| RowLayoutError::Bounds)?;
 
   let mut tmp: RestorationPixels<_> = [0u8; _];
   padding::<BitDepth8>(&mut tmp, request).map_err(|_padding| RowLayoutError::Bounds)?;
@@ -663,11 +657,8 @@ fn wiener_filter7_16bpc_avx512_inner(
 ) -> Result<(), RowLayoutError> {
   let extent = request.size;
   let destination = request.picture;
-  let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
-    .then_some(())
-    .ok_or_else(|| RowLayoutError::Bounds)?;
+  check_restoration_extent(extent).map_err(|_invalid| RowLayoutError::Bounds)?;
 
   let bitdepth = match bitdepth_max {
     1023 => 10,
@@ -895,11 +886,8 @@ fn wiener_filter7_16bpc_avx2_inner(
 ) -> Result<(), RowLayoutError> {
   let extent = request.size;
   let destination = request.picture;
-  let maximum_width = u64::from(RESTORATION_INTERIOR);
 
-  ((1..=maximum_width).contains(&extent.width) && (1..=64).contains(&extent.height))
-    .then_some(())
-    .ok_or_else(|| RowLayoutError::Bounds)?;
+  check_restoration_extent(extent).map_err(|_invalid| RowLayoutError::Bounds)?;
 
   let bitdepth = match bitdepth_max {
     1023 => 10,
@@ -1167,10 +1155,11 @@ impl PaddedBox {
     let Ok(scratch_stride) = index(REST_UNIT_STRIDE);
     let storage = values
       .get_mut(
-        ..match ::console_core_number_conversion::index::<::core::primitive::u16>(
-          self.rows.wrapping_add(1),
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
+        ..{
+          let Ok(converted_position) = ::console_core_number_conversion::index::<
+            ::core::primitive::u16,
+          >(self.rows.wrapping_add(1));
+          converted_position
         }
         .wrapping_mul(scratch_stride),
       )
@@ -1178,8 +1167,10 @@ impl PaddedBox {
     let mut scratch: RestorationRow<_> = [T::default(); _];
     let output = scratch
       .get_mut(
-        ..match ::console_core_number_conversion::index::<::core::primitive::u16>(columns) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
+        ..{
+          let Ok(converted_position) =
+            ::console_core_number_conversion::index::<::core::primitive::u16>(columns);
+          converted_position
         },
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -1189,21 +1180,25 @@ impl PaddedBox {
     for row in storage_rows.iter_mut().skip(1) {
       let source = row
         .get(
-          match ::console_core_number_conversion::index::<::core::primitive::u16>(first) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          }
-            ..match ::console_core_number_conversion::index::<::core::primitive::u16>(last) {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            },
+          {
+            let Ok(converted_position) =
+              ::console_core_number_conversion::index::<::core::primitive::u16>(first);
+            converted_position
+          }..{
+            let Ok(converted_position) =
+              ::console_core_number_conversion::index::<::core::primitive::u16>(last);
+            converted_position
+          },
         )
         .ok_or(Rav1dError::EINVAL)?;
       filter_row(source, output);
       let destination = row
         .get_mut(
-          2..match ::console_core_number_conversion::index::<::core::primitive::u16>(
-            self.width.wrapping_sub(2),
-          ) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
+          2..{
+            let Ok(converted_position) = ::console_core_number_conversion::index::<
+              ::core::primitive::u16,
+            >(self.width.wrapping_sub(2));
+            converted_position
           },
         )
         .ok_or(Rav1dError::EINVAL)?;
@@ -1961,15 +1956,6 @@ struct SgrStage<'a, Pixel, Residual> {
   maximum: i32,
 }
 
-#[cfg(target_arch = "x86_64")]
-fn check_sgr_extent(extent: Size<u64>) -> Rav1dResult {
-  let maximum = u64::from(RESTORATION_INTERIOR);
-
-  ((1..=maximum).contains(&extent.width) && (1..=64).contains(&extent.height))
-    .then_some(())
-    .ok_or(Rav1dError::EINVAL)
-}
-
 #[derive(Clone, Copy)]
 struct SgrShape {
   extent: Size<u64>,
@@ -2639,7 +2625,7 @@ fn sgr_8bpc(
   params: &LooprestorationParams,
 ) -> Rav1dResult {
   let extent = request.size;
-  check_sgr_extent(extent)?;
+  check_restoration_extent(extent)?;
   let destination = request.picture;
   let mut pixels: RestorationPixels<_> = [0_u8; _];
   let mut first: RestorationDeltas<_> = [0_i16; _];
@@ -2647,9 +2633,9 @@ fn sgr_8bpc(
   let sgr = params.sgr()?;
   let maximum = 255;
 
-  let (radius, strength, weight) = match selection {
-    SgrSelection::FiveByFive | SgrSelection::Mixed => (BoxRadius::Two, sgr.s0, i32::from(sgr.w0)),
-    SgrSelection::ThreeByThree => (BoxRadius::One, sgr.s1, i32::from(sgr.w1)),
+  let (radius, strength, weight) = {
+    let Ok(box_radiusu32i) = projection_parameters(selection, sgr);
+    box_radiusu32i
   };
   filter_sgr_stage_8(
     backend,
@@ -2693,6 +2679,17 @@ fn sgr_8bpc(
       )
     }
   }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn projection_parameters(
+  selection: SgrSelection,
+  sgr: &crate::src::looprestoration::LooprestorationParamsSgr,
+) -> core::result::Result<(BoxRadius, u32, i32), Never> {
+  Ok(match selection {
+    SgrSelection::FiveByFive | SgrSelection::Mixed => (BoxRadius::Two, sgr.s0, i32::from(sgr.w0)),
+    SgrSelection::ThreeByThree => (BoxRadius::One, sgr.s1, i32::from(sgr.w1)),
+  })
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -2791,7 +2788,7 @@ fn apply_sgr16<const MIXED: bool>(
     width,
     height,
     |bytes, offset, stride| {
-      (offset.wrapping_rem(2) == 0 && stride.wrapping_rem(2) == 0)
+      ((offset.wrapping_rem(2), stride.wrapping_rem(2)) == (0, 0))
         .then_some(())
         .ok_or_else(|| Rav1dError::EINVAL)?;
 
@@ -2881,16 +2878,16 @@ fn sgr_16bpc(
   maximum: i32,
 ) -> Rav1dResult {
   let extent = request.size;
-  check_sgr_extent(extent)?;
+  check_restoration_extent(extent)?;
   let destination = request.picture;
   let mut pixels: RestorationPixels<_> = [0_u16; _];
   let mut first: RestorationDeltas<_> = [0_i32; _];
   padding::<BitDepth16>(&mut pixels, request)?;
   let sgr = params.sgr()?;
 
-  let (radius, strength, weight) = match selection {
-    SgrSelection::FiveByFive | SgrSelection::Mixed => (BoxRadius::Two, sgr.s0, i32::from(sgr.w0)),
-    SgrSelection::ThreeByThree => (BoxRadius::One, sgr.s1, i32::from(sgr.w1)),
+  let (radius, strength, weight) = {
+    let Ok(box_radiusu32i) = projection_parameters(selection, sgr);
+    box_radiusu32i
   };
   filter_sgr_stage_16(
     backend,
@@ -3227,29 +3224,7 @@ mod tests {
     let residuals = [first.as_flattened(), second.as_flattened()];
     let weights = [1, 1];
 
-    let short_projection = SgrProjection::new(originals.as_flattened_mut(), size, (12, -12))?;
-    let [first_plane, _] = residuals;
-
-    assert_eq!(
-      short_projection.rows([first_plane, &[0]]).map(|_rows| ()),
-      Err(Rav1dError::EINVAL),
-    );
-    assert_eq!(originals, [[100u8; 12]; 2]);
-
-    let scalar_projection = SgrProjection::new(originals.as_flattened_mut(), size, (12, -12))?;
-    let rows = scalar_projection.rows(residuals)?;
-
-    for (pixels, corrections) in rows {
-      let Ok(()) = project_scalar_row::<true, _, _>(pixels, corrections, weights, 255, |value| {
-        let Ok(sample) = console_core_number_conversion::wrapped::<_, u8>(value);
-        sample
-      });
-    }
-
-    let expected = [
-      [102, 102, 102, 102, 102, 102, 102, 102, 102, 100, 100, 100],
-      [101, 101, 101, 101, 101, 101, 101, 101, 101, 100, 100, 100],
-    ];
+    let expected = check_as_flattened_mut(size, &mut originals, residuals, weights)?;
     assert_eq!(originals, expected);
 
     let Ok(avx2) = summon_avx2();
@@ -3279,6 +3254,40 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(target_arch = "x86_64")]
+  #[cfg(test)]
+  fn check_as_flattened_mut(
+    size: Size<u64>,
+    originals: &mut [[u8; 12]; 2],
+    residuals: [&[i16]; 2],
+    weights: [i32; 2],
+  ) -> Rav1dResult<[[u8; 12]; 2]> {
+    let short_projection = SgrProjection::new(originals.as_flattened_mut(), size, (12, -12))?;
+    let [first_plane, _] = residuals;
+
+    assert_eq!(
+      short_projection.rows([first_plane, &[0]]).map(|_rows| ()),
+      Err(Rav1dError::EINVAL),
+    );
+    assert_eq!(*originals, [[100u8; 12]; 2]);
+
+    let scalar_projection = SgrProjection::new(originals.as_flattened_mut(), size, (12, -12))?;
+    let rows = scalar_projection.rows(residuals)?;
+
+    for (pixels, corrections) in rows {
+      let Ok(()) = project_scalar_row::<true, _, _>(pixels, corrections, weights, 255, |value| {
+        let Ok(sample) = console_core_number_conversion::wrapped::<_, u8>(value);
+        sample
+      });
+    }
+
+    let expected = [
+      [102, 102, 102, 102, 102, 102, 102, 102, 102, 100, 100, 100],
+      [101, 101, 101, 101, 101, 101, 101, 101, 101, 100, 100, 100],
+    ];
+    Ok(expected)
   }
 
   #[cfg(target_arch = "x86_64")]

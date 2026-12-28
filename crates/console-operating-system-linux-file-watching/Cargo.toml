@@ -21,7 +21,7 @@ console-core-time.workspace = true
 console-operating-system-file-watching.workspace = true
 console-operating-system-linux-interprocess-communication.workspace = true
 console-operating-system-unix.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 rustix.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

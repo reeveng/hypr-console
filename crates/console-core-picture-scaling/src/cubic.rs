@@ -3,9 +3,9 @@
 //! taps. Both passes round to byte samples. Signed Q15 coefficients preserve the
 //! clipped edge behavior of the PDF renderer. A single row holds the vertical pass.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, toward_zero_u8, toward_zero_u32};
 use core::ops::Range;
@@ -223,19 +223,25 @@ fn associate(bytes: &mut [u8], channels: Channels) -> Result<Alpha, Never> {
 
   match alpha_mode {
     Alpha::Associated => {
-      for [red, green, blue, alpha] in bytes.as_chunks_mut::<4>().0 {
-        let factor = f64::from(*alpha) / 255.0;
-
-        for channel in [red, green, blue] {
-          let Ok(sample) = toward_zero_u8((f64::from(*channel) * factor).round());
-          *channel = sample;
-        }
-      }
+      let Ok(()) = associate_for_associated(bytes);
     }
     Alpha::Straight => {}
   }
 
   Ok(alpha_mode)
+}
+
+fn associate_for_associated(bytes: &mut [u8]) -> Result<(), Never> {
+  for [red, green, blue, alpha] in bytes.as_chunks_mut::<4>().0 {
+    let factor = f64::from(*alpha) / 255.0;
+
+    for channel in [red, green, blue] {
+      let Ok(sample) = toward_zero_u8((f64::from(*channel) * factor).round());
+      *channel = sample;
+    }
+  }
+
+  Ok(())
 }
 
 enum ResizePlan {
@@ -296,13 +302,7 @@ pub fn catmull_rom(
   let Ok(count) = channels.count();
   let stride = u64::from(source.width).within_limits_multiply(u64::from(count));
   let mut horizontal = Vec::new();
-  reserve(&mut horizontal, u64::from(target.width))?;
-  let mut weights = Vec::new();
-
-  for column in 0..target.width {
-    let span = across.append(column, &mut weights)?;
-    horizontal.push(span);
-  }
+  let weights = catmull_rom_weights(target, &across, &mut horizontal)?;
 
   let Ok(samples_per_row) = index(stride);
   let mut row = Vec::new();
@@ -346,6 +346,22 @@ pub fn catmull_rom(
   Ok(output)
 }
 
+fn catmull_rom_weights(
+  target: Size<u32>,
+  across: &Axis,
+  horizontal: &mut Vec<Span>,
+) -> Result<Vec<f64>, ResizeError> {
+  reserve(horizontal, u64::from(target.width))?;
+  let mut weights = Vec::new();
+
+  for column in 0..target.width {
+    let span = across.append(column, &mut weights)?;
+    horizontal.push(span);
+  }
+
+  Ok(weights)
+}
+
 fn write_row(
   row: &[f64],
   columns: &[Span],
@@ -373,21 +389,27 @@ fn write_row(
       }
     }
 
-    let mut pixel = sums.map(|sum| {
-      let Ok(rounded) = toward_zero_u8(sum.round());
-      rounded
-    });
-
-    match alpha {
-      Alpha::Associated => {
-        let Ok(()) = unassociate(&mut pixel);
-      }
-      Alpha::Straight => {}
-    }
+    let Ok(pixel) = write_column(alpha, sums);
 
     let included = pixel.get(..samples_per_pixel).ok_or(ResizeError::Buffer)?;
     output.extend_from_slice(included);
   }
 
   Ok(())
+}
+
+fn write_column(alpha: Alpha, sums: [f64; 4]) -> Result<[u8; 4], Never> {
+  let mut pixel = sums.map(|sum| {
+    let Ok(rounded) = toward_zero_u8(sum.round());
+    rounded
+  });
+
+  match alpha {
+    Alpha::Associated => {
+      let Ok(()) = unassociate(&mut pixel);
+    }
+    Alpha::Straight => {}
+  }
+
+  Ok(pixel)
 }

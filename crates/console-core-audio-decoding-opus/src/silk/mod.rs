@@ -303,10 +303,7 @@ fn pulse_counts(
         Ordering::Equal => {
           lsbs = lsbs.wrapping_add(1);
 
-          let shifted = match lsbs.cmp(&MOST_LSBS) {
-            Ordering::Equal => 10,
-            Ordering::Less | Ordering::Greater => 9,
-          };
+          let Ok(shifted) = pulse_counts_for_round(lsbs);
           let Ok(table_2) = row(&PULSE_COUNT, shifted);
           let Ok(next) = dec.symbol(table_2, 8);
 
@@ -320,6 +317,13 @@ fn pulse_counts(
   }
 
   Ok(counts)
+}
+
+fn pulse_counts_for_round(lsbs: u32) -> Result<u32, Never> {
+  Ok(match lsbs.cmp(&MOST_LSBS) {
+    Ordering::Equal => 10,
+    Ordering::Less | Ordering::Greater => 9,
+  })
 }
 
 fn decode_pulses(
@@ -343,12 +347,7 @@ fn decode_pulses(
     .zip(counts.iter())
     .take(taken)
   {
-    match count.pulses.cmp(&0) {
-      Ordering::Greater => {
-        let Ok(()) = shell_decode(dec, block, count.pulses);
-      }
-      Ordering::Less | Ordering::Equal => block.fill(0),
-    }
+    let Ok(()) = decode_pulses_on_block(dec, block, count);
   }
 
   for (block, count) in pulses
@@ -358,24 +357,7 @@ fn decode_pulses(
     .zip(counts.iter_mut())
     .take(taken)
   {
-    match count.lsbs.cmp(&0) {
-      Ordering::Greater => {
-        for pulse in block.iter_mut() {
-          let mut value = *pulse;
-
-          for _lsb in 0..count.lsbs {
-            let Ok(bit) = dec.symbol(&EXC_LSB, 8);
-
-            value = value.wrapping_shl(1).wrapping_add(bit.cast_signed());
-          }
-
-          *pulse = value;
-        }
-
-        count.pulses |= count.lsbs.wrapping_shl(5);
-      }
-      Ordering::Less | Ordering::Equal => {}
-    }
+    let Ok(()) = decode_block(dec, block, count);
   }
 
   let base = indices
@@ -405,11 +387,59 @@ fn decode_pulses(
 
       let Ok(sign) = dec.symbol(table, 8);
 
-      match sign {
-        0 => *pulse = pulse.wrapping_neg(),
-        _positive => {}
-      }
+      let Ok(()) = decode_pulse(pulse, sign);
     }
+  }
+
+  Ok(())
+}
+
+fn decode_pulses_on_block(
+  dec: &mut RangeDecoder<'_>,
+  block: &mut [i32; 16],
+  count: &Count,
+) -> Result<(), Never> {
+  match count.pulses.cmp(&0) {
+    Ordering::Greater => {
+      let Ok(()) = shell_decode(dec, block, count.pulses);
+    }
+    Ordering::Less | Ordering::Equal => block.fill(0),
+  }
+
+  Ok(())
+}
+
+fn decode_block(
+  dec: &mut RangeDecoder<'_>,
+  block: &mut [i32; 16],
+  count: &mut Count,
+) -> Result<(), Never> {
+  match count.lsbs.cmp(&0) {
+    Ordering::Greater => {
+      for pulse in block.iter_mut() {
+        let mut value = *pulse;
+
+        for _lsb in 0..count.lsbs {
+          let Ok(bit) = dec.symbol(&EXC_LSB, 8);
+
+          value = value.wrapping_shl(1).wrapping_add(bit.cast_signed());
+        }
+
+        *pulse = value;
+      }
+
+      count.pulses |= count.lsbs.wrapping_shl(5);
+    }
+    Ordering::Less | Ordering::Equal => {}
+  }
+
+  Ok(())
+}
+
+fn decode_pulse(pulse: &mut i32, sign: u32) -> Result<(), Never> {
+  match sign {
+    0 => *pulse = pulse.wrapping_neg(),
+    _positive => {}
   }
 
   Ok(())
@@ -452,11 +482,7 @@ fn shell_decode(
       Some(top) => top,
       None => break,
     };
-    let Ok(at) = index(top);
-    let node = match stack.get(at) {
-      Some(node) => *node,
-      None => unused,
-    };
+    let Ok(node) = shell_decode_for_split(unused, stack, top);
 
     height = top;
 
@@ -495,16 +521,35 @@ fn shell_decode(
       count: left,
     };
 
-    for split in [right, first] {
-      let Ok(at_2) = index(height);
+    let Ok(()) = shell_decode_on_split(&mut stack, &mut height, right, first);
+  }
 
-      match stack.get_mut(at_2) {
-        Some(slot) => *slot = split,
-        None => {}
-      }
+  Ok(())
+}
 
-      height = height.wrapping_add(1);
+fn shell_decode_for_split(unused: Split, stack: [Split; 8], top: u32) -> Result<Split, Never> {
+  let Ok(at) = index(top);
+  Ok(match stack.get(at) {
+    Some(node) => *node,
+    None => unused,
+  })
+}
+
+fn shell_decode_on_split(
+  stack: &mut [Split; 8],
+  height: &mut u32,
+  right: Split,
+  first: Split,
+) -> Result<(), Never> {
+  for split in [right, first] {
+    let Ok(at_2) = index(*height);
+
+    match stack.get_mut(at_2) {
+      Some(slot) => *slot = split,
+      None => {}
     }
+
+    *height = height.wrapping_add(1);
   }
 
   Ok(())
@@ -578,10 +623,7 @@ impl Stereo {
     let Ok(()) = copied16(&mut self.side, side.get(length..).map_or(&[], |rest| rest));
     let [before_mid, before_side] = self.pred_prev_q13;
     let [now_mid, now_side] = prediction;
-    let denominator = match 65536i32.checked_div(shape.fs_khz.wrapping_mul(8).cast_signed()) {
-      Some(denominator) => denominator,
-      None => 0,
-    };
+    let Ok(denominator) = Self::unmix_denominator(shape);
     let Ok(denominator_2) = narrow(denominator);
     let Ok(step_mid) = interpolation_step(
       crate::quantities::CurrentValue(now_mid),
@@ -660,6 +702,15 @@ impl Stereo {
 
     Ok(())
   }
+
+  fn unmix_denominator(shape: Shape) -> Result<i32, Never> {
+    Ok(
+      match 65536i32.checked_div(shape.fs_khz.wrapping_mul(8).cast_signed()) {
+        Some(denominator) => denominator,
+        None => 0,
+      },
+    )
+  }
 }
 
 impl Channel {
@@ -710,25 +761,7 @@ impl Channel {
     self.subframe_length = fs_khz.wrapping_mul(5);
 
     let frame_length = self.subframes.wrapping_mul(self.subframe_length);
-    let rate = fs_khz.wrapping_mul(1000);
-    let current = match &self.resampler {
-      Some(resampler) => {
-        let Ok(rate_2) = resampler.input_rate();
-
-        Some(rate_2)
-      }
-      None => None,
-    };
-
-    match (self.fs_khz.cmp(&fs_khz), current.cmp(&Some(rate))) {
-      (Ordering::Equal, Ordering::Equal) => {}
-      (Ordering::Less | Ordering::Greater, _)
-      | (Ordering::Equal, Ordering::Less | Ordering::Greater) => {
-        let Ok(made) = Resampler::new(rate);
-
-        self.resampler = Some(made);
-      }
-    }
+    let Ok(()) = self.set_wrapping_mul(fs_khz);
 
     match (
       self.fs_khz.cmp(&fs_khz),
@@ -748,6 +781,30 @@ impl Channel {
         self.frame_length = frame_length;
       }
       (Ordering::Equal, Ordering::Less | Ordering::Greater) => self.frame_length = frame_length,
+    }
+
+    Ok(())
+  }
+
+  fn set_wrapping_mul(&mut self, fs_khz: u32) -> Result<(), Never> {
+    let rate = fs_khz.wrapping_mul(1000);
+    let current = match &self.resampler {
+      Some(resampler) => {
+        let Ok(rate_2) = resampler.input_rate();
+
+        Some(rate_2)
+      }
+      None => None,
+    };
+
+    match (self.fs_khz.cmp(&fs_khz), current.cmp(&Some(rate))) {
+      (Ordering::Equal, Ordering::Equal) => {}
+      (Ordering::Less | Ordering::Greater, _)
+      | (Ordering::Equal, Ordering::Less | Ordering::Greater) => {
+        let Ok(made) = Resampler::new(rate);
+
+        self.resampler = Some(made);
+      }
     }
 
     Ok(())
@@ -837,10 +894,7 @@ impl Channel {
 
   fn decode_nlsf_indices(&mut self, dec: &mut RangeDecoder<'_>) -> Result<(), Never> {
     let Ok(codebook) = self.codebook();
-    let wide = match codebook {
-      Codebook::Wide => 2,
-      Codebook::NarrowMedium => 0,
-    };
+    let Ok(wide) = Self::decode_wide(codebook);
     let Ok(stage1) = row(
       &NLSF_STAGE1,
       self.indices.signal_type.wrapping_shr(1).wrapping_add(wide),
@@ -853,10 +907,7 @@ impl Channel {
         .get(at)
         .map_or(&[], |chosen| chosen.as_slice()),
     };
-    let offset = match codebook {
-      Codebook::Wide => 8,
-      Codebook::NarrowMedium => 0,
-    };
+    let Ok(offset) = Self::decode_offset(codebook);
 
     let [slot, ..] = &mut self.indices.nlsf;
 
@@ -865,18 +916,9 @@ impl Channel {
     for (slot_2, chosen) in self.indices.nlsf.iter_mut().skip(1).zip(selection.iter()) {
       let Ok(table) = row(&NLSF_STAGE2, u32::from(*chosen).wrapping_add(offset));
       let Ok(coded) = dec.symbol(table, 8);
-      let value = match coded {
-        0 => {
-          let Ok(extension) = dec.symbol(&NLSF_EXT, 8);
-
-          extension.cast_signed().wrapping_neg()
-        }
-        8 => {
-          let Ok(extension) = dec.symbol(&NLSF_EXT, 8);
-
-          extension.cast_signed().wrapping_add(8)
-        }
-        _inner => coded.cast_signed(),
+      let value = {
+        let Ok(selected_coded) = Self::decode_coded(dec, coded);
+        selected_coded
       };
 
       *slot_2 = value.wrapping_sub(4);
@@ -894,23 +936,42 @@ impl Channel {
     Ok(())
   }
 
+  fn decode_wide(codebook: Codebook) -> Result<u32, Never> {
+    Ok(match codebook {
+      Codebook::Wide => 2,
+      Codebook::NarrowMedium => 0,
+    })
+  }
+
+  fn decode_offset(codebook: Codebook) -> Result<u32, Never> {
+    Ok(match codebook {
+      Codebook::Wide => 8,
+      Codebook::NarrowMedium => 0,
+    })
+  }
+
+  fn decode_coded(dec: &mut RangeDecoder<'_>, coded: u32) -> Result<i32, Never> {
+    Ok(match coded {
+      0 => {
+        let Ok(extension) = dec.symbol(&NLSF_EXT, 8);
+
+        extension.cast_signed().wrapping_neg()
+      }
+      8 => {
+        let Ok(extension) = dec.symbol(&NLSF_EXT, 8);
+
+        extension.cast_signed().wrapping_add(8)
+      }
+      _inner => coded.cast_signed(),
+    })
+  }
+
   fn decode_pitch_indices(
     &mut self,
     dec: &mut RangeDecoder<'_>,
     cond: Cond,
   ) -> Result<(), Never> {
-    let delta = match (cond, self.ec_prev_signal_type.cmp(&VOICED)) {
-      (Cond::Conditionally, Ordering::Equal) => {
-        let Ok(delta) = dec.symbol(&PITCH_DELTA, 8);
-
-        match delta.cmp(&0) {
-          Ordering::Greater => Some(delta.cast_signed()),
-          Ordering::Less | Ordering::Equal => None,
-        }
-      }
-      (Cond::Conditionally, Ordering::Less | Ordering::Greater)
-      | (Cond::Independently | Cond::IndependentlyNoLtpScaling, _) => None,
-    };
+    let Ok(delta) = self.decode_delta(dec, cond);
 
     self.indices.lag_index = match delta {
       Some(delta_2) => self.ec_prev_lag_index.wrapping_add(delta_2).wrapping_sub(9),
@@ -932,14 +993,46 @@ impl Channel {
     };
     self.ec_prev_lag_index = self.indices.lag_index;
 
-    let contour = match (self.fs_khz, self.subframes) {
+    let Ok(contour) = self.decode_contour();
+    let Ok(table) = row(&PITCH_CONTOUR, contour);
+    let Ok(contour_index) = dec.symbol(table, 8);
+    self.decode_contour_index(dec, cond, contour_index)
+  }
+
+  fn decode_delta(
+    &mut self,
+    dec: &mut RangeDecoder<'_>,
+    cond: Cond,
+  ) -> Result<Option<i32>, Never> {
+    Ok(match (cond, self.ec_prev_signal_type.cmp(&VOICED)) {
+      (Cond::Conditionally, Ordering::Equal) => {
+        let Ok(delta) = dec.symbol(&PITCH_DELTA, 8);
+
+        match delta.cmp(&0) {
+          Ordering::Greater => Some(delta.cast_signed()),
+          Ordering::Less | Ordering::Equal => None,
+        }
+      }
+      (Cond::Conditionally, Ordering::Less | Ordering::Greater)
+      | (Cond::Independently | Cond::IndependentlyNoLtpScaling, _) => None,
+    })
+  }
+
+  fn decode_contour(&mut self) -> Result<u32, Never> {
+    Ok(match (self.fs_khz, self.subframes) {
       (8, 2) => 0,
       (8, _four) => 1,
       (_wider, 2) => 2,
       (_wider, _four) => 3,
-    };
-    let Ok(table) = row(&PITCH_CONTOUR, contour);
-    let Ok(contour_index) = dec.symbol(table, 8);
+    })
+  }
+
+  fn decode_contour_index(
+    &mut self,
+    dec: &mut RangeDecoder<'_>,
+    cond: Cond,
+    contour_index: u32,
+  ) -> Result<(), Never> {
     let Ok(per_index) = dec.symbol(&LTP_PERIODICITY, 8);
     let Ok(filter) = row(&LTP_FILTER, per_index);
     let Ok(subframes) = index(self.subframes);
@@ -978,11 +1071,7 @@ impl Channel {
         let Ok(()) = decode_pulses(dec_2, &mut pulses, &self.indices, self.frame_length);
         let Ok(ctrl) = self.decode_parameters(cond);
         let Ok(()) = self.decode_core(&ctrl, &pulses, out);
-        let Ok(last) = index(self.subframes.wrapping_sub(1));
-        let pitch = match ctrl.pitch_l.get(last) {
-          Some(pitch) => *pitch,
-          None => 0,
-        };
+        let Ok(pitch) = self.decode_dec(&ctrl);
 
         let [_first, second] = ctrl.pred_coef_q12;
 
@@ -1001,6 +1090,18 @@ impl Channel {
       }
     }
 
+    self.decode_ltp_memory(out)
+  }
+
+  fn decode_dec(&mut self, ctrl: &Ctrl) -> Result<i32, Never> {
+    let Ok(last) = index(self.subframes.wrapping_sub(1));
+    Ok(match ctrl.pitch_l.get(last) {
+      Some(pitch) => *pitch,
+      None => 0,
+    })
+  }
+
+  fn decode_ltp_memory(&mut self, out: &mut [i16]) -> Result<(), Never> {
     let kept = self.ltp_memory.within_limits_subtract(self.frame_length);
     let Ok(kept_2) = index(kept);
     let Ok(length) = index(self.frame_length);
@@ -1074,12 +1175,7 @@ impl Channel {
       Some(used) => used,
       None => &[],
     };
-    let Ok(second) = nlsf2a(used);
-
-    match self.history {
-      History::Fresh => self.indices.nlsf_interp_q2 = 4,
-      History::Continuing => {}
-    }
+    let Ok(second) = self.filters_nlsf2a(used);
 
     let first = match self.indices.nlsf_interp_q2.cmp(&4) {
       Ordering::Less => {
@@ -1127,11 +1223,53 @@ impl Channel {
     Ok(filters)
   }
 
+  fn filters_nlsf2a(&mut self, used: &[i32]) -> Result<[i32; 16], Never> {
+    let Ok(second) = nlsf2a(used);
+
+    match self.history {
+      History::Fresh => self.indices.nlsf_interp_q2 = 4,
+      History::Continuing => {}
+    }
+
+    Ok(second)
+  }
+
   fn pitch(&self, ctrl: &mut Ctrl) -> Result<(), Never> {
     let rate = self.fs_khz.cast_signed();
     let min_lag = rate.wrapping_mul(2);
     let max_lag = rate.wrapping_mul(18);
     let lag = min_lag.wrapping_add(self.indices.lag_index);
+    let Ok(offsets) = self.pitch_offsets();
+    let Ok(subframes) = index(self.subframes);
+
+    for (slot, offset) in ctrl.pitch_l.iter_mut().zip(offsets.iter()).take(subframes) {
+      *slot = lag.wrapping_add(*offset).clamp(min_lag, max_lag);
+    }
+
+    for (taps, chosen) in ctrl
+      .ltp_coef_q14
+      .as_chunks_mut::<5>()
+      .0
+      .iter_mut()
+      .zip(self.indices.ltp_index.iter())
+      .take(subframes)
+    {
+      let Ok(codebook) = self.pitch_for_taps(chosen);
+
+      match codebook {
+        Some(row) => {
+          for (slot, tap) in taps.iter_mut().zip(row.iter()) {
+            *slot = tap.wrapping_shl(7);
+          }
+        }
+        None => {}
+      }
+    }
+
+    self.pitch_ltp_scale_q(ctrl)
+  }
+
+  fn pitch_offsets(&self) -> Result<&[i32], Never> {
     let Ok(contour) = index(self.indices.contour_index);
     let offsets: &[i32] = match (self.fs_khz, self.subframes) {
       (8, 2) => CB_NB_10
@@ -1147,37 +1285,19 @@ impl Channel {
         .get(contour)
         .map_or(&[], |offsets| offsets.as_slice()),
     };
-    let Ok(subframes) = index(self.subframes);
+    Ok(offsets)
+  }
 
-    for (slot, offset) in ctrl.pitch_l.iter_mut().zip(offsets.iter()).take(subframes) {
-      *slot = lag.wrapping_add(*offset).clamp(min_lag, max_lag);
-    }
+  fn pitch_for_taps(&self, chosen: &u32) -> Result<Option<&[i32; 5]>, Never> {
+    let Ok(at) = index(*chosen);
+    Ok(match self.indices.per_index {
+      0 => LTP_TAPS_0.get(at.min(7)),
+      1 => LTP_TAPS_1.get(at.min(15)),
+      _richest => LTP_TAPS_2.get(at.min(31)),
+    })
+  }
 
-    for (taps, chosen) in ctrl
-      .ltp_coef_q14
-      .as_chunks_mut::<5>()
-      .0
-      .iter_mut()
-      .zip(self.indices.ltp_index.iter())
-      .take(subframes)
-    {
-      let Ok(at) = index(*chosen);
-      let codebook = match self.indices.per_index {
-        0 => LTP_TAPS_0.get(at.min(7)),
-        1 => LTP_TAPS_1.get(at.min(15)),
-        _richest => LTP_TAPS_2.get(at.min(31)),
-      };
-
-      match codebook {
-        Some(row) => {
-          for (slot, tap) in taps.iter_mut().zip(row.iter()) {
-            *slot = tap.wrapping_shl(7);
-          }
-        }
-        None => {}
-      }
-    }
-
+  fn pitch_ltp_scale_q(&self, ctrl: &mut Ctrl) -> Result<(), Never> {
     ctrl.ltp_scale_q14 = match self.indices.ltp_scale_index {
       0 => 15565,
       1 => 12288,
@@ -1207,15 +1327,7 @@ impl Channel {
   }
 
   fn excitation(&self, pulses: &[i32; 336]) -> Result<[i32; 320], Never> {
-    let offset_q10 = match (
-      self.indices.signal_type.wrapping_shr(1),
-      self.indices.quant_offset_type,
-    ) {
-      (0, 0) => 100i32,
-      (0, _high) => 240,
-      (_voiced, 0) => 32,
-      (_voiced, _high) => 100,
-    };
+    let Ok(offset_q10) = self.offset_q();
     let Ok(length) = index(self.frame_length);
     let mut excitation = [0i32; 320];
     let mut seed = self.indices.seed;
@@ -1226,12 +1338,8 @@ impl Channel {
         .wrapping_add(RAND_INCREMENT);
 
       let value = pulse.wrapping_shl(14);
-      let value_2 = match (value.cmp(&0), value.cmp(&0)) {
-        (Ordering::Greater, _) => value.wrapping_sub(1280),
-        (Ordering::Less | Ordering::Equal, Ordering::Less) => value.wrapping_add(1280),
-        (Ordering::Less | Ordering::Equal, Ordering::Equal | Ordering::Greater) => value,
-      };
-      let value_3 = value_2.wrapping_add(offset_q10.wrapping_shl(4));
+      let Ok(level) = lpc::adjust_quantized_level(value, 1280);
+      let value_3 = level.wrapping_add(offset_q10.wrapping_shl(4));
 
       *slot = match seed.cmp(&0) {
         Ordering::Less => value_3.wrapping_neg(),
@@ -1241,6 +1349,20 @@ impl Channel {
     }
 
     Ok(excitation)
+  }
+
+  fn offset_q(&self) -> Result<i32, Never> {
+    Ok(
+      match (
+        self.indices.signal_type.wrapping_shr(1),
+        self.indices.quant_offset_type,
+      ) {
+        (0, 0) => 100i32,
+        (0, _high) => 240,
+        (_voiced, 0) => 32,
+        (_voiced, _high) => 100,
+      },
+    )
   }
 
   fn decode_core(
@@ -1282,48 +1404,19 @@ impl Channel {
     number: u32,
   ) -> Result<(), Never> {
     let Ok(at) = index(number);
-    let Ok(half) = index(number.wrapping_shr(1));
-    let filter = match ctrl.pred_coef_q12.get(half) {
-      Some(filter) => *filter,
-      None => [0; 16],
-    };
+    let Ok(filter) = Self::subframe_filter(ctrl, number);
     let mut taps = match ctrl.ltp_coef_q14.as_chunks::<5>().0.get(at) {
       Some(taps) => *taps,
       None => [0; 5],
     };
-    let gain = match ctrl.gains_q16.get(at) {
-      Some(gain) => *gain,
-      None => 0,
-    };
+    let gain = ctrl.gains_q16.get(at).map_or(0, |gain| *gain);
     let Ok(inverse_gain) = inverse32_varq(gain, 47);
-    let adjustment = match gain.cmp(&self.prev_gain_q16) {
-      Ordering::Equal => UNITY_Q16,
-      Ordering::Less | Ordering::Greater => {
-        let Ok(adjustment) = div32_varq(
-          Ratio {
-            numerator: self.prev_gain_q16,
-            denominator: gain,
-          },
-          16,
-        );
-
-        for value in synthesis.s_lpc.iter_mut().take(16) {
-          let Ok(scaled) = smulww(adjustment, *value);
-
-          *value = scaled;
-        }
-
-        adjustment
-      }
-    };
+    let Ok(adjustment) = self.subframe_adjustment(synthesis, gain);
 
     self.prev_gain_q16 = gain;
 
     let mut signal_type = self.indices.signal_type;
-    let mut lag = match ctrl.pitch_l.get(at) {
-      Some(lag) => *lag,
-      None => 0,
-    };
+    let mut lag = ctrl.pitch_l.get(at).map_or(0, |lag| *lag);
 
     match (
       self.loss_count.cmp(&0),
@@ -1375,6 +1468,37 @@ impl Channel {
     self.short_term(synthesis, xq, &step, &filter, gain.wrapping_shr(6))
   }
 
+  fn subframe_filter(ctrl: &Ctrl, number: u32) -> Result<[i32; 16], Never> {
+    let Ok(half) = index(number.wrapping_shr(1));
+    Ok(match ctrl.pred_coef_q12.get(half) {
+      Some(filter) => *filter,
+      None => [0; 16],
+    })
+  }
+
+  fn subframe_adjustment(&mut self, synthesis: &mut Synthesis, gain: i32) -> Result<i32, Never> {
+    Ok(match gain.cmp(&self.prev_gain_q16) {
+      Ordering::Equal => UNITY_Q16,
+      Ordering::Less | Ordering::Greater => {
+        let Ok(adjustment) = div32_varq(
+          Ratio {
+            numerator: self.prev_gain_q16,
+            denominator: gain,
+          },
+          16,
+        );
+
+        for value in synthesis.s_lpc.iter_mut().take(16) {
+          let Ok(scaled) = smulww(adjustment, *value);
+
+          *value = scaled;
+        }
+
+        adjustment
+      }
+    })
+  }
+
   fn long_term(
     &mut self,
     ctrl: &Ctrl,
@@ -1392,32 +1516,7 @@ impl Channel {
 
     match (step.number, interpolation) {
       (0, _) | (2, Ordering::Less) => {
-        let start = self
-          .ltp_memory
-          .cast_signed()
-          .wrapping_sub(step.lag)
-          .wrapping_sub(self.order.cast_signed())
-          .wrapping_sub(2)
-          .max(0)
-          .cast_unsigned();
-
-        match step.number {
-          2 => {
-            let Ok(from) = index(self.ltp_memory);
-            let Ok(length) = index(self.subframe_length.wrapping_mul(2));
-
-            for (slot, value) in self
-              .out_buf
-              .iter_mut()
-              .skip(from)
-              .zip(xq.iter())
-              .take(length)
-            {
-              *slot = *value;
-            }
-          }
-          _first => {}
-        }
+        let Ok(start) = self.long_term_cast_unsigned(xq, step);
 
         let Ok(begin) = index(start);
         let Ok(memory) = index(self.ltp_memory);
@@ -1433,17 +1532,7 @@ impl Channel {
           None => &mut [],
         };
         let Ok(()) = lpc_analysis_filter(output, input, filter, self.order);
-        let inverse_gain = match step.number {
-          0 => {
-            let Ok(scaled) = smulwb_low(
-              crate::quantities::WideWord(step.inverse_gain),
-              crate::quantities::LowWord(ctrl.ltp_scale_q14),
-            );
-
-            scaled.wrapping_shl(2)
-          }
-          _later => step.inverse_gain,
-        };
+        let Ok(inverse_gain) = Self::long_term_inverse_gain(ctrl, step);
         let Ok(filled) = index(synthesis.ltp_buf_idx);
         let Ok(count) = index(reach.min(self.ltp_memory));
 
@@ -1482,6 +1571,51 @@ impl Channel {
     }
 
     self.predict(excitation, synthesis, step)
+  }
+
+  fn long_term_cast_unsigned(&mut self, xq: &[i16], step: &Subframe) -> Result<u32, Never> {
+    let start = self
+      .ltp_memory
+      .cast_signed()
+      .wrapping_sub(step.lag)
+      .wrapping_sub(self.order.cast_signed())
+      .wrapping_sub(2)
+      .max(0)
+      .cast_unsigned();
+
+    match step.number {
+      2 => {
+        let Ok(from) = index(self.ltp_memory);
+        let Ok(length) = index(self.subframe_length.wrapping_mul(2));
+
+        for (slot, value) in self
+          .out_buf
+          .iter_mut()
+          .skip(from)
+          .zip(xq.iter())
+          .take(length)
+        {
+          *slot = *value;
+        }
+      }
+      _first => {}
+    }
+
+    Ok(start)
+  }
+
+  fn long_term_inverse_gain(ctrl: &Ctrl, step: &Subframe) -> Result<i32, Never> {
+    Ok(match step.number {
+      0 => {
+        let Ok(scaled) = smulwb_low(
+          crate::quantities::WideWord(step.inverse_gain),
+          crate::quantities::LowWord(ctrl.ltp_scale_q14),
+        );
+
+        scaled.wrapping_shl(2)
+      }
+      _later => step.inverse_gain,
+    })
   }
 
   fn predict(
@@ -1600,6 +1734,10 @@ impl Channel {
 
     self.loss_count = self.loss_count.wrapping_add(1);
 
+    self.recover_from_history(out)
+  }
+
+  fn recover_from_history(&mut self, out: &mut [i16]) -> Result<(), Never> {
     let Ok(memory) = index(self.ltp_memory);
     let Ok(length) = index(self.frame_length);
     let Ok(losses) = fitted::<u32, i32>(self.loss_count);
@@ -1631,15 +1769,13 @@ impl Channel {
 
     let gain = i64::from(self.prev_gain_q16.max(1));
 
-    for (slot, value) in self
-      .s_lpc_q14
-      .iter_mut()
-      .zip(out.iter().take(length).skip(length.within_limits_subtract(16)))
-    {
-      let scaled = match i64::from(*value).wrapping_shl(30).checked_div(gain) {
-        Some(scaled) => scaled,
-        None => 0,
-      };
+    for (slot, value) in self.s_lpc_q14.iter_mut().zip(
+      out
+        .iter()
+        .take(length)
+        .skip(length.within_limits_subtract(16)),
+    ) {
+      let Ok(scaled) = Self::scale_lost_sample(gain, value);
       let Ok(fitted_value) = fitted::<i64, i32>(scaled);
 
       *slot = fitted_value;
@@ -1649,6 +1785,13 @@ impl Channel {
     self.history = History::Continuing;
 
     Ok(())
+  }
+
+  fn scale_lost_sample(gain: i64, value: &i16) -> Result<i64, Never> {
+    Ok(match i64::from(*value).wrapping_shl(30).checked_div(gain) {
+      Some(scaled) => scaled,
+      None => 0,
+    })
   }
 
   fn noise(
@@ -1826,12 +1969,7 @@ impl SilkDecoder {
 
     match first.frames_decoded {
       0 => {
-        let (frames, subframes) = match samples.wrapping_div(48).max(10) {
-          0..=10 => (1, 2),
-          11..=20 => (1, 4),
-          21..=40 => (2, 4),
-          _sixty => (3, 4),
-        };
+        let Ok((frames, subframes)) = Self::prepare_frames(samples);
         let fs_khz = self.internal_rate.wrapping_shr(10).wrapping_add(1);
         let Ok(count) = self.internal.count();
         let Ok(taken) = index(count);
@@ -1863,6 +2001,15 @@ impl SilkDecoder {
     self.internal_before = Some(self.internal);
 
     Ok(side)
+  }
+
+  fn prepare_frames(samples: u32) -> Result<(u32, u32), Never> {
+    Ok(match samples.wrapping_div(48).max(10) {
+      0..=10 => (1, 2),
+      11..=20 => (1, 4),
+      21..=40 => (2, 4),
+      _sixty => (3, 4),
+    })
   }
 
   fn read_flags(&mut self, dec: &mut RangeDecoder<'_>) -> Result<(), Never> {
@@ -1966,17 +2113,7 @@ impl SilkDecoder {
         let Ok(prediction) = stereo_decode_pred(dec_2);
 
         self.prediction = prediction;
-        self.middle = match voice {
-          Bit::Zero => {
-            let Ok(symbol) = dec_2.symbol(&MID_ONLY, 8);
-
-            match symbol {
-              1 => Middle::MidOnly,
-              _both => Middle::Both,
-            }
-          }
-          Bit::One => Middle::Both,
-        };
+        let Ok(()) = self.stereo_side_for_dec(dec_2, voice);
       }
       (Channels::Stereo, None) => self.prediction = self.stereo.pred_prev_q13,
       (Channels::Mono, _) => {}
@@ -1995,16 +2132,32 @@ impl SilkDecoder {
     Ok(())
   }
 
+  fn stereo_side_for_dec(
+    &mut self,
+    dec_2: &mut RangeDecoder<'_>,
+    voice: Bit,
+  ) -> Result<(), Never> {
+    self.middle = match voice {
+      Bit::Zero => {
+        let Ok(symbol) = dec_2.symbol(&MID_ONLY, 8);
+
+        match symbol {
+          1 => Middle::MidOnly,
+          _both => Middle::Both,
+        }
+      }
+      Bit::One => Middle::Both,
+    };
+    Ok(())
+  }
+
   fn frames(
     &mut self,
     dec: Option<&mut RangeDecoder<'_>>,
     buffers: &mut [[i16; 322]; 2],
   ) -> Result<(), Never> {
     let mut dec_2 = dec;
-    let side = match &dec_2 {
-      Some(_dec) => self.middle,
-      None => self.middle_before,
-    };
+    let Ok(side) = self.frames_side(&dec_2);
     let Ok(count) = self.internal.count();
     let Ok(taken) = index(count);
     let [first, _second] = &self.channels;
@@ -2022,11 +2175,7 @@ impl SilkDecoder {
             (_, 1.., Middle::MidOnly) => Cond::IndependentlyNoLtpScaling,
             _relative => Cond::Conditionally,
           };
-          let out = match buffer.get_mut(2..) {
-            Some(out) => out,
-            None => &mut [],
-          };
-          let Ok(()) = channel.decode_frame(dec_2.as_deref_mut(), out, cond);
+          let Ok(()) = Self::frames_for_buffer(&mut dec_2, channel, buffer, cond);
         }
         (_side, Middle::MidOnly) => {}
       }
@@ -2035,6 +2184,26 @@ impl SilkDecoder {
     }
 
     Ok(())
+  }
+
+  fn frames_side(&mut self, dec_2: &Option<&mut RangeDecoder<'_>>) -> Result<Middle, Never> {
+    Ok(match dec_2 {
+      Some(_dec) => self.middle,
+      None => self.middle_before,
+    })
+  }
+
+  fn frames_for_buffer(
+    dec_2: &mut Option<&mut RangeDecoder<'_>>,
+    channel: &mut Channel,
+    buffer: &mut [i16; 322],
+    cond: Cond,
+  ) -> Result<(), Never> {
+    let out = match buffer.get_mut(2..) {
+      Some(out) => out,
+      None => &mut [],
+    };
+    channel.decode_frame(dec_2.as_deref_mut(), out, cond)
   }
 
   fn emit(
@@ -2048,26 +2217,9 @@ impl SilkDecoder {
       fs_khz: first.fs_khz,
       length: first.frame_length,
     };
-    let Ok(length) = index(shape.length);
-    let [mid, other] = &mut *buffers;
+    let Ok(()) = self.emit_buffers(buffers, shape);
 
-    match (self.output, self.internal) {
-      (Channels::Stereo, Channels::Stereo) => {
-        let Ok(()) = self.stereo.unmix(mid, other, self.prediction, shape);
-      }
-      (Channels::Stereo, Channels::Mono) | (Channels::Mono, _) => {
-        let Ok(()) = copied16(mid, &self.stereo.mid);
-        let Ok(()) = copied16(
-          &mut self.stereo.mid,
-          mid.get(length..).map_or(&[], |rest| rest),
-        );
-      }
-    }
-
-    let made = match NonZeroU32::new(shape.fs_khz.wrapping_mul(1000)) {
-      Some(rate) => shape.length.wrapping_mul(OUTPUT_RATE) / rate,
-      None => 0,
-    };
+    let Ok(made) = Self::emit_made(shape);
     let Ok(made_at) = index(made);
     let Ok(width) = self.output.count();
     let Ok(internal) = self.internal.count();
@@ -2119,6 +2271,33 @@ impl SilkDecoder {
     }
 
     Ok(made)
+  }
+
+  fn emit_buffers(&mut self, buffers: &mut [[i16; 322]; 2], shape: Shape) -> Result<(), Never> {
+    let Ok(length) = index(shape.length);
+    let [mid, other] = &mut *buffers;
+
+    match (self.output, self.internal) {
+      (Channels::Stereo, Channels::Stereo) => {
+        let Ok(()) = self.stereo.unmix(mid, other, self.prediction, shape);
+      }
+      (Channels::Stereo, Channels::Mono) | (Channels::Mono, _) => {
+        let Ok(()) = copied16(mid, &self.stereo.mid);
+        let Ok(()) = copied16(
+          &mut self.stereo.mid,
+          mid.get(length..).map_or(&[], |rest| rest),
+        );
+      }
+    }
+
+    Ok(())
+  }
+
+  fn emit_made(shape: Shape) -> Result<u32, Never> {
+    Ok(match NonZeroU32::new(shape.fs_khz.wrapping_mul(1000)) {
+      Some(rate) => shape.length.wrapping_mul(OUTPUT_RATE) / rate,
+      None => 0,
+    })
   }
 
   pub(crate) fn decode(

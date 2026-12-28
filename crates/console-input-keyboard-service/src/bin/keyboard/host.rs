@@ -15,10 +15,10 @@ use console_input_focus::{CONTROLLER, Claim, ClaimError, DeviceKind, Received, S
 use console_input_keyboard_service::configuration::Configuration;
 use console_operating_system::shared_memory::LocalMemory;
 use console_operating_system::unix_datagram::{Datagrams, LocalDatagrams};
+use console_operating_system::wayland::{Connections, LocalWayland};
 use console_operating_system_palette::LocalPalette;
 use console_response_times::{LocalTiming, TimingSources, writing::Journal};
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system::wayland::{Connections, LocalWayland};
 
 use super::{KeyboardState, preparing::Opening};
 
@@ -107,7 +107,7 @@ impl Default for LocalHost {
       timing: LocalTiming,
       sockets: LocalDatagrams,
       wayland: LocalWayland,
-      workers: HostWorkers,
+      workers: HostWorkers::default(),
     }
   }
 }
@@ -153,7 +153,9 @@ impl Services for LocalHost {
     match LocalPalette::run(console_palette::spent_with(&settings)) {
       Ok(colors) => Ok(colors),
       Err(fault) => {
-        console_core_logging::warn!("keyboard: using bundled colors with the current theme: {fault}");
+        console_core_logging::warn!(
+          "keyboard: using bundled colors with the current theme: {fault}"
+        );
         console_palette::bundled_with(&settings)
       }
     }

@@ -24,8 +24,8 @@
 //! it. B backs out one layer at a time: out of the writing, then out of the
 //! popups open on the page, and only then out of the book.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_application_books_reading::reading::Turn;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -388,14 +388,7 @@ fn finished(mut state: Annotations, effects: &mut Effects) -> Result<Annotations
   };
 
   let Ok(found) = text_position(&state.notes, writing.at);
-  let Ok(note) = match found {
-    Some(at) => note_at(&state.notes, at).map(|note| note.cloned()),
-    None => Ok(None),
-  };
-  let Ok(now) = match &note {
-    Some(note_2) => text_of(note_2).map(|text| text.map(str::to_string)),
-    None => Ok(None),
-  };
+  let Ok((note, now)) = finished_note(&state, found);
   let empty = now.as_deref().map(|text| text.trim().is_empty());
 
   match (found, note, writing.was, now, empty) {
@@ -428,6 +421,21 @@ fn finished(mut state: Annotations, effects: &mut Effects) -> Result<Annotations
     | (_, _, _, _, None)
     | (Some(_), Some(_), Some(_), None, Some(false)) => Ok(state),
   }
+}
+
+fn finished_note(
+  state: &Annotations,
+  found: Option<u32>,
+) -> Result<(Option<Note>, Option<String>), Never> {
+  let Ok(note) = match found {
+    Some(at) => note_at(&state.notes, at).map(|note| note.cloned()),
+    None => Ok(None),
+  };
+  let Ok(now) = match &note {
+    Some(note_2) => text_of(note_2).map(|text| text.map(str::to_string)),
+    None => Ok(None),
+  };
+  Ok((note, now))
 }
 
 fn pressed(
@@ -632,24 +640,33 @@ fn erased(
     }
     Some(Target::Letter(spot)) => {
       let Ok(found) = notes::highlight_at(&state.notes, spot);
-      let Ok(gone) = match found {
-        Some(found_2) => taken(&mut state.notes, found_2),
-        None => Ok(None),
-      };
+      let Ok(gone) = take_note(&mut state.notes, found);
 
       gone.map(Edit::Removed)
     }
     Some(Target::Note(spot)) => {
       let Ok(found) = text_position(&state.notes, spot);
-      let Ok(gone) = match found {
-        Some(found_3) => taken(&mut state.notes, found_3),
-        None => Ok(None),
-      };
+      let Ok(gone) = take_note(&mut state.notes, found);
 
       gone.map(Edit::Removed)
     }
   };
 
+  save_erasure(state, effects, edit)
+}
+
+fn take_note(notes: &mut Vec<Note>, found: Option<u32>) -> Result<Option<Note>, Never> {
+  match found {
+    Some(at) => taken(notes, at),
+    None => Ok(None),
+  }
+}
+
+fn save_erasure(
+  state: Annotations,
+  effects: &mut Effects,
+  edit: Option<Edit>,
+) -> Result<Annotations, Never> {
   match edit {
     Some(edit_2) => {
       let Ok(state_2) = recorded(state, edit_2);
@@ -668,93 +685,112 @@ fn made_one(
   state.gesture = Gesture::None;
 
   match made {
-    Made::Highlight { tapped, note } => {
-      let Ok(found) = match tapped {
-        Some(at) => notes::highlight_at(&state.notes, at),
-        None => Ok(None),
-      };
-      let Ok(gone) = match found {
-        Some(found_2) => taken(&mut state.notes, found_2),
-        None => Ok(None),
-      };
-
-      let Ok(state_2) = match gone {
-        Some(gone_2) => recorded(state, Edit::Removed(gone_2)),
-        None => {
-          state.notes.push(note.clone());
-
-          recorded(state, Edit::Added(note))
-        }
-      };
-
-      saved(state_2, effects)
-    }
-    Made::Handwriting { joining, note } => {
-      let joined = match (joining, state.notes.last_mut()) {
-        (
-          Some(stroke),
-          Some(Note {
-            spot,
-            mark: Mark::Handwriting { strokes, .. },
-            ..
-          }),
-        ) => {
-          strokes.push(stroke.clone());
-
-          Some(Edit::Stroked { at: *spot, stroke })
-        }
-        (
-          Some(_),
-          Some(Note {
-            mark: Mark::Highlight { .. } | Mark::Text { .. },
-            ..
-          })
-          | None,
-        )
-        | (None, _) => None,
-      };
-
-      let Ok(state_3) = match joined {
-        Some(edit) => recorded(state, edit),
-        None => {
-          state.notes.push(note.clone());
-
-          recorded(state, Edit::Added(note))
-        }
-      };
-
-      saved(state_3, effects)
-    }
-    Made::Text(note) => {
-      let end = match note.mark {
-        Mark::Text { end, .. } => end,
-        Mark::Highlight { end } => end,
-        Mark::Handwriting { .. } => note.spot.start,
-      };
-      let Ok(found) = notes::text_at(&state.notes, note.spot, end);
-      let Ok(existing) = match found {
-        Some(found_3) => note_at(&state.notes, found_3)
-          .map(|existing| existing.map(|existing_2| existing_2.spot)),
-        None => Ok(None),
-      };
-
-      let Ok(state_4) = match existing {
-        Some(at) => written(state, at),
-        None => {
-          let at = note.spot;
-
-          state.notes.push(note);
-          state.writing = Some(Writing { at, was: None });
-
-          Ok(state)
-        }
-      };
-
-      let Ok(()) = effects.offer(AnnotationEffect::ShowKeyboard);
-
-      saved(state_4, effects)
-    }
+    Made::Highlight { tapped, note } => toggle_highlight(state, tapped, note, effects),
+    Made::Handwriting { joining, note } => add_handwriting(state, joining, note, effects),
+    Made::Text(note) => start_writing(state, note, effects),
   }
+}
+
+fn toggle_highlight(
+  mut state: Annotations,
+  tapped: Option<Spot>,
+  note: Note,
+  effects: &mut Effects,
+) -> Result<Annotations, Never> {
+  let Ok(found) = match tapped {
+    Some(at) => notes::highlight_at(&state.notes, at),
+    None => Ok(None),
+  };
+  let Ok(removed) = take_note(&mut state.notes, found);
+
+  save_mark(state, note, removed.map(Edit::Removed), effects)
+}
+
+fn add_handwriting(
+  mut state: Annotations,
+  joining: Option<Stroke>,
+  note: Note,
+  effects: &mut Effects,
+) -> Result<Annotations, Never> {
+  let joined = match (joining, state.notes.last_mut()) {
+    (
+      Some(stroke),
+      Some(Note {
+        spot,
+        mark: Mark::Handwriting { strokes, .. },
+        ..
+      }),
+    ) => {
+      strokes.push(stroke.clone());
+
+      Some(Edit::Stroked { at: *spot, stroke })
+    }
+    (
+      Some(_),
+      Some(Note {
+        mark: Mark::Highlight { .. } | Mark::Text { .. },
+        ..
+      })
+      | None,
+    )
+    | (None, _) => None,
+  };
+
+  save_mark(state, note, joined, effects)
+}
+
+fn save_mark(
+  mut state: Annotations,
+  note: Note,
+  change: Option<Edit>,
+  effects: &mut Effects,
+) -> Result<Annotations, Never> {
+  let edit = match change {
+    Some(edit) => edit,
+    None => {
+      state.notes.push(note.clone());
+
+      Edit::Added(note)
+    }
+  };
+  let Ok(updated) = recorded(state, edit);
+
+  saved(updated, effects)
+}
+
+fn existing_text(notes: &[Note], note: &Note) -> Result<Option<Spot>, Never> {
+  let end = match note.mark {
+    Mark::Text { end, .. } | Mark::Highlight { end } => end,
+    Mark::Handwriting { .. } => note.spot.start,
+  };
+  let Ok(found) = notes::text_at(notes, note.spot, end);
+
+  match found {
+    Some(index) => note_at(notes, index).map(|existing| existing.map(|text| text.spot)),
+    None => Ok(None),
+  }
+}
+
+fn start_writing(
+  mut state: Annotations,
+  note: Note,
+  effects: &mut Effects,
+) -> Result<Annotations, Never> {
+  let Ok(existing) = existing_text(&state.notes, &note);
+  let Ok(updated) = match existing {
+    Some(at) => written(state, at),
+    None => {
+      let at = note.spot;
+
+      state.notes.push(note);
+      state.writing = Some(Writing { at, was: None });
+
+      Ok(state)
+    }
+  };
+  let Ok(()) = effects.offer(AnnotationEffect::ShowKeyboard);
+
+  saved(updated, effects)
 }
 
 fn written(mut state: Annotations, at: Spot) -> Result<Annotations, Never> {
@@ -876,30 +912,7 @@ fn backed(
   let mut closed = Vec::new();
 
   for note in state.notes.iter_mut() {
-    let Ok(seen) = here(note, page);
-
-    match (seen, &mut note.mark) {
-      (
-        Here::Yes,
-        Mark::Text {
-          popup: popup @ Popup::Open,
-          ..
-        },
-      ) => {
-        *popup = Popup::Closed;
-        closed.push(note.spot);
-      }
-      (
-        Here::Yes,
-        Mark::Text {
-          popup: Popup::Closed,
-          ..
-        }
-        | Mark::Highlight { .. }
-        | Mark::Handwriting { .. },
-      )
-      | (Here::No, _) => {}
-    }
+    let Ok(()) = backed_for_note(page, &mut closed, note);
   }
 
   match closed.len() {
@@ -912,28 +925,63 @@ fn backed(
   }
 }
 
+fn backed_for_note(page: &Visible, closed: &mut Vec<Spot>, note: &mut Note) -> Result<(), Never> {
+  let Ok(seen) = here(note, page);
+
+  match (seen, &mut note.mark) {
+    (
+      Here::Yes,
+      Mark::Text {
+        popup: popup @ Popup::Open,
+        ..
+      },
+    ) => {
+      *popup = Popup::Closed;
+      closed.push(note.spot);
+    }
+    (
+      Here::Yes,
+      Mark::Text {
+        popup: Popup::Closed,
+        ..
+      }
+      | Mark::Highlight { .. }
+      | Mark::Handwriting { .. },
+    )
+    | (Here::No, _) => {}
+  }
+
+  Ok(())
+}
+
 fn here(note: &Note, page: &Visible) -> Result<Here, Never> {
-  let (section, lines) = match page {
-    Visible::Text { section, lines } => (*section, Some(lines)),
-    Visible::Picture { section, .. } => (*section, None),
-  };
+  let Ok((section, lines)) = here_section(page);
 
   let seen = match (note.spot.section == section, lines, &note.mark) {
     (false, _, _) => false,
     (true, None, _) => true,
     (true, Some(lines_2), Mark::Highlight { end } | Mark::Text { end, .. }) => {
       lines_2.iter().any(|line| {
-        line.block == note.spot.block && note.spot.start < line.end && line.start < *end
+        (line.block, note.spot.start < line.end, line.start < *end)
+          == (note.spot.block, true, true)
       })
     }
     (true, Some(lines_3), Mark::Handwriting { .. }) => lines_3.iter().any(|line| {
-      line.block == note.spot.block
-        && line.start <= note.spot.start
-        && note.spot.start < line.end.max(line.start.within_limits_add(1))
+      (
+        line.block,
+        (line.start..line.end.max(line.start.within_limits_add(1))).contains(&note.spot.start),
+      ) == (note.spot.block, true)
     }),
   };
 
   Ok(Here::from(seen))
+}
+
+fn here_section(page: &Visible) -> Result<(u32, Option<&Vec<VisibleLine>>), Never> {
+  Ok(match page {
+    Visible::Text { section, lines } => (*section, Some(lines)),
+    Visible::Picture { section, .. } => (*section, None),
+  })
 }
 
 fn edit_here(notes: &[Note], edit: &Edit, page: &Visible) -> Result<Here, Never> {
@@ -963,8 +1011,8 @@ fn put(mut state: Annotations, edit: &Edit, way: Way) -> Result<Annotations, Nev
         .notes
         .iter()
         .position(|kept| {
-          kept.spot == note.spot
-            && std::mem::discriminant(&kept.mark) == std::mem::discriminant(&note.mark)
+          (&kept.spot, std::mem::discriminant(&kept.mark))
+            == (&note.spot, std::mem::discriminant(&note.mark))
         })
         .map(fitted::<_, u32>);
 
@@ -1063,8 +1111,8 @@ fn redone(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_state_machine::{run, run_from};
 
   fn page() -> Result<Visible, Never> {

@@ -193,11 +193,7 @@ impl Sha256 {
       0 => bytes,
       _partial => {
         let needed = 64_u64.within_limits_subtract(occupied);
-        let Ok(split) = index(needed);
-        let (head, rest) = match bytes.split_at_checked(split) {
-          Some(parts) => parts,
-          None => (bytes, b"".as_slice()),
-        };
+        let Ok((head, rest)) = Self::update_partial(bytes, needed);
 
         for (slot, byte) in self.block.iter_mut().skip(held).zip(head) {
           *slot = *byte;
@@ -218,6 +214,18 @@ impl Sha256 {
 
     let (blocks, tail) = pending.as_chunks::<64>();
 
+    self.update_tail(blocks, tail)
+  }
+
+  fn update_partial(bytes: &[u8], needed: u64) -> Result<(&[u8], &[u8]), Never> {
+    let Ok(split) = index(needed);
+    Ok(match bytes.split_at_checked(split) {
+      Some(parts) => parts,
+      None => (bytes, b"".as_slice()),
+    })
+  }
+
+  fn update_tail(&mut self, blocks: &[[u8; 64]], tail: &[u8]) -> Result<(), Never> {
     for block in blocks {
       let Ok(state) = compressed(self.state, block);
 

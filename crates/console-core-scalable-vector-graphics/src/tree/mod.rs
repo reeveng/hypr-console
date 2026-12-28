@@ -330,10 +330,12 @@ fn blend_mode_from_hue(mode: &BlendMode) -> Result<&'static str, console_core_ne
 }
 
 fn blend_mode_luminosity(mode: &BlendMode) -> Result<&'static str, console_core_never::Never> {
-  Ok(match crate::Presence::from(matches!(mode, BlendMode::Luminosity)) {
-    crate::Presence::Present => "luminosity",
-    crate::Presence::Absent => "luminosity",
-  })
+  Ok(
+    match crate::Presence::from(matches!(mode, BlendMode::Luminosity)) {
+      crate::Presence::Present => "luminosity",
+      crate::Presence::Absent => "luminosity",
+    },
+  )
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -1156,19 +1158,7 @@ pub struct Group {
 }
 
 impl Group {
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "The constructor builds a checked zero-area origin box and a fully representable unit layer box from constants"
-    )
-  )]
   pub(crate) fn empty() -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(rect) = FloatRectangle::from_xywh(0.0, 0.0, 0.0, 0.0);
-    let dummy = rect.expect("The origin admits a zero-area SVG bounding box");
-    let Ok(unit_rect) = NonZeroRect::from_xywh(0.0, 0.0, 1.0, 1.0);
-    let layer = unit_rect.expect("The unit layer box has strictly positive bounds");
-
     Ok(Group {
       id: String::new(),
       transform: Transform::default(),
@@ -1180,12 +1170,12 @@ impl Group {
       mask: None,
       filters: Vec::new(),
       paint_context: GroupPaintContext::ParentBounds,
-      bounding_box: dummy,
-      abs_bounding_box: dummy,
-      stroke_bounding_box: dummy,
-      abs_stroke_bounding_box: dummy,
-      layer_bounding_box: layer,
-      abs_layer_bounding_box: layer,
+      bounding_box: FloatRectangle::EMPTY,
+      abs_bounding_box: FloatRectangle::EMPTY,
+      stroke_bounding_box: FloatRectangle::EMPTY,
+      abs_stroke_bounding_box: FloatRectangle::EMPTY,
+      layer_bounding_box: NonZeroRect::UNIT,
+      abs_layer_bounding_box: NonZeroRect::UNIT,
       children: Vec::new(),
     })
   }
@@ -1276,14 +1266,21 @@ impl Group {
   pub fn should_isolate(
     &self,
   ) -> core::result::Result<crate::ShouldIsolateAnswer, console_core_never::Never> {
-    Ok(crate::ShouldIsolateAnswer::from(
-      self.isolation == crate::IsolateAnswer::Yes
-        || self.opacity != Opacity::ONE
-        || self.clip_path.is_some()
-        || self.mask.is_some()
-        || !self.filters.is_empty()
-        || self.blend_mode != BlendMode::Normal,
-    ))
+    Ok(
+      match (
+        self.isolation,
+        self.opacity == Opacity::ONE,
+        &self.clip_path,
+        &self.mask,
+        self.filters.as_slice(),
+        self.blend_mode,
+      ) {
+        (crate::IsolateAnswer::No, true, None, None, [], BlendMode::Normal) => {
+          crate::ShouldIsolateAnswer::No
+        }
+        _ => crate::ShouldIsolateAnswer::Yes,
+      },
+    )
   }
 
   pub fn has_children(&self) -> core::result::Result<crate::Presence, console_core_never::Never> {
@@ -1881,17 +1878,8 @@ impl Image {
     Ok(self.abs_transform)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "Size validates finite positive dimensions and an origin at zero leaves those dimensions representable"
-    )
-  )]
   pub fn bounding_box(&self) -> core::result::Result<FloatRectangle, console_core_never::Never> {
-    let Ok(rect) = self.size.to_rect(0.0, 0.0);
-
-    Ok(rect.expect("The validated image size is representable at the origin"))
+    self.size.at_origin()
   }
 
   pub fn abs_bounding_box(
@@ -1980,36 +1968,19 @@ impl Tree {
   pub fn has_defs_nodes(
     &self,
   ) -> core::result::Result<crate::HasDefsNodesAnswer, console_core_never::Never> {
-    let Ok(linear_gradients) = self.linear_gradients();
-
-    Ok(crate::HasDefsNodesAnswer::from(
-      !linear_gradients.is_empty()
-        || !({
-          let Ok(explicit_value) = self.radial_gradients();
-          explicit_value
-        })
-        .is_empty()
-        || !({
-          let Ok(explicit_value) = self.patterns();
-          explicit_value
-        })
-        .is_empty()
-        || !({
-          let Ok(explicit_value) = self.filters();
-          explicit_value
-        })
-        .is_empty()
-        || !({
-          let Ok(explicit_value) = self.clip_paths();
-          explicit_value
-        })
-        .is_empty()
-        || !({
-          let Ok(explicit_value) = self.masks();
-          explicit_value
-        })
-        .is_empty(),
-    ))
+    Ok(
+      match (
+        self.linear_gradients.as_slice(),
+        self.radial_gradients.as_slice(),
+        self.patterns.as_slice(),
+        self.filters.as_slice(),
+        self.clip_paths.as_slice(),
+        self.masks.as_slice(),
+      ) {
+        ([], [], [], [], [], []) => crate::HasDefsNodesAnswer::No,
+        _ => crate::HasDefsNodesAnswer::Yes,
+      },
+    )
   }
 
   #[cfg_attr(
@@ -2443,10 +2414,12 @@ impl<'a> TreeNodes<'a> {
     &mut self,
     group: &'a Group,
   ) -> Result<Option<std::slice::Iter<'a, Node>>, console_core_never::Never> {
-    Ok(match crate::SetInsertion::from(self.visited.insert(std::ptr::from_ref(group))) {
-      crate::SetInsertion::Inserted => Some(group.children.iter()),
-      crate::SetInsertion::AlreadyPresent => None,
-    })
+    Ok(
+      match crate::SetInsertion::from(self.visited.insert(std::ptr::from_ref(group))) {
+        crate::SetInsertion::Inserted => Some(group.children.iter()),
+        crate::SetInsertion::AlreadyPresent => None,
+      },
+    )
   }
 
   fn take_child(

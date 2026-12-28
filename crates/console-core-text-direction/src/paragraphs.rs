@@ -10,8 +10,8 @@
 //! Each paragraph is also told whether it can skip the rest of the algorithm: one at level zero
 //! with nothing right to left and no formatting character in it has every level it will ever have.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 use core::iter::repeat_n;
 use core::ops::Range;
@@ -159,10 +159,7 @@ fn strong(held: &mut Found, scan: &mut Scan, direction: Direction) -> Result<(),
         Some(_) | None => return Ok(()),
       }
 
-      let resolved = match direction {
-        Direction::LeftToRight => BidiClass::LRI,
-        Direction::RightToLeft => BidiClass::RLI,
-      };
+      let Ok(resolved) = strong_for_isolate(direction);
 
       match held
         .classes
@@ -173,15 +170,26 @@ fn strong(held: &mut Found, scan: &mut Scan, direction: Direction) -> Result<(),
       }
     }
     None => {
-      let level = match direction {
-        Direction::LeftToRight => Level::LEFT_TO_RIGHT,
-        Direction::RightToLeft => Level::RIGHT_TO_LEFT,
-      };
+      let Ok(level) = strong_level(direction);
       let _level = scan.level.get_or_insert(level);
     }
   }
 
   Ok(())
+}
+
+fn strong_for_isolate(direction: Direction) -> Result<BidiClass, Never> {
+  Ok(match direction {
+    Direction::LeftToRight => BidiClass::LRI,
+    Direction::RightToLeft => BidiClass::RLI,
+  })
+}
+
+fn strong_level(direction: Direction) -> Result<Level, Never> {
+  Ok(match direction {
+    Direction::LeftToRight => Level::LEFT_TO_RIGHT,
+    Direction::RightToLeft => Level::RIGHT_TO_LEFT,
+  })
 }
 
 fn closed(held: &mut Found, scan: &Scan, range: Range<u32>) -> Result<(), Never> {

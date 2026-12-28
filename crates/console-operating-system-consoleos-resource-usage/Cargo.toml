@@ -1,0 +1,12 @@
+[package]
+name = "console-operating-system-consoleos-resource-usage"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-kernel = { path = "../console-kernel" }
+
+[lints]
+workspace = true

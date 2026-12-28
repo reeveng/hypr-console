@@ -8,8 +8,8 @@
 //! real ones. A metadata reader found this way is run, and the scan goes on
 //! behind it, because a stream may carry tags in front of the format.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::ops::ControlFlow;
 
@@ -223,10 +223,7 @@ impl Probe {
     &mut self,
     descriptor: &Descriptor,
   ) -> std::result::Result<(), console_core_never::Never> {
-    let usable = descriptor
-      .markers
-      .iter()
-      .reject(|marker| marker.len() > 16);
+    let usable = descriptor.markers.iter().reject(|marker| marker.len() > 16);
 
     for marker in usable {
       match marker.first_chunk::<2>() {
@@ -278,20 +275,28 @@ impl Probe {
 
         let Ok(found) = matched(&self.registered, &context);
 
-        Ok(match found {
-          Some(inst) => {
-            let Ok(()) = mss.seek_buffered_rev(16);
-
-            ControlFlow::Break(Scanned::Found(inst))
-          }
-          None => {
-            let Ok(()) = mss.seek_buffered_rev(14);
-
-            ControlFlow::Continue((mss, window_2))
-          }
-        })
+        Self::scan_for_possible(mss, window_2, found)
       }
     }
+  }
+
+  fn scan_for_possible<'a>(
+    mss: &'a mut MediaSourceStream,
+    window_2: u16,
+    found: Option<Instantiate>,
+  ) -> Infallible<Scan<'a>> {
+    Ok(match found {
+      Some(inst) => {
+        let Ok(()) = mss.seek_buffered_rev(16);
+
+        ControlFlow::Break(Scanned::Found(inst))
+      }
+      None => {
+        let Ok(()) = mss.seek_buffered_rev(14);
+
+        ControlFlow::Continue((mss, window_2))
+      }
+    })
   }
 
   pub fn next(&self, mss: &mut MediaSourceStream) -> Result<Instantiate> {
@@ -356,6 +361,15 @@ impl Probe {
       },
     );
 
+    Self::format_with_stepped(stepped)
+  }
+
+  fn format_with_stepped(
+    stepped: core::result::Result<
+      core::result::Result<ProbeResult, Error>,
+      console_core_iteration::Endless,
+    >,
+  ) -> Result<ProbeResult> {
     match stepped {
       Ok(outcome) => outcome,
       Err(_endless) => unsupported_error("core (probe): no suitable format reader found"),

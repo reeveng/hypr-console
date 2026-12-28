@@ -63,11 +63,11 @@
 //! it is opened the old way, so a store that is missing, stale in part, or
 //! written by an older version of this is slower and never wrong.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_arguments::{Flag, Takes};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_internal_programs::InternalProgram;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_places::Base;
@@ -523,6 +523,10 @@ pub fn make_at(wanted: &[String], side: Side) -> Result<(), Never> {
 
   let missing = fresh.as_slice();
 
+  make_command(side, missing)
+}
+
+fn make_command(side: Side, missing: &[String]) -> Result<(), Never> {
   match missing.len() {
     0 => return Ok(()),
     1.. => {}
@@ -563,8 +567,8 @@ fn number(bytes: &[u8]) -> Result<Option<(u32, &[u8])>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -572,7 +576,12 @@ mod tests {
 
   fn a_picture(of: &str, edge: u32) -> Result<Picture, Never> {
     let side = edge.min(32);
-    let Ok(bytes) = index(side.within_limits_multiply(side).within_limits_multiply(4).min(LARGE));
+    let Ok(bytes) = index(
+      side
+        .within_limits_multiply(side)
+        .within_limits_multiply(4)
+        .min(LARGE),
+    );
 
     let mut picture_bytes = vec![7; 4096];
     picture_bytes.truncate(bytes);

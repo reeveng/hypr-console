@@ -34,9 +34,9 @@
 //! every rule can be asked of a machine that is not in the room -- including
 //! the machine this desktop has never run on, which is the one that matters.
 
-use console_core_iteration::reject::*;
 use console_bus::cli;
 use console_bus::messages::{Message, Value, Whom};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_program_contract::Command;
 
@@ -234,6 +234,10 @@ impl Front {
       Capabilities::Unreported => return Ok(Vec::new()),
     }
 
+    self.missing_buttons_button(buttons)
+  }
+
+  fn missing_buttons_button<'a>(&self, buttons: &[&'a str]) -> Result<Vec<&'a str>, Never> {
     let mut missing = Vec::new();
 
     for button in buttons.iter().copied() {
@@ -302,7 +306,7 @@ pub fn touchscreen(devices: &str) -> Result<Option<Has>, Never> {
   let mut probe = Probe::Readable;
 
   for line in devices.lines() {
-    let properties = properties(line)?;
+    let Ok(properties) = properties(line);
 
     match properties {
       Properties::Bits(bits) => match bits & DIRECT {
@@ -314,6 +318,10 @@ pub fn touchscreen(devices: &str) -> Result<Option<Has>, Never> {
     }
   }
 
+  absent_device(probe)
+}
+
+fn absent_device(probe: Probe) -> Result<Option<Has>, Never> {
   Ok(match probe {
     Probe::ReadError => None,
     Probe::Readable => Some(Has::No),
@@ -331,7 +339,7 @@ pub fn pad(devices: &str) -> Result<Option<Has>, Never> {
   let mut probe = Probe::Readable;
 
   for line in devices.lines() {
-    let buttons = buttons(line)?;
+    let Ok(buttons) = buttons(line);
 
     match buttons {
       Buttons::Bits(bits) => match bits & PAD {
@@ -343,10 +351,7 @@ pub fn pad(devices: &str) -> Result<Option<Has>, Never> {
     }
   }
 
-  Ok(match probe {
-    Probe::ReadError => None,
-    Probe::Readable => Some(Has::No),
-  })
+  absent_device(probe)
 }
 
 const PAD: u64 = 0xffff_ffff_0000_0000;
@@ -373,6 +378,10 @@ fn buttons(line: &str) -> Result<Buttons, Never> {
     None => return Ok(Buttons::Below),
   };
 
+  buttons_with_word(word)
+}
+
+fn buttons_with_word(word: &str) -> Result<Buttons, Never> {
   Ok(match u64::from_str_radix(word, 16) {
     Ok(bits) => Buttons::Bits(bits),
     Err(_not_hex) => Buttons::ReadFailed,

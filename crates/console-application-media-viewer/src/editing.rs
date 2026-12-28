@@ -147,12 +147,7 @@ pub fn changed(bitmap: &Bitmap, change: Change) -> Result<Bitmap, Never> {
       turned,
       (0..across)
         .rev()
-        .flat_map(|column| {
-          rows_2
-            .iter()
-            .flat_map(move |row| row.get(column))
-            .copied()
-        })
+        .flat_map(|column| rows_2.iter().flat_map(move |row| row.get(column)).copied())
         .collect(),
     ),
     Change::Flip => (
@@ -221,6 +216,14 @@ fn ending(at: &Path, written: Written) -> Result<String, Never> {
     Written::Png => (&PNG_ENDINGS, "png"),
   };
 
+  ending_with_otherwise(came, kept, otherwise)
+}
+
+fn ending_with_otherwise(
+  came: Option<&str>,
+  kept: &[&str],
+  otherwise: &str,
+) -> Result<String, Never> {
   Ok(match came {
     Some(came_2) => match kept.iter().find(|ending| came_2.to_lowercase() == **ending) {
       Some(_accepted_format) => came_2.to_owned(),
@@ -786,14 +789,7 @@ mod tests {
 
     let Ok(cores) = console_concurrency::Cores::one();
     let into = LocalEdits::run(saved(cores, &at, Change::RotateLeft))?;
-    let written = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&into),
-    )?;
-    let turned = console_core_joint_photographic_experts_group_files::measured(&written)?;
-
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &folder,
-    ))?;
+    let turned = prepare_turned(&folder, &into)?;
 
     assert_eq!(into, folder.join("beach edited.jpg"));
     assert_eq!(
@@ -805,6 +801,19 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_turned(folder: &PathBuf, into: &PathBuf) -> Result<Size<u32>, Box<dyn Error>> {
+    let written = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(into),
+    )?;
+    let turned = console_core_joint_photographic_experts_group_files::measured(&written)?;
+
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      folder,
+    ))?;
+    Ok(turned)
   }
 
   #[test]

@@ -22,10 +22,10 @@ use console_events_client::ipc::{Reply, Trace};
 use console_events_service::serving::{self, REQUEST_BYTES};
 use console_events_service::sources::Subscribed;
 use console_operating_system::latch;
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_program_lifetime::threads::{Cause, Exit, Fiber};
 use console_waiting::clock::{SystemMonotonicClock, TestClock};
 use pool::{BEFORE_LONG, Failure, change, serve_at, socket, up};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 #[test]
 fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
@@ -99,31 +99,49 @@ fn the_managed_stop_command_waits_for_relay_cleanup() -> Result<(), Failure> {
 fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result<(), Failure> {
   let at = socket("v0-compatible")?;
   let source = serve_at(&at)?;
-  let mut old = console_operating_system::unix_stream::LocalSocket::run(
-    console_operating_system::unix_stream::connect(at.as_ref()),
-  )?;
-  old.set_read_timeout(Some(BEFORE_LONG))?;
-  old.write_all(b"subscribe sound\n")?;
+  let old = prepare_old(&at)?;
   let saying = source.recv_timeout(BEFORE_LONG)?;
   let Ok(said) = change("sink 1 at 40%");
   saying.send(said)?;
 
   let mut reading = BufReader::new(old);
+  check_reading(&at, &mut reading)
+}
+
+#[cfg(test)]
+fn prepare_old(at: &std::path::PathBuf) -> Result<std::os::unix::net::UnixStream, Failure> {
+  let mut old = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::connect(at.as_ref()),
+  )?;
+  old.set_read_timeout(Some(BEFORE_LONG))?;
+  old.write_all(b"subscribe sound\n")?;
+  Ok(old)
+}
+
+#[cfg(test)]
+fn check_reading(
+  at: &std::path::PathBuf,
+  reading: &mut BufReader<std::os::unix::net::UnixStream>,
+) -> Result<(), Failure> {
   let limit = u32::try_from(REQUEST_BYTES)?;
   let Ok(mut frame) = Line::new(limit, LineEnding::Required);
-  let arrived = frame.read().run(&mut reading)?;
+  let arrived = frame.read().run(reading)?;
   assert_eq!(arrived, Some(b"publish sound sink 1 at 40%".as_slice()));
 
-  let mut new =
-    console_events_client::ipc::LocalEvents::run(console_events_client::ipc::Client::at(&at, Trace::Disabled))?;
+  let mut new = console_events_client::ipc::LocalEvents::run(
+    console_events_client::ipc::Client::at(at, Trace::Disabled),
+  )?;
   let reply = console_events_client::ipc::Effect::run(
-    console_events_client::ipc::Client::call(console_events_client::ipc::Request::Ping, BEFORE_LONG),
+    console_events_client::ipc::Client::call(
+      console_events_client::ipc::Request::Ping,
+      BEFORE_LONG,
+    ),
     &mut new,
   )?;
   assert_eq!(reply, Reply::Pong);
 
   console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&at),
+    console_core_atomic_writes::filesystem::remove_file(at),
   )?;
 
   Ok(())
@@ -162,13 +180,6 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the offending socket has a read deadline before the test asserts EOF"
-  )
-)]
 fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<(), Failure> {
   let at = socket("ipc-oversized")?;
   let _source = serve_at(&at)?;
@@ -180,22 +191,41 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
   let Ok(bytes) = console_core_number_conversion::fixed_index(full.len());
   assert_eq!(bytes, REQUEST_BYTES);
   too_long.write_all(&full)?;
+  check_too_long(&at, &mut too_long)
+}
+
+#[cfg(test)]
+#[cfg_attr(
+  dylint_lib = "explicit057_no_unbounded_wait",
+  expect(
+    explicit057_no_unbounded_wait,
+    reason = "the offending socket has a read deadline before the test asserts EOF"
+  )
+)]
+fn check_too_long(
+  at: &std::path::Path,
+  too_long: &mut std::os::unix::net::UnixStream,
+) -> Result<(), Failure> {
   too_long.write_all(b"x")?;
   let read = too_long
     .read(&mut [0; 1])
     .map(console_core_number_conversion::fixed_index)?;
   assert_eq!(read, Ok(0));
 
-  let mut new =
-    console_events_client::ipc::LocalEvents::run(console_events_client::ipc::Client::at(&at, Trace::Disabled))?;
+  let mut new = console_events_client::ipc::LocalEvents::run(
+    console_events_client::ipc::Client::at(at, Trace::Disabled),
+  )?;
   let call = console_events_client::ipc::Effect::run(
-    console_events_client::ipc::Client::call(console_events_client::ipc::Request::Ping, BEFORE_LONG),
+    console_events_client::ipc::Client::call(
+      console_events_client::ipc::Request::Ping,
+      BEFORE_LONG,
+    ),
     &mut new,
   )?;
   assert_eq!(call, Reply::Pong);
 
   console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&at),
+    console_core_atomic_writes::filesystem::remove_file(at),
   )?;
 
   Ok(())
@@ -205,17 +235,7 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
 fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Failure> {
   let at = socket("partial-deadline")?;
   let _source = serve_at(&at)?;
-  let mut partial = console_operating_system::unix_stream::LocalSocket::run(
-    console_operating_system::unix_stream::connect(at.as_ref()),
-  )?;
-  partial.set_read_timeout(Some(BEFORE_LONG))?;
-  partial.write_all(b"ipc 1 1 1 ")?;
-  let mut healthy =
-    console_events_client::ipc::LocalEvents::run(console_events_client::ipc::Client::at(&at, Trace::Disabled))?;
-  let reply = console_events_client::ipc::Effect::run(
-    console_events_client::ipc::Client::call(console_events_client::ipc::Request::Ping, BEFORE_LONG),
-    &mut healthy,
-  )?;
+  let (mut partial, _healthy, reply) = ping_beside_partial_request(&at)?;
   assert_eq!(reply, Reply::Pong);
   #[cfg_attr(
     dylint_lib = "explicit057_no_unbounded_wait",
@@ -235,6 +255,35 @@ fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Fail
   )?;
 
   Ok(())
+}
+
+#[cfg(test)]
+fn ping_beside_partial_request(
+  at: &std::path::Path,
+) -> Result<
+  (
+    std::os::unix::net::UnixStream,
+    console_events_client::ipc::Client,
+    Reply,
+  ),
+  Failure,
+> {
+  let mut partial = console_operating_system::unix_stream::LocalSocket::run(
+    console_operating_system::unix_stream::connect(at.as_ref()),
+  )?;
+  partial.set_read_timeout(Some(BEFORE_LONG))?;
+  partial.write_all(b"ipc 1 1 1 ")?;
+  let mut healthy = console_events_client::ipc::LocalEvents::run(
+    console_events_client::ipc::Client::at(at, Trace::Disabled),
+  )?;
+  let reply = console_events_client::ipc::Effect::run(
+    console_events_client::ipc::Client::call(
+      console_events_client::ipc::Request::Ping,
+      BEFORE_LONG,
+    ),
+    &mut healthy,
+  )?;
+  Ok((partial, healthy, reply))
 }
 
 #[test]
@@ -315,10 +364,14 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
 }
 
 fn ping(at: &Path) -> Result<Reply, Failure> {
-  let mut client =
-    console_events_client::ipc::LocalEvents::run(console_events_client::ipc::Client::at(at, Trace::Disabled))?;
+  let mut client = console_events_client::ipc::LocalEvents::run(
+    console_events_client::ipc::Client::at(at, Trace::Disabled),
+  )?;
   let reply = console_events_client::ipc::Effect::run(
-    console_events_client::ipc::Client::call(console_events_client::ipc::Request::Ping, BEFORE_LONG),
+    console_events_client::ipc::Client::call(
+      console_events_client::ipc::Request::Ping,
+      BEFORE_LONG,
+    ),
     &mut client,
   )?;
 
@@ -354,13 +407,21 @@ fn a_workspace_watch_gets_stale_then_a_fresh_generation_after_reconnect() -> Res
   )?;
   assert_eq!(loss, console_events_client::ipc::Workspace::Stale);
 
+  check_reconnected(&relay, &mut client, previous)
+}
+
+#[cfg(test)]
+fn check_reconnected(
+  relay: &crate::fixture::Fixture,
+  client: &mut console_events_client::ipc::Client,
+  previous: u64,
+) -> Result<(), Failure> {
   let _reconnected = relay.source()?;
-  let generation = fixture::fresh(&mut client, 2, previous)?;
+  let generation = fixture::fresh(client, 2, previous)?;
   assert!(generation > previous);
-  let mut reader = console_events_client::ipc::LocalEvents::run(console_events_client::ipc::Client::at(
-    &relay.socket,
-    Trace::Disabled,
-  ))?;
+  let mut reader = console_events_client::ipc::LocalEvents::run(
+    console_events_client::ipc::Client::at(&relay.socket, Trace::Disabled),
+  )?;
   let request = console_events_client::ipc::Request::GetWorkspace { max_age_ms: 5_000 };
   let current = console_events_client::ipc::Effect::run(
     console_events_client::ipc::Client::call(request, BEFORE_LONG),

@@ -272,10 +272,7 @@ fn stepped(rest: &[u8]) -> Result<Step<'_>, Never> {
     Err(fault) => return padding_or(rest, fault),
   };
   let Ok(available) = fitted::<_, u64>(rest.len());
-  let size = match header.size {
-    Some(declared) => declared,
-    None => available,
-  };
+  let Ok(size) = stepped_size(header, available);
   let exceeds = BoxError::ExceedsContainer {
     kind: header.kind,
     size,
@@ -297,11 +294,20 @@ fn stepped(rest: &[u8]) -> Result<Step<'_>, Never> {
   })
 }
 
+fn stepped_size(header: BoxHeader, available: u64) -> Result<u64, Never> {
+  Ok(match header.size {
+    Some(declared) => declared,
+    None => available,
+  })
+}
+
 fn padding_or(rest: &[u8], fault: BoxError) -> Result<Step<'_>, Never> {
   let Ok(length) = fitted::<_, u64>(rest.len());
 
-  let trailing =
-    TrailingData::from(length < BoxHeader::BASE_HEADER_LEN && rest.iter().all(|byte| *byte == 0));
+  let trailing = match TrailingData::from(length < BoxHeader::BASE_HEADER_LEN) {
+    TrailingData::Padding => TrailingData::from(rest.iter().all(|byte| *byte == 0)),
+    TrailingData::Malformed => TrailingData::Malformed,
+  };
 
   Ok(match trailing {
     TrailingData::Padding => Step::End,

@@ -184,10 +184,7 @@ impl FlacReader {
       None => return seek_error(SeekErrorKind::Unseekable),
     };
 
-    let Ok(found) = match &self.index {
-      Some(index) => index.search(ts),
-      None => Ok(SeekSearchResult::Stream),
-    };
+    let Ok(found) = self.search_range_ts(ts);
 
     Ok(match found {
       SeekSearchResult::Upper(upper) => (first, first.within_limits_add(upper.byte_offset)),
@@ -198,6 +195,13 @@ impl FlacReader {
       ),
       SeekSearchResult::Stream => (first, end),
     })
+  }
+
+  fn search_range_ts(&self, ts: u64) -> core::result::Result<SeekSearchResult, Never> {
+    match &self.index {
+      Some(index) => index.search(ts),
+      None => Ok(SeekSearchResult::Stream),
+    }
   }
 
   fn narrow(&mut self, ts: u64) -> Result<Narrowed> {
@@ -418,11 +422,27 @@ impl FormatReader for FlacReader {
       None => (),
     }
 
-    let narrowed = match self.reader.seeking() {
+    let narrowed = self.seek_narrowed(ts)?;
+
+    self.seek_with_narrowed(ts, narrowed)
+  }
+
+  fn into_inner(
+    self: Box<Self>,
+  ) -> std::result::Result<MediaSourceStream, console_core_never::Never> {
+    Ok(self.reader)
+  }
+}
+
+impl FlacReader {
+  fn seek_narrowed(&mut self, ts: u64) -> Result<Narrowed> {
+    Ok(match self.reader.seeking() {
       Seeking::Anywhere => self.narrow(ts)?,
       Seeking::ForwardOnly => Narrowed::From(self.first_frame_offset),
-    };
+    })
+  }
 
+  fn seek_with_narrowed(&mut self, ts: u64, narrowed: Narrowed) -> Result<SeekedTo> {
     match narrowed {
       Narrowed::Landed(seeked) => Ok(seeked),
       Narrowed::From(_) => {
@@ -442,12 +462,6 @@ impl FormatReader for FlacReader {
       }
     }
   }
-
-  fn into_inner(
-    self: Box<Self>,
-  ) -> std::result::Result<MediaSourceStream, console_core_never::Never> {
-    Ok(self.reader)
-  }
 }
 
 fn read_stream_info_block<B: ReadBytes + FiniteStream>(
@@ -460,6 +474,14 @@ fn read_stream_info_block<B: ReadBytes + FiniteStream>(
     [_, ..] => return decode_error("flac: found more than one stream info block"),
   }
 
+  read_byte_len(reader, tracks, parser)
+}
+
+fn read_byte_len<B: ReadBytes + FiniteStream>(
+  reader: &mut B,
+  tracks: &mut Vec<Track>,
+  parser: &mut Option<PacketParser>,
+) -> Result<()> {
   match reader.byte_len() {
     StreamInfo::BLOCK_SIZE => (),
     _ => return decode_error("flac: invalid stream info block size"),

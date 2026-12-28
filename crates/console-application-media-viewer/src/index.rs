@@ -80,12 +80,14 @@ pub fn outermost(folders: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
   let mut already: BTreeSet<&Path> = BTreeSet::new();
 
   for folder in folders {
-    let inside = folder
+    match folder
       .ancestors()
       .skip(1)
-      .any(|above| every.contains(above));
-
-    kept.extend((!inside && already.insert(folder.as_path())).then(|| folder.clone()));
+      .find(|above| every.contains(above))
+    {
+      Some(_ancestor) => {}
+      None => kept.extend(already.insert(folder.as_path()).then(|| folder.clone())),
+    }
   }
 
   Ok(kept)

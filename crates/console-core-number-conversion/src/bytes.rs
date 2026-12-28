@@ -16,15 +16,7 @@ pub trait FromBytes: Sized {
 }
 
 fn digits<T: TryFrom<u64>>(spelled: &[u8], radix: u32) -> Result<Option<T>, Never> {
-  let read = match spelled {
-    [] => None,
-    [_first, ..] => spelled.iter().try_fold(0u64, |held, &c| {
-      let digit = char::from(c).to_digit(radix)?;
-      let shifted = held.checked_mul(u64::from(radix))?;
-
-      shifted.checked_add(u64::from(digit))
-    }),
-  };
+  let Ok(read) = digits_spelled(spelled, radix);
 
   Ok(match read {
     None => None,
@@ -32,6 +24,18 @@ fn digits<T: TryFrom<u64>>(spelled: &[u8], radix: u32) -> Result<Option<T>, Neve
       Ok(fits) => Some(fits),
       Err(_too_wide_for_the_type) => None,
     },
+  })
+}
+
+fn digits_spelled(spelled: &[u8], radix: u32) -> Result<Option<u64>, Never> {
+  Ok(match spelled {
+    [] => None,
+    [_first, ..] => spelled.iter().try_fold(0u64, |held, &c| {
+      let digit = char::from(c).to_digit(radix)?;
+      let shifted = held.checked_mul(u64::from(radix))?;
+
+      shifted.checked_add(u64::from(digit))
+    }),
   })
 }
 

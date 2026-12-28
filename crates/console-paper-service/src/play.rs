@@ -1,7 +1,7 @@
 //! The decisions between a control request, a decoded frame and the next wake.
 
-use console_core_time::ElapsedTime;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::io;
 use std::marker::PhantomData;
 use std::path::PathBuf;

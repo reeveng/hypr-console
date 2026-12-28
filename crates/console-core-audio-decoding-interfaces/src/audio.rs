@@ -106,6 +106,12 @@ impl fmt::Debug for Channels {
       _channels => {}
     }
 
+    self.fmt_separator(to)
+  }
+}
+
+impl Channels {
+  fn fmt_separator(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     let mut separator = "";
 
     for (channel, name) in [
@@ -358,7 +364,10 @@ impl<S: Sample> AudioBuffer<S> {
     let Ok(len) = index(self.n_frames);
 
     Ok(
-      match self.buf.split_at_mut_checked(high_2.within_limits_multiply(stride)) {
+      match self
+        .buf
+        .split_at_mut_checked(high_2.within_limits_multiply(stride))
+      {
         Some((head, tail)) => match (
           head
             .get_mut(low_2.within_limits_multiply(stride)..)
@@ -438,7 +447,7 @@ impl<S: Sample> AudioBuffer<S> {
   where
     S: IntoSample<T>,
   {
-    let fit = BufferFit::from(dest.n_capacity >= self.n_capacity && dest.spec == self.spec);
+    let Ok(fit) = self.convert_fit(dest);
 
     match fit {
       BufferFit::Fits => {}
@@ -459,6 +468,19 @@ impl<S: Sample> AudioBuffer<S> {
     }
 
     Ok(())
+  }
+
+  fn convert_fit<T: Sample>(
+    &self,
+    dest: &mut AudioBuffer<T>,
+  ) -> core::result::Result<BufferFit, Never>
+  where
+    S: IntoSample<T>,
+  {
+    Ok(match BufferFit::from(dest.n_capacity >= self.n_capacity) {
+      BufferFit::Fits => BufferFit::from(dest.spec == self.spec),
+      BufferFit::Incompatible => BufferFit::Incompatible,
+    })
   }
 }
 
@@ -776,23 +798,31 @@ impl<S: Sample> Signal<S> for AudioBuffer<S> {
         let Ok(()) = self.clear();
       }
       (Ordering::Less, 1..) => {
-        let Ok(from) = index(shift);
-
-        let Ok(value_8) = self.spec.channel_count();
-
-        for channel in 0..value_8 {
-          let Ok(lane) = self.lane_mut(channel);
-
-          match lane.len().cmp(&from) {
-            Ordering::Greater => lane.copy_within(from.., 0),
-            Ordering::Less | Ordering::Equal => {}
-          }
-        }
+        let Ok(()) = self.shift_channel_count(shift);
 
         self.n_frames = self.n_frames.within_limits_subtract(shift);
       }
       (Ordering::Less, 0) => {}
     };
+
+    Ok(())
+  }
+}
+
+impl<S: Sample> AudioBuffer<S> {
+  fn shift_channel_count(&mut self, shift: u32) -> core::result::Result<(), Never> {
+    let Ok(from) = index(shift);
+
+    let Ok(value_8) = self.spec.channel_count();
+
+    for channel in 0..value_8 {
+      let Ok(lane) = self.lane_mut(channel);
+
+      match lane.len().cmp(&from) {
+        Ordering::Greater => lane.copy_within(from.., 0),
+        Ordering::Less | Ordering::Equal => {}
+      }
+    }
 
     Ok(())
   }

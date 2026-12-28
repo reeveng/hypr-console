@@ -1,10 +1,10 @@
 //! Album covers are cached locally. Online lookup is an explicit user action.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
@@ -157,11 +157,16 @@ impl From<bool> for Artwork {
 }
 
 fn is_cover(bytes: &[u8]) -> Result<Artwork, Never> {
-  Ok(Artwork::from(
-    bytes.starts_with(b"\xff\xd8\xff")
-      || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-      || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")),
-  ))
+  Ok(match Artwork::from(bytes.starts_with(b"\xff\xd8\xff")) {
+    Artwork::Image => Artwork::Image,
+    Artwork::Unrecognized => match Artwork::from(bytes.starts_with(b"\x89PNG\r\n\x1a\n")) {
+      Artwork::Image => Artwork::Image,
+      Artwork::Unrecognized => match Artwork::from(bytes.starts_with(b"RIFF")) {
+        Artwork::Image => Artwork::from(bytes.get(8..12) == Some(b"WEBP")),
+        Artwork::Unrecognized => Artwork::Unrecognized,
+      },
+    },
+  })
 }
 
 fn save(
@@ -233,10 +238,14 @@ fn staged_thumbnail(staged: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> 
     None => return Ok(None),
   }
 
+  staged_thumbnail_with_path(&path)
+}
+
+fn staged_thumbnail_with_path(path: &PathBuf) -> io::Result<Option<Vec<u8>>> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
   let decoded = console_pictures::LocalPictureSources::run(console_pictures::decoded(
     cores,
-    &path,
+    path,
     console_core_geometry::Size {
       width: SIDE,
       height: SIDE,
@@ -475,7 +484,10 @@ fn match_group(search: Search, wanted: NamedRelease<'_>) -> Result<Option<String
     let Ok(artist) = normalized(&author);
     let Ok(title) = normalized(&group.title);
 
-    match (id, artist == wanted.artist && title == wanted.title) {
+    match (
+      id,
+      (artist.as_str(), title.as_str()) == (wanted.artist, wanted.title),
+    ) {
       (Some(_valid), true) => Some(group.id),
       (None, _) | (_, false) => None,
     }
@@ -548,18 +560,7 @@ fn last_request(
   stamp: &Path,
   files: &mut impl FileSystem,
 ) -> io::Result<Option<SystemTime>> {
-  let legacy = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
-    lock,
-  )?;
-  let legacy_time = match legacy.len() {
-    0 => None,
-    _ => {
-      let modified = legacy.modified()?;
-
-      Some(modified)
-    }
-  };
+  let legacy_time = last_request_legacy_time(lock)?;
   let stamp_time = match filesystem::metadata(stamp).run(files) {
     Ok(info) => {
       let modified = info.modified()?;
@@ -573,6 +574,21 @@ fn last_request(
   };
 
   Ok(legacy_time.max(stamp_time))
+}
+
+fn last_request_legacy_time(lock: &std::fs::File) -> io::Result<Option<SystemTime>> {
+  let legacy = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    lock,
+  )?;
+  Ok(match legacy.len() {
+    0 => None,
+    _ => {
+      let modified = legacy.modified()?;
+
+      Some(modified)
+    }
+  })
 }
 
 pub trait ArtworkProcesses {
@@ -631,7 +647,12 @@ fn download(
   let Ok(response_code_size) = console_core_number_conversion::index(RESPONSE_CODE_BYTES);
   let (body, code) = reply
     .stdout
-    .split_at_checked(reply.stdout.len().within_limits_subtract(response_code_size))
+    .split_at_checked(
+      reply
+        .stdout
+        .len()
+        .within_limits_subtract(response_code_size),
+    )
     .ok_or_else(|| io::Error::other("album artwork request returned an invalid response"))?;
   let Ok(body_bytes) = console_core_number_conversion::fixed_index(body.len());
 
@@ -644,6 +665,10 @@ fn download(
     }
   }
 
+  download_with_code(&reply, body, code)
+}
+
+fn download_with_code(reply: &Output, body: &[u8], code: &[u8]) -> io::Result<Option<Vec<u8>>> {
   match (reply.status.success(), code) {
     (true, b"200") => Ok(Some(body.to_vec())),
     (_, b"404") => Ok(None),
@@ -785,10 +810,12 @@ impl From<bool> for Approval {
 
 fn archive_cover(bytes: &[u8]) -> io::Result<Option<String>> {
   let archive: Archive = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-  let front = archive
-    .images
-    .iter()
-    .find(|image| image.front == ImageSide::Front && image.approved == Approval::Approved);
+  let front = archive.images.iter().find(|image| {
+    matches!(
+      (&image.front, &image.approved),
+      (ImageSide::Front, Approval::Approved)
+    )
+  });
   let name = match front {
     Some(image) => match image
       .thumbnails
@@ -803,13 +830,17 @@ fn archive_cover(bytes: &[u8]) -> io::Result<Option<String>> {
   let site = name
     .strip_prefix("http://")
     .or_else(|| name.strip_prefix("https://"));
-  let url = match site.and_then(|site_2| site_2.split_once('/')) {
+  let Ok(url) = archive_cover_url(site);
+
+  Ok(url.map(|url_2| format!("https://{url}", url = url_2)))
+}
+
+fn archive_cover_url(site: Option<&str>) -> core::result::Result<Option<&str>, Never> {
+  Ok(match site.and_then(|site_2| site_2.split_once('/')) {
     Some(("coverartarchive.org" | "archive.org", _)) => site,
     Some((host, _)) => site.reject(|_| !host.ends_with(".archive.org")),
     None => None,
-  };
-
-  Ok(url.map(|url_2| format!("https://{url}", url = url_2)))
+  })
 }
 
 fn official_cover(
@@ -856,15 +887,7 @@ struct Video {
 fn matches_album(video: &Video, lookup: &Lookup) -> Result<Option<()>, Never> {
   let Ok(artist) = normalized(&lookup.artist);
   let Ok(album) = normalized(&lookup.title);
-  let credit = video
-    .channel
-    .as_deref()
-    .or(video.uploader.as_deref())
-    .map(normalized);
-  let credit_3 = match credit {
-    Some(Ok(credit_2)) => credit_2,
-    None => String::new(),
-  };
+  let Ok(credit_3) = matches_album_credit(video);
   let topic = format!("{artist} - topic");
   let Ok(title) = normalized(&video.title);
   let trimmed = title
@@ -876,11 +899,26 @@ fn matches_album(video: &Video, lookup: &Lookup) -> Result<Option<()>, Never> {
   };
   let expected = [format!("{artist} - {album}"), format!("{artist} – {album}")];
 
-  Ok(
-    ((credit_3 == artist || credit_3 == topic)
-      && (title_2 == album || expected.iter().any(|title_match| title_2 == title_match)))
-    .then_some(()),
-  )
+  let credited = [artist.as_str(), topic.as_str()].contains(&credit_3.as_str());
+
+  Ok(credited.then_some(()).and_then(|()| {
+    std::iter::once(&album)
+      .chain(expected.iter())
+      .any(|name| title_2 == name)
+      .then_some(())
+  }))
+}
+
+fn matches_album_credit(video: &Video) -> Result<String, Never> {
+  let credit = video
+    .channel
+    .as_deref()
+    .or(video.uploader.as_deref())
+    .map(normalized);
+  Ok(match credit {
+    Some(Ok(credit_2)) => credit_2,
+    None => String::new(),
+  })
 }
 
 fn fallback_cover(
@@ -918,6 +956,21 @@ fn fallback_cover(
     .stdin(Stdio::null());
   let output = processes.capture(&mut program, budget)?;
 
+  fallback_cover_code(&output)?;
+
+  let Ok(video) = fallback_cover_video(lookup, &output);
+
+  match video {
+    Some(video_2) => curl(&[&format!(
+      "https://i.ytimg.com/vi/{}/hqdefault.jpg",
+      video_2.id
+    )])
+    .run(processes),
+    None => Ok(None),
+  }
+}
+
+fn fallback_cover_code(output: &Output) -> io::Result<()> {
   match output.status.code() {
     Some(0) => {}
     Some(_) | None => return Err(io::Error::other("YouTube artwork search failed")),
@@ -934,38 +987,39 @@ fn fallback_cover(
     }
   }
 
-  let video = output
-    .stdout
-    .split(|byte| *byte == b'\n')
-    .reject(|line| line.is_empty())
-    .flat_map(|line| match serde_json::from_slice::<Video>(line) {
-      Ok(video) => Some(video),
-      Err(fault) => {
-        console_core_logging::debug!("could not decode an artwork search reply: {fault}");
+  Ok(())
+}
 
-        None
-      }
-    })
-    .find(|video| {
-      let Ok(matched) = matches_album(video, lookup);
-      let Ok(length) = console_core_number_conversion::fixed_index(video.id.len());
+fn fallback_cover_video(
+  lookup: &Lookup,
+  output: &Output,
+) -> core::result::Result<Option<Video>, Never> {
+  Ok(
+    output
+      .stdout
+      .split(|byte| *byte == b'\n')
+      .reject(|line| line.is_empty())
+      .flat_map(|line| match serde_json::from_slice::<Video>(line) {
+        Ok(video) => Some(video),
+        Err(fault) => {
+          console_core_logging::debug!("could not decode an artwork search reply: {fault}");
 
-      matched.is_some()
-        && length == 11
-        && video
-          .id
-          .bytes()
-          .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-    });
+          None
+        }
+      })
+      .find(|video| {
+        let Ok(matched) = matches_album(video, lookup);
+        let Ok(length) = console_core_number_conversion::fixed_index(video.id.len());
 
-  match video {
-    Some(video_2) => curl(&[&format!(
-      "https://i.ytimg.com/vi/{}/hqdefault.jpg",
-      video_2.id
-    )])
-    .run(processes),
-    None => Ok(None),
-  }
+        match (matched, length) {
+          (Some(()), 11) => video
+            .id
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_')),
+          _ => false,
+        }
+      }),
+  )
 }
 
 enum FetchState {
@@ -1125,6 +1179,12 @@ fn fetch_cover(
     )),
   });
 
+  fetch_cover_with_settled(settled)
+}
+
+fn fetch_cover_with_settled(
+  settled: core::result::Result<FetchState, SingleTransition<FetchState, FetchEffect>>,
+) -> io::Result<Cover> {
   match settled {
     Ok(FetchState::Finished(result)) => result,
     Ok(

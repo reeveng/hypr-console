@@ -248,16 +248,13 @@ fn evaluate(
       evaluated
     }
   };
-  let mut output = match evaluated {
-    Some(output) => output,
-    None => return Ok(None),
-  };
+  Ok(evaluated.map(|mut output| {
+    for clamper in clampers.iter().rev() {
+      let Ok(()) = clamper.clamp_output(&mut output);
+    }
 
-  for clamper in clampers.iter().rev() {
-    let Ok(()) = clamper.clamp_output(&mut output);
-  }
-
-  Ok(Some(output))
+    output
+  }))
 }
 
 #[derive(Debug, Clone)]

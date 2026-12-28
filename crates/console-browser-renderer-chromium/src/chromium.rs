@@ -5,17 +5,20 @@
 //! Filter requests before a proxy can resolve them. DNS rules also cover direct lookups.
 //! Chromium may omit target updates when only the document title changes.
 //! Keep the notification binding out of the site's JavaScript environment.
+//! The launch shell copies policy with builtins and keeps the DevTools pipe on stdin.
 
 #![forbid(unsafe_code)]
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_iteration::reject::*;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 #[path = "chromium/context.rs"]
 mod context;
 #[path = "chromium/events.rs"]
 mod events;
 use events::{DevtoolsEvent, DownloadEvent, PageEvent, TargetEvent, decode_message};
+#[path = "chromium/hardware.rs"]
+mod hardware;
 #[path = "chromium/host.rs"]
 mod host;
 #[path = "chromium/preferences.rs"]
@@ -31,7 +34,6 @@ use console_program_contract::background_job::Activity;
 
 use console_core_time::Duration;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
@@ -50,17 +52,18 @@ use console_core_number_conversion::{fitted, index};
 use console_core_processes::pipe::LocalPipes;
 use console_core_processes::pipe::TimedPipe;
 use console_core_state_machine::SingleEffectMachine;
+use console_core_state_machine::batch::{Batch, Merge};
 use console_core_web_engine::page_tools::{self, TextRequest};
 use console_core_web_engine::{
   DownloadState, Event, FindDirection, FrameLayout, LoadEvent, PageCommand, PageInput,
   PageUpdate, Request, TabCommand, encoded_event,
 };
-use console_operating_system_files::transactions::{descriptor_metadata, open_path_descriptor};
-use console_operating_system::unix_stream::{MonotonicClock, SystemMonotonicClock};
+use console_operating_system::files::transactions::EntryKind;
+use console_operating_system::files::transactions::{descriptor_metadata, open_path_descriptor};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
+use console_operating_system::unix_stream::{MonotonicClock, SystemMonotonicClock};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
-use console_operating_system_files::transactions::EntryKind;
 use serde_json::{Map, Value, json};
 
 use console_browser_downloads::{Id, Name, Staging};
@@ -78,6 +81,8 @@ struct Pipe {
   staging: Option<Staging>,
   message: Vec<u8>,
   pending: VecDeque<Message>,
+  children: hardware::Children,
+  budgets: requests::Budgets,
   next_id: u64,
 }
 
@@ -211,9 +216,14 @@ mod policy_tests {
     }
 
     assert!(rules.split(", ").all(|rule| {
-      rule.starts_with("MAP ")
-        && rule.ends_with(" ~NOTFOUND")
-        && (!rule.contains('*') || rule.starts_with("MAP *."))
+      rule
+        .strip_prefix("MAP ")
+        .and_then(|mapping| mapping.strip_suffix(" ~NOTFOUND"))
+        .is_some_and(|host| match host.find('*') {
+          None => true,
+          Some(0) => host.starts_with("*."),
+          Some(_) => false,
+        })
     }));
   }
 
@@ -224,7 +234,7 @@ mod policy_tests {
     )?;
     let message = decode_message(input)?;
     assert!(
-      matches!(message, Message::Event(Some(session), DevtoolsEvent::Page(PageEvent::TitleChanged(title))) if session == "tab" && title == "Updated")
+      matches!(message, Message::Event(Some(session), DevtoolsEvent::Page(PageEvent::TitleChanged(title))) if (session.as_str(), title.as_str()) == ("tab", "Updated"))
     );
     let unknown = serde_json::from_slice(
       br#"{"sessionId":"tab","method":"Runtime.bindingCalled","params":{"name":"other"}}"#,
@@ -262,7 +272,10 @@ impl Pipe {
     profile: PathBuf,
     diagnostics: Diagnostics,
   ) -> impl Effect<Self, io::Error, Dependency> {
-    move |transport: &mut Dependency| Self::start_with(profile, diagnostics, transport)
+    move |transport: &mut Dependency| {
+      let Ok(staging) = transport.download_staging();
+      Self::start_with(profile, diagnostics, staging, transport)
+    }
   }
 
   fn command(
@@ -278,9 +291,15 @@ impl Pipe {
       .arg("--ro-bind")
       .arg(selected)
       .arg(selected)
-      .arg("--bind")
-      .arg(profile)
-      .arg(profile);
+      .arg("--ro-bind")
+      .arg(profile.join("Default/Preferences"))
+      .arg("/preferences.json")
+      .args([
+        "--tmpfs",
+        "/home/app/chromium",
+        "--dir",
+        "/home/app/chromium/Default",
+      ]);
 
     match staging {
       Some(area) => {
@@ -296,18 +315,21 @@ impl Pipe {
       Diagnostics::Show => Stdio::inherit(),
       Diagnostics::Disabled => Stdio::null(),
     };
-    let mut profile_flag = OsString::from("--user-data-dir=");
-    profile_flag.push(profile);
     let Ok(rules) = tracker_rules();
     command
       .args([
         "-c",
-        r#"exec "$@" 3<&0 4>&1 </dev/null >/dev/null"#,
+        r#"set -e
+while IFS= read -r line || [ -n "$line" ]; do
+  printf '%s\n' "$line"
+done </preferences.json >/home/app/chromium/Default/Preferences
+exec "$@" 3<&0 4>&1 </dev/null >/dev/null"#,
         "console-chromium",
         chromium,
       ])
       .args([
         "--headless",
+        "--user-data-dir=/home/app/chromium",
         "--lang=en-US",
         "--remote-debugging-pipe",
         "--no-startup-window",
@@ -326,7 +348,6 @@ impl Pipe {
         "--gcm-mcs-endpoint=https://127.0.0.1:0/",
       ])
       .arg(rules)
-      .arg(profile_flag)
       .stderr(stderr);
     Ok(command)
   }
@@ -334,12 +355,12 @@ impl Pipe {
   fn start_with(
     root: PathBuf,
     diagnostics: Diagnostics,
+    staging: Option<Staging>,
     transport: &mut impl DebuggingProcess,
   ) -> io::Result<Self> {
     let selected = root.join("selected");
     let profile = root.join("chromium");
     transport.prepare_profile(&profile)?;
-    let Ok(staging) = transport.download_staging();
     let pipes = transport.pipes()?;
     let Ok(mut command) = Self::command(&profile, &selected, staging.as_ref(), diagnostics);
     command
@@ -355,6 +376,8 @@ impl Pipe {
       staging,
       message: Vec::new(),
       pending: VecDeque::new(),
+      children: hardware::Children::default(),
+      budgets: requests::Budgets::default(),
       next_id: 1,
     })
   }
@@ -535,12 +558,45 @@ impl Pipe {
 
     match envelope.get("method").and_then(Value::as_str) {
       Some("Fetch.requestPaused") => {
-        let reply = requests::decide(&envelope)?;
+        let reply = requests::decide(&envelope, &mut self.budgets)?;
         let _sent = self.send_with(Some(reply.session), reply.method, reply.params, transport)?;
         Ok(Message::Ignored)
       }
-      Some(_) | None => decode_message(envelope),
+      Some("Page.frameNavigated") => {
+        let Ok(()) = self.budgets.navigated(&envelope);
+        Ok(Message::Ignored)
+      }
+      Some("Target.detachedFromTarget") => {
+        let session = envelope
+          .get("params")
+          .and_then(|params| params.get("sessionId"))
+          .and_then(Value::as_str);
+
+        let Ok(()) = self.received_session(session);
+
+        self.child_target(&envelope, transport)
+      }
+      Some("Target.attachedToTarget") => self.child_target(&envelope, transport),
+      Some(_) | None => {
+        let message = decode_message(envelope)?;
+
+        match message {
+          Message::Reply(reply) => self.child_reply(reply, transport),
+          Message::Event(..) | Message::Ignored => Ok(message),
+        }
+      }
     }
+  }
+
+  fn received_session(&mut self, session: Option<&str>) -> core::result::Result<(), Never> {
+    match session {
+      Some(id) => {
+        let Ok(()) = self.budgets.forget(id);
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -608,8 +664,8 @@ impl Pipe {
     move |transport: &mut Dependency| {
       let Ok(process_id) = self._process.id();
       let process_number = i32::try_from(process_id).map_err(io::Error::other)?;
-      let process =
-        std::num::NonZeroI32::new(process_number).ok_or_else(|| invalid("Chromium did not start"))?;
+      let process = std::num::NonZeroI32::new(process_number)
+        .ok_or_else(|| invalid("Chromium did not start"))?;
       let monitor = transport.monitor_exit(process)?;
       self.send(None, "Browser.close", json!({})).run(transport)?;
       transport.wait_for_exit(&monitor)?;
@@ -881,9 +937,63 @@ enum ReplyPurpose {
   Other,
 }
 
+struct EncodedFrame(String);
+
+impl Merge for EncodedFrame {
+  fn merge(self, later: Self) -> Result<Self, Never> {
+    Ok(later)
+  }
+}
+
 enum Delivery {
   Available,
-  WaitingForRelease(Option<String>),
+  WaitingForRelease(Batch<EncodedFrame>),
+}
+
+impl Delivery {
+  fn offer(&mut self, image: String) -> Result<Option<String>, Never> {
+    match self {
+      Self::Available => Ok(Some(image)),
+      Self::WaitingForRelease(pending) => {
+        let Ok(()) = pending.accumulate(EncodedFrame(image));
+        Ok(None)
+      }
+    }
+  }
+
+  #[doc = "Hiding or navigating discards the queued picture. The displayed"]
+  #[doc = "buffer remains in use until the parent sends Release."]
+  fn take_pending(&mut self) -> Result<Option<String>, Never> {
+    match self {
+      Self::Available => Ok(None),
+      Self::WaitingForRelease(pending) => {
+        let Ok(frame) = pending.flush();
+        Ok(frame.map(|EncodedFrame(image)| image))
+      }
+    }
+  }
+
+  fn release(&mut self) -> Result<Option<String>, Never> {
+    let Ok(frame) = self.take_pending();
+    *self = Self::Available;
+    Ok(frame)
+  }
+}
+
+#[test]
+fn release_selects_only_the_newest_frame_for_the_current_page() {
+  let mut delivery = Delivery::WaitingForRelease(Batch::Empty);
+  assert_eq!(delivery.offer(String::from("old page")), Ok(None));
+  let Ok(_discarded) = delivery.take_pending();
+  assert_eq!(delivery.take_pending(), Ok(None));
+  assert_eq!(delivery.offer(String::from("first")), Ok(None));
+  assert_eq!(delivery.offer(String::from("second")), Ok(None));
+  assert_eq!(delivery.release(), Ok(Some(String::from("second"))));
+  assert_eq!(delivery.release(), Ok(None));
+  assert_eq!(
+    delivery.offer(String::from("third")),
+    Ok(Some(String::from("third")))
+  );
 }
 
 #[derive(PartialEq, Eq)]
@@ -926,7 +1036,20 @@ fn create_context(pipe: &mut Pipe) -> io::Result<String> {
     .ok_or_else(|| invalid("Chromium did not identify its private browser context"))
 }
 
-fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String, String)> {
+fn open_target_in_context(
+  pipe: &mut Pipe,
+  context: &str,
+  mode: Browsing,
+) -> io::Result<(String, String)> {
+  requests::permissions(pipe, context, mode)?;
+  open_target_name(pipe, context, mode)
+}
+
+fn open_target_name(
+  pipe: &mut Pipe,
+  context: &str,
+  mode: Browsing,
+) -> io::Result<(String, String)> {
   let new_page = json!({ "url": "about:blank", "browserContextId": context });
   let devtools = &mut *pipe;
   let page = LocalDebuggingTransport::run(devtools.call(None, "Target.createTarget", new_page))?;
@@ -935,7 +1058,7 @@ fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String,
     .and_then(Value::as_str)
     .ok_or_else(|| invalid("Chromium did not identify its page target"))?;
   let target = target_name.to_owned();
-  let session = attach(devtools, &target)?;
+  let session = attach(devtools, &target, mode)?;
   let info = LocalDebuggingTransport::run(devtools.call(
     None,
     "Target.getTargetInfo",
@@ -954,7 +1077,7 @@ fn open_target_in_context(pipe: &mut Pipe, context: &str) -> io::Result<(String,
 
 const BROWSER_WORLD: &str = "console-browser";
 
-fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
+fn attach(pipe: &mut Pipe, target: &str, mode: Browsing) -> io::Result<String> {
   let attached = LocalDebuggingTransport::run(pipe.call(
     None,
     "Target.attachToTarget",
@@ -964,13 +1087,24 @@ fn attach(pipe: &mut Pipe, target: &str) -> io::Result<String> {
     .get("sessionId")
     .and_then(Value::as_str)
     .ok_or_else(|| invalid("Chromium did not attach its page"))?;
-  enable_page(pipe, session)?;
-  Ok(session.to_owned())
+
+  match enable_page(pipe, session, mode) {
+    Ok(()) => Ok(session.to_owned()),
+    Err(fault) => {
+      let Ok(()) = pipe.budgets.forget(session);
+      Err(fault)
+    }
+  }
 }
 
-fn enable_page(pipe: &mut Pipe, session: &str) -> io::Result<()> {
+fn enable_page(pipe: &mut Pipe, session: &str, mode: Browsing) -> io::Result<()> {
   LocalDebuggingTransport::run(pipe.call(Some(session), "Page.enable", json!({})))?;
-  requests::install(pipe, session)?;
+  requests::install(pipe, session, mode)?;
+  enable_page_install_page_policy(pipe, session)
+}
+
+fn enable_page_install_page_policy(pipe: &mut Pipe, session: &str) -> io::Result<()> {
+  hardware::install(pipe, session)?;
   install_page_policy(pipe, session)?;
   LocalDebuggingTransport::run(pipe.call(
     Some(session),
@@ -1041,7 +1175,7 @@ impl Chromium {
     context: &str,
     host::Attachment { channel, mode }: host::Attachment,
   ) -> io::Result<Self> {
-    let (target, session) = open_target_in_context(pipe, context)?;
+    let (target, session) = open_target_in_context(pipe, context, mode)?;
     let staging = pipe.staging.as_ref().map(|area| area.as_ref().to_owned());
     Self::configure_downloads(pipe, context, staging.as_deref())?;
     let Ok(reading) = reading::Reading::initialize(&(), None);
@@ -1161,11 +1295,7 @@ impl Chromium {
 
     self.command(pipe, "Page.stopScreencast", json!({}))?;
 
-    match &mut self.frame {
-      Delivery::WaitingForRelease(pending) => *pending = None,
-      Delivery::Available => {}
-    }
-
+    let Ok(_discarded) = self.frame.take_pending();
     Ok(())
   }
 
@@ -1210,8 +1340,14 @@ impl Chromium {
   }
 
   fn open(&mut self, pipe: &mut Pipe, address: String) -> io::Result<()> {
-    let unchanged =
-      address == "about:blank" && self.address == address && self.navigation_request.is_none();
+    let unchanged = matches!(
+      (
+        address.as_str(),
+        self.address.as_str(),
+        &self.navigation_request
+      ),
+      ("about:blank", "about:blank", None)
+    );
 
     match NavigationChange::from(unchanged) {
       NavigationChange::Current => self.event(&Event::Load(LoadEvent::Finished), None),
@@ -1730,12 +1866,12 @@ impl Chromium {
 
   fn route(&self, identifier: PageIdentifier<'_>) -> Result<PageRoute, Never> {
     let known = match identifier {
-      PageIdentifier::Session(session) => {
-        session == self.session || self.openers.iter().any(|page| page.session == session)
-      }
-      PageIdentifier::Target(target) => {
-        target == self.target || self.openers.iter().any(|page| page.id == target)
-      }
+      PageIdentifier::Session(session) => std::iter::once(&self.session)
+        .chain(self.openers.iter().map(|page| &page.session))
+        .any(|known| known == session),
+      PageIdentifier::Target(target) => std::iter::once(&self.target)
+        .chain(self.openers.iter().map(|page| &page.id))
+        .any(|known| known == target),
     };
     Ok(PageRoute::from(known))
   }
@@ -1800,7 +1936,10 @@ impl Chromium {
   }
 
   fn update_address(&mut self, address: Option<String>) -> io::Result<()> {
-    match address.reject(|url| url == &self.address || url.starts_with("chrome-error:")) {
+    match address
+      .reject(|url| url == &self.address)
+      .reject(|url| url.starts_with("chrome-error:"))
+    {
       Some(url) => {
         self.file_chooser = None;
         self.address = url.clone();
@@ -1834,7 +1973,7 @@ impl Chromium {
   }
 
   fn attach_popup(&mut self, pipe: &mut Pipe, info: TargetInfo) -> io::Result<()> {
-    let session = match attach(pipe, &info.id) {
+    let session = match attach(pipe, &info.id, self.mode) {
       Ok(session) => session,
       Err(fault) => {
         console_core_logging::debug!("Chromium popup unavailable: {}", fault.kind());
@@ -1896,13 +2035,7 @@ impl Chromium {
     let Ok(reader) = reading::Reading::initialize(&(), None);
     self.reader = reader.state;
 
-    match &mut self.frame {
-      Delivery::WaitingForRelease(pending) => {
-        *pending = None;
-      }
-      Delivery::Available => {}
-    }
-
+    let Ok(_discarded) = self.frame.take_pending();
     Ok(())
   }
 
@@ -1943,12 +2076,11 @@ impl Chromium {
   }
 
   fn offer_frame(&mut self, image: String) -> io::Result<()> {
-    match &mut self.frame {
-      Delivery::WaitingForRelease(pending) => {
-        *pending = Some(image);
-        Ok(())
-      }
-      Delivery::Available => self.publish_frame(image),
+    let Ok(ready) = self.frame.offer(image);
+
+    match ready {
+      Some(frame) => self.publish_frame(frame),
+      None => Ok(()),
     }
   }
 
@@ -1967,9 +2099,10 @@ impl Chromium {
   }
 
   fn frame_size(&self, size: Size<u32>) -> Result<FrameSize, Never> {
-    Ok(FrameSize::from(
-      size.width > MAX_SIDE || size.height > MAX_SIDE || size != self.viewport,
-    ))
+    Ok(match size.width.max(size.height) {
+      0..=MAX_SIDE => FrameSize::from(size != self.viewport),
+      _ => FrameSize::Stale,
+    })
   }
 
   fn deliver_frame(&mut self, png: &[u8], size: Size<u32>) -> io::Result<()> {
@@ -1984,7 +2117,7 @@ impl Chromium {
       &picture.bytes,
     ))?;
     self.event(&Event::Frame(size), Some(&frame))?;
-    self.frame = Delivery::WaitingForRelease(None);
+    self.frame = Delivery::WaitingForRelease(Batch::Empty);
     Ok(())
   }
 
@@ -2001,9 +2134,11 @@ impl Chromium {
   }
 
   fn release_frame(&mut self) -> io::Result<()> {
-    match std::mem::replace(&mut self.frame, Delivery::Available) {
-      Delivery::WaitingForRelease(Some(frame)) => self.publish_frame(frame),
-      Delivery::Available | Delivery::WaitingForRelease(None) => Ok(()),
+    let Ok(ready) = self.frame.release();
+
+    match ready {
+      Some(frame) => self.publish_frame(frame),
+      None => Ok(()),
     }
   }
 }
@@ -2071,5 +2206,122 @@ impl From<bool> for FrameSize {
       true => Self::Stale,
       false => Self::Current,
     }
+  }
+}
+
+#[cfg(test)]
+#[path = "chromium/privacy_check.rs"]
+mod privacy_check;
+
+#[cfg(test)]
+mod profile_tests {
+  use super::*;
+  use console_browser_downloads::{DownloadServices, LocalDownloads};
+  use console_core_atomic_writes::{LocalFiles, filesystem};
+
+  #[test]
+  fn chromium_can_only_read_the_host_policy_and_selected_files() {
+    let Ok(command) = Pipe::command(
+      Path::new("/policy"),
+      Path::new("/selected"),
+      None,
+      Diagnostics::Disabled,
+    );
+    let args: Vec<_> = command.get_args().flat_map(|arg| arg.to_str()).collect();
+    assert!(args.windows(3).any(|window| window
+      == [
+        "--ro-bind",
+        "/policy/Default/Preferences",
+        "/preferences.json"
+      ]));
+    assert!(
+      args
+        .windows(2)
+        .any(|window| window == ["--tmpfs", "/home/app/chromium"])
+    );
+    assert!(args.contains(&"--user-data-dir=/home/app/chromium"));
+    assert!(!args.contains(&"--bind"));
+  }
+
+  fn cookies(pipe: &mut Pipe, id: &str) -> io::Result<Value> {
+    let result = LocalDebuggingTransport::run(pipe.call(
+      None,
+      "Storage.getCookies",
+      json!({"browserContextId": id}),
+    ))?;
+    result
+      .get("cookies")
+      .cloned()
+      .ok_or_else(|| invalid("missing cookie list"))
+  }
+
+  #[test]
+  #[ignore = "requires installed Chromium and user namespaces for Bubblewrap"]
+  fn private_storage_isolated_in_live_chromium() -> io::Result<()> {
+    let mut downloads = LocalDownloads::default();
+    let area =
+      Staging::temporary("browser-profile-check").run(downloads.temporary_directories())?;
+    let root = area.as_ref();
+    LocalFiles::run(filesystem::create_private_directory(&root.join("selected")))?;
+    let mut pipe = Pipe::start_with(
+      root.to_owned(),
+      Diagnostics::Disabled,
+      None,
+      &mut LocalDebuggingTransport,
+    )?;
+    let first = check_create_context(&mut pipe)?;
+    check_fresh_context(root, &mut pipe, first)
+  }
+
+  #[cfg(test)]
+  fn check_create_context(pipe: &mut Pipe) -> io::Result<String> {
+    let first = create_context(pipe)?;
+    let second = create_context(pipe)?;
+    let (_, session) = open_target_in_context(pipe, &first, Browsing::Private)?;
+    privacy_check::verify(pipe, &session)?;
+    check_isolation(pipe, [&first, &second])?;
+    Ok(first)
+  }
+
+  #[cfg(test)]
+  fn check_fresh_context(root: &Path, pipe: &mut Pipe, first: String) -> io::Result<()> {
+    LocalDebuggingTransport::run(pipe.call(
+      None,
+      "Target.disposeBrowserContext",
+      json!({"browserContextId": first}),
+    ))?;
+    let fresh = create_context(pipe)?;
+    let fresh_cookies = cookies(pipe, &fresh)?;
+    assert_eq!(fresh_cookies, json!([]));
+    LocalDebuggingTransport::run(pipe.close())?;
+    let profile = root.join("chromium");
+    only_entry(&profile, "Default")?;
+    only_entry(&profile.join("Default"), "Preferences")
+  }
+
+  fn check_isolation(pipe: &mut Pipe, [first, second]: [&str; 2]) -> io::Result<()> {
+    LocalDebuggingTransport::run(pipe.call(
+      None, "Storage.setCookies", json!({
+        "browserContextId": first,
+        "cookies": [{"name": "marker", "value": "present", "url": "https://ordinary.test/", "httpOnly": true}]
+      }),
+    ))?;
+    let original = cookies(pipe, first)?;
+    assert_eq!(original.pointer("/0/value"), Some(&json!("present")));
+    let separate = cookies(pipe, second)?;
+    assert_eq!(separate, json!([]));
+    Ok(())
+  }
+
+  fn only_entry(folder: &Path, expected: &str) -> io::Result<()> {
+    let mut entries = LocalFiles::run(filesystem::read_directory(folder))?;
+    let first = entries.next().transpose()?;
+    let only = first.ok_or_else(|| invalid("missing profile policy"))?;
+    assert_eq!(only.file_name(), expected);
+    assert!(
+      entries.next().is_none(),
+      "Chromium persisted profile data on the host"
+    );
+    Ok(())
   }
 }

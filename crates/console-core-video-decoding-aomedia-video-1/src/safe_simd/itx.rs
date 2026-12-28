@@ -18,12 +18,12 @@
 //! order (macros are defined before use, functions reference each other).
 
 #[cfg(target_arch = "x86_64")]
-use console_core_arithmetic::WithinLimits;
-#[cfg(target_arch = "x86_64")]
 use crate::src::{
   error::{Rav1dError, Rav1dResult},
   itx::{CoefficientBounds, Itx1dFn, RectangularScale, TransformDispatch},
 };
+#[cfg(target_arch = "x86_64")]
+use console_core_arithmetic::WithinLimits;
 
 #[cfg(target_arch = "x86_64")]
 use crate::src::itx_1d::{

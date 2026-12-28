@@ -125,7 +125,7 @@ fn line(
     .reject(|one| {
       let Ok(played) = one.played();
 
-      played != Played::ByAPress || one.on != on || one.held != held
+      (played, one.on, one.held.as_slice()) != (Played::ByAPress, on, held)
     })
     .map(|one| {
       let Ok(said) = button_label(&one.pressed);

@@ -566,14 +566,8 @@ impl<'a> Debug for FieldType<'a> {
         glyph.fmt(f)
       }
       Self::NameId(arg0) => arg0.fmt(f),
-      Self::StringOffset(string) => match &string.target {
-        Ok(arg0) => arg0.as_ref().fmt(f),
-        Err(_unreadable_string) => string.target.fmt(f),
-      },
-      Self::ArrayOffset(array) => match &array.target {
-        Ok(arg0) => arg0.as_ref().fmt(f),
-        Err(_unreadable_array) => array.target.fmt(f),
-      },
+      Self::StringOffset(string) => Self::fmt_for_string_offset(f, string),
+      Self::ArrayOffset(array) => Self::fmt_for_array_offset(f, array),
       Self::BareOffset(arg0) => {
         let Ok(offset) = arg0.to_u32();
 
@@ -591,6 +585,28 @@ impl<'a> Debug for FieldType<'a> {
       Self::Array(arg0) => arg0.fmt(f),
       Self::ReadError(error) => error.fmt(f),
       Self::Unknown => write!(f, "no repr available"),
+    }
+  }
+}
+
+impl<'a> FieldType<'a> {
+  fn fmt_for_string_offset(
+    f: &mut core::fmt::Formatter<'_>,
+    string: &StringOffset<'_>,
+  ) -> core::fmt::Result {
+    match &string.target {
+      Ok(arg0) => arg0.as_ref().fmt(f),
+      Err(_unreadable_string) => string.target.fmt(f),
+    }
+  }
+
+  fn fmt_for_array_offset(
+    f: &mut core::fmt::Formatter<'_>,
+    array: &ArrayOffset<'_>,
+  ) -> core::fmt::Result {
+    match &array.target {
+      Ok(arg0) => arg0.as_ref().fmt(f),
+      Err(_unreadable_array) => array.target.fmt(f),
     }
   }
 }

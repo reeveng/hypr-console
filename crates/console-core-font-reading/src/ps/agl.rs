@@ -254,6 +254,10 @@ fn completed_glyph_name(dst: &mut [u8], length: u64) -> Result<Option<&str>, Nev
     None => return Ok(None),
   };
 
+  completed_glyph_name_from_utf(bytes)
+}
+
+fn completed_glyph_name_from_utf(bytes: &[u8]) -> Result<Option<&str>, Never> {
   Ok(match core::str::from_utf8(bytes) {
     Ok(name) => Some(name),
     Err(_invalid_glyph_name) => None,
@@ -386,12 +390,13 @@ fn u_to_unicode(
     (HexDigits::Invalid, _) | (_, 0..=3 | 7..) => return Ok(None),
   }
 
-  let uv = match match u32::from_str_radix(value, 16) {
-    ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-    ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  u_to_unicode_uv(value)
+}
+
+fn u_to_unicode_uv(value: &str) -> core::result::Result<Option<char>, console_core_never::Never> {
+  let uv = match u32::from_str_radix(value, 16) {
+    ::core::result::Result::Ok(value__) => value__,
+    ::core::result::Result::Err(_invalid_integer) => return Ok(None),
   };
 
   Ok(char::from_u32(uv))
@@ -483,10 +488,8 @@ impl Iterator for CharIter<'_> {
           );
           range
         })?;
-        let checked_value = match u32::from_str_radix(checked_value_3, 16) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-        }?;
+        let checked_value =
+          u32::from_str_radix(checked_value_3, 16).map_or_else(|_invalid_integer| None, Some)?;
         char::from_u32(checked_value)
       }
       Self::None => None,

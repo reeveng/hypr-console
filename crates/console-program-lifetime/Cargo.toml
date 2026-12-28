@@ -14,9 +14,10 @@ path = "src/lib.rs"
 
 [features]
 default = ["host"]
-host = ["dep:console-core-logging", "dep:console-core-processes", "dep:console-waiting"]
+host = ["dep:console-concurrency", "dep:console-core-logging", "dep:console-core-processes", "dep:console-waiting"]
 
 [dependencies]
+console-concurrency = { workspace = true, optional = true }
 console-core-arithmetic.workspace = true
 console-core-time.workspace = true
 console-core-logging = { workspace = true, optional = true }

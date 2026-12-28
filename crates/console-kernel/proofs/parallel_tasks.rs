@@ -141,25 +141,30 @@ fn a_scheduler_step_preserves_unique_queue_or_core_ownership() {
   match task.step(event(lease)) {
     Effect::None => {}
     Effect::Exhausted => {
-      assert!(queued && running.is_none());
+      assert!(queued);
+      assert!(running.is_none());
       assert_eq!(generation, u64::MAX);
     }
     Effect::Start(owner) => {
-      assert!(queued && running.is_none());
+      assert!(queued);
+      assert!(running.is_none());
       assert!(owner.generation > generation);
       queued = false;
       running = Some(owner);
     }
     Effect::Enqueue => {
-      assert!(!queued && running.is_none());
+      assert!(!queued);
+      assert!(running.is_none());
       queued = true;
     }
     Effect::Leave(owner) => {
-      assert!(!queued && running == Some(owner));
+      assert!(!queued);
+      assert!(running == Some(owner));
       running = None;
     }
     Effect::Requeue(owner) => {
-      assert!(!queued && running == Some(owner));
+      assert!(!queued);
+      assert!(running == Some(owner));
       running = None;
       queued = true;
     }

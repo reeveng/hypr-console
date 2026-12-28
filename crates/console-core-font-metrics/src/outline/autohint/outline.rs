@@ -19,7 +19,7 @@ use super::{
 use alloc::vec::Vec;
 use console_core_font_reading::{
   tables::glyf::{PointFlags, PointMarker},
-  types::{F2Dot14, F26Dot6},
+  types::{F2Dot14, F26Dot6, Point},
 };
 use core::ops::Range;
 
@@ -115,11 +115,11 @@ pub(crate) enum Orientation {
   CounterClockwise,
 }
 
-#[doc = " Outline point with a lot of context for hinting."]
+#[doc = " A contour point with its original, scaled and hinted positions and links to its neighbors."]
 #[doc = ""]
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.h#L239>"]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
-pub(crate) struct Point {
+pub(crate) struct HintPoint {
   #[doc = " Describes the type and hinting state of the point."]
   pub flags: PointFlags,
   #[doc = " X coordinate in font units."]
@@ -148,7 +148,7 @@ pub(crate) struct Point {
   pub prev_ix: u16,
 }
 
-impl Point {
+impl HintPoint {
   #[must_use]
   pub fn is_on_curve(&self) -> Result<crate::explicit_answers::CurvePosition, Never> {
     Ok(crate::explicit_answers::CurvePosition::from(matches!(
@@ -194,7 +194,7 @@ impl Point {
 pub(crate) struct Outline {
   pub units_per_em: i32,
   pub orientation: Option<Orientation>,
-  pub points: Vec<Point>,
+  pub points: Vec<HintPoint>,
   pub contours: Vec<Contour>,
   pub advance: i32,
 }
@@ -329,18 +329,18 @@ impl Outline {
 
       match (
         points.first().map(|explicit_argument_0| {
-          let Ok(explicit_value) = Point::as_contour_point(explicit_argument_0);
+          let Ok(explicit_value) = HintPoint::as_contour_point(explicit_argument_0);
           explicit_value
         }),
         points.last().map(|explicit_argument_0| {
-          let Ok(explicit_value) = Point::as_contour_point(explicit_argument_0);
+          let Ok(explicit_value) = HintPoint::as_contour_point(explicit_argument_0);
           explicit_value
         }),
       ) {
         (Some(first_point), Some(last_point)) => {
           path::contour_to_path(
             points.iter().map(|explicit_argument_0| {
-              let Ok(explicit_value) = Point::as_contour_point(explicit_argument_0);
+              let Ok(explicit_value) = HintPoint::as_contour_point(explicit_argument_0);
               explicit_value
             }),
             first_point,
@@ -380,23 +380,33 @@ impl Outline {
         explicit_value
       });
 
-      for (ix, point) in points_3.iter_mut().enumerate() {
-        let ix_2 = u16::wrapping_add(
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ix);
-            migrated_value
-          },
-          first_ix,
-        );
-        point.prev_ix = prev_ix;
-        prev_ix = ix_2;
-        point.next_ix = u16::wrapping_add(ix_2, 1);
-      }
+      let Ok(()) = Self::link_points_for_contour(points_3, first_ix, &mut prev_ix);
 
       match points_3.last_mut() {
         Some(last) => last.next_ix = first_ix,
         None => continue,
       }
+    }
+
+    Ok(())
+  }
+
+  fn link_points_for_contour(
+    points_3: &mut [HintPoint],
+    first_ix: u16,
+    prev_ix: &mut u16,
+  ) -> Result<(), Never> {
+    for (ix, point) in points_3.iter_mut().enumerate() {
+      let ix_2 = u16::wrapping_add(
+        {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ix);
+          migrated_value
+        },
+        first_ix,
+      );
+      point.prev_ix = *prev_ix;
+      *prev_ix = ix_2;
+      point.next_ix = u16::wrapping_add(ix_2, 1);
     }
 
     Ok(())
@@ -424,18 +434,28 @@ impl Outline {
           Err(_out_of_bounds) => return Ok(()),
         };
 
-        let out_x = i32::wrapping_sub(point.fx, prev.fx);
-        let out_y = i32::wrapping_sub(point.fy, prev.fy);
-
-        match LowerBound::from(i32::wrapping_add(out_x.abs(), out_y.abs()) < near_limit) {
-          LowerBound::Below => {
-            prev.flags.set_marker(PointMarker::NEAR);
-          }
-          LowerBound::NotBelow => {}
-        }
+        let Ok(()) = Self::mark_near_points_for_range(near_limit, point, prev);
 
         prev_ix = ix;
       }
+    }
+
+    Ok(())
+  }
+
+  fn mark_near_points_for_range(
+    near_limit: i32,
+    point: HintPoint,
+    prev: &mut HintPoint,
+  ) -> Result<(), Never> {
+    let out_x = i32::wrapping_sub(point.fx, prev.fx);
+    let out_y = i32::wrapping_sub(point.fy, prev.fy);
+
+    match LowerBound::from(i32::wrapping_add(out_x.abs(), out_y.abs()) < near_limit) {
+      LowerBound::Below => {
+        prev.flags.set_marker(PointMarker::NEAR);
+      }
+      LowerBound::NotBelow => {}
     }
 
     Ok(())
@@ -476,9 +496,10 @@ impl Outline {
         console_core_font_reading::Presence::Absent => {}
       }
 
-      match Requirements::from(
-        point.in_dir == Direction::None && point.out_dir == Direction::None,
-      ) {
+      match Requirements::from(matches!(
+        (point.in_dir, point.out_dir),
+        (Direction::None, Direction::None)
+      )) {
         Requirements::Unmet => continue,
         Requirements::Met => {}
       }
@@ -504,9 +525,9 @@ impl Outline {
       let out_x = i32::wrapping_sub(next_u.fx, point.fx);
       let out_y = i32::wrapping_sub(next_u.fy, point.fy);
 
-      match Requirements::from((in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0) {
-        Requirements::Unmet => continue,
-        Requirements::Met => {}
+      match (in_x ^ out_x, in_y ^ out_y) {
+        (0.., 0..) => {}
+        _ => continue,
       }
 
       match points.font_record_mut(i) {
@@ -572,14 +593,8 @@ impl Outline {
           incoming,
           outgoing,
         ) => {
-          let Ok(relation) = incoming.is_opposite(outgoing);
-          Flag::from(
-            incoming == outgoing
-              || matches!(
-                relation,
-                crate::explicit_answers::DirectionRelation::Opposite
-              ),
-          )
+          let Ok(selected_relation) = Self::check_relation(incoming, outgoing);
+          selected_relation
         }
         (console_core_font_reading::tables::glyf::CurveMembership::OffCurve, _, _) => Flag::Set,
       };
@@ -600,6 +615,17 @@ impl Outline {
     Ok(())
   }
 
+  fn check_relation(incoming: Direction, outgoing: Direction) -> Result<Flag, Never> {
+    Ok({
+      let Ok(relation) = incoming.is_opposite(outgoing);
+
+      match (incoming == outgoing, relation) {
+        (true, _) | (_, crate::explicit_answers::DirectionRelation::Opposite) => Flag::Set,
+        _ => Flag::Clear,
+      }
+    })
+  }
+
   #[doc = " Computes the overall winding order of the outline."]
   #[doc = ""]
   #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/base/ftoutln.c#L1049>"]
@@ -613,7 +639,7 @@ impl Outline {
     }
 
     #[must_use]
-    fn point_to_i64(point: &Point) -> Result<(i64, i64), Never> {
+    fn point_to_i64(point: &HintPoint) -> Result<(i64, i64), Never> {
       Ok((
         ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(point.fx);
@@ -716,11 +742,7 @@ fn is_corner_flat_jit(
   let ay = i32::wrapping_add(in_y, out_y);
 
   #[must_use]
-  fn hypot(
-    console_core_font_reading::types::Point { x, y }: console_core_font_reading::types::Point<
-      i32,
-    >,
-  ) -> Result<i32, Never> {
+  fn hypot(Point { x, y }: Point<i32>) -> Result<i32, Never> {
     let abs_x = x.abs();
     let abs_y = y.abs();
 
@@ -736,9 +758,9 @@ fn is_corner_flat_jit(
     )
   }
 
-  let Ok(d_in) = hypot(console_core_font_reading::types::Point { x: in_x, y: in_y });
-  let Ok(d_out) = hypot(console_core_font_reading::types::Point { x: out_x, y: out_y });
-  let Ok(d_hypot) = hypot(console_core_font_reading::types::Point { x: ax, y: ay });
+  let Ok(d_in) = hypot(Point { x: in_x, y: in_y });
+  let Ok(d_out) = hypot(Point { x: out_x, y: out_y });
+  let Ok(d_hypot) = hypot(Point { x: ax, y: ay });
 
   Ok(CornerShape::from(
     i32::wrapping_sub(i32::wrapping_add(d_in, d_out), d_hypot)
@@ -834,7 +856,7 @@ impl UnscaledOutlineSink for Outline {
   }
 
   fn push(&mut self, point: UnscaledPoint) -> Result<(), DrawError> {
-    let new_point = Point {
+    let new_point = HintPoint {
       flags: point.flags,
       fx: ({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(point.x);
@@ -878,7 +900,7 @@ impl UnscaledOutlineSink for Outline {
 
 fn direction_start(
   contour: &Contour,
-  points: &[Point],
+  points: &[HintPoint],
   near_limit2: i32,
 ) -> Result<u64, console_core_font_reading::ReadError> {
   let Ok(first_ix) = contour.first();
@@ -914,8 +936,8 @@ fn direction_start(
 }
 
 fn flatten_corner(
-  points: &mut [Point],
-  point: &Point,
+  points: &mut [HintPoint],
+  point: &HintPoint,
   is_corner_flat: &impl Fn(i32, i32, i32, i32) -> bool,
 ) -> Result<Flag, console_core_font_reading::ReadError> {
   let Ok(u_index) = console_core_number_conversion::wrapped::<_, u64>(point.u);
@@ -945,7 +967,7 @@ fn flatten_corner(
 
 fn contour_directions(
   contour: &Contour,
-  points: &mut [Point],
+  points: &mut [HintPoint],
   near_limit: i32,
 ) -> Result<(), console_core_font_reading::ReadError> {
   let near_limit2 = i32::wrapping_sub(i32::wrapping_mul(2, near_limit), 1);
@@ -1102,37 +1124,7 @@ mod tests {
     let vert = [Up, Down];
 
     for h in hori {
-      for h2 in hori {
-        let Ok(is_same_axis) = h.is_same_axis(h2);
-        assert!(matches!(is_same_axis, AxisComparison::Same));
-
-        match Equality::from(h == h2) {
-          Equality::Unequal => {
-            let Ok(is_opposite) = h.is_opposite(h2);
-            assert!(matches!(
-              is_opposite,
-              crate::explicit_answers::DirectionRelation::Opposite
-            ));
-          }
-          Equality::Equal => {
-            let Ok(is_opposite) = h.is_opposite(h2);
-            assert!(!matches!(
-              is_opposite,
-              crate::explicit_answers::DirectionRelation::Opposite
-            ));
-          }
-        }
-      }
-
-      for v in vert {
-        let Ok(is_same_axis) = h.is_same_axis(v);
-        assert!(!matches!(is_same_axis, AxisComparison::Same));
-        let Ok(is_opposite) = h.is_opposite(v);
-        assert!(!matches!(
-          is_opposite,
-          crate::explicit_answers::DirectionRelation::Opposite
-        ));
-      }
+      let Ok(()) = direction_axes_for_hori(hori, vert, h);
     }
 
     for v in vert {
@@ -1158,6 +1150,47 @@ mod tests {
         }
       }
     }
+  }
+
+  #[cfg(test)]
+  fn direction_axes_for_hori(
+    hori: [Direction; 2],
+    vert: [Direction; 2],
+    h: Direction,
+  ) -> core::result::Result<(), Never> {
+    for h2 in hori {
+      let Ok(is_same_axis) = h.is_same_axis(h2);
+      assert!(matches!(is_same_axis, AxisComparison::Same));
+
+      match Equality::from(h == h2) {
+        Equality::Unequal => {
+          let Ok(is_opposite) = h.is_opposite(h2);
+          assert!(matches!(
+            is_opposite,
+            crate::explicit_answers::DirectionRelation::Opposite
+          ));
+        }
+        Equality::Equal => {
+          let Ok(is_opposite) = h.is_opposite(h2);
+          assert!(!matches!(
+            is_opposite,
+            crate::explicit_answers::DirectionRelation::Opposite
+          ));
+        }
+      }
+    }
+
+    for v in vert {
+      let Ok(is_same_axis) = h.is_same_axis(v);
+      assert!(!matches!(is_same_axis, AxisComparison::Same));
+      let Ok(is_opposite) = h.is_opposite(v);
+      assert!(!matches!(
+        is_opposite,
+        crate::explicit_answers::DirectionRelation::Opposite
+      ));
+    }
+
+    Ok(())
   }
 
   #[test]
@@ -1365,15 +1398,7 @@ mod tests {
       let base_svg_2 = base_svg.to_string();
 
       let mut outline = Outline::default();
-      outline.fill(&glyph, &[], Default::default())?;
-
-      for point in &mut outline.points {
-        point.x = i32::wrapping_shl(point.fx, 6_u32);
-        point.y = i32::wrapping_shl(point.fy, 6_u32);
-      }
-
-      let mut autohint_svg = SvgPen::default();
-      outline.to_path(path_style, &mut autohint_svg)?;
+      let autohint_svg = prepare_gid(path_style, &glyph, &mut outline)?;
       let autohint_svg_2 = autohint_svg.to_string();
 
       match Equality::from(base_svg_2 == autohint_svg_2) {
@@ -1390,5 +1415,22 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  fn prepare_gid(
+    path_style: PathStyle,
+    glyph: &OutlineGlyph<'_>,
+    outline: &mut Outline,
+  ) -> Result<SvgPen, crate::outline::error::DrawError> {
+    outline.fill(glyph, &[], Default::default())?;
+
+    for point in &mut outline.points {
+      point.x = i32::wrapping_shl(point.fx, 6_u32);
+      point.y = i32::wrapping_shl(point.fy, 6_u32);
+    }
+
+    let mut autohint_svg = SvgPen::default();
+    outline.to_path(path_style, &mut autohint_svg)?;
+    Ok(autohint_svg)
   }
 }

@@ -18,6 +18,8 @@ native-session = ["dep:console-kernel-files", "dep:console-kernel-programs", "de
 paravirtual-devices = ["dep:console-kernel-paravirtual-devices"]
 
 [dependencies]
+console-core-application-programming-interface-compatibility.workspace = true
+console-core-universally-unique-identifiers.workspace = true
 console-kernel-files = { workspace = true, optional = true }
 console-kernel-programs = { workspace = true, optional = true }
 console-kernel-software = { workspace = true, optional = true }

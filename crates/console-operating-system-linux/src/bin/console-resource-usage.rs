@@ -18,9 +18,7 @@ use std::process::ExitCode;
 use console_core_arguments::{Command, Flag, Operands, Subcommand, Takes, read_with};
 use console_core_never::Never;
 use console_core_words::Words;
-use console_operating_system_linux::resource_usage::{
-  LocalResources, read_log, record, where_,
-};
+use console_operating_system_linux::resource_usage::{LocalResources, read_log, record, where_};
 use console_operating_system_linux::wall_clock::LinuxWallClock;
 use console_operating_system_wall_clock::{Effect, UnixTime, wall_time};
 use console_resource_usage::{summarize, usage_between};
@@ -74,11 +72,7 @@ fn main() -> ExitCode {
   };
   let Ok(taking) = line.subcommand();
   let Ok(file) = line.value(FILE);
-  let Ok(store) = LocalResources::run(where_());
-  let at = match file {
-    Some(file_2) => Some(PathBuf::from(file_2)),
-    None => store,
-  };
+  let Ok(at) = main_store(file);
 
   let at_3 = match at {
     Some(at_2) => at_2,
@@ -149,4 +143,12 @@ fn main() -> ExitCode {
       }
     }
   }
+}
+
+fn main_store(file: Option<&str>) -> Result<Option<PathBuf>, Never> {
+  let Ok(store) = LocalResources::run(where_());
+  Ok(match file {
+    Some(file_2) => Some(PathBuf::from(file_2)),
+    None => store,
+  })
 }

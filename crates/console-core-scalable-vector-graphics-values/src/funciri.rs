@@ -91,7 +91,7 @@ impl<'a> Stream<'a> {
         consume_bytes.trim_end()
       }
       None => {
-        let Ok(consume_bytes) = self.consume_bytes(|_, c| c != b' ' && c != b')');
+        let Ok(consume_bytes) = self.consume_bytes(|_, c| !matches!(c, b' ' | b')'));
 
         consume_bytes
       }
@@ -104,12 +104,17 @@ impl<'a> Stream<'a> {
       1.. => {}
     }
 
-    (!(link.contains('\'') || link.contains('"')))
+    (!['\'', '"'].into_iter().any(|needle| link.contains(needle)))
       .then_some(())
       .ok_or(Error::InvalidValue)?;
 
     let Ok(()) = self.skip_spaces();
 
+    self.parse_consume_byte(quote)?;
+    Ok(link)
+  }
+
+  fn parse_consume_byte(&mut self, quote: Option<u8>) -> Result<(), Error> {
     match quote {
       Some(quote_3) => {
         self.consume_byte(quote_3)?;
@@ -119,7 +124,7 @@ impl<'a> Stream<'a> {
     }
 
     self.consume_byte(b')')?;
-    Ok(link)
+    Ok(())
   }
 }
 

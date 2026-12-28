@@ -46,7 +46,6 @@ impl Signal {
   pub const KILL: Self = Self(rustix::process::Signal::KILL);
   pub const PIPE: Self = Self(rustix::process::Signal::PIPE);
   pub const USR2: Self = Self(rustix::process::Signal::USR2);
-
 }
 
 impl From<Signal> for i32 {
@@ -238,7 +237,8 @@ extern "C" fn on_stop(number: c_int) {
     FORWARD_STOP => {
       match rustix::process::Pid::from_raw(RECEIVER.load(Ordering::SeqCst)) {
         Some(process) => {
-          let _the_process_may_have_exited = rustix::process::kill_process(process, Signal::TERM.0);
+          let _the_process_may_have_exited =
+            rustix::process::kill_process(process, Signal::TERM.0);
         }
         None => {}
       }

@@ -115,18 +115,20 @@ impl Element for Node {
         .0
         .attributes
         .iter()
-        .any(|(name, value)| *name == local_name && operator.matches(value) == Ok(Matching::Yes)),
+        .any(|(name, value)| match (*name).cmp(local_name) {
+          core::cmp::Ordering::Equal => operator.matches(value) == Ok(Matching::Yes),
+          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => false,
+        }),
     )
   }
 
   fn pseudo_class_matches(&self, class: PseudoClass<'_>) -> Matching {
     Matching::from(match class {
       PseudoClass::FirstChild => self.0.previous.is_none(),
-      PseudoClass::Lang(lang) => self
-        .0
-        .attributes
-        .iter()
-        .any(|(name, value)| *name == "lang" && value.starts_with(lang)),
+      PseudoClass::Lang(lang) => self.0.attributes.iter().any(|(name, value)| match *name {
+        "lang" => value.starts_with(lang),
+        _ => false,
+      }),
       PseudoClass::Link
       | PseudoClass::Visited
       | PseudoClass::Hover
@@ -143,6 +145,10 @@ fn applied(sheets: &[&str]) -> Result<String, console_core_never::Never> {
     let Ok(()) = sheet.parse_more(text);
   }
 
+  applied_with_sheet(&sheet)
+}
+
+fn applied_with_sheet(sheet: &StyleSheet<'_>) -> Result<String, console_core_never::Never> {
   let mut out = format!("rules={}\n", sheet.rules.len());
   let mut at = 0u64;
 

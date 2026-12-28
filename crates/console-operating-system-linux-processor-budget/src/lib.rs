@@ -22,7 +22,7 @@ pub struct LinuxProcessorBudget;
 
 impl ProcessorBudget for LinuxProcessorBudget {
   fn worker_limit(&self) -> Result<NonZeroU32, Never> {
-    let Ok(available) = HostWorkers.parallelism();
+    let Ok(available) = HostWorkers::default().parallelism();
 
     budget_at(Path::new(CPUS), available)
   }
@@ -52,7 +52,11 @@ fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
       let numbered = entry
         .as_encoded_bytes()
         .strip_prefix(b"cpu")
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.iter().all(u8::is_ascii_digit));
+        .is_some_and(|suffix| {
+          suffix
+            .first()
+            .is_some_and(|_| suffix.iter().all(u8::is_ascii_digit))
+        });
 
       numbered.then(|| cpu.path().join("topology").join("core_cpus_list"))
     })
@@ -83,8 +87,8 @@ fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -119,6 +123,11 @@ mod tests {
       ))?;
     }
 
+    check_cpus(cpus)
+  }
+
+  #[cfg(test)]
+  fn check_cpus(cpus: std::path::PathBuf) -> Result<(), Failure> {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_folders(cpus.join("cpufreq")),
     )?;

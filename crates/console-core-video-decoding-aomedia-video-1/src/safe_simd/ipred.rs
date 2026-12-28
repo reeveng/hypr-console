@@ -9,8 +9,8 @@
 //! - Vertical prediction (copy top row)
 //! - Horizontal prediction (fill from left pixels)
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::src::ipred::{EdgeFilter, EdgeUpsampling, PredictionEdge, filter_edge, upsample_edge};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use core::num::Wrapping;
@@ -2719,7 +2719,10 @@ fn ipred_z1_8bpc_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_7 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -2732,26 +2735,20 @@ fn ipred_z1_8bpc_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dx = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_7);
 
-  let upsample_above = enable_intra_edge_filter
-    && i32::wrapping_sub(90, angle_2) < 40
-    && ({
-      let ::core::result::Result::Ok(explicit_position) =
-        ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-          i32::wrapping_add(width_i, height_i),
-        );
-      explicit_position
-    }) <= ::core::primitive::u64::wrapping_shr(
-      16,
-      <::core::primitive::u32 as ::core::convert::From<::core::primitive::bool>>::from(
-        <u64 as ::core::convert::From<::core::primitive::bool>>::from(is_sm) != 0,
-      ),
-    );
+  let Ok(above_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(90, angle_2),
+      smoothing: is_sm,
+    },
+  );
 
   let mut top_out = [0u8; 64 + 64];
   let (top, max_base_x, base_inc);
 
-  match AboveSampling::from(upsample_above) {
-    AboveSampling::Upsample => {
+  match above_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut top_out,
         i32::wrapping_add(width_i, height_i),
@@ -2775,52 +2772,38 @@ fn ipred_z1_8bpc_inner(
       };
       base_inc = 2u64;
     }
-    AboveSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(90, angle_2),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      top = {
+        let checked_value_25 = predictor_get(topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
+          .ok_or(Rav1dError::EINVAL)?;
+        checked_value_25
       };
-
-      match filter_strength {
-        0 => {
-          top = {
-            let checked_value_25 = predictor_get(topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
-              .ok_or(Rav1dError::EINVAL)?;
-            checked_value_25
-          };
-          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-        }
-        _ => {
-          filter_edge(
-            &mut top_out,
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) + Wrapping(1)).0,
-              window: -1..i32::wrapping_add(width_i, std::cmp::min(width_i, height_i)),
-            },
-            EdgeFilter {
-              count: i32::wrapping_add(width_i, height_i),
-              filtered: 0..i32::wrapping_add(width_i, height_i),
-              strength: filter_strength,
-            },
-          )?;
-          top = top_out.as_slice();
-          max_base_x = {
-            let ::core::result::Result::Ok(explicit_position) =
-              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-                i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
-              );
-            explicit_position
-          };
-        }
-      }
-
+      max_base_x =
+        (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0) - Wrapping(1)).0;
+      base_inc = 1;
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut top_out,
+        PredictionEdge {
+          pixels: topleft,
+          origin: (Wrapping(tl_off) + Wrapping(1)).0,
+          window: -1..i32::wrapping_add(width_i, std::cmp::min(width_i, height_i)),
+        },
+        EdgeFilter {
+          count: i32::wrapping_add(width_i, height_i),
+          filtered: 0..i32::wrapping_add(width_i, height_i),
+          strength: filter_strength,
+        },
+      )?;
+      top = top_out.as_slice();
+      max_base_x = {
+        let ::core::result::Result::Ok(explicit_position) =
+          ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+            i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
+          );
+        explicit_position
+      };
       base_inc = 1;
     }
   };
@@ -3059,7 +3042,10 @@ fn ipred_z1_8bpc_v4x_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_6 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -3072,26 +3058,20 @@ fn ipred_z1_8bpc_v4x_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dx = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_6);
 
-  let upsample_above = enable_intra_edge_filter
-    && i32::wrapping_sub(90, angle_2) < 40
-    && ({
-      let ::core::result::Result::Ok(explicit_position) =
-        ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-          i32::wrapping_add(width_i, height_i),
-        );
-      explicit_position
-    }) <= ::core::primitive::u64::wrapping_shr(
-      16,
-      <::core::primitive::u32 as ::core::convert::From<::core::primitive::bool>>::from(
-        <u64 as ::core::convert::From<::core::primitive::bool>>::from(is_sm) != 0,
-      ),
-    );
+  let Ok(above_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(90, angle_2),
+      smoothing: is_sm,
+    },
+  );
 
   let mut top_out = [0u8; 64 + 64];
   let (top, max_base_x, base_inc);
 
-  match AboveSampling::from(upsample_above) {
-    AboveSampling::Upsample => {
+  match above_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut top_out,
         i32::wrapping_add(width_i, height_i),
@@ -3115,52 +3095,38 @@ fn ipred_z1_8bpc_v4x_inner(
       };
       base_inc = 2u64;
     }
-    AboveSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(90, angle_2),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      top = {
+        let checked_value_25 = predictor_get(topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
+          .ok_or(Rav1dError::EINVAL)?;
+        checked_value_25
       };
-
-      match filter_strength {
-        0 => {
-          top = {
-            let checked_value_25 = predictor_get(topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
-              .ok_or(Rav1dError::EINVAL)?;
-            checked_value_25
-          };
-          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-        }
-        _ => {
-          filter_edge(
-            &mut top_out,
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) + Wrapping(1)).0,
-              window: -1..i32::wrapping_add(width_i, std::cmp::min(width_i, height_i)),
-            },
-            EdgeFilter {
-              count: i32::wrapping_add(width_i, height_i),
-              filtered: 0..i32::wrapping_add(width_i, height_i),
-              strength: filter_strength,
-            },
-          )?;
-          top = top_out.as_slice();
-          max_base_x = {
-            let ::core::result::Result::Ok(explicit_position) =
-              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-                i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
-              );
-            explicit_position
-          };
-        }
-      }
-
+      max_base_x =
+        (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0) - Wrapping(1)).0;
+      base_inc = 1;
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut top_out,
+        PredictionEdge {
+          pixels: topleft,
+          origin: (Wrapping(tl_off) + Wrapping(1)).0,
+          window: -1..i32::wrapping_add(width_i, std::cmp::min(width_i, height_i)),
+        },
+        EdgeFilter {
+          count: i32::wrapping_add(width_i, height_i),
+          filtered: 0..i32::wrapping_add(width_i, height_i),
+          strength: filter_strength,
+        },
+      )?;
+      top = top_out.as_slice();
+      max_base_x = {
+        let ::core::result::Result::Ok(explicit_position) =
+          ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+            i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
+          );
+        explicit_position
+      };
       base_inc = 1;
     }
   };
@@ -3437,7 +3403,10 @@ fn ipred_z2_8bpc_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_9 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -3459,26 +3428,28 @@ fn ipred_z2_8bpc_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dx = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_10);
 
-  let upsample_left = enable_intra_edge_filter
-    && i32::wrapping_sub(180, angle_2) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
-  let upsample_above = enable_intra_edge_filter
-    && i32::wrapping_sub(angle_2, 90) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(left_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(180, angle_2),
+      smoothing: is_sm,
+    },
+  );
+  let Ok(above_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(angle_2, 90),
+      smoothing: is_sm,
+    },
+  );
 
   let mut edge = [0u8; 64 + 64 + 1];
   let edge_tl = 64u64;
 
-  match AboveSampling::from(upsample_above) {
-    AboveSampling::Upsample => {
+  match above_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut *{
           let checked_value_25 =
@@ -3494,64 +3465,51 @@ fn ipred_z2_8bpc_inner(
       )?;
       dx = ::core::primitive::i32::wrapping_shl(dx, 1_u32);
     }
-    AboveSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(angle_2, 90),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      {
+        let checked_copy_destination = predictor_get_mut(
+          &mut edge,
+          edge_tl.wrapping_add(1)..(Wrapping(edge_tl.wrapping_add(1)) + Wrapping(width)).0,
+        )
+        .ok_or(Rav1dError::EINVAL)?;
+        let checked_copy_source = predictor_get(
+          topleft,
+          (Wrapping(tl_off) + Wrapping(1)).0
+            ..(Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(width)).0,
+        )
+        .ok_or(Rav1dError::EINVAL)?;
+
+        for (destination_element, source_element) in checked_copy_destination
+          .iter_mut()
+          .zip(checked_copy_source.iter())
+        {
+          *destination_element = *source_element;
+        }
       };
-
-      match filter_strength {
-        0 => {
-          {
-            let checked_copy_destination = predictor_get_mut(
-              &mut edge,
-              edge_tl.wrapping_add(1)..(Wrapping(edge_tl.wrapping_add(1)) + Wrapping(width)).0,
-            )
-            .ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source = predictor_get(
-              topleft,
-              (Wrapping(tl_off) + Wrapping(1)).0
-                ..(Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(width)).0,
-            )
-            .ok_or(Rav1dError::EINVAL)?;
-
-            for (destination_element, source_element) in checked_copy_destination
-              .iter_mut()
-              .zip(checked_copy_source.iter())
-            {
-              *destination_element = *source_element;
-            }
-          };
-        }
-        _ => {
-          filter_edge(
-            &mut *{
-              let checked_value_26 = predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..)
-                .ok_or(Rav1dError::EINVAL)?;
-              checked_value_26
-            },
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) + Wrapping(1)).0,
-              window: -1..width_i,
-            },
-            EdgeFilter {
-              count: width_i,
-              filtered: 0..max_width,
-              strength: filter_strength,
-            },
-          )?;
-        }
-      }
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut *{
+          let checked_value_26 =
+            predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..).ok_or(Rav1dError::EINVAL)?;
+          checked_value_26
+        },
+        PredictionEdge {
+          pixels: topleft,
+          origin: (Wrapping(tl_off) + Wrapping(1)).0,
+          window: -1..width_i,
+        },
+        EdgeFilter {
+          count: width_i,
+          filtered: 0..max_width,
+          strength: filter_strength,
+        },
+      )?;
     }
   }
 
-  match LeftSampling::from(upsample_left) {
-    LeftSampling::Upsample => {
+  match left_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut *{
           let checked_value_29 = predictor_get_mut(
@@ -3570,55 +3528,42 @@ fn ipred_z2_8bpc_inner(
       )?;
       dy = ::core::primitive::i32::wrapping_shl(dy, 1_u32);
     }
-    LeftSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(180, angle_2),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      {
+        let checked_copy_destination =
+          predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
+            .ok_or(Rav1dError::EINVAL)?;
+        let checked_copy_source =
+          predictor_get(topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
+            .ok_or(Rav1dError::EINVAL)?;
+
+        for (destination_element, source_element) in checked_copy_destination
+          .iter_mut()
+          .zip(checked_copy_source.iter())
+        {
+          *destination_element = *source_element;
+        }
       };
-
-      match filter_strength {
-        0 => {
-          {
-            let checked_copy_destination =
-              predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
-                .ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source =
-              predictor_get(topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
-                .ok_or(Rav1dError::EINVAL)?;
-
-            for (destination_element, source_element) in checked_copy_destination
-              .iter_mut()
-              .zip(checked_copy_source.iter())
-            {
-              *destination_element = *source_element;
-            }
-          };
-        }
-        _ => {
-          filter_edge(
-            &mut *{
-              let checked_value_30 =
-                predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..)
-                  .ok_or(Rav1dError::EINVAL)?;
-              checked_value_30
-            },
-            PredictionEdge {
-              pixels: topleft,
-              origin: tl_off.wrapping_sub(height),
-              window: 0..i32::wrapping_add(height_i, 1),
-            },
-            EdgeFilter {
-              count: height_i,
-              filtered: i32::wrapping_sub(height_i, max_height)..height_i,
-              strength: filter_strength,
-            },
-          )?;
-        }
-      }
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut *{
+          let checked_value_30 =
+            predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..)
+              .ok_or(Rav1dError::EINVAL)?;
+          checked_value_30
+        },
+        PredictionEdge {
+          pixels: topleft,
+          origin: tl_off.wrapping_sub(height),
+          window: 0..i32::wrapping_add(height_i, 1),
+        },
+        EdgeFilter {
+          count: height_i,
+          filtered: i32::wrapping_sub(height_i, max_height)..height_i,
+          strength: filter_strength,
+        },
+      )?;
     }
   }
 
@@ -3630,15 +3575,10 @@ fn ipred_z2_8bpc_inner(
 
   let edge_2 = edge.as_slice();
 
-  let base_inc_x = (Wrapping(1)
-    + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above)))
-  .0;
+  let base_inc_x =
+    (Wrapping(1) + Wrapping(u64::from(matches!(above_mode, EdgeMode::Upsample)))).0;
   let left = (Wrapping(edge_tl)
-    - Wrapping(
-      (Wrapping(1)
-        + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_left)))
-      .0,
-    ))
+    - Wrapping((Wrapping(1) + Wrapping(u64::from(matches!(left_mode, EdgeMode::Upsample)))).0))
   .0;
 
   let rounding = _mm256_set1_epi16(32);
@@ -3648,7 +3588,7 @@ fn ipred_z2_8bpc_inner(
       ::core::primitive::i32::wrapping_shl(
         ::core::primitive::i32::wrapping_add(
           1,
-          <i32 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above),
+          i32::from(matches!(above_mode, EdgeMode::Upsample)),
         ),
         6_u32,
       ),
@@ -3709,7 +3649,7 @@ fn ipred_z2_8bpc_inner(
           y,
           i32::cast_unsigned(::core::primitive::i32::wrapping_add(
             6,
-            <i32 as ::core::convert::From<::core::primitive::bool>>::from(upsample_left),
+            i32::from(matches!(left_mode, EdgeMode::Upsample)),
           )),
         ),
         i32::wrapping_mul(
@@ -4005,7 +3945,10 @@ fn ipred_z2_8bpc_v4x_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_7 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -4027,26 +3970,28 @@ fn ipred_z2_8bpc_v4x_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dx = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_8);
 
-  let upsample_left = enable_intra_edge_filter
-    && i32::wrapping_sub(180, angle_2) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
-  let upsample_above = enable_intra_edge_filter
-    && i32::wrapping_sub(angle_2, 90) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(left_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(180, angle_2),
+      smoothing: is_sm,
+    },
+  );
+  let Ok(above_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(angle_2, 90),
+      smoothing: is_sm,
+    },
+  );
 
   let mut edge = [0u8; 64 + 64 + 1];
   let edge_tl = 64u64;
 
-  match AboveSampling::from(upsample_above) {
-    AboveSampling::Upsample => {
+  match above_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut *{
           let checked_value_25 =
@@ -4062,64 +4007,51 @@ fn ipred_z2_8bpc_v4x_inner(
       )?;
       dx = ::core::primitive::i32::wrapping_shl(dx, 1_u32);
     }
-    AboveSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(angle_2, 90),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      {
+        let checked_copy_destination = predictor_get_mut(
+          &mut edge,
+          edge_tl.wrapping_add(1)..(Wrapping(edge_tl.wrapping_add(1)) + Wrapping(width)).0,
+        )
+        .ok_or(Rav1dError::EINVAL)?;
+        let checked_copy_source = predictor_get(
+          topleft,
+          (Wrapping(tl_off) + Wrapping(1)).0
+            ..(Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(width)).0,
+        )
+        .ok_or(Rav1dError::EINVAL)?;
+
+        for (destination_element, source_element) in checked_copy_destination
+          .iter_mut()
+          .zip(checked_copy_source.iter())
+        {
+          *destination_element = *source_element;
+        }
       };
-
-      match filter_strength {
-        0 => {
-          {
-            let checked_copy_destination = predictor_get_mut(
-              &mut edge,
-              edge_tl.wrapping_add(1)..(Wrapping(edge_tl.wrapping_add(1)) + Wrapping(width)).0,
-            )
-            .ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source = predictor_get(
-              topleft,
-              (Wrapping(tl_off) + Wrapping(1)).0
-                ..(Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(width)).0,
-            )
-            .ok_or(Rav1dError::EINVAL)?;
-
-            for (destination_element, source_element) in checked_copy_destination
-              .iter_mut()
-              .zip(checked_copy_source.iter())
-            {
-              *destination_element = *source_element;
-            }
-          };
-        }
-        _ => {
-          filter_edge(
-            &mut *{
-              let checked_value_26 = predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..)
-                .ok_or(Rav1dError::EINVAL)?;
-              checked_value_26
-            },
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) + Wrapping(1)).0,
-              window: -1..width_i,
-            },
-            EdgeFilter {
-              count: width_i,
-              filtered: 0..max_width,
-              strength: filter_strength,
-            },
-          )?;
-        }
-      }
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut *{
+          let checked_value_26 =
+            predictor_get_mut(&mut edge, edge_tl.wrapping_add(1)..).ok_or(Rav1dError::EINVAL)?;
+          checked_value_26
+        },
+        PredictionEdge {
+          pixels: topleft,
+          origin: (Wrapping(tl_off) + Wrapping(1)).0,
+          window: -1..width_i,
+        },
+        EdgeFilter {
+          count: width_i,
+          filtered: 0..max_width,
+          strength: filter_strength,
+        },
+      )?;
     }
   }
 
-  match LeftSampling::from(upsample_left) {
-    LeftSampling::Upsample => {
+  match left_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut *{
           let checked_value_29 = predictor_get_mut(
@@ -4138,55 +4070,42 @@ fn ipred_z2_8bpc_v4x_inner(
       )?;
       dy = ::core::primitive::i32::wrapping_shl(dy, 1_u32);
     }
-    LeftSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(180, angle_2),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      {
+        let checked_copy_destination =
+          predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
+            .ok_or(Rav1dError::EINVAL)?;
+        let checked_copy_source =
+          predictor_get(topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
+            .ok_or(Rav1dError::EINVAL)?;
+
+        for (destination_element, source_element) in checked_copy_destination
+          .iter_mut()
+          .zip(checked_copy_source.iter())
+        {
+          *destination_element = *source_element;
+        }
       };
-
-      match filter_strength {
-        0 => {
-          {
-            let checked_copy_destination =
-              predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
-                .ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source =
-              predictor_get(topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
-                .ok_or(Rav1dError::EINVAL)?;
-
-            for (destination_element, source_element) in checked_copy_destination
-              .iter_mut()
-              .zip(checked_copy_source.iter())
-            {
-              *destination_element = *source_element;
-            }
-          };
-        }
-        _ => {
-          filter_edge(
-            &mut *{
-              let checked_value_30 =
-                predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..)
-                  .ok_or(Rav1dError::EINVAL)?;
-              checked_value_30
-            },
-            PredictionEdge {
-              pixels: topleft,
-              origin: tl_off.wrapping_sub(height),
-              window: 0..i32::wrapping_add(height_i, 1),
-            },
-            EdgeFilter {
-              count: height_i,
-              filtered: i32::wrapping_sub(height_i, max_height)..height_i,
-              strength: filter_strength,
-            },
-          )?;
-        }
-      }
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut *{
+          let checked_value_30 =
+            predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..)
+              .ok_or(Rav1dError::EINVAL)?;
+          checked_value_30
+        },
+        PredictionEdge {
+          pixels: topleft,
+          origin: tl_off.wrapping_sub(height),
+          window: 0..i32::wrapping_add(height_i, 1),
+        },
+        EdgeFilter {
+          count: height_i,
+          filtered: i32::wrapping_sub(height_i, max_height)..height_i,
+          strength: filter_strength,
+        },
+      )?;
     }
   }
 
@@ -4199,15 +4118,10 @@ fn ipred_z2_8bpc_v4x_inner(
   let Ok(edge_len) = console_core_number_conversion::fixed_index(edge.len());
   let edge_2 = edge.as_slice();
 
-  let base_inc_x = (Wrapping(1)
-    + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above)))
-  .0;
+  let base_inc_x =
+    (Wrapping(1) + Wrapping(u64::from(matches!(above_mode, EdgeMode::Upsample)))).0;
   let left = (Wrapping(edge_tl)
-    - Wrapping(
-      (Wrapping(1)
-        + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_left)))
-      .0,
-    ))
+    - Wrapping((Wrapping(1) + Wrapping(u64::from(matches!(left_mode, EdgeMode::Upsample)))).0))
   .0;
 
   let top_k_max = (Wrapping((Wrapping(edge_len) - Wrapping(1)).0) - Wrapping(edge_tl)).0;
@@ -4240,7 +4154,7 @@ fn ipred_z2_8bpc_v4x_inner(
       ::core::primitive::i32::wrapping_shl(
         ::core::primitive::i32::wrapping_add(
           1,
-          <i32 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above),
+          i32::from(matches!(above_mode, EdgeMode::Upsample)),
         ),
         6_u32,
       ),
@@ -4301,7 +4215,7 @@ fn ipred_z2_8bpc_v4x_inner(
           y,
           i32::cast_unsigned(::core::primitive::i32::wrapping_add(
             6,
-            <i32 as ::core::convert::From<::core::primitive::bool>>::from(upsample_left),
+            i32::from(matches!(left_mode, EdgeMode::Upsample)),
           )),
         ),
         i32::wrapping_mul(
@@ -4573,7 +4487,10 @@ fn ipred_z3_8bpc_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_4 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -4586,19 +4503,20 @@ fn ipred_z3_8bpc_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dy = <u64 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
 
-  let upsample_left = enable_intra_edge_filter
-    && i32::wrapping_sub(angle_2, 180) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(left_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(angle_2, 180),
+      smoothing: is_sm,
+    },
+  );
 
   let mut left_out = [0u8; 64 + 64];
   let (left, left_off, max_base_y, base_inc);
 
-  match LeftSampling::from(upsample_left) {
-    LeftSampling::Upsample => {
+  match left_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut left_out,
         i32::wrapping_add(width_i, height_i),
@@ -4624,51 +4542,37 @@ fn ipred_z3_8bpc_inner(
       base_inc = 2u64;
       left = left_out.as_slice();
     }
-    LeftSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(angle_2, 180),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      left = topleft;
+      left_off = (Wrapping(tl_off) - Wrapping(1)).0;
+      max_base_y =
+        (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0) - Wrapping(1)).0;
+      base_inc = 1;
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut left_out,
+        PredictionEdge {
+          pixels: topleft,
+          origin: (Wrapping(tl_off) - Wrapping((Wrapping(width) + Wrapping(height)).0)).0,
+          window: std::cmp::max(i32::wrapping_sub(width_i, height_i), 0)
+            ..i32::wrapping_add(i32::wrapping_add(width_i, height_i), 1),
+        },
+        EdgeFilter {
+          count: i32::wrapping_add(width_i, height_i),
+          filtered: 0..i32::wrapping_add(width_i, height_i),
+          strength: filter_strength,
+        },
+      )?;
+      left_off = {
+        let ::core::result::Result::Ok(explicit_position) =
+          ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+            i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
+          );
+        explicit_position
       };
-
-      match filter_strength {
-        0 => {
-          left = topleft;
-          left_off = (Wrapping(tl_off) - Wrapping(1)).0;
-          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-        }
-        _ => {
-          filter_edge(
-            &mut left_out,
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) - Wrapping((Wrapping(width) + Wrapping(height)).0)).0,
-              window: std::cmp::max(i32::wrapping_sub(width_i, height_i), 0)
-                ..i32::wrapping_add(i32::wrapping_add(width_i, height_i), 1),
-            },
-            EdgeFilter {
-              count: i32::wrapping_add(width_i, height_i),
-              filtered: 0..i32::wrapping_add(width_i, height_i),
-              strength: filter_strength,
-            },
-          )?;
-          left_off = {
-            let ::core::result::Result::Ok(explicit_position) =
-              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-                i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
-              );
-            explicit_position
-          };
-          max_base_y = left_off;
-          left = left_out.as_slice();
-        }
-      }
-
+      max_base_y = left_off;
+      left = left_out.as_slice();
       base_inc = 1;
     }
   };
@@ -4847,7 +4751,10 @@ fn ipred_z3_8bpc_v4x_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_5 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -4860,19 +4767,20 @@ fn ipred_z3_8bpc_v4x_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dy = <u64 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
 
-  let upsample_left = enable_intra_edge_filter
-    && i32::wrapping_sub(angle_2, 180) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(left_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(angle_2, 180),
+      smoothing: is_sm,
+    },
+  );
 
   let mut left_out = [0u8; 64 + 64];
   let (left, left_off, max_base_y, base_inc);
 
-  match LeftSampling::from(upsample_left) {
-    LeftSampling::Upsample => {
+  match left_mode {
+    EdgeMode::Upsample => {
       upsample_edge_8bpc(
         &mut left_out,
         i32::wrapping_add(width_i, height_i),
@@ -4898,51 +4806,37 @@ fn ipred_z3_8bpc_v4x_inner(
       base_inc = 2u64;
       left = left_out.as_slice();
     }
-    LeftSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(angle_2, 180),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
+    EdgeMode::Direct => {
+      left = topleft;
+      left_off = (Wrapping(tl_off) - Wrapping(1)).0;
+      max_base_y =
+        (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0) - Wrapping(1)).0;
+      base_inc = 1;
+    }
+    EdgeMode::Filter(filter_strength) => {
+      filter_edge(
+        &mut left_out,
+        PredictionEdge {
+          pixels: topleft,
+          origin: (Wrapping(tl_off) - Wrapping((Wrapping(width) + Wrapping(height)).0)).0,
+          window: std::cmp::max(i32::wrapping_sub(width_i, height_i), 0)
+            ..i32::wrapping_add(i32::wrapping_add(width_i, height_i), 1),
+        },
+        EdgeFilter {
+          count: i32::wrapping_add(width_i, height_i),
+          filtered: 0..i32::wrapping_add(width_i, height_i),
+          strength: filter_strength,
+        },
+      )?;
+      left_off = {
+        let ::core::result::Result::Ok(explicit_position) =
+          ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+            i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
+          );
+        explicit_position
       };
-
-      match filter_strength {
-        0 => {
-          left = topleft;
-          left_off = (Wrapping(tl_off) - Wrapping(1)).0;
-          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-        }
-        _ => {
-          filter_edge(
-            &mut left_out,
-            PredictionEdge {
-              pixels: topleft,
-              origin: (Wrapping(tl_off) - Wrapping((Wrapping(width) + Wrapping(height)).0)).0,
-              window: std::cmp::max(i32::wrapping_sub(width_i, height_i), 0)
-                ..i32::wrapping_add(i32::wrapping_add(width_i, height_i), 1),
-            },
-            EdgeFilter {
-              count: i32::wrapping_add(width_i, height_i),
-              filtered: 0..i32::wrapping_add(width_i, height_i),
-              strength: filter_strength,
-            },
-          )?;
-          left_off = {
-            let ::core::result::Result::Ok(explicit_position) =
-              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-                i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
-              );
-            explicit_position
-          };
-          max_base_y = left_off;
-          left = left_out.as_slice();
-        }
-      }
-
+      max_base_y = left_off;
+      left = left_out.as_slice();
       base_inc = 1;
     }
   };
@@ -7119,7 +7013,10 @@ fn ipred_z1_16bpc_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_9 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -7142,19 +7039,20 @@ fn ipred_z1_16bpc_inner(
     Ok(u16::from_le_bytes(*bytes))
   };
 
-  let upsample_above = enable_intra_edge_filter
-    && i32::wrapping_sub(90, angle_2) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(above_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(90, angle_2),
+      smoothing: is_sm,
+    },
+  );
 
   let mut top_px = [0u16; 64 + 64];
   let (max_base_x, base_inc);
 
-  match AboveSampling::from(upsample_above) {
-    AboveSampling::Upsample => {
+  match above_mode {
+    EdgeMode::Upsample => {
       let kernel: [i8; 4] = [-1, 9, 9, -1];
       let hsz = i32::wrapping_add(width_i, height_i);
       let ::core::result::Result::Ok(in_off) =
@@ -7281,192 +7179,169 @@ fn ipred_z1_16bpc_inner(
       };
       base_inc = 2u64;
     }
-    AboveSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(90, angle_2),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
-      };
+    EdgeMode::Direct => {
+      for i in 0..(Wrapping(width) + Wrapping(std::cmp::min(width, height))).0 {
+        let checked_value_8 = rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
+        *{
+          let checked_value_34 = predictor_get_mut(&mut top_px, i).ok_or(Rav1dError::EINVAL)?;
+          checked_value_34
+        } = checked_value_8;
+      }
 
-      match filter_strength {
-        0 => {
-          for i in 0..(Wrapping(width) + Wrapping(std::cmp::min(width, height))).0 {
-            let checked_value_8 =
-              rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
-            *{
-              let checked_value_34 =
-                predictor_get_mut(&mut top_px, i).ok_or(Rav1dError::EINVAL)?;
-              checked_value_34
-            } = checked_value_8;
-          }
+      max_base_x =
+        (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0) - Wrapping(1)).0;
+      base_inc = 1;
+    }
+    EdgeMode::Filter(filter_strength) => {
+      static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
+      let ::core::result::Result::Ok(in_off) =
+        ::console_core_number_conversion::fitted::<_, u64>((Wrapping(tl_pix) + Wrapping(1)).0);
+      let from = -1i32;
+      let to = i32::wrapping_add(width_i, std::cmp::min(width_i, height_i));
+      let lim_from = 0i32;
+      let lim_to = i32::wrapping_add(width_i, height_i);
+      let mut i = 0i32;
 
-          max_base_x = (Wrapping((Wrapping(width) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-        }
-        _ => {
-          static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
-          let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<
-            _,
-            u64,
-          >((Wrapping(tl_pix) + Wrapping(1)).0);
-          let from = -1i32;
-          let to = i32::wrapping_add(width_i, std::cmp::min(width_i, height_i));
-          let lim_from = 0i32;
-          let lim_to = i32::wrapping_add(width_i, height_i);
-          let mut i = 0i32;
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(i32::wrapping_add(width_i, height_i), lim_from),
+      }) {
+        let checked_value_6 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_30 = predictor_get_mut(&mut top_px, {
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+            explicit_position
+          })
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_30
+        } = checked_value_6;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(i32::wrapping_add(width_i, height_i), lim_from),
-          }) {
-            let checked_value_6 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
-                explicit_position
-              }),
-            )?;
-            *{
-              let checked_value_30 = predictor_get_mut(&mut top_px, {
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                explicit_position
-              })
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_30
-            } = checked_value_6;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(lim_to, i32::wrapping_add(width_i, height_i)),
+      }) {
+        let mut s = 0i32;
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(lim_to, i32::wrapping_add(width_i, height_i)),
-          }) {
-            let mut s = 0i32;
+        for j in 0..5i32 {
+          let checked_value_31 = rd(
+            (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+              ::core::result::Result::Ok(native_position) => native_position,
+            })
+            .wrapping_add_signed({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                  i32::wrapping_add(i32::wrapping_sub(i, 2), j)
+                    .clamp(from, i32::wrapping_sub(to, 1)),
+                );
+              explicit_position
+            }),
+          )?;
 
-            for j in 0..5i32 {
-              let checked_value_31 = rd(
-                (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                  ::core::result::Result::Ok(native_position) => native_position,
-                })
-                .wrapping_add_signed({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                      i32::wrapping_add(i32::wrapping_sub(i, 2), j)
-                        .clamp(from, i32::wrapping_sub(to, 1)),
-                    );
-                  explicit_position
-                }),
-              )?;
-
-              {
-                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
-                  ::core::primitive::i32::wrapping_mul(
-                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
-                      checked_value_31,
-                    ),
-                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                      let checked_value_52 = predictor_get(
-                        {
-                          let checked_value_51 = predictor_get(&KERNEL, {
-                            let ::core::result::Result::Ok(explicit_position) =
-                              ::console_core_number_conversion::wrapped::<
-                                ::core::primitive::i32,
-                                u64,
-                              >(i32::wrapping_sub(
-                                filter_strength,
-                                1,
-                              ));
-                            explicit_position
-                          })
-                          .ok_or(Rav1dError::EINVAL)?;
-                          checked_value_51
-                        },
-                        {
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_31),
+                <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                  let checked_value_52 = predictor_get(
+                    {
+                      let checked_value_51 =
+                        predictor_get(&KERNEL, {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
                               ::core::primitive::i32,
                               u64,
-                            >(j);
+                            >(i32::wrapping_sub(filter_strength, 1));
                           explicit_position
-                        },
-                      )
-                      .ok_or(Rav1dError::EINVAL)?;
-                      checked_value_52
-                    }),
-                  ),
-                  &mut s,
-                );
-                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                  *explicit_arithmetic_place,
-                  explicit_arithmetic_amount,
-                )
-              };
-            }
-
-            *{
-              let checked_value_32 = predictor_get_mut(&mut top_px, {
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                explicit_position
-              })
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_32
-            } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
-              ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
-            ) {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            };
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-
-          for _ in (::core::ops::Range {
-            start: i,
-            end: i32::wrapping_add(width_i, height_i),
-          }) {
-            let checked_value_7 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
-                explicit_position
-              }),
-            )?;
-            *{
-              let checked_value_33 = predictor_get_mut(&mut top_px, {
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                explicit_position
-              })
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_33
-            } = checked_value_7;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-
-          max_base_x = {
-            let ::core::result::Result::Ok(explicit_position) =
-              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-                i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
-              );
-            explicit_position
+                        })
+                        .ok_or(Rav1dError::EINVAL)?;
+                      checked_value_51
+                    },
+                    {
+                      let ::core::result::Result::Ok(explicit_position) =
+                        ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+                          j,
+                        );
+                      explicit_position
+                    },
+                  )
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_52
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
+
+        *{
+          let checked_value_32 = predictor_get_mut(&mut top_px, {
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+            explicit_position
+          })
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_32
+        } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+          ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
+        ) {
+          ::core::result::Result::Ok(converted_position) => converted_position,
+        };
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
       }
 
+      for _ in (::core::ops::Range {
+        start: i,
+        end: i32::wrapping_add(width_i, height_i),
+      }) {
+        let checked_value_7 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_33 = predictor_get_mut(&mut top_px, {
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+            explicit_position
+          })
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_33
+        } = checked_value_7;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
+
+      max_base_x = {
+        let ::core::result::Result::Ok(explicit_position) =
+          ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+            i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
+          );
+        explicit_position
+      };
       base_inc = 1;
     }
   };
@@ -7722,7 +7597,10 @@ fn ipred_z2_16bpc_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_15 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -7744,20 +7622,22 @@ fn ipred_z2_16bpc_inner(
   .ok_or(Rav1dError::EINVAL)?;
   let mut dx = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_16);
 
-  let upsample_left = enable_intra_edge_filter
-    && i32::wrapping_sub(180, angle_2) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
-  let upsample_above = enable_intra_edge_filter
-    && i32::wrapping_sub(angle_2, 90) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(left_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(180, angle_2),
+      smoothing: is_sm,
+    },
+  );
+  let Ok(above_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(angle_2, 90),
+      smoothing: is_sm,
+    },
+  );
 
   let mut edge_px = [0u16; 64 + 64 + 1];
   let edge_tl = 64u64;
@@ -7772,8 +7652,8 @@ fn ipred_z2_16bpc_inner(
 
   let tl_pix = tl_off.wrapping_div(2);
 
-  match AboveSampling::from(upsample_above) {
-    AboveSampling::Upsample => {
+  match above_mode {
+    EdgeMode::Upsample => {
       let kernel: [i8; 4] = [-1, 9, 9, -1];
       let hsz = i32::wrapping_add(width_i, 1);
       let ::core::result::Result::Ok(in_off) =
@@ -7902,196 +7782,175 @@ fn ipred_z2_16bpc_inner(
       } = checked_value_5;
       dx = ::core::primitive::i32::wrapping_shl(dx, 1_u32);
     }
-    AboveSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(angle_2, 90),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
-      };
+    EdgeMode::Direct => {
+      for i in 0..width {
+        let checked_value_8 = rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
+        *{
+          let checked_value_34 = predictor_get_mut(
+            &mut edge_px,
+            (Wrapping(edge_tl.wrapping_add(1)) + Wrapping(i)).0,
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_34
+        } = checked_value_8;
+      }
+    }
+    EdgeMode::Filter(filter_strength) => {
+      static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
+      let ::core::result::Result::Ok(in_off) =
+        ::console_core_number_conversion::fitted::<_, u64>((Wrapping(tl_pix) + Wrapping(1)).0);
+      let from = -1i32;
+      let to = width_i;
+      let lim_from = 0i32;
+      let lim_to = max_width;
+      let mut i = 0i32;
 
-      match filter_strength {
-        0 => {
-          for i in 0..width {
-            let checked_value_8 =
-              rd((Wrapping((Wrapping(tl_pix) + Wrapping(1)).0) + Wrapping(i)).0)?;
-            *{
-              let checked_value_34 = predictor_get_mut(
-                &mut edge_px,
-                (Wrapping(edge_tl.wrapping_add(1)) + Wrapping(i)).0,
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_34
-            } = checked_value_8;
-          }
-        }
-        _ => {
-          static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
-          let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<
-            _,
-            u64,
-          >((Wrapping(tl_pix) + Wrapping(1)).0);
-          let from = -1i32;
-          let to = width_i;
-          let lim_from = 0i32;
-          let lim_to = max_width;
-          let mut i = 0i32;
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(width_i, lim_from),
+      }) {
+        let checked_value_6 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_30 = predictor_get_mut(
+            &mut edge_px,
+            edge_tl.wrapping_add(1).wrapping_add({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+              explicit_position
+            }),
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_30
+        } = checked_value_6;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(width_i, lim_from),
-          }) {
-            let checked_value_6 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
-                explicit_position
-              }),
-            )?;
-            *{
-              let checked_value_30 = predictor_get_mut(
-                &mut edge_px,
-                edge_tl.wrapping_add(1).wrapping_add({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                  explicit_position
-                }),
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_30
-            } = checked_value_6;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(lim_to, width_i),
+      }) {
+        let mut s = 0i32;
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(lim_to, width_i),
-          }) {
-            let mut s = 0i32;
+        for j in 0..5i32 {
+          let checked_value_31 = rd(
+            (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+              ::core::result::Result::Ok(native_position) => native_position,
+            })
+            .wrapping_add_signed({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                  i32::wrapping_add(i32::wrapping_sub(i, 2), j)
+                    .clamp(from, i32::wrapping_sub(to, 1)),
+                );
+              explicit_position
+            }),
+          )?;
 
-            for j in 0..5i32 {
-              let checked_value_31 = rd(
-                (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                  ::core::result::Result::Ok(native_position) => native_position,
-                })
-                .wrapping_add_signed({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                      i32::wrapping_add(i32::wrapping_sub(i, 2), j)
-                        .clamp(from, i32::wrapping_sub(to, 1)),
-                    );
-                  explicit_position
-                }),
-              )?;
-
-              {
-                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
-                  ::core::primitive::i32::wrapping_mul(
-                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
-                      checked_value_31,
-                    ),
-                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                      let checked_value_52 = predictor_get(
-                        {
-                          let checked_value_51 = predictor_get(&KERNEL, {
-                            let ::core::result::Result::Ok(explicit_position) =
-                              ::console_core_number_conversion::wrapped::<
-                                ::core::primitive::i32,
-                                u64,
-                              >(i32::wrapping_sub(
-                                filter_strength,
-                                1,
-                              ));
-                            explicit_position
-                          })
-                          .ok_or(Rav1dError::EINVAL)?;
-                          checked_value_51
-                        },
-                        {
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_31),
+                <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                  let checked_value_52 = predictor_get(
+                    {
+                      let checked_value_51 =
+                        predictor_get(&KERNEL, {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
                               ::core::primitive::i32,
                               u64,
-                            >(j);
+                            >(i32::wrapping_sub(filter_strength, 1));
                           explicit_position
-                        },
-                      )
-                      .ok_or(Rav1dError::EINVAL)?;
-                      checked_value_52
-                    }),
-                  ),
-                  &mut s,
-                );
-                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                  *explicit_arithmetic_place,
-                  explicit_arithmetic_amount,
-                )
-              };
-            }
-
-            *{
-              let checked_value_32 = predictor_get_mut(
-                &mut edge_px,
-                edge_tl.wrapping_add(1).wrapping_add({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                  explicit_position
+                        })
+                        .ok_or(Rav1dError::EINVAL)?;
+                      checked_value_51
+                    },
+                    {
+                      let ::core::result::Result::Ok(explicit_position) =
+                        ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+                          j,
+                        );
+                      explicit_position
+                    },
+                  )
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_52
                 }),
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_32
-            } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
-              ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
-            ) {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            };
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-
-          for _ in (::core::ops::Range {
-            start: i,
-            end: width_i,
-          }) {
-            let checked_value_7 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
-                explicit_position
-              }),
-            )?;
-            *{
-              let checked_value_33 = predictor_get_mut(
-                &mut edge_px,
-                edge_tl.wrapping_add(1).wrapping_add({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                  explicit_position
-                }),
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_33
-            } = checked_value_7;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
+          };
         }
+
+        *{
+          let checked_value_32 = predictor_get_mut(
+            &mut edge_px,
+            edge_tl.wrapping_add(1).wrapping_add({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+              explicit_position
+            }),
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_32
+        } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+          ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
+        ) {
+          ::core::result::Result::Ok(converted_position) => converted_position,
+        };
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
+
+      for _ in (::core::ops::Range {
+        start: i,
+        end: width_i,
+      }) {
+        let checked_value_7 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_33 = predictor_get_mut(
+            &mut edge_px,
+            edge_tl.wrapping_add(1).wrapping_add({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+              explicit_position
+            }),
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_33
+        } = checked_value_7;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
       }
     }
   }
 
-  match LeftSampling::from(upsample_left) {
-    LeftSampling::Upsample => {
+  match left_mode {
+    EdgeMode::Upsample => {
       let kernel: [i8; 4] = [-1, 9, 9, -1];
       let hsz = i32::wrapping_add(height_i, 1);
       let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<_, u64>(
@@ -8227,196 +8086,177 @@ fn ipred_z2_16bpc_inner(
       } = checked_value_10;
       dy = ::core::primitive::i32::wrapping_shl(dy, 1_u32);
     }
-    LeftSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(180, angle_2),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
-      };
+    EdgeMode::Direct => {
+      for i in 0..height {
+        let checked_value_13 =
+          rd((Wrapping((Wrapping(tl_pix) - Wrapping(height)).0) + Wrapping(i)).0)?;
+        *{
+          let checked_value_44 = predictor_get_mut(
+            &mut edge_px,
+            (Wrapping((Wrapping(edge_tl) - Wrapping(height)).0) + Wrapping(i)).0,
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_44
+        } = checked_value_13;
+      }
+    }
+    EdgeMode::Filter(filter_strength) => {
+      static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
+      let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<_, u64>(
+        (Wrapping(tl_pix) - Wrapping(height)).0,
+      );
+      let from = 0i32;
+      let to = i32::wrapping_add(height_i, 1);
+      let lim_from = i32::wrapping_sub(height_i, max_height);
+      let lim_to = height_i;
+      let mut i = 0i32;
 
-      match filter_strength {
-        0 => {
-          for i in 0..height {
-            let checked_value_13 =
-              rd((Wrapping((Wrapping(tl_pix) - Wrapping(height)).0) + Wrapping(i)).0)?;
-            *{
-              let checked_value_44 = predictor_get_mut(
-                &mut edge_px,
-                (Wrapping((Wrapping(edge_tl) - Wrapping(height)).0) + Wrapping(i)).0,
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_44
-            } = checked_value_13;
-          }
-        }
-        _ => {
-          static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
-          let ::core::result::Result::Ok(in_off) =
-            ::console_core_number_conversion::fitted::<_, u64>(
-              (Wrapping(tl_pix) - Wrapping(height)).0,
-            );
-          let from = 0i32;
-          let to = i32::wrapping_add(height_i, 1);
-          let lim_from = i32::wrapping_sub(height_i, max_height);
-          let lim_to = height_i;
-          let mut i = 0i32;
-
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(height_i, lim_from),
-          }) {
-            let checked_value_11 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(height_i, lim_from),
+      }) {
+        let checked_value_11 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_40 = predictor_get_mut(
+            &mut edge_px,
+            (::core::num::Wrapping(edge_tl) - ::core::num::Wrapping(height))
+              .0
+              .wrapping_add({
                 let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
+                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
                 explicit_position
               }),
-            )?;
-            *{
-              let checked_value_40 = predictor_get_mut(
-                &mut edge_px,
-                (::core::num::Wrapping(edge_tl) - ::core::num::Wrapping(height))
-                  .0
-                  .wrapping_add({
-                    let ::core::result::Result::Ok(explicit_position) =
-                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                    explicit_position
-                  }),
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_40
-            } = checked_value_11;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_40
+        } = checked_value_11;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(lim_to, height_i),
-          }) {
-            let mut s = 0i32;
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(lim_to, height_i),
+      }) {
+        let mut s = 0i32;
 
-            for j in 0..5i32 {
-              let checked_value_41 = rd(
-                (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                  ::core::result::Result::Ok(native_position) => native_position,
-                })
-                .wrapping_add_signed({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                      i32::wrapping_add(i32::wrapping_sub(i, 2), j)
-                        .clamp(from, i32::wrapping_sub(to, 1)),
-                    );
-                  explicit_position
-                }),
-              )?;
+        for j in 0..5i32 {
+          let checked_value_41 = rd(
+            (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+              ::core::result::Result::Ok(native_position) => native_position,
+            })
+            .wrapping_add_signed({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                  i32::wrapping_add(i32::wrapping_sub(i, 2), j)
+                    .clamp(from, i32::wrapping_sub(to, 1)),
+                );
+              explicit_position
+            }),
+          )?;
 
-              {
-                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
-                  ::core::primitive::i32::wrapping_mul(
-                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
-                      checked_value_41,
-                    ),
-                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                      let checked_value_54 = predictor_get(
-                        {
-                          let checked_value_53 = predictor_get(&KERNEL, {
-                            let ::core::result::Result::Ok(explicit_position) =
-                              ::console_core_number_conversion::wrapped::<
-                                ::core::primitive::i32,
-                                u64,
-                              >(i32::wrapping_sub(
-                                filter_strength,
-                                1,
-                              ));
-                            explicit_position
-                          })
-                          .ok_or(Rav1dError::EINVAL)?;
-                          checked_value_53
-                        },
-                        {
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_41),
+                <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                  let checked_value_54 = predictor_get(
+                    {
+                      let checked_value_53 =
+                        predictor_get(&KERNEL, {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
                               ::core::primitive::i32,
                               u64,
-                            >(j);
+                            >(i32::wrapping_sub(filter_strength, 1));
                           explicit_position
-                        },
-                      )
-                      .ok_or(Rav1dError::EINVAL)?;
-                      checked_value_54
-                    }),
-                  ),
-                  &mut s,
-                );
-                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                  *explicit_arithmetic_place,
-                  explicit_arithmetic_amount,
-                )
-              };
-            }
+                        })
+                        .ok_or(Rav1dError::EINVAL)?;
+                      checked_value_53
+                    },
+                    {
+                      let ::core::result::Result::Ok(explicit_position) =
+                        ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+                          j,
+                        );
+                      explicit_position
+                    },
+                  )
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_54
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
+          };
+        }
 
-            *{
-              let checked_value_42 = predictor_get_mut(
-                &mut edge_px,
-                (::core::num::Wrapping(edge_tl) - ::core::num::Wrapping(height))
-                  .0
-                  .wrapping_add({
-                    let ::core::result::Result::Ok(explicit_position) =
-                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                    explicit_position
-                  }),
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_42
-            } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
-              ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
-            ) {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            };
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-
-          for _ in (::core::ops::Range {
-            start: i,
-            end: height_i,
-          }) {
-            let checked_value_12 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
+        *{
+          let checked_value_42 = predictor_get_mut(
+            &mut edge_px,
+            (::core::num::Wrapping(edge_tl) - ::core::num::Wrapping(height))
+              .0
+              .wrapping_add({
                 let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
+                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
                 explicit_position
               }),
-            )?;
-            *{
-              let checked_value_43 = predictor_get_mut(
-                &mut edge_px,
-                (::core::num::Wrapping(edge_tl) - ::core::num::Wrapping(height))
-                  .0
-                  .wrapping_add({
-                    let ::core::result::Result::Ok(explicit_position) =
-                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                    explicit_position
-                  }),
-              )
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_43
-            } = checked_value_12;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-        }
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_42
+        } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+          ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
+        ) {
+          ::core::result::Result::Ok(converted_position) => converted_position,
+        };
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
+
+      for _ in (::core::ops::Range {
+        start: i,
+        end: height_i,
+      }) {
+        let checked_value_12 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_43 = predictor_get_mut(
+            &mut edge_px,
+            (::core::num::Wrapping(edge_tl) - ::core::num::Wrapping(height))
+              .0
+              .wrapping_add({
+                let ::core::result::Result::Ok(explicit_position) =
+                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+                explicit_position
+              }),
+          )
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_43
+        } = checked_value_12;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
       }
     }
   }
@@ -8430,15 +8270,10 @@ fn ipred_z2_16bpc_inner(
   let edge_bytes: &[u8] = zerocopy::IntoBytes::as_bytes(edge_px.as_slice());
   let edge = edge_bytes;
 
-  let base_inc_x = (Wrapping(1)
-    + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above)))
-  .0;
+  let base_inc_x =
+    (Wrapping(1) + Wrapping(u64::from(matches!(above_mode, EdgeMode::Upsample)))).0;
   let left = (Wrapping(edge_tl)
-    - Wrapping(
-      (Wrapping(1)
-        + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_left)))
-      .0,
-    ))
+    - Wrapping((Wrapping(1) + Wrapping(u64::from(matches!(left_mode, EdgeMode::Upsample)))).0))
   .0;
 
   let rounding = _mm256_set1_epi32(32);
@@ -8448,7 +8283,7 @@ fn ipred_z2_16bpc_inner(
       ::core::primitive::i32::wrapping_shl(
         ::core::primitive::i32::wrapping_add(
           1,
-          <i32 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above),
+          i32::from(matches!(above_mode, EdgeMode::Upsample)),
         ),
         6_u32,
       ),
@@ -8506,7 +8341,7 @@ fn ipred_z2_16bpc_inner(
           y,
           i32::cast_unsigned(::core::primitive::i32::wrapping_add(
             6,
-            <i32 as ::core::convert::From<::core::primitive::bool>>::from(upsample_left),
+            i32::from(matches!(left_mode, EdgeMode::Upsample)),
           )),
         ),
         i32::wrapping_mul(
@@ -8855,7 +8690,10 @@ fn ipred_z3_16bpc_inner(
     ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
-  let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
   let angle_2 = angle & 511;
 
   let checked_value_5 = predictor_get(&dav1d_dr_intra_derivative, {
@@ -8878,20 +8716,21 @@ fn ipred_z3_16bpc_inner(
     Ok(u16::from_le_bytes(*bytes))
   };
 
-  let upsample_left = enable_intra_edge_filter
-    && i32::wrapping_sub(angle_2, 180) < 40
-    && i32::wrapping_add(width_i, height_i)
-      <= i32::wrapping_shr(
-        16,
-        i32::cast_unsigned(<i32 as ::core::convert::From<::core::primitive::bool>>::from(is_sm)),
-      );
+  let Ok(left_mode) = edge_mode(
+    filtering,
+    EdgeFilterSelection {
+      length: width_i.wrapping_add(height_i),
+      angle_delta: i32::wrapping_sub(angle_2, 180),
+      smoothing: is_sm,
+    },
+  );
 
   let mut left_px = [0u16; 64 + 64];
   let (left_off, max_base_y, base_inc);
   let left_samples;
 
-  match LeftSampling::from(upsample_left) {
-    LeftSampling::Upsample => {
+  match left_mode {
+    EdgeMode::Upsample => {
       let kernel: [i8; 4] = [-1, 9, 9, -1];
       let hsz = i32::wrapping_add(width_i, height_i);
       let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<_, u64>(
@@ -9021,186 +8860,166 @@ fn ipred_z3_16bpc_inner(
       base_inc = 2u64;
       left_samples = LeftSamples::Prepared;
     }
-    LeftSampling::Original => {
-      let Ok(filter_strength) = match IntraEdgeFiltering::from(enable_intra_edge_filter) {
-        IntraEdgeFiltering::Enabled => get_filter_strength(EdgeFilterSelection {
-          length: i32::wrapping_add(width_i, height_i),
-          angle_delta: i32::wrapping_sub(angle_2, 180),
-          smoothing: is_sm,
-        }),
-        IntraEdgeFiltering::Disabled => Ok(0),
-      };
+    EdgeMode::Direct => {
+      left_off = 0;
+      max_base_y =
+        (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0) - Wrapping(1)).0;
+      left_samples = LeftSamples::Reconstructed;
+      base_inc = 1;
+    }
+    EdgeMode::Filter(filter_strength) => {
+      static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
+      let ::core::result::Result::Ok(in_off) = ::console_core_number_conversion::fitted::<_, u64>(
+        (Wrapping(tl_pix) - Wrapping((Wrapping(width) + Wrapping(height)).0)).0,
+      );
+      let from = std::cmp::max(i32::wrapping_sub(width_i, height_i), 0);
+      let to = i32::wrapping_add(i32::wrapping_add(width_i, height_i), 1);
+      let lim_from = 0i32;
+      let lim_to = i32::wrapping_add(width_i, height_i);
+      let mut i = 0i32;
 
-      match filter_strength {
-        0 => {
-          left_off = 0;
-          max_base_y = (Wrapping((Wrapping(height) + Wrapping(std::cmp::min(width, height))).0)
-            - Wrapping(1))
-          .0;
-          left_samples = LeftSamples::Reconstructed;
-        }
-        _ => {
-          static KERNEL: [[u8; 5]; 3] = [[0, 4, 8, 4, 0], [0, 5, 6, 5, 0], [2, 4, 4, 4, 2]];
-          let ::core::result::Result::Ok(in_off) =
-            ::console_core_number_conversion::fitted::<_, u64>(
-              (Wrapping(tl_pix) - Wrapping((Wrapping(width) + Wrapping(height)).0)).0,
-            );
-          let from = std::cmp::max(i32::wrapping_sub(width_i, height_i), 0);
-          let to = i32::wrapping_add(i32::wrapping_add(width_i, height_i), 1);
-          let lim_from = 0i32;
-          let lim_to = i32::wrapping_add(width_i, height_i);
-          let mut i = 0i32;
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(i32::wrapping_add(width_i, height_i), lim_from),
+      }) {
+        let checked_value_3 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_30 = predictor_get_mut(&mut left_px, {
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+            explicit_position
+          })
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_30
+        } = checked_value_3;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(i32::wrapping_add(width_i, height_i), lim_from),
-          }) {
-            let checked_value_3 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
-                explicit_position
-              }),
-            )?;
-            *{
-              let checked_value_30 = predictor_get_mut(&mut left_px, {
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                explicit_position
-              })
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_30
-            } = checked_value_3;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
+      for _ in (::core::ops::Range {
+        start: i,
+        end: std::cmp::min(lim_to, i32::wrapping_add(width_i, height_i)),
+      }) {
+        let mut s = 0i32;
 
-          for _ in (::core::ops::Range {
-            start: i,
-            end: std::cmp::min(lim_to, i32::wrapping_add(width_i, height_i)),
-          }) {
-            let mut s = 0i32;
+        for j in 0..5i32 {
+          let checked_value_31 = rd(
+            (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+              ::core::result::Result::Ok(native_position) => native_position,
+            })
+            .wrapping_add_signed({
+              let ::core::result::Result::Ok(explicit_position) =
+                ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                  i32::wrapping_add(i32::wrapping_sub(i, 2), j)
+                    .clamp(from, i32::wrapping_sub(to, 1)),
+                );
+              explicit_position
+            }),
+          )?;
 
-            for j in 0..5i32 {
-              let checked_value_31 = rd(
-                (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                  ::core::result::Result::Ok(native_position) => native_position,
-                })
-                .wrapping_add_signed({
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                      i32::wrapping_add(i32::wrapping_sub(i, 2), j)
-                        .clamp(from, i32::wrapping_sub(to, 1)),
-                    );
-                  explicit_position
-                }),
-              )?;
-
-              {
-                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
-                  ::core::primitive::i32::wrapping_mul(
-                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
-                      checked_value_31,
-                    ),
-                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                      let checked_value_52 = predictor_get(
-                        {
-                          let checked_value_51 = predictor_get(&KERNEL, {
-                            let ::core::result::Result::Ok(explicit_position) =
-                              ::console_core_number_conversion::wrapped::<
-                                ::core::primitive::i32,
-                                u64,
-                              >(i32::wrapping_sub(
-                                filter_strength,
-                                1,
-                              ));
-                            explicit_position
-                          })
-                          .ok_or(Rav1dError::EINVAL)?;
-                          checked_value_51
-                        },
-                        {
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_31),
+                <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                  let checked_value_52 = predictor_get(
+                    {
+                      let checked_value_51 =
+                        predictor_get(&KERNEL, {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
                               ::core::primitive::i32,
                               u64,
-                            >(j);
+                            >(i32::wrapping_sub(filter_strength, 1));
                           explicit_position
-                        },
-                      )
-                      .ok_or(Rav1dError::EINVAL)?;
-                      checked_value_52
-                    }),
-                  ),
-                  &mut s,
-                );
-                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                  *explicit_arithmetic_place,
-                  explicit_arithmetic_amount,
-                )
-              };
-            }
-
-            *{
-              let checked_value_32 = predictor_get_mut(&mut left_px, {
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                explicit_position
-              })
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_32
-            } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
-              ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
-            ) {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            };
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-
-          for _ in (::core::ops::Range {
-            start: i,
-            end: i32::wrapping_add(width_i, height_i),
-          }) {
-            let checked_value_4 = rd(
-              (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
-                ::core::result::Result::Ok(native_position) => native_position,
-              })
-              .wrapping_add_signed({
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
-                    i.clamp(from, i32::wrapping_sub(to, 1)),
-                  );
-                explicit_position
-              }),
-            )?;
-            *{
-              let checked_value_33 = predictor_get_mut(&mut left_px, {
-                let ::core::result::Result::Ok(explicit_position) =
-                  ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
-                explicit_position
-              })
-              .ok_or(Rav1dError::EINVAL)?;
-              checked_value_33
-            } = checked_value_4;
-            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
-          }
-
-          left_off = {
-            let ::core::result::Result::Ok(explicit_position) =
-              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
-                i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
-              );
-            explicit_position
+                        })
+                        .ok_or(Rav1dError::EINVAL)?;
+                      checked_value_51
+                    },
+                    {
+                      let ::core::result::Result::Ok(explicit_position) =
+                        ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+                          j,
+                        );
+                      explicit_position
+                    },
+                  )
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_52
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
-          max_base_y = left_off;
-          left_samples = LeftSamples::Prepared;
         }
+
+        *{
+          let checked_value_32 = predictor_get_mut(&mut left_px, {
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+            explicit_position
+          })
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_32
+        } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+          ::core::primitive::i32::wrapping_shr(i32::wrapping_add(s, 8), 4_u32),
+        ) {
+          ::core::result::Result::Ok(converted_position) => converted_position,
+        };
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
       }
 
+      for _ in (::core::ops::Range {
+        start: i,
+        end: i32::wrapping_add(width_i, height_i),
+      }) {
+        let checked_value_4 = rd(
+          (match ::console_core_number_conversion::fitted::<_, u64>(in_off) {
+            ::core::result::Result::Ok(native_position) => native_position,
+          })
+          .wrapping_add_signed({
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, i64>(
+                i.clamp(from, i32::wrapping_sub(to, 1)),
+              );
+            explicit_position
+          }),
+        )?;
+        *{
+          let checked_value_33 = predictor_get_mut(&mut left_px, {
+            let ::core::result::Result::Ok(explicit_position) =
+              ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(i);
+            explicit_position
+          })
+          .ok_or(Rav1dError::EINVAL)?;
+          checked_value_33
+        } = checked_value_4;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+      }
+
+      left_off = {
+        let ::core::result::Result::Ok(explicit_position) =
+          ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(
+            i32::wrapping_sub(i32::wrapping_add(width_i, height_i), 1),
+          );
+        explicit_position
+      };
+      max_base_y = left_off;
+      left_samples = LeftSamples::Prepared;
       base_inc = 1;
     }
   };
@@ -10038,8 +9857,8 @@ use crate::include::common::bitdepth::BitDepth;
 use crate::include::dav1d::headers::Rav1dPixelLayoutSubSampled;
 use crate::src::internal::IntraEdgeSamples;
 use crate::src::ipred::{
-  CflAcExtraction, CflProjection, EdgeFilterSelection, IntraPrediction, PredictionDispatch,
-  get_filter_strength,
+  CflAcExtraction, CflProjection, EdgeFilterSelection, EdgeFiltering, EdgeMode, IntraPrediction,
+  PredictionDispatch, edge_mode,
 };
 
 #[cfg(target_arch = "x86_64")]
@@ -10510,8 +10329,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredDc16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10524,8 +10345,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredDc16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10545,8 +10368,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredV16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10559,8 +10384,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredV16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10580,8 +10407,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredH16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10594,8 +10423,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredH16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10615,8 +10446,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredDcLeft16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10629,8 +10462,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredDcLeft16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10650,8 +10485,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredDcTop16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10664,8 +10501,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredDcTop16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10713,8 +10552,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
           byte_stride,
           edge_bytes,
           self::IpredZ116bpcInnerArguments {
-            tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-              ::core::result::Result::Ok(native_position) => native_position,
+            tl_off: {
+              let Ok(native_position) =
+                ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+              native_position
             },
             width: w,
             height: h,
@@ -10736,8 +10577,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
           byte_stride,
           edge_bytes,
           self::IpredZ216bpcInnerArguments {
-            tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-              ::core::result::Result::Ok(native_position) => native_position,
+            tl_off: {
+              let Ok(native_position) =
+                ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+              native_position
             },
             width: w,
             height: h,
@@ -10761,8 +10604,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
           byte_stride,
           edge_bytes,
           self::IpredZ316bpcInnerArguments {
-            tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-              ::core::result::Result::Ok(native_position) => native_position,
+            tl_off: {
+              let Ok(native_position) =
+                ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+              native_position
             },
             width: w,
             height: h,
@@ -10786,8 +10631,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredSmooth16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10800,8 +10647,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredSmooth16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10821,8 +10670,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredSmoothV16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10835,8 +10686,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredSmoothV16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10856,8 +10709,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredSmoothH16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10870,8 +10725,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredSmoothH16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10891,8 +10748,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredPaeth16bpcAvx512InnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -10905,8 +10764,10 @@ pub fn intra_pred_dispatch<BD: BitDepth>(
             byte_stride,
             edge_bytes,
             self::IpredPaeth16bpcInnerArguments {
-              tl_off: match ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes) {
-                ::core::result::Result::Ok(native_position) => native_position,
+              tl_off: {
+                let Ok(native_position) =
+                  ::console_core_number_conversion::fitted::<_, u64>(tl_off_bytes);
+                native_position
               },
               width: w,
               height: h,
@@ -12212,11 +12073,7 @@ pub fn cfl_ac_dispatch<BD: BitDepth>(
     width: w_pad,
     height: h_pad,
   } = padding;
-  let (horizontal_shift, vertical_shift) = match layout {
-    Rav1dPixelLayoutSubSampled::I420 => (1_u32, 1_u32),
-    Rav1dPixelLayoutSubSampled::I422 => (1, 0),
-    Rav1dPixelLayoutSubSampled::I444 => (0, 0),
-  };
+  let Ok((horizontal_shift, vertical_shift)) = cfl_ac_dispatch_horizontal_shift(layout);
   let (column_units, row_units) = match (u32::try_from(w_pad), u32::try_from(h_pad)) {
     (Ok(columns), Ok(rows)) => (columns, rows),
     (_horizontal, _vertical) => return Ok(PredictionDispatch::ScalarFallback),
@@ -12296,46 +12153,15 @@ pub fn cfl_ac_dispatch<BD: BitDepth>(
   predicted.map(|()| PredictionDispatch::Applied)
 }
 
-enum AboveSampling {
-  Upsample,
-  Original,
-}
-
-impl ::core::convert::From<bool> for AboveSampling {
-  fn from(upsample: bool) -> Self {
-    match upsample {
-      true => Self::Upsample,
-      false => Self::Original,
-    }
-  }
-}
-
-enum IntraEdgeFiltering {
-  Enabled,
-  Disabled,
-}
-
-impl ::core::convert::From<bool> for IntraEdgeFiltering {
-  fn from(enabled: bool) -> Self {
-    match enabled {
-      true => Self::Enabled,
-      false => Self::Disabled,
-    }
-  }
-}
-
-enum LeftSampling {
-  Upsample,
-  Original,
-}
-
-impl ::core::convert::From<bool> for LeftSampling {
-  fn from(upsample: bool) -> Self {
-    match upsample {
-      true => Self::Upsample,
-      false => Self::Original,
-    }
-  }
+#[cfg(target_arch = "x86_64")]
+fn cfl_ac_dispatch_horizontal_shift(
+  layout: Rav1dPixelLayoutSubSampled,
+) -> core::result::Result<(u32, u32), Never> {
+  Ok(match layout {
+    Rav1dPixelLayoutSubSampled::I420 => (1_u32, 1_u32),
+    Rav1dPixelLayoutSubSampled::I422 => (1, 0),
+    Rav1dPixelLayoutSubSampled::I444 => (0, 0),
+  })
 }
 
 #[cfg(test)]

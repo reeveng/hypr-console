@@ -138,17 +138,7 @@ impl Charmap {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
 
-      let base_gid = entry.0 & !VARIANT_BIT;
-
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(base_gid),
-        &::core::convert::identity(ch_2),
-      ) {
-        ::core::cmp::Ordering::Equal => {
-          result = Some(entry.1);
-        }
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
-      }
+      let Ok(base_gid) = Self::map_base_gid(ch_2, &mut result, entry);
 
       match ::core::cmp::Ord::cmp(
         &::core::convert::identity(base_gid),
@@ -164,6 +154,26 @@ impl Charmap {
     }
 
     result
+  }
+
+  fn map_base_gid(
+    ch_2: u32,
+    result: &mut Option<GlyphId>,
+    entry: &(u32, GlyphId),
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    let base_gid = entry.0 & !VARIANT_BIT;
+
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(base_gid),
+      &::core::convert::identity(ch_2),
+    ) {
+      ::core::cmp::Ordering::Equal => {
+        *result = Some(entry.1);
+      }
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+    }
+
+    Ok(base_gid)
   }
 
   #[must_use]

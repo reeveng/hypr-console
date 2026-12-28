@@ -119,7 +119,9 @@ impl Zoom {
     let Ok(drawn) = drawn_at(of, scale);
 
     Ok(Hangs::from(
-      drawn.width > room.width || drawn.height > room.height,
+      [(drawn.width, room.width), (drawn.height, room.height)]
+        .into_iter()
+        .any(|(upper, lower)| upper > lower),
     ))
   }
 }
@@ -427,8 +429,14 @@ mod tests {
   fn what_fits_is_drawn_in_the_middle_of_the_room() {
     let Ok((left, top)) = corner(ICON, CARD, Zoom::Whole, Looking::default());
 
-    let Ok(across) = fitted::<u32, i32>(CARD.width.within_limits_subtract(ICON.width).div_euclid(2));
-    let Ok(down) = fitted::<u32, i32>(CARD.height.within_limits_subtract(ICON.height).div_euclid(2));
+    let Ok(across) =
+      fitted::<u32, i32>(CARD.width.within_limits_subtract(ICON.width).div_euclid(2));
+    let Ok(down) = fitted::<u32, i32>(
+      CARD
+        .height
+        .within_limits_subtract(ICON.height)
+        .div_euclid(2),
+    );
 
     assert_eq!(left, across);
     assert_eq!(top, down);
@@ -457,8 +465,14 @@ mod tests {
         let Ok(card_wide) = fitted::<u32, i32>(CARD.width);
         let Ok(card_tall) = fitted::<u32, i32>(CARD.height);
 
-        assert!(left.within_limits_add(wide) >= card_wide, "a gap on the right");
-        assert!(top.within_limits_add(tall) >= card_tall, "a gap at the bottom");
+        assert!(
+          left.within_limits_add(wide) >= card_wide,
+          "a gap on the right"
+        );
+        assert!(
+          top.within_limits_add(tall) >= card_tall,
+          "a gap at the bottom"
+        );
       }
     }
   }

@@ -97,7 +97,7 @@ impl Card {
       actor,
       scope,
       effects: _,
-    } = match console_actor::HostWorkers::run(console_actor::boot::<M, _>(input)) {
+    } = match crate::background_work::PROCESS_JOBS.run(console_actor::boot::<M, _>(input)) {
       Ok(booted) => booted,
       Err(fault) => return Card::unavailable(&fault),
     };
@@ -109,7 +109,7 @@ impl Card {
     });
 
     card.shutting(Box::new(move || {
-      console_actor::HostWorkers::run(scope.close())
+      crate::background_work::PROCESS_JOBS.run(scope.close())
     }))
   }
 

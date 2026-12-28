@@ -1,10 +1,10 @@
-use console_core_iteration::reject::*;
 use console_compositor::DispatchResult;
 use console_compositor::quick_workspace::{
   self, AppSelection, Applications, Assignment, WorkspaceServices,
 };
 use console_core_atomic_writes::{Effect, Writer, filesystem::FileSystem};
 use console_core_controls::Switch;
+use console_core_iteration::reject::*;
 
 use console_core_never::Never;
 
@@ -131,15 +131,9 @@ pub fn app_rows_with<P: crate::General>(
       .remove(&app.id)
       .map_or(AppSelection::Include, |_| AppSelection::Remove);
     let elsewhere = workspaces.iter().find_map(|(name, apps)| {
-      (name != workspace && apps.contains_key(&app.id)).then_some(name.as_str())
+      ((name != workspace, apps.contains_key(&app.id)) == (true, true)).then_some(name.as_str())
     });
-    let aside = match elsewhere {
-      Some(name) => {
-        let Ok(assigned) = workspace_label(name);
-        assigned
-      }
-      None => "",
-    };
+    let Ok(aside) = app_rows_with_aside(elsewhere);
     let assignment = Assignment {
       workspace: workspace.to_owned(),
       id: app.id.clone(),
@@ -162,6 +156,16 @@ pub fn app_rows_with<P: crate::General>(
   }
 
   Ok(rows)
+}
+
+fn app_rows_with_aside(elsewhere: Option<&str>) -> Result<&str, Never> {
+  Ok(match elsewhere {
+    Some(name) => {
+      let Ok(assigned) = workspace_label(name);
+      assigned
+    }
+    None => "",
+  })
 }
 
 fn app_row(

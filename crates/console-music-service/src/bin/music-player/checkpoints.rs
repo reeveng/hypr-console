@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{CHECKPOINT_SECONDS, Completion, SECOND};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
 
 pub(super) struct Checkpoints;
@@ -66,8 +66,8 @@ fn second_played(seconds: u8, effects: &mut Queue<Work>) -> Result<u8, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   #[test]
   fn completion_takes_priority_over_a_checkpoint() {

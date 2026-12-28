@@ -69,7 +69,8 @@ mod tests {
 
   #[test]
   fn a_frame_cannot_be_grown_or_shrunk() -> Result<(), Failure> {
-    let shared = console_operating_system::wayland::memory::LocalSharedMemory::run(Shared::of(64))?;
+    let shared =
+      console_operating_system::wayland::memory::LocalSharedMemory::run(Shared::of(64))?;
     let Ok(held) = shared.descriptor();
     use console_core_atomic_writes::{filesystem::set_file_length, run_shared};
     let owned = held.try_clone_to_owned()?;
@@ -82,7 +83,10 @@ mod tests {
       Err(io::ErrorKind::PermissionDenied),
       "the frame shrank while the compositor was reading it"
     );
-    assert_eq!(grown.map_err(|fault| fault.kind()), Err(io::ErrorKind::PermissionDenied));
+    assert_eq!(
+      grown.map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::PermissionDenied)
+    );
 
     Ok(())
   }

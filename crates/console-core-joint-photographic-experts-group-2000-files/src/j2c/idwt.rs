@@ -1,7 +1,7 @@
 //! Performing the inverse discrete wavelet transform, as specified in Annex F.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, indices, wrapped_index};
@@ -134,6 +134,15 @@ fn filter_2d(
   let lh = band_coefficients(storage, lh_band)?;
   let hh = band_coefficients(storage, hh_band)?;
   let bands = Bands { ll, hl, lh, hh };
+  filter_2d_with_bands(output, decomposition, transform, bands)
+}
+
+fn filter_2d_with_bands(
+  output: &mut Vec<f32>,
+  decomposition: &Decomposition,
+  transform: WaveletTransform,
+  bands: Bands<'_>,
+) -> Result<()> {
   let rect = decomposition.rect;
 
   let Ok(simd) = math::simd();
@@ -156,7 +165,10 @@ fn interleave(
   let Ok(hl) = fixed_index(bands.hl.len());
   let Ok(lh) = fixed_index(bands.lh.len());
   let Ok(hh) = fixed_index(bands.hh.len());
-  let held = ll.within_limits_add(hl).within_limits_add(lh).within_limits_add(hh);
+  let held = ll
+    .within_limits_add(hl)
+    .within_limits_add(lh)
+    .within_limits_add(hh);
 
   match length.cmp(&held) {
     core::cmp::Ordering::Equal => {}
@@ -273,13 +285,7 @@ fn interleave_row(
     .split_at_mut_checked(full_output_width)
     .ok_or(DecodingError::InvalidPrecinct)?;
   let (complete_pairs, _) = simd_output.as_chunks_mut::<2>();
-  let written = match simd {
-    Some(cpu) => {
-      let Ok(prefix) = cpu.interleave(first_simd, second_simd, complete_pairs);
-      prefix
-    }
-    None => 0,
-  };
+  let Ok(written) = interleave_row_simd(simd, first_simd, second_simd, complete_pairs);
   let Ok(skip) = index(written);
 
   for ((&a, &b), pair) in first_simd
@@ -291,6 +297,31 @@ fn interleave_row(
     *pair = [a, b];
   }
 
+  interleave_row_with_scalar_output(first_tail, second_tail, scalar_output)
+}
+
+#[inline(always)]
+fn interleave_row_simd(
+  simd: Option<FusedF32>,
+  first_simd: &[f32],
+  second_simd: &[f32],
+  complete_pairs: &mut [[f32; 2]],
+) -> core::result::Result<u64, Never> {
+  Ok(match simd {
+    Some(cpu) => {
+      let Ok(prefix) = cpu.interleave(first_simd, second_simd, complete_pairs);
+      prefix
+    }
+    None => 0,
+  })
+}
+
+#[inline(always)]
+fn interleave_row_with_scalar_output(
+  first_tail: &[f32],
+  second_tail: &[f32],
+  scalar_output: &mut [f32],
+) -> Result<()> {
   let (scalar_pairs, last) = scalar_output.as_chunks_mut::<2>();
 
   for ((a, b), [left, right]) in first_tail.iter().zip(second_tail).zip(scalar_pairs) {
@@ -390,26 +421,35 @@ fn filter_row(scanline: &mut [f32], x0: u32, transform: WaveletTransform) -> Res
       lift_row(scanline, first_odd, WaveletLift::ReversiblePredict)?;
     }
     WaveletTransform::Irreversible97 => {
-      let (first_gain, second_gain) = match first_even {
-        0 => (KAPPA, INV_KAPPA),
-        _ => (INV_KAPPA, KAPPA),
-      };
-      let (pairs, trailing) = scanline.as_chunks_mut::<2>();
-
-      for [first, second] in pairs {
-        *first *= first_gain;
-        *second *= second_gain;
-      }
-
-      for sample in trailing {
-        *sample *= first_gain;
-      }
+      let Ok(()) = filter_row_for_irreversible(scanline, first_even);
 
       lift_row(scanline, first_even, WaveletLift::Irreversible(NEG_DELTA))?;
       lift_row(scanline, first_odd, WaveletLift::Irreversible(NEG_GAMMA))?;
       lift_row(scanline, first_even, WaveletLift::Irreversible(NEG_BETA))?;
       lift_row(scanline, first_odd, WaveletLift::Irreversible(NEG_ALPHA))?;
     }
+  }
+
+  Ok(())
+}
+
+fn filter_row_for_irreversible(
+  scanline: &mut [f32],
+  first_even: u32,
+) -> core::result::Result<(), Never> {
+  let (first_gain, second_gain) = match first_even {
+    0 => (KAPPA, INV_KAPPA),
+    _ => (INV_KAPPA, KAPPA),
+  };
+  let (pairs, trailing) = scanline.as_chunks_mut::<2>();
+
+  for [first, second] in pairs {
+    *first *= first_gain;
+    *second *= second_gain;
+  }
+
+  for sample in trailing {
+    *sample *= first_gain;
   }
 
   Ok(())
@@ -496,10 +536,7 @@ fn filter_vertical(
     }
     WaveletTransform::Irreversible97 => {
       let Ok(native_width) = wrapped_index(width);
-      let mut gain = match parity {
-        0 => [KAPPA, INV_KAPPA],
-        _ => [INV_KAPPA, KAPPA],
-      };
+      let Ok(mut gain) = filter_vertical_for_irreversible(parity);
 
       for line in coefficients.chunks_exact_mut(native_width.max(1)) {
         let [factor, _] = gain;
@@ -546,6 +583,14 @@ fn filter_vertical(
 }
 
 #[inline(always)]
+fn filter_vertical_for_irreversible(parity: u32) -> core::result::Result<[f32; 2], Never> {
+  Ok(match parity {
+    0 => [KAPPA, INV_KAPPA],
+    _ => [INV_KAPPA, KAPPA],
+  })
+}
+
+#[inline(always)]
 fn lift_columns(
   simd: Option<FusedF32>,
   coefficients: &mut [f32],
@@ -569,27 +614,39 @@ fn lift_columns(
       None => None,
     };
     let following = below.get(..width);
-    let (before, after) = match (previous, following) {
-      (Some(before), Some(after)) => (before, after),
-      (Some(before), None) => (before, before),
-      (None, Some(after)) => (after, after),
-      (None, None) => {
-        return Err(crate::error::DecodeError::Decoding(
-          DecodingError::InvalidPrecinct,
-        ));
-      }
-    };
-    lift_column_row(
-      simd,
-      step,
-      RowNeighbors {
-        current,
-        before,
-        after,
-      },
-    )?;
+    lift_columns_for_row(simd, step, current, previous, following)?;
   }
 
+  Ok(())
+}
+
+#[inline(always)]
+fn lift_columns_for_row(
+  simd: Option<FusedF32>,
+  step: WaveletLift,
+  current: &mut [f32],
+  previous: Option<&[f32]>,
+  following: Option<&[f32]>,
+) -> Result<()> {
+  let (before, after) = match (previous, following) {
+    (Some(before), Some(after)) => (before, after),
+    (Some(before), None) => (before, before),
+    (None, Some(after)) => (after, after),
+    (None, None) => {
+      return Err(crate::error::DecodeError::Decoding(
+        DecodingError::InvalidPrecinct,
+      ));
+    }
+  };
+  lift_column_row(
+    simd,
+    step,
+    RowNeighbors {
+      current,
+      before,
+      after,
+    },
+  )?;
   Ok(())
 }
 
@@ -618,13 +675,49 @@ fn lift_column_row(
   let (following, following_tail) = after
     .split_at_checked(boundary)
     .ok_or(DecodingError::InvalidPrecinct)?;
-  let written = match simd {
+  let Ok(written) = lift_column_row_simd(simd, step, main, previous, following);
+  let Ok(()) = lift_column_row_skip(step, main, previous, following, written);
+
+  for ((out, &a), &b) in tail.iter_mut().zip(previous_tail).zip(following_tail) {
+    let Ok(value) = lift_sample(
+      step,
+      Neighbors {
+        current: *out,
+        before: a,
+        after: b,
+      },
+    );
+    *out = value;
+  }
+
+  Ok(())
+}
+
+#[inline(always)]
+fn lift_column_row_simd(
+  simd: Option<FusedF32>,
+  step: WaveletLift,
+  main: &mut [f32],
+  previous: &[f32],
+  following: &[f32],
+) -> core::result::Result<u64, Never> {
+  Ok(match simd {
     Some(cpu) => {
       let Ok(prefix) = cpu.lift(step, main, previous, following);
       prefix
     }
     None => 0,
-  };
+  })
+}
+
+#[inline(always)]
+fn lift_column_row_skip(
+  step: WaveletLift,
+  main: &mut [f32],
+  previous: &[f32],
+  following: &[f32],
+  written: u64,
+) -> core::result::Result<(), Never> {
   let Ok(skip) = index(written);
 
   for ((out, &a), &b) in main.iter_mut().zip(previous).zip(following).skip(skip) {
@@ -647,18 +740,6 @@ fn lift_column_row(
         value
       }
     };
-  }
-
-  for ((out, &a), &b) in tail.iter_mut().zip(previous_tail).zip(following_tail) {
-    let Ok(value) = lift_sample(
-      step,
-      Neighbors {
-        current: *out,
-        before: a,
-        after: b,
-      },
-    );
-    *out = value;
   }
 
   Ok(())

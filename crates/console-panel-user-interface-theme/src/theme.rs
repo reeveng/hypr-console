@@ -5,7 +5,8 @@ use console_core_color::palette::Wearing;
 use console_core_never::Never;
 pub use console_operating_system_palette::LocalPalette;
 pub use console_palette::{
-  bundled, current, current_settings, local_colors, save_settings, spent, spent_with, worn,
+  Installation, Snapshot, Sources, bundled, current, current_settings, local_colors,
+  save_settings, spent, spent_with, worn,
 };
 
 pub enum Ink {

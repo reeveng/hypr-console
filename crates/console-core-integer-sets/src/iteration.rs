@@ -1,9 +1,9 @@
 //! Iteration clips stored pages and walks gaps within the declared domain.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{Continuity, Domain, Emptiness, InDomain, Presence, U32Set};
 use alloc::collections::VecDeque;
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::cmp::Ordering;
 use core::ops::{Bound, RangeBounds, RangeInclusive};
@@ -255,10 +255,7 @@ impl<I: Iterator<Item = RangeInclusive<u32>>> Iterator for Complement<I> {
         Ordering::Less | Ordering::Equal => {}
       }
 
-      let gap = match excluded.start().cmp(&first) {
-        Ordering::Greater => Some(first..=excluded.start().within_limits_subtract(1)),
-        Ordering::Less | Ordering::Equal => None,
-      };
+      let Ok(gap) = Self::next_for_excluded(first, &excluded);
       let after = excluded.end().checked_add(1).reject(|value| *value > last);
 
       match gap {
@@ -276,6 +273,18 @@ impl<I: Iterator<Item = RangeInclusive<u32>>> Iterator for Complement<I> {
     }
 
     Some(first..=last)
+  }
+}
+
+impl<I: Iterator<Item = RangeInclusive<u32>>> Complement<I> {
+  fn next_for_excluded(
+    first: u32,
+    excluded: &RangeInclusive<u32>,
+  ) -> core::result::Result<Option<RangeInclusive<u32>>, Never> {
+    Ok(match excluded.start().cmp(&first) {
+      Ordering::Greater => Some(first..=excluded.start().within_limits_subtract(1)),
+      Ordering::Less | Ordering::Equal => None,
+    })
   }
 }
 

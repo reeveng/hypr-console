@@ -44,18 +44,22 @@ impl std::fmt::Debug for FixtureError {
       FixtureError::RunsPastTheEnd => write!(to, "a packet runs past the end of its file"),
       FixtureError::Headless => write!(to, "a fixture has no header"),
       FixtureError::Rejected(refused) => write!(to, "the decoder refused a fixture: {refused}"),
-      FixtureError::Wrong(wrong) => {
-        for one in wrong {
-          writeln!(
-            to,
-            "{}: checksum 0x{:08x}, samples {}",
-            one.name, one.heard.checksum, one.heard.samples
-          )?;
-        }
-
-        Ok(())
-      }
+      FixtureError::Wrong(wrong) => Self::fmt_for_wrong(to, wrong),
     }
+  }
+}
+
+impl FixtureError {
+  fn fmt_for_wrong(to: &mut std::fmt::Formatter<'_>, wrong: &[Mismatch]) -> std::fmt::Result {
+    for one in wrong {
+      writeln!(
+        to,
+        "{}: checksum 0x{:08x}, samples {}",
+        one.name, one.heard.checksum, one.heard.samples
+      )?;
+    }
+
+    Ok(())
   }
 }
 
@@ -103,10 +107,22 @@ fn packets(file: &[u8]) -> Result<Vec<&[u8]>, FixtureError> {
 fn heard(file: &[u8], listening: Subscriber) -> Result<Audio, FixtureError> {
   let all = packets(file)?;
 
-  let (head, rest) = match all.split_first() {
-    Some(split) => split,
-    None => return Err(FixtureError::Headless),
-  };
+  let (head, rest) = all.split_first().ok_or(FixtureError::Headless)?;
+  let mut decoder = heard_decoder(listening, head)?;
+
+  let mut bytes = Vec::new();
+  let mut samples = 0u32;
+
+  for packet in rest {
+    heard_for_packet(listening, &mut decoder, &mut bytes, &mut samples, packet)?;
+  }
+
+  let Ok(checksum) = crc32::of(&bytes);
+
+  Ok(Audio { checksum, samples })
+}
+
+fn heard_decoder(listening: Subscriber, head: &&[u8]) -> Result<Decoder, FixtureError> {
   let mut decoder = Decoder::new(head)?;
 
   match listening.start {
@@ -116,32 +132,33 @@ fn heard(file: &[u8], listening: Subscriber) -> Result<Audio, FixtureError> {
     }
   }
 
-  let mut bytes = Vec::new();
-  let mut samples = 0u32;
+  Ok(decoder)
+}
 
-  for packet in rest {
-    let asked = match (*packet, listening.lost) {
-      ([], LostAs::Absent) => None,
-      ([], LostAs::EmptyPacket) | ([_, ..], LostAs::Absent | LostAs::EmptyPacket) => {
-        Some(*packet)
-      }
-    };
-    let planar = decoder.decode(asked)?;
+fn heard_for_packet(
+  listening: Subscriber,
+  decoder: &mut Decoder,
+  bytes: &mut Vec<u8>,
+  samples: &mut u32,
+  packet: &&[u8],
+) -> Result<(), FixtureError> {
+  let asked = match (*packet, listening.lost) {
+    ([], LostAs::Absent) => None,
+    ([], LostAs::EmptyPacket) | ([_, ..], LostAs::Absent | LostAs::EmptyPacket) => Some(*packet),
+  };
+  let planar = decoder.decode(asked)?;
 
-    for channel in &planar {
-      let Ok(length) = fitted::<_, u32>(channel.len());
+  for channel in &planar {
+    let Ok(length) = fitted::<_, u32>(channel.len());
 
-      samples = samples.within_limits_add(length);
+    *samples = samples.within_limits_add(length);
 
-      for sample in channel {
-        bytes.extend_from_slice(&sample.to_bits().to_le_bytes());
-      }
+    for sample in channel {
+      bytes.extend_from_slice(&sample.to_bits().to_le_bytes());
     }
   }
 
-  let Ok(checksum) = crc32::of(&bytes);
-
-  Ok(Audio { checksum, samples })
+  Ok(())
 }
 
 struct Case {

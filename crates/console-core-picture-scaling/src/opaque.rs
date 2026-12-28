@@ -5,8 +5,8 @@
 //! Quantizing a coordinate folds a weight of 256 into the next pixel with
 //! weight zero. Packed weighted sums cannot carry into neighbouring channels.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::{vec, vec::Vec};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, index, indices, wrapped};
@@ -88,45 +88,14 @@ fn resize_with(
   destination_size: Size<u32>,
   input: Input,
 ) -> Result<(), OpaqueResizeError> {
-  match (
-    source_size.width,
-    source_size.height,
-    destination_size.width,
-    destination_size.height,
-  ) {
-    (0, ..) | (_, 0, ..) | (_, _, 0, _) | (.., 0) => return Err(OpaqueResizeError::Empty),
-    (1.., 1.., 1.., 1..) => {}
-  }
-
-  let Ok(source_area) = source_size.area();
-  let source_length = checked_index(source_area).map_err(|_| OpaqueResizeError::SourceLength)?;
-  let source_pixels = source
-    .get(..source_length)
-    .ok_or(OpaqueResizeError::SourceLength)?;
+  let source_pixels = resize_with_source_pixels(source, source_size, destination_size)?;
   let Ok(destination_area) = destination_size.area();
   let destination_length =
     checked_index(destination_area).map_err(|_| OpaqueResizeError::DestinationLength)?;
   let destination_pixels = destination
     .get_mut(..destination_length)
     .ok_or(OpaqueResizeError::DestinationLength)?;
-  let order = match input {
-    Input::Premultiplied => ChannelOrder::Rgba,
-    Input::Opaque(order) => {
-      let (blocks, tail) = source_pixels.as_chunks::<16>();
-
-      let opaque = blocks.iter().all(|block| {
-        block
-          .iter()
-          .fold(OPAQUE_ALPHA, |all, &[_, _, _, alpha]| all & alpha)
-          == OPAQUE_ALPHA
-      }) && tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA);
-
-      (opaque)
-        .then_some(())
-        .ok_or(OpaqueResizeError::Translucent)?;
-      order
-    }
-  };
+  let order = resize_with_order(input, source_pixels)?;
 
   match (source_size == destination_size, order) {
     (true, ChannelOrder::Rgba) => {
@@ -158,6 +127,52 @@ fn resize_with(
       destination_size,
     ),
   }
+}
+
+fn resize_with_source_pixels(
+  source: &[[u8; 4]],
+  source_size: Size<u32>,
+  destination_size: Size<u32>,
+) -> Result<&[[u8; 4]], OpaqueResizeError> {
+  match (
+    source_size.width,
+    source_size.height,
+    destination_size.width,
+    destination_size.height,
+  ) {
+    (0, ..) | (_, 0, ..) | (_, _, 0, _) | (.., 0) => return Err(OpaqueResizeError::Empty),
+    (1.., 1.., 1.., 1..) => {}
+  }
+
+  let Ok(source_area) = source_size.area();
+  let source_length = checked_index(source_area).map_err(|_| OpaqueResizeError::SourceLength)?;
+  source
+    .get(..source_length)
+    .ok_or(OpaqueResizeError::SourceLength)
+}
+
+fn resize_with_order(
+  input: Input,
+  source_pixels: &[[u8; 4]],
+) -> Result<ChannelOrder, OpaqueResizeError> {
+  Ok(match input {
+    Input::Premultiplied => ChannelOrder::Rgba,
+    Input::Opaque(order) => {
+      let (blocks, tail) = source_pixels.as_chunks::<16>();
+
+      let opaque = blocks.iter().all(|block| {
+        block
+          .iter()
+          .fold(OPAQUE_ALPHA, |all, &[_, _, _, alpha]| all & alpha)
+          == OPAQUE_ALPHA
+      }) && tail.iter().all(|&[_, _, _, alpha]| alpha == OPAQUE_ALPHA);
+
+      (opaque)
+        .then_some(())
+        .ok_or(OpaqueResizeError::Translucent)?;
+      order
+    }
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -405,10 +420,7 @@ fn vertical(
 
   match weight {
     0 => {
-      for (&a, target) in top_2.iter().zip(out_2) {
-        let Ok(byte) = wrapped(u32::from(a).wrapping_add(128).wrapping_shr(8));
-        *target = byte;
-      }
+      let Ok(()) = vertical_top(top_2, out_2);
     }
     128 => {
       for ((&a, &b), target) in top_2.iter().zip(bottom_2).zip(out_2) {
@@ -438,6 +450,15 @@ fn vertical(
         *target = byte;
       }
     }
+  }
+
+  Ok(())
+}
+
+fn vertical_top(top_2: &[u16], out_2: &mut [u8]) -> Result<(), Never> {
+  for (&a, target) in top_2.iter().zip(out_2) {
+    let Ok(byte) = wrapped(u32::from(a).wrapping_add(128).wrapping_shr(8));
+    *target = byte;
   }
 
   Ok(())

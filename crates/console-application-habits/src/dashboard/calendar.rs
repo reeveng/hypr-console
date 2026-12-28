@@ -45,12 +45,26 @@ impl Day {
 pub fn local_days(at: u64) -> Result<Vec<Day>> {
   let today = format_dates([format!("@{at}")], "%F").run(&mut Local)?;
   let today_2 = today.trim();
+  let mut days = local_days_format_dates(today_2)?;
+
+  let sentinel = local_days_sentinel(&mut days)?;
+  let mut end = sentinel.start;
+
+  for day in days.iter_mut().rev() {
+    day.end = end;
+    end = day.start;
+  }
+
+  Ok(days)
+}
+
+fn local_days_format_dates(today_2: &str) -> Result<Vec<Day>> {
   let lines = (0..DAYS)
     .rev()
     .map(|offset| format!("{today} 00:00 {offset} days ago", today = today_2))
     .chain([format!("{today} 00:00 1 day", today = today_2)]);
   let output = format_dates(lines, "%s|%F|%a|%b|%-d|%A, %B %-d").run(&mut Local)?;
-  let mut days = output
+  let days = output
     .lines()
     .map(|line| {
       let fields: Vec<_> = line.split('|').collect();
@@ -72,7 +86,10 @@ pub fn local_days(at: u64) -> Result<Vec<Day>> {
       })
     })
     .collect::<Result<Vec<_>>>()?;
+  Ok(days)
+}
 
+fn local_days_sentinel(days: &mut Vec<Day>) -> Result<Day> {
   let received = u32::try_from(days.len())?;
 
   match Equality::from(received == DAYS.within_limits_add(1)) {
@@ -81,14 +98,7 @@ pub fn local_days(at: u64) -> Result<Vec<Day>> {
   }
 
   let sentinel = days.pop().ok_or("calendar end unavailable")?;
-  let mut end = sentinel.start;
-
-  for day in days.iter_mut().rev() {
-    day.end = end;
-    end = day.start;
-  }
-
-  Ok(days)
+  Ok(sentinel)
 }
 
 pub fn time_range(Period { start, end }: Period) -> Result<String> {

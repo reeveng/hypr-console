@@ -11,13 +11,15 @@
 
 use std::process::ExitCode;
 
-use console_panel_user_interface::reading::appearance::{self, ColorRole, Paint, TextSize, Typeface};
 use console_application_settings_books::Books;
 use console_application_settings_controls::Linux;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_color::{Hue, Oklch};
 use console_core_never::Never;
 use console_core_words::Words;
+use console_panel_user_interface::reading::appearance::{
+  self, ColorRole, Paint, TextSize, Typeface,
+};
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-book-appearance",
@@ -34,7 +36,10 @@ enum Asked {
   Typeface,
   #[words(word = "size", about = "set the letters at POINTS")]
   Size,
-  #[words(word = "color", about = "set ROLE to desktop or to LIGHTNESS CHROMA HUE")]
+  #[words(
+    word = "color",
+    about = "set ROLE to desktop or to LIGHTNESS CHROMA HUE"
+  )]
   Color,
 }
 

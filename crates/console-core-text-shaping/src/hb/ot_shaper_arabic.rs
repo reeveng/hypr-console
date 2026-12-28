@@ -1,8 +1,8 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
-  Alternatives, Application, DefaultHandling, Flag, GlyphChange, Presence, Requirements,
+  Application, DefaultHandling, FeatureScript, Flag, GlyphChange, Presence, Requirements,
   StchClass, UpperBound, WordCategoryClass,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -298,18 +298,12 @@ fn collect_features(planner: &mut hb_ot_shape_planner_t) -> Result<(), Never> {
   let Ok(()) = planner.ot_map.add_gsub_pause(None);
 
   for feature in ARABIC_FEATURES {
-    let has_fallback = planner.script == Some(script::ARABIC)
-      && !matches!(
-        {
-          let Ok(explicit_value) = feature_is_syriac(*feature);
-          explicit_value
-        },
-        crate::explicit_answers::FeatureScript::Syriac
-      );
-    let flags = match Presence::from(has_fallback) {
-      Presence::Present => F_HAS_FALLBACK,
-      Presence::Absent => F_NONE,
+    let Ok(kind) = feature_is_syriac(*feature);
+    let flags = match (planner.script, kind) {
+      (Some(script::ARABIC), FeatureScript::Other) => F_HAS_FALLBACK,
+      _ => F_NONE,
     };
+
     let Ok(()) = planner.ot_map.add_feature(
       *feature,
       crate::arguments::FeatureOptions {
@@ -425,11 +419,11 @@ fn arabic_joining_checked(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferL
 
     let transitions_2 = STATE_TABLE.glyph_record(state)?;
     let glyph_state_2 = transitions_2
-      .get(
-        match ::console_core_number_conversion::index::<u8>(u8::from(this_type)) {
-          Ok(converted_position) => converted_position,
-        },
-      )
+      .get({
+        let Ok(converted_position) =
+          ::console_core_number_conversion::index::<u8>(u8::from(this_type));
+        converted_position
+      })
       .ok_or(crate::BufferLimit::GlyphIndex)?;
     let entry = *glyph_state_2;
 
@@ -439,16 +433,12 @@ fn arabic_joining_checked(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferL
         glyph.shaper_auxiliary = entry.0;
         let Ok(()) = buffer.safe_to_insert_tatweel(Some(index), Some(i.wrapping_add(1)));
       }
-      (Some(index), Equality::Equal) => {
-        match Alternatives::from(
-          this_type >= hb_arabic_joining_type_t::R || (2..=5).contains(&state),
-        ) {
-          Alternatives::Any => {
-            let Ok(()) = buffer.unsafe_to_concat(Some(index), Some(i.wrapping_add(1)));
-          }
-          Alternatives::None => {}
+      (Some(index), Equality::Equal) => match (this_type >= hb_arabic_joining_type_t::R, state) {
+        (true, _) | (false, 2..=5) => {
+          let Ok(()) = buffer.unsafe_to_concat(Some(index), Some(i.wrapping_add(1)));
         }
-      }
+        _ => {}
+      },
       (None, _) => {
         match crate::explicit_answers::Minimum::from(this_type >= hb_arabic_joining_type_t::R) {
           crate::explicit_answers::Minimum::Reached => {
@@ -467,12 +457,13 @@ fn arabic_joining_checked(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferL
     state = entry_u64;
   }
 
-  for i in 0..match buffer.context_len {
-    [_, _explicit_element, ..] => _explicit_element,
-  } {
+  let [_, following, ..] = buffer.context_len;
+
+  for i in 0..following {
     let Ok(i_index_2) = console_core_number_conversion::index(i);
-    let glyph_2 = (*match &buffer.context {
-      [_, element_2, ..] => element_2,
+    let glyph_2 = (*{
+      let [_, element_2, ..] = &buffer.context;
+      element_2
     })
     .get(i_index_2)
     .ok_or(crate::BufferLimit::GlyphIndex)?;
@@ -486,32 +477,24 @@ fn arabic_joining_checked(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferL
 
     let transitions_3 = STATE_TABLE.glyph_record(state)?;
     let glyph_state_3 = transitions_3
-      .get(
-        match ::console_core_number_conversion::index::<u8>(u8::from(this_type)) {
-          Ok(converted_position) => converted_position,
-        },
-      )
+      .get({
+        let Ok(converted_position) =
+          ::console_core_number_conversion::index::<u8>(u8::from(this_type));
+        converted_position
+      })
       .ok_or(crate::BufferLimit::GlyphIndex)?;
     let entry = *glyph_state_3;
 
-    match Requirements::from(entry.0 != arabic_action_t::NONE && prev.is_some()) {
-      Requirements::Met => match prev {
-        Some(prev_4) => {
-          let glyph_prev_4 = buffer.info.glyph_record_mut(prev_4)?;
-          glyph_prev_4.shaper_auxiliary = entry.0;
-          let Ok(()) = buffer.safe_to_insert_tatweel(Some(prev_4), Some(buffer.len));
-        }
-        None => {}
-      },
-      Requirements::Unmet => match Requirements::from((2..=5).contains(&state)) {
-        Requirements::Met => match prev {
-          Some(prev_5) => {
-            let Ok(()) = buffer.unsafe_to_concat(Some(prev_5), Some(buffer.len));
-          }
-          None => {}
-        },
-        Requirements::Unmet => {}
-      },
+    match (prev, entry.0, state) {
+      (Some(index), arabic_action_t::NONE, 2..=5) => {
+        let Ok(()) = buffer.unsafe_to_concat(Some(index), Some(buffer.len));
+      }
+      (None, ..) | (Some(_), arabic_action_t::NONE, _) => {}
+      (Some(index), action, _) => {
+        let glyph = buffer.info.glyph_record_mut(index)?;
+        glyph.shaper_auxiliary = action;
+        let Ok(()) = buffer.safe_to_insert_tatweel(Some(index), Some(buffer.len));
+      }
     }
 
     break;
@@ -525,21 +508,13 @@ fn mongolian_variation_selectors(buffer: &mut hb_buffer_t) -> Result<(), Never> 
   let info = &mut buffer.info;
 
   for i in 1..len {
-    match Alternatives::from(
-      (0x180B..=0x180D).contains(
-        &match info.font_record(i) {
-          Ok(element) => element,
-          Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
-        }
-        .glyph_id,
-      ) || match info.font_record(i) {
-        Ok(element) => element,
-        Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
-      }
-      .glyph_id
-        == 0x180F,
-    ) {
-      Alternatives::Any => {
+    let current = match info.font_record(i) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+
+    match current.glyph_id {
+      0x180B..=0x180D | 0x180F => {
         let a = match info.font_record(i.wrapping_sub(1)) {
           Ok(element) => element,
           Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
@@ -551,7 +526,7 @@ fn mongolian_variation_selectors(buffer: &mut hb_buffer_t) -> Result<(), Never> 
         }
         .shaper_auxiliary = a;
       }
-      Alternatives::None => {}
+      _ => {}
     }
   }
 
@@ -850,26 +825,19 @@ fn reorder_marks_arabic(
 
     let j_steps = j..end;
 
-    'over__j_step_2: for _j_step in j_steps {
-      match Requirements::from(
-        ({
-          let Ok(explicit_value) = (*match buffer.info.font_record(j) {
-            Ok(element) => element,
-            Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
-          })
-          .modified_combining_class();
-          explicit_value
-        }) == cc
-          && MODIFIER_COMBINING_MARKS.contains(
-            &match buffer.info.font_record(j) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
-            }
-            .glyph_id,
-          ),
+    'combining_marks: for _step in j_steps {
+      let glyph = match buffer.info.font_record(j) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+      };
+      let Ok(class) = glyph.modified_combining_class();
+
+      match (
+        class == cc,
+        MODIFIER_COMBINING_MARKS.contains(&glyph.glyph_id),
       ) {
-        Requirements::Met => {}
-        Requirements::Unmet => break 'over__j_step_2,
+        (true, true) => {}
+        _ => break 'combining_marks,
       }
 
       j = j.wrapping_add(1);
@@ -975,12 +943,13 @@ pub const ARABIC_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
 fn initial_joining_state(buffer: &hb_buffer_t) -> Result<u64, crate::BufferLimit> {
   let mut state = 0;
 
-  for i in 0..match buffer.context_len {
-    [_explicit_element, ..] => _explicit_element,
-  } {
+  let [preceding, ..] = buffer.context_len;
+
+  for i in 0..preceding {
     let Ok(i_index) = console_core_number_conversion::index(i);
-    let glyph = (*match &buffer.context {
-      [element_2, ..] => element_2,
+    let glyph = (*{
+      let [element_2, ..] = &buffer.context;
+      element_2
     })
     .get(i_index)
     .ok_or(crate::BufferLimit::GlyphIndex)?;
@@ -995,11 +964,11 @@ fn initial_joining_state(buffer: &hb_buffer_t) -> Result<u64, crate::BufferLimit
     state = {
       let transitions = STATE_TABLE.glyph_record(state)?;
       let glyph_state = transitions
-        .get(
-          match ::console_core_number_conversion::index::<u8>(u8::from(this_type)) {
-            Ok(converted_position) => converted_position,
-          },
-        )
+        .get({
+          let Ok(converted_position) =
+            ::console_core_number_conversion::index::<u8>(u8::from(this_type));
+          converted_position
+        })
         .ok_or(crate::BufferLimit::GlyphIndex)?;
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_state.2);
       migrated_value
@@ -1111,14 +1080,14 @@ fn measure_stretch(
 
   let mut w_remaining = i32::wrapping_sub(w_total, w_fixed);
 
-  match Requirements::from(w_remaining > w_repeating && w_repeating > 0) {
-    Requirements::Met => {
+  match (w_remaining > w_repeating, w_repeating) {
+    (true, 1..) => {
       n_copies = match w_remaining.checked_div(w_repeating) {
         Some(copies) => copies.wrapping_sub(1),
         None => return Err(crate::BufferLimit::Length),
       };
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let mut extra_repeat_overlap = 0;
@@ -1127,8 +1096,8 @@ fn measure_stretch(
     i32::wrapping_mul(w_repeating, i32::wrapping_add(n_copies, 1)),
   );
 
-  match Requirements::from(shortfall > 0 && n_repeating > 0) {
-    Requirements::Met => {
+  match (shortfall, n_repeating) {
+    (1.., 1..) => {
       n_copies = i32::wrapping_add(n_copies, 1);
       let excess = i32::wrapping_sub(
         i32::wrapping_mul(i32::wrapping_add(n_copies, 1), w_repeating),
@@ -1147,7 +1116,7 @@ fn measure_stretch(
         UpperBound::NotAbove => {}
       }
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let amount = n_copies

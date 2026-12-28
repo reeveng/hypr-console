@@ -501,6 +501,14 @@ pub fn adapt_noncoef_probs(
   );
   let Ok(()) = adapt_rows(&MV_FR_TREE, &mut context.mv_fr, &counts.mv_fr);
 
+  adapt_noncoef_probs_precision(context, counts, header)
+}
+
+fn adapt_noncoef_probs_precision(
+  context: &mut FrameContext,
+  counts: &Counts,
+  header: &FrameHeader,
+) -> Result<(), Never> {
   match header.precision {
     Precision::High => {
       let Ok(()) = adapt_each(&mut context.mv_class0_hp, &counts.mv_class0_hp);

@@ -32,14 +32,14 @@ impl core::fmt::Display for Error {
   }
 }
 
-#[must_use]
+#[must_use = "run against the firmware ACPI root"]
 pub(super) fn input_output_virtualization_table()
 -> impl Effect<Option<&'static [u8]>, Error, Root> {
   |root: &mut Root| root.find(b"IVRS")
 }
 
-#[cfg(feature = "native-ipc-benchmark")]
-#[must_use]
+#[cfg(any(feature = "native-ipc-benchmark", feature = "consoleos"))]
+#[must_use = "run against the firmware ACPI root"]
 pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, Error, Root> {
   |root: &mut Root| {
     let found = root.find(b"HPET")?;
@@ -58,13 +58,10 @@ pub(super) fn high_precision_event_timer_address() -> impl Effect<Option<u64>, E
   }
 }
 
-#[cfg(feature = "native-ipc-benchmark")]
+#[cfg(any(feature = "native-ipc-benchmark", feature = "consoleos"))]
 fn checked_timer_address(space: u8, address: u64) -> Result<Option<u64>, Error> {
-  let aligned =
-    ::core::primitive::bool::then_some(address != 0 && address.is_multiple_of(4096), ());
-
-  match (space, aligned) {
-    (0, ::core::option::Option::Some(())) => Ok(Some(address)),
+  match (space, address, address.is_multiple_of(4096)) {
+    (0, 1.., true) => Ok(Some(address)),
     _ => Err(Error::Address),
   }
 }
@@ -263,5 +260,28 @@ fn checksum(bytes: &[u8]) -> Result<(), Error> {
   match bytes.iter().copied().fold(0_u8, u8::wrapping_add) {
     0 => Ok(()),
     _ => Err(Error::Checksum),
+  }
+}
+
+#[doc = "Recognize only the Q35 fixed power button and its known PM1 status port."]
+#[cfg(feature = "consoleos")]
+pub(super) fn q35_power_button(root: Root) -> Result<Option<()>, Error> {
+  let table = {
+    let optional_table = root.find(b"FACP")?;
+
+    match optional_table {
+      Some(matched_table) => matched_table,
+      None => return Ok(None),
+    }
+  };
+
+  match (
+    table.get(10..16),
+    table.get(56..60),
+    table.get(88),
+    table.get(112).map(|flags| flags & 0x10),
+  ) {
+    (Some(b"BOCHS "), Some([0, 6, 0, 0]), Some(4), Some(0)) => Ok(Some(())),
+    _ => Ok(None),
   }
 }

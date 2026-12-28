@@ -174,13 +174,7 @@ impl Mailbox {
         match pending.cmp(&MAX_PENDING) {
           cmp::Ordering::Less => {}
           cmp::Ordering::Equal | cmp::Ordering::Greater => {
-            match jobs
-              .iter()
-              .position(|waiting| waiting.ticket.0.load(Ordering::SeqCst))
-            {
-              Some(at) => retired = jobs.remove(at),
-              None => return Err(ComputeError::QueueFull),
-            }
+            Self::submit_for_open(&mut retired, jobs)?;
           }
         }
 
@@ -193,6 +187,21 @@ impl Mailbox {
       }
       State::Closed => Err(ComputeError::Closed),
     }
+  }
+
+  fn submit_for_open(
+    retired: &mut Option<Task>,
+    jobs: &mut VecDeque<Task>,
+  ) -> Result<(), ComputeError> {
+    match jobs
+      .iter()
+      .position(|waiting| waiting.ticket.0.load(Ordering::SeqCst))
+    {
+      Some(at) => *retired = jobs.remove(at),
+      None => return Err(ComputeError::QueueFull),
+    }
+
+    Ok(())
   }
 
   fn take(&self) -> Result<Option<Task>, Never> {

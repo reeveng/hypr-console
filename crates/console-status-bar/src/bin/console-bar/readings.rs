@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::os::fd::BorrowedFd;
 
 use console_core_never::Never;
+use console_core_state_machine::deadline::{self, Deadline};
 use console_core_state_machine::refresh::Activity;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -47,13 +48,9 @@ pub(super) struct Sample<T> {
   pub(super) every: Option<Duration>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Sampling {
-  #[default]
-  Waiting,
-  Scheduled(Duration),
-  Stopped,
-}
+type Timer = Deadline<Duration, RequestRead>;
+
+struct Sampling;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Trigger {
@@ -74,7 +71,7 @@ enum Update {
   Sample(Activity, Option<Duration>),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RequestRead;
 
 impl EffectDependencies for RequestRead {
@@ -85,78 +82,63 @@ impl EffectDependencies for RequestRead {
 
 impl SingleEffectMachine for Sampling {
   type Input = Activity;
-  type State = Self;
+  type State = Timer;
   type Request = Update;
   type Effect = RequestRead;
 
   fn initialize(
     input: &Activity,
-    _: Option<Self>,
-  ) -> Result<SingleTransition<Self, RequestRead>, Never> {
-    let state = match input {
-      Activity::Stopped => Self::Stopped,
-      Activity::Idle | Activity::InFlight => Self::Waiting,
-    };
-
-    Ok(SingleTransition {
-      state,
-      effect: None,
-    })
+    _: Option<Timer>,
+  ) -> Result<SingleTransition<Timer, RequestRead>, Never> {
+    Self::handle(Deadline::Idle, Update::Sample(*input, None))
   }
 
-  fn handle(state: Self, request: Update) -> Result<SingleTransition<Self, RequestRead>, Never> {
-    let (next, effect) = match (state, request) {
-      (Sampling::Stopped, _) => (Sampling::Stopped, None),
-      (Sampling::Waiting | Sampling::Scheduled(_), Update::Sample(activity, at)) => {
-        let Ok(next) = Self::sampled(activity, at);
-        (next, None)
+  fn handle(
+    mut timer: Timer,
+    request: Update,
+  ) -> Result<SingleTransition<Timer, RequestRead>, Never> {
+    let event = match request {
+      Update::Sample(activity, at) => {
+        let Ok(next) = sampled(activity, at);
+        next
       }
-      (Sampling::Waiting | Sampling::Scheduled(_), Update::Wake(trigger, now)) => {
-        let Ok(woken) = state.woken(trigger, now);
-        woken
+      Update::Wake(Trigger::Poll, now) => deadline::Request::Poll(now),
+      Update::Wake(Trigger::Changed, now) => {
+        let Ok(_) = timer.observe(deadline::Request::Arm {
+          at: now,
+          work: RequestRead,
+        });
+        deadline::Request::Flush
+      }
+      Update::Wake(Trigger::ReceiveOnly, _) => {
+        return Ok(SingleTransition {
+          state: timer,
+          effect: None,
+        });
       }
     };
-    Ok(SingleTransition {
-      state: next,
-      effect,
-    })
+
+    Timer::handle(timer, event)
   }
 }
 
-impl Sampling {
-  fn sampled(activity: Activity, at: Option<Duration>) -> Result<Self, Never> {
-    Ok(match (activity, at) {
-      (Activity::Stopped, _) => Self::Stopped,
-      (Activity::Idle, Some(deadline)) => Self::Scheduled(deadline),
-      (Activity::InFlight, _) | (Activity::Idle, None) => Self::Waiting,
-    })
-  }
-
-  fn woken(self, trigger: Trigger, now: Duration) -> Result<(Self, Option<RequestRead>), Never> {
-    use std::cmp::Ordering;
-    Ok(match (self, trigger) {
-      (Self::Waiting | Self::Scheduled(_), Trigger::Changed) => (Self::Waiting, Some(RequestRead)),
-      (Self::Scheduled(at), Trigger::Poll) => match now.cmp(&at) {
-        Ordering::Less => (self, None),
-        Ordering::Equal | Ordering::Greater => (Self::Waiting, Some(RequestRead)),
-      },
-      (Self::Waiting, Trigger::Poll)
-      | (Self::Stopped, _)
-      | (Self::Waiting | Self::Scheduled(_), Trigger::ReceiveOnly) => (self, None),
-    })
-  }
-
-  fn deadline(self) -> Result<Option<Duration>, Never> {
-    Ok(match self {
-      Self::Scheduled(at) => Some(at),
-      Self::Waiting | Self::Stopped => None,
-    })
-  }
+fn sampled(
+  activity: Activity,
+  next: Option<Duration>,
+) -> Result<deadline::Request<Duration, RequestRead>, Never> {
+  Ok(match (activity, next) {
+    (Activity::Stopped, _) => deadline::Request::Stop,
+    (Activity::Idle, Some(at)) => deadline::Request::Arm {
+      at,
+      work: RequestRead,
+    },
+    (Activity::InFlight, _) | (Activity::Idle, None) => deadline::Request::Cancel,
+  })
 }
 
 struct Feed<T> {
   worker: Option<Observer<Sample<T>>>,
-  sampling: Sampling,
+  sampling: Timer,
 }
 
 impl<T: Send + 'static> Feed<T> {
@@ -210,7 +192,7 @@ impl<T: Send + 'static> Feed<T> {
       None => return Ok(None),
     };
 
-    let Ok(request) = self.sampling.observe(Update::Wake(trigger, now));
+    let Ok(request) = Sampling::apply_to(&mut self.sampling, Update::Wake(trigger, now));
 
     match request {
       Some(RequestRead) => {
@@ -221,6 +203,15 @@ impl<T: Send + 'static> Feed<T> {
 
     let Ok(received) = worker.observed(wakeups);
     let Ok(activity) = worker.activity();
+    self.sample(activity, received, now)
+  }
+
+  fn sample(
+    &mut self,
+    activity: Activity,
+    received: Option<Sample<T>>,
+    now: Duration,
+  ) -> Result<Option<T>, Never> {
     let update = match (activity, &received) {
       (Activity::Stopped, _) => Update::Sample(Activity::Stopped, None),
       (_, Some(sample)) => {
@@ -229,7 +220,7 @@ impl<T: Send + 'static> Feed<T> {
       }
       (_, None) => return Ok(None),
     };
-    let Ok(_) = self.sampling.observe(update);
+    let Ok(_) = Sampling::apply_to(&mut self.sampling, update);
 
     Ok(received.map(|sample| sample.value))
   }
@@ -339,7 +330,7 @@ impl Monitors {
   ) -> Result<Option<Duration>, Never> {
     let progress_deadline = match progress {
       Visibility::Shown => {
-        let Ok(deadline) = self.progress.sampling.deadline();
+        let Ok(deadline) = self.progress.sampling.due();
         deadline
       }
       Visibility::Hidden => None,
@@ -349,7 +340,7 @@ impl Monitors {
         let Ok(deadline) = self
           .resources
           .as_ref()
-          .map(|feed| feed.sampling.deadline())
+          .map(|feed| feed.sampling.due())
           .transpose();
         deadline.flatten()
       }
@@ -361,11 +352,12 @@ impl Monitors {
         .status
         .iter()
         .flat_map(|(_, feed)| {
-          let Ok(deadline) = feed.sampling.deadline();
+          let Ok(deadline) = feed.sampling.due();
           deadline
         })
         .chain(progress_deadline)
         .chain(resource_deadline)
+        .copied()
         .min(),
     )
   }
@@ -459,22 +451,37 @@ impl Monitors {
       (Visibility::Shown, Some(feed)) => {
         let Ok(sample) = feed.update(now, Trigger::Poll, host.wakeups());
 
-        match sample {
-          Some(value) => *held = value,
-          None => {}
-        }
+        let Ok(()) = Self::resources_for_feed(held, sample);
       }
       (Visibility::Hidden, Some(feed)) => {
         *held = ResourceReadings::default();
         let Ok(_discarded) = feed.update(now, Trigger::ReceiveOnly, host.wakeups());
         let Ok(activity) = feed.activity();
 
-        match activity {
-          Activity::Idle | Activity::Stopped => self.resources = None,
-          Activity::InFlight => {}
-        }
+        let Ok(()) = self.resources_on_feed(activity);
       }
       (Visibility::Hidden, None) => {}
+    }
+
+    Ok(())
+  }
+
+  fn resources_for_feed(
+    held: &mut ResourceReadings,
+    sample: Option<ResourceReadings>,
+  ) -> Result<(), Never> {
+    match sample {
+      Some(value) => *held = value,
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn resources_on_feed(&mut self, activity: Activity) -> Result<(), Never> {
+    match activity {
+      Activity::Idle | Activity::Stopped => self.resources = None,
+      Activity::InFlight => {}
     }
 
     Ok(())
@@ -539,11 +546,12 @@ mod tests {
   use super::*;
   use crate::host::LocalHost;
 
+  const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
+
   #[test]
   fn a_slow_read_leaves_other_feeds_live_and_coalesces_follow_up_work()
   -> Result<(), Box<dyn Error>> {
     let mut host = LocalHost::default();
-    let bound = Duration::from_secs(2);
     let (begin, begun) = sync_channel(1);
     let (release, resume) = sync_channel(1);
     let mut call = 0_u32;
@@ -556,22 +564,55 @@ mod tests {
         match call {
           1 => {
             let _test_may_have_ended = begin.try_send(());
-            let _test_may_have_ended = resume.recv_timeout(bound);
+            let _test_may_have_ended = resume.recv_timeout(SAMPLE_INTERVAL);
           }
           0 | 2.. => {}
         }
 
         Ok(Sample {
           value: call,
-          every: Some(bound),
+          every: Some(SAMPLE_INTERVAL),
         })
       },
       &mut host,
     );
-    begun.recv_timeout(bound)?;
+    begun.recv_timeout(SAMPLE_INTERVAL)?;
 
     let now = Duration::from_secs(10);
+    check_music_during_burst(&mut network, &mut host, now)?;
+    release.try_send(())?;
+    check_follow_up(&mut network, now)
+  }
 
+  fn check_follow_up(network: &mut Feed<u32>, now: Duration) -> Result<(), Box<dyn Error>> {
+    wait_for_sample(network)?;
+    assert_eq!(
+      network.update(now, Trigger::Poll, &mut LocalWakeups),
+      Ok(Some(1))
+    );
+    assert_eq!(network.sampling, Deadline::Idle);
+    assert_eq!(network.activity(), Ok(Activity::InFlight));
+    wait_for_sample(network)?;
+    assert_eq!(
+      network.update(now, Trigger::Poll, &mut LocalWakeups),
+      Ok(Some(2))
+    );
+    assert_eq!(
+      network.sampling,
+      Deadline::Armed {
+        at: now.within_limits_add(SAMPLE_INTERVAL),
+        work: RequestRead
+      }
+    );
+
+    Ok(())
+  }
+
+  fn check_music_during_burst(
+    network: &mut Feed<u32>,
+    host: &mut LocalHost,
+    now: Duration,
+  ) -> Result<(), Box<dyn Error>> {
     for _ in 0..8 {
       assert_eq!(
         network.update(now, Trigger::Changed, &mut LocalWakeups),
@@ -579,7 +620,7 @@ mod tests {
       );
     }
 
-    assert_eq!(network.sampling, Sampling::Waiting);
+    assert_eq!(network.sampling, Deadline::Idle);
 
     let Ok(mut music) = Feed::start(
       "test bar music",
@@ -590,7 +631,7 @@ mod tests {
           every: None,
         })
       },
-      &mut host,
+      host,
     );
     wait_for_sample(&music)?;
     assert_eq!(
@@ -598,42 +639,28 @@ mod tests {
       Ok(Some(10))
     );
 
-    release.try_send(())?;
-    wait_for_sample(&network)?;
-    assert_eq!(
-      network.update(now, Trigger::Poll, &mut LocalWakeups),
-      Ok(Some(1))
-    );
-    assert_eq!(network.sampling, Sampling::Waiting);
-    assert_eq!(network.activity(), Ok(Activity::InFlight));
-    wait_for_sample(&network)?;
-    assert_eq!(
-      network.update(now, Trigger::Poll, &mut LocalWakeups),
-      Ok(Some(2))
-    );
-    assert_eq!(
-      network.sampling,
-      Sampling::Scheduled(now.within_limits_add(bound))
-    );
-
     Ok(())
   }
 
   #[test]
   fn every_sampling_transition_matches_the_schedule() {
-    use Sampling::{Scheduled, Stopped, Waiting};
+    use Deadline::{Idle, Stopped};
     use Trigger::{Changed, Poll, ReceiveOnly};
     use Update::{Sample, Wake};
 
     let due = Duration::from_secs(2);
     let later = Duration::from_secs(3);
-    let wait = (Waiting, None);
-    let armed = (Scheduled(due), None);
-    let rearm = (Scheduled(later), None);
+    let scheduled = |at| Deadline::Armed {
+      at,
+      work: RequestRead,
+    };
+    let wait = (Idle, None);
+    let armed = (scheduled(due), None);
+    let rearm = (scheduled(later), None);
     let stop = (Stopped, None);
-    let read = (Waiting, Some(RequestRead));
+    let read = (Idle, Some(RequestRead));
 
-    let states = [Waiting, Scheduled(due), Stopped];
+    let states = [Idle, scheduled(due), Stopped];
     let rows = [
       (Wake(Changed, due), [&read, &read, &stop]),
       (Wake(ReceiveOnly, due), [&wait, &armed, &stop]),
@@ -642,16 +669,26 @@ mod tests {
       (Wake(Poll, later), [&wait, &read, &stop]),
       (Sample(Activity::Idle, Some(later)), [&rearm, &rearm, &stop]),
       (Sample(Activity::Idle, None), [&wait, &wait, &stop]),
-      (Sample(Activity::InFlight, Some(later)), [&wait, &wait, &stop]),
+      (
+        Sample(Activity::InFlight, Some(later)),
+        [&wait, &wait, &stop],
+      ),
       (Sample(Activity::InFlight, None), [&wait, &wait, &stop]),
-      (Sample(Activity::Stopped, Some(later)), [&stop, &stop, &stop]),
+      (
+        Sample(Activity::Stopped, Some(later)),
+        [&stop, &stop, &stop],
+      ),
       (Sample(Activity::Stopped, None), [&stop, &stop, &stop]),
     ];
 
     for (event, outcomes) in rows {
       for (initial, expected) in states.into_iter().zip(outcomes) {
         let Ok(next) = Sampling::handle(initial, event);
-        assert_eq!(&(next.state, next.effect), expected, "{initial:?} + {event:?}");
+        assert_eq!(
+          &(next.state, next.effect),
+          expected,
+          "{initial:?} + {event:?}"
+        );
       }
     }
   }
@@ -659,25 +696,31 @@ mod tests {
   #[test]
   fn deadlines_fire_once_and_shutdown_discards_late_samples() {
     let at = Duration::from_secs(2);
-    let mut timer = Sampling::Waiting;
-    let Ok(_) = timer.observe(Update::Sample(Activity::Idle, Some(at)));
+    let mut timer = Deadline::Idle;
+    let Ok(_) = Sampling::apply_to(&mut timer, Update::Sample(Activity::Idle, Some(at)));
     assert_eq!(
-      timer.observe(Update::Wake(Trigger::Poll, Duration::ZERO)),
+      Sampling::apply_to(&mut timer, Update::Wake(Trigger::Poll, Duration::ZERO)),
       Ok(None)
     );
     assert_eq!(
-      timer.observe(Update::Wake(Trigger::ReceiveOnly, at)),
+      Sampling::apply_to(&mut timer, Update::Wake(Trigger::ReceiveOnly, at)),
       Ok(None)
     );
     assert_eq!(
-      timer.observe(Update::Wake(Trigger::Poll, at)),
+      Sampling::apply_to(&mut timer, Update::Wake(Trigger::Poll, at)),
       Ok(Some(RequestRead))
     );
-    assert_eq!(timer.observe(Update::Wake(Trigger::Poll, at)), Ok(None));
-    let Ok(_) = timer.observe(Update::Sample(Activity::Stopped, None));
-    let Ok(_) = timer.observe(Update::Sample(Activity::Idle, Some(at)));
-    assert_eq!(timer.observe(Update::Wake(Trigger::Changed, at)), Ok(None));
-    assert_eq!(timer, Sampling::Stopped);
+    assert_eq!(
+      Sampling::apply_to(&mut timer, Update::Wake(Trigger::Poll, at)),
+      Ok(None)
+    );
+    let Ok(_) = Sampling::apply_to(&mut timer, Update::Sample(Activity::Stopped, None));
+    let Ok(_) = Sampling::apply_to(&mut timer, Update::Sample(Activity::Idle, Some(at)));
+    assert_eq!(
+      Sampling::apply_to(&mut timer, Update::Wake(Trigger::Changed, at)),
+      Ok(None)
+    );
+    assert_eq!(timer, Deadline::Stopped);
   }
 
   fn wait_for_sample(feed: &Feed<u32>) -> Result<(), Box<dyn Error>> {

@@ -308,14 +308,7 @@ pub mod conditions {
     let mut buf = console_core_font_fixtures::be_buffer! { (42u16), (flags) };
     let Ok(foo) = flags.contains(GotFlags::FOO);
     let Ok(bar) = flags.contains(GotFlags::BAR);
-    let Ok(baz) = flags.contains(GotFlags::BAZ);
-
-    match foo {
-      Presence::Present => {
-        buf.extend([0xf00_u16]);
-      }
-      Presence::Absent => {}
-    }
+    let Ok(baz) = make_baz(flags, &mut buf, foo);
 
     match bar {
       Presence::Present => {
@@ -334,6 +327,24 @@ pub mod conditions {
     }
 
     Ok(buf)
+  }
+
+  #[cfg(test)]
+  fn make_baz(
+    flags: GotFlags,
+    buf: &mut BeBuffer,
+    foo: console_core_integer_sets::Presence,
+  ) -> Result<console_core_integer_sets::Presence, console_core_never::Never> {
+    let Ok(baz) = flags.contains(GotFlags::BAZ);
+
+    match foo {
+      Presence::Present => {
+        buf.extend([0xf00_u16]);
+      }
+      Presence::Absent => {}
+    }
+
+    Ok(baz)
   }
 
   #[test]
@@ -433,23 +444,7 @@ pub mod generic_group {
   fn parse_subtable_format_dispatch() -> ::core::result::Result<(), crate::test_support::Failure>
   {
     let buf = console_core_font_fixtures::be_buffer! { (1u16), (42u16) };
-    let sub = crate::test_support::fixture_value(
-      MySubtable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
-        &[::core::primitive::u8],
-      >>::from(&*buf)),
-      "fixture value",
-    )?;
-
-    match sub {
-      MySubtable::Format1(f1) => assert_eq!(f1.value(), Ok(42)),
-      MySubtable::Format2(_) => {
-        return Err(crate::test_support::Failure::from(
-          "expected subtable format 1",
-        ));
-      }
-    }
-
-    let buf_2 = console_core_font_fixtures::be_buffer! { (2u16), (2u16), (..([10u16, 20])) };
+    let buf_2 = parse_buf(&buf)?;
     let sub_2 = crate::test_support::fixture_value(
       MySubtable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -467,5 +462,27 @@ pub mod generic_group {
     };
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn parse_buf(buf: &BeBuffer) -> ::core::result::Result<BeBuffer, crate::test_support::Failure> {
+    let sub = crate::test_support::fixture_value(
+      MySubtable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
+        &[::core::primitive::u8],
+      >>::from(&*buf)),
+      "fixture value",
+    )?;
+
+    match sub {
+      MySubtable::Format1(f1) => assert_eq!(f1.value(), Ok(42)),
+      MySubtable::Format2(_) => {
+        return Err(crate::test_support::Failure::from(
+          "expected subtable format 1",
+        ));
+      }
+    }
+
+    let buf_2 = console_core_font_fixtures::be_buffer! { (2u16), (2u16), (..([10u16, 20])) };
+    Ok(buf_2)
   }
 }

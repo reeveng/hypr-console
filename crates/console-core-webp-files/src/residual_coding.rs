@@ -14,8 +14,8 @@
 //! wants, and written. Three walks would be three chances to disagree about a
 //! tree that has to come out bit for bit the same each time.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -254,10 +254,7 @@ pub(crate) fn walked(
       },
     );
     let order = next.cmp(&last_3);
-    let bit = match order {
-      Ordering::Less | Ordering::Equal => 1,
-      Ordering::Greater => 0,
-    };
+    let Ok(bit) = walked_for_level(order);
     let Ok(()) = spending.spent((bit, following(0)), chances);
 
     match order {
@@ -267,6 +264,13 @@ pub(crate) fn walked(
   }
 
   Ok(1)
+}
+
+fn walked_for_level(order: Ordering) -> Result<u32, Never> {
+  Ok(match order {
+    Ordering::Less | Ordering::Equal => 1,
+    Ordering::Greater => 0,
+  })
 }
 
 fn larger(
@@ -282,10 +286,7 @@ fn larger(
     2..=4 => {
       let Ok(()) = spending.spent((u32::from(size != 2), here(4)), chances);
 
-      return match size {
-        2 => Ok(()),
-        _ => spending.spent((u32::from(size == 4), here(5)), chances),
-      };
+      return larger_with_size(spending, chances, size, here);
     }
     _ => {}
   }
@@ -307,11 +308,9 @@ fn larger(
     _ => {}
   }
 
-  let category = match size {
-    ..=18 => 0u32,
-    19..=34 => 1,
-    35..=66 => 2,
-    _ => 3,
+  let category = {
+    let Ok(selected_size) = larger_size(size);
+    selected_size
   };
 
   let high = category.wrapping_shr(1);
@@ -340,6 +339,27 @@ fn larger(
   }
 
   Ok(())
+}
+
+fn larger_with_size(
+  spending: &mut dyn Spending,
+  chances: &Chances,
+  size: u32,
+  here: &dyn Fn(u32) -> Weighed,
+) -> Result<(), Never> {
+  match size {
+    2 => Ok(()),
+    _ => spending.spent((u32::from(size == 4), here(5)), chances),
+  }
+}
+
+fn larger_size(size: u32) -> Result<u32, Never> {
+  Ok(match size {
+    ..=18 => 0u32,
+    19..=34 => 1,
+    35..=66 => 2,
+    _ => 3,
+  })
 }
 
 #[cfg(test)]

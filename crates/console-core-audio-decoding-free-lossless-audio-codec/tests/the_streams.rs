@@ -130,6 +130,16 @@ fn decode(bytes: Vec<u8>) -> Result<Decoded, Failure> {
     ..DecoderOptions::default()
   };
   let mut decoder = FlacDecoder::try_new(&params, &options)?;
+  let mut survey = decode_survey(format, &mut decoder)?;
+
+  let Ok(value_3) = decoder.finalize();
+
+  survey.verification = value_3.verification;
+
+  Ok(survey)
+}
+
+fn decode_survey(format: FlacReader, decoder: &mut FlacDecoder) -> Result<Decoded, Failure> {
   let mut survey = Decoded::default();
 
   for packet in (Packets { format }) {
@@ -153,10 +163,6 @@ fn decode(bytes: Vec<u8>) -> Result<Decoded, Failure> {
       Err(refusal) => survey.refusals.push(refusal.to_string()),
     }
   }
-
-  let Ok(value_3) = decoder.finalize();
-
-  survey.verification = value_3.verification;
 
   Ok(survey)
 }
@@ -521,11 +527,7 @@ fn a_seek_lands_on_the_packet_that_holds_the_timestamp() -> Result<(), Failure> 
   let mut answers = Vec::new();
 
   for (name, bytes) in STREAMS {
-    let mut format = reader(bytes.to_vec())?;
-    let Ok(value_13) = format.tracks();
-
-    let track = value_13.first().ok_or("no track")?;
-    let frames = track.codec_params.n_frames.ok_or("no length")?;
+    let (mut format, frames) = check_streams(bytes)?;
 
     for ts in [
       0,
@@ -563,6 +565,16 @@ fn a_seek_lands_on_the_packet_that_holds_the_timestamp() -> Result<(), Failure> 
   assert_eq!(answers, GOLDEN_SEEKS);
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_streams(bytes: &[u8]) -> Result<(FlacReader, u64), Failure> {
+  let format = reader(bytes.to_vec())?;
+  let Ok(value_13) = format.tracks();
+
+  let track = value_13.first().ok_or("no track")?;
+  let frames = track.codec_params.n_frames.ok_or("no length")?;
+  Ok((format, frames))
 }
 
 const GOLDEN_SEEKS: [(&str, u64, u64, u64, u64); 60] = [

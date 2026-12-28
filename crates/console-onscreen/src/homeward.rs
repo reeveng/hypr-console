@@ -195,10 +195,7 @@ enum Note<'a> {
   Closed,
 }
 
-fn ensure_parent(
-  note: &Path,
-  files: &mut (impl FileSystem + Writer),
-) -> Result<(), Error> {
+fn ensure_parent(note: &Path, files: &mut (impl FileSystem + Writer)) -> Result<(), Error> {
   match note.parent() {
     Some(above) => {
       let created = console_core_atomic_writes::filesystem::create_folders(above)
@@ -307,8 +304,8 @@ pub fn publish_hand<Places: Locations, Files: FileSystem + Writer>(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn every_word_reads_back_as_the_thing_that_wrote_it() {

@@ -2078,17 +2078,7 @@ fn prepare_eight_tap<Pixel, Intermediate: Copy + Default + 'static>(
       .height
       .wrapping_add(u64::from(vertical_taps.is_some()).wrapping_mul(7)),
   };
-  let Ok(pixel_bytes) =
-    console_core_number_conversion::fixed_index(core::mem::size_of::<Pixel>());
-  let pitch = source
-    .stride_bytes
-    .checked_div(pixel_bytes.cast_signed())
-    .ok_or(Rav1dError::EINVAL)?;
-
-  match pitch {
-    1.. => {}
-    _ => return Err(Rav1dError::EINVAL),
-  }
+  let pitch = prepare_pitch(&source)?;
 
   let origin = reference_y
     .checked_mul(pitch)
@@ -2144,6 +2134,25 @@ fn prepare_eight_tap<Pixel, Intermediate: Copy + Default + 'static>(
   }
 
   Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+fn prepare_pitch<Pixel>(
+  source: &PixelSource<'_, Pixel>,
+) -> core::result::Result<i64, Rav1dError> {
+  let Ok(pixel_bytes) =
+    console_core_number_conversion::fixed_index(core::mem::size_of::<Pixel>());
+  let pitch = source
+    .stride_bytes
+    .checked_div(pixel_bytes.cast_signed())
+    .ok_or(Rav1dError::EINVAL)?;
+
+  match pitch {
+    1.. => {}
+    _ => return Err(Rav1dError::EINVAL),
+  }
+
+  Ok(pitch)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -4712,10 +4721,7 @@ fn put_eight_tap<Pixel: Copy, Intermediate: Copy + Default + 'static>(
     coefficients,
   } = EightTapBlock::new(sampling, axes)?;
   let maximum = output.maximum;
-  let intermediate_bits = match maximum.wrapping_shr(11) {
-    0 => 4i32,
-    _ => 2i32,
-  };
+  let Ok(intermediate_bits) = put_intermediate_bits(maximum);
   let Point {
     x: horizontal,
     y: vertical,
@@ -4793,6 +4799,14 @@ fn put_eight_tap<Pixel: Copy, Intermediate: Copy + Default + 'static>(
   }
 
   Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+fn put_intermediate_bits(maximum: i32) -> core::result::Result<i32, Never> {
+  Ok(match maximum.wrapping_shr(11) {
+    0 => 4i32,
+    _ => 2i32,
+  })
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -7483,17 +7497,7 @@ fn write_bilinear<Pixel, Intermediate: Copy + Default + 'static, Output>(
     sampling,
   } = request;
   let extent = sampling.checked_size()?;
-  let Ok(bytes_per_pixel) =
-    console_core_number_conversion::fixed_index(core::mem::size_of::<Pixel>());
-  let pitch = source
-    .stride_bytes
-    .checked_div(bytes_per_pixel.cast_signed())
-    .ok_or(Rav1dError::EINVAL)?;
-
-  match (pitch, stride) {
-    (1.., 1..) => {}
-    _ => return Err(Rav1dError::EINVAL),
-  }
+  let pitch = write_pitch(stride, &source)?;
 
   let Point {
     x: horizontal,
@@ -7572,6 +7576,26 @@ fn write_bilinear<Pixel, Intermediate: Copy + Default + 'static, Output>(
   }
 
   Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+fn write_pitch<Pixel>(
+  stride: i64,
+  source: &PixelSource<'_, Pixel>,
+) -> core::result::Result<i64, Rav1dError> {
+  let Ok(bytes_per_pixel) =
+    console_core_number_conversion::fixed_index(core::mem::size_of::<Pixel>());
+  let pitch = source
+    .stride_bytes
+    .checked_div(bytes_per_pixel.cast_signed())
+    .ok_or(Rav1dError::EINVAL)?;
+
+  match (pitch, stride) {
+    (1.., 1..) => {}
+    _ => return Err(Rav1dError::EINVAL),
+  }
+
+  Ok(pitch)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -8543,10 +8567,7 @@ pub fn mc_put_dispatch<BD: BitDepth>(
 ) -> MotionDispatch {
   let Ok(avx2) = crate::src::cpu::summon_avx2();
 
-  let token = match avx2 {
-    Some(matched_token_2) => matched_token_2,
-    ::core::option::Option::None => return Err(MotionFallback::MissingCpuFeature),
-  };
+  let token = avx2.ok_or(MotionFallback::MissingCpuFeature)?;
 
   (!(dst.data.ref_eq(src.data)))
     .then_some(())
@@ -8560,9 +8581,7 @@ pub fn mc_put_dispatch<BD: BitDepth>(
     .checked_size()
     .map_err(|_| MotionFallback::BufferLayout)?;
   let Ok(origin) = console_core_number_conversion::fixed_index(dst.offset);
-  let Ok(pitch) = console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-    Ok(samples) => samples,
-  });
+  let Ok(pitch) = dst.fixed_pixel_stride::<BD>();
   let layout = console_core_pixel_buffers::RowLayout::new(size, origin, pitch)
     .map_err(|_| MotionFallback::BufferLayout)?;
   layout
@@ -8705,10 +8724,7 @@ pub fn mct_prep_dispatch<BD: BitDepth>(
   use zerocopy::IntoBytes;
   let Ok(avx2) = crate::src::cpu::summon_avx2();
 
-  let token = match avx2 {
-    Some(matched_token_2) => matched_token_2,
-    ::core::option::Option::None => return Err(MotionFallback::MissingCpuFeature),
-  };
+  let token = avx2.ok_or(MotionFallback::MissingCpuFeature)?;
 
   let checked = (|prediction_storage: &mut [i16]| -> Rav1dResult {
     let sampling = reference::Sampling {

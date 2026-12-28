@@ -124,14 +124,7 @@ fn read_down(forks: &[Fork], reader: &mut BitReader<'_>) -> Result<u32, DecodeEr
   let mut at = 0u16;
 
   for _bit in 0..=left {
-    let read = reader.read_bit()?;
-    let bit = Bit::from(read != 0);
-    let Ok(slot) = index(at);
-
-    let taken = match forks.get(slot) {
-      Some(fork) => fork.taken(bit),
-      None => return Err(DecodeError::InvalidCode),
-    };
+    let taken = read_down_on_bit(forks, reader, at)?;
 
     match taken {
       Ok(Branch::Nowhere) => return Err(DecodeError::InvalidCode),
@@ -151,6 +144,21 @@ fn read_down(forks: &[Fork], reader: &mut BitReader<'_>) -> Result<u32, DecodeEr
   }
 
   Err(DecodeError::UnexpectedEof)
+}
+
+fn read_down_on_bit(
+  forks: &[Fork],
+  reader: &mut BitReader<'_>,
+  at: u16,
+) -> Result<Result<Branch, Never>, DecodeError> {
+  let read = reader.read_bit()?;
+  let bit = Bit::from(read != 0);
+  let Ok(slot) = index(at);
+
+  Ok(match forks.get(slot) {
+    Some(fork) => fork.taken(bit),
+    None => return Err(DecodeError::InvalidCode),
+  })
 }
 
 fn tree(tables: &[&[Code]]) -> Result<Vec<Fork>, Never> {
@@ -176,14 +184,7 @@ fn grown(forks: &mut Vec<Fork>, (length, width, bits): Code) -> Result<(), Never
       None => return Ok(()),
     };
 
-    let grow = match place {
-      0 => Grow::End,
-      _inner => match taken {
-        Ok(Branch::Nowhere) => Grow::Fresh,
-        Ok(Branch::Next(next)) => Grow::Follow(next),
-        Ok(Branch::Ends(_shorter)) => Grow::Stop,
-      },
-    };
+    let Ok(grow) = grown_for_place(place, taken);
 
     match grow {
       Grow::End => {
@@ -203,6 +204,17 @@ fn grown(forks: &mut Vec<Fork>, (length, width, bits): Code) -> Result<(), Never
   }
 
   Ok(())
+}
+
+fn grown_for_place(place: u8, taken: Result<Branch, Never>) -> Result<Grow, Never> {
+  Ok(match place {
+    0 => Grow::End,
+    _inner => match taken {
+      Ok(Branch::Nowhere) => Grow::Fresh,
+      Ok(Branch::Next(next)) => Grow::Follow(next),
+      Ok(Branch::Ends(_shorter)) => Grow::Stop,
+    },
+  })
 }
 
 fn branched(forks: &mut [Fork], at: u16, bit: Bit, branch: Branch) -> Result<(), Never> {

@@ -1,12 +1,12 @@
 //! Translate the outer Wayland seat into input for the nested output.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::desktop::Desktop;
 use crate::input::evdev_key;
 use crate::seat::Modifiers;
 use console_compositor_core::input::{
   Axis, Input, Press, RelativeMotion, Scroll, Touch, TouchId,
 };
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Bit;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -214,19 +214,13 @@ fn keyboard(event: wl_keyboard::Event, desktop: &mut Desktop, now: u32) -> Resul
     },
     (EVT_REPEAT_INFO_OPCODE, Event::RepeatInfo { rate, delay }) => match desktop.seat.as_mut() {
       Some(seat) => {
-        let Ok(()) = seat.host_repeat(console_operating_system::wayland::key_repeat::RepeatInfo { rate, delay });
+        let Ok(()) = seat
+          .host_repeat(console_operating_system::wayland::key_repeat::RepeatInfo { rate, delay });
       }
       ::core::option::Option::None => {}
     },
     (EVT_ENTER_OPCODE, Event::Enter { keys, .. }) => {
-      match desktop.seat.as_mut() {
-        Some(seat) => {
-          let Ok(()) = seat.host_pressed_keys(&keys);
-        }
-        ::core::option::Option::None => {}
-      }
-
-      let Ok(()) = desktop.input(Input::KeyboardEntered, now);
+      let Ok(()) = keyboard_for_enter(desktop, now, &keys);
     }
     (EVT_LEAVE_OPCODE, Event::Leave { .. }) => {
       let Ok(()) = desktop.input(Input::KeyboardLeft, now);
@@ -300,6 +294,21 @@ fn keyboard(event: wl_keyboard::Event, desktop: &mut Desktop, now: u32) -> Resul
   }
 
   Ok(())
+}
+
+fn keyboard_for_enter(
+  desktop: &mut Desktop,
+  now: u32,
+  keys: &std::vec::Vec<u8>,
+) -> Result<(), Never> {
+  match desktop.seat.as_mut() {
+    Some(seat) => {
+      let Ok(()) = seat.host_pressed_keys(keys);
+    }
+    ::core::option::Option::None => {}
+  }
+
+  desktop.input(Input::KeyboardEntered, now)
 }
 
 fn pointer(

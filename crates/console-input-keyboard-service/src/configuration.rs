@@ -131,7 +131,9 @@ fn bundled_schemes() -> Result<[Scheme; 2], Never> {
       }
       (Ok(None), _) => {}
       (Err(fault), _) => console_core_logging::warn!("keyboard: {option}: {fault:?}"),
-      (Ok(Some(_)), None) => console_core_logging::warn!("keyboard: missing bundled color {role}"),
+      (Ok(Some(_)), None) => {
+        console_core_logging::warn!("keyboard: missing bundled color {role}")
+      }
     }
   }
 
@@ -209,7 +211,8 @@ fn apply_heights(
   configuration: &mut Configuration,
   environment: &mut impl FnMut(&str) -> Option<String>,
 ) -> Result<(), Never> {
-  let Ok(height) = configured_height(environment("VIRTUAL_KEYBOARD_HEIGHT"), configuration.height);
+  let Ok(height) =
+    configured_height(environment("VIRTUAL_KEYBOARD_HEIGHT"), configuration.height);
   configuration.height = height;
   let Ok(landscape) = configured_height(
     environment("VIRTUAL_KEYBOARD_LANDSCAPE_HEIGHT"),
@@ -229,10 +232,8 @@ fn configured_height(setting: Option<String>, current: u32) -> Result<u32, Never
 }
 
 fn parse_args(configuration: &mut Configuration, arguments: &[String]) -> Result<(), Error> {
-  let parsed = console_core_iteration::iterate(
-    (configuration, arguments.iter().skip(1)),
-    step_flag,
-  );
+  let parsed =
+    console_core_iteration::iterate((configuration, arguments.iter().skip(1)), step_flag);
 
   match parsed {
     Ok(parsed_2) => parsed_2,
@@ -411,7 +412,9 @@ fn color_slot<'a>(
       };
       let Ok(slot) = scheme.key_color(key);
 
-      slot.map(Some).ok_or_else(|| Error::Unknown(name.to_string()))
+      slot
+        .map(Some)
+        .ok_or_else(|| Error::Unknown(name.to_string()))
     }
   }
 }
@@ -437,9 +440,12 @@ impl Scheme {
 }
 
 fn parse_color(value: &str) -> Result<Color, Error> {
-  (!(value.len() != 6 || !value.bytes().all(|byte| byte.is_ascii_hexdigit())))
-    .then_some(())
-    .ok_or_else(|| Error::Unknown(value.to_string()))?;
+  (!!value
+    .as_bytes()
+    .as_array::<6>()
+    .is_some_and(|sequence| sequence.iter().all(u8::is_ascii_hexdigit)))
+  .then_some(())
+  .ok_or_else(|| Error::Unknown(value.to_string()))?;
 
   let Ok(color) = Color::from_hex(value);
 

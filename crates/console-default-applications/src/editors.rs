@@ -239,7 +239,8 @@ impl Application {
         let class = id.strip_suffix(".desktop");
         let startup = entry
           .startup_wm_class
-          .reject(|name| name.is_empty() || Some(*name) == class);
+          .reject(|name| name.is_empty())
+          .reject(|name| Some(*name) == class);
         Ok(
           class
             .into_iter()
@@ -285,9 +286,16 @@ impl Application {
       )
     });
     let viewer = categories.any(|category| category == "Viewer");
-    Ok(Support::from(
-      krita || (opens == Support::Yes && graphics && !viewer),
-    ))
+    Ok(match Support::from(krita) {
+      Support::Yes => Support::Yes,
+      Support::No => match Support::from(opens == Support::Yes) {
+        Support::Yes => match Support::from(graphics) {
+          Support::Yes => Support::from(!viewer),
+          Support::No => Support::No,
+        },
+        Support::No => Support::No,
+      },
+    })
   }
 
   fn edits_text(&self, opens: Support) -> Result<Support, Never> {
@@ -298,8 +306,14 @@ impl Application {
     let plain = self
       .opens
       .iter()
-      .any(|claim| *claim == MimeType::PLAIN_TEXT || *claim == MimeType::TEXT_WILDCARD);
-    Ok(Support::from(editor && (opens == Support::Yes || plain)))
+      .any(|claim| [MimeType::PLAIN_TEXT, MimeType::TEXT_WILDCARD].contains(claim));
+    Ok(match Support::from(editor) {
+      Support::Yes => match Support::from(opens == Support::Yes) {
+        Support::Yes => Support::Yes,
+        Support::No => Support::from(plain),
+      },
+      Support::No => Support::No,
+    })
   }
 }
 

@@ -105,29 +105,15 @@ impl Significant {
 impl SliceDecoder<'_> {
   pub(super) fn residual(&mut self, block: SampleBlock, qp: i32) -> Result<()> {
     let bypass = self.cu_transquant_bypass;
-    let signal_skip = self.pps.transform_skip == PictureTool::Enabled
-      && bypass == PictureTool::Disabled
-      && block.log2 == 2;
-    let transform = match SyntaxField::from(signal_skip) {
-      SyntaxField::Present => {
-        let Ok(skip) =
-          self.dd(TRANSFORM_SKIP.wrapping_add(u64::from(block.component != Component::Luma)));
-        ResidualTransform::from(skip == 1)
-      }
-      SyntaxField::Absent => ResidualTransform::Inverse,
-    };
+    let Ok(transform) = self.residual_transform(block, bypass);
     let Ok(last) = self.last_coefficient(block);
     let Ok(scan) = self.residual_scan(block);
-    let final_position = match scan {
-      Scan::Vertical => Point {
-        x: last.y,
-        y: last.x,
-      },
-      Scan::Diagonal | Scan::Horizontal => last,
-    };
+    let Ok(final_position) = Self::residual_final_position(last, scan);
     let side = 1u64.wrapping_shl(block.log2);
     ensure(
-      final_position.x < side && final_position.y < side,
+      [final_position.x, final_position.y]
+        .into_iter()
+        .all(|operand| operand < side),
       || "last significant coefficient outside the block",
     )?;
     let subgroup_log2 = block.log2.wrapping_sub(2);
@@ -148,19 +134,42 @@ impl SliceDecoder<'_> {
     self.reconstruct(block, qp, transform, bounds)
   }
 
+  fn residual_transform(
+    &mut self,
+    block: SampleBlock,
+    bypass: PictureTool,
+  ) -> core::result::Result<ResidualTransform, Never> {
+    let signal_skip = matches!(
+      (self.pps.transform_skip, bypass, block.log2),
+      (PictureTool::Enabled, PictureTool::Disabled, 2)
+    );
+    Ok(match SyntaxField::from(signal_skip) {
+      SyntaxField::Present => {
+        let Ok(skip) =
+          self.dd(TRANSFORM_SKIP.wrapping_add(u64::from(block.component != Component::Luma)));
+        ResidualTransform::from(skip == 1)
+      }
+      SyntaxField::Absent => ResidualTransform::Inverse,
+    })
+  }
+
+  fn residual_final_position(
+    last: Point<u64>,
+    scan: Scan,
+  ) -> core::result::Result<Point<u64>, Never> {
+    Ok(match scan {
+      Scan::Vertical => Point {
+        x: last.y,
+        y: last.x,
+      },
+      Scan::Diagonal | Scan::Horizontal => last,
+    })
+  }
+
   fn last_coefficient(&mut self, block: SampleBlock) -> core::result::Result<Point<u64>, Never> {
     let log2 = block.log2;
     let maximum = log2.wrapping_shl(1).wrapping_sub(1);
-    let (bias, shift) = match block.component {
-      Component::Luma => (
-        log2
-          .wrapping_sub(2)
-          .wrapping_mul(3)
-          .wrapping_add(log2.wrapping_sub(1).wrapping_shr(2)),
-        log2.wrapping_add(1).wrapping_shr(2),
-      ),
-      Component::Blue | Component::Red => (15, log2.wrapping_sub(2)),
-    };
+    let Ok((bias, shift)) = Self::last_coefficient_bias(block, log2);
     let mut prefixes = [0; 2];
 
     for (base, value) in [LAST_X_PREFIX, LAST_Y_PREFIX]
@@ -184,6 +193,22 @@ impl SliceDecoder<'_> {
     Ok(Point { x: x_2, y: y_2 })
   }
 
+  fn last_coefficient_bias(
+    block: SampleBlock,
+    log2: u32,
+  ) -> core::result::Result<(u32, u32), Never> {
+    Ok(match block.component {
+      Component::Luma => (
+        log2
+          .wrapping_sub(2)
+          .wrapping_mul(3)
+          .wrapping_add(log2.wrapping_sub(1).wrapping_shr(2)),
+        log2.wrapping_add(1).wrapping_shr(2),
+      ),
+      Component::Blue | Component::Red => (15, log2.wrapping_sub(2)),
+    })
+  }
+
   fn coefficient_suffix(&mut self, prefix: u32) -> core::result::Result<u64, Never> {
     match prefix {
       0..=3 => Ok(u64::from(prefix)),
@@ -197,13 +222,17 @@ impl SliceDecoder<'_> {
   }
 
   fn residual_scan(&self, block: SampleBlock) -> core::result::Result<Scan, Never> {
-    let eligible = block.log2 == 2 || (block.log2 == 3 && block.component == Component::Luma);
+    let eligible = matches!((block.log2, block.component), (2, _) | (3, Component::Luma));
 
     match (self.cu_prediction, eligible) {
       (BlockPrediction::Intra, true) => {}
       _ => return Ok(Scan::Diagonal),
     }
 
+    self.residual_scan_component(block)
+  }
+
+  fn residual_scan_component(&self, block: SampleBlock) -> core::result::Result<Scan, Never> {
     let mode = match block.component {
       Component::Luma => {
         let Ok(block_2) = self.pic.blk_at(block.origin);
@@ -319,13 +348,7 @@ impl SliceDecoder<'_> {
       positions: [0; 16],
       count: 0,
     };
-    let maximum = match group.start {
-      GroupStart::Last(last) => {
-        let Ok(()) = result.append(last);
-        last
-      }
-      GroupStart::Origin | GroupStart::Interior => 16,
-    };
+    let Ok(maximum) = Self::read_maximum(group, &mut result);
     let Ok(positions) = window(syntax.significance, 0..maximum);
 
     for (ordinal, &(x, y)) in (0..maximum).rev().zip(positions.iter().rev()) {
@@ -353,6 +376,16 @@ impl SliceDecoder<'_> {
     Ok(result)
   }
 
+  fn read_maximum(group: &Group, result: &mut Significant) -> core::result::Result<u64, Never> {
+    Ok(match group.start {
+      GroupStart::Last(last) => {
+        let Ok(()) = result.append(last);
+        last
+      }
+      GroupStart::Origin | GroupStart::Interior => 16,
+    })
+  }
+
   fn read_level_flags(
     &mut self,
     component: Component,
@@ -360,9 +393,9 @@ impl SliceDecoder<'_> {
     previous: LevelContext,
     count: u64,
   ) -> core::result::Result<Levels, Never> {
-    let luma_ac = (group.origin.x != 0 || group.origin.y != 0) && component == Component::Luma;
+    let Ok(luma_ac) = group.luma_ac(component);
     let context = 2u64
-      .wrapping_mul(u64::from(luma_ac))
+      .wrapping_mul(luma_ac)
       .wrapping_add(u64::from(previous == LevelContext::PreviousLarger));
     let adjustment = u64::from(component != Component::Luma);
     let context_one = GT1
@@ -377,13 +410,7 @@ impl SliceDecoder<'_> {
       let Ok(bit) = wrapped::<_, u8>(flag);
       let Ok(()) = write(&mut flags, position, bit);
 
-      match flag {
-        1 => {
-          level_context = 0;
-          first.get_or_insert(position);
-        }
-        _ => level_context = level_context.wrapping_add(u64::from(level_context > 0)),
-      }
+      let Ok(()) = Self::read_flag(&mut level_context, &mut first, position, flag);
     }
 
     let greater_than_two = match first {
@@ -398,14 +425,35 @@ impl SliceDecoder<'_> {
       }
       None => None,
     };
-    let next_context = match level_context {
-      0 => LevelContext::PreviousLarger,
-      _ => LevelContext::Base,
-    };
+    let Ok(next_context) = Self::read_next_context(level_context);
     Ok(Levels {
       greater_than_one: flags,
       greater_than_two,
       next_context,
+    })
+  }
+
+  fn read_flag(
+    level_context: &mut u64,
+    first: &mut Option<u64>,
+    position: u64,
+    flag: u32,
+  ) -> core::result::Result<(), Never> {
+    match flag {
+      1 => {
+        *level_context = 0;
+        first.get_or_insert(position);
+      }
+      _ => *level_context = level_context.wrapping_add(u64::from(*level_context > 0)),
+    }
+
+    Ok(())
+  }
+
+  fn read_next_context(level_context: u64) -> core::result::Result<LevelContext, Never> {
+    Ok(match level_context {
+      0 => LevelContext::PreviousLarger,
+      _ => LevelContext::Base,
     })
   }
 
@@ -420,32 +468,18 @@ impl SliceDecoder<'_> {
     let count = significant.count;
     let Ok(last) = read(&significant.positions, 0);
     let Ok(first) = read(&significant.positions, count.wrapping_sub(1));
-    let hide = syntax.signs == SignData::InferFirst && last.wrapping_sub(first) > 3;
+    let hide = matches!(
+      (syntax.signs, last.wrapping_sub(first)),
+      (SignData::InferFirst, 4..)
+    );
     let Ok(nsigns) = wrapped::<_, u32>(count.wrapping_sub(u64::from(hide)));
-    let mut signs = match nsigns {
-      0 => 0,
-      _ => {
-        let Ok(bits) = self.bypass_bits(nsigns);
-        bits.wrapping_shl(32u32.wrapping_sub(nsigns))
-      }
-    };
+    let Ok(mut signs) = self.read_signs(nsigns);
     let Ok(positions) = window(&significant.positions, 0..count);
     let mut rice = 0;
     let mut sum = 0i32;
 
     for (ordinal, &position) in (0..).zip(positions) {
-      let Ok((base, threshold)) = flags.base_level(ordinal);
-      let level = match Equality::from(base == threshold) {
-        Equality::Equal => {
-          let remainder = self.coeff_abs_level_remaining(rice)?;
-          let level = base.wrapping_add(remainder);
-          rice = rice
-            .wrapping_add(u32::from(level > 3i32.wrapping_shl(rice)))
-            .min(4);
-          level
-        }
-        Equality::Unequal => base,
-      };
+      let level = self.read_ordinal(&flags, &mut rice, ordinal)?;
 
       let negative = match (hide, ordinal.cmp(&count.wrapping_sub(1))) {
         (true, core::cmp::Ordering::Equal) => sum.wrapping_add(level) & 1 == 1,
@@ -472,6 +506,31 @@ impl SliceDecoder<'_> {
     }
 
     Ok(())
+  }
+
+  fn read_signs(&mut self, nsigns: u32) -> core::result::Result<u32, Never> {
+    Ok(match nsigns {
+      0 => 0,
+      _ => {
+        let Ok(bits) = self.bypass_bits(nsigns);
+        bits.wrapping_shl(32u32.wrapping_sub(nsigns))
+      }
+    })
+  }
+
+  fn read_ordinal(&mut self, flags: &Levels, rice: &mut u32, ordinal: u64) -> Result<i32> {
+    let Ok((base, threshold)) = flags.base_level(ordinal);
+    Ok(match Equality::from(base == threshold) {
+      Equality::Equal => {
+        let remainder = self.coeff_abs_level_remaining(*rice)?;
+        let level = base.wrapping_add(remainder);
+        *rice = rice
+          .wrapping_add(u32::from(level > 3i32.wrapping_shl(*rice)))
+          .min(4);
+        level
+      }
+      Equality::Unequal => base,
+    })
   }
 
   fn coeff_abs_level_remaining(&mut self, rice: u32) -> Result<i32> {
@@ -529,14 +588,25 @@ impl SliceDecoder<'_> {
       let first = start.wrapping_add(row.wrapping_mul(plane.stride));
       let Ok(residual) = window(coefficients, offset..offset.wrapping_add(side));
       let Ok(target) = window_mut(destination, first..first.wrapping_add(side));
-      let Ok(length) = fixed_index(target.len());
-      ensure(length == side, || "index or range outside the buffer")?;
+      Self::reconstruct_for_row(side, max, residual, target)?;
+    }
 
-      for (sample, &residual_2) in target.iter_mut().zip(residual) {
-        let Ok(value) =
-          wrapped::<_, u16>(i32::from(*sample).wrapping_add(residual_2).clamp(0, max));
-        *sample = value;
-      }
+    Ok(())
+  }
+
+  fn reconstruct_for_row(
+    side: u64,
+    max: i32,
+    residual: &[i32],
+    target: &mut [u16],
+  ) -> Result<()> {
+    let Ok(length) = fixed_index(target.len());
+    ensure(length == side, || "index or range outside the buffer")?;
+
+    for (sample, &residual_2) in target.iter_mut().zip(residual) {
+      let Ok(value) =
+        wrapped::<_, u16>(i32::from(*sample).wrapping_add(residual_2).clamp(0, max));
+      *sample = value;
     }
 
     Ok(())
@@ -565,7 +635,7 @@ fn scan_position(scan: &[(u8, u8)], point: Point<u64>) -> core::result::Result<u
   Ok(
     match (0..)
       .zip(scan)
-      .find(|&(_, &(x, y))| u64::from(x) == point.x && u64::from(y) == point.y)
+      .find(|&(_, &(x, y))| (&u64::from(x), &u64::from(y)) == (&point.x, &point.y))
     {
       Some((ordinal, _)) => ordinal,
       None => 0,
@@ -596,6 +666,14 @@ fn group_neighbors(
 }
 
 impl Group {
+  fn luma_ac(&self, component: Component) -> core::result::Result<u64, Never> {
+    Ok(match (component, self.origin.x, self.origin.y) {
+      (Component::Luma, 0, 0) => 0,
+      (Component::Luma, ..) => 1,
+      _ => 0,
+    })
+  }
+
   fn absolute(&self, local: Point<u64>) -> core::result::Result<Point<u64>, Never> {
     Ok(Point {
       x: self.origin.x.wrapping_mul(4).wrapping_add(local.x),
@@ -613,45 +691,66 @@ fn significance_context(
   let component = syntax.block.component;
   let base = SIG_COEFF.wrapping_add(27u64.wrapping_mul(u64::from(component != Component::Luma)));
   let Ok(at) = group.absolute(local);
-  let extra = match (log2, at.x == 0 && at.y == 0) {
+  let extra = match (log2, matches!((at.x, at.y), (0, 0))) {
     (2, _) => {
       let Ok(index) = read(&CTX_IDX_MAP, at.y.wrapping_mul(4).wrapping_add(at.x));
       u64::from(index)
     }
     (_, true) => 0,
     (_, false) => {
-      let bias = match (component, log2, syntax.scan) {
-        (Component::Luma, 3, Scan::Diagonal) => 9,
-        (Component::Luma, 3, Scan::Horizontal | Scan::Vertical) => 15,
-        (Component::Luma, _, _) => 21,
-        (Component::Blue | Component::Red, 3, _) => 9,
-        (Component::Blue | Component::Red, _, _) => 12,
-      };
-      let group_bias = 3u64.wrapping_mul(u64::from(
-        component == Component::Luma && (group.origin.x != 0 || group.origin.y != 0),
-      ));
+      let Ok(bias) = significance_context_bias(syntax, log2, component);
+      let Ok(luma_ac) = group.luma_ac(component);
+      let group_bias = 3u64.wrapping_mul(luma_ac);
       let edge = match group.coded_neighbors {
-        0 => match local.x.wrapping_add(local.y) {
-          0 => 2u64,
-          1..=2 => 1,
-          _ => 0,
-        },
+        0 => {
+          let Ok(selected_wrapping_add) = significance_context_wrapping_add(local);
+          selected_wrapping_add
+        }
         1 => match local.y {
           0 => 2,
           1 => 1,
           _ => 0,
         },
-        2 => match local.x {
-          0 => 2,
-          1 => 1,
-          _ => 0,
-        },
+        2 => {
+          let Ok(selected) = significance_context_local(local);
+          selected
+        }
         _ => 2,
       };
       edge.wrapping_add(bias).wrapping_add(group_bias)
     }
   };
   Ok(base.wrapping_add(extra))
+}
+
+fn significance_context_wrapping_add(local: Point<u64>) -> core::result::Result<u64, Never> {
+  Ok(match local.x.wrapping_add(local.y) {
+    0 => 2u64,
+    1..=2 => 1,
+    _ => 0,
+  })
+}
+
+fn significance_context_local(local: Point<u64>) -> core::result::Result<u64, Never> {
+  Ok(match local.x {
+    0 => 2,
+    1 => 1,
+    _ => 0,
+  })
+}
+
+fn significance_context_bias(
+  syntax: &Residual,
+  log2: u32,
+  component: Component,
+) -> core::result::Result<u64, Never> {
+  Ok(match (component, log2, syntax.scan) {
+    (Component::Luma, 3, Scan::Diagonal) => 9,
+    (Component::Luma, 3, Scan::Horizontal | Scan::Vertical) => 15,
+    (Component::Luma, _, _) => 21,
+    (Component::Blue | Component::Red, 3, _) => 9,
+    (Component::Blue | Component::Red, _, _) => 12,
+  })
 }
 
 struct Reconstruction {
@@ -671,13 +770,10 @@ impl Reconstruction {
   ) -> Result<()> {
     let log2 = self.block.log2;
     let side = 1u64.wrapping_shl(log2);
-    let skipped = self.transform == ResidualTransform::Skip && side > 4;
+    let skipped = matches!((self.transform, side), (ResidualTransform::Skip, 5..));
     let weighting: Option<&[u8]> = match (matrices, skipped) {
       (Some(matrices_2), false) => {
-        let family = match self.prediction {
-          BlockPrediction::Intra => 0,
-          BlockPrediction::Inter => 3,
-        };
+        let Ok(family) = self.inverse_for_matrices();
         let matrix = u64::from(log2.wrapping_sub(2))
           .wrapping_mul(6)
           .wrapping_add(family)
@@ -711,14 +807,26 @@ impl Reconstruction {
       },
     );
 
+    self.inverse_with_side(coefficients, side)
+  }
+
+  fn inverse_for_matrices(&self) -> core::result::Result<u64, Never> {
+    Ok(match self.prediction {
+      BlockPrediction::Intra => 0,
+      BlockPrediction::Inter => 3,
+    })
+  }
+
+  fn inverse_with_side(&self, coefficients: &mut [i32], side: u64) -> Result<()> {
     let shift_2 = 20u32.wrapping_sub(self.depth);
     let block = transform::Block {
       side,
       shift: shift_2,
     };
-    let sine = self.prediction == BlockPrediction::Intra
-      && self.block.component == Component::Luma
-      && side == 4;
+    let sine = matches!(
+      (self.prediction, self.block.component, side),
+      (BlockPrediction::Intra, Component::Luma, 4)
+    );
 
     match (self.transform, self.bounds.x, self.bounds.y, sine) {
       (ResidualTransform::Skip, _, _, _) => {

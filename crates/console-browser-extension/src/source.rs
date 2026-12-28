@@ -78,8 +78,8 @@ pub fn hash(palette: &str) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   const PALETTE: &str = ":root {\n  --pink: #ffb5e2;\n}\n";
@@ -174,7 +174,10 @@ mod tests {
           None => line.trim(),
         };
 
-        assert!(!said.contains('#') || !said.contains(';'), "{name}: {line}");
+        assert!(
+          ['#', ';'].into_iter().any(|needle| !said.contains(needle)),
+          "{name}: {line}"
+        );
         assert!(!said.contains("rgb("), "{name}: {line}");
       }
     }

@@ -14,26 +14,29 @@ use console_core_never::Never;
 use crate::Unpainted;
 
 fn row(line: &str) -> Result<Option<(String, String)>, Never> {
-  let row = match line.strip_prefix("| ") {
-    Some(row) => row,
-    None => return Ok(None),
-  };
-  let mut fields = row.split(" | ");
-  let (name, written) = match (fields.next(), fields.next()) {
-    (Some(name), Some(code)) => (name.trim_matches('`'), code.trim_matches('`')),
-    _ => return Ok(None),
-  };
-  let code = match written.strip_prefix('#') {
-    Some(code) => code,
-    None => return Ok(None),
-  };
-  let named = !name.is_empty()
-    && name
-      .chars()
-      .all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
-  let colored = code.len() == 6 && code.chars().all(|digit| digit.is_ascii_hexdigit());
+  Ok(line.strip_prefix("| ").and_then(|row| {
+    let mut fields = row.split(" | ");
+    let (name, written) = match (fields.next(), fields.next()) {
+      (Some(name), Some(code)) => (name.trim_matches('`'), code.trim_matches('`')),
+      _ => return None,
+    };
+    let code = written.strip_prefix('#')?;
 
-  Ok((named && colored).then(|| (name.to_string(), code.to_string())))
+    match (name, code.len()) {
+      ("", _) => return None,
+      (_, 6) => {}
+      (_, _) => return None,
+    }
+
+    name
+      .bytes()
+      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'))
+      .then_some(())?;
+    code
+      .bytes()
+      .all(|digit| digit.is_ascii_hexdigit())
+      .then(|| (name.to_string(), code.to_string()))
+  }))
 }
 
 pub fn read(report: &str) -> Result<BTreeMap<String, String>, Unpainted> {

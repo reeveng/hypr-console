@@ -521,8 +521,28 @@ mod tests {
       "fixture character has no glyph",
     ))?;
     let font_size = 16;
+    let metrics = prepare_metrics(&outlines, gid, font_size)?;
+
+    let scaler_advance =
+      metrics
+        .advance_width
+        .ok_or(console_core_font_reading::ReadError::MalformedData(
+          "missing horizontal metric",
+        ))?;
+    assert_eq!(scaler_advance, 7.0);
+    let hdmx_advance = prepare_hdmx_advance(&font, gid, font_size)?;
+    assert_eq!(hdmx_advance, 5);
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_metrics(
+    outlines: &OutlineGlyphCollection<'_>,
+    gid: GlyphId,
+    font_size: u8,
+  ) -> ::core::result::Result<AdjustedMetrics, crate::outline::error::DrawError> {
     let hinter = HintingInstance::new(
-      &outlines,
+      outlines,
       {
         let Ok(explicit_value) = Size::new(f32::from(font_size));
         explicit_value
@@ -555,15 +575,15 @@ mod tests {
     .ok_or(console_core_font_reading::ReadError::MalformedData(
       "fixture has no outline for the glyph",
     ))?;
-    let metrics = outline.draw(&hinter, &mut NullPen)?;
+    outline.draw(&hinter, &mut NullPen)
+  }
 
-    let scaler_advance =
-      metrics
-        .advance_width
-        .ok_or(console_core_font_reading::ReadError::MalformedData(
-          "missing horizontal metric",
-        ))?;
-    assert_eq!(scaler_advance, 7.0);
+  #[cfg(test)]
+  fn prepare_hdmx_advance(
+    font: &FontRef<'_>,
+    gid: GlyphId,
+    font_size: u8,
+  ) -> ::core::result::Result<u8, crate::outline::error::DrawError> {
     let hdmx = font.hdmx()?;
     let record_for_size = hdmx.record_for_size(font_size).ok_or(
       console_core_font_reading::ReadError::MalformedData("missing glyph fixture data"),
@@ -583,8 +603,7 @@ mod tests {
         })
         .ok_or(console_core_font_reading::ReadError::OutOfBounds),
     )?;
-    assert_eq!(hdmx_advance, 5);
-    ::core::result::Result::Ok(())
+    Ok(hdmx_advance)
   }
 
   #[test]
@@ -617,6 +636,17 @@ mod tests {
     };
 
     let ::core::result::Result::Ok(()) = tt_hinter.simulate_prep_flag_suppress_hinting();
+    check_hinter(&outlines, gid, size, location, &hinter)
+  }
+
+  #[cfg(test)]
+  fn check_hinter(
+    outlines: &OutlineGlyphCollection<'_>,
+    gid: GlyphId,
+    size: Size,
+    location: LocationRef<'_>,
+    hinter: &HintingInstance,
+  ) -> ::core::result::Result<(), crate::outline::error::DrawError> {
     let outline = ({
       let Ok(explicit_value) = outlines.get(gid);
       explicit_value
@@ -625,7 +655,7 @@ mod tests {
       "fixture has no outline for the glyph",
     ))?;
 
-    let metrics = outline.draw(&hinter, &mut NullPen)?;
+    let metrics = outline.draw(hinter, &mut NullPen)?;
     assert_eq!(metrics.advance_width, Some(7.0));
 
     let metrics_2 = outline.draw(

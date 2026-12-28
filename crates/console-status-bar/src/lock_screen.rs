@@ -341,10 +341,7 @@ impl LockScreenBar {
 
     match (activation, action) {
       (Activation::At(_), BarAction::Menu(menu)) => {
-        let menu_2 = match Equality::from(self.menu == Some(menu)) {
-          Equality::Equal => None,
-          Equality::Unequal => Some(menu),
-        };
+        let Ok(menu_2) = self.activated_for_menu(menu);
 
         Ok(LockScreenBar {
           menu: menu_2,
@@ -377,6 +374,13 @@ impl LockScreenBar {
         | BarAction::Notifications,
       ) => self.done(action, effects),
     }
+  }
+
+  fn activated_for_menu(&self, menu: Menu) -> Result<Option<Menu>, Never> {
+    Ok(match Equality::from(self.menu == Some(menu)) {
+      Equality::Equal => None,
+      Equality::Unequal => Some(menu),
+    })
   }
 
   fn pressed(
@@ -417,10 +421,9 @@ impl LockScreenBar {
   }
 
   fn lit(&self, action: BarAction) -> Result<Lit, Never> {
-    let focused = self.focus == Some(action);
-    let hanging = self.menu.map(BarAction::Menu) == Some(action);
+    let active = [self.focus, self.menu.map(BarAction::Menu)];
 
-    Ok(Lit::from(focused || hanging))
+    Ok(Lit::from(active.contains(&Some(action))))
   }
 
   pub fn layout(&self) -> Result<Layout, Never> {

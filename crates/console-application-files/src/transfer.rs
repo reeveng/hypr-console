@@ -28,7 +28,9 @@ fn chosen(work: &Work) -> io::Result<(&Path, &Path, &FileOperation)> {
     } => Ok((Path::new(path), Path::new(into), operation)),
     Work::File {
       operation:
-        FileOperation::ConvertFolder | FileOperation::RenderWallpaper | FileOperation::Extract { .. },
+        FileOperation::ConvertFolder
+        | FileOperation::RenderWallpaper
+        | FileOperation::Extract { .. },
       ..
     }
     | Work::Artwork { .. }
@@ -108,9 +110,9 @@ fn attempt(source: &Path, destination: &Path, operation: &FileOperation) -> io::
   match operation {
     FileOperation::Move { .. } => renamed(source, destination),
     FileOperation::Copy { .. } => Ok(Attempt::Copy),
-    FileOperation::Extract { .. } | FileOperation::ConvertFolder | FileOperation::RenderWallpaper => {
-      Err(io::Error::from(io::ErrorKind::InvalidInput))
-    }
+    FileOperation::Extract { .. }
+    | FileOperation::ConvertFolder
+    | FileOperation::RenderWallpaper => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   }
 }
 
@@ -138,7 +140,8 @@ fn staged(transfer: Transfer<'_>) -> io::Result<()> {
 }
 
 fn stage_dir(into: &Path) -> io::Result<filesystem::TemporaryPath> {
-  let stage = LocalTemporaryDirectories::run(private_under(into, "transfer")).map_err(io::Error::other)?;
+  let stage =
+    LocalTemporaryDirectories::run(private_under(into, "transfer")).map_err(io::Error::other)?;
   let Ok(owner) = filesystem::TemporaryPath::directory(stage, |_, fault| {
     console_core_logging::warn!("cleaning a transfer: {fault}")
   });
@@ -150,7 +153,8 @@ fn copy_item(source: &Path, owner: &filesystem::TemporaryPath) -> io::Result<std
   let staged = owner.join("item");
   let Ok(mut copy) = Program::Cp.command();
   copy.args(["-aT", "--"]).arg(source).arg(&staged);
-  let status = console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut copy)?;
+  let status =
+    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), &mut copy)?;
   copied(status)?;
 
   Ok(staged)
@@ -167,12 +171,20 @@ fn copied(status: std::process::ExitStatus) -> io::Result<()> {
 
 fn publish_staged(staged: &Path, destination: &Path) -> io::Result<()> {
   LocalFiles::run(rename_without_overwriting(staged, destination))?;
-  let _synced = LocalFiles::run(console_core_atomic_writes::sync_parent_directory(destination)).map_err(io::Error::other)?;
+  let _synced = LocalFiles::run(console_core_atomic_writes::sync_parent_directory(
+    destination,
+  ))
+  .map_err(io::Error::other)?;
 
   Ok(())
 }
 
-fn finish(entry: &Entry, source: &Path, operation: &FileOperation, placed: Placed) -> io::Result<()> {
+fn finish(
+  entry: &Entry,
+  source: &Path,
+  operation: &FileOperation,
+  placed: Placed,
+) -> io::Result<()> {
   match placed {
     Placed::Done => Ok(()),
     Placed::Copied => trash_if_moved(entry, source, operation),
@@ -183,13 +195,14 @@ fn trash_if_moved(entry: &Entry, source: &Path, operation: &FileOperation) -> io
   match operation {
     FileOperation::Move { .. } => {
       entry.verify()?;
-      let _trashed = console_operating_system::gio::Gio::run(console_applications::service::trash(source))?;
+      let _trashed =
+        console_operating_system::gio::Gio::run(console_applications::service::trash(source))?;
 
       Ok(())
     }
     FileOperation::Copy { .. } => Ok(()),
-    FileOperation::Extract { .. } | FileOperation::ConvertFolder | FileOperation::RenderWallpaper => {
-      Err(io::Error::from(io::ErrorKind::InvalidInput))
-    }
+    FileOperation::Extract { .. }
+    | FileOperation::ConvertFolder
+    | FileOperation::RenderWallpaper => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   }
 }

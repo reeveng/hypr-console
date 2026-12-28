@@ -62,7 +62,7 @@ fn it_opens_saying_which_month_it_is_showing() -> Result<(), Box<dyn Error>> {
     card
       .lines
       .iter()
-      .all(|line| line.says != "Calendar" && line.says != said)
+      .all(|line| !["Calendar", said.as_str()].contains(&line.says.as_str()))
   );
 
   assert_eq!(words.len(), 2, "the month it opened on is written {said:?}");

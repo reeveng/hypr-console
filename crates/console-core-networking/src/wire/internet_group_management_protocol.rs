@@ -1,6 +1,6 @@
+use crate::network_byte_order::NetworkEndian;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::WithinLimitsAdd;
-use crate::network_byte_order::NetworkEndian;
 use core::fmt;
 
 use super::{Error, Result};
@@ -264,7 +264,14 @@ impl InternetGroupManagementProtocolRepresentation {
 
     let Ok(addr) = packet.group_addr();
 
-    match crate::explicit_answers::Flag::from(!addr.is_unspecified() && !addr.is_multicast()) {
+    let flag = match crate::explicit_answers::Flag::from(!addr.is_unspecified()) {
+      crate::explicit_answers::Flag::Set => {
+        crate::explicit_answers::Flag::from(!addr.is_multicast())
+      }
+      crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+    };
+
+    match flag {
       crate::explicit_answers::Flag::Set => {
         return Err(Error);
       }
@@ -343,19 +350,7 @@ impl InternetGroupManagementProtocolRepresentation {
         } => {
           let Ok(()) = packet.set_msg_type(Message::MembershipQuery);
 
-          match version {
-            InternetGroupManagementProtocolVersion::Version1 => {
-              let Ok(set_max_resp_code) = packet.set_max_resp_code(0);
-
-              set_max_resp_code
-            }
-            InternetGroupManagementProtocolVersion::Version2 => {
-              let Ok(code) = duration_to_max_resp_code(max_resp_time);
-              let Ok(set_max_resp_code) = packet.set_max_resp_code(code);
-
-              set_max_resp_code
-            }
-          }
+          let Ok(()) = Self::emit_membership_query(packet, max_resp_time, version);
 
           let Ok(()) = packet.set_group_address(group_addr);
         }
@@ -392,6 +387,31 @@ impl InternetGroupManagementProtocolRepresentation {
 
     Ok(())
   }
+
+  fn emit_membership_query<T>(
+    packet: &mut InternetGroupManagementProtocolPacket<&mut T>,
+    max_resp_time: Duration,
+    version: InternetGroupManagementProtocolVersion,
+  ) -> core::result::Result<(), console_core_never::Never>
+  where
+    T: AsRef<[u8]> + AsMut<[u8]> + ?Sized,
+  {
+    match version {
+      InternetGroupManagementProtocolVersion::Version1 => {
+        let Ok(set_max_resp_code) = packet.set_max_resp_code(0);
+
+        set_max_resp_code
+      }
+      InternetGroupManagementProtocolVersion::Version2 => {
+        let Ok(code) = duration_to_max_resp_code(max_resp_time);
+        let Ok(set_max_resp_code) = packet.set_max_resp_code(code);
+
+        set_max_resp_code
+      }
+    }
+
+    Ok(())
+  }
 }
 
 fn max_resp_code_to_duration(
@@ -412,7 +432,8 @@ fn max_resp_code_to_duration(
         let mant = value_2 & 0xF;
         let exp = u64::wrapping_shr(value_2, 4_u32) & 0x7;
         (mant | 0x10).wrapping_shl({
-          let Ok(shift) = console_core_number_conversion::fitted::<_, u32>(exp.within_limits_add(3));
+          let Ok(shift) =
+            console_core_number_conversion::fitted::<_, u32>(exp.within_limits_add(3));
           shift
         })
       }

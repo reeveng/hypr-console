@@ -371,10 +371,13 @@ mod tests {
       let Ok(Rectangle { origin, size }) = inset(key.bounds, EDGE);
 
       assert!(
-        size.width > 0.0 && size.height > 0.0,
+        [size.width, size.height]
+          .into_iter()
+          .all(|dimension| dimension > 0.0),
         "a key with no face left after its border"
       );
-      assert!(origin.x >= 0.0 && origin.y >= 0.0);
+      assert!(origin.x >= 0.0);
+      assert!(origin.y >= 0.0);
       assert!(origin.x + size.width <= 1024.0);
       assert!(origin.y + size.height <= 260.0);
     }

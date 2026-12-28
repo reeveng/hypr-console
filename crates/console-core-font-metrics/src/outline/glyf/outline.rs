@@ -1,7 +1,7 @@
 //! TrueType outline types.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::explicit_answers::Flag;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
 use core::mem::size_of;
 
@@ -80,12 +80,19 @@ pub struct Outline<'a> {
 }
 
 impl Outline<'_> {
+  pub(super) fn embedded_hinting(&self, hinting: Hinting) -> Result<Flag, Never> {
+    Ok(match hinting {
+      Hinting::None => Flag::Clear,
+      Hinting::Embedded => Flag::from(self.has_hinting),
+    })
+  }
+
   #[doc = " Returns the minimum size in bytes required to scale an outline based"]
   #[doc = " on the computed sizes."]
   #[must_use]
   pub fn required_buffer_size(&self, hinting: Hinting) -> Result<u64, Never> {
     let mut size = 0;
-    let hinting_2 = self.has_hinting && hinting == Hinting::Embedded;
+    let Ok(hinted) = self.embedded_hinting(hinting);
 
     {
       let Ok(fixed_index) =
@@ -95,14 +102,7 @@ impl Outline<'_> {
     };
 
     {
-      let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<Point<i32>>());
-      let amount = u64::within_limits_multiply(
-        u64::within_limits_multiply(self.max_other_points, fixed_index),
-        match Flag::from(hinting_2) {
-          Flag::Set => 2,
-          Flag::Clear => 1,
-        },
-      );
+      let Ok(amount) = self.required_buffer_size_amount(hinted);
       size = u64::within_limits_add(size, amount);
     };
 
@@ -144,7 +144,7 @@ impl Outline<'_> {
       Flag::Clear => {}
     }
 
-    match Flag::from(hinting_2) {
+    match hinted {
       Flag::Set => {
         {
           let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<i32>());
@@ -153,11 +153,13 @@ impl Outline<'_> {
         };
 
         {
-          let amount =
-            u64::within_limits_multiply(u64::within_limits_add(self.cvt_count, self.storage_count), {
+          let amount = u64::within_limits_multiply(
+            u64::within_limits_add(self.cvt_count, self.storage_count),
+            {
               let Ok(converted) = console_core_number_conversion::fixed_index(size_of::<i32>());
               converted
-            });
+            },
+          );
           size = u64::within_limits_add(size, amount);
         };
 
@@ -185,11 +187,10 @@ impl Outline<'_> {
           let Ok(amount) =
             ::console_core_number_conversion::fixed_index(core::mem::align_of::<i32>());
           size = u64::within_limits_add(size, {
-            let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
-              match ::console_core_number_conversion::index(amount) {
-                Ok(native_position_) => native_position_,
-              },
-            );
+            let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>({
+              let Ok(native_position_) = ::console_core_number_conversion::index(amount);
+              native_position_
+            });
             native_position
           });
         };
@@ -197,6 +198,17 @@ impl Outline<'_> {
     }
 
     Ok(size)
+  }
+
+  fn required_buffer_size_amount(&self, hinted: Flag) -> Result<u64, Never> {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<Point<i32>>());
+    Ok(u64::within_limits_multiply(
+      u64::within_limits_multiply(self.max_other_points, fixed_index),
+      match hinted {
+        Flag::Set => 2,
+        Flag::Clear => 1,
+      },
+    ))
   }
 
   pub(super) fn ensure_point_count_limit(&self) -> Result<(), DrawError> {

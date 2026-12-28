@@ -14,10 +14,10 @@
 //! grabbed the moment it appears, and a grabbed device delivers to the one that
 //! grabbed it and to nothing else.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -585,7 +585,7 @@ impl Running {
     Ok(
       events
         .iter()
-        .reject(|event| event.kind != kind || event.code != code)
+        .reject(|event| (&event.kind, &event.code) != (&kind, &code))
         .fold(0, |sum, event| sum.within_limits_add(event.value)),
     )
   }

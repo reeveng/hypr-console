@@ -183,31 +183,40 @@ impl Reading<'_> {
     units_of(&self.buffer)
   }
 
-  fn codespace(&mut self) -> Result<(), ParseError> {
+  fn read_section(
+    &mut self,
+    end: &str,
+    read_entry: impl Fn(&mut Self, Object<'_>) -> Result<(), ParseError>,
+  ) -> Result<(), ParseError> {
     for _entry in self.bound {
       let object = self.scanner.parse_object()?;
-      let Ok(found) = marker(&object, "endcodespacerange");
+      let Ok(found) = marker(&object, end);
 
       match found {
         Marker::End => return Ok(()),
         Marker::Entry => {}
       }
 
-      self.code(&object)?;
-
-      let width = self.width()?;
-
-      self.next_code()?;
-
-      let after = self.width()?;
-
-      match after.cmp(&width) {
-        Ordering::Equal => {}
-        Ordering::Less | Ordering::Greater => return Err(ParseError::BadCode),
-      }
+      read_entry(self, object)?;
     }
 
     Err(ParseError::Truncated)
+  }
+
+  fn codespace_range(&mut self, object: Object<'_>) -> Result<(), ParseError> {
+    self.code(&object)?;
+    let width = self.width()?;
+
+    self.next_code()?;
+
+    let after = self.width()?;
+
+    match after.cmp(&width) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Err(ParseError::BadCode),
+    }
+
+    Ok(())
   }
 
   fn add(&mut self, table: Table, width: u8, span: Span<u32>) -> Result<(), ParseError> {
@@ -220,51 +229,51 @@ impl Reading<'_> {
   }
 
   fn entries(&mut self, table: Table, written: Entries, ends: &str) -> Result<(), ParseError> {
-    for _entry in self.bound {
-      let object = self.scanner.parse_object()?;
-      let Ok(found) = marker(&object, ends);
-
-      match found {
-        Marker::End => return Ok(()),
-        Marker::Entry => {}
-      }
-
-      let start = self.code(&object)?;
-      let width = self.width()?;
-
-      let end = match written {
-        Entries::Ranges => self.next_code(),
-        Entries::Characters => Ok(start),
-      }?;
-
-      let value = self.cid()?;
-
-      self.add(table, width, Span { start, end, value })?;
-    }
-
-    Err(ParseError::Truncated)
+    self.read_section(ends, |reader, object| {
+      reader.entries_on_bound(table, written, object)
+    })
   }
 
-  fn bf_characters(&mut self) -> Result<(), ParseError> {
-    for _entry in self.bound {
-      let object = self.scanner.parse_object()?;
-      let Ok(found) = marker(&object, "endbfchar");
+  fn entries_on_bound(
+    &mut self,
+    table: Table,
+    written: Entries,
+    object: Object<'_>,
+  ) -> Result<(), ParseError> {
+    let start = self.code(&object)?;
+    let width = self.width()?;
 
-      match found {
-        Marker::End => return Ok(()),
-        Marker::Entry => {}
-      }
+    self.entries_for_bound(table, written, start, width)?;
+    Ok(())
+  }
 
-      let code = self.code(&object)?;
-      let value = self.string_units()?;
-      let Ok(()) = self.layer.add_bf(Span {
-        start: code,
-        end: code,
-        value,
-      });
-    }
+  fn entries_for_bound(
+    &mut self,
+    table: Table,
+    written: Entries,
+    start: u32,
+    width: u8,
+  ) -> Result<(), ParseError> {
+    let end = match written {
+      Entries::Ranges => self.next_code(),
+      Entries::Characters => Ok(start),
+    }?;
 
-    Err(ParseError::Truncated)
+    let value = self.cid()?;
+
+    self.add(table, width, Span { start, end, value })?;
+    Ok(())
+  }
+
+  fn bf_character(&mut self, object: Object<'_>) -> Result<(), ParseError> {
+    let code = self.code(&object)?;
+    let value = self.string_units()?;
+    let Ok(()) = self.layer.add_bf(Span {
+      start: code,
+      end: code,
+      value,
+    });
+    Ok(())
   }
 
   fn bf_ranges(&mut self) -> Result<(), ParseError> {
@@ -292,11 +301,7 @@ impl Reading<'_> {
           let Ok(mut inner) = array.objects();
 
           for code in start..=end {
-            let string = inner.parse_string()?;
-
-            string.decode_into(&mut self.buffer)?;
-
-            let value = units_of(&self.buffer)?;
+            let value = self.bf_ranges_for_code(&mut inner)?;
             let Ok(()) = self.layer.add_bf(Span {
               start: code,
               end: code,
@@ -309,6 +314,14 @@ impl Reading<'_> {
     }
 
     Err(ParseError::Truncated)
+  }
+
+  fn bf_ranges_for_code(&mut self, inner: &mut Scanner<'_>) -> Result<Vec<u16>, ParseError> {
+    let string = inner.parse_string()?;
+
+    string.decode_into(&mut self.buffer)?;
+
+    units_of(&self.buffer)
   }
 
   fn literal(&mut self, name: &Name<'_>, facts: &mut Facts) -> Result<(), ParseError> {
@@ -353,23 +366,27 @@ impl Reading<'_> {
 
   fn executable(&mut self, name: &Name<'_>, facts: &mut Facts) -> Result<(), ParseError> {
     match name.as_str() {
-      Ok("begincodespacerange") => self.codespace(),
+      Ok("begincodespacerange") => self.read_section("endcodespacerange", Self::codespace_range),
       Ok("begincidrange") => self.entries(Table::Cid, Entries::Ranges, "endcidrange"),
       Ok("begincidchar") => self.entries(Table::Cid, Entries::Characters, "endcidchar"),
       Ok("beginnotdefrange") => self.entries(Table::Notdef, Entries::Ranges, "endnotdefrange"),
       Ok("beginnotdefchar") => self.entries(Table::Notdef, Entries::Characters, "endnotdefchar"),
-      Ok("beginbfchar") => self.bf_characters(),
+      Ok("beginbfchar") => self.read_section("endbfchar", Self::bf_character),
       Ok("beginbfrange") => self.bf_ranges(),
-      Ok("usecmap") => match &facts.last_name {
-        Some(last) => {
-          facts.base = Some(last.clone());
-
-          Ok(())
-        }
-        None => Err(ParseError::Unresolved),
-      },
+      Ok("usecmap") => Self::executable_base(facts),
       Ok(_other) => Ok(()),
       Err(_not_text) => Ok(()),
+    }
+  }
+
+  fn executable_base(facts: &mut Facts) -> Result<(), ParseError> {
+    match &facts.last_name {
+      Some(last) => {
+        facts.base = Some(last.clone());
+
+        Ok(())
+      }
+      None => Err(ParseError::Unresolved),
     }
   }
 
@@ -395,20 +412,7 @@ pub(crate) fn read(data: &[u8]) -> Result<Layered, ParseError> {
     buffer: Vec::new(),
     layer: Layer::default(),
   };
-  let mut facts = Facts::default();
-
-  for _object in data {
-    let Ok(remaining) = reading.scanner.remaining();
-
-    match remaining {
-      Remaining::Absent => break,
-      Remaining::Objects => {}
-    }
-
-    let object = reading.scanner.parse_object()?;
-
-    reading.visit(object, &mut facts)?;
-  }
+  let facts = read_facts(data, &mut reading)?;
 
   let Ok(()) = reading.layer.sort();
   let character_collection = match (facts.registry, facts.ordering, facts.supplement) {
@@ -428,4 +432,23 @@ pub(crate) fn read(data: &[u8]) -> Result<Layered, ParseError> {
     layer: reading.layer,
     base: facts.base,
   })
+}
+
+fn read_facts(data: &[u8], reading: &mut Reading<'_>) -> Result<Facts, ParseError> {
+  let mut facts = Facts::default();
+
+  for _object in data {
+    let Ok(remaining) = reading.scanner.remaining();
+
+    match remaining {
+      Remaining::Absent => break,
+      Remaining::Objects => {}
+    }
+
+    let object = reading.scanner.parse_object()?;
+
+    reading.visit(object, &mut facts)?;
+  }
+
+  Ok(facts)
 }

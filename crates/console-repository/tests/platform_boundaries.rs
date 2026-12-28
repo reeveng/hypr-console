@@ -158,8 +158,8 @@ fn read_source(stream: TokenStream, work: &mut Vec<Work>) -> Result<(), Never> {
 
   work.extend(sequence.windows(2).flat_map(|pair| {
     match pair {
-      [TokenTree::Punct(hash), TokenTree::Group(group)] => (hash.as_char() == '#'
-        && group.delimiter() == Delimiter::Bracket)
+      [TokenTree::Punct(hash), TokenTree::Group(group)] => ((hash.as_char(), group.delimiter())
+        == ('#', Delimiter::Bracket))
         .then(|| Work::Attribute(group.stream())),
       _other => None,
     }
@@ -171,9 +171,8 @@ fn read_source(stream: TokenStream, work: &mut Vec<Work>) -> Result<(), Never> {
         TokenTree::Punct(hash),
         TokenTree::Punct(bang),
         TokenTree::Group(group),
-      ] => (hash.as_char() == '#'
-        && bang.as_char() == '!'
-        && group.delimiter() == Delimiter::Bracket)
+      ] => ((hash.as_char(), bang.as_char(), group.delimiter())
+        == ('#', '!', Delimiter::Bracket))
         .then(|| Work::Attribute(group.stream())),
       [
         TokenTree::Ident(name),
@@ -235,10 +234,7 @@ impl Iterator for SelectTokens {
 fn select_token(token: TokenTree, next: Option<&TokenTree>) -> Result<SelectToken, Never> {
   Ok(match &token {
     TokenTree::Punct(marker) => {
-      let following = next.and_then(|candidate| match candidate {
-        TokenTree::Punct(punctuation) => Some(punctuation.as_char()),
-        TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Literal(_) => None,
-      });
+      let Ok(following) = select_token_for_punct(next);
 
       match (marker.as_char(), marker.spacing(), following) {
         ('=', Spacing::Joint, Some('>')) => SelectToken::Arrow,
@@ -252,6 +248,13 @@ fn select_token(token: TokenTree, next: Option<&TokenTree>) -> Result<SelectToke
     },
     TokenTree::Ident(_) | TokenTree::Literal(_) => SelectToken::Other(token),
   })
+}
+
+fn select_token_for_punct(next: Option<&TokenTree>) -> Result<Option<char>, Never> {
+  Ok(next.and_then(|candidate| match candidate {
+    TokenTree::Punct(punctuation) => Some(punctuation.as_char()),
+    TokenTree::Group(_) | TokenTree::Ident(_) | TokenTree::Literal(_) => None,
+  }))
 }
 
 fn read_select(name: &Ident, stream: TokenStream, work: &mut Vec<Work>) -> Result<(), Never> {

@@ -55,6 +55,31 @@ None.
 
 extern crate alloc;
 
+#[cfg(test)]
+#[cfg_attr(
+  dylint_lib = "explicit080_macro_budget",
+  expect(
+    explicit080_macro_budget,
+    reason = "one test per named SVG parser fixture keeps each input independently runnable and reports the failing case by name"
+  )
+)]
+macro_rules! parse_case {
+  ($name:ident, $parser:ident; $text:expr, $($segment:expr),*) => {
+    #[test]
+    fn $name() {
+      let mut segments = $parser::from($text);
+      $(assert_eq!(segments.next(), Some(Ok($segment)));)*
+      assert!(!matches!(segments.next(), Some(Ok(_))));
+    }
+  };
+  ($name:ident, $actual:expr, $expected:expr) => {
+    #[test]
+    fn $name() {
+      assert_eq!($actual, $expected);
+    }
+  };
+}
+
 mod angle;
 mod aspect_ratio;
 mod color;

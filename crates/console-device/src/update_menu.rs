@@ -231,9 +231,7 @@ fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
 
 fn update_rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
   let check = match &view.check {
-    Check::Checking(_) => {
-      Row::naming("Check for updates", Aside("Checking…"))
-    }
+    Check::Checking(_) => Row::naming("Check for updates", Aside("Checking…")),
     Check::Ready { attempt, result } => {
       let Ok(aside) = check_label(result);
       let Ok(action) = check_action(actions.checking.clone(), *attempt);
@@ -260,12 +258,13 @@ fn update_rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
     } => {
       let detail = fault.clone();
       let Ok(action) = Handler::and_stay(move |_| {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
             console_notifications_client::Application("Console Updates"),
             "Could not check for updates",
             Some(&detail),
-          ));
+          ),
+        );
       });
       let Ok(reason) = Row::new("Could not check for updates", Aside("Details"), action);
 
@@ -304,11 +303,13 @@ fn check_action(checking: SyncSender<u64>, seen: u64) -> Result<Handler, Never> 
   Handler::and_stay(move |_| match checking.try_send(seen) {
     Ok(()) | Err(TrySendError::Full(_)) => {}
     Err(TrySendError::Disconnected(_)) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Console Updates"),
-        "Could not start the update check",
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Console Updates"),
+          "Could not start the update check",
+          None,
+        ),
+      );
     }
   })
 }
@@ -370,7 +371,10 @@ fn rollback_record(record: &str) -> Result<Rollback, UpdateError> {
 }
 
 fn pending_release(label: &str) -> Result<Rollback, UpdateError> {
-  let valid = !label.is_empty() && !label.contains('\n');
+  let valid = label
+    .as_bytes()
+    .first()
+    .is_some_and(|_| !label.contains('\n'));
   let () = valid
     .then_some(())
     .ok_or("invalid pending release status")?;

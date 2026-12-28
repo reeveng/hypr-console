@@ -52,23 +52,29 @@ impl Encoder {
         0..=255 => {}
       }
 
-      match self.low {
-        0..=255 => {
-          let Ok(()) = self.put(0);
-        }
-        512.. => {
-          self.low = self.low.wrapping_sub(512);
-
-          let Ok(()) = self.put(1);
-        }
-        256..=511 => {
-          self.low = self.low.wrapping_sub(256);
-          self.outstanding = self.outstanding.wrapping_add(1);
-        }
-      }
+      let Ok(()) = self.emit_range_bit();
 
       self.range = self.range.wrapping_shl(1);
       self.low = self.low.wrapping_shl(1);
+    }
+
+    Ok(())
+  }
+
+  fn emit_range_bit(&mut self) -> Result<(), Never> {
+    match self.low {
+      0..=255 => {
+        let Ok(()) = self.put(0);
+      }
+      512.. => {
+        self.low = self.low.wrapping_sub(512);
+
+        let Ok(()) = self.put(1);
+      }
+      256..=511 => {
+        self.low = self.low.wrapping_sub(256);
+        self.outstanding = self.outstanding.wrapping_add(1);
+      }
     }
 
     Ok(())
@@ -180,39 +186,14 @@ fn mixed_decisions_bypass_and_termination_round_trip_from_every_state()
   for initial in 0..128u8 {
     let Ok(mut encoder) = Encoder::new();
     let mut context = initial;
-    let mut seed = u32::from(initial).wrapping_add(12345);
-    let mut operations = Vec::new();
-
-    for _bin in 0..5000 {
-      let Ok(value) = next_value(&mut seed);
-      let bin = u8::from(value.wrapping_rem(10) >= 8) ^ (initial & 1);
-      let kind = value.wrapping_rem(7);
-
-      match kind {
-        0 => {
-          let Ok(()) = encoder.bypass(bin);
-        }
-        1 => {
-          let Ok(()) = encoder.terminate_zero();
-        }
-        2.. => {
-          let Ok(()) = encoder.decision(&mut context, Bin(bin));
-        }
-      }
-
-      operations.push((kind, bin, context));
-    }
+    let Ok(operations) = check_initial(initial, &mut encoder, &mut context);
 
     let Ok(bytes) = encoder.finish();
     let mut decoder = Decoder::new(&bytes, BytePosition(0))?;
     let mut decoded_context = initial;
 
     for (kind, bin, state) in operations {
-      let Ok(decoded) = match kind {
-        0 => decoder.decode_bypass(),
-        1 => decoder.decode_terminate(),
-        2.. => decoder.decode_decision(&mut decoded_context),
-      };
+      let Ok(decoded) = check_bin(&mut decoder, &mut decoded_context, kind);
 
       assert_eq!(
         decoded,
@@ -229,6 +210,51 @@ fn mixed_decisions_bypass_and_termination_round_trip_from_every_state()
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_initial(
+  initial: u8,
+  encoder: &mut Encoder,
+  context: &mut u8,
+) -> core::result::Result<Vec<(u32, u8, u8)>, Never> {
+  let mut seed = u32::from(initial).wrapping_add(12345);
+  let mut operations = Vec::new();
+
+  for _bin in 0..5000 {
+    let Ok(value) = next_value(&mut seed);
+    let bin = u8::from(value.wrapping_rem(10) >= 8) ^ (initial & 1);
+    let kind = value.wrapping_rem(7);
+
+    match kind {
+      0 => {
+        let Ok(()) = encoder.bypass(bin);
+      }
+      1 => {
+        let Ok(()) = encoder.terminate_zero();
+      }
+      2.. => {
+        let Ok(()) = encoder.decision(context, Bin(bin));
+      }
+    }
+
+    operations.push((kind, bin, *context));
+  }
+
+  Ok(operations)
+}
+
+#[cfg(test)]
+fn check_bin(
+  decoder: &mut Decoder<'_>,
+  decoded_context: &mut u8,
+  kind: u32,
+) -> core::result::Result<u32, Never> {
+  match kind {
+    0 => decoder.decode_bypass(),
+    1 => decoder.decode_terminate(),
+    2.. => decoder.decode_decision(decoded_context),
+  }
 }
 
 #[test]
@@ -341,6 +367,11 @@ fn short_refills_supply_zeros_and_keep_the_original_overrun_allowance()
     assert_eq!(short.exhaustion(), Ok(Exhaustion::Overrun));
   }
 
+  check_extreme()
+}
+
+#[cfg(test)]
+fn check_extreme() -> Result<(), std::boxed::Box<dyn std::error::Error>> {
   let mut extreme = Decoder::new(&[], BytePosition(u64::MAX))?;
 
   for _bin in 0..128 {

@@ -68,7 +68,8 @@ fn augment<Controller: Copy + Eq + Hash>(
         };
         let free = available
           .iter()
-          .find(|route| !owners.contains_key(*route) && !visited.contains(*route));
+          .reject(|route| owners.contains_key(*route))
+          .find(|route| !visited.contains(*route));
 
         match free {
           Some(route) => Step::Halt(
@@ -124,6 +125,12 @@ fn augment<Controller: Copy + Eq + Hash>(
     })
   });
 
+  augment_with_searched(searched)
+}
+
+fn augment_with_searched<Controller: Copy + Eq + Hash>(
+  searched: core::result::Result<Vec<(Controller, u64)>, console_core_iteration::Endless>,
+) -> Result<Vec<(Controller, u64)>, Never> {
   Ok(match searched {
     Ok(path) => path,
     Err(_endless) => Vec::new(),

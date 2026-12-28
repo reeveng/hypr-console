@@ -405,7 +405,7 @@ fn at(
         Deploying::At(Step::Rooting, going.clone()),
         vec![Effect::Run(rooting)],
       )
-    },
+    }
     (Step::Rooting, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "this is not a git repository")
@@ -442,7 +442,7 @@ fn at_continued(
         Deploying::At(Step::Still, going.clone()),
         vec![Effect::Run(runs)],
       )
-    },
+    }
     (Step::Taking, Event::Custom(DeployingEvent::Busy)) => Transition::new(
       Deploying::At(Step::Reading, going.clone()),
       vec![Effect::Custom(DeployingEffect::Read(going.lock.clone()))],
@@ -477,7 +477,7 @@ fn at_continued_2(
       effects.push(Effect::Run(marking));
 
       Transition::new(Deploying::At(Step::Marking, going.clone()), effects)
-    },
+    }
     (Step::Marking, Event::Replied(answer)) => {
       let going_3 = Going {
         was: answer.output.trim().to_string(),
@@ -489,7 +489,7 @@ fn at_continued_2(
         Deploying::At(Step::Placing, going_3),
         vec![Effect::Run(placed)],
       )
-    },
+    }
     split_rest => at_continued_3(split_rest.0, going, split_rest.1),
   }
 }
@@ -568,7 +568,7 @@ fn at_continued_4(
         Deploying::At(Step::Toolchain(Side::Device), going_4),
         vec![Effect::Run(runs)],
       )
-    },
+    }
     split_rest => at_continued_5(split_rest.0, going, split_rest.1),
   }
 }
@@ -616,9 +616,7 @@ fn room_event(
   event: &Event<DeployingEvent>,
 ) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
   match (step, event) {
-    (Step::Room, Event::Replied(answer)) => {
-      room_checked(step, going, &answer.status)
-    },
+    (Step::Room, Event::Replied(answer)) => room_checked(step, going, &answer.status),
     split_rest => at_continued_7(split_rest.0, going, split_rest.1),
   }
 }
@@ -629,43 +627,44 @@ fn room_checked(
   status: &ExitStatus,
 ) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
   match status {
-        ExitStatus::Success => schedule_tests(going, Vec::new()),
-        ExitStatus::Failure(Some(NOT_ASKED)) => schedule_tests(
-          going,
-          vec![Effect::Print(
-            "  the engine on the device is older than this checkout and does not know \
+    ExitStatus::Success => schedule_tests(going, Vec::new()),
+    ExitStatus::Failure(Some(NOT_ASKED)) => schedule_tests(
+      going,
+      vec![Effect::Print(
+        "  the engine on the device is older than this checkout and does not know \
                          how to be asked yet; it will once this deploy has landed"
-              .to_string(),
-          )],
-        ),
-        ExitStatus::Failure(Some(NO_ROOM)) => stopped_at(
-          step,
-          going,
-          "there is not room on the device for what this deploy would build",
-        ),
-        ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-          stopped_at(step, going, "the device would not say how much room it has")
-        }
-      }
+          .to_string(),
+      )],
+    ),
+    ExitStatus::Failure(Some(NO_ROOM)) => stopped_at(
+      step,
+      going,
+      "there is not room on the device for what this deploy would build",
+    ),
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      stopped_at(step, going, "the device would not say how much room it has")
+    }
+  }
 }
 
-fn schedule_tests(going: &Going, mut effects: Vec<Effect<DeployingEffect>>) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+fn schedule_tests(
+  going: &Going,
+  mut effects: Vec<Effect<DeployingEffect>>,
+) -> Result<Transition<Deploying, Effect<DeployingEffect>>, Never> {
+  match going.tests {
+    Tests::Run => {
+      effects.push(Effect::Print(
+        "\n== everything that must hold, before anything is sent".to_string(),
+      ));
+      let Ok(ready) = gate(&going.tree);
+      effects.push(Effect::Stream(ready));
 
-
-        match going.tests {
-          Tests::Run => {
-            effects.push(Effect::Print(
-              "\n== everything that must hold, before anything is sent".to_string(),
-            ));
-            let Ok(ready) = gate(&going.tree);
-            effects.push(Effect::Stream(ready));
-
-            Transition::new(Deploying::At(Step::Ready, going.clone()), effects)
-          }
-          Tests::Skipped => {
-            effects.push(Effect::Print(
-              "\n== nothing is tested: --untested sends this tree as it is".to_string(),
-            ));
+      Transition::new(Deploying::At(Step::Ready, going.clone()), effects)
+    }
+    Tests::Skipped => {
+      effects.push(Effect::Print(
+        "\n== nothing is tested: --untested sends this tree as it is".to_string(),
+      ));
 
       fetched(going, effects)
     }
@@ -752,7 +751,7 @@ fn at_continued_9(
           Effect::Run(spread),
         ],
       )
-    },
+    }
     split_rest => at_continued_10(split_rest.0, going, split_rest.1),
   }
 }
@@ -797,7 +796,7 @@ fn at_continued_10(
           )
         }
       }
-    },
+    }
     split_rest => at_continued_11(split_rest.0, going, split_rest.1),
   }
 }
@@ -827,7 +826,7 @@ fn at_continued_11(
           )
         }
       }
-    },
+    }
     split_rest => at_continued_12(split_rest.0, going, split_rest.1),
   }
 }
@@ -844,7 +843,7 @@ fn at_continued_12(
         ExitStatus::Failure(_) | ExitStatus::Interrupt => Ok(None),
       };
       inviting(going, which, whom)
-    },
+    }
     split_rest => at_continued_13(split_rest.0, going, split_rest.1),
   }
 }
@@ -940,7 +939,7 @@ fn at_continued_15(
           )
         }
       }
-    },
+    }
     (Step::Moving, Event::Replied(answer)) => Transition::new(
       Deploying::At(step, going.clone()),
       vec![
@@ -972,7 +971,7 @@ fn at_continued_16(
         Deploying::At(Step::Pushing, going.clone()),
         vec![Effect::Stream(pushing)],
       )
-    },
+    }
     (Step::Pushing, Event::Replied(answer)) => match answer.status {
       ExitStatus::Failure(_) | ExitStatus::Interrupt => {
         stopped_at(step, going, "the push was refused")
@@ -1426,8 +1425,8 @@ fn stopped_at(
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use console_core_arithmetic::WithinLimitsAdd;
+  use console_core_iteration::reject::*;
   use console_core_state_machine::{Trace, run};
   use console_program_contract::{Answer, Executable};
 
@@ -1496,6 +1495,45 @@ mod tests {
   ) -> Result<Outcome, Never> {
     let Ok(effects) = said.effects();
 
+    let Ok((asks, printed)) = told_asks(&effects);
+
+    let pushes = asks
+      .iter()
+      .reject(|runs| !match runs.arguments.as_slice() {
+        [_dash_c, _tree, _git, verb, ..] => verb == "push",
+        _shorter => false,
+      })
+      .fold(0_u32, |pushes, _| pushes.within_limits_add(1));
+
+    let failure = effects.iter().rev().find_map(|effect| match effect {
+      Effect::Stop(Exit::Failure(why)) => Some(why.clone()),
+      Effect::Stop(Exit::Success)
+      | Effect::Run(_)
+      | Effect::Stream(_)
+      | Effect::Fork(_)
+      | Effect::Interrupt(_)
+      | Effect::Prompt(_)
+      | Effect::Spawn(_)
+      | Effect::Subscribe(_)
+      | Effect::Unsubscribe(_)
+      | Effect::Write(_)
+      | Effect::Notify(_)
+      | Effect::Print(_)
+      | Effect::Custom(_) => None,
+    });
+
+    Ok(Outcome {
+      effects,
+      asks,
+      printed,
+      pushes,
+      failure,
+    })
+  }
+
+  fn told_asks(
+    effects: &[Effect<DeployingEffect>],
+  ) -> Result<(Vec<Command>, Vec<String>), Never> {
     let asks: Vec<Command> = effects
       .iter()
       .flat_map(|effect| match effect {
@@ -1532,39 +1570,7 @@ mod tests {
         | Effect::Custom(_) => None,
       })
       .collect();
-
-    let pushes = asks
-      .iter()
-      .reject(|runs| !match runs.arguments.as_slice() {
-        [_dash_c, _tree, _git, verb, ..] => verb == "push",
-        _shorter => false,
-      })
-      .fold(0_u32, |pushes, _| pushes.within_limits_add(1));
-
-    let failure = effects.iter().rev().find_map(|effect| match effect {
-      Effect::Stop(Exit::Failure(why)) => Some(why.clone()),
-      Effect::Stop(Exit::Success)
-      | Effect::Run(_)
-      | Effect::Stream(_)
-      | Effect::Fork(_)
-      | Effect::Interrupt(_)
-      | Effect::Prompt(_)
-      | Effect::Spawn(_)
-      | Effect::Subscribe(_)
-      | Effect::Unsubscribe(_)
-      | Effect::Write(_)
-      | Effect::Notify(_)
-      | Effect::Print(_)
-      | Effect::Custom(_) => None,
-    });
-
-    Ok(Outcome {
-      effects,
-      asks,
-      printed,
-      pushes,
-      failure,
-    })
+    Ok((asks, printed))
   }
 
   fn run_with(given: &[&str], steps: Vec<Step>) -> Result<Outcome, Never> {
@@ -1788,8 +1794,7 @@ mod tests {
       .copied()
       .reject(|runs| runs.program == Executable::External(Program::Ssh))
       .reject(|runs| {
-        runs.program == Executable::External(Program::Env)
-          && runs.arguments.get(1) == Some(&at)
+        runs.program == Executable::External(Program::Env) && runs.arguments.get(1) == Some(&at)
       })
       .collect();
 
@@ -2412,9 +2417,7 @@ mod tests {
     let asked = said.asks;
     let cards: Vec<u32> = (0..)
       .zip(&asked)
-      .flat_map(
-        |(at, runs)| runs.arguments.join(" ").contains(named).then_some(at),
-      )
+      .flat_map(|(at, runs)| runs.arguments.join(" ").contains(named).then_some(at))
       .collect();
     let Ok(applied) = position(&asked, |runs| {
       runs.arguments.last().map(String::as_str) == Some("console apply")
@@ -2494,5 +2497,4 @@ mod tests {
       "a beta of the same release is read as that release"
     );
   }
-
 }

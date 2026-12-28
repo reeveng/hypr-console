@@ -62,17 +62,29 @@ pub fn compact(slots: &mut [Measured], fitting: Fitting, width: u32) -> Result<(
 
       kept = kept.within_limits_add(1);
 
-      match span.face {
-        Face::SideClock | Face::SideReading => {}
-        Face::Icon | Face::Clock | Face::Reading | Face::Small => {
-          remaining = remaining.within_limits_subtract(size.width.within_limits_add(fitting.between));
-        }
-      }
+      let Ok(()) = compact_for_size(fitting, &mut remaining, span, size);
     }
 
     let Ok(runs) = index(kept);
     measured.slot.spans.truncate(runs);
     measured.runs.truncate(runs);
+  }
+
+  Ok(())
+}
+
+fn compact_for_size(
+  fitting: Fitting,
+  remaining: &mut u32,
+  span: &mut Span,
+  size: &mut MeasuredRun,
+) -> Result<(), Never> {
+  match span.face {
+    Face::SideClock | Face::SideReading => {}
+    Face::Icon | Face::Clock | Face::Reading | Face::Small => {
+      *remaining =
+        remaining.within_limits_subtract(size.width.within_limits_add(fitting.between));
+    }
   }
 
   Ok(())
@@ -140,15 +152,14 @@ fn shortened(span: &Span, fitting: Fitting, width: u32) -> Result<(String, Measu
 fn measure(said: &str, face: Face, fitting: Fitting) -> Result<MeasuredRun, Never> {
   let Ok(font) = fitting.font(face);
   let Ok(weight) = face.weight();
-  let Ok(layout) = text::layout(said, &font, weight, u32::MAX);
-  let Ok(size) = layout.measured();
-  let ink = match layout.vertical_ink_bounds() {
-    Ok(bounds) => bounds,
-    Err(fault) => {
-      console_core_logging::warn!("console-bar: measuring text ink: {fault}");
-      None
-    }
-  };
+  let Ok((size, ink)) = text::measure_with_ink(
+    Run {
+      said,
+      weight,
+      width: u32::MAX,
+    },
+    &font,
+  );
   let Ok(line_height) = fitted::<u32, i32>(size.height);
 
   Ok(MeasuredRun {

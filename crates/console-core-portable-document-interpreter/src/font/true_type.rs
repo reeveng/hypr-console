@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use crate::font::blob::OpenTypeFontBlob;
 use crate::font::standard_font::{StandardFontMatch, StandardKind};
 use crate::font::{
@@ -10,10 +9,10 @@ use crate::{CMapResolverFn, CacheKey, FontResolverFn};
 use console_core_character_maps::{BfString, CMap};
 use console_core_computer_concepts::Equality;
 use console_core_font_encodings::{mac_os_roman, mac_roman, standard};
-use console_core_font_metrics::attribute::Style;
 use console_core_font_metrics::console_core_font_reading::TableProvider;
 use console_core_font_metrics::console_core_font_reading::tables::cmap::PlatformId;
 use console_core_font_metrics::{GlyphId, MetadataProvider};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_portable_document_syntax::object::Array;
 use console_core_portable_document_syntax::object::Dict;
@@ -182,13 +181,7 @@ impl TrueTypeFont {
           .map(|_| crate::Slant::Italic)
         {
           Some(slant) => Ok(slant),
-          None => {
-            let Ok(font) = embedded.base_font.font_ref();
-            Ok(match font.attributes().style {
-              Style::Normal => crate::Slant::Upright,
-              Style::Italic | Style::Oblique(_) => crate::Slant::Italic,
-            })
-          }
+          None => embedded.base_font.slant(),
         }
       }
       Kind::Standard(font) => font.is_italic(),
@@ -300,6 +293,13 @@ impl TrueTypeFont {
       None => {}
     }
 
+    self.char_code_to_unicode_kind(code)
+  }
+
+  fn char_code_to_unicode_kind(
+    &self,
+    code: u32,
+  ) -> core::result::Result<Option<BfString>, console_core_never::Never> {
     Ok(match &self.kind {
       Kind::Embedded(e) => {
         let Ok(code_to_name) = e.code_to_name({
@@ -356,56 +356,51 @@ impl EmbeddedKind {
     .and_then(FontFlags::from_bits);
 
     let Ok(measured_widths) = read_widths(dict, &descriptor);
-    let (widths, missing_width) = match measured_widths {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok((encoding, differences)) = read_encoding(dict);
-    let base_font = match ({
-      let Ok(explicit_value) = descriptor.get::<Stream<'_>>(FONT_FILE2);
-      explicit_value
-    })
-    .and_then(|s| match s.decoded() {
-      Ok(parsed_value) => Some(parsed_value),
-      Err(_invalid_stream_encoding) => None,
-    })
-    .and_then(|d| {
-      let Ok(backing) = owned_font_data(d.into_owned());
-      let Ok(open_type_font_blob) = OpenTypeFontBlob::new(backing, 0);
-
-      open_type_font_blob
-    }) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    let Ok(glyph_names) = base_font.glyph_names();
-
-    let postscript_name = ({
-      let Ok(explicit_value) = dict.get::<Name<'_>>(BASE_FONT);
-      explicit_value
-    })
-    .map(|n| {
-      ({
-        let Ok(explicit_value) = strip_subset_prefix({
-          let Ok(explicit_value) = n.as_str();
-          explicit_value
-        });
+    Ok(measured_widths.and_then(|(widths, missing_width)| {
+      let Ok((encoding, differences)) = read_encoding(dict);
+      let base_font = ({
+        let Ok(explicit_value) = descriptor.get::<Stream<'_>>(FONT_FILE2);
         explicit_value
       })
-      .to_string()
-    });
+      .and_then(|s| match s.decoded() {
+        Ok(parsed_value) => Some(parsed_value),
+        Err(_invalid_stream_encoding) => None,
+      })
+      .and_then(|d| {
+        let Ok(backing) = owned_font_data(d.into_owned());
+        let Ok(open_type_font_blob) = OpenTypeFontBlob::new(backing, 0);
 
-    Ok(Some(Self {
-      base_font,
-      differences,
-      widths,
-      missing_width,
-      glyph_names,
-      font_flags,
-      encoding,
-      cached_mappings: RefCell::new(HashMap::new()),
-      postscript_name,
+        open_type_font_blob
+      })?;
+
+      let Ok(glyph_names) = base_font.glyph_names();
+
+      let postscript_name = ({
+        let Ok(explicit_value) = dict.get::<Name<'_>>(BASE_FONT);
+        explicit_value
+      })
+      .map(|n| {
+        ({
+          let Ok(explicit_value) = strip_subset_prefix({
+            let Ok(explicit_value) = n.as_str();
+            explicit_value
+          });
+          explicit_value
+        })
+        .to_string()
+      });
+
+      Some(Self {
+        base_font,
+        differences,
+        widths,
+        missing_width,
+        glyph_names,
+        font_flags,
+        encoding,
+        cached_mappings: RefCell::new(HashMap::new()),
+        postscript_name,
+      })
     }))
   }
 
@@ -470,6 +465,14 @@ impl EmbeddedKind {
 
     let Ok(cff_blob) = self.base_font.cff_blob();
 
+    self.map_code_with_cff_blob(code, cff_blob)
+  }
+
+  fn map_code_with_cff_blob(
+    &self,
+    code: u8,
+    cff_blob: Option<&crate::font::blob::CffFontBlob>,
+  ) -> Result<GlyphId, Never> {
     match cff_blob {
       Some(blob) => {
         let Ok(name) = self.code_to_name(code);
@@ -486,16 +489,24 @@ impl EmbeddedKind {
       None => {}
     }
 
+    let Ok(glyph) = self.map_code_glyph(code);
+
+    self.map_code_with_glyph(code, glyph)
+  }
+
+  fn map_code_glyph(&self, code: u8) -> Result<GlyphId, Never> {
     let Ok(symbolism) = self.is_non_symbolic();
     let Ok(mapped) = match symbolism {
       crate::Symbolism::NonSymbolic => self.map_nonsymbolic(code),
       crate::Symbolism::Symbolic => self.map_symbolic(code),
     };
-    let glyph = match mapped {
+    Ok(match mapped {
       Some(glyph) => glyph,
       None => GlyphId::NOTDEF,
-    };
+    })
+  }
 
+  fn map_code_with_glyph(&self, code: u8, glyph: GlyphId) -> Result<GlyphId, Never> {
     match self.cached_mappings.try_borrow_mut() {
       Ok(mut cache) => {
         cache.insert(code, glyph);
@@ -521,6 +532,10 @@ impl EmbeddedKind {
       None => {}
     }
 
+    self.map_nonsymbolic_glyph_names(name)
+  }
+
+  fn map_nonsymbolic_glyph_names(&self, name: &str) -> Result<Option<GlyphId>, Never> {
     match self.glyph_names.get(name) {
       Some(glyph) => Ok(Some(*glyph)),
       None => {
@@ -658,10 +673,7 @@ pub(crate) fn read_widths(
   let Ok(last) = dict.get::<u32>(LAST_CHAR);
   let Ok(widths) = dict.get::<Array<'_>>(WIDTHS);
   let Ok(fallback) = descriptor.get::<f32>(MISSING_WIDTH);
-  let missing_width = crate::font::FontUnits(match fallback {
-    Some(width) => width,
-    None => 0.0,
-  });
+  let Ok(missing_width) = read_missing_width(fallback);
   let (first_3, last_3, widths_3) = match (first, last, widths) {
     (Some(first_2), Some(last_2), Some(widths_2)) => (first_2, last_2, widths_2),
     (None, _, _) | (_, None, _) | (_, _, None) => return Ok(Some((Vec::new(), missing_width))),
@@ -692,6 +704,13 @@ pub(crate) fn read_widths(
   }
 
   Ok(Some((entries, missing_width)))
+}
+
+fn read_missing_width(fallback: Option<f32>) -> Result<crate::font::FontUnits, Never> {
+  Ok(crate::font::FontUnits(match fallback {
+    Some(width) => width,
+    None => 0.0,
+  }))
 }
 
 struct NonsymbolicCodes {

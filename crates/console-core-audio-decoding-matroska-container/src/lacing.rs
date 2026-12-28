@@ -33,9 +33,7 @@ pub(crate) fn extract_frames(
   cluster: u64,
 ) -> Result<Vec<Frame>, DecodeError> {
   let Ok(parsed) = BlockHeader::parse(block);
-  let header = parsed.ok_or(DecodeError::Invalid(Invalid::BlockHeader))?;
-  let track = u32::try_from(header.track)
-    .map_err(|_wider_than_a_track_id| DecodeError::Invalid(Invalid::TrackNumber))?;
+  let (header, track) = frame_header(parsed)?;
   let Ok(payload_at) = index(header.header_len);
   let payload = block
     .get(payload_at..)
@@ -45,13 +43,7 @@ pub(crate) fn extract_frames(
     .map_err(|_malformed_lace| DecodeError::Invalid(Invalid::Lacing))?;
   let count = u64::try_from(laced.len())
     .map_err(|_wider_than_a_count| DecodeError::Invalid(Invalid::Lacing))?;
-  let duration = match block_duration.and_then(|whole| whole.checked_div(count)) {
-    Some(each) => each,
-    None => match default_durations.get(&track) {
-      Some(default) => *default,
-      None => 0,
-    },
-  };
+  let Ok(duration) = frame_duration(block_duration, default_durations, track, count);
   let Ok(first) = absolute_timestamp(cluster, header.relative_timestamp);
 
   laced
@@ -75,6 +67,30 @@ pub(crate) fn extract_frames(
       })
     })
     .collect()
+}
+
+fn frame_header(parsed: Option<BlockHeader>) -> Result<(BlockHeader, u32), DecodeError> {
+  let header = parsed.ok_or(DecodeError::Invalid(Invalid::BlockHeader))?;
+  let track = u32::try_from(header.track)
+    .map_err(|_wider_than_a_track_id| DecodeError::Invalid(Invalid::TrackNumber))?;
+  Ok((header, track))
+}
+
+fn frame_duration(
+  block_duration: Option<u64>,
+  default_durations: &HashMap<u32, u64>,
+  track: u32,
+  count: u64,
+) -> Result<u64, Never> {
+  Ok(
+    match block_duration.and_then(|whole| whole.checked_div(count)) {
+      Some(each) => each,
+      None => match default_durations.get(&track) {
+        Some(default) => *default,
+        None => 0,
+      },
+    },
+  )
 }
 
 pub(crate) fn bytes_of<'a>(

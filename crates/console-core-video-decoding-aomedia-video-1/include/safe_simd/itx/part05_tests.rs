@@ -559,7 +559,11 @@ mod tests {
 
             let mut dst_scalar = [128u8; 64];
 
-            for y in match ::console_core_number_conversion::indices::<::core::primitive::u16>(0..8) { ::core::result::Result::Ok(y) => y } {
+            for y in {
+                let Ok(y) =
+                    ::console_core_number_conversion::indices::<::core::primitive::u16>(0..8);
+                y
+            } {
                 for x in 0..8 {
                     let c = *(match <[_]>::get(&scalar_col_out, y.wrapping_mul(8).wrapping_add(x)) { Some(indexed_value) => indexed_value, None => return Err(Rav1dError::EINVAL) });
                     let scaled = i32::wrapping_shr(i32::wrapping_add(c, 8), 4_u32);
@@ -685,7 +689,11 @@ mod tests {
             let mut dst_scalar = [128u8; 256];
             let mut dst_simd = [128u8; 256];
 
-            for y in match ::console_core_number_conversion::indices::<::core::primitive::u16>(0..16) { ::core::result::Result::Ok(y) => y } {
+            for y in {
+                let Ok(y) =
+                    ::console_core_number_conversion::indices::<::core::primitive::u16>(0..16);
+                y
+            } {
                 for x in 0..16 {
                     let sc = *(match <[_]>::get(&scalar_col_out, y.wrapping_mul(16).wrapping_add(x)) { Some(indexed_value) => indexed_value, None => return Err(Rav1dError::EINVAL) });
                     let scaled = i32::wrapping_shr(i32::wrapping_add(sc, 8), 4_u32);
@@ -902,14 +910,7 @@ mod tests {
 
         for nonzero_batches in [1_u64, 2, 3, 4] {
             let Ok(full) = seeded_i16_block::<1024>(0x1234_5678 ^ nonzero_batches);
-            let mut input = [0i16; 1024];
-            let Ok(active_lanes) = console_core_number_conversion::index(nonzero_batches.wrapping_mul(8));
-
-            for (destination, source) in input.chunks_mut(32).zip(full.chunks(32)) {
-                for (pixel, sample) in destination.iter_mut().zip(source).take(active_lanes) {
-                    *pixel = *sample;
-                }
-            }
+            let Ok(input) = test_wrapping_mul(nonzero_batches, full);
 
             let scalar_out = scalar_dct_rows::<32, _>(
                 &input,
@@ -926,18 +927,23 @@ mod tests {
     Ok(())
     }
 
+    #[cfg(test)]
+    fn test_wrapping_mul(
+        nonzero_batches: u64,
+        full: [i16; 1024],
+    ) -> core::result::Result<[i16; 1024], Never> {
+        let mut input = [0i16; 1024];
+        let Ok(active_lanes) =
+            console_core_number_conversion::index(nonzero_batches.wrapping_mul(8));
 
+        for (destination, source) in input.chunks_mut(32).zip(full.chunks(32)) {
+            for (pixel, sample) in destination.iter_mut().zip(source).take(active_lanes) {
+                *pixel = *sample;
+            }
+        }
 
-
-
-
-
-
-
-
-
-
-
+        Ok(input)
+    }
 
     #[test]
     fn test_simd_row_dct8_16rows_matches_scalar() -> Rav1dResult {

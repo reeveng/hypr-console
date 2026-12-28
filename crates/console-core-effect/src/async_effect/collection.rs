@@ -82,7 +82,12 @@ where
     &mut self,
     queued: &mut (impl Iterator<Item = Effect<A, E, R>> + Send),
   ) -> Result<ControlFlow<()>, Cause<E>> {
-    self.driver.0.cancel.check().map_err(|Interrupted| Cause::Interrupt)?;
+    self
+      .driver
+      .0
+      .cancel
+      .check()
+      .map_err(|Interrupted| Cause::Interrupt)?;
     let effect = match queued.next() {
       Some(effect) => effect,
       None => return Ok(ControlFlow::Break(())),
@@ -252,7 +257,8 @@ where
   });
   let collected = drain(driver, limit, indexed, slots, |ordered, replies| {
     place_replies(ordered, replies)
-  }).await;
+  })
+  .await;
 
   match collected {
     Exit::Success(ordered) => match ordered.into_iter().collect::<Option<Vec<A>>>() {

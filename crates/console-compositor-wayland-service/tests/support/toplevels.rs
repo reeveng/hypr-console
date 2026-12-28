@@ -202,24 +202,12 @@ fn mapped_windows_are_listed_and_captured_individually_until_unmapped() -> Resul
   subsurface.set_position(5, 5);
   app.draw_color(&child, 13, CHILD_COLOR)?;
   window.surface.commit();
-  app.roundtrip()?;
-
-  let mut observer = Client::connect(&server)?;
-  let mapped = observe_window(&server, &mut app, &window, &mut observer)?;
-  applied(
-    &server,
-    json!({"action": "switch_workspace", "workspace": 2}),
-  )?;
+  let (mut observer, mapped) = prepare_observer(&server, &mut app, &window)?;
   let _foreground = app.window("foreground")?;
   observer.roundtrip()?;
-  assert!(
-    !observer
-      .events
-      .toplevels
-      .windows
-      .iter()
-      .any(|entry| { entry.list == mapped.stopped_list && entry.app_id == "foreground" })
-  );
+  assert!(!observer.events.toplevels.windows.iter().any(|entry| {
+    (&entry.list, entry.app_id.as_str()) == (&mapped.stopped_list, "foreground")
+  }));
 
   let queue = observer.queue.handle();
   let sources: ExtForeignToplevelImageCaptureSourceManagerV1 =
@@ -253,6 +241,23 @@ fn mapped_windows_are_listed_and_captured_individually_until_unmapped() -> Resul
   server.stop()
 }
 
+#[cfg(test)]
+fn prepare_observer(
+  server: &Server,
+  app: &mut Client,
+  window: &Window,
+) -> Result<(Client, MappedWindow)> {
+  app.roundtrip()?;
+
+  let mut observer = Client::connect(server)?;
+  let mapped = observe_window(server, app, window, &mut observer)?;
+  applied(
+    server,
+    json!({"action": "switch_workspace", "workspace": 2}),
+  )?;
+  Ok((observer, mapped))
+}
+
 fn observe_window(
   server: &Server,
   app: &mut Client,
@@ -276,13 +281,17 @@ fn observe_window(
     .get(1)
     .ok_or("missing second handle")?;
   verify(
-    Equality::from(
-      first.list == stopped_list
-        && second.list == live_list
-        && first.identifier == second.identifier
-        && first.app_id == "thumbnail"
-        && first.wire != second.wire,
-    ),
+    match Equality::from(
+      (
+        &first.list,
+        &second.list,
+        &first.identifier,
+        first.app_id.as_str(),
+      ) == (&stopped_list, &live_list, &second.identifier, "thumbnail"),
+    ) {
+      Equality::Equal => Equality::from(first.wire != second.wire),
+      Equality::Unequal => Equality::Unequal,
+    },
     "both lists must announce the same thumbnail with distinct handles",
   )?;
   let identifier = first.identifier.clone();
@@ -297,10 +306,9 @@ fn observe_window(
   window.toplevel.set_title("Thumbnail title".to_owned());
   app.roundtrip()?;
   observer.roundtrip()?;
-  let title_updated =
-    observer.events.toplevels.windows.iter().any(|entry| {
-      entry.wire == handle && entry.title == "Thumbnail title" && entry.updates == 2
-    });
+  let title_updated = observer.events.toplevels.windows.iter().any(|entry| {
+    (&entry.wire, entry.title.as_str(), entry.updates) == (&handle, "Thumbnail title", 2)
+  });
   verify(
     Equality::from(title_updated),
     "the existing handle did not receive a title update",
@@ -308,10 +316,10 @@ fn observe_window(
   let windows = server.windows()?;
   let snapshot = windows.first().ok_or("missing control window")?;
   verify(
-    Equality::from(
-      snapshot.identifier.as_deref() == Some(identifier.as_str())
-        && snapshot.title.as_ref() == "Thumbnail title",
-    ),
+    match Equality::from(snapshot.identifier.as_deref() == Some(identifier.as_str())) {
+      Equality::Equal => Equality::from(snapshot.title.as_ref() == "Thumbnail title"),
+      Equality::Unequal => Equality::Unequal,
+    },
     "the control snapshot did not identify the updated window",
   )?;
 
@@ -465,18 +473,41 @@ fn remap_window(
   )?;
   window.surface.attach(None, 0, 0);
   window.surface.commit();
-  app.roundtrip()?;
-  observer.roundtrip()?;
+  remap_window_roundtrip(app, observer)?;
   verify(
-    Equality::from(
-      observer.events.toplevels.closed.contains(&mapped.handle)
-        && observer.events.toplevels.stopped.contains(session),
-    ),
+    match Equality::from(observer.events.toplevels.closed.contains(&mapped.handle)) {
+      Equality::Equal => Equality::from(observer.events.toplevels.stopped.contains(session)),
+      Equality::Unequal => Equality::Unequal,
+    },
     "unmapping did not close the handle and stop its capture session",
   )?;
   window.toplevel.set_app_id("remapped".to_owned());
   window.surface.commit();
+  remap_window_for_roundtrip(app, window, observer, mapped)
+}
+
+fn remap_window_for_roundtrip(
+  app: &mut Client,
+  window: &Window,
+  observer: &mut Client,
+  mapped: &MappedWindow,
+) -> Result<ExtForeignToplevelHandleV1> {
   app.roundtrip()?;
+  remap_window_draw_color(app, window, observer, mapped)
+}
+
+fn remap_window_roundtrip(app: &mut Client, observer: &mut Client) -> Result<()> {
+  app.roundtrip()?;
+  observer.roundtrip()?;
+  Ok(())
+}
+
+fn remap_window_draw_color(
+  app: &mut Client,
+  window: &Window,
+  observer: &mut Client,
+  mapped: &MappedWindow,
+) -> Result<ExtForeignToplevelHandleV1> {
   app.draw_color(&window.surface, 14, WINDOW_COLOR)?;
   app.roundtrip()?;
   observer.roundtrip()?;
@@ -485,7 +516,7 @@ fn remap_window(
     .toplevels
     .windows
     .iter()
-    .find(|entry| entry.list == mapped.live_list && entry.app_id == "remapped")
+    .find(|entry| (&entry.list, entry.app_id.as_str()) == (&mapped.live_list, "remapped"))
     .ok_or("missing remapped window")?;
   verify(
     Equality::from(remapped.identifier != mapped.identifier),

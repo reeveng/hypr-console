@@ -95,10 +95,7 @@ impl ChromaRounding {
     };
     let mut previous = current;
     let (pairs, tail) = output.as_chunks_mut::<2>();
-    let right_bias = match self {
-      Self::HalfUp => 8,
-      Self::AlternateColumns => 7,
-    };
+    let Ok(right_bias) = self.upsample_2x_right_bias();
 
     for pair in pairs {
       let next = match vertical.next() {
@@ -134,6 +131,14 @@ impl ChromaRounding {
     }
 
     Ok(())
+  }
+
+  #[inline]
+  fn upsample_2x_right_bias(self) -> core::result::Result<u16, Never> {
+    Ok(match self {
+      Self::HalfUp => 8,
+      Self::AlternateColumns => 7,
+    })
   }
 }
 

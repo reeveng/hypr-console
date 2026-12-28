@@ -1,8 +1,8 @@
 //! Decode Linux touch reports and hand the compositor logical coordinates.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::desktop::Desktop;
 use console_compositor_core::input::{Input, Touch, TouchId};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -61,28 +61,42 @@ impl TouchInput {
         self.cancel(time, desktop)
       }
       (EventType::SYNCHRONIZATION, SynchronizationCode::SYN_REPORT, State::Discarding) => {
-        match Decoder::open(device) {
-          Ok(Some(decoder)) => self.state = State::Reading(decoder),
-          Ok(None) => {}
-          Err(fault) => {
-            console_core_logging::trace!(
-              "could not resynchronize touchscreen {}: {fault}",
-              self.device
-            );
-          }
-        }
-
-        Ok(())
+        self.advance_for_discarding(device)
       }
       (_, _, State::Reading(decoder)) => {
         let Ok(changes) = decoder.advance(event);
 
-        match changes.as_slice() {
-          [] => Ok(()),
-          [_, ..] => deliver(self.device, device.name.as_deref(), changes, time, desktop),
-        }
+        self.advance_for_reading(device, time, desktop, changes)
       }
       (_, _, State::Discarding) => Ok(()),
+    }
+  }
+
+  fn advance_for_discarding(&mut self, device: &Device) -> Result<(), Never> {
+    match Decoder::open(device) {
+      Ok(Some(decoder)) => self.state = State::Reading(decoder),
+      Ok(None) => {}
+      Err(fault) => {
+        console_core_logging::trace!(
+          "could not resynchronize touchscreen {}: {fault}",
+          self.device
+        );
+      }
+    }
+
+    Ok(())
+  }
+
+  fn advance_for_reading(
+    &mut self,
+    device: &Device,
+    time: u32,
+    desktop: &mut Desktop,
+    changes: Vec<ContactChange>,
+  ) -> Result<(), Never> {
+    match changes.as_slice() {
+      [] => Ok(()),
+      [_, ..] => deliver(self.device, device.name.as_deref(), changes, time, desktop),
     }
   }
 
@@ -106,17 +120,16 @@ impl Decoder {
       Some(attached) => attached,
       None => return Ok(None),
     };
-    let mt = device
-      .absolute_axes
-      .contains(&AbsoluteAxisCode::ABS_MT_SLOT)
-      && device
-        .absolute_axes
-        .contains(&AbsoluteAxisCode::ABS_MT_TRACKING_ID);
+    let mt = [
+      AbsoluteAxisCode::ABS_MT_SLOT,
+      AbsoluteAxisCode::ABS_MT_TRACKING_ID,
+    ]
+    .iter()
+    .all(|axis| device.absolute_axes.contains(axis));
     let single = device.keys.contains(&KeyCode::BTN_TOUCH);
-
-    let supported = match (mt || single).then_some(touchscreen) {
-      Some(routes) => routes,
-      None => return Ok(None),
+    let supported = match (mt, single) {
+      (false, false) => return Ok(None),
+      _ => touchscreen,
     };
 
     let axes = Device::absolute().run(&mut &*supported)?;
@@ -176,6 +189,15 @@ impl Decoder {
       (_, Ok(_slot)) => return Ok(None),
       (_, Err(_outside_slot_range)) => return Ok(None),
     };
+    Self::multitouch_touch_slots(device, &axes, slots, last)
+  }
+
+  fn multitouch_touch_slots(
+    device: &Device,
+    axes: &TouchAxes,
+    slots: &AbsInfo,
+    last: u16,
+  ) -> io::Result<Option<Self>> {
     let Ok(count) = index(last.within_limits_add(1));
     let horizontal =
       Device::touch_slots(AbsoluteAxisCode::ABS_MT_POSITION_X).run(&mut &*device)?;
@@ -202,16 +224,26 @@ impl Decoder {
       }
       Self::Single(screen) => {
         let Ok(change) = screen.advance(event);
-        change
-          .into_iter()
-          .map(|change_2| match change_2 {
-            ScreenTouch::Down(at) => ContactChange::Down { contact: 0, at },
-            ScreenTouch::Moved(at) => ContactChange::Motion { contact: 0, at },
-            ScreenTouch::Up => ContactChange::Up(0),
-          })
-          .collect()
+
+        {
+          let Ok(selected_change) = Self::advance_change(change);
+          selected_change
+        }
       }
     })
+  }
+
+  fn advance_change(change: Option<ScreenTouch>) -> Result<Vec<ContactChange>, Never> {
+    Ok(
+      change
+        .into_iter()
+        .map(|change_2| match change_2 {
+          ScreenTouch::Down(at) => ContactChange::Down { contact: 0, at },
+          ScreenTouch::Moved(at) => ContactChange::Motion { contact: 0, at },
+          ScreenTouch::Up => ContactChange::Up(0),
+        })
+        .collect(),
+    )
   }
 }
 

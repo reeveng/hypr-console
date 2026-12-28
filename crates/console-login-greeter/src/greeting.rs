@@ -253,11 +253,7 @@ fn on_pad(
   press: ButtonPress,
   effects: &mut Effects,
 ) -> Result<GreeterState, Never> {
-  state.fingerprint_focus = match state.fingerprint_focus {
-    FingerprintFocus::Initial | FingerprintFocus::Elsewhere => FingerprintFocus::Elsewhere,
-    FingerprintFocus::Focused => FingerprintFocus::Focused,
-  };
-  let Ok(pattern_focus) = state.pattern_focus();
+  let Ok(pattern_focus) = on_pad_pattern_focus(&mut state);
 
   match (
     state.bar.focus,
@@ -321,6 +317,14 @@ fn on_pad(
       Ok(GreeterState { greeting, ..state })
     }
   }
+}
+
+fn on_pad_pattern_focus(state: &mut GreeterState) -> Result<PatternFocus, Never> {
+  state.fingerprint_focus = match state.fingerprint_focus {
+    FingerprintFocus::Initial | FingerprintFocus::Elsewhere => FingerprintFocus::Elsewhere,
+    FingerprintFocus::Focused => FingerprintFocus::Focused,
+  };
+  state.pattern_focus()
 }
 
 fn scan(mut state: GreeterState, effects: &mut Effects) -> Result<GreeterState, Never> {

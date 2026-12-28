@@ -20,9 +20,9 @@
 //! and pulled through the angle it would pass through orange, which is what a
 //! different picture looks like.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_color::{Oklch, fit, oklch_to_rgb, to_oklch};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u8;
 
@@ -254,7 +254,6 @@ pub fn cube(ramp: &Ramp, how: &Grade, side: u32) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
   use console_core_number_conversion::whole_u8;
@@ -356,7 +355,7 @@ mod tests {
       let lightness = graded.lightness;
 
       assert!(
-        lightness >= low - 0.01 && lightness <= high + 0.01,
+        (low - 0.01..=high + 0.01).contains(&lightness),
         "{rgb:?} graded to a lightness of {lightness}, outside {low}..{high}"
       );
     }
@@ -410,10 +409,7 @@ mod tests {
     let ramp = ramp()?;
     let Ok(written) = cube(&ramp, &Grade::default(), 5);
     let Ok(colors) = console_core_number_conversion::fitted::<_, u32>(
-      written
-        .lines()
-        .reject(|line| line.starts_with('#'))
-        .count(),
+      written.lines().reject(|line| line.starts_with('#')).count(),
     );
 
     assert_eq!(colors, 5_u32.pow(3).within_limits_add(1));

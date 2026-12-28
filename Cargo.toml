@@ -9,6 +9,7 @@ rust-version = "1.98"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
+console-core-universally-unique-identifiers = { path = "crates/console-core-universally-unique-identifiers" }
 console-core-arithmetic = { path = "crates/console-core-arithmetic" }
 console-compositor-commands = { path = "crates/console-compositor-commands" }
 console-monitor = { path = "crates/console-monitor" }
@@ -247,6 +248,10 @@ console-operating-system-error-reporting = { path = "crates/console-operating-sy
 console-operating-system-error-upload = { path = "crates/console-operating-system-error-upload" }
 console-operating-system-descriptors = { path = "crates/console-operating-system-descriptors" }
 console-operating-system-files = { path = "crates/console-operating-system-files" }
+console-operating-system-unix-files = { path = "crates/console-operating-system-unix-files" }
+console-operating-system-macos-files = { path = "crates/console-operating-system-macos-files" }
+console-operating-system-windows-files = { path = "crates/console-operating-system-windows-files" }
+console-operating-system-files-local = { path = "crates/console-operating-system-files-local" }
 console-operating-system-fonts = { path = "crates/console-operating-system-fonts" }
 console-operating-system = { path = "crates/console-operating-system" }
 console-operating-system-linux = { path = "crates/console-operating-system-linux" }
@@ -340,6 +345,10 @@ incremental = false
 
 [profile.dev.package.console-core-path-rasterizer]
 opt-level = 2
+
+# The ConsoleOS host runner verifies the whole disk before booting.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.dev.package.console-core-webp-files]
 opt-level = 2

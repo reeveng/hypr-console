@@ -8,20 +8,14 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
+use console_core_number_conversion::{fixed_index, index};
 use console_core_operation_slots::{InsertError, SlotEntry};
 use console_kernel_handles::{ByteCount, ProcessId};
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "head and len index the same Rust array as its const generic capacity"
-  )
-)]
 struct Queue<T, const N: usize> {
   slots: [Option<T>; N],
-  head: usize,
-  len: usize,
+  head: u64,
+  len: u64,
 }
 
 impl<T: Copy, const N: usize> Queue<T, N> {
@@ -31,48 +25,29 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     len: 0,
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the offset, capacity and resulting slot are Rust array indices"
-    )
-  )]
-  fn slot(&self, offset: usize) -> Result<usize, Never> {
-    let before_wrap = N.within_limits_subtract(self.head);
+  fn slot(&self, offset: u64) -> Result<u64, Never> {
+    let Ok(capacity) = fixed_index(N);
+    let before_wrap = capacity.within_limits_subtract(self.head);
 
-    Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(&(offset), &(before_wrap)) {
-        Some(::core::cmp::Ordering::Less) => self.head.within_limits_add(offset),
-        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-          offset.within_limits_subtract(before_wrap)
-        }
-      },
-    )
+    Ok(match offset.cmp(&before_wrap) {
+      core::cmp::Ordering::Less => self.head.within_limits_add(offset),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+        offset.within_limits_subtract(before_wrap)
+      }
+    })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "free capacity is measured using the const generic Rust array length"
-    )
-  )]
-  fn free(&self) -> Result<usize, Never> {
-    Ok(N.within_limits_subtract(self.len))
+  fn free(&self) -> Result<u64, Never> {
+    let Ok(capacity) = fixed_index(N);
+    Ok(capacity.within_limits_subtract(self.len))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the slot returned by the queue is consumed by the Rust array API"
-    )
-  )]
   fn push_reserved(&mut self, item: T) -> Result<(), Never> {
     let Ok(tail) = self.slot(self.len);
 
-    match self.slots.get_mut(tail) {
+    let Ok(position) = index(tail);
+
+    match self.slots.get_mut(position) {
       Some(slot) => {
         *slot = Some(item);
         self.len = self.len.within_limits_add(1);
@@ -83,13 +58,6 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "free capacity is checked against the Rust array index range"
-    )
-  )]
   fn push(&mut self, item: T) -> Result<(), T> {
     let Ok(free) = self.free();
 
@@ -103,13 +71,6 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the last occupied slot is a Rust array index"
-    )
-  )]
   fn tail_mut(&mut self) -> Result<Option<&mut T>, Never> {
     let last = match self.len.checked_sub(1) {
       Some(offset) => offset,
@@ -117,23 +78,18 @@ impl<T: Copy, const N: usize> Queue<T, N> {
     };
     let Ok(slot) = self.slot(last);
 
-    Ok(self.slots.get_mut(slot).and_then(Option::as_mut))
+    let Ok(position) = index(slot);
+    Ok(self.slots.get_mut(position).and_then(Option::as_mut))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the next queue head is an index in its backing Rust array"
-    )
-  )]
   fn pop(&mut self) -> Result<Option<T>, Never> {
     match self.len {
       0 => return Ok(None),
       _ => {}
     }
 
-    let first = self.slots.get_mut(self.head).and_then(Option::take);
+    let Ok(position) = index(self.head);
+    let first = self.slots.get_mut(position).and_then(Option::take);
     let Ok(next_head) = self.slot(1);
     self.head = next_head;
     self.len = self.len.within_limits_subtract(1);
@@ -173,13 +129,6 @@ impl<S: Copy, E: Copy, const N: usize> Transitions<S, E, N> {
     Ok(&self.state)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the source slice length is compared with the destination array capacity"
-    )
-  )]
   pub fn commit(
     &mut self,
     proposal: Proposal<'_, S, E>,
@@ -190,9 +139,9 @@ impl<S: Copy, E: Copy, const N: usize> Transitions<S, E, N> {
 
     let Ok(free) = self.queue.free();
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(free), &(proposal.effects.len())) {
-      Some(::core::cmp::Ordering::Less) => return Err(Backpressure::Queue),
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+    match free.cmp(&u64::from(cost)) {
+      core::cmp::Ordering::Less => return Err(Backpressure::Queue),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
     }
 
     for effect in proposal.effects {
@@ -210,8 +159,10 @@ impl<S: Copy, E: Copy, const N: usize> Transitions<S, E, N> {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EventId(pub u64);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RoutedEvent {}
+
+pub type EventId = crate::identifiers::Uuid<RoutedEvent>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceId(pub u64);
@@ -407,14 +358,15 @@ pub enum Input {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputEvent {
-  pub id: EventId,
+  #[doc = "Private to this input queue. A routed envelope receives its own UUID."]
+  pub id: Sequence,
   pub input: Input,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Admission {
   Enqueued,
-  Replaced(EventId),
+  Replaced(Sequence),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -500,6 +452,35 @@ mod tests {
   use console_kernel_handles::{Boot, HandleError, Kernel};
 
   #[test]
+  fn a_full_ring_rejects_replacement_and_wraps_in_arrival_order() {
+    let mut queue = Queue::<u8, 3>::EMPTY;
+    assert_eq!(queue.push(1), Ok(()));
+    assert_eq!(queue.push(2), Ok(()));
+    assert_eq!(queue.push(3), Ok(()));
+    assert_eq!(queue.push(4), Err(4));
+    assert_eq!(queue.pop(), Ok(Some(1)));
+    assert_eq!(queue.push(4), Ok(()));
+    let Ok(tail) = queue.tail_mut();
+    assert_eq!(tail.as_deref(), Some(&4));
+
+    for expected in [2, 3, 4] {
+      assert_eq!(queue.pop(), Ok(Some(expected)));
+    }
+
+    assert_eq!(queue.pop(), Ok(None));
+    assert_eq!(queue.tail_mut(), Ok(None));
+    assert_eq!(queue.free(), Ok(3));
+  }
+
+  #[test]
+  fn zero_capacity_never_admits_an_event() {
+    let mut queue = Queue::<u8, 0>::EMPTY;
+    assert_eq!(queue.push(1), Err(1));
+    assert_eq!(queue.pop(), Ok(None));
+    assert_eq!(queue.tail_mut(), Ok(None));
+  }
+
+  #[test]
   fn a_process_payload_cannot_override_its_kernel_sender() -> Result<(), HandleError> {
     let Boot {
       mut kernel,
@@ -508,7 +489,13 @@ mod tests {
       ..
     } = Kernel::boot(crate::HOSTED_MEMORY)?;
     let browser = kernel.create_process(root, root_job)?;
-    let id = EventId(1);
+    let mut ids = crate::identifiers::Registry::<1>::EMPTY;
+    let id = ids
+      .issue(|bytes| {
+        *bytes = [0x5a; 16];
+        Ok::<_, Never>(())
+      })
+      .map_err(|_| HandleError::NoResources)?;
     let Ok(event) = Envelope::from_process(id, browser.id, root);
     let Ok(sender) = event.source();
     let Ok(stamped_id) = event.id();

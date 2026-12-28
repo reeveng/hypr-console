@@ -1,7 +1,7 @@
 //! Choices and geometry shared by the Display tab and its settings command.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputScale};
@@ -70,7 +70,7 @@ pub fn outputs_for_layout<'a>(
   Ok(
     outputs
       .iter()
-      .reject(move |other| other.id == id || other.mirror.is_some()),
+      .reject(move |other| !matches!((other.id == id, &other.mirror), (false, None))),
   )
 }
 
@@ -131,10 +131,13 @@ pub fn placement(
   let overlap = candidates.find(|other| {
     let (x, y) = other.position;
     let Ok((its_width, its_height)) = extent(other);
-    at.0 < x.within_limits_add(its_width)
-      && x < at.0.within_limits_add(wide)
-      && at.1 < y.within_limits_add(its_height)
-      && y < at.1.within_limits_add(tall)
+    [(at.0, wide, x, its_width), (at.1, tall, y, its_height)]
+      .into_iter()
+      .all(|(start, size, other_start, other_size)| {
+        let before_end = start < other_start.within_limits_add(other_size);
+        let after_start = other_start < start.within_limits_add(size);
+        (before_end, after_start) == (true, true)
+      })
   });
   Ok(overlap.map_or(Placement::Available, |_| Placement::Overlapping))
 }
@@ -224,13 +227,12 @@ pub fn pixel_aligned_scale(mode: (i64, i64), wanted: OutputScale) -> Result<Outp
       .reject(|step| !(*step >= 120.0))
       .map(|step| step / 120.0)
       .find(|scale| {
-        ::core::matches!(
-          ::core::primitive::f64::classify((wide_2 / scale).fract()),
-          ::core::num::FpCategory::Zero
-        ) && ::core::matches!(
-          ::core::primitive::f64::classify((tall_2 / scale).fract()),
-          ::core::num::FpCategory::Zero
-        )
+        [wide_2, tall_2].into_iter().all(|length| {
+          matches!(
+            (length / scale).fract().classify(),
+            ::core::num::FpCategory::Zero
+          )
+        })
       }) {
       ::core::option::Option::Some(present) => OutputScale(present),
       ::core::option::Option::None => OutputScale(1.0),

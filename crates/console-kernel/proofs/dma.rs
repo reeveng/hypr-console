@@ -44,7 +44,7 @@ impl Grant {
   }
 
   fn allows(&self, request: GrantId, write: bool) -> bool {
-    self.state == State::Active && self.id == request && (!write || self.write)
+    (&self.state, &self.id) == (&State::Active, &request) && (!write || self.write)
   }
 
   pub(super) fn stop(&mut self) {
@@ -54,13 +54,13 @@ impl Grant {
   }
 
   pub(super) fn drained(&mut self, grant: GrantId) {
-    if self.state == State::Stopped && grant == self.id {
+    if (&self.state, &grant) == (&State::Stopped, &self.id) {
       self.state = State::Drained;
     }
   }
 
   pub(super) fn invalidated(&mut self, grant: GrantId) {
-    if self.state == State::Drained && grant == self.id {
+    if (&self.state, &grant) == (&State::Drained, &self.id) {
       self.state = State::Invalidated;
     }
   }
@@ -91,10 +91,13 @@ fn dma_admission_is_limited_to_the_grant_and_stops_at_revocation() {
   let write = kani::any();
   let wants_write = kani::any();
   let mut grant = Grant::new(id, write);
-  let same_target = id.device == request.device
-    && id.domain == request.domain
-    && id.frame == request.frame
-    && id.epoch == request.epoch;
+  let same_target = (&id.device, &id.domain, &id.frame, &id.epoch)
+    == (
+      &request.device,
+      &request.domain,
+      &request.frame,
+      &request.epoch,
+    );
 
   assert_eq!(
     grant.allows(request, wants_write),
@@ -131,13 +134,13 @@ fn dma_release_needs_matching_drain_and_invalidation_in_order_and_happens_once()
       }
       1 => {
         grant.drained(acknowledgement);
-        if expected == Expected::WaitingForDrain && acknowledgement == id {
+        if (&expected, &acknowledgement) == (&Expected::WaitingForDrain, &id) {
           expected = Expected::WaitingForInvalidation;
         }
       }
       2 => {
         grant.invalidated(acknowledgement);
-        if expected == Expected::WaitingForInvalidation && acknowledgement == id {
+        if (&expected, &acknowledgement) == (&Expected::WaitingForInvalidation, &id) {
           expected = Expected::Releasable;
         }
       }

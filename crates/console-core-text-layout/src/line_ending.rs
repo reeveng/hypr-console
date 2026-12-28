@@ -79,13 +79,15 @@ fn finish_unterminated_line(
   iter: &mut LineIter<'_>,
   start: u32,
 ) -> Result<Option<(Range<u32>, LineEnding)>, console_core_never::Never> {
-  Ok(match ::core::cmp::PartialOrd::partial_cmp(&(start), &(iter.end)) {
-    Some(::core::cmp::Ordering::Less) => {
-      iter.start = iter.end;
-      Some((start..iter.end, LineEnding::None))
-    }
-    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
-  })
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(&(start), &(iter.end)) {
+      Some(::core::cmp::Ordering::Less) => {
+        iter.start = iter.end;
+        Some((start..iter.end, LineEnding::None))
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
+    },
+  )
 }
 
 fn line_at_break(

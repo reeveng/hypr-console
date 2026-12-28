@@ -1,6 +1,6 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::device::DeviceCapabilities;
 use crate::wire::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum EthernetPacket<'a> {

@@ -122,8 +122,7 @@ impl PreviewServices for LocalPreview {
       .stdin(Stdio::null())
       .stdout(Stdio::null());
     let worker = Effect::run(let_go(), &mut command)?;
-    let Ok(()) =
-      console_operating_system::program_runtime::commands::reap_in_background(worker);
+    let Ok(()) = console_operating_system::program_runtime::commands::reap_in_background(worker);
 
     Ok(())
   }
@@ -295,9 +294,7 @@ mod tests {
     drop(mailbox);
 
     let while_playing = Mailbox::lock(&runtime, &mut services)?;
-    while_playing.replace("speakers", &mut services)?;
-    while_playing.replace("headphones", &mut services)?;
-    let busy = while_playing.reserve_player(&mut services)?;
+    let busy = prepare_busy(&mut services, &while_playing)?;
     assert!(busy.is_none());
     let latest = while_playing.take(&mut services)?;
     assert_eq!(latest.as_deref(), Some("headphones"));
@@ -312,5 +309,15 @@ mod tests {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_folder_tree(runtime),
     )
+  }
+
+  #[cfg(test)]
+  fn prepare_busy(
+    services: &mut LocalPreview,
+    while_playing: &Mailbox<'_>,
+  ) -> io::Result<Option<File>> {
+    while_playing.replace("speakers", services)?;
+    while_playing.replace("headphones", services)?;
+    while_playing.reserve_player(services)
   }
 }

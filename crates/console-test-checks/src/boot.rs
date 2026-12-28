@@ -8,8 +8,8 @@
 //! claimed until something restarts it, and a boot that forgot to say it came
 //! up leaves the next one sitting at the menu.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, empty, same};
 use console_test_stages::device::Device;
 

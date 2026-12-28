@@ -1,3 +1,7 @@
+## Languages
+
+Try to maintain an almost exclusive rust codebase, only when it's impossible to do otherwise are other languages allowed.
+
 ## Dependencies
 
 Get explicit approval before introducing a new third-party dependency, directly or transitively.

@@ -1,8 +1,8 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::ModifierIndex;
 use crate::ModifierMask;
 use crate::xkb::interner::Interned;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -189,7 +189,10 @@ impl ModifierTree {
   }
 
   fn eval(&self, f: &impl Fn(ModifierIndex) -> ModifierMask) -> Result<Evaluation, Never> {
-    let steps = self.node_count.within_limits_multiply(3).within_limits_add(1);
+    let steps = self
+      .node_count
+      .within_limits_multiply(3)
+      .within_limits_add(1);
     let walked = (0..steps).try_fold((Vec::new(), Mode::Enter(self)), |(frames, mode), _| {
       let Ok(stepped) = step(frames, mode, f);
       stepped

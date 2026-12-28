@@ -7,8 +7,8 @@
 //! panel is measured against that room rather than against the screen, so it
 //! never has to know that either exists.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::shape;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_fonts::EM;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -72,23 +72,27 @@ pub fn ceiling(room: Room) -> Result<i32, Never> {
   let Ok(wanted) = shape::tall_part_of(room.monitor);
 
   Ok(match room.granted {
-    granted @ 2.. => wanted.min(granted.within_limits_subtract(2i32.within_limits_multiply(BREATH))),
+    granted @ 2.. => {
+      wanted.min(granted.within_limits_subtract(2i32.within_limits_multiply(BREATH)))
+    }
     ..=1 => wanted,
   })
 }
 
 pub fn tall_enough(tall: Tall) -> Result<i32, Never> {
   Ok(
-    tall
-      .frame
-      .within_limits_add(tall.row.max(tall.ceiling.within_limits_subtract(tall.frame))),
+    tall.frame.within_limits_add(
+      tall
+        .row
+        .max(tall.ceiling.within_limits_subtract(tall.frame)),
+    ),
   )
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::TabBar;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
   #[test]
   fn a_picture_on_the_ordinary_card_is_what_it_was_measured_at() {
@@ -116,7 +120,9 @@ mod tests {
 
     assert_eq!(
       open.within_limits_subtract(shut),
-      600_i32.within_limits_subtract(461).within_limits_add(super::STRIP)
+      600_i32
+        .within_limits_subtract(461)
+        .within_limits_add(super::STRIP)
     );
   }
 

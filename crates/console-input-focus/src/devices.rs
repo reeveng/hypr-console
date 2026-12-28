@@ -216,8 +216,7 @@ impl Claim {
     let mut lost: Vec<String> = Vec::new();
 
     for taken in &mut self.held {
-      match console_operating_system::Effect::run(Device::read_events(), &mut taken.device)
-      {
+      match console_operating_system::Effect::run(Device::read_events(), &mut taken.device) {
         Ok(arrived) => heard
           .events
           .extend(arrived.into_iter().map(|event| (taken.which, event))),
@@ -232,7 +231,9 @@ impl Claim {
     }
 
     let gone: BTreeSet<&str> = lost.iter().map(String::as_str).collect();
-    self.held.retain(|taken| !gone.contains(taken.path.as_str()));
+    self
+      .held
+      .retain(|taken| !gone.contains(taken.path.as_str()));
 
     Ok(heard)
   }

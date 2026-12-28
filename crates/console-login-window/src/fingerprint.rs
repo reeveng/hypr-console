@@ -1,7 +1,7 @@
 //! Optional fingerprint checks run in a child process so the pattern stays usable.
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
@@ -98,7 +98,8 @@ impl AsFd for Worker {
 impl Worker {
   pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
     let child = console_operating_system::Effect::run(alongside(), command)?;
-    let process = console_operating_system::program_lifetime::LocalSignals::run(child.exit_descriptor())?;
+    let process =
+      console_operating_system::program_lifetime::LocalSignals::run(child.exit_descriptor())?;
 
     Ok(Self { child, process })
   }
@@ -226,6 +227,10 @@ impl Verifier {
       other @ (Some(Work::Release(_) | Work::Report(_)) | None) => other,
     };
 
+    self.advance_with_with_effect(effect)
+  }
+
+  fn advance_with_with_effect(&mut self, effect: Option<Work>) -> Result<Option<Event>, Never> {
     match effect {
       Some(Work::Release(event)) => {
         self.worker = None;
@@ -347,7 +352,14 @@ pub(crate) fn session_account(login_name: Option<&str>) -> Result<Option<&str>, 
     }
   };
 
-  Ok((person.user == { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user }).then_some(name))
+  Ok(
+    (person.user == {
+      let Ok(user) =
+        console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+      user
+    })
+    .then_some(name),
+  )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -431,7 +443,8 @@ fn discover<Context, Timer: Clock>(
       None => return Ok(Enrollment::Interrupted),
     };
     let Ok(backoff) = Schedule::exponential(Duration::from_millis(250), Duration::from_secs(1));
-    let Ok(schedule) = backoff.up_to(DISCOVERY_BUDGET.within_limits_subtract(Duration::from_secs(1)));
+    let Ok(schedule) =
+      backoff.up_to(DISCOVERY_BUDGET.within_limits_subtract(Duration::from_secs(1)));
     let Ok(found) = console_waiting::until_some_handed(
       schedule,
       &mut (context, access),

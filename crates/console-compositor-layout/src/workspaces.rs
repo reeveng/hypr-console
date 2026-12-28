@@ -2,7 +2,6 @@
 //! Window IDs and the output rectangle are supplied by the compositor.
 //! Moving a visible workspace to another output exchanges the two views.
 
-use console_core_iteration::reject::*;
 use crate::workspace::Beside;
 use crate::{BranchChange, LayoutError, Tile, Workspace};
 use alloc::{
@@ -12,6 +11,7 @@ use alloc::{
 use console_compositor_core::WindowMode;
 use console_compositor_core::output::OutputId;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::cmp::Ordering;
 
@@ -219,17 +219,7 @@ impl Group {
 
   fn set_placement(&mut self, window: u64, placement: WindowPlacement) -> Result<(), Never> {
     match placement {
-      WindowPlacement::Tiled => {
-        let floating = self
-          .floating
-          .extract_if(.., |entry| entry.window == window)
-          .next();
-
-        match floating {
-          Some(entry) => self.insert(entry.window, WindowPlacement::Tiled),
-          None => Ok(()),
-        }
-      }
+      WindowPlacement::Tiled => self.set_tiled(window),
       WindowPlacement::Floating(area) => {
         match self
           .floating
@@ -249,6 +239,18 @@ impl Group {
 
         Ok(())
       }
+    }
+  }
+
+  fn set_tiled(&mut self, window: u64) -> Result<(), Never> {
+    let floating = self
+      .floating
+      .extract_if(.., |entry| entry.window == window)
+      .next();
+
+    match floating {
+      Some(entry) => self.insert(entry.window, WindowPlacement::Tiled),
+      None => Ok(()),
     }
   }
 
@@ -287,26 +289,25 @@ impl Group {
       }
     };
 
-    let stacking = match self.floating.last() {
+    self.raise_floating(window)
+  }
+
+  fn raise_floating(&mut self, window: u64) -> Result<(), Never> {
+    let order = match self.floating.last() {
       Some(top) => top.window.cmp(&window),
       None => return Ok(()),
     };
 
-    match stacking {
-      Ordering::Equal => {}
-      Ordering::Less | Ordering::Greater => {
-        let floating = self
-          .floating
-          .extract_if(.., |entry| entry.window == window)
-          .next();
-
-        match floating {
-          Some(entry) => self.floating.push(entry),
-          None => {}
-        }
-      }
+    match order {
+      Ordering::Equal => return Ok(()),
+      Ordering::Less | Ordering::Greater => {}
     }
 
+    let entry = self
+      .floating
+      .extract_if(.., |entry| entry.window == window)
+      .next();
+    self.floating.extend(entry);
     Ok(())
   }
 
@@ -402,7 +403,7 @@ impl Workspaces {
     let others = self.other_outputs.iter().map(|(&id, view)| (id, view));
 
     Ok(current.chain(others).find_map(|(id, view)| {
-      (view.active == *workspace || view.special.as_ref() == Some(workspace)).then_some(id)
+      ([Some(&view.active), view.special.as_ref()].contains(&Some(workspace))).then_some(id)
     }))
   }
 
@@ -429,6 +430,14 @@ impl Workspaces {
     };
     let _saved = self.disconnected.remove(&id);
 
+    self.attach_output_with_view(id, view)
+  }
+
+  fn attach_output_with_view(
+    &mut self,
+    id: OutputId,
+    view: OutputView,
+  ) -> Result<(), AttachError> {
     match self.selection {
       OutputSelection::Connected(_) => {
         let _previous = self.other_outputs.insert(id, view);
@@ -480,12 +489,24 @@ impl Workspaces {
       owner.is_some()
     });
 
+    self.connect_output_with_restore(id, restore)
+  }
+
+  fn connect_output_with_restore(
+    &mut self,
+    id: OutputId,
+    restore: Option<OutputView>,
+  ) -> Result<(), AttachError> {
     match restore {
       Some(mut view) => {
         let Ok(_group) = open_group(&mut self.groups, view.active.clone());
         view.special = view.special.reject(|workspace| {
           let Ok(owner) = self.workspace_output(workspace);
-          owner.is_some() || !self.groups.contains_key(workspace)
+
+          match owner {
+            Some(_output) => true,
+            None => !self.groups.contains_key(workspace),
+          }
         });
         let _stored = self.other_outputs.insert(id, view);
         return Ok(());
@@ -622,19 +643,7 @@ impl Workspaces {
   pub fn request(&mut self, request: Request) -> Result<Effect, Rejected> {
     match request {
       Request::ToOutput { workspace, output } => self.move_to_output(workspace, output),
-      Request::ToRoot(window) => {
-        let workspace = self
-          .membership
-          .get(&window)
-          .ok_or(Rejected::UnknownWindow)?;
-        let group = self
-          .groups
-          .get_mut(workspace)
-          .ok_or(Rejected::UnknownWindow)?;
-        let Ok(()) = group.set_placement(window, WindowPlacement::Tiled);
-        let Ok(()) = group.tree.raise_to_root(window);
-        Ok(Effect::Arrange)
-      }
+      Request::ToRoot(window) => self.request_for_to_root(window),
       Request::Beside {
         window,
         anchor,
@@ -654,12 +663,7 @@ impl Workspaces {
         let Ok(floating) = self.floating(anchor);
         let placement = floating.map_or(WindowPlacement::Tiled, WindowPlacement::Floating);
 
-        match placement {
-          WindowPlacement::Floating(_) => return Err(Rejected::FloatingWindow),
-          WindowPlacement::Tiled => {}
-        }
-
-        let _moved = self.move_window(window, workspace.clone(), Visit::Stay)?;
+        self.request_for_beside(window, &workspace, placement)?;
         let group = self
           .groups
           .get_mut(&workspace)
@@ -676,51 +680,13 @@ impl Workspaces {
         })
       }
       Request::SelectOutput(id) => self.select_output(id),
-      Request::Add { window, mode } => {
-        let Ok(current) = self.foreground();
-        let workspace = current.clone();
-        let entry = match self.membership.entry(window) {
-          Entry::Occupied(_existing) => return Ok(Effect::Unchanged),
-          Entry::Vacant(entry) => entry,
-        };
-        let Ok(group) = open_group(&mut self.groups, workspace.clone());
-        let Ok(()) = group.insert(window, WindowPlacement::Tiled);
-        let _inserted = entry.insert(workspace);
-
-        match mode {
-          WindowMode::Fullscreen => group.fullscreen = Some(window),
-          WindowMode::Tiled => {}
-        };
-
-        Ok(Effect::Arrange)
-      }
-      Request::Remove { window } => {
-        let workspace = match self.membership.remove(&window) {
-          Some(workspace) => workspace,
-          None => return Ok(Effect::Unchanged),
-        };
-
-        match self.groups.get_mut(&workspace) {
-          Some(group) => {
-            let Ok(_mode) = group.remove(window);
-          }
-          None => {}
-        };
-
-        let Ok(()) = self.prune(&workspace);
-        Ok(Effect::Arrange)
-      }
+      Request::Add { window, mode } => self.request_for_add(window, mode),
+      Request::Remove { window } => self.request_for_remove(window),
       Request::Switch { workspace } => {
         let Ok(effect) = self.show(workspace);
         Ok(effect)
       }
-      Request::Previous => match self.current.previous.clone() {
-        Some(workspace) => {
-          let Ok(effect) = self.switch(workspace);
-          Ok(effect)
-        }
-        None => Ok(Effect::Unchanged),
-      },
+      Request::Previous => self.request_effect(),
       Request::ToggleSpecial(special) => {
         let Ok(effect) = self.toggle_special(special);
         Ok(effect)
@@ -733,20 +699,103 @@ impl Workspaces {
       Request::Focus { window, visit } => self.focus_window(window, visit),
       Request::SetMode { window, mode } => self.set_mode(window, mode),
       Request::SetPlacement { window, placement } => {
-        let workspace = self
-          .membership
-          .get(&window)
-          .ok_or(Rejected::UnknownWindow)?;
-        let group = self
-          .groups
-          .get_mut(workspace)
-          .ok_or(Rejected::UnknownWindow)?;
-        let Ok(()) = group.set_placement(window, placement);
-
-        Ok(Effect::Arrange)
+        self.request_for_set_placement(window, placement)
       }
       Request::Swap { first, second } => self.swap([first, second]),
     }
+  }
+
+  fn request_effect(&mut self) -> Result<Effect, Rejected> {
+    match self.current.previous.clone() {
+      Some(workspace) => {
+        let Ok(effect) = self.switch(workspace);
+        Ok(effect)
+      }
+      None => Ok(Effect::Unchanged),
+    }
+  }
+
+  fn request_for_to_root(&mut self, window: u64) -> Result<Effect, Rejected> {
+    let workspace = self
+      .membership
+      .get(&window)
+      .ok_or(Rejected::UnknownWindow)?;
+    let group = self
+      .groups
+      .get_mut(workspace)
+      .ok_or(Rejected::UnknownWindow)?;
+    let Ok(()) = group.set_placement(window, WindowPlacement::Tiled);
+    let Ok(()) = group.tree.raise_to_root(window);
+    Ok(Effect::Arrange)
+  }
+
+  fn request_for_beside(
+    &mut self,
+    window: u64,
+    workspace: &WorkspaceId,
+    placement: WindowPlacement,
+  ) -> Result<(), Rejected> {
+    match placement {
+      WindowPlacement::Floating(_) => return Err(Rejected::FloatingWindow),
+      WindowPlacement::Tiled => {}
+    }
+
+    let _moved = self.move_window(window, workspace.clone(), Visit::Stay)?;
+    Ok(())
+  }
+
+  fn request_for_add(&mut self, window: u64, mode: WindowMode) -> Result<Effect, Rejected> {
+    let Ok(current) = self.foreground();
+    let workspace = current.clone();
+    let entry = match self.membership.entry(window) {
+      Entry::Occupied(_existing) => return Ok(Effect::Unchanged),
+      Entry::Vacant(entry) => entry,
+    };
+    let Ok(group) = open_group(&mut self.groups, workspace.clone());
+    let Ok(()) = group.insert(window, WindowPlacement::Tiled);
+    let _inserted = entry.insert(workspace);
+
+    match mode {
+      WindowMode::Fullscreen => group.fullscreen = Some(window),
+      WindowMode::Tiled => {}
+    };
+
+    Ok(Effect::Arrange)
+  }
+
+  fn request_for_remove(&mut self, window: u64) -> Result<Effect, Rejected> {
+    let workspace = match self.membership.remove(&window) {
+      Some(workspace) => workspace,
+      None => return Ok(Effect::Unchanged),
+    };
+
+    match self.groups.get_mut(&workspace) {
+      Some(group) => {
+        let Ok(_mode) = group.remove(window);
+      }
+      None => {}
+    };
+
+    let Ok(()) = self.prune(&workspace);
+    Ok(Effect::Arrange)
+  }
+
+  fn request_for_set_placement(
+    &mut self,
+    window: u64,
+    placement: WindowPlacement,
+  ) -> Result<Effect, Rejected> {
+    let workspace = self
+      .membership
+      .get(&window)
+      .ok_or(Rejected::UnknownWindow)?;
+    let group = self
+      .groups
+      .get_mut(workspace)
+      .ok_or(Rejected::UnknownWindow)?;
+    let Ok(()) = group.set_placement(window, placement);
+
+    Ok(Effect::Arrange)
   }
 
   fn set_mode(&mut self, window: u64, mode: WindowMode) -> Result<Effect, Rejected> {
@@ -763,6 +812,15 @@ impl Workspaces {
       WindowMode::Tiled => group.fullscreen.reject(|id| *id == window),
     };
 
+    Self::set_group(window, mode, group, next)
+  }
+
+  fn set_group(
+    window: u64,
+    mode: WindowMode,
+    group: &mut Group,
+    next: Option<u64>,
+  ) -> Result<Effect, Rejected> {
     match group.fullscreen.cmp(&next) {
       Ordering::Equal => return Ok(Effect::Unchanged),
       Ordering::Less | Ordering::Greater => group.fullscreen = next,
@@ -779,6 +837,18 @@ impl Workspaces {
   }
 
   fn swap(&mut self, windows: [u64; 2]) -> Result<Effect, Rejected> {
+    let workspace_id = self.swap_workspace_id(windows)?;
+
+    let group = self
+      .groups
+      .get_mut(&workspace_id)
+      .ok_or(Rejected::UnknownWindow)?;
+    let Ok(()) = group.tree.swap(windows);
+
+    Ok(Effect::Arrange)
+  }
+
+  fn swap_workspace_id(&mut self, windows: [u64; 2]) -> Result<WorkspaceId, Rejected> {
     let Ok(foreground) = self.foreground();
     let workspace_id = foreground.clone();
 
@@ -798,13 +868,7 @@ impl Workspaces {
       }
     }
 
-    let group = self
-      .groups
-      .get_mut(&workspace_id)
-      .ok_or(Rejected::UnknownWindow)?;
-    let Ok(()) = group.tree.swap(windows);
-
-    Ok(Effect::Arrange)
+    Ok(workspace_id)
   }
 
   fn show(&mut self, workspace: WorkspaceId) -> Result<Effect, Never> {
@@ -875,23 +939,25 @@ impl Workspaces {
   fn activate(&mut self, workspace: WorkspaceId) -> Result<Effect, Never> {
     match workspace {
       WorkspaceId::Special(_) => self.show_special(workspace),
-      WorkspaceId::Number(_) | WorkspaceId::Named(_) => {
-        let Ok(selected) = self.select_for(&workspace);
-        let overlay = self.current.special.take();
-        let Ok(effect) = self.switch(workspace);
-        Ok(match overlay {
-          Some(special) => {
-            let Ok(()) = self.prune(&special);
-
-            Effect::Visibility { moved: None }
-          }
-          None => match effect {
-            Effect::Unchanged => selected,
-            changed @ (Effect::Focus | Effect::Arrange | Effect::Visibility { .. }) => changed,
-          },
-        })
-      }
+      WorkspaceId::Number(_) | WorkspaceId::Named(_) => self.activate_select_for(workspace),
     }
+  }
+
+  fn activate_select_for(&mut self, workspace: WorkspaceId) -> Result<Effect, Never> {
+    let Ok(selected) = self.select_for(&workspace);
+    let overlay = self.current.special.take();
+    let Ok(effect) = self.switch(workspace);
+    Ok(match overlay {
+      Some(special) => {
+        let Ok(()) = self.prune(&special);
+
+        Effect::Visibility { moved: None }
+      }
+      None => match effect {
+        Effect::Unchanged => selected,
+        changed @ (Effect::Focus | Effect::Arrange | Effect::Visibility { .. }) => changed,
+      },
+    })
   }
 
   fn prune(&mut self, workspace: &WorkspaceId) -> Result<(), Never> {
@@ -941,6 +1007,17 @@ impl Workspaces {
       .groups
       .get_mut(&workspace)
       .ok_or(Rejected::UnknownWindow)?;
+    let coverage = Self::focus_window_coverage(window, visit, group)?;
+
+    let Ok(()) = group.remember(window);
+    self.focus_window_with_coverage(visit, workspace, coverage)
+  }
+
+  fn focus_window_coverage(
+    window: u64,
+    visit: Visit,
+    group: &mut Group,
+  ) -> Result<Coverage, Rejected> {
     let Ok(coverage) = group.coverage(window);
 
     match (coverage, visit) {
@@ -949,7 +1026,15 @@ impl Workspaces {
       (Coverage::Visible, _) => {}
     };
 
-    let Ok(()) = group.remember(window);
+    Ok(coverage)
+  }
+
+  fn focus_window_with_coverage(
+    &mut self,
+    visit: Visit,
+    workspace: WorkspaceId,
+    coverage: Coverage,
+  ) -> Result<Effect, Rejected> {
     let Ok(switched) = match visit {
       Visit::Stay => self.select_for(&workspace),
       Visit::Switch => self.activate(workspace),
@@ -973,10 +1058,7 @@ impl Workspaces {
 
     match source.cmp(&workspace) {
       Ordering::Equal => {
-        return match visit {
-          Visit::Stay => Ok(Effect::Unchanged),
-          Visit::Switch => self.focus_window(window, visit),
-        };
+        return self.move_window_unchanged(window, visit);
       }
       Ordering::Less | Ordering::Greater => {}
     };
@@ -990,6 +1072,26 @@ impl Workspaces {
     let Ok(()) = destination.insert(window, placement);
     let _previous = self.membership.insert(window, workspace.clone());
 
+    let Ok(()) = Self::move_window_for_visit(window, visit, mode, destination);
+
+    let Ok(()) = self.prune(&source);
+
+    self.move_window_visit(window, workspace, visit)
+  }
+
+  fn move_window_unchanged(&mut self, window: u64, visit: Visit) -> Result<Effect, Rejected> {
+    match visit {
+      Visit::Stay => Ok(Effect::Unchanged),
+      Visit::Switch => self.focus_window(window, visit),
+    }
+  }
+
+  fn move_window_for_visit(
+    window: u64,
+    visit: Visit,
+    mode: WindowMode,
+    destination: &mut Group,
+  ) -> Result<(), Never> {
     match (mode, visit) {
       (WindowMode::Fullscreen, _) => {
         destination.fullscreen = Some(window);
@@ -1002,8 +1104,15 @@ impl Workspaces {
       (WindowMode::Tiled, Visit::Stay) => {}
     };
 
-    let Ok(()) = self.prune(&source);
+    Ok(())
+  }
 
+  fn move_window_visit(
+    &mut self,
+    window: u64,
+    workspace: WorkspaceId,
+    visit: Visit,
+  ) -> Result<Effect, Rejected> {
     match visit {
       Visit::Switch => {
         let Ok(_switched) = self.activate(workspace);
@@ -1106,6 +1215,13 @@ impl Workspaces {
       }
     }
 
+    self.move_to_output_visibility(previous)
+  }
+
+  fn move_to_output_visibility(
+    &mut self,
+    previous: Option<OutputId>,
+  ) -> Result<Effect, Rejected> {
     match previous {
       Some(id) => {
         let _restored = self.select_output(id)?;
@@ -1136,6 +1252,14 @@ impl Workspaces {
     let previous = core::mem::replace(&mut self.current, next);
     self.selection = OutputSelection::Connected(id);
 
+    self.change_visibility(selected, previous)
+  }
+
+  fn change_visibility(
+    &mut self,
+    selected: Option<OutputId>,
+    previous: OutputView,
+  ) -> Result<Option<Effect>, Never> {
     match selected {
       Some(previous_output) => {
         let _old = self.other_outputs.insert(previous_output, previous);
@@ -1253,12 +1377,7 @@ pub fn neighbor(
     ),
   };
   let from = center(origin.area);
-  let basis = match direction {
-    Direction::Left => (origin.area.origin.x, origin.area.origin.y, end.y),
-    Direction::Right => (end.x, origin.area.origin.y, end.y),
-    Direction::Up => (origin.area.origin.y, origin.area.origin.x, end.x),
-    Direction::Down => (end.y, origin.area.origin.x, end.x),
-  };
+  let Ok(basis) = neighbor_basis(origin, direction, end);
   let rank = |tile: Tile| {
     match tile.window.cmp(&origin.window) {
       Ordering::Equal => return None,
@@ -1313,6 +1432,19 @@ pub fn neighbor(
   });
 
   Ok(candidate.map(|(window, _, _, _)| window))
+}
+
+fn neighbor_basis(
+  origin: Tile,
+  direction: Direction,
+  end: Point<f64>,
+) -> Result<(f64, f64, f64), Never> {
+  Ok(match direction {
+    Direction::Left => (origin.area.origin.x, origin.area.origin.y, end.y),
+    Direction::Right => (end.x, origin.area.origin.y, end.y),
+    Direction::Up => (origin.area.origin.y, origin.area.origin.x, end.x),
+    Direction::Down => (end.y, origin.area.origin.x, end.x),
+  })
 }
 
 #[cfg(any(test, kani))]

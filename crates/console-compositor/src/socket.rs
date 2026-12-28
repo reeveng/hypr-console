@@ -85,9 +85,12 @@ struct InstanceName(String);
 
 impl InstanceName {
   fn new(signature: String) -> Result<Self, Unplaced> {
-    (!matches!(signature.as_str(), "" | "." | "..") && !signature.contains(['/', '\0']))
-      .then_some(Self(signature))
-      .ok_or(Unplaced::Compositorless)
+    (match signature.as_str() {
+      "" | "." | ".." => false,
+      _ => !signature.contains(['/', '\0']),
+    })
+    .then_some(Self(signature))
+    .ok_or(Unplaced::Compositorless)
   }
 }
 
@@ -130,6 +133,14 @@ pub trait Connection {
   fn native_control(&mut self) -> Result<Option<PathBuf>, console_core_never::Never> {
     Ok(None)
   }
+
+  #[doc = "Only providers that expose a native endpoint can accept a guarded stop."]
+  fn stop_when_unlocked(
+    &mut self,
+    _at: &Path,
+  ) -> Result<crate::native::GuardedStop, crate::native::Error> {
+    Err(crate::native::Error::Unsupported)
+  }
 }
 
 pub struct LocalCompositor(LocalPlaces);
@@ -168,6 +179,13 @@ impl Connection for LocalCompositor {
     let Ok(configured) = self.0.variable(crate::native::CONTROL_ENV);
 
     Ok(configured.map(PathBuf::from))
+  }
+
+  fn stop_when_unlocked(
+    &mut self,
+    at: &Path,
+  ) -> Result<crate::native::GuardedStop, crate::native::Error> {
+    crate::native::LocalDatagrams::run(crate::native::stop_when_unlocked(at))
   }
 }
 
@@ -249,9 +267,9 @@ fn exchange(at: &Path, line: &str) -> Result<Vec<u8>, SocketError> {
   let stream = connect(at)
     .run(&mut LocalSocket)
     .map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;
-  let mut timed = console_operating_system::unix_stream::SystemMonotonicClock::run(
-    Within::new(&stream, PATIENCE),
-  )
+  let mut timed = console_operating_system::unix_stream::SystemMonotonicClock::run(Within::new(
+    &stream, PATIENCE,
+  ))
   .map_err(|fault| SocketError::Unreachable(at.to_path_buf(), fault))?;
 
   timed
@@ -284,5 +302,62 @@ mod tests {
     );
 
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod logout_tests {
+  use super::*;
+  use crate::DispatchResult;
+  use crate::native::{Error, GuardedStop};
+  use console_core_never::Never;
+
+  struct Host {
+    places: LocalPlaces,
+    stops: Vec<PathBuf>,
+    response: GuardedStop,
+  }
+
+  impl Connection for Host {
+    type Places = LocalPlaces;
+
+    fn locations(&mut self) -> &mut LocalPlaces {
+      &mut self.places
+    }
+
+    fn exchange(&mut self, _: &Path, _: &str) -> Result<Vec<u8>, SocketError> {
+      Err(SocketError::Unplaced(Unplaced::UsesConsoleControl))
+    }
+
+    fn native_control(&mut self) -> Result<Option<PathBuf>, Never> {
+      Ok(Some(PathBuf::from("test-control")))
+    }
+
+    fn stop_when_unlocked(&mut self, at: &Path) -> Result<GuardedStop, Error> {
+      self.stops.push(at.to_owned());
+      Ok(self.response)
+    }
+  }
+
+  #[test]
+  fn logout_uses_the_supplied_control_connection_once() {
+    let refused = DispatchResult::Failure("unlock before logging out".to_owned());
+
+    for (response, expected) in [
+      (GuardedStop::RefusedWhileSecuring, &refused),
+      (GuardedStop::RefusedWhileLocked, &refused),
+      (GuardedStop::Accepted, &DispatchResult::Success),
+    ] {
+      let mut host = Host {
+        places: LocalPlaces,
+        stops: Vec::new(),
+        response,
+      };
+      let request = crate::exit();
+      assert!(host.stops.is_empty());
+      let Ok(actual) = request.run(&mut host);
+      assert_eq!(&actual, expected);
+      assert_eq!(host.stops, [PathBuf::from("test-control")]);
+    }
   }
 }

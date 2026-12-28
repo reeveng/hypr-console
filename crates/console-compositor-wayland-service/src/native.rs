@@ -1,22 +1,22 @@
 //! Direct framebuffer and evdev dispatch for the Linux host.
 
-use console_core_arithmetic::WithinLimitsDivide;
-use console_core_time::DurationArithmetic;
 use crate::control::Command;
 use crate::desktop::{Desktop, OutputMode, Paint};
 use crate::input::{Capabilities, EventNode, PhysicalSeat, TouchSupport};
 use crate::presentation::{FrameLayout, paint_scanout};
+use console_core_arithmetic::WithinLimitsDivide;
 use console_core_computer_concepts::Equality;
 use console_core_effect::Clock;
 use console_core_never::Never;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system::descriptor_wait::{self, Polling, Readiness};
 use console_operating_system::display::{Framebuffer, Terminal, TerminalActivity};
 use console_operating_system::input::{Device, Service, hotplug};
-use console_operating_system::{Effect, run_shared};
 use console_operating_system::wayland::server::backend::ObjectId;
 use console_operating_system::wayland::server::protocol::wl_seat;
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system::{Effect, run_shared};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::io;
@@ -55,13 +55,9 @@ impl Native {
     let Ok(watch) = Inputs::watch();
     let mut input = watch.run(devices)?;
     input.open_direct(devices)?;
-    let display = Framebuffer::open(path)?;
-    let Ok(mode) = display.mode();
-    let rate = match mode.refresh_millihertz {
-      0 => 60_000,
-      refresh => refresh.clamp(1_000, 1_000_000),
-    };
-    let period = Duration::from_nanos(1_000_000_000_000_u64.within_limits_divide(u64::from(rate)));
+    let (display, rate) = Self::open_display(path)?;
+    let period =
+      Duration::from_nanos(1_000_000_000_000_u64.within_limits_divide(u64::from(rate)));
     Ok(Self {
       display,
       terminal,
@@ -72,6 +68,16 @@ impl Native {
       blank_frame: None,
       rotated: Vec::new(),
     })
+  }
+
+  fn open_display(path: &Path) -> io::Result<(Framebuffer, u32)> {
+    let display = Framebuffer::open(path)?;
+    let Ok(mode) = display.mode();
+    let rate = match mode.refresh_millihertz {
+      0 => 60_000,
+      refresh => refresh.clamp(1_000, 1_000_000),
+    };
+    Ok((display, rate))
   }
 
   #[must_use]
@@ -195,12 +201,7 @@ impl Native {
       PollEvent::Idle => {}
     }
 
-    match PollEvent::from(stdin & Conditions::READABLE == Conditions::READABLE) {
-      PollEvent::Ready => {
-        self.terminal.discard_input()?;
-      }
-      PollEvent::Idle => {}
-    }
+    self.wait_stdin(stdin)?;
 
     let Ok(now) = clock.elapsed();
     let Ok(()) = self.input.dispatch(input, now, desktop);
@@ -216,12 +217,29 @@ impl Native {
     Ok(Command::Continue)
   }
 
+  fn wait_stdin(&mut self, stdin: Conditions) -> io::Result<()> {
+    match PollEvent::from(stdin & Conditions::READABLE == Conditions::READABLE) {
+      PollEvent::Ready => {
+        self.terminal.discard_input()?;
+      }
+      PollEvent::Idle => {}
+    }
+
+    Ok(())
+  }
+
   fn ready(
     &self,
     sources: &[BorrowedFd<'_>],
     timeout: Option<Duration>,
     polling: &mut impl Polling,
-  ) -> io::Result<(Conditions, Conditions, Conditions, Conditions, Vec<Conditions>)> {
+  ) -> io::Result<(
+    Conditions,
+    Conditions,
+    Conditions,
+    Conditions,
+    Vec<Conditions>,
+  )> {
     let Ok(terminal_input) = self.terminal.input();
     let mut watched = vec![
       WatchSource::from((self.terminal.as_fd(), Conditions::PRIORITY)),
@@ -342,10 +360,7 @@ impl Inputs {
       }
 
       let id = self.device_id()?;
-      let opened = match session.open_input(&path) {
-        Ok((device, grant)) => EventNode::from_session(device, grant, id),
-        Err(fault) => Err(fault),
-      };
+      let Ok(opened) = Self::open_path(session, &path, id);
 
       match opened {
         Ok(Some(node)) => {
@@ -361,6 +376,18 @@ impl Inputs {
     }
 
     Ok(())
+  }
+
+  #[cfg(feature = "kms")]
+  fn open_path(
+    session: &console_operating_system::kms::Session,
+    path: &PathBuf,
+    id: u64,
+  ) -> Result<Result<Option<EventNode>, std::io::Error>, Never> {
+    Ok(match session.open_input(path) {
+      Ok((device, grant)) => EventNode::from_session(device, grant, id),
+      Err(fault) => Err(fault),
+    })
   }
 
   #[cfg(feature = "kms")]
@@ -492,6 +519,13 @@ impl Inputs {
       let _recorded = retired.insert(path.to_path_buf());
     }
 
+    self.dispatch_retired(&retired)
+  }
+
+  fn dispatch_retired(
+    &mut self,
+    retired: &HashSet<PathBuf>,
+  ) -> Result<(), console_core_never::Never> {
     match Equality::from(retired.is_empty()) {
       Equality::Equal => {}
       Equality::Unequal => {

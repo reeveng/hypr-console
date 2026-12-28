@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 use core::fmt;
 
@@ -102,8 +102,15 @@ impl LayoutRun<'_> {
         let Ok(length) = console_core_number_conversion::fitted::<_, u32>(grapheme.len());
         let span_start = glyph.start.within_limits_add(offset);
         let span_end = span_start.within_limits_add(length);
-        let included = (cursor_start.line != self.line_i || span_end > cursor_start.index)
-          && (cursor_end.line != self.line_i || span_start < cursor_end.index);
+        let included = !matches!(
+          (
+            cursor_start.line == self.line_i,
+            span_end <= cursor_start.index,
+            cursor_end.line == self.line_i,
+            span_start >= cursor_end.index
+          ),
+          (true, true, ..) | (_, _, true, true)
+        );
 
         match (included, selected.take()) {
           (true, Some((left, right))) => {
@@ -135,8 +142,9 @@ impl LayoutRun<'_> {
       };
       let x = self
         .glyphs
-        .get(match console_core_number_conversion::index(glyph_idx) {
-          Ok(position) => position,
+        .get({
+          let Ok(position) = console_core_number_conversion::index(glyph_idx);
+          position
         })
         .map_or_else(
           || {
@@ -175,7 +183,7 @@ impl LayoutRun<'_> {
 
       match (
         cursor.index == glyph.start,
-        glyph.start < cursor.index && cursor.index < glyph.end,
+        (glyph.start..glyph.end).contains(&cursor.index),
       ) {
         (true, _) => return Ok(Some((glyph_i, 0.0))),
         (false, true) => {
@@ -218,8 +226,10 @@ impl LayoutRun<'_> {
     for (position, _) in graphemes {
       let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(position);
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(glyph.start.within_limits_add(offset)), &(cursor))
-      {
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &(glyph.start.within_limits_add(offset)),
+        &(cursor),
+      ) {
         Some(::core::cmp::Ordering::Less) => before = before.within_limits_add(1),
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
@@ -244,13 +254,22 @@ impl LayoutRun<'_> {
     let hit = self
       .glyphs
       .iter()
-      .find(|glyph| x >= glyph.x && x <= glyph.x + glyph.w);
+      .find(|glyph| (glyph.x..=glyph.x + glyph.w).contains(&x));
 
     match hit {
       Some(glyph) => return self.hit_glyph(glyph, crate::HorizontalPosition(x)),
       None => {}
     }
 
+    let Ok(cursor) = self.hit_x_cursor(first);
+
+    Ok(Some(cursor))
+  }
+
+  fn hit_x_cursor(
+    &self,
+    first: Option<&LayoutGlyph>,
+  ) -> Result<Cursor, console_core_never::Never> {
     let (position, affinity) = match first {
       Some(glyph) => (glyph.start, Affinity::After),
       None => {
@@ -258,9 +277,7 @@ impl LayoutRun<'_> {
         (end.map_or(0, |position| position), Affinity::Before)
       }
     };
-    let Ok(cursor) = Cursor::new_with_affinity(self.line_i, crate::ByteIndex(position), affinity);
-
-    Ok(Some(cursor))
+    Cursor::new_with_affinity(self.line_i, crate::ByteIndex(position), affinity)
   }
 
   fn hit_glyph(
@@ -289,10 +306,14 @@ impl LayoutRun<'_> {
           let Ok(edge) = cluster_edge(direction, x.partial_cmp(&(left + width / 2.0)));
           let (index, affinity) = match edge {
             crate::BoundarySide::After => (
-              glyph.start.within_limits_add(offset.within_limits_add(length)),
+              glyph
+                .start
+                .within_limits_add(offset.within_limits_add(length)),
               Affinity::Before,
             ),
-            crate::BoundarySide::Before => (glyph.start.within_limits_add(offset), Affinity::After),
+            crate::BoundarySide::Before => {
+              (glyph.start.within_limits_add(offset), Affinity::After)
+            }
           };
           let Ok(cursor) =
             Cursor::new_with_affinity(self.line_i, crate::ByteIndex(index), affinity);
@@ -303,6 +324,17 @@ impl LayoutRun<'_> {
     }
 
     let Ok(edge) = cluster_edge(direction, x.partial_cmp(&(glyph.x + glyph.w / 2.0)));
+    let Ok(cursor) = self.hit_glyph_cursor(glyph, cluster, edge);
+
+    Ok(Some(cursor))
+  }
+
+  fn hit_glyph_cursor(
+    &self,
+    glyph: &LayoutGlyph,
+    cluster: &str,
+    edge: crate::choices::BoundarySide,
+  ) -> Result<Cursor, console_core_never::Never> {
     let (index, affinity) = match edge {
       crate::BoundarySide::After => {
         let Ok(length) = console_core_number_conversion::fitted::<_, u32>(cluster.len());
@@ -310,9 +342,7 @@ impl LayoutRun<'_> {
       }
       crate::BoundarySide::Before => (glyph.start, Affinity::After),
     };
-    let Ok(cursor) = Cursor::new_with_affinity(self.line_i, crate::ByteIndex(index), affinity);
-
-    Ok(Some(cursor))
+    Cursor::new_with_affinity(self.line_i, crate::ByteIndex(index), affinity)
   }
 
   pub const fn cursor_from_glyph_left(
@@ -501,25 +531,19 @@ impl<'b> Iterator for LayoutRunIter<'b> {
   type Item = LayoutRun<'b>;
 
   fn next(&mut self) -> Option<Self::Item> {
-    for line in self
-      .lines
-      .iter()
-      .skip(match console_core_number_conversion::index(self.line_i) {
-        Ok(position) => position,
-      })
-    {
+    for line in self.lines.iter().skip({
+      let Ok(position) = console_core_number_conversion::index(self.line_i);
+      position
+    }) {
       let Ok(shape_opt) = line.shape_opt();
       let shape = shape_opt?;
       let Ok(layout_opt) = line.layout_opt();
       let layout = layout_opt?;
 
-      'text_items_13: for layout_line in
-        layout
-          .iter()
-          .skip(match console_core_number_conversion::index(self.layout_i) {
-            Ok(position) => position,
-          })
-      {
+      'text_items_13: for layout_line in layout.iter().skip({
+        let Ok(position) = console_core_number_conversion::index(self.layout_i);
+        position
+      }) {
         self.layout_i = (self.layout_i).within_limits_add(1);
 
         let line_height = match layout_line.line_height_opt {
@@ -788,9 +812,7 @@ impl Buffer {
 
     match tab_shape {
       crate::Presence::Present => {
-        for line in &mut self.lines {
-          let Ok(()) = line.reset_cached_tabs();
-        }
+        let Ok(()) = self.refresh_cached_lines_line();
       }
       crate::Presence::Absent => {}
     }
@@ -804,6 +826,14 @@ impl Buffer {
         }
       }
       crate::Presence::Absent => {}
+    }
+
+    Ok(())
+  }
+
+  fn refresh_cached_lines_line(&mut self) -> Result<(), console_core_never::Never> {
+    for line in &mut self.lines {
+      let Ok(()) = line.reset_cached_tabs();
     }
 
     Ok(())
@@ -828,6 +858,16 @@ impl Buffer {
       Ok(crate::Presence::Absent) => return Ok(()),
     }
 
+    self.shape_until_cursor_with_old_scroll(font_system, cursor, pruning, old_scroll)
+  }
+
+  fn shape_until_cursor_with_old_scroll(
+    &mut self,
+    font_system: &mut FontSystem,
+    cursor: Cursor,
+    pruning: crate::Pruning,
+    old_scroll: Scroll,
+  ) -> Result<(), console_core_never::Never> {
     match Equality::from(old_scroll == self.scroll) {
       Equality::Unequal => self.dirty |= DirtyFlags::SCROLL,
       Equality::Equal => {}
@@ -1003,17 +1043,7 @@ impl Buffer {
       Ok(crate::Redraw::Needed) => {}
     }
 
-    let Ok(line_count) = console_core_number_conversion::fitted::<_, u32>(self.lines.len());
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(self.scroll.line), &(line_count)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        self.scroll.line = line_count.within_limits_subtract(1);
-        self.scroll.vertical = 0.0;
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
-    let old_scroll = self.scroll;
+    let Ok(old_scroll) = self.shape_until_scroll_old_scroll();
     let Ok(step_limit) =
       console_core_number_conversion::fitted::<_, u32>(self.lines.len().within_limits_add(1));
 
@@ -1037,6 +1067,27 @@ impl Buffer {
       }
     }
 
+    self.shape_until_scroll_with_old_scroll(old_scroll)
+  }
+
+  fn shape_until_scroll_old_scroll(&mut self) -> Result<Scroll, console_core_never::Never> {
+    let Ok(line_count) = console_core_number_conversion::fitted::<_, u32>(self.lines.len());
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.scroll.line), &(line_count)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        self.scroll.line = line_count.within_limits_subtract(1);
+        self.scroll.vertical = 0.0;
+      }
+      Some(::core::cmp::Ordering::Less) | None => {}
+    }
+
+    Ok(self.scroll)
+  }
+
+  fn shape_until_scroll_with_old_scroll(
+    &mut self,
+    old_scroll: Scroll,
+  ) -> Result<(), console_core_never::Never> {
     match Equality::from(old_scroll == self.scroll) {
       Equality::Unequal => self.redraw = crate::Redraw::Needed,
       Equality::Equal => {}
@@ -1086,16 +1137,7 @@ impl Buffer {
     crate::VerticalPosition(end): crate::VerticalPosition,
     pruning: crate::Pruning,
   ) -> Result<Option<crate::LineHeight>, console_core_never::Never> {
-    match pruning {
-      crate::Pruning::Discard => {
-        let Ok(before) = console_core_number_conversion::index(self.scroll.line);
-
-        for line in self.lines.iter_mut().take(before) {
-          let Ok(()) = line.reset_shaping();
-        }
-      }
-      crate::Pruning::Preserve => {}
-    }
+    let Ok(()) = self.shape_visible_lines_pruning(pruning);
 
     let mut total_height = 0.0;
     let default_height = self.metrics.line_height;
@@ -1105,14 +1147,7 @@ impl Buffer {
       match (total_height > end, pruning) {
         (true, crate::Pruning::Preserve) => break,
         (true, crate::Pruning::Discard) => {
-          let Ok(index) = console_core_number_conversion::index(line);
-
-          match self.lines.get_mut(index) {
-            Some(line_2) => {
-              let Ok(()) = line_2.reset_shaping();
-            }
-            None => {}
-          }
+          let Ok(()) = self.shape_visible_lines_for_discard(line);
 
           continue;
         }
@@ -1150,6 +1185,40 @@ impl Buffer {
     Ok(Some(crate::LineHeight(total_height)))
   }
 
+  fn shape_visible_lines_pruning(
+    &mut self,
+    pruning: crate::Pruning,
+  ) -> Result<(), console_core_never::Never> {
+    match pruning {
+      crate::Pruning::Discard => {
+        let Ok(before) = console_core_number_conversion::index(self.scroll.line);
+
+        for line in self.lines.iter_mut().take(before) {
+          let Ok(()) = line.reset_shaping();
+        }
+      }
+      crate::Pruning::Preserve => {}
+    }
+
+    Ok(())
+  }
+
+  fn shape_visible_lines_for_discard(
+    &mut self,
+    line: u32,
+  ) -> Result<(), console_core_never::Never> {
+    let Ok(index) = console_core_number_conversion::index(line);
+
+    match self.lines.get_mut(index) {
+      Some(line_2) => {
+        let Ok(()) = line_2.reset_shaping();
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
   pub fn layout_cursor(
     &mut self,
     font_system: &mut FontSystem,
@@ -1165,14 +1234,7 @@ impl Buffer {
       let Ok(line_number) = console_core_number_conversion::fitted::<_, u32>(layout_index);
 
       'inner_for_2: for (glyph_index, glyph) in line.glyphs.iter().enumerate() {
-        let Ok(start) =
-          Cursor::new_with_affinity(cursor.line, crate::ByteIndex(glyph.start), Affinity::After);
-        let Ok(end) =
-          Cursor::new_with_affinity(cursor.line, crate::ByteIndex(glyph.end), Affinity::Before);
-        let (left, right) = match glyph.level.direction() {
-          Ok(console_core_text_direction::Direction::LeftToRight) => (start, end),
-          Ok(console_core_text_direction::Direction::RightToLeft) => (end, start),
-        };
+        let Ok((left, right)) = Self::layout_cursor_for_glyph(cursor, glyph);
         let Ok(index) = console_core_number_conversion::fitted::<_, u32>(glyph_index);
         let placement = match (cursor == left, cursor == right) {
           (true, _) => index,
@@ -1191,6 +1253,20 @@ impl Buffer {
     let Ok(fallback) =
       LayoutCursor::new(cursor.line, crate::LayoutIndex(0), crate::GlyphIndex(0));
     Ok(Some(fallback))
+  }
+
+  fn layout_cursor_for_glyph(
+    cursor: Cursor,
+    glyph: &LayoutGlyph,
+  ) -> Result<(Cursor, Cursor), console_core_never::Never> {
+    let Ok(start) =
+      Cursor::new_with_affinity(cursor.line, crate::ByteIndex(glyph.start), Affinity::After);
+    let Ok(end) =
+      Cursor::new_with_affinity(cursor.line, crate::ByteIndex(glyph.end), Affinity::Before);
+    Ok(match glyph.level.direction() {
+      Ok(console_core_text_direction::Direction::LeftToRight) => (start, end),
+      Ok(console_core_text_direction::Direction::RightToLeft) => (end, start),
+    })
   }
 
   pub fn line_shape(
@@ -1483,6 +1559,10 @@ impl Buffer {
     let Ok(length) = console_core_number_conversion::index(line_count);
     self.lines.truncate(length);
 
+    self.set_alignment(alignment)
+  }
+
+  fn set_alignment(&mut self, alignment: Option<Align>) -> Result<(), console_core_never::Never> {
     match alignment {
       Some(align) => {
         for line in &mut self.lines {
@@ -1553,14 +1633,20 @@ impl Buffer {
   {
     let Ok((text, segments)) = rich_segments(spans);
     let Ok(steps) = console_core_number_conversion::fitted::<_, u32>(
-      text.len().within_limits_add(segments.len()).within_limits_add(1),
+      text
+        .len()
+        .within_limits_add(segments.len())
+        .within_limits_add(1),
     );
     let mut spans_iter = segments.into_iter();
     let mut next_span = spans_iter.next();
     let Ok(paragraphs) = BidiParagraphs::new(&text);
     let mut lines = paragraphs.map(|line| {
       let Ok(start) = console_core_number_conversion::fitted::<_, u32>(
-        line.as_ptr().addr().within_limits_subtract(text.as_ptr().addr()),
+        line
+          .as_ptr()
+          .addr()
+          .within_limits_subtract(text.as_ptr().addr()),
       );
       let Ok(length) = console_core_number_conversion::fitted::<_, u32>(line.len());
       start..start.within_limits_add(length)
@@ -1582,11 +1668,8 @@ impl Buffer {
       let start = line.start.max(span.start);
       let end = line.end.min(span.end);
 
-      match (
-        start < end,
-        content.is_empty() && attrs.metrics_opt.is_some(),
-      ) {
-        (true, _) => {
+      match (start < end, content.is_empty(), &attrs.metrics_opt) {
+        (true, ..) => {
           let Ok(range) = console_core_number_conversion::indices(start..end);
           let segment = match text.get(range) {
             Some(segment) => segment,
@@ -1594,11 +1677,11 @@ impl Buffer {
           };
           let Ok(()) = append_rich_segment(&mut content, &mut attrs_list, segment, attrs);
         }
-        (false, true) => {
+        (false, true, Some(_)) => {
           let Ok(reset) = attrs_list.reset(attrs);
           attrs_list = reset;
         }
-        (false, false) => {}
+        _ => {}
       }
 
       match ::core::cmp::PartialOrd::partial_cmp(&(span.end), &(line.end)) {
@@ -1743,9 +1826,9 @@ impl Buffer {
         None => return Ok(None),
       };
       let top = run.line_top;
-      let above = first_run && y < top;
-      let inside = y >= top && y < top + run.line_height;
-      let below_last = pending.is_none() && y > run.line_y;
+      let above = matches!((first_run, y < top), (true, true));
+      let inside = (top..top + run.line_height).contains(&y);
+      let below_last = matches!((&pending, y > run.line_y), (None, true));
 
       match (above, inside, below_last) {
         (true, _, _) => {

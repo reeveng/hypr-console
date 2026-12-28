@@ -203,8 +203,11 @@ impl<A: Copy + PartialEq> Components<A> {
   }
 
   fn icon_button(&mut self, area: Area, icon: &str, action: A) -> Result<(), Never> {
-    let highlighted = self.canvas.interaction.focus == Some(action)
-      || self.canvas.interaction.hover == Some(action);
+    let highlighted = [
+      &self.canvas.interaction.focus,
+      &self.canvas.interaction.hover,
+    ]
+    .contains(&&Some(action));
     let state = match highlighted.then_some(strip::Control::Focused) {
       Some(control) => control,
       None => strip::Control::Ready,
@@ -272,6 +275,10 @@ impl<A: Copy + PartialEq> Components<A> {
       None => {}
     }
 
+    self.notice_details(area, notice, y)
+  }
+
+  fn notice_details(&mut self, area: Area, notice: &Notice<'_, A>, y: i32) -> Result<(), Never> {
     let Ok(right) = area.right();
 
     match notice.details {
@@ -378,9 +385,17 @@ impl<A: Copy + PartialEq> Components<A> {
       None => {}
     }
 
+    self.results_notices_problem(&mut area, view)
+  }
+
+  fn results_notices_problem(
+    &mut self,
+    area: &mut Area,
+    view: &Catalogue<'_, A>,
+  ) -> Result<Area, Never> {
     match &view.problem {
       Some(problem) => {
-        let mut panel = area;
+        let mut panel = *area;
         panel.size.height = 56;
         let Ok(()) = self.notice(panel, problem, NoticePlacement::Results);
         area.origin.y = area.origin.y.wrapping_add(67);
@@ -388,7 +403,7 @@ impl<A: Copy + PartialEq> Components<A> {
       None => {}
     }
 
-    Ok(area)
+    Ok(*area)
   }
 
   fn introduction(&mut self, area: Area, intro: &Introduction<'_, A>) -> Result<Area, Never> {

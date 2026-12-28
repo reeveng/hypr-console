@@ -72,20 +72,9 @@ pub enum Error {
 
 impl Error {
   pub fn of(reply: &Message) -> Result<Error, Never> {
-    let Ok(said) = match reply.values.first() {
-      Some(value) => value.text(),
-      None => Ok(None),
-    };
+    let Ok(message) = Self::of_message(reply);
 
-    let message = match said {
-      Some(sentence) => sentence.to_string(),
-      None => String::new(),
-    };
-
-    let name = match &reply.fault {
-      Some(name) => name.clone(),
-      None => String::new(),
-    };
+    let Ok(name) = Self::of_fault(reply);
 
     let Ok(known) = match name.strip_prefix(PREFIX) {
       Some(bluez) => ErrorKind::from_name(bluez),
@@ -95,6 +84,25 @@ impl Error {
     Ok(match known {
       Some(kind) => Error::Bluez { kind, message },
       None => Error::Bus { name, message },
+    })
+  }
+
+  fn of_message(reply: &Message) -> Result<String, Never> {
+    let Ok(said) = match reply.values.first() {
+      Some(value) => value.text(),
+      None => Ok(None),
+    };
+
+    Ok(match said {
+      Some(sentence) => sentence.to_string(),
+      None => String::new(),
+    })
+  }
+
+  fn of_fault(reply: &Message) -> Result<String, Never> {
+    Ok(match &reply.fault {
+      Some(name) => name.clone(),
+      None => String::new(),
     })
   }
 

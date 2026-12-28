@@ -124,9 +124,7 @@ impl State {
         (Self::Attached(buffer), None)
       }
       (waiting, ClientRequest::Damage(area)) => {
-        let invalid =
-          area.origin.x < 0 || area.origin.y < 0 || area.size.width <= 0 || area.size.height <= 0;
-        let fault = invalid.then_some(Effect::Rejected(Violation::InvalidDamage));
+        let Ok(fault) = Self::client_for_damage(area);
 
         (waiting, fault)
       }
@@ -153,6 +151,20 @@ impl State {
     };
 
     Ok(Turn { state, effect })
+  }
+
+  fn client_for_damage(area: Rectangle<i32>) -> Result<Option<Effect>, Never> {
+    Ok(
+      match (
+        area.origin.x,
+        area.origin.y,
+        area.size.width,
+        area.size.height,
+      ) {
+        (0.., 0.., 1.., 1..) => None,
+        _ => Some(Effect::Rejected(Violation::InvalidDamage)),
+      },
+    )
   }
 }
 

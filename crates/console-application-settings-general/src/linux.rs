@@ -138,10 +138,7 @@ fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String
     Some(editor) => {
       let Ok(app) = editors::LocalDefaults::run(editor.preferred(&kind.mime, applications));
 
-      Ok(match app.map(|app_2| app_2.id.clone()) {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => ::std::string::String::new(),
-      })
+      opening_for_editor(app)
     }
     None => Ok(
       match console_default_applications::opening::LocalPrograms::run(
@@ -152,6 +149,13 @@ fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String
       },
     ),
   }
+}
+
+fn opening_for_editor(app: Option<&Application>) -> Result<String, Never> {
+  Ok(match app.map(|app_2| app_2.id.clone()) {
+    ::core::option::Option::Some(present) => present,
+    ::core::option::Option::None => ::std::string::String::new(),
+  })
 }
 
 const ZONES: &str = "zones";

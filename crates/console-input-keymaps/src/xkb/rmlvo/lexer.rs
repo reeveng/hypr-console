@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
@@ -11,6 +10,7 @@ use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
 use crate::xkb::whitespace::Newline;
 use crate::xkb::whitespace::consume_whitespace;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -142,6 +142,10 @@ impl LineLexer<'_> {
       Ahead::Comment => return Ok(One::Eol),
       Ahead::Byte(b) => b,
     };
+    self.lex_one_span_lo(b)
+  }
+
+  fn lex_one_span_lo(&mut self, b: u8) -> Result<One, Spanned<LexerError>> {
     let start = self.pos;
     let lo = self.span_lo.within_limits_add(start);
     self.pos = start.within_limits_add(1);
@@ -167,10 +171,7 @@ impl LineLexer<'_> {
     };
     let Ok(rest) = self.rest(from);
 
-    let found = match rest.first() {
-      Some(found) => *found,
-      None => return Err(LexerError::EmptyMacroName.spanned(lo, lo.within_limits_add(1))),
-    };
+    let found = Self::lex_name_lo(lo, rest)?;
     let Ok(run) = fitted::<_, u32>(
       rest
         .iter()
@@ -192,6 +193,13 @@ impl LineLexer<'_> {
     let Ok(value) = self.interner.intern(&slice);
     let hi = self.span_lo.within_limits_add(end);
     Ok(One::Token(token(value).spanned(lo, hi)))
+  }
+
+  fn lex_name_lo(lo: u32, rest: &[u8]) -> Result<u8, Spanned<LexerError>> {
+    Ok(match rest.first() {
+      Some(found) => *found,
+      None => return Err(LexerError::EmptyMacroName.spanned(lo, lo.within_limits_add(1))),
+    })
   }
 
   fn skip_blanks(&mut self) -> Result<Ahead, Spanned<LexerError>> {

@@ -236,7 +236,7 @@ impl<'a> FilterValueListParser<'a> {
       }
       b"url" => {
         s.consume_byte(b'#')?;
-        let Ok(link) = s.consume_bytes(|_, c| c != b' ' && c != b')');
+        let Ok(link) = s.consume_bytes(|_, c| !matches!(c, b' ' | b')'));
 
         match link.len() {
           1.. => FilterValue::Url(link),

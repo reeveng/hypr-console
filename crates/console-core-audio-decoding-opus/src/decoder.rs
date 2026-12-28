@@ -11,8 +11,8 @@
 //! The stream is always decoded at 48 kHz, so every frame length here is a count of samples at
 //! that rate and the window the fades use is read one sample at a time.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_core_computer_concepts::Bit;
@@ -144,45 +144,15 @@ fn redundancy(dec: &mut RangeDecoder<'_>, mode: Mode, length: u32) -> Result<Red
     bytes: 0,
     length,
   };
-  let hybrid = match mode {
-    Mode::Hybrid => 20,
-    Mode::SilkOnly | Mode::CeltOnly => 0,
-  };
-  let Ok(told) = dec.tell();
-  let needed = told.wrapping_add(17).wrapping_add(hybrid);
-  let room = needed.cmp(&length.wrapping_mul(8).cast_signed());
-
-  let present = match (mode, room) {
-    (Mode::CeltOnly, _) | (_, Ordering::Greater) => Bit::Zero,
-    (Mode::Hybrid, Ordering::Less | Ordering::Equal) => {
-      let Ok(bit) = dec.bit_logp(12);
-
-      bit
-    }
-    (Mode::SilkOnly, Ordering::Less | Ordering::Equal) => Bit::One,
-  };
+  let Ok(present) = redundancy_wrapping_add(dec, mode, length);
 
   match present {
     Bit::Zero => Ok(none),
     Bit::One => {
       let Ok(to_silk) = dec.bit_logp(1);
-      let bytes = match mode {
-        Mode::Hybrid => {
-          let Ok(coded) = dec.uint(256);
-
-          coded.wrapping_add(2)
-        }
-        Mode::SilkOnly | Mode::CeltOnly => {
-          let Ok(told_2) = dec.tell();
-
-          length.wrapping_sub(told_2.cast_unsigned().wrapping_add(7).wrapping_shr(3))
-        }
-      };
+      let Ok(bytes) = redundancy_dec(dec, mode, length);
       let Ok(told_3) = dec.tell();
-      let kind = match to_silk {
-        Bit::One => Redundancy::CeltToSilk,
-        Bit::Zero => Redundancy::SilkToCelt,
-      };
+      let Ok(kind) = redundancy_kind(to_silk);
       let payload = length.wrapping_sub(bytes);
       let found = match (
         bytes.cmp(&length),
@@ -204,6 +174,52 @@ fn redundancy(dec: &mut RangeDecoder<'_>, mode: Mode, length: u32) -> Result<Red
       Ok(found)
     }
   }
+}
+
+fn redundancy_wrapping_add(
+  dec: &mut RangeDecoder<'_>,
+  mode: Mode,
+  length: u32,
+) -> Result<Bit, Never> {
+  let hybrid = match mode {
+    Mode::Hybrid => 20,
+    Mode::SilkOnly | Mode::CeltOnly => 0,
+  };
+  let Ok(told) = dec.tell();
+  let needed = told.wrapping_add(17).wrapping_add(hybrid);
+  let room = needed.cmp(&length.wrapping_mul(8).cast_signed());
+
+  Ok(match (mode, room) {
+    (Mode::CeltOnly, _) | (_, Ordering::Greater) => Bit::Zero,
+    (Mode::Hybrid, Ordering::Less | Ordering::Equal) => {
+      let Ok(bit) = dec.bit_logp(12);
+
+      bit
+    }
+    (Mode::SilkOnly, Ordering::Less | Ordering::Equal) => Bit::One,
+  })
+}
+
+fn redundancy_dec(dec: &mut RangeDecoder<'_>, mode: Mode, length: u32) -> Result<u32, Never> {
+  Ok(match mode {
+    Mode::Hybrid => {
+      let Ok(coded) = dec.uint(256);
+
+      coded.wrapping_add(2)
+    }
+    Mode::SilkOnly | Mode::CeltOnly => {
+      let Ok(told_2) = dec.tell();
+
+      length.wrapping_sub(told_2.cast_unsigned().wrapping_add(7).wrapping_shr(3))
+    }
+  })
+}
+
+fn redundancy_kind(to_silk: Bit) -> Result<Redundancy, Never> {
+  Ok(match to_silk {
+    Bit::One => Redundancy::CeltToSilk,
+    Bit::Zero => Redundancy::SilkToCelt,
+  })
 }
 
 impl StreamDecoder {
@@ -461,37 +477,49 @@ impl StreamDecoder {
           *value = 0.0;
         }
 
-        match (self.previous, kind, self.previous_redundancy) {
-          (Some(Mode::Hybrid), Redundancy::CeltToSilk, Redundancy::SilkToCelt) => {}
-          (Some(Mode::Hybrid), Redundancy::Absent | Redundancy::SilkToCelt, _)
-          | (
-            Some(Mode::Hybrid),
-            Redundancy::CeltToSilk,
-            Redundancy::Absent | Redundancy::CeltToSilk,
-          ) => {
-            self.celt.start = 0;
-
-            let _decoded = self
-              .celt
-              .decode(Some(&SILENCE), F2_5, pcm, Mixing::Add, None)?;
-          }
-          (Some(Mode::SilkOnly | Mode::CeltOnly) | None, _, _) => {}
-        }
+        self.celt_layer_for_silk_only(pcm, kind)?;
       }
       Mode::Hybrid | Mode::CeltOnly => {
-        let changed = self.previous.reject(|previous| *previous == mode);
-
-        match (changed, self.previous_redundancy) {
-          (Some(_), Redundancy::Absent | Redundancy::CeltToSilk) => {
-            let Ok(()) = self.celt.reset();
-          }
-          (Some(_), Redundancy::SilkToCelt) | (None, _) => {}
-        }
+        let Ok(()) = self.celt_layer_changed(mode);
 
         let _decoded = self
           .celt
           .decode(data, F20.min(size), pcm, Mixing::Replace, dec)?;
       }
+    }
+
+    Ok(())
+  }
+
+  fn celt_layer_for_silk_only(&mut self, pcm: &mut [f32], kind: Redundancy) -> Result<(), Error> {
+    match (self.previous, kind, self.previous_redundancy) {
+      (Some(Mode::Hybrid), Redundancy::CeltToSilk, Redundancy::SilkToCelt) => {}
+      (Some(Mode::Hybrid), Redundancy::Absent | Redundancy::SilkToCelt, _)
+      | (
+        Some(Mode::Hybrid),
+        Redundancy::CeltToSilk,
+        Redundancy::Absent | Redundancy::CeltToSilk,
+      ) => {
+        self.celt.start = 0;
+
+        let _decoded = self
+          .celt
+          .decode(Some(&SILENCE), F2_5, pcm, Mixing::Add, None)?;
+      }
+      (Some(Mode::SilkOnly | Mode::CeltOnly) | None, _, _) => {}
+    }
+
+    Ok(())
+  }
+
+  fn celt_layer_changed(&mut self, mode: Mode) -> Result<(), Never> {
+    let changed = self.previous.reject(|previous| *previous == mode);
+
+    match (changed, self.previous_redundancy) {
+      (Some(_), Redundancy::Absent | Redundancy::CeltToSilk) => {
+        let Ok(()) = self.celt.reset();
+      }
+      (Some(_), Redundancy::SilkToCelt) | (None, _) => {}
     }
 
     Ok(())
@@ -531,10 +559,7 @@ impl StreamDecoder {
 
     let Ok(silk) = self.silk_layer(Some(&mut dec), mode, size);
     let Ok(redundant) = redundancy(&mut dec, mode, length);
-    let crossing_2 = match redundant.kind {
-      Redundancy::Absent => crossing,
-      Redundancy::CeltToSilk | Redundancy::SilkToCelt => Crossing::Same,
-    };
+    let Ok(crossing_2) = Self::coded_crossing(crossing, &redundant);
 
     match (crossing_2, mode) {
       (Crossing::Different, Mode::SilkOnly | Mode::Hybrid) => {
@@ -556,11 +581,7 @@ impl StreamDecoder {
       crate::quantities::ByteLength(redundant.length),
     );
     let Ok(start) = start_band(mode);
-    let Ok(redundant_length) = index(match redundant.kind {
-      Redundancy::Absent => 0,
-      Redundancy::CeltToSilk | Redundancy::SilkToCelt => F5.wrapping_mul(width),
-    });
-    let mut audio = vec![0f32; redundant_length.min(480)];
+    let Ok(mut audio) = Self::coded_audio(width, &redundant);
 
     self.celt.end = end;
     self.celt.stream_channels = stream;
@@ -599,6 +620,22 @@ impl StreamDecoder {
     self.previous_redundancy = redundant.kind;
 
     Ok(size)
+  }
+
+  fn coded_crossing(crossing: Crossing, redundant: &Redundant) -> Result<Crossing, Never> {
+    Ok(match redundant.kind {
+      Redundancy::Absent => crossing,
+      Redundancy::CeltToSilk | Redundancy::SilkToCelt => Crossing::Same,
+    })
+  }
+
+  fn coded_audio(width: u32, redundant: &Redundant) -> Result<Vec<f32>, Never> {
+    let Ok(redundant_length) = index(match redundant.kind {
+      Redundancy::Absent => 0,
+      Redundancy::CeltToSilk | Redundancy::SilkToCelt => F5.wrapping_mul(width),
+    });
+    let audio = vec![0f32; redundant_length.min(480)];
+    Ok(audio)
   }
 
   fn blend(&mut self, pcm: &mut [f32], blend: Blend<'_>) -> Result<(), Error> {

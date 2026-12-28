@@ -133,6 +133,14 @@ impl PaintScratch {
   ) -> io::Result<()> {
     memory.resize_pixels(&mut self.0)?;
 
+    self.paint_memory(memory, input)?;
+
+    let Ok(()) = paint(state, &mut self.0);
+
+    crate::memory::LocalSharedMemory::run(memory.write_pixels(&self.0))
+  }
+
+  fn paint_memory(&mut self, memory: &Shared, input: ScratchInput<'_>) -> io::Result<()> {
     match input {
       ScratchInput::Blank => self.0.fill(0),
       ScratchInput::Heap(pixels) => {
@@ -145,9 +153,7 @@ impl PaintScratch {
       ScratchInput::Overwrite => {}
     }
 
-    let Ok(()) = paint(state, &mut self.0);
-
-    crate::memory::LocalSharedMemory::run(memory.write_pixels(&self.0))
+    Ok(())
   }
 }
 
@@ -384,10 +390,20 @@ mod tests {
 
     let original = LocalSharedMemory::run(Shared::of(4))?;
     LocalSharedMemory::run(original.write_pixels(&[1, 2, 3, 4]))?;
-    let retained = share_retained(&original)?;
+    let reopened = prepare_reopened(&original)?;
+
+    let mut pixels = [0; 4];
+    LocalSharedMemory::run(reopened.read_pixels_at(&mut pixels, 0))?;
+    assert_eq!(pixels, [1, 2, 3, 4]);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_reopened(original: &Shared) -> io::Result<Shared> {
+    let retained = share_retained(original)?;
     let reopened = share_retained(&retained)?;
 
-    for shared in [&original, &retained, &reopened] {
+    for shared in [original, &retained, &reopened] {
       let Ok(fd) = shared.descriptor();
       let protection = console_operating_system_descriptors::memory::protection(fd)?;
       assert_eq!(
@@ -396,10 +412,7 @@ mod tests {
       );
     }
 
-    let mut pixels = [0; 4];
-    LocalSharedMemory::run(reopened.read_pixels_at(&mut pixels, 0))?;
-    assert_eq!(pixels, [1, 2, 3, 4]);
-    Ok(())
+    Ok(reopened)
   }
 
   #[test]
@@ -443,10 +456,18 @@ mod tests {
   #[test]
   fn one_workspace_paints_separate_buffers_without_mixing_their_pixels() -> io::Result<()> {
     let large = crate::memory::LocalSharedMemory::run(Shared::of(64))?;
+    let saved = prepare_saved(&large)?;
+    assert_eq!(saved, [35; 32]);
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_saved(large: &Shared) -> io::Result<[u8; 32]> {
     let small = crate::memory::LocalSharedMemory::run(Shared::of(32))?;
     let mut scratch = PaintScratch::default();
 
-    scratch.paint(&large, ScratchInput::Blank, &mut (), |(), pixels| {
+    scratch.paint(large, ScratchInput::Blank, &mut (), |(), pixels| {
       pixels.fill(17);
 
       Ok(())
@@ -459,7 +480,7 @@ mod tests {
       Ok(())
     })?;
     assert_eq!(scratch.0.as_ptr(), original);
-    scratch.paint(&large, ScratchInput::Shared, &mut (), |(), pixels| {
+    scratch.paint(large, ScratchInput::Shared, &mut (), |(), pixels| {
       assert_eq!(pixels, &[17; 64]);
 
       Ok(())
@@ -467,8 +488,6 @@ mod tests {
     assert_eq!(scratch.0.as_ptr(), original);
     let mut saved = [0; 32];
     crate::memory::LocalSharedMemory::run(small.read_pixels_at(&mut saved, 0))?;
-    assert_eq!(saved, [35; 32]);
-
-    Ok(())
+    Ok(saved)
   }
 }

@@ -33,6 +33,7 @@ name = "the_tags"
 required-features = ["playback"]
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-time = { workspace = true, optional = true }

@@ -47,14 +47,10 @@ pub fn serialize(
   let mut said = String::new();
 
   for application in applications.values() {
-    let terminal = match LaunchMode::from(application.terminal) {
-      LaunchMode::Terminal => "terminal",
-      LaunchMode::Direct => "",
-    };
-    let picture = match icon.get(&application.name) {
-      Some(picture) => picture.as_str(),
-      None => NO_PICTURE,
-    };
+    let Ok(terminal) = serialize_for_application(application);
+    let picture = icon
+      .get(&application.name)
+      .map_or(NO_PICTURE, |picture| picture.as_str());
 
     let name = field(&application.name)?;
 
@@ -69,6 +65,13 @@ pub fn serialize(
   }
 
   Ok(said)
+}
+
+fn serialize_for_application(application: &Application) -> Result<&str, Never> {
+  Ok(match LaunchMode::from(application.terminal) {
+    LaunchMode::Terminal => "terminal",
+    LaunchMode::Direct => "",
+  })
 }
 
 pub fn read(said: &str) -> Result<Vec<CachedApplication>, Never> {

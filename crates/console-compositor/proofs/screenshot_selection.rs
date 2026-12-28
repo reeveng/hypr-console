@@ -85,7 +85,7 @@ fn a_press_selects_the_latest_presentation_at_or_before_it() {
 #[kani::unwind(9)]
 fn preview_and_saved_crop_keep_the_keypress_pixels_after_history_advances() {
   let [visible_at, press, next_at, overlay_at]: [u64; 4] = kani::any();
-  kani::assume(visible_at <= press && press < next_at && next_at < overlay_at);
+  kani::assume((visible_at..next_at).contains(&press) && next_at < overlay_at);
   let visible = Presented {
     at: visible_at,
     pixels: kani::any(),
@@ -115,7 +115,5 @@ fn preview_and_saved_crop_keep_the_keypress_pixels_after_history_advances() {
   };
   let Ok(saved) = selection.finish(column);
   assert_eq!(saved, expected);
-  kani::cover!(
-    visible.pixels != next.pixels && visible.pixels != overlay.pixels && left != right
-  );
+  kani::cover!(![&next.pixels, &overlay.pixels].contains(&&visible.pixels) && left != right);
 }

@@ -4,8 +4,8 @@
 //! machine's either. Nothing inside the daemon is stood in for: what it
 //! decides, it decides.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::error::Error;
 
@@ -166,7 +166,7 @@ impl Did {
       self
         .written
         .iter()
-        .reject(|out| out.kind != kind || out.code != code)
+        .reject(|out| (&out.kind, &out.code) != (&kind, &code))
         .map(|out| out.value)
         .collect(),
     )
@@ -278,7 +278,9 @@ impl Daemon {
   ) -> Result<(), Never> {
     match input {
       console_input_controller::effect::InputNotice::Using(on) => self.did.using.push(on),
-      console_input_controller::effect::InputNotice::Reconnected(back) => self.did.reconnected.push(back),
+      console_input_controller::effect::InputNotice::Reconnected(back) => {
+        self.did.reconnected.push(back)
+      }
     }
 
     Ok(())

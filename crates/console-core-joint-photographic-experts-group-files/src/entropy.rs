@@ -130,7 +130,8 @@ impl Writer {
 
 #[inline(always)]
 fn magnitude(value: i32) -> Result<(u8, u32), Never> {
-  let Ok(size) = fitted::<u32, u8>(32u32.within_limits_subtract(value.unsigned_abs().leading_zeros()));
+  let Ok(size) =
+    fitted::<u32, u8>(32u32.within_limits_subtract(value.unsigned_abs().leading_zeros()));
 
   let written = match value {
     i32::MIN..=-1 => value.wrapping_sub(1),
@@ -154,6 +155,23 @@ pub(crate) fn block(
   let Ok((size, bits)) = magnitude(i32::from(dc).wrapping_sub(i32::from(before)));
   let Ok(()) = writer.coded(tables.dc, size);
   let Ok(()) = writer.put(bits, size);
+  let Ok(zeros) = block_zeros(writer, coefficients, tables);
+
+  match zeros {
+    0 => {}
+    1.. => {
+      let Ok(()) = writer.coded(tables.ac, END_OF_BLOCK);
+    }
+  }
+
+  Ok(dc)
+}
+
+fn block_zeros(
+  writer: &mut Writer,
+  coefficients: &[i16; 64],
+  tables: Tables<'_>,
+) -> Result<u32, Never> {
   let mut zeros = 0u32;
 
   for natural in NATURAL.iter().skip(1) {
@@ -174,14 +192,7 @@ pub(crate) fn block(
     }
   }
 
-  match zeros {
-    0 => {}
-    1.. => {
-      let Ok(()) = writer.coded(tables.ac, END_OF_BLOCK);
-    }
-  }
-
-  Ok(dc)
+  Ok(zeros)
 }
 
 #[inline(always)]

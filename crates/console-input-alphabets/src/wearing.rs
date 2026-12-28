@@ -26,8 +26,8 @@
 //! When someone chooses a layout in Settings, the screen and all remembered
 //! keyboards use it. The compositor also uses that choice for new keyboards.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -238,7 +238,7 @@ fn select_with(
   let devices: Vec<&str> = previous
     .keys()
     .map(String::as_str)
-    .reject(|name| *name == SCREEN || *name == PHYSICAL_LAYOUT)
+    .reject(|name| matches!(*name, SCREEN | PHYSICAL_LAYOUT))
     .reject(|name| name.starts_with("hl-virtual-keyboard"))
     .collect();
 
@@ -415,9 +415,7 @@ mod tests {
     )?;
     let Ok(walk) = crate::read("greek,thai");
     let Ok(thai) = crate::one("thai");
-    let thai_2 = thai.ok_or("Thai is missing")?;
-    LocalFiles::run(remember(&home, "desk-keyboard", thai_2))?;
-    let Ok(before) = LocalFiles::run(every(&home));
+    let before = check_thai(&home, thai)?;
     let Ok(found) = crate::one("greek");
     let greek = found.ok_or("Greek is missing")?;
 
@@ -443,5 +441,16 @@ mod tests {
     assert_eq!(current.get(PHYSICAL_LAYOUT).map(String::as_str), Some("gr"));
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_thai(
+    home: &PathBuf,
+    thai: Option<&Alphabet>,
+  ) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+    let thai_2 = thai.ok_or("Thai is missing")?;
+    LocalFiles::run(remember(home, "desk-keyboard", thai_2))?;
+    let Ok(before) = LocalFiles::run(every(home));
+    Ok(before)
   }
 }

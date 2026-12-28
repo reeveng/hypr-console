@@ -38,10 +38,7 @@ pub(crate) fn show_text_string<'a>(
     }
   };
   let Ok(bytes) = text.as_bytes();
-  let shown = match (&font, bytes.is_ascii()) {
-    (TextStateFont::Font(_), _) | (TextStateFont::Fallback(_), true) => Shown::Glyphs,
-    (TextStateFont::Fallback(_), false) => Shown::Advances,
-  };
+  let Ok(shown) = show_shown(&font, bytes);
 
   let Ok(codes) = font.codes(bytes);
 
@@ -62,6 +59,13 @@ pub(crate) fn show_text_string<'a>(
   }
 
   Ok(())
+}
+
+fn show_shown(font: &TextStateFont<'_>, bytes: &[u8]) -> Result<Shown, Never> {
+  Ok(match (font, bytes.is_ascii()) {
+    (TextStateFont::Font(_), _) | (TextStateFont::Fallback(_), true) => Shown::Glyphs,
+    (TextStateFont::Fallback(_), false) => Shown::Advances,
+  })
 }
 
 pub(crate) fn next_line(ctx: &mut Context<'_>, offset: Vec2) -> Result<(), Never> {
@@ -109,14 +113,7 @@ pub(crate) fn show_glyph<'a>(
 
   let Ok((painted, clipped)) = state.text_state.render_mode.parts();
 
-  match clipped {
-    Clipped::Clipped => {
-      let Ok(()) = clip_glyph(ctx, glyph, glyph_transform);
-    }
-    Clipped::Unclipped => {}
-  }
-
-  let Ok(stroke_props) = ctx.stroke_props();
+  let Ok(stroke_props) = show_stroke_props(ctx, glyph, glyph_transform, clipped);
   let Ok(state_2) = ctx.get();
   let transform = state_2.ctm;
   let Ok(fill) = get_paint(ctx, PaintOperation::Fill);
@@ -164,6 +161,22 @@ pub(crate) fn show_glyph<'a>(
   }
 
   Ok(())
+}
+
+fn show_stroke_props<'a>(
+  ctx: &mut Context<'a>,
+  glyph: &Glyph<'a>,
+  glyph_transform: Affine,
+  clipped: Clipped,
+) -> Result<crate::types::StrokeProps, Never> {
+  match clipped {
+    Clipped::Clipped => {
+      let Ok(()) = clip_glyph(ctx, glyph, glyph_transform);
+    }
+    Clipped::Unclipped => {}
+  }
+
+  ctx.stroke_props()
 }
 
 pub(crate) fn clip_glyph(

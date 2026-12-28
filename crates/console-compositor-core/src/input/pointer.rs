@@ -1,10 +1,10 @@
 //! Keep a pointer grab on the surface that received the first button press.
 //! The adapter supplies the surface identity, button code, and press token.
 
-use console_core_iteration::reject::*;
 use super::Press;
 use alloc::collections::BTreeSet;
 use console_core_computer_concepts::{Bit, Equality};
+use console_core_iteration::reject::*;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };

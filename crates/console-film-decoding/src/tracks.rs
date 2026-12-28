@@ -13,8 +13,8 @@
 //! MPEG-4 edit list and a Matroska timestamp scale are each applied in the
 //! place that understands them.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_core_geometry::Size;
@@ -162,6 +162,10 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
     }
   }
 
+  read_head(opened, head)
+}
+
+fn read_head(opened: &FileSource, head: [u8; 8]) -> Result<Option<Read>, ContainerFault> {
   let [first, second, third, fourth, fifth, sixth, seventh, eighth] = head;
 
   match [first, second, third, fourth] {
@@ -177,6 +181,10 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
 
   let named = [fifth, sixth, seventh, eighth];
 
+  read_named(opened, named)
+}
+
+fn read_named(opened: &FileSource, named: [u8; 4]) -> Result<Option<Read>, ContainerFault> {
   match &named {
     b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide" | b"skip" => {
       let file = base_media::open(opened).map_err(ContainerFault::Mpeg4)?;
@@ -272,44 +280,41 @@ fn mpeg4_video(file: &base_media::Mp4File) -> Result<Option<Video>, Never> {
     }
   });
 
-  let (track, number, codec) = match found {
-    Some(found_2) => found_2,
-    None => return Ok(None),
-  };
+  Ok(found.map(|(track, number, codec)| {
+    let samples: Vec<Sample> = track
+      .samples
+      .iter()
+      .map(|sample| Sample {
+        pts: sample.pts.within_limits_add(track.edit_offset),
+        key: Key::from(sample.is_sync),
+      })
+      .collect();
 
-  let samples: Vec<Sample> = track
-    .samples
-    .iter()
-    .map(|sample| Sample {
-      pts: sample.pts.within_limits_add(track.edit_offset),
-      key: Key::from(sample.is_sync),
-    })
-    .collect();
+    let a_tick = SecondsPerTick(1.0 / f64::from(track.timescale.max(1)));
+    let Ok(rate) = rate_of(&samples, a_tick);
+    let Ok(quarters) = track.display_rotation();
+    let Ok(turn) = turned(quarters);
+    let Ok(picture) = track.video();
 
-  let a_tick = SecondsPerTick(1.0 / f64::from(track.timescale.max(1)));
-  let Ok(rate) = rate_of(&samples, a_tick);
-  let Ok(quarters) = track.display_rotation();
-  let Ok(turn) = turned(quarters);
-  let Ok(picture) = track.video();
+    let stored = match (track.width, track.height, picture) {
+      (0, _, Some(video)) | (_, 0, Some(video)) => Size {
+        width: u32::from(video.width),
+        height: u32::from(video.height),
+      },
+      (width, height, _) => Size { width, height },
+    };
 
-  let stored = match (track.width, track.height, picture) {
-    (0, _, Some(video)) | (_, 0, Some(video)) => Size {
-      width: u32::from(video.width),
-      height: u32::from(video.height),
-    },
-    (width, height, _) => Size { width, height },
-  };
+    let Ok(shown) = shown(stored, turn);
 
-  let Ok(shown) = shown(stored, turn);
-
-  Ok(Some(Video {
-    track: number,
-    codec,
-    samples,
-    a_tick,
-    rate,
-    shown,
-    turn,
+    Video {
+      track: number,
+      codec,
+      samples,
+      a_tick,
+      rate,
+      shown,
+      turn,
+    }
   }))
 }
 
@@ -373,73 +378,78 @@ fn a_tick(track: &matroska::Track) -> Result<SecondsPerTick, Never> {
 }
 
 fn matroska_video(file: &matroska::MkvFile) -> Result<Option<Video>, Never> {
-  let found = file.tracks.iter().zip(0u32..).find_map(|(track, number)| {
+  let Ok(found) = matroska_video_find_map(file);
+
+  Ok(found.map(|(track, number, codec)| {
+    let samples: Vec<Sample> = track
+      .samples
+      .iter()
+      .map(|sample| Sample {
+        pts: sample.pts,
+        key: Key::from(sample.keyframe),
+      })
+      .collect();
+
+    let Ok(a_tick) = a_tick(track);
+
+    let rate = match track.default_duration_ns {
+      Some(nanoseconds) => {
+        let Ok(nanoseconds_2) = nanoseconds.float();
+
+        FramesPerSecond(NANOSECONDS / nanoseconds_2.max(1.0))
+      }
+      None => {
+        let Ok(rate) = rate_of(&samples, a_tick);
+
+        rate
+      }
+    };
+
+    let (stored, quarters) = match &track.video {
+      Some(video) => {
+        let (top, bottom, left, right) = video.crop;
+        let width = video
+          .pixel_width
+          .within_limits_subtract(left.within_limits_add(right));
+        let height = video
+          .pixel_height
+          .within_limits_subtract(top.within_limits_add(bottom));
+        let Ok(quarters) = video.display_rotation();
+
+        (Size { width, height }, quarters)
+      }
+      None => (
+        Size {
+          width: 0,
+          height: 0,
+        },
+        None,
+      ),
+    };
+
+    let Ok(turn) = turned(quarters);
+    let Ok(shown) = shown(stored, turn);
+
+    Video {
+      track: number,
+      codec,
+      samples,
+      a_tick,
+      rate,
+      shown,
+      turn,
+    }
+  }))
+}
+
+fn matroska_video_find_map(
+  file: &matroska::MkvFile,
+) -> Result<Option<(&console_core_video_decoding::matroska::Track, u32, Codec)>, Never> {
+  Ok(file.tracks.iter().zip(0u32..).find_map(|(track, number)| {
     match (track.kind, matroska_codec(track)) {
       (matroska::TrackKind::Video, Ok(Some(codec))) => Some((track, number, codec)),
       (_, _) => None,
     }
-  });
-
-  let (track, number, codec) = match found {
-    Some(found_2) => found_2,
-    None => return Ok(None),
-  };
-
-  let samples: Vec<Sample> = track
-    .samples
-    .iter()
-    .map(|sample| Sample {
-      pts: sample.pts,
-      key: Key::from(sample.keyframe),
-    })
-    .collect();
-
-  let Ok(a_tick) = a_tick(track);
-
-  let rate = match track.default_duration_ns {
-    Some(nanoseconds) => {
-      let Ok(nanoseconds_2) = nanoseconds.float();
-
-      FramesPerSecond(NANOSECONDS / nanoseconds_2.max(1.0))
-    }
-    None => {
-      let Ok(rate) = rate_of(&samples, a_tick);
-
-      rate
-    }
-  };
-
-  let (stored, quarters) = match &track.video {
-    Some(video) => {
-      let (top, bottom, left, right) = video.crop;
-      let width = video.pixel_width.within_limits_subtract(left.within_limits_add(right));
-      let height = video
-        .pixel_height
-        .within_limits_subtract(top.within_limits_add(bottom));
-      let Ok(quarters) = video.display_rotation();
-
-      (Size { width, height }, quarters)
-    }
-    None => (
-      Size {
-        width: 0,
-        height: 0,
-      },
-      None,
-    ),
-  };
-
-  let Ok(turn) = turned(quarters);
-  let Ok(shown) = shown(stored, turn);
-
-  Ok(Some(Video {
-    track: number,
-    codec,
-    samples,
-    a_tick,
-    rate,
-    shown,
-    turn,
   }))
 }
 
@@ -506,7 +516,8 @@ impl Video {
       .samples
       .iter()
       .zip(0u32..)
-      .reject(|(sample, _)| sample.key != Key::Yes || sample.pts > wanted)
+      .reject(|(sample, _)| sample.key != Key::Yes)
+      .reject(|(sample, _)| sample.pts > wanted)
       .map(|(_, at)| at)
       .last();
 
@@ -574,6 +585,15 @@ pub(crate) fn cues(
     None => return Ok(Vec::new()),
   };
 
+  cues_with_track(opened, subtitles, file, track)
+}
+
+fn cues_with_track(
+  opened: &FileSource,
+  subtitles: &Subtitles,
+  file: &Box<console_core_video_decoding::matroska::MkvFile>,
+  track: &console_core_video_decoding::matroska::Track,
+) -> Result<Vec<Cue>, ContainerFault> {
   let Ok(tick) = a_tick(track);
   let mut cues = Vec::new();
 

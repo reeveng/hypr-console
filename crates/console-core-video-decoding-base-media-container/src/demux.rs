@@ -14,10 +14,10 @@
 //! `trun` boxes, after the movie's own tables, in the order the fragments are
 //! written.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -303,6 +303,10 @@ fn read_range<S: ByteSource + ?Sized>(source: &S, span: Span) -> Result<Vec<u8>,
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
+  read_span_bytes(source, span)
+}
+
+fn read_span_bytes<S: ByteSource + ?Sized>(source: &S, span: Span) -> Result<Vec<u8>, Error> {
   let mut bytes = Vec::new();
   resize_read_buffer(&mut bytes, span.size)
     .map_err(|_allocation| Error::TooLarge("sample data"))?;
@@ -419,6 +423,14 @@ fn timecode_start<S: ByteSource>(track: &mut Track, source: &S) -> Result<(), Er
     Some(_) | None => return Ok(()),
   };
 
+  timecode_start_partial_cmp(source, first, timecode)
+}
+
+fn timecode_start_partial_cmp<S: ByteSource>(
+  source: &S,
+  first: Sample,
+  timecode: &mut crate::codec::TimecodeConfig,
+) -> Result<(), Error> {
   match ::core::cmp::PartialOrd::partial_cmp(&(first.size), &(4)) {
     Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {}
     Some(::core::cmp::Ordering::Less) | None => return Ok(()),
@@ -508,10 +520,7 @@ fn top_level_box<S: ByteSource>(
 
   let header = BoxHeader::parse(window)?;
 
-  let size = match header.size {
-    Some(size) => size,
-    None => room,
-  };
+  let Ok(size) = top_level_box_size(room, header);
 
   let end = offset.within_limits_add(size).min(file_length);
   let start = offset.within_limits_add(header.header_len);
@@ -527,6 +536,13 @@ fn top_level_box<S: ByteSource>(
     body,
     next,
   }))
+}
+
+fn top_level_box_size(room: u64, header: BoxHeader) -> core::result::Result<u64, Never> {
+  Ok(match header.size {
+    Some(size) => size,
+    None => room,
+  })
 }
 
 fn body_of<S: ByteSource>(
@@ -663,26 +679,32 @@ fn timing(cursor: &mut Cursor<'_>) -> Result<Timing, Error> {
     1 => {
       cursor.skip(16)?;
 
-      let timescale = cursor.u32()?;
-      let duration = cursor.u64()?;
-
-      Ok(Timing {
-        timescale,
-        duration,
-      })
+      timing_timescale(cursor)
     }
-    _compact => {
-      cursor.skip(8)?;
-
-      let timescale = cursor.u32()?;
-      let duration = cursor.u32()?;
-
-      Ok(Timing {
-        timescale,
-        duration: u64::from(duration),
-      })
-    }
+    _compact => timing_for_compact(cursor),
   }
+}
+
+fn timing_timescale(cursor: &mut Cursor<'_>) -> Result<Timing, Error> {
+  let timescale = cursor.u32()?;
+  let duration = cursor.u64()?;
+
+  Ok(Timing {
+    timescale,
+    duration,
+  })
+}
+
+fn timing_for_compact(cursor: &mut Cursor<'_>) -> Result<Timing, Error> {
+  cursor.skip(8)?;
+
+  let timescale = cursor.u32()?;
+  let duration = cursor.u32()?;
+
+  Ok(Timing {
+    timescale,
+    duration: u64::from(duration),
+  })
 }
 
 fn movie_header(payload: &[u8], file: &mut Mp4File) -> Result<(), Error> {
@@ -701,23 +723,31 @@ fn track_defaults(mvex: &[u8], defaults: &mut BTreeMap<u32, Trex>) -> Result<(),
   for child in children.reject(|child| child.kind != *b"trex") {
     let Ok(mut cursor) = Cursor::new(child.payload, "trex");
     let _header = cursor.full_header()?;
-    let id = cursor.u32()?;
-    let description_index = cursor.u32()?;
-    let duration = cursor.u32()?;
-    let size = cursor.u32()?;
-    let flags = cursor.u32()?;
-
-    defaults.insert(
-      id,
-      Trex {
-        description_index,
-        duration,
-        size,
-        flags,
-      },
-    );
+    track_defaults_for_child(defaults, &mut cursor)?;
   }
 
+  Ok(())
+}
+
+fn track_defaults_for_child(
+  defaults: &mut BTreeMap<u32, Trex>,
+  cursor: &mut Cursor<'_>,
+) -> Result<(), Error> {
+  let id = cursor.u32()?;
+  let description_index = cursor.u32()?;
+  let duration = cursor.u32()?;
+  let size = cursor.u32()?;
+  let flags = cursor.u32()?;
+
+  defaults.insert(
+    id,
+    Trex {
+      description_index,
+      duration,
+      size,
+      flags,
+    },
+  );
   Ok(())
 }
 
@@ -849,42 +879,67 @@ fn parse_trak(payload: &[u8], file: &Mp4File, file_length: u64) -> Result<Track,
 
 fn track_header(payload: &[u8], track: &mut Track) -> Result<(), Error> {
   let Ok(mut cursor) = Cursor::new(payload, "tkhd");
+  let header = track_header_full_header(track, &mut cursor)?;
+
+  match header.version {
+    1 => {
+      let tkhd_duration = track_header_tkhd_duration(track, &mut cursor)?;
+      track.tkhd_duration = tkhd_duration;
+    }
+    _compact => {
+      track_header_for_compact(track, &mut cursor)?;
+    }
+  }
+
+  let volume = track_header_volume(track, &mut cursor)?;
+  track.volume = volume;
+  track_header_with_cursor(track, &mut cursor)
+}
+
+fn track_header_full_header(
+  track: &mut Track,
+  cursor: &mut Cursor<'_>,
+) -> Result<console_core_base_media_boxes::FullBoxHeader, Error> {
   let header = cursor.full_header()?;
 
   track.enabled = match header.flags & 1 {
     0 => Enabled::No,
     _enabled => Enabled::Yes,
   };
+  Ok(header)
+}
 
-  match header.version {
-    1 => {
-      cursor.skip(16)?;
-      let id = cursor.u32()?;
-      track.id = id;
-      cursor.skip(4)?;
-      let tkhd_duration = cursor.u64()?;
-      track.tkhd_duration = tkhd_duration;
-    }
-    _compact => {
-      cursor.skip(8)?;
-      let id = cursor.u32()?;
-      track.id = id;
-      cursor.skip(4)?;
+fn track_header_tkhd_duration(track: &mut Track, cursor: &mut Cursor<'_>) -> Result<u64, Error> {
+  cursor.skip(16)?;
+  let id = cursor.u32()?;
+  track.id = id;
+  cursor.skip(4)?;
+  cursor.u64()
+}
 
-      let duration = cursor.u32()?;
+fn track_header_for_compact(track: &mut Track, cursor: &mut Cursor<'_>) -> Result<(), Error> {
+  cursor.skip(8)?;
+  let id = cursor.u32()?;
+  track.id = id;
+  cursor.skip(4)?;
 
-      track.tkhd_duration = u64::from(duration);
-    }
-  }
+  let duration = cursor.u32()?;
 
+  track.tkhd_duration = u64::from(duration);
+  Ok(())
+}
+
+fn track_header_volume(track: &mut Track, cursor: &mut Cursor<'_>) -> Result<i16, Error> {
   cursor.skip(8)?;
 
   let _layer = cursor.i16()?;
 
   let alternate_group = cursor.u16()?;
   track.alternate_group = alternate_group;
-  let volume = cursor.i16()?;
-  track.volume = volume;
+  cursor.i16()
+}
+
+fn track_header_with_cursor(track: &mut Track, cursor: &mut Cursor<'_>) -> Result<(), Error> {
   cursor.skip(2)?;
 
   for entry in track.matrix.iter_mut() {
@@ -912,10 +967,7 @@ fn edit_list(edts: &[u8], track: &mut Track) -> Result<(), Error> {
   let Ok(mut cursor) = Cursor::new(elst, "elst");
   let header = cursor.full_header()?;
 
-  let entry_size = match header.version {
-    1 => 20,
-    _compact => 12,
-  };
+  let Ok(entry_size) = edit_list_entry_size(header);
 
   let count = cursor.count(entry_size)?;
 
@@ -945,6 +997,15 @@ fn edit_list(edts: &[u8], track: &mut Track) -> Result<(), Error> {
   }
 
   Ok(())
+}
+
+fn edit_list_entry_size(
+  header: console_core_base_media_boxes::FullBoxHeader,
+) -> core::result::Result<u64, Never> {
+  Ok(match header.version {
+    1 => 20,
+    _compact => 12,
+  })
 }
 
 fn references(tref: &[u8], track: &mut Track) -> Result<(), Never> {
@@ -1014,17 +1075,7 @@ fn handler(payload: &[u8], track: &mut Track) -> Result<(), Error> {
 }
 
 fn handler_name(name: &[u8]) -> Result<String, Never> {
-  let pascal = match name.split_first() {
-    Some((length, text)) => {
-      let Ok(written) = fitted::<_, u64>(text.len());
-
-      match (u64::from(*length) == written, text.is_empty()) {
-        (true, false) => Some(text),
-        (_, _) => None,
-      }
-    }
-    None => None,
-  };
+  let Ok(pascal) = handler_name_pascal(name);
 
   let said = match pascal {
     Some(text) => text,
@@ -1035,6 +1086,20 @@ fn handler_name(name: &[u8]) -> Result<String, Never> {
   };
 
   display_text(said)
+}
+
+fn handler_name_pascal(name: &[u8]) -> Result<Option<&[u8]>, Never> {
+  Ok(match name.split_first() {
+    Some((length, text)) => {
+      let Ok(written) = fitted::<_, u64>(text.len());
+
+      match (u64::from(*length) == written, text.is_empty()) {
+        (true, false) => Some(text),
+        (_, _) => None,
+      }
+    }
+    None => None,
+  })
 }
 
 fn edit_offset(edits: &[Edit], scales: Timescales) -> Result<i64, Never> {
@@ -1082,29 +1147,9 @@ struct ChunkRun {
 }
 
 fn parse_stbl(stbl: &[u8], track: &mut Track, within: Within) -> Result<(), Error> {
-  let mut tables = Tables::default();
-  let Ok(children) = boxes(stbl);
+  let mut tables = parse_stbl_for_tables(stbl, track, within)?;
 
-  for each in children {
-    let child = each?;
-
-    sample_table_box(child, &mut tables, track, within)?;
-  }
-
-  let mut described = core::mem::take(&mut tables.sgpd);
-
-  for (grouping_type, runs) in core::mem::take(&mut tables.sbgp) {
-    let descriptions = match described.remove(&grouping_type) {
-      Some(descriptions) => descriptions,
-      None => Vec::new(),
-    };
-
-    track.sample_groups.push(SampleGroup {
-      grouping_type,
-      runs,
-      descriptions,
-    });
-  }
+  let Ok(()) = parse_described(track, &mut tables);
 
   match (
     tables.sample_count,
@@ -1126,14 +1171,63 @@ fn parse_stbl(stbl: &[u8], track: &mut Track, within: Within) -> Result<(), Erro
     (_, _, _) => return Ok(()),
   }
 
-  let pcm = match (
-    track.entries.first().map(|entry| &entry.codec),
-    tables.const_size,
-  ) {
-    (Some(CodecConfig::Pcm(pcm)), 1..) => Some(*pcm),
-    (_, _) => None,
-  };
+  let Ok(pcm) = parse_stbl_for_pcm(track, &tables);
 
+  parse_pcm(track, &tables, pcm)
+}
+
+fn parse_stbl_for_tables(
+  stbl: &[u8],
+  track: &mut Track,
+  within: Within,
+) -> Result<Tables, Error> {
+  let mut tables = Tables::default();
+  let Ok(children) = boxes(stbl);
+
+  for each in children {
+    let child = each?;
+
+    sample_table_box(child, &mut tables, track, within)?;
+  }
+
+  Ok(tables)
+}
+
+fn parse_described(track: &mut Track, tables: &mut Tables) -> core::result::Result<(), Never> {
+  let mut described = core::mem::take(&mut tables.sgpd);
+
+  for (grouping_type, runs) in core::mem::take(&mut tables.sbgp) {
+    let descriptions = match described.remove(&grouping_type) {
+      Some(descriptions) => descriptions,
+      None => Vec::new(),
+    };
+
+    track.sample_groups.push(SampleGroup {
+      grouping_type,
+      runs,
+      descriptions,
+    });
+  }
+
+  Ok(())
+}
+
+fn parse_stbl_for_pcm(
+  track: &mut Track,
+  tables: &Tables,
+) -> core::result::Result<Option<PcmConfig>, Never> {
+  Ok(
+    match (
+      track.entries.first().map(|entry| &entry.codec),
+      tables.const_size,
+    ) {
+      (Some(CodecConfig::Pcm(pcm)), 1..) => Some(*pcm),
+      (_, _) => None,
+    },
+  )
+}
+
+fn parse_pcm(track: &mut Track, tables: &Tables, pcm: Option<PcmConfig>) -> Result<(), Error> {
   track.samples = match pcm {
     Some(pcm_2) => {
       track.chunking = Chunking::ChunkPerSample;
@@ -1142,14 +1236,14 @@ fn parse_stbl(stbl: &[u8], track: &mut Track, within: Within) -> Result<(), Erro
       let audio_2 = audio.cloned();
 
       pcm_samples(
-        &tables,
+        tables,
         PcmLayout {
           pcm: pcm_2,
           audio: audio_2,
         },
       )?
     }
-    None => coded_samples(&tables)?,
+    None => coded_samples(tables)?,
   };
 
   Ok(())
@@ -1165,23 +1259,7 @@ fn sample_table_box(
 
   match &child.kind.0 {
     b"stsd" => {
-      let _header = cursor.full_header()?;
-      let count = cursor.count(8)?;
-      let Ok(count_2) = index(count);
-      let Ok(rest) = cursor.rest();
-      let Ok(described) = boxes(rest);
-
-      for each in described.take(count_2) {
-        let entry = each?;
-        let parsed = parse_sample_entry(Entry {
-          format: entry.kind,
-          payload: entry.payload,
-          handler: track.handler,
-          flavour: within.flavour,
-        })?;
-
-        track.entries.push(parsed);
-      }
+      sample_table_box_full_header(track, within, &mut cursor)?;
     }
     b"stts" => {
       let read = runs(&mut cursor)?;
@@ -1194,15 +1272,7 @@ fn sample_table_box(
       tables.ctts = read;
     }
     b"stss" => {
-      let _header = cursor.full_header()?;
-      let count = cursor.count(4)?;
-      let mut sync = BTreeSet::new();
-
-      for _ in 0..count {
-        let number = cursor.u32()?;
-
-        sync.insert(number);
-      }
+      let sync = sample_table_box_sync(&mut cursor)?;
 
       tables.stss = Some(sync);
     }
@@ -1214,24 +1284,10 @@ fn sample_table_box(
     b"stsz" => sample_sizes(&mut cursor, tables, within.file_length)?,
     b"stz2" => compact_sample_sizes(&mut cursor, tables)?,
     b"stco" => {
-      let _header = cursor.full_header()?;
-      let count = cursor.count(4)?;
-
-      for _ in 0..count {
-        let offset = cursor.u32()?;
-
-        tables.chunks.push(u64::from(offset));
-      }
+      sample_table_box_header(tables, &mut cursor)?;
     }
     b"co64" => {
-      let _header = cursor.full_header()?;
-      let count = cursor.count(8)?;
-
-      for _ in 0..count {
-        let offset = cursor.u64()?;
-
-        tables.chunks.push(offset);
-      }
+      sample_table_box_for_full_header(tables, &mut cursor)?;
     }
     b"sdtp" => {
       let _header = cursor.full_header()?;
@@ -1242,6 +1298,75 @@ fn sample_table_box(
     b"sbgp" => sample_to_group(&mut cursor, tables)?,
     b"sgpd" => group_descriptions(&mut cursor, tables)?,
     _unread => {}
+  }
+
+  Ok(())
+}
+
+fn sample_table_box_full_header(
+  track: &mut Track,
+  within: Within,
+  cursor: &mut Cursor<'_>,
+) -> Result<(), Error> {
+  let _header = cursor.full_header()?;
+  let count = cursor.count(8)?;
+  let Ok(count_2) = index(count);
+  let Ok(rest) = cursor.rest();
+  let Ok(described) = boxes(rest);
+
+  for each in described.take(count_2) {
+    let entry = each?;
+    let parsed = parse_sample_entry(Entry {
+      format: entry.kind,
+      payload: entry.payload,
+      handler: track.handler,
+      flavour: within.flavour,
+    })?;
+
+    track.entries.push(parsed);
+  }
+
+  Ok(())
+}
+
+fn sample_table_box_sync(cursor: &mut Cursor<'_>) -> Result<BTreeSet<u32>, Error> {
+  let _header = cursor.full_header()?;
+  let count = cursor.count(4)?;
+  let mut sync = BTreeSet::new();
+
+  for _ in 0..count {
+    let number = cursor.u32()?;
+
+    sync.insert(number);
+  }
+
+  Ok(sync)
+}
+
+fn sample_table_box_header(tables: &mut Tables, cursor: &mut Cursor<'_>) -> Result<(), Error> {
+  let _header = cursor.full_header()?;
+  let count = cursor.count(4)?;
+
+  for _ in 0..count {
+    let offset = cursor.u32()?;
+
+    tables.chunks.push(u64::from(offset));
+  }
+
+  Ok(())
+}
+
+fn sample_table_box_for_full_header(
+  tables: &mut Tables,
+  cursor: &mut Cursor<'_>,
+) -> Result<(), Error> {
+  let _header = cursor.full_header()?;
+  let count = cursor.count(8)?;
+
+  for _ in 0..count {
+    let offset = cursor.u64()?;
+
+    tables.chunks.push(offset);
   }
 
   Ok(())
@@ -1263,8 +1388,7 @@ fn runs(cursor: &mut Cursor<'_>) -> Result<Vec<(u32, u32)>, Error> {
 }
 
 fn chunk_runs(cursor: &mut Cursor<'_>) -> Result<Vec<ChunkRun>, Error> {
-  let _header = cursor.full_header()?;
-  let count = cursor.count(12)?;
+  let count = chunk_runs_full_header(cursor)?;
   let mut runs = Vec::new();
 
   for _ in 0..count {
@@ -1282,6 +1406,11 @@ fn chunk_runs(cursor: &mut Cursor<'_>) -> Result<Vec<ChunkRun>, Error> {
   Ok(runs)
 }
 
+fn chunk_runs_full_header(cursor: &mut Cursor<'_>) -> Result<u32, Error> {
+  let _header = cursor.full_header()?;
+  cursor.count(12)
+}
+
 fn sample_sizes(
   cursor: &mut Cursor<'_>,
   tables: &mut Tables,
@@ -1294,6 +1423,15 @@ fn sample_sizes(
 
   let count = cursor.u32()?;
 
+  sample_sizes_const_size(cursor, tables, file_length, count)
+}
+
+fn sample_sizes_const_size(
+  cursor: &mut Cursor<'_>,
+  tables: &mut Tables,
+  file_length: u64,
+  count: u32,
+) -> Result<(), Error> {
   match core::num::NonZeroU32::new(tables.const_size) {
     None => {
       cursor.check_count(count, 4)?;
@@ -1318,25 +1456,8 @@ fn sample_sizes(
 }
 
 fn compact_sample_sizes(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<(), Error> {
-  let _header = cursor.full_header()?;
-  let written = cursor.u32()?;
-  let field = written & 0xFF;
-  let count = cursor.u32()?;
-
-  let bits = match field {
-    4 | 8 | 16 => u64::from(field),
-    other => return Err(Error::Invalid(Invalid::CompactSizeField(other))),
-  };
-
-  let Ok(remaining) = cursor.remaining();
-
-  match u64::from(count)
-    .checked_mul(bits)
-    .map(|total| total.div_ceil(8) <= remaining)
-  {
-    Some(true) => {}
-    Some(false) | None => return Err(Error::Truncated("stz2")),
-  }
+  let field = compact_sample_sizes_field(cursor)?;
+  let count = compact_sample_sizes_bits(cursor, field)?;
 
   let Ok(packed) = cursor.rest();
   let Ok(taken) = index(count);
@@ -1365,16 +1486,35 @@ fn compact_sample_sizes(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<
   Ok(())
 }
 
-fn sample_to_group(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<(), Error> {
-  let header = cursor.full_header()?;
-  let grouping_type = cursor.fourcc()?;
+fn compact_sample_sizes_field(cursor: &mut Cursor<'_>) -> Result<u32, Error> {
+  let _header = cursor.full_header()?;
+  let written = cursor.u32()?;
+  Ok(written & 0xFF)
+}
 
-  match header.version {
-    1 => {
-      let _parameter = cursor.u32()?;
-    }
-    _plain => {}
+fn compact_sample_sizes_bits(cursor: &mut Cursor<'_>, field: u32) -> Result<u32, Error> {
+  let count = cursor.u32()?;
+
+  let bits = match field {
+    4 | 8 | 16 => u64::from(field),
+    other => return Err(Error::Invalid(Invalid::CompactSizeField(other))),
+  };
+
+  let Ok(remaining) = cursor.remaining();
+
+  match u64::from(count)
+    .checked_mul(bits)
+    .map(|total| total.div_ceil(8) <= remaining)
+  {
+    Some(true) => {}
+    Some(false) | None => return Err(Error::Truncated("stz2")),
   }
+
+  Ok(count)
+}
+
+fn sample_to_group(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<(), Error> {
+  let grouping_type = sample_to_group_grouping_type(cursor)?;
 
   let count = cursor.count(8)?;
   let mut runs = Vec::new();
@@ -1391,6 +1531,20 @@ fn sample_to_group(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<(), E
   Ok(())
 }
 
+fn sample_to_group_grouping_type(cursor: &mut Cursor<'_>) -> Result<FourCharacterCode, Error> {
+  let header = cursor.full_header()?;
+  let grouping_type = cursor.fourcc()?;
+
+  match header.version {
+    1 => {
+      let _parameter = cursor.u32()?;
+    }
+    _plain => {}
+  }
+
+  Ok(grouping_type)
+}
+
 #[derive(Clone, Copy)]
 enum Lengths {
   EachWritten,
@@ -1401,7 +1555,20 @@ fn group_descriptions(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<()
   let header = cursor.full_header()?;
   let grouping_type = cursor.fourcc()?;
 
-  let lengths = match header.version {
+  let lengths = group_descriptions_lengths(cursor, header)?;
+
+  let described = group_descriptions_described(cursor, header, lengths)?;
+
+  tables.sgpd.insert(grouping_type, described);
+
+  Ok(())
+}
+
+fn group_descriptions_lengths(
+  cursor: &mut Cursor<'_>,
+  header: console_core_base_media_boxes::FullBoxHeader,
+) -> Result<Lengths, Error> {
+  Ok(match header.version {
     0 => Lengths::Shared(0),
     _versioned => {
       let shared = cursor.u32()?;
@@ -1411,8 +1578,14 @@ fn group_descriptions(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<()
         shared_2 => Lengths::Shared(shared_2),
       }
     }
-  };
+  })
+}
 
+fn group_descriptions_described(
+  cursor: &mut Cursor<'_>,
+  header: console_core_base_media_boxes::FullBoxHeader,
+  lengths: Lengths,
+) -> Result<Vec<Vec<u8>>, Error> {
   match header.version {
     0 | 1 => {}
     _with_default => {
@@ -1421,11 +1594,7 @@ fn group_descriptions(cursor: &mut Cursor<'_>, tables: &mut Tables) -> Result<()
   }
 
   let count = cursor.count(0)?;
-  let described = descriptions(cursor, lengths, count)?;
-
-  tables.sgpd.insert(grouping_type, described);
-
-  Ok(())
+  descriptions(cursor, lengths, count)
 }
 
 fn descriptions(
@@ -1436,10 +1605,7 @@ fn descriptions(
   let mut found = Vec::new();
 
   for _ in 0..count {
-    let length = match lengths {
-      Lengths::EachWritten => cursor.u32()?,
-      Lengths::Shared(length) => length,
-    };
+    let length = descriptions_lengths(cursor, lengths)?;
 
     match length {
       0 => {
@@ -1458,6 +1624,13 @@ fn descriptions(
   }
 
   Ok(found)
+}
+
+fn descriptions_lengths(cursor: &mut Cursor<'_>, lengths: Lengths) -> Result<u32, Error> {
+  Ok(match lengths {
+    Lengths::EachWritten => cursor.u32()?,
+    Lengths::Shared(length) => length,
+  })
 }
 
 struct Runs<'r> {
@@ -1648,12 +1821,7 @@ fn pcm_samples(tables: &Tables, layout: PcmLayout) -> Result<Vec<Sample>, Error>
 }
 
 fn coded_samples(tables: &Tables) -> Result<Vec<Sample>, Error> {
-  match ::core::cmp::PartialOrd::partial_cmp(&(u64::from(tables.sample_count)), &(MAX_SAMPLES)) {
-    Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("sample count")),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-  }
-
-  let Ok(mut durations) = Runs::new(&tables.stts);
+  let mut durations = coded_samples_durations(tables)?;
   let Ok(mut offsets) = Runs::new(&tables.ctts);
   let Ok(mut layout_runs) = ChunkRuns::new(&tables.stsc);
   let mut sizes = tables.sizes.iter();
@@ -1671,11 +1839,7 @@ fn coded_samples(tables: &Tables) -> Result<Vec<Sample>, Error> {
     for _ in 0..in_chunk {
       number = number.within_limits_add(1);
 
-      let size = match (tables.const_size, sizes.next()) {
-        (0, Some(size)) => *size,
-        (0, None) => 0,
-        (constant, _) => constant,
-      };
+      let Ok(size) = coded_samples_for_chunk(tables, &mut sizes);
 
       let Ok(duration) = durations.next_value();
       let Ok(composition) = offsets.next_value();
@@ -1701,6 +1865,27 @@ fn coded_samples(tables: &Tables) -> Result<Vec<Sample>, Error> {
   }
 
   Ok(samples)
+}
+
+fn coded_samples_durations(tables: &Tables) -> Result<Runs<'_>, Error> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(u64::from(tables.sample_count)), &(MAX_SAMPLES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::TooLarge("sample count")),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  let Ok(durations) = Runs::new(&tables.stts);
+  Ok(durations)
+}
+
+fn coded_samples_for_chunk(
+  tables: &Tables,
+  sizes: &mut std::slice::Iter<'_, u32>,
+) -> core::result::Result<u32, Never> {
+  Ok(match (tables.const_size, sizes.next()) {
+    (0, Some(size)) => *size,
+    (0, None) => 0,
+    (constant, _) => constant,
+  })
 }
 
 struct Fragments<'a> {
@@ -1824,16 +2009,7 @@ fn parse_moof(
       },
     )?;
 
-    match traf.decode_time {
-      Some(payload) => {
-        let time = decode_time(payload)?;
-
-        *decoded = time;
-      }
-      None => {}
-    }
-
-    let mut position = defaults.base;
+    let mut position = parse_each(&traf, decoded, defaults)?;
 
     for run in traf.runs {
       let end = track_run(
@@ -1856,6 +2032,23 @@ fn parse_moof(
   Ok(())
 }
 
+fn parse_each(
+  traf: &TrackFragment<'_>,
+  decoded: &mut i64,
+  defaults: Defaults,
+) -> Result<u64, Error> {
+  match traf.decode_time {
+    Some(payload) => {
+      let time = decode_time(payload)?;
+
+      *decoded = time;
+    }
+    None => {}
+  }
+
+  Ok(defaults.base)
+}
+
 struct Defaulted<'a> {
   fragment: Fragment<'a>,
   id: u32,
@@ -1867,36 +2060,17 @@ fn fragment_defaults(
   flags: u32,
   defaulted: Defaulted<'_>,
 ) -> Result<Defaults, Error> {
-  let movie = match defaulted.fragment.defaults.get(&defaulted.id) {
-    Some(movie) => *movie,
-    None => Trex::default(),
-  };
+  let Ok(movie) = fragment_defaults_movie(&defaulted);
 
-  let base = match (flags & 1, flags & 0x20000, defaulted.previous_end) {
-    (1, _, _) => cursor.u64()?,
-    (_, 0x20000, _) | (_, _, None) => defaulted.fragment.offset,
-    (_, _, Some(end)) => end,
-  };
+  let base = fragment_defaults_base(cursor, flags, &defaulted)?;
 
-  let description_index = match flags & 2 {
-    0 => movie.description_index,
-    _written => cursor.u32()?,
-  };
+  let description_index = fragment_defaults_description_index(cursor, flags, movie)?;
 
-  let duration = match flags & 8 {
-    0 => movie.duration,
-    _written => cursor.u32()?,
-  };
+  let duration = fragment_defaults_duration(cursor, flags, movie)?;
 
-  let size = match flags & 0x10 {
-    0 => movie.size,
-    _written => cursor.u32()?,
-  };
+  let size = fragment_defaults_size(cursor, flags, movie)?;
 
-  let sample_flags = match flags & 0x20 {
-    0 => movie.flags,
-    _written => cursor.u32()?,
-  };
+  let sample_flags = fragment_defaults_sample_flags(cursor, flags, movie)?;
 
   Ok(Defaults {
     base,
@@ -1904,6 +2078,69 @@ fn fragment_defaults(
     duration,
     size,
     flags: sample_flags,
+  })
+}
+
+fn fragment_defaults_description_index(
+  cursor: &mut Cursor<'_>,
+  flags: u32,
+  movie: Trex,
+) -> Result<u32, Error> {
+  Ok(match flags & 2 {
+    0 => movie.description_index,
+    _written => cursor.u32()?,
+  })
+}
+
+fn fragment_defaults_movie(defaulted: &Defaulted<'_>) -> core::result::Result<Trex, Never> {
+  Ok(match defaulted.fragment.defaults.get(&defaulted.id) {
+    Some(movie) => *movie,
+    None => Trex::default(),
+  })
+}
+
+fn fragment_defaults_base(
+  cursor: &mut Cursor<'_>,
+  flags: u32,
+  defaulted: &Defaulted<'_>,
+) -> Result<u64, Error> {
+  Ok(match (flags & 1, flags & 0x20000, defaulted.previous_end) {
+    (1, _, _) => cursor.u64()?,
+    (_, 0x20000, _) | (_, _, None) => defaulted.fragment.offset,
+    (_, _, Some(end)) => end,
+  })
+}
+
+fn fragment_defaults_duration(
+  cursor: &mut Cursor<'_>,
+  flags: u32,
+  movie: Trex,
+) -> Result<u32, Error> {
+  Ok(match flags & 8 {
+    0 => movie.duration,
+    _written => cursor.u32()?,
+  })
+}
+
+fn fragment_defaults_size(
+  cursor: &mut Cursor<'_>,
+  flags: u32,
+  movie: Trex,
+) -> Result<u32, Error> {
+  Ok(match flags & 0x10 {
+    0 => movie.size,
+    _written => cursor.u32()?,
+  })
+}
+
+fn fragment_defaults_sample_flags(
+  cursor: &mut Cursor<'_>,
+  flags: u32,
+  movie: Trex,
+) -> Result<u32, Error> {
+  Ok(match flags & 0x20 {
+    0 => movie.flags,
+    _written => cursor.u32()?,
   })
 }
 
@@ -1946,13 +2183,7 @@ fn track_run(
   let Ok(mut cursor) = Cursor::new(run, "trun");
   let header = cursor.full_header()?;
   let flags = header.flags;
-  let per_sample = [0x100_u32, 0x200, 0x400, 0x800]
-    .iter()
-    .map(|bit| match flags & bit {
-      0 => 0_u64,
-      _present => 4,
-    })
-    .sum::<u64>();
+  let Ok(per_sample) = track_run_per_sample(flags);
   let count = cursor.u32()?;
 
   match per_sample {
@@ -1976,23 +2207,7 @@ fn track_run(
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
-  match flags & 1 {
-    0 => {}
-    _offset => {
-      let offset = cursor.i32()?;
-
-      position = defaults.base.wrapping_add_signed(i64::from(offset));
-    }
-  }
-
-  let first_flags = match flags & 4 {
-    0 => None,
-    _written => {
-      let first = cursor.u32()?;
-
-      Some(first)
-    }
-  };
+  let first_flags = track_run_for_first_flags(defaults, &mut position, &mut cursor, flags)?;
 
   for at in 0..count {
     let sample = run_sample(
@@ -2024,6 +2239,47 @@ fn track_run(
   Ok(position)
 }
 
+fn track_run_for_first_flags(
+  defaults: Defaults,
+  position: &mut u64,
+  cursor: &mut Cursor<'_>,
+  flags: u32,
+) -> Result<Option<u32>, Error> {
+  match flags & 1 {
+    0 => {}
+    _offset => {
+      let offset = cursor.i32()?;
+
+      *position = defaults.base.wrapping_add_signed(i64::from(offset));
+    }
+  }
+
+  track_run_first_flags(cursor, flags)
+}
+
+fn track_run_per_sample(flags: u32) -> core::result::Result<u64, Never> {
+  Ok(
+    [0x100_u32, 0x200, 0x400, 0x800]
+      .iter()
+      .map(|bit| match flags & bit {
+        0 => 0_u64,
+        _present => 4,
+      })
+      .sum::<u64>(),
+  )
+}
+
+fn track_run_first_flags(cursor: &mut Cursor<'_>, flags: u32) -> Result<Option<u32>, Error> {
+  Ok(match flags & 4 {
+    0 => None,
+    _written => {
+      let first = cursor.u32()?;
+
+      Some(first)
+    }
+  })
+}
+
 #[derive(Clone, Copy)]
 struct RunSample {
   flags: u32,
@@ -2041,37 +2297,13 @@ struct ReadSample {
 }
 
 fn run_sample(cursor: &mut Cursor<'_>, sample: RunSample) -> Result<ReadSample, Error> {
-  let duration = match sample.flags & 0x100 {
-    0 => sample.defaults.duration,
-    _written => cursor.u32()?,
-  };
+  let duration = run_duration(cursor, sample)?;
 
-  let size = match sample.flags & 0x200 {
-    0 => sample.defaults.size,
-    _written => cursor.u32()?,
-  };
+  let size = run_size(cursor, sample)?;
 
-  let written_flags = match sample.flags & 0x400 {
-    0 => sample.defaults.flags,
-    _written => cursor.u32()?,
-  };
+  let flags = run_flags(cursor, sample)?;
 
-  let flags = match (sample.at, sample.first_flags) {
-    (0, Some(first)) => first,
-    (_, _) => written_flags,
-  };
-
-  let composition = match sample.flags & 0x800 {
-    0 => 0,
-    _written => {
-      let raw = cursor.u32()?;
-
-      match sample.version {
-        0 => i64::from(raw),
-        _signed => i64::from(raw.cast_signed()),
-      }
-    }
-  };
+  let composition = run_composition(cursor, sample)?;
 
   Ok(ReadSample {
     duration,
@@ -2081,29 +2313,75 @@ fn run_sample(cursor: &mut Cursor<'_>, sample: RunSample) -> Result<ReadSample, 
   })
 }
 
+fn run_duration(cursor: &mut Cursor<'_>, sample: RunSample) -> Result<u32, Error> {
+  Ok(match sample.flags & 0x100 {
+    0 => sample.defaults.duration,
+    _written => cursor.u32()?,
+  })
+}
+
+fn run_size(cursor: &mut Cursor<'_>, sample: RunSample) -> Result<u32, Error> {
+  Ok(match sample.flags & 0x200 {
+    0 => sample.defaults.size,
+    _written => cursor.u32()?,
+  })
+}
+
+fn run_flags(cursor: &mut Cursor<'_>, sample: RunSample) -> Result<u32, Error> {
+  let written_flags = match sample.flags & 0x400 {
+    0 => sample.defaults.flags,
+    _written => cursor.u32()?,
+  };
+
+  Ok(match (sample.at, sample.first_flags) {
+    (0, Some(first)) => first,
+    (_, _) => written_flags,
+  })
+}
+
+fn run_composition(cursor: &mut Cursor<'_>, sample: RunSample) -> Result<i64, Error> {
+  Ok(match sample.flags & 0x800 {
+    0 => 0,
+    _written => {
+      let raw = cursor.u32()?;
+
+      match sample.version {
+        0 => i64::from(raw),
+        _signed => i64::from(raw.cast_signed()),
+      }
+    }
+  })
+}
+
 fn parse_udta(payload: &[u8], metadata: &mut Metadata) -> Result<(), Never> {
   let Ok(children) = whole_boxes(payload);
 
   for child in children {
-    match (&child.kind.0, child.payload) {
-      (b"meta", _) => {
-        let Ok(()) = parse_meta(child.payload, metadata);
-      }
-      ([0xA9, _, _, _], [high, low, _, _, text @ ..]) => {
-        let Ok(length) = index(u16::from_be_bytes([*high, *low]));
+    let Ok(()) = parse_child(metadata, child);
+  }
 
-        match text.get(..length) {
-          Some(said) => {
-            let Ok(key) = child.kind.to_string_lossy();
+  Ok(())
+}
 
-            let Ok(label) = display_text(said);
-            metadata.entries.push((key, label));
-          }
-          None => {}
-        }
-      }
-      (_, _) => {}
+fn parse_child(metadata: &mut Metadata, child: BoxView<'_>) -> Result<(), Never> {
+  match (&child.kind.0, child.payload) {
+    (b"meta", _) => {
+      let Ok(()) = parse_meta(child.payload, metadata);
     }
+    ([0xA9, _, _, _], [high, low, _, _, text @ ..]) => {
+      let Ok(length) = index(u16::from_be_bytes([*high, *low]));
+
+      match text.get(..length) {
+        Some(said) => {
+          let Ok(key) = child.kind.to_string_lossy();
+
+          let Ok(label) = display_text(said);
+          metadata.entries.push((key, label));
+        }
+        None => {}
+      }
+    }
+    (_, _) => {}
   }
 
   Ok(())
@@ -2117,6 +2395,10 @@ fn meta_keys(body: &[u8]) -> Result<Vec<Option<String>>, Never> {
     None => return Ok(Vec::new()),
   };
 
+  meta_keys_with_payload(payload)
+}
+
+fn meta_keys_with_payload(payload: &[u8]) -> Result<Vec<Option<String>>, Never> {
   let Ok(mut cursor) = Cursor::new(payload, "keys");
 
   let count = match (cursor.full_header(), cursor.count(8)) {
@@ -2148,11 +2430,7 @@ fn meta_key(cursor: &mut Cursor<'_>) -> Result<Option<String>, Error> {
 }
 
 fn parse_meta(payload: &[u8], metadata: &mut Metadata) -> Result<(), Never> {
-  let body = match payload {
-    [_, _, _, _, b'h', b'd', b'l', b'r', ..] => payload,
-    [_, _, _, _, rest @ ..] => rest,
-    _short => &[],
-  };
+  let Ok(body) = parse_payload(payload);
 
   let Ok(keys) = meta_keys(body);
   let Ok(found) = find(body, b"ilst");
@@ -2165,53 +2443,75 @@ fn parse_meta(payload: &[u8], metadata: &mut Metadata) -> Result<(), Never> {
   let Ok(children) = whole_boxes(items);
 
   for item in children {
-    let Ok(number) = item.kind.as_u32();
-    let Ok(at) = index(number.within_limits_subtract(1));
-
-    let key = match (number, keys.get(at)) {
-      (1.., Some(Some(key))) => key.clone(),
-      (_, _) => {
-        let Ok(key) = item.kind.to_string_lossy();
-
-        key
-      }
-    };
-
-    let Ok(data) = find(item.payload, b"data");
-
-    match data {
-      Some(
-        [
-          kind_high,
-          kind_middle,
-          kind_low,
-          kind_last,
-          _,
-          _,
-          _,
-          _,
-          text @ ..,
-        ],
-      ) => {
-        match u32::from_be_bytes([*kind_high, *kind_middle, *kind_low, *kind_last]) & 0xFF_FFFF {
-          0 | 1 => {
-            let Ok(value) = display_text(text);
-            metadata.entries.push((key, value));
-          }
-          _binary => {}
-        }
-      }
-      Some(_) | None => {}
-    }
+    let Ok(()) = parse_meta_on_children(metadata, &keys, item);
   }
 
   Ok(())
 }
 
+fn parse_meta_on_children(
+  metadata: &mut Metadata,
+  keys: &[Option<String>],
+  item: BoxView<'_>,
+) -> Result<(), Never> {
+  let Ok(key) = parse_children(keys, item);
+
+  let Ok(data) = find(item.payload, b"data");
+
+  match data {
+    Some(
+      [
+        kind_high,
+        kind_middle,
+        kind_low,
+        kind_last,
+        _,
+        _,
+        _,
+        _,
+        text @ ..,
+      ],
+    ) => {
+      match u32::from_be_bytes([*kind_high, *kind_middle, *kind_low, *kind_last]) & 0xFF_FFFF {
+        0 | 1 => {
+          let Ok(value) = display_text(text);
+          metadata.entries.push((key, value));
+        }
+        _binary => {}
+      }
+    }
+    Some(_) | None => {}
+  }
+
+  Ok(())
+}
+
+fn parse_payload(payload: &[u8]) -> Result<&[u8], Never> {
+  Ok(match payload {
+    [_, _, _, _, b'h', b'd', b'l', b'r', ..] => payload,
+    [_, _, _, _, rest @ ..] => rest,
+    _short => &[],
+  })
+}
+
+fn parse_children(keys: &[Option<String>], item: BoxView<'_>) -> Result<String, Never> {
+  let Ok(number) = item.kind.as_u32();
+  let Ok(at) = index(number.within_limits_subtract(1));
+
+  Ok(match (number, keys.get(at)) {
+    (1.., Some(Some(key))) => key.clone(),
+    (_, _) => {
+      let Ok(key) = item.kind.to_string_lossy();
+
+      key
+    }
+  })
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
   use crate::bytes::building::{boxed, claiming, full, words};
 
@@ -2443,6 +2743,11 @@ mod tests {
     assert_eq!(shown, [-5, 5, 25, 35]);
     assert_eq!(sync, [true, false, true, false]);
 
+    handmade_sample_table_with_track(made, track)
+  }
+
+  #[cfg(test)]
+  fn handmade_sample_table_with_track(made: Vec<u8>, track: &Track) -> Outcome {
     for (sample, wanted) in (0_u32..).zip([vec![1_u8, 1, 1], vec![2], vec![3, 3], vec![4; 4]]) {
       let read = track.read_sample(made.as_slice(), sample)?;
 

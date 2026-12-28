@@ -112,9 +112,7 @@ fn turn(next: State, effect: Option<Operation>) -> Result<Turn, Never> {
 
 fn handle_revision(work: Work, reply: Reply) -> Result<Turn, Never> {
   match reply {
-    Reply::Revision(RevisionHit::Current(saved)) => {
-      turn(State::Finished(Ok(Some(saved))), None)
-    }
+    Reply::Revision(RevisionHit::Current(saved)) => turn(State::Finished(Ok(Some(saved))), None),
     Reply::Revision(RevisionHit::Absent(legacy)) => handle_absent(work, legacy),
     Reply::Revision(RevisionHit::Uncached) => handle_uncached(work),
     Reply::Identified(_) | Reply::Content(..) | Reply::Measured(_) | Reply::Saved(_) => {
@@ -126,9 +124,10 @@ fn handle_revision(work: Work, reply: Reply) -> Result<Turn, Never> {
 fn handle_absent(work: Work, legacy: Option<Measurement>) -> Result<Turn, Never> {
   match work {
     Work::Cached => turn(State::Finished(Ok(legacy)), None),
-    Work::Reuse | Work::Measure => {
-      turn(State::Lookup(CacheStep::Identify, work, legacy), Some(Operation::Identify))
-    }
+    Work::Reuse | Work::Measure => turn(
+      State::Lookup(CacheStep::Identify, work, legacy),
+      Some(Operation::Identify),
+    ),
   }
 }
 
@@ -139,7 +138,12 @@ fn handle_uncached(work: Work) -> Result<Turn, Never> {
   }
 }
 
-fn handle_lookup(step: CacheStep, work: Work, legacy: Option<Measurement>, reply: Reply) -> Result<Turn, Never> {
+fn handle_lookup(
+  step: CacheStep,
+  work: Work,
+  legacy: Option<Measurement>,
+  reply: Reply,
+) -> Result<Turn, Never> {
   match step {
     CacheStep::Identify => handle_identifying(work, legacy, reply),
     CacheStep::ReadContent => handle_content(work, legacy, reply),
@@ -164,28 +168,21 @@ fn handle_identifying(
   }
 }
 
-fn handle_content(
-  work: Work,
-  legacy: Option<Measurement>,
-  reply: Reply,
-) -> Result<Turn, Never> {
+fn handle_content(work: Work, legacy: Option<Measurement>, reply: Reply) -> Result<Turn, Never> {
   match reply {
     Reply::Content(key, Some(saved)) => {
       turn(State::Saving, Some(Operation::Save(Some(key), saved)))
     }
     Reply::Content(key, None) => on_miss(work, Some(key), legacy),
-    Reply::Revision(_)
-    | Reply::Identified(_)
-    | Reply::Measured(_)
-    | Reply::Saved(_) => turn(State::Lookup(CacheStep::ReadContent, work, legacy), None),
+    Reply::Revision(_) | Reply::Identified(_) | Reply::Measured(_) | Reply::Saved(_) => {
+      turn(State::Lookup(CacheStep::ReadContent, work, legacy), None)
+    }
   }
 }
 
 fn handle_measured(key: Option<AudioKey>, reply: Reply) -> Result<Turn, Never> {
   match reply {
-    Reply::Measured(Ok(measured)) => {
-      turn(State::Saving, Some(Operation::Save(key, measured)))
-    }
+    Reply::Measured(Ok(measured)) => turn(State::Saving, Some(Operation::Save(key, measured))),
     Reply::Measured(Err(fault)) => turn(State::Finished(Err(fault)), None),
     Reply::Revision(_) | Reply::Identified(_) | Reply::Content(..) | Reply::Saved(_) => {
       turn(State::Measuring(key), None)
@@ -240,7 +237,9 @@ impl Source {
     let Ok(stamp) = revision(&after);
     let file = FileId::from(&after);
 
-    Ok(Stability::from(self.file == file && self.stamp == stamp))
+    Ok(Stability::from(
+      (&self.file, &self.stamp) == (&file, &stamp),
+    ))
   }
 }
 

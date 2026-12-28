@@ -25,6 +25,15 @@ impl Atom for AlacAtom {
       _ => return decode_error("isomp4 (alac): flags not zero"),
     }
 
+    Self::read_payload_after_full_box(reader, header)
+  }
+}
+
+impl AlacAtom {
+  fn read_payload_after_full_box<B: ReadBytes>(
+    reader: &mut B,
+    header: AtomHeader,
+  ) -> Result<Self> {
     let parsed_cookie_len = header.payload_after_full_box()?;
     let cookie_len = match parsed_cookie_len {
       0 => return decode_error("isomp4 (alac): invalid alac atom length"),

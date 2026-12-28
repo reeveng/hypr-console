@@ -194,10 +194,7 @@ fn touch(
   places: &[Point<u32>],
   clock: &mut impl Clock,
 ) -> Result<(), Untouched> {
-  let shown = LocalCompositor::run(here())?;
-  let screen = shown.ok_or(Untouched::NoScreen)?;
-  let spots = on_the_panel(places, &screen)?;
-  let mut finger = Touch::new(screen.mode)?;
+  let (spots, mut finger) = touch_spots(places)?;
 
   let Ok(()) = clock.pause(NOTICED);
 
@@ -217,6 +214,14 @@ fn touch(
   let Ok(()) = clock.pause(DOWN_FOR);
 
   Ok(())
+}
+
+fn touch_spots(places: &[Point<u32>]) -> Result<(Vec<Point<u32>>, Touch), Untouched> {
+  let shown = LocalCompositor::run(here())?;
+  let screen = shown.ok_or(Untouched::NoScreen)?;
+  let spots = on_the_panel(places, &screen)?;
+  let finger = Touch::new(screen.mode)?;
+  Ok((spots, finger))
 }
 
 enum PanelPlacement {
@@ -241,7 +246,11 @@ fn on_the_panel(
   let mut spots: Vec<Point<u32>> = Vec::new();
 
   for at in places.iter().copied() {
-    match PanelPlacement::from(at.x <= room.width && at.y <= room.height) {
+    match PanelPlacement::from(
+      [(at.x, room.width), (at.y, room.height)]
+        .into_iter()
+        .all(|(lower, upper)| lower <= upper),
+    ) {
       PanelPlacement::Outside => return Err(Untouched::OffScreen(at, room)),
       PanelPlacement::Inside => {}
     }

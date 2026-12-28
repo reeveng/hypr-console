@@ -1,7 +1,7 @@
 //! VirtIO block experiments for QEMU's transitional PCI transport.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 mod interrupts;
 mod measure;
 #[cfg(feature = "virtio-block-recovery")]
@@ -41,7 +41,7 @@ const DEADLINE_TICKS: u64 = 512;
 pub(super) const INTERRUPT_NUMBER: u64 =
   u64::from_le_bytes([interrupts::NUMBER, 0, 0, 0, 0, 0, 0, 0]);
 
-#[must_use]
+#[must_use = "run with the block device that raised the interrupt"]
 pub(super) fn interrupt<Storage: BlockStorage>() -> impl Effect<(), Never, Storage> {
   Storage::interrupt
 }
@@ -66,7 +66,7 @@ pub(super) enum Error {
 
 #[derive(Debug)]
 pub(crate) enum MediaError {
-  #[cfg(feature = "native-session")]
+  #[cfg(any(feature = "native-session", feature = "consoleos"))]
   UnapprovedImage,
   #[cfg(feature = "virtio-block-recovery")]
   Flush,
@@ -178,7 +178,7 @@ impl Error {
 impl fmt::Display for MediaError {
   fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      #[cfg(feature = "native-session")]
+      #[cfg(any(feature = "native-session", feature = "consoleos"))]
       Self::UnapprovedImage => out.write_str("unapproved service image"),
       #[cfg(feature = "virtio-block-recovery")]
       Self::Flush => out.write_str("VirtIO block lacks durable flush support"),
@@ -438,13 +438,13 @@ impl Pending {
   ) -> Result<(u64, u64), Error> {
     let timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
       .map_err(|_unavailable| Error::Interrupt);
-    let _timer = timer?;
-    self.wait_parked(wake, context, work_after_park)
+    let armed = timer?;
+    self.wait_parked((&armed, wake), context, work_after_park)
   }
 
   fn wait_parked<Context>(
     &mut self,
-    wake: &mut Wake,
+    (armed, wake): (&timer::SchedulingTimer, &mut Wake),
     context: &mut Context,
     work_after_park: impl FnOnce(&Self, &mut Context) -> Result<(), Error>,
   ) -> Result<(u64, u64), Error> {
@@ -454,7 +454,7 @@ impl Pending {
 
     for halts in 1..=DEADLINE_TICKS.within_limits_multiply(8) {
       let Ok(parked) = timestamp();
-      let Ok(()) = Wake::park();
+      let Ok(()) = armed.park();
       let Ok(resumed) = timestamp();
       during_wait = during_wait.within_limits_add(resumed.wrapping_sub(parked));
 
@@ -479,15 +479,11 @@ impl Pending {
   ) -> Result<Progress, Error> {
     self.take_parked_result(context, after_park)?;
     let Ok(delivered) = wake.take();
-    let progress = match delivered {
-      Interrupt::Arrived => {
-        let progress = self.read_available()?;
 
-        progress
-      }
-      Interrupt::Pending => Progress::Waiting,
-    };
-    Ok(progress)
+    match delivered {
+      Interrupt::Arrived => self.read_available(),
+      Interrupt::Pending => Ok(Progress::Waiting),
+    }
   }
 
   fn take_parked_result<Context>(
@@ -495,12 +491,10 @@ impl Pending {
     context: &mut Context,
     after_park: &mut Option<impl FnOnce(&Pending, &mut Context) -> Result<(), Error>>,
   ) -> Result<(), Error> {
-    Ok(match after_park.take() {
-      Some(work) => {
-        let () = work(self, context)?;
-      }
-      None => {}
-    })
+    match after_park.take() {
+      Some(work) => work(self, context),
+      None => Ok(()),
+    }
   }
 
   fn finish_polling(&mut self) -> Result<u32, Error> {
@@ -722,17 +716,15 @@ fn negotiate_device(
 ) -> Result<Device, Error> {
   let Ok(features) = LocalDeviceAccess::run(device.ports.read(Register::DEVICE_FEATURES));
 
-  let negotiated = match (media, features & READ_ONLY) {
-    (Media::ReadOnly, READ_ONLY) => READ_ONLY,
-    (Media::ReadOnly, _) => return Err(Error::ReadOnly),
+  let selection = match (media, features & READ_ONLY) {
+    (Media::ReadOnly, READ_ONLY) => Ok(READ_ONLY),
+    (Media::ReadOnly, _) => Err(Error::ReadOnly),
     #[cfg(feature = "virtio-block-recovery")]
-    (Media::Writable, 0) => {
-      let flush = recovery::require_flush(features)?;
-      flush
-    }
+    (Media::Writable, 0) => recovery::require_flush(features),
     #[cfg(feature = "virtio-block-recovery")]
-    (Media::Writable, _) => return Err(Error::ReadOnly),
+    (Media::Writable, _) => Err(Error::ReadOnly),
   };
+  let negotiated = selection?;
 
   let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::GUEST_FEATURES, negotiated));
   let Ok(()) = LocalDeviceAccess::run(device.ports.write(Register::QUEUE_SELECT, 0));

@@ -1,5 +1,5 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::storage::BufferRegion;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::fmt;
 
 use crate::capacity::ASSEMBLER_SEGMENT_CAPACITY;
@@ -177,8 +177,8 @@ impl Assembler {
 
 #[cfg(test)]
 mod test {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use std::vec::Vec;
 
   fn completed_runs(bits: [bool; 256]) -> Result<Vec<(u32, u32)>, Never> {
@@ -723,11 +723,14 @@ mod test {
 
         'operations: for _ in 0..60 {
           let Ok(rand_u32) = random.rand_u32();
-          let offset =
-            match rand_u32.checked_rem(MAX_INDEX.within_limits_subtract(max_size).within_limits_subtract(1)) {
-              Some(at) => at,
-              None => continue 'operations,
-            };
+          let offset = match rand_u32.checked_rem(
+            MAX_INDEX
+              .within_limits_subtract(max_size)
+              .within_limits_subtract(1),
+          ) {
+            Some(at) => at,
+            None => continue 'operations,
+          };
           let Ok(random_rand_u32) = random.rand_u32();
           let size = match random_rand_u32.checked_rem(max_size) {
             Some(at) => at.wrapping_add(1),
@@ -743,10 +746,7 @@ mod test {
           bits.fill(true);
 
           let Ok(contigs) = completed_runs(map2);
-          let wanted_res = match (contigs.len()).cmp(&ASSEMBLER_SEGMENT_CAPACITY) {
-            core::cmp::Ordering::Greater => Err(TooManyHolesError),
-            core::cmp::Ordering::Less | core::cmp::Ordering::Equal => Ok(()),
-          };
+          let Ok(wanted_res) = test_max_size(&contigs);
           assert_eq!(res, wanted_res);
 
           match res {
@@ -759,5 +759,15 @@ mod test {
         }
       }
     }
+  }
+
+  #[cfg(test)]
+  fn test_max_size(
+    contigs: &[(u32, u32)],
+  ) -> core::result::Result<core::result::Result<(), TooManyHolesError>, Never> {
+    Ok(match (contigs.len()).cmp(&ASSEMBLER_SEGMENT_CAPACITY) {
+      core::cmp::Ordering::Greater => Err(TooManyHolesError),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => Ok(()),
+    })
   }
 }

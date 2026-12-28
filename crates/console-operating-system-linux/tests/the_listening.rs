@@ -185,19 +185,30 @@ fn the_linux_runtime_keeps_interpreter_errors_and_finalizes_once() -> io::Result
     assert_eq!(interpreter.cleanups, 1);
     assert_eq!(error.to_string(), "cleanup failed");
 
-    match at {
-      FailAt::Start => {
-        assert!(interpreter.effects.is_empty());
-        assert!(
-          matches!(failure.as_ref(), ExecutionError::Start(start) if start.to_string() == "listener failed")
-        );
-      }
-      FailAt::Effect => {
-        assert_eq!(interpreter.effects, [Logged::Pressed(1)]);
-        assert!(
-          matches!(failure.as_ref(), ExecutionError::Perform { effect: EffectKind::Custom, error: perform } if perform.to_string() == "effect failed")
-        );
-      }
+    let Ok(()) = check_failure(at, &interpreter, &failure);
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_failure(
+  at: FailAt,
+  interpreter: &Failing,
+  failure: &std::boxed::Box<ExecutionError<std::io::Error>>,
+) -> Result<(), Never> {
+  match at {
+    FailAt::Start => {
+      assert!(interpreter.effects.is_empty());
+      assert!(
+        matches!(failure.as_ref(), ExecutionError::Start(start) if start.to_string() == "listener failed")
+      );
+    }
+    FailAt::Effect => {
+      assert_eq!(interpreter.effects, [Logged::Pressed(1)]);
+      assert!(
+        matches!(failure.as_ref(), ExecutionError::Perform { effect: EffectKind::Custom, error: perform } if perform.to_string() == "effect failed")
+      );
     }
   }
 

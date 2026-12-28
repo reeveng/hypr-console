@@ -430,6 +430,15 @@ browser *arguments:
 # Run the Chromium browser fixture inside a VM.
 browser-check: (test "browser-chromium")
 
+# Check browser isolation and Task Manager locally, including real Chromium and loopback sockets.
+browser-privacy-check:
+    cargo test --locked -p console-application-browser --features checks -p console-browser-renderer-chromium -p console-application-task-manager -p console-operating-system-linux-processes --lib --bins -- --include-ignored
+
+# Run the local browser, process, disposable app and permission regression checks.
+privacy-check: browser-privacy-check
+    cargo test --locked -p console-operating-system-linux --lib files::access -- --include-ignored
+    cargo test --locked -p console-operating-system-linux-files -p console-application-settings -p console-launcher --lib --bin console-security --test the_restricted_commands -- --include-ignored
+
 [private]
 browser-servo-build:
     @{{ runner }} browser-servo-build
@@ -505,3 +514,105 @@ pull:
 
 clean:
     @{{ runner }} clean
+
+consoleos := "cargo run --locked --quiet -p console-development-tasks --example kernel-usb --target-dir target/consoleos/host -- --distribution"
+consoleos_binary := "target/consoleos/host/debug/examples/kernel-usb"
+consoleos_prepared := if path_exists(consoleos_binary) == "true" { consoleos_binary + " --distribution" } else { consoleos }
+
+# Install or validate a persistent disk without opening a window. Pass accounts for two users.
+[positional-arguments]
+consoleos-install *arguments:
+    @{{ if path_exists("target/consoleos/consoleos.img") == "true" { consoleos_prepared } else { consoleos } }} install "$@"
+
+# Prepare the firmware for the current image before first launch.
+consoleos-prepare:
+    @{{ consoleos }} prepare
+
+# Time a fresh install and cold boot, or use --prepared for repeated launches.
+[positional-arguments]
+consoleos-startup *arguments:
+    @{{ consoleos }} startup "$@"
+
+# Open a fresh ConsoleOS desktop with the configured test packages.
+[positional-arguments]
+consoleos-vm *arguments:
+    @{{ if arguments =~ '(^| )--reuse( |$)' { consoleos_prepared } else { consoleos } }} vm "$@"
+
+# Test a clean native ConsoleOS VM with declarative packages or --elf FILE.
+[positional-arguments]
+consoleos-test *arguments:
+    @{{ if arguments =~ '(^| )--reuse( |$)' { consoleos_prepared } else { consoleos } }} test "$@"
+
+# Build a standalone x86-64 ConsoleOS disk. Keeps the user's session disk.
+consoleos-image:
+    @{{ consoleos }} image
+
+# Run the persistent ConsoleOS disk in QEMU with a USB keyboard.
+consoleos-boot:
+    @{{ consoleos_prepared }} boot
+
+# Exercise the installed application, persistence and damaged media in fresh guests.
+consoleos-check: consoleos-image
+    @{{ consoleos }} check
+
+# Compare verified IPC round trips. Software emulation reports diagnostic times only.
+consoleos-benchmark:
+    @{{ consoleos }} benchmark
+
+# Atomically replace the offline QEMU system, retaining its draft and preferences.
+consoleos-update: consoleos-image
+    @{{ consoleos }} update
+
+# Return to the previous QEMU system with the current private sectors.
+consoleos-rollback:
+    @{{ consoleos }} rollback
+
+# Exercise interrupted updates using two builds and disposable QEMU disks.
+consoleos-update-check: consoleos-image
+    @{{ consoleos }} update-check
+
+# Exercise unsaved input past minute 31, ten retries and a cold boot.
+consoleos-awake: consoleos-image
+    @{{ consoleos }} awake
+
+# Start a separate two-account test VM. The two local keys are generated on first use.
+consoleos-accounts:
+    @{{ consoleos_prepared }} accounts
+
+# Exercise account isolation, lock, input routing and browser resumption.
+consoleos-accounts-check: consoleos-image
+    @{{ consoleos }} accounts-check
+
+# Alternate ten suspend, network and interrupted save cycles without a reset.
+consoleos-cycles: consoleos-image
+    @{{ consoleos }} cycles
+
+# Exercise the authenticated cycles across 31 minutes of awake time.
+consoleos-long-run: consoleos-image
+    @{{ consoleos }} long-run
+
+# Verify rotated input, speaker output and unplug during a USB copy.
+consoleos-devices-check: consoleos-image
+    @{{ consoleos }} panels
+
+# Run installed QEMU evidence. Add --long for both 31-minute runs, --require-all to enforce full coverage.
+[positional-arguments]
+consoleos-acceptance *arguments: consoleos-image
+    @{{ consoleos }} acceptance "$@"
+
+# Save a locked guest, exit QEMU and restore the whole VM in a new process.
+consoleos-checkpoint: consoleos-image
+    @{{ consoleos }} checkpoint
+
+# Upgrade the two-account VM, preserving its original account verifiers.
+consoleos-accounts-update: consoleos-image
+    @{{ consoleos }} accounts-update
+
+# Revert the two-account VM to its previous generation with current home data.
+consoleos-accounts-rollback:
+    @{{ consoleos }} accounts-rollback
+
+# Audit the exact firmware executable and user entry instructions on the built disk.
+consoleos-verify: consoleos-image
+    @{{ consoleos }} verify
+    @cargo test --locked --quiet -p console-development-tasks --example kernel-usb --target-dir target/consoleos/host

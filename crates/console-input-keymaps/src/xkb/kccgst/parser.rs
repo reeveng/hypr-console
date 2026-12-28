@@ -457,11 +457,7 @@ fn path_of(components: Vec<PathComponent>) -> Result<Path, Never> {
 }
 
 fn statement_end(tokens: &[Spanned<Token>], from: u32) -> Result<u32, Never> {
-  let Ok(start) = index(from);
-  let rest = match tokens.get(start..) {
-    Some(rest) => rest,
-    None => &[],
-  };
+  let Ok(rest) = statement_end_tokens(tokens, from);
   let walked = (from..)
     .zip(rest)
     .try_fold(0_u32, |depth, (at, token)| match token.val {
@@ -479,6 +475,24 @@ fn statement_end(tokens: &[Spanned<Token>], from: u32) -> Result<u32, Never> {
       | Token::Float(_, _) => ControlFlow::Continue(depth),
     });
 
+  statement_end_with_walked(tokens, walked)
+}
+
+fn statement_end_tokens(
+  tokens: &[Spanned<Token>],
+  from: u32,
+) -> Result<&[Spanned<Token>], Never> {
+  let Ok(start) = index(from);
+  Ok(match tokens.get(start..) {
+    Some(rest) => rest,
+    None => &[],
+  })
+}
+
+fn statement_end_with_walked(
+  tokens: &[Spanned<Token>],
+  walked: ControlFlow<u32, u32>,
+) -> Result<u32, Never> {
   Ok(match walked {
     ControlFlow::Break(after) => after,
     ControlFlow::Continue(_depth) => {
@@ -674,11 +688,28 @@ impl Parser<'_, '_, '_> {
   fn parse_item(&mut self) -> Result<Spanned<Item>, Spanned<ParserError>> {
     let flags = self.parse_flags()?;
     let i = self.parse_ident()?;
+    let map = self.parse_get_case_insensitive(i)?;
+    let lo = match flags.flags.first() {
+      Some(f) => f.name.span.lo,
+      None => i.span.lo,
+    };
+    let item = Item { flags, ty: map.val };
+    let span = Span {
+      lo,
+      hi: map.span.hi,
+    };
+    Ok(item.spanned2(span))
+  }
+
+  fn parse_get_case_insensitive(
+    &mut self,
+    i: Spanned<Interned>,
+  ) -> Result<Spanned<ItemType>, Spanned<ParserError>> {
     let Ok(meaning) = self
       .meaning_cache
       .get_case_insensitive(self.interner, i.val);
     let Ok(item_type) = named(ITEM_TYPES, meaning);
-    let map = match item_type {
+    Ok(match item_type {
       Some(CodeType::Keymap) => {
         let composite = self.parse_composite_map(i)?;
         let Ok(map) = composite.map(ItemType::Composite);
@@ -700,17 +731,7 @@ impl Parser<'_, '_, '_> {
         let Ok(unexpected_token) = self.unexpected_token(ITEM_EXPECTED, token);
         return Err(unexpected_token);
       }
-    };
-    let lo = match flags.flags.first() {
-      Some(f) => f.name.span.lo,
-      None => i.span.lo,
-    };
-    let item = Item { flags, ty: map.val };
-    let span = Span {
-      lo,
-      hi: map.span.hi,
-    };
-    Ok(item.spanned2(span))
+    })
   }
 
   fn parse_config_item_type(
@@ -1158,6 +1179,13 @@ impl Parser<'_, '_, '_> {
       }
     };
     let symbol = sym.spanned2(token.span);
+    self.parse_symbol(symbol)
+  }
+
+  fn parse_symbol(
+    &mut self,
+    symbol: Spanned<InterpretSym>,
+  ) -> Result<Spanned<InterpretMatch>, Spanned<ParserError>> {
     let Ok(plus) = self.eat_punctuation(punctuation![+]);
     let (filter, hi) = match plus {
       PunctuationMatch::Consumed => {
@@ -1331,6 +1359,14 @@ impl Parser<'_, '_, '_> {
       IndicatorKind::Physical => {}
     }
 
+    self.finish_parse_u(virt, lo)
+  }
+
+  fn finish_parse_u(
+    &mut self,
+    virt: Option<Span>,
+    lo: SpanUnit,
+  ) -> Result<Spanned<IndicatorNameDecl>, Spanned<ParserError>> {
     let (idx_name, idx) = self.parse_u32()?;
     self.consume_token(punctuation![=])?;
     let name = self.parse_expr(EXPR_TOKENS)?;
@@ -1355,6 +1391,16 @@ impl Parser<'_, '_, '_> {
     let name = self.parse_string()?;
     let ob = self.consume_token(Obrace)?;
     let first = self.peek(EXPECTED)?;
+    self.parse_ob(lo, name, ob, first)
+  }
+
+  fn parse_ob(
+    &mut self,
+    lo: SpanUnit,
+    name: Spanned<Interned>,
+    ob: Span,
+    first: Spanned<Token>,
+  ) -> Result<Spanned<ShapeDecl>, Spanned<ParserError>> {
     let shape_type = match Equality::from(first.val == Obracket) {
       Equality::Equal => {
         let coords = self.parse_coord_list(ob.lo)?;
@@ -1587,19 +1633,25 @@ impl Parser<'_, '_, '_> {
     lo: SpanUnit,
   ) -> Result<Spanned<OverlayDecl>, Spanned<ParserError>> {
     let name = self.parse_string()?;
-    let obrace = self.consume_token(Obrace)?;
-    let items = self.parse_inline_list(obrace.lo, OVERLAY_ITEMS, |slf| {
-      let key = slf.parse_keyname()?;
-      slf.consume_token(punctuation![=])?;
-      let alias = slf.parse_keyname()?;
-      Ok(OverlayItem { name: key, alias }.spanned(key.span.lo, alias.span.hi))
-    })?;
+    let items = self.parse_items()?;
     let semicolon = self.consume_token(punctuation![;])?;
     let item = OverlayDecl {
       name,
       items: items.val,
     };
     Ok(item.spanned(lo, semicolon.hi))
+  }
+
+  fn parse_items(
+    &mut self,
+  ) -> Result<Spanned<Box<[Spanned<OverlayItem>]>>, Spanned<ParserError>> {
+    let obrace = self.consume_token(Obrace)?;
+    self.parse_inline_list(obrace.lo, OVERLAY_ITEMS, |slf| {
+      let key = slf.parse_keyname()?;
+      slf.consume_token(punctuation![=])?;
+      let alias = slf.parse_keyname()?;
+      Ok(OverlayItem { name: key, alias }.spanned(key.span.lo, alias.span.hi))
+    })
   }
 
   fn detect_decl_candidate(
@@ -1610,15 +1662,25 @@ impl Parser<'_, '_, '_> {
     Ok(match t.val {
       Token::KeyName(i) => DeclCandidate::KeyName(i),
       token![!] => DeclCandidate::Var(t.val),
-      Token::String(i) => match mm {
-        Some(mode) => DeclCandidate::Include(mode, i),
-        None => DeclCandidate::None,
-      },
+      Token::String(i) => {
+        let Ok(decl_candidate) = Self::detect_decl_candidate_mm(mm, i);
+        decl_candidate
+      }
       Token::Ident(i) => {
         let Ok(candidate) = self.word_candidate(i, t);
         candidate
       }
       Token::Integer(_, _) | Token::Float(_, _) | Token::Punctuation(_) => DeclCandidate::None,
+    })
+  }
+
+  fn detect_decl_candidate_mm(
+    mm: Option<Spanned<MergeMode>>,
+    i: Interned,
+  ) -> Result<DeclCandidate, Never> {
+    Ok(match mm {
+      Some(mode) => DeclCandidate::Include(mode, i),
+      None => DeclCandidate::None,
     })
   }
 
@@ -1639,15 +1701,29 @@ impl Parser<'_, '_, '_> {
     Ok(match word {
       Some(candidate) => candidate,
       None => match Equality::from(meaning == Meaning::Indicator) {
-        Equality::Equal => match following {
-          Some(Token::String(_)) => DeclCandidate::IndicatorMap,
-          Some(_) | None => DeclCandidate::IndicatorName(None),
-        },
-        Equality::Unequal => match Equality::from(meaning == Meaning::Virtual) {
-          Equality::Equal => DeclCandidate::IndicatorName(Some(t.span)),
-          Equality::Unequal => DeclCandidate::None,
-        },
+        Equality::Equal => {
+          let Ok(decl_candidate) = Self::word_candidate_following(following);
+          decl_candidate
+        }
+        Equality::Unequal => {
+          let Ok(decl_candidate) = Self::word_candidate_meaning(t, meaning);
+          decl_candidate
+        }
       },
+    })
+  }
+
+  fn word_candidate_following(following: Option<Token>) -> Result<DeclCandidate, Never> {
+    Ok(match following {
+      Some(Token::String(_)) => DeclCandidate::IndicatorMap,
+      Some(_) | None => DeclCandidate::IndicatorName(None),
+    })
+  }
+
+  fn word_candidate_meaning(t: Spanned<Token>, meaning: Meaning) -> Result<DeclCandidate, Never> {
+    Ok(match Equality::from(meaning == Meaning::Virtual) {
+      Equality::Equal => DeclCandidate::IndicatorName(Some(t.span)),
+      Equality::Unequal => DeclCandidate::None,
     })
   }
 
@@ -1794,12 +1870,20 @@ impl Parser<'_, '_, '_> {
       comma = Comma::Due;
     }
 
+    let Ok(expected_but_eof) = self.parse_expected_but_eof(listing, comma);
+    Err(expected_but_eof)
+  }
+
+  fn parse_expected_but_eof(
+    &mut self,
+    listing: Listing,
+    comma: Comma,
+  ) -> Result<Spanned<ParserError>, Never> {
     let expected = match comma {
       Comma::Due => listing.terminator_plus_comma,
       Comma::NotDue => listing.expected,
     };
-    let Ok(expected_but_eof) = self.expected_but_eof(expected);
-    Err(expected_but_eof)
+    self.expected_but_eof(expected)
   }
 
   fn parse_string(&mut self) -> Result<Spanned<Interned>, Spanned<ParserError>> {
@@ -1889,6 +1973,14 @@ impl Parser<'_, '_, '_> {
         return Err(unexpected_token);
       }
     };
+    self.parse_variable_path(t, i)
+  }
+
+  fn parse_variable_path(
+    &mut self,
+    t: Spanned<Token>,
+    i: Interned,
+  ) -> Result<Spanned<Var>, Spanned<ParserError>> {
     let path = self.parse_path(Some(i.spanned2(t.span)))?;
     let Ok(equals) = self.eat_punctuation(punctuation![=]);
     let (expr, hi) = match equals {
@@ -2019,17 +2111,24 @@ impl Parser<'_, '_, '_> {
       Some(given) => given,
       None => self.parse_ident()?,
     };
+    self.parse_path_with_ident(&mut ident)
+  }
+
+  fn parse_path_with_ident(
+    &mut self,
+    ident: &mut Spanned<Interned>,
+  ) -> Result<Spanned<Path>, Spanned<ParserError>> {
     let mut so_far = PathSoFar::default();
     let Ok(rounds) = self.rounds();
 
     for _round in 0..rounds {
-      let component = self.path_component(ident)?;
+      let component = self.path_component(*ident)?;
       let grown = self.path_grown(so_far, component)?;
 
       match grown {
         Grown::More(longer, following) => {
           so_far = longer;
-          ident = following;
+          *ident = following;
         }
         Grown::Finished(path) => {
           return Ok(path);
@@ -2075,16 +2174,7 @@ impl Parser<'_, '_, '_> {
     mut so_far: PathSoFar,
     component: Spanned<PathComponent>,
   ) -> Result<Grown, Spanned<ParserError>> {
-    let span = match so_far.span {
-      None => component.span,
-      Some(before) => {
-        self.consume_runtime(component.span)?;
-        Span {
-          lo: before.lo,
-          hi: component.span.hi,
-        }
-      }
-    };
+    let span = self.path_grown_span(&so_far, &component)?;
     so_far.components.push(component.val);
     so_far.span = Some(span);
     let Ok(dot) = self.eat_punctuation(punctuation![.]);
@@ -2099,6 +2189,23 @@ impl Parser<'_, '_, '_> {
         Ok(Grown::Finished(path.spanned2(span)))
       }
     }
+  }
+
+  fn path_grown_span(
+    &mut self,
+    so_far: &PathSoFar,
+    component: &Spanned<PathComponent>,
+  ) -> Result<Span, Spanned<ParserError>> {
+    Ok(match so_far.span {
+      None => component.span,
+      Some(before) => {
+        self.consume_runtime(component.span)?;
+        Span {
+          lo: before.lo,
+          hi: component.span.hi,
+        }
+      }
+    })
   }
 
   fn named_arg_ahead(&mut self) -> Result<Argument, Never> {
@@ -2337,10 +2444,7 @@ impl Parser<'_, '_, '_> {
     list: ExprList,
     frames: &mut Vec<Frame>,
   ) -> Result<Next, Spanned<ParserError>> {
-    let listing = match list.bracketing {
-      Bracketing::Brackets => EXPRS_IN_BRACKETS,
-      Bracketing::Braces => EXPRS_IN_BRACES,
-    };
+    let Ok(listing) = Self::expr_list_listing(&list);
     let step = self.list_step(listing, list.comma)?;
 
     Ok(match step {
@@ -2359,12 +2463,28 @@ impl Parser<'_, '_, '_> {
     })
   }
 
+  fn expr_list_listing(list: &ExprList) -> Result<Listing, Never> {
+    Ok(match list.bracketing {
+      Bracketing::Brackets => EXPRS_IN_BRACKETS,
+      Bracketing::Braces => EXPRS_IN_BRACES,
+    })
+  }
+
   fn arg_list(
     &mut self,
     list: ArgList,
     frames: &mut Vec<Frame>,
   ) -> Result<Next, Spanned<ParserError>> {
     let step = self.list_step(ARGS_IN_PARENS, list.comma)?;
+    self.arg_list_hi(list, frames, step)
+  }
+
+  fn arg_list_hi(
+    &mut self,
+    list: ArgList,
+    frames: &mut Vec<Frame>,
+    step: ListStep,
+  ) -> Result<Next, Spanned<ParserError>> {
     let hi = match step {
       ListStep::Ended(hi) => hi,
       ListStep::Item => {
@@ -2495,13 +2615,7 @@ impl Parser<'_, '_, '_> {
           hi: value.span.hi,
         };
         let arg = Box::new(value);
-        let expr = match unary {
-          Unary::Plus => Expr::UnPlus(arg),
-          Unary::Minus => Expr::UnMinus(arg),
-          Unary::Not => Expr::UnNot(arg),
-          Unary::Inverse => Expr::UnInverse(arg),
-        };
-        Ok(Next::Deliver(expr.spanned2(span)))
+        Self::reduce_for_unary(unary, span, arg)
       }
       Frame::ExprItem(mut list) => {
         self.consume_runtime(value.span)?;
@@ -2536,5 +2650,19 @@ impl Parser<'_, '_, '_> {
         Ok(Next::Begin(Begin::ArgList(list)))
       }
     }
+  }
+
+  fn reduce_for_unary(
+    unary: Unary,
+    span: Span,
+    arg: Box<Spanned<Expr>>,
+  ) -> Result<Next, Spanned<ParserError>> {
+    let expr = match unary {
+      Unary::Plus => Expr::UnPlus(arg),
+      Unary::Minus => Expr::UnMinus(arg),
+      Unary::Not => Expr::UnNot(arg),
+      Unary::Inverse => Expr::UnInverse(arg),
+    };
+    Ok(Next::Deliver(expr.spanned2(span)))
   }
 }

@@ -90,17 +90,7 @@ fn a_word_written_far_out_of_proportion_is_a_word_this_tree_declared()
     .reject(|word| word.times.is_some())
     .take(top)
     .collect();
-  let mut leant_on: Vec<&Measured> = measured
-    .iter()
-    .reject(|word| !match word.times {
-      Some(times) => {
-        let Ok(further) = times.past(LEANING_ON);
-
-        further == Further::Yes
-      }
-      None => false,
-    })
-    .collect();
+  let Ok(mut leant_on) = frequent_words(&measured);
 
   leant_on.sort_by_key(|word| std::cmp::Reverse(word.uses));
 
@@ -125,6 +115,22 @@ fn a_word_written_far_out_of_proportion_is_a_word_this_tree_declared()
     undeclared_table
   );
   Ok(())
+}
+
+#[cfg(test)]
+fn frequent_words(measured: &[Measured]) -> Result<Vec<&Measured>, Never> {
+  let leant_on: Vec<&Measured> = measured
+    .iter()
+    .reject(|word| !match word.times {
+      Some(times) => {
+        let Ok(further) = times.past(LEANING_ON);
+
+        further == Further::Yes
+      }
+      None => false,
+    })
+    .collect();
+  Ok(leant_on)
 }
 
 const TOP: u32 = 40;

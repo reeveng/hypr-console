@@ -70,31 +70,7 @@ impl FocalData {
           explicit_value
         }),
       ];
-      let to = [
-        ({
-          let Ok(explicit_value) = Point::from_xy(0.0, 0.0);
-          explicit_value
-        }),
-        ({
-          let Ok(explicit_value) = Point::from_xy(1.0, 0.0);
-          explicit_value
-        }),
-      ];
-
-      let Ok(answer) = ts_from_poly_to_poly(
-        match from {
-          [_explicit_element, ..] => _explicit_element,
-        },
-        match from {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-        match to {
-          [_explicit_element, ..] => _explicit_element,
-        },
-        match to {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      );
+      let Ok(answer) = Self::set_ts_from_poly_to_poly(from);
 
       let focal_matrix = match answer {
         Some(m) => m,
@@ -107,33 +83,67 @@ impl FocalData {
       *matrix = post_concat;
       self.r1 = r1 / (1.0 - self.focal_x).abs();
 
-      let Ok(is_focal_on_circle) = self.is_focal_on_circle();
-
-      match is_focal_on_circle {
-        crate::IsFocalOnCircleAnswer::Yes => {
-          let Ok(post_scale) =
-            matrix.post_scale_by(::console_core_paths::ScaleFactors { x: 0.5, y: 0.5 });
-          *matrix = post_scale;
-        }
-        crate::IsFocalOnCircleAnswer::No => {
-          let Ok(post_scale) = matrix.post_scale_by(::console_core_paths::ScaleFactors {
-            x: self.r1 / (self.r1 * self.r1 - 1.0),
-            y: 1.0 / (self.r1 * self.r1 - 1.0).abs().sqrt(),
-          });
-          *matrix = post_scale;
-        }
-      }
-
-      let Ok(post_scale) = matrix.post_scale_by(::console_core_paths::ScaleFactors {
-        x: (1.0 - self.focal_x).abs(),
-        y: (1.0 - self.focal_x).abs(),
-      });
+      let Ok(post_scale) = self.set_post_scale(matrix);
       *matrix = post_scale;
 
       true
     };
 
     Ok(crate::SetAnswer::from(decided))
+  }
+
+  fn set_ts_from_poly_to_poly(from: [Point; 2]) -> Result<Option<Transform>, Never> {
+    let to = [
+      ({
+        let Ok(explicit_value) = Point::from_xy(0.0, 0.0);
+        explicit_value
+      }),
+      ({
+        let Ok(explicit_value) = Point::from_xy(1.0, 0.0);
+        explicit_value
+      }),
+    ];
+
+    ts_from_poly_to_poly(
+      {
+        let [element, ..] = from;
+        element
+      },
+      {
+        let [_, element, ..] = from;
+        element
+      },
+      match to {
+        [_explicit_element, ..] => _explicit_element,
+      },
+      match to {
+        [_, _explicit_element, ..] => _explicit_element,
+      },
+    )
+  }
+
+  fn set_post_scale(&mut self, matrix: &mut Transform) -> Result<Transform, Never> {
+    let Ok(is_focal_on_circle) = self.is_focal_on_circle();
+
+    match is_focal_on_circle {
+      crate::IsFocalOnCircleAnswer::Yes => {
+        let Ok(post_scale) =
+          matrix.post_scale_by(::console_core_paths::ScaleFactors { x: 0.5, y: 0.5 });
+        *matrix = post_scale;
+      }
+      crate::IsFocalOnCircleAnswer::No => {
+        let Ok(post_scale) = matrix.post_scale_by(::console_core_paths::ScaleFactors {
+          x: self.r1 / (self.r1 * self.r1 - 1.0),
+          y: 1.0 / (self.r1 * self.r1 - 1.0).abs().sqrt(),
+        });
+        *matrix = post_scale;
+      }
+    }
+
+    matrix.post_scale_by(::console_core_paths::ScaleFactors {
+      x: (1.0 - self.focal_x).abs(),
+      y: (1.0 - self.focal_x).abs(),
+    })
   }
 
   fn is_focal_on_circle(
@@ -148,13 +158,12 @@ impl FocalData {
   fn is_well_behaved(
     &self,
   ) -> core::result::Result<crate::IsWellBehavedAnswer, console_core_never::Never> {
-    let decided = {
-      let Ok(is_focal_on_circle) = self.is_focal_on_circle();
+    let Ok(focal) = self.is_focal_on_circle();
 
-      !matches!(is_focal_on_circle, crate::IsFocalOnCircleAnswer::Yes) && self.r1 > 1.0
-    };
-
-    Ok(crate::IsWellBehavedAnswer::from(decided))
+    Ok(match focal {
+      crate::IsFocalOnCircleAnswer::Yes => crate::IsWellBehavedAnswer::No,
+      crate::IsFocalOnCircleAnswer::No => crate::IsWellBehavedAnswer::from(self.r1 > 1.0),
+    })
   }
 
   fn is_natively_focal(
@@ -296,24 +305,9 @@ impl RadialGradient {
     p: &mut RasterPipelineBuilder,
   ) -> core::result::Result<crate::PushStagesAnswer, console_core_never::Never> {
     let decided = {
-      let (p0, p1) = match self.gradient_type {
-        GradientType::Radial { radius1, radius2 } => {
-          match ::core::primitive::f32::classify(radius1) {
-            ::core::num::FpCategory::Zero => (1.0, 0.0),
-            ::core::num::FpCategory::Nan
-            | ::core::num::FpCategory::Infinite
-            | ::core::num::FpCategory::Subnormal
-            | ::core::num::FpCategory::Normal => {
-              let d_radius = radius2 - radius1;
-
-              let p0 = radius1.max(radius2) / d_radius;
-              let p1 = -radius1 / d_radius;
-              (p0, p1)
-            }
-          }
-        }
-        GradientType::Band { scaled_r0 } => (scaled_r0 * scaled_r0, 0.0),
-        GradientType::Focal(fd) => (1.0 / fd.r1, fd.focal_x),
+      let (p0, p1) = {
+        let Ok(f32f) = self.push_gradient_type();
+        f32f
       };
 
       p.ctx.two_point_conical_gradient = pipeline::TwoPointConicalGradientCtx {
@@ -425,6 +419,28 @@ impl RadialGradient {
     };
 
     Ok(crate::PushStagesAnswer::from(decided))
+  }
+
+  fn push_gradient_type(&self) -> Result<(f32, f32), Never> {
+    Ok(match self.gradient_type {
+      GradientType::Radial { radius1, radius2 } => {
+        match ::core::primitive::f32::classify(radius1) {
+          ::core::num::FpCategory::Zero => (1.0, 0.0),
+          ::core::num::FpCategory::Nan
+          | ::core::num::FpCategory::Infinite
+          | ::core::num::FpCategory::Subnormal
+          | ::core::num::FpCategory::Normal => {
+            let d_radius = radius2 - radius1;
+
+            let p0 = radius1.max(radius2) / d_radius;
+            let p1 = -radius1 / d_radius;
+            (p0, p1)
+          }
+        }
+      }
+      GradientType::Band { scaled_r0 } => (scaled_r0 * scaled_r0, 0.0),
+      GradientType::Focal(fd) => (1.0 / fd.r1, fd.focal_x),
+    })
   }
 }
 

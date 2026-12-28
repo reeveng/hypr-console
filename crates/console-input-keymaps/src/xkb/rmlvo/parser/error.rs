@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::display_text;
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
@@ -9,6 +8,7 @@ use crate::xkb::rmlvo::token::Token;
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use std::fmt;
@@ -86,14 +86,18 @@ fn write_actual(f: &mut Formatter<'_>, actual: &ActualToken) -> fmt::Result {
       let Ok(text) = display_text(bytes);
       write!(f, "`${}`", text)
     }
-    ActualToken::Token(t) => match t {
-      Token::Ident(_) => f.write_str("an identifier"),
-      Token::GroupName(_) => f.write_str("a group name"),
-      Token::Punctuation(p) => {
-        let Ok(punctuation) = punctuation_string(*p);
-        write!(f, "`{}`", punctuation)
-      }
-    },
+    ActualToken::Token(t) => write_token(f, t),
+  }
+}
+
+fn write_token(f: &mut Formatter<'_>, t: &Token) -> fmt::Result {
+  match t {
+    Token::Ident(_) => f.write_str("an identifier"),
+    Token::GroupName(_) => f.write_str("a group name"),
+    Token::Punctuation(p) => {
+      let Ok(punctuation) = punctuation_string(*p);
+      write!(f, "`{}`", punctuation)
+    }
   }
 }
 
@@ -108,6 +112,14 @@ fn write_expected(f: &mut Formatter<'_>, expected: &[Expected]) -> fmt::Result {
     f.write_str(", ")?;
   }
 
+  write_last_alternative(f, last, before)
+}
+
+fn write_last_alternative(
+  f: &mut Formatter<'_>,
+  last: &Expected,
+  before: &[Expected],
+) -> fmt::Result {
   match before.len() {
     0 => {}
     1.. => f.write_str("or ")?,
@@ -230,7 +242,8 @@ impl Parser<'_, '_, '_> {
   ) -> Result<Spanned<ParserError>, Never> {
     let Ok(interned) = self.interner.get(ident.val);
     let Ok(length) = fitted::<_, u32>(interned.len());
-    let Ok(actual) = interned.slice(offset.within_limits_add(1)..length.within_limits_subtract(1));
+    let Ok(actual) =
+      interned.slice(offset.within_limits_add(1)..length.within_limits_subtract(1));
     let lo = ident.span.lo.within_limits_add(offset).within_limits_add(1);
     let hi = ident.span.hi.within_limits_subtract(1);
     let Ok(owned) = actual.to_owned();

@@ -101,8 +101,8 @@ use console_core_time::DurationArithmetic;
 mod monitor;
 pub(crate) mod resume;
 
-use console_core_time::Duration;
 use console_core_state_machine::SingleEffectMachine;
+use console_core_time::Duration;
 use monitor::{Monitor, Observation, Work};
 use std::fmt;
 use std::fs::File;
@@ -124,10 +124,8 @@ use console_core_never::Never;
 use console_core_reconnect::{Round, retry_with};
 use console_core_text_encodings::decode;
 use console_operating_system::latch::{self, Ready, Wakeups};
+use console_operating_system::program_lifetime::{BoundToParent, alongside, read_line_until};
 use console_operating_system::unix_stream::Transfer;
-use console_operating_system::program_lifetime::{
-  BoundToParent, alongside, read_line_until,
-};
 use console_program_contract::{Change, EventGroup};
 
 use crate::serving::Publisher;
@@ -796,18 +794,24 @@ mod tests {
         );
       }
 
-      outage
-        .update(Observation::Connected, &group, &say)
-        .map_err(io::Error::other)?;
-      outage
-        .update(Observation::Connected, &group, &say)
-        .map_err(io::Error::other)?;
+      check_group(&group, &say, &mut outage)?;
       let Ok(published) = heard.try_iter();
       let lines: Vec<_> = published.map(|change| change.text).collect();
 
       assert_eq!(lines, expected);
     }
 
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_group(group: &EventGroup, say: &Publisher, outage: &mut Monitor) -> io::Result<()> {
+    outage
+      .update(Observation::Connected, group, say)
+      .map_err(io::Error::other)?;
+    outage
+      .update(Observation::Connected, group, say)
+      .map_err(io::Error::other)?;
     Ok(())
   }
 

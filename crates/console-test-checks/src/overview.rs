@@ -10,8 +10,8 @@
 //! than under it is the fault this was written against, and it reads as a
 //! window whose top is above the other's bottom.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_compositor::Window;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -78,7 +78,10 @@ fn shown(stage: &mut Device) -> Result<Option<Size<u32>>, Why> {
 
   let across = left.within_limits_add(wide.within_limits_divide(2));
   let from = top.within_limits_add(tall.within_limits_divide(2));
-  stage.swipe((across, from), (across, from.within_limits_subtract(SWIPED)))?;
+  stage.swipe(
+    (across, from),
+    (across, from.within_limits_subtract(SWIPED)),
+  )?;
 
   let Ok(_) = stage.until::<Never>(
     |seen| {
@@ -110,11 +113,7 @@ fn under_there(stage: &mut Device) -> CheckResult {
   dragged(stage, Pair { upper, lower }, room)
 }
 
-fn dragged(
-  stage: &mut Device,
-  pair: Pair,
-  room: Option<Size<u32>>,
-) -> CheckResult {
+fn dragged(stage: &mut Device, pair: Pair, room: Option<Size<u32>>) -> CheckResult {
   match room {
     Some(room_2) => cards(stage, pair, room_2),
     None => cannot("a swipe up from the bottom edge brought no overview to drag in"),
@@ -136,12 +135,7 @@ fn cards(stage: &mut Device, pair: Pair, room: Size<u32>) -> CheckResult {
   }
 }
 
-fn swipe_join(
-  stage: &mut Device,
-  mut pair: Pair,
-  held: Frame,
-  onto: Frame,
-) -> CheckResult {
+fn swipe_join(stage: &mut Device, mut pair: Pair, held: Frame, onto: Frame) -> CheckResult {
   let Ok(from) = middle(held);
   let Ok(across) = whole_u32(onto.at.x + onto.size.width / 2.0);
   let Ok(down) = whole_u32(onto.at.y + onto.size.height * LOW);
@@ -161,10 +155,12 @@ fn joined_workspace(pair: &mut Pair, seen: &mut Device) -> Result<Ready, Never> 
   let Ok(bottom) = window_of(&open_2, &pair.lower);
 
   Ok(match (top, bottom) {
-    (Some(top_2), Some(bottom_2)) => match Equality::from(top_2.workspace == bottom_2.workspace) {
-      Equality::Equal => Ready::Yes,
-      Equality::Unequal => Ready::NotYet,
-    },
+    (Some(top_2), Some(bottom_2)) => {
+      match Equality::from(top_2.workspace == bottom_2.workspace) {
+        Equality::Equal => Ready::Yes,
+        Equality::Unequal => Ready::NotYet,
+      }
+    }
     (None, _) | (_, None) => Ready::NotYet,
   })
 }
@@ -180,7 +176,10 @@ fn stacked(stage: &mut Device, pair: &Pair) -> CheckResult {
   }
 }
 
-fn below_edge(top: &console_compositor::Window, bottom: &console_compositor::Window) -> CheckResult {
+fn below_edge(
+  top: &console_compositor::Window,
+  bottom: &console_compositor::Window,
+) -> CheckResult {
   let below = bottom.at.1.within_limits_add(TOUCHING);
   let edge = top.at.1.within_limits_add(top.size.1);
 

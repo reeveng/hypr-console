@@ -1,8 +1,8 @@
 //! Match windows by their launch tag. Older sessions and windows managed by
 //! a shared process still have class, title and workspace as a fallback.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 

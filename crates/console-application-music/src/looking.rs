@@ -161,6 +161,10 @@ impl Song {
       Some(within)
     });
 
+    Self::aside_with_within(within)
+  }
+
+  fn aside_with_within(within: Option<&Path>) -> Result<String, Never> {
     match within {
       Some(relative) => visible_name(relative.as_os_str()),
       None => Ok(String::new()),
@@ -193,6 +197,12 @@ pub fn under<Source>(
     Ok(Step::Again((found, waiting, service)))
   });
 
+  under_with_walked(walked)
+}
+
+fn under_with_walked(
+  walked: core::result::Result<Vec<PathBuf>, console_core_iteration::Endless>,
+) -> Result<Vec<PathBuf>, Never> {
   Ok(match walked {
     Ok(found) => found,
     Err(_endless) => Vec::new(),
@@ -228,13 +238,27 @@ fn collect_songs<Files: FileSystem>(
 
   for path in under {
     let revision = FileRevision::of(&path).run(files)?;
-    let song = match known_2
+    let song = collect_songs_for_path(&known_2, &path, revision)?;
+
+    songs.push(song);
+  }
+
+  Ok(songs)
+}
+
+fn collect_songs_for_path(
+  known_2: &HashMap<&Path, &Song>,
+  path: &PathBuf,
+  revision: Option<FileRevision>,
+) -> Result<Song, Never> {
+  Ok(
+    match known_2
       .get(path.as_path())
       .reject(|song| song.revision() != Ok(revision))
     {
       Some(song) => (*song).clone(),
       None => {
-        let song = Song::of(&path)?;
+        let song = Song::of(path)?;
 
         let tag_state = match revision {
           Some(revision_2) => TagState::Unread(revision_2),
@@ -243,12 +267,8 @@ fn collect_songs<Files: FileSystem>(
 
         Song { tag_state, ..song }
       }
-    };
-
-    songs.push(song);
-  }
-
-  Ok(songs)
+    },
+  )
 }
 
 pub fn unread(songs: &[Song]) -> Result<u32, Never> {
@@ -464,21 +484,15 @@ pub fn parse(said: &str) -> Result<Vec<Song>, Never> {
       IndexedSong::Song(recorded) => recorded,
       IndexedSong::Other(_ignored) => continue,
     };
-    let location = match recorded.path.0.as_str() {
-      "" => console_core_file_uniform_resource_locators::path(&recorded.path_url.0)?,
-      text => Some(PathBuf::from(text)),
-    };
+    let Ok(location) = parse_on_record(&recorded);
 
     let at = match location {
       Some(path) => path,
       None => continue,
     };
 
-    let song = Song::of(&at)?;
-    let tag_state = match recorded.revision {
-      Some(revision) => TagState::Cached(revision),
-      None => TagState::LegacyCache,
-    };
+    let Ok(song) = Song::of(&at);
+    let Ok(tag_state) = parse_record(&recorded);
     kept.push(Song {
       tag_state,
       tags: Tags {
@@ -498,6 +512,20 @@ pub fn parse(said: &str) -> Result<Vec<Song>, Never> {
   }
 
   Ok(kept)
+}
+
+fn parse_on_record(recorded: &SongRecord) -> Result<Option<PathBuf>, Never> {
+  Ok(match recorded.path.0.as_str() {
+    "" => console_core_file_uniform_resource_locators::path(&recorded.path_url.0)?,
+    text => Some(PathBuf::from(text)),
+  })
+}
+
+fn parse_record(recorded: &SongRecord) -> Result<TagState, Never> {
+  Ok(match recorded.revision {
+    Some(revision) => TagState::Cached(revision),
+    None => TagState::LegacyCache,
+  })
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -532,9 +560,13 @@ pub fn how(said: &str, wanted: Wanted<'_>) -> Result<Option<How>, Never> {
     Ordering::Less | Ordering::Greater => {}
   }
 
+  how_with_wanted(said_2, &wanted_2)
+}
+
+fn how_with_wanted(said_2: String, wanted_2: &str) -> Result<Option<How>, Never> {
   let mut found = None;
 
-  for (at, _) in said_2.match_indices(&wanted_2) {
+  for (at, _) in said_2.match_indices(wanted_2) {
     match at {
       0 => return Ok(Some(How::Start)),
       1.. => {

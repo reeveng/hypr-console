@@ -26,11 +26,10 @@
 //! costs a handheld -- so how long to sleep for is a decision like any other,
 //! and one a test can hold against the clock rather than against a stopwatch.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_time::DurationArithmetic;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
-use std::cmp::Ordering;
+use console_core_time::DurationArithmetic;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
@@ -38,7 +37,7 @@ use crate::units::UnixSeconds;
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
+use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, single_flight};
 use console_location::Coordinates;
 use console_program_contract::{
   Answer, Change, Effect, Elapsed, Event, EventGroup, Exit, Fork, JobId, JobOwner, Subscription,
@@ -133,14 +132,8 @@ pub struct Sky<'a> {
   weather_timer: Option<Timer>,
   weather_delay: Duration,
   weather_attempt: u64,
-  weather_job: WeatherTask,
+  weather_job: single_flight::State<Task>,
   scenes: Scenes,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum WeatherTask {
-  Idle,
-  Pending(Task),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,7 +253,7 @@ impl<'a> Machine for Sun<'a> {
       weather_timer: None,
       weather_delay: ASK_SOONER,
       weather_attempt: 0,
-      weather_job: WeatherTask::Idle,
+      weather_job: single_flight::State::Idle,
       scenes: Scenes::default(),
     })
   }
@@ -271,23 +264,31 @@ impl<'a> Machine for Sun<'a> {
     effects: &mut Effects,
   ) -> Result<Sky<'a>, Never> {
     let Ok(()) = match event {
-    Event::Opened => opened(&state, effects),
-    Event::Modified(change) => modified(&state, change, effects),
-    Event::Custom(WallpaperEvent::Reconnected) => effects.offer(Effect::Custom(WallpaperEffect::Observe)),
-    Event::Custom(WallpaperEvent::Observed(observed)) => observe(&mut state, observed, effects),
-    Event::Custom(WallpaperEvent::WeatherLocation(at)) => ask_weather(&mut state, &at, effects),
-    Event::Custom(WallpaperEvent::Weather(weather)) => weather_arrived(&mut state, weather, effects),
-    Event::Custom(WallpaperEvent::Rendered { at, went }) => rendered(&mut state, at, went, effects),
-    Event::Custom(WallpaperEvent::SceneChanged { id, outcome }) => state.scenes.finished(id, outcome, effects),
-    Event::Custom(WallpaperEvent::Looked {
-      elapsed,
-      covered,
-      chosen,
-    }) => looked(&mut state, elapsed, covered, chosen.as_ref(), effects),
-    Event::Tick(timer, _) => tick(&mut state, timer, effects),
-    Event::Replied(answer) => replied(&mut state, answer, effects),
-    Event::Stopping => stop(&mut state, effects),
-    Event::Written(_) | Event::Chosen(_) => Ok(()),
+      Event::Opened => opened(&state, effects),
+      Event::Modified(change) => modified(&state, change, effects),
+      Event::Custom(WallpaperEvent::Reconnected) => {
+        effects.offer(Effect::Custom(WallpaperEffect::Observe))
+      }
+      Event::Custom(WallpaperEvent::Observed(observed)) => observe(&mut state, observed, effects),
+      Event::Custom(WallpaperEvent::WeatherLocation(at)) => ask_weather(&mut state, &at, effects),
+      Event::Custom(WallpaperEvent::Weather(weather)) => {
+        weather_arrived(&mut state, weather, effects)
+      }
+      Event::Custom(WallpaperEvent::Rendered { at, went }) => {
+        rendered(&mut state, at, went, effects)
+      }
+      Event::Custom(WallpaperEvent::SceneChanged { id, outcome }) => {
+        state.scenes.finished(id, outcome, effects)
+      }
+      Event::Custom(WallpaperEvent::Looked {
+        elapsed,
+        covered,
+        chosen,
+      }) => looked(&mut state, elapsed, covered, chosen.as_ref(), effects),
+      Event::Tick(timer, _) => tick(&mut state, timer, effects),
+      Event::Replied(answer) => replied(&mut state, answer, effects),
+      Event::Stopping => stop(&mut state, effects),
+      Event::Written(_) | Event::Chosen(_) => Ok(()),
     };
 
     Ok(state)
@@ -323,8 +324,6 @@ fn offer_if_waking(worth: Worth, effects: &mut Effects) -> Result<(), Never> {
   }
 }
 
-
-
 fn tick(state: &mut Sky<'_>, timer: Timer, effects: &mut Effects) -> Result<(), Never> {
   let look = state.look_timer.reject(|scheduled| *scheduled != timer);
   let weather = state.weather_timer.reject(|scheduled| *scheduled != timer);
@@ -341,17 +340,13 @@ fn tick(state: &mut Sky<'_>, timer: Timer, effects: &mut Effects) -> Result<(), 
 }
 
 fn replied(state: &mut Sky<'_>, answer: Answer, effects: &mut Effects) -> Result<(), Never> {
-  match (state.weather_job, answer.job) {
-    (WeatherTask::Pending(expected), Some(completed)) => match completed.cmp(&expected) {
-      Ordering::Equal => {
-        state.weather_job = WeatherTask::Idle;
+  let job = match answer.job {
+    Some(task) => task,
+    None => return Ok(()),
+  };
+  let Ok(completed) = state.weather_job.complete(job);
 
-        effects.offer(Effect::Custom(WallpaperEffect::ReadWeather(answer)))
-      }
-      Ordering::Less | Ordering::Greater => Ok(()),
-    },
-    (WeatherTask::Idle, _) | (WeatherTask::Pending(_), None) => Ok(()),
-  }
+  effects.offer_all(completed.map(|_| Effect::Custom(WallpaperEffect::ReadWeather(answer))))
 }
 
 type Effects = Queue<Effect<WallpaperEffect>>;
@@ -425,19 +420,28 @@ fn configuration_changed(
     None => return Ok(Worth::Ignoring),
   };
   let scenes = folder.join(crate::scene::DIRECTORY);
+  let parent = changed.parent();
   let under_rules =
-    changed.parent() == Some(rules) && changed.extension().is_some_and(|kind| kind == "toml");
+    (parent, changed.extension()) == (Some(rules), Some(std::ffi::OsStr::new("toml")));
   let listed = [
     folder,
     rules,
     &folder.join(crate::place::SELECTION),
     &scenes,
   ]
-  .contains(&changed)
-    || changed.parent() == Some(&scenes)
-    || under_rules;
+  .contains(&changed);
 
-  Ok(Worth::from(rules.parent() == Some(folder) && listed))
+  Ok(
+    match (
+      rules.parent() == Some(folder),
+      listed,
+      parent == Some(&scenes),
+      under_rules,
+    ) {
+      (true, true, _, _) | (true, _, true, _) | (true, _, _, true) => Worth::Waking,
+      (false, _, _, _) | (true, false, false, false) => Worth::Ignoring,
+    },
+  )
 }
 
 enum AfterPin<'a> {
@@ -534,17 +538,16 @@ fn ask_weather(
   at: &Coordinates,
   effects: &mut Effects,
 ) -> Result<(), Never> {
-  match state.weather_job {
-    WeatherTask::Pending(_) => return Ok(()),
-    WeatherTask::Idle => {}
-  }
-
-  state.weather_attempt = state.weather_attempt.within_limits_add(1);
-  let job = Task {
+  let candidate = Task {
     owner: WEATHER_OWNER,
-    id: JobId(state.weather_attempt),
+    id: JobId(state.weather_attempt.within_limits_add(1)),
   };
-  state.weather_job = WeatherTask::Pending(job);
+  let Ok(accepted) = state.weather_job.admit(candidate);
+  let job = match accepted {
+    Some(task) => task,
+    None => return Ok(()),
+  };
+  state.weather_attempt = job.id.0;
   let Ok(url) = conditions::request_url(at);
   let Ok(arguments) = conditions::request_arguments(&url);
   let Ok(command) = console_program_contract::Command::external(Program::Curl, &arguments);
@@ -609,7 +612,7 @@ fn stop(state: &mut Sky<'_>, effects: &mut Effects) -> Result<(), Never> {
   let Ok(()) = change_timer(&mut state.look_timer, None, Subscription::Timer, effects);
   let Ok(()) = change_timer(&mut state.weather_timer, None, Subscription::Once, effects);
 
-  state.weather_job = WeatherTask::Idle;
+  let Ok(()) = state.weather_job.stop();
   let Ok(()) = state.scenes.discard();
 
   Ok(())
@@ -768,17 +771,16 @@ fn paint_first(
   away: Away,
   put_up: &Path,
 ) -> Result<(), Never> {
-  let first = away == Away::NotYet
-    && state.showing.as_deref() != Some(put_up)
-    && state.showing.as_deref() != chosen.still.as_deref();
+  let already_showing =
+    [Some(put_up), chosen.still.as_deref()].contains(&state.showing.as_deref());
 
-  match (first, &chosen.still, state.going) {
-    (true, Some(still), Going::KeepGoing) => {
+  match (away, already_showing, &chosen.still, state.going) {
+    (Away::NotYet, false, Some(still), Going::KeepGoing) => {
       effects.push(Effect::Custom(WallpaperEffect::Paint(still.clone())));
 
       Ok(())
     }
-    (_, _, _) => Ok(()),
+    (_, _, _, _) => Ok(()),
   }
 }
 

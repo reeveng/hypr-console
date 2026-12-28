@@ -19,12 +19,12 @@
 //! An executor receives each transition's state and request together and
 //! returns the next state and ordered effects before the loop continues.
 
-use console_core_iteration::reject::*;
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use alloc::string::String;
 use alloc::vec::Vec;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use core::error::Error;
 use core::fmt;
 
@@ -511,12 +511,17 @@ fn idle_state<S, P: Platform>(
   execution: &Execution<'_, S, P>,
   listening: Subscribed,
 ) -> Result<Idle, Never> {
-  Ok(Idle::from(
-    execution.timers.is_empty()
-      && execution.subscriptions.is_empty()
-      && execution.jobs.live.is_empty()
-      && listening == Subscribed::No,
-  ))
+  Ok(Idle::from(matches!(
+    (
+      &(
+        execution.timers.len(),
+        execution.subscriptions.len(),
+        execution.jobs.live.len()
+      ),
+      listening
+    ),
+    ((0, 0, 0), Subscribed::No)
+  )))
 }
 
 fn idle_wake<S, P, T>(
@@ -1038,8 +1043,12 @@ impl<E: fmt::Display, T: fmt::Display> fmt::Display for ExecutionError<E, T> {
       ExecutionError::Transition(error_4) => {
         write!(to, "a machine transition failed: {error}", error = error_4)
       }
-      ExecutionError::Deadline(deadline) => write!(to, "execution reached its deadline of {deadline:?}"),
-      ExecutionError::EffectLimit(limit) => write!(to, "execution exceeded {limit} offered effects"),
+      ExecutionError::Deadline(deadline) => {
+        write!(to, "execution reached its deadline of {deadline:?}")
+      }
+      ExecutionError::EffectLimit(limit) => {
+        write!(to, "execution exceeded {limit} offered effects")
+      }
       ExecutionError::QueueLimit(limit) => write!(to, "execution exceeded {limit} pending wakes"),
       ExecutionError::TurnLimit(limit) => {
         write!(to, "the execution exhausted its limit of {limit} turns")

@@ -78,18 +78,27 @@ pub struct NonZeroPositiveF32(f32);
 pub struct NormalizedF32(f32);
 
 impl FiniteF32 {
+  pub const ZERO: Self = Self(0.0);
+  pub const ONE: Self = Self(1.0);
+
   pub const fn of(value: f32) -> Result<Option<FiniteF32>, Never> {
     Ok(match value.classify() {
-      FpCategory::Zero => Some(FiniteF32(0.0)),
+      FpCategory::Zero => Some(Self::ZERO),
       FpCategory::Subnormal | FpCategory::Normal => Some(FiniteF32(value)),
       FpCategory::Infinite | FpCategory::Nan => None,
     })
   }
 }
 
+impl From<NonZeroPositiveF32> for FiniteF32 {
+  fn from(value: NonZeroPositiveF32) -> Self {
+    Self(value.0)
+  }
+}
+
 impl Default for FiniteF32 {
   fn default() -> FiniteF32 {
-    FiniteF32(0.0)
+    Self::ZERO
   }
 }
 

@@ -8,6 +8,7 @@
 //! person's groups, then the group, then the user -- the user last, because
 //! after it nothing else may be changed.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong};
@@ -20,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use console_core_state_machine::portable::Effect;
-use console_operating_system_files::transactions;
+use console_operating_system_files_local::transactions;
 
 use crate::foreign;
 
@@ -62,18 +63,11 @@ const _: () = {
 };
 
 unsafe extern "C" {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "the buffer's length is C's `size_t`, which is the machine's width by the C ABI and not by choice here"
-    )
-  )]
   fn getpwnam_r(
     name: *const c_char,
     entry: *mut Passwd,
     buffer: *mut c_char,
-    long: usize,
+    long: NativeSize,
     found: *mut *mut Passwd,
   ) -> c_int;
 
@@ -196,20 +190,22 @@ fn read_account(name: &str) -> io::Result<Option<Person>> {
 
   match (code, found.is_null()) {
     (0, true) => Ok(None),
-    (0, false) => {
-      let home = account_path(&buffer, entry.home)?;
-      let shell = account_path(&buffer, entry.shell)?;
-
-      Ok(Some(Person {
-        name: name.to_string(),
-        user: entry.user,
-        group: entry.group,
-        home,
-        shell,
-      }))
-    }
+    (0, false) => read_buffer(name, &entry, &buffer),
     (code_2, _) => Err(io::Error::from_raw_os_error(code_2)),
   }
+}
+
+fn read_buffer(name: &str, entry: &Passwd, buffer: &[u8]) -> io::Result<Option<Person>> {
+  let home = account_path(buffer, entry.home)?;
+  let shell = account_path(buffer, entry.shell)?;
+
+  Ok(Some(Person {
+    name: name.to_string(),
+    user: entry.user,
+    group: entry.group,
+    home,
+    shell,
+  }))
 }
 
 fn account_path(buffer: &[u8], text: *const c_char) -> io::Result<PathBuf> {
@@ -327,7 +323,6 @@ impl Credentials {
       supplementary: groups,
     })
   }
-
 }
 
 fn configure_command(

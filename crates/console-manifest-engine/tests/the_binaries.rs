@@ -140,7 +140,7 @@ fn subject(crate_: &str) -> Result<BTreeSet<String>, Never> {
 
   let kept = match words.split_first() {
     Some((first, rest)) => {
-      match ProgramWords::from(FAMILIES.contains(first) && !rest.is_empty()) {
+      match ProgramWords::from(matches!((FAMILIES.contains(first), rest), (true, [_, ..]))) {
         ProgramWords::WithFamily => rest.to_vec(),
         ProgramWords::WithoutFamily => words,
       }
@@ -177,7 +177,8 @@ fn a_part_is_named_for_the_crate_it_came_out_of() -> Result<(), Failure> {
 
   let strange: Vec<String> = named
     .into_iter()
-    .reject(|named_2| named_2 == THE_ENGINE || named_2.starts_with("console-"))
+    .reject(|named_2| named_2 == THE_ENGINE)
+    .reject(|named_2| named_2.starts_with("console-"))
     .flat_map(|named_3| {
       built
         .get(&named_3)
@@ -189,8 +190,9 @@ fn a_part_is_named_for_the_crate_it_came_out_of() -> Result<(), Failure> {
         .map_or(named_4.as_str(), |(opening, _)| opening);
       let Ok(subject) = subject(crate_);
 
-      subject.contains(opening) || (named_4.as_str(), crate_.as_str()) == NOTIFICATION_PANEL
+      subject.contains(opening)
     })
+    .reject(|(binary, package)| (binary.as_str(), package.as_str()) == NOTIFICATION_PANEL)
     .map(|(named_5, crate_)| format!("{named}, out of {crate_}", named = named_5))
     .collect();
 

@@ -490,6 +490,13 @@ pub(crate) fn itxfm_add_dispatch<BD: BitDepth>(
   });
   let filtered = guarded.and_then(core::convert::identity);
 
+  itxfm_add_dispatch_with_filtered(filtered)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn itxfm_add_dispatch_with_filtered(
+  filtered: Result<TransformDispatch, Rav1dError>,
+) -> Result<TransformDispatch, console_core_never::Never> {
   Ok(match filtered {
     Ok(outcome) => outcome,
     Err(problem) => {

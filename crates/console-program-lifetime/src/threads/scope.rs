@@ -1,7 +1,7 @@
 //! Cooperative worker scopes and the exits of work and resource cleanup.
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::fmt;
 use std::io;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
@@ -13,10 +13,16 @@ use console_waiting::clock::SystemMonotonicClock;
 use super::{LocalThreads, ThreadService, spawn};
 use crate::{Cause, Defect, Effect, Exit};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
+pub enum FiberInstance {}
+
+pub type FiberId = console_concurrency::Uuid<FiberInstance>;
+
 pub type WorkerExits<Name, Value, Failure> = Vec<(Name, Exit<Value, Failure>)>;
 
 #[doc = "Value worker with a cooperative stop signal and an owned join handle."]
 pub struct Fiber<Stop, Value, Failure: fmt::Display> {
+  id: FiberId,
   stop: Option<Stop>,
   worker: Option<JoinHandle<Exit<Value, Failure>>>,
 }
@@ -48,9 +54,11 @@ impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static>
     run: impl FnOnce() -> Exit<Value, Failure> + Send + 'static,
   ) -> impl Effect<Self, io::Error, Dependency> {
     move |threads: &mut Dependency| {
+      let id = threads.fiber_id()?;
       let worker = spawn(thread::Builder::new(), run).run(threads)?;
 
       Ok(Self {
+        id,
         stop: Some(stop),
         worker: Some(worker),
       })
@@ -59,6 +67,10 @@ impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static>
 }
 
 impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
+  pub fn id(&self) -> Result<FiberId, Never> {
+    Ok(self.id)
+  }
+
   pub fn status(&self) -> Result<ScopeStatus, Never> {
     let finished = self.worker.as_ref().is_none_or(JoinHandle::is_finished);
 

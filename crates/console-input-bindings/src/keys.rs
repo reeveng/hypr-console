@@ -161,7 +161,7 @@ pub fn modifier_of(code: KeyCode) -> Result<Option<&'static str>, Never> {
   Ok(
     MODIFIERS
       .iter()
-      .find(|(_, _, _, left, right)| *left == code || *right == code)
+      .find(|(_, _, _, left, right)| [&(*left), &(*right)].contains(&&code))
       .map(|(spoken, _, _, _, _)| *spoken),
   )
 }
@@ -286,8 +286,8 @@ pub fn mask(held: &[String]) -> Result<Option<u64>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   use std::error::Error;
 

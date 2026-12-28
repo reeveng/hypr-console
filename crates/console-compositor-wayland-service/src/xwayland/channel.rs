@@ -60,6 +60,12 @@ impl<Out, In> Channel<Out, In> {
       Err((_condition, fault)) => return Err(io::Error::from(fault)),
     }
 
+    let messages = self.drain_messages()?;
+
+    Ok(messages)
+  }
+
+  fn drain_messages(&self) -> io::Result<Vec<In>> {
     let mut messages = Vec::new();
 
     for _ in 0..1024 {

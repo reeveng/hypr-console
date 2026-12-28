@@ -16,7 +16,7 @@ use super::{
 use console_core_computer_concepts::Equality;
 
 impl Engine<'_> {
-  pub(super) fn op_svtca(&mut self, opcode: u8) -> OpResult {
+  pub(super) fn set_vectors_to_axis(&mut self, opcode: u8) -> OpResult {
     let Ok(opcode_2) = console_core_number_conversion::wrapped::<_, i32>(opcode);
 
     let x = i32::wrapping_shl(opcode_2 & 1, 14_u32);
@@ -48,21 +48,8 @@ impl Engine<'_> {
     Ok(())
   }
 
-  pub(super) fn op_svtl(&mut self, opcode: u8) -> OpResult {
-    let index1 = self.value_stack.pop_index()?;
-    let index2 = self.value_stack.pop_index()?;
-    let is_parallel = opcode & 1 == 0;
-    let p1 = {
-      let Ok(value) = self.graphics.zp1();
-      value
-    }
-    .point(index2)?;
-    let p2 = {
-      let Ok(value) = self.graphics.zp2();
-      value
-    }
-    .point(index1)?;
-    let Ok(vector) = line_vector(p1, p2, LineOrientation::from(is_parallel));
+  pub(super) fn set_vector_to_line(&mut self, opcode: u8) -> OpResult {
+    let vector = self.read_line_vector(opcode)?;
 
     match ::core::cmp::PartialOrd::partial_cmp(&(opcode), &(8)) {
       Some(::core::cmp::Ordering::Less) => {
@@ -82,6 +69,24 @@ impl Engine<'_> {
     Ok(())
   }
 
+  fn read_line_vector(&mut self, opcode: u8) -> Result<Point<i32>, HintErrorKind> {
+    let index1 = self.value_stack.pop_index()?;
+    let index2 = self.value_stack.pop_index()?;
+    let is_parallel = opcode & 1 == 0;
+    let p1 = {
+      let Ok(value) = self.graphics.zp1();
+      value
+    }
+    .point(index2)?;
+    let p2 = {
+      let Ok(value) = self.graphics.zp2();
+      value
+    }
+    .point(index1)?;
+    let Ok(vector) = line_vector(p1, p2, LineOrientation::from(is_parallel));
+    Ok(vector)
+  }
+
   pub(super) fn op_sfvtpv(&mut self) -> OpResult {
     self.graphics.freedom_vector = self.graphics.proj_vector;
 
@@ -95,6 +100,10 @@ impl Engine<'_> {
 
   pub(super) fn op_sdpvtl(&mut self, opcode: u8) -> OpResult {
     let index1 = self.value_stack.pop_index()?;
+    self.op_sdpvtl_pop_index(opcode, index1)
+  }
+
+  fn op_sdpvtl_pop_index(&mut self, opcode: u8, index1: u64) -> OpResult {
     let index2 = self.value_stack.pop_index()?;
     let is_parallel = opcode & 1 == 0;
 
@@ -575,24 +584,24 @@ mod tests {
     let mut mock = MockEngine::default();
     let Ok(mut engine) = mock.engine();
 
-    engine.op_svtca(0x00).required()?;
+    engine.set_vectors_to_axis(0x00).required()?;
     assert_eq!(engine.graphics.freedom_vector, Y_AXIS);
     assert_eq!(engine.graphics.proj_vector, Y_AXIS);
 
-    engine.op_svtca(0x01).required()?;
+    engine.set_vectors_to_axis(0x01).required()?;
     assert_eq!(engine.graphics.freedom_vector, X_AXIS);
     assert_eq!(engine.graphics.proj_vector, X_AXIS);
 
-    engine.op_svtca(0x02).required()?;
+    engine.set_vectors_to_axis(0x02).required()?;
     assert_eq!(engine.graphics.proj_vector, Y_AXIS);
 
-    engine.op_svtca(0x03).required()?;
+    engine.set_vectors_to_axis(0x03).required()?;
     assert_eq!(engine.graphics.proj_vector, X_AXIS);
 
-    engine.op_svtca(0x04).required()?;
+    engine.set_vectors_to_axis(0x04).required()?;
     assert_eq!(engine.graphics.freedom_vector, Y_AXIS);
 
-    engine.op_svtca(0x05).required()?;
+    engine.set_vectors_to_axis(0x05).required()?;
     assert_eq!(engine.graphics.freedom_vector, X_AXIS);
 
     Ok(())
@@ -680,16 +689,16 @@ mod tests {
       engine.value_stack.push(0).required()?;
     }
 
-    engine.op_svtl(0x6).required()?;
+    engine.set_vector_to_line(0x6).required()?;
     assert_eq!(engine.graphics.proj_vector, X_AXIS);
 
-    engine.op_svtl(0x7).required()?;
+    engine.set_vector_to_line(0x7).required()?;
     assert_eq!(engine.graphics.proj_vector, Y_AXIS);
 
-    engine.op_svtl(0x8).required()?;
+    engine.set_vector_to_line(0x8).required()?;
     assert_eq!(engine.graphics.freedom_vector, X_AXIS);
 
-    engine.op_svtl(0x9).required()?;
+    engine.set_vector_to_line(0x9).required()?;
     assert_eq!(engine.graphics.freedom_vector, Y_AXIS);
 
     engine.op_sdpvtl(0x86).required()?;

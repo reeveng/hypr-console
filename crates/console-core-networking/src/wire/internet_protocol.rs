@@ -441,9 +441,10 @@ impl InternetListenEndpoint {
   pub fn is_specified(
     &self,
   ) -> core::result::Result<crate::explicit_answers::Specification, console_core_never::Never> {
-    Ok(crate::explicit_answers::Specification::from(
-      !(self.addr.is_some() && self.port != 0),
-    ))
+    Ok(crate::explicit_answers::Specification::from(!matches!(
+      (&self.addr, self.port),
+      (Some(_), 1..)
+    )))
   }
 }
 
@@ -636,18 +637,27 @@ impl InternetRepresentation {
     let Ok(version) = packet.version();
 
     match version {
-      4 => {
-        let packet_2 = InternetProtocolVersion4Packet::new_checked(packet.buffer)?;
-        let ipv4_repr = InternetProtocolVersion4Representation::parse(&packet_2, checksum_caps)?;
-        Ok(InternetRepresentation::InternetProtocolVersion4(ipv4_repr))
-      }
-      6 => {
-        let packet_3 = InternetProtocolVersion6Packet::new_checked(packet.buffer)?;
-        let ipv6_repr = InternetProtocolVersion6Representation::parse(&packet_3)?;
-        Ok(InternetRepresentation::InternetProtocolVersion6(ipv6_repr))
-      }
+      4 => Self::parse_for_new_checked(packet, checksum_caps),
+      6 => Self::parse_new_checked(packet),
       _ => Err(Error),
     }
+  }
+
+  fn parse_for_new_checked<T: AsRef<[u8]> + ?Sized>(
+    packet: &Packet<&T>,
+    checksum_caps: &ChecksumCapabilities,
+  ) -> Result<InternetRepresentation> {
+    let packet_2 = InternetProtocolVersion4Packet::new_checked(packet.buffer)?;
+    let ipv4_repr = InternetProtocolVersion4Representation::parse(&packet_2, checksum_caps)?;
+    Ok(InternetRepresentation::InternetProtocolVersion4(ipv4_repr))
+  }
+
+  fn parse_new_checked<T: AsRef<[u8]> + ?Sized>(
+    packet: &Packet<&T>,
+  ) -> Result<InternetRepresentation> {
+    let packet_3 = InternetProtocolVersion6Packet::new_checked(packet.buffer)?;
+    let ipv6_repr = InternetProtocolVersion6Representation::parse(&packet_3)?;
+    Ok(InternetRepresentation::InternetProtocolVersion6(ipv6_repr))
   }
 
   pub const fn version(

@@ -74,8 +74,94 @@ offer. It does not benchmark workloads or determine optimal performance.
 | File watches | Preserve a configured or larger limit. Offer 524288 watches on smaller setups. | Set the limit in the sysctl drop-in if needed for large projects. |
 | Controllers and packages | Offer InputPlumber, FreeTube via Flathub and Pamac via yay. | The package managers keep their prompts. These tools need the respective provider. |
 | Boot and storage | Preserve encryption, initramfs, UKI names, EFI entries, splash, rollback, Thunderbolt and the current I/O scheduler. | Use the host installer and storage tools. The Legion Go keeps its existing dedicated configuration. |
-| Power and networking | Keep the host's Wi-Fi and USB power saving, zswap, BBR, ARP, DNS and Docker settings. | Use the host's device drivers and network configuration. No blanket overrides. |
+| Power and networking | Keep the host's Wi-Fi and USB power saving, zswap, BBR, ARP, DNS and Docker settings. | See [Wi-Fi privacy](#wi-fi-privacy) for the NetworkManager identity defaults. |
 | Other services | Preserve print sandboxing, mise tools and PATH, sudo policy, oomd, file limits, stop timeouts, indexing and GVFS sleep hooks. | Manage them with their own packages. Console does not reset local settings when replacing a desktop. |
+
+## Wi-Fi privacy
+
+The Linux desktop installs system-wide NetworkManager defaults for Wi-Fi.
+They take effect after NetworkManager reads the configuration and the
+connection next activates. Rebooting does both for an automatic connection.
+Installation leaves saved profiles and active connections alone.
+
+Scanning uses randomized MAC addresses. Each full activation requests a
+fresh MAC and a fresh seed for DHCP identifiers and IPv6 private addresses.
+The seed lasts through lease renewals. Roaming between access points on
+the same connection does not request a new identity. DHCP omits the hostname
+and IPv6 prefers temporary addresses. Ethernet and VPN profiles are outside
+the Wi-Fi rule.
+
+Explicit profile values take precedence. Check driver support and any
+existing profile settings, especially a fixed `connection.stable-id`.
+These defaults reduce tracking by nearby networks. Websites can still link
+visits through the public IP address, accounts and browser data. Network
+logins and other local services can still identify you.
+
+A captive portal may ask you to sign in again. For a network that needs
+a consistent identity, set a private address and seed for just its saved
+profile, then reconnect. Replace `Home Wi-Fi` with the profile name.
+
+```sh
+nmcli connection modify id "Home Wi-Fi" \
+  wifi.cloned-mac-address stable connection.stable-id '${CONNECTION}'
+```
+
+Use `permanent` in place of `stable` only if that network requires the
+factory MAC. To return both settings to the defaults, use empty strings
+for their values. For a system-wide opt-out on Arch, leave the installed
+`/etc/NetworkManager/conf.d/60-console-wifi-privacy.conf` empty. Console
+installs it only once. On NixOS set
+`services.consoleDesktop.privateWifi = false;` and rebuild.
+
+### Joining a secured network
+
+Enter the password in Settings. For automation, pipe one line from a secret
+provider into `console-wifi join "Network name" -`. The final dash selects
+standard input. The command refuses an interactive terminal for this mode.
+Use `console-wifi join "Network name"` for saved or open networks.
+
+The old positional password is rejected. Putting a password on a command
+line can expose it in the shell history and process list before Console
+starts. Both Settings and the CLI now supply new credentials to NetworkManager
+through a private pipe and discard the prompt output. NetworkManager can
+still save the connection. The explicit `console-wifi share` command still
+prints the active network's credentials.
+
+## Connecting two computers
+
+Use [console-peer](../crates/console-peer-connections/README.md) to verify
+two device IDs or send one file over a local network. The receiving
+computer chooses where to save it. Each connection requires both IDs.
+
+## Sharing images
+
+In Files, **Send to device** labels the type of copy being sent. For images,
+Console sends a still PNG named `image.png` to LocalSend. The screenshot
+notification uses the same path. Rebuilding the picture from pixels removes
+embedded details such as GPS tags, camera model, author and thumbnail.
+It clears hidden color values in fully transparent pixels. Check the visible
+picture for faces, names, locations and other sensitive content yourself.
+
+JPEG, PNG, GIF and WebP use the built-in decoders. Animations become a single
+frame and colors may change. The input limit is 32 MiB and 25 million pixels.
+An unsupported image or conversion failure stops sharing. The original stays
+unchanged. Files labeled **original file**, including documents and videos,
+retain their metadata.
+
+LocalSend can open its copy after the launcher exits. Successful copies
+remain in private folders under the user's runtime directory until the
+system clears that directory. A failed launch removes its copy immediately.
+
+## Hardware details in restricted apps
+
+The [disposable app and restricted command launchers](architecture/application-permissions.md)
+use the hostname `app` and hide Linux procfs entries for processor and
+memory details, devices, disks, kernel modules, uptime and boot identity.
+This also applies after granting a disposable app network access.
+Programs that rely on these files may report incomplete information or fail.
+Applications can still query processor instructions, timing, shared display
+services and, when allowed online, network interfaces. Regular launches
+keep their existing access.
 
 ## Applying and restoring
 

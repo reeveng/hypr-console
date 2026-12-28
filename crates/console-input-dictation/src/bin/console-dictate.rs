@@ -42,7 +42,8 @@ use console_input_dictation::{
   detect_speech, fetching, languages, making, model, recording_path, serialize_note, taking,
   tidy, told_by, typing, whisper, whisper_arguments, whisper_binary,
 };
-use console_operating_system_files::transactions::{
+use console_operating_system::files::transactions::EntryKind;
+use console_operating_system::files::transactions::{
   descriptor_metadata, open_path_descriptor, open_readable_directory,
 };
 use console_operating_system::program_runtime::background_job::{BackgroundJobs, queue};
@@ -50,7 +51,6 @@ use console_operating_system::program_runtime::commands::{COMMAND_BUDGET, captur
 use console_program_contract::background_job::{Pausable, Work};
 use console_program_lifetime::let_go;
 use console_response_times::{LocalTiming, Wait, Waiting};
-use console_operating_system_files::transactions::EntryKind;
 use transcript::{Reply, Transcript};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,22 +163,28 @@ fn main() -> ExitCode {
       code
     }
     Task::Dictate => {
-      match dictate().run(&mut (LocalAudio, LocalFiles)) {
-        Ok(()) => {}
-        Err(fault) => {
-          let Ok(()) = report(
-            "microphone",
-            Failure {
-              summary: "Couldn't finish the microphone request",
-              body: &fault.to_string(),
-            },
-          );
-        }
-      }
+      let Ok(()) = main_for_dictate();
 
       ExitCode::SUCCESS
     }
   }
+}
+
+fn main_for_dictate() -> core::result::Result<(), Never> {
+  match dictate().run(&mut (LocalAudio, LocalFiles)) {
+    Ok(()) => {}
+    Err(fault) => {
+      let Ok(()) = report(
+        "microphone",
+        Failure {
+          summary: "Couldn't finish the microphone request",
+          body: &fault.to_string(),
+        },
+      );
+    }
+  }
+
+  Ok(())
 }
 
 struct Recorder {
@@ -240,6 +246,14 @@ fn microphone(audio: &mut LocalAudio, files: &mut LocalFiles) -> io::Result<Opti
 
   let active = holder(&note, files)?;
 
+  microphone_with_active(audio, &note, active)
+}
+
+fn microphone_with_active(
+  audio: &mut LocalAudio,
+  note: &PathBuf,
+  active: Option<Recorder>,
+) -> io::Result<Option<Recorded>> {
   match active {
     Some(recorder) => {
       let Ok(mut waited) = LocalTiming::run(Waiting::on(Wait {
@@ -248,7 +262,7 @@ fn microphone(audio: &mut LocalAudio, files: &mut LocalFiles) -> io::Result<Opti
       }));
 
       stop(&recorder.process).run(audio)?;
-      remove_file(&note)?;
+      remove_file(note)?;
 
       let Ok(()) = LocalTiming::run(waited.mark("stopped"));
       let Ok(at) = recording_path(recorder.press);
@@ -256,7 +270,7 @@ fn microphone(audio: &mut LocalAudio, files: &mut LocalFiles) -> io::Result<Opti
       Ok(Some(Recorded { at, waited }))
     }
     None => {
-      listen(&note).run(audio)?;
+      listen(note).run(audio)?;
 
       Ok(None)
     }
@@ -280,8 +294,8 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
     Some((pid @ 1.., press)) => (pid, press),
     Some((..=0, _)) | None => return Ok(None),
   };
-  let pid_2 =
-    std::num::NonZeroI32::new(pid).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
+  let pid_2 = std::num::NonZeroI32::new(pid)
+    .ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
   use console_operating_system::processes::{observe_exit, when_present};
   let identified = when_present(observe_exit(pid_2))?;
   let process = match identified {
@@ -345,8 +359,8 @@ fn listen(note_at: &Path) -> impl Effect<(), io::Error, LocalAudio> {
 
 fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
   let raw = i32::try_from(note.recorder).map_err(io::Error::other)?;
-  let pid =
-    std::num::NonZeroI32::new(raw).ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
+  let pid = std::num::NonZeroI32::new(raw)
+    .ok_or_else(|| io::Error::other("the recorder has no process ID"))?;
   let process = console_operating_system::processes::observe_exit(pid)?;
   let named = descriptor_metadata(&process)?;
   let Ok(record) = serialize_note(note);
@@ -436,26 +450,17 @@ fn stop(process: &OwnedFd) -> impl Effect<(), io::Error, LocalAudio> {
   }
 }
 
-#[derive(Debug)]
-enum DictationError {
-  Machine(std::io::Error),
-  NoModel,
-  NoProgram(&'static str),
-  CommandFailed(&'static str, std::process::ExitStatus),
-  Transcript(std::string::FromUtf8Error),
-  Nowhere,
-}
-
-impl std::fmt::Display for DictationError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      DictationError::Machine(fault) => write!(to, "{fault}"),
-      DictationError::NoModel => write!(to, "nothing says where the model is kept"),
-      DictationError::NoProgram(what) => write!(to, "there is no program to {what} with"),
-      DictationError::CommandFailed(name, status) => write!(to, "{name} said no: {status}"),
-      DictationError::Transcript(fault) => write!(to, "the transcription was not UTF-8: {fault}"),
-      DictationError::Nowhere => write!(to, "nowhere to keep it"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum DictationError {
+    Machine(fault: std::io::Error) => "{fault}",
+    NoModel => "nothing says where the model is kept",
+    NoProgram(what: &'static str) => "there is no program to {what} with",
+    CommandFailed(name: &'static str, status: std::process::ExitStatus) =>
+      "{name} said no: {status}",
+    Transcript(fault: std::string::FromUtf8Error) =>
+      "the transcription was not UTF-8: {fault}",
+    Nowhere => "nowhere to keep it",
   }
 }
 
@@ -478,10 +483,7 @@ fn transcribe(recorded: &Path) -> impl Effect<String, DictationError, LocalFiles
     let Ok(engine) = engine();
     let Ok(model) = model();
 
-    let model_3 = match model {
-      Some(model_2) => model_2,
-      None => return Err(DictationError::NoModel),
-    };
+    let model_3 = model.ok_or(DictationError::NoModel)?;
 
     let Ok(language) = languages::current();
     let Ok(arguments) = whisper_arguments(&engine, &model_3, recorded, &language);
@@ -537,6 +539,10 @@ fn write(words: &str) -> Result<(), Never> {
     }
   };
 
+  write_program(program, rest)
+}
+
+fn write_program(program: &str, rest: &[String]) -> Result<(), Never> {
   match console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
@@ -583,6 +589,10 @@ fn engine() -> Result<PathBuf, Never> {
     None => {}
   }
 
+  engine_whisper_cli()
+}
+
+fn engine_whisper_cli() -> Result<PathBuf, Never> {
   match console_program_lifetime::Effect::run(
     &Pausable::Schedule(Work::BuiltIn(
       console_program_contract::background_job::BuiltInJob::DictationEngine,
@@ -669,30 +679,17 @@ fn clean_file(at: &Path) -> Result<(), Never> {
   Ok(())
 }
 
-#[derive(Debug)]
-enum BuildError {
-  NoWhisper,
-  Nowhere,
-  Machine(std::io::Error),
-  NoStep,
-  NoProgram(OsString, std::io::Error),
-  CommandFailed(OsString, std::process::ExitStatus),
-}
-
-impl std::fmt::Display for BuildError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      BuildError::NoWhisper => write!(to, "nothing says where whisper is kept"),
-      BuildError::Nowhere => write!(to, "nowhere to keep it"),
-      BuildError::Machine(fault) => write!(to, "{fault}"),
-      BuildError::NoStep => write!(to, "a step of the build named no program to run"),
-      BuildError::NoProgram(program, fault) => {
-        write!(to, "{} could not be run: {fault}", program.display())
-      }
-      BuildError::CommandFailed(program, status) => {
-        write!(to, "{} said no: {status}", program.display())
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum BuildError {
+    NoWhisper => "nothing says where whisper is kept",
+    Nowhere => "nowhere to keep it",
+    Machine(fault: std::io::Error) => "{fault}",
+    NoStep => "a step of the build named no program to run",
+    NoProgram(program: OsString, fault: std::io::Error) =>
+      ("{} could not be run: {fault}", program.display()),
+    CommandFailed(program: OsString, status: std::process::ExitStatus) =>
+      ("{} said no: {status}", program.display()),
   }
 }
 
@@ -700,10 +697,7 @@ impl std::error::Error for BuildError {}
 
 fn built() -> Result<(), BuildError> {
   let Ok(path) = whisper();
-  let ours = match path {
-    Some(path_2) => path_2,
-    None => return Err(BuildError::NoWhisper),
-  };
+  let ours = path.ok_or(BuildError::NoWhisper)?;
 
   let present = artifact(&ours).map_err(BuildError::Machine)?;
 
@@ -712,36 +706,31 @@ fn built() -> Result<(), BuildError> {
     Artifact::Absent => {}
   }
 
-  let parent = match ours.parent() {
-    Some(parent) => parent,
-    None => return Err(BuildError::Nowhere),
-  };
+  built_lock_directory(ours)
+}
+
+fn built_lock_directory(ours: PathBuf) -> Result<(), BuildError> {
+  let parent = ours.parent().ok_or(BuildError::Nowhere)?;
 
   let acquired = lock_directory(&parent.join(".engine-setup")).map_err(BuildError::Machine)?;
   let _held_during_build = match acquired {
     Some(lock) => lock,
     None => return Ok(()),
   };
-  let present_after_lock = artifact(&ours).map_err(BuildError::Machine)?;
+  built_with_ours(&ours)
+}
+
+fn built_with_ours(ours: &PathBuf) -> Result<(), BuildError> {
+  let present_after_lock = artifact(ours).map_err(BuildError::Machine)?;
 
   match present_after_lock {
     Artifact::Ready => Ok(()),
-    Artifact::Absent => build(&ours),
+    Artifact::Absent => build(ours),
   }
 }
 
 fn build(ours: &Path) -> Result<(), BuildError> {
-  let Ok(at) = making();
-
-  remove_tree(&at).map_err(BuildError::Machine)?;
-
-  match at.parent() {
-    Some(parent) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      parent,
-    ))
-    .map_err(BuildError::Machine)?,
-    None => {}
-  }
+  let at = build_remove_tree()?;
 
   let Ok(()) = notify("Setting up dictation…", UNTIL_IT_CHANGES);
   let prepared = prepare_engine(&at, ours);
@@ -758,32 +747,29 @@ fn build(ours: &Path) -> Result<(), BuildError> {
   Ok(())
 }
 
+fn build_remove_tree() -> Result<PathBuf, BuildError> {
+  let Ok(at) = making();
+
+  remove_tree(&at).map_err(BuildError::Machine)?;
+
+  match at.parent() {
+    Some(parent) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      parent,
+    ))
+    .map_err(BuildError::Machine)?,
+    None => {}
+  }
+
+  Ok(at)
+}
+
 fn prepare_engine(at: &Path, ours: &Path) -> Result<(), BuildError> {
   let Ok(clone_command) = cloning(at);
   let Ok(configure_command) = configuring(at);
   let Ok(compile_command) = compiling(at);
 
   for arguments in [clone_command, configure_command, compile_command] {
-    let (program, rest) = match arguments.split_first() {
-      Some((program, rest)) => (program, rest),
-      None => return Err(BuildError::NoStep),
-    };
-
-    let answered = console_program_lifetime::Effect::run(
-      console_program_lifetime::wait_for_exit(),
-      {
-        let Ok(prepared_command) = console_core_external_programs::command_for(program);
-        prepared_command
-      }
-      .args(rest)
-      .stdin(Stdio::null())
-      .stdout(Stdio::null()),
-    )
-    .map_err(|why| BuildError::NoProgram(program.clone(), why))?;
-
-    (answered.success())
-      .then_some(())
-      .ok_or_else(|| BuildError::CommandFailed(program.clone(), answered))?;
+    prepare_arguments(&arguments)?;
   }
 
   let coming = ours.with_extension("coming");
@@ -805,13 +791,34 @@ fn prepare_engine(at: &Path, ours: &Path) -> Result<(), BuildError> {
   }
 }
 
+fn prepare_arguments(arguments: &[OsString]) -> Result<(), BuildError> {
+  let (program, rest) = match arguments.split_first() {
+    Some((program, rest)) => (program, rest),
+    None => return Err(BuildError::NoStep),
+  };
+
+  let answered = console_program_lifetime::Effect::run(
+    console_program_lifetime::wait_for_exit(),
+    {
+      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      prepared_command
+    }
+    .args(rest)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null()),
+  )
+  .map_err(|why| BuildError::NoProgram(program.clone(), why))?;
+
+  (answered.success())
+    .then_some(())
+    .ok_or_else(|| BuildError::CommandFailed(program.clone(), answered))?;
+  Ok(())
+}
+
 fn fetched() -> Result<(), DictationError> {
   let Ok(model) = model();
 
-  let model_3 = match model {
-    Some(model_2) => model_2,
-    None => return Err(DictationError::NoModel),
-  };
+  let model_3 = model.ok_or(DictationError::NoModel)?;
 
   let present = artifact(&model_3).map_err(DictationError::Machine)?;
 
@@ -820,10 +827,11 @@ fn fetched() -> Result<(), DictationError> {
     Artifact::Absent => {}
   }
 
-  let parent = match model_3.parent() {
-    Some(parent) => parent,
-    None => return Err(DictationError::Nowhere),
-  };
+  fetched_with_model(model_3)
+}
+
+fn fetched_with_model(model_3: PathBuf) -> Result<(), DictationError> {
+  let parent = model_3.parent().ok_or(DictationError::Nowhere)?;
 
   let acquired = lock_directory(parent).map_err(DictationError::Machine)?;
   let _held_during_download = match acquired {
@@ -835,14 +843,18 @@ fn fetched() -> Result<(), DictationError> {
       )));
     }
   };
-  let present_after_lock = artifact(&model_3).map_err(DictationError::Machine)?;
+  fetched_with_parent(&model_3, parent)
+}
+
+fn fetched_with_parent(model_3: &PathBuf, parent: &Path) -> Result<(), DictationError> {
+  let present_after_lock = artifact(model_3).map_err(DictationError::Machine)?;
 
   match present_after_lock {
     Artifact::Ready => Ok(()),
     Artifact::Absent => {
       let Ok(()) = notify("Downloading the language…", UNTIL_IT_CHANGES);
       let coming = parent.join("coming.bin");
-      let downloaded = download(&model_3, &coming);
+      let downloaded = download(model_3, &coming);
 
       match downloaded {
         Ok(()) => Ok(()),
@@ -929,11 +941,13 @@ fn report(kind: &str, fault: Failure<'_>) -> Result<(), Never> {
 
   eprintln!("console-dictate: {summary}: {body}");
 
-  console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
-    console_notifications_client::Application("Dictation"),
-    kind,
-    console_notifications_client::saying::Content { summary, body },
-  ))
+  console_notifications_client::LocalNotifications::run(
+    console_notifications_client::saying::report(
+      console_notifications_client::Application("Dictation"),
+      kind,
+      console_notifications_client::saying::Content { summary, body },
+    ),
+  )
 }
 
 #[cfg(test)]
@@ -944,7 +958,12 @@ mod tests {
   fn recorder_notes_accept_the_existing_format_and_refuse_a_reused_identity() -> io::Result<()> {
     let Ok(pid) = console_operating_system::processes::current_number();
     let process = console_operating_system::processes::observe_exit(pid)?;
-    let named = descriptor_metadata(&process)?;
+    check_process(pid, &process)
+  }
+
+  #[cfg(test)]
+  fn check_process(pid: std::num::NonZero<i32>, process: &OwnedFd) -> io::Result<()> {
+    let named = descriptor_metadata(process)?;
     let legacy = format!("{} 42", pid.get());
     let matching = format!("{legacy} {}", named.st_ino);
     let different = format!("{legacy} {}", named.st_ino ^ 1);

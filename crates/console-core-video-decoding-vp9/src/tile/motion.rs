@@ -134,18 +134,7 @@ impl TileDecoder<'_> {
       second: second_2,
     };
     block.sub_modes = [DC_PRED; 4];
-    let Ok(skip) = self.s.seg.feature(block.seg_id, SEG_LVL_SKIP);
-
-    match (skip, block.size) {
-      (Some(_), _) => block.y_mode = ZEROMV,
-      (None, BLOCK_8X8..) => {
-        let Ok(mode) = self.read_inter_mode(bd, primary_search.context);
-        block.y_mode = mode;
-      }
-      (None, ..=2) => {}
-    }
-
-    let Ok(filter) = self.read_interp_filter(bd, block);
+    let Ok(filter) = self.inter_block_mode_info_filter(bd, block, &primary_search);
     block.interp_filter = filter;
     block.block_mvs = [[Mv::ZERO; 4]; 2];
 
@@ -157,6 +146,26 @@ impl TileDecoder<'_> {
         Ok(())
       }
     }
+  }
+
+  fn inter_block_mode_info_filter(
+    &mut self,
+    bd: &mut BoolDecoder,
+    block: &mut Blk,
+    primary_search: &ReferenceSearch,
+  ) -> Result<u8, Never> {
+    let Ok(skip) = self.s.seg.feature(block.seg_id, SEG_LVL_SKIP);
+
+    match (skip, block.size) {
+      (Some(_), _) => block.y_mode = ZEROMV,
+      (None, BLOCK_8X8..) => {
+        let Ok(mode) = self.read_inter_mode(bd, primary_search.context);
+        block.y_mode = mode;
+      }
+      (None, ..=2) => {}
+    }
+
+    self.read_interp_filter(bd, block)
   }
 
   fn read_inter_mode(&mut self, bd: &mut BoolDecoder, context: u8) -> Result<u8, Never> {
@@ -177,22 +186,7 @@ impl TileDecoder<'_> {
       fixed => return Ok(fixed),
     }
 
-    let filter = |neighbor: Option<MiInfo>| match neighbor {
-      Some(mi) => match mi.ref_frame {
-        [LAST_FRAME..=ALTREF_FRAME, _] => mi.interp_filter,
-        _ => 3,
-      },
-      None => 3,
-    };
-    let above = filter(block.neighbors.above);
-    let left = filter(block.neighbors.left);
-    let context = u64::from(match (above, left) {
-      (3, other) | (other, 3) => other,
-      (a, b) => match Equality::from(a == b) {
-        Equality::Equal => a,
-        Equality::Unequal => 3,
-      },
-    });
+    let Ok(context) = Self::read_filter_context(block);
     let Ok(probabilities) = row(&self.fc.interp_filter, context);
     let Ok(f) = bd.read_tree(&INTERP_FILTER_TREE, probabilities);
     let choice = ContextChoice {
@@ -205,6 +199,30 @@ impl TileDecoder<'_> {
       choice,
     );
     Ok(f)
+  }
+
+  fn read_filter_context(block: &Blk) -> Result<u64, Never> {
+    let Ok((above, left)) = Self::read_block(block);
+    Ok(u64::from(match (above, left) {
+      (3, other) | (other, 3) => other,
+      (a, b) => match Equality::from(a == b) {
+        Equality::Equal => a,
+        Equality::Unequal => 3,
+      },
+    }))
+  }
+
+  fn read_block(block: &Blk) -> Result<(u8, u8), Never> {
+    let filter = |neighbor: Option<MiInfo>| match neighbor {
+      Some(mi) => match mi.ref_frame {
+        [LAST_FRAME..=ALTREF_FRAME, _] => mi.interp_filter,
+        _ => 3,
+      },
+      None => 3,
+    };
+    let above = filter(block.neighbors.above);
+    let left = filter(block.neighbors.left);
+    Ok((above, left))
   }
 
   fn read_subblock_motion(
@@ -224,15 +242,7 @@ impl TileDecoder<'_> {
       match mode {
         NEARESTMV | NEARMV => {
           let index = at.row.wrapping_mul(2).wrapping_add(at.col);
-          let [first, second] = block.block_mvs;
-          let Ok(()) = self.refine_subblock(block, &mut motions.first, index, first);
-
-          match &mut motions.second {
-            Some(reference) => {
-              let Ok(()) = self.refine_subblock(block, reference, index, second);
-            }
-            None => {}
-          }
+          let Ok(()) = self.read_subblocks(block, motions, index);
         }
         _ => {}
       }
@@ -246,6 +256,25 @@ impl TileDecoder<'_> {
         let Ok(()) = write(first, cell, a);
         let Ok(()) = write(second, cell, b);
       }
+    }
+
+    Ok(())
+  }
+
+  fn read_subblocks(
+    &mut self,
+    block: &mut Blk,
+    motions: &mut ReferenceMotions,
+    index: u64,
+  ) -> Result<(), Never> {
+    let [first, second] = block.block_mvs;
+    let Ok(()) = self.refine_subblock(block, &mut motions.first, index, first);
+
+    match &mut motions.second {
+      Some(reference) => {
+        let Ok(()) = self.refine_subblock(block, reference, index, second);
+      }
+      None => {}
     }
 
     Ok(())
@@ -323,23 +352,7 @@ impl TileDecoder<'_> {
     };
     let Ok(joint) = bd.read_tree(&MV_JOINT_TREE, &self.fc.mv_joint);
 
-    match self.s.counting {
-      ProbabilityCounts::Collect => {
-        let Ok(()) = counted(&mut self.strip.counts.mv_joint, u64::from(joint));
-      }
-      ProbabilityCounts::Ignore => {}
-    }
-
-    let Ok(row_delta) = match joint {
-      2 | 3 => self.read_component(
-        bd,
-        ComponentSyntax {
-          axis: Component::Row,
-          precision,
-        },
-      ),
-      _ => Ok(0),
-    };
+    let Ok(row_delta) = self.read_row_delta(bd, precision, joint);
     let Ok(col_delta) = match joint {
       1 | 3 => self.read_component(
         bd,
@@ -355,6 +368,31 @@ impl TileDecoder<'_> {
       row: wide.row.wrapping_add(row_delta),
       col: wide.col.wrapping_add(col_delta),
     })
+  }
+
+  fn read_row_delta(
+    &mut self,
+    bd: &mut BoolDecoder,
+    precision: Precision,
+    joint: u8,
+  ) -> Result<i32, Never> {
+    match self.s.counting {
+      ProbabilityCounts::Collect => {
+        let Ok(()) = counted(&mut self.strip.counts.mv_joint, u64::from(joint));
+      }
+      ProbabilityCounts::Ignore => {}
+    }
+
+    match joint {
+      2 | 3 => self.read_component(
+        bd,
+        ComponentSyntax {
+          axis: Component::Row,
+          precision,
+        },
+      ),
+      _ => Ok(0),
+    }
   }
 
   fn read_component(

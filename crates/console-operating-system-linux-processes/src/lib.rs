@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+pub mod exposure;
 pub mod sandbox;
 
 use std::io;
@@ -88,14 +89,10 @@ impl ProcessId {
 
       for task in tasks.flatten() {
         match filesystem::read_text(task.path().join("children")).run(files) {
-          Ok(listed) => {
-            children.extend(listed.split_whitespace().flat_map(
-              |word| match word.parse::<i32>() {
-                Ok(pid) => Some(pid),
-                Err(_invalid_pid) => None,
-              },
-            ))
-          }
+          Ok(listed) => children.extend(listed.split_whitespace().flat_map(|word| {
+            let Ok(pid) = process_number(word);
+            pid
+          })),
           Err(_unavailable_thread) => continue,
         }
       }
@@ -117,27 +114,66 @@ fn command_line(raw: &str) -> Result<CommandLine, Never> {
   })
 }
 
+fn process_number(word: &str) -> Result<Option<i32>, Never> {
+  Ok(match word.parse() {
+    Ok(pid) => Some(pid),
+    Err(_invalid_pid) => None,
+  })
+}
+
 fn process_groups(raw: &str) -> Result<Option<ProcessGroups>, Never> {
   let mut fields = match raw.rsplit_once(')') {
     Some((_process_name, fields)) => fields.split_whitespace(),
     None => return Ok(None),
   };
-  let group = fields.nth(2).and_then(|word| match word.parse() {
-    Ok(pid) => Some(pid),
-    Err(_invalid_pid) => None,
-  });
-  let foreground = fields.nth(2).and_then(|word| match word.parse() {
-    Ok(pid) => Some(pid),
-    Err(_invalid_pid) => None,
-  });
+  let number = |word| {
+    let Ok(pid) = process_number(word);
+    pid
+  };
+  let process_group = fields.nth(2).and_then(number);
+  let foreground = fields.nth(2).and_then(number);
 
-  Ok(match (group, foreground) {
-    (Some(process_group), Some(terminal_foreground_group)) => Some(ProcessGroups {
-      group: process_group,
-      terminal_foreground_group,
-    }),
-    (Some(_) | None, None) | (None, Some(_)) => None,
-  })
+  Ok(
+    process_group
+      .zip(foreground)
+      .map(|(group, terminal_foreground_group)| ProcessGroups {
+        group,
+        terminal_foreground_group,
+      }),
+  )
+}
+
+pub fn observe_exit(process: std::num::NonZeroI32) -> io::Result<std::os::fd::OwnedFd> {
+  use rustix::process::{Pid, PidfdFlags, pidfd_open};
+  let pid = Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
+  pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
+}
+
+pub fn current_number() -> Result<std::num::NonZeroI32, Never> {
+  Ok(rustix::process::getpid().as_raw_nonzero())
+}
+
+pub fn parent_number() -> Result<Option<i32>, Never> {
+  Ok(rustix::process::getppid().map(|process| process.as_raw_pid()))
+}
+
+pub fn require_live(process: std::num::NonZeroI32) -> io::Result<()> {
+  let pid = rustix::process::Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
+  rustix::process::test_kill_process(pid).map_err(io::Error::from)
+}
+
+pub fn when_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+  match result {
+    Ok(value) => Ok(Some(value)),
+    Err(fault) => match rustix::io::Errno::from_io_error(&fault) {
+      Some(rustix::io::Errno::SRCH) => Ok(None),
+      Some(_) | None => Err(fault),
+    },
+  }
+}
+
+pub fn host_name() -> Result<Vec<u8>, Never> {
+  Ok(rustix::system::uname().nodename().to_bytes().to_vec())
 }
 
 #[cfg(test)]
@@ -157,38 +193,4 @@ mod tests {
     );
     assert_eq!(command_line(""), Ok(CommandLine::Empty));
   }
-}
-
-pub fn observe_exit(process: std::num::NonZeroI32) -> io::Result<std::os::fd::OwnedFd> {
-  use rustix::process::{Pid, PidfdFlags, pidfd_open};
-  let pid = Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
-  pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
-}
-
-pub fn current_number() -> Result<std::num::NonZeroI32, Never> {
-  Ok(rustix::process::getpid().as_raw_nonzero())
-}
-
-pub fn parent_number() -> Result<Option<i32>, Never> {
-  Ok(rustix::process::getppid().map(|process| process.as_raw_pid()))
-}
-
-pub fn require_live(process: std::num::NonZeroI32) -> io::Result<()> {
-  let pid = rustix::process::Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
-  let checked_value = rustix::process::test_kill_process(pid)?;
-  Ok(checked_value)
-}
-
-pub fn when_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-  match result {
-    Ok(value) => Ok(Some(value)),
-    Err(fault) => match rustix::io::Errno::from_io_error(&fault) {
-      Some(rustix::io::Errno::SRCH) => Ok(None),
-      Some(_) | None => Err(fault),
-    },
-  }
-}
-
-pub fn host_name() -> Result<Vec<u8>, Never> {
-  Ok(rustix::system::uname().nodename().to_bytes().to_vec())
 }

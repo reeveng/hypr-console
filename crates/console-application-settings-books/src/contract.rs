@@ -1,5 +1,5 @@
-use console_panel_user_interface::reading::appearance::{Appearance, ColorRole, Paint, Typeface};
 use console_core_never::Never;
+use console_panel_user_interface::reading::appearance::{Appearance, ColorRole, Paint, Typeface};
 
 pub trait Books: 'static {
   fn appearance() -> Result<Appearance, Never>;

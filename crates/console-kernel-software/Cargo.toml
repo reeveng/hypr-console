@@ -10,6 +10,7 @@ name = "console_kernel_software"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-kernel-files.workspace = true

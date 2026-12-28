@@ -216,8 +216,8 @@ impl<T> RwLock<T> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use core::cell::Cell;
   use std::panic::catch_unwind;
 

@@ -211,12 +211,15 @@ impl FontConfig {
     }
 
     let config = filesystem::read_text(path).run(files)?;
+    Self::open_config(&config)
+  }
+
+  fn open_config(config: &str) -> Result<Opened, Error> {
     let options = console_core_extensible_markup::ParsingOptions {
       dtd: console_core_extensible_markup::Dtd::Allow,
       ..Default::default()
     };
-    let document =
-      console_core_extensible_markup::Document::parse_with_options(&config, options)?;
+    let document = console_core_extensible_markup::Document::parse_with_options(config, options)?;
     let parts = parse_config(&document)?;
 
     Ok(Opened::Read(parts.collect()))
@@ -290,10 +293,17 @@ fn take_next(stack: &mut [Frame]) -> Result<Next, Never> {
       Some(Err(fault)) => Next::ParseError(fault),
       None => Next::Finished,
     },
-    Work::Members(members) => match members.next() {
-      Some(member) => Next::Member(member),
-      None => Next::Finished,
-    },
+    Work::Members(members) => {
+      let Ok(selected_members) = take_members(members);
+      selected_members
+    }
+  })
+}
+
+fn take_members(members: &mut std::vec::IntoIter<PathBuf>) -> Result<Next, Never> {
+  Ok(match members.next() {
+    Some(member) => Next::Member(member),
+    None => Next::Finished,
   })
 }
 

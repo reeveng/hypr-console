@@ -1,7 +1,7 @@
 //! Copy a rectangle of packed four-byte pixels through an orthogonal rotation.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{BYTES_PER_PIXEL, RowLayout, RowLayoutError};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, indices};
@@ -23,21 +23,7 @@ pub fn copy_rotated_region(
   area: Rectangle<u32>,
 ) -> Result<(), RowLayoutError> {
   let Ok(size) = transform.picture_size(target.size);
-  let right = area
-    .origin
-    .x
-    .checked_add(area.size.width)
-    .ok_or(RowLayoutError::Bounds)?;
-  let bottom = area
-    .origin
-    .y
-    .checked_add(area.size.height)
-    .ok_or(RowLayoutError::Bounds)?;
-
-  match (right.cmp(&size.width), bottom.cmp(&size.height)) {
-    (Ordering::Greater, _) | (_, Ordering::Greater) => return Err(RowLayoutError::Bounds),
-    (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {}
-  }
+  copy_bottom(area, size)?;
 
   match (area.size.width, area.size.height) {
     (0, _) | (_, 0) => return Ok(()),
@@ -54,6 +40,43 @@ pub fn copy_rotated_region(
     0,
     step,
   )?;
+  copy_validate_len(picture, &target, &source_layout)?;
+
+  let source = PictureRows {
+    pixels: picture.as_chunks::<4>().0,
+    stride: size.width,
+    area,
+  };
+  let Ok(destination) = transform.rectangle_on_panel(target.size, area);
+
+  copy_destination(transform, target, source, destination)
+}
+
+fn copy_bottom(area: Rectangle<u32>, size: Size<u32>) -> Result<(), RowLayoutError> {
+  let right = area
+    .origin
+    .x
+    .checked_add(area.size.width)
+    .ok_or(RowLayoutError::Bounds)?;
+  let bottom = area
+    .origin
+    .y
+    .checked_add(area.size.height)
+    .ok_or(RowLayoutError::Bounds)?;
+
+  match (right.cmp(&size.width), bottom.cmp(&size.height)) {
+    (Ordering::Greater, _) | (_, Ordering::Greater) => return Err(RowLayoutError::Bounds),
+    (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {}
+  }
+
+  Ok(())
+}
+
+fn copy_validate_len(
+  picture: &[u8],
+  target: &PixelTarget<'_>,
+  source_layout: &RowLayout,
+) -> Result<(), RowLayoutError> {
   source_layout.validate_len(picture.len())?;
   let target_layout = region_layout(
     Rectangle {
@@ -63,14 +86,15 @@ pub fn copy_rotated_region(
     target.stride,
   )?;
   target_layout.validate_len(target.bytes.len())?;
+  Ok(())
+}
 
-  let source = PictureRows {
-    pixels: picture.as_chunks::<4>().0,
-    stride: size.width,
-    area,
-  };
-  let Ok(destination) = transform.rectangle_on_panel(target.size, area);
-
+fn copy_destination(
+  transform: Transform,
+  target: PixelTarget<'_>,
+  source: PictureRows<'_>,
+  destination: Rectangle<u32>,
+) -> Result<(), RowLayoutError> {
   match transform {
     Transform::Normal => copy_rows(target, source, destination, RowOrder::Forward),
     Transform::Degrees180 => copy_rows(target, source, destination, RowOrder::Reversed),
@@ -167,10 +191,10 @@ fn copy_rows(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use alloc::vec;
   use alloc::vec::Vec;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use console_core_geometry::Containment;
 
   #[test]
@@ -381,7 +405,9 @@ fn transpose_rows<Element>(
           )?;
         }
         QuarterTurn::Counterclockwise => {
-          let offset = source_height.within_limits_subtract(4).within_limits_subtract(first_column);
+          let offset = source_height
+            .within_limits_subtract(4)
+            .within_limits_subtract(first_column);
           copy_four_columns(columns, left.within_limits_add(offset), [d, c, b, a])?;
         }
       }
@@ -396,8 +422,11 @@ fn transpose_rows<Element>(
           copy_column(columns.rev(), left.within_limits_add(source_row), samples)?;
         }
         QuarterTurn::Counterclockwise => {
-          let column =
-            left.within_limits_add(source_height.within_limits_subtract(1).within_limits_subtract(source_row));
+          let column = left.within_limits_add(
+            source_height
+              .within_limits_subtract(1)
+              .within_limits_subtract(source_row),
+          );
           copy_column(columns, column, samples)?;
         }
       }

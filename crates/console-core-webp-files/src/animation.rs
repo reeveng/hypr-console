@@ -1,11 +1,11 @@
 //! Incremental WebP playback on an opaque, application-provided background.
 //! The decoder keeps one canvas and reads only the frame that is due.
 
+#[cfg(not(any(feature = "std", test)))]
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-#[cfg(not(any(feature = "std", test)))]
-use alloc::vec::Vec;
 
 use console_core_time::Duration;
 use core::cmp::Ordering;
@@ -61,11 +61,23 @@ impl Playback {
         return Ok(Self::Still(still));
       }
     };
+    let mut animation = Self::open_animation(file, opaque, first, loops)?;
+    let Ok(()) = animation.clear();
+
+    Ok(Self::Animated(animation))
+  }
+
+  fn open_animation(
+    file: Vec<u8>,
+    opaque: [u8; 4],
+    first: u32,
+    loops: u16,
+  ) -> Result<Animation, WebpError> {
     let size = container::measured(&file)?;
     affordable((size, size))?;
     let pixels = u64::from(size.width).within_limits_multiply(u64::from(size.height));
     let bytes = filled(pixels.within_limits_multiply(4), 0)?;
-    let mut animation = Animation {
+    Ok(Animation {
       file,
       canvas: Picture { size, bytes },
       ground: opaque,
@@ -76,10 +88,7 @@ impl Playback {
         total => Repeats::Finite(total.within_limits_subtract(1)),
       },
       dispose: None,
-    };
-    let Ok(()) = animation.clear();
-
-    Ok(Self::Animated(animation))
+    })
   }
 }
 

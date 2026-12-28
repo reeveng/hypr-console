@@ -143,9 +143,9 @@ fn measure_axis_widths(
       None => continue,
     };
 
-    match Requirements::from(link_ix > segment_ix_2 && link.link_ix == Some(segment_ix_2)) {
-      Requirements::Unmet => continue,
-      Requirements::Met => {}
+    match (link_ix > segment_ix_2, link.link_ix == Some(segment_ix_2)) {
+      (true, true) => {}
+      _ => continue,
     }
 
     let Ok(pos_i32) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
@@ -162,6 +162,13 @@ fn measure_axis_widths(
     }
   }
 
+  measure_sort_and_quantize_widths(widths, units_per_em)
+}
+
+fn measure_sort_and_quantize_widths(
+  widths: &mut UnscaledWidths,
+  units_per_em: i32,
+) -> Result<(), console_core_never::Never> {
   match crate::explicit_answers::Emptiness::from(widths.is_empty()) {
     crate::explicit_answers::Emptiness::Empty => {
       widths.push(0);
@@ -169,8 +176,7 @@ fn measure_axis_widths(
     crate::explicit_answers::Emptiness::NonEmpty => {}
   }
 
-  let Ok(()) = metrics::sort_and_quantize_widths(widths, i32::wrapping_div(units_per_em, 100));
-  Ok(())
+  metrics::sort_and_quantize_widths(widths, i32::wrapping_div(units_per_em, 100))
 }
 
 #[cfg(test)]

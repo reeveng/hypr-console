@@ -139,7 +139,7 @@ impl LocalFilmFiles {
 
 impl FilmFiles for LocalFilmFiles {
   fn open(&mut self, at: &Path) -> std::io::Result<FileSource> {
-    let file = console_operating_system_files::open_read_only(at)?;
+    let file = console_operating_system_files_local::open_read_only(at)?;
     FileSource::new(file)
   }
 }
@@ -300,6 +300,12 @@ impl Pictures<'_> {
       None => {}
     }
 
+    self.step_drained()
+  }
+
+  fn step_drained(
+    &mut self,
+  ) -> Result<Step<&mut Self, Result<Option<Picture>, FilmError>>, Never> {
     match self.drained {
       Drained::Yes => return Ok(Step::Halt(Ok(None))),
       Drained::No => {}

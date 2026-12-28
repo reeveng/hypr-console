@@ -217,6 +217,10 @@ mod tests {
 pub struct Size(console_core_geometry::Size<NonZeroPositiveF32>);
 
 impl Size {
+  pub fn at_origin(self) -> Result<FloatRectangle, Never> {
+    FloatRectangle::at_origin(self.0)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit024_no_swappable_params",
     expect(

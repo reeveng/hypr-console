@@ -75,15 +75,7 @@ mod tests {
   type FixtureResult<T> = Result<T, FixtureError>;
 
   fn parse_ivf(data: &[u8]) -> FixtureResult<Vec<&[u8]>> {
-    let (header, mut unread) = data
-      .split_at_checked(32)
-      .ok_or(FixtureError::InvalidHeader)?;
-    let marker = header.get(..4).ok_or(FixtureError::InvalidHeader)?;
-    let codec = header.get(8..12).ok_or(FixtureError::InvalidHeader)?;
-    assert_eq!(marker, b"DKIF", "Not an IVF file");
-    assert_eq!(codec, b"AV01", "Not an AV1 IVF file");
-
-    let Ok(maximum_headers) = fixed_index(unread.len().wrapping_div(12));
+    let (mut unread, maximum_headers) = parse_unread(data)?;
     let mut packets = Vec::new();
 
     for _ in 0..maximum_headers {
@@ -106,6 +98,19 @@ mod tests {
     }
 
     Ok(packets)
+  }
+
+  fn parse_unread(data: &[u8]) -> FixtureResult<(&[u8], u64)> {
+    let (header, unread) = data
+      .split_at_checked(32)
+      .ok_or(FixtureError::InvalidHeader)?;
+    let marker = header.get(..4).ok_or(FixtureError::InvalidHeader)?;
+    let codec = header.get(8..12).ok_or(FixtureError::InvalidHeader)?;
+    assert_eq!(marker, b"DKIF", "Not an IVF file");
+    assert_eq!(codec, b"AV01", "Not an AV1 IVF file");
+
+    let Ok(maximum_headers) = fixed_index(unread.len().wrapping_div(12));
+    Ok((unread, maximum_headers))
   }
 
   #[derive(Default)]
@@ -161,8 +166,17 @@ mod tests {
       .map_err(|error| FixtureError::Decoder(DecoderStage::AllocatePacket, error))?;
     let mut input = Rav1dData::from(storage);
 
+    send_input_stalled(ctx, output, maximum_pictures, &mut input)
+  }
+
+  fn send_input_stalled(
+    ctx: &Rav1dContext,
+    output: &mut DecodedOutput,
+    maximum_pictures: u64,
+    input: &mut Rav1dData,
+  ) -> FixtureResult<()> {
     for _ in 0..=maximum_pictures {
-      match rav1d_send_data(ctx, &mut input) {
+      match rav1d_send_data(ctx, input) {
         Ok(()) => return drain_pictures(ctx, output, maximum_pictures),
         Err(Rav1dError::EAGAIN) => {
           let _retry_after_picture_poll = read_picture(ctx, output)?;

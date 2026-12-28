@@ -6,8 +6,8 @@
 //! references rather than as colors, so that a role changing its shade
 //! changes every name that stands for it.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::palette::{Palette, Spent};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_color::Short;
 use console_core_number_conversion::{fitted, index};
 
@@ -109,9 +109,9 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   #[test]
@@ -191,7 +191,8 @@ mod tests {
   fn it_ends_in_exactly_one_newline() -> Result<(), Box<dyn Error>> {
     let palette = blossom()?;
     let css = spend(&palette)?;
-    assert!(css.ends_with(";\n") && !css.ends_with("\n\n"));
+    assert!(css.ends_with(";\n"));
+    assert!(!css.ends_with("\n\n"));
 
     Ok(())
   }

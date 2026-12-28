@@ -1,9 +1,9 @@
 //! Preserve the typed operations while a script is waiting for its target session.
 
-use console_core_iteration::reject::*;
 use super::shell::ClientWindow;
 use super::*;
 use crate::{Coordinates, DispatchResult, Operation, WindowAction, WindowChange};
+use console_core_iteration::reject::*;
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
@@ -120,7 +120,10 @@ pub(crate) fn result(outcome: Result<(), Error>) -> Result<DispatchResult, Never
 
 #[doc = "Resolve a stack before moving its first tile. Reinsertion changes geometry and focus while window identifiers stay stable."]
 pub(crate) fn run_steps(at: &Path, steps: &[Step]) -> Result<(), Error> {
-  let batch = steps.len() >= 2 && steps.iter().all(|step| matches!(step, Step::Beside(..)));
+  let batch = match steps {
+    [_, _, ..] => steps.iter().all(|step| matches!(step, Step::Beside(..))),
+    _ => false,
+  };
 
   match BesideBatch::from(batch) {
     BesideBatch::Yes => return place_beside_batch(at, steps),
@@ -211,7 +214,9 @@ fn step_command(at: &Path, step: &Step) -> Result<Command, Error> {
 fn special_command(name: &str) -> Result<Command, Error> {
   let workspace = parse_special(name).map_err(|_| Error::InvalidWorkspace)?;
 
-  Ok(Command::ToggleSpecialWorkspace(ToggleSpecialWorkspace { name: workspace }))
+  Ok(Command::ToggleSpecialWorkspace(ToggleSpecialWorkspace {
+    name: workspace,
+  }))
 }
 
 fn shell_command(at: &Path, step: &Step) -> Result<Command, Error> {
@@ -273,7 +278,12 @@ impl Shell {
     let displays = self.displays()?;
     let display = displays
       .into_iter()
-      .find(|display| display.connector == name || display.id.to_string() == name)
+      .find(|display| match display.connector.as_str().cmp(name) {
+        core::cmp::Ordering::Equal => true,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+          display.id.to_string() == name
+        }
+      })
       .ok_or(Error::Rejected("unknown output"))?;
     u32::try_from(display.id).map_err(|_| Error::InvalidReply)
   }
@@ -297,10 +307,9 @@ impl Shell {
       Step::Resize(address, horizontal, vertical, coordinates) => {
         self.resize_command(address, (*horizontal, *vertical), coordinates)
       }
-      Step::Configuration(_)
-      | Step::Layout(_)
-      | Step::Special(_)
-      | Step::Preselect(_) => Err(Error::Unsupported),
+      Step::Configuration(_) | Step::Layout(_) | Step::Special(_) | Step::Preselect(_) => {
+        Err(Error::Unsupported)
+      }
     }
   }
 

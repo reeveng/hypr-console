@@ -47,17 +47,33 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
   let other = room.join("other.ppm");
 
   a_picture(&one)?;
-  a_picture(&other)?;
+  let bytes = check_a_picture(&cache, &one, &other)?;
+  check_entries(&one, &other, &bytes)?;
+
+  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    &room,
+  ))?;
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_a_picture(
+  cache: &std::path::PathBuf,
+  one: &std::path::PathBuf,
+  other: &std::path::PathBuf,
+) -> Result<Vec<u8>, Failure> {
+  a_picture(other)?;
 
   let side = SIDE.0.to_string();
-  let started: Vec<_> = [&one, &other]
+  let started: Vec<_> = [one, other]
     .into_iter()
     .map(|of| {
       let Ok(mut command) = command_for(MAKER);
       command
         .args([pictures::SIDE.spelling, &side])
         .arg(of)
-        .env("XDG_CACHE_HOME", &cache);
+        .env("XDG_CACHE_HOME", cache);
 
       alongside().run(&mut command)
     })
@@ -72,10 +88,19 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
   let bytes = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read(cache.join(APPLICATION).join("pictures")),
   )?;
-  let Ok(held) = pictures::read(&bytes);
+  Ok(bytes)
+}
+
+#[cfg(test)]
+fn check_entries(
+  one: &std::path::PathBuf,
+  other: &std::path::PathBuf,
+  bytes: &[u8],
+) -> Result<(), Failure> {
+  let Ok(held) = pictures::read(bytes);
   let entries = held.ok_or("the store does not read")?;
 
-  for of in [&one, &other] {
+  for of in [one, other] {
     let Ok(named) = pictures::key(&of.display().to_string(), SIDE);
 
     assert!(
@@ -84,10 +109,6 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
       of.display()
     );
   }
-
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-    &room,
-  ))?;
 
   Ok(())
 }

@@ -27,7 +27,7 @@ pub fn application(executable: &str) -> Result<Option<&'static str>, Never> {
   Ok(
     PROGRAMS
       .iter()
-      .find_map(|&(id, program)| (executable == id || executable == program).then_some(id)),
+      .find_map(|&(id, program)| ([&id, &program].contains(&&executable)).then_some(id)),
   )
 }
 
@@ -145,6 +145,10 @@ fn write_launch(application: &str, arguments: &[&str]) -> Result<(), Unwritten> 
     None => return Ok(()),
   };
 
+  write_process_record(arguments, name)
+}
+
+fn write_process_record(arguments: &[&str], name: &str) -> Result<(), Unwritten> {
   let Ok(active) = process_record(std::process::id());
   let (record, started) = match active {
     Some(active_record) => active_record,

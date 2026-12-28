@@ -232,7 +232,9 @@ fn limited_radius(
   })
 }
 
-fn rect_outline(sides: RectSides) -> core::result::Result<Option<Path>, console_core_never::Never> {
+fn rect_outline(
+  sides: RectSides,
+) -> core::result::Result<Option<Path>, console_core_never::Never> {
   match sides.rx.0.zero_proximity(4) {
     ZeroProximity::NearZero => straight_rect(sides),
     ZeroProximity::Nonzero => rounded_rect(sides),
@@ -252,7 +254,9 @@ fn straight_rect(
   Ok(Some(path))
 }
 
-fn rounded_rect(sides: RectSides) -> core::result::Result<Option<Path>, console_core_never::Never> {
+fn rounded_rect(
+  sides: RectSides,
+) -> core::result::Result<Option<Path>, console_core_never::Never> {
   let x = sides.x.0;
   let y = sides.y.0;
   let width = sides.width.0;
@@ -291,12 +295,7 @@ fn rounded_rect(sides: RectSides) -> core::result::Result<Option<Path>, console_
   let Ok(()) = builder.line_to(x, y + ry);
   let Ok(()) = append_quarter_arc(&mut builder, Radii { x: rx, y: ry }, Point { x: x + rx, y });
   let Ok(()) = builder.close();
-  let Ok(finish) = builder.finish();
-
-  Ok(match finish {
-    Some(value) => Some(value),
-    None => None,
-  })
+  builder.finish()
 }
 
 fn resolve_rx_ry(

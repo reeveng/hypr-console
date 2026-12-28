@@ -38,6 +38,10 @@ impl GraphicsState<'_> {
       UNIT_VECTOR => freedom_axis,
       _ => CoordAxis::Both,
     };
+    self.update_product(product)
+  }
+
+  fn update_product(&mut self, product: i32) -> Result<(), console_core_never::Never> {
     self.fdotp = match ::core::cmp::PartialOrd::partial_cmp(&(product.unsigned_abs()), &(0x400)) {
       Some(::core::cmp::Ordering::Less) => UNIT_VECTOR,
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => product,

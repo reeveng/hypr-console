@@ -8,10 +8,10 @@
 //! callback may convert samples, and repeated edge rows reuse the copied
 //! samples. The destination layout is checked before any writes.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_application_programming_interface_compatibility::NativeSize;
+use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fitted, fixed_index, index, indices};
 use core::cmp::Ordering;
@@ -50,40 +50,59 @@ pub(super) fn row_extent(size: Size<u64>, step: u64) -> Result<Option<u64>, Neve
 }
 
 impl RowLayout {
-  #[inline]
-  pub fn new(size: Size<u64>, first: u64, stride: i64) -> Result<Self, RowLayoutError> {
-    let step = stride.unsigned_abs();
+  pub(super) fn packed(&self) -> Result<Self, RowLayoutError> {
+    let stride = i64::try_from(self.width).map_err(|_| RowLayoutError::Stride)?;
+    Self::new(
+      Size {
+        width: self.width,
+        height: self.height,
+      },
+      0,
+      stride,
+    )
+  }
 
-    match (size.width, size.height) {
-      (0, _) | (_, 0) => return Err(RowLayoutError::Empty),
-      (1.., 1..) => {}
-    }
-
-    match step.cmp(&size.width) {
-      Ordering::Less => return Err(RowLayoutError::Stride),
-      Ordering::Equal | Ordering::Greater => {}
+  fn dimensions(size: Size<u64>, step: u64) -> Result<u64, RowLayoutError> {
+    match (size.width, size.height, step.cmp(&size.width)) {
+      (0, _, _) | (_, 0, _) => return Err(RowLayoutError::Empty),
+      (_, _, Ordering::Less) => return Err(RowLayoutError::Stride),
+      (1.., 1.., Ordering::Equal | Ordering::Greater) => {}
     }
 
     let Ok(extent) = row_extent(size, step);
-    let extent_bytes = extent.ok_or(RowLayoutError::Bounds)?;
-    let order = match stride {
-      i64::MIN..=-1 => RowOrder::Descending,
-      0.. => RowOrder::Ascending,
-    };
-    let low = match order {
-      RowOrder::Descending => first
-        .checked_sub(extent_bytes.wrapping_sub(size.width))
-        .ok_or(RowLayoutError::Bounds)?,
-      RowOrder::Ascending => first,
+    extent.ok_or(RowLayoutError::Bounds)
+  }
+
+  fn bounds(
+    size: Size<u64>,
+    first: u64,
+    stride: i64,
+  ) -> Result<(Range<u64>, RowOrder), RowLayoutError> {
+    let extent_bytes = Self::dimensions(size, stride.unsigned_abs())?;
+    let (low, order) = match stride {
+      i64::MIN..=-1 => {
+        let start = first
+          .checked_sub(extent_bytes.wrapping_sub(size.width))
+          .ok_or(RowLayoutError::Bounds)?;
+        (start, RowOrder::Descending)
+      }
+      0.. => (first, RowOrder::Ascending),
     };
     let high = low
       .checked_add(extent_bytes)
       .ok_or(RowLayoutError::Bounds)?;
-    checked_index(high).map_err(|_outside_slice_indices| RowLayoutError::Bounds)?;
+    Ok((low..high, order))
+  }
+
+  #[inline]
+  pub fn new(size: Size<u64>, first: u64, stride: i64) -> Result<Self, RowLayoutError> {
+    let step = stride.unsigned_abs();
+    let (hull, order) = Self::bounds(size, first, stride)?;
+    checked_index(hull.end).map_err(|_outside_slice_indices| RowLayoutError::Bounds)?;
     checked_index(step).map_err(|_outside_slice_indices| RowLayoutError::Stride)?;
 
     Ok(Self {
-      hull: low..high,
+      hull,
       width: size.width,
       height: size.height,
       step,
@@ -199,14 +218,7 @@ pub fn copy_clamped_window<Sample, Pixel: Copy, Row: Deref<Target = [Sample]>>(
 
     match previous.as_ref().reject(|(previous_y, _)| y != *previous_y) {
       Some((_, previous_row)) => {
-        match out.len().cmp(&previous_row.len()) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => return Err(RowLayoutError::Bounds),
-        }
-
-        for (target, sample) in out.iter_mut().zip(previous_row.iter()) {
-          *target = *sample;
-        }
+        copy_previous_row(out, previous_row)?;
       }
       None => {
         let Ok(source_row) = index(y);
@@ -239,6 +251,23 @@ pub fn copy_clamped_window<Sample, Pixel: Copy, Row: Deref<Target = [Sample]>>(
   Ok(())
 }
 
+#[inline]
+fn copy_previous_row<Pixel: Copy>(
+  out: &mut [Pixel],
+  previous_row: &&mut [Pixel],
+) -> Result<(), RowLayoutError> {
+  match out.len().cmp(&previous_row.len()) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => return Err(RowLayoutError::Bounds),
+  }
+
+  for (target, sample) in out.iter_mut().zip(previous_row.iter()) {
+    *target = *sample;
+  }
+
+  Ok(())
+}
+
 struct InRowOrder<I> {
   chunks: I,
   order: RowOrder,
@@ -263,9 +292,8 @@ impl<I: DoubleEndedIterator> Iterator for InRowOrder<I> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use core::cell::Cell;
 
   #[test]

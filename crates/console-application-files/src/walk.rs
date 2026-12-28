@@ -62,7 +62,10 @@ impl Walk {
   }
 
   pub fn above(&self, place: &str) -> Result<Option<String>, Never> {
-    let Ok(above) = parent_of(Climb { at: &self.at, top: &self.top });
+    let Ok(above) = parent_of(Climb {
+      at: &self.at,
+      top: &self.top,
+    });
     let holding = paths::display_name(above)?;
 
     Ok(match self.marks.len() {

@@ -6,7 +6,6 @@
 //! its own includes are finished, so the embedder only ever has one level left
 //! to do.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::xkb::code_loader::CodeLoader;
 use crate::xkb::code_loader::CodeType;
 use crate::xkb::code_map::CodeMap;
@@ -32,6 +31,7 @@ use crate::xkb::kccgst::embedder::embed;
 use crate::xkb::meaning::MeaningCache;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_input_keymaps_derive::ad_hoc_display;
@@ -143,11 +143,7 @@ impl Iterator for Walk<'_, '_, '_> {
   fn next(&mut self) -> Option<()> {
     let Ok(above) = fitted::<_, u64>(self.loaded.len());
     let depth = above.within_limits_add(1);
-    let (item, resolving) = match self.loaded.last_mut() {
-      Some(top) => (&mut top.item.val, &mut top.resolving),
-      None => (&mut *self.root, &mut self.resolving),
-    };
-    let Ok(stepped) = self.includer.step(self.interner, depth, item, resolving);
+    let Ok(stepped) = self.next_stepped(depth);
 
     match stepped {
       Stepped::Went => Some(()),
@@ -161,6 +157,16 @@ impl Iterator for Walk<'_, '_, '_> {
         Some(())
       }
     }
+  }
+}
+
+impl Walk<'_, '_, '_> {
+  fn next_stepped(&mut self, depth: u64) -> Result<Stepped, Never> {
+    let (item, resolving) = match self.loaded.last_mut() {
+      Some(top) => (&mut top.item.val, &mut top.resolving),
+      None => (&mut *self.root, &mut self.resolving),
+    };
+    self.includer.step(self.interner, depth, item, resolving)
   }
 }
 

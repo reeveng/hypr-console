@@ -12,233 +12,98 @@
 //! it: the journal reads as it did, and `put_back` can now ask what kind of
 //! fault it is looking at.
 
-use std::fmt;
 use std::path::PathBuf;
 
 use crate::manifest::{MARK, ONCE};
 use console_manifest_migrations::sweeping::Moment;
 
-#[derive(Debug)]
-pub enum Unapplied {
-  NoKernelName(String, std::io::Error),
-  AlreadyRunning,
-  NotEnough(String),
-  NoRoom(String),
-  WentBack(Box<Unapplied>),
-  Staging(String, &'static str, std::io::Error),
-  ProgramStagingStopped,
-  ServiceStartupStopped,
-  NoUserFor(String, String),
-  NothingBeside(String, &'static str),
-  Unwritten(String, console_core_atomic_writes::Unwritten),
-  Wrote(console_core_atomic_writes::Unwritten),
-  NothingKept(String),
-  NoUser(String),
-  Owner(PathBuf, std::io::Error),
-  Directory(PathBuf, std::io::Error),
-  NoMatches(String),
-  Read(PathBuf, std::io::Error),
-  Unsaid(PathBuf, String),
-  AsRoot(&'static str),
-  PacmanRefused,
-  PacmanUntold,
-  PackageCheck(std::io::Error),
-  PackageRemoval(&'static str, std::io::Error),
-  NixStoreOwnership(PathBuf),
-  NixSetup { command: String, diagnostic: String },
-  Restore(Vec<String>),
-  CargoRefused,
-  NoProgram,
-  NotAnExecutable(PathBuf),
-  CheckoutSwitch(std::io::Error),
-  CargoUnrun(std::io::Error),
-  CargoProgress(std::io::Error),
-  CargoUnwaited(std::io::Error),
-  Making(PathBuf, std::io::Error),
-  At(String, std::io::Error),
-  Saving(String, console_core_atomic_writes::Unwritten),
-  TwiceSaid(String, String, String),
-  NoSuchSection(String, String),
-  InvalidFilePath(String),
-  InvalidBuildName(String),
-  BeforeAnySection(String, String),
-  OnceIsForFiles(String, String, String),
-  OnlyOnce(String, String, String),
-  WhatTimeItIs(std::io::Error),
-  MigrationStopped(Moment, Box<Unapplied>),
-  Undone(console_manifest_migrations::Undone),
-  Pruning(PathBuf, String),
-  NoBootEntry(u32),
-  OneShotRefused(String),
-  BootRecordingStopped,
-  OnASnapshot(u32),
-}
-
-impl fmt::Display for Unapplied {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unapplied::NoKernelName(name, fault) => {
-        write!(to, "{name} is not a name this kernel will hold: {fault}")
-      }
-      Unapplied::AlreadyRunning => {
-        write!(to, "another console apply is running on this machine.")
-      }
-      Unapplied::NotEnough(said) | Unapplied::NoRoom(said) => write!(to, "{said}"),
-      Unapplied::WentBack(fault) => {
-        write!(to, "{fault} (and what was already down went back)")
-      }
-      Unapplied::Staging(live, what, fault) => {
-        write!(to, "{live}: {what}: {fault}")
-      }
-      Unapplied::ProgramStagingStopped => {
-        write!(
-          to,
-          "programs: advancing the build: program staging did not request its next effect"
-        )
-      }
-      Unapplied::ServiceStartupStopped => write!(to, "service startup did not finish"),
-      Unapplied::NoUserFor(live, owner) => {
-        write!(to, "{live}: no user called {owner}")
-      }
-      Unapplied::NothingBeside(live, what) => {
-        write!(to, "{live}: there is no file here to {what}")
-      }
-      Unapplied::Unwritten(live, fault) => write!(to, "{live}: {fault}"),
-      Unapplied::Wrote(fault) => write!(to, "{fault}"),
-      Unapplied::NothingKept(at) => {
-        write!(to, "{at}: there is nothing kept here to put back")
-      }
-      Unapplied::NoUser(whoever) => write!(to, "no user called {whoever}"),
-      Unapplied::Owner(at, fault) => {
-        write!(to, "{}: its owner: {fault}", at.display())
-      }
-      Unapplied::Directory(at, fault) => {
-        write!(to, "{}: its directory: {fault}", at.display())
-      }
-      Unapplied::NoMatches(named) => write!(
-        to,
-        "machines.conf has a machine called [{named}] that says no {}, so \
-               nothing could ever be it",
-        crate::machines::MATCHES
-      ),
-      Unapplied::Read(at, fault) => {
-        write!(to, "{} could not be read: {fault}", at.display())
-      }
-      Unapplied::NotAnExecutable(at) => {
-        write!(to, "{} must be a regular executable", at.display())
-      }
-      Unapplied::CheckoutSwitch(fault) => {
-        write!(to, "could not switch the release checkout: {fault}")
-      }
-      Unapplied::Unsaid(at, fault) => {
-        write!(to, "{} could not be read: {fault}", at.display())
-      }
-      Unapplied::AsRoot(what) => write!(to, "console {what} has to run as root."),
-      Unapplied::PacmanRefused => {
-        write!(to, "pacman could not install what the manifest asks for.")
-      }
-      Unapplied::PacmanUntold => {
-        write!(to, "pacman would not be told the desktop asks for these.")
-      }
-      Unapplied::PackageCheck(fault) => {
-        write!(to, "could not check installed package providers: {fault}")
-      }
-      Unapplied::PackageRemoval(package, fault) => {
-        write!(to, "pacman could not remove {package}: {fault}")
-      }
-      Unapplied::NixStoreOwnership(path) => write!(
-        to,
-        "{} needs root-controlled ownership and permissions before the Nix daemon can use it. \
-       Preserve the existing store and convert it to multi-user Nix before retrying console apply.",
-        path.display()
-      ),
-      Unapplied::NixSetup {
-        command,
-        diagnostic,
-      } => write!(to, "{command} failed: {diagnostic}"),
-      Unapplied::Restore(fell) => write!(
-        to,
-        "put back: {} would not run what this was about to install.",
-        fell.join(", ")
-      ),
-      Unapplied::CargoRefused => {
-        write!(to, "cargo could not build what the manifest asks for.")
-      }
-      Unapplied::NoProgram => {
-        write!(to, "cargo was asked for with no program to run")
-      }
-      Unapplied::CargoUnrun(fault) => write!(to, "cargo could not be run: {fault}"),
-      Unapplied::CargoProgress(fault) => write!(to, "cargo progress could not be read: {fault}"),
-      Unapplied::CargoUnwaited(fault) => {
-        write!(to, "cargo could not be waited for: {fault}")
-      }
-      Unapplied::Making(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unapplied::At(path, fault) => write!(to, "{path}: {fault}"),
-      Unapplied::Saving(path, fault) => write!(to, "{path}: {fault}"),
-      Unapplied::TwiceSaid(file, entry, under) => write!(
-        to,
-        "{file} says {entry:?} under [{under}] and so does {MARK}: a \
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unapplied {
+    NoKernelName(name: String, fault: std::io::Error) =>
+      "{name} is not a name this kernel will hold: {fault}",
+    AlreadyRunning => "another console apply is running on this machine.",
+    NotEnough(said: String) => "{said}",
+    NoRoom(said: String) => "{said}",
+    WentBack(fault: Box<Unapplied>) => "{fault} (and what was already down went back)",
+    Staging(live: String, what: &'static str, fault: std::io::Error) =>
+      "{live}: {what}: {fault}",
+    ProgramStagingStopped =>
+      "programs: advancing the build: program staging did not request its next effect",
+    ServiceStartupStopped => "service startup did not finish",
+    NoUserFor(live: String, owner: String) => "{live}: no user called {owner}",
+    NothingBeside(live: String, what: &'static str) =>
+      "{live}: there is no file here to {what}",
+    Unwritten(live: String, fault: console_core_atomic_writes::Unwritten) =>
+      "{live}: {fault}",
+    Wrote(fault: console_core_atomic_writes::Unwritten) => "{fault}",
+    NothingKept(at: String) => "{at}: there is nothing kept here to put back",
+    NoUser(whoever: String) => "no user called {whoever}",
+    Owner(at: PathBuf, fault: std::io::Error) => ("{}: its owner: {fault}", at.display()),
+    Directory(at: PathBuf, fault: std::io::Error) =>
+      ("{}: its directory: {fault}", at.display()),
+    NoMatches(named: String) =>
+      ("machines.conf has a machine called [{named}] that says no {}, so \
+               nothing could ever be it", crate::machines::MATCHES),
+    Read(at: PathBuf, fault: std::io::Error) =>
+      ("{} could not be read: {fault}", at.display()),
+    Unsaid(at: PathBuf, fault: String) => ("{} could not be read: {fault}", at.display()),
+    AsRoot(what: &'static str) => "console {what} has to run as root.",
+    PacmanRefused => "pacman could not install what the manifest asks for.",
+    PacmanUntold => "pacman would not be told the desktop asks for these.",
+    PackageCheck(fault: std::io::Error) =>
+      "could not check installed package providers: {fault}",
+    PackageRemoval(package: &'static str, fault: std::io::Error) =>
+      "pacman could not remove {package}: {fault}",
+    NixStoreOwnership(path: PathBuf) =>
+      ("{} needs root-controlled ownership and permissions before the Nix daemon can use it. \
+       Preserve the existing store and convert it to multi-user Nix before retrying console apply.", path.display()),
+    NixSetup { command: String, diagnostic: String } => "{command} failed: {diagnostic}",
+    Restore(fell: Vec<String>) =>
+      ("put back: {} would not run what this was about to install.", fell.join(", ")),
+    CargoRefused => "cargo could not build what the manifest asks for.",
+    NoProgram => "cargo was asked for with no program to run",
+    NotAnExecutable(at: PathBuf) => ("{} must be a regular executable", at.display()),
+    CheckoutSwitch(fault: std::io::Error) =>
+      "could not switch the release checkout: {fault}",
+    CargoUnrun(fault: std::io::Error) => "cargo could not be run: {fault}",
+    CargoProgress(fault: std::io::Error) => "cargo progress could not be read: {fault}",
+    CargoUnwaited(fault: std::io::Error) => "cargo could not be waited for: {fault}",
+    Making(at: PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    At(path: String, fault: std::io::Error) => "{path}: {fault}",
+    Saving(path: String, fault: console_core_atomic_writes::Unwritten) => "{path}: {fault}",
+    TwiceSaid(file: String, entry: String, under: String) =>
+      "{file} says {entry:?} under [{under}] and so does {MARK}: a \
                machine's own block is what is true there and not everywhere, so a \
-               line in both of them is one of them being wrong"
-      ),
-      Unapplied::NoSuchSection(file, name) => write!(
-        to,
-        "{file} has a section called [{name}], which is not one this reads"
-      ),
-      Unapplied::InvalidFilePath(path) => write!(
-        to,
-        "{path:?} must be an absolute file path without empty, current or parent components"
-      ),
-      Unapplied::InvalidBuildName(name) => {
-        write!(
-          to,
-          "{name:?} must be a single executable name under [build]"
-        )
-      }
-      Unapplied::BeforeAnySection(file, line) => {
-        write!(to, "{file} has {line:?} before any section")
-      }
-      Unapplied::OnceIsForFiles(file, entry, under) => write!(
-        to,
-        "{file} says {entry:?} under [{under}], and {ONCE} is a word only a \
-               file takes: a package or a unit has no inside for anyone to own"
-      ),
-      Unapplied::OnlyOnce(file, entry, under) => write!(
-        to,
-        "{file} says {entry:?} under [{under}], and the only word an entry takes \
-               after it is {ONCE}"
-      ),
-      Unapplied::WhatTimeItIs(fault) => write!(to, "what time it is: {fault}"),
-      Unapplied::MigrationStopped(moment, fault) => write!(
-        to,
-        "migration {moment} stopped at {fault}, so nothing after it has run and \
-               nothing has been installed over it"
-      ),
-      Unapplied::Undone(fault) => write!(to, "{fault}"),
-      Unapplied::Pruning(at, said) => write!(
-        to,
-        "{} left the manifest and could not be moved to the attic: {said}",
-        at.display()
-      ),
-      Unapplied::NoBootEntry(number) => write!(
-        to,
-        "snapshot {number} has no entry in the boot menu, so the next boot cannot be sent back to it"
-      ),
-      Unapplied::OneShotRefused(said) => {
-        write!(to, "bootctl would not set the next boot: {said}")
-      }
-      Unapplied::BootRecordingStopped => {
-        write!(
-          to,
-          "bootctl would not set the next boot: boot recording did not finish"
-        )
-      }
-      Unapplied::OnASnapshot(number) => write!(
-        to,
-        "this machine is running snapshot {number}, and an apply here would be written into the snapshot \
-               rather than the machine; restart into the ordinary entry and apply there"
-      ),
-    }
+               line in both of them is one of them being wrong",
+    NoSuchSection(file: String, name: String) =>
+      "{file} has a section called [{name}], which is not one this reads",
+    InvalidFilePath(path: String) =>
+      "{path:?} must be an absolute file path without empty, current or parent components",
+    InvalidBuildName(name: String) =>
+      "{name:?} must be a single executable name under [build]",
+    BeforeAnySection(file: String, line: String) => "{file} has {line:?} before any section",
+    OnceIsForFiles(file: String, entry: String, under: String) =>
+      "{file} says {entry:?} under [{under}], and {ONCE} is a word only a \
+               file takes: a package or a unit has no inside for anyone to own",
+    OnlyOnce(file: String, entry: String, under: String) =>
+      "{file} says {entry:?} under [{under}], and the only word an entry takes \
+               after it is {ONCE}",
+    WhatTimeItIs(fault: std::io::Error) => "what time it is: {fault}",
+    MigrationStopped(moment: Moment, fault: Box<Unapplied>) =>
+      "migration {moment} stopped at {fault}, so nothing after it has run and \
+               nothing has been installed over it",
+    Undone(fault: console_manifest_migrations::Undone) => "{fault}",
+    Pruning(at: PathBuf, said: String) =>
+      ("{} left the manifest and could not be moved to the attic: {said}", at.display()),
+    NoBootEntry(number: u32) =>
+      "snapshot {number} has no entry in the boot menu, so the next boot cannot be sent back to it",
+    OneShotRefused(said: String) => "bootctl would not set the next boot: {said}",
+    BootRecordingStopped =>
+      "bootctl would not set the next boot: boot recording did not finish",
+    OnASnapshot(number: u32) =>
+      "this machine is running snapshot {number}, and an apply here would be written into the snapshot \
+               rather than the machine; restart into the ordinary entry and apply there",
   }
 }
 

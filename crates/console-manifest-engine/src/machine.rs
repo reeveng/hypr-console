@@ -4,10 +4,10 @@
 //! Nothing here can be tested without a machine, which is exactly why nothing
 //! here decides anything.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::Ownership;
 use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -21,34 +21,6 @@ use crate::install::{self, USER, User};
 use crate::laying::{self, Back, Install};
 use crate::modes;
 use crate::unapplied::Unapplied;
-
-enum LoginName {
-  Valid,
-  Invalid,
-}
-
-impl From<bool> for LoginName {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Valid,
-      false => Self::Invalid,
-    }
-  }
-}
-
-enum ParentDirectory {
-  AlreadyPresent,
-  Failed,
-}
-
-impl From<bool> for ParentDirectory {
-  fn from(already_present: bool) -> Self {
-    match already_present {
-      true => Self::AlreadyPresent,
-      false => Self::Failed,
-    }
-  }
-}
 
 pub struct Output {
   pub out: String,
@@ -441,15 +413,40 @@ pub fn home_path(user: User<'_>) -> Result<PathBuf, Never> {
   let path = Path::new(name);
 
   Ok(
-    match LoginName::from(path.file_name() == Some(name) && !name.as_encoded_bytes().contains(&0))
-    {
-      LoginName::Valid => match RelativePath::new(path) {
+    match (
+      path.file_name() == Some(name),
+      name.as_encoded_bytes().contains(&0),
+    ) {
+      (true, false) => match RelativePath::new(path) {
         Ok(relative) => Path::new("/home").join(relative),
         Err(_not_relative) => PathBuf::from("/home/@user@"),
       },
-      LoginName::Invalid => PathBuf::from("/home/@user@"),
+      _ => PathBuf::from("/home/@user@"),
     },
   )
+}
+
+fn ensure_parent(holding: &Path) -> std::io::Result<ParentDirectory> {
+  let fault = match LocalFiles::run(filesystem::create_directory(holding)) {
+    Ok(()) => return Ok(ParentDirectory::Created),
+    Err(error) => error,
+  };
+
+  match fault.kind().cmp(&std::io::ErrorKind::AlreadyExists) {
+    std::cmp::Ordering::Equal => {}
+    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
+  }
+
+  let metadata = LocalFiles::run(filesystem::metadata(holding))?;
+  metadata
+    .is_dir()
+    .then_some(ParentDirectory::AlreadyPresent)
+    .ok_or(fault)
+}
+
+enum ParentDirectory {
+  Created,
+  AlreadyPresent,
 }
 
 pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
@@ -462,20 +459,11 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
   let Ok(holds) = install::parent_directories(&on);
 
   for holding in holds {
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&holding),
-    ) {
-      Ok(()) => {}
-      Err(fault) => match ParentDirectory::from(
-        fault.kind() == std::io::ErrorKind::AlreadyExists
-          && console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::metadata(&holding),
-          )
-          .is_ok_and(|metadata| metadata.is_dir()),
-      ) {
-        ParentDirectory::AlreadyPresent => continue,
-        ParentDirectory::Failed => return Err(complain("its directory", fault)),
-      },
+    let directory = ensure_parent(&holding).map_err(|fault| complain("its directory", fault))?;
+
+    match directory {
+      ParentDirectory::AlreadyPresent => continue,
+      ParentDirectory::Created => {}
     }
 
     let Ok(owner) = install::owner_of(&holding, User(whoever));
@@ -597,6 +585,10 @@ pub fn swap_file(live: &str) -> Result<Back, Unapplied> {
   LocalFiles::run(console_core_atomic_writes::filesystem::rename(staged, to))
     .map_err(|fault| complain("moving it into place", fault))?;
 
+  swap_file_with_back(to, back)
+}
+
+fn swap_file_with_back(to: &Path, back: Back) -> Result<Back, Unapplied> {
   match LocalFiles::run(console_core_atomic_writes::sync_parent_directory(to)) {
     Ok(()) => {}
     Err(fault) => eprintln!("console apply: {fault}"),
@@ -694,17 +686,11 @@ fn who(user: &str) -> Result<Option<(u32, u32)>, Never> {
     Some(number)
   };
 
-  let uid = match number("-u") {
-    Some(uid) => uid,
-    None => return Ok(None),
-  };
+  Ok(number("-u").and_then(|uid| {
+    let gid = number("-g")?;
 
-  let gid = match number("-g") {
-    Some(gid) => gid,
-    None => return Ok(None),
-  };
-
-  Ok(Some((uid, gid)))
+    Some((uid, gid))
+  }))
 }
 
 pub fn commit(root: &Path, what: &str, wrote: &[std::path::PathBuf]) -> Result<(), Never> {
@@ -868,8 +854,8 @@ fn forget_plan(at: &Path) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   type Failure = Box<dyn std::error::Error>;
 

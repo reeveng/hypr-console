@@ -16,10 +16,10 @@
 //! what it says without a device in the room, which is how a test can hold one
 //! to the buttons that exist.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::GamepadError;
 use crate::devices::{Sink, TriggerTravel};
 use crate::go::{DragSeconds, LegionGo, MIDDLE};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_finite_numbers::FiniteF64;
 use console_core_geometry::Point;
 use console_core_never::Never;
@@ -142,10 +142,7 @@ impl Step {
           },
         },
         1.. => {
-          let across = word(rest, 0, "x")?;
-          let down = word(rest, 1, "y")?;
-          let x = whole(&across)?;
-          let y = whole(&down)?;
+          let (x, y) = Self::read_across(rest)?;
 
           Step::Tap { at: Point { x, y } }
         }
@@ -189,33 +186,20 @@ impl Step {
     Ok(Some(step))
   }
 
+  fn read_across(rest: &[&str]) -> Result<(i32, i32), GamepadError> {
+    let across = word(rest, 0, "x")?;
+    let down = word(rest, 1, "y")?;
+    let x = whole(&across)?;
+    let y = whole(&down)?;
+    Ok((x, y))
+  }
+
   pub fn run<S: Sink, C: Clock>(&self, go: &mut LegionGo<S, C>) -> Result<(), GamepadError> {
     match self {
       Step::Profile(name) => go.load_profile(name),
-      Step::ButtonPress(buttons) => {
-        for button in buttons {
-          go.press(button)?;
-        }
-
-        Ok(())
-      }
-      Step::Hold(buttons) => {
-        for button in buttons {
-          go.hold(button)?;
-        }
-
-        Ok(())
-      }
-      Step::Release(buttons) => match buttons.len() {
-        0 => go.release_all(),
-        1.. => {
-          for button in buttons {
-            go.release(button)?;
-          }
-
-          Ok(())
-        }
-      },
+      Step::ButtonPress(buttons) => Self::run_button_press(go, buttons),
+      Step::Hold(buttons) => Self::run_hold(go, buttons),
+      Step::Release(buttons) => Self::run_on_release(go, buttons),
       Step::Thumbstick { which, to } => go.thumbstick(which, *to),
       Step::Center(which) => go.center(which),
       Step::Trigger { which, amount } => go.trigger(which, TriggerTravel(*amount)),
@@ -241,6 +225,49 @@ impl Step {
         Ok(())
       }
     }
+  }
+
+  fn run_on_release<S: Sink, C: Clock>(
+    go: &mut LegionGo<S, C>,
+    buttons: &[String],
+  ) -> Result<(), GamepadError> {
+    match buttons.len() {
+      0 => go.release_all(),
+      1.. => Self::run_release(go, buttons),
+    }
+  }
+
+  fn run_button_press<S: Sink, C: Clock>(
+    go: &mut LegionGo<S, C>,
+    buttons: &[String],
+  ) -> Result<(), GamepadError> {
+    for button in buttons {
+      go.press(button)?;
+    }
+
+    Ok(())
+  }
+
+  fn run_hold<S: Sink, C: Clock>(
+    go: &mut LegionGo<S, C>,
+    buttons: &[String],
+  ) -> Result<(), GamepadError> {
+    for button in buttons {
+      go.hold(button)?;
+    }
+
+    Ok(())
+  }
+
+  fn run_release<S: Sink, C: Clock>(
+    go: &mut LegionGo<S, C>,
+    buttons: &[String],
+  ) -> Result<(), GamepadError> {
+    for button in buttons {
+      go.release(button)?;
+    }
+
+    Ok(())
   }
 }
 

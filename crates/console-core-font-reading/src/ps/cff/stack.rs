@@ -335,32 +335,8 @@ impl Stack {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(target_value_count),
-      &::core::convert::identity(self.top),
-    ) {
-      ::core::cmp::Ordering::Greater => {
-        return Err(Error::StackUnderflow);
-      }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
-    }
-
-    let region_count = blend_state.region_count()?;
-
-    let operand_count = ::core::primitive::u64::wrapping_mul(
-      target_value_count,
-      ::core::primitive::u64::wrapping_add(region_count, 1),
-    );
-
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(self.len()),
-      &::core::convert::identity(operand_count),
-    ) {
-      ::core::cmp::Ordering::Less => {
-        return Err(Error::StackUnderflow);
-      }
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-    }
+    let (region_count, operand_count) =
+      self.apply_region_count(blend_state, target_value_count)?;
 
     let start = ::core::primitive::u64::wrapping_sub(self.len(), operand_count);
     let end = ::core::primitive::u64::wrapping_add(start, operand_count);
@@ -376,19 +352,7 @@ impl Stack {
       .get_mut(first_operand..end_operand)
       .ok_or(Error::StackUnderflow)?;
 
-    for (value, kind) in values.iter_mut().zip(kinds) {
-      match kind {
-        NumberKind::Integer => {
-          let Ok(value_10) = Fixed::from_i32(*value);
-
-          let Ok(value_16) = value_10.to_bits();
-
-          *value = value_16;
-          *kind = NumberKind::Fixed;
-        }
-        NumberKind::Fixed => {}
-      }
-    }
+    let Ok(()) = Self::apply_kind(values, kinds);
 
     let Ok(target_count) = index(target_value_count);
 
@@ -436,6 +400,61 @@ impl Stack {
     }
 
     self.top = ::core::primitive::u64::wrapping_add(start, target_value_count);
+    Ok(())
+  }
+
+  #[inline(never)]
+  fn apply_region_count(
+    &mut self,
+    blend_state: &BlendState,
+    target_value_count: u64,
+  ) -> Result<(u64, u64), Error> {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(target_value_count),
+      &::core::convert::identity(self.top),
+    ) {
+      ::core::cmp::Ordering::Greater => {
+        return Err(Error::StackUnderflow);
+      }
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+    }
+
+    let region_count = blend_state.region_count()?;
+
+    let operand_count = ::core::primitive::u64::wrapping_mul(
+      target_value_count,
+      ::core::primitive::u64::wrapping_add(region_count, 1),
+    );
+
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(self.len()),
+      &::core::convert::identity(operand_count),
+    ) {
+      ::core::cmp::Ordering::Less => {
+        return Err(Error::StackUnderflow);
+      }
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
+    }
+
+    Ok((region_count, operand_count))
+  }
+
+  #[inline(never)]
+  fn apply_kind(values: &mut [i32], kinds: &mut [NumberKind]) -> core::result::Result<(), Never> {
+    for (value, kind) in values.iter_mut().zip(kinds) {
+      match kind {
+        NumberKind::Integer => {
+          let Ok(value_10) = Fixed::from_i32(*value);
+
+          let Ok(value_16) = value_10.to_bits();
+
+          *value = value_16;
+          *kind = NumberKind::Fixed;
+        }
+        NumberKind::Fixed => {}
+      }
+    }
+
     Ok(())
   }
 
@@ -597,12 +616,7 @@ mod tests {
 
   #[test]
   fn push_pop() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
-    stack.push(20)?;
-    stack.push({
-      let Ok(value) = Fixed::from_f64(42.42);
-      value
-    })?;
+    let mut stack = push_stack()?;
     assert_eq!(stack.operand_parity(), OperandParity::Even);
     stack.verify_exact_len(2)?;
     stack.verify_at_least_len(2)?;
@@ -617,6 +631,17 @@ mod tests {
     let asserted_value = stack.pop_i32()?;
     assert_eq!(asserted_value, 20);
     ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn push_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
+    let mut stack = Stack::new();
+    stack.push(20)?;
+    stack.push({
+      let Ok(value) = Fixed::from_f64(42.42);
+      value
+    })?;
+    Ok(stack)
   }
 
   #[test]
@@ -650,12 +675,7 @@ mod tests {
 
   #[test]
   fn reverse() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
-    stack.push({
-      let Ok(value) = Fixed::from_f64(1.5);
-      value
-    })?;
-    stack.push(42)?;
+    let mut stack = reverse_stack()?;
     stack.push({
       let Ok(value) = Fixed::from_f64(4.2);
       value
@@ -680,6 +700,17 @@ mod tests {
       })
     );
     ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn reverse_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
+    let mut stack = Stack::new();
+    stack.push({
+      let Ok(value) = Fixed::from_f64(1.5);
+      value
+    })?;
+    stack.push(42)?;
+    Ok(stack)
   }
 
   #[test]
@@ -772,9 +803,7 @@ mod tests {
     assert_eq!(asserted_value, 0);
     let sample = stack.pop_fixed()?;
     assert_eq!(sample, Fixed::ZERO);
-    let asserted_value_2 = stack.get_i32(10)?;
-    assert_eq!(asserted_value_2, 0);
-    let sample_2 = stack.get_fixed(10)?;
+    let sample_2 = prepare_sample(&stack)?;
     assert_eq!(sample_2, Fixed::ZERO);
 
     stack.push(5)?;
@@ -793,14 +822,16 @@ mod tests {
     ::core::result::Result::Ok(())
   }
 
+  #[cfg(test)]
+  fn prepare_sample(stack: &Stack) -> ::core::result::Result<Fixed, crate::ps::error::Error> {
+    let asserted_value_2 = stack.get_i32(10)?;
+    assert_eq!(asserted_value_2, 0);
+    stack.get_fixed(10)
+  }
+
   #[test]
   fn exch() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
-    stack.push(4)?;
-    stack.push({
-      let Ok(value) = Fixed::from_f64(2.5);
-      value
-    })?;
+    let mut stack = exch_stack()?;
     stack.exch()?;
     let asserted_value = stack.pop_i32()?;
     assert_eq!(asserted_value, 4);
@@ -819,13 +850,47 @@ mod tests {
     ::core::result::Result::Ok(())
   }
 
+  #[cfg(test)]
+  fn exch_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
+    let mut stack = Stack::new();
+    stack.push(4)?;
+    stack.push({
+      let Ok(value) = Fixed::from_f64(2.5);
+      value
+    })?;
+    Ok(stack)
+  }
+
   #[test]
   fn div() -> ::core::result::Result<(), crate::ps::error::Error> {
     let mut stack = Stack::new();
 
+    div_stack(&mut stack)?;
+    let sample_2 = div_sample(&mut stack)?;
+    assert_eq!(
+      sample_2,
+      ({
+        let Ok(explicit_value) = Fixed::from_f64(75.5);
+        explicit_value
+      })
+    );
+
+    stack.push(40000)?;
+    stack.push(20)?;
+    stack.div(CharstringKind::Type1)?;
+    div_with_stack(&mut stack)
+  }
+
+  #[cfg(test)]
+  fn div_stack(stack: &mut Stack) -> ::core::result::Result<(), crate::ps::error::Error> {
     stack.push(200)?;
     stack.push(50)?;
     stack.div(CharstringKind::Type2)?;
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn div_sample(stack: &mut Stack) -> ::core::result::Result<Fixed, crate::ps::error::Error> {
     let sample = stack.pop_fixed()?;
     assert_eq!(
       sample,
@@ -840,18 +905,11 @@ mod tests {
     })?;
     stack.push(2)?;
     stack.div(CharstringKind::Type2)?;
-    let sample_2 = stack.pop_fixed()?;
-    assert_eq!(
-      sample_2,
-      ({
-        let Ok(explicit_value) = Fixed::from_f64(75.5);
-        explicit_value
-      })
-    );
+    stack.pop_fixed()
+  }
 
-    stack.push(40000)?;
-    stack.push(20)?;
-    stack.div(CharstringKind::Type1)?;
+  #[cfg(test)]
+  fn div_with_stack(stack: &mut Stack) -> ::core::result::Result<(), crate::ps::error::Error> {
     let sample_3 = stack.pop_fixed()?;
     assert_eq!(
       sample_3,
@@ -876,9 +934,7 @@ mod tests {
 
   #[test]
   fn set() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
-    stack.push(0)?;
-    stack.push(0)?;
+    let mut stack = set_stack()?;
     stack.push(0)?;
     stack.set(0, {
       let Ok(value) = Fixed::from_f64(-4.2);
@@ -901,6 +957,14 @@ mod tests {
       ]
     );
     ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn set_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
+    let mut stack = Stack::new();
+    stack.push(0)?;
+    stack.push(0)?;
+    Ok(stack)
   }
 
   #[test]

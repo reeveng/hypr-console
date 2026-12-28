@@ -1,9 +1,9 @@
 //! The compositor observations shared by the bar and overview.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 use std::path::Path;
 use std::time::Instant;
 

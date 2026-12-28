@@ -43,8 +43,8 @@
 //! The program contract sends UTF-8 command arguments, so a comparison checks
 //! its directory once and preserves the spelling in each derived argument.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_bytes::Bytes;
@@ -907,33 +907,40 @@ fn recording(
     }
 
     (Some(_), RecordingPhase::Stopping, Event::Custom(CompareEvent::RecordingStopped)) => {
-      let rest: Vec<u32> = left.iter().skip(1).copied().collect();
-      let Ok(stepped) = with_step(
-        state,
-        Step::Recording(rest.clone(), RecordingPhase::Waiting),
-      );
-      let next = match rest.first() {
-        Some(next) => {
-          let Ok(asking) = prompt_for_clip(*next);
-
-          asking
-        }
-        None => vec![
-          Effect::Print("\nRecorded. Now: cargo run --bin voice-compare".to_string()),
-          Effect::Stop(Exit::Success),
-        ],
-      };
-
-      Transition::new(
-        stepped,
-        std::iter::once(Effect::Print("  kept".to_string()))
-          .chain(next)
-          .collect(),
-      )
+      recording_for_custom(state, left)
     }
 
     (_, _, _) => Transition::without_effects(state.clone()),
   }
+}
+
+fn recording_for_custom(
+  state: &Comparing,
+  left: &[u32],
+) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
+  let rest: Vec<u32> = left.iter().skip(1).copied().collect();
+  let Ok(stepped) = with_step(
+    state,
+    Step::Recording(rest.clone(), RecordingPhase::Waiting),
+  );
+  let next = match rest.first() {
+    Some(next) => {
+      let Ok(asking) = prompt_for_clip(*next);
+
+      asking
+    }
+    None => vec![
+      Effect::Print("\nRecorded. Now: cargo run --bin voice-compare".to_string()),
+      Effect::Stop(Exit::Success),
+    ],
+  };
+
+  Transition::new(
+    stepped,
+    std::iter::once(Effect::Print("  kept".to_string()))
+      .chain(next)
+      .collect(),
+  )
 }
 
 fn prompt_for_clip(at: u32) -> Result<Vec<Effect<CompareEffect>>, Never> {
@@ -1038,19 +1045,7 @@ fn working(
 ) -> Result<Transition<Comparing, Effect<CompareEffect>>, Never> {
   let rest: Vec<Work> = left.iter().skip(1).cloned().collect();
 
-  let line = match (left.first(), event) {
-    (Some(Work::Detect(clip)), Event::Custom(CompareEvent::Output(said))) => {
-      let Ok(header) = header(*clip, said);
-
-      Some(header)
-    }
-    (Some(Work::Hear(hear)), Event::Custom(CompareEvent::Timed(took))) => {
-      let Ok(row) = row(hear.model, took);
-
-      Some(row)
-    }
-    (_, _) => None,
-  };
+  let Ok(line) = working_line(left, event);
 
   match line {
     None => Transition::without_effects(state.clone()),
@@ -1086,6 +1081,22 @@ fn working(
       )
     }
   }
+}
+
+fn working_line(left: &[Work], event: &Event<CompareEvent>) -> Result<Option<String>, Never> {
+  Ok(match (left.first(), event) {
+    (Some(Work::Detect(clip)), Event::Custom(CompareEvent::Output(said))) => {
+      let Ok(header) = header(*clip, said);
+
+      Some(header)
+    }
+    (Some(Work::Hear(hear)), Event::Custom(CompareEvent::Timed(took))) => {
+      let Ok(row) = row(hear.model, took);
+
+      Some(row)
+    }
+    (_, _) => None,
+  })
 }
 
 fn next_effects(state: &Comparing, left: &[Work]) -> Result<Vec<Effect<CompareEffect>>, Never> {
@@ -1248,13 +1259,14 @@ pub fn graphics(said: &str) -> Result<Option<String>, Never> {
     said
       .lines()
       .find(|line| {
-        line.starts_with(CARD)
-          && line.get(CARD.len()..).is_some_and(|rest| {
+        line.strip_prefix(CARD).is_some_and(|_| {
+          line.get(CARD.len()..).is_some_and(|rest| {
             rest
               .chars()
               .next()
               .is_some_and(|first| first.is_ascii_digit())
           })
+        })
       })
       .map(str::to_string),
   )
@@ -1363,66 +1375,63 @@ pub fn whisper_arguments(state: &Comparing, hear: Hear) -> Result<Option<Vec<Str
   } = hear;
   let Ok(model_index) = index(model_number);
 
-  let model = match MODELS.get(model_index) {
-    Some(model_2) => model_2,
-    None => return Ok(None),
-  };
+  Ok(MODELS.get(model_index).and_then(|model| {
+    let Ok(file) = state.at.model(model.file);
+    let Ok(name) = name(clip);
+    let Ok(heard) = state.at.clip(name);
+    let Ok(language) = language(clip);
+    let Ok(llama) = state.at.llama();
+    let Ok(whisper) = state.at.whisper();
+    let Ok(has_file) = is(state, &file);
+    let Ok(has_llama) = is(state, &llama);
+    let Ok(model_file) = shown(&file);
+    let Ok(heard_2) = shown(&heard);
 
-  let Ok(file) = state.at.model(model.file);
-  let Ok(name) = name(clip);
-  let Ok(heard) = state.at.clip(name);
-  let Ok(language) = language(clip);
-  let Ok(llama) = state.at.llama();
-  let Ok(whisper) = state.at.whisper();
-  let Ok(has_file) = is(state, &file);
-  let Ok(has_llama) = is(state, &llama);
-  let Ok(model_file) = shown(&file);
-  let Ok(heard_2) = shown(&heard);
+    match (has_file, model.engine, has_llama) {
+      (Found::Absent, _, _) => None,
+      (_, Engine::Llama, Found::Absent | Found::There) => None,
+      (_, Engine::Whisper, _) => {
+        let Ok(whisper_2) = shown(&whisper);
 
-  Ok(match (has_file, model.engine, has_llama) {
-    (Found::Absent, _, _) => None,
-    (_, Engine::Llama, Found::Absent | Found::There) => None,
-    (_, Engine::Whisper, _) => {
-      let Ok(whisper_2) = shown(&whisper);
+        Some(vec![
+          whisper_2,
+          "--model".to_string(),
+          model_file,
+          "--file".to_string(),
+          heard_2,
+          "--language".to_string(),
+          language.to_string(),
+          "--threads".to_string(),
+          THREADS.to_string(),
+          "--no-timestamps".to_string(),
+          "--no-prints".to_string(),
+        ])
+      }
+      (_, Engine::Llama, Found::Runnable) => {
+        let Ok(llama_2) = shown(&llama);
+        let Ok(mmproj) = state.at.model(QWEN_MMPROJ);
+        let Ok(projector_file) = shown(&mmproj);
 
-      Some(vec![
-        whisper_2,
-        "--model".to_string(),
-        model_file,
-        "--file".to_string(),
-        heard_2,
-        "--language".to_string(),
-        language.to_string(),
-        "--threads".to_string(),
-        THREADS.to_string(),
-        "--no-timestamps".to_string(),
-        "--no-prints".to_string(),
-      ])
+        Some(vec![
+          llama_2,
+          "-m".to_string(),
+          model_file,
+          "--mmproj".to_string(),
+          projector_file,
+          "--audio".to_string(),
+          heard_2,
+          "-p".to_string(),
+          "Transcribe the audio.".to_string(),
+          "-ngl".to_string(),
+          "99".to_string(),
+          "-t".to_string(),
+          THREADS.to_string(),
+          "--temp".to_string(),
+          "0".to_string(),
+        ])
+      }
     }
-    (_, Engine::Llama, Found::Runnable) => {
-      let Ok(llama_2) = shown(&llama);
-      let Ok(mmproj) = state.at.model(QWEN_MMPROJ);
-      let Ok(projector_file) = shown(&mmproj);
-
-      Some(vec![
-        llama_2,
-        "-m".to_string(),
-        model_file,
-        "--mmproj".to_string(),
-        projector_file,
-        "--audio".to_string(),
-        heard_2,
-        "-p".to_string(),
-        "Transcribe the audio.".to_string(),
-        "-ngl".to_string(),
-        "99".to_string(),
-        "-t".to_string(),
-        THREADS.to_string(),
-        "--temp".to_string(),
-        "0".to_string(),
-      ])
-    }
-  })
+  }))
 }
 
 fn getting(from: &str, into: &CommandPath) -> Result<Command, Never> {
@@ -1582,8 +1591,8 @@ fn badly(
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use console_core_arithmetic::WithinLimitsMultiply;
+  use console_core_iteration::reject::*;
   use console_core_state_machine::run;
   use console_program_contract::Answer;
 
@@ -1593,25 +1602,25 @@ mod tests {
   fn a_report_is_announced_only_after_the_write_succeeds() -> Result<(), Never> {
     use console_program_contract::{WriteAnswer, WriteFailure, WriteStage};
 
-    let comparing = holding(Vec::new())?;
-    let write = write_report(&comparing)?;
-    let writing = with_step(
+    let Ok(comparing) = holding(Vec::new());
+    let Ok(write) = write_report(&comparing);
+    let Ok(writing) = with_step(
       &comparing,
       Step::WritingReport {
         at: write.path.clone(),
       },
-    )?;
-    let unrelated = decide(
+    );
+    let Ok(unrelated) = decide(
       &writing,
       &Event::Written(WriteAnswer {
         path: FilePath::from("some-other-report"),
         result: Ok(()),
       }),
-    )?;
+    );
     assert_eq!(unrelated.state, writing);
     assert!(unrelated.effects.is_empty());
 
-    let failed = decide(
+    let Ok(failed) = decide(
       &writing,
       &Event::Written(WriteAnswer {
         path: write.path.clone(),
@@ -1620,7 +1629,7 @@ mod tests {
           detail: "disk full".to_string(),
         }),
       }),
-    )?;
+    );
     assert_eq!(
       failed.effects,
       [Effect::Stop(Exit::Failure(
@@ -1628,13 +1637,13 @@ mod tests {
       ))]
     );
 
-    let made = decide(
+    let Ok(made) = decide(
       &writing,
       &Event::Written(WriteAnswer {
         path: write.path,
         result: Ok(()),
       }),
-    )?;
+    );
     assert!(
       matches!(made.effects.first(), Some(Effect::Print(message)) if message.contains("Written to"))
     );

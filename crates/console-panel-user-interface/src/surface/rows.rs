@@ -71,20 +71,27 @@ impl RowLayout {
   pub(super) fn measure(rows: &[Row], card: &Card, marks: MeasuredMarks) -> Result<Self, Never> {
     match rows
       .iter()
-      .all(|row| !row.stacked && !row.space_above)
+      .all(|row| (row.stacked, row.space_above) == (false, false))
       .then_some(Self::Uniform)
     {
       Some(layout) => return Ok(layout),
       None => {}
     }
 
+    Self::measure_inside_left(rows, card, marks)
+  }
+
+  fn measure_inside_left(rows: &[Row], card: &Card, marks: MeasuredMarks) -> Result<Self, Never> {
     let Ok(left) = inside_left(card);
     let Ok(right) = inside_right(card);
     let mut top = 0i32;
     let mut measured = Vec::with_capacity(rows.len());
 
     for row in rows {
-      match row.space_above.then_some(strip::GAP.within_limits_multiply(2)) {
+      match row
+        .space_above
+        .then_some(strip::GAP.within_limits_multiply(2))
+      {
         Some(gap) => top = top.within_limits_add(gap),
         None => {}
       }
@@ -298,9 +305,9 @@ impl StackedText {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use crate::page::Aside;
+  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 
   #[test]
   fn space_between_rows_is_outside_the_following_row() {

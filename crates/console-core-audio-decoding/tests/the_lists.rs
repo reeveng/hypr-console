@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use std::io::Cursor;
 
 use console_core_audio_decoding::core::codecs::{

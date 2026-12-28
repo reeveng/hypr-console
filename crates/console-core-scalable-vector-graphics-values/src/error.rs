@@ -33,36 +33,54 @@ impl core::fmt::Display for Error {
       Self::InvalidIdent => {
         write!(f, "invalid ident")
       }
-      Self::InvalidChar(ref chars, pos) => match chars.split_first() {
-        Some((actual, expected)) => {
-          let list: Vec<String> = expected
-            .iter()
-            .map(|byte| String::from(char::from(*byte)))
-            .collect();
-          let actual_2 = char::from(*actual);
-
-          write!(
-            f,
-            "expected '{}' not '{actual}' at position {pos}",
-            list.join("', '"),
-            actual = actual_2
-          )
-        }
-        None => write!(f, "invalid character at position {pos}"),
-      },
-      Self::InvalidString(ref strings, pos) => match strings.split_first() {
-        Some((actual, expected)) => {
-          write!(
-            f,
-            "expected '{}' not '{actual}' at position {pos}",
-            expected.join("', '")
-          )
-        }
-        None => write!(f, "invalid string at position {pos}"),
-      },
+      Self::InvalidChar(ref chars, pos) => Self::fmt_for_invalid_char(f, chars, pos),
+      Self::InvalidString(ref strings, pos) => Self::fmt_for_invalid_string(f, strings, pos),
       Self::InvalidNumber(pos) => {
         write!(f, "invalid number at position {pos}")
       }
+    }
+  }
+}
+
+impl Error {
+  fn fmt_for_invalid_char(
+    f: &mut core::fmt::Formatter<'_>,
+    chars: &[u8],
+    pos: u64,
+  ) -> core::fmt::Result {
+    match chars.split_first() {
+      Some((actual, expected)) => {
+        let list: Vec<String> = expected
+          .iter()
+          .map(|byte| String::from(char::from(*byte)))
+          .collect();
+        let actual_2 = char::from(*actual);
+
+        write!(
+          f,
+          "expected '{}' not '{actual}' at position {pos}",
+          list.join("', '"),
+          actual = actual_2
+        )
+      }
+      None => write!(f, "invalid character at position {pos}"),
+    }
+  }
+
+  fn fmt_for_invalid_string(
+    f: &mut core::fmt::Formatter<'_>,
+    strings: &[String],
+    pos: u64,
+  ) -> core::fmt::Result {
+    match strings.split_first() {
+      Some((actual, expected)) => {
+        write!(
+          f,
+          "expected '{}' not '{actual}' at position {pos}",
+          expected.join("', '")
+        )
+      }
+      None => write!(f, "invalid string at position {pos}"),
     }
   }
 }

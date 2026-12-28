@@ -9,8 +9,7 @@ impl<'a> Ankr<'a> {
     let glyph_id_2: GlyphId16 = glyph_id.try_into().map_err(|_| ReadError::OutOfBounds)?;
     let Ok(value_1) = glyph_id_2.to_u16();
 
-    let lookup_table = self.lookup_table()?;
-    let entry_offset = lookup_table.value(value_1)?;
+    let entry_offset = self.anchor_points_entry_offset(value_1)?;
     let full_offset = ({
       let Ok(glyph_data_table_offset) = self.glyph_data_table_offset();
       let Ok(migrated_value) =
@@ -32,6 +31,11 @@ impl<'a> Ankr<'a> {
       let Ok(explicit_value) = read.anchor_points();
       explicit_value
     })
+  }
+
+  fn anchor_points_entry_offset(&self, value_1: u16) -> Result<u16, ReadError> {
+    let lookup_table = self.lookup_table()?;
+    lookup_table.value(value_1)
   }
 }
 

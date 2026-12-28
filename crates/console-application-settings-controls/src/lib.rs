@@ -79,7 +79,7 @@ mod tests {
     let device = items.next();
     assert_eq!(device.map(|row| row.says.as_str()), Some("Headset"));
     assert_eq!(device.map(|row| row.aside.as_str()), Some("Last seen"));
-    assert!(device.is_some_and(|row| row.does.is_none() && row.level.is_none()));
+    assert!(device.is_some_and(|row| matches!((&row.does, &row.level), (None, None))));
 
     let Ok(cold) = rows::unavailable("Wi-Fi", []);
     assert_eq!(cold.len(), 1);

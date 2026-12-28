@@ -185,6 +185,22 @@ fn start_two_contacts(
   [left, right]: [&mut Client; 2],
   [first, second]: [&WlSurface; 2],
 ) -> Result<[i32; 2]> {
+  let left_id = start_two_contacts_left_id(host, left, first)?;
+  let right_id = expect_first_touch(right, second, (120.0, 200.0))?;
+
+  match Equality::from(left_id == right_id) {
+    Equality::Equal => Err(Failure::from(
+      "concurrent contacts share a Wayland touch ID",
+    )),
+    Equality::Unequal => Ok([left_id, right_id]),
+  }
+}
+
+fn start_two_contacts_left_id(
+  host: &host::Host,
+  left: &mut Client,
+  first: &WlSurface,
+) -> Result<i32> {
   host.send(host::Event::TouchDown {
     id: 8,
     x: 50.0,
@@ -197,14 +213,7 @@ fn start_two_contacts(
   })?;
   host.send(host::Event::TouchFrame)?;
   let left_id = expect_first_touch(left, first, (60.0, 100.0))?;
-  let right_id = expect_first_touch(right, second, (120.0, 200.0))?;
-
-  match Equality::from(left_id == right_id) {
-    Equality::Equal => Err(Failure::from(
-      "concurrent contacts share a Wayland touch ID",
-    )),
-    Equality::Unequal => Ok([left_id, right_id]),
-  }
+  Ok(left_id)
 }
 
 fn expect_first_touch(
@@ -258,6 +267,10 @@ fn move_contact_outside_its_window(
     "motion outside the initial window did not follow its contact",
   )?;
 
+  finish_clicks(client)
+}
+
+fn finish_clicks(client: &mut Client) -> Result<()> {
   match client.events.clicks.as_slice() {
     [] => Ok(()),
     clicks => Err(Failure::from(format!(
@@ -283,6 +296,10 @@ fn restart_cancelled_contact(
     y: 60.0,
   })?;
   host.send(host::Event::TouchFrame)?;
+  finish_changes(client, previous)
+}
+
+fn finish_changes(client: &mut Client, previous: i32) -> Result<i32> {
   client.wait_for(
     |observed| Ok(observed.events.touch.changes.len() == 5),
     "the seat did not accept a new gesture after cancellation",
@@ -315,14 +332,7 @@ fn lock_during_contact(
   let locks: ExtSessionLockManagerV1 = locker.globals.bind(&queue, 1..=1, ())?;
   let _lock = locks.lock(&queue, ());
   locker.roundtrip()?;
-  client.wait_for(
-    |observed| Ok(observed.events.touch.changes.last() == Some(&Change::Cancel)),
-    "locking the session did not cancel its active touch",
-  )?;
-  host.send(host::Event::TouchUp(9))?;
-  host.send(host::Event::TouchFrame)?;
-  host.send(host::Event::TouchCancel)?;
-  client.roundtrip()?;
+  lock_during_contact_send(host, client)?;
   let expected = [
     Change::Down {
       id: previous,
@@ -341,6 +351,26 @@ fn lock_during_contact(
   ];
   let events = &client.events.touch.changes;
 
+  lock_during_contact_with_events(locker, &expected, events)
+}
+
+fn lock_during_contact_send(host: &host::Host, client: &mut Client) -> Result<()> {
+  client.wait_for(
+    |observed| Ok(observed.events.touch.changes.last() == Some(&Change::Cancel)),
+    "locking the session did not cancel its active touch",
+  )?;
+  host.send(host::Event::TouchUp(9))?;
+  host.send(host::Event::TouchFrame)?;
+  host.send(host::Event::TouchCancel)?;
+  client.roundtrip()?;
+  Ok(())
+}
+
+fn lock_during_contact_with_events(
+  locker: Client,
+  expected: &[Change; 6],
+  events: &Vec<Change>,
+) -> Result<Client> {
   match Equality::from(events.as_slice() == expected) {
     Equality::Equal => Ok(locker),
     Equality::Unequal => Err(Failure::from(format!(

@@ -166,9 +166,8 @@ pub(crate) fn rav1d_prep_grain<BD: BitDepth>(
     ChromaCopy::Copy => output_chroma_pitch == input_chroma_pitch,
   };
 
-  (output_pitch == input_pitch && chroma_pitch_matches)
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  (output_pitch == input_pitch).then_some(()).ok_or(EINVAL)?;
+  chroma_pitch_matches.then_some(()).ok_or(EINVAL)?;
 
   let GrainBD { grain_lut, scaling } = grain;
   let [y_lookup, cb_lookup, cr_lookup] = &mut **scaling;
@@ -469,10 +468,7 @@ pub(crate) fn rav1d_apply_grain<BD: BitDepth>(
   input: &Rav1dPicture,
 ) -> Rav1dResult {
   let mut grain = Default::default();
-  let height = u64::try_from(out.p.h).map_err(|_negative_height| EINVAL)?;
-  let step = u64::from(FG_BLOCK_SIZE);
-  let padded = height.checked_add(step.wrapping_sub(1)).ok_or(EINVAL)?;
-  let rows = padded.checked_div(step).ok_or(EINVAL)?;
+  let rows = rav1d_apply_grain_rows(out)?;
   rav1d_prep_grain::<BD>(dsp, out, input, &mut grain)?;
 
   for position in 0..rows {
@@ -481,4 +477,11 @@ pub(crate) fn rav1d_apply_grain<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn rav1d_apply_grain_rows(out: &mut Rav1dPicture) -> Result<u64, crate::src::error::Rav1dError> {
+  let height = u64::try_from(out.p.h).map_err(|_negative_height| EINVAL)?;
+  let step = u64::from(FG_BLOCK_SIZE);
+  let padded = height.checked_add(step.wrapping_sub(1)).ok_or(EINVAL)?;
+  padded.checked_div(step).ok_or(EINVAL)
 }

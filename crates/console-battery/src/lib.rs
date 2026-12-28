@@ -164,6 +164,12 @@ impl Levels {
       Step::Protect => (NEVER, self.lower),
     };
     let level_2 = level.clamp(floor, ceiling);
+    let Ok(levels) = self.prepare_levels(step, level_2);
+
+    Ok(levels)
+  }
+
+  fn prepare_levels(self, step: Step, level_2: i32) -> Result<Levels, Never> {
     let mut levels = self;
 
     match step {
@@ -195,11 +201,11 @@ impl Levels {
     said: &str,
     mut report: impl FnMut(UnreadLevel<'_>),
   ) -> Result<Self, Never> {
-    let settings = console_core_initialization_files::assignments(said)?;
+    let Ok(settings) = console_core_initialization_files::assignments(said);
     let mut levels = Levels::default();
 
     for step in EVERY {
-      let key = step.key()?;
+      let Ok(key) = step.key();
       let found = settings.iter().find(|(named, _)| named == key);
 
       let (_key, value) = match found {
@@ -216,14 +222,20 @@ impl Levels {
         }
       };
 
-      match step {
-        Step::Low => levels.low = level,
-        Step::Lower => levels.lower = level,
-        Step::Protect => levels.protect = level,
-      }
+      let Ok(()) = Self::read_every(&mut levels, step, level);
     }
 
     levels.sane()
+  }
+
+  fn read_every(levels: &mut Levels, step: Step, level: i32) -> Result<(), Never> {
+    match step {
+      Step::Low => levels.low = level,
+      Step::Lower => levels.lower = level,
+      Step::Protect => levels.protect = level,
+    }
+
+    Ok(())
   }
 
   pub fn step_at(self, charge: i32) -> Result<Option<Step>, Never> {
@@ -423,7 +435,11 @@ pub fn alert(
   })
 }
 
-fn held_alert(levels: Levels, charge: i32, told: Option<Action>) -> Result<Option<Action>, Never> {
+fn held_alert(
+  levels: Levels,
+  charge: i32,
+  told: Option<Action>,
+) -> Result<Option<Action>, Never> {
   let action = match told {
     Some(action) => action,
     None => return Ok(None),

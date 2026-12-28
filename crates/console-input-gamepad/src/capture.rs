@@ -163,15 +163,7 @@ impl Descriptor {
 }
 
 pub fn descriptors(json: &str) -> Result<BTreeMap<String, Descriptor>, GamepadError> {
-  let Ok(bytes) = fixed_index(json.len());
-
-  match bytes.cmp(&u64::from(MAX_CAPTURE_BYTES)) {
-    std::cmp::Ordering::Greater => return Err(GamepadError::CaptureTooLarge(MAX_CAPTURE_BYTES)),
-    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
-  }
-
-  let List(captured) =
-    serde_json::from_str::<List<Descriptor, MAX_DEVICES>>(json).map_err(GamepadError::Capture)?;
+  let captured = descriptors_captured(json)?;
   let mut found = BTreeMap::new();
 
   for device in captured {
@@ -186,6 +178,19 @@ pub fn descriptors(json: &str) -> Result<BTreeMap<String, Descriptor>, GamepadEr
   }
 
   Ok(found)
+}
+
+fn descriptors_captured(json: &str) -> Result<Vec<Descriptor>, GamepadError> {
+  let Ok(bytes) = fixed_index(json.len());
+
+  match bytes.cmp(&u64::from(MAX_CAPTURE_BYTES)) {
+    std::cmp::Ordering::Greater => return Err(GamepadError::CaptureTooLarge(MAX_CAPTURE_BYTES)),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
+  }
+
+  let List(captured) =
+    serde_json::from_str::<List<Descriptor, MAX_DEVICES>>(json).map_err(GamepadError::Capture)?;
+  Ok(captured)
 }
 
 pub fn load_capture() -> Result<BTreeMap<String, Descriptor>, GamepadError> {

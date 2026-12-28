@@ -13,14 +13,14 @@
 //! about the old name, and some of those want rewriting rather than renaming.
 //! `crates/console-rename/src/lib.rs` argues for the rest.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use console_core_arguments::{Command, Operands, Reason, ValidationError};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::{LocalFiles, run_shared};
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_wall_clock::wall_time;
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system_wall_clock::wall_time;
 use console_rename::{Moved, Renaming, installed, renamed_path, stub, through, written_at};
 use console_repository::tracked::tracked;
 use std::collections::BTreeSet;
@@ -108,7 +108,13 @@ fn main() -> ExitCode {
 
   println!("{written} files say the new name");
 
-  for held in &moved {
+  let Ok(()) = main_moved(&root, &moved, &sweeping);
+
+  ExitCode::SUCCESS
+}
+
+fn main_moved(root: &PathBuf, moved: &[Moved], sweeping: &[String]) -> Result<(), Never> {
+  for held in moved {
     println!("moved {} to {}", held.from.display(), held.to.display());
   }
 
@@ -117,11 +123,11 @@ fn main() -> ExitCode {
     1.. => {
       let Ok(now) = run_shared(wall_time(), &SystemWallClock);
       let Ok(since_epoch) = now.since_epoch_or_zero();
-      let Ok(()) = wrote(&root, &sweeping, since_epoch.as_secs());
+      let Ok(()) = wrote(root, sweeping, since_epoch.as_secs());
     }
   }
 
-  ExitCode::SUCCESS
+  Ok(())
 }
 
 fn sweep(files: &[PathBuf], renaming: Renaming<'_>) -> Result<u32, Never> {
@@ -142,13 +148,19 @@ fn sweep(files: &[PathBuf], renaming: Renaming<'_>) -> Result<u32, Never> {
       Equality::Unequal => {}
     }
 
-    match LocalFiles::run(console_core_atomic_writes::whole(at, swept.as_bytes())) {
-      Ok(()) => written = written.within_limits_add(1),
-      Err(fault) => eprintln!("console-rename: {}: {fault}", at.display()),
-    }
+    let Ok(()) = sweep_for_files(&mut written, at, &swept);
   }
 
   Ok(written)
+}
+
+fn sweep_for_files(written: &mut u32, at: &PathBuf, swept: &str) -> Result<(), Never> {
+  match LocalFiles::run(console_core_atomic_writes::whole(at, swept.as_bytes())) {
+    Ok(()) => *written = written.within_limits_add(1),
+    Err(fault) => eprintln!("console-rename: {}: {fault}", at.display()),
+  }
+
+  Ok(())
 }
 
 fn move_files(

@@ -1,12 +1,12 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-use console_kernel_site_isolation::{
-  Browser, Opening, Parent, Permission, Sandbox, Site, SiteIsolationError,
-};
 use console_core_never::Never;
 use console_kernel_handles::{
   Boot, ByteCount, Condition, Contains, HANDLE_COST, HandleError, HandleValue, Kernel,
   MESSAGE_COST, OBJECT_COST, ObjectType, PolicyAction, ProcessId, Right, Rights,
   WAITING_MESSAGES_LIMIT,
+};
+use console_kernel_site_isolation::{
+  Browser, Opening, Parent, Permission, Sandbox, Site, SiteIsolationError,
 };
 
 const MACHINE: ByteCount = ByteCount(268_435_456);
@@ -155,25 +155,8 @@ fn the_browser_is_opened_in_a_job_of_its_own_whose_share_comes_out_of_the_job_it
   let before = kernel.budget(root, root_job)?;
   let objects = kernel.object_count()?;
 
-  let (browser, parent) = Browser::open(
-    &mut kernel,
-    Opening {
-      by: root,
-      under: root_job,
-      share: BROWSER_SHARE,
-      denied: &[],
-    },
-  )?;
-
-  let own = browser.budget(&mut kernel)?;
-  assert_eq!(own.share, BROWSER_SHARE);
-  let during = kernel.budget(root, root_job)?;
-  assert!(during.charged.0 >= before.charged.0.within_limits_add(BROWSER_SHARE.0));
-
-  kernel.kill(root, parent.job)?;
-  kernel.close(root, parent.process)?;
-  kernel.close(root, parent.channel)?;
-  kernel.close(root, parent.job)?;
+  let (browser, parent) = prepare_parent(&mut kernel, root, root_job, before)?;
+  check_close(&mut kernel, root, parent)?;
 
   assert_eq!(
     browser.budget(&mut kernel),
@@ -182,6 +165,44 @@ fn the_browser_is_opened_in_a_job_of_its_own_whose_share_comes_out_of_the_job_it
   assert_eq!(kernel.budget(root, root_job), Ok(before));
   assert_eq!(kernel.object_count(), Ok(objects));
 
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_parent(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  root_job: HandleValue,
+  before: console_kernel_handles::Budget,
+) -> Result<(Browser, Parent), SiteIsolationError> {
+  let (browser, parent) = Browser::open(
+    kernel,
+    Opening {
+      by: root,
+      under: root_job,
+      share: BROWSER_SHARE,
+      denied: &[],
+    },
+  )?;
+
+  let own = browser.budget(kernel)?;
+  assert_eq!(own.share, BROWSER_SHARE);
+  let during = kernel.budget(root, root_job)?;
+  assert!(during.charged.0 >= before.charged.0.within_limits_add(BROWSER_SHARE.0));
+
+  kernel.kill(root, parent.job)?;
+  kernel.close(root, parent.process)?;
+  Ok((browser, parent))
+}
+
+#[cfg(test)]
+fn check_close(
+  kernel: &mut Kernel,
+  root: ProcessId,
+  parent: Parent,
+) -> Result<(), SiteIsolationError> {
+  kernel.close(root, parent.channel)?;
+  kernel.close(root, parent.job)?;
   Ok(())
 }
 
@@ -232,6 +253,15 @@ fn the_first_tab_on_a_site_starts_a_renderer_in_a_job_with_its_own_share_that_ma
   let renderer = system.browser.renderer(&news)?;
   let own = system.browser.site_budget(&mut system.kernel, &news)?;
   assert_eq!(own.share, SITE_SHARE);
+  check_budget(&mut system, before, renderer)
+}
+
+#[cfg(test)]
+fn check_budget(
+  system: &mut System,
+  before: console_kernel_handles::Budget,
+  renderer: ProcessId,
+) -> Result<(), SiteIsolationError> {
   let after = system.browser.budget(&mut system.kernel)?;
   assert!(after.charged.0 >= before.charged.0.within_limits_add(SITE_SHARE.0));
   let only = bootstrap(&mut system.kernel, renderer)?;
@@ -253,6 +283,11 @@ fn a_second_tab_on_a_site_is_drawn_by_the_renderer_the_first_one_started()
 -> Result<(), SiteIsolationError> {
   let mut system = opened(&[])?;
   let Ok(news) = site("https://news.example");
+  check_news(&mut system, news)
+}
+
+#[cfg(test)]
+fn check_news(system: &mut System, news: Site) -> Result<(), SiteIsolationError> {
   let Ok(strict) = sandbox(PolicyAction::Deny);
   let first = system.browser.open_tab(&mut system.kernel, &news, strict)?;
   let renderer = system.browser.renderer(&news)?;
@@ -346,11 +381,7 @@ fn written_code_runs_where_the_browser_passed_the_resource_on_and_not_in_the_sit
   let Ok(news) = site("https://news.example");
   let Ok(compiling) = sandbox(PolicyAction::Allow);
   let Ok(passed_on) = Rights::from_rights(&[Right::Transfer]);
-  let entitlement = lent_the_executable_resource(&mut system)?;
-
-  system
-    .browser
-    .open_tab(&mut system.kernel, &maps, compiling)?;
+  let entitlement = prepare_entitlement(&mut system, &maps, compiling)?;
   system
     .browser
     .open_tab(&mut system.kernel, &news, compiling)?;
@@ -359,13 +390,36 @@ fn written_code_runs_where_the_browser_passed_the_resource_on_and_not_in_the_sit
     .lend(&mut system.kernel, &maps, &entitlement, passed_on)?;
 
   let entitled = system.browser.renderer(&maps)?;
+  check_entitled(&mut system, &news, entitled)
+}
+
+#[cfg(test)]
+fn prepare_entitlement(
+  system: &mut System,
+  maps: &Site,
+  compiling: Sandbox,
+) -> Result<Permission, SiteIsolationError> {
+  let entitlement = lent_the_executable_resource(system)?;
+
+  system
+    .browser
+    .open_tab(&mut system.kernel, maps, compiling)?;
+  Ok(entitlement)
+}
+
+#[cfg(test)]
+fn check_entitled(
+  system: &mut System,
+  news: &Site,
+  entitled: ProcessId,
+) -> Result<(), SiteIsolationError> {
   let resource = received(&mut system.kernel, entitled, EXECUTABLE_RESOURCE)?;
   let running = run_written_code(&mut system.kernel, entitled, resource)?;
   let granted = system.kernel.handle_rights(entitled, running)?;
   assert_eq!(granted.contains(Right::Execute), Ok(Contains::Yes));
   assert_eq!(granted.contains(Right::Write), Ok(Contains::No));
 
-  let neighbour = system.browser.renderer(&news)?;
+  let neighbour = system.browser.renderer(news)?;
   let only = bootstrap(&mut system.kernel, neighbour)?;
   assert_eq!(system.kernel.handles(neighbour), Ok(vec![only]));
   assert_eq!(
@@ -395,6 +449,11 @@ fn a_site_whose_job_denies_it_is_refused_even_holding_the_resource()
     .lend(&mut system.kernel, &news, &entitlement, passed_on)?;
 
   let renderer = system.browser.renderer(&news)?;
+  check_renderer(&mut system, renderer)
+}
+
+#[cfg(test)]
+fn check_renderer(system: &mut System, renderer: ProcessId) -> Result<(), SiteIsolationError> {
   let resource = received(&mut system.kernel, renderer, EXECUTABLE_RESOURCE)?;
   system.kernel.handle_rights(renderer, resource)?;
   assert_eq!(
@@ -420,7 +479,12 @@ fn a_browser_whose_own_job_denies_it_can_entitle_no_site() -> Result<(), SiteIso
     .browser
     .lend(&mut system.kernel, &maps, &entitlement, passed_on)?;
 
-  let renderer = system.browser.renderer(&maps)?;
+  check_maps(&mut system, &maps)
+}
+
+#[cfg(test)]
+fn check_maps(system: &mut System, maps: &Site) -> Result<(), SiteIsolationError> {
+  let renderer = system.browser.renderer(maps)?;
   let resource = received(&mut system.kernel, renderer, EXECUTABLE_RESOURCE)?;
   assert_eq!(
     run_written_code(&mut system.kernel, renderer, resource),
@@ -483,13 +547,7 @@ fn the_system_taking_the_resource_back_takes_it_from_the_browser_and_from_every_
 
   let first = system.browser.renderer(&maps)?;
   let second = system.browser.renderer(&mail)?;
-  let held_by_first = received(&mut system.kernel, first, EXECUTABLE_RESOURCE)?;
-  let held_by_second = received(&mut system.kernel, second, EXECUTABLE_RESOURCE)?;
-  run_written_code(&mut system.kernel, first, held_by_first)?;
-
-  system
-    .kernel
-    .revoke(system.root, system.executable_resource)?;
+  let (held_by_first, held_by_second) = prepare_held_by_first(&mut system, first, second)?;
 
   assert_eq!(
     run_written_code(&mut system.kernel, first, held_by_first),
@@ -523,6 +581,22 @@ fn the_system_taking_the_resource_back_takes_it_from_the_browser_and_from_every_
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_held_by_first(
+  system: &mut System,
+  first: ProcessId,
+  second: ProcessId,
+) -> Result<(HandleValue, HandleValue), SiteIsolationError> {
+  let held_by_first = received(&mut system.kernel, first, EXECUTABLE_RESOURCE)?;
+  let held_by_second = received(&mut system.kernel, second, EXECUTABLE_RESOURCE)?;
+  run_written_code(&mut system.kernel, first, held_by_first)?;
+
+  system
+    .kernel
+    .revoke(system.root, system.executable_resource)?;
+  Ok((held_by_first, held_by_second))
+}
+
 #[test]
 fn a_permission_withdrawn_leaves_the_renderer_nothing_however_it_copied_what_it_was_lent()
 -> Result<(), SiteIsolationError> {
@@ -543,11 +617,7 @@ fn a_permission_withdrawn_leaves_the_renderer_nothing_however_it_copied_what_it_
     .lend(&mut system.kernel, &calls, &permission, listening)?;
 
   let renderer = system.browser.renderer(&calls)?;
-  let lent = received(&mut system.kernel, renderer, MICROPHONE)?;
-  assert_eq!(system.kernel.handle_rights(renderer, lent), Ok(listening));
-  let copy = system.kernel.duplicate(renderer, lent, listening)?;
-  let second = system.kernel.duplicate(renderer, copy, hidden)?;
-  system.kernel.close(renderer, lent)?;
+  let (copy, second) = prepare_copy(&mut system, listening, hidden, renderer)?;
   let (near, far) = system.kernel.create_channel(renderer)?;
   system
     .kernel
@@ -566,7 +636,31 @@ fn a_permission_withdrawn_leaves_the_renderer_nothing_however_it_copied_what_it_
   let put_away = system.kernel.read(renderer, far)?;
   assert!(put_away.handles.is_empty());
 
-  let neighbour = system.browser.renderer(&news)?;
+  check_microphone(&mut system, &news, microphone)
+}
+
+#[cfg(test)]
+fn prepare_copy(
+  system: &mut System,
+  listening: Rights,
+  hidden: Rights,
+  renderer: ProcessId,
+) -> Result<(HandleValue, HandleValue), SiteIsolationError> {
+  let lent = received(&mut system.kernel, renderer, MICROPHONE)?;
+  assert_eq!(system.kernel.handle_rights(renderer, lent), Ok(listening));
+  let copy = system.kernel.duplicate(renderer, lent, listening)?;
+  let second = system.kernel.duplicate(renderer, copy, hidden)?;
+  system.kernel.close(renderer, lent)?;
+  Ok((copy, second))
+}
+
+#[cfg(test)]
+fn check_microphone(
+  system: &mut System,
+  news: &Site,
+  microphone: HandleValue,
+) -> Result<(), SiteIsolationError> {
+  let neighbour = system.browser.renderer(news)?;
   let theirs = bootstrap(&mut system.kernel, neighbour)?;
   assert_eq!(system.kernel.handles(neighbour), Ok(vec![theirs]));
   assert_eq!(
@@ -586,19 +680,8 @@ fn a_permission_withdrawn_from_one_site_stays_with_the_other_and_can_be_lent_aga
   let Ok(notes) = site("https://notes.example");
   let Ok(strict) = sandbox(PolicyAction::Deny);
   let Ok(listening) = Rights::from_rights(&[Right::Read, Right::Transfer]);
-  let (_microphone, permission) = lent_the_microphone(&mut system)?;
-
-  system
-    .browser
-    .open_tab(&mut system.kernel, &calls, strict)?;
-  system
-    .browser
-    .open_tab(&mut system.kernel, &notes, strict)?;
-
-  let before = system.browser.budget(&mut system.kernel)?;
-  system
-    .browser
-    .lend(&mut system.kernel, &calls, &permission, listening)?;
+  let (permission, before) =
+    check_lent_the_microphone(&mut system, &calls, &notes, strict, listening)?;
   system
     .browser
     .lend(&mut system.kernel, &notes, &permission, listening)?;
@@ -646,6 +729,26 @@ fn a_permission_withdrawn_from_one_site_stays_with_the_other_and_can_be_lent_aga
   );
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_lent_the_microphone(
+  system: &mut System,
+  calls: &Site,
+  notes: &Site,
+  strict: Sandbox,
+  listening: Rights,
+) -> Result<(Permission, console_kernel_handles::Budget), SiteIsolationError> {
+  let (_microphone, permission) = lent_the_microphone(system)?;
+
+  system.browser.open_tab(&mut system.kernel, calls, strict)?;
+  system.browser.open_tab(&mut system.kernel, notes, strict)?;
+
+  let before = system.browser.budget(&mut system.kernel)?;
+  system
+    .browser
+    .lend(&mut system.kernel, calls, &permission, listening)?;
+  Ok((permission, before))
 }
 
 #[test]
@@ -770,17 +873,7 @@ fn queue_renderer_messages(
     .browser
     .lend(&mut system.kernel, site, permission, listening)?;
 
-  let granted = received(&mut system.kernel, renderer, MICROPHONE)?;
-
-  system
-    .kernel
-    .write(renderer, channel, b"returned grant", &[granted])?;
-
-  let returned = system.browser.receive(&mut system.kernel, site)?;
-  let grant_in_browser = match returned.handles.as_slice() {
-    [handle] => *handle,
-    _ => return Err(SiteIsolationError::UnexpectedMessage),
-  };
+  let grant_in_browser = prepare_grant_in_browser(system, site, renderer, channel)?;
 
   system
     .kernel
@@ -792,6 +885,25 @@ fn queue_renderer_messages(
   Ok(grant_in_browser)
 }
 
+fn prepare_grant_in_browser(
+  system: &mut System,
+  site: &Site,
+  renderer: ProcessId,
+  channel: HandleValue,
+) -> Result<HandleValue, SiteIsolationError> {
+  let granted = received(&mut system.kernel, renderer, MICROPHONE)?;
+
+  system
+    .kernel
+    .write(renderer, channel, b"returned grant", &[granted])?;
+
+  let returned = system.browser.receive(&mut system.kernel, site)?;
+  Ok(match returned.handles.as_slice() {
+    [handle] => *handle,
+    _ => return Err(SiteIsolationError::UnexpectedMessage),
+  })
+}
+
 #[test]
 fn a_replacement_that_cannot_start_leaves_the_current_renderer_running()
 -> Result<(), SiteIsolationError> {
@@ -800,15 +912,7 @@ fn a_replacement_that_cannot_start_leaves_the_current_renderer_running()
   let Ok(strict) = sandbox(PolicyAction::Deny);
   let tab = system.browser.open_tab(&mut system.kernel, &news, strict)?;
   let current = system.browser.renderer(&news)?;
-  let budget = system.browser.site_budget(&mut system.kernel, &news)?;
-  let bytes = budget
-    .share
-    .0
-    .checked_sub(budget.charged.0)
-    .and_then(|available| available.checked_sub(OBJECT_COST.0))
-    .and_then(|after_object| after_object.checked_sub(HANDLE_COST.0))
-    .ok_or(HandleError::OverBudget)?;
-  let memory = system.kernel.create_memory(current, ByteCount(bytes))?;
+  let memory = prepare_memory(&mut system, &news, current)?;
   let before = system.browser.budget(&mut system.kernel)?;
   let objects = system.kernel.object_count()?;
 
@@ -819,18 +923,46 @@ fn a_replacement_that_cannot_start_leaves_the_current_renderer_running()
   assert_eq!(system.browser.renderer(&news), Ok(current));
   assert_eq!(system.browser.budget(&mut system.kernel), Ok(before));
   assert_eq!(system.kernel.object_count(), Ok(objects));
-  system.browser.send(&mut system.kernel, &news, FRAME)?;
+  let replacement = check_received_bytes(&mut system, &news, current, memory)?;
+  assert_ne!(replacement, current);
+  system.browser.close_tab(&mut system.kernel, tab)?;
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_memory(
+  system: &mut System,
+  news: &Site,
+  current: ProcessId,
+) -> Result<HandleValue, SiteIsolationError> {
+  let budget = system.browser.site_budget(&mut system.kernel, news)?;
+  let bytes = budget
+    .share
+    .0
+    .checked_sub(budget.charged.0)
+    .and_then(|available| available.checked_sub(OBJECT_COST.0))
+    .and_then(|after_object| after_object.checked_sub(HANDLE_COST.0))
+    .ok_or(HandleError::OverBudget)?;
+  let memory = system.kernel.create_memory(current, ByteCount(bytes))?;
+  Ok(memory)
+}
+
+#[cfg(test)]
+fn check_received_bytes(
+  system: &mut System,
+  news: &Site,
+  current: ProcessId,
+  memory: HandleValue,
+) -> Result<ProcessId, SiteIsolationError> {
+  system.browser.send(&mut system.kernel, news, FRAME)?;
 
   let frame = received_bytes(&mut system.kernel, current)?;
 
   assert_eq!(frame, FRAME);
 
   system.kernel.close(current, memory)?;
-  let replacement = system.browser.replace_renderer(&mut system.kernel, &news)?;
-  assert_ne!(replacement, current);
-  system.browser.close_tab(&mut system.kernel, tab)?;
-
-  Ok(())
+  system.browser.replace_renderer(&mut system.kernel, news)
 }
 
 #[test]
@@ -847,21 +979,7 @@ fn closing_the_last_tab_on_a_site_ends_its_job_and_the_browser_has_what_it_had_b
   let tab = system
     .browser
     .open_tab(&mut system.kernel, &calls, strict)?;
-  let renderer = system.browser.renderer(&calls)?;
-  let only = bootstrap(&mut system.kernel, renderer)?;
-  let kept = system.kernel.create_memory(renderer, PAGE)?;
-  let sent = system.kernel.create_memory(renderer, PAGE)?;
-  system
-    .kernel
-    .write(renderer, only, b"nobody reads this", &[sent])?;
-  system.browser.send(&mut system.kernel, &calls, FRAME)?;
-  system
-    .browser
-    .lend(&mut system.kernel, &calls, &permission, listening)?;
-  let lent = received_after_a_frame(&mut system.kernel, renderer)?;
-  system.kernel.duplicate(renderer, lent, listening)?;
-  system.kernel.handle_rights(renderer, kept)?;
-  let during = system.browser.budget(&mut system.kernel)?;
+  let (renderer, during) = prepare_renderer(&mut system, &calls, listening, &permission)?;
   assert!(during.charged > before.charged);
 
   system.browser.close_tab(&mut system.kernel, tab)?;
@@ -874,6 +992,51 @@ fn closing_the_last_tab_on_a_site_ends_its_job_and_the_browser_has_what_it_had_b
   assert_eq!(system.kernel.object_count(), Ok(objects));
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_renderer(
+  system: &mut System,
+  calls: &Site,
+  listening: Rights,
+  permission: &Permission,
+) -> Result<(ProcessId, console_kernel_handles::Budget), SiteIsolationError> {
+  let renderer = system.browser.renderer(calls)?;
+  let kept = prepare_kept(system, calls, renderer)?;
+  system
+    .browser
+    .lend(&mut system.kernel, calls, permission, listening)?;
+  let during = prepare_during(system, listening, renderer, kept)?;
+  Ok((renderer, during))
+}
+
+#[cfg(test)]
+fn prepare_kept(
+  system: &mut System,
+  calls: &Site,
+  renderer: ProcessId,
+) -> Result<HandleValue, SiteIsolationError> {
+  let only = bootstrap(&mut system.kernel, renderer)?;
+  let kept = system.kernel.create_memory(renderer, PAGE)?;
+  let sent = system.kernel.create_memory(renderer, PAGE)?;
+  system
+    .kernel
+    .write(renderer, only, b"nobody reads this", &[sent])?;
+  system.browser.send(&mut system.kernel, calls, FRAME)?;
+  Ok(kept)
+}
+
+#[cfg(test)]
+fn prepare_during(
+  system: &mut System,
+  listening: Rights,
+  renderer: ProcessId,
+  kept: HandleValue,
+) -> Result<console_kernel_handles::Budget, SiteIsolationError> {
+  let lent = received_after_a_frame(&mut system.kernel, renderer)?;
+  system.kernel.duplicate(renderer, lent, listening)?;
+  system.kernel.handle_rights(renderer, kept)?;
+  system.browser.budget(&mut system.kernel)
 }
 
 fn received_after_a_frame(
@@ -936,18 +1099,11 @@ fn a_renderer_that_never_reads_stops_the_browser_at_the_channel_bound_and_costs_
   let Ok(listening) = Rights::from_rights(&[Right::Read, Right::Transfer]);
   let (_microphone, permission) = lent_the_microphone(&mut system)?;
 
-  system.browser.open_tab(&mut system.kernel, &deaf, strict)?;
-  system.browser.open_tab(&mut system.kernel, &news, strict)?;
-
-  let before = system.browser.budget(&mut system.kernel)?;
-
-  for _ in 0..WAITING_MESSAGES_LIMIT {
-    system.browser.send(&mut system.kernel, &deaf, FRAME)?;
-  }
+  let before = check_open_tab(&mut system, &deaf, &news, strict)?;
 
   let full = Err(SiteIsolationError::Kernel(HandleError::ChannelFull));
-  let spent =
-    u64::from(WAITING_MESSAGES_LIMIT).within_limits_multiply(FRAME_BYTES.within_limits_add(MESSAGE_COST.0));
+  let spent = u64::from(WAITING_MESSAGES_LIMIT)
+    .within_limits_multiply(FRAME_BYTES.within_limits_add(MESSAGE_COST.0));
   let bound = ByteCount(before.charged.0.within_limits_add(spent));
 
   assert_eq!(system.browser.send(&mut system.kernel, &deaf, FRAME), full);
@@ -965,6 +1121,25 @@ fn a_renderer_that_never_reads_stops_the_browser_at_the_channel_bound_and_costs_
   Ok(())
 }
 
+#[cfg(test)]
+fn check_open_tab(
+  system: &mut System,
+  deaf: &Site,
+  news: &Site,
+  strict: Sandbox,
+) -> Result<console_kernel_handles::Budget, SiteIsolationError> {
+  system.browser.open_tab(&mut system.kernel, deaf, strict)?;
+  system.browser.open_tab(&mut system.kernel, news, strict)?;
+
+  let before = system.browser.budget(&mut system.kernel)?;
+
+  for _ in 0..WAITING_MESSAGES_LIMIT {
+    system.browser.send(&mut system.kernel, deaf, FRAME)?;
+  }
+
+  Ok(before)
+}
+
 #[test]
 fn a_renderer_that_asks_for_more_than_its_sites_share_is_refused_and_the_site_beside_it_is_not()
 -> Result<(), SiteIsolationError> {
@@ -979,6 +1154,15 @@ fn a_renderer_that_asks_for_more_than_its_sites_share_is_refused_and_the_site_be
   system.browser.open_tab(&mut system.kernel, &news, strict)?;
 
   let asking = system.browser.renderer(&greedy)?;
+  check_asking(&mut system, news, asking)
+}
+
+#[cfg(test)]
+fn check_asking(
+  system: &mut System,
+  news: Site,
+  asking: ProcessId,
+) -> Result<(), SiteIsolationError> {
   let neighbour = system.browser.renderer(&news)?;
   let theirs = system.browser.site_budget(&mut system.kernel, &news)?;
   let browsers = system.browser.budget(&mut system.kernel)?;

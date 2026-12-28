@@ -100,7 +100,7 @@ impl IntRectExt for IntRect {
     let Ok(x) = self.x();
     let Ok(y) = self.y();
 
-    (x >= 0 && y >= 0).then_some(ScreenIntRect(*self))
+    (x.min(y) >= 0).then_some(ScreenIntRect(*self))
   }
 }
 
@@ -119,7 +119,11 @@ pub(crate) fn offset_in_rect(width: u32, rect: &IntRect) -> Result<u64, Never> {
   let Ok(column) = console_core_number_conversion::fitted::<_, u64>(left);
   let Ok(row) = console_core_number_conversion::fitted::<_, u64>(top);
 
-  Ok(row.within_limits_multiply(u64::from(width)).within_limits_add(column))
+  Ok(
+    row
+      .within_limits_multiply(u64::from(width))
+      .within_limits_add(column),
+  )
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{
   CodepointKind, CombiningTClass, HangulSyllable, HangulTone, HangulVowel, LClass, LowerBound,
   Presence, Requirements, TClass,
 };
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_reading::array::FontSlice;
 
 use alloc::boxed::Box;
@@ -129,22 +129,20 @@ fn is_combined_s(u: u32) -> Result<HangulSyllable, ::console_core_never::Never> 
 #[must_use]
 fn is_l(u: u32) -> Result<crate::explicit_answers::LClass, console_core_never::Never> {
   Ok(crate::explicit_answers::LClass::from(
-    (0x1100..=0x115F).contains(&u) || (0xA960..=0xA97C).contains(&u),
+    matches!(u, 0x1100..=0x115F | 0xA960..=0xA97C),
   ))
 }
 
 #[must_use]
 fn is_v(u: u32) -> Result<HangulVowel, ::console_core_never::Never> {
   Ok(HangulVowel::from(
-    (0x1160..=0x11A7).contains(&u) || (0xD7B0..=0xD7C6).contains(&u),
+    matches!(u, 0x1160..=0x11A7 | 0xD7B0..=0xD7C6),
   ))
 }
 
 #[must_use]
 fn is_t(u: u32) -> Result<TClass, console_core_never::Never> {
-  Ok(TClass::from(
-    (0x11A8..=0x11FF).contains(&u) || (0xD7CB..=0xD7FB).contains(&u),
-  ))
+  Ok(TClass::from(matches!(u, 0x11A8..=0x11FF | 0xD7CB..=0xD7FB)))
 }
 
 #[must_use]
@@ -216,13 +214,7 @@ fn preprocess_text_hangul_checked(
 
     start = buffer.out_len;
 
-    let Ok(leading) = is_l(u);
-    let Ok(syllable) = is_combined_s(u);
-    let handled = match (leading, syllable) {
-      (LClass::L, _) => shape_jamo(face, buffer, u, start)?,
-      (_, HangulSyllable::Combined) => shape_hangul_syllable(face, buffer, u, start)?,
-      (_, HangulSyllable::Other) => None,
-    };
+    let handled = prepare_idx_step(face, buffer, start, u)?;
 
     match handled {
       Some(limit) => {
@@ -240,6 +232,21 @@ fn preprocess_text_hangul_checked(
   Ok(())
 }
 
+fn prepare_idx_step(
+  face: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+  start: u64,
+  u: u32,
+) -> Result<Option<u64>, crate::BufferLimit> {
+  let Ok(leading) = is_l(u);
+  let Ok(syllable) = is_combined_s(u);
+  Ok(match (leading, syllable) {
+    (LClass::L, _) => shape_jamo(face, buffer, u, start)?,
+    (_, HangulSyllable::Combined) => shape_hangul_syllable(face, buffer, u, start)?,
+    (_, HangulSyllable::Other) => None,
+  })
+}
+
 fn setup_masks_hangul(
   plan: &ShapePlan,
   _: &mut FontFuncsDispatch,
@@ -250,6 +257,13 @@ fn setup_masks_hangul(
     Err(limit) => return buffer.record_limit(limit),
   };
 
+  setup_masks_hangul_with_hangul_plan(buffer, hangul_plan)
+}
+
+fn setup_masks_hangul_with_hangul_plan(
+  buffer: &mut hb_buffer_t,
+  hangul_plan: &hangul_shape_plan_t,
+) -> Result<(), console_core_never::Never> {
   for info in {
     let explicit_value = match buffer.info_slice_mut() {
       Ok(glyph) => glyph,
@@ -266,9 +280,7 @@ fn setup_masks_hangul(
     };
   }
 
-  let Ok(()) = buffer.deallocate_var(GlyphInfo::HANGUL_SHAPING_FEATURE_VAR);
-
-  Ok(())
+  buffer.deallocate_var(GlyphInfo::HANGUL_SHAPING_FEATURE_VAR)
 }
 
 pub const HANGUL_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
@@ -327,8 +339,8 @@ fn shape_hangul_syllable(
   let trailing = offset.wrapping_rem(T_COUNT);
   let mut follows = false;
 
-  match Requirements::from(trailing == 0 && buffer.idx.within_limits_add(1) < buffer.len) {
-    Requirements::Met => {
+  match (trailing, buffer.idx.within_limits_add(1) < buffer.len) {
+    (0, true) => {
       let next = buffer.cur(1)?;
       let codepoint = next.glyph_id;
       let Ok(kind) = is_t(codepoint);
@@ -353,11 +365,11 @@ fn shape_hangul_syllable(
         TrailingSyllable::Separate => {}
       }
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
-  match Requirements::from(matches!(coverage, Presence::Absent) || follows) {
-    Requirements::Met => {
+  match (coverage, follows) {
+    (Presence::Absent, _) | (_, true) => {
       let pieces = decompose_hangul(face, buffer, offset, coverage)?;
 
       match pieces {
@@ -372,9 +384,17 @@ fn shape_hangul_syllable(
         crate::explicit_answers::Flag::Clear => {}
       }
     }
-    Requirements::Unmet => {}
+    (Presence::Present, false) => {}
   }
 
+  shape_hangul_syllable_with_coverage(buffer, start, coverage)
+}
+
+fn shape_hangul_syllable_with_coverage(
+  buffer: &mut hb_buffer_t,
+  start: u64,
+  coverage: Presence,
+) -> Result<Option<u64>, crate::BufferLimit> {
   match coverage {
     Presence::Present => {
       let Ok(()) = buffer.next_glyph();
@@ -419,15 +439,25 @@ fn decompose_hangul(
     &decomposed,
   );
 
-  match Requirements::from(matches!(coverage, Presence::Present) && trailing == 0) {
+  decompose_hangul_with_trailing(buffer, coverage, start, trailing, &mut length)
+}
+
+fn decompose_hangul_with_trailing(
+  buffer: &mut hb_buffer_t,
+  coverage: Presence,
+  start: u64,
+  trailing: u32,
+  length: &mut u64,
+) -> Result<Option<u64>, crate::BufferLimit> {
+  match Requirements::from(matches!((coverage, trailing), (Presence::Present, 0))) {
     Requirements::Met => {
       let Ok(()) = buffer.next_glyph();
-      length = length.wrapping_add(1);
+      *length = length.wrapping_add(1);
     }
     Requirements::Unmet => {}
   }
 
-  let span = start..start.wrapping_add(length);
+  let span = start..start.wrapping_add(*length);
   let Ok(indices) = console_core_number_conversion::indices(span.clone());
   let Ok(output) = buffer.out_info_mut();
   let glyphs = output
@@ -439,7 +469,7 @@ fn decompose_hangul(
   }
 
   let Ok(()) = buffer.merge_out_grapheme_clusters(span);
-  Ok(Some(length))
+  Ok(Some(*length))
 }
 
 fn position_tone(
@@ -448,8 +478,8 @@ fn position_tone(
   core::ops::Range { start, end }: core::ops::Range<u64>,
   u: Codepoint,
 ) -> Result<(), crate::BufferLimit> {
-  match Requirements::from(start < end && end == buffer.out_len) {
-    Requirements::Met => {
+  match (start < end, end == buffer.out_len) {
+    (true, true) => {
       let Ok(()) = buffer.unsafe_to_break_from_outbuffer(Some(start), Some(buffer.idx));
       let Ok(()) = buffer.next_glyph();
 
@@ -476,20 +506,18 @@ fn position_tone(
         CodepointKind::ZeroWidth => {}
       }
     }
-    Requirements::Unmet => {
-      match Requirements::from(
-        !buffer
+    _ => {
+      let Ok(circle) = match crate::explicit_answers::Flag::from(
+        buffer
           .flags
-          .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
-          && matches!(
-            {
-              let Ok(explicit_value) = face.has_glyph(0x25CC);
-              explicit_value
-            },
-            Presence::Present
-          ),
+          .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE),
       ) {
-        Requirements::Met => {
+        crate::explicit_answers::Flag::Set => Ok(Presence::Absent),
+        crate::explicit_answers::Flag::Clear => face.has_glyph(0x25CC),
+      };
+
+      match circle {
+        Presence::Present => {
           let Ok(kind) = is_zero_width_char(face, u);
           let chars = match kind {
             CodepointKind::Other => [u, 0x25CC],
@@ -503,7 +531,7 @@ fn position_tone(
             &chars,
           );
         }
-        Requirements::Unmet => {
+        Presence::Absent => {
           let Ok(()) = buffer.next_glyph();
         }
       }
@@ -532,17 +560,7 @@ fn shape_jamo(
     Ok(HangulVowel::Vowel) => {}
   }
 
-  let trailing = match LowerBound::from(buffer.idx.within_limits_add(2) < buffer.len) {
-    LowerBound::Below => {
-      let third = buffer.cur(2)?;
-
-      match is_t(third.glyph_id) {
-        Ok(TClass::T) => Some(third.glyph_id),
-        Ok(TClass::Other) => None,
-      }
-    }
-    LowerBound::NotBelow => None,
-  };
+  let trailing = shape_jamo_trailing(buffer)?;
   let length = match Presence::from(trailing.is_some()) {
     Presence::Present => 3,
     Presence::Absent => 2,
@@ -584,6 +602,22 @@ fn shape_jamo(
   Ok(Some(end))
 }
 
+fn shape_jamo_trailing(buffer: &mut hb_buffer_t) -> Result<Option<u32>, crate::BufferLimit> {
+  Ok(
+    match LowerBound::from(buffer.idx.within_limits_add(2) < buffer.len) {
+      LowerBound::Below => {
+        let third = buffer.cur(2)?;
+
+        match is_t(third.glyph_id) {
+          Ok(TClass::T) => Some(third.glyph_id),
+          Ok(TClass::Other) => None,
+        }
+      }
+      LowerBound::NotBelow => None,
+    },
+  )
+}
+
 struct Jamo {
   leading: u32,
   vowel: u32,
@@ -597,10 +631,13 @@ fn compose_jamo(
   let Ok(l) = is_combining_l(jamo.leading);
   let Ok(v) = is_combining_v(jamo.vowel);
 
-  match Requirements::from(
-    matches!(l, crate::explicit_answers::CombiningLClass::CombiningL)
-      && matches!(v, crate::explicit_answers::CombiningVClass::CombiningV),
-  ) {
+  match Requirements::from(matches!(
+    (l, v),
+    (
+      crate::explicit_answers::CombiningLClass::CombiningL,
+      crate::explicit_answers::CombiningVClass::CombiningV
+    )
+  )) {
     Requirements::Unmet => return Ok(None),
     Requirements::Met => {}
   }
@@ -617,6 +654,13 @@ fn compose_jamo(
     .wrapping_add(jamo.vowel.wrapping_sub(V_BASE).wrapping_mul(T_COUNT))
     .wrapping_add(t);
   let Ok(availability) = face.has_glyph(syllable);
+  compose_jamo_with_availability(syllable, availability)
+}
+
+fn compose_jamo_with_availability(
+  syllable: u32,
+  availability: Presence,
+) -> Result<Option<u32>, console_core_never::Never> {
   Ok(match availability {
     Presence::Present => Some(syllable),
     Presence::Absent => None,

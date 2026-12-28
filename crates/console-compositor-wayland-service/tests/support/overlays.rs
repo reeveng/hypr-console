@@ -1,6 +1,5 @@
 //! Time real touch events through both resident clients and the nested compositor.
 //! The private host samples the committed output, including the compositor's work.
-use console_core_iteration::reject::*;
 use super::super::{
   BINARY, Client, ControlWorkspaceId, Result, Server, command_for, host, stop_child, until_handed,
 };
@@ -8,6 +7,7 @@ use super::{
   Clock, Equality, Failure, LiveClock, LocalFiles, SystemMonotonicClock, filesystem, report,
 };
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_temporary_directories::{LocalTemporaryDirectories, private};
 use console_core_time::Duration;
@@ -42,24 +42,7 @@ fn launch(server: &Server, panel: &Panel) -> Result<Detached> {
     &server.directory.join("usr/local/lib/console/palette.sh"),
     include_bytes!("../../../../files/usr/local/lib/console/palette.sh"),
   ))?;
-  let Ok(saved) = LocalPlaces.variable("BENCH_PANEL_DIRECTORY");
-  let directory = match saved {
-    Some(directory) => std::path::PathBuf::from(directory),
-    None => {
-      let parent = Path::new(BINARY).parent().ok_or("missing binary folder")?;
-      parent.to_owned()
-    }
-  };
-  let (built, executable) = match panel.shown {
-    "console-overview" => (
-      directory.join("console-overview"),
-      bin.join("console-overview"),
-    ),
-    _ => (
-      directory.join("console-control-center"),
-      bin.join("console-control-center"),
-    ),
-  };
+  let (built, executable) = launch_built(panel, &bin)?;
   let _bytes = LocalFiles::run(filesystem::copy(built, &executable))?;
   let Ok(mut command) = command_for(executable);
   command
@@ -73,6 +56,30 @@ fn launch(server: &Server, panel: &Panel) -> Result<Detached> {
     );
   let process = Effect::run(let_go(), &mut command)?;
   Ok(process)
+}
+
+fn launch_built(
+  panel: &Panel,
+  bin: &std::path::PathBuf,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+  let Ok(saved) = LocalPlaces.variable("BENCH_PANEL_DIRECTORY");
+  let directory = match saved {
+    Some(directory) => std::path::PathBuf::from(directory),
+    None => {
+      let parent = Path::new(BINARY).parent().ok_or("missing binary folder")?;
+      parent.to_owned()
+    }
+  };
+  Ok(match panel.shown {
+    "console-overview" => (
+      directory.join("console-overview"),
+      bin.join("console-overview"),
+    ),
+    _ => (
+      directory.join("console-control-center"),
+      bin.join("console-control-center"),
+    ),
+  })
 }
 
 fn mapped(server: &mut Server, namespace: &str) -> Result<()> {
@@ -117,22 +124,8 @@ fn dismiss(host: &host::Host, server: &mut Server, panel: &Panel) -> Result<()> 
 }
 
 fn openings(host: &host::Host, server: &mut Server, panel: &Panel) -> Result<()> {
-  mapped(server, panel.edge)?;
-  swipe(host, panel)?;
-  mapped(server, panel.shown)?;
-  let mut client = Client::connect(server)?;
-  let color = super::desktop_shell::capture_pixel(&mut client, [180, 50])?;
-  dismiss(host, server, panel)?;
-  let background = super::desktop_shell::capture_pixel(&mut client, [180, 50])?;
-
-  match Equality::from(color == background) {
-    Equality::Equal => {
-      return Err(Failure::from(
-        "panel sample did not differ from the desktop",
-      ));
-    }
-    Equality::Unequal => {}
-  }
+  let (mut client, color) = openings_for_client(host, server, panel)?;
+  let background = openings_background(&mut client, color)?;
 
   let mut times = Vec::new();
   let mut previews = Vec::new();
@@ -180,6 +173,40 @@ fn openings(host: &host::Host, server: &mut Server, panel: &Panel) -> Result<()>
     [] => Ok(()),
     samples => report("swipe to app preview", samples),
   }
+}
+
+fn openings_for_client(
+  host: &host::Host,
+  server: &mut Server,
+  panel: &Panel,
+) -> Result<(Client, [u8; 4])> {
+  let mut client = openings_client(host, server, panel)?;
+  let color = super::desktop_shell::capture_pixel(&mut client, [180, 50])?;
+  dismiss(host, server, panel)?;
+  Ok((client, color))
+}
+
+fn openings_client(host: &host::Host, server: &mut Server, panel: &Panel) -> Result<Client> {
+  mapped(server, panel.edge)?;
+  swipe(host, panel)?;
+  mapped(server, panel.shown)?;
+  let client = Client::connect(server)?;
+  Ok(client)
+}
+
+fn openings_background(client: &mut Client, color: [u8; 4]) -> Result<[u8; 4]> {
+  let background = super::desktop_shell::capture_pixel(client, [180, 50])?;
+
+  match Equality::from(color == background) {
+    Equality::Equal => {
+      return Err(Failure::from(
+        "panel sample did not differ from the desktop",
+      ));
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(background)
 }
 
 fn watch_drag(host: &host::Host) -> Result<()> {
@@ -303,12 +330,7 @@ fn dragging(host: &host::Host, server: &mut Server) -> Result<()> {
     host.send(Event::TouchFrame)?;
     host.await_pixel(0, APP)?;
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
-    let current = workspace(server)?;
-
-    match Equality::from(current == previous) {
-      Equality::Equal => return Err(Failure::from("drop did not move the window")),
-      Equality::Unequal => previous = current,
-    }
+    dragging_for_attempt(server, &mut previous)?;
 
     releases.push(elapsed);
   }
@@ -317,23 +339,25 @@ fn dragging(host: &host::Host, server: &mut Server) -> Result<()> {
   report("release to moved window", &mut releases)
 }
 
+fn dragging_for_attempt(server: &mut Server, previous: &mut u32) -> Result<()> {
+  let current = workspace(server)?;
+
+  match Equality::from(current == *previous) {
+    Equality::Equal => return Err(Failure::from("drop did not move the window")),
+    Equality::Unequal => *previous = current,
+  }
+
+  Ok(())
+}
+
 #[test]
 #[ignore = "build both resident panel binaries beside the compositor before timing"]
 fn benchmark_overlay_swipes() -> Result<()> {
   for panel in [CONTROLS, OVERVIEW] {
-    let directory = LocalTemporaryDirectories::run(private("overlay"))?;
-    let socket = directory.join("host");
-    let host = host::Host::start(&socket)?;
-    let mut server = super::benchmark_server(directory, Some(&socket))?;
+    let (host, mut server) = launch_overlay_server()?;
     let (_client, _window) = Client::with_window(&server, "test-app")?;
     let mut process = launch(&server, &panel)?;
-    let measured = match openings(&host, &mut server, &panel) {
-      Ok(()) => match panel.shown {
-        "console-overview" => dragging(&host, &mut server),
-        _ => Ok(()),
-      },
-      Err(fault) => Err(fault),
-    };
+    let Ok(measured) = check_panel(&panel, &host, &mut server);
 
     let Ok(()) = stop_child(&mut process);
     let stopped = server.stop();
@@ -344,6 +368,33 @@ fn benchmark_overlay_swipes() -> Result<()> {
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn launch_overlay_server() -> Result<(host::Host, Server)> {
+  let directory = LocalTemporaryDirectories::run(private("overlay"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let server = super::benchmark_server(directory, Some(&socket))?;
+  Ok((host, server))
+}
+
+#[cfg(test)]
+fn check_panel(
+  panel: &Panel,
+  host: &host::Host,
+  server: &mut Server,
+) -> core::result::Result<
+  core::result::Result<(), std::boxed::Box<dyn std::error::Error>>,
+  console_core_never::Never,
+> {
+  Ok(match openings(host, server, panel) {
+    Ok(()) => match panel.shown {
+      "console-overview" => dragging(host, server),
+      _ => Ok(()),
+    },
+    Err(fault) => Err(fault),
+  })
 }
 
 #[test]

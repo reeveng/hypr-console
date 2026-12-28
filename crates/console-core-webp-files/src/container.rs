@@ -78,6 +78,10 @@ pub(crate) fn measured(bytes: &[u8]) -> Result<Size<u32>, WebpError> {
     None => return Err(WebpError::Truncated),
   };
 
+  measured_with_kind(kind, data)
+}
+
+fn measured_with_kind(kind: Option<&[u8; 4]>, data: &[u8]) -> Result<Size<u32>, WebpError> {
   match kind {
     Some(b"VP8L") => lossless::header(data),
     Some(b"VP8 ") => lossy::measured(data),
@@ -166,10 +170,10 @@ pub(crate) fn riff(bytes: &[u8]) -> Result<&[u8], WebpError> {
 pub(crate) fn chunk(body: &[u8], at: u32) -> Result<Chunk<'_>, WebpError> {
   let Ok(start) = index(at);
 
-  let (kind, rest) = match body.get(start..).and_then(<[u8]>::split_first_chunk::<4>) {
-    Some(split) => split,
-    None => return Err(WebpError::Truncated),
-  };
+  let (kind, rest) = body
+    .get(start..)
+    .and_then(<[u8]>::split_first_chunk::<4>)
+    .ok_or(WebpError::Truncated)?;
 
   let (long, rest_3) = match rest.split_first_chunk::<4>() {
     Some((long, rest_2)) => (u32::from_le_bytes(*long), rest_2),
@@ -178,10 +182,7 @@ pub(crate) fn chunk(body: &[u8], at: u32) -> Result<Chunk<'_>, WebpError> {
 
   let Ok(taken) = index(long);
 
-  let data = match rest_3.get(..taken) {
-    Some(data) => data,
-    None => return Err(WebpError::Truncated),
-  };
+  let data = rest_3.get(..taken).ok_or(WebpError::Truncated)?;
 
   let next = at
     .within_limits_add(AROUND)
@@ -211,10 +212,16 @@ fn extended<'a>(body: &'a [u8], from: (u32, Size<u32>)) -> Result<Image<'a>, Web
     Err(Endless) => return Err(WebpError::Corrupt),
   };
 
-  match CanvasPlacement::from(
-    image.place.x.within_limits_add(image.size.width) <= canvas.width
-      && image.place.y.within_limits_add(image.size.height) <= canvas.height,
+  let within_limits_add_canvas_placement = match CanvasPlacement::from(
+    image.place.x.within_limits_add(image.size.width) <= canvas.width,
   ) {
+    CanvasPlacement::Inside => {
+      CanvasPlacement::from(image.place.y.within_limits_add(image.size.height) <= canvas.height)
+    }
+    CanvasPlacement::ExceedsBounds => CanvasPlacement::ExceedsBounds,
+  };
+
+  match within_limits_add_canvas_placement {
     CanvasPlacement::Inside => Ok(image),
     CanvasPlacement::ExceedsBounds => Err(WebpError::Corrupt),
   }
@@ -267,10 +274,7 @@ fn pictured<'a>(
 }
 
 pub(crate) fn frame(data: &[u8]) -> Result<Image<'_>, WebpError> {
-  let (header, inner) = match data.split_first_chunk::<16>() {
-    Some(split) => split,
-    None => return Err(WebpError::Truncated),
-  };
+  let (header, inner) = data.split_first_chunk::<16>().ok_or(WebpError::Truncated)?;
 
   let [x0, x1, x2, y0, y1, y2, w0, w1, w2, h0, h1, h2, ..] = *header;
   let Ok(x) = console_core_bytes::endian::u24_le([x0, x1, x2]);
@@ -325,6 +329,12 @@ pub(crate) fn frame(data: &[u8]) -> Result<Image<'_>, WebpError> {
     })
   });
 
+  frame_with_walked(walked)
+}
+
+fn frame_with_walked(
+  walked: Result<Result<Image<'_>, WebpError>, Endless>,
+) -> Result<Image<'_>, WebpError> {
   match walked {
     Ok(image) => image,
     Err(Endless) => Err(WebpError::Corrupt),

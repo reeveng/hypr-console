@@ -60,7 +60,22 @@ impl<'a> FontReadWithArgs<'a> for InstanceRecord<'a> {
 
     let post_script_name_slot =
       crate::Presence::from(instance_size >= common_byte_len.wrapping_add(u16::RAW_BYTE_LEN));
-    let post_script_name_id = match post_script_name_slot {
+    let post_script_name_id = Self::read_post_script_name_id(&mut cursor, post_script_name_slot)?;
+    Ok(InstanceRecord {
+      subfamily_name_id,
+      flags,
+      coordinates,
+      post_script_name_id,
+    })
+  }
+}
+
+impl<'a> InstanceRecord<'a> {
+  fn read_post_script_name_id(
+    cursor: &mut crate::font_data::Cursor<'_>,
+    post_script_name_slot: console_core_integer_sets::Presence,
+  ) -> Result<Option<NameId>, ReadError> {
+    Ok(match post_script_name_slot {
       crate::Presence::Present => {
         let id: NameId = cursor.read()?;
         let Ok(raw_id) = id.to_u16();
@@ -68,12 +83,6 @@ impl<'a> FontReadWithArgs<'a> for InstanceRecord<'a> {
         (raw_id != 0xFFFF).then_some(id)
       }
       crate::Presence::Absent => None,
-    };
-    Ok(InstanceRecord {
-      subfamily_name_id,
-      flags,
-      coordinates,
-      post_script_name_id,
     })
   }
 }

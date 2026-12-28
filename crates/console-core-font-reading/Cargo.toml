@@ -25,6 +25,7 @@ spec_next = []
 std = ["console-core-integer-sets/std"]
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true

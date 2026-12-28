@@ -1,10 +1,10 @@
 //! Both document image filters reach the shared MQ engine through a rendered PDF.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsMultiply;
 use console_application_books::library::FileName;
 use console_application_books::portable_document::{Scale, opened};
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 

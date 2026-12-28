@@ -39,7 +39,7 @@ impl<Key: PartialEq> CachedFrame<Key> {
       let Ok(scale) = surface.scale();
       let Ok(device) = scale.device(logical);
       let matching = cache.as_ref().reject(|saved| {
-        saved.logical != logical || saved.key != key || saved.pixels.size() != Ok(device)
+        (&saved.logical, &saved.key, saved.pixels.size()) != (&logical, &key, Ok(device))
       });
       let saved = match matching {
         Some(saved) => saved,

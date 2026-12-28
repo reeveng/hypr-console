@@ -70,9 +70,9 @@ pub fn update(register: u32, bytes: &[u8]) -> Result<u32, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use alloc::vec::Vec;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   const POLYNOMIAL: u32 = 0xEDB8_8320;
 

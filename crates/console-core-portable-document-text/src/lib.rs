@@ -13,9 +13,9 @@
 //! The interpreter still owns document loading and rendering faults. Missing pages produce no
 //! text. Callers that isolate interpreter panics can keep doing so around extraction.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -552,15 +552,15 @@ impl TextDevice {
     let em = Rect::new(0.0, -200.0, advance.0, 800.0);
     let bounds = (view * em.to_path(0.1)).bounding_box();
 
-    match GlyphBounds::from(
-      [bounds.x0, bounds.y0, bounds.x1, bounds.y1]
-        .into_iter()
-        .all(f64::is_finite)
-        && bounds.width() <= 10_000.0
-        && bounds.height() <= 10_000.0,
+    let coordinates = [bounds.x0, bounds.y0, bounds.x1, bounds.y1];
+    let dimensions = [bounds.width(), bounds.height()];
+
+    match (
+      GlyphBounds::from(coordinates.into_iter().all(f64::is_finite)),
+      GlyphBounds::from(dimensions.into_iter().all(|length| length <= 10_000.0)),
     ) {
-      GlyphBounds::Plausible => {}
-      GlyphBounds::Invalid => return Ok(()),
+      (GlyphBounds::Plausible, GlyphBounds::Plausible) => {}
+      _ => return Ok(()),
     }
 
     let [right, down, left, up] = &mut self.glyphs;
@@ -591,7 +591,10 @@ fn advance(glyph: &Glyph<'_>) -> Result<FontAdvance, Never> {
     Glyph::Type3(type3) => {
       let Ok(width) = type3.advance_width();
 
-      match width.reject(|width_4| !width_4.is_finite() || !(*width_4 > 0.0)) {
+      match width
+        .reject(|value| !value.is_finite())
+        .reject(|value| !(*value > 0.0))
+      {
         Some(width_5) => f64::from(width_5),
         None => 600.0,
       }
@@ -874,9 +877,13 @@ fn without_copies(glyphs: Vec<TextGlyph>) -> Result<Vec<ReadingGlyph>, Never> {
     let next = Some(glyph).reject(|candidate| {
       previous.iter().rev().flatten().any(|older: &&TextGlyph| {
         let [px, py, ..] = older.rect;
-        older.text == candidate.text
-          && (px - x).abs() < height.0 * 0.2
-          && (py - y).abs() < height.0 * 0.2
+
+        match older.text.cmp(&candidate.text) {
+          std::cmp::Ordering::Equal => [px - x, py - y]
+            .into_iter()
+            .all(|distance| distance.abs() < height.0 * 0.2),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => false,
+        }
       })
     });
 
@@ -952,9 +959,13 @@ impl Segment {
     let gap = left - previous_right;
 
     Ok(SegmentRelation::from(
-      (center.0 - previous_center.0).abs() < width * 0.5
-        && gap < width * 3.0
-        && left > previous_left - width * 2.0,
+      [
+        (center.0 - previous_center.0).abs() < width * 0.5,
+        gap < width * 3.0,
+        left > previous_left - width * 2.0,
+      ]
+      .into_iter()
+      .all(core::convert::identity),
     ))
   }
 
@@ -967,9 +978,13 @@ impl Segment {
     let other_center = (other_top + other_bottom) / 2.0;
 
     Ok(SegmentRelation::from(
-      (center - other_center).abs() < height * 0.3
-        && (self.height.0 / other.height.0 - 1.0).abs() < 0.35
-        && gap < height * 1.2,
+      [
+        (center - other_center).abs() < height * 0.3,
+        (self.height.0 / other.height.0 - 1.0).abs() < 0.35,
+        gap < height * 1.2,
+      ]
+      .into_iter()
+      .all(core::convert::identity),
     ))
   }
 
@@ -1055,10 +1070,14 @@ impl Block {
     let narrowest = (seg_right - seg_left).min(right - left).max(1.0);
 
     Ok(SegmentRelation::from(
-      vertical_gap > -last.height.0 * 0.5
-        && vertical_gap < last.height.0.max(segment.height.0) * 1.1
-        && overlap > narrowest * 0.3
-        && (last.height.0 / segment.height.0 - 1.0).abs() < 0.6,
+      [
+        vertical_gap > -last.height.0 * 0.5,
+        vertical_gap < last.height.0.max(segment.height.0) * 1.1,
+        overlap > narrowest * 0.3,
+        (last.height.0 / segment.height.0 - 1.0).abs() < 0.6,
+      ]
+      .into_iter()
+      .all(core::convert::identity),
     ))
   }
 }
@@ -1145,8 +1164,8 @@ fn next_block(blocks: &VecDeque<Block>) -> Result<Option<u32>, Never> {
       let [_, candidate_top, candidate_right, candidate_bottom] = candidate.bounds;
       let overlap = candidate_bottom.min(bottom) - candidate_top.max(top_2);
 
-      !(candidate_right <= left + 1.0)
-        || !(overlap > 0.5 * (candidate_bottom - candidate_top).min(bottom - top_2))
+      let minimum_overlap = 0.5 * (candidate_bottom - candidate_top).min(bottom - top_2);
+      (candidate_right <= left + 1.0, overlap > minimum_overlap) != (true, true)
     })
     .min_by(|(candidate, _), (other, _)| {
       let [candidate_left, ..] = candidate.bounds;
@@ -1293,24 +1312,43 @@ fn spacing_between(
   height: Points,
 ) -> Result<GlyphSpacing, Never> {
   let Ok(gap) = gap_between(left, right);
-  let east_asian = |text: &str| {
-    text
-      .chars()
-      .any(|ch| matches!(script_spacing(ch), Ok(ScriptSpacing::EastAsian)))
+
+  match GlyphSpacing::from(gap.0 > threshold.0) {
+    GlyphSpacing::Adjacent => return Ok(GlyphSpacing::Adjacent),
+    GlyphSpacing::WordBreak => {}
+  }
+
+  let texts = [left.text.as_str(), right.text.as_str()];
+
+  match (left.text.trim(), right.text.trim()) {
+    ("", _) | (_, "") => return Ok(GlyphSpacing::Adjacent),
+    _ => {}
+  }
+
+  let close_pair = gap.0 < height.0 * 0.5;
+  let close_cluster = gap.0 < height.0 * 0.6;
+  let east_asian_pair = match (close_pair, close_cluster) {
+    (false, false) => return Ok(GlyphSpacing::WordBreak),
+    (false, true) => false,
+    (true, _) => texts.iter().all(|text| {
+      text
+        .chars()
+        .any(|ch| matches!(script_spacing(ch), Ok(ScriptSpacing::EastAsian)))
+    }),
   };
-  let combining = |text: &str| {
+
+  match (east_asian_pair, close_cluster) {
+    (true, _) => return Ok(GlyphSpacing::Adjacent),
+    (false, false) => return Ok(GlyphSpacing::WordBreak),
+    (false, true) => {}
+  }
+
+  let clustered = texts.iter().any(|text| {
     text
       .chars()
       .any(|ch| matches!(script_spacing(ch), Ok(ScriptSpacing::Clustered)))
-  };
-
-  Ok(GlyphSpacing::from(
-    gap.0 > threshold.0
-      && !(east_asian(&left.text) && east_asian(&right.text) && gap.0 < height.0 * 0.5)
-      && !((combining(&left.text) || combining(&right.text)) && gap.0 < height.0 * 0.6)
-      && !left.text.trim().is_empty()
-      && !right.text.trim().is_empty(),
-  ))
+  });
+  Ok(GlyphSpacing::from(!clustered))
 }
 
 enum Whitespace {
@@ -1329,8 +1367,8 @@ impl ::core::convert::From<bool> for Whitespace {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_number_conversion::fixed_index;
   use std::fmt::Write;
 
@@ -1498,6 +1536,23 @@ mod tests {
       text: text.to_owned(),
       rect: [left, top, right, top + 10.0],
     })
+  }
+
+  #[test]
+  fn script_spacing_keeps_the_exact_gap_boundaries() {
+    for (first, second, gap, expected) in [
+      ("字", "文", 4.9, GlyphSpacing::Adjacent),
+      ("字", "文", 5.0, GlyphSpacing::WordBreak),
+      ("a", "\u{301}", 5.9, GlyphSpacing::Adjacent),
+      ("\u{301}", "b", 6.0, GlyphSpacing::WordBreak),
+      ("a", " ", 7.0, GlyphSpacing::Adjacent),
+      ("a", "b", 1.0, GlyphSpacing::Adjacent),
+    ] {
+      let Ok(left) = glyph(first, [-1.0, 0.0, 0.0]);
+      let Ok(right) = glyph(second, [gap, 0.0, gap + 1.0]);
+      let Ok(spacing) = spacing_between(&left, &right, Points(1.0), Points(10.0));
+      assert_eq!(spacing, expected);
+    }
   }
 
   #[test]

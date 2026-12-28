@@ -54,11 +54,7 @@ pub fn rank(icon: Icon<'_>) -> Result<Option<Score>, Never> {
     size,
     suffix,
   } = icon;
-  let Ok(behind_every_theme_we_know) = fitted::<_, u32>(THEMES.len());
-  let theme_2 = match (0..).zip(THEMES).find(|(_, known)| *known == theme) {
-    Some((at, _)) => at,
-    None => behind_every_theme_we_know,
-  };
+  let Ok(theme_2) = rank_theme(theme);
 
   let said = digits(size)?;
 
@@ -68,6 +64,18 @@ pub fn rank(icon: Icon<'_>) -> Result<Option<Score>, Never> {
     (_, None) => return Ok(None),
   };
 
+  rank_with_pixels(suffix, theme_2, pixels)
+}
+
+fn rank_theme(theme: &str) -> Result<u32, Never> {
+  let Ok(behind_every_theme_we_know) = fitted::<_, u32>(THEMES.len());
+  Ok(match (0..).zip(THEMES).find(|(_, known)| *known == theme) {
+    Some((at, _)) => at,
+    None => behind_every_theme_we_know,
+  })
+}
+
+fn rank_with_pixels(suffix: &str, theme_2: u32, pixels: i64) -> Result<Option<Score>, Never> {
   match pixels.cmp(&SMALLEST) {
     std::cmp::Ordering::Less => return Ok(None),
     std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
@@ -78,7 +86,9 @@ pub fn rank(icon: Icon<'_>) -> Result<Option<Score>, Never> {
   Ok(Some((
     theme_2,
     drawn,
-    pixels.within_limits_subtract(WANTED).within_limits_absolute_value(),
+    pixels
+      .within_limits_subtract(WANTED)
+      .within_limits_absolute_value(),
   )))
 }
 
@@ -156,25 +166,19 @@ fn index_entry(root: &Path, path: &Path) -> Result<Option<(String, Best)>, Never
     Some(_) | None => return Ok(None),
   };
 
-  let size = said_size(&parts)?;
+  let Ok(size) = said_size(&parts);
 
-  let score = rank(Icon {
+  let Ok(score) = rank(Icon {
     theme: &theme,
     size: &size,
     suffix,
-  })?;
+  });
 
-  let score_3 = match score {
-    Some(score_2) => score_2,
-    None => return Ok(None),
-  };
+  Ok(score.and_then(|score_3| {
+    let stem = path.file_stem().and_then(OsStr::to_str)?;
 
-  let stem = match path.file_stem().and_then(OsStr::to_str) {
-    Some(stem) => stem,
-    None => return Ok(None),
-  };
-
-  Ok(Some((stem.to_owned(), (score_3, written.to_owned()))))
+    Some((stem.to_owned(), (score_3, written.to_owned())))
+  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -193,25 +197,7 @@ fn build_with(
   for root in roots {
     let under = under(root, desktop_files)?;
 
-    let found = under.into_iter().flat_map(|path| {
-      let Ok(indexed) = index_entry(root, &path);
-
-      indexed
-    });
-
-    for (stem, (score, at)) in found {
-      match best.entry(stem) {
-        Entry::Vacant(slot) => {
-          slot.insert((score, at));
-        }
-        Entry::Occupied(mut slot) => match score.cmp(&slot.get().0) {
-          std::cmp::Ordering::Less => {
-            slot.insert((score, at));
-          }
-          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
-        },
-      }
-    }
+    let Ok(()) = build_root(&mut best, root, &under);
   }
 
   Ok(
@@ -220,6 +206,34 @@ fn build_with(
       .map(|(name, (_, path))| (name, path))
       .collect(),
   )
+}
+
+fn build_root(
+  best: &mut BTreeMap<String, ((u32, u8, i64), String)>,
+  root: &PathBuf,
+  under: &[PathBuf],
+) -> Result<(), Never> {
+  let found = under.into_iter().flat_map(|path| {
+    let Ok(indexed) = index_entry(root, &path);
+
+    indexed
+  });
+
+  for (stem, (score, at)) in found {
+    match best.entry(stem) {
+      Entry::Vacant(slot) => {
+        slot.insert((score, at));
+      }
+      Entry::Occupied(mut slot) => match score.cmp(&slot.get().0) {
+        std::cmp::Ordering::Less => {
+          slot.insert((score, at));
+        }
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
+      },
+    }
+  }
+
+  Ok(())
 }
 
 fn under(root: &Path, desktop_files: &mut impl DesktopFiles) -> Result<Vec<PathBuf>, Never> {
@@ -245,7 +259,13 @@ pub fn steam_appid(name: &str) -> Result<Option<&str>, Never> {
     None => return Ok(None),
   };
 
-  Ok((!rest.is_empty() && rest.chars().all(|letter| letter.is_ascii_digit())).then_some(rest))
+  Ok(
+    rest
+      .as_bytes()
+      .first()
+      .is_some_and(|_| rest.chars().all(|letter| letter.is_ascii_digit()))
+      .then_some(rest),
+  )
 }
 
 pub(crate) struct SteamAppId<'a>(&'a str);
@@ -327,6 +347,11 @@ mod tests {
       size: "64",
       suffix: "png",
     })?;
+    check_sixty_four(sixty_four)
+  }
+
+  #[cfg(test)]
+  fn check_sixty_four(sixty_four: (u32, u8, i64)) -> Result<(), Box<dyn Error>> {
     let one_twenty_eight = ranked(Icon {
       theme: "hicolor",
       size: "128",

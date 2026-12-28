@@ -16,8 +16,10 @@
 //! strip under the bar all over again, painting to a mark the number never
 //! meant.
 
-use console_core_arithmetic::{Percent, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use std::collections::BTreeMap;
+use console_core_arithmetic::{
+  Percent, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
+};
+use std::collections::VecDeque;
 
 use console_core_color::Oklch;
 use console_core_fonts::{EM, TextStyle};
@@ -27,9 +29,9 @@ use console_core_number_conversion::{fitted, index};
 use console_core_shapes::{Edge, Panel, Round, Shape, Text};
 use console_draw_painting::{Lines, Run, at_most};
 
+use crate::serving::{Action, Choice, Target};
 pub use console_notifications_client::placement::{IN, PAD, WHO, WIDE};
 use console_notifications_client::reading::Urgency;
-use crate::serving::{Action, Choice, Target};
 
 pub use console_core_color::palette::{PaletteError, SPENDS, Wearing};
 
@@ -112,7 +114,8 @@ pub struct Banner<'a> {
 
 struct Group<'a> {
   application: Option<&'a str>,
-  active: Vec<&'a crate::serving::ActiveNotification>,
+  active: VecDeque<&'a crate::serving::ActiveNotification>,
+  count: u32,
 }
 
 enum Expansion {
@@ -133,7 +136,8 @@ pub fn application(active: &crate::serving::ActiveNotification) -> Result<Option
   let name = active.notification.application.trim();
 
   Ok(match (active.history, name) {
-    (console_notifications_client::delivery::History::Retain, "") | (console_notifications_client::delivery::History::Transient, _) => None,
+    (console_notifications_client::delivery::History::Retain, "")
+    | (console_notifications_client::delivery::History::Transient, _) => None,
     (console_notifications_client::delivery::History::Retain, application) => Some(application),
   })
 }
@@ -143,70 +147,24 @@ pub fn banners<'a>(
   expanded: Option<&'a str>,
   offset: u32,
 ) -> Result<Vec<Banner<'a>>, Never> {
-  let Ok(groups) = group_notices(active);
-
-  lay_out(&groups, Placement { expanded, offset })
+  banners_from(active.iter().copied(), expanded, offset)
 }
 
-fn group_notices<'a>(
-  active: &[&'a crate::serving::ActiveNotification],
-) -> Result<Vec<Group<'a>>, Never> {
-  let mut positions = BTreeMap::<&'a str, u32>::new();
-  let mut groups: Vec<Group<'a>> = Vec::new();
+#[doc = "Only the first MOST groups can be shown. Count their older notices"]
+#[doc = "without collecting unrelated groups or retaining a whole expanded stack."]
+pub fn banners_from<'a>(
+  active: impl Iterator<Item = &'a crate::serving::ActiveNotification>,
+  expanded: Option<&str>,
+  offset: u32,
+) -> Result<Vec<Banner<'a>>, Never> {
+  let placement = Placement { expanded, offset };
+  let mut groups = Vec::new();
 
   for notice in active {
-    let Ok(()) = place_notice(notice, &mut positions, &mut groups);
+    let Ok(()) = place_notice(notice, &placement, &mut groups);
   }
 
-  Ok(groups)
-}
-
-fn place_notice<'a>(
-  notice: &'a crate::serving::ActiveNotification,
-  positions: &mut BTreeMap<&'a str, u32>,
-  groups: &mut Vec<Group<'a>>,
-) -> Result<(), Never> {
-  let Ok(name) = application(notice);
-  let found = name.and_then(|app| positions.get(app).copied());
-  let group = match found {
-    Some(at) => {
-      let Ok(position) = index(at);
-
-      groups.get_mut(position)
-    }
-    None => None,
-  };
-
-  match group {
-    Some(existing) => {
-      existing.active.push(notice);
-
-      Ok(())
-    }
-    None => start_group(name, notice, positions, groups),
-  }
-}
-
-fn start_group<'a>(
-  name: Option<&'a str>,
-  notice: &'a crate::serving::ActiveNotification,
-  positions: &mut BTreeMap<&'a str, u32>,
-  groups: &mut Vec<Group<'a>>,
-) -> Result<(), Never> {
-  match name {
-    Some(app) => {
-      let Ok(position) = fitted::<_, u32>(groups.len());
-      let _old = positions.insert(app, position);
-    }
-    None => {}
-  }
-
-  groups.push(Group {
-    application: name,
-    active: vec![notice],
-  });
-
-  Ok(())
+  lay_out(&groups, placement)
 }
 
 struct Placement<'a> {
@@ -214,7 +172,71 @@ struct Placement<'a> {
   offset: u32,
 }
 
-fn lay_out<'a>(groups: &[Group<'a>], placement: Placement<'a>) -> Result<Vec<Banner<'a>>, Never> {
+fn place_notice<'a>(
+  notice: &'a crate::serving::ActiveNotification,
+  placement: &Placement<'_>,
+  groups: &mut Vec<Group<'a>>,
+) -> Result<(), Never> {
+  let Ok(name) = application(notice);
+  let group = match name {
+    Some(app) => groups
+      .iter_mut()
+      .find(|group| group.application == Some(app)),
+    None => None,
+  };
+  let Ok(limit) = index(MOST);
+
+  match group {
+    Some(existing) => existing.add(notice, placement),
+    None => {
+      match groups.len().cmp(&limit) {
+        std::cmp::Ordering::Less => groups.push(Group {
+          application: name,
+          count: 1,
+          active: VecDeque::from([notice]),
+        }),
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
+      }
+
+      Ok(())
+    }
+  }
+}
+
+impl<'a> Group<'a> {
+  #[doc = "Keep a sliding window until the requested page is full. A stale"]
+  #[doc = "offset naturally clamps to the last complete page."]
+  fn add(
+    &mut self,
+    notice: &'a crate::serving::ActiveNotification,
+    placement: &Placement<'_>,
+  ) -> Result<(), Never> {
+    self.count = self.count.within_limits_add(1);
+
+    match (
+      self.application == placement.expanded,
+      self.count <= placement.offset.within_limits_add(MOST),
+    ) {
+      (false, _) | (true, false) => {}
+      (true, true) => {
+        let Ok(maximum) = index(MOST);
+
+        match self.active.len().cmp(&maximum) {
+          std::cmp::Ordering::Less => {}
+          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
+            let _older = self.active.pop_front();
+          }
+        }
+
+        self.active.push_back(notice);
+      }
+    }
+
+    Ok(())
+  }
+}
+
+fn lay_out<'a>(groups: &[Group<'a>], placement: Placement<'_>) -> Result<Vec<Banner<'a>>, Never> {
   let Ok(maximum) = index(MOST);
   let mut banners = Vec::new();
   let mut room = MOST;
@@ -235,35 +257,30 @@ fn lay_out<'a>(groups: &[Group<'a>], placement: Placement<'a>) -> Result<Vec<Ban
 
 fn place_group<'a>(
   group: &Group<'a>,
-  placement: &Placement<'a>,
+  placement: &Placement<'_>,
   banners: &mut Vec<Banner<'a>>,
   room: &mut u32,
 ) -> Result<(), Never> {
   let Ok(placed) = fitted::<_, u32>(banners.len());
-  let Ok(count) = fitted::<_, u32>(group.active.len());
+  let count = group.count;
 
-  match Expansion::from(placement.expanded.is_some() && group.application == placement.expanded) {
+  match Expansion::from(
+    placement
+      .expanded
+      .is_some_and(|app| group.application == Some(app)),
+  ) {
     Expansion::Expanded => {
       *room = (*room).max(placed.within_limits_add(count.min(MOST)));
-      let Ok(first) = index(placement.offset.min(count.within_limits_subtract(MOST)));
-      let Ok(maximum) = index(MOST);
 
-      banners.extend(
-        group
-          .active
-          .iter()
-          .skip(first)
-          .take(maximum)
-          .map(|notice| Banner {
-            active: notice,
-            behind: 0,
-          }),
-      );
+      banners.extend(group.active.iter().map(|notice| Banner {
+        active: notice,
+        behind: 0,
+      }));
 
       Ok(())
     }
     Expansion::Collapsed => {
-      banners.extend(group.active.first().map(|notice| Banner {
+      banners.extend(group.active.front().map(|notice| Banner {
         active: notice,
         behind: count.within_limits_subtract(1),
       }));
@@ -660,8 +677,8 @@ fn twice(many: i32) -> Result<u32, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use std::collections::BTreeMap;
 
   #[test]
@@ -676,7 +693,11 @@ mod tests {
     let Ok(half) = filled(50);
 
     assert!(
-      (half.within_limits_multiply(2).within_limits_subtract(across)).abs() <= 1,
+      (half
+        .within_limits_multiply(2)
+        .within_limits_subtract(across))
+      .abs()
+        <= 1,
       "{half} of {across}"
     );
   }
@@ -772,7 +793,10 @@ mod tests {
     let Ok(gap) = gap();
     let Ok(deep) = deep();
 
-    assert_eq!(with.within_limits_subtract(without), gap.within_limits_add(deep));
+    assert_eq!(
+      with.within_limits_subtract(without),
+      gap.within_limits_add(deep)
+    );
   }
 
   #[test]
@@ -966,7 +990,10 @@ mod tests {
 
     let Ok(gap) = gap();
 
-    assert_eq!(stack.room.height, one.within_limits_multiply(2).within_limits_add(gap));
+    assert_eq!(
+      stack.room.height,
+      one.within_limits_multiply(2).within_limits_add(gap)
+    );
     assert_eq!(stack.room.width, width);
 
     Ok(())
@@ -975,9 +1002,9 @@ mod tests {
 
 #[cfg(test)]
 mod the_stack {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::tests::{MEASURED, SAYING, wearing};
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn the_last_card_ends_exactly_where_the_stack_does() -> Result<(), PaletteError> {
@@ -1019,9 +1046,9 @@ mod the_stack {
 
   #[test]
   fn one_application_stacks_and_expands_its_newest_notices() {
+    use crate::serving::{Holding, Request};
     use console_notifications_client::delivery::History;
     use console_notifications_client::saying::Expiry;
-    use crate::serving::{Holding, Request};
 
     let mut holding = Holding::default();
 

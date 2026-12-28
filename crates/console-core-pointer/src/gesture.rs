@@ -12,8 +12,8 @@
 //! Releasing at or after the deadline reports a hold that has yet to be
 //! reported.
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 
 use super::PointerEvent;
@@ -222,28 +222,16 @@ impl PressRecognizer {
         None
       }
       PointerEvent::Moved { at } => {
-        match self.contact.as_mut() {
-          Some(contact) => {
-            let Ok(()) = contact.moved(at, self.thresholds.tap_radius);
-          }
-          None => {}
-        }
+        let Ok(()) = self.observe_for_moved(at);
 
         None
       }
       PointerEvent::Up => {
         let Ok(hold) = self.poll(now);
 
-        match (self.contact.take(), hold) {
-          (Some(contact), None) => Some(match contact.press {
-            Press::Pending { .. } => Gesture::Tap { at: contact.from },
-            Press::Moved | Press::Prolonged => Gesture::Released {
-              from: contact.from,
-              at: contact.at,
-            },
-          }),
-          (_, Some(gesture)) => Some(gesture),
-          (None, None) => None,
+        {
+          let Ok(selected) = self.observe_for_up(hold);
+          selected
         }
       }
       PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
@@ -252,12 +240,37 @@ impl PressRecognizer {
       PointerEvent::Scrolled { .. } => None,
     })
   }
+
+  fn observe_for_up(&mut self, hold: Option<Gesture>) -> Result<Option<Gesture>, Never> {
+    Ok(match (self.contact.take(), hold) {
+      (Some(contact), None) => Some(match contact.press {
+        Press::Pending { .. } => Gesture::Tap { at: contact.from },
+        Press::Moved | Press::Prolonged => Gesture::Released {
+          from: contact.from,
+          at: contact.at,
+        },
+      }),
+      (_, Some(gesture)) => Some(gesture),
+      (None, None) => None,
+    })
+  }
+
+  fn observe_for_moved(&mut self, at: (f64, f64)) -> Result<(), Never> {
+    match self.contact.as_mut() {
+      Some(contact) => {
+        let Ok(()) = contact.moved(at, self.thresholds.tap_radius);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use super::*;
+  use console_core_time::DurationArithmetic;
 
   const HOLD: Duration = Duration::from_millis(500);
   const THRESHOLDS: PressThresholds = PressThresholds {

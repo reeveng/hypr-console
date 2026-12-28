@@ -5,11 +5,11 @@
 //! here is one `for` over the children with a `match` on the id. What a child
 //! must carry is said at the end, by the `Missing` it is answered with.
 
-use console_core_iteration::reject::*;
 use console_core_audio_decoding_interfaces::meta::{
   MetadataBuilder, MetadataRevision, Tag, Value,
 };
 use console_core_extensible_binary_meta_language::{Children, float, string, uint};
+use console_core_iteration::reject::*;
 use console_core_matroska_blocks::elements::{
   MissingSeekField, SeekEntry, audio_track_fields, cue_track_position, seek_entries,
 };
@@ -169,6 +169,13 @@ pub(crate) fn read_info(data: &[u8]) -> Result<InfoElement, Never> {
     }
   }
 
+  read_duration(timestamp_scale, duration)
+}
+
+fn read_duration(
+  timestamp_scale: Option<u64>,
+  duration: Option<f64>,
+) -> Result<InfoElement, Never> {
   Ok(InfoElement {
     timestamp_scale: match timestamp_scale {
       Some(scale) => scale,
@@ -220,6 +227,13 @@ fn read_cue_point(data: &[u8]) -> Result<CuePointElement, DecodeError> {
     }
   }
 
+  read_cluster_position(time, cluster_position)
+}
+
+fn read_cluster_position(
+  time: Option<u64>,
+  cluster_position: Option<u64>,
+) -> Result<CuePointElement, DecodeError> {
   let time_2 = time.ok_or(DecodeError::Absent(MissingElement::CueTime))?;
   let cluster_position_2 =
     cluster_position.ok_or(DecodeError::Absent(MissingElement::CuePositions))?;
@@ -285,6 +299,15 @@ pub(crate) fn read_tags(data: &[u8]) -> Result<MetadataRevision, DecodeError> {
 
 fn read_simple_tag(data: &[u8]) -> Result<(String, Value), DecodeError> {
   let mut name = None;
+  let Ok(value) = read_child(data, &mut name);
+
+  let name_2 = name.ok_or(DecodeError::Absent(MissingElement::TagName))?;
+  let value_2 = value.ok_or(DecodeError::Absent(MissingElement::TagValue))?;
+
+  Ok((name_2, value_2))
+}
+
+fn read_child(data: &[u8], name: &mut Option<String>) -> Result<Option<Value>, Never> {
   let mut value = None;
 
   for child in Children::from(data) {
@@ -292,7 +315,7 @@ fn read_simple_tag(data: &[u8]) -> Result<(String, Value), DecodeError> {
       identifiers::TAG_NAME => {
         let Ok(read) = string(child.data);
 
-        name = Some(read);
+        *name = Some(read);
       }
       identifiers::TAG_STRING => {
         let Ok(read) = string(child.data);
@@ -304,8 +327,5 @@ fn read_simple_tag(data: &[u8]) -> Result<(String, Value), DecodeError> {
     }
   }
 
-  let name_2 = name.ok_or(DecodeError::Absent(MissingElement::TagName))?;
-  let value_2 = value.ok_or(DecodeError::Absent(MissingElement::TagValue))?;
-
-  Ok((name_2, value_2))
+  Ok(value)
 }

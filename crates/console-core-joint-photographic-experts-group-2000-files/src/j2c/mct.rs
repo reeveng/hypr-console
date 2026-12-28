@@ -18,6 +18,15 @@ pub(crate) fn apply_inverse(
     (_, crate::ValidationMode::Strict) => return Err(crate::DecodeError::Color(ColorError::Mct)),
   };
 
+  apply_wavelet_transform(component_infos, s0, s1, s2)
+}
+
+fn apply_wavelet_transform(
+  component_infos: &[super::codestream::ComponentInfo],
+  s0: &mut ComponentData,
+  s1: &mut ComponentData,
+  s2: &mut ComponentData,
+) -> Result<()> {
   let (info0, info1, info2) = match component_infos {
     [i0, i1, i2, ..] => (i0, i1, i2),
     _ => return Err(crate::DecodeError::Color(ColorError::Mct)),
@@ -26,12 +35,19 @@ pub(crate) fn apply_inverse(
   let Ok(transform1) = info1.wavelet_transform();
   let Ok(transform2) = info2.wavelet_transform();
 
-  (wavelet == transform1
-    && transform1 == transform2
-    && s0.container.len() == s1.container.len()
-    && s1.container.len() == s2.container.len())
-  .then_some(())
-  .ok_or(crate::DecodeError::Color(ColorError::Mct))?;
+  ((
+    &wavelet,
+    &transform1,
+    &s0.container.len(),
+    &s1.container.len(),
+  ) == (
+    &transform1,
+    &transform2,
+    &s1.container.len(),
+    &s2.container.len(),
+  ))
+    .then_some(())
+    .ok_or(crate::DecodeError::Color(ColorError::Mct))?;
 
   let Ok(first) = s0.container.samples_mut();
   let Ok(second) = s1.container.samples_mut();

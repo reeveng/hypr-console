@@ -23,9 +23,9 @@ const WATCH_SESSION: &str = CLIPBOARD_WATCH.spelling;
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
 
-  let flag = match asked.as_slice() {
-    [single] => Some(single.as_str()),
-    [] | [_, _, ..] => None,
+  let flag = {
+    let Ok(selected_asked) = main_asked(&asked);
+    selected_asked
   };
 
   match flag {
@@ -64,8 +64,15 @@ fn main() -> ExitCode {
   }
 }
 
+fn main_asked(asked: &Vec<String>) -> Result<Option<&str>, console_core_never::Never> {
+  Ok(match asked.as_slice() {
+    [single] => Some(single.as_str()),
+    [] | [_, _, ..] => None,
+  })
+}
+
 #[must_use = "this effect does nothing until it is run"]
-fn watch_session<Random: Randomness>(
+fn watch_session<Random: Randomness<Error = io::Error>>(
   clock: &impl MonotonicClock<Instant = Instant>,
 ) -> impl Effect<(), Box<dyn std::error::Error>, (Random, LocalClipboard)> {
   move |(randomness, services): &mut (Random, LocalClipboard)| {
@@ -76,7 +83,7 @@ fn watch_session<Random: Randomness>(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-fn session_seed<Dependency: Randomness>() -> impl Effect<u64, io::Error, Dependency> {
+fn session_seed<Dependency: Randomness<Error = io::Error>>() -> impl Effect<u64, io::Error, Dependency> {
   |randomness: &mut Dependency| {
     let mut seed = [0; size_of::<u64>()];
     randomness.fill(&mut seed)?;

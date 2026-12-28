@@ -116,11 +116,12 @@ fn cycle_profile() -> io::Result<()> {
   let Ok(name) = profile.written();
   let _reply = LocalPrograms::run(called(Program::Powerprofilesctl, &["set", name]))?;
   let Ok(label) = profile.label();
-  let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-    console_notifications_client::Application("Power"),
-    &label,
-    None,
-  ));
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+      console_notifications_client::Application("Power"),
+      &label,
+      None,
+    ));
 
   Ok(())
 }

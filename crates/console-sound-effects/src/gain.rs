@@ -2,12 +2,12 @@
 //! The playback graphs install their processors under a separate filename
 //! so PipeWire Pulse can refresh its gain meter independently.
 
-use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Reader, Writer};
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -197,13 +197,7 @@ impl Display {
     let mut fresh = BTreeMap::new();
 
     for Observation { node, file, sample } in frame {
-      let meter = match self.meters.remove(&file) {
-        Some(previous) => {
-          let Ok(meter) = previous.observe(sample, now);
-          meter
-        }
-        None => Meter::WaitingForChange(sample),
-      };
+      let Ok(meter) = self.observe_for_observation(now, &file, sample);
 
       match meter.at(now) {
         Ok(Some(reading)) => {
@@ -226,6 +220,28 @@ impl Display {
       .map(|(node, (_, gain))| (node, gain))
       .collect();
 
+    self.observe_with_gains(gains)
+  }
+
+  fn observe_for_observation(
+    &mut self,
+    now: Duration,
+    file: &OsString,
+    sample: Sample,
+  ) -> Result<Meter, Never> {
+    Ok(match self.meters.remove(file) {
+      Some(previous) => {
+        let Ok(meter) = previous.observe(sample, now);
+        meter
+      }
+      None => Meter::WaitingForChange(sample),
+    })
+  }
+
+  fn observe_with_gains(
+    &mut self,
+    gains: BTreeMap<u32, i32>,
+  ) -> Result<Option<MeterEffect>, Never> {
     Ok(
       match (self.shown.as_ref() != Some(&gains)).then_some(gains) {
         Some(updated) => {

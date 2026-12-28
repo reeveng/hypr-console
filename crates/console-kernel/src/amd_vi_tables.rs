@@ -34,20 +34,6 @@ pub struct DmaWindow {
   pages: u64,
 }
 
-enum WindowValidity {
-  Usable,
-  Invalid,
-}
-
-impl From<bool> for WindowValidity {
-  fn from(usable: bool) -> Self {
-    match usable {
-      true => Self::Usable,
-      false => Self::Invalid,
-    }
-  }
-}
-
 pub struct PageEntry {
   pub table_offset: u64,
   pub word: u64,
@@ -55,28 +41,24 @@ pub struct PageEntry {
 
 impl DmaWindow {
   pub fn new(PhysicalPages { base, bytes }: PhysicalPages) -> Result<Self, InvalidWindow> {
-    (bytes != 0
-      && bytes.is_multiple_of(PAGE_BYTES)
-      && bytes <= WINDOW_END.within_limits_subtract(WINDOW_START))
-    .then_some(())
-    .ok_or(InvalidWindow)?;
-    Self::aligned(PhysicalPages { base, bytes })
+    let limit = WINDOW_END.within_limits_subtract(WINDOW_START);
+
+    match (bytes, bytes.is_multiple_of(PAGE_BYTES), bytes <= limit) {
+      (1.., true, true) => Self::aligned(PhysicalPages { base, bytes }),
+      _ => Err(InvalidWindow),
+    }
   }
 
   fn aligned(PhysicalPages { base, bytes }: PhysicalPages) -> Result<Self, InvalidWindow> {
     let last = base.within_limits_add(bytes.within_limits_subtract(PAGE_BYTES));
 
-    match WindowValidity::from(
-      base != 0
-        && base != WINDOW_START
-        && base & PHYSICAL_PAGE_MASK == base
-        && last & PHYSICAL_PAGE_MASK == last,
-    ) {
-      WindowValidity::Usable => Ok(Self {
+    match (base, base & !PHYSICAL_PAGE_MASK, last & !PHYSICAL_PAGE_MASK) {
+      (0 | WINDOW_START, _, _) => Err(InvalidWindow),
+      (_, 0, 0) => Ok(Self {
         base,
         pages: bytes.div_euclid(PAGE_BYTES),
       }),
-      WindowValidity::Invalid => Err(InvalidWindow),
+      _ => Err(InvalidWindow),
     }
   }
 
@@ -93,7 +75,9 @@ impl DmaWindow {
 
   fn page_entry(self, page: u64) -> Result<PageEntry, Never> {
     let offset = page.within_limits_multiply(PAGE_BYTES);
-    let index = WINDOW_START.within_limits_add(offset).div_euclid(PAGE_BYTES);
+    let index = WINDOW_START
+      .within_limits_add(offset)
+      .div_euclid(PAGE_BYTES);
 
     Ok(PageEntry {
       table_offset: index.within_limits_multiply(8),

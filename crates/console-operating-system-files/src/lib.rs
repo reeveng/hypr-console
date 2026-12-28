@@ -1,114 +1,49 @@
-//! Operations on local files and directories needed by portable readers.
-
+//! Portable file effects. Hosted programs use the local facade. A native
+//! program supplies a storage grant and needs no paths or descriptors.
+#![no_std]
 #![forbid(unsafe_code)]
 
-use std::fs::{DirBuilder, File, Metadata, ReadDir};
-use std::io;
-use std::path::Path;
-
 use console_core_never::Never;
+pub use console_core_state_machine::portable::Effect;
 
-#[cfg(all(unix, feature = "transactions"))]
-pub mod transactions;
+mod reading;
+pub use reading::{ReadAt, ReadFailure, ReadProgress, read_exact_at};
 
-pub fn metadata(file: &File) -> io::Result<Metadata> {
-  file.metadata()
+#[doc = "Scope privileged opens to the owner's directory."]
+pub enum PathAccess {
+  Scoped,
+  Ordinary,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit108_owned_host_operations",
-  expect(
-    explicit108_owned_host_operations,
-    reason = "this portable filesystem provider observes paths for program discovery and host builds"
-  )
-)]
-pub fn path_metadata(at: &Path) -> io::Result<Metadata> {
-  std::fs::metadata(at)
-}
-
+#[doc = "A reusable cache identity needs both a volume-relative file identifier"]
+#[doc = "and a change stamp. Providers without these guarantees return no stamp."]
 pub struct MetadataStamp {
-  pub device: u64,
-  pub inode: u64,
+  pub volume: u64,
+  pub file_id: u64,
   pub bytes: u64,
   pub modified: (i64, i64),
   pub changed: (i64, i64),
 }
 
-pub fn metadata_stamp(metadata: &Metadata) -> Result<Option<MetadataStamp>, Never> {
-  cfg_select! {
-    unix => {
-      use std::os::unix::fs::MetadataExt;
+pub trait FileOptions {
+  type Metadata;
+  type DirectoryBuilder;
 
-      Ok(Some(MetadataStamp {
-        device: metadata.dev(),
-        inode: metadata.ino(),
-        bytes: metadata.len(),
-        modified: (metadata.mtime(), metadata.mtime_nsec()),
-        changed: (metadata.ctime(), metadata.ctime_nsec()),
-      }))
-    }
-    _ => {
-      let _ = metadata;
-      Ok(None)
-    }
+  fn metadata_stamp(&self, _metadata: &Self::Metadata) -> Result<Option<MetadataStamp>, Never> {
+    Ok(None)
   }
+
+  fn private_directory_builder(&self) -> Result<Self::DirectoryBuilder, Never>;
 }
 
-pub fn open_read_only(at: &Path) -> io::Result<File> {
-  File::open(at)
+#[must_use = "supply the file provider to observe the cache identity"]
+pub fn metadata_stamp<P: FileOptions>(
+  metadata: &P::Metadata,
+) -> impl Effect<Option<MetadataStamp>, Never, P> {
+  move |provider: &mut P| provider.metadata_stamp(metadata)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit108_owned_host_operations",
-  expect(
-    explicit108_owned_host_operations,
-    reason = "the portable filesystem provider owns direct directory listing for callers below the atomic write boundary"
-  )
-)]
-pub fn read_directory(at: &Path) -> io::Result<ReadDir> {
-  std::fs::read_dir(at)
+#[must_use = "supply the file provider to select private directory permissions"]
+pub fn private_directory_builder<P: FileOptions>() -> impl Effect<P::DirectoryBuilder, Never, P> {
+  |provider: &mut P| provider.private_directory_builder()
 }
-
-#[cfg_attr(
-  dylint_lib = "explicit108_owned_host_operations",
-  expect(
-    explicit108_owned_host_operations,
-    reason = "the portable filesystem provider removes an empty directory without imposing the atomic write boundary"
-  )
-)]
-pub fn remove_empty_directory(at: &Path) -> io::Result<()> {
-  std::fs::remove_dir(at)
-}
-
-pub fn private_directory_builder() -> Result<DirBuilder, Never> {
-  cfg_select! {
-    unix => {
-      use std::os::unix::fs::DirBuilderExt;
-
-      let mut builder = DirBuilder::new();
-      let _configured = builder.mode(0o700);
-      Ok(builder)
-    }
-    _ => Ok(DirBuilder::new()),
-  }
-}
-
-pub fn read_exact_at(file: &File, offset: u64, into: &mut [u8]) -> io::Result<()> {
-  cfg_select! {
-    unix => std::os::unix::fs::FileExt::read_exact_at(file, into, offset),
-    windows => windows::read_exact_at(file, offset, into),
-    _ => {
-      use std::io::{Read, Seek, SeekFrom};
-
-      let mut file = file;
-      file.seek(SeekFrom::Start(offset))?;
-      file.read_exact(into)
-    }
-  }
-}
-
-#[cfg(windows)]
-mod windows;
-
-#[cfg(all(unix, feature = "transactions"))]
-pub mod listing;

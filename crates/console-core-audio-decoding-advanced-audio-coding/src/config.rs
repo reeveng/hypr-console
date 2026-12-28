@@ -52,13 +52,15 @@ impl ObjectType {
       2 => Ok(ObjectType::LowComplexity),
       5 => Ok(ObjectType::Sbr),
       29 => Ok(ObjectType::ParametricStereo),
-      31 => {
-        let _extended = bs.read_bits_leq32(6)?;
-
-        Ok(ObjectType::Other)
-      }
+      31 => Self::read_extended(bs),
       _ => Ok(ObjectType::Other),
     }
+  }
+
+  fn read_extended<B: ReadBitsLtr>(bs: &mut B) -> Result<Self> {
+    let _extended = bs.read_bits_leq32(6)?;
+
+    Ok(ObjectType::Other)
   }
 }
 
@@ -129,20 +131,10 @@ impl Configuration {
     Constraint::from(bytes.len() >= 2).require()?;
 
     let Ok(mut bs) = BitReaderLtr::new(bytes);
-    let first = ObjectType::read(&mut bs)?;
-    let sample_rate = read_sampling_frequency(&mut bs)?;
-
-    Constraint::from(sample_rate > 0).require()?;
+    let (first, sample_rate) = Self::from_sample_rate(&mut bs)?;
 
     let channels = read_channel_config(&mut bs)?;
-    let profile = match first {
-      ObjectType::Sbr | ObjectType::ParametricStereo => {
-        let _extension_rate = read_sampling_frequency(&mut bs)?;
-
-        ObjectType::read(&mut bs)?
-      }
-      ObjectType::LowComplexity | ObjectType::Other => first,
-    };
+    let profile = Self::from_profile(&mut bs, first)?;
 
     match profile {
       ObjectType::LowComplexity => {}
@@ -152,21 +144,9 @@ impl Configuration {
     }
 
     let short_frame = bs.read_flag()?;
-    let frame = match short_frame {
-      Bit::One => FrameLength::Short,
-      Bit::Zero => FrameLength::Long,
-    };
+    let Ok(frame) = Self::from_frame(short_frame);
 
-    let depends_on_core = bs.read_flag()?;
-
-    match depends_on_core {
-      Bit::One => {
-        let _delay = bs.read_bits_leq32(14)?;
-      }
-      Bit::Zero => {}
-    }
-
-    let extension_flag = bs.read_flag()?;
+    let extension_flag = Self::from_extension_flag(&mut bs)?;
 
     match channels {
       0 => return unsupported_error("aac: program config element"),
@@ -192,11 +172,60 @@ impl Configuration {
     .supported(frame)
   }
 
+  fn from_sample_rate(bs: &mut BitReaderLtr<'_>) -> Result<(ObjectType, u32)> {
+    let first = ObjectType::read(bs)?;
+    let sample_rate = read_sampling_frequency(bs)?;
+
+    Constraint::from(sample_rate > 0).require()?;
+    Ok((first, sample_rate))
+  }
+
+  fn from_profile(bs: &mut BitReaderLtr<'_>, first: ObjectType) -> Result<ObjectType> {
+    Ok(match first {
+      ObjectType::Sbr | ObjectType::ParametricStereo => {
+        let _extension_rate = read_sampling_frequency(bs)?;
+
+        ObjectType::read(bs)?
+      }
+      ObjectType::LowComplexity | ObjectType::Other => first,
+    })
+  }
+
+  fn from_frame(
+    short_frame: Bit,
+  ) -> core::result::Result<FrameLength, console_core_never::Never> {
+    Ok(match short_frame {
+      Bit::One => FrameLength::Short,
+      Bit::Zero => FrameLength::Long,
+    })
+  }
+
+  fn from_extension_flag(bs: &mut BitReaderLtr<'_>) -> Result<Bit> {
+    let depends_on_core = bs.read_flag()?;
+
+    match depends_on_core {
+      Bit::One => {
+        let _delay = bs.read_bits_leq32(14)?;
+      }
+      Bit::Zero => {}
+    }
+
+    let extension_flag = bs.read_flag()?;
+    Ok(extension_flag)
+  }
+
   pub(crate) fn from_parameters(params: &CodecParameters) -> Result<Self> {
     let sample_rate = match params.sample_rate {
       Some(rate) => rate,
       None => return unsupported_error("aac: sample rate is required"),
     };
+    Self::from_parameters_with_sample_rate(params, sample_rate)
+  }
+
+  fn from_parameters_with_sample_rate(
+    params: &CodecParameters,
+    sample_rate: u32,
+  ) -> Result<Self> {
     let Ok(channels) = match (params.channels, params.channel_layout) {
       (Some(channels), _) => channels.count(),
       (None, Some(layout)) => {

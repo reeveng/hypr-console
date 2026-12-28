@@ -146,14 +146,7 @@ impl ShadingPattern {
 
     let color_space = self.shading.color_space.clone();
 
-    let background_color = match self.shading.background.as_ref().map(|b| {
-      let Ok(rgba) = color_space.to_rgba(b, 1.0, crate::color::InputScaling::ApplyColorSpace);
-
-      rgba
-    }) {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => AlphaColor::TRANSPARENT,
-    };
+    let Ok(background_color) = self.encode_background_color(&color_space);
 
     Ok(EncodedShadingPattern {
       color_space,
@@ -163,6 +156,22 @@ impl ShadingPattern {
       opacity: Opacity(self.opacity),
       transfer_function: self.transfer_function.clone(),
     })
+  }
+
+  fn encode_background_color(
+    &self,
+    color_space: &ColorSpace,
+  ) -> core::result::Result<AlphaColor, Never> {
+    Ok(
+      match self.shading.background.as_ref().map(|b| {
+        let Ok(rgba) = color_space.to_rgba(b, 1.0, crate::color::InputScaling::ApplyColorSpace);
+
+        rgba
+      }) {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => AlphaColor::TRANSPARENT,
+      },
+    )
   }
 }
 

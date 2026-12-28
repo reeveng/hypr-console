@@ -145,11 +145,7 @@ pub fn restores_needed(
   Ok(wanted)
 }
 
-fn keyboard_restore(
-  wanted: &mut Vec<Restore>,
-  found: Ready,
-  now: Ready,
-) -> Result<(), Never> {
+fn keyboard_restore(wanted: &mut Vec<Restore>, found: Ready, now: Ready) -> Result<(), Never> {
   match (found, now) {
     (Ready::NotYet, Ready::Yes) => wanted.push(Restore::Keyboard(Show::Away)),
     (Ready::Yes, Ready::NotYet) => wanted.push(Restore::Keyboard(Show::Up)),

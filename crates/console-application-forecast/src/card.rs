@@ -48,8 +48,8 @@ use std::path::PathBuf;
 
 use console_core_atomic_writes::LocalFiles;
 use console_defaults::{LocalDefaults, Store};
-use console_operating_system_wall_clock::{WallClock, wall_time};
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system_wall_clock::{WallClock, wall_time};
 
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
@@ -429,11 +429,7 @@ fn hours(hours: &[Hour], now: LocalTime) -> Result<Vec<Row>, Never> {
 
   let Ok(this_hour) = now.on_the_hour();
 
-  for hour in hours
-    .iter()
-    .reject(|hour| hour.at < this_hour)
-    .take(across)
-  {
+  for hour in hours.iter().reject(|hour| hour.at < this_hour).take(across) {
     let Ok(when) = hour_named(hour.at, now);
     let Ok(temperature) = degrees(hour.temperature);
     let Ok(when_2) = Cell::new(&when, Active::No);
@@ -586,8 +582,8 @@ fn percent(said: Percent) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
   const WEDNESDAY_NOON: LocalTime = LocalTime(1_790_164_800);
 

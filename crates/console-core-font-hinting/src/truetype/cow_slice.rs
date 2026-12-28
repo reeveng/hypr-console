@@ -145,6 +145,13 @@ mod tests {
       assert_eq!(actual, *expected);
     }
 
+    copy_slice(data, &mut slice)
+  }
+
+  #[cfg(test)]
+  fn copy_slice(data: [i32; 16], slice: &mut CowSlice<'_>) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
     for (index, _) in data.iter().enumerate() {
       let current = slice
         .get({

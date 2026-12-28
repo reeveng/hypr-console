@@ -15,7 +15,10 @@ pub fn insert_dotted_circles(
   repha_category: Option<u8>,
   dottedcircle_position: Option<u8>,
 ) -> Result<GlyphChange, console_core_never::Never> {
-  match buffer.flags.includes(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE) {
+  match buffer
+    .flags
+    .includes(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
+  {
     Ok(crate::explicit_answers::Membership::Included) => {
       return Ok(GlyphChange::from(false));
     }
@@ -79,9 +82,12 @@ pub fn insert_dotted_circles(
     .layout
     .syllable;
 
-    match Requirements::from(
-      last_syllable != syllable && (syllable & 0x0F) == broken_syllable_type,
-    ) {
+    let last_syllable_requirements = match Requirements::from(last_syllable != syllable) {
+      Requirements::Met => Requirements::from((syllable & 0x0F) == broken_syllable_type),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match last_syllable_requirements {
       Requirements::Met => {
         last_syllable = syllable;
 
@@ -165,8 +171,9 @@ fn output_repha(
 
     let glyph = buffer.cur(0)?;
 
-    match Requirements::from(glyph.layout.syllable == syllable && glyph.shaper_category == repha)
-    {
+    match Requirements::from(
+      (&glyph.layout.syllable, &glyph.shaper_category) == (&syllable, &repha),
+    ) {
       Requirements::Met => {
         let Ok(()) = buffer.next_glyph();
       }

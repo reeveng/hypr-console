@@ -75,7 +75,7 @@ impl<'a> TextParser<'a> {
   }
 
   pub fn consume_tag(&mut self) -> Result<Option<Tag>, Never> {
-    let Ok(tag) = self.consume_while(|c| c.is_ascii_alphanumeric() || c == '_');
+    let Ok(tag) = self.consume_while(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'));
 
     Ok(match tag.len() {
       0..=4 => Some(Tag::from_bytes_lossy(tag.as_bytes())),
@@ -122,6 +122,10 @@ impl<'a> TextParser<'a> {
       None => {}
     }
 
+    self.consume_f32_with_original(original)
+  }
+
+  fn consume_f32_with_original(&mut self, original: &str) -> Result<Option<f32>, Never> {
     Ok(match original.strip_suffix(self.remaining) {
       Some(token) => match token.parse() {
         Ok(decimal) => Some(decimal),

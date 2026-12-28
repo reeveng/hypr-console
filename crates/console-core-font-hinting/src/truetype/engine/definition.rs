@@ -38,11 +38,15 @@ impl Engine<'_> {
       Some(::core::cmp::Ordering::Greater) => {
         let loop_count =
           u32::try_from(count).map_err(|_negative| HintErrorKind::NegativeLoopCounter)?;
-        self.loop_budget.doing_loop_call(loop_count)?;
-        self.do_call(DefKind::Function, loop_count, f)
+        self.op_loopcall_with_loop_count(f, loop_count)
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(()),
     }
+  }
+
+  fn op_loopcall_with_loop_count(&mut self, f: i32, loop_count: u32) -> OpResult {
+    self.loop_budget.doing_loop_call(loop_count)?;
+    self.do_call(DefKind::Function, loop_count, f)
   }
 
   pub(super) fn op_idef(&mut self) -> OpResult {
@@ -81,7 +85,7 @@ impl Engine<'_> {
         .ok_or(HintErrorKind::UnexpectedEndOfBytecode)?;
       let ins = decoded?;
 
-      (!(ins.opcode == Opcode::FDEF || ins.opcode == Opcode::IDEF))
+      (!(matches!(ins.opcode, Opcode::FDEF | Opcode::IDEF)))
         .then_some(())
         .ok_or(HintErrorKind::NestedDefinition)?;
 
@@ -175,7 +179,6 @@ enum DefKind {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::{
     super::{
       super::program::{Program, ProgramBytes, ProgramState},
@@ -183,6 +186,7 @@ mod tests {
     },
     HintErrorKind, MAX_DEFINITION_SIZE, Opcode,
   };
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn define_function_call_loopcall() -> Result<(), crate::TestFailure> {

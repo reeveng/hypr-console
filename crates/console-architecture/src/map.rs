@@ -125,11 +125,7 @@ fn keep_if_file(
   }
 }
 
-fn keep_unit(
-  units: &mut Vec<Unit>,
-  entry: DirectoryEntry,
-  path: PathBuf,
-) -> Result<(), Unread> {
+fn keep_unit(units: &mut Vec<Unit>, entry: DirectoryEntry, path: PathBuf) -> Result<(), Unread> {
   let name = entry
     .file_name()
     .into_string()

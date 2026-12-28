@@ -69,6 +69,12 @@ impl FocusPolicy {
 
     let Ok(focus) = resolve_focus();
 
+    Self::after_pointer_with_focus(focus)
+  }
+
+  fn after_pointer_with_focus<Window: Eq>(
+    focus: PointerFocus<Window>,
+  ) -> Result<Option<Window>, Never> {
     Ok(match focus {
       PointerFocus::Window { hovered, focused } => {
         match Equality::from(focused.as_ref() == Some(&hovered)) {
@@ -221,10 +227,10 @@ impl<Key: Copy + Ord, Action: Clone> Shortcuts<Key, Action> {
     press: Press,
   ) -> Result<ShortcutEffect<Action>, Never> {
     Ok(match press {
-      Press::Up => match KeyCapture::from(self.consumed.remove(&chord.key)) {
-        KeyCapture::Captured => ShortcutEffect::Consume,
-        KeyCapture::Free => ShortcutEffect::Forward,
-      },
+      Press::Up => {
+        let Ok(shortcut_effect) = self.key_consumed(chord);
+        shortcut_effect
+      }
       Press::Down => match KeyCapture::from(self.consumed.contains(&chord.key)) {
         KeyCapture::Captured => ShortcutEffect::Consume,
         KeyCapture::Free => match self.bindings.get(&chord).cloned() {
@@ -235,6 +241,13 @@ impl<Key: Copy + Ord, Action: Clone> Shortcuts<Key, Action> {
           None => ShortcutEffect::Forward,
         },
       },
+    })
+  }
+
+  fn key_consumed(&mut self, chord: Chord<Key>) -> Result<ShortcutEffect<Action>, Never> {
+    Ok(match KeyCapture::from(self.consumed.remove(&chord.key)) {
+      KeyCapture::Captured => ShortcutEffect::Consume,
+      KeyCapture::Free => ShortcutEffect::Forward,
     })
   }
 }

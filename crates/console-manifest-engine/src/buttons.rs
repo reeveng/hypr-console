@@ -8,8 +8,8 @@
 //! machine. What is here is the machine: the bus, the kernel's list of devices,
 //! and the table in someone's home.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::path::Path;
 
 use console_core_never::Never;
@@ -26,20 +26,6 @@ use console_input_gamepad::vocabulary::button_name;
 
 use crate::machine;
 use crate::up_to_date::UpToDate;
-
-enum ProfileLocation {
-  Shared,
-  DeviceSpecific,
-}
-
-impl From<bool> for ProfileLocation {
-  fn from(shared: bool) -> Self {
-    match shared {
-      true => Self::Shared,
-      false => Self::DeviceSpecific,
-    }
-  }
-}
 
 #[derive(Clone, Copy)]
 pub enum CapabilitiesReport {
@@ -111,6 +97,10 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
     said: &asked.out,
     devices: &devices,
   });
+  check_front(home, &front)
+}
+
+fn check_front(home: &str, front: &Front) -> Result<Standing, Never> {
   let Ok(at) = path_in(Path::new(home));
   let router = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::metadata(&at),
@@ -136,14 +126,14 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
       .collect();
 
     let anywhere = played.iter().any(|one| {
-      let Ok(here) = here(&front, one);
+      let Ok(here) = here(front, one);
 
       here == Has::Yes
     });
 
-    match ProfileLocation::from(played.is_empty() || anywhere) {
-      ProfileLocation::Shared => continue,
-      ProfileLocation::DeviceSpecific => {}
+    match (played.as_slice(), anywhere) {
+      ([], _) | (_, true) => continue,
+      ([_, ..], false) => {}
     }
 
     let where_ = played
@@ -218,39 +208,34 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
     devices: "",
   });
 
-  let capabilities = match front.capabilities {
-    Some(capabilities) => capabilities,
-    None => return Ok(None),
-  };
+  Ok(front.capabilities.and_then(|capabilities| {
+    let Ok(router) = Router::of(&capabilities);
 
-  let Ok(router) = Router::of(&capabilities);
-
-  match router.without.len() {
-    1.. => {
-      println!(
-        "this device sends buttons this desktop has no word for, so nothing can be put on them: {}",
-        router.without.join(", ")
-      );
-    }
-    0 => {}
-  }
-
-  let live = format!("{PROFILES}{FILE}");
-
-  let Ok(yaml) = router.yaml();
-
-  Ok(
-    match LocalFiles::run(console_core_atomic_writes::whole(
-      std::path::Path::new(&live),
-      yaml.as_bytes(),
-    )) {
-      Ok(()) => Some(live),
-      Err(fault) => {
-        eprintln!("{live}: {fault}");
-        None
+    match router.without.len() {
+      1.. => {
+        println!(
+          "this device sends buttons this desktop has no word for, so nothing can be put on them: {}",
+          router.without.join(", ")
+        );
       }
-    },
-  )
+      0 => {}
+    }
+
+    let live = format!("{PROFILES}{FILE}");
+
+    let Ok(yaml) = router.yaml();
+
+    match LocalFiles::run(console_core_atomic_writes::whole(
+        std::path::Path::new(&live),
+        yaml.as_bytes(),
+      )) {
+        Ok(()) => Some(live),
+        Err(fault) => {
+          eprintln!("{live}: {fault}");
+          None
+        }
+      }
+  }))
 }
 
 pub fn again(worn: Option<String>, still_here: impl Fn(&str) -> bool) -> Result<String, Never> {

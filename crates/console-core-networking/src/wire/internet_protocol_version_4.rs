@@ -35,12 +35,21 @@ pub(crate) trait InternetProtocolVersion4AddressExt {
   fn prefix_len(&self) -> Option<u8>;
 }
 
+enum Fragments {
+  Whole,
+  Part,
+}
+
 impl InternetProtocolVersion4AddressExt for InternetProtocolVersion4Address {
   fn x_is_unicast(
     &self,
   ) -> core::result::Result<crate::explicit_answers::Unicast, console_core_never::Never> {
     Ok(crate::explicit_answers::Unicast::from(
-      !(self.is_broadcast() || self.is_multicast() || self.is_unspecified()),
+      (
+        self.is_broadcast(),
+        self.is_multicast(),
+        self.is_unspecified(),
+      ) == (false, false, false),
     ))
   }
 
@@ -79,19 +88,12 @@ impl InternetProtocolVersion4Subnet {
     addr: InternetProtocolVersion4Address,
     netmask: InternetProtocolVersion4Address,
   ) -> Result<InternetProtocolVersion4Subnet> {
-    let netmask_2 = netmask.to_bits();
-
-    match crate::explicit_answers::Flag::from(
-      netmask_2.leading_zeros() == 0 && netmask_2.trailing_zeros() == netmask_2.count_zeros(),
-    ) {
-      crate::explicit_answers::Flag::Set => Ok(InternetProtocolVersion4Subnet {
+    match netmask.prefix_len() {
+      Some(prefix_len @ 1..) => Ok(InternetProtocolVersion4Subnet {
         address: addr,
-        prefix_len: match console_core_number_conversion::wrapped::<_, u8>(netmask_2.count_ones())
-        {
-          Ok(converted_position) => converted_position,
-        },
+        prefix_len,
       }),
-      crate::explicit_answers::Flag::Clear => Err(Error),
+      Some(0) | None => Err(Error),
     }
   }
 
@@ -126,9 +128,7 @@ impl InternetProtocolVersion4Subnet {
   {
     let Ok(network) = self.network();
 
-    match crate::explicit_answers::Flag::from(
-      network.prefix_len == 31 || network.prefix_len == 32,
-    ) {
+    match crate::explicit_answers::Flag::from(matches!(network.prefix_len, 31 | 32)) {
       crate::explicit_answers::Flag::Set => {
         return Ok(None);
       }
@@ -178,16 +178,12 @@ impl InternetProtocolVersion4Subnet {
     &self,
     subnet: &InternetProtocolVersion4Subnet,
   ) -> core::result::Result<crate::explicit_answers::Membership, console_core_never::Never> {
-    Ok(crate::explicit_answers::Membership::from(
-      self.prefix_len <= subnet.prefix_len
-        && matches!(
-          {
-            let Ok(explicit_value) = self.contains_addr(&subnet.address);
-            explicit_value
-          },
-          crate::explicit_answers::Membership::Contained
-        ),
-    ))
+    match self.prefix_len.cmp(&subnet.prefix_len) {
+      core::cmp::Ordering::Greater => Ok(crate::explicit_answers::Membership::Outside),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+        self.contains_addr(&subnet.address)
+      }
+    }
   }
 }
 
@@ -244,7 +240,13 @@ impl<T: AsRef<[u8]>> InternetProtocolVersion4Packet<T> {
     let Ok(total) = self.total_len();
 
     match crate::explicit_answers::Flag::from(
-      header >= MINIMUM_IHL_BYTES && u16::from(header) <= total && u32::from(total) <= length,
+      [
+        u32::from(MINIMUM_IHL_BYTES),
+        u32::from(header),
+        u32::from(total),
+        length,
+      ]
+      .is_sorted(),
     ) {
       crate::explicit_answers::Flag::Set => Ok(()),
       crate::explicit_answers::Flag::Clear => Err(Error),
@@ -346,6 +348,16 @@ impl<T: AsRef<[u8]>> InternetProtocolVersion4Packet<T> {
       } & 0x4000
         != 0,
     ))
+  }
+
+  fn fragments(&self) -> core::result::Result<Fragments, console_core_never::Never> {
+    let Ok(more) = self.more_frags();
+    let Ok(offset) = self.frag_offset();
+
+    Ok(match (more, offset) {
+      (crate::explicit_answers::MoreFragments::Last, 0) => Fragments::Whole,
+      _ => Fragments::Part,
+    })
   }
 
   #[inline]
@@ -877,48 +889,15 @@ impl InternetProtocolVersion4Representation {
       }
     }
 
-    {
-      let match_value = {
-        let Ok(rx) = checksum_caps.internet_protocol_version_4.rx();
+    super::check_received_checksum(checksum_caps.internet_protocol_version_4, || {
+      packet.verify_checksum()
+    })?;
 
-        crate::explicit_answers::Flag::from(
-          matches!(rx, crate::explicit_answers::ChecksumComputation::Computed)
-            && !matches!(
-              {
-                let Ok(explicit_value) = packet.verify_checksum();
-                explicit_value
-              },
-              crate::explicit_answers::ChecksumValidity::Valid
-            ),
-        )
-      };
+    let Ok(fragments) = packet.fragments();
 
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
-          return Err(Error);
-        }
-        crate::explicit_answers::Flag::Clear => {}
-      }
-    }
-
-    {
-      let match_value = {
-        let Ok(more_frags) = packet.more_frags();
-
-        crate::explicit_answers::Flag::from(
-          matches!(more_frags, crate::explicit_answers::MoreFragments::More) || {
-            let Ok(explicit_value) = packet.frag_offset();
-            explicit_value
-          } != 0,
-        )
-      };
-
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
-          return Err(Error);
-        }
-        crate::explicit_answers::Flag::Clear => {}
-      }
+    match fragments {
+      Fragments::Whole => {}
+      Fragments::Part => return Err(Error),
     }
 
     let Ok(total_len) = packet.total_len();
@@ -1107,25 +1086,14 @@ impl<T: AsRef<[u8]> + ?Sized> fmt::Display for InternetProtocolVersion4Packet<&T
           }
         }
 
-        {
-          let match_value = {
-            let Ok(more_frags) = self.more_frags();
+        let Ok(fragments) = self.fragments();
 
-            crate::explicit_answers::Flag::from(
-              matches!(more_frags, crate::explicit_answers::MoreFragments::More) || {
-                let Ok(explicit_value) = self.frag_offset();
-                explicit_value
-              } != 0,
-            )
-          };
-
-          match match_value {
-            crate::explicit_answers::Flag::Set => {
-              let Ok(ident) = self.ident();
-              write!(f, " id={}", ident)?;
-            }
-            crate::explicit_answers::Flag::Clear => {}
+        match fragments {
+          Fragments::Part => {
+            let Ok(ident) = self.ident();
+            write!(f, " id={}", ident)?;
           }
+          Fragments::Whole => {}
         }
 
         Ok(())
@@ -1188,8 +1156,8 @@ impl<T: AsRef<[u8]>> PrettyPrint for InternetProtocolVersion4Packet<T> {
 
 #[cfg(test)]
 pub(crate) mod test {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   static PACKET_BYTES: [u8; 30] = [
     0x45, 0x00, 0x00, 0x1e, 0x01, 0x02, 0x62, 0x03, 0x1a, 0x01, 0xd5, 0x6e, 0x11, 0x12, 0x13,

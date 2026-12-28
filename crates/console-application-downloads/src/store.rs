@@ -191,9 +191,15 @@ pub fn picture_of(cache: &Path, id: &str) -> Result<Option<PathBuf>, Never> {
 }
 
 pub fn valid_id(id: &str) -> Result<Option<String>, Never> {
-  let plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_';
+  let plain = |letter: char| matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_');
 
-  Ok((!id.is_empty() && id.chars().all(plain)).then(|| id.to_string()))
+  Ok(
+    (match id {
+      "" => false,
+      _ => id.chars().all(plain),
+    })
+    .then(|| id.to_string()),
+  )
 }
 
 #[cfg(test)]

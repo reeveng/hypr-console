@@ -1,10 +1,10 @@
 //! Wayland text input keeps the published editor, focus, and commit serial
 //! together. Password prompts publish content hints and cursor geometry.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
   ContentHint, ContentPurpose, ZwpTextInputV3,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
@@ -203,8 +203,15 @@ fn update_for(editor: &TextInputState, published: &Published) -> Result<Update, 
     Published::Disabled => return Ok(Update::Restart(CommitStatus::Current)),
     Published::Enabled(active) => active,
   };
-  let shape_changed = editor.identity != active.editor.identity
-    || std::mem::discriminant(&editor.content) != std::mem::discriminant(&active.editor.content);
+  update_active(editor, active)
+}
+
+fn update_active(editor: &TextInputState, active: &Active) -> Result<Update, Never> {
+  let shape_changed = (&editor.identity, std::mem::discriminant(&editor.content))
+    != (
+      &active.editor.identity,
+      std::mem::discriminant(&active.editor.content),
+    );
 
   Ok(
     match (shape_changed, editor == &active.editor, active.commit) {
@@ -230,6 +237,10 @@ fn update_editor(protocol: &ZwpTextInputV3, editor: &TextInputState) -> Result<(
     InputContent::Plain(None) | InputContent::Password => {}
   }
 
+  update_cursor(protocol, editor)
+}
+
+fn update_cursor(protocol: &ZwpTextInputV3, editor: &TextInputState) -> Result<(), Never> {
   match editor.cursor {
     Some(cursor) => {
       let max = i32::MAX.unsigned_abs();
@@ -260,14 +271,22 @@ impl From<bool> for SurroundingText {
 fn surrounding(text: &str, cursor: u32) -> Result<Option<(&str, i32)>, Never> {
   let Ok(cursor_index) = index(cursor);
 
-  match SurroundingText::from(text.is_char_boundary(cursor_index) && !text.contains('\0')) {
+  let is_char_boundary_surrounding_text =
+    match SurroundingText::from(text.is_char_boundary(cursor_index)) {
+      SurroundingText::Valid => SurroundingText::from(!text.contains('\0')),
+      SurroundingText::Invalid => SurroundingText::Invalid,
+    };
+
+  match is_char_boundary_surrounding_text {
     SurroundingText::Valid => {}
     SurroundingText::Invalid => return Ok(None),
   }
 
-  let Ok(start) = fixed_index(text.ceil_char_boundary(cursor_index.within_limits_subtract(2_000)));
+  let Ok(start) =
+    fixed_index(text.ceil_char_boundary(cursor_index.within_limits_subtract(2_000)));
   let Ok(from) = index(start);
-  let Ok(end) = fixed_index(text.floor_char_boundary(text.len().min(from.within_limits_add(4_000))));
+  let Ok(end) =
+    fixed_index(text.floor_char_boundary(text.len().min(from.within_limits_add(4_000))));
   let Ok(through) = index(end);
   let Ok(relative) = fitted::<_, i32>(u64::from(cursor).within_limits_subtract(start));
 

@@ -30,6 +30,18 @@ impl Reader for RegularFiles {
       Ordering::Less | Ordering::Greater => return Err(io::Error::from(Errno::FBIG)),
     }
 
+    let file = Self::bytes_up_to_file(at)?;
+
+    let mut input = file.take(budget);
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes)?;
+
+    Ok(bytes)
+  }
+}
+
+impl RegularFiles {
+  fn bytes_up_to_file(at: &Path) -> io::Result<std::fs::File> {
     let file = LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow))?;
     let metadata = run_shared(filesystem::file_metadata(), &file)?;
 
@@ -41,10 +53,6 @@ impl Reader for RegularFiles {
       (false, false) => return Err(io::Error::from(Errno::INVAL)),
     }
 
-    let mut input = file.take(budget);
-    let mut bytes = Vec::new();
-    input.read_to_end(&mut bytes)?;
-
-    Ok(bytes)
+    Ok(file)
   }
 }

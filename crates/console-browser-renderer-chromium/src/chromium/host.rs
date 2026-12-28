@@ -4,8 +4,8 @@
 //! Shut down the control socket before closing tabs, so a reload cannot reuse
 //! a failed host while it is still unwinding.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_arithmetic::WithinLimitsAdd;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::SingleEffectMachine;
 use console_operating_system::wall_clock::SystemWallClock;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use serde_json::json;
 
 use super::context::{self, Lifecycle, Request, State};
@@ -87,8 +87,8 @@ impl HostedTab {
       TargetEvent::Created(info) => {
         let Ok(context) = self.context.id();
         Ok(PageRoute::from(
-          info.context.as_deref() == context
-            && info.opener.as_deref() == Some(self.page.target.as_str()),
+          (info.context.as_deref(), info.opener.as_deref())
+            == (context, Some(self.page.target.as_str())),
         ))
       }
       TargetEvent::Changed(info) => Ok(PageRoute::from(info.id == self.page.target)),
@@ -113,6 +113,7 @@ impl Host {
     transport: &mut LocalDebuggingTransport,
   ) -> io::Result<Self> {
     let mut pipe = Pipe::start(profile, diagnostics).run(transport)?;
+    super::hardware::watch_browser(&mut pipe)?;
     pipe
       .call(
         None,
@@ -293,9 +294,16 @@ impl Host {
         .map(|tab| WatchSource::from((&tab.page.channel, INPUT))),
     );
     let immediate = console_core_time::Duration::default();
-    let timeout = (self.pipe.pending.is_empty() && !self.pipe.incoming.buffer().contains(&0))
-      .then_some(INBOUND_IDLE)
-      .map_or(immediate, std::convert::identity);
+    let timeout = match self.pipe.pending.front() {
+      Some(_queued) => immediate,
+      None => self
+        .pipe
+        .incoming
+        .buffer()
+        .contains(&0)
+        .then_some(immediate)
+        .map_or(INBOUND_IDLE, std::convert::identity),
+    };
 
     match classify_io(wait_sources(&mut watched, Some(&timeout))) {
       Ok(_ready) => {}

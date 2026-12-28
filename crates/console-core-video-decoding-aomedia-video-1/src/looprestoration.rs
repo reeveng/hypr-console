@@ -51,8 +51,8 @@ mod restoration_edges {
   }
 }
 
-pub(crate) use restoration_edges::LrEdgeFlags;
 use crate::src::intra_edge::EdgeAvailability;
+pub(crate) use restoration_edges::LrEdgeFlags;
 
 impl LrEdgeFlags {
   fn availability(self, edge: Self) -> Result<EdgeAvailability, console_core_never::Never> {
@@ -124,12 +124,19 @@ impl<Error> From<Result<(), Error>> for RestorationDispatch {
   }
 }
 
-fn lr_filter_direct<BD: BitDepth>(request: RestorationRequest<'_, BD>) -> Rav1dResult {
-  let size = request.padding.size;
-
-  ((1..=384).contains(&size.width) && (1..=64).contains(&size.height))
+pub(crate) fn check_restoration_extent(size: Size<u64>) -> Rav1dResult {
+  (1..=u64::from(RESTORATION_INTERIOR))
+    .contains(&size.width)
     .then_some(())
-    .ok_or_else(|| EINVAL)?;
+    .ok_or(EINVAL)?;
+  (1..=u64::from(RESTORATION_HEIGHT))
+    .contains(&size.height)
+    .then_some(())
+    .ok_or(EINVAL)
+}
+
+fn lr_filter_direct<BD: BitDepth>(request: RestorationRequest<'_, BD>) -> Rav1dResult {
+  check_restoration_extent(request.padding.size)?;
 
   #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
   {
@@ -146,6 +153,10 @@ fn lr_filter_direct<BD: BitDepth>(request: RestorationRequest<'_, BD>) -> Rav1dR
     }
   }
 
+  lr_filter_direct_kernel(request)
+}
+
+fn lr_filter_direct_kernel<BD: BitDepth>(request: RestorationRequest<'_, BD>) -> Rav1dResult {
   match request.kernel {
     RestorationKernel::Wiener => {
       wiener_rust(request.padding, request.parameters, request.bitdepth)
@@ -297,10 +308,7 @@ fn repeat_picture_padding<BD: BitDepth>(
   layout: &PaddingLayout,
   edge: PaddingEdge,
 ) -> Rav1dResult {
-  let row_pos = match edge {
-    PaddingEdge::Top => 0,
-    PaddingEdge::Bottom => request.size.height.wrapping_sub(1),
-  };
+  let Ok(row_pos) = repeat_picture_padding_row_pos(request, edge);
   let Ok(native_row) = index(row_pos);
   let backup = request.backup.get(native_row).ok_or(EINVAL)?;
   let [_unused, first, second, third] = *backup;
@@ -331,6 +339,16 @@ fn repeat_picture_padding<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn repeat_picture_padding_row_pos<BD: BitDepth>(
+  request: &RestorationPadding<'_, BD>,
+  edge: PaddingEdge,
+) -> Result<u64, Never> {
+  Ok(match edge {
+    PaddingEdge::Top => 0,
+    PaddingEdge::Bottom => request.size.height.wrapping_sub(1),
+  })
 }
 
 fn pad_restoration_boundary<BD: BitDepth>(
@@ -380,9 +398,7 @@ pub(crate) fn padding<BD: BitDepth>(
   let left = 3_u64.wrapping_mul(u64::from(request.edges.contains(LrEdgeFlags::LEFT)));
   let right = 3_u64.wrapping_mul(u64::from(request.edges.contains(LrEdgeFlags::RIGHT)));
   let end = request.size.width.wrapping_add(3).wrapping_add(right);
-  let Ok(stride) = fixed_offset(match request.picture.pixel_stride::<BD>() {
-    Ok(native) => native,
-  });
+  let Ok(stride) = request.picture.fixed_pixel_stride::<BD>();
   let layout = PaddingLayout {
     stride,
     left,
@@ -709,17 +725,7 @@ fn boxsum<BD: BitDepth>(
     }
   }>();
 
-  let mut partial = [BoxMoments::default(); {
-    match const_u16_index(REST_UNIT_STRIDE) {
-      Ok(length) => length,
-    }
-  }];
-
-  let mut vertical = [BoxMoments::default(); {
-    match const_u16_index(REST_UNIT_STRIDE) {
-      Ok(length) => length,
-    }
-  }];
+  let Ok((mut partial, mut vertical)) = boxsum_partial();
 
   let running = partial.get_mut(edge..right).ok_or(EINVAL)?;
   let complete = vertical.get_mut(edge..right).ok_or(EINVAL)?;
@@ -756,6 +762,21 @@ fn boxsum<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn boxsum_partial() -> Result<([BoxMoments; 390], [BoxMoments; 390]), Never> {
+  let partial = [BoxMoments::default(); {
+    match const_u16_index(REST_UNIT_STRIDE) {
+      Ok(length) => length,
+    }
+  }];
+
+  let vertical = [BoxMoments::default(); {
+    match const_u16_index(REST_UNIT_STRIDE) {
+      Ok(length) => length,
+    }
+  }];
+  Ok((partial, vertical))
 }
 
 #[derive(Clone, Copy)]
@@ -878,9 +899,9 @@ fn update_restoration_moments<BD: BitDepth>(
   bitdepth: BD,
 ) -> Rav1dResult {
   let padded_lines = extent.height.wrapping_add(2);
-  let (rows, step, area, multiply) = match filter.radius {
-    BoxRadius::One => (padded_lines, 1_u64, 9, 455),
-    BoxRadius::Two => (padded_lines.div_ceil(2), 2_u64, 25, 164),
+  let (rows, step, area, multiply) = {
+    let Ok(u64u64i32u) = update_radius(filter, padded_lines);
+    u64u64i32u
   };
   let stride = u64::from(REST_UNIT_STRIDE);
   let limit = extent.width.cast_signed().wrapping_add(1);
@@ -929,6 +950,13 @@ fn update_restoration_moments<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn update_radius(filter: SgrFilter, padded_lines: u64) -> Result<(u64, u64, i32, u32), Never> {
+  Ok(match filter.radius {
+    BoxRadius::One => (padded_lines, 1_u64, 9, 455),
+    BoxRadius::Two => (padded_lines.div_ceil(2), 2_u64, 25, 164),
+  })
 }
 
 fn scalar_stencil_sample<P: ToPrimitive<i32> + Copy>(

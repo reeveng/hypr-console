@@ -49,14 +49,7 @@ enum Fixture {
 }
 
 fn read(fixture: Fixture) -> Result<String, Failure> {
-  let root = root()?;
-  let at = match fixture {
-    Fixture::DesktopFile => {
-      root.join("files/usr/share/applications/console-media-viewer.desktop")
-    }
-    Fixture::Associations => root.join("files/etc/xdg/mimeapps.list"),
-    Fixture::Manifest => root.join("desktop.conf"),
-  };
+  let at = read_root(fixture)?;
 
   match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(&at),
@@ -64,6 +57,17 @@ fn read(fixture: Fixture) -> Result<String, Failure> {
     Ok(held) => Ok(held),
     Err(fault) => Err(Failure::from(format!("{}: {fault}", at.display()))),
   }
+}
+
+fn read_root(fixture: Fixture) -> Result<PathBuf, Failure> {
+  let root = root()?;
+  Ok(match fixture {
+    Fixture::DesktopFile => {
+      root.join("files/usr/share/applications/console-media-viewer.desktop")
+    }
+    Fixture::Associations => root.join("files/etc/xdg/mimeapps.list"),
+    Fixture::Manifest => root.join("desktop.conf"),
+  })
 }
 
 fn desktop_file() -> Result<String, Failure> {
@@ -92,10 +96,12 @@ fn claimed() -> Result<BTreeSet<String>, Failure> {
 fn family() -> Result<BTreeSet<String>, Never> {
   let mut family = BTreeSet::new();
 
-  for kind in KINDS
-    .iter()
-    .reject(|kind| kind.editor.is_some() || !SHOWN.contains(&kind.mime.as_ref()))
-  {
+  for kind in KINDS.iter().reject(|kind| {
+    !matches!(
+      (&kind.editor, SHOWN.contains(&kind.mime.as_ref())),
+      (None, true)
+    )
+  }) {
     let Ok(every) = kind.every();
 
     family.extend(every.map(ToString::to_string));

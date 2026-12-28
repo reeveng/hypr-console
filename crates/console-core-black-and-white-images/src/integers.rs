@@ -1,7 +1,7 @@
 //! The integer decoding procedure of A.2 and the symbol identifier decoding of A.3.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use console_core_mq_decoding::{Context, Decoder};
 

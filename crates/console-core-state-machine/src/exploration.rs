@@ -377,31 +377,36 @@ fn replay_change<'a, M: Model<Action: 'a, Fault: Eq>>(
   }
 }
 
-fn simplify<M: Model<Fault: Eq>, I: IntoIterator<Item = M::Action>>(
-  model: &M,
-  witness: &mut [M::Action],
-  fault: &M::Fault,
-  budget: &mut core::ops::Range<u32>,
-  simpler: impl Fn(&M::Action) -> I,
-) -> Result<(), Never> {
-  let Ok(length) = fixed_index(witness.len());
+struct WitnessStep<'a, A> {
+  before: &'a [A],
+  current: &'a mut A,
+  after: &'a [A],
+}
 
-  for position in 0..length {
+impl<'a, A> WitnessStep<'a, A> {
+  fn at(witness: &'a mut [A], position: u64) -> Result<Self, Trial> {
     let Ok(at) = index(position);
-    let (before, tail) = match witness.split_at_mut_checked(at) {
-      Some(parts) => parts,
-      None => break,
-    };
-    let (current, after) = match tail.split_first_mut() {
-      Some(parts) => parts,
-      None => break,
-    };
+    let (before, tail) = witness.split_at_mut_checked(at).ok_or(Trial::Exhausted)?;
+    let (current, after) = tail.split_first_mut().ok_or(Trial::Exhausted)?;
+    Ok(Self {
+      before,
+      current,
+      after,
+    })
+  }
 
-    match budget.len() {
-      0 => break,
-      1.. => {}
-    }
-
+  fn simplify<M: Model<Action = A, Fault: Eq>, I: IntoIterator<Item = A>>(
+    self,
+    model: &M,
+    fault: &M::Fault,
+    budget: &mut core::ops::Range<u32>,
+    simpler: &impl Fn(&A) -> I,
+  ) -> Result<(), Never> {
+    let Self {
+      before,
+      current,
+      after,
+    } = self;
     let mut candidates = simpler(current)
       .into_iter()
       .take(budget.len())
@@ -422,6 +427,31 @@ fn simplify<M: Model<Fault: Eq>, I: IntoIterator<Item = M::Action>>(
       Some(value) => *current = value,
       None => {}
     }
+
+    Ok(())
+  }
+}
+
+fn simplify<M: Model<Fault: Eq>, I: IntoIterator<Item = M::Action>>(
+  model: &M,
+  witness: &mut [M::Action],
+  fault: &M::Fault,
+  budget: &mut core::ops::Range<u32>,
+  simpler: impl Fn(&M::Action) -> I,
+) -> Result<(), Never> {
+  let Ok(length) = fixed_index(witness.len());
+
+  for position in 0..length {
+    match budget.len() {
+      0 => break,
+      1.. => {}
+    }
+
+    let step = match WitnessStep::at(witness, position) {
+      Ok(step) => step,
+      Err(_end) => break,
+    };
+    let Ok(()) = step.simplify(model, fault, budget, &simpler);
   }
 
   Ok(())
@@ -444,11 +474,18 @@ pub fn generate<M: Model<Action: Clone, Fault: Eq>>(
   cases: Cases,
 ) -> Result<Report<M>, Never> {
   match (cases.samples, cases.depth, actions) {
-    (0, _, _) => return Ok(Verdict::Unknown(Unknown::NoSamples)),
-    (_, 1.., []) => return Ok(Verdict::Unknown(Unknown::NoActions)),
-    _ => {}
+    (0, _, _) => Ok(Verdict::Unknown(Unknown::NoSamples)),
+    (_, 1.., []) => Ok(Verdict::Unknown(Unknown::NoActions)),
+    _ => generate_suffixes(model, prefix, actions, cases),
   }
+}
 
+fn generate_suffixes<M: Model<Action: Clone, Fault: Eq>>(
+  model: &M,
+  prefix: &[M::Action],
+  actions: &[M::Action],
+  cases: Cases,
+) -> Result<Report<M>, Never> {
   let Ok(depth) = index(cases.depth);
   let mut digits = core::iter::repeat_n(actions, depth).collect::<Vec<_>>();
   let mut suffix = Vec::with_capacity(digits.len());

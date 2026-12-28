@@ -11,28 +11,33 @@ impl SignatureRecord {
     let Ok(read_format) = self.format();
 
     match read_format {
-      1 => {
-        let Ok(signature_block_offset) = self.signature_block_offset();
-        let signature = signature_block_offset.resolve::<SignatureBlockFormat1>(data)?;
-
-        let Ok(compute_len) = signature.compute_len();
-        let actual_len = u32::try_from(compute_len).map_err(|_| ReadError::OutOfBounds)?;
-
-        let Ok(length) = self.length();
-
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(length),
-          &::core::convert::identity(actual_len),
-        ) {
-          ::core::cmp::Ordering::Equal => Ok(signature),
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            Err(ReadError::MalformedData("ambiguous DSIG signature length"))
-          }
-        }
-      }
+      1 => self.signature_at_offset(data),
       unknown => Err(ReadError::InvalidFormat(
         <::core::primitive::i64 as ::core::convert::From<::core::primitive::u32>>::from(unknown),
       )),
+    }
+  }
+
+  fn signature_at_offset<'a>(
+    &self,
+    data: FontData<'a>,
+  ) -> Result<SignatureBlockFormat1<'a>, ReadError> {
+    let Ok(signature_block_offset) = self.signature_block_offset();
+    let signature = signature_block_offset.resolve::<SignatureBlockFormat1>(data)?;
+
+    let Ok(compute_len) = signature.compute_len();
+    let actual_len = u32::try_from(compute_len).map_err(|_| ReadError::OutOfBounds)?;
+
+    let Ok(length) = self.length();
+
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(length),
+      &::core::convert::identity(actual_len),
+    ) {
+      ::core::cmp::Ordering::Equal => Ok(signature),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        Err(ReadError::MalformedData("ambiguous DSIG signature length"))
+      }
     }
   }
 }

@@ -109,8 +109,7 @@ impl Engine<'_> {
     let Ok(zp0) = gs.zp0();
     let Ok(zp1) = gs.zp1();
     let current = opcode & 1 != 0;
-    let twilight =
-      matches!(gs.zp0, ZonePointer::Twilight) || matches!(gs.zp1, ZonePointer::Twilight);
+    let twilight = [gs.zp0, gs.zp1].contains(&ZonePointer::Twilight);
 
     let distance = match (current, twilight) {
       (true, _) => {
@@ -195,11 +194,8 @@ mod tests {
       migrated_value
     });
 
-    let point = (*match &mut engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .point_mut(1)
-    .required()?;
+    let Ok(glyph_zone) = engine.graphics.zone_mut(ZonePointer::Glyph);
+    let point = glyph_zone.point_mut(1).required()?;
     point.x = {
       let Ok(value) = F26Dot6::from_bits(132);
       value
@@ -216,11 +212,8 @@ mod tests {
       assert_eq!(queried_value, 4);
     }
 
-    let point_2 = (*match &mut engine.graphics.zones {
-      [_, element, ..] => element,
-    })
-    .original_mut(1)
-    .required()?;
+    let Ok(glyph_zone_2) = engine.graphics.zone_mut(ZonePointer::Glyph);
+    let point_2 = glyph_zone_2.original_mut(1).required()?;
     point_2.x = {
       let Ok(value) = F26Dot6::from_bits(-64);
       value
@@ -229,6 +222,13 @@ mod tests {
       let Ok(value) = F26Dot6::from_bits(521);
       value
     };
+    gc_with_engine(&mut engine)
+  }
+
+  #[cfg(test)]
+  fn gc_with_engine(engine: &mut Engine<'_>) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
     engine.value_stack.push(1).required()?;
     engine.op_gc(1).required()?;
 
@@ -256,11 +256,8 @@ mod tests {
     engine.graphics.did_iup_y = crate::InterpolationProgress::Applied;
 
     engine.graphics.zp2 = ZonePointer::Twilight;
-    let point = (*match &mut engine.graphics.zones {
-      [element, ..] => element,
-    })
-    .point_mut(1)
-    .required()?;
+    let Ok(twilight_zone) = engine.graphics.zone_mut(ZonePointer::Twilight);
+    let point = twilight_zone.point_mut(1).required()?;
     point.x = {
       let Ok(value) = F26Dot6::from_bits(132);
       value
@@ -271,16 +268,9 @@ mod tests {
     };
 
     {
-      let queried_value = (*match &engine.graphics.zones {
-        [element, ..] => element,
-      })
-      .point(1)
-      .required()?;
-      let required = (*match &engine.graphics.zones {
-        [element, ..] => element,
-      })
-      .original(1)
-      .required()?;
+      let Ok(current_zone) = engine.graphics.zone(ZonePointer::Twilight);
+      let queried_value = current_zone.point(1).required()?;
+      let required = current_zone.original(1).required()?;
       assert_ne!(queried_value, required);
     }
 
@@ -289,11 +279,8 @@ mod tests {
     engine.value_stack.push(42).required()?;
 
     engine.op_scfs().required()?;
-    let point_2 = (*match &engine.graphics.zones {
-      [element, ..] => element,
-    })
-    .point(1)
-    .required()?;
+    let Ok(twilight_zone_2) = engine.graphics.zone(ZonePointer::Twilight);
+    let point_2 = twilight_zone_2.point(1).required()?;
     assert_eq!(
       ({
         let Ok(value) = point_2.x.to_bits();
@@ -309,11 +296,8 @@ mod tests {
       -239
     );
 
-    let required = (*match &engine.graphics.zones {
-      [element, ..] => element,
-    })
-    .original(1)
-    .required()?;
+    let Ok(twilight_zone_3) = engine.graphics.zone(ZonePointer::Twilight);
+    let required = twilight_zone_3.original(1).required()?;
     assert_eq!(point_2, required);
 
     Ok(())

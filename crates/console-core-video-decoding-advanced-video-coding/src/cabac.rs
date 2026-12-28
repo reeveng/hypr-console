@@ -49,7 +49,8 @@ impl<'a> Cabac<'a> {
     let qp = slice_qp.clamp(0, 51);
 
     for (context, &(slope, intercept)) in ctx.iter_mut().zip(table) {
-      let Ok(value) = initialized_context(qp, self::InitializedContextArguments { slope, intercept });
+      let Ok(value) =
+        initialized_context(qp, self::InitializedContextArguments { slope, intercept });
       *context = value;
     }
 
@@ -112,9 +113,9 @@ mod tests {
 
     match ctx.get(position) {
       Some(indexed_value) => Ok(*indexed_value),
-      None => Err(crate::error::Error::Invalid(
-        ::core::convert::From::from("index or range outside the buffer"),
-      )),
+      None => Err(crate::error::Error::Invalid(::core::convert::From::from(
+        "index or range outside the buffer",
+      ))),
     }
   }
 

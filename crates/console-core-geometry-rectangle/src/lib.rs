@@ -210,9 +210,15 @@ impl<T: Copy> Bounds<T> {
 
 impl<T: PartialOrd> Bounds<T> {
   pub fn contains(&self, point: Point<T>) -> Result<Containment, Never> {
-    Ok(Containment::from(
-      point.x >= self.x0 && point.x < self.x1 && point.y >= self.y0 && point.y < self.y1,
-    ))
+    Ok(
+      match Containment::from((&self.x0..&self.x1).contains(&&point.x)) {
+        Containment::Inside => match Containment::from(point.y >= self.y0) {
+          Containment::Inside => Containment::from(point.y < self.y1),
+          Containment::Outside => Containment::Outside,
+        },
+        Containment::Outside => Containment::Outside,
+      },
+    )
   }
 }
 
@@ -378,8 +384,8 @@ impl Bounds<f64> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   #[test]
   fn center_and_bounds_stop_at_the_same_corner_limit() {

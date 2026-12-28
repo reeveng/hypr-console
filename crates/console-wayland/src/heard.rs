@@ -26,7 +26,9 @@ use wayland_protocols::ext::session_lock::v1::client::{
 };
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1;
-use wayland_protocols::wp::presentation_time::client::{wp_presentation, wp_presentation_feedback};
+use wayland_protocols::wp::presentation_time::client::{
+  wp_presentation, wp_presentation_feedback,
+};
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3;
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1;
@@ -218,19 +220,25 @@ pub enum PresentationFeedback {
 }
 
 pub enum TextInput {
-  Enter { surface: wl_surface::WlSurface },
+  Enter {
+    surface: wl_surface::WlSurface,
+  },
   Leave,
   PreeditString {
     text: Option<String>,
     cursor_begin: i32,
     cursor_end: i32,
   },
-  CommitString { text: Option<String> },
+  CommitString {
+    text: Option<String>,
+  },
   DeleteSurroundingText {
     before_length: u32,
     after_length: u32,
   },
-  Done { serial: u32 },
+  Done {
+    serial: u32,
+  },
   Other,
 }
 
@@ -302,14 +310,18 @@ pub fn layer_surface(event: zwlr_layer_surface_v1::Event) -> Result<LayerSurface
 
 pub fn surface(event: wl_surface::Event) -> Result<Surface, Never> {
   Ok(match event {
-    wl_surface::Event::PreferredBufferScale { factor } => Surface::PreferredBufferScale { factor },
+    wl_surface::Event::PreferredBufferScale { factor } => {
+      Surface::PreferredBufferScale { factor }
+    }
     _ => Surface::Other,
   })
 }
 
 pub fn fractional_scale(event: wp_fractional_scale_v1::Event) -> Result<FractionalScale, Never> {
   Ok(match event {
-    wp_fractional_scale_v1::Event::PreferredScale { scale } => FractionalScale::Preferred { scale },
+    wp_fractional_scale_v1::Event::PreferredScale { scale } => {
+      FractionalScale::Preferred { scale }
+    }
     _ => FractionalScale::Other,
   })
 }
@@ -383,7 +395,9 @@ pub fn shortcut_inhibitor(
   })
 }
 
-pub fn keyboard_surface(event: &wl_keyboard::Event) -> Result<Option<&wl_surface::WlSurface>, Never> {
+pub fn keyboard_surface(
+  event: &wl_keyboard::Event,
+) -> Result<Option<&wl_surface::WlSurface>, Never> {
   Ok(match event {
     wl_keyboard::Event::Enter { surface, .. } | wl_keyboard::Event::Leave { surface, .. } => {
       Some(surface)
@@ -392,7 +406,9 @@ pub fn keyboard_surface(event: &wl_keyboard::Event) -> Result<Option<&wl_surface
   })
 }
 
-pub fn pointer_surface(event: &wl_pointer::Event) -> Result<Option<&wl_surface::WlSurface>, Never> {
+pub fn pointer_surface(
+  event: &wl_pointer::Event,
+) -> Result<Option<&wl_surface::WlSurface>, Never> {
   Ok(match event {
     wl_pointer::Event::Enter { surface, .. } | wl_pointer::Event::Leave { surface, .. } => {
       Some(surface)
@@ -486,10 +502,7 @@ fn pointer_action(event: wl_pointer::Event) -> Result<Pointer, Never> {
       state,
     },
     wl_pointer::Event::Axis {
-      time,
-      axis,
-      value,
-      ..
+      time, axis, value, ..
     } => Pointer::Axis { time, axis, value },
     _ => Pointer::Other,
   })
@@ -513,10 +526,7 @@ pub fn touch(event: wl_touch::Event) -> Result<Touch, Never> {
       y,
     },
     wl_touch::Event::Up {
-      serial,
-      time,
-      id,
-      ..
+      serial, time, id, ..
     } => Touch::Up { serial, time, id },
     wl_touch::Event::Motion { time, id, x, y } => Touch::Motion { time, id, x, y },
     other => {
@@ -599,7 +609,9 @@ fn edited_text(event: zwp_text_input_v3::Event) -> Result<TextInput, Never> {
 
 pub fn toplevel_list(event: ext_foreign_toplevel_list_v1::Event) -> Result<ToplevelList, Never> {
   Ok(match event {
-    ext_foreign_toplevel_list_v1::Event::Toplevel { toplevel } => ToplevelList::Toplevel { toplevel },
+    ext_foreign_toplevel_list_v1::Event::Toplevel { toplevel } => {
+      ToplevelList::Toplevel { toplevel }
+    }
     _ => ToplevelList::Other,
   })
 }
@@ -632,7 +644,9 @@ pub fn capture_session(
   })
 }
 
-pub fn capture_frame(event: ext_image_copy_capture_frame_v1::Event) -> Result<CaptureFrame, Never> {
+pub fn capture_frame(
+  event: ext_image_copy_capture_frame_v1::Event,
+) -> Result<CaptureFrame, Never> {
   Ok(match event {
     ext_image_copy_capture_frame_v1::Event::Ready => CaptureFrame::Ready,
     ext_image_copy_capture_frame_v1::Event::Failed { .. } => CaptureFrame::Failed,

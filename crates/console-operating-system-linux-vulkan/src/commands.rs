@@ -164,6 +164,10 @@ impl Commands {
       None => {}
     }
 
+    self.check_submission()
+  }
+
+  fn check_submission(&mut self) -> io::Result<()> {
     match self.submission {
       Submission::Idle => Ok(()),
       Submission::InFlight => Err(io::Error::from(io::ErrorKind::WouldBlock)),

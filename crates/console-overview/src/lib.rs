@@ -18,8 +18,8 @@
 //! means and what the compositor is asked for. The binary draws what it says
 //! and carries it out.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 
 pub mod pictures {
   pub use console_compositor::thumbnails::{Capture, Unpictured, take};
@@ -139,10 +139,12 @@ impl From<bool> for Holds {
 
 impl Frame {
   pub fn holds(&self, at: Point<f64>) -> Result<Holds, Never> {
-    let inside = at.x >= self.at.x
-      && at.y >= self.at.y
-      && at.x < self.at.x + self.size.width
-      && at.y < self.at.y + self.size.height;
+    let inside = [
+      (self.at.x..self.at.x + self.size.width, at.x),
+      (self.at.y..self.at.y + self.size.height, at.y),
+    ]
+    .into_iter()
+    .all(|(range, position)| range.contains(&position));
 
     Ok(Holds::from(inside))
   }
@@ -567,14 +569,7 @@ pub fn dropped(overview: &Overview, moving: &str, at: Point<f64>) -> Result<Drop
     Hit::Tile { address, frame, .. } => {
       let Ok(side) = Side::nearest(frame, at);
 
-      return Ok(match Equality::from(address == moving) {
-        Equality::Equal => Drop::Back,
-        Equality::Unequal => Drop::Beside {
-          window: address,
-          side,
-          below: Vec::new(),
-        },
-      });
+      return dropped_for_tile(moving, address, side);
     }
     Hit::Divider(_) => match overview
       .cards
@@ -591,6 +586,17 @@ pub fn dropped(overview: &Overview, moving: &str, at: Point<f64>) -> Result<Drop
     Target::Place(id) => match Equality::from(source == target) {
       Equality::Equal => Drop::Back,
       Equality::Unequal => Drop::Onto(id),
+    },
+  })
+}
+
+fn dropped_for_tile(moving: &str, address: String, side: Side) -> Result<Drop, Never> {
+  Ok(match Equality::from(address == moving) {
+    Equality::Equal => Drop::Back,
+    Equality::Unequal => Drop::Beside {
+      window: address,
+      side,
+      below: Vec::new(),
     },
   })
 }
@@ -655,30 +661,42 @@ pub fn landing(overview: &Overview, held: &Dragged) -> Result<Option<Frame>, Nev
         .flat_map(|card| card.tiles.iter())
         .find(|tile| tile.address == window);
 
-      under.map(|tile| {
-        let mut frame = tile.frame;
-        let bottom = below.last().and_then(|address| {
-          overview
-            .cards
-            .iter()
-            .flat_map(|card| card.tiles.iter())
-            .find(|candidate| candidate.address == *address)
-        });
-
-        match bottom {
-          Some(last) => frame.size.height = last.frame.at.y + last.frame.size.height - frame.at.y,
-          None => {}
-        }
-
-        let Ok(half) = side.half(frame);
-
-        half
-      })
+      {
+        let Ok(selected_under) = landing_under(overview, side, &below, under);
+        selected_under
+      }
     }
     Drop::Onto(id) => card_of(Target::Place(id)),
     Drop::New => card_of(Target::New),
     Drop::Close | Drop::Back => None,
   })
+}
+
+fn landing_under(
+  overview: &Overview,
+  side: Side,
+  below: &[String],
+  under: Option<&Tile>,
+) -> Result<Option<Frame>, Never> {
+  Ok(under.map(|tile| {
+    let mut frame = tile.frame;
+    let bottom = below.last().and_then(|address| {
+      overview
+        .cards
+        .iter()
+        .flat_map(|card| card.tiles.iter())
+        .find(|candidate| candidate.address == *address)
+    });
+
+    match bottom {
+      Some(last) => frame.size.height = last.frame.at.y + last.frame.size.height - frame.at.y,
+      None => {}
+    }
+
+    let Ok(half) = side.half(frame);
+
+    half
+  }))
 }
 
 #[doc = "Dwindle splits a leaf, so reattach the stack beneath its original top window to preserve the column height."]
@@ -1101,13 +1119,24 @@ impl Measure for CachedMetrics {
     };
     let found = labels
       .iter()
-      .find(|item| item.style == style && item.width == width && item.said == said);
+      .find(|item| (&item.style, item.width, item.said.as_str()) == (&style, width, said));
 
     match found {
       Some(item) => return Ok(item.measured),
       None => {}
     }
 
+    Self::measure_labels(said, style, width, &mut labels)
+  }
+}
+
+impl CachedMetrics {
+  fn measure_labels(
+    said: &str,
+    style: TextStyle,
+    width: u32,
+    labels: &mut std::cell::RefMut<'_, VecDeque<Label>>,
+  ) -> Result<Size<u32>, Never> {
     let Ok(measured) = TextMetrics.measure(said, style, width);
 
     match said.len() {
@@ -1185,19 +1214,7 @@ pub fn backdrop<'a>(drawn: &Scene<'a>, measure: &dyn Measure) -> Result<Painting
   }
 
   let shapes = &mut plan.above;
-  let hint_area = (drawn.held.is_none()
-    && drawn
-      .overview
-      .cards
-      .iter()
-      .any(|card| !card.tiles.is_empty()))
-  .then_some(Frame {
-    at: Point { x: 0.0, y: MARGIN },
-    size: Size {
-      width: drawn.overview.room.width,
-      height: CLOSE_TALL,
-    },
-  });
+  let Ok(hint_area) = backdrop_hint_area(drawn);
 
   match hint_area {
     Some(hint) => {
@@ -1225,6 +1242,24 @@ pub fn backdrop<'a>(drawn: &Scene<'a>, measure: &dyn Measure) -> Result<Painting
   }
 
   Ok(plan)
+}
+
+fn backdrop_hint_area<'a>(drawn: &Scene<'a>) -> Result<Option<Frame>, Never> {
+  let show_hint = match &drawn.held {
+    Some(_held) => false,
+    None => drawn
+      .overview
+      .cards
+      .iter()
+      .any(|card| !card.tiles.is_empty()),
+  };
+  Ok(show_hint.then_some(Frame {
+    at: Point { x: 0.0, y: MARGIN },
+    size: Size {
+      width: drawn.overview.room.width,
+      height: CLOSE_TALL,
+    },
+  }))
 }
 
 pub fn resize_guide(drawn: &Scene<'_>) -> Result<Option<Panel>, Never> {
@@ -1257,21 +1292,7 @@ fn render_card<'a>(
   plan: &mut Painting<'a>,
 ) -> Result<(), Never> {
   let wearing = drawn.wearing;
-  let edge = match (card.target, drawn.front) {
-    (Target::Place(id), Some(front)) => match Equality::from(id == front) {
-      Equality::Equal => wearing.pink,
-      Equality::Unequal => wearing.edge,
-    },
-    (Target::Place(_) | Target::New, None) | (Target::New, Some(_)) => wearing.edge,
-  };
-  let Ok(panel) = card.frame.panel(
-    CARD_ROUND,
-    wearing.ground,
-    Edge::Of {
-      wide: CARD_EDGE,
-      color: edge,
-    },
-  );
+  let Ok(panel) = render_panel(drawn, card, wearing);
   plan.above.push(Shape::Panel(panel));
 
   for tile in card
@@ -1299,6 +1320,24 @@ fn render_card<'a>(
   plan.above.extend(named);
 
   Ok(())
+}
+
+fn render_panel<'a>(drawn: &Scene<'a>, card: &Card, wearing: &Wearing) -> Result<Panel, Never> {
+  let edge = match (card.target, drawn.front) {
+    (Target::Place(id), Some(front)) => match Equality::from(id == front) {
+      Equality::Equal => wearing.pink,
+      Equality::Unequal => wearing.edge,
+    },
+    (Target::Place(_) | Target::New, None) | (Target::New, Some(_)) => wearing.edge,
+  };
+  card.frame.panel(
+    CARD_ROUND,
+    wearing.ground,
+    Edge::Of {
+      wide: CARD_EDGE,
+      color: edge,
+    },
+  )
 }
 
 fn render_tile<'a>(

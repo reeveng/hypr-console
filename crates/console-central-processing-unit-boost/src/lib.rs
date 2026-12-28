@@ -78,9 +78,9 @@
 //! the desktop exactly as it was before any of this: slower, and working. It
 //! says so once and goes on.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, read};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Duration;
@@ -241,6 +241,10 @@ impl HighPowerMode {
 
     let Ok(()) = forget(&self.note, services.files());
 
+    Self::restore_saved_with_words(&words)
+  }
+
+  fn restore_saved_with_words(words: &Vec<(PathBuf, String)>) -> Result<Left, Never> {
     Ok(match words.as_slice() {
       [] => Left::None,
       [_first, ..] => Left::Restore,
@@ -573,11 +577,7 @@ mod tests {
       let Ok(processor) = ProcessorName::new(core);
       let at = here.join(processor).join("cpufreq");
 
-      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
-      LocalFiles::run(console_core_atomic_writes::whole(
-        &at.join("energy_performance_preference"),
-        b"power\n",
-      ))?;
+      processors_for_core(&at)?;
     }
 
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
@@ -588,6 +588,15 @@ mod tests {
     ))?;
 
     Ok(here)
+  }
+
+  fn processors_for_core(at: &PathBuf) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &at.join("energy_performance_preference"),
+      b"power\n",
+    ))?;
+    Ok(())
   }
 
   fn said(at: &Path, core: u32) -> Result<String, std::io::Error> {
@@ -608,15 +617,7 @@ mod tests {
     let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
 
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
-    let Ok(on) = hurrying.on();
-
-    assert_eq!(on, Boost::On);
-
-    for core in 0..4 {
-      let hint = said(&at, core)?;
-
-      assert_eq!(hint, HURRY, "cpu{core} was not hurried");
-    }
+    check_hurrying(&at, &hurrying)?;
 
     let halfway = time_after(now, FOR / 2)?;
     let Ok(()) = LocalBoost::run(hurrying.settle(halfway));
@@ -630,8 +631,28 @@ mod tests {
 
     assert_eq!(on_2, Boost::Off);
 
+    check_core(&at)
+  }
+
+  #[cfg(test)]
+  fn check_hurrying(at: &PathBuf, hurrying: &HighPowerMode) -> Result<(), Box<dyn Error>> {
+    let Ok(on) = hurrying.on();
+
+    assert_eq!(on, Boost::On);
+
     for core in 0..4 {
-      let hint_2 = said(&at, core)?;
+      let hint = said(at, core)?;
+
+      assert_eq!(hint, HURRY, "cpu{core} was not hurried");
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_core(at: &PathBuf) -> Result<(), Box<dyn Error>> {
+    for core in 0..4 {
+      let hint_2 = said(at, core)?;
 
       assert_eq!(hint_2, "power", "cpu{core} was not let be");
     }
@@ -643,7 +664,12 @@ mod tests {
   fn asking_again_moves_the_end_rather_than_starting_a_second_one() -> Result<(), Box<dyn Error>>
   {
     let at = processors("again", 2)?;
-    let Ok(mut hurrying) = HighPowerMode::new(&at, &at.join(NOTE));
+    check_time_after(&at)
+  }
+
+  #[cfg(test)]
+  fn check_time_after(at: &PathBuf) -> Result<(), Box<dyn Error>> {
+    let Ok(mut hurrying) = HighPowerMode::new(at, &at.join(NOTE));
     let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
 
     let Ok(()) = LocalBoost::run(hurrying.boost(now));
@@ -654,7 +680,7 @@ mod tests {
     let Ok(on) = hurrying.on();
 
     assert_eq!(on, Boost::On);
-    let hint = said(&at, 0)?;
+    let hint = said(at, 0)?;
 
     assert_eq!(hint, HURRY);
 
@@ -663,7 +689,7 @@ mod tests {
     let Ok(on_2) = hurrying.on();
 
     assert_eq!(on_2, Boost::Off);
-    let hint_2 = said(&at, 0)?;
+    let hint_2 = said(at, 0)?;
 
     assert_eq!(hint_2, "power");
 

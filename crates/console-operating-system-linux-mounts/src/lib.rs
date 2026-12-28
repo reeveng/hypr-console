@@ -8,11 +8,11 @@ use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::Path;
 
-use console_operating_system_linux_descriptor_polling::{WatchSource, Conditions};
+use console_operating_system_linux_descriptor_polling::{Conditions, WatchSource};
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_effect::portable::Effect;
 use console_operating_system_linux_descriptor_polling::{LocalPolling, Wake};
-use console_core_atomic_writes::{LocalFiles, filesystem};
 
 pub const TABLE: &str = "/proc/self/mountinfo";
 
@@ -38,8 +38,8 @@ pub fn wait<'stop, 'table>(
       WatchSource::from((stopped, Conditions::READABLE)),
       WatchSource::from((table, Conditions::PRIORITY)),
     ];
-    let wake =
-      console_operating_system_linux_descriptor_polling::wait(&mut descriptors, None).run(polling)?;
+    let wake = console_operating_system_linux_descriptor_polling::wait(&mut descriptors, None)
+      .run(polling)?;
     let [stop, mounts] = descriptors;
 
     match (wake, stop.observed, mounts.observed & Conditions::PRIORITY) {
@@ -54,8 +54,8 @@ pub fn wait<'stop, 'table>(
 
 #[cfg(test)]
 mod tests {
-  use console_operating_system_linux_interprocess_communication::latch;
   use super::*;
+  use console_operating_system_linux_interprocess_communication::latch;
   use std::os::fd::AsFd;
 
   #[test]

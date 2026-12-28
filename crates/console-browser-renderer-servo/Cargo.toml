@@ -13,6 +13,7 @@ console-core-geometry = { path = "../console-core-geometry" }
 console-core-never = { path = "../console-core-never" }
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-logging = { path = "../console-core-logging", features = ["std"] }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time = { path = "../console-core-time" }
 console-core-web-engine = { path = "../console-core-web-engine" }
 console-waiting = { path = "../console-waiting" }

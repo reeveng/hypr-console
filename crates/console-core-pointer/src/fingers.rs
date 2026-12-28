@@ -57,6 +57,13 @@ fn move_finger(
 
   let Ok(now) = apart(pressed);
 
+  move_finger_with_now(was, now)
+}
+
+fn move_finger_with_now(
+  was: Option<f64>,
+  now: Option<f64>,
+) -> Result<Option<PointerEvent>, Never> {
   Ok(match (was, now) {
     (Some(before), Some(after)) => match before.partial_cmp(&0.0) {
       Some(Ordering::Greater) => Some(PointerEvent::Pinched { by: after / before }),

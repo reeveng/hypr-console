@@ -143,7 +143,18 @@ fn draw_with(
     }
   };
 
-  let text = match stamp {
+  let Ok(text) = draw_text(stamp);
+
+  match drawn {
+    Some(picture) => encoded_with_text(&picture, &text)
+      .map(|bytes| Some(Bytes::from(bytes)))
+      .map_err(ThumbnailError::Unwritten),
+    None => Ok(None),
+  }
+}
+
+fn draw_text(stamp: Option<Stamp<'_>>) -> core::result::Result<Vec<Text<'_>>, Never> {
+  Ok(match stamp {
     Some(Stamp { address, changed }) => vec![
       Text {
         keyword: URI,
@@ -155,14 +166,7 @@ fn draw_with(
       },
     ],
     None => Vec::new(),
-  };
-
-  match drawn {
-    Some(picture) => encoded_with_text(&picture, &text)
-      .map(|bytes| Some(Bytes::from(bytes)))
-      .map_err(ThumbnailError::Unwritten),
-    None => Ok(None),
-  }
+  })
 }
 
 fn into_a_film(
@@ -178,6 +182,14 @@ fn into_a_film(
     None => return Ok(None),
   };
 
+  into_a_film_run_shared(cores, within, &film)
+}
+
+fn into_a_film_run_shared(
+  cores: Cores,
+  within: Size<u32>,
+  film: &console_film_decoding::Film,
+) -> Result<Option<Picture>, FilmError> {
   let pictures = film.pictures(console_film_decoding::Seconds(INTO_A_FILM), &cores)?;
 
   let mut pictures_3 = match pictures {
@@ -192,16 +204,13 @@ fn into_a_film(
   let Ok(()) = console_film_decoding::run_shared(pictures_3.close(), &cores);
   let shown = decoded?;
 
-  let shown_3 = match shown {
-    Some(shown_2) => shown_2,
-    None => return Ok(None),
-  };
+  Ok(shown.map(|shown_3| {
+    let (Ok(had), Ok(one)) = (shown_3.size(), Cores::one());
+    let Ok(made) = fit_within(had, within);
+    let Ok(drawn) = shown_3.color_pixels_at(made, one);
 
-  let (Ok(had), Ok(one)) = (shown_3.size(), Cores::one());
-  let Ok(made) = fit_within(had, within);
-  let Ok(drawn) = shown_3.color_pixels_at(made, one);
-
-  Ok(Some(drawn))
+    drawn
+  }))
 }
 
 pub const URI: &str = "Thumb::URI";
@@ -271,6 +280,10 @@ fn find_with(
 
   let Ok(freshness) = fresh(made, changed);
 
+  find_freshness(picture, freshness)
+}
+
+fn find_freshness(picture: PathBuf, freshness: Fresh) -> Result<Option<PathBuf>, Never> {
   Ok(match freshness {
     Fresh::Yes => Some(picture),
     Fresh::Stale => None,
@@ -279,9 +292,9 @@ fn find_with(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::paths::RelativePath;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_atomic_writes::LocalFiles;
   use console_core_geometry::Point;
   use console_core_time::Duration;
@@ -312,8 +325,13 @@ mod tests {
     let unstamped =
       drawn(cores, &at, &MimeType::PNG, None).run(&mut (LocalFilmFiles, LocalPictureSources))?;
     let plain = unstamped.ok_or("no thumbnail")?;
-    let picture = console_core_portable_network_graphics_files::decoded(&png)?;
-    let original = console_core_portable_network_graphics_files::decoded(&plain)?;
+    check_plain(stamp, &png, &plain)
+  }
+
+  #[cfg(test)]
+  fn check_plain(stamp: Stamp<'_>, png: &Bytes, plain: &Bytes) -> Result<(), Box<dyn Error>> {
+    let picture = console_core_portable_network_graphics_files::decoded(png)?;
+    let original = console_core_portable_network_graphics_files::decoded(plain)?;
     let uri = format!("{URI}\0{}", stamp.address);
     let changed = format!("{CHANGED}\0{}", stamp.changed);
 
@@ -362,6 +380,13 @@ mod tests {
     let Ok(pixel) = picture.pixel_at(middle);
     let said = pixel.ok_or("the middle is past the end of the picture")?;
 
+    Ok({
+      let Ok(seen) = middle_of_neither(said);
+      seen
+    })
+  }
+
+  fn middle_of_neither(said: [u8; 4]) -> core::result::Result<Seen, Never> {
     Ok(match said {
       [red, green, blue, u8::MAX] => match (red > 200, green > 100, blue < 60) {
         (true, false, true) => Seen::Red,
@@ -375,6 +400,20 @@ mod tests {
   #[test]
   fn a_film_is_drawn_from_three_seconds_in_and_one_shorter_than_that_from_its_start()
   -> Result<(), Box<dyn Error>> {
+    let answers = prepare_answers()?;
+    let mut images = answers.into_iter();
+    let long_answer = images.next().ok_or("the long film did not finish")?;
+    let long_png = long_answer?;
+    let short_answer = images.next().ok_or("the short film did not finish")?;
+    let short_png = short_answer?;
+    let long_encoded = long_png.ok_or("nothing was drawn from the long film")?;
+    let short_encoded = short_png.ok_or("nothing was drawn from the short film")?;
+    check_short_encoded(&long_encoded, &short_encoded)
+  }
+
+  #[cfg(test)]
+  fn prepare_answers()
+  -> Result<Vec<core::result::Result<Option<Bytes>, ThumbnailError>>, Box<dyn Error>> {
     let long_file = fixture("console-film-decoding/tests/films/dark-then-green.h264.mp4")?;
     let short_file = fixture("console-film-decoding/tests/films/red-then-blue.h264.mp4")?;
     let workers = std::num::NonZeroU32::MIN.within_limits_add(1);
@@ -385,15 +424,16 @@ mod tests {
       drawn(single_core, path, &MimeType::VIDEO_MP4, None)
         .run(&mut (LocalFilmFiles, LocalPictureSources))
     })?;
-    let mut images = answers.into_iter();
-    let long_answer = images.next().ok_or("the long film did not finish")?;
-    let long_png = long_answer?;
-    let short_answer = images.next().ok_or("the short film did not finish")?;
-    let short_png = short_answer?;
-    let long_encoded = long_png.ok_or("nothing was drawn from the long film")?;
-    let short_encoded = short_png.ok_or("nothing was drawn from the short film")?;
-    let long = console_core_portable_network_graphics_files::decoded(&long_encoded)?;
-    let short = console_core_portable_network_graphics_files::decoded(&short_encoded)?;
+    Ok(answers)
+  }
+
+  #[cfg(test)]
+  fn check_short_encoded(
+    long_encoded: &Bytes,
+    short_encoded: &Bytes,
+  ) -> Result<(), Box<dyn Error>> {
+    let long = console_core_portable_network_graphics_files::decoded(long_encoded)?;
+    let short = console_core_portable_network_graphics_files::decoded(short_encoded)?;
     let side = Size {
       width: SIDE,
       height: 85,

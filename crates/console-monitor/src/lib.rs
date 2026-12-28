@@ -210,6 +210,14 @@ impl OutputPreference {
       Equality::Unequal => Some(change.position),
     };
 
+    self.apply_active(active, change)
+  }
+
+  fn apply_active(
+    &mut self,
+    active: AvailableMode,
+    change: &OutputChange<'_>,
+  ) -> Result<(), Never> {
     self.mode = match (Equality::from(active == change.mode), self.mode) {
       (Equality::Unequal, _) => {
         let Ok(requested) = change.mode.preference();

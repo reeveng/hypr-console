@@ -32,12 +32,12 @@ struct Stamp {
 impl Stamp {
   fn read(path: &Path, files: &mut impl FileSystem) -> io::Result<Option<Self>> {
     let metadata = filesystem::metadata(path).run(files)?;
-    let Ok(observed) = console_operating_system_files::metadata_stamp(&metadata);
+    let Ok(observed) = console_operating_system_files_local::metadata_stamp(&metadata);
 
     Ok(observed.map(|stamp| Self {
       path: path.to_path_buf(),
-      device: stamp.device,
-      inode: stamp.inode,
+      device: stamp.volume,
+      inode: stamp.file_id,
       bytes: stamp.bytes,
       modified: stamp.modified,
       changed: stamp.changed,
@@ -207,7 +207,15 @@ fn read(
     std::cmp::Ordering::Greater => return Ok(None),
   }
 
-  let indexed: Vec<IndexedFile> = match serde_json::from_slice(&bytes) {
+  read_indexed(record, stamps, &bytes)
+}
+
+fn read_indexed(
+  record: &Path,
+  stamps: &[Stamp],
+  bytes: &[u8],
+) -> Result<Option<Vec<IndexedFile>>, Never> {
+  let indexed: Vec<IndexedFile> = match serde_json::from_slice(bytes) {
     Ok(indexed) => indexed,
     Err(fault) => {
       console_core_logging::debug!("Reading font index '{}': {fault}", record.display());

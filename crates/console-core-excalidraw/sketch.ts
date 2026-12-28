@@ -1,120 +1,312 @@
-import type { Drawing } from "./types.ts";
-// Excalidraw stores a byte string in a PNG tEXt chunk. PNG text is Latin-1,
-// including the bytes above 127 that a Windows-1252 decoder would reinterpret.
+/** Excalidraw stores a byte string in a PNG tEXt chunk. PNG text is Latin-1, including the bytes above 127 that a Windows-1252 decoder would reinterpret. */
+import { compute } from "effect/encoding/Crc32";
+import { match } from "effect/Boolean";
+import { constant, constVoid } from "effect/Function";
+import { value, when, exhaustive } from "effect/Match";
+import { fromNullishOr, getOrThrowWith, liftPredicate } from "effect/Option";
+import { type MutableRef, get, make, set } from "effect/MutableRef";
+import { ensure, withInput } from "./inputs.ts";
+import { isUnknown, isObject, isString, isNumber, isNullish } from "effect/Predicate";
+import type { Drawing, Item, Picture } from "./types.ts";
+
+const CHARACTER_CHUNK = 8192;
+const BYTE_STEP = 1;
+const KIB = 1024;
+const MAX_IMAGE_MIB = 64;
+const MAX_SCENE_MIB = 16;
+const NOT_FOUND = -1;
+
+const PNG_SIGNATURE_BYTES = 8;
+
+const START = 0;
+const WORD_BYTES = Uint32Array.BYTES_PER_ELEMENT;
+const CHUNK_HEADER = WORD_BYTES + WORD_BYTES;
+const CHUNK_OVERHEAD = CHUNK_HEADER + WORD_BYTES;
+
 const keyword = "application/vnd.excalidraw+json\0";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const limit = 16 * 1024 * 1024;
+const limit = MAX_SCENE_MIB * KIB * KIB;
 
-function bytes(text: string) {
-  return Uint8Array.from(text, (c) => c.charCodeAt(0));
+function bytes({ text }: { text: string }) {
+  const buffer = new Uint8Array(text.length);
+  const view = new DataView(buffer.buffer);
+
+  for (let index = START; index < text.length; index += BYTE_STEP) {
+    view.setUint8(index, text.codePointAt(index)!);
+  }
+
+  return buffer;
 }
 
-function latin1(data: Uint8Array) {
+function latin1({ data }: { data: Uint8Array }) {
   let text = "";
-  for (let i = 0; i < data.length; i += 8192) {
-    text += String.fromCharCode(...data.subarray(i, i + 8192));
+
+  for (let index = 0; index < data.length; index += CHARACTER_CHUNK) {
+    text += String.fromCodePoint(...data.subarray(index, index + CHARACTER_CHUNK));
   }
+
   return text;
 }
 
-function crc(data: Uint8Array) {
-  let sum = 0xffffffff;
-  for (const byte of data) {
-    sum ^= byte;
-    for (let i = 0; i < 8; i++) sum = (sum >>> 1) ^ (sum & 1 ? 0xedb88320 : 0);
-  }
-  return (sum ^ 0xffffffff) >>> 0;
+async function transform({
+  data,
+  stream,
+}: {
+  data: Uint8Array<ArrayBuffer>;
+  stream: CompressionStream | DecompressionStream;
+}) {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  const run = collect.bind({ length: make(START), parts });
+  const output = new WritableStream<Uint8Array<ArrayBuffer>>({
+    write: withInput({ key: "part", run }),
+  });
+
+  await new Blob([data]).stream().pipeThrough(stream).pipeTo(output);
+
+  const blob = new Blob(parts);
+
+  return new Uint8Array(await blob.arrayBuffer());
 }
 
-async function transform(data: Uint8Array<ArrayBuffer>, stream: CompressionStream | DecompressionStream) {
-  const reader = new Blob([data]).stream().pipeThrough(stream).getReader();
-  const parts = [];
-  let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return new Uint8Array(await new Blob(parts).arrayBuffer());
-    length += value.length;
-    if (length > limit) {
-      await reader.cancel();
-      throw new RangeError("Sketch exceeds 16 MiB");
-    }
-    parts.push(value);
-  }
+function collect(
+  this: { length: MutableRef<number>; parts: Uint8Array<ArrayBuffer>[] },
+  { part }: { part: Uint8Array<ArrayBuffer> },
+) {
+  const length = get(this.length) + part.length;
+
+  checkSize({ length });
+  set(this.length, length);
+  this.parts.push(part);
 }
 
-export async function embed(canvas: HTMLCanvasElement, scene: Drawing) {
+function tooLarge(): never {
+  throw new RangeError("Sketch exceeds 16 MiB");
+}
+
+function checkSize({ length }: { length: number }) {
+  match(length > limit, { onFalse: constVoid, onTrue: tooLarge });
+}
+
+function encodingFailed(): never {
+  throw new Error("Cannot encode picture");
+}
+
+export async function embed({ canvas, scene }: { canvas: HTMLCanvasElement; scene: Drawing }) {
   const raw = encoder.encode(JSON.stringify(scene));
-  if (raw.length > limit) throw new RangeError("Sketch exceeds 16 MiB");
-  const compressed = await transform(raw, new CompressionStream("deflate"));
+
+  checkSize({ length: raw.length });
+  const compressed = await transform({ data: raw, stream: new CompressionStream("deflate") });
   const text =
     keyword +
     JSON.stringify({
-      version: "1",
-      encoding: "bstring",
       compressed: true,
-      encoded: latin1(compressed),
+      encoded: latin1({ data: compressed }),
+      encoding: "bstring",
+      version: "1",
     });
-  const chunk = new Uint8Array(text.length + 12);
+  const chunk = new Uint8Array(text.length + CHUNK_OVERHEAD);
   const view = new DataView(chunk.buffer);
-  view.setUint32(0, text.length);
-  chunk.set(bytes("tEXt" + text), 4);
-  view.setUint32(chunk.length - 4, crc(chunk.subarray(4, -4)));
-  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!png) throw new Error("Cannot encode picture");
-  return new Blob([png.slice(0, -12), chunk, png.slice(-12)], { type: "image/png" });
+
+  view.setUint32(START, text.length);
+  chunk.set(bytes({ text: `tEXt${text}` }), WORD_BYTES);
+  view.setUint32(chunk.length - WORD_BYTES, compute(chunk.subarray(WORD_BYTES, -WORD_BYTES)));
+  const encoding = Promise.withResolvers<Blob | null>();
+
+  canvas.toBlob(encoding.resolve, "image/png");
+  const png = getOrThrowWith(fromNullishOr(await encoding.promise), encodingFailed);
+
+  return new Blob([png.slice(START, -CHUNK_OVERHEAD), chunk, png.slice(-CHUNK_OVERHEAD)], {
+    type: "image/png",
+  });
 }
 
-function unpack(scene: Partial<Drawing> & { type?: string }) {
-  if (scene?.type !== "excalidraw" || !Array.isArray(scene.elements)) {
-    throw new Error("Invalid drawing");
-  }
-  return { elements: scene.elements, pictures: Object.values(scene.files ?? {}) };
+export function parseJson({ text }: { text: string }): unknown {
+  const result: unknown = JSON.parse(text);
+
+  return result;
 }
 
-async function decodeEntry(entry: Partial<Drawing> & { type?: string; encoding?: string; encoded?: string; compressed?: boolean }) {
-  if (entry.type === "excalidraw") return unpack(entry);
-  if (entry.encoding !== "bstring" || typeof entry.encoded !== "string") {
-    throw new Error("Unknown sketch encoding");
-  }
-  const raw = bytes(entry.encoded);
-  const json = entry.compressed ? await transform(raw, new DecompressionStream("deflate")) : raw;
-  return unpack(JSON.parse(decoder.decode(json)));
+function validGroups(groups: unknown): groups is string[] | null | undefined {
+  return isNullish(groups) || (Array.isArray(groups) && groups.every(isString));
 }
 
-// Only inspect metadata as text. Never mount or execute an imported SVG.
-function readSvg(xml: string) {
+function validBinding(binding: unknown): binding is { id: string; type: string } {
+  return isObject(binding) && isString(binding.id) && isString(binding.type);
+}
+
+function validBindings(entries: unknown): entries is Item["boundElements"] | undefined {
+  return isNullish(entries) || (Array.isArray(entries) && entries.every(validBinding));
+}
+
+function hasIdentity(input: unknown): input is Item {
+  return (
+    isObject(input) &&
+    isString(input.id) &&
+    isString(input.type) &&
+    isNumber(input.x) &&
+    isNumber(input.y) &&
+    isNumber(input.width) &&
+    isNumber(input.height) &&
+    validGroups(input.groupIds) &&
+    validBindings(input.boundElements)
+  );
+}
+
+export function isPicture(input: unknown): input is Picture {
+  return (
+    isObject(input) &&
+    isString(input.id) &&
+    isString(input.dataURL) &&
+    isString(input.mimeType) &&
+    isNumber(input.created)
+  );
+}
+
+function isFiles(input: unknown): input is Drawing["files"] {
+  return isObject(input) && Object.values(input).every(isPicture);
+}
+
+function hasElements(scene: unknown): scene is { elements: Item[]; files?: unknown } {
+  return isObject(scene) && Array.isArray(scene.elements) && scene.elements.every(hasIdentity);
+}
+
+function invalidElements(): never {
+  throw new TypeError("Invalid drawing elements");
+}
+
+function invalidPictures(): never {
+  throw new TypeError("Invalid drawing pictures");
+}
+
+/** Keep unfamiliar element types so older editors can round-trip newer drawings. */
+export function drawing({ scene }: { scene: unknown }): Drawing {
+  const { elements, files } = getOrThrowWith(liftPredicate(hasElements)(scene), invalidElements);
+
+  return { elements, files: getOrThrowWith(liftPredicate(isFiles)(files ?? {}), invalidPictures) };
+}
+
+function unpack({ scene }: { scene: unknown }) {
+  ensure({ condition: isObject(scene) && scene.type === "excalidraw", message: "Invalid drawing" });
+  const { elements, files } = drawing({ scene });
+
+  return { elements, pictures: Object.values(files) };
+}
+
+function invalidEntry(): never {
+  throw new TypeError("Invalid sketch entry");
+}
+
+function unknownEncoding(): never {
+  throw new Error("Unknown sketch encoding");
+}
+
+function decompress({ data }: { data: Uint8Array<ArrayBuffer> }) {
+  return transform({ data, stream: new DecompressionStream("deflate") });
+}
+
+async function decodeBytes({ encoded, compressed }: { encoded: string; compressed?: unknown }) {
+  const data = bytes({ text: encoded });
+  const json = await match(compressed === true, {
+    onFalse: constant(data),
+    onTrue: decompress.bind(globalThis, { data }),
+  });
+
+  return unpack({ scene: parseJson({ text: decoder.decode(json) }) });
+}
+
+function isEncoded(entry: unknown): entry is { encoded: string; compressed?: unknown } {
+  return isObject(entry) && entry.encoding === "bstring" && isString(entry.encoded);
+}
+
+function decodeEntry({ entry }: { entry: unknown }) {
+  return value(entry).pipe(
+    when({ type: "excalidraw" }, unpack.bind(globalThis, { scene: entry })),
+    when(isEncoded, decodeBytes),
+    when(isObject, unknownEncoding),
+    when(isUnknown, invalidEntry),
+    exhaustive,
+  );
+}
+
+function byteString({ text }: { text: string }) {
+  return decoder.decode(bytes({ text }));
+}
+
+/** Only inspect metadata as text. Never mount or execute an imported SVG. */
+function readSvg({ xml }: { xml: string }) {
   const marker = "<!-- payload-start -->";
   const start = xml.indexOf(marker);
   const end = xml.indexOf("<!-- payload-end -->", start + marker.length);
-  if (start < 0 || end < 0 || !xml.includes("payload-type:application/vnd.excalidraw+json"))
-    throw new Error("SVG has no embedded drawing");
+
+  ensure({
+    condition:
+      start !== NOT_FOUND &&
+      end !== NOT_FOUND &&
+      xml.includes("payload-type:application/vnd.excalidraw+json"),
+    message: "SVG has no embedded drawing",
+  });
   const data = atob(xml.slice(start + marker.length, end));
-  const version = /<!-- payload-version:(\d+) -->/.exec(xml)?.[1] ?? "1";
-  const json = version === "1" ? decoder.decode(bytes(data)) : data;
-  return decodeEntry(JSON.parse(json));
+  const [, version = "1"] = /<!-- payload-version:(?<version>\d+) -->/u.exec(xml) ?? [];
+  const json = match(version === "1", {
+    onFalse: constant(data),
+    onTrue: byteString.bind(globalThis, { text: data }),
+  });
+
+  return decodeEntry({ entry: parseJson({ text: json }) });
 }
 
-export async function read({ sketch }: { sketch: Blob }) {
-  if (sketch.size > 64 * 1024 * 1024) throw new RangeError("Sketch too large");
+function readText({ data }: { data: Uint8Array }) {
+  const source = decoder.decode(data);
+
+  return match(source.trimStart().startsWith("<"), {
+    onFalse: readJson.bind(globalThis, { text: source }),
+    onTrue: readSvg.bind(globalThis, { xml: source }),
+  });
+}
+
+function readJson({ text }: { text: string }) {
+  return unpack({ scene: parseJson({ text }) });
+}
+
+function imageTooLarge(): never {
+  throw new RangeError("Sketch too large");
+}
+
+export async function readSketch({ sketch }: { sketch: Blob }) {
+  match(sketch.size > MAX_IMAGE_MIB * KIB * KIB, { onFalse: constVoid, onTrue: imageTooLarge });
   const data = new Uint8Array(await sketch.arrayBuffer());
-  if (latin1(data.subarray(0, 8)) !== "\x89PNG\r\n\x1a\n") {
-    const source = decoder.decode(data);
-    return source.trimStart().startsWith("<") ? readSvg(source) : unpack(JSON.parse(source));
+  const magic = latin1({ data: data.subarray(START, PNG_SIGNATURE_BYTES) });
+
+  return match(magic === "\u0089PNG\r\n\u001A\n", {
+    onFalse: readText.bind(globalThis, { data }),
+    onTrue: readPng.bind(globalThis, { data }),
+  });
+}
+
+function readPng({ data }: { data: Uint8Array }) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let index = PNG_SIGNATURE_BYTES;
+  let found = false;
+  let end = START;
+
+  for (; !found && index + CHUNK_OVERHEAD <= data.length;) {
+    end = index + CHUNK_HEADER + view.getUint32(index);
+    ensure({ condition: end + WORD_BYTES <= data.length, message: "Truncated PNG" });
+    found =
+      latin1({ data: data.subarray(index + WORD_BYTES, index + CHUNK_HEADER) }) === "tEXt" &&
+      latin1({
+        data: data.subarray(index + CHUNK_HEADER, index + CHUNK_HEADER + keyword.length),
+      }) === keyword;
+    index = match(found, { onFalse: constant(end + WORD_BYTES), onTrue: constant(index) });
   }
-  const view = new DataView(data.buffer);
-  for (let i = 8; i + 12 <= data.length;) {
-    const end = i + 8 + view.getUint32(i);
-    if (end + 4 > data.length) throw new Error("Truncated PNG");
-    if (
-      latin1(data.subarray(i + 4, i + 8)) === "tEXt" &&
-      latin1(data.subarray(i + 8, i + 8 + keyword.length)) === keyword
-    ) {
-      if (crc(data.subarray(i + 4, end)) !== view.getUint32(end)) throw new Error("Damaged sketch");
-      const entry = JSON.parse(latin1(data.subarray(i + 8 + keyword.length, end)));
-      return decodeEntry(entry);
-    }
-    i = end + 4;
-  }
-  throw new Error("Picture has no embedded drawing");
+
+  ensure({ condition: found, message: "Picture has no embedded drawing" });
+  ensure({
+    condition: compute(data.subarray(index + WORD_BYTES, end)) === view.getUint32(end),
+    message: "Damaged sketch",
+  });
+  const text = latin1({ data: data.subarray(index + CHUNK_HEADER + keyword.length, end) });
+
+  return decodeEntry({ entry: parseJson({ text }) });
 }

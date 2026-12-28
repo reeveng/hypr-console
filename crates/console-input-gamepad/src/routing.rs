@@ -131,7 +131,7 @@ impl From<bool> for Hat {
 }
 
 pub fn mapping_for(profile_name: &str) -> Result<Option<String>, Never> {
-  let how = arrives(profile_name)?;
+  let Ok(how) = arrives(profile_name);
 
   let how_3 = match how {
     Some(how_2) => how_2,
@@ -140,7 +140,7 @@ pub fn mapping_for(profile_name: &str) -> Result<Option<String>, Never> {
 
   let (said, target) = match how_3 {
     Arrives::Keys(key) => {
-      let named = key_named(key)?;
+      let Ok(named) = key_named(key);
 
       let named_3 = match named {
         Some(named_2) => named_2,

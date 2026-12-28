@@ -148,6 +148,14 @@ impl FragmentIdentifier<'_> {
 
 fn parse_scheme(input: &str) -> Result<&str, DataUrlError> {
   let trimmed = input.trim_start_matches(|ch| ch <= ' ');
+  let bytes = parse_trimmed(trimmed)?;
+
+  let rest = core::str::from_utf8(bytes.as_slice()).map_err(|_utf8| DataUrlError::NotADataUrl)?;
+
+  Ok(rest.trim_end_matches(|ch| ch <= ' '))
+}
+
+fn parse_trimmed(trimmed: &str) -> Result<core::slice::Iter<'_, u8>, DataUrlError> {
   let mut bytes = trimmed.as_bytes().iter();
 
   for expected in b"data:" {
@@ -164,24 +172,13 @@ fn parse_scheme(input: &str) -> Result<&str, DataUrlError> {
     }
   }
 
-  let rest = core::str::from_utf8(bytes.as_slice()).map_err(|_utf8| DataUrlError::NotADataUrl)?;
-
-  Ok(rest.trim_end_matches(|ch| ch <= ' '))
+  Ok(bytes)
 }
 
 fn parse_header(header: &str) -> Result<(mime::Mime, Encoding), Never> {
   let trimmed = header.trim_matches([' ', '\t', '\n', '\r']);
-  let Ok(without_suffix) = remove_base64_suffix(trimmed);
-  let (mime_type, encoding) = match without_suffix {
-    Some(prefix) => (prefix, Encoding::Base64),
-    None => (trimmed, Encoding::Percent),
-  };
-  let mut text = String::new();
-
-  match mime_type.as_bytes().first() {
-    Some(b';') => text.push_str("text/plain"),
-    Some(_) | None => {}
-  }
+  let Ok((mime_type, encoding)) = parse_mime_type(trimmed);
+  let Ok(mut text) = parse_text(mime_type);
 
   let mut query = Query::Before;
 
@@ -205,16 +202,39 @@ fn parse_header(header: &str) -> Result<(mime::Mime, Encoding), Never> {
     }
   }
 
-  let parsed = match text.parse() {
+  let Ok(parsed) = parse_parsed(&text);
+
+  Ok((parsed, encoding))
+}
+
+fn parse_mime_type(trimmed: &str) -> Result<(&str, Encoding), Never> {
+  let Ok(without_suffix) = remove_base64_suffix(trimmed);
+  Ok(match without_suffix {
+    Some(prefix) => (prefix, Encoding::Base64),
+    None => (trimmed, Encoding::Percent),
+  })
+}
+
+fn parse_text(mime_type: &str) -> Result<String, Never> {
+  let mut text = String::new();
+
+  match mime_type.as_bytes().first() {
+    Some(b';') => text.push_str("text/plain"),
+    Some(_) | None => {}
+  }
+
+  Ok(text)
+}
+
+fn parse_parsed(text: &str) -> Result<crate::mime::Mime, Never> {
+  Ok(match text.parse() {
     Ok(parsed_mime) => parsed_mime,
     Err(_invalid_mime) => {
       let Ok(default) = mime::Mime::default_for_data_url();
 
       default
     }
-  };
-
-  Ok((parsed, encoding))
+  })
 }
 
 fn remove_base64_suffix(text: &str) -> Result<Option<&str>, Never> {
@@ -241,10 +261,9 @@ fn remove_base64_suffix(text: &str) -> Result<Option<&str>, Never> {
     .find(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
 
   match separator {
-    Some(b';') => Ok(match core::str::from_utf8(bytes.as_slice()) {
-      Ok(prefix) => Some(prefix),
-      Err(_invalid_text) => None,
-    }),
+    Some(b';') => {
+      Ok(core::str::from_utf8(bytes.as_slice()).map_or_else(|_invalid_text| None, Some))
+    }
     Some(_) | None => Ok(None),
   }
 }
@@ -307,10 +326,9 @@ fn plain_chunk(remaining: &[u8]) -> Result<Part<'_>, Never> {
   };
 
   Ok(
-    match remaining.split_at_checked(tail.len().within_limits_add(1)) {
-      Some((chunk, after)) => Part::Chunk(chunk, after),
-      None => Part::End,
-    },
+    remaining
+      .split_at_checked(tail.len().within_limits_add(1))
+      .map_or(Part::End, |(chunk, after)| Part::Chunk(chunk, after)),
   )
 }
 

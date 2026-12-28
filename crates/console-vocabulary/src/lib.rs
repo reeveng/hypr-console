@@ -238,10 +238,7 @@ pub fn outside(counted: &Counted, declared: &Declared) -> Result<Vec<Outside>, N
       Scope::Anywhere => continue,
       Scope::Only(places) => places,
     };
-    let written_in = match counted.words.get(word) {
-      Some(written) => written.written_in.clone(),
-      None => BTreeSet::new(),
-    };
+    let Ok(written_in) = outside_for_word(counted, word);
     let written: Vec<String> = written_in
       .into_iter()
       .reject(|at| {
@@ -262,6 +259,13 @@ pub fn outside(counted: &Counted, declared: &Declared) -> Result<Vec<Outside>, N
   }
 
   Ok(found)
+}
+
+fn outside_for_word(counted: &Counted, word: &str) -> Result<BTreeSet<String>, Never> {
+  Ok(match counted.words.get(word) {
+    Some(written) => written.written_in.clone(),
+    None => BTreeSet::new(),
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

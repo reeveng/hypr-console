@@ -146,23 +146,7 @@ impl RoundState {
       }
       Some(::core::cmp::Ordering::Less) | None => adjustment.wrapping_sub(distance),
     };
-    let aligned = match self.mode {
-      RoundMode::Super45 => {
-        let quotient = match (biased.checked_div(self.period), self.period) {
-          (Some(quotient), _) => quotient,
-          (None, 0) => return Err(super::HintErrorKind::DivideByZero),
-          (None, _) => i32::MIN,
-        };
-        quotient.wrapping_mul(self.period)
-      }
-      RoundMode::Grid
-      | RoundMode::HalfGrid
-      | RoundMode::DoubleGrid
-      | RoundMode::DownToGrid
-      | RoundMode::UpToGrid
-      | RoundMode::Off
-      | RoundMode::Super => biased & self.period.wrapping_neg(),
-    };
+    let aligned = self.super_round_aligned(biased)?;
     let result = match ::core::cmp::PartialOrd::partial_cmp(&(distance), &(0)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
         aligned.wrapping_add(self.phase)
@@ -185,6 +169,26 @@ impl RoundState {
         }
       },
     )
+  }
+
+  fn super_round_aligned(&self, biased: i32) -> Result<i32, super::HintErrorKind> {
+    Ok(match self.mode {
+      RoundMode::Super45 => {
+        let quotient = match (biased.checked_div(self.period), self.period) {
+          (Some(quotient), _) => quotient,
+          (None, 0) => return Err(super::HintErrorKind::DivideByZero),
+          (None, _) => i32::MIN,
+        };
+        quotient.wrapping_mul(self.period)
+      }
+      RoundMode::Grid
+      | RoundMode::HalfGrid
+      | RoundMode::DoubleGrid
+      | RoundMode::DownToGrid
+      | RoundMode::UpToGrid
+      | RoundMode::Off
+      | RoundMode::Super => biased & self.period.wrapping_neg(),
+    })
   }
 }
 

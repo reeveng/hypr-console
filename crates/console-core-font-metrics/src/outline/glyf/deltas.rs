@@ -1,4 +1,4 @@
-use crate::explicit_answers::{Alternatives, Requirements, UpperBound};
+use crate::explicit_answers::{Requirements, UpperBound};
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
 
@@ -77,20 +77,12 @@ where
   D: PointCoord,
   D: From<C>,
 {
-  let Ok(fixed_index) = console_core_number_conversion::fixed_index(iup_buffer.len());
-
-  match Alternatives::from(
-    fixed_index < {
-      let Ok(length) = console_core_number_conversion::fixed_index(glyph.points.len());
-      length
-    } || {
-      let Ok(length) = console_core_number_conversion::fixed_index(glyph.points.len());
-      length
-    } < PHANTOM_POINT_COUNT,
-  ) {
-    Alternatives::Any => return Err(ReadError::InvalidArrayLen),
-    Alternatives::None => {}
-  }
+  let Ok(capacity) = console_core_number_conversion::fixed_index(iup_buffer.len());
+  let Ok(point_count) = console_core_number_conversion::fixed_index(glyph.points.len());
+  (PHANTOM_POINT_COUNT..=capacity)
+    .contains(&point_count)
+    .then_some(())
+    .ok_or(ReadError::InvalidArrayLen)?;
 
   match gvar.glyph_variation_data(glyph_id) {
     Err(_invalid_variation_data) => return Ok(()),
@@ -343,7 +335,7 @@ where
         value
       });
 
-    match Requirements::from(delta.x == D::zeroed() && delta.y == D::zeroed()) {
+    match Requirements::from((delta.x, delta.y) == (D::zeroed(), D::zeroed())) {
       Requirements::Met => {
         return Ok(Some(()));
       }
@@ -359,6 +351,15 @@ where
       *out_point += delta;
     }
 
+    self.shift_with_delta(range, ref_ix, delta)
+  }
+
+  fn shift_with_delta(
+    &mut self,
+    range: RangeInclusive<u64>,
+    ref_ix: u64,
+    delta: Point<D>,
+  ) -> core::result::Result<Option<()>, Never> {
     let Ok(indices_inclusive) =
       console_core_number_conversion::indices_inclusive(ref_ix.wrapping_add(1)..=*range.end());
 
@@ -416,6 +417,13 @@ impl<D: PointCoord> AxisInterpolation<D> {
       UpperBound::NotAbove => {}
     }
 
+    Self::between_low(first, last)
+  }
+
+  fn between_low<C: PointCoord>(first: (C, D), last: (C, D)) -> Result<Option<Self>, Never>
+  where
+    D: From<C>,
+  {
     let low = D::from(first.0);
     let high = D::from(last.0);
     let base = first.1;
@@ -477,8 +485,17 @@ impl<C: PointCoord, D: PointCoord + From<C>> Jiggler<'_, C, D> {
       .get_mut(indices)
       .ok_or(ReadError::OutOfBounds)?;
 
+    Self::interpolate_range_with_outputs(&x, &y, inputs, outputs)
+  }
+
+  fn interpolate_range_with_outputs(
+    x: &Option<AxisInterpolation<D>>,
+    y: &Option<AxisInterpolation<D>>,
+    inputs: &[Point<C>],
+    outputs: &mut [Point<D>],
+  ) -> Result<(), ReadError> {
     for (point, out) in inputs.iter().zip(outputs) {
-      match &x {
+      match x {
         Some(axis) => {
           let Ok(value) = axis.apply(D::from(point.x));
           out.x = value;
@@ -486,7 +503,7 @@ impl<C: PointCoord, D: PointCoord + From<C>> Jiggler<'_, C, D> {
         None => {}
       }
 
-      match &y {
+      match y {
         Some(axis) => {
           let Ok(value) = axis.apply(D::from(point.y));
           out.y = value;
@@ -545,11 +562,11 @@ mod tests {
       .map(|delta| {
         let mut flags = PointFlags::default();
 
-        match Alternatives::from(delta.x != 0 || delta.y != 0) {
-          Alternatives::Any => {
+        match (delta.x, delta.y) {
+          (0, 0) => {}
+          _ => {
             flags.set_marker(PointMarker::HAS_DELTA);
           }
-          Alternatives::None => {}
         }
 
         flags

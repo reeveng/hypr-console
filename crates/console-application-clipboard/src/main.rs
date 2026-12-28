@@ -7,6 +7,7 @@ use console_core_internal_programs::{
   CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, CLIPBOARD_WATCH, InternalProgram,
   LocalInternalPrograms,
 };
+use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use console_panel_user_interface::card::{Panel, opened};
 
@@ -18,53 +19,55 @@ const COPY_PNG: &str = CLIPBOARD_COPY_PNG.spelling;
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
 
-  let flag = match asked.as_slice() {
-    [single] => Some(single.as_str()),
-    [] | [_, _, ..] => None,
+  let Ok(code) = launch(&asked);
+
+  code
+}
+
+fn launch(asked: &[String]) -> Result<ExitCode, Never> {
+  let flag = match asked {
+    [single] => single.as_str(),
+    [] | [_, _, ..] => return show_panel(asked),
   };
 
+  run_mode(flag, asked)
+}
+
+fn run_mode(flag: &str, asked: &[String]) -> Result<ExitCode, Never> {
   match flag {
-    Some(mode @ (READ | WATCH_SESSION)) => {
+    READ | WATCH_SESSION => {
       let Ok(mut command) =
         LocalInternalPrograms::run(InternalProgram::ClipboardService.command());
-      let Err(fault) = console_core_processes::replace_process().run(command.arg(mode));
+      let Err(fault) = console_core_processes::replace_process().run(command.arg(flag));
       console_core_logging::error!("starting the clipboard service: {fault}");
-      return ExitCode::FAILURE;
+
+      Ok(ExitCode::FAILURE)
     }
-    Some(_) | None => {}
+    COPY_TEXT => copy_status(LocalClipboard::run(copy_text(std::io::stdin().lock()))),
+    COPY_PNG => copy_status(LocalClipboard::run(copy_png(std::io::stdin().lock()))),
+    _ => show_panel(asked),
   }
+}
 
-  let copying = match asked.as_slice() {
-    [copy_flag] => match copy_flag.as_str() {
-      COPY_TEXT => Some(LocalClipboard::run(copy_text(std::io::stdin().lock()))),
-      COPY_PNG => Some(LocalClipboard::run(copy_png(std::io::stdin().lock()))),
-      _ => None,
-    },
-    [] | [_, _, ..] => None,
-  };
+fn copy_status(copy: std::io::Result<()>) -> Result<ExitCode, Never> {
+  Ok(match copy {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      console_core_logging::error!("clipboard copy: {fault}");
 
-  match copying {
-    Some(result) => {
-      return match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(fault) => {
-          console_core_logging::error!("clipboard copy: {fault}");
-          ExitCode::FAILURE
-        }
-      };
+      ExitCode::FAILURE
     }
-    None => {}
-  }
+  })
+}
 
-  let Ok(code) = opened(
-    &asked,
+fn show_panel(asked: &[String]) -> Result<ExitCode, Never> {
+  opened(
+    asked,
     Panel {
       who: WHO,
       command: COMMAND,
       door,
       card,
     },
-  );
-
-  code
+  )
 }

@@ -250,8 +250,8 @@ fn today(source: &impl Source) -> Result<Option<Day>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   #[derive(Clone, Copy)]
   struct January;

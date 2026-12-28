@@ -165,16 +165,7 @@ fn tokenize(mut source: &str) -> Result<Vec<&str>, ShaderError> {
       [] => return Ok(tokens),
     };
     let width = token_width(source, first)?;
-    let Ok(position) = index(width);
-    let (token, rest) = source
-      .split_at_checked(position)
-      .ok_or(ShaderError::Invalid("invalid UTF-8 kernel token boundary"))?;
-
-    match token {
-      RANGE_END => return Err(ShaderError::Invalid("reserved kernel range name")),
-      MATCH_VALUE => return Err(ShaderError::Invalid("reserved kernel match name")),
-      _ => {}
-    }
+    let (token, rest) = tokenize_for_source_byte(source, width)?;
 
     tokens.push(token);
     source = rest;
@@ -183,12 +174,27 @@ fn tokenize(mut source: &str) -> Result<Vec<&str>, ShaderError> {
   Ok(tokens)
 }
 
+fn tokenize_for_source_byte(source: &str, width: u64) -> Result<(&str, &str), ShaderError> {
+  let Ok(position) = index(width);
+  let (token, rest) = source
+    .split_at_checked(position)
+    .ok_or(ShaderError::Invalid("invalid UTF-8 kernel token boundary"))?;
+
+  match token {
+    RANGE_END => return Err(ShaderError::Invalid("reserved kernel range name")),
+    MATCH_VALUE => return Err(ShaderError::Invalid("reserved kernel match name")),
+    _ => {}
+  }
+
+  Ok((token, rest))
+}
+
 fn token_width(source: &str, first: u8) -> Result<u64, ShaderError> {
   const TWO: &[&str] = &[
     "::", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=",
     "|=", "^=", "..", "=>",
   ];
-  let letter = first.is_ascii_alphabetic() || first == b'_';
+  let letter = matches!(first, b'a'..=b'z' | b'A'..=b'Z' | b'_');
   let Ok(width) = match (
     bool::then_some(first.is_ascii_digit(), ()),
     bool::then_some(letter, ()),
@@ -197,7 +203,7 @@ fn token_width(source: &str, first: u8) -> Result<u64, ShaderError> {
     (None, Some(())) => fixed_index(
       source
         .bytes()
-        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        .take_while(|byte| matches!(*byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'))
         .count(),
     ),
     (None, None) => {
@@ -218,8 +224,9 @@ fn token_width(source: &str, first: u8) -> Result<u64, ShaderError> {
 }
 
 fn number_width(source: &str) -> Result<u64, Never> {
-  let decimal =
-    !source.starts_with("0x") && !source.starts_with("0b") && !source.starts_with("0o");
+  let decimal = ["0x", "0b", "0o"]
+    .into_iter()
+    .all(|prefix| !source.starts_with(prefix));
 
   fixed_index(
     source
@@ -231,7 +238,9 @@ fn number_width(source: &str) -> Result<u64, Never> {
         *previous = byte;
         let decimal_point = byte == b'.' && next != b'.';
         bool::then_some(
-          byte.is_ascii_alphanumeric() || byte == b'_' || decimal_point || exponent_sign,
+          matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+            || decimal_point
+            || exponent_sign,
           (),
         )
       })
@@ -356,15 +365,7 @@ impl<'a> Parser<'a> {
     for _step in self.tokens.iter().flat_map(|_| [(), ()]) {
       match pending.pop() {
         Some(Statement::Body(current)) => {
-          let Ok(ending) = self.consume("}");
-
-          match ending {
-            Consumed::Matched => out.push_str("}\n"),
-            Consumed::Absent => {
-              pending.push(Statement::Body(current));
-              self.statement(out, current, &mut pending)?;
-            }
-          }
+          self.body_for_flat_map(out, &mut pending, current)?;
         }
         Some(Statement::Else) => self.alternative(out, &mut pending)?,
         Some(Statement::MatchAlternative) => self.match_alternative(out, &mut pending)?,
@@ -390,6 +391,25 @@ impl<'a> Parser<'a> {
     Err(ShaderError::Invalid("incomplete kernel body"))
   }
 
+  fn body_for_flat_map(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+    current: Body,
+  ) -> Result<(), ShaderError> {
+    let Ok(ending) = self.consume("}");
+
+    match ending {
+      Consumed::Matched => out.push_str("}\n"),
+      Consumed::Absent => {
+        pending.push(Statement::Body(current));
+        self.statement(out, current, pending)?;
+      }
+    }
+
+    Ok(())
+  }
+
   fn alternative(
     &mut self,
     out: &mut String,
@@ -399,17 +419,27 @@ impl<'a> Parser<'a> {
 
     match alternative {
       Consumed::Matched => {
-        out.push_str("else ");
-
-        match self.tokens {
-          ["if", ..] => self.control(out, pending)?,
-          _ => {
-            self.begin_body(out)?;
-            pending.push(Statement::Body(Body::Statements));
-          }
-        }
+        self.alternative_for_matched(out, pending)?;
       }
       Consumed::Absent => {}
+    }
+
+    Ok(())
+  }
+
+  fn alternative_for_matched(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+  ) -> Result<(), ShaderError> {
+    out.push_str("else ");
+
+    match self.tokens {
+      ["if", ..] => self.control(out, pending)?,
+      _ => {
+        self.begin_body(out)?;
+        pending.push(Statement::Body(Body::Statements));
+      }
     }
 
     Ok(())
@@ -425,6 +455,10 @@ impl<'a> Parser<'a> {
     write!(out, "{kind} ({condition}) ")?;
     self.begin_body(out)?;
 
+    Self::control_with_kind(pending, kind)
+  }
+
+  fn control_with_kind(pending: &mut Vec<Statement>, kind: &str) -> Result<(), ShaderError> {
     match kind {
       "if" => pending.push(Statement::Else),
       _ => {}
@@ -442,6 +476,11 @@ impl<'a> Parser<'a> {
     self.require("for")?;
     let index = self.next()?;
     self.require("in")?;
+    let start = self.range_loop_start_token()?;
+    self.range_loop_begin_body(out, pending, index, start)
+  }
+
+  fn range_loop_start_token(&mut self) -> Result<String, ShaderError> {
     let start_token = self.next()?;
 
     match (start_token.as_bytes(), start_token.strip_suffix("u32")) {
@@ -454,7 +493,16 @@ impl<'a> Parser<'a> {
     }
 
     self.require("..")?;
-    let start = literal(start_token)?;
+    literal(start_token)
+  }
+
+  fn range_loop_begin_body(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+    index: &str,
+    start: String,
+  ) -> Result<(), ShaderError> {
     let end = self.expression()?;
     write!(
       out,
@@ -476,15 +524,22 @@ impl<'a> Parser<'a> {
 
     match self.tokens {
       [".", "then_some", ..] => self.conditional_match(out, pending, &value),
-      ["{", ..] => {
-        self.require("{")?;
-        writeln!(out, "{{\nuint {MATCH_VALUE} = {value};")?;
-        self.unsigned_match_arm(out, pending, ArmPosition::First)
-      }
+      ["{", ..] => self.write_unsigned_match(out, pending, value),
       _ => Err(ShaderError::Invalid(
         "expected a conditional or unsigned integer match",
       )),
     }
+  }
+
+  fn write_unsigned_match(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+    value: String,
+  ) -> Result<(), ShaderError> {
+    self.require("{")?;
+    writeln!(out, "{{\nuint {MATCH_VALUE} = {value};")?;
+    self.unsigned_match_arm(out, pending, ArmPosition::First)
   }
 
   fn unsigned_match_arm(
@@ -506,16 +561,7 @@ impl<'a> Parser<'a> {
         pending.push(Statement::EndUnsignedMatch);
       }
       (arm, value) => {
-        match value.strip_suffix("u32").map(str::as_bytes) {
-          Some([b'0'..=b'9', ..]) => {}
-          Some(_) | None => {
-            return Err(ShaderError::Invalid(
-              "kernel integer match expects a u32 literal",
-            ));
-          }
-        }
-
-        let label = literal(value)?;
+        let label = Self::unsigned_match_arm_label(value)?;
         let branch = match arm {
           ArmPosition::First => "if",
           ArmPosition::Following => "else if",
@@ -526,6 +572,27 @@ impl<'a> Parser<'a> {
       }
     }
 
+    self.unsigned_match_arm_begin_body(out, pending)
+  }
+
+  fn unsigned_match_arm_label(value: &str) -> Result<String, ShaderError> {
+    match value.strip_suffix("u32").map(str::as_bytes) {
+      Some([b'0'..=b'9', ..]) => {}
+      Some(_) | None => {
+        return Err(ShaderError::Invalid(
+          "kernel integer match expects a u32 literal",
+        ));
+      }
+    }
+
+    literal(value)
+  }
+
+  fn unsigned_match_arm_begin_body(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+  ) -> Result<(), ShaderError> {
     self.require("=>")?;
     self.begin_body(out)?;
     pending.push(Statement::Body(Body::Statements));
@@ -590,12 +657,16 @@ impl<'a> Parser<'a> {
       Consumed::Absent => {
         let Ok(_mutable) = self.consume("mut");
         let name = self.next()?;
-        self.require(":")?;
-        let given = self.next()?;
-        let scalar = scalar_type(given)?;
+        let scalar = self.binding_scalar()?;
         self.write_binding(out, name, scalar)
       }
     }
+  }
+
+  fn binding_scalar(&mut self) -> Result<Scalar, ShaderError> {
+    self.require(":")?;
+    let given = self.next()?;
+    scalar_type(given)
   }
 
   fn result_binding(&mut self, out: &mut String) -> Result<(), ShaderError> {
@@ -603,34 +674,50 @@ impl<'a> Parser<'a> {
     let Ok(unit) = self.consume("(");
 
     match unit {
-      Consumed::Matched => {
-        for token in [")", ")", "="] {
-          self.require(token)?;
-        }
-
-        let call = self.expression()?;
-        self.require(";")?;
-        writeln!(out, "{call};")?;
-        Ok(())
-      }
+      Consumed::Matched => self.result_binding_for_matched(out),
       Consumed::Absent => {
         let Ok(_mutable) = self.consume("mut");
         let name = self.next()?;
 
-        for token in [")", ":", "Result", "<"] {
-          self.require(token)?;
-        }
+        self.result_binding_token()?;
 
-        let given = self.next()?;
-        let scalar = scalar_type(given)?;
-
-        for token in [",", "Never", ">"] {
-          self.require(token)?;
-        }
-
-        self.write_binding(out, name, scalar)
+        self.result_binding_scalar_type(out, name)
       }
     }
+  }
+
+  fn result_binding_for_matched(&mut self, out: &mut String) -> Result<(), ShaderError> {
+    for token in [")", ")", "="] {
+      self.require(token)?;
+    }
+
+    let call = self.expression()?;
+    self.require(";")?;
+    writeln!(out, "{call};")?;
+    Ok(())
+  }
+
+  fn result_binding_token(&mut self) -> Result<(), ShaderError> {
+    for token in [")", ":", "Result", "<"] {
+      self.require(token)?;
+    }
+
+    Ok(())
+  }
+
+  fn result_binding_scalar_type(
+    &mut self,
+    out: &mut String,
+    name: &str,
+  ) -> Result<(), ShaderError> {
+    let given = self.next()?;
+    let scalar = scalar_type(given)?;
+
+    for token in [",", "Never", ">"] {
+      self.require(token)?;
+    }
+
+    self.write_binding(out, name, scalar)
   }
 
   fn write_binding(
@@ -658,15 +745,11 @@ impl<'a> Parser<'a> {
       (["for", ..], _) => self.range_loop(out, pending)?,
       (["match", ..], _) => self.match_statement(out, pending)?,
       (["return", ..], Dialect::Map) => {
-        self.next()?;
-        let value = self.expression()?;
-        self.require(";")?;
+        let value = self.statement_expression()?;
         writeln!(out, "return {value};")?;
       }
       (["return" | "break" | "continue", ..], _) => {
-        let kind = self.next()?;
-        self.require(";")?;
-        writeln!(out, "{kind};")?;
+        self.statement_kind(out)?;
       }
       _ => {
         let left = self.expression()?;
@@ -681,21 +764,41 @@ impl<'a> Parser<'a> {
 
         out.push_str(&left);
 
-        match self.tokens {
-          [
-            "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=",
-            ..,
-          ] => {
-            let operator = self.next()?;
-            let right = self.expression()?;
-            write!(out, " {operator} {right}")?;
-          }
-          _ => {}
-        }
+        self.statement_tokens(out)?;
 
         self.require(";")?;
         out.push_str(";\n");
       }
+    }
+
+    Ok(())
+  }
+
+  fn statement_expression(&mut self) -> Result<String, ShaderError> {
+    self.next()?;
+    let value = self.expression()?;
+    self.require(";")?;
+    Ok(value)
+  }
+
+  fn statement_kind(&mut self, out: &mut String) -> Result<(), ShaderError> {
+    let kind = self.next()?;
+    self.require(";")?;
+    writeln!(out, "{kind};")?;
+    Ok(())
+  }
+
+  fn statement_tokens(&mut self, out: &mut String) -> Result<(), ShaderError> {
+    match self.tokens {
+      [
+        "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=",
+        ..,
+      ] => {
+        let operator = self.next()?;
+        let right = self.expression()?;
+        write!(out, " {operator} {right}")?;
+      }
+      _ => {}
     }
 
     Ok(())
@@ -788,16 +891,7 @@ impl<'a> Parser<'a> {
     match operator {
       "as" => {
         let scalar_type = self.next()?;
-        let constructor = match scalar_type {
-          "u32" => "uint",
-          "i32" => "int",
-          "f32" => "float",
-          ty => {
-            return Err(ShaderError::Unexpected(format!(
-              "unsupported kernel cast to {ty:?}"
-            )));
-          }
-        };
+        let constructor = Self::continue_expression_constructor(scalar_type)?;
         *value = format!("{constructor}({value})");
         pending.push(Expression::Continue { minimum });
       }
@@ -814,6 +908,19 @@ impl<'a> Parser<'a> {
     }
 
     Ok(())
+  }
+
+  fn continue_expression_constructor(scalar_type: &str) -> Result<&str, ShaderError> {
+    Ok(match scalar_type {
+      "u32" => "uint",
+      "i32" => "int",
+      "f32" => "float",
+      ty => {
+        return Err(ShaderError::Unexpected(format!(
+          "unsupported kernel cast to {ty:?}"
+        )));
+      }
+    })
   }
 
   fn primary(
@@ -923,7 +1030,9 @@ impl<'a> Parser<'a> {
         match operation {
           "wrapping_add" => Ok(Some("console_add")),
           "wrapping_sub" => Ok(Some("console_sub")),
-          "within_limits_subtract" | "saturating_sub" => Ok(Some("console_within_limits_subtract")),
+          "within_limits_subtract" | "saturating_sub" => {
+            Ok(Some("console_within_limits_subtract"))
+          }
           "abs_diff" => Ok(Some("console_abs_diff")),
           "wrapping_mul" => Ok(Some("console_mul")),
           "wrapping_div" => Ok(Some("console_div")),
@@ -960,15 +1069,19 @@ impl<'a> Parser<'a> {
         self.next()?;
         let operation = self.next()?;
 
-        match operation {
-          "to_bits" => Ok(Some("floatBitsToUint")),
-          "from_bits" => Ok(Some("uintBitsToFloat")),
-          _ => Err(ShaderError::Unexpected(format!(
-            "unsupported kernel float operation {operation:?}"
-          ))),
-        }
+        Self::scalar_function_unexpected(operation)
       }
       _ => Ok(None),
+    }
+  }
+
+  fn scalar_function_unexpected(operation: &str) -> Result<Option<&'static str>, ShaderError> {
+    match operation {
+      "to_bits" => Ok(Some("floatBitsToUint")),
+      "from_bits" => Ok(Some("uintBitsToFloat")),
+      _ => Err(ShaderError::Unexpected(format!(
+        "unsupported kernel float operation {operation:?}"
+      ))),
     }
   }
 }
@@ -1025,7 +1138,16 @@ mod tests {
 
   #[test]
   fn both_subtraction_names_produce_the_same_shader() -> io::Result<()> {
-    let translate = |body| glsl([1, 1, 1], Source { binding: "item", body }, Dialect::Map);
+    let translate = |body| {
+      glsl(
+        [1, 1, 1],
+        Source {
+          binding: "item",
+          body,
+        },
+        Dialect::Map,
+      )
+    };
     let current = translate("{ u32::within_limits_subtract(3u32, 5u32) }")?;
     let original = translate("{ u32::saturating_sub(3u32, 5u32) }")?;
     assert_eq!(current, original);

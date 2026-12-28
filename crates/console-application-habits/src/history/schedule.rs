@@ -1,8 +1,8 @@
 //! A browser scan is an effect, with one in flight for the window at a time.
 
 use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
@@ -124,7 +124,8 @@ impl SingleEffectMachine for Schedule {
         },
       ) => SingleTransition {
         state,
-        effect: (bounds == requested && requested == current).then_some(Effect::Present(history)),
+        effect: ((&bounds, &requested) == (&requested, &current))
+          .then_some(Effect::Present(history)),
       },
       (
         State::Running(bounds),
@@ -190,7 +191,7 @@ impl Pending {
     let (send, reply) = mpsc::sync_channel(1);
     let progress = Arc::new(Mutex::new(None));
     let latest = Arc::clone(&progress);
-    let worker = HostWorkers.start(String::from("habits-browser-history"), move || {
+    let worker = HostWorkers::default().start(String::from("habits-browser-history"), move || {
       let Ok(history) = read(&browser_home, &browser_config, bounds, |update| {
         #[cfg_attr(
           dylint_lib = "explicit057_no_unbounded_wait",

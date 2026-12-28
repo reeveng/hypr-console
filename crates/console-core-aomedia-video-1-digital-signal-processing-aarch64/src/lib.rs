@@ -2,6 +2,7 @@
 
 #![cfg(target_arch = "aarch64")]
 #![forbid(unsafe_code)]
+#![cfg_attr(rav1d_arm_dotprod, feature(stdarch_neon_dotprod))]
 #![cfg_attr(rav1d_arm_i8mm, feature(stdarch_neon_i8mm))]
 
 mod cdef;

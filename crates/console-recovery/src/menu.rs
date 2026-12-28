@@ -203,14 +203,22 @@ fn decide(menu: &Menu, event: &Event<ButtonPress>) -> Result<Turn, Never> {
   };
   let Ok(showing) = showing(menu, &state, event);
 
-  let effects_2 = match showing {
-    Showing::Again => [vec![Effect::Custom(Screen::Show(state.clone()))], effects].concat(),
-    Showing::AsItWas => effects,
-  };
+  let Ok(effects_2) = decide_effects(&state, effects, showing);
 
   let Ok(update) = Transition::new(state, effects_2);
 
   Ok(update)
+}
+
+fn decide_effects(
+  state: &Menu,
+  effects: Vec<Effect<Screen>>,
+  showing: Showing,
+) -> Result<Vec<Effect<Screen>>, Never> {
+  Ok(match showing {
+    Showing::Again => [vec![Effect::Custom(Screen::Show(state.clone()))], effects].concat(),
+    Showing::AsItWas => effects,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,39 +326,47 @@ fn chose(menu: &Menu) -> Result<Turn, Never> {
       None => Transition::without_effects(menu.clone()),
     },
     Page::Snapshots(snapshots) => match snapshots.get(at) {
-      Some(snapshot) => {
-        let Ok(taken_by) = snapshot.taken_by();
-
-        match taken_by {
-          TakenBy::Apply => one_shot(menu, snapshot),
-          TakenBy::SomethingElse => {
-            let asking = Page::Confirm {
-              snapshots: snapshots.clone(),
-              chosen: menu.at,
-            };
-
-            Transition::without_effects(Menu {
-              page: asking,
-              at: 0,
-              status: Status::Idle,
-            })
-          }
-        }
-      }
+      Some(snapshot) => chose_for_snapshot(menu, snapshots, snapshot),
       None => Transition::without_effects(menu.clone()),
     },
     Page::Confirm { snapshots, chosen } => match CONFIRMATIONS.get(at) {
       Some(Confirmation::Cancel) => back(menu),
-      Some(Confirmation::Restart) => {
-        let Ok(which) = index(*chosen);
-
-        match snapshots.get(which) {
-          Some(snapshot) => one_shot(menu, snapshot),
-          None => Transition::without_effects(menu.clone()),
-        }
-      }
+      Some(Confirmation::Restart) => chose_for_restart(menu, snapshots, chosen),
       None => Transition::without_effects(menu.clone()),
     },
+  }
+}
+
+fn chose_for_snapshot(
+  menu: &Menu,
+  snapshots: &Vec<Snapshot>,
+  snapshot: &Snapshot,
+) -> Result<Turn, Never> {
+  let Ok(taken_by) = snapshot.taken_by();
+
+  match taken_by {
+    TakenBy::Apply => one_shot(menu, snapshot),
+    TakenBy::SomethingElse => {
+      let asking = Page::Confirm {
+        snapshots: snapshots.clone(),
+        chosen: menu.at,
+      };
+
+      Transition::without_effects(Menu {
+        page: asking,
+        at: 0,
+        status: Status::Idle,
+      })
+    }
+  }
+}
+
+fn chose_for_restart(menu: &Menu, snapshots: &[Snapshot], chosen: &u32) -> Result<Turn, Never> {
+  let Ok(which) = index(*chosen);
+
+  match snapshots.get(which) {
+    Some(snapshot) => one_shot(menu, snapshot),
+    None => Transition::without_effects(menu.clone()),
   }
 }
 
@@ -540,8 +556,8 @@ fn message(status: Status) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
   use console_core_state_machine::run;
 
   const LIMINE: &str = "/+CachyOS

@@ -6,6 +6,7 @@ use console_compositor_core::input::{Touch, TouchId};
 use console_compositor_layout::workspaces::{Request, Visibility, Visit};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i32;
 use console_operating_system::wayland::server::Resource;
@@ -71,18 +72,20 @@ impl Desktop {
       Touch::Down { id, at } => self.touch_down(id, at, time),
       Touch::Motion { id, at } => self.touch_motion(id, at, time),
       Touch::Up(id) => self.touch_up(id, time),
-      Touch::Frame => {
-        match self.seat.as_mut() {
-          Some(seat) => {
-            let Ok(()) = seat.touch_frame();
-          }
-          ::core::option::Option::None => {}
-        }
-
-        Ok(())
-      }
+      Touch::Frame => self.touch_for_frame(),
       Touch::Cancel { device } => self.cancel_touch(Cancel::Device(device)),
     }
+  }
+
+  fn touch_for_frame(&mut self) -> Result<(), Never> {
+    match self.seat.as_mut() {
+      Some(seat) => {
+        let Ok(()) = seat.touch_frame();
+      }
+      ::core::option::Option::None => {}
+    }
+
+    Ok(())
   }
 
   pub(super) fn cancel_touch(&mut self, scope: Cancel<'_>) -> Result<(), Never> {
@@ -168,6 +171,14 @@ impl Desktop {
 
     let Ok(layer) = self.on_demand_layer(&target.root.id());
 
+    self.focus_touch_with_layer(target, layer)
+  }
+
+  fn focus_touch_with_layer(
+    &mut self,
+    target: &PointerTarget,
+    layer: Option<ObjectId>,
+  ) -> Result<(), Never> {
     match Equality::from(self.layer_focus == layer) {
       Equality::Equal => {}
       Equality::Unequal => {
@@ -208,6 +219,16 @@ impl Desktop {
       TouchOrigin::Unavailable => return self.cancel_touch(Cancel::Surface(&surface)),
     };
 
+    self.touch_motion_with_location(id, at, time, location)
+  }
+
+  fn touch_motion_with_location(
+    &mut self,
+    id: TouchId,
+    at: Point<f64>,
+    time: u32,
+    location: Point<i32>,
+  ) -> Result<(), Never> {
     match self.seat.as_mut() {
       Some(seat) => {
         let local = Point {
@@ -237,6 +258,10 @@ impl Desktop {
       TouchOrigin::Unavailable => return self.cancel_touch(Cancel::Surface(&surface)),
     }
 
+    self.touch_up_next_serial(id, time)
+  }
+
+  fn touch_up_next_serial(&mut self, id: TouchId, time: u32) -> Result<(), Never> {
     let Ok(serial) = self.next_serial();
 
     match self.seat.as_mut() {
@@ -260,7 +285,8 @@ impl Desktop {
     let Ok(pictures) = self.pictures();
     let touched = pictures
       .iter()
-      .find(|picture| picture.surface.is_alive() && picture.surface.id() == *surface);
+      .reject(|picture| !picture.surface.is_alive())
+      .find(|picture| picture.surface.id() == *surface);
     let picture = match touched {
       Some(picture) => picture,
       None => return Ok(TouchOrigin::Unavailable),

@@ -38,6 +38,11 @@ console-repository.workspace = true
 console-waiting.workspace = true
 
 [dev-dependencies]
+console-core-places.workspace = true
+sha2.workspace = true
+console-operating-system-descriptors.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
+console-core-bitmap-font.workspace = true
 console-architecture = { path = "../console-architecture", default-features = false }
 console-core-effect = { workspace = true, features = ["host"] }
 console-core-arithmetic.workspace = true

@@ -1,11 +1,11 @@
 //! Layer-shell requests and placement on the compositor's single output.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::output::OutputId;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 pub use console_operating_system::wayland::protocols_wlr::layer_shell::v1::server::zwlr_layer_shell_v1;
@@ -227,6 +227,10 @@ impl LayerSurface {
     self.pending.validate()?;
     self.current = self.pending;
 
+    self.commit_phase(commit)
+  }
+
+  fn commit_phase(&mut self, commit: Commit) -> Result<Content, Error> {
     match self.phase {
       Phase::Dormant => self.phase = Phase::Initial,
       Phase::Initial | Phase::Configuring(_) | Phase::Ready(_) | Phase::Resizing(_) => {}
@@ -275,17 +279,16 @@ impl Settings {
   fn validate(self) -> Result<(), Error> {
     let horizontal = Anchor::Left | Anchor::Right;
     let vertical = Anchor::Top | Anchor::Bottom;
-    let invalid_size = (self.size.width == 0 && !self.anchor.contains(horizontal))
-      || (self.size.height == 0 && !self.anchor.contains(vertical));
-    let fault = invalid_size.then_some(Error::InvalidSize).or_else(|| {
-      self
-        .edge
-        .reject(|edge| self.anchor.contains(*edge))
-        .map(|_| Error::InvalidExclusiveEdge)
-    });
 
-    match fault {
-      Some(rejected) => Err(rejected),
+    for (extent, anchors) in [(self.size.width, horizontal), (self.size.height, vertical)] {
+      match (extent, self.anchor.contains(anchors)) {
+        (0, false) => return Err(Error::InvalidSize),
+        _ => {}
+      }
+    }
+
+    match self.edge.reject(|edge| self.anchor.contains(*edge)) {
+      Some(_edge) => Err(Error::InvalidExclusiveEdge),
       None => Ok(()),
     }
   }
@@ -317,7 +320,7 @@ impl Settings {
         .find_map(|(edge, perpendicular, side, margin)| {
           let selected = match self.edge {
             Some(chosen) => chosen == edge,
-            None => self.anchor == edge || self.anchor == (edge | perpendicular),
+            None => [edge, edge | perpendicular].contains(&self.anchor),
           };
 
           selected.then_some(Reservation {
@@ -387,23 +390,8 @@ impl Axis {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => 0,
     });
-    let extent = self
-      .extent
-      .within_limits_subtract(match self.first {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => 0,
-      })
-      .within_limits_subtract(match self.last {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => 0,
-      });
-    let size = match requested {
-      0 => extent.clamp(1, i32::MAX),
-      1.. => match i32::try_from(requested) {
-        Ok(size) => size,
-        Err(_exceeds_signed_coordinates) => i32::MAX,
-      },
-    };
+    let Ok(extent) = self.place_extent();
+    let Ok(size) = Self::place_size(requested, extent);
     let remaining = extent.within_limits_subtract(size);
     let offset = match (self.first, self.last) {
       (Some(_), None) => 0,
@@ -413,14 +401,36 @@ impl Axis {
 
     Ok((start.within_limits_add(offset), size))
   }
+
+  fn place_extent(&self) -> core::result::Result<i32, Never> {
+    Ok(
+      self
+        .extent
+        .within_limits_subtract(match self.first {
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => 0,
+        })
+        .within_limits_subtract(match self.last {
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => 0,
+        }),
+    )
+  }
+
+  fn place_size(requested: u32, extent: i32) -> core::result::Result<i32, Never> {
+    Ok(match requested {
+      0 => extent.clamp(1, i32::MAX),
+      1.. => match i32::try_from(requested) {
+        Ok(size) => size,
+        Err(_exceeds_signed_coordinates) => i32::MAX,
+      },
+    })
+  }
 }
 
 impl Reservation {
   pub(crate) fn apply(&self, area: &mut Rectangle<i32>) -> Result<(), Never> {
-    let extent = match self.side {
-      Edge::Top | Edge::Bottom => area.size.height,
-      Edge::Left | Edge::Right => area.size.width,
-    };
+    let Ok(extent) = self.apply_extent(area);
     let Ok(reserved) = reservation(ReservationArguments {
       zone: self.zone,
       margin: self.margin,
@@ -441,6 +451,13 @@ impl Reservation {
     }
 
     Ok(())
+  }
+
+  fn apply_extent(&self, area: &mut Rectangle<i32>) -> Result<i32, Never> {
+    Ok(match self.side {
+      Edge::Top | Edge::Bottom => area.size.height,
+      Edge::Left | Edge::Right => area.size.width,
+    })
   }
 }
 
@@ -610,13 +627,7 @@ impl HandleRequest<ZwlrLayerSurfaceV1, ()> for Desktop {
           keyboard_interactivity: WEnum::Value(keyboard),
         },
         version,
-      ) => match (keyboard, version) {
-        (KeyboardInteractivity::OnDemand, ..=3) => Err(Error::InvalidKeyboardInteractivity),
-        (requested, _) => {
-          layer.pending.keyboard = requested;
-          Ok(())
-        }
-      },
+      ) => Self::request_for_version(layer, keyboard, version),
       (
         Request::SetKeyboardInteractivity {
           keyboard_interactivity: WEnum::Unknown(_),
@@ -638,13 +649,7 @@ impl HandleRequest<ZwlrLayerSurfaceV1, ()> for Desktop {
           edge: WEnum::Value(edge),
         },
         _,
-      ) => match edge {
-        Anchor::Top | Anchor::Right | Anchor::Bottom | Anchor::Left => {
-          layer.pending.edge = Some(edge);
-          Ok(())
-        }
-        _unsupported => Err(Error::InvalidExclusiveEdge),
-      },
+      ) => Self::request_edge(layer, edge),
       (
         Request::SetExclusiveEdge {
           edge: WEnum::Unknown(_),
@@ -660,12 +665,7 @@ impl HandleRequest<ZwlrLayerSurfaceV1, ()> for Desktop {
       }
     };
 
-    match updated {
-      Ok(()) => {}
-      Err(fault) => wire.post_error(fault, format!("invalid layer surface request: {fault:?}")),
-    }
-
-    Ok(())
+    Self::request_wire(wire, updated)
   }
 
   fn destroyed(
@@ -675,6 +675,44 @@ impl HandleRequest<ZwlrLayerSurfaceV1, ()> for Desktop {
     _: &(),
   ) -> Result<(), Never> {
     let Ok(()) = state.forget_layer(&wire.id());
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_for_version(
+    layer: &mut LayerSurface,
+    keyboard: KeyboardInteractivity,
+    version: u32,
+  ) -> core::result::Result<(), Error> {
+    match (keyboard, version) {
+      (KeyboardInteractivity::OnDemand, ..=3) => Err(Error::InvalidKeyboardInteractivity),
+      (requested, _) => {
+        layer.pending.keyboard = requested;
+        Ok(())
+      }
+    }
+  }
+
+  fn request_edge(layer: &mut LayerSurface, edge: Anchor) -> core::result::Result<(), Error> {
+    match edge {
+      Anchor::Top | Anchor::Right | Anchor::Bottom | Anchor::Left => {
+        layer.pending.edge = Some(edge);
+        Ok(())
+      }
+      _unsupported => Err(Error::InvalidExclusiveEdge),
+    }
+  }
+
+  fn request_wire(
+    wire: &ZwlrLayerSurfaceV1,
+    updated: core::result::Result<(), Error>,
+  ) -> Result<(), Never> {
+    match updated {
+      Ok(()) => {}
+      Err(fault) => wire.post_error(fault, format!("invalid layer surface request: {fault:?}")),
+    }
 
     Ok(())
   }

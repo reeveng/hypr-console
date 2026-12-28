@@ -1,10 +1,10 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
-  Alternatives, Flag, GlyphMatch, LowerBound, Movement, PatternMatch, Presence, UpperBound,
+  Flag, GlyphMatch, LowerBound, Movement, PatternMatch, Presence, UpperBound,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::{coverage_binary_cached, coverage_index, covered, glyph_class};
@@ -24,6 +24,20 @@ use console_core_font_reading::tables::layout::{
 };
 use console_core_font_reading::types::{BigEndian, FixedSize, GlyphId, Offset16};
 use console_core_font_reading::{ArrayOfOffsets, FontData, FontRead};
+
+impl<'a> WouldApplyContext<'a> {
+  pub(super) fn input_tail<Value>(
+    &self,
+    input: &[Value],
+  ) -> Result<Option<&'a [GlyphId]>, Never> {
+    Ok(
+      self
+        .glyphs
+        .split_first()
+        .and_then(|(_, tail)| (tail.len() == input.len()).then_some(tail)),
+    )
+  }
+}
 
 impl WouldApply for SequenceContextFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
@@ -60,41 +74,14 @@ impl WouldApply for SequenceContextFormat1<'_> {
         .any(|rule| {
           rule.is_ok_and(|rule_2| {
             let Ok(input) = rule_2.input_sequence();
-            let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
-
-            let Ok(len_count) = console_core_number_conversion::fixed_index(input.len());
-            fixed_index == len_count.wrapping_add(1)
-              && input.iter().enumerate().all(|(i, value)| {
-                let mut info = GlyphInfo {
-                  glyph_id: <u32 as ::core::convert::From<
-                    ::console_core_font_reading::types::GlyphId,
-                  >>::from(*match ctx.glyphs.get({
-                    let Ok(i_count) = console_core_number_conversion::fixed_index(i);
-                    let Ok(position) =
-                      console_core_number_conversion::index(u64::wrapping_add(i_count, 1));
-                    position
-                  }) {
-                    Some(item) => item,
-                    None => return false,
-                  }),
-                  ..GlyphInfo::default()
-                };
-
-                matches!(
-                  {
-                    let Ok(explicit_value) = match_glyph(&mut info, {
-                      let Ok(value_3) = ({
-                        let Ok(value_2) = value.get();
-                        value_2
-                      })
-                      .to_u32();
-                      value_3
-                    });
-                    explicit_value
-                  },
-                  GlyphMatch::Matched
-                )
+            let Ok(tail) = ctx.input_tail(input);
+            tail.is_some_and(|glyphs| {
+              input.iter().zip(glyphs).all(|(value, &glyph)| {
+                let Ok(expected) = value.get();
+                let Ok(id) = expected.to_u32();
+                u32::from(glyph) == id
               })
+            })
           })
         })
       }),
@@ -121,12 +108,9 @@ impl Apply for SequenceContextFormat1<'_> {
     .as_glyph();
     let index = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match (match match self.coverage() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        match (match self.coverage() {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
         })
         .get(glyph)
         {
@@ -137,12 +121,9 @@ impl Apply for SequenceContextFormat1<'_> {
       migrated_value
     };
     let Ok(seq_rule_sets) = self.seq_rule_sets();
-    let set = match match match seq_rule_sets.get(index) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let set = match match seq_rule_sets.get(index) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -205,40 +186,17 @@ impl WouldApply for SequenceContextFormat2<'_> {
         .any(|rule| {
           rule.is_ok_and(|rule_2| {
             let Ok(input) = rule_2.input_sequence();
-            let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
-
-            fixed_index == {
-              let Ok(length) = console_core_number_conversion::fixed_index(input.len());
-              length
-            }
-            .wrapping_add(1)
-              && input.iter().enumerate().all(|(i, value)| {
+            let Ok(tail) = ctx.input_tail(input);
+            tail.is_some_and(|glyphs| {
+              input.iter().zip(glyphs).all(|(value, &glyph)| {
                 let mut info = GlyphInfo {
-                  glyph_id: <u32 as ::core::convert::From<
-                    ::console_core_font_reading::types::GlyphId,
-                  >>::from(*match ctx.glyphs.get({
-                    let Ok(position) = console_core_number_conversion::index(u64::wrapping_add(
-                      {
-                        let Ok(converted) = console_core_number_conversion::fixed_index(i);
-                        converted
-                      },
-                      1,
-                    ));
-                    position
-                  }) {
-                    Some(item) => item,
-                    None => return false,
-                  }),
+                  glyph_id: u32::from(glyph),
                   ..GlyphInfo::default()
                 };
-                match_fn(&mut info, {
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-                    let Ok(value_2) = value.get();
-                    value_2
-                  });
-                  migrated_value
-                })
+                let Ok(expected_class) = value.get();
+                match_fn(&mut info, u32::from(expected_class))
               })
+            })
           })
         })
       }),
@@ -291,12 +249,9 @@ impl Apply for SequenceContextFormat2<'_> {
       migrated_value
     };
     let Ok(class_seq_rule_sets) = self.class_seq_rule_sets();
-    let set = match match match class_seq_rule_sets.get(index) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let set = match match class_seq_rule_sets.get(index) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -364,12 +319,9 @@ impl Apply for SequenceContextFormat2<'_> {
       migrated_value
     };
     let Ok(class_seq_rule_sets) = self.class_seq_rule_sets();
-    let set = match match match class_seq_rule_sets.get(index) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let set = match match class_seq_rule_sets.get(index) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -442,27 +394,19 @@ impl Apply for SequenceContextFormat2<'_> {
 impl WouldApply for SequenceContextFormat3<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
     let Ok(coverages) = self.coverages();
-    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+    let Ok(count) = coverages.len();
+    let Ok(length) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
 
+    match Equality::from(length == count.wrapping_add(1)) {
+      Equality::Unequal => return GlyphMatch::Mismatched,
+      Equality::Equal => {}
+    }
+
+    let Ok(items) = coverages.iter();
     GlyphMatch::from(
-      fixed_index
-        == (u64::wrapping_add(
-          {
-            let Ok(value) = coverages.len();
-            value
-          },
-          1,
-        ))
-        && ({
-          let Ok(value) = coverages.iter();
-          value
-        })
-        .enumerate()
-        .all(|(i, coverage)| {
-          let glyph = match ctx.glyphs.get(i.wrapping_add(1)) {
-            Some(glyph) => *glyph,
-            None => return false,
-          };
+      items
+        .zip(ctx.glyphs.iter().skip(1))
+        .all(|(coverage, &glyph)| {
           let Ok(status) = covered(coverage, glyph);
 
           matches!(status, crate::explicit_answers::Coverage::Covered)
@@ -489,12 +433,9 @@ impl Apply for SequenceContextFormat3<'_> {
     })
     .as_glyph();
     let Ok(input_coverages) = self.coverages();
-    (match (match match input_coverages.get(0) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    (match (match input_coverages.get(0) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     })
     .get(glyph)
     {
@@ -598,47 +539,22 @@ impl WouldApply for ChainedSequenceContextFormat1<'_> {
           .any(|rule| {
             rule.is_ok_and(|rule_2| {
               let Ok(input) = rule_2.input_sequence();
-              (!ctx.zero_context
-                || (({
-                  let Ok(explicit_value) = rule_2.backtrack_glyph_count();
-                  explicit_value
-                }) == 0
-                  && ({
-                    let Ok(explicit_value) = rule_2.lookahead_glyph_count();
-                    explicit_value
-                  }) == 0))
-                && {
-                  let Ok(length) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
-                  length
-                } == {
-                  let Ok(length) = console_core_number_conversion::fixed_index(input.len());
-                  length
-                }
-                .wrapping_add(1)
-                && input
-                  .iter()
-                  .zip(ctx.glyphs.iter().skip(1))
-                  .all(|(value, id)| {
-                    let mut info = GlyphInfo {
-                      glyph_id: u32::from(*id),
-                      ..GlyphInfo::default()
-                    };
+              let Ok(backtrack) = rule_2.backtrack_glyph_count();
+              let Ok(lookahead) = rule_2.lookahead_glyph_count();
 
-                    matches!(
-                      {
-                        let Ok(explicit_value) = match_glyph(&mut info, {
-                          let Ok(value_3) = ({
-                            let Ok(value_2) = value.get();
-                            value_2
-                          })
-                          .to_u32();
-                          value_3
-                        });
-                        explicit_value
-                      },
-                      GlyphMatch::Matched
-                    )
-                  })
+              match (ctx.zero_context, backtrack, lookahead) {
+                (false, ..) | (true, 0, 0) => {}
+                _ => return false,
+              }
+
+              let Ok(tail) = ctx.input_tail(input);
+              tail.is_some_and(|glyphs| {
+                input.iter().zip(glyphs).all(|(value, &glyph)| {
+                  let Ok(expected) = value.get();
+                  let Ok(id) = expected.to_u32();
+                  u32::from(glyph) == id
+                })
+              })
             })
           })
         }),
@@ -665,12 +581,9 @@ impl Apply for ChainedSequenceContextFormat1<'_> {
     .as_glyph();
     let index = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match (match match self.coverage() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        match (match self.coverage() {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
         })
         .get(glyph)
         {
@@ -681,12 +594,9 @@ impl Apply for ChainedSequenceContextFormat1<'_> {
       migrated_value
     };
     let Ok(chained_seq_rule_sets) = self.chained_seq_rule_sets();
-    let set = match match match chained_seq_rule_sets.get(index) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let set = match match chained_seq_rule_sets.get(index) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -765,46 +675,25 @@ impl WouldApply for ChainedSequenceContextFormat2<'_> {
         .any(|rule| {
           rule.is_ok_and(|rule_2| {
             let Ok(input) = rule_2.input_sequence();
-            (!ctx.zero_context
-              || (({
-                let Ok(explicit_value) = rule_2.backtrack_glyph_count();
-                explicit_value
-              }) == 0
-                && ({
-                  let Ok(explicit_value) = rule_2.lookahead_glyph_count();
-                  explicit_value
-                }) == 0))
-              && {
-                let Ok(length) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
-                length
-              } == {
-                let Ok(length) = console_core_number_conversion::fixed_index(input.len());
-                length
-              }
-              .wrapping_add(1)
-              && input.iter().enumerate().all(|(i, value)| {
-                let Ok(fixed_index) = console_core_number_conversion::fixed_index(i);
+            let Ok(backtrack) = rule_2.backtrack_glyph_count();
+            let Ok(lookahead) = rule_2.lookahead_glyph_count();
+
+            match (ctx.zero_context, backtrack, lookahead) {
+              (false, ..) | (true, 0, 0) => {}
+              _ => return false,
+            }
+
+            let Ok(tail) = ctx.input_tail(input);
+            tail.is_some_and(|glyphs| {
+              input.iter().zip(glyphs).all(|(value, &glyph)| {
                 let mut info = GlyphInfo {
-                  glyph_id: <u32 as ::core::convert::From<
-                    ::console_core_font_reading::types::GlyphId,
-                  >>::from(*match ctx
-                    .glyphs
-                    .font_record(u64::wrapping_add(fixed_index, 1))
-                  {
-                    Ok(item) => item,
-                    Err(_out_of_bounds) => {
-                      return false;
-                    }
-                  }),
+                  glyph_id: u32::from(glyph),
                   ..GlyphInfo::default()
                 };
-                match_fn(&mut info, {
-                  let Ok(value_3) = value.get();
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, u32>(value_3);
-                  migrated_value
-                })
+                let Ok(expected_class) = value.get();
+                match_fn(&mut info, u32::from(expected_class))
               })
+            })
           })
         })
       }),
@@ -1003,12 +892,9 @@ impl Apply for ChainedSequenceContextFormat2<'_> {
       migrated_value
     };
     let Ok(chained_class_seq_rule_sets) = self.chained_class_seq_rule_sets();
-    let set = match match match chained_class_seq_rule_sets.get(index) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let set = match match chained_class_seq_rule_sets.get(index) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -1106,12 +992,9 @@ impl Apply for ChainedSequenceContextFormat2<'_> {
       migrated_value
     };
     let Ok(chained_class_seq_rule_sets) = self.chained_class_seq_rule_sets();
-    let set = match match match chained_class_seq_rule_sets.get(index) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let set = match match chained_class_seq_rule_sets.get(index) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -1238,45 +1121,27 @@ impl Apply for ChainedSequenceContextFormat2<'_> {
 impl WouldApply for ChainedSequenceContextFormat3<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
     let Ok(input_coverages) = self.input_coverages();
+    let Ok(backtrack) = self.backtrack_coverage_offsets();
+    let Ok(lookahead) = self.lookahead_coverage_offsets();
+    let Ok(count) = input_coverages.len();
+    let Ok(length) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+
+    match (
+      ctx.zero_context,
+      backtrack.is_empty(),
+      lookahead.is_empty(),
+      length == count,
+    ) {
+      (false, _, _, true) | (true, true, true, true) => {}
+      _ => return GlyphMatch::Mismatched,
+    }
+
+    let Ok(items) = input_coverages.iter();
     GlyphMatch::from(
-      (!ctx.zero_context
-        || (({
-          let Ok(explicit_value) = self.backtrack_coverage_offsets();
-          explicit_value
-        })
-        .is_empty()
-          && ({
-            let Ok(explicit_value) = self.lookahead_coverage_offsets();
-            explicit_value
-          })
-          .is_empty()))
-        && ({
-          let Ok(length) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
-          length
-        } == ({
-          let Ok(value) = input_coverages.len();
-
-          value
-        }) && ({
-          let Ok(value) = input_coverages.iter();
-          value
-        })
+      items
         .skip(1)
-        .enumerate()
-        .all(|(i, coverage)| {
-          coverage.is_ok_and(|cov| {
-            let Ok(fixed_index) = console_core_number_conversion::fixed_index(i);
-
-            cov
-              .get(
-                *match ctx.glyphs.font_record(u64::wrapping_add(fixed_index, 1)) {
-                  Ok(item) => item,
-                  Err(_out_of_bounds) => return false,
-                },
-              )
-              .is_some()
-          })
-        })),
+        .zip(ctx.glyphs.iter().skip(1))
+        .all(|(coverage, &glyph)| coverage.is_ok_and(|table| table.get(glyph).is_some())),
     )
   }
 }
@@ -1389,19 +1254,13 @@ impl<'a> ParsedRule<'a> {
   #[doc = " Parse a SequenceRule or ClassSequenceRule."]
   #[must_use]
   fn from_rule_data(data: FontData<'a>) -> Result<Option<Self>, Never> {
-    let glyph_count: u16 = match match data.read_at(0) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let glyph_count: u16 = match data.read_at(0) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
-    let record_count: u16 = match match data.read_at(2) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let record_count: u16 = match data.read_at(2) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let input_end = ({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
@@ -1422,19 +1281,13 @@ impl<'a> ParsedRule<'a> {
     .0;
 
     Ok(Some(ParsedRule {
-      input: (match match data.read_array(4..(input_end)) {
-        Ok(value) => Some(value),
-        Err(_invalid_rule_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      input: (match data.read_array(4..(input_end)) {
+        Ok(value) => value,
+        Err(_invalid_rule_data) => return Ok(None),
       }),
-      records: (match match data.read_array((input_end)..(records_end)) {
-        Ok(value) => Some(value),
-        Err(_invalid_rule_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      records: (match data.read_array((input_end)..(records_end)) {
+        Ok(value) => value,
+        Err(_invalid_rule_data) => return Ok(None),
       }),
       ..ParsedRule::default()
     }))
@@ -1443,12 +1296,9 @@ impl<'a> ParsedRule<'a> {
   #[doc = " Parse a ChainedSequenceRule or ChainedClassSequenceRule."]
   #[must_use]
   fn from_chain_rule_data(data: FontData<'a>) -> Result<Option<Self>, Never> {
-    let backtrack_count: u16 = match match data.read_at(0) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let backtrack_count: u16 = match data.read_at(0) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let backtrack_end = ({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(backtrack_count);
@@ -1456,12 +1306,9 @@ impl<'a> ParsedRule<'a> {
     })
     .wrapping_mul(u16::RAW_BYTE_LEN)
     .wrapping_add(2);
-    let input_count: u16 = match match data.read_at(backtrack_end) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let input_count: u16 = match data.read_at(backtrack_end) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     };
     let input_end = u64::wrapping_add(backtrack_end, 2).wrapping_add(
       ({
@@ -1471,12 +1318,9 @@ impl<'a> ParsedRule<'a> {
       .within_limits_subtract(1)
       .wrapping_mul(u16::RAW_BYTE_LEN),
     );
-    let lookahead_count: u16 = match match data.read_at(input_end) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let lookahead_count: u16 = match data.read_at(input_end) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let lookahead_end = u64::wrapping_add(input_end, 2).wrapping_add(
       ({
@@ -1486,12 +1330,9 @@ impl<'a> ParsedRule<'a> {
       })
       .wrapping_mul(u16::RAW_BYTE_LEN),
     );
-    let record_count: u16 = match match data.read_at(lookahead_end) {
-      Ok(value) => Some(value),
-      Err(_invalid_rule_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let record_count: u16 = match data.read_at(lookahead_end) {
+      Ok(value) => value,
+      Err(_invalid_rule_data) => return Ok(None),
     };
     let records_end = u64::wrapping_add(lookahead_end, 2).wrapping_add(
       ({
@@ -1502,35 +1343,21 @@ impl<'a> ParsedRule<'a> {
     );
 
     Ok(Some(ParsedRule {
-      backtrack: (match match data.read_array(2..(backtrack_end)) {
-        Ok(value) => Some(value),
-        Err(_invalid_rule_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      backtrack: (match data.read_array(2..(backtrack_end)) {
+        Ok(value) => value,
+        Err(_invalid_rule_data) => return Ok(None),
       }),
-      input: (match match data.read_array((u64::wrapping_add(backtrack_end, 2))..(input_end)) {
-        Ok(value) => Some(value),
-        Err(_invalid_rule_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      input: (match data.read_array((u64::wrapping_add(backtrack_end, 2))..(input_end)) {
+        Ok(value) => value,
+        Err(_invalid_rule_data) => return Ok(None),
       }),
-      lookahead: (match match data.read_array((u64::wrapping_add(input_end, 2))..(lookahead_end))
-      {
-        Ok(value) => Some(value),
-        Err(_invalid_rule_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      lookahead: (match data.read_array((u64::wrapping_add(input_end, 2))..(lookahead_end)) {
+        Ok(value) => value,
+        Err(_invalid_rule_data) => return Ok(None),
       }),
-      records: (match match data.read_array((u64::wrapping_add(lookahead_end, 2))..(records_end))
-      {
-        Ok(value) => Some(value),
-        Err(_invalid_rule_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      records: (match data.read_array((u64::wrapping_add(lookahead_end, 2))..(records_end)) {
+        Ok(value) => value,
+        Err(_invalid_rule_data) => return Ok(None),
       }),
     }))
   }
@@ -1614,12 +1441,9 @@ trait ContextRule<'a>: FontRead<'a> {
 #[doc = " the *second* glyph of the matched sequence.)"]
 #[must_use]
 fn plain_rule_first_input(data: &FontData) -> Result<Option<u16>, Never> {
-  let glyph_count: u16 = match match data.read_at(0) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let glyph_count: u16 = match data.read_at(0) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
 
   match ::core::cmp::Ord::cmp(
@@ -1642,12 +1466,9 @@ fn plain_rule_first_input(data: &FontData) -> Result<Option<u16>, Never> {
 #[doc = " the input sequence follows it directly."]
 #[must_use]
 fn chain_rule_first_input(data: &FontData) -> Result<Option<u16>, Never> {
-  let backtrack_count: u16 = match match data.read_at(0) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let backtrack_count: u16 = match data.read_at(0) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let count_pos = ({
     let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(backtrack_count);
@@ -1655,12 +1476,9 @@ fn chain_rule_first_input(data: &FontData) -> Result<Option<u16>, Never> {
   })
   .wrapping_mul(u16::RAW_BYTE_LEN)
   .wrapping_add(2);
-  let input_count: u16 = match match data.read_at(count_pos) {
-    Ok(value) => Some(value),
-    Err(_invalid_rule_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let input_count: u16 = match data.read_at(count_pos) {
+    Ok(value) => value,
+    Err(_invalid_rule_data) => return Ok(None),
   };
 
   match ::core::cmp::Ord::cmp(
@@ -1891,7 +1709,7 @@ fn apply_context_rules<'a, 'b, R: ContextRule<'a>>(
   let mut rejected = None;
 
   for candidate in rules_iter {
-    match Flag::from(rejected.is_some() && candidate.first_input() == rejected) {
+    match Flag::from(rejected.is_some_and(|value| candidate.first_input() == Some(value))) {
       Flag::Set => continue,
       Flag::Clear => rejected = None,
     }
@@ -1907,18 +1725,20 @@ fn apply_context_rules<'a, 'b, R: ContextRule<'a>>(
     };
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(inputs.len());
 
-    match Alternatives::from(
-      fixed_index <= 1
-        || match_func2(
-          match ctx.buffer.info.font_record_mut(first) {
-            Ok(element) => element,
-            Err(_out_of_bounds) => return Ok(None),
-          },
-          0,
-        ),
-    ) {
-      Alternatives::Any => {}
-      Alternatives::None => {
+    let matched_first = match fixed_index {
+      0..=1 => true,
+      _ => {
+        let glyph = match ctx.buffer.info.font_record_mut(first) {
+          Ok(glyph) => glyph,
+          Err(_outside) => return Ok(None),
+        };
+        match_func2(glyph, 0)
+      }
+    };
+
+    match PatternMatch::from(matched_first) {
+      PatternMatch::Matched => {}
+      PatternMatch::Mismatched => {
         match Presence::from(unsafe_to.is_some()) {
           Presence::Absent => {
             unsafe_to = Some(unsafe_to1);
@@ -1936,25 +1756,20 @@ fn apply_context_rules<'a, 'b, R: ContextRule<'a>>(
       }
     }
 
-    match Alternatives::from(
-      second.is_none()
-        || ({
-          let Ok(length) = console_core_number_conversion::fixed_index(inputs.len());
-          length
-        } <= 2
-          || match_func2(
-            match ctx.buffer.info.font_record_mut(match second {
-              Some(offset) => offset,
-              None => return Ok(None),
-            }) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Ok(None),
-            },
-            1,
-          )),
-    ) {
-      Alternatives::Any => {}
-      Alternatives::None => {
+    let matched_second = match (second, fixed_index) {
+      (None, _) | (_, 0..=2) => true,
+      (Some(offset), _) => {
+        let glyph = match ctx.buffer.info.font_record_mut(offset) {
+          Ok(glyph) => glyph,
+          Err(_outside) => return Ok(None),
+        };
+        match_func2(glyph, 1)
+      }
+    };
+
+    match PatternMatch::from(matched_second) {
+      PatternMatch::Matched => {}
+      PatternMatch::Mismatched => {
         unsafe_to = Some(unsafe_to2);
         continue;
       }
@@ -2164,11 +1979,8 @@ fn apply_chain_context_rules<
           }
           .map(|r_2| r_2.parse())
         })
-        .reject(|r| {
-          let Ok(fixed_index) = console_core_number_conversion::fixed_index(r.input.len());
-
-          !(fixed_index <= 1) || !r.lookahead.is_empty()
-        })
+        .reject(|rule| rule.input.len() > 1)
+        .reject(|rule| !rule.lookahead.is_empty())
       {
         let Ok(apply_chain_with_sequences_4) =
           apply_chain_with_sequences(ctx, &rule, &match_funcs);
@@ -2230,7 +2042,7 @@ fn apply_chain_context_rules<
   let mut rejected = None;
 
   for candidate in rules_iter {
-    match Flag::from(rejected.is_some() && candidate.first_input() == rejected) {
+    match Flag::from(rejected.is_some_and(|value| candidate.first_input() == Some(value))) {
       Flag::Set => continue,
       Flag::Clear => rejected = None,
     }
@@ -2262,16 +2074,16 @@ fn apply_chain_context_rules<
         },
         0,
       ),
-      UpperBound::NotAbove => {
-        lookahead.is_empty()
-          || match_lookahead(
-            match ctx.buffer.info.font_record_mut(first) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Ok(None),
-            },
-            0,
-          )
-      }
+      UpperBound::NotAbove => match lookahead {
+        [] => true,
+        [_, ..] => match_lookahead(
+          match ctx.buffer.info.font_record_mut(first) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(None),
+          },
+          0,
+        ),
+      },
     };
 
     match PatternMatch::from(matched_first) {
@@ -2298,28 +2110,21 @@ fn apply_chain_context_rules<
       }
     }
 
-    let matched_second = match second {
-      Some(second_2) => match UpperBound::from((len_p1) > 2) {
-        UpperBound::Above => match_input(
-          match ctx.buffer.info.font_record_mut(second_2) {
-            Ok(element) => element,
-            Err(_out_of_bounds) => return Ok(None),
-          },
-          1,
-        ),
-        UpperBound::NotAbove => {
-          let Ok(len_count) = console_core_number_conversion::fixed_index(lookahead.len());
-          (len_count <= u64::wrapping_sub(2, len_p1))
-            || match_lookahead(
-              match ctx.buffer.info.font_record_mut(second_2) {
-                Ok(element) => element,
-                Err(_out_of_bounds) => return Ok(None),
-              },
-              u64::wrapping_sub(2, len_p1),
-            )
+    let lookahead_index = 2_u64.wrapping_sub(len_p1);
+    let Ok(lookahead_count) = console_core_number_conversion::fixed_index(lookahead.len());
+    let matched_second = match (second, len_p1, lookahead_index < lookahead_count) {
+      (None, ..) | (Some(_), 0..=2, false) => true,
+      (Some(position), _, _) => {
+        let glyph = match ctx.buffer.info.font_record_mut(position) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(None),
+        };
+
+        match len_p1 {
+          3.. => match_input(glyph, 1),
+          0..=2 => match_lookahead(glyph, lookahead_index),
         }
-      },
-      None => true,
+      }
     };
 
     match PatternMatch::from(matched_second) {

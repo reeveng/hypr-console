@@ -155,10 +155,9 @@ fn frames(tag: &Tag) -> Result<Vec<Written>, Never> {
         None => comment = Some(item.text.clone()),
       },
       (ItemKey::RecordingDate, _) => {
-        let frame = match Timestamp::parse(item.text.as_bytes()) {
-          Ok(Some(date)) => Written::Date(date),
-          Ok(None) => Written::Text("TDRC", item.text.clone()),
-          Err(_not_a_timestamp) => Written::Text("TDRC", item.text.clone()),
+        let frame = {
+          let Ok(selected_parse) = frames_parse(item);
+          selected_parse
         };
 
         let Ok(()) = kept(&mut frames, frame);
@@ -200,6 +199,14 @@ fn frames(tag: &Tag) -> Result<Vec<Written>, Never> {
   }
 
   Ok(frames)
+}
+
+fn frames_parse(item: &crate::tag::TagItem) -> Result<Written, Never> {
+  Ok(match Timestamp::parse(item.text.as_bytes()) {
+    Ok(Some(date)) => Written::Date(date),
+    Ok(None) => Written::Text("TDRC", item.text.clone()),
+    Err(_not_a_timestamp) => Written::Text("TDRC", item.text.clone()),
+  })
 }
 
 fn synchsafe(size: u32) -> Result<[u8; 4], FileEncodingError> {
@@ -270,10 +277,14 @@ pub(crate) fn written(tag: &Tag) -> Result<Vec<u8>, FileEncodingError> {
     framed(&mut content, id, &body)?;
   }
 
+  written_with_content(tag, &mut content)
+}
+
+fn written_with_content(tag: &Tag, content: &mut Vec<u8>) -> Result<Vec<u8>, FileEncodingError> {
   for picture in &tag.pictures {
     let Ok(body) = pictured(picture);
 
-    framed(&mut content, "APIC", &body)?;
+    framed(content, "APIC", &body)?;
   }
 
   content.extend_from_slice(&PADDING);
@@ -288,7 +299,7 @@ pub(crate) fn written(tag: &Tag) -> Result<Vec<u8>, FileEncodingError> {
 
   tag_2.extend_from_slice(b"ID3\x04\x00\x00");
   tag_2.extend_from_slice(&size_2);
-  tag_2.extend_from_slice(&content);
+  tag_2.extend_from_slice(content);
 
   Ok(tag_2)
 }

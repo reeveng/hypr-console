@@ -89,14 +89,21 @@ impl Effect {
       clipboard::Shortcut::Cut => Some(Self::Cut),
       clipboard::Shortcut::Paste => Some(Self::Paste),
       clipboard::Shortcut::Repeat => Some(Self::Redraw),
-      clipboard::Shortcut::Other => match (press.modifiers & COMMAND_MODIFIERS, press.key) {
-        (KeyPress::CONTROL, Keysym::a | Keysym::A) => Some(Self::Edit(Edit::SelectAll)),
-        (KeyPress::CONTROL, Keysym::z | Keysym::Z) => Some(Self::Edit(Edit::Undo)),
-        (KeyPress::CONTROL, Keysym::y | Keysym::Y) | (CONTROL_SHIFT, Keysym::z | Keysym::Z) => {
-          Some(Self::Edit(Edit::Redo))
-        }
-        _ => None,
-      },
+      clipboard::Shortcut::Other => {
+        let Ok(resolved) = Self::shortcut_edit(press);
+        resolved
+      }
+    })
+  }
+
+  fn shortcut_edit(press: KeyPress) -> Result<Option<Effect>, Never> {
+    Ok(match (press.modifiers & COMMAND_MODIFIERS, press.key) {
+      (KeyPress::CONTROL, Keysym::a | Keysym::A) => Some(Self::Edit(Edit::SelectAll)),
+      (KeyPress::CONTROL, Keysym::z | Keysym::Z) => Some(Self::Edit(Edit::Undo)),
+      (KeyPress::CONTROL, Keysym::y | Keysym::Y) | (CONTROL_SHIFT, Keysym::z | Keysym::Z) => {
+        Some(Self::Edit(Edit::Redo))
+      }
+      _ => None,
     })
   }
 }
@@ -129,7 +136,11 @@ impl SingleEffectMachine for Interaction {
     match (state, request) {
       (_, Request::Open(point, room)) => {
         let Ok(right) = fitted::<_, i32>(room.width.within_limits_subtract(WIDE));
-        let Ok(bottom) = fitted::<_, i32>(room.height.within_limits_subtract(ROW.within_limits_multiply(COUNT)));
+        let Ok(bottom) = fitted::<_, i32>(
+          room
+            .height
+            .within_limits_subtract(ROW.within_limits_multiply(COUNT)),
+        );
         let at = Point {
           x: point.x.clamp(0, right),
           y: point.y.clamp(0, bottom),
@@ -151,25 +162,32 @@ impl SingleEffectMachine for Interaction {
         let Ok(row) = menu.row(point);
         Self::choose(row)
       }
-      (Some(mut menu), Request::Key(press)) => {
-        match (press.key, press.kind) {
-          (Keysym::Up | Keysym::k, _) => menu.selected = menu.selected.within_limits_subtract(1),
-          (Keysym::Down | Keysym::j, _) => {
-            menu.selected = menu.selected.within_limits_add(1).min(COUNT.within_limits_subtract(1));
-          }
-          (Keysym::Escape, KeyPressKind::Initial) => return Self::choose(None),
-          (Keysym::Return | Keysym::KP_Enter | Keysym::space, KeyPressKind::Initial) => {
-            return Self::choose(Some(menu.selected));
-          }
-          _ => {}
-        }
-
-        Ok(Turn {
-          state: Some(menu),
-          effect: Some(Effect::Redraw),
-        })
-      }
+      (Some(mut menu), Request::Key(press)) => Self::handle_key(&mut menu, press),
     }
+  }
+}
+
+impl Interaction {
+  fn handle_key(menu: &mut Open, press: KeyPress) -> Result<Turn, Never> {
+    match (press.key, press.kind) {
+      (Keysym::Up | Keysym::k, _) => menu.selected = menu.selected.within_limits_subtract(1),
+      (Keysym::Down | Keysym::j, _) => {
+        menu.selected = menu
+          .selected
+          .within_limits_add(1)
+          .min(COUNT.within_limits_subtract(1));
+      }
+      (Keysym::Escape, KeyPressKind::Initial) => return Self::choose(None),
+      (Keysym::Return | Keysym::KP_Enter | Keysym::space, KeyPressKind::Initial) => {
+        return Self::choose(Some(menu.selected));
+      }
+      _ => {}
+    }
+
+    Ok(Turn {
+      state: Some(*menu),
+      effect: Some(Effect::Redraw),
+    })
   }
 }
 
@@ -359,6 +377,10 @@ impl FieldMenu {
     };
     let Ok(typed) = self.receive(field);
 
+    Self::poll_with_typed(update, typed)
+  }
+
+  fn poll_with_typed(update: Update, typed: Typed) -> Result<Update, Never> {
     Ok(match typed {
       Typed::Edited => Update::Edited,
       Typed::Moved => Update::Redraw,

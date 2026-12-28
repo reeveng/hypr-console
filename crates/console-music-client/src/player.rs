@@ -34,14 +34,14 @@
 //! a second has been played: the clock and the bar move on that, and nothing
 //! else does, since the bars have no clock to move.
 
-use console_core_iteration::reject::*;
+use crate::answers;
 use console_bus::cli;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fixed_index, toward_zero_i64};
 use console_core_words::Words;
 use console_events_client::again::Worth;
 use console_events_client::bus;
-use crate::answers;
 use console_program_contract::Command;
 use console_waiting::{Outcome, Ready, Schedule, until_handed};
 use std::cmp::Ordering;
@@ -189,21 +189,21 @@ pub fn worth_moving_the_clock(line: &str) -> Result<Worth, Never> {
 #[must_use = "this effect does nothing until it is run"]
 pub fn playing<Player: Playback>() -> impl Effect<Option<Playing>, Never, Player> {
   move |player: &mut Player| {
-    let status = property("PlaybackStatus", player)?;
+    let Ok(status) = property("PlaybackStatus", player);
 
     let status_3 = match status {
       Some(status_2) => status_2,
       None => return Ok(None),
     };
 
-    let metadata = property("Metadata", player)?;
+    let Ok(metadata) = property("Metadata", player);
 
     let metadata_3 = match metadata {
       Some(metadata_2) => metadata_2,
       None => return Ok(None),
     };
 
-    let playing = read(&status_3, &metadata_3)?;
+    let Ok(playing) = read(&status_3, &metadata_3);
 
     Ok(Some(playing))
   }
@@ -259,22 +259,36 @@ pub fn read(status: &Value, metadata: &Value) -> Result<Playing, Never> {
       String::new()
     }
   };
-  let state = match status.as_str() {
-    Some(state) => state,
-    None => NOTHING_SAID,
+  let state = {
+    let Ok(selected) = read_nothing_said(status);
+    selected
   };
-  let art = local(&said("mpris:artUrl"))?;
+  let Ok(art) = local(&said("mpris:artUrl"));
 
   Ok(Playing {
     title: said("xesam:title"),
     artist: said("xesam:artist"),
     album: said("xesam:album"),
     art,
-    sound: match state {
-      "Paused" => Sound::Paused,
-      "Stopped" | "" => Sound::Stopped,
-      _playing_or_something_this_player_made_up => Sound::Playing,
+    sound: {
+      let Ok(selected) = read_paused(state);
+      selected
     },
+  })
+}
+
+fn read_nothing_said(status: &Value) -> Result<&str, Never> {
+  Ok(match status.as_str() {
+    Some(state) => state,
+    None => NOTHING_SAID,
+  })
+}
+
+fn read_paused(state: &str) -> Result<Sound, Never> {
+  Ok(match state {
+    "Paused" => Sound::Paused,
+    "Stopped" | "" => Sound::Stopped,
+    _playing_or_something_this_player_made_up => Sound::Playing,
   })
 }
 
@@ -909,14 +923,16 @@ mod tests {
   impl Playback for Track {
     fn output(&mut self, command: &Command) -> Result<String, Never> {
       match command.arguments.last().map(String::as_str) {
-        Some("Metadata") => Ok(serde_json::json!({
-          "type": "a{sv}",
-          "data": {
-            "mpris:length": { "type": "x", "data": 180_000_000 },
-            "mpris:trackid": { "type": "o", "data": "/fixture/current" }
-          }
-        })
-        .to_string()),
+        Some("Metadata") => Ok(
+          serde_json::json!({
+            "type": "a{sv}",
+            "data": {
+              "mpris:length": { "type": "x", "data": 180_000_000 },
+              "mpris:trackid": { "type": "o", "data": "/fixture/current" }
+            }
+          })
+          .to_string(),
+        ),
         Some(_) | None => {
           self.calls.push(command.clone());
           Ok(String::new())

@@ -61,9 +61,9 @@ pub fn lengths() -> Result<Lengths, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
+  use console_core_iteration::reject::*;
 
   #[test]
   fn the_table_that_travels_reads() {

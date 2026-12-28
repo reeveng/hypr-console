@@ -6,19 +6,19 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
-use console_core_state_machine::{
-  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
-};
+use console_core_state_machine::identity::Tagged;
+use console_core_state_machine::latest::{Effect, Latest, Request, State};
+use console_core_state_machine::{EffectDependencies, Never, Service, SingleEffectMachine};
 use console_draw_painting::text::FontCatalog;
 use console_draw_surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
 use console_operating_system::latch;
+use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::arrangement::Widget;
 use console_status_bar::preferences::Preferences;
 use console_status_bar::reading::StatusItem;
 use console_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles};
-use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::showing::{
   BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing,
 };
@@ -70,17 +70,30 @@ impl Snapshot {
   fn compare(&self, scene: Scene<'_>, scale: Scale) -> Result<SceneChange, Never> {
     let Ok(model) = compare_model(&self.held, scene.held);
 
-    Ok(SceneChange::from(
-      self.scale == scale
-        && self.wearing == scene.wearing
-        && self.room == scene.room
-        && self.fitting == scene.fitting
-        && self.filling == scene.filling
-        && self.focus == scene.focus
-        && &self.preferences == scene.preferences
-        && self.slots == scene.slots
-        && model == SceneChange::Same,
-    ))
+    let previous = (
+      self.scale,
+      self.wearing,
+      self.room,
+      self.fitting,
+      self.filling,
+      self.focus,
+      &self.preferences,
+      self.slots.as_slice(),
+      model,
+    );
+    let current = (
+      scale,
+      scene.wearing,
+      scene.room,
+      scene.fitting,
+      scene.filling,
+      scene.focus,
+      scene.preferences,
+      scene.slots,
+      SceneChange::Same,
+    );
+
+    Ok(SceneChange::from(previous == current))
   }
 }
 
@@ -101,141 +114,60 @@ impl From<bool> for SceneChange {
 
 fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Never> {
   let readings = |(item, _): &&(StatusItem, _)| *item != StatusItem::Sound;
-  let same = before.clock == after.clock
-    && before.front == after.front
-    && before.panels == after.panels
-    && before.bell == after.bell
-    && before.music == after.music
-    && before.resources == after.resources
-    && before.workspaces == after.workspaces
-    && before
-      .readings
-      .iter()
-      .reject(|item| !readings(item))
-      .eq(after.readings.iter().reject(|item| !readings(item)));
+  let same_model = (
+    &before.clock,
+    &before.front,
+    &before.panels,
+    &before.bell,
+    &before.music,
+    &before.resources,
+    &before.workspaces,
+  ) == (
+    &after.clock,
+    &after.front,
+    &after.panels,
+    &after.bell,
+    &after.music,
+    &after.resources,
+    &after.workspaces,
+  );
+
+  match SceneChange::from(same_model) {
+    SceneChange::Modified => return Ok(SceneChange::Modified),
+    SceneChange::Same => {}
+  }
+
+  let same = before
+    .readings
+    .iter()
+    .reject(|item| !readings(item))
+    .eq(after.readings.iter().reject(|item| !readings(item)));
 
   Ok(SceneChange::from(same))
 }
 
 struct Task {
-  generation: u64,
   scene: Box<Snapshot>,
   device: Size<u32>,
 }
 
+impl EffectDependencies for Task {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Compute])
+  }
+}
+
+type Tiles = io::Result<Option<VolumeTiles>>;
+type Painting = Latest<u64, Task, Tiles>;
+
 struct Preparation {
-  job: Task,
+  job: Tagged<u64, Task>,
   fonts: Option<FontCatalog>,
-}
-
-struct Answer {
-  generation: u64,
-  tiles: io::Result<Option<VolumeTiles>>,
-}
-
-enum State {
-  BeforeFirstPreparation,
-  Idle,
-  Preparing { current: u64, pending: Option<Task> },
-  Stopped,
-}
-
-enum Request {
-  Invalidate(Task),
-  Finished(Answer),
-  Stopped,
-}
-
-enum Effect {
-  Prepare { job: Task, fonts: WorkerFonts },
-  Install(Answer),
 }
 
 enum WorkerFonts {
   Share,
   Reuse,
-}
-
-impl EffectDependencies for Effect {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Prepare { .. } => &[Service::Compute],
-      Self::Install(_) => &[],
-    })
-  }
-}
-
-#[doc = "Reject unknown services."]
-impl SingleEffectMachine for State {
-  type Input = ();
-  type State = Self;
-  type Request = Request;
-  type Effect = Effect;
-
-  fn initialize(
-    _input: &(),
-    _previous: Option<Self>,
-  ) -> Result<SingleTransition<Self, Effect>, Never> {
-    Ok(SingleTransition {
-      state: Self::BeforeFirstPreparation,
-      effect: None,
-    })
-  }
-
-  fn handle(state: Self, request: Request) -> Result<SingleTransition<Self, Effect>, Never> {
-    let (next, effect) = match (state, request) {
-      (Self::BeforeFirstPreparation, Request::Invalidate(job)) => {
-        let Ok(started) = starting(job, WorkerFonts::Share);
-        started
-      }
-      (Self::Idle, Request::Invalidate(job)) => {
-        let Ok(started) = starting(job, WorkerFonts::Reuse);
-        started
-      }
-      (Self::Preparing { current, .. }, Request::Invalidate(job)) => (
-        Self::Preparing {
-          current,
-          pending: Some(job),
-        },
-        None,
-      ),
-      (Self::Preparing { current, pending }, Request::Finished(answer)) => {
-        match ((current == answer.generation).then_some(()), pending) {
-          (Some(()), Some(job)) => {
-            let Ok(started) = starting(job, WorkerFonts::Reuse);
-            started
-          }
-          (Some(()), None) => (Self::Idle, Some(Effect::Install(answer))),
-          (None, queued) => (
-            Self::Preparing {
-              current,
-              pending: queued,
-            },
-            None,
-          ),
-        }
-      }
-      (Self::BeforeFirstPreparation, Request::Finished(_)) => {
-        (Self::BeforeFirstPreparation, None)
-      }
-      (Self::Idle, Request::Finished(_)) => (Self::Idle, None),
-      (Self::Stopped, _) | (_, Request::Stopped) => (Self::Stopped, None),
-    };
-
-    Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-  }
-}
-
-fn starting(job: Task, fonts: WorkerFonts) -> Result<(State, Option<Effect>), Never> {
-  let state = State::Preparing {
-    current: job.generation,
-    pending: None,
-  };
-
-  Ok((state, Some(Effect::Prepare { job, fonts })))
 }
 
 struct Last {
@@ -366,6 +298,14 @@ fn present_volume(
     (Presentation::WaitingForFrame, _) | (_, None) => {}
   }
 
+  present_volume_frame_visibility(surface, tiles, volume)
+}
+
+fn present_volume_frame_visibility(
+  surface: &mut Surface,
+  tiles: &VolumeTiles,
+  volume: Volume,
+) -> Result<Presentation, SurfaceError> {
   let visible = surface.perform(Surface::draw_retained(|retained, _| {
     tiles.update(volume, retained)
   }))?;
@@ -407,9 +347,10 @@ fn redraw(
 pub(super) struct Painter {
   last: Option<Last>,
   generation: u64,
-  state: State,
+  state: State<u64, Task>,
+  fonts: WorkerFonts,
   worker: LatestValue<Preparation>,
-  answers: Receiver<Answer>,
+  answers: Receiver<Tagged<u64, Tiles>>,
   wake: OwnedFd,
 }
 
@@ -421,12 +362,12 @@ impl Painter {
       prepare(work, &send, &pipe.saying)
     });
     let worker = console_operating_system::Effect::run(painting, services.workers())?;
-    let Ok(initial) = State::initialize(&(), None);
 
     Ok(Self {
       last: None,
       generation: 0,
-      state: initial.state,
+      state: State::Idle,
+      fonts: WorkerFonts::Share,
       worker,
       answers,
       wake: pipe.waiting,
@@ -436,9 +377,7 @@ impl Painter {
   pub(super) fn wake(&self) -> Result<Option<BorrowedFd<'_>>, Never> {
     Ok(match self.state {
       State::Stopped => None,
-      State::BeforeFirstPreparation | State::Idle | State::Preparing { .. } => {
-        Some(self.wake.as_fd())
-      }
+      State::Idle | State::Running { .. } => Some(self.wake.as_fd()),
     })
   }
 
@@ -500,29 +439,29 @@ impl Painter {
     services: &mut impl WorkerServices,
   ) -> Result<(), SurfaceError> {
     let Ok(scale) = surface.scale();
-    let Ok(volume) = Volume::observed(scene.held);
-
-    let change = match self.last.as_ref() {
-      Some(last) => {
-        let Ok(change) = last.scene.compare(scene, scale);
-        change
-      }
-      None => SceneChange::Modified,
-    };
+    let Ok(change) = self
+      .last
+      .as_ref()
+      .map_or(Ok(SceneChange::Modified), |last| {
+        last.scene.compare(scene, scale)
+      });
 
     match change {
       SceneChange::Same => {
         let Ok(()) = self.finished(services);
 
         match self.last.as_mut() {
-          Some(last) => return last.draw(surface, scene, volume),
+          Some(last) => {
+            let Ok(volume) = Volume::observed(scene.held);
+            return last.draw(surface, scene, volume);
+          }
           None => {}
         }
       }
       SceneChange::Modified => {}
     }
 
-    self.rebuild(surface, scene, scale, volume, services)
+    self.rebuild(surface, scene, scale, services)
   }
 
   fn rebuild(
@@ -530,9 +469,9 @@ impl Painter {
     surface: &mut Surface,
     scene: Scene<'_>,
     scale: Scale,
-    volume: Option<Volume>,
     services: &mut impl WorkerServices,
   ) -> Result<(), SurfaceError> {
+    let Ok(volume) = Volume::observed(scene.held);
     let Ok(configured) = surface.logical();
     let logical = match configured {
       Some(size) => size,
@@ -548,9 +487,7 @@ impl Painter {
 
     let Ok(snapshot) = Snapshot::of(scene, scale);
     self.generation = self.generation.wrapping_add(1);
-    let generation = self.generation;
     let job = Task {
-      generation,
       scene: Box::new(snapshot.clone()),
       device,
     };
@@ -564,7 +501,13 @@ impl Painter {
       tiles: None,
       path,
     });
-    let Ok(()) = self.request(Request::Invalidate(job), services);
+    let Ok(()) = self.request(
+      Request::Submit(Tagged {
+        id: self.generation,
+        value: job,
+      }),
+      services,
+    );
     let Ok(()) = self.finished(services);
 
     Ok(())
@@ -575,36 +518,37 @@ impl Painter {
       console_operating_system::Effect::run(latch::drain(&self.wake), services.wakeups());
 
     match self.answers.try_recv() {
-      Ok(answer) => self.request(Request::Finished(answer), services),
+      Ok(answer) => self.request(Request::Completed(answer), services),
       Err(TryRecvError::Empty) => Ok(()),
-      Err(TryRecvError::Disconnected) => self.request(Request::Stopped, services),
+      Err(TryRecvError::Disconnected) => self.request(Request::Stop, services),
     }
   }
 
   fn request(
     &mut self,
-    request: Request,
+    request: Request<u64, Task, Tiles>,
     services: &mut impl WorkerServices,
   ) -> Result<(), Never> {
-    let Ok(next) = State::handle(std::mem::replace(&mut self.state, State::Idle), request);
-    self.state = next.state;
+    let Ok(effect) = Painting::apply_to(&mut self.state, request);
 
-    match next.effect {
-      Some(Effect::Prepare { job, fonts }) => {
-        let Ok(()) = self.schedule(job, fonts, services);
+    match effect {
+      Some(Effect::Start(job)) => self.schedule(job, services),
+      Some(Effect::Ready(answer)) => self.install(answer),
+      None => Ok(()),
+    }
+  }
+
+  fn install(&mut self, answer: Tagged<u64, Tiles>) -> Result<(), Never> {
+    match (
+      self.last.as_mut(),
+      answer.value,
+      (answer.id == self.generation).then_some(()),
+    ) {
+      (Some(last), Ok(tiles), Some(())) => last.tiles = tiles,
+      (Some(_), Ok(_), None) | (None, Ok(_), _) => {}
+      (_, Err(fault), _) => {
+        console_core_logging::warn!("console-bar: preparing device assets: {fault}")
       }
-      Some(Effect::Install(answer)) => match (
-        self.last.as_mut(),
-        answer.tiles,
-        (answer.generation == self.generation).then_some(()),
-      ) {
-        (Some(last), Ok(tiles), Some(())) => last.tiles = tiles,
-        (Some(_), Ok(_), None) | (None, Ok(_), _) => {}
-        (_, Err(fault), _) => {
-          console_core_logging::warn!("console-bar: preparing device assets: {fault}")
-        }
-      },
-      None => {}
     }
 
     Ok(())
@@ -612,11 +556,10 @@ impl Painter {
 
   fn schedule(
     &mut self,
-    job: Task,
-    font_request: WorkerFonts,
+    job: Tagged<u64, Task>,
     services: &mut impl WorkerServices,
   ) -> Result<(), Never> {
-    let fonts = match font_request {
+    let fonts = match std::mem::replace(&mut self.fonts, WorkerFonts::Reuse) {
       WorkerFonts::Share => {
         let Ok(catalog) = services.fonts();
 
@@ -629,7 +572,7 @@ impl Painter {
       Ok(()) => {}
       Err(WorkerStopped) => {
         console_core_logging::warn!("console-bar: device asset worker stopped");
-        self.state = State::Stopped;
+        let Ok(_) = Painting::apply_to(&mut self.state, Request::Stop);
       }
     }
 
@@ -639,7 +582,7 @@ impl Painter {
 
 fn prepare(
   Preparation { job, fonts }: Preparation,
-  send: &SyncSender<Answer>,
+  send: &SyncSender<Tagged<u64, Tiles>>,
   wake: &std::fs::File,
 ) -> Result<(), Never> {
   match fonts {
@@ -649,12 +592,20 @@ fn prepare(
     None => {}
   }
 
-  let Ok(scene) = job.scene.scene();
-  let answer = Answer {
-    generation: job.generation,
-    tiles: VolumeTiles::prepare(scene, job.device),
+  let Ok(scene) = job.value.scene.scene();
+  let answer = Tagged {
+    id: job.id,
+    value: VolumeTiles::prepare(scene, job.value.device),
   };
 
+  deliver_tiles(answer, send, wake)
+}
+
+fn deliver_tiles(
+  answer: Tagged<u64, Tiles>,
+  send: &SyncSender<Tagged<u64, Tiles>>,
+  wake: &std::fs::File,
+) -> Result<(), Never> {
   match send.try_send(answer) {
     Ok(()) => match waking::pulse(wake) {
       Ok(()) => {}

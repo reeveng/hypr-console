@@ -10,6 +10,9 @@
 pub mod partial_simd;
 pub mod pixel_access;
 
+#[cfg(any(test, target_arch = "aarch64"))]
+mod itx_block;
+
 #[cfg(test)]
 #[cfg_attr(
   dylint_lib = "explicit057_no_unbounded_wait",
@@ -42,6 +45,16 @@ pub(crate) fn token_test_lock()
       Err(poisoned) => poisoned.into_inner(),
     }
   })
+}
+
+#[cfg(all(test, target_arch = "aarch64"))]
+#[doc = "Hold the feature override lock from detection through the last comparison."]
+fn neon_fixture() -> Result<(std::sync::MutexGuard<'static, ()>, archmage::Arm64), &'static str> {
+  use archmage::SimdToken;
+
+  let Ok(lock) = token_test_lock();
+  let token = archmage::Arm64::summon().ok_or("the ARM comparison requires NEON")?;
+  Ok((lock, token))
 }
 
 #[cfg(all(

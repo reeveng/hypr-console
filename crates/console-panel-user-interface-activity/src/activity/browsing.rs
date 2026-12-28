@@ -65,33 +65,51 @@ pub(super) fn draw(scene: &mut Scene<'_>, column: Area) -> Result<i32, Never> {
       ranked,
       ref coverage,
     } => {
-      let notice = match coverage {
-        Coverage::Loading => Some("Loading remaining browser profiles…"),
-        Coverage::Complete => None,
-        Coverage::Incomplete => Some("Some browser profiles could not be read"),
-      };
-      let y = match notice {
-        Some(text) => {
-          let Ok(end) = message(scene, rows, text);
-          end
-        }
-        None => rows.origin.y,
-      };
+      let Ok(y) = draw_pages(scene, rows, coverage);
       let remaining = Area {
         origin: Point { y, ..rows.origin },
         ..rows
       };
 
-      match ranked {
-        [] => match coverage {
-          Coverage::Loading => Ok(y),
-          Coverage::Complete | Coverage::Incomplete => {
-            message(scene, remaining, "No page visits in this period")
-          }
-        },
-        [_, ..] => list_pages(scene, remaining, ranked),
-      }
+      draw_on_pages(scene, ranked, coverage, y, remaining)
     }
+  }
+}
+
+fn draw_pages(
+  scene: &mut Scene<'_>,
+  rows: console_core_geometry::Rectangle<i32>,
+  coverage: &Coverage,
+) -> Result<i32, Never> {
+  let notice = match coverage {
+    Coverage::Loading => Some("Loading remaining browser profiles…"),
+    Coverage::Complete => None,
+    Coverage::Incomplete => Some("Some browser profiles could not be read"),
+  };
+  Ok(match notice {
+    Some(text) => {
+      let Ok(end) = message(scene, rows, text);
+      end
+    }
+    None => rows.origin.y,
+  })
+}
+
+fn draw_on_pages(
+  scene: &mut Scene<'_>,
+  ranked: &[VisitedPage],
+  coverage: &Coverage,
+  y: i32,
+  remaining: console_core_geometry::Rectangle<i32>,
+) -> Result<i32, Never> {
+  match ranked {
+    [] => match coverage {
+      Coverage::Loading => Ok(y),
+      Coverage::Complete | Coverage::Incomplete => {
+        message(scene, remaining, "No page visits in this period")
+      }
+    },
+    [_, ..] => list_pages(scene, remaining, ranked),
   }
 }
 
@@ -145,7 +163,10 @@ fn page_row(scene: &mut Scene<'_>, row: Area, page: &VisitedPage) -> Result<(), 
   let Ok(colors) = RowTone::Normal.colors(&scene.palette.chrome);
   let Ok(()) = scene.canvas.panel(row, colors.fill, ROW_RADIUS, None);
   let inset = strip::PAD.within_limits_multiply(2);
-  let width = row.size.width.within_limits_subtract(inset.within_limits_multiply(2));
+  let width = row
+    .size
+    .width
+    .within_limits_subtract(inset.within_limits_multiply(2));
   let count_width = 96;
   let area = Area {
     origin: Point {

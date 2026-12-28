@@ -1,5 +1,4 @@
 //! Shared geometry for the grips, drop targets and the placement preview.
-use console_core_iteration::reject::*;
 use super::*;
 
 const TARGET_RADIUS: f64 = 26.0;
@@ -45,10 +44,12 @@ pub(super) fn dividers_of(tiles: &[Tile]) -> Result<Vec<Divider>, Never> {
       let height = bottom.min(second.at.y + second.size.height) - top;
       let width = right.min(second.at.x + second.size.width) - left;
       let adjacent = match (
-        (second.at.x - right).abs() <= TOUCHING && height > TOUCHING,
-        (second.at.y - bottom).abs() <= TOUCHING && width > TOUCHING,
+        (second.at.x - right).abs() <= TOUCHING,
+        height > TOUCHING,
+        (second.at.y - bottom).abs() <= TOUCHING,
+        width > TOUCHING,
       ) {
-        (true, _) => Some((
+        (true, true, _, _) => Some((
           Axis::Width,
           Frame {
             at: Point {
@@ -61,7 +62,7 @@ pub(super) fn dividers_of(tiles: &[Tile]) -> Result<Vec<Divider>, Never> {
             },
           },
         )),
-        (false, true) => Some((
+        (_, _, true, true) => Some((
           Axis::Height,
           Frame {
             at: Point {
@@ -74,21 +75,31 @@ pub(super) fn dividers_of(tiles: &[Tile]) -> Result<Vec<Divider>, Never> {
             },
           },
         )),
-        (false, false) => None,
+        _ => None,
       };
 
-      match adjacent {
-        Some((axis, band)) => dividers.push(Divider {
-          window: tile.address.clone(),
-          axis,
-          band,
-        }),
-        None => {}
-      }
+      let Ok(()) = dividers_of_for_tiles(&mut dividers, tile, adjacent);
     }
   }
 
   Ok(dividers)
+}
+
+fn dividers_of_for_tiles(
+  dividers: &mut Vec<Divider>,
+  tile: &Tile,
+  adjacent: Option<(Axis, Frame)>,
+) -> Result<(), Never> {
+  match adjacent {
+    Some((axis, band)) => dividers.push(Divider {
+      window: tile.address.clone(),
+      axis,
+      band,
+    }),
+    None => {}
+  }
+
+  Ok(())
 }
 
 struct Marker<'a> {
@@ -101,8 +112,12 @@ struct Marker<'a> {
 fn markers(card: &Card) -> Result<Vec<Marker<'_>>, Never> {
   let mut markers = Vec::new();
   let columns = card.tiles.chunk_by(|a, b| {
-    (a.frame.at.x - b.frame.at.x).abs() < 1.0
-      && (a.frame.size.width - b.frame.size.width).abs() < 1.0
+    [
+      a.frame.at.x - b.frame.at.x,
+      a.frame.size.width - b.frame.size.width,
+    ]
+    .iter()
+    .all(|delta| delta.abs() < 1.0)
   });
 
   for (column, (first, last)) in

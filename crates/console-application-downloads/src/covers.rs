@@ -197,6 +197,26 @@ mod tests {
   #[test]
   fn a_wide_picture_is_kept_as_a_jpeg_no_wider_than_a_row_and_as_wide_as_it_was()
   -> Result<(), Box<dyn std::error::Error>> {
+    let to = prepare_to()?;
+
+    let jpeg = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(&to),
+    )?;
+    let measured = console_core_joint_photographic_experts_group_files::measured(&jpeg)?;
+
+    assert_eq!(
+      measured,
+      Size {
+        width: 128,
+        height: 85
+      }
+    );
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_to() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("downloads-covers"),
     )?;
@@ -213,21 +233,7 @@ mod tests {
 
     LocalFiles::run(console_core_atomic_writes::whole(&from, &png))?;
     LocalCovers::run(shrunk(&from, &to))?;
-
-    let jpeg = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&to),
-    )?;
-    let measured = console_core_joint_photographic_experts_group_files::measured(&jpeg)?;
-
-    assert_eq!(
-      measured,
-      Size {
-        width: 128,
-        height: 85
-      }
-    );
-
-    Ok(())
+    Ok(to)
   }
 
   #[test]

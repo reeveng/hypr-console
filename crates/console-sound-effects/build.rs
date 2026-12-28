@@ -37,6 +37,10 @@ fn main() -> io::Result<()> {
       .arg("-lm"),
   )?;
 
+  main_code(status)
+}
+
+fn main_code(status: std::process::ExitStatus) -> io::Result<()> {
   match status.code() {
     Some(0) => Ok(()),
     Some(_) | None => Err(io::Error::other("could not build the playback gain meter")),

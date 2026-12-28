@@ -208,12 +208,7 @@ impl Named<'_> {
       PathAnchor::Relative => {}
     }
 
-    let behavior = match self.prefix {
-      DirPrefix::Default => self.unsaid,
-      DirPrefix::Cwd => PrefixBehavior::Cwd,
-      DirPrefix::Xdg => PrefixBehavior::Xdg,
-      DirPrefix::Relative => PrefixBehavior::Relative,
-    };
+    let Ok(behavior) = self.resolve_behavior();
 
     Ok(match behavior {
       PrefixBehavior::Configuration => Path::new(MACHINE_CONFIGURATION).join(expanded),
@@ -227,6 +222,15 @@ impl Named<'_> {
 
         base.join(expanded)
       }
+    })
+  }
+
+  fn resolve_behavior(&self) -> Result<PrefixBehavior, Never> {
+    Ok(match self.prefix {
+      DirPrefix::Default => self.unsaid,
+      DirPrefix::Cwd => PrefixBehavior::Cwd,
+      DirPrefix::Xdg => PrefixBehavior::Xdg,
+      DirPrefix::Relative => PrefixBehavior::Relative,
     })
   }
 }

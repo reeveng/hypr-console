@@ -198,8 +198,6 @@ impl Clipboard {
   }
 
   fn drain_replies(&mut self, replies: Vec<Reply>) -> Result<Option<Change>, Never> {
-
-
     for reply in replies {
       let Ok(effect) = self.request(Request::Reply(reply));
 
@@ -349,7 +347,14 @@ fn perform(
       Ok(()) => match LocalPipes::run(|pipes: &mut LocalPipes| pipes.write(notify.as_fd(), &[1]))
       {
         Ok(_) => {}
-        Err(fault) if matches!(fault.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe) => return Ok(()),
+        Err(fault)
+          if matches!(
+            fault.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::BrokenPipe
+          ) =>
+        {
+          return Ok(());
+        }
         Err(fault) => console_core_logging::warn!("waking clipboard editor: {fault}"),
       },
       Err(_editor_closed) => return Ok(()),
@@ -398,6 +403,12 @@ impl ClipboardContents for LocalClipboard {
     let status = console_program_lifetime::LocalChildren::run(copying.wait())?;
     written?;
 
+    Self::copy_code(status)
+  }
+}
+
+impl LocalClipboard {
+  fn copy_code(status: std::process::ExitStatus) -> io::Result<()> {
     match status.code() {
       Some(0) => Ok(()),
       Some(_) | None => Err(io::Error::other(format!(

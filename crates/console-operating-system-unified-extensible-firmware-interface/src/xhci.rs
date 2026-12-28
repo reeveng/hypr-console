@@ -9,8 +9,20 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 mod legacy;
+#[cfg(feature = "consoleos")]
+mod owner;
+#[cfg(feature = "consoleos")]
+use owner::Owner;
+
+const _: () = assert!(core::mem::size_of::<*const u8>() == core::mem::size_of::<u64>());
 mod regs;
 mod ring;
+#[cfg(feature = "consoleos")]
+mod tablet;
+#[cfg(feature = "consoleos")]
+pub(super) mod volume;
+#[cfg(feature = "consoleos")]
+pub(super) use tablet::Tablet;
 
 use console_core_computer_concepts::Equality;
 use core::arch::x86_64::_rdtsc;
@@ -22,7 +34,7 @@ use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 
 use console_kernel::amd_vi_tables::PhysicalPages;
-use console_kernel::usb_keyboard::{BootReport, Endpoint};
+use console_operating_system_consoleos::input::{BootReport, Endpoint};
 
 use crate::pci::{self, Function, LocalConfiguration, Master, Scope};
 use crate::{acpi, amd_vi, ivrs};
@@ -149,7 +161,15 @@ impl Error {
   }
 }
 
+#[derive(Clone, Copy)]
+enum Protocol {
+  Keys,
+  #[cfg(feature = "consoleos")]
+  Tablet,
+}
+
 struct Controller {
+  protocol: Protocol,
   pci: Function,
   operational: u64,
   interrupter: u64,
@@ -208,6 +228,16 @@ impl Platform {
 
     match self {
       Self::Remapped { unit, .. } => unit.covers(requester).map_err(Error::Ivrs),
+      #[cfg(feature = "consoleos")]
+      Self::Virtual => {
+        let Ok(owner) = Owner::emulated(requester.0);
+
+        match owner {
+          Owner::Keyboard => Ok(ivrs::Coverage::Assigned),
+          Owner::Tablet | Owner::Volume => Ok(ivrs::Coverage::Skipped),
+        }
+      }
+      #[cfg(not(feature = "consoleos"))]
       Self::Virtual => Ok(ivrs::Coverage::Assigned),
       Self::Unavailable => Ok(ivrs::Coverage::Skipped),
     }
@@ -322,7 +352,7 @@ impl KeyboardController for LocalKeyboardController {
   }
 }
 
-#[must_use]
+#[must_use = "run on the keyboard controller that owns the USB slot"]
 pub(super) fn open<Controller: KeyboardController>(
   root: Option<acpi::Root>,
   machine: Machine,
@@ -463,9 +493,10 @@ fn validate_topology(
   (length, slots, ports): (u8, u8, u8),
   scratchpads: u16,
 ) -> Result<(), Error> {
-  (length >= 0x20 && slots != 0 && ports != 0 && scratchpads <= 480)
-    .then_some(())
-    .ok_or(Error::Registers)
+  match (length, slots, ports, scratchpads) {
+    (0x20.., 1.., 1.., ..=480) => Ok(()),
+    _ => Err(Error::Registers),
+  }
 }
 
 fn read_capabilities(pci: Function) -> Result<(u64, u8, u8, u8, u32, u16), Error> {
@@ -474,10 +505,13 @@ fn read_capabilities(pci: Function) -> Result<(u64, u8, u8, u8, u32, u16), Error
   let Ok(()) = LocalConfiguration::run(pci.memory_space());
   let Ok(header) = LocalControllerMemory::run(read32(address.within_limits_add(CAP_CAPLENGTH)));
   let [length, _, _, _] = header.to_le_bytes();
-  let Ok(topology) = LocalControllerMemory::run(read32(address.within_limits_add(CAP_HCSPARAMS1)));
+  let Ok(topology) =
+    LocalControllerMemory::run(read32(address.within_limits_add(CAP_HCSPARAMS1)));
   let [slots, _, _, ports] = topology.to_le_bytes();
-  let Ok(parameters) = LocalControllerMemory::run(read32(address.within_limits_add(CAP_HCCPARAMS1)));
-  let Ok(secondary) = LocalControllerMemory::run(read32(address.within_limits_add(CAP_HCSPARAMS2)));
+  let Ok(parameters) =
+    LocalControllerMemory::run(read32(address.within_limits_add(CAP_HCCPARAMS1)));
+  let Ok(secondary) =
+    LocalControllerMemory::run(read32(address.within_limits_add(CAP_HCSPARAMS2)));
   let count = (secondary.wrapping_shr(21) & 0x1f).wrapping_shl(5) | secondary.wrapping_shr(27);
   let scratch_count = u16::try_from(count).map_err(|_too_many| Error::Registers);
   let scratchpads = scratch_count?;
@@ -570,7 +604,8 @@ impl Controller {
     let Ok(segment) = self.dma.at(Dma::SEGMENTS);
     let Ok(event_head) = self.events.dequeue();
     let Ok(()) = LocalControllerMemory::run(Quadword(segment.cpu).write(event_head));
-    let Ok(()) = LocalControllerMemory::run(write32(segment.cpu.within_limits_add(8), RING_LENGTH));
+    let Ok(()) =
+      LocalControllerMemory::run(write32(segment.cpu.within_limits_add(8), RING_LENGTH));
     let Ok(()) =
       LocalControllerMemory::run(write32(self.interrupter.within_limits_add(IR_ERSTSZ), 1));
     let Ok(()) = LocalControllerMemory::run(
@@ -785,7 +820,9 @@ impl Controller {
 
       match progress {
         ControlProgress::Waiting => {}
-        ControlProgress::Short(residual) => transferred = transferred.within_limits_subtract(residual),
+        ControlProgress::Short(residual) => {
+          transferred = transferred.within_limits_subtract(residual)
+        }
         ControlProgress::Complete => return Ok(transferred),
       }
     }
@@ -822,7 +859,8 @@ impl Controller {
   }
 
   fn port(&self, port: u8) -> Result<u64, Never> {
-    let offset = u64::from(port.within_limits_subtract(1)).within_limits_multiply(OP_PORT_REG_SIZE);
+    let offset =
+      u64::from(port.within_limits_subtract(1)).within_limits_multiply(OP_PORT_REG_SIZE);
 
     Ok(
       self
@@ -890,6 +928,7 @@ impl Controller {
     Ok(Some((device, endpoint)))
   }
 
+  #[doc = "Clear the initial connection event latched by reset before addressing the device. Subsequent changes indicate hotplug."]
   fn reset_port(&self, port: u8) -> Result<Option<u8>, Error> {
     let Ok(reg) = self.port(port);
     let Ok(before) = LocalControllerMemory::run(read32(reg));
@@ -902,7 +941,7 @@ impl Controller {
 
     let Ok(()) = LocalControllerMemory::run(write32(
       reg,
-      (before & !PORT_WRITE_ACTIONS) | PORTSC_POWER | PORTSC_RESET,
+      (before & !PORT_WRITE_ACTIONS) | PORTSC_POWER | PORTSC_RESET | PORTSC_CONNECTION_CHANGED,
     ));
     let reset = Condition {
       register: reg,
@@ -911,6 +950,10 @@ impl Controller {
     };
     wait("USB root port reset", &[reset])?;
     let Ok(after) = LocalControllerMemory::run(read32(reg));
+    let Ok(()) = LocalControllerMemory::run(write32(
+      reg,
+      (after & !PORT_WRITE_ACTIONS) | PORTSC_CONNECTION_CHANGED,
+    ));
     let Ok(reported_speed) = port_speed(after);
     let connected = PORTSC_CONNECTED | PORTSC_ENABLED;
 
@@ -971,9 +1014,14 @@ impl Controller {
       Equality::Equal => Ok(()),
       Equality::Unequal => {
         let Ok(()) = clear_page(input.cpu);
-        let Ok(()) =
-          LocalControllerMemory::run(write32(input.cpu.within_limits_add(4), 1_u32.wrapping_shl(1)));
-        let at = input.cpu.within_limits_add(endpoint_offset).within_limits_add(4);
+        let Ok(()) = LocalControllerMemory::run(write32(
+          input.cpu.within_limits_add(4),
+          1_u32.wrapping_shl(1),
+        ));
+        let at = input
+          .cpu
+          .within_limits_add(endpoint_offset)
+          .within_limits_add(4);
         let Ok(()) = LocalControllerMemory::run(write32(at, u32::from(actual).wrapping_shl(16)));
         let _evaluated = self.command(
           "update control packet size",
@@ -997,13 +1045,6 @@ impl Controller {
     self.parse_endpoint(device, config, size)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the bounded total length from the USB header becomes a slice index"
-    )
-  )]
   fn parse_endpoint(
     &mut self,
     device: Device,
@@ -1015,13 +1056,29 @@ impl Controller {
       _ => return Err(Error::Descriptor),
     }
 
-    let data = config
-      .get_mut(..usize::from(size))
-      .ok_or(Error::Descriptor)?;
+    let Ok(end) = console_core_number_conversion::index(size);
+    let data = config.get_mut(..end).ok_or(Error::Descriptor)?;
     self.descriptor(device, 2, data)?;
-    let Ok(endpoint) = Endpoint::from_configuration(data);
+    self.classify_endpoint(
+      #[cfg(feature = "consoleos")]
+      device,
+      data,
+    )
+  }
 
-    Ok(endpoint)
+  fn classify_endpoint(
+    &mut self,
+    #[cfg(feature = "consoleos")] device: Device,
+    data: &[u8],
+  ) -> Result<Option<Endpoint>, Error> {
+    match self.protocol {
+      #[cfg(feature = "consoleos")]
+      Protocol::Tablet => self.tablet_endpoint(device, data),
+      Protocol::Keys => {
+        let Ok(endpoint) = Endpoint::from_configuration(data);
+        Ok(endpoint)
+      }
+    }
   }
 
   fn configure_keyboard(&mut self, device: Device, endpoint: Endpoint) -> Result<(), Error> {
@@ -1062,8 +1119,20 @@ impl Controller {
       device.slot,
       input.bus,
     )?;
+    self.select_input(device, endpoint)
+  }
+
+  fn select_input(&mut self, device: Device, endpoint: Endpoint) -> Result<(), Error> {
     let _selected = self.request(device, [0, 9, endpoint.configuration, 0, 0, 0, 0, 0])?;
-    let _boot_protocol = self.request(device, [0x21, 0x0b, 0, 0, endpoint.interface, 0, 0, 0])?;
+
+    match self.protocol {
+      Protocol::Keys => {
+        let _boot_protocol =
+          self.request(device, [0x21, 0x0b, 0, 0, endpoint.interface, 0, 0, 0])?;
+      }
+      #[cfg(feature = "consoleos")]
+      Protocol::Tablet => {}
+    }
 
     Ok(())
   }
@@ -1106,6 +1175,10 @@ impl Controller {
     let packet = u32::from(endpoint.packet);
     let (kind, transfer) = match endpoint.kind {
       EndpointKind::Control => (EP_TYPE_CONTROL, 8),
+      #[cfg(feature = "consoleos")]
+      EndpointKind::BulkIn => (6, packet),
+      #[cfg(feature = "consoleos")]
+      EndpointKind::BulkOut => (2, packet),
       EndpointKind::InterruptIn => (EP_TYPE_INTERRUPT_IN, packet | packet.wrapping_shl(16)),
     };
     let Ok(()) =
@@ -1132,8 +1205,8 @@ fn reserve_controller(
   };
   let () = LocalControllerMemory::run(ownership.claim())?;
   let Ok(()) = LocalConfiguration::run(pci.bus_master(Master::Disabled));
-  let bytes =
-    FIXED_DMA_BYTES.within_limits_add(u64::from(properties.scratchpads).within_limits_multiply(4096));
+  let bytes = FIXED_DMA_BYTES
+    .within_limits_add(u64::from(properties.scratchpads).within_limits_multiply(4096));
   let memory = amd_vi::reserve(bytes).map_err(Error::Dma);
   let physical = memory?;
   let dma = platform.map(
@@ -1172,6 +1245,7 @@ fn build_controller(
   let Ok(control) = Ring::new(control_region);
   let Ok(reports) = Ring::new(report_region);
   let controller = Controller {
+    protocol: Protocol::Keys,
     pci,
     operational: properties.operational,
     interrupter: properties.interrupter,
@@ -1202,6 +1276,10 @@ struct SlotContext {
 }
 
 enum EndpointKind {
+  #[cfg(feature = "consoleos")]
+  BulkIn,
+  #[cfg(feature = "consoleos")]
+  BulkOut,
   Control,
   InterruptIn,
 }
@@ -1338,7 +1416,7 @@ impl Keyboard {
     })
   }
 
-  #[must_use]
+  #[must_use = "run on the keyboard controller that owns the USB slot"]
   pub(super) fn close<Controller: KeyboardController>(
     self,
   ) -> impl Effect<(), Error, Controller> {
@@ -1371,7 +1449,7 @@ impl Keyboard {
     })
   }
 
-  #[must_use]
+  #[must_use = "run on the keyboard controller that owns the USB slot"]
   pub(super) fn poll() -> impl Effect<Option<[u8; BootReport::LENGTH]>, Error, Self> {
     Self::poll_report
   }
@@ -1380,9 +1458,9 @@ impl Keyboard {
     let Ok(port) = self.controller.port(self.device.port);
     let Ok(state) = LocalControllerMemory::run(read32(port));
 
-    match state & PORTSC_CONNECTED {
-      0 => return Err(Error::Disconnected),
-      _ => {}
+    match state & (PORTSC_CONNECTED | PORTSC_CONNECTION_CHANGED) {
+      PORTSC_CONNECTED => {}
+      _ => return Err(Error::Disconnected),
     }
 
     let pipe = Pipe {
@@ -1391,6 +1469,62 @@ impl Keyboard {
     };
 
     self.queued_report(pipe)
+  }
+
+  #[doc = "Disable Slot fences transfers from the old device. Reuse its addresses only after consuming the completion in order."]
+  #[must_use = "run on the keyboard controller that owns the USB slot"]
+  pub(super) fn retire() -> impl Effect<(), Error, Self> {
+    |keyboard: &mut Self| {
+      let _slot = keyboard.controller.command(
+        "retire keyboard",
+        TRB_DISABLE_SLOT,
+        keyboard.device.slot,
+        0,
+      )?;
+      keyboard.pending = 0;
+      let Ok(mapping) = keyboard.controller.dma.at(Dma::REPORTS);
+      let Ok(()) = clear_page(mapping.cpu);
+      let Ok(ring) = Ring::new(mapping);
+      keyboard.controller.reports = ring;
+      let Ok(buffer) = keyboard.controller.dma.at(Dma::BUFFER);
+      let Ok(()) = clear_page(buffer.cpu);
+      Ok(())
+    }
+  }
+
+  #[must_use = "run on the keyboard controller that owns the USB slot"]
+  pub(super) fn reconnect() -> impl Effect<Option<()>, Error, Self> {
+    |keyboard: &mut Self| {
+      for port in 1..=keyboard.controller.ports {
+        let found = keyboard.changed_port(port)?;
+        let (device, endpoint) = match found {
+          Some(connection) => connection,
+          None => continue,
+        };
+        keyboard.device = device;
+        keyboard.dci = endpoint.dci;
+        let Ok(()) = keyboard.request();
+        return Ok(Some(()));
+      }
+
+      Ok(None)
+    }
+  }
+
+  fn changed_port(&mut self, port: u8) -> Result<Option<(Device, Endpoint)>, Error> {
+    let Ok(register) = self.controller.port(port);
+    let Ok(status) = LocalControllerMemory::run(read32(register));
+
+    match status & PORTSC_CONNECTION_CHANGED {
+      0 => return Ok(None),
+      _ => {}
+    }
+
+    let Ok(()) = LocalControllerMemory::run(write32(
+      register,
+      (status & !PORT_WRITE_ACTIONS) | PORTSC_CONNECTION_CHANGED,
+    ));
+    self.controller.enumerate(port)
   }
 
   fn queued_report(&mut self, pipe: Pipe) -> Result<Option<[u8; BootReport::LENGTH]>, Error> {
@@ -1429,17 +1563,30 @@ impl Keyboard {
     }
 
     let Ok(residual) = trb_residual_of(event.status);
-    let report = match residual {
-      0 => {
+    let report = self.decode_report(residual)?;
+    let Ok(()) = self.request();
+    Ok(report)
+  }
+
+  fn decode_report(&self, residual: u32) -> Result<Option<[u8; BootReport::LENGTH]>, Error> {
+    let report = match (self.controller.protocol, residual) {
+      (Protocol::Keys, 0) => {
         let mut report = [0; BootReport::LENGTH];
         let Ok(buffer) = self.controller.dma.at(Dma::BUFFER);
         let Ok(()) = LocalControllerMemory::run(copy_buffer(buffer.cpu, &mut report));
 
         Some(report)
       }
+      #[cfg(feature = "consoleos")]
+      (Protocol::Tablet, 2) => {
+        let mut report = [0; BootReport::LENGTH];
+        let Ok(buffer) = self.controller.dma.at(Dma::BUFFER);
+        let sample = report.first_chunk_mut::<6>().ok_or(Error::Descriptor)?;
+        let Ok(()) = LocalControllerMemory::run(copy_buffer(buffer.cpu, sample));
+        Some(report)
+      }
       _ => None,
     };
-    let Ok(()) = self.request();
 
     Ok(report)
   }
@@ -1458,13 +1605,6 @@ fn port_speed(value: u32) -> Result<u8, Never> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the DMA page address becomes a Rust pointer only for the page write"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -1472,7 +1612,7 @@ fn port_speed(value: u32) -> Result<u8, Never> {
   )
 )]
 fn clear_page(address: u64) -> Result<(), Never> {
-  let pointer = usize::from_le_bytes(address.to_le_bytes());
+  let Ok(pointer) = console_core_number_conversion::index(address);
 
   // SAFETY: only unused or disabled device pages and the input context
   // after command completion are cleared. Each region is a full DMA page.
@@ -1482,13 +1622,6 @@ fn clear_page(address: u64) -> Result<(), Never> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the DMA address becomes a Rust pointer only for the volatile reads"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -1497,7 +1630,7 @@ fn clear_page(address: u64) -> Result<(), Never> {
 )]
 fn copy_buffer_locally(address: u64, dest: &mut [u8]) -> Result<(), Never> {
   for (byte_address, out) in (address..).zip(dest) {
-    let at = usize::from_le_bytes(byte_address.to_le_bytes());
+    let Ok(at) = console_core_number_conversion::index(byte_address);
     // SAFETY: completion was acquired from the event ring before this read.
     // The buffer has a whole page and the caller requests at most 512 bytes.
     *out = unsafe { ptr::with_exposed_provenance::<u8>(at).read_volatile() };
@@ -1516,20 +1649,6 @@ fn copy_buffer_locally(address: u64, dest: &mut [u8]) -> Result<(), Never> {
 fn timestamp_locally() -> Result<u64, Never> {
   // SAFETY: all polling runs on the boot CPU and the x86-64 target has a TSC.
   Ok(unsafe { _rdtsc() })
-}
-
-enum RegisterLayout {
-  Usable,
-  Invalid,
-}
-
-impl From<bool> for RegisterLayout {
-  fn from(usable: bool) -> Self {
-    match usable {
-      true => Self::Usable,
-      false => Self::Invalid,
-    }
-  }
 }
 
 #[derive(Clone, Copy)]
@@ -1568,14 +1687,16 @@ fn wait(stage: &'static str, conditions: &[Condition]) -> Result<(), Error> {
 fn check_register_windows(
   (registers_used, doorbells, interrupter): (u64, u64, u64),
 ) -> Result<(), Error> {
-  match RegisterLayout::from(
-    registers_used <= BAR_BYTES
-      && doorbells.within_limits_add(8) <= BAR_BYTES
-      && interrupter.within_limits_add(32) <= BAR_BYTES,
-  ) {
-    RegisterLayout::Usable => Ok(()),
-    RegisterLayout::Invalid => Err(Error::Registers),
-  }
+  let ends = [
+    registers_used,
+    doorbells.within_limits_add(8),
+    interrupter.within_limits_add(32),
+  ];
+  ends
+    .into_iter()
+    .all(|end| end <= BAR_BYTES)
+    .then_some(())
+    .ok_or(Error::Registers)
 }
 
 fn poll_deadline(started: u64, name: &'static str) -> Result<(), Error> {

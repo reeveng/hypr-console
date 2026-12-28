@@ -1,13 +1,15 @@
 //! A peer accepts a job only once its record and inputs survive the requester
 //! sleeping. Failure to observe a job is distinct from failure of the job.
 
-use console_core_state_machine::{Never, RestorableMachine};
-pub use console_core_state_machine::assignment::{Assignment, Attempt, Failure, Outcome, Publication, Reply};
+use super::Grant;
+use crate::replication::{Device, Operation};
+use console_core_effect::portable::Effect;
+pub use console_core_state_machine::assignment::{
+  Assignment, Attempt, Failure, Outcome, Publication, Reply,
+};
 use console_core_state_machine::handoff::{self, Action, Handoff, Step};
 use console_core_state_machine::sequence::{Completion, Issued, Sequence, State};
-use console_core_effect::portable::Effect;
-use crate::replication::{Device, Operation};
-use super::Grant;
+use console_core_state_machine::{Never, RestorableMachine};
 
 pub trait Compute {
   type Batch;
@@ -59,9 +61,15 @@ pub trait WorkQueue {
 
   fn restore(&mut self) -> Result<(), Self::Error>;
 
-  fn observe(&mut self, operation: Operation) -> Result<Progress<Self::Output, Self::Fault>, Self::Error>;
+  fn observe(
+    &mut self,
+    operation: Operation,
+  ) -> Result<Progress<Self::Output, Self::Fault>, Self::Error>;
 
-  fn cancel(&mut self, operation: Operation) -> Result<Progress<Self::Output, Self::Fault>, Self::Error>;
+  fn cancel(
+    &mut self,
+    operation: Operation,
+  ) -> Result<Progress<Self::Output, Self::Fault>, Self::Error>;
 }
 
 #[must_use = "run the effect to submit the work"]

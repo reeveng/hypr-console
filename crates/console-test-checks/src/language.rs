@@ -418,7 +418,9 @@ fn opened_tab(stage: &mut Device) -> Result<(String, Description), Why> {
   let () = happened(opened, || {
     format!("the settings panel did not draw on {tab}")
   })?;
-  let () = happened(drawn, || "the settings panel did not say what it drew".to_string())?;
+  let () = happened(drawn, || {
+    "the settings panel did not say what it drew".to_string()
+  })?;
 
   match card {
     Some(card_2) => Ok((tab, card_2)),

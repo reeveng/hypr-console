@@ -1,3 +1,4 @@
+use console_core_font_metrics::console_core_font_reading::types::Point;
 use std::mem;
 use std::sync::Arc;
 
@@ -233,6 +234,14 @@ fn load_glyph_drawing(
     None => {}
   }
 
+  load_fontdb_raster(glyph, variations, cache)
+}
+
+fn load_fontdb_raster(
+  glyph: &PositionedGlyph,
+  variations: &[FontVariation],
+  cache: &mut Cache,
+) -> Result<GlyphDrawing, Never> {
   let Ok(bitmap) = cache.fontdb_raster(glyph.font, glyph.id);
 
   match bitmap {
@@ -280,8 +289,23 @@ impl OutlinePen for PathBuilder {
     let ::core::result::Result::Ok(()) = self.builder.quad_to(cx0, cy0, x, y);
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-    let ::core::result::Result::Ok(()) = self.builder.cubic_to(cx0, cy0, cx1, cy1, x, y);
+  console_core_font_metrics::console_core_font_reading::font_curve_coordinates!(
+    curve_to_points,
+    f32,
+    Point
+  );
+
+  fn curve_to_points(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<f32>,
+    Point { x: cx1, y: cy1 }: Point<f32>,
+    Point { x, y }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    self.builder.cubic_to_pt(
+      console_core_paths::Point { x: cx0, y: cy0 },
+      console_core_paths::Point { x: cx1, y: cy1 },
+      console_core_paths::Point { x, y },
+    )
   }
 
   fn close(&mut self) {
@@ -352,10 +376,8 @@ impl DatabaseExt for Database {
   ) -> Option<console_core_paths::Path> {
     let Ok(with_face_data) =
       self.with_face_data(id, |data, face_index| -> Option<console_core_paths::Path> {
-        let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let font = console_core_font_metrics::FontRef::from_index(data, face_index)
+          .map_or_else(|_unreadable_font_data| None, Some)?;
         let outline = ({
           let Ok(explicit_value) = font.outline_glyphs().get(
             <::console_core_font_metrics::GlyphId as ::core::convert::From<
@@ -433,162 +455,175 @@ impl DatabaseExt for Database {
     )
   )]
   fn raster(&self, id: ID, glyph_id: GlyphId) -> Option<BitmapImage> {
-    let Ok(with_face_data) =
-      self.with_face_data(id, |data, face_index| -> Option<BitmapImage> {
-        let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
-        let bitmap_strikes = font.bitmap_strikes();
+    let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<BitmapImage> {
+      let font = console_core_font_metrics::FontRef::from_index(data, face_index)
+        .map_or_else(|_unreadable_font_data| None, Some)?;
+      let bitmap_strikes = font.bitmap_strikes();
 
-        let size = {
-          let Ok(explicit_value) = console_core_font_metrics::prelude::Size::unscaled();
-          explicit_value
-        };
-        let location = LocationRef::default();
-        let image = ({
-          let Ok(explicit_value) = bitmap_strikes.glyph_for_size(
+      let size = {
+        let Ok(explicit_value) = console_core_font_metrics::prelude::Size::unscaled();
+        explicit_value
+      };
+      let location = LocationRef::default();
+      let image = ({
+        let Ok(explicit_value) =
+          bitmap_strikes.glyph_for_size(
             size,
             <::console_core_font_metrics::GlyphId as ::core::convert::From<
               crate::text::GlyphId,
             >>::from(glyph_id),
           );
-          explicit_value
-        })?;
+        explicit_value
+      })?;
 
-        match image.data {
-          BitmapData::Png(data_2) => {
-            let metrics = font.glyph_metrics(size, location);
-            let bounding_box = ({
-              let Ok(explicit_value) = metrics.bounds(
-                <::console_core_font_metrics::GlyphId as ::core::convert::From<
-                  crate::text::GlyphId,
-                >>::from(glyph_id),
-              );
-              explicit_value
-            })
-            .map(|bbox| BoundingBox {
-              x_min: match ::console_core_number_conversion::toward_zero_i16(
+      match image.data {
+        BitmapData::Png(data_2) => {
+          let metrics = font.glyph_metrics(size, location);
+          let bounding_box = ({
+            let Ok(explicit_value) = metrics.bounds(
+              <::console_core_font_metrics::GlyphId as ::core::convert::From<
+                crate::text::GlyphId,
+              >>::from(glyph_id),
+            );
+            explicit_value
+          })
+          .map(|bbox| BoundingBox {
+            x_min: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   bbox.x_min,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              y_min: match ::console_core_number_conversion::toward_zero_i16(
+              );
+              _converted_number
+            },
+            y_min: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   bbox.y_min,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              x_max: match ::console_core_number_conversion::toward_zero_i16(
+              );
+              _converted_number
+            },
+            x_max: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   bbox.x_max,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              y_max: match ::console_core_number_conversion::toward_zero_i16(
+              );
+              _converted_number
+            },
+            y_max: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   bbox.y_max,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-            });
+              );
+              _converted_number
+            },
+          });
 
-            let bitmap_image = BitmapImage {
-              image: Image {
-                id: String::new(),
-                visible: crate::Visibility::Visible,
-                size: {
-                  ({
-                    let Ok(value) = Size::from_wh(
-                      match ::console_core_number_conversion::nearest_f32_from_u64(
-                        <::core::primitive::u64 as ::core::convert::From<
-                          ::core::primitive::u32,
-                        >>::from(image.width),
-                      ) {
-                        ::core::result::Result::Ok(_converted_number) => _converted_number,
-                      },
-                      match ::console_core_number_conversion::nearest_f32_from_u64(
-                        <::core::primitive::u64 as ::core::convert::From<
-                          ::core::primitive::u32,
-                        >>::from(image.height),
-                      ) {
-                        ::core::result::Result::Ok(_converted_number) => _converted_number,
-                      },
-                    );
-                    value
-                  })?
-                },
-                rendering_mode: ImageRendering::OptimizeQuality,
-                kind: ImageKind::PNG(Arc::new(data_2.to_vec())),
-                abs_transform: Transform::default(),
-                abs_bounding_box: {
-                  ({
-                    let Ok(value) = NonZeroRect::from_xywh(
-                      0.0,
-                      0.0,
-                      match ::console_core_number_conversion::nearest_f32_from_u64(
-                        <::core::primitive::u64 as ::core::convert::From<
-                          ::core::primitive::u32,
-                        >>::from(image.width),
-                      ) {
-                        ::core::result::Result::Ok(_converted_number) => _converted_number,
-                      },
-                      match ::console_core_number_conversion::nearest_f32_from_u64(
-                        <::core::primitive::u64 as ::core::convert::From<
-                          ::core::primitive::u32,
-                        >>::from(image.height),
-                      ) {
-                        ::core::result::Result::Ok(_converted_number) => _converted_number,
-                      },
-                    );
-                    value
-                  })?
-                },
+          let bitmap_image = BitmapImage {
+            image: Image {
+              id: String::new(),
+              visible: crate::Visibility::Visible,
+              size: {
+                ({
+                  let Ok(value) = Size::from_wh(
+                    {
+                      let Ok(_converted_number) =
+                        ::console_core_number_conversion::nearest_f32_from_u64(
+                          <::core::primitive::u64 as ::core::convert::From<
+                            ::core::primitive::u32,
+                          >>::from(image.width),
+                        );
+                      _converted_number
+                    },
+                    {
+                      let Ok(_converted_number) =
+                        ::console_core_number_conversion::nearest_f32_from_u64(
+                          <::core::primitive::u64 as ::core::convert::From<
+                            ::core::primitive::u32,
+                          >>::from(image.height),
+                        );
+                      _converted_number
+                    },
+                  );
+                  value
+                })?
               },
-              x: match ::console_core_number_conversion::toward_zero_i16(
+              rendering_mode: ImageRendering::OptimizeQuality,
+              kind: ImageKind::PNG(Arc::new(data_2.to_vec())),
+              abs_transform: Transform::default(),
+              abs_bounding_box: {
+                ({
+                  let Ok(value) = NonZeroRect::from_xywh(
+                    0.0,
+                    0.0,
+                    {
+                      let Ok(_converted_number) =
+                        ::console_core_number_conversion::nearest_f32_from_u64(
+                          <::core::primitive::u64 as ::core::convert::From<
+                            ::core::primitive::u32,
+                          >>::from(image.width),
+                        );
+                      _converted_number
+                    },
+                    {
+                      let Ok(_converted_number) =
+                        ::console_core_number_conversion::nearest_f32_from_u64(
+                          <::core::primitive::u64 as ::core::convert::From<
+                            ::core::primitive::u32,
+                          >>::from(image.height),
+                        );
+                      _converted_number
+                    },
+                  );
+                  value
+                })?
+              },
+            },
+            x: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   image.inner_bearing_x.0,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              y: match ::console_core_number_conversion::toward_zero_i16(
+              );
+              _converted_number
+            },
+            y: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   image.inner_bearing_y.0,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              pixels_per_em: match ::console_core_number_conversion::toward_zero_u16(
+              );
+              _converted_number
+            },
+            pixels_per_em: {
+              let Ok(_converted_number) = ::console_core_number_conversion::toward_zero_u16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
                   image.ppem_x.0,
                 ),
-              ) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
-              },
-              placement: {
-                let Ok(explicit_value) = bitmap_strikes.format();
+              );
+              _converted_number
+            },
+            placement: {
+              let Ok(explicit_value) = bitmap_strikes.format();
 
-                match explicit_value {
-                  Some(BitmapFormat::Sbix) => BitmapPlacement::Sbix(bounding_box),
-                  Some(BitmapFormat::Cbdt | BitmapFormat::Ebdt) | None => {
-                    BitmapPlacement::BitmapStrike
-                  }
+              match explicit_value {
+                Some(BitmapFormat::Sbix) => BitmapPlacement::Sbix(bounding_box),
+                Some(BitmapFormat::Cbdt | BitmapFormat::Ebdt) | None => {
+                  BitmapPlacement::BitmapStrike
                 }
-              },
-            };
+              }
+            },
+          };
 
-            Some(bitmap_image)
-          }
-
-          BitmapData::Bgra(_) | BitmapData::Mask(_) => None,
+          Some(bitmap_image)
         }
-      });
+
+        BitmapData::Bgra(_) | BitmapData::Mask(_) => None,
+      }
+    });
 
     with_face_data?
   }
@@ -602,23 +637,17 @@ impl DatabaseExt for Database {
   )]
   fn svg(&self, id: ID, glyph_id: GlyphId) -> Option<Node> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<Node> {
-      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
-      let svg_table = match font.svg() {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
+      let font = console_core_font_metrics::FontRef::from_index(data, face_index)
+        .map_or_else(|_unreadable_font_data| None, Some)?;
+      let svg_table = font.svg().map_or_else(|_unreadable_font_data| None, Some)?;
       let glyph_data =
-          match svg_table.glyph_data(
+        svg_table
+          .glyph_data(
             <::console_core_font_metrics::GlyphId as ::core::convert::From<
               crate::text::GlyphId,
             >>::from(glyph_id),
-          ) {
-            ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          )
+          .map_or_else(|_unreadable_font_data| None, Some)?;
       let image_data = glyph_data?;
       let tree = match Tree::from_data(image_data, &Options::default()) {
         Ok(tree) => tree,
@@ -628,10 +657,9 @@ impl DatabaseExt for Database {
         }
       };
 
-      let document_list = match svg_table.svg_document_list() {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
+      let document_list = svg_table
+        .svg_document_list()
+        .map_or_else(|_unreadable_font_data| None, Some)?;
       let Ok(document_records) = document_list.document_records();
       let doc_record = document_records.iter().find(|r| {
         ({
@@ -677,10 +705,8 @@ impl DatabaseExt for Database {
   )]
   fn colr(&self, id: ID, glyph_id: GlyphId, variations: &[crate::FontVariation]) -> Option<Tree> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<Tree> {
-      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
+      let font = console_core_font_metrics::FontRef::from_index(data, face_index)
+        .map_or_else(|_unreadable_font_data| None, Some)?;
 
       let location = {
         let Ok(explicit_value) = font.axes().location(variations.iter().map(|v| {
@@ -762,10 +788,8 @@ impl DatabaseExt for Database {
         Err(_invalid_xml) => return None,
       };
 
-      match Tree::from_data(document.as_bytes(), &Options::default()) {
-        Ok(tree) => Some(tree),
-        Err(_invalid_svg) => None,
-      }
+      Tree::from_data(document.as_bytes(), &Options::default())
+        .map_or_else(|_invalid_svg| None, Some)
     });
 
     with_face_data?

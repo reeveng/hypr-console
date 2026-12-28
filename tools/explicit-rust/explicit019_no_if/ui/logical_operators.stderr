@@ -1,0 +1,35 @@
+error: `&&` skips the right operand when the left is false
+  --> $DIR/logical_operators.rs:20:23
+   |
+LL |     let _ = value > 0 && seen.insert(value);
+   |                       ^^
+   |
+   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+   = note: `#[deny(explicit019_no_if)]` on by default
+
+error: `||` skips the right operand when the left is true
+  --> $DIR/logical_operators.rs:22:35
+   |
+LL |     let _ = seen.contains(&value) || seen.insert(value);
+   |                                   ^^
+   |
+   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+
+error: `&&` skips the right operand when the left is false
+  --> $DIR/logical_operators.rs:24:23
+   |
+LL |     assert!(value > 0 && value < 10);
+   |                       ^^
+   |
+   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+
+error: `||` skips the right operand when the left is true
+  --> $DIR/logical_operators.rs:26:36
+   |
+LL |     let _ = (0..10).any(|n| n == 1 || n == 3);
+   |                                    ^^
+   |
+   = help: match on named outcomes and keep conditional work in the relevant arm or state transition
+
+error: aborting due to 4 previous errors
+

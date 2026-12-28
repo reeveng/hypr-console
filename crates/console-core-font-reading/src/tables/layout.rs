@@ -1,7 +1,7 @@
 //! OpenType Layout common table formats
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 #[cfg(feature = "std")]
 mod closure;
 
@@ -561,45 +561,41 @@ impl CoverageFormat2<'_> {
   )]
   pub fn get(&self, gid: impl Into<GlyphId>) -> Option<u16> {
     let gid_2: GlyphId16 =
-      (match <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid)
+      (<_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid)
         .try_into()
-      {
-        Ok(value) => Some(value),
-        Err(_glyph_outside_font_range) => None,
-      })?;
+        .map_or_else(|_glyph_outside_font_range| None, Some))?;
     let Ok(range_records) = self.range_records();
 
-    match range_records.binary_search_by(|rec| {
-      let Ok(end_glyph_id) = rec.end_glyph_id();
+    range_records
+      .binary_search_by(|rec| {
+        let Ok(end_glyph_id) = rec.end_glyph_id();
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(end_glyph_id), &(gid_2)) {
-        Some(::core::cmp::Ordering::Less) => Ordering::Less,
-        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-          let Ok(start_glyph_id) = rec.start_glyph_id();
+        match ::core::cmp::PartialOrd::partial_cmp(&(end_glyph_id), &(gid_2)) {
+          Some(::core::cmp::Ordering::Less) => Ordering::Less,
+          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+            let Ok(start_glyph_id) = rec.start_glyph_id();
 
-          match ::core::cmp::PartialOrd::partial_cmp(&(start_glyph_id), &(gid_2)) {
-            Some(::core::cmp::Ordering::Greater) => Ordering::Greater,
-            Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-              Ordering::Equal
+            match ::core::cmp::PartialOrd::partial_cmp(&(start_glyph_id), &(gid_2)) {
+              Some(::core::cmp::Ordering::Greater) => Ordering::Greater,
+              Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+                Ordering::Equal
+              }
             }
           }
         }
-      }
-    }) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
-    }
-    .and_then(|idx| {
-      let rec = range_records.get(idx)?;
+      })
+      .map_or_else(|_insertion_position| None, Some)
+      .and_then(|idx| {
+        let rec = range_records.get(idx)?;
 
-      let Ok(value_7) = gid_2.to_u16();
-      let Ok(start_glyph_id) = rec.start_glyph_id();
-      let Ok(value_8) = start_glyph_id.to_u16();
+        let Ok(value_7) = gid_2.to_u16();
+        let Ok(start_glyph_id) = rec.start_glyph_id();
+        let Ok(value_8) = start_glyph_id.to_u16();
 
-      let Ok(start_coverage_index) = rec.start_coverage_index();
+        let Ok(start_coverage_index) = rec.start_coverage_index();
 
-      start_coverage_index.checked_add(::core::primitive::u16::wrapping_sub(value_7, value_8))
-    })
+        start_coverage_index.checked_add(::core::primitive::u16::wrapping_sub(value_7, value_8))
+      })
   }
 
   #[cfg(feature = "std")]
@@ -830,7 +826,9 @@ impl DeltaFormat {
     let (start_size, end_size) = sizes.into_inner();
     let range_len = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        end_size.within_limits_add(1).within_limits_subtract(start_size),
+        end_size
+          .within_limits_add(1)
+          .within_limits_subtract(start_size),
       );
       migrated_value
     };
@@ -1157,20 +1155,11 @@ impl<'a> ClassDefFormat2<'a> {
     let Ok(gid_2) =
       <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).to_u32();
     let Ok(records) = self.class_range_records();
-    let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
-      match records.binary_search_by(|rec| {
-        let Ok(start_glyph_id) = rec.start_glyph_id();
-        let Ok(value_23) = start_glyph_id.to_u32();
+    let Ok(ix) = Self::get_binary_search_by(gid_2, records);
 
-        value_23.cmp(&gid_2)
-      }) {
-        Ok(ix) => ix,
-        Err(ix) => ix.within_limits_subtract(1),
-      },
-    );
-
-    match records.get(match ::console_core_number_conversion::index(ix) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    match records.get({
+      let Ok(native_position) = ::console_core_number_conversion::index(ix);
+      native_position
     }) {
       Some(record) => {
         let Ok(start_glyph_id) = record.start_glyph_id();
@@ -1190,6 +1179,24 @@ impl<'a> ClassDefFormat2<'a> {
       }
       None => 0,
     }
+  }
+
+  #[inline]
+  fn get_binary_search_by(
+    gid_2: u32,
+    records: &[ClassRangeRecord],
+  ) -> core::result::Result<u64, Never> {
+    ::console_core_number_conversion::fixed_index(
+      match records.binary_search_by(|rec| {
+        let Ok(start_glyph_id) = rec.start_glyph_id();
+        let Ok(value_23) = start_glyph_id.to_u32();
+
+        value_23.cmp(&gid_2)
+      }) {
+        Ok(ix) => ix,
+        Err(ix) => ix.within_limits_subtract(1),
+      },
+    )
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
@@ -1288,41 +1295,13 @@ impl<'a> ClassDefFormat2<'a> {
       }
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let Ok(end_glyph_id) = first_record.end_glyph_id();
-        let mut glyph = GlyphId::from(end_glyph_id);
-
-        for record in remaining_ranges {
-          let Ok(mut value_27) = glyphs.iter_after(glyph);
-
-          let g = match value_27.next() {
-            Some(g) => g,
-            None => {
-              break;
-            }
-          };
-
-          let Ok(start_glyph_id) = record.start_glyph_id();
-
-          match ::core::cmp::PartialOrd::partial_cmp(&(g), &(start_glyph_id)) {
-            Some(::core::cmp::Ordering::Less) => {
-              let Ok(_previous_presence) = out.insert(0);
-              break;
-            }
-            Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-          }
-
-          let Ok(record_end_glyph_id) = record.end_glyph_id();
-          glyph = GlyphId::from(record_end_glyph_id);
-        }
+        let Ok(glyph) =
+          Self::intersect_classes_glyph(glyphs, &mut out, remaining_ranges, end_glyph_id);
 
         let Ok(mut following) = glyphs.iter_after(glyph);
         let default_class = following.next().map(|_| 0);
 
-        match default_class {
-          Some(class) => {
-            let Ok(_previous_presence) = out.insert(class);
-          }
-          None => {}
-        }
+        let Ok(()) = Self::intersect_classes_default_class(&mut out, default_class);
       }
     }
 
@@ -1340,41 +1319,114 @@ impl<'a> ClassDefFormat2<'a> {
       })),
     ) {
       Some(::core::cmp::Ordering::Greater) => {
-        let Ok(value_106) = glyphs.iter();
-
-        for g in value_106 {
-          let class = self.get(g);
-
-          match class {
-            0 => {}
-            _ => {
-              let Ok(_previous_presence) = out.insert(class);
-            }
-          }
-        }
+        let Ok(()) = self.intersect_classes_glyphs(glyphs, &mut out);
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-        for record in range_records {
-          let Ok(start_glyph_id) = record.start_glyph_id();
-          let Ok(value_30) = glyphs.intersects_range(
-            GlyphId::from(start_glyph_id)..=GlyphId::from({
-              let Ok(explicit_value) = record.end_glyph_id();
-              explicit_value
-            }),
-          );
-
-          match value_30 {
-            console_core_integer_sets::Overlap::Intersecting => {
-              let Ok(record_class) = record.class();
-              let Ok(_previous_presence) = out.insert(record_class);
-            }
-            console_core_integer_sets::Overlap::Disjoint => {}
-          }
-        }
+        let Ok(()) = Self::intersect_classes_record(glyphs, &mut out, range_records);
       }
     }
 
     Ok(out)
+  }
+
+  #[cfg(feature = "std")]
+  fn intersect_classes_glyph(
+    glyphs: &IntSet<GlyphId>,
+    out: &mut IntSet<u16>,
+    remaining_ranges: &[ClassRangeRecord],
+    end_glyph_id: GlyphId16,
+  ) -> core::result::Result<GlyphId, Never> {
+    let mut glyph = GlyphId::from(end_glyph_id);
+
+    for record in remaining_ranges {
+      let Ok(mut value_27) = glyphs.iter_after(glyph);
+
+      let g = match value_27.next() {
+        Some(g) => g,
+        None => {
+          break;
+        }
+      };
+
+      let Ok(start_glyph_id) = record.start_glyph_id();
+
+      match ::core::cmp::PartialOrd::partial_cmp(&(g), &(start_glyph_id)) {
+        Some(::core::cmp::Ordering::Less) => {
+          let Ok(_previous_presence) = out.insert(0);
+          break;
+        }
+        Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+      }
+
+      let Ok(record_end_glyph_id) = record.end_glyph_id();
+      glyph = GlyphId::from(record_end_glyph_id);
+    }
+
+    Ok(glyph)
+  }
+
+  #[cfg(feature = "std")]
+  fn intersect_classes_default_class(
+    out: &mut IntSet<u16>,
+    default_class: Option<u16>,
+  ) -> core::result::Result<(), Never> {
+    match default_class {
+      Some(class) => {
+        let Ok(_previous_presence) = out.insert(class);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  #[cfg(feature = "std")]
+  fn intersect_classes_glyphs(
+    &self,
+    glyphs: &IntSet<GlyphId>,
+    out: &mut IntSet<u16>,
+  ) -> core::result::Result<(), Never> {
+    let Ok(value_106) = glyphs.iter();
+
+    for g in value_106 {
+      let class = self.get(g);
+
+      match class {
+        0 => {}
+        _ => {
+          let Ok(_previous_presence) = out.insert(class);
+        }
+      }
+    }
+
+    Ok(())
+  }
+
+  #[cfg(feature = "std")]
+  fn intersect_classes_record(
+    glyphs: &IntSet<GlyphId>,
+    out: &mut IntSet<u16>,
+    range_records: &[ClassRangeRecord],
+  ) -> core::result::Result<(), Never> {
+    for record in range_records {
+      let Ok(start_glyph_id) = record.start_glyph_id();
+      let Ok(value_30) = glyphs.intersects_range(
+        GlyphId::from(start_glyph_id)..=GlyphId::from({
+          let Ok(explicit_value) = record.end_glyph_id();
+          explicit_value
+        }),
+      );
+
+      match value_30 {
+        console_core_integer_sets::Overlap::Intersecting => {
+          let Ok(record_class) = record.class();
+          let Ok(_previous_presence) = out.insert(record_class);
+        }
+        console_core_integer_sets::Overlap::Disjoint => {}
+      }
+    }
+
+    Ok(())
   }
 
   #[cfg(feature = "std")]
@@ -1399,39 +1451,7 @@ impl<'a> ClassDefFormat2<'a> {
 
         let Ok(class_range_records) = self.class_range_records();
 
-        for range in class_range_records {
-          let Ok(start_glyph_id) = range.start_glyph_id();
-          let Ok(value_62) = start_glyph_id.to_u32();
-
-          let range_start = value_62;
-
-          match ::core::cmp::Ord::cmp(
-            &::core::convert::identity(start),
-            &::core::convert::identity(range_start),
-          ) {
-            ::core::cmp::Ordering::Less => {
-              let Ok(value_111) = glyphs.range(GlyphId::from(start)..GlyphId::from(range_start));
-
-              out.extend(value_111);
-            }
-            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-          }
-
-          let Ok(end_glyph_id) = range.end_glyph_id();
-          let Ok(range_end) = end_glyph_id.to_u32();
-
-          match ::core::cmp::Ord::cmp(
-            &::core::convert::identity(range_end),
-            &::core::convert::identity(last),
-          ) {
-            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-              break;
-            }
-            ::core::cmp::Ordering::Less => {}
-          }
-
-          start = ::core::primitive::u32::wrapping_add(range_end, 1);
-        }
+        let Ok(()) = Self::prepare_range(glyphs, &mut out, last, &mut start, class_range_records);
 
         match ::core::cmp::Ord::cmp(
           &::core::convert::identity(start),
@@ -1515,6 +1535,51 @@ impl<'a> ClassDefFormat2<'a> {
     }
 
     Ok(out)
+  }
+
+  #[cfg(feature = "std")]
+  fn prepare_range(
+    glyphs: &IntSet<GlyphId>,
+    out: &mut IntSet<GlyphId>,
+    last: u32,
+    start: &mut u32,
+    class_range_records: &[ClassRangeRecord],
+  ) -> core::result::Result<(), Never> {
+    for range in class_range_records {
+      let Ok(start_glyph_id) = range.start_glyph_id();
+      let Ok(value_62) = start_glyph_id.to_u32();
+
+      let range_start = value_62;
+
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(*start),
+        &::core::convert::identity(range_start),
+      ) {
+        ::core::cmp::Ordering::Less => {
+          let Ok(value_111) = glyphs.range(GlyphId::from(*start)..GlyphId::from(range_start));
+
+          out.extend(value_111);
+        }
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
+      }
+
+      let Ok(end_glyph_id) = range.end_glyph_id();
+      let Ok(range_end) = end_glyph_id.to_u32();
+
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(range_end),
+        &::core::convert::identity(last),
+      ) {
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+          break;
+        }
+        ::core::cmp::Ordering::Less => {}
+      }
+
+      *start = ::core::primitive::u32::wrapping_add(range_end, 1);
+    }
+
+    Ok(())
   }
 }
 

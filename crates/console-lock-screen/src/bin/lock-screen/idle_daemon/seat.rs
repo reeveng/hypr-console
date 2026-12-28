@@ -6,7 +6,6 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-use console_operating_system::wayland::lock_notify::{hyprland_lock_notification_v1, hyprland_lock_notifier_v1};
 use console_compositor::native::{self, Protection, WorkspaceUpdate};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
@@ -14,7 +13,12 @@ use console_lock_screen::idle::policy::{Request, Session, Timer};
 use console_operating_system::unix_stream::LocalSocket;
 use console_operating_system::wayland::client::globals::GlobalListContents;
 use console_operating_system::wayland::client::protocol::{wl_registry, wl_seat};
-use console_operating_system::wayland::client::{Connection, EventQueue, QueueHandle, delegate_noop};
+use console_operating_system::wayland::client::{
+  Connection, EventQueue, QueueHandle, delegate_noop,
+};
+use console_operating_system::wayland::lock_notify::{
+  hyprland_lock_notification_v1, hyprland_lock_notifier_v1,
+};
 use console_operating_system::wayland::protocols::ext::idle_notify::v1::client::{
   ext_idle_notification_v1, ext_idle_notifier_v1,
 };
@@ -116,7 +120,8 @@ impl Seat {
         },
       )
     }));
-    let _registered = console_operating_system::wayland::run_shared(waiting::flush(), &self.connection)?;
+    let _registered =
+      console_operating_system::wayland::run_shared(waiting::flush(), &self.connection)?;
 
     Ok(())
   }

@@ -23,22 +23,9 @@ fn format(bytes: &[u8]) -> Result<Format, Malformed> {
   let mut encoding = reader.u16_le()?;
   let channels = reader.u16_le()?;
   let rate = reader.u32_le()?;
-  let bytes_per_second = reader.u32_le()?;
-  let _alignment = reader.u16_le()?;
-  let bits = reader.u16_le()?;
+  let (bytes_per_second, bits) = format_bytes_per_second(&mut reader)?;
 
-  match encoding {
-    0xfffe => {
-      reader.skip(8)?;
-
-      let value_1 = reader.u16_le()?;
-
-      encoding = value_1;
-
-      reader.skip(14)?;
-    }
-    _encoding => {}
-  }
+  format_encoding(&mut reader, &mut encoding)?;
 
   match (channels, bits.wrapping_rem(8)) {
     (0, _) | (_, 1..) => Err(Malformed::Properties),
@@ -50,6 +37,30 @@ fn format(bytes: &[u8]) -> Result<Format, Malformed> {
       bits,
     }),
   }
+}
+
+fn format_bytes_per_second(reader: &mut Cursor<'_>) -> Result<(u32, u16), Malformed> {
+  let bytes_per_second = reader.u32_le()?;
+  let _alignment = reader.u16_le()?;
+  let bits = reader.u16_le()?;
+  Ok((bytes_per_second, bits))
+}
+
+fn format_encoding(reader: &mut Cursor<'_>, encoding: &mut u16) -> Result<(), Malformed> {
+  match *encoding {
+    0xfffe => {
+      reader.skip(8)?;
+
+      let value_1 = reader.u16_le()?;
+
+      *encoding = value_1;
+
+      reader.skip(14)?;
+    }
+    _encoding => {}
+  }
+
+  Ok(())
 }
 
 fn info(bytes: &[u8]) -> Result<Tag, Malformed> {
@@ -65,19 +76,7 @@ fn info(bytes: &[u8]) -> Result<Tag, Malformed> {
       _has_header => {}
     }
 
-    let key = reader.array::<4>()?;
-    let size = reader.u32_le()?;
-    let value = reader.take(u64::from(size))?;
-    let Ok(key_2) = crate::text::latin1(&key);
-    let Ok(known) = crate::keys::named(crate::keys::RIFF_INFO, &key_2);
-
-    match known {
-      Some(key_3) => {
-        let Ok(text) = crate::text::latin1(value);
-        let Ok(()) = tag.push_text(key_3, text);
-      }
-      None => {}
-    }
+    let size = info_for_field(&mut reader, &mut tag)?;
 
     reader.skip(u64::from(size & 1))?;
   }
@@ -85,15 +84,26 @@ fn info(bytes: &[u8]) -> Result<Tag, Malformed> {
   Ok(tag)
 }
 
-pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseError> {
-  let mut source = Source::new(reader)?;
-  let header = source.array::<12>()?;
-  let [r, i, f, another_f, _a, _b, _c, _d, w, a, v, e] = header;
+fn info_for_field(reader: &mut Cursor<'_>, tag: &mut Tag) -> Result<u32, Malformed> {
+  let key = reader.array::<4>()?;
+  let size = reader.u32_le()?;
+  let value = reader.take(u64::from(size))?;
+  let Ok(key_2) = crate::text::latin1(&key);
+  let Ok(known) = crate::keys::named(crate::keys::RIFF_INFO, &key_2);
 
-  match ([r, i, f, another_f], [w, a, v, e]) {
-    ([b'R', b'I', b'F', b'F'], [b'W', b'A', b'V', b'E']) => {}
-    (_, _) => return Err(ParseError::Parse(Malformed::Signature)),
+  match known {
+    Some(key_3) => {
+      let Ok(text) = crate::text::latin1(value);
+      let Ok(()) = tag.push_text(key_3, text);
+    }
+    None => {}
   }
+
+  Ok(size)
+}
+
+pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseError> {
+  let mut source = read_reader(reader)?;
 
   let Ok(length) = source.length();
   let mut fmt = None;
@@ -131,23 +141,10 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
         samples = u64::from(u32::from_le_bytes(value_4))
       }
       b"LIST" => {
-        let bytes = source.exact(size)?;
-
-        match bytes.strip_prefix(b"INFO") {
-          Some(fields) => {
-            let value_5 = info(fields)?;
-
-            list = Some(value_5)
-          }
-          None => {}
-        }
+        read_chunk(&mut source, &mut list, size)?;
       }
       b"id3 " | b"ID3 " => {
-        let bytes = source.exact(size)?;
-        let mut cursor = std::io::Cursor::new(bytes);
-        let mut tag_source = Source::new(&mut cursor)?;
-
-        let value_6 = crate::id3v2::leading(&mut tag_source)?;
+        let value_6 = read_on_chunk(&mut source, size)?;
 
         id3 = value_6;
       }
@@ -204,6 +201,49 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   }
 
   Ok(Contents { duration, tags })
+}
+
+fn read_reader<R: Read + Seek>(reader: &mut R) -> Result<Source<'_, R>, ParseError> {
+  let mut source = Source::new(reader)?;
+  let header = source.array::<12>()?;
+  let [r, i, f, another_f, _a, _b, _c, _d, w, a, v, e] = header;
+
+  match ([r, i, f, another_f], [w, a, v, e]) {
+    ([b'R', b'I', b'F', b'F'], [b'W', b'A', b'V', b'E']) => {}
+    (_, _) => return Err(ParseError::Parse(Malformed::Signature)),
+  }
+
+  Ok(source)
+}
+
+fn read_chunk<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+  list: &mut Option<Tag>,
+  size: u64,
+) -> Result<(), ParseError> {
+  let bytes = source.exact(size)?;
+
+  match bytes.strip_prefix(b"INFO") {
+    Some(fields) => {
+      let value_5 = info(fields)?;
+
+      *list = Some(value_5)
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn read_on_chunk<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+  size: u64,
+) -> Result<Option<crate::id3v2::Id3v2>, ParseError> {
+  let bytes = source.exact(size)?;
+  let mut cursor = std::io::Cursor::new(bytes);
+  let mut tag_source = Source::new(&mut cursor)?;
+
+  crate::id3v2::leading(&mut tag_source)
 }
 
 fn chunk(kind: [u8; 4], content: &[u8]) -> Result<Vec<u8>, FileEncodingError> {

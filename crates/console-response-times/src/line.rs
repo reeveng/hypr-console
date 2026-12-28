@@ -89,14 +89,7 @@ pub fn serialize(entry: &Entry) -> Result<String, Never> {
         said.push_str(separator);
         separator = ",";
 
-        let value = match note {
-          Value::Count(many) => many.to_string(),
-          Value::Word(word) => {
-            let Ok(word_2) = json_string(word);
-
-            word_2
-          }
-        };
+        let Ok(value) = serialize_for_note(note);
         let Ok(name_3) = json_string(name);
 
         said.push_str(&format!("{name}:{value}", name = name_3));
@@ -109,6 +102,17 @@ pub fn serialize(entry: &Entry) -> Result<String, Never> {
   said.push('}');
 
   Ok(said)
+}
+
+fn serialize_for_note(note: &Value) -> Result<String, Never> {
+  Ok(match note {
+    Value::Count(many) => many.to_string(),
+    Value::Word(word) => {
+      let Ok(word_2) = json_string(word);
+
+      word_2
+    }
+  })
 }
 
 #[derive(Default)]
@@ -363,7 +367,8 @@ mod tests {
     );
 
     let named: Vec<&str> = back.marks.iter().map(|(name, _)| name.as_str()).collect();
-    assert!(named.contains(&"press") && named.contains(&"gtk"));
+    assert!(named.contains(&"press"));
+    assert!(named.contains(&"gtk"));
 
     Ok(())
   }

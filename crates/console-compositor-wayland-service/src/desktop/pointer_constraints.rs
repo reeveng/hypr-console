@@ -1,22 +1,24 @@
 //! Wayland pointer constraints, committed with the surface they belong to.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use super::{Desktop, LockStatus, PointerTarget, SceneChange};
+use super::{Desktop, LockStatus, PointerTarget};
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use crate::region::Region;
 use console_compositor_core::input::pointer::constraint::{
   Area, Constraint, Effect, Lifetime, Phase, Request,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Containment, LineSegment, Point};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i32;
 use console_operating_system::wayland::protocols::wp::pointer_constraints::zv1::server::{
   zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
-use console_operating_system::wayland::server::protocol::{wl_pointer::WlPointer, wl_region::WlRegion};
+use console_operating_system::wayland::server::protocol::{
+  wl_pointer::WlPointer, wl_region::WlRegion,
+};
 use console_operating_system::wayland::server::{DisplayHandle, New, Resource, WEnum};
 use console_operating_system::wayland::surface::PointerCapture;
 use std::collections::{HashMap, hash_map::Entry};
@@ -305,8 +307,16 @@ impl Desktop {
     let Ok(end) = target.area.end();
     let origin = target.area.origin;
     let bounds = Bounds {
-      x0: screen.origin.x.max(origin.x).within_limits_subtract(origin.x),
-      y0: screen.origin.y.max(origin.y).within_limits_subtract(origin.y),
+      x0: screen
+        .origin
+        .x
+        .max(origin.x)
+        .within_limits_subtract(origin.x),
+      y0: screen
+        .origin
+        .y
+        .max(origin.y)
+        .within_limits_subtract(origin.y),
       x1: screen_end.x.min(end.x).within_limits_subtract(origin.x),
       y1: screen_end.y.min(end.y).within_limits_subtract(origin.y),
     };
@@ -336,6 +346,16 @@ impl Desktop {
       Some(focus) => focus,
       None => return Ok(proposed),
     };
+    self.constrain_pointer_with_binding(proposed, binding, current, target)
+  }
+
+  fn constrain_pointer_with_binding(
+    &self,
+    proposed: Point<i32>,
+    binding: &Binding,
+    current: Point<i32>,
+    target: &PointerTarget,
+  ) -> Result<Point<i32>, Never> {
     let Ok(mode) = binding.mode();
 
     match mode {
@@ -391,7 +411,9 @@ impl Desktop {
 
   pub(super) fn repaint_constraint(&mut self, changed: Option<Effect>) -> Result<(), Never> {
     match changed {
-      Some(Effect::Activate | Effect::Deactivate) => self.change = SceneChange::Visibility,
+      Some(Effect::Activate | Effect::Deactivate) => {
+        let Ok(()) = self.request_repaint();
+      }
       None => {}
     }
 
@@ -459,7 +481,7 @@ impl Desktop {
       None => return Ok(()),
     };
     let Ok(phase) = binding.lifetime.phase();
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     match (removal, binding.wire, phase, binding.hint.current) {
       (Removal::Client, ConstraintResource::Lock(_), Phase::Active, Some(local)) => {

@@ -165,10 +165,7 @@ fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
 
   match raw {
     EXPONENT => {
-      return Ok(match mantissa {
-        0 => Split::Beyond { sign },
-        _payload => Split::NotANumber,
-      });
+      return apart_for_exponent(sign, mantissa);
     }
     0..HALF_EXPONENT => {
       return Ok(Split::Whole { magnitude: 0, sign });
@@ -186,13 +183,35 @@ fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
 
   let Ok(shift) = fitted::<u64, u32>(raw.within_limits_subtract(BIAS));
 
+  apart_with_shift(rounding, sign, mantissa, shift)
+}
+
+fn apart_for_exponent(sign: Sign, mantissa: u64) -> Result<Split, Never> {
+  Ok(match mantissa {
+    0 => Split::Beyond { sign },
+    _payload => Split::NotANumber,
+  })
+}
+
+fn apart_with_shift(
+  rounding: Rounding,
+  sign: Sign,
+  mantissa: u64,
+  shift: u32,
+) -> Result<Split, Never> {
   match shift {
     64.. => return Ok(Split::Beyond { sign }),
     0..=63 => {}
   }
 
   let significand = IMPLIED | mantissa;
-  let magnitude = match shift {
+  let Ok(magnitude) = apart_magnitude(rounding, shift, significand);
+
+  Ok(Split::Whole { magnitude, sign })
+}
+
+fn apart_magnitude(rounding: Rounding, shift: u32, significand: u64) -> Result<u64, Never> {
+  Ok(match shift {
     52.. => significand.wrapping_shl(shift.within_limits_subtract(52)),
     0..=51 => {
       let fractional_bits = 52u32.within_limits_subtract(shift);
@@ -205,9 +224,7 @@ fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
         .within_limits_add(carry)
         .wrapping_shr(fractional_bits)
     }
-  };
-
-  Ok(Split::Whole { magnitude, sign })
+  })
 }
 
 fn without_sign<T: TryFrom<u64> + Ends>(taken: Split) -> Result<T, Never> {
@@ -243,12 +260,16 @@ fn with_sign<T: TryFrom<i128> + Ends>(taken: Split) -> Result<T, Never> {
     Split::Whole { magnitude, sign } => {
       let held = i128::from(magnitude);
 
-      fitted::<i128, T>(match sign {
-        Sign::Negative => held.wrapping_neg(),
-        Sign::Nonnegative => held,
-      })
+      check_whole(sign, held)
     }
   }
+}
+
+fn check_whole<T: TryFrom<i128> + Ends>(sign: Sign, held: i128) -> Result<T, Never> {
+  fitted::<i128, T>(match sign {
+    Sign::Negative => held.wrapping_neg(),
+    Sign::Nonnegative => held,
+  })
 }
 
 #[cfg_attr(
@@ -500,8 +521,8 @@ impl Float for isize {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use std::{vec, vec::Vec};
 
   #[test]

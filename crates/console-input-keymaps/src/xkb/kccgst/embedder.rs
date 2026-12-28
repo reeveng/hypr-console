@@ -113,13 +113,7 @@ fn embed_config_item_type(item: &mut ConfigItemType) -> Result<(), Never> {
 
 fn embed_decls<T: Embeddable>(decls: &mut Decls<T>) -> Result<(), Never> {
   for decl in &mut decls.decls {
-    let taken = match &mut decl.val.ty {
-      DirectOrIncluded::Direct(d) => match d.include() {
-        Some(include) => include.loaded.take(),
-        None => None,
-      },
-      DirectOrIncluded::Included(_) => None,
-    };
+    let Ok(taken) = embed_decl(decl);
 
     match taken {
       Some(loaded) => {
@@ -139,6 +133,18 @@ fn embed_decls<T: Embeddable>(decls: &mut Decls<T>) -> Result<(), Never> {
   }
 
   Ok(())
+}
+
+fn embed_decl<T: Embeddable>(
+  decl: &mut Spanned<Decl<T>>,
+) -> Result<Option<Box<[LoadedInclude]>>, Never> {
+  Ok(match &mut decl.val.ty {
+    DirectOrIncluded::Direct(d) => match d.include() {
+      Some(include) => include.loaded.take(),
+      None => None,
+    },
+    DirectOrIncluded::Included(_) => None,
+  })
 }
 
 fn component<T: Embeddable>(loaded: LoadedInclude) -> Result<Component<T>, Never> {

@@ -3,8 +3,6 @@
 //! compensation, scaling and inverse transforms. In-loop filters and row publication live in
 //! `filter.rs`.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::cabac::{Cabac, ContextTable, Contexts, Initialization};
 use crate::decoder::{ParameterSnapshot, ScalingMatrices};
 use crate::error::{Result, ensure, invalid};
@@ -19,7 +17,9 @@ use crate::places::{read, tail, window_mut, write};
 use crate::slice::{PredWeightTable, SliceHeader, SliceSegment, SliceType};
 use crate::spec_tables::*;
 use crate::tables::qpc_420;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 
 mod residual;
 use console_core_computer_concepts::{BitCount, ByteCount, BytePosition};
@@ -333,14 +333,25 @@ impl PicState {
     let Ok(width) = wrapped::<_, i32>(self.width);
     let Ok(height) = wrapped::<_, i32>(self.height);
 
-    let lies_in_picture =
-      candidate.x >= 0 && candidate.y >= 0 && candidate.x < width && candidate.y < height;
+    let lies_in_picture = [(candidate.x, width), (candidate.y, height)]
+      .into_iter()
+      .all(|(coordinate, limit)| (0..limit).contains(&coordinate));
 
     match NeighborAvailability::from(lies_in_picture) {
       NeighborAvailability::Available => {}
       NeighborAvailability::Unavailable => return Ok(NeighborAvailability::Unavailable),
     }
 
+    self.neighbor_with_segment(current, candidate, segment)
+  }
+
+  #[inline]
+  fn neighbor_with_segment(
+    &self,
+    current: Point<i32>,
+    candidate: Point<i32>,
+    segment: u32,
+  ) -> core::result::Result<NeighborAvailability, Never> {
     let Ok(neighbor) = self.raster_address(candidate);
     let Ok(center) = self.raster_address(current);
     let available = match Equality::from(neighbor == center) {
@@ -356,7 +367,7 @@ impl PicState {
         let Ok(address) = read(&self.ctb_addr, neighbor);
         let Ok(tile_a) = read(&self.layout.tile_id, u64::from(a));
         let Ok(tile_b) = read(&self.layout.tile_id, u64::from(b));
-        a < b && address == segment && tile_a == tile_b
+        (a < b, address, tile_a) == (true, segment, tile_b)
       }
     };
 
@@ -1005,7 +1016,10 @@ impl CtbAddress {
   fn starts_tile(self, layout: &Layout) -> core::result::Result<CtbBoundary, Never> {
     let Ok(tile) = read(&layout.tile_id, self.scan);
     let Ok(previous) = read(&layout.tile_id, self.scan.wrapping_sub(1));
-    Ok(CtbBoundary::from(self.scan == 0 || tile != previous))
+    Ok(match CtbBoundary::from(self.scan == 0) {
+      CtbBoundary::Start => CtbBoundary::Start,
+      CtbBoundary::Within => CtbBoundary::from(tile != previous),
+    })
   }
 
   fn prior_tile(
@@ -1274,13 +1288,7 @@ impl<'a> SliceDecoder<'a> {
 
       match outcome {
         SliceEnd::Reached => {
-          match self.pps.dependent_slice_segments_enabled {
-            PictureTool::Enabled => {
-              let Ok(contexts) = self.c.contexts();
-              self.pic.ds_ctx = Some((Box::new(contexts), self.last_qp));
-            }
-            PictureTool::Disabled => {}
-          }
+          let Ok(()) = self.decode_reached();
 
           return Ok(());
         }
@@ -1302,6 +1310,18 @@ impl<'a> SliceDecoder<'a> {
     }
 
     invalid("slice data continues past the last CTB")
+  }
+
+  fn decode_reached(&mut self) -> core::result::Result<(), Never> {
+    match self.pps.dependent_slice_segments_enabled {
+      PictureTool::Enabled => {
+        let Ok(contexts) = self.c.contexts();
+        self.pic.ds_ctx = Some((Box::new(contexts), self.last_qp));
+      }
+      PictureTool::Disabled => {}
+    }
+
+    Ok(())
   }
 
   fn decode_ctb(
@@ -1329,6 +1349,16 @@ impl<'a> SliceDecoder<'a> {
       (false, false) => {}
     }
 
+    self.decode_tree_block(layout, ctb, geometry, position)
+  }
+
+  fn decode_tree_block(
+    &mut self,
+    layout: &Layout,
+    ctb: CtbAddress,
+    geometry: CtbGeometry,
+    position: Point<i32>,
+  ) -> Result<SliceEnd> {
     self.coding_quadtree(
       Point {
         x: self.ctb_x,
@@ -1383,14 +1413,7 @@ impl<'a> SliceDecoder<'a> {
           segment: self.slice_addr,
         });
 
-        match (&self.pic.wpp_ctx, neighbor) {
-          (Some(saved), NeighborAvailability::Available) => {
-            let Ok(()) = self.c.restore_contexts(saved);
-          }
-          _ => {
-            let Ok(()) = self.c.initialize_contexts(self.context_init);
-          }
-        }
+        let Ok(()) = self.restore_ctb_context_for_within(neighbor);
 
         self.last_qp = self.slice_qp;
       }
@@ -1410,6 +1433,22 @@ impl<'a> SliceDecoder<'a> {
     Ok(())
   }
 
+  fn restore_ctb_context_for_within(
+    &mut self,
+    neighbor: NeighborAvailability,
+  ) -> core::result::Result<(), Never> {
+    match (&self.pic.wpp_ctx, neighbor) {
+      (Some(saved), NeighborAvailability::Available) => {
+        let Ok(()) = self.c.restore_contexts(saved);
+      }
+      _ => {
+        let Ok(()) = self.c.initialize_contexts(self.context_init);
+      }
+    }
+
+    Ok(())
+  }
+
   fn wavefront_start(
     &self,
     layout: &Layout,
@@ -1420,9 +1459,12 @@ impl<'a> SliceDecoder<'a> {
       PictureTool::Disabled => Ok(CtbBoundary::Within),
       PictureTool::Enabled => {
         let Ok(prior_tile) = ctb.prior_tile(layout, 1);
-        Ok(CtbBoundary::from(
-          ctb.raster.is_multiple_of(geometry.columns.get()) || prior_tile == TileRelation::Across,
-        ))
+        Ok(
+          match CtbBoundary::from(ctb.raster.is_multiple_of(geometry.columns.get())) {
+            CtbBoundary::Start => CtbBoundary::Start,
+            CtbBoundary::Within => CtbBoundary::from(prior_tile == TileRelation::Across),
+          },
+        )
       }
     }
   }
@@ -1625,19 +1667,7 @@ impl<'a> SliceDecoder<'a> {
         Some(node) => node,
         None => return Ok(()),
       };
-      let Ok(split) = self.split_coding_node(node, bounds);
-
-      match self.pps.cu_qp_delta_enabled {
-        PictureTool::Enabled => {
-          match ::core::cmp::PartialOrd::partial_cmp(&(node.log2), &(self.log2_min_cu_qp_delta)) {
-            Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-              self.cu_qp_delta = QpDelta::Pending
-            }
-            Some(::core::cmp::Ordering::Less) | None => {}
-          }
-        }
-        PictureTool::Disabled => {}
-      }
+      let Ok(split) = self.choose_split_and_reset_delta(bounds, node);
 
       match split {
         TreeSplit::Leaf => self.coding_unit(node)?,
@@ -1645,6 +1675,32 @@ impl<'a> SliceDecoder<'a> {
       }
     }
 
+    Self::check_tree_depth(&nodes)
+  }
+
+  fn choose_split_and_reset_delta(
+    &mut self,
+    bounds: Size<i32>,
+    node: CodingNode,
+  ) -> core::result::Result<TreeSplit, Never> {
+    let Ok(split) = self.split_coding_node(node, bounds);
+
+    match self.pps.cu_qp_delta_enabled {
+      PictureTool::Enabled => {
+        match ::core::cmp::PartialOrd::partial_cmp(&(node.log2), &(self.log2_min_cu_qp_delta)) {
+          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+            self.cu_qp_delta = QpDelta::Pending
+          }
+          Some(::core::cmp::Ordering::Less) | None => {}
+        }
+      }
+      PictureTool::Disabled => {}
+    }
+
+    Ok(split)
+  }
+
+  fn check_tree_depth(nodes: &TreeNodes<CodingNode>) -> Result<()> {
     match nodes.len {
       0 => Ok(()),
       _ => invalid("coding tree exceeds supported CTB depth"),
@@ -1662,8 +1718,9 @@ impl<'a> SliceDecoder<'a> {
       depth,
     } = node;
     let side = 1i32.wrapping_shl(log2);
-    let inside =
-      origin.x.wrapping_add(side) <= bounds.width && origin.y.wrapping_add(side) <= bounds.height;
+    let inside = [(origin.x, bounds.width), (origin.y, bounds.height)]
+      .into_iter()
+      .all(|(start, limit)| start.wrapping_add(side) <= limit);
     let above_minimum = log2 > self.sps.log2_min_cb;
     let split = match (inside, above_minimum) {
       (_, false) => TreeSplit::Leaf,
@@ -1673,33 +1730,44 @@ impl<'a> SliceDecoder<'a> {
           x: origin.x.wrapping_sub(1),
           y: origin.y,
         };
-        let top = Point {
-          x: origin.x,
-          y: origin.y.wrapping_sub(1),
-        };
-        let mut context = SPLIT_CU;
-
-        for candidate in [left, top] {
-          let Ok(available) = self.pic.neighbor(NeighborQuery {
-            current: origin,
-            candidate,
-            segment: self.slice_addr,
-          });
-
-          match available {
-            NeighborAvailability::Available => {
-              let Ok(block) = self.pic.blk_at(candidate);
-              context = context.wrapping_add(u64::from(u32::from(block.depth) > depth));
-            }
-            NeighborAvailability::Unavailable => {}
-          }
-        }
+        let Ok(context) = self.split_coding_node_top(origin, depth, left);
 
         let Ok(flag) = self.dd(context);
         TreeSplit::from(flag == 1)
       }
     };
     Ok(split)
+  }
+
+  fn split_coding_node_top(
+    &mut self,
+    origin: Point<i32>,
+    depth: u32,
+    left: Point<i32>,
+  ) -> core::result::Result<u64, Never> {
+    let top = Point {
+      x: origin.x,
+      y: origin.y.wrapping_sub(1),
+    };
+    let mut context = SPLIT_CU;
+
+    for candidate in [left, top] {
+      let Ok(available) = self.pic.neighbor(NeighborQuery {
+        current: origin,
+        candidate,
+        segment: self.slice_addr,
+      });
+
+      match available {
+        NeighborAvailability::Available => {
+          let Ok(block) = self.pic.blk_at(candidate);
+          context = context.wrapping_add(u64::from(u32::from(block.depth) > depth));
+        }
+        NeighborAvailability::Unavailable => {}
+      }
+    }
+
+    Ok(context)
   }
 
   fn fill_blk(
@@ -1751,8 +1819,11 @@ impl<'a> SliceDecoder<'a> {
     let candidate = query.candidate;
     let a = query.current;
     let shift = self.sps.log2_ctb;
-    let same_ctb = a.x.wrapping_shr(shift) == candidate.x.wrapping_shr(shift)
-      && a.y.wrapping_shr(shift) == candidate.y.wrapping_shr(shift);
+    let same_ctb = (a.x.wrapping_shr(shift), a.y.wrapping_shr(shift))
+      == (
+        candidate.x.wrapping_shr(shift),
+        candidate.y.wrapping_shr(shift),
+      );
     let Ok(available) = self.pic.neighbor(query);
     Ok(match (available, same_ctb) {
       (NeighborAvailability::Available, true) => {
@@ -1817,32 +1888,49 @@ impl<'a> SliceDecoder<'a> {
         self.prediction_unit(area, PredictionUnitSyntax::Skip)?;
       }
       PredictionUnitSyntax::Coded => {
-        let prediction = match self.sh.slice_type {
-          SliceType::I => BlockPrediction::Intra,
-          SliceType::P | SliceType::B => {
-            let Ok(intra) = self.dd(PRED_MODE);
-            BlockPrediction::from(intra == 1)
-          }
-        };
-        self.cu_prediction = prediction;
-        let part = match (prediction, node.log2 == self.sps.log2_min_cb) {
-          (BlockPrediction::Inter, _) | (BlockPrediction::Intra, true) => {
-            self.parse_part_mode(prediction, node.log2)?
-          }
-          (BlockPrediction::Intra, false) => PartMode::P2Nx2N,
-        };
+        let (prediction, part) = self.coding_unit_for_coded(node)?;
         self.cu_part = part;
 
-        match prediction {
-          BlockPrediction::Intra => self.intra_coding_unit(node, part, region)?,
-          BlockPrediction::Inter => self.inter_coding_unit(node, part, region)?,
-        }
+        self.coding_unit_on_coded(node, region, prediction, part)?;
       }
     }
 
     let Ok(qp) = wrapped::<_, i8>(self.qp_y);
     let Ok(()) = self.fill_blk(region, |block| block.qp = qp);
     self.last_qp = self.qp_y;
+    Ok(())
+  }
+
+  fn coding_unit_for_coded(&mut self, node: CodingNode) -> Result<(BlockPrediction, PartMode)> {
+    let prediction = match self.sh.slice_type {
+      SliceType::I => BlockPrediction::Intra,
+      SliceType::P | SliceType::B => {
+        let Ok(intra) = self.dd(PRED_MODE);
+        BlockPrediction::from(intra == 1)
+      }
+    };
+    self.cu_prediction = prediction;
+    let part = match (prediction, node.log2 == self.sps.log2_min_cb) {
+      (BlockPrediction::Inter, _) | (BlockPrediction::Intra, true) => {
+        self.parse_part_mode(prediction, node.log2)?
+      }
+      (BlockPrediction::Intra, false) => PartMode::P2Nx2N,
+    };
+    Ok((prediction, part))
+  }
+
+  fn coding_unit_on_coded(
+    &mut self,
+    node: CodingNode,
+    region: SampleRegion,
+    prediction: BlockPrediction,
+    part: PartMode,
+  ) -> Result<()> {
+    match prediction {
+      BlockPrediction::Intra => self.intra_coding_unit(node, part, region)?,
+      BlockPrediction::Inter => self.inter_coding_unit(node, part, region)?,
+    }
+
     Ok(())
   }
 
@@ -1871,15 +1959,7 @@ impl<'a> SliceDecoder<'a> {
     let Ok(syntax) = self.coding_syntax(node.origin);
     let Ok(qp) = wrapped::<_, i8>(self.qp_y);
     let Ok(depth) = wrapped::<_, u8>(node.depth);
-    let flags = F_CODED
-      | match syntax {
-        PredictionUnitSyntax::Skip => F_SKIP,
-        PredictionUnitSyntax::Coded => 0,
-      }
-      | match self.cu_transquant_bypass {
-        PictureTool::Enabled => F_NOFILTER,
-        PictureTool::Disabled => 0,
-      };
+    let Ok(flags) = self.begin_coding_unit_flags(syntax);
     let Ok(()) = self.fill_blk(region, |block| {
       *block = Blk {
         flags,
@@ -1897,6 +1977,23 @@ impl<'a> SliceDecoder<'a> {
       },
     );
     Ok(syntax)
+  }
+
+  fn begin_coding_unit_flags(
+    &mut self,
+    syntax: PredictionUnitSyntax,
+  ) -> core::result::Result<u8, Never> {
+    Ok(
+      F_CODED
+        | match syntax {
+          PredictionUnitSyntax::Skip => F_SKIP,
+          PredictionUnitSyntax::Coded => 0,
+        }
+        | match self.cu_transquant_bypass {
+          PictureTool::Enabled => F_NOFILTER,
+          PictureTool::Disabled => 0,
+        },
+    )
   }
 
   fn coding_syntax(
@@ -1935,6 +2032,10 @@ impl<'a> SliceDecoder<'a> {
     }
 
     let Ok(bit) = self.dd(context);
+    Self::coding_syntax_with_bit(bit)
+  }
+
+  fn coding_syntax_with_bit(bit: u32) -> core::result::Result<PredictionUnitSyntax, Never> {
     Ok(match bit {
       1 => PredictionUnitSyntax::Skip,
       _ => PredictionUnitSyntax::Coded,
@@ -1948,9 +2049,14 @@ impl<'a> SliceDecoder<'a> {
     region: SampleRegion,
   ) -> Result<()> {
     let Ok(()) = self.fill_blk(region, |block| block.flags |= F_INTRA);
-    let can_pcm = part == PartMode::P2Nx2N
-      && self.sps.pcm == PictureTool::Enabled
-      && (self.sps.log2_min_pcm..=self.sps.log2_max_pcm).contains(&node.log2);
+    let can_pcm = matches!(
+      (
+        part,
+        self.sps.pcm,
+        (self.sps.log2_min_pcm..=self.sps.log2_max_pcm).contains(&node.log2)
+      ),
+      (PartMode::P2Nx2N, PictureTool::Enabled, true)
+    );
     let pcm = match SyntaxField::from(can_pcm) {
       SyntaxField::Present => {
         let Ok(terminal) = self.c.decode_terminate();
@@ -1960,27 +2066,35 @@ impl<'a> SliceDecoder<'a> {
     };
 
     match pcm {
-      1 => {
-        self.pcm_sample(node)?;
-
-        match PictureTool::from(!self.sps.pcm_loop_filter_disabled) {
-          PictureTool::Disabled => {
-            let Ok(()) = self.fill_blk(region, |block| block.flags |= F_NOFILTER);
-          }
-          PictureTool::Enabled => {}
-        }
-
-        Ok(())
-      }
-      _ => {
-        self.parse_intra_modes(node, part)?;
-        self.max_trafo_depth = self
-          .sps
-          .max_th_depth_intra
-          .wrapping_add(u32::from(part == PartMode::PNxN));
-        self.transform_tree(node.origin, node.log2)
-      }
+      1 => self.intra_coding_unit_pcm_sample(node, region),
+      _ => self.decode_intra_transform(node, part),
     }
+  }
+
+  fn intra_coding_unit_pcm_sample(
+    &mut self,
+    node: CodingNode,
+    region: SampleRegion,
+  ) -> Result<()> {
+    self.pcm_sample(node)?;
+
+    match PictureTool::from(!self.sps.pcm_loop_filter_disabled) {
+      PictureTool::Disabled => {
+        let Ok(()) = self.fill_blk(region, |block| block.flags |= F_NOFILTER);
+      }
+      PictureTool::Enabled => {}
+    }
+
+    Ok(())
+  }
+
+  fn decode_intra_transform(&mut self, node: CodingNode, part: PartMode) -> Result<()> {
+    self.parse_intra_modes(node, part)?;
+    self.max_trafo_depth = self
+      .sps
+      .max_th_depth_intra
+      .wrapping_add(u32::from(part == PartMode::PNxN));
+    self.transform_tree(node.origin, node.log2)
   }
 
   fn inter_coding_unit(
@@ -2026,16 +2140,7 @@ impl<'a> SliceDecoder<'a> {
       };
       let merge = self.prediction_unit(area, PredictionUnitSyntax::Coded)?;
 
-      match part {
-        PartMode::P2Nx2N => merged_whole = merge,
-        PartMode::P2NxN
-        | PartMode::PNx2N
-        | PartMode::PNxN
-        | PartMode::P2NxnU
-        | PartMode::P2NxnD
-        | PartMode::PnLx2N
-        | PartMode::PnRx2N => {}
-      };
+      let Ok(()) = Self::inter_coding_unit_for_height(part, &mut merged_whole, merge);
 
       let vertical = E_PU_V.wrapping_mul(u8::from(left != 0));
       let horizontal = E_PU_H.wrapping_mul(u8::from(top != 0));
@@ -2048,6 +2153,33 @@ impl<'a> SliceDecoder<'a> {
       );
     }
 
+    self.inter_coding_unit_with_merged_whole(node, merged_whole)
+  }
+
+  fn inter_coding_unit_for_height(
+    part: PartMode,
+    merged_whole: &mut MergeMode,
+    merge: MergeMode,
+  ) -> core::result::Result<(), Never> {
+    match part {
+      PartMode::P2Nx2N => *merged_whole = merge,
+      PartMode::P2NxN
+      | PartMode::PNx2N
+      | PartMode::PNxN
+      | PartMode::P2NxnU
+      | PartMode::P2NxnD
+      | PartMode::PnLx2N
+      | PartMode::PnRx2N => {}
+    };
+
+    Ok(())
+  }
+
+  fn inter_coding_unit_with_merged_whole(
+    &mut self,
+    node: CodingNode,
+    merged_whole: MergeMode,
+  ) -> Result<()> {
     let root_cbf = match merged_whole {
       MergeMode::Merge => 1,
       MergeMode::Explicit => {
@@ -2165,14 +2297,7 @@ impl<'a> SliceDecoder<'a> {
 
     let amp = self.sps.amp;
     let Ok(direction_bit) = self.dd(PART_MODE.wrapping_add(1));
-    let direction = match direction_bit {
-      1 => PartitionDirection::Horizontal,
-      _ => PartitionDirection::Vertical,
-    };
-    let symmetric = match direction {
-      PartitionDirection::Horizontal => PartMode::P2NxN,
-      PartitionDirection::Vertical => PartMode::PNx2N,
-    };
+    let Ok((direction, symmetric)) = Self::parse_part_mode_for_direction(direction_bit);
 
     match amp {
       PictureTool::Disabled => return Ok(symmetric),
@@ -2190,6 +2315,24 @@ impl<'a> SliceDecoder<'a> {
       let Ok(explicit_value) = self.bypass();
       explicit_value
     };
+    Self::parse_direction(direction, b)
+  }
+
+  fn parse_part_mode_for_direction(
+    direction_bit: u32,
+  ) -> core::result::Result<(PartitionDirection, PartMode), Never> {
+    let direction = match direction_bit {
+      1 => PartitionDirection::Horizontal,
+      _ => PartitionDirection::Vertical,
+    };
+    let symmetric = match direction {
+      PartitionDirection::Horizontal => PartMode::P2NxN,
+      PartitionDirection::Vertical => PartMode::PNx2N,
+    };
+    Ok((direction, symmetric))
+  }
+
+  fn parse_direction(direction: PartitionDirection, b: u32) -> Result<PartMode> {
     Ok(match (direction, b) {
       (PartitionDirection::Horizontal, 0) => PartMode::P2NxnU,
       (PartitionDirection::Horizontal, _) => PartMode::P2NxnD,
@@ -2274,24 +2417,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     for ((origin, previous_2), _) in positions.into_iter().zip(previous).zip(0..count) {
-      let Ok(mut candidates) = self.intra_candidates(origin);
-      let mode = match previous_2 {
-        1 => {
-          let Ok(ordinal) = self.read_mpm_index();
-          let Ok(mode) = read(&candidates, ordinal);
-          mode
-        }
-        _ => {
-          let Ok(mut mode) = self.bypass_bits(5);
-          candidates.sort_unstable();
-
-          for candidate in candidates {
-            mode = mode.wrapping_add(u32::from(mode >= candidate));
-          }
-
-          mode
-        }
-      };
+      let Ok(mode) = self.parse_origin(origin, previous_2);
 
       let Ok(mode_2) = wrapped::<_, u8>(mode);
       let region = SampleRegion {
@@ -2304,6 +2430,35 @@ impl<'a> SliceDecoder<'a> {
       let Ok(()) = self.fill_blk(region, |block| block.ipm = mode_2);
     }
 
+    self.parse_blk_at(node)
+  }
+
+  fn parse_origin(
+    &mut self,
+    origin: Point<i32>,
+    previous_2: u32,
+  ) -> core::result::Result<u32, Never> {
+    let Ok(mut candidates) = self.intra_candidates(origin);
+    Ok(match previous_2 {
+      1 => {
+        let Ok(ordinal) = self.read_mpm_index();
+        let Ok(mode) = read(&candidates, ordinal);
+        mode
+      }
+      _ => {
+        let Ok(mut mode) = self.bypass_bits(5);
+        candidates.sort_unstable();
+
+        for candidate in candidates {
+          mode = mode.wrapping_add(u32::from(mode >= candidate));
+        }
+
+        mode
+      }
+    })
+  }
+
+  fn parse_blk_at(&mut self, node: CodingNode) -> Result<()> {
     let Ok(chroma_signal) = self.dd(INTRA_CHROMA);
     let Ok(block) = self.pic.blk_at(node.origin);
     let luma = u32::from(block.ipm);
@@ -2333,25 +2488,7 @@ impl<'a> SliceDecoder<'a> {
       segment: self.slice_addr,
     };
     let Ok(left_2) = intra_block_mode(self.pic, left);
-    let top = origin
-      .y
-      .wrapping_shr(self.sps.log2_ctb)
-      .wrapping_shl(self.sps.log2_ctb);
-    let above = match ::core::cmp::PartialOrd::partial_cmp(&(origin.y), &(top)) {
-      Some(::core::cmp::Ordering::Greater) => {
-        let query = NeighborQuery {
-          current: origin,
-          candidate: Point {
-            x: origin.x,
-            y: origin.y.wrapping_sub(1),
-          },
-          segment: self.slice_addr,
-        };
-        let Ok(mode) = intra_block_mode(self.pic, query);
-        mode
-      }
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 1,
-    };
+    let Ok(above) = self.intra_candidates_wrapping_shl(origin);
 
     Ok(match (left_2 == above, left_2 < 2) {
       (true, true) => [0, 1, 26],
@@ -2361,7 +2498,10 @@ impl<'a> SliceDecoder<'a> {
         left_2.wrapping_sub(1).wrapping_rem(32).wrapping_add(2),
       ],
       (false, _) => {
-        let third = match (left_2 == 0 || above == 0, left_2 == 1 || above == 1) {
+        let third = match (
+          [&left_2, &above].contains(&&0),
+          [&left_2, &above].contains(&&1),
+        ) {
           (false, _) => 0,
           (true, false) => 1,
           (true, true) => 26,
@@ -2369,6 +2509,33 @@ impl<'a> SliceDecoder<'a> {
         [left_2, above, third]
       }
     })
+  }
+
+  fn intra_candidates_wrapping_shl(
+    &self,
+    origin: Point<i32>,
+  ) -> core::result::Result<u32, Never> {
+    let top = origin
+      .y
+      .wrapping_shr(self.sps.log2_ctb)
+      .wrapping_shl(self.sps.log2_ctb);
+    Ok(
+      match ::core::cmp::PartialOrd::partial_cmp(&(origin.y), &(top)) {
+        Some(::core::cmp::Ordering::Greater) => {
+          let query = NeighborQuery {
+            current: origin,
+            candidate: Point {
+              x: origin.x,
+              y: origin.y.wrapping_sub(1),
+            },
+            segment: self.slice_addr,
+          };
+          let Ok(mode) = intra_block_mode(self.pic, query);
+          mode
+        }
+        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 1,
+      },
+    )
   }
 
   fn read_mpm_index(&mut self) -> core::result::Result<u64, Never> {
@@ -2401,43 +2568,57 @@ impl<'a> SliceDecoder<'a> {
         Some(node) => node,
         None => return Ok(()),
       };
-      let Ok(split) = self.split_transform(node.block);
-      let Ok(chroma) = self.transform_chroma(node);
-
-      match split {
-        TreeSplit::Divide => {
-          let CodingNode {
-            origin: origin_2,
-            log2: log2_2,
-            depth,
-          } = node.block;
-          let child_log2 = log2_2.wrapping_sub(1);
-          let child_depth = depth.wrapping_add(1);
-          let Ok(points) = quadtree_positions(origin_2, child_log2);
-
-          let quadrants = [
-            Quadrant::TopLeft,
-            Quadrant::TopRight,
-            Quadrant::BottomLeft,
-            Quadrant::BottomRight,
-          ];
-          for (child, quadrant) in points.into_iter().zip(quadrants).rev() {
-            nodes.push(TransformNode {
-              block: CodingNode {
-                origin: child,
-                log2: child_log2,
-                depth: child_depth,
-              },
-              parent: origin_2,
-              quadrant,
-              chroma,
-            })?;
-          }
-        }
-        TreeSplit::Leaf => self.transform_leaf(TransformNode { chroma, ..node })?,
-      }
+      self.transform_tree_split(&mut nodes, node)?;
     }
 
+    Self::transform_tree_with_nodes(&nodes)
+  }
+
+  fn transform_tree_split(
+    &mut self,
+    nodes: &mut TreeNodes<TransformNode>,
+    node: TransformNode,
+  ) -> Result<()> {
+    let Ok(split) = self.split_transform(node.block);
+    let Ok(chroma) = self.transform_chroma(node);
+
+    match split {
+      TreeSplit::Divide => {
+        let CodingNode {
+          origin: origin_2,
+          log2: log2_2,
+          depth,
+        } = node.block;
+        let child_log2 = log2_2.wrapping_sub(1);
+        let child_depth = depth.wrapping_add(1);
+        let Ok(points) = quadtree_positions(origin_2, child_log2);
+
+        let quadrants = [
+          Quadrant::TopLeft,
+          Quadrant::TopRight,
+          Quadrant::BottomLeft,
+          Quadrant::BottomRight,
+        ];
+        for (child, quadrant) in points.into_iter().zip(quadrants).rev() {
+          nodes.push(TransformNode {
+            block: CodingNode {
+              origin: child,
+              log2: child_log2,
+              depth: child_depth,
+            },
+            parent: origin_2,
+            quadrant,
+            chroma,
+          })?;
+        }
+      }
+      TreeSplit::Leaf => self.transform_leaf(TransformNode { chroma, ..node })?,
+    }
+
+    Ok(())
+  }
+
+  fn transform_tree_with_nodes(nodes: &TreeNodes<TransformNode>) -> Result<()> {
     match nodes.len {
       0 => Ok(()),
       _ => invalid("transform tree exceeds supported coding depth"),
@@ -2446,26 +2627,32 @@ impl<'a> SliceDecoder<'a> {
 
   fn split_transform(&mut self, block: CodingNode) -> core::result::Result<TreeSplit, Never> {
     let CodingNode { log2, depth, .. } = block;
-    let intra_split =
-      self.cu_prediction == BlockPrediction::Intra && self.cu_part == PartMode::PNxN;
-    let root_split = intra_split && depth == 0;
-    let signal = log2 <= self.sps.log2_max_tb
-      && log2 > self.sps.log2_min_tb
-      && depth < self.max_trafo_depth
-      && !root_split;
-    let split = match SyntaxField::from(signal) {
-      SyntaxField::Present => {
+    let root_split = matches!(
+      (self.cu_prediction, self.cu_part, depth),
+      (BlockPrediction::Intra, PartMode::PNxN, 0)
+    );
+    let split = match (
+      log2 > self.sps.log2_max_tb,
+      root_split,
+      log2 > self.sps.log2_min_tb,
+      depth < self.max_trafo_depth,
+    ) {
+      (true, ..) | (false, true, ..) => true,
+      (false, false, true, true) => {
         let Ok(flag) = self.dd(SPLIT_TRANSFORM.wrapping_add(5u64.wrapping_sub(u64::from(log2))));
         flag == 1
       }
-      SyntaxField::Absent => {
-        let inter_split = self.sps.max_th_depth_inter == 0
-          && self.cu_prediction == BlockPrediction::Inter
-          && self.cu_part != PartMode::P2Nx2N
-          && depth == 0;
-        log2 > self.sps.log2_max_tb || root_split || inter_split
-      }
+      _ => matches!(
+        (
+          self.sps.max_th_depth_inter,
+          self.cu_prediction,
+          self.cu_part != PartMode::P2Nx2N,
+          depth
+        ),
+        (0, BlockPrediction::Inter, true, 0)
+      ),
     };
+
     Ok(TreeSplit::from(split))
   }
 
@@ -2510,6 +2697,24 @@ impl<'a> SliceDecoder<'a> {
       (BlockPrediction::Inter, 0, false) => CodedBlock::Coefficients,
     };
     let side = 1i32.wrapping_shl(log2);
+    let Ok(region) = self.transform_leaf_region(origin, depth, side);
+
+    match (luma, chroma_present) {
+      (CodedBlock::Coefficients, _) | (_, true) => self.parse_qp_delta()?,
+      (CodedBlock::Empty, false) => {}
+    }
+
+    self.transform_leaf_cu_prediction(origin, log2, luma, region)?;
+
+    self.transform_chroma_leaves(node)
+  }
+
+  fn transform_leaf_region(
+    &mut self,
+    origin: Point<i32>,
+    depth: u32,
+    side: i32,
+  ) -> core::result::Result<SampleRegion, Never> {
     let region = SampleRegion {
       origin,
       size: Size {
@@ -2531,11 +2736,16 @@ impl<'a> SliceDecoder<'a> {
       }
     }
 
-    match (luma, chroma_present) {
-      (CodedBlock::Coefficients, _) | (_, true) => self.parse_qp_delta()?,
-      (CodedBlock::Empty, false) => {}
-    }
+    Ok(region)
+  }
 
+  fn transform_leaf_cu_prediction(
+    &mut self,
+    origin: Point<i32>,
+    log2: u32,
+    luma: CodedBlock,
+    region: SampleRegion,
+  ) -> Result<()> {
     match self.cu_prediction {
       BlockPrediction::Intra => {
         let Ok(block) = self.pic.blk_at(origin);
@@ -2570,7 +2780,7 @@ impl<'a> SliceDecoder<'a> {
       CodedBlock::Empty => {}
     }
 
-    self.transform_chroma_leaves(node)
+    Ok(())
   }
 
   fn transform_chroma_leaves(&mut self, node: TransformNode) -> Result<()> {
@@ -2596,17 +2806,28 @@ impl<'a> SliceDecoder<'a> {
         component,
       };
 
-      match self.cu_prediction {
-        BlockPrediction::Intra => {
-          let Ok(()) = self.intra_predict(block, self.intra_chroma_mode);
-        }
-        BlockPrediction::Inter => {}
-      }
+      self.prepare_coefficients(qp, coefficients, block)?;
+    }
 
-      match coefficients {
-        CodedBlock::Coefficients => self.residual(block, qp)?,
-        CodedBlock::Empty => {}
+    Ok(())
+  }
+
+  fn prepare_coefficients(
+    &mut self,
+    qp: i32,
+    coefficients: CodedBlock,
+    block: SampleBlock,
+  ) -> Result<()> {
+    match self.cu_prediction {
+      BlockPrediction::Intra => {
+        let Ok(()) = self.intra_predict(block, self.intra_chroma_mode);
       }
+      BlockPrediction::Inter => {}
+    }
+
+    match coefficients {
+      CodedBlock::Coefficients => self.residual(block, qp)?,
+      CodedBlock::Empty => {}
     }
 
     Ok(())
@@ -2618,6 +2839,21 @@ impl<'a> SliceDecoder<'a> {
       (PictureTool::Disabled, _) | (PictureTool::Enabled, QpDelta::Decoded(_)) => return Ok(()),
     }
 
+    let Ok(mut magnitude) = self.parse_magnitude();
+
+    match magnitude {
+      5 => {
+        let decoded = self.extend_qp_delta()?;
+        magnitude = decoded;
+      }
+      _ => {}
+    }
+
+    let Ok(signed) = self.parse_signed(magnitude);
+    self.parse_qp_delta_with_signed(signed)
+  }
+
+  fn parse_magnitude(&mut self) -> core::result::Result<i32, Never> {
     let mut magnitude = 0i32;
 
     for prefix in 0..5 {
@@ -2629,15 +2865,11 @@ impl<'a> SliceDecoder<'a> {
       }
     }
 
-    match magnitude {
-      5 => {
-        let decoded = self.extend_qp_delta()?;
-        magnitude = decoded;
-      }
-      _ => {}
-    }
+    Ok(magnitude)
+  }
 
-    let signed = match magnitude {
+  fn parse_signed(&mut self, magnitude: i32) -> core::result::Result<i32, Never> {
+    Ok(match magnitude {
       0 => 0,
       _ => {
         let Ok(sign) = self.bypass();
@@ -2647,11 +2879,14 @@ impl<'a> SliceDecoder<'a> {
           _ => magnitude,
         }
       }
-    };
+    })
+  }
+
+  fn parse_qp_delta_with_signed(&mut self, signed: i32) -> Result<()> {
     let Ok(depth) = wrapped::<_, i32>(self.pic.bd_y);
     let half = depth.wrapping_sub(8).wrapping_mul(6).wrapping_div(2);
     ensure(
-      signed >= 26i32.wrapping_add(half).wrapping_neg() && signed <= 25i32.wrapping_add(half),
+      (26i32.wrapping_add(half).wrapping_neg()..=25i32.wrapping_add(half)).contains(&signed),
       || "CuQpDeltaVal out of range",
     )?;
     self.cu_qp_delta = QpDelta::Decoded(signed);
@@ -2749,17 +2984,7 @@ impl<'a> SliceDecoder<'a> {
     area: PredictionArea,
     syntax: PredictionUnitSyntax,
   ) -> Result<MergeMode> {
-    let merge = match syntax {
-      PredictionUnitSyntax::Skip => MergeMode::Merge,
-      PredictionUnitSyntax::Coded => {
-        let Ok(flag) = self.dd(MERGE_FLAG);
-
-        match flag {
-          1 => MergeMode::Merge,
-          _ => MergeMode::Explicit,
-        }
-      }
-    };
+    let Ok(merge) = self.prediction_unit_merge(syntax);
     let motion = match merge {
       MergeMode::Merge => {
         let Ok(index) = self.merge_index();
@@ -2770,14 +2995,7 @@ impl<'a> SliceDecoder<'a> {
     };
 
     for (reference, list) in motion.ref_idx.into_iter().zip(self.refs) {
-      match reference {
-        0.. => {
-          let Ok(ordinal) = wrapped::<_, u64>(reference);
-          let Ok(length) = fixed_index(list.len());
-          ensure(ordinal < length, || "reference index out of range")?;
-        }
-        _ => {}
-      }
+      Self::prediction_unit_for_list(reference, list)?;
     }
 
     let Ok(()) = self.store_motion(area, motion);
@@ -2789,6 +3007,36 @@ impl<'a> SliceDecoder<'a> {
     };
     let Ok(()) = self.motion_compensate(block, &motion);
     Ok(merge)
+  }
+
+  fn prediction_unit_merge(
+    &mut self,
+    syntax: PredictionUnitSyntax,
+  ) -> core::result::Result<MergeMode, Never> {
+    Ok(match syntax {
+      PredictionUnitSyntax::Skip => MergeMode::Merge,
+      PredictionUnitSyntax::Coded => {
+        let Ok(flag) = self.dd(MERGE_FLAG);
+
+        match flag {
+          1 => MergeMode::Merge,
+          _ => MergeMode::Explicit,
+        }
+      }
+    })
+  }
+
+  fn prediction_unit_for_list(reference: i8, list: &[RefPic]) -> Result<()> {
+    match reference {
+      0.. => {
+        let Ok(ordinal) = wrapped::<_, u64>(reference);
+        let Ok(length) = fixed_index(list.len());
+        ensure(ordinal < length, || "reference index out of range")?;
+      }
+      _ => {}
+    }
+
+    Ok(())
   }
 
   fn merge_index(&mut self) -> core::result::Result<u64, Never> {
@@ -2811,9 +3059,29 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn explicit_motion(&mut self, area: PredictionArea) -> Result<MvField> {
+    let Ok(requests) = self.explicit_motion_requests(area);
+    let mut input = [const { None }; 2];
+
+    for (request, output) in requests.into_iter().zip(&mut input) {
+      match request {
+        Some(request_2) => {
+          let prediction = self.motion_request(request_2)?;
+          *output = Some(prediction);
+        }
+        None => {}
+      }
+    }
+
+    self.explicit_motion_ref_idx(area, input)
+  }
+
+  fn explicit_motion_requests(
+    &mut self,
+    area: PredictionArea,
+  ) -> core::result::Result<[Option<ReferenceRequest>; 2], Never> {
     let Ok(direction) = self.inter_direction(area);
     let [front, back] = self.sh.num_ref_idx;
-    let requests = match direction {
+    Ok(match direction {
       InterDirection::Forward => [
         Some(ReferenceRequest {
           count: front,
@@ -2838,19 +3106,14 @@ impl<'a> SliceDecoder<'a> {
           difference: Difference::from(self.sh.mvd_l1_zero),
         }),
       ],
-    };
-    let mut input = [const { None }; 2];
+    })
+  }
 
-    for (request, output) in requests.into_iter().zip(&mut input) {
-      match request {
-        Some(request_2) => {
-          let prediction = self.motion_request(request_2)?;
-          *output = Some(prediction);
-        }
-        None => {}
-      }
-    }
-
+  fn explicit_motion_ref_idx(
+    &mut self,
+    area: PredictionArea,
+    input: [Option<ExplicitMotion>; 2],
+  ) -> Result<MvField> {
     let mut field = MvField::default();
     let output = field.ref_idx.iter_mut().zip(&mut field.mv);
 
@@ -2904,6 +3167,10 @@ impl<'a> SliceDecoder<'a> {
     }
 
     let Ok(list) = self.dd(INTER_PRED_IDC.wrapping_add(4));
+    Self::inter_direction_with_list(list)
+  }
+
+  fn inter_direction_with_list(list: u32) -> core::result::Result<InterDirection, Never> {
     Ok(match list {
       0 => InterDirection::Forward,
       _ => InterDirection::Backward,
@@ -2911,6 +3178,24 @@ impl<'a> SliceDecoder<'a> {
   }
 
   fn motion_request(&mut self, request: ReferenceRequest) -> Result<ExplicitMotion> {
+    let Ok(reference) = self.motion_request_reference(&request);
+
+    let delta = match request.difference {
+      Difference::Read => self.mvd_coding()?,
+      Difference::Zero => [0; 2],
+    };
+    let Ok(predictor) = self.dd(MVP_FLAG);
+    Ok(ExplicitMotion {
+      reference,
+      delta,
+      predictor: u64::from(predictor),
+    })
+  }
+
+  fn motion_request_reference(
+    &mut self,
+    request: &ReferenceRequest,
+  ) -> core::result::Result<u64, Never> {
     let mut reference = 0u64;
 
     for ordinal in 0..request.count.within_limits_subtract(1) {
@@ -2925,16 +3210,7 @@ impl<'a> SliceDecoder<'a> {
       }
     }
 
-    let delta = match request.difference {
-      Difference::Read => self.mvd_coding()?,
-      Difference::Zero => [0; 2],
-    };
-    let Ok(predictor) = self.dd(MVP_FLAG);
-    Ok(ExplicitMotion {
-      reference,
-      delta,
-      predictor: u64::from(predictor),
-    })
+    Ok(reference)
   }
 
   fn store_motion(
@@ -2964,17 +3240,7 @@ impl<'a> SliceDecoder<'a> {
     let Ok(x_nonzero) = self.dd(ABS_MVD_GT0);
     let Ok(y_nonzero) = self.dd(ABS_MVD_GT0);
     let nonzero = [x_nonzero, y_nonzero];
-    let mut longer = [0; 2];
-
-    for (present, magnitude) in nonzero.into_iter().zip(&mut longer) {
-      match present {
-        1 => {
-          let Ok(flag) = self.dd(ABS_MVD_GT1);
-          *magnitude = flag;
-        }
-        _ => {}
-      }
-    }
+    let Ok(longer) = self.mvd_coding_longer(nonzero);
 
     let mut delta = [0; 2];
 
@@ -2989,6 +3255,22 @@ impl<'a> SliceDecoder<'a> {
     }
 
     Ok(delta)
+  }
+
+  fn mvd_coding_longer(&mut self, nonzero: [u32; 2]) -> core::result::Result<[u32; 2], Never> {
+    let mut longer = [0; 2];
+
+    for (present, magnitude) in nonzero.into_iter().zip(&mut longer) {
+      match present {
+        1 => {
+          let Ok(flag) = self.dd(ABS_MVD_GT1);
+          *magnitude = flag;
+        }
+        _ => {}
+      }
+    }
+
+    Ok(longer)
   }
 
   fn motion_delta(&mut self, longer: u32) -> Result<i32> {
@@ -3192,10 +3474,7 @@ impl BlendConfig<'_> {
         });
       }
     };
-    let denominator = match self.plane {
-      Component::Luma => weights.luma_log2_denom,
-      Component::Blue | Component::Red => weights.chroma_log2_denom,
-    };
+    let Ok(denominator) = self.prepare_denominator(weights);
     let Ok(first) = self.reference_weight(weights, denominator, primary);
     let second = secondary.map(|reference| {
       let Ok(weight) = self.reference_weight(weights, denominator, reference);
@@ -3209,17 +3488,20 @@ impl BlendConfig<'_> {
     })
   }
 
+  fn prepare_denominator(&self, weights: &PredWeightTable) -> core::result::Result<u32, Never> {
+    Ok(match self.plane {
+      Component::Luma => weights.luma_log2_denom,
+      Component::Blue | Component::Red => weights.chroma_log2_denom,
+    })
+  }
+
   fn reference_weight<'a>(
     &self,
     weights: &PredWeightTable,
     denominator: u32,
     (samples, position): WeightedInput<'a>,
   ) -> std::result::Result<inter::WeightedSamples<'a>, console_core_never::Never> {
-    let [first, second] = &weights.l;
-    let (row, index) = match position {
-      WeightIndex::First(slot) => (first, slot),
-      WeightIndex::Second(slot) => (second, slot),
-    };
+    let Ok((row, index)) = Self::reference_weight_row(weights, position);
     let Ok(at) = console_core_number_conversion::wrapped_index(index);
     let (value, offset) = match row.get(at) {
       Some(entry) => {
@@ -3240,6 +3522,17 @@ impl BlendConfig<'_> {
         value,
         offset: offset_2,
       },
+    })
+  }
+
+  fn reference_weight_row(
+    weights: &PredWeightTable,
+    position: WeightIndex,
+  ) -> core::result::Result<(&Vec<crate::slice::WpEntry>, i8), Never> {
+    let [first, second] = &weights.l;
+    Ok(match position {
+      WeightIndex::First(slot) => (first, slot),
+      WeightIndex::Second(slot) => (second, slot),
     })
   }
 }

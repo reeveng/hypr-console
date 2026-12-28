@@ -1,6 +1,7 @@
 //! Preserve packet boundaries and transfer at most one close-on-exec descriptor.
 //! Reject both data and control truncation before handing ownership to the reader.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use rustix::net::{
   RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, RecvMsg, ReturnFlags,
   SendAncillaryBuffer, SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -67,14 +68,7 @@ pub fn send(socket: BorrowedFd<'_>, payload: &[u8], frame: Option<&OwnedFd>) -> 
   .map_err(io::Error::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "recvmsg returns an index into the supplied payload buffer."
-  )
-)]
-pub fn receive(socket: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<(usize, Option<OwnedFd>)> {
+pub fn receive(socket: BorrowedFd<'_>, bytes: &mut [u8]) -> io::Result<(NativeSize, Option<OwnedFd>)> {
   let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
   let mut control = RecvAncillaryBuffer::new(&mut space);
   let read = recvmsg(

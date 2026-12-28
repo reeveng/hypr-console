@@ -6,10 +6,9 @@
 
 mod watch;
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::Duration;
 pub use console_operating_system::Effect;
-use std::fmt;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -32,8 +31,8 @@ use console_operating_system::unix_stream::{
   Address, Connector, LocalSocket, Mode, Transfer, Within, connect, receive_line_until,
   write_until,
 };
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 use serde::{Deserialize, Serialize};
 
 pub use watch::{SubscriptionService, Watch};
@@ -101,30 +100,17 @@ pub enum Direction {
   Publish,
 }
 
-#[derive(Debug)]
-pub enum Error {
-  Io(io::Error),
-  Session,
-  Closed,
-  FrameTooLarge,
-  InvalidReply,
-  TimedOut,
-  SerialExhausted,
-  Remote(ProtocolError),
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Io(fault) => fault.fmt(output),
-      Self::Session => output.write_str("the Console session has no event socket"),
-      Self::Closed => output.write_str("the event relay closed the connection"),
-      Self::FrameTooLarge => output.write_str("the event relay frame exceeded its byte limit"),
-      Error::InvalidReply => output.write_str("the event relay sent an unexpected reply"),
-      Error::TimedOut => output.write_str("the event relay did not reply before the deadline"),
-      Error::SerialExhausted => output.write_str("the connection used every request serial"),
-      Error::Remote(remote) => write!(output, "the event relay refused the request: {remote:?}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    Io(fault: io::Error) => fault,
+    Session => "the Console session has no event socket",
+    Closed => "the event relay closed the connection",
+    FrameTooLarge => "the event relay frame exceeded its byte limit",
+    InvalidReply => "the event relay sent an unexpected reply",
+    TimedOut => "the event relay did not reply before the deadline",
+    SerialExhausted => "the connection used every request serial",
+    Remote(remote: ProtocolError) => "the event relay refused the request: {remote:?}",
   }
 }
 
@@ -205,20 +191,24 @@ impl Request {
     let header = Frame::read(line, PROTOCOL).map_err(|_invalid| ProtocolError::InvalidRequest)?;
     let request = match (header.version, header.serial) {
       (VERSION, 0) => Err(ProtocolError::InvalidRequest),
-      (VERSION, _) => match (header.code, header.payload) {
-        (PING, "-") => Ok(Self::Ping),
-        (GET_WORKSPACE, ms) => ms
-          .parse()
-          .map(|max_age_ms| Self::GetWorkspace { max_age_ms })
-          .map_err(|_| ProtocolError::InvalidRequest),
-        (WATCH_WORKSPACE, "-") => Ok(Self::WatchWorkspace),
-        (PING | WATCH_WORKSPACE, _) => Err(ProtocolError::InvalidRequest),
-        _ => Err(ProtocolError::UnknownMethod),
-      },
+      (VERSION, _) => Self::read_version(header),
       (_, _) => Err(ProtocolError::UnsupportedVersion),
     };
 
     Ok((header.serial, request))
+  }
+
+  fn read_version(header: Frame<'_>) -> core::result::Result<Request, ProtocolError> {
+    match (header.code, header.payload) {
+      (PING, "-") => Ok(Self::Ping),
+      (GET_WORKSPACE, ms) => ms
+        .parse()
+        .map(|max_age_ms| Self::GetWorkspace { max_age_ms })
+        .map_err(|_| ProtocolError::InvalidRequest),
+      (WATCH_WORKSPACE, "-") => Ok(Self::WatchWorkspace),
+      (PING | WATCH_WORKSPACE, _) => Err(ProtocolError::InvalidRequest),
+      _ => Err(ProtocolError::UnknownMethod),
+    }
   }
 }
 
@@ -261,10 +251,7 @@ impl Reply {
   }
 }
 
-fn workspace_line(
-  workspace: &Workspace,
-  serial: u64,
-) -> Result<String, serde_json::Error> {
+fn workspace_line(workspace: &Workspace, serial: u64) -> Result<String, serde_json::Error> {
   let payload = serde_json::to_string(workspace)?;
 
   let Ok(line) = workspace_frame(&payload, serial);
@@ -376,14 +363,19 @@ pub fn wait_for_stop(stopped: &impl AsFd, gap: Duration) -> Result<Wait, Error> 
   wait_for_ready(&mut watched, &timeout)
 }
 
-fn wait_for_ready(watched: &mut [WatchSource<'_>], timeout: &console_core_time::Duration) -> Result<Wait, Error> {
+fn wait_for_ready(
+  watched: &mut [WatchSource<'_>],
+  timeout: &console_core_time::Duration,
+) -> Result<Wait, Error> {
   let waiting = iterate(watched, |descriptors| {
-    Ok(match classify_io(wait_sources(descriptors, Some(timeout))) {
-      Ok(0) => Step::Halt(Ok(Wait::Elapsed)),
-      Ok(_) => Step::Halt(Ok(Wait::Interrupted)),
-      Err((IoCondition::Interrupted, _interrupted)) => Step::Again(descriptors),
-      Err((_condition, fault)) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
-    })
+    Ok(
+      match classify_io(wait_sources(descriptors, Some(timeout))) {
+        Ok(0) => Step::Halt(Ok(Wait::Elapsed)),
+        Ok(_) => Step::Halt(Ok(Wait::Interrupted)),
+        Err((IoCondition::Interrupted, _interrupted)) => Step::Again(descriptors),
+        Err((_condition, fault)) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
+      },
+    )
   });
 
   waiting.map_err(|Endless| Error::Closed)?
@@ -721,9 +713,8 @@ mod tests {
     let deadline = Duration::from_secs(5);
     let ready = wait_for_ready(&mut incoming, &deadline)?;
     assert_eq!(ready, Wait::Interrupted);
-    let (_stalled, _peer) = LocalSocket::run(
-      console_operating_system::unix_stream::accept(&listener),
-    )?;
+    let (_stalled, _peer) =
+      LocalSocket::run(console_operating_system::unix_stream::accept(&listener))?;
 
     drop(watch);
 

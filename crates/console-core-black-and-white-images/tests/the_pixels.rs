@@ -1,8 +1,8 @@
 //! Embedded JBIG2 streams decoded to pixels: the four generic-region templates against recorded rows, and the streams that once went wrong.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_black_and_white_images::{Color, DecodeError, Decoder, Image};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 #[derive(Default)]

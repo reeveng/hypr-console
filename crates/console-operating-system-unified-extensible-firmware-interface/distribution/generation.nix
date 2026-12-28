@@ -16,20 +16,11 @@ let
         top = builtins.head (lib.splitString "/" relative);
       in builtins.elem top [ ".cargo" "Cargo.toml" "Cargo.lock" "crates" "forks" "generated" ];
   };
-  calculatorSource = src + "/crates/console-application-calculator";
-  calculator = pkgs.runCommand "console-native-calculator" {
-    nativeBuildInputs = [ pkgs.rustc pkgs.stdenv.cc.bintools ];
-  } ''
-    rustc --edition=2024 --crate-type=lib --target=x86_64-unknown-linux-gnu \
-      --emit=obj -C opt-level=s -C panic=abort -C no-redzone=yes \
-      -o calculator.o ${calculatorSource}/native/entry.rs
-    ld --oformat=binary -T ${calculatorSource}/native/link.ld \
-      -o "$out" calculator.o
-  '';
+  calculator = import ../../../nix/native-calculator.nix { inherit pkgs src; };
   system = pkgs.runCommand "console-native-programs" { } ''
     mkdir -p "$out"
     ${lib.optionalString programs.calculator.enable ''
-      cp ${calculator} "$out/calculator"
+      cp ${calculator}/calculator "$out/calculator"
     ''}
   '';
   crossRustc = pkgs.pkgsCross.x86_64-unknown-uefi.buildPackages.rustc;

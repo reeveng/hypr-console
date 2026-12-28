@@ -84,26 +84,26 @@ fn decide(
   state: &Pulling,
   event: &Event<console_core_never::Never>,
 ) -> Result<Transition<Pulling, Effect<console_core_never::Never>>, Never> {
-match (state, event) {
+  match (state, event) {
     (Pulling::Initial(Named::Nowhere), Event::Opened) => {
       let Ok(turn) = Transition::new(
-      state.clone(),
-      vec![Effect::Stop(Exit::Failure(
-        "CONSOLE_HOST is not set, so there is no device to talk to. Set it to the \
+        state.clone(),
+        vec![Effect::Stop(Exit::Failure(
+          "CONSOLE_HOST is not set, so there is no device to talk to. Set it to the \
                  device, as in CONSOLE_HOST=root@handheld."
-          .to_string(),
-      ))],
-    );
+            .to_string(),
+        ))],
+      );
       Ok(turn)
-    },
+    }
     (Pulling::Initial(Named::Device(host)), Event::Opened) => {
       let Ok(turn) = {
-      let Ok(asking) = Command::external(Program::Git, &["status", "--porcelain"]);
+        let Ok(asking) = Command::external(Program::Git, &["status", "--porcelain"]);
 
-      Transition::new(Pulling::Querying(host.clone()), vec![Effect::Run(asking)])
-    };
+        Transition::new(Pulling::Querying(host.clone()), vec![Effect::Run(asking)])
+      };
       Ok(turn)
-    },
+    }
     split_rest => decide_continued(split_rest.0, split_rest.1),
   }
 }
@@ -115,23 +115,23 @@ fn decide_continued(
   match (state, event) {
     (Pulling::Querying(host), Event::Replied(answer)) => {
       let Ok(turn) = match answer.output.trim().as_bytes() {
-      [] => {
-        let Ok(fetching) = fetching(host);
+        [] => {
+          let Ok(fetching) = fetching(host);
 
-        Transition::new(Pulling::Fetching(host.clone()), vec![Effect::Run(fetching)])
-      }
-      [_, ..] => Transition::new(
-        state.clone(),
-        vec![
-          Effect::Print(answer.output.trim_end().to_string()),
-          Effect::Stop(Exit::Failure(
-            "there are changes here that are not committed; commit or drop them".to_string(),
-          )),
-        ],
-      ),
-    };
+          Transition::new(Pulling::Fetching(host.clone()), vec![Effect::Run(fetching)])
+        }
+        [_, ..] => Transition::new(
+          state.clone(),
+          vec![
+            Effect::Print(answer.output.trim_end().to_string()),
+            Effect::Stop(Exit::Failure(
+              "there are changes here that are not committed; commit or drop them".to_string(),
+            )),
+          ],
+        ),
+      };
       Ok(turn)
-    },
+    }
     split_rest => decide_continued_2(split_rest.0, split_rest.1),
   }
 }
@@ -143,17 +143,17 @@ fn decide_continued_2(
   match (state, event) {
     (Pulling::Fetching(_), Event::Replied(answer)) => {
       let Ok(turn) = match answer.status {
-      ExitStatus::Success => {
-        let Ok(rebasing) = Command::external(Program::Git, &["rebase", "FETCH_HEAD"]);
+        ExitStatus::Success => {
+          let Ok(rebasing) = Command::external(Program::Git, &["rebase", "FETCH_HEAD"]);
 
-        Transition::new(Pulling::Rebasing, vec![Effect::Run(rebasing)])
-      }
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        stopped(state, "the device would not say what it has")
-      }
-    };
+          Transition::new(Pulling::Rebasing, vec![Effect::Run(rebasing)])
+        }
+        ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+          stopped(state, "the device would not say what it has")
+        }
+      };
       Ok(turn)
-    },
+    }
     split_rest => decide_continued_3(split_rest.0, split_rest.1),
   }
 }
@@ -165,27 +165,27 @@ fn decide_continued_3(
   match (state, event) {
     (Pulling::Rebasing, Event::Replied(answer)) => {
       let Ok(turn) = match answer.status {
-      ExitStatus::Success => {
-        let Ok(telling) = Command::external(Program::Git, &["log", "--oneline", "-5"]);
+        ExitStatus::Success => {
+          let Ok(telling) = Command::external(Program::Git, &["log", "--oneline", "-5"]);
 
-        Transition::new(Pulling::Logging, vec![Effect::Run(telling)])
-      }
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => {
-        stopped(state, "what the device committed would not go on top")
-      }
-    };
+          Transition::new(Pulling::Logging, vec![Effect::Run(telling)])
+        }
+        ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+          stopped(state, "what the device committed would not go on top")
+        }
+      };
       Ok(turn)
-    },
+    }
     (Pulling::Logging, Event::Replied(answer)) => {
       let Ok(turn) = Transition::new(
-      state.clone(),
-      vec![
-        Effect::Print(answer.output.trim_end().to_string()),
-        Effect::Stop(Exit::Success),
-      ],
-    );
+        state.clone(),
+        vec![
+          Effect::Print(answer.output.trim_end().to_string()),
+          Effect::Stop(Exit::Success),
+        ],
+      );
       Ok(turn)
-    },
+    }
     split_rest => decide_continued_4(split_rest.0, split_rest.1),
   }
 }
@@ -198,7 +198,7 @@ fn decide_continued_4(
     (_, _) => {
       let Ok(turn) = Transition::without_effects(state.clone());
       Ok(turn)
-    },
+    }
   }
 }
 

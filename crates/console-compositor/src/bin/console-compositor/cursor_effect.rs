@@ -6,11 +6,11 @@
 //! spring segment starts with the current scale and velocity so a new gesture
 //! can redirect the animation smoothly.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
-use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
@@ -24,7 +24,7 @@ use console_core_motion::{Position, Sample, Spring, Velocity};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
 const FRAME: Duration = Duration::from_millis(8);
 const HOLD: Duration = Duration::from_millis(125);
@@ -121,13 +121,20 @@ impl Motion {
       }
     };
 
-    (horizontal.is_finite() && vertical.is_finite() && distance.is_finite() && distance > 0.0)
-      .then_some(Self {
-        horizontal: LogicalPixels(horizontal),
-        vertical: LogicalPixels(vertical),
-        distance: LogicalPixels(distance),
-      })
-      .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid cursor motion"))
+    ([
+      horizontal.is_finite(),
+      vertical.is_finite(),
+      distance.is_finite(),
+      distance > 0.0,
+    ]
+    .into_iter()
+    .all(core::convert::identity))
+    .then_some(Self {
+      horizontal: LogicalPixels(horizontal),
+      vertical: LogicalPixels(vertical),
+      distance: LogicalPixels(distance),
+    })
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid cursor motion"))
   }
 }
 
@@ -210,8 +217,10 @@ impl State {
     };
     self.last_motion = now;
     let displacement = self.recent.horizontal.0.hypot(self.recent.vertical.0);
-    let shaking = self.recent.distance.0 >= MIN_DISTANCE.0
-      && displacement <= self.recent.distance.0 * MAX_DISPLACEMENT_FRACTION;
+    let shaking = (
+      self.recent.distance.0 >= MIN_DISTANCE.0,
+      displacement <= self.recent.distance.0 * MAX_DISPLACEMENT_FRACTION,
+    ) == (true, true);
 
     Ok(match (self.phase, shaking.then_some(())) {
       (_, None) => None,
@@ -249,9 +258,13 @@ impl State {
 
 fn moving_frame(animation: Animation, now: Duration) -> Result<(Phase, Effect), Never> {
   let Ok(sample) = animation.sample(now);
-  let settled = now >= animation.quiet
-    && (sample.position.0 - NORMAL.0).abs() <= REST_POSITION.0
-    && sample.velocity.0.abs() <= REST_VELOCITY.0;
+  let settled = [
+    now >= animation.quiet,
+    (sample.position.0 - NORMAL.0).abs() <= REST_POSITION.0,
+    sample.velocity.0.abs() <= REST_VELOCITY.0,
+  ]
+  .into_iter()
+  .all(core::convert::identity);
   let finished = settled.then_some(Effect::Draw {
     scale: NORMAL,
     next: None,
@@ -359,12 +372,14 @@ fn polled_input(
   let mut watched = [WatchSource::from((socket, Conditions::READABLE))];
   let timeout = until_frame.map(|remaining| remaining.min(FRAME));
 
-  Ok(match classify_io(wait_sources(&mut watched, timeout.as_ref())) {
-    Ok(0) => Ok(InputReady::Frame),
-    Ok(_) => Ok(InputReady::Readable),
-    Err((IoCondition::Interrupted, _interrupted)) => Ok(InputReady::Interrupted),
-    Err((_condition, fault)) => Err(io::Error::from(fault)),
-  })
+  Ok(
+    match classify_io(wait_sources(&mut watched, timeout.as_ref())) {
+      Ok(0) => Ok(InputReady::Frame),
+      Ok(_) => Ok(InputReady::Readable),
+      Err((IoCondition::Interrupted, _interrupted)) => Ok(InputReady::Interrupted),
+      Err((_condition, fault)) => Err(io::Error::from(fault)),
+    },
+  )
 }
 
 fn received_input(socket: impl AsFd) -> io::Result<Input> {
@@ -398,7 +413,14 @@ fn publish(socket: impl AsFd, Scale(scale): Scale) -> io::Result<Output> {
       io::ErrorKind::WriteZero,
       "incomplete cursor scale",
     )),
-    Err(fault) if matches!(fault.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset) => Ok(Output::Closed),
+    Err(fault)
+      if matches!(
+        fault.kind(),
+        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+      ) =>
+    {
+      Ok(Output::Closed)
+    }
     Err(fault) => Err(io::Error::from(fault)),
   }
 }
@@ -413,11 +435,11 @@ impl Drop for ScaleSocket {
         fault.kind() == std::io::ErrorKind::NotConnected,
       ) {
         console_core_computer_concepts::Equality::Equal => {
-        console_core_logging::debug!("console-cursor: writer was already disconnected")
-      }
+          console_core_logging::debug!("console-cursor: writer was already disconnected")
+        }
         console_core_computer_concepts::Equality::Unequal => {
-        console_core_logging::warn!("console-cursor: shutting down its writer: {fault}")
-      }
+          console_core_logging::warn!("console-cursor: shutting down its writer: {fault}")
+        }
       },
     }
   }

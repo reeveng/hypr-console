@@ -9,9 +9,9 @@
 //! the MPEG-4 reader hands one out at, so the two containers' tables are asked
 //! the same way.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec::Vec};
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 
 use core::num::{FpCategory, NonZeroU64};
 
@@ -165,8 +165,16 @@ impl VideoInfo {
 
   pub fn pixel_aspect(&self) -> Result<(u32, u32), Never> {
     let (top, bottom, left, right) = self.crop;
-    let shown_wide = u64::from(self.pixel_width.within_limits_subtract(left.wrapping_add(right)));
-    let shown_tall = u64::from(self.pixel_height.within_limits_subtract(top.wrapping_add(bottom)));
+    let shown_wide = u64::from(
+      self
+        .pixel_width
+        .within_limits_subtract(left.wrapping_add(right)),
+    );
+    let shown_tall = u64::from(
+      self
+        .pixel_height
+        .within_limits_subtract(top.wrapping_add(bottom)),
+    );
     let square = (1, 1);
 
     let (display_wide, display_tall) = match (self.display_width, self.display_height) {
@@ -561,8 +569,8 @@ mod rotation_tests {
 
 #[cfg(test)]
 mod divisor_tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::gcd;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn every_small_common_divisor_is_nonzero_and_maximal() {
@@ -575,7 +583,11 @@ mod divisor_tests {
         assert!(right.is_multiple_of(divisor));
 
         for larger in divisor.within_limits_add(1)..=left.max(right) {
-          assert!(!(left.is_multiple_of(larger) && right.is_multiple_of(larger)));
+          assert!(
+            !([left, right]
+              .into_iter()
+              .all(|value| value.is_multiple_of(larger)))
+          );
         }
       }
     }

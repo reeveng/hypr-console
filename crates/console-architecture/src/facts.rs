@@ -4,8 +4,8 @@
 //! where what a fact means is decided; this is the reading of them, and the
 //! questions asked of them twice or more.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use console_core_never::Never;
@@ -362,7 +362,11 @@ fn portable_access(fact: &Fact, portable: &BTreeSet<String>) -> Result<HostLibra
 
   match host {
     HostLibrary::No => Ok(HostLibrary::No),
-    HostLibrary::Yes => Ok(portable.get(&fact.package).map_or(HostLibrary::No, |_| HostLibrary::Yes)),
+    HostLibrary::Yes => Ok(
+      portable
+        .get(&fact.package)
+        .map_or(HostLibrary::No, |_| HostLibrary::Yes),
+    ),
   }
 }
 
@@ -475,17 +479,26 @@ impl From<bool> for Prefix {
 }
 
 fn operating_host(library: &str, portable: &BTreeSet<String>) -> Result<HostLibrary, Never> {
-  match Prefix::from(
-    matches!(library, "console-operating-system" | "console-wayland")
-      || library.starts_with("console-operating-system-"),
-  ) {
+  let prefix = match Prefix::from(matches!(
+    library,
+    "console-operating-system" | "console-wayland"
+  )) {
+    Prefix::Yes => Prefix::Yes,
+    Prefix::No => Prefix::from(library.starts_with("console-operating-system-")),
+  };
+
+  match prefix {
     Prefix::Yes => portable_library(library, portable),
     Prefix::No => Ok(HostLibrary::No),
   }
 }
 
 fn portable_library(library: &str, portable: &BTreeSet<String>) -> Result<HostLibrary, Never> {
-  Ok(portable.get(library).map_or(HostLibrary::Yes, |_| HostLibrary::No))
+  Ok(
+    portable
+      .get(library)
+      .map_or(HostLibrary::Yes, |_| HostLibrary::No),
+  )
 }
 
 fn dependency_paths<'a>(
@@ -571,7 +584,12 @@ fn record_library<'a>(
   let mut path = chain.to_vec();
   path.push(library);
 
-  walk.pending.extend(walk.links.get(&dependency).map(|_| (dependency, path.clone())));
+  walk.pending.extend(
+    walk
+      .links
+      .get(&dependency)
+      .map(|_| (dependency, path.clone())),
+  );
 
   let _ = walk.paths.insert(library, path);
 
@@ -582,7 +600,7 @@ pub fn whose(facts: &[Fact], kind: Kind, what: &str) -> Result<BTreeSet<String>,
   Ok(
     facts
       .iter()
-      .reject(|fact| fact.kind != kind || fact.what != what)
+      .reject(|fact| (&fact.kind, fact.what.as_str()) != (&kind, what))
       .map(|fact| fact.package.clone())
       .collect(),
   )
@@ -633,11 +651,8 @@ fn names_of(facts: &[Fact], target: &Target) -> Result<BTreeSet<String>, Never> 
     facts
       .iter()
       .reject(|fact| {
-        fact.kind != Kind::Names
-          || !match fact.whose(target) {
-            Ok(whose) => whose == Ownership::Its,
-            Err(_) => false,
-          }
+        let Ok(owner) = fact.whose(target);
+        !matches!((fact.kind, owner), (Kind::Names, Ownership::Its))
       })
       .map(|fact| fact.what.clone())
       .collect(),
@@ -667,7 +682,7 @@ pub fn libraries(facts: &[Fact]) -> Result<BTreeMap<String, String>, Never> {
   Ok(
     facts
       .iter()
-      .reject(|fact| fact.kind != Kind::Builds || fact.target != LIBRARY)
+      .reject(|fact| !matches!((&fact.kind, fact.target.as_str()), (Kind::Builds, LIBRARY)))
       .map(|fact| (fact.what.clone(), fact.package.clone()))
       .collect(),
   )

@@ -1,9 +1,9 @@
 //! Creating tiles and parsing their constituent tile parts.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::collections::VecDeque;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use super::build::{PrecinctData, SubBandType};
 use super::codestream::{ComponentInfo, Header, ProgressionOrder, markers, skip_marker_segment};
@@ -197,14 +197,15 @@ pub(crate) fn parse<'a>(
     }
   }
 
-  (!(main_header.validation == crate::ValidationMode::Strict && { reader.read_marker()? }
-    != markers::EOC))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
-        MarkerError::Expected("EOC"),
-      )
-    })?;
+  match main_header.validation {
+    crate::ValidationMode::Strict => {
+      let marker = reader.read_marker()?;
+      (marker == markers::EOC)
+        .then_some(())
+        .ok_or(MarkerError::Expected("EOC"))?;
+    }
+    crate::ValidationMode::Lenient => {}
+  }
 
   Ok(tiles)
 }
@@ -217,31 +218,7 @@ fn parse_tile_part<'a>(
 ) -> Result<()> {
   let reader_marker = reader.read_marker()?;
 
-  (!(reader_marker != markers::SOT))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
-        MarkerError::Expected("SOT"),
-      )
-    })?;
-
-  let tile_part_header = (match sot_marker(reader) {
-    Ok(value) => value,
-  })
-  .ok_or(MarkerError::ParseFailure("SOT"))?;
-
-  let Ok(tile_index) =
-    console_core_number_conversion::wrapped::<u16, u32>(tile_part_header.tile_index);
-  let Ok(num_tiles) = main_header.size_data.num_tiles();
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(tile_index), &(num_tiles)) {
-    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-      return Err(<crate::error::DecodeError as ::core::convert::From<
-        crate::error::TileError,
-      >>::from(TileError::InvalidIndex));
-    }
-    Some(::core::cmp::Ordering::Less) | None => {}
-  }
+  let tile_part_header = parse_tile_part_header(reader, main_header, reader_marker)?;
 
   let data_len = match tile_part_header.tile_part_length {
     0 => {
@@ -272,14 +249,7 @@ fn parse_tile_part<'a>(
     let marker = match peek_marker {
       Some(marker) => marker,
       None => {
-        return match main_header.validation {
-          crate::ValidationMode::Strict => {
-            Err(<crate::error::DecodeError as ::core::convert::From<
-              crate::error::MarkerError,
-            >>::from(MarkerError::Invalid))
-          }
-          crate::ValidationMode::Lenient => Ok(()),
-        };
+        return parse_tile_part_for_invalid(main_header);
       }
     };
 
@@ -304,31 +274,7 @@ fn parse_tile_part<'a>(
         }
       }
       markers::COC => {
-        reader.read_marker()?;
-
-        let Ok(coc_marker) = codestream::coc_marker(
-          reader,
-          match console_core_number_conversion::wrapped::<_, u16>(
-            match ::console_core_number_conversion::index(num_components) {
-              ::core::result::Result::Ok(native_position) => native_position,
-            },
-          ) {
-            Ok(converted) => converted,
-          },
-        );
-        let (component_index, coc) = coc_marker.ok_or(MarkerError::ParseFailure("COC"))?;
-
-        let old = tile
-          .component_infos
-          .get_mut(
-            match console_core_number_conversion::wrapped_index(component_index) {
-              Ok(converted) => converted,
-            },
-          )
-          .ok_or(ValidationError::InvalidComponentMetadata)?;
-
-        old.coding_style.parameters = coc.parameters;
-        old.coding_style.flags.raw |= coc.flags.raw;
+        parse_coc(reader, tile, num_components)?;
       }
       markers::QCD => {
         reader.read_marker()?;
@@ -340,25 +286,7 @@ fn parse_tile_part<'a>(
         }
       }
       markers::QCC => {
-        reader.read_marker()?;
-        let Ok(qcc_marker) = codestream::qcc_marker(
-          reader,
-          match console_core_number_conversion::wrapped::<_, u16>(
-            match ::console_core_number_conversion::index(num_components) {
-              ::core::result::Result::Ok(native_position) => native_position,
-            },
-          ) {
-            Ok(converted) => converted,
-          },
-        );
-        let (component_index, qcc) = qcc_marker.ok_or(MarkerError::ParseFailure("QCC"))?;
-
-        let Ok(component_slot) = console_core_number_conversion::index(component_index);
-        let component = tile
-          .component_infos
-          .get_mut(component_slot)
-          .ok_or(ValidationError::InvalidComponentMetadata)?;
-        component.quantization_info = qcc;
+        parse_component_quantization(reader, tile, num_components)?;
       }
       markers::EOC => break,
       markers::PPT => {
@@ -378,15 +306,17 @@ fn parse_tile_part<'a>(
       }
       markers::PLT => {
         reader.read_marker()?;
-        (match skip_marker_segment(reader) {
-          Ok(value) => value,
+        ({
+          let Ok(value) = skip_marker_segment(reader);
+          value
         })
         .ok_or(MarkerError::ParseFailure("PLT"))?;
       }
       markers::COM => {
         reader.read_marker()?;
-        (match skip_marker_segment(reader) {
-          Ok(value) => value,
+        ({
+          let Ok(value) = skip_marker_segment(reader);
+          value
         })
         .ok_or(MarkerError::ParseFailure("COM"))?;
       }
@@ -405,14 +335,7 @@ fn parse_tile_part<'a>(
   let remaining_bytes = match data_len.checked_sub(offset.wrapping_sub(start)) {
     Some(len) => len,
     None => {
-      return match main_header.validation {
-        crate::ValidationMode::Strict => {
-          Err(<crate::error::DecodeError as ::core::convert::From<
-            crate::error::TileError,
-          >>::from(TileError::Invalid))
-        }
-        crate::ValidationMode::Lenient => Ok(()),
-      };
+      return parse_invalid(main_header);
     }
   };
 
@@ -453,6 +376,114 @@ fn parse_tile_part<'a>(
   tile.tile_parts.push(tile_part);
 
   Ok(())
+}
+
+fn parse_tile_part_header<'a>(
+  reader: &mut BitReader<'a>,
+  main_header: &'a Header<'a>,
+  reader_marker: u8,
+) -> Result<TilePartHeader> {
+  (!(reader_marker != markers::SOT))
+    .then_some(())
+    .ok_or_else(|| {
+      <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
+        MarkerError::Expected("SOT"),
+      )
+    })?;
+
+  let tile_part_header = ({
+    let Ok(value) = sot_marker(reader);
+    value
+  })
+  .ok_or(MarkerError::ParseFailure("SOT"))?;
+
+  let Ok(tile_index) =
+    console_core_number_conversion::wrapped::<u16, u32>(tile_part_header.tile_index);
+  let Ok(num_tiles) = main_header.size_data.num_tiles();
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(tile_index), &(num_tiles)) {
+    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+      return Err(<crate::error::DecodeError as ::core::convert::From<
+        crate::error::TileError,
+      >>::from(TileError::InvalidIndex));
+    }
+    Some(::core::cmp::Ordering::Less) | None => {}
+  }
+
+  Ok(tile_part_header)
+}
+
+fn parse_tile_part_for_invalid<'a>(main_header: &'a Header<'a>) -> Result<()> {
+  match main_header.validation {
+    crate::ValidationMode::Strict => Err(<crate::error::DecodeError as ::core::convert::From<
+      crate::error::MarkerError,
+    >>::from(MarkerError::Invalid)),
+    crate::ValidationMode::Lenient => Ok(()),
+  }
+}
+
+fn parse_coc<'a>(
+  reader: &mut BitReader<'a>,
+  tile: &mut Tile<'_>,
+  num_components: u64,
+) -> Result<()> {
+  reader.read_marker()?;
+
+  let Ok(coc_marker) = codestream::coc_marker(reader, {
+    let Ok(converted) = console_core_number_conversion::wrapped::<_, u16>(
+      match ::console_core_number_conversion::index(num_components) {
+        ::core::result::Result::Ok(native_position) => native_position,
+      },
+    );
+    converted
+  });
+  let (component_index, coc) = coc_marker.ok_or(MarkerError::ParseFailure("COC"))?;
+
+  let old = tile
+    .component_infos
+    .get_mut({
+      let Ok(native_position) = console_core_number_conversion::wrapped_index(component_index);
+      native_position
+    })
+    .ok_or(ValidationError::InvalidComponentMetadata)?;
+
+  old.coding_style.parameters = coc.parameters;
+  old.coding_style.flags.raw |= coc.flags.raw;
+  Ok(())
+}
+
+fn parse_component_quantization<'a>(
+  reader: &mut BitReader<'a>,
+  tile: &mut Tile<'_>,
+  num_components: u64,
+) -> Result<()> {
+  reader.read_marker()?;
+  let Ok(qcc_marker) = codestream::qcc_marker(reader, {
+    let Ok(converted) = console_core_number_conversion::wrapped::<_, u16>(
+      match ::console_core_number_conversion::index(num_components) {
+        ::core::result::Result::Ok(native_position) => native_position,
+      },
+    );
+    converted
+  });
+  let (component_index, qcc) = qcc_marker.ok_or(MarkerError::ParseFailure("QCC"))?;
+
+  let Ok(component_slot) = console_core_number_conversion::index(component_index);
+  let component = tile
+    .component_infos
+    .get_mut(component_slot)
+    .ok_or(ValidationError::InvalidComponentMetadata)?;
+  component.quantization_info = qcc;
+  Ok(())
+}
+
+fn parse_invalid<'a>(main_header: &'a Header<'a>) -> Result<()> {
+  match main_header.validation {
+    crate::ValidationMode::Strict => Err(<crate::error::DecodeError as ::core::convert::From<
+      crate::error::TileError,
+    >>::from(TileError::Invalid)),
+    crate::ValidationMode::Lenient => Ok(()),
+  }
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -568,44 +599,52 @@ impl<'a> ResolutionTile<'a> {
       let Ok(x0) = console_core_number_conversion::wrapped::<u32, u64>(component_tile.rect.x0);
       let Ok(tx0) = console_core_number_conversion::wrapped::<u64, u32>(x0.div_ceil(2_u64.pow(
         u32::wrapping_sub(
-          match console_core_number_conversion::wrapped::<u8, u32>(n_l) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(n_l);
+            converted
           },
-          match console_core_number_conversion::wrapped::<u8, u32>(resolution) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(resolution);
+            converted
           },
         ),
       )));
       let Ok(y0) = console_core_number_conversion::wrapped::<u32, u64>(component_tile.rect.y0);
       let Ok(ty0) = console_core_number_conversion::wrapped::<u64, u32>(y0.div_ceil(2_u64.pow(
         u32::wrapping_sub(
-          match console_core_number_conversion::wrapped::<u8, u32>(n_l) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(n_l);
+            converted
           },
-          match console_core_number_conversion::wrapped::<u8, u32>(resolution) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(resolution);
+            converted
           },
         ),
       )));
       let Ok(x1) = console_core_number_conversion::wrapped::<u32, u64>(component_tile.rect.x1);
       let Ok(tx1) = console_core_number_conversion::wrapped::<u64, u32>(x1.div_ceil(2_u64.pow(
         u32::wrapping_sub(
-          match console_core_number_conversion::wrapped::<u8, u32>(n_l) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(n_l);
+            converted
           },
-          match console_core_number_conversion::wrapped::<u8, u32>(resolution) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(resolution);
+            converted
           },
         ),
       )));
       let Ok(y1) = console_core_number_conversion::wrapped::<u32, u64>(component_tile.rect.y1);
       let Ok(ty1) = console_core_number_conversion::wrapped::<u64, u32>(y1.div_ceil(2_u64.pow(
         u32::wrapping_sub(
-          match console_core_number_conversion::wrapped::<u8, u32>(n_l) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(n_l);
+            converted
           },
-          match console_core_number_conversion::wrapped::<u8, u32>(resolution) {
-            Ok(converted) => converted,
+          {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(resolution);
+            converted
           },
         ),
       )));
@@ -618,6 +657,14 @@ impl<'a> ResolutionTile<'a> {
       }
     };
 
+    Self::from_rect(component_tile, resolution, rect)
+  }
+
+  fn from_rect(
+    component_tile: ComponentTile<'a>,
+    resolution: u8,
+    rect: IntRect,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     let decomposition_level = {
       match resolution {
         0 => {
@@ -650,16 +697,7 @@ impl<'a> ResolutionTile<'a> {
     &self,
     sub_band_type: SubBandType,
   ) -> core::result::Result<IntRect, TileError> {
-    (self.resolution != 0 || sub_band_type == SubBandType::LowLow)
-      .then_some(())
-      .ok_or(TileError::Invalid)?;
-
-    let (xo_b, yo_b) = match sub_band_type {
-      SubBandType::LowLow => (0, 0),
-      SubBandType::HighLow => (1, 0),
-      SubBandType::LowHigh => (0, 1),
-      SubBandType::HighHigh => (1, 1),
-    };
+    let (xo_b, yo_b) = self.sub_band_rect_xo_b(sub_band_type)?;
 
     let mut numerator_x = 0;
     let mut numerator_y = 0;
@@ -668,20 +706,17 @@ impl<'a> ResolutionTile<'a> {
       Some(::core::cmp::Ordering::Greater) => {
         let Ok(decomposition_level) =
           console_core_number_conversion::wrapped::<u8, u32>(self.decomposition_level);
-        numerator_x = u64::wrapping_mul(
-          2_u64.pow(u32::wrapping_sub(decomposition_level, 1)),
-          match console_core_number_conversion::wrapped::<i32, u64>(xo_b) {
-            Ok(converted) => converted,
-          },
-        );
+        numerator_x = u64::wrapping_mul(2_u64.pow(u32::wrapping_sub(decomposition_level, 1)), {
+          let Ok(converted) = console_core_number_conversion::wrapped::<i32, u64>(xo_b);
+          converted
+        });
         let Ok(own_decomposition_level) =
           console_core_number_conversion::wrapped::<u8, u32>(self.decomposition_level);
-        numerator_y = u64::wrapping_mul(
-          2_u64.pow(u32::wrapping_sub(own_decomposition_level, 1)),
-          match console_core_number_conversion::wrapped::<i32, u64>(yo_b) {
-            Ok(converted) => converted,
-          },
-        );
+        numerator_y =
+          u64::wrapping_mul(2_u64.pow(u32::wrapping_sub(own_decomposition_level, 1)), {
+            let Ok(converted) = console_core_number_conversion::wrapped::<i32, u64>(yo_b);
+            converted
+          });
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
@@ -715,6 +750,19 @@ impl<'a> ResolutionTile<'a> {
     };
 
     Ok(int_rect)
+  }
+
+  fn sub_band_rect_xo_b(
+    &self,
+    sub_band_type: SubBandType,
+  ) -> core::result::Result<(i32, i32), TileError> {
+    Ok(match (self.resolution, sub_band_type) {
+      (_, SubBandType::LowLow) => (0, 0),
+      (0, _) => return Err(TileError::Invalid),
+      (_, SubBandType::HighLow) => (1, 0),
+      (_, SubBandType::LowHigh) => (0, 1),
+      (_, SubBandType::HighHigh) => (1, 1),
+    })
   }
 
   #[cfg_attr(
@@ -919,45 +967,44 @@ impl PrecinctAxis {
   fn new(
     input: PrecinctAxisInput,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let width_exponent = match input.exponent.checked_sub(input.sub_band) {
-      Some(width) => width,
-      None => return Ok(None),
-    };
-    let full_width = 1u32.wrapping_shl(u32::from(input.exponent));
-    let alignment = input
-      .resolution_origin
-      .wrapping_div(full_width)
-      .wrapping_mul(full_width);
-    let start = alignment.wrapping_shr(u32::from(input.sub_band));
-    let reference_exponent = u32::from(input.exponent).wrapping_add(u32::from(input.delta));
-    let step = match 1u32
-      .checked_shl(reference_exponent)
-      .and_then(|stride| stride.checked_mul(u32::from(input.sampling)))
-      .and_then(core::num::NonZeroU32::new)
-    {
-      Some(step) => step,
-      None => return Ok(None),
-    };
+    Ok(
+      input
+        .exponent
+        .checked_sub(input.sub_band)
+        .and_then(|width_exponent| {
+          let full_width = 1u32.wrapping_shl(u32::from(input.exponent));
+          let alignment = input
+            .resolution_origin
+            .wrapping_div(full_width)
+            .wrapping_mul(full_width);
+          let start = alignment.wrapping_shr(u32::from(input.sub_band));
+          let reference_exponent = u32::from(input.exponent).wrapping_add(u32::from(input.delta));
+          let step = 1u32
+            .checked_shl(reference_exponent)
+            .and_then(|stride| stride.checked_mul(u32::from(input.sampling)))
+            .and_then(core::num::NonZeroU32::new)?;
 
-    let scale = 1u32.wrapping_shl(u32::from(input.delta));
-    let origin = input.resolution_origin.wrapping_mul(scale);
-    let first_reference = match (
-      input.tile_origin.wrapping_rem(step.get()),
-      origin.wrapping_rem(step.get()),
-    ) {
-      (1.., 0) => match input.tile_origin.checked_next_multiple_of(step.get()) {
-        Some(next) => next,
-        None => return Ok(None),
-      },
-      _ => input.tile_origin,
-    };
+          let scale = 1u32.wrapping_shl(u32::from(input.delta));
+          let origin = input.resolution_origin.wrapping_mul(scale);
+          let first_reference = match (
+            input.tile_origin.wrapping_rem(step.get()),
+            origin.wrapping_rem(step.get()),
+          ) {
+            (1.., 0) => match input.tile_origin.checked_next_multiple_of(step.get()) {
+              Some(next) => next,
+              None => return None,
+            },
+            _ => input.tile_origin,
+          };
 
-    Ok(Some(Self {
-      start,
-      width: 1u32.wrapping_shl(u32::from(width_exponent)),
-      first_reference,
-      reference_step: step,
-    }))
+          Some(Self {
+            start,
+            width: 1u32.wrapping_shl(u32::from(width_exponent)),
+            first_reference,
+            reference_step: step,
+          })
+        }),
+    )
   }
 
   fn advance(self, reference: u32) -> core::result::Result<u32, console_core_never::Never> {
@@ -980,8 +1027,9 @@ impl PrecinctAxis {
 fn ppt_marker<'a>(
   reader: &mut BitReader<'a>,
 ) -> core::result::Result<Option<PptMarkerData<'a>>, console_core_never::Never> {
-  let length = match (match match reader.read_u16() {
-    Ok(value) => value,
+  let length = match (match {
+    let Ok(element) = reader.read_u16();
+    element
   } {
     Some(value) => value,
     None => return Ok(None),
@@ -991,10 +1039,24 @@ fn ppt_marker<'a>(
     Some(value) => value,
     None => return Ok(None),
   };
+  ppt_marker_header_len(reader, length)
+}
+
+fn ppt_marker_header_len<'a>(
+  reader: &mut BitReader<'a>,
+  length: u16,
+) -> core::result::Result<Option<PptMarkerData<'a>>, console_core_never::Never> {
   let header_len = match length.checked_sub(1) {
     Some(value) => value,
     None => return Ok(None),
   };
+  ppt_marker_with_header_len(reader, header_len)
+}
+
+fn ppt_marker_with_header_len<'a>(
+  reader: &mut BitReader<'a>,
+  header_len: u16,
+) -> core::result::Result<Option<PptMarkerData<'a>>, console_core_never::Never> {
   let Ok(byte) = reader.read_byte();
   let sequence_idx = match byte {
     Some(value) => value,
@@ -1014,19 +1076,28 @@ fn ppt_marker<'a>(
 fn sot_marker(
   reader: &mut BitReader<'_>,
 ) -> core::result::Result<Option<TilePartHeader>, console_core_never::Never> {
-  let _ = match match reader.read_u16() {
-    Ok(value) => value,
+  let _ = match {
+    let Ok(element) = reader.read_u16();
+    element
   } {
     Some(value) => value,
     None => return Ok(None),
   };
 
-  let tile_index = match match reader.read_u16() {
-    Ok(value) => value,
+  let tile_index = match {
+    let Ok(element) = reader.read_u16();
+    element
   } {
     Some(value) => value,
     None => return Ok(None),
   };
+  sot_marker_with_tile_index(reader, tile_index)
+}
+
+fn sot_marker_with_tile_index(
+  reader: &mut BitReader<'_>,
+  tile_index: u16,
+) -> core::result::Result<Option<TilePartHeader>, console_core_never::Never> {
   let tile_part_length = match match reader.read_u32() {
     Ok(value) => value,
   } {
@@ -1040,12 +1111,7 @@ fn sot_marker(
     None => return Ok(None),
   });
   let Ok(reader_byte) = reader.read_byte();
-  let _num_tile_parts = match reader_byte {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-
-  Ok(Some(TilePartHeader {
+  Ok(reader_byte.map(|_num_tile_parts| TilePartHeader {
     tile_index,
     tile_part_length,
   }))

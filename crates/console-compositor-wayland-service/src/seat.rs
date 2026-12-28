@@ -1,7 +1,6 @@
 //! Wayland delivery for a physical seat. The Linux adapter supplies input
 //! reports, independent of the window and Wayland resource state.
 
-use console_core_iteration::reject::*;
 use crate::desktop::{Desktop, modifier_for};
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::input::{self, Axis, Press, Scroll, pointer};
@@ -12,6 +11,7 @@ use console_core_geometry::{Point, Rectangle};
 use console_core_interprocess_communication::shared_memory::{
   SealedMemory, SealedMemoryProvider, sealed_bytes,
 };
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_input_event_devices::keys::KeyCode;
@@ -19,8 +19,12 @@ use console_input_keymaps::{Context, DiagnosticKind, Group};
 use console_operating_system::wayland::key_array::{held_key_array, held_key_codes};
 use console_operating_system::wayland::key_repeat::RepeatInfo;
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
-use console_operating_system::wayland::server::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
-use console_operating_system::wayland::server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource};
+use console_operating_system::wayland::server::protocol::{
+  wl_keyboard, wl_pointer, wl_seat, wl_surface,
+};
+use console_operating_system::wayland::server::{
+  Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
+};
 use std::collections::{BTreeSet, VecDeque};
 use std::fs::File;
 use std::io;
@@ -313,15 +317,20 @@ impl Seat {
     use console_core_atomic_writes::LocalFiles;
     use console_operating_system::shared_memory::LocalMemory;
     let invalid = || io::Error::other("invalid keyboard layout");
-    (layouts.len() <= 32
-      && layouts.iter().all(|name| {
-        (1..=64).contains(&name.len())
-          && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-      }))
-    .then_some(())
-    .ok_or_else(invalid)?;
+    (layouts.len() <= 32).then_some(()).ok_or_else(invalid)?;
+
+    for name in &layouts {
+      (1..=64)
+        .contains(&name.len())
+        .then_some(())
+        .ok_or_else(invalid)?;
+      name
+        .bytes()
+        .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'))
+        .then_some(())
+        .ok_or_else(invalid)?;
+    }
+
     let Ok(position) = console_core_number_conversion::index(selected);
     let layout = layouts.get(position).ok_or_else(invalid)?;
     let map = Self::compile_layout(
@@ -635,10 +644,13 @@ impl Seat {
 
   pub fn available_pointer(&self, pointer: &wl_pointer::WlPointer) -> Result<Option<()>, Never> {
     Ok(
-      (self.available.contains(wl_seat::Capability::Pointer)
-        && self.pointers.contains(pointer)
-        && pointer.is_alive())
-      .then_some(()),
+      match (
+        self.available.contains(wl_seat::Capability::Pointer),
+        self.pointers.contains(pointer),
+      ) {
+        (true, true) => pointer.is_alive().then_some(()),
+        _ => None,
+      },
     )
   }
 
@@ -682,16 +694,7 @@ impl Seat {
     device: ObjectId,
     serial: u32,
   ) -> Result<SelectionAccess, Never> {
-    let permitted = self
-      .keyboard_focus
-      .as_ref()
-      .is_some_and(|surface| surface.id().same_client_as(&device))
-      && self
-        .serials
-        .iter()
-        .rev()
-        .any(|(surface, issued)| *issued == serial && surface.same_client_as(&device));
-    Ok(SelectionAccess::from(permitted))
+    self.focused_serial(&device, serial, &self.serials)
   }
 
   #[must_use]
@@ -700,19 +703,36 @@ impl Seat {
     resource: &wl_seat::WlSeat,
     serial: u32,
   ) -> Result<SelectionAccess, Never> {
-    let requester = resource.id();
-    let access = self.resources.contains(resource)
-      && self
-        .keyboard_focus
-        .as_ref()
-        .is_some_and(|surface| surface.id().same_client_as(&requester))
-      && self
-        .press_serials
-        .iter()
-        .rev()
-        .any(|(surface, issued)| *issued == serial && surface.same_client_as(&requester));
+    match SelectionAccess::from(self.resources.contains(resource)) {
+      SelectionAccess::Denied => Ok(SelectionAccess::Denied),
+      SelectionAccess::Granted => {
+        self.focused_serial(&resource.id(), serial, &self.press_serials)
+      }
+    }
+  }
 
-    Ok(SelectionAccess::from(access))
+  fn focused_serial(
+    &self,
+    requester: &ObjectId,
+    serial: u32,
+    history: &VecDeque<(ObjectId, u32)>,
+  ) -> Result<SelectionAccess, Never> {
+    let focused = self
+      .keyboard_focus
+      .as_ref()
+      .is_some_and(|surface| surface.id().same_client_as(requester));
+
+    match SelectionAccess::from(focused) {
+      SelectionAccess::Denied => Ok(SelectionAccess::Denied),
+      SelectionAccess::Granted => {
+        let issued = history
+          .iter()
+          .rev()
+          .reject(|(_, number)| *number != serial)
+          .any(|(surface, _)| surface.same_client_as(requester));
+        Ok(SelectionAccess::from(issued))
+      }
+    }
   }
 
   fn record_press(
@@ -739,7 +759,10 @@ impl Seat {
 
     Ok(match (origin, &self.pointer_focus) {
       (Some(owner), PointerFocus::Inside { target, .. }) => {
-        (target.surface.id() == *owner && target.surface.is_alive()).then_some(&target.surface)
+        match Equality::from(target.surface.id() == *owner) {
+          Equality::Equal => target.surface.is_alive().then_some(&target.surface),
+          Equality::Unequal => None,
+        }
       }
       (None, _) | (_, PointerFocus::Outside) => None,
     })
@@ -789,12 +812,17 @@ impl Seat {
     Ok(match &self.pointer_focus {
       PointerFocus::Inside {
         target, entered, ..
-      } => SelectionAccess::from(
-        *entered == serial
-          && self.available.contains(wl_seat::Capability::Pointer)
-          && target.surface.is_alive()
-          && pointer.id().same_client_as(&target.surface.id()),
-      ),
+      } => match (
+        *entered == serial,
+        self.available.contains(wl_seat::Capability::Pointer),
+        target.surface.is_alive(),
+      ) {
+        (true, true, true) => {
+          SelectionAccess::from(pointer.id().same_client_as(&target.surface.id()))
+        }
+        _ => SelectionAccess::Denied,
+      },
+
       PointerFocus::Outside => SelectionAccess::Denied,
     })
   }
@@ -806,8 +834,10 @@ impl Seat {
     serial: u32,
   ) -> Result<Option<u16>, Never> {
     let Ok(grabbed) = self.pointer_grab();
-    let access =
-      SelectionAccess::from(grabbed == Some(origin) && origin.id().same_client_as(device));
+    let access = match Equality::from(grabbed == Some(origin)) {
+      Equality::Equal => SelectionAccess::from(origin.id().same_client_as(device)),
+      Equality::Unequal => SelectionAccess::Denied,
+    };
 
     match access {
       SelectionAccess::Granted => self.buttons.drag_button(&origin.id(), serial),
@@ -1455,8 +1485,8 @@ fn invalid_host_keymap() -> core::result::Result<io::Error, console_core_never::
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
   use console_core_atomic_writes::LocalFiles;
   use console_operating_system::shared_memory::LocalMemory;
   use std::os::unix::fs::FileExt;

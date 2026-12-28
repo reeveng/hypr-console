@@ -72,14 +72,18 @@ impl DownloadActions for LocalDownloadActions {
   fn open(&mut self, path: &Path) -> io::Result<()> {
     use console_core_atomic_writes::{LocalFiles, filesystem};
     let target = LocalFiles::run(filesystem::link_metadata(path))?;
-    (target.is_dir() && path.is_absolute())
+    path
+      .is_absolute()
+      .then_some(())
+      .ok_or(io::ErrorKind::NotADirectory)?;
+    target
+      .is_dir()
       .then_some(())
       .ok_or(io::ErrorKind::NotADirectory)?;
     let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Files.command());
     command.arg(path);
     let child = console_program_lifetime::let_go().run(&mut command)?;
-    let Ok(()) =
-      console_operating_system::program_runtime::commands::reap_in_background(child);
+    let Ok(()) = console_operating_system::program_runtime::commands::reap_in_background(child);
     Ok(())
   }
 }

@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use crate::playback::{MAX_GAIN, MIN_GAIN};
 use crate::preview::{Preview, VolumeChange};
 use crate::rocker;
@@ -13,6 +12,7 @@ use console_core_audio_stream_contract::microphone::{Change, Input, Inputs, Micr
 use console_core_controls::Switch;
 use console_core_effect::portable::Effect;
 use console_core_external_programs::{LocalPrograms, Program, Programs};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_panel_user_interface::before::{LocalObservations, keep, last, query};
 use console_panel_user_interface::page::{Handler, Level};
@@ -130,13 +130,15 @@ fn reset_app_volumes(
     let Ok(playing) = of_kind("sink-input");
     let default = format!("{}%", sound::DEFAULT_APP_VOLUME);
 
-    for stream in playing.iter().reject(|stream| {
-      stream.node() != Ok(sound::AudioNode::Application)
-        || sound::adjusted(stream) != Ok(sound::StreamVolume::Adjusted)
-        || app.is_some_and(|requested| {
+    for stream in playing.iter().reject(|stream| match stream.node() {
+      Ok(sound::AudioNode::Internal) => true,
+      Ok(sound::AudioNode::Application) => match sound::adjusted(stream) {
+        Ok(sound::StreamVolume::Default) => true,
+        Ok(sound::StreamVolume::Adjusted) => app.is_some_and(|requested| {
           let Ok(identity) = stream.app();
           &identity != requested
-        })
+        }),
+      },
     }) {
       match set_volume(VolumeSetting {
         kind: "sink-input",
@@ -373,7 +375,10 @@ fn bypassed_now(
 }
 
 fn bypassed_metadata() -> Result<Option<std::collections::BTreeSet<String>>, Never> {
-  match LocalObservations::run(query(Program::PwMetadata, &["-n", sound::APP_LEVELING, "0"])) {
+  match LocalObservations::run(query(
+    Program::PwMetadata,
+    &["-n", sound::APP_LEVELING, "0"],
+  )) {
     Ok(metadata) => sound::bypassed_apps(&metadata),
     Err(_unavailable) => Ok(None),
   }

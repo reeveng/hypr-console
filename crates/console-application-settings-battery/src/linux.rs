@@ -15,9 +15,9 @@ use console_lock_screen::{
   LockScreen,
   idle::{self, Delay},
 };
+use console_operating_system::battery::LocalBattery;
 use console_operating_system_battery::charge_limit::{ChargeLimits, available};
 use console_operating_system_battery::{Battery, power_source};
-use console_operating_system::battery::LocalBattery;
 use console_panel_user_interface::before::{LocalObservations, keep, last, query};
 use console_panel_user_interface::page::Row;
 use console_program_contract::Command;

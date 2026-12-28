@@ -97,13 +97,6 @@ impl Region {
 
 impl<'a> MemoryMap<'a> {
   #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "a slice is walked in strides of `usize`, and `console-core-number-conversion`, where the width is otherwise met, links `std` for `f64::round` and so cannot be linked into a kernel"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit056_no_hidden_panic_api",
     expect(
       explicit056_no_hidden_panic_api,
@@ -111,18 +104,12 @@ impl<'a> MemoryMap<'a> {
     )
   )]
   pub fn new(bytes: &'a [u8], descriptor_size: u64) -> Result<Self, MemoryError> {
-    let stride =
-      match ::core::cmp::PartialOrd::partial_cmp(&(descriptor_size), &(DESCRIPTOR_SIZE)) {
-        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-          usize::try_from(descriptor_size).map_err(|_too_wide| MemoryError::Overflow)
-        }
-        Some(::core::cmp::Ordering::Less) | None => {
-          Err(MemoryError::DescriptorTooSmall(descriptor_size))
-        }
-      };
-    let stride_2 = stride?;
-
-    let descriptors = bytes.chunks_exact(stride_2);
+    let () = (descriptor_size >= DESCRIPTOR_SIZE)
+      .then_some(())
+      .ok_or(MemoryError::DescriptorTooSmall(descriptor_size))?;
+    let stride = console_core_number_conversion::checked_index(descriptor_size)
+      .map_err(|_too_wide| MemoryError::Overflow)?;
+    let descriptors = bytes.chunks_exact(stride);
 
     checked_descriptors(descriptors)
   }
@@ -220,11 +207,12 @@ fn check_overlap(
   let end = region.end()?;
 
   for (_, later) in later_regions {
-    let checked_value = later.end()?;
+    let later_end = later.end()?;
 
-    (!(region.start < checked_value && later.start < end))
-      .then_some(())
-      .ok_or(MemoryError::OverlappingRegions)?;
+    match (region.start < later_end, later.start < end) {
+      (true, true) => return Err(MemoryError::OverlappingRegions),
+      (false, _) | (_, false) => {}
+    }
   }
 
   Ok(())
@@ -298,10 +286,8 @@ impl<'a> Frames<'a> {
 
 impl<'a> Heap<'a> {
   #[must_use]
-  #[allow(
-    clippy::missing_safety_doc,
-    reason = "the module head states the mapping, ownership and lifetime requirements of the physical heap constructor"
-  )]
+  #[doc = "# Safety"]
+  #[doc = "Keep every conventional frame in the cursor identity-mapped, writable and exclusively owned by this heap for its lifetime."]
   pub unsafe fn new(frames: Frames<'a>) -> Result<Self, Never> {
     let Ok(blocks) = crate::heap::Heap::new();
 
@@ -325,10 +311,8 @@ impl<'a> Heap<'a> {
     }
   }
 
-  #[allow(
-    clippy::missing_safety_doc,
-    reason = "deallocation requires a live kernel or pre-handover firmware allocation and its original layout, exactly as the global allocator's caller promises"
-  )]
+  #[doc = "# Safety"]
+  #[doc = "Pass a live allocation from this heap or the firmware pool with its original layout. End all access to its bytes before returning it."]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -353,13 +337,6 @@ impl<'a> Heap<'a> {
   }
 
   #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "a mapped frame address and slice length are converted to the machine width only where physical memory is lent to the heap"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit096_no_unchecked_memory",
     expect(
       explicit096_no_unchecked_memory,
@@ -378,8 +355,10 @@ impl<'a> Heap<'a> {
     let pages = needed.div_ceil(PAGE).max(CHUNK_PAGES);
     let start = self.frames.take(pages)?;
     let bytes = pages.checked_mul(PAGE).ok_or(MemoryError::Overflow)?;
-    let address = usize::try_from(start).map_err(|_too_wide| MemoryError::Overflow)?;
-    let length = usize::try_from(bytes).map_err(|_too_wide| MemoryError::Overflow)?;
+    let address = console_core_number_conversion::checked_index(start)
+      .map_err(|_too_wide| MemoryError::Overflow)?;
+    let length = console_core_number_conversion::checked_index(bytes)
+      .map_err(|_too_wide| MemoryError::Overflow)?;
     let pointer = core::ptr::with_exposed_provenance_mut::<MaybeUninit<u8>>(address);
 
     // SAFETY: the frame cursor lends disjoint conventional-memory pages, identity-mapped by UEFI and owned by the kernel after boot services exit; they stay mapped for the heap's lifetime.
@@ -447,10 +426,38 @@ impl MemoryError {
   }
 }
 
+enum RegionOrder {
+  Sorted,
+  Unordered,
+}
+
+fn check_region(
+  region: Region,
+  (previous_start, previous_end): (u64, u64),
+  order: &mut RegionOrder,
+) -> Result<(), MemoryError> {
+  (region.pages != 0)
+    .then_some(())
+    .ok_or(MemoryError::EmptyRegion(region.start))?;
+  region
+    .start
+    .is_multiple_of(PAGE)
+    .then_some(())
+    .ok_or(MemoryError::UnalignedRegion(region.start))?;
+
+  match (region.start < previous_start, region.start < previous_end) {
+    (true, _) => *order = RegionOrder::Unordered,
+    (false, true) => return Err(MemoryError::OverlappingRegions),
+    (false, false) => {}
+  }
+
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use alloc::vec::Vec;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   use super::*;
 
@@ -543,16 +550,11 @@ mod tests {
     ])
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "a `Layout` is measured in `usize` by `alloc`, and the test asks for one at the width the kernel holds sizes in"
-    )
-  )]
   fn layout((size, align): (u64, u64)) -> Result<Layout, Missed> {
-    let size_2 = usize::try_from(size).map_err(|_too_wide| Missed::Layout)?;
-    let align_2 = usize::try_from(align).map_err(|_too_wide| Missed::Layout)?;
+    let size_2 =
+      console_core_number_conversion::checked_index(size).map_err(|_too_wide| Missed::Layout)?;
+    let align_2 =
+      console_core_number_conversion::checked_index(align).map_err(|_too_wide| Missed::Layout)?;
 
     Layout::from_size_align(size_2, align_2).map_err(|_not_a_layout| Missed::Layout)
   }
@@ -680,7 +682,6 @@ mod tests {
       reason = "this hosted test supplies the simulated physical storage before exercising the allocator"
     )
   )]
-
   fn the_heap_reuses_freed_blocks_after_growing_and_exhausting_its_frames() -> Result<(), Missed>
   {
     let mut memory = alloc::vec![0_u8; 0x80_1000];
@@ -742,32 +743,4 @@ mod tests {
     let bytes = map(&[(CONVENTIONAL, Region { start, pages: 2048 })])?;
     Ok(bytes)
   }
-}
-
-enum RegionOrder {
-  Sorted,
-  Unordered,
-}
-
-fn check_region(
-  region: Region,
-  (previous_start, previous_end): (u64, u64),
-  order: &mut RegionOrder,
-) -> Result<(), MemoryError> {
-  (region.pages != 0)
-    .then_some(())
-    .ok_or(MemoryError::EmptyRegion(region.start))?;
-  region
-    .start
-    .is_multiple_of(PAGE)
-    .then_some(())
-    .ok_or(MemoryError::UnalignedRegion(region.start))?;
-
-  match (region.start < previous_start, region.start < previous_end) {
-    (true, _) => *order = RegionOrder::Unordered,
-    (false, true) => return Err(MemoryError::OverlappingRegions),
-    (false, false) => {}
-  }
-
-  Ok(())
 }

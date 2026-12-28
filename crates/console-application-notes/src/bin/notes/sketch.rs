@@ -1,12 +1,12 @@
 //! A drawing stays inside a fenced block of the note. Only a save effect
 //! replaces its contents. An abandoned blank drawing leaves no block behind.
 
-use console_core_arithmetic::{
-  SignedValue, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
-};
 use super::{
   Area, Canvas, Control, HEADER, KeyPress, Keysym, Never, OpenNote, PageMode, Point, Shape, Size,
   TextArea, Typed, Update, Wearing, background, fitted, point_of, strip, toolbar_background,
+};
+use console_core_arithmetic::{
+  SignedValue, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_color::{Oklch, to_oklch};
 use console_core_excalidraw::{Arrowhead, Editor, Effect, Request, Selection, Stroke, Tool};
@@ -273,7 +273,10 @@ fn spend(
     width: first.x.abs_diff(last.x).clamp(1, 1024),
     height: first.y.abs_diff(last.y).clamp(1, 1024),
   };
-  let bytes = size.width.within_limits_multiply(size.height).within_limits_multiply(4);
+  let bytes = size
+    .width
+    .within_limits_multiply(size.height)
+    .within_limits_multiply(4);
 
   match budget.checked_sub(bytes) {
     Some(remaining) => {
@@ -325,10 +328,12 @@ fn opened(existing: Block<'_>) -> Result<Sketch, Never> {
 
 fn scene_of(existing: &Block<'_>) -> Result<Scene, Never> {
   match existing.slot {
-    Slot::FromMermaid(_) => Ok(match console_core_excalidraw::mermaid::convert(existing.source) {
-      Ok(scene) => Scene::Ready(scene.to_string()),
-      Err(fault) => Scene::Invalid(fault.to_string()),
-    }),
+    Slot::FromMermaid(_) => Ok(
+      match console_core_excalidraw::mermaid::convert(existing.source) {
+        Ok(scene) => Scene::Ready(scene.to_string()),
+        Err(fault) => Scene::Invalid(fault.to_string()),
+      },
+    ),
     Slot::Existing(_) | Slot::Append => Ok(Scene::Ready(existing.source.to_owned())),
   }
 }
@@ -430,10 +435,9 @@ impl OpenNote {
         offset.x = offset.x.within_limits_add(by.x);
         offset.y = offset.y.within_limits_add(by.y);
       }
-      Control::Note(_)
-      | Control::ToggleDrawing
-      | Control::Sketch(_)
-      | Control::Step(_) => return Ok(Update::None),
+      Control::Note(_) | Control::ToggleDrawing | Control::Sketch(_) | Control::Step(_) => {
+        return Ok(Update::None);
+      }
     }
 
     Ok(Update::Redraw)
@@ -865,7 +869,9 @@ impl Sketch {
     let Ok(y) = fitted::<_, i32>(HEADER);
     let size = Size {
       width: room.width,
-      height: room.height.within_limits_subtract(HEADER.within_limits_multiply(2)),
+      height: room
+        .height
+        .within_limits_subtract(HEADER.within_limits_multiply(2)),
     };
     shapes.push(Shape::Clip(Clip::To {
       at: Point { x: 0, y },
@@ -1020,10 +1026,7 @@ fn tool_buttons(
         "Start tip",
         Request::Selection(Selection::StartArrowhead(first)),
       ),
-      (
-        "End tip",
-        Request::Selection(Selection::EndArrowhead(last)),
-      ),
+      ("End tip", Request::Selection(Selection::EndArrowhead(last))),
     ]);
   }
 
@@ -1386,7 +1389,12 @@ fn paint_box(
 
   for (width, color) in [(4, wearing.night), (2, wearing.pink)] {
     for (from, to) in [(a, b), (b, c), (c, d), (d, a)] {
-      shapes.push(Shape::Line(Line { from, to, width, color }));
+      shapes.push(Shape::Line(Line {
+        from,
+        to,
+        width,
+        color,
+      }));
     }
   }
 
@@ -1416,7 +1424,6 @@ mod tests {
     let Ok(end) = next_tip(Some(Arrowhead::Bar));
     assert_eq!(end, None);
   }
-
 
   #[test]
   fn mermaid_opens_without_writing_then_saves_one_editable_copy()

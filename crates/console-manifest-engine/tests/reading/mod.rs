@@ -40,8 +40,8 @@
   reason = "every test binary compiles this whole module and each one asks it for a different half"
 )]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -180,6 +180,24 @@ fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
     console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
   )?;
 
+  let mut read = sources_entries(&excused_2, &mut found, entries)?;
+
+  for at in found {
+    let said = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(&at),
+    )?;
+
+    read.push((at, said));
+  }
+
+  Ok(read)
+}
+
+fn sources_entries(
+  excused_2: &BTreeSet<&str>,
+  found: &mut Vec<PathBuf>,
+  entries: console_core_atomic_writes::filesystem::ReadDir,
+) -> Result<Vec<(PathBuf, String)>, Failure> {
   for entry in entries {
     let entry_2 = entry?;
     let crate_ = entry_2.path();
@@ -200,17 +218,7 @@ fn sources(excused: &[&str]) -> Result<Vec<(PathBuf, String)>, Failure> {
 
   found.sort();
 
-  let mut read = Vec::new();
-
-  for at in found {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
-    )?;
-
-    read.push((at, said));
-  }
-
-  Ok(read)
+  Ok(Vec::new())
 }
 
 const FIXTURES: &str = "#[cfg(test)]\nmod tests {";

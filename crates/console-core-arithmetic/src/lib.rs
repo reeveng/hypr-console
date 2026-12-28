@@ -19,7 +19,10 @@ pub fn checked_in<T: Copy + PartialOrd>(
   value: T,
   bounds: impl core::ops::RangeBounds<T>,
 ) -> Result<T, OutsideRange<T>> {
-  bounds.contains(&value).then_some(value).ok_or(OutsideRange(value))
+  bounds
+    .contains(&value)
+    .then_some(value)
+    .ok_or(OutsideRange(value))
 }
 
 mod constants;

@@ -48,7 +48,8 @@ impl<const MIN: u128, const MAX: u128> InRange<u8, MIN, MAX> {
     const {
       let wide_value =
         console_core_number_conversion::const_wrapped_integer!(unsigned u8 => u128, VALUE);
-      assert!(wide_value >= MIN && wide_value <= MAX);
+      assert!(wide_value >= MIN);
+      assert!(wide_value <= MAX);
     }
 
     Ok(Self(VALUE))

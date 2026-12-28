@@ -255,7 +255,11 @@ mod tests {
     let Ok(said) = card(Configured(Step::Protect), 4, Stop::PowerOff);
     let seconds = GRACE.as_secs().to_string();
 
-    assert!(said.summary.contains(&seconds) || said.body.contains(&seconds));
+    assert!(
+      [&said.summary, &said.body]
+        .into_iter()
+        .any(|part| part.contains(&seconds))
+    );
   }
 
   #[test]
@@ -287,7 +291,9 @@ mod tests {
     let Ok(said) = for_the_journal(4, Stop::PowerOff);
 
     assert!(
-      said.contains("4%") && said.contains("shutting down"),
+      ["4%", "shutting down"]
+        .into_iter()
+        .all(|needle| said.contains(needle)),
       "{said}"
     );
   }

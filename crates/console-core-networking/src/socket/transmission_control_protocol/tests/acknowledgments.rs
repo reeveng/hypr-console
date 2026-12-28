@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::*;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 #[test]
 fn test_delayed_ack() {

@@ -26,8 +26,8 @@
 //! into is watched by the pool, so the books, the music and the films hear it
 //! from the kernel, the same way they hear a file anybody else put there.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -68,22 +68,7 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
   let line = read?;
   let choice = line.one_of(&Kind::FLAGS);
   let flag = choice?;
-  let Ok(operands) = line.operands();
-
-  let (url, title) = match operands {
-    [url] => (url, None),
-    [url, title] => (url, Some(title.clone())),
-    [] => {
-      let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["URL"]));
-
-      return Err(refusal);
-    }
-    [_url, _title, extra, ..] => {
-      let Ok(refusal) = line.refusal(Reason::ExtraArgument(extra.clone()));
-
-      return Err(refusal);
-    }
-  };
+  let (url, title) = request_url(&line)?;
 
   match Kind::from_flag(flag.spelling) {
     Ok(Some(kind)) => Ok(Request {
@@ -99,6 +84,27 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
       Err(refusal)
     }
   }
+}
+
+fn request_url(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+) -> Result<(&String, Option<String>), ValidationError> {
+  let Ok(operands) = line.operands();
+
+  Ok(match operands {
+    [url] => (url, None),
+    [url, title] => (url, Some(title.clone())),
+    [] => {
+      let Ok(refusal) = line.refusal(Reason::MissingOperands(vec!["URL"]));
+
+      return Err(refusal);
+    }
+    [_url, _title, extra, ..] => {
+      let Ok(refusal) = line.refusal(Reason::ExtraArgument(extra.clone()));
+
+      return Err(refusal);
+    }
+  })
 }
 
 fn main() -> ExitCode {
@@ -177,12 +183,13 @@ fn fetch(request: Request) -> Result<ExitCode, Never> {
 }
 
 fn failed(notice: Content<'_>) -> Result<ExitCode, Never> {
-  let Ok(()) =
-    console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+  let Ok(()) = console_notifications_client::LocalNotifications::run(
+    console_notifications_client::saying::report(
       console_notifications_client::Application("Downloads"),
       KIND,
       notice,
-    ));
+    ),
+  );
 
   Ok(ExitCode::FAILURE)
 }
@@ -216,6 +223,15 @@ fn staged_in(destination: Fetch<'_>, folder: &Path) -> io::Result<PathBuf> {
   )
   .map_err(|fault| io::Error::other(format!("{missing} {fault}")))?;
 
+  let part = staged_in_part(&absolute, program, &done)?;
+  staged_in_with_part(destination, &part)
+}
+
+fn staged_in_part(
+  absolute: &PathBuf,
+  program: &std::ffi::OsString,
+  done: &std::process::Output,
+) -> io::Result<PathBuf> {
   match done.status.code() {
     Some(0) => {}
     Some(_) | None => {
@@ -232,13 +248,16 @@ fn staged_in(destination: Fetch<'_>, folder: &Path) -> io::Result<PathBuf> {
     }
   }
 
-  let part = reported_file(&absolute, &done.stdout)?;
+  reported_file(absolute, &done.stdout)
+}
+
+fn staged_in_with_part(destination: Fetch<'_>, part: &PathBuf) -> io::Result<PathBuf> {
   let entry = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(&part),
+    console_core_atomic_writes::filesystem::link_metadata(part),
   )?;
 
   match FetchedFile::from(entry.is_file()) {
-    FetchedFile::Regular => publish(destination, &part),
+    FetchedFile::Regular => publish(destination, part),
     FetchedFile::Other => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "the download tool returned a non-regular file",
@@ -261,10 +280,7 @@ impl From<bool> for FetchedFile {
 }
 
 fn reported_file(folder: &Path, reported: &[u8]) -> io::Result<PathBuf> {
-  let bytes = match reported.strip_suffix(b"\n") {
-    Some(line) => line,
-    None => reported,
-  };
+  let Ok(bytes) = reported_file_strip_suffix(reported);
   let entries = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_directory(folder),
   )?;
@@ -285,6 +301,13 @@ fn reported_file(folder: &Path, reported: &[u8]) -> io::Result<PathBuf> {
   ))
 }
 
+fn reported_file_strip_suffix(reported: &[u8]) -> core::result::Result<&[u8], Never> {
+  Ok(match reported.strip_suffix(b"\n") {
+    Some(line) => line,
+    None => reported,
+  })
+}
+
 fn publish(destination: Fetch<'_>, part: &Path) -> io::Result<PathBuf> {
   let from = part
     .file_name()
@@ -302,33 +325,36 @@ fn publish(destination: Fetch<'_>, part: &Path) -> io::Result<PathBuf> {
     }
     Kind::Book => {
       let encoded = from.as_bytes();
-      let name = encoded
-        .strip_suffix(getting::UNFINISHED.as_bytes())
-        .reject(|unwrapped| !unwrapped.ends_with(b".epub"))
-        .ok_or_else(|| {
-          io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the book tool did not return an EPUB",
-          )
-        })?;
-      let child =
-        RelativePath::new(Path::new(OsStr::from_bytes(name))).map_err(io::Error::other)?;
-      let to = destination.into.join(child);
-      let Ok(id) = id_of(destination.url);
-      let Ok(copies) = book_copies(
-        destination.into,
-        getting::Book {
-          id: &id,
-          title: destination.title,
-        },
-      );
-
-      LocalFiles::run(console_core_atomic_writes::filesystem::rename(part, &to))?;
-      let Ok(()) = remove_copies(copies, &to);
-
-      Ok(to)
+      publish_for_book(destination, part, encoded)
     }
   }
+}
+
+fn publish_for_book(destination: Fetch<'_>, part: &Path, encoded: &[u8]) -> io::Result<PathBuf> {
+  let name = encoded
+    .strip_suffix(getting::UNFINISHED.as_bytes())
+    .reject(|unwrapped| !unwrapped.ends_with(b".epub"))
+    .ok_or_else(|| {
+      io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the book tool did not return an EPUB",
+      )
+    })?;
+  let child = RelativePath::new(Path::new(OsStr::from_bytes(name))).map_err(io::Error::other)?;
+  let to = destination.into.join(child);
+  let Ok(id) = id_of(destination.url);
+  let Ok(copies) = book_copies(
+    destination.into,
+    getting::Book {
+      id: &id,
+      title: destination.title,
+    },
+  );
+
+  LocalFiles::run(console_core_atomic_writes::filesystem::rename(part, &to))?;
+  let Ok(()) = remove_copies(copies, &to);
+
+  Ok(to)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,9 +432,15 @@ fn book_copies(into: &Path, book: getting::Book<'_>) -> Result<Vec<PathBuf>, Nev
       }
     });
   let Ok(copies) = getting::copies(names, book);
+  let Ok(paths) = book_copies_paths(into, &copies);
+
+  Ok(paths)
+}
+
+fn book_copies_paths(into: &Path, copies: &[String]) -> Result<Vec<PathBuf>, Never> {
   let mut paths = Vec::new();
 
-  for copy in &copies {
+  for copy in copies {
     match RelativePath::new(Path::new(copy)) {
       Ok(relative) => paths.push(into.join(relative)),
       Err(fault) => eprintln!("checking an existing book name: {fault}"),
@@ -441,14 +473,7 @@ fn arrived(name: Option<&OsStr>) -> Result<String, Never> {
 
 fn notify_arrived(name: &str, into: &Path, said: Landed<'_>) -> Result<(), Never> {
   let said_2 = said.0;
-  let where_ = into.file_name().map(|name_2| match name_2.to_str() {
-    Some(text) => text.to_string(),
-    None => format!("{name_2:?}"),
-  });
-  let folder = match where_ {
-    Some(folder) => folder,
-    None => into.display().to_string(),
-  };
+  let Ok(folder) = notify_arrived_folder(into);
   let body = format!("{said_2} {folder}");
   let options = console_notifications_client::delivery::Options {
     app_name: Some("Downloads"),
@@ -467,6 +492,17 @@ fn notify_arrived(name: &str, into: &Path, said: Landed<'_>) -> Result<(), Never
   }
 
   Ok(())
+}
+
+fn notify_arrived_folder(into: &Path) -> Result<String, Never> {
+  let where_ = into.file_name().map(|name_2| match name_2.to_str() {
+    Some(text) => text.to_string(),
+    None => format!("{name_2:?}"),
+  });
+  Ok(match where_ {
+    Some(folder) => folder,
+    None => into.display().to_string(),
+  })
 }
 
 #[cfg(test)]

@@ -128,31 +128,22 @@ impl PathSegment {
   pub fn command(&self) -> core::result::Result<u8, console_core_never::Never> {
     let Ok(mode) = self.coordinate_mode();
 
+    let command = match *self {
+      Self::MoveTo { .. } => b'M',
+      Self::LineTo { .. } => b'L',
+      Self::HorizontalLineTo { .. } => b'H',
+      Self::VerticalLineTo { .. } => b'V',
+      Self::CurveTo { .. } => b'C',
+      Self::SmoothCurveTo { .. } => b'S',
+      Self::Quadratic { .. } => b'Q',
+      Self::SmoothQuadratic { .. } => b'T',
+      Self::EllipticalArc { .. } => b'A',
+      Self::ClosePath { .. } => b'Z',
+    };
+
     Ok(match mode {
-      CoordinateMode::Absolute => match *self {
-        Self::MoveTo { .. } => b'M',
-        Self::LineTo { .. } => b'L',
-        Self::HorizontalLineTo { .. } => b'H',
-        Self::VerticalLineTo { .. } => b'V',
-        Self::CurveTo { .. } => b'C',
-        Self::SmoothCurveTo { .. } => b'S',
-        Self::Quadratic { .. } => b'Q',
-        Self::SmoothQuadratic { .. } => b'T',
-        Self::EllipticalArc { .. } => b'A',
-        Self::ClosePath { .. } => b'Z',
-      },
-      CoordinateMode::Relative => match *self {
-        Self::MoveTo { .. } => b'm',
-        Self::LineTo { .. } => b'l',
-        Self::HorizontalLineTo { .. } => b'h',
-        Self::VerticalLineTo { .. } => b'v',
-        Self::CurveTo { .. } => b'c',
-        Self::SmoothCurveTo { .. } => b's',
-        Self::Quadratic { .. } => b'q',
-        Self::SmoothQuadratic { .. } => b't',
-        Self::EllipticalArc { .. } => b'a',
-        Self::ClosePath { .. } => b'z',
-      },
+      CoordinateMode::Absolute => command,
+      CoordinateMode::Relative => command.to_ascii_lowercase(),
     })
   }
 }
@@ -207,16 +198,7 @@ impl Iterator for PathParser<'_> {
 fn next_impl(s: &mut Stream<'_>, prev_cmd: &mut Option<u8>) -> Result<PathSegment, Error> {
   let Ok(start) = s.pos();
 
-  let first_char = s.curr_byte()?;
-
-  match (*prev_cmd, first_char) {
-    (None, b'M' | b'm') | (Some(_), _) => {}
-    (None, _) => {
-      let Ok(position) = s.calc_char_pos_at(start);
-
-      return Err(Error::UnexpectedData(position));
-    }
-  }
+  let first_char = next_impl_first_char(s, prev_cmd, start)?;
 
   let Ok(command_kind) = is_cmd(first_char);
   let (cmd, next_previous) = match command_kind {
@@ -324,15 +306,7 @@ fn next_impl(s: &mut Stream<'_>, prev_cmd: &mut Option<u8>) -> Result<PathSegmen
       let ry = s.parse_list_number()?;
       let x_axis_rotation = s.parse_list_number()?;
       let checked_value = parse_flag(s)?;
-      let large_arc = match checked_value {
-        ArcFlag::One => ArcSize::Large,
-        ArcFlag::Zero => ArcSize::Small,
-      };
-      let checked_value_2 = parse_flag(s)?;
-      let sweep = match checked_value_2 {
-        ArcFlag::One => ArcSweep::Positive,
-        ArcFlag::Zero => ArcSweep::Negative,
-      };
+      let (large_arc, sweep) = next_impl_large_arc(s, checked_value)?;
       let x = s.parse_list_number()?;
       let y = s.parse_list_number()?;
 
@@ -360,6 +334,41 @@ fn next_impl(s: &mut Stream<'_>, prev_cmd: &mut Option<u8>) -> Result<PathSegmen
   Ok(token)
 }
 
+fn next_impl_first_char(
+  s: &mut Stream<'_>,
+  prev_cmd: &mut Option<u8>,
+  start: u64,
+) -> Result<u8, Error> {
+  let first_char = s.curr_byte()?;
+
+  match (*prev_cmd, first_char) {
+    (None, b'M' | b'm') | (Some(_), _) => {}
+    (None, _) => {
+      let Ok(position) = s.calc_char_pos_at(start);
+
+      return Err(Error::UnexpectedData(position));
+    }
+  }
+
+  Ok(first_char)
+}
+
+fn next_impl_large_arc(
+  s: &mut Stream<'_>,
+  checked_value: ArcFlag,
+) -> Result<(ArcSize, ArcSweep), Error> {
+  let large_arc = match checked_value {
+    ArcFlag::One => ArcSize::Large,
+    ArcFlag::Zero => ArcSize::Small,
+  };
+  let checked_value_2 = parse_flag(s)?;
+  let sweep = match checked_value_2 {
+    ArcFlag::One => ArcSweep::Positive,
+    ArcFlag::Zero => ArcSweep::Negative,
+  };
+  Ok((large_arc, sweep))
+}
+
 #[inline]
 fn is_cmd(c: u8) -> Result<crate::IsCmdAnswer, console_core_never::Never> {
   Ok(match c {
@@ -381,18 +390,11 @@ fn command_mode(c: u8) -> Result<CoordinateMode, console_core_never::Never> {
 
 #[inline]
 fn to_relative(c: u8) -> core::result::Result<u8, console_core_never::Never> {
-  Ok(match c {
-    b'M' => b'm',
-    b'Z' => b'z',
-    b'L' => b'l',
-    b'H' => b'h',
-    b'V' => b'v',
-    b'C' => b'c',
-    b'S' => b's',
-    b'Q' => b'q',
-    b'T' => b't',
-    b'A' => b'a',
-    _ => c,
+  let Ok(mode) = command_mode(c);
+
+  Ok(match mode {
+    CoordinateMode::Absolute => c.to_ascii_lowercase(),
+    CoordinateMode::Relative => c,
   })
 }
 
@@ -439,43 +441,22 @@ fn parse_flag(s: &mut Stream<'_>) -> Result<ArcFlag, Error> {
 mod tests {
     use super::*;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $( $seg:expr ),*) => (
-            #[test]
-            fn $name() {
-                let mut s = PathParser::from($text);
-                $(
-                    assert_eq!(s.next(), Some(Ok($seg)));
-                )*
-
-                assert!(!matches!(s.next(), Some(Ok(_))));
-            }
-        )
-    }
-
-    test!(null, "", );
-    test!(not_a_path, "q", );
-    test!(not_a_move_to, "L 20 30", );
-    test!(stop_on_err_1, "M 10 20 L 30 40 L 50",
+    parse_case!(null, PathParser; "", );
+    parse_case!(not_a_path, PathParser; "q", );
+    parse_case!(not_a_move_to, PathParser; "L 20 30", );
+    parse_case!(stop_on_err_1, PathParser; "M 10 20 L 30 40 L 50",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 }
     );
 
-    test!(move_to_1, "M 10 20", PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 });
-    test!(move_to_2, "m 10 20", PathSegment::MoveTo { abs: CoordinateMode::Relative, x: 10.0, y: 20.0 });
-    test!(move_to_3, "M 10 20 30 40 50 60",
+    parse_case!(move_to_1, PathParser; "M 10 20", PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 });
+    parse_case!(move_to_2, PathParser; "m 10 20", PathSegment::MoveTo { abs: CoordinateMode::Relative, x: 10.0, y: 20.0 });
+    parse_case!(move_to_3, PathParser; "M 10 20 30 40 50 60",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 50.0, y: 60.0 }
     );
-    test!(move_to_4, "M 10 20 30 40 50 60 M 70 80 90 100 110 120",
+    parse_case!(move_to_4, PathParser; "M 10 20 30 40 50 60 M 70 80 90 100 110 120",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 50.0, y: 60.0 },
@@ -484,7 +465,7 @@ mod tests {
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 110.0, y: 120.0 }
     );
 
-    test!(arc_to_1, "M 10 20 A 5 5 30 1 1 20 20",
+    parse_case!(arc_to_1, PathParser; "M 10 20 A 5 5 30 1 1 20 20",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::EllipticalArc {
             abs: CoordinateMode::Absolute,
@@ -495,7 +476,7 @@ mod tests {
         }
     );
 
-    test!(arc_to_2, "M 10 20 a 5 5 30 0 0 20 20",
+    parse_case!(arc_to_2, PathParser; "M 10 20 a 5 5 30 0 0 20 20",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::EllipticalArc {
             abs: CoordinateMode::Relative,
@@ -506,7 +487,7 @@ mod tests {
         }
     );
 
-    test!(arc_to_10, "M10-20A5.5.3-4 010-.1",
+    parse_case!(arc_to_10, PathParser; "M10-20A5.5.3-4 010-.1",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: -20.0 },
         PathSegment::EllipticalArc {
             abs: CoordinateMode::Absolute,
@@ -517,7 +498,7 @@ mod tests {
         }
     );
 
-    test!(separator_1, "M 10 20 L 5 15 C 10 20 30 40 50 60",
+    parse_case!(separator_1, PathParser; "M 10 20 L 5 15 C 10 20 30 40 50 60",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 5.0, y: 15.0 },
         PathSegment::CurveTo {
@@ -528,7 +509,7 @@ mod tests {
         }
     );
 
-    test!(separator_2, "M 10, 20 L 5, 15 C 10, 20 30, 40 50, 60",
+    parse_case!(separator_2, PathParser; "M 10, 20 L 5, 15 C 10, 20 30, 40 50, 60",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 5.0, y: 15.0 },
         PathSegment::CurveTo {
@@ -539,7 +520,7 @@ mod tests {
         }
     );
 
-    test!(separator_3, "M 10,20 L 5,15 C 10,20 30,40 50,60",
+    parse_case!(separator_3, PathParser; "M 10,20 L 5,15 C 10,20 30,40 50,60",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 5.0, y: 15.0 },
         PathSegment::CurveTo {
@@ -550,7 +531,7 @@ mod tests {
         }
     );
 
-    test!(separator_4, "M10, 20 L5, 15 C10, 20 30 40 50 60",
+    parse_case!(separator_4, PathParser; "M10, 20 L5, 15 C10, 20 30 40 50 60",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 5.0, y: 15.0 },
         PathSegment::CurveTo {
@@ -561,7 +542,7 @@ mod tests {
         }
     );
 
-    test!(separator_5, "M10 20V30H40V50H60Z",
+    parse_case!(separator_5, PathParser; "M10 20V30H40V50H60Z",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::VerticalLineTo { abs: CoordinateMode::Absolute, y: 30.0 },
         PathSegment::HorizontalLineTo { abs: CoordinateMode::Absolute, x: 40.0 },
@@ -570,7 +551,7 @@ mod tests {
         PathSegment::ClosePath { abs: CoordinateMode::Absolute }
     );
 
-    test!(all_segments_1, "M 10 20 L 30 40 H 50 V 60 C 70 80 90 100 110 120 S 130 140 150 160
+    parse_case!(all_segments_1, PathParser; "M 10 20 L 30 40 H 50 V 60 C 70 80 90 100 110 120 S 130 140 150 160
         Q 170 180 190 200 T 210 220 A 50 50 30 1 1 230 240 Z",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 },
@@ -603,7 +584,7 @@ mod tests {
         PathSegment::ClosePath { abs: CoordinateMode::Absolute }
     );
 
-    test!(all_segments_2, "m 10 20 l 30 40 h 50 v 60 c 70 80 90 100 110 120 s 130 140 150 160
+    parse_case!(all_segments_2, PathParser; "m 10 20 l 30 40 h 50 v 60 c 70 80 90 100 110 120 s 130 140 150 160
         q 170 180 190 200 t 210 220 a 50 50 30 1 1 230 240 z",
         PathSegment::MoveTo { abs: CoordinateMode::Relative, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Relative, x: 30.0, y: 40.0 },
@@ -636,7 +617,7 @@ mod tests {
         PathSegment::ClosePath { abs: CoordinateMode::Relative }
     );
 
-    test!(close_path_1, "M10 20 L 30 40 ZM 100 200 L 300 400",
+    parse_case!(close_path_1, PathParser; "M10 20 L 30 40 ZM 100 200 L 300 400",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 },
         PathSegment::ClosePath { abs: CoordinateMode::Absolute },
@@ -644,7 +625,7 @@ mod tests {
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 300.0, y: 400.0 }
     );
 
-    test!(close_path_2, "M10 20 L 30 40 zM 100 200 L 300 400",
+    parse_case!(close_path_2, PathParser; "M10 20 L 30 40 zM 100 200 L 300 400",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 },
         PathSegment::ClosePath { abs: CoordinateMode::Relative },
@@ -652,7 +633,7 @@ mod tests {
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 300.0, y: 400.0 }
     );
 
-    test!(close_path_3, "M10 20 L 30 40 Z Z Z",
+    parse_case!(close_path_3, PathParser; "M10 20 L 30 40 Z Z Z",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 10.0, y: 20.0 },
         PathSegment::LineTo { abs: CoordinateMode::Absolute, x: 30.0, y: 40.0 },
         PathSegment::ClosePath { abs: CoordinateMode::Absolute },
@@ -660,14 +641,14 @@ mod tests {
         PathSegment::ClosePath { abs: CoordinateMode::Absolute }
     );
 
-    test!(invalid_1, "M\t.", );
+    parse_case!(invalid_1, PathParser; "M\t.", );
 
-    test!(invalid_2, "M 0 0 Z 2",
+    parse_case!(invalid_2, PathParser; "M 0 0 Z 2",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 0.0, y: 0.0 },
         PathSegment::ClosePath { abs: CoordinateMode::Absolute }
     );
 
-    test!(invalid_3, "M 0 0 Z H 10",
+    parse_case!(invalid_3, PathParser; "M 0 0 Z H 10",
         PathSegment::MoveTo { abs: CoordinateMode::Absolute, x: 0.0, y: 0.0 },
         PathSegment::ClosePath { abs: CoordinateMode::Absolute },
         PathSegment::HorizontalLineTo { abs: CoordinateMode::Absolute, x: 10.0 }
@@ -1170,28 +1151,7 @@ mod simple_tests {
     use super::*;
     use console_core_never::Never;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $( $seg:expr ),*) => (
-            #[test]
-            fn $name() {
-                let mut s = SimplifyingPathParser::from($text);
-                $(
-                    assert_eq!(s.next(), Some(Ok($seg)));
-                )*
-
-                assert!(!matches!(s.next(), Some(Ok(_))));
-            }
-        )
-    }
-
-    test!(ignore_duplicated_close_paths, "M 10 20 L 30 40 Z Z Z Z",
+    parse_case!(ignore_duplicated_close_paths, SimplifyingPathParser; "M 10 20 L 30 40 Z Z Z Z",
         SimplePathSegment::MoveTo { x: 10.0, y: 20.0 },
         SimplePathSegment::LineTo { x: 30.0, y: 40.0 },
         SimplePathSegment::ClosePath
@@ -1212,24 +1172,24 @@ mod simple_tests {
         ]);
     }
 
-    test!(relative_move_to, "m 30 40 110 120 -20 -130",
+    parse_case!(relative_move_to, SimplifyingPathParser; "m 30 40 110 120 -20 -130",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::LineTo { x: 140.0, y: 160.0 },
         SimplePathSegment::LineTo { x: 120.0, y: 30.0 }
     );
 
-    test!(smooth_curve_to_after_move_to, "M 30 40 S 171 45 180 155",
+    parse_case!(smooth_curve_to_after_move_to, SimplifyingPathParser; "M 30 40 S 171 45 180 155",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::CurveTo { x1: 30.0, y1: 40.0, x2: 171.0, y2: 45.0, x: 180.0, y: 155.0 }
     );
 
-    test!(smooth_curve_to_after_curve_to, "M 30 40 C 16 137 171 45 100 90 S 171 45 180 155",
+    parse_case!(smooth_curve_to_after_curve_to, SimplifyingPathParser; "M 30 40 C 16 137 171 45 100 90 S 171 45 180 155",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::CurveTo { x1: 16.0, y1: 137.0, x2: 171.0, y2: 45.0, x: 100.0, y: 90.0 },
         SimplePathSegment::CurveTo { x1: 29.0, y1: 135.0, x2: 171.0, y2: 45.0, x: 180.0, y: 155.0 }
     );
 
-    test!(relative_smooth_curve_to_after_arc_to, "M 1 5 A 5 5 0 0 1 3 1 s 3 2 8 2",
+    parse_case!(relative_smooth_curve_to_after_arc_to, SimplifyingPathParser; "M 1 5 A 5 5 0 0 1 3 1 s 3 2 8 2",
         SimplePathSegment::MoveTo { x: 1.0, y: 5.0 },
         SimplePathSegment::CurveTo {
             x1: 1.0, y1: 3.4262134833347355,
@@ -1243,60 +1203,60 @@ mod simple_tests {
         }
     );
 
-    test!(smooth_quadratic_after_move_to, "M 30 40 T 180 155",
+    parse_case!(smooth_quadratic_after_move_to, SimplifyingPathParser; "M 30 40 T 180 155",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::Quadratic { x1: 30.0, y1: 40.0, x: 180.0, y: 155.0 }
     );
 
-    test!(smooth_quadratic_after_quadratic, "M 30 40 Q 171 45 100 90 T 160 180",
+    parse_case!(smooth_quadratic_after_quadratic, SimplifyingPathParser; "M 30 40 Q 171 45 100 90 T 160 180",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::Quadratic { x1: 171.0, y1: 45.0, x: 100.0, y: 90.0 },
         SimplePathSegment::Quadratic { x1: 29.0, y1: 135.0, x: 160.0, y: 180.0 }
     );
 
-    test!(relative_smooth_quadratic_after_quadratic, "M 30 40 Q 171 45 100 90 t 60 80",
+    parse_case!(relative_smooth_quadratic_after_quadratic, SimplifyingPathParser; "M 30 40 Q 171 45 100 90 t 60 80",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::Quadratic { x1: 171.0, y1: 45.0, x: 100.0, y: 90.0 },
         SimplePathSegment::Quadratic { x1: 29.0, y1: 135.0, x: 160.0, y: 170.0 }
     );
 
-    test!(relative_smooth_quadratic_after_relative_quadratic, "M 30 40 q 171 45 50 40 t 60 80",
+    parse_case!(relative_smooth_quadratic_after_relative_quadratic, SimplifyingPathParser; "M 30 40 q 171 45 50 40 t 60 80",
         SimplePathSegment::MoveTo { x: 30.0, y: 40.0 },
         SimplePathSegment::Quadratic { x1: 201.0, y1: 85.0, x: 80.0, y: 80.0 },
         SimplePathSegment::Quadratic { x1: -41.0, y1: 75.0, x: 140.0, y: 160.0 }
     );
 
-    test!(smooth_quadratic_after_smooth_quadratic, "M 30 30 T 40 140 T 170 30",
+    parse_case!(smooth_quadratic_after_smooth_quadratic, SimplifyingPathParser; "M 30 30 T 40 140 T 170 30",
         SimplePathSegment::MoveTo { x: 30.0, y: 30.0 },
         SimplePathSegment::Quadratic { x1: 30.0, y1: 30.0, x: 40.0, y: 140.0 },
         SimplePathSegment::Quadratic { x1: 50.0, y1: 250.0, x: 170.0, y: 30.0 }
     );
 
-    test!(smooth_quadratic_after_relative_smooth_quadratic, "M 30 30 T 40 140 t 100 -30",
+    parse_case!(smooth_quadratic_after_relative_smooth_quadratic, SimplifyingPathParser; "M 30 30 T 40 140 t 100 -30",
         SimplePathSegment::MoveTo { x: 30.0, y: 30.0 },
         SimplePathSegment::Quadratic { x1: 30.0, y1: 30.0, x: 40.0, y: 140.0 },
         SimplePathSegment::Quadratic { x1: 50.0, y1: 250.0, x: 140.0, y: 110.0 }
     );
 
-    test!(smooth_quadratic_after_relative_quadratic, "M 30 30 T 40 140 q 30 100 120 -30",
+    parse_case!(smooth_quadratic_after_relative_quadratic, SimplifyingPathParser; "M 30 30 T 40 140 q 30 100 120 -30",
         SimplePathSegment::MoveTo { x: 30.0, y: 30.0 },
         SimplePathSegment::Quadratic { x1: 30.0, y1: 30.0, x: 40.0, y: 140.0 },
         SimplePathSegment::Quadratic { x1: 70.0, y1: 240.0, x: 160.0, y: 110.0 }
     );
 
-    test!(smooth_quadratic_after_relative_smooth_curve_to, "M 30 30 T 40 170 s 90 -20 90 -90",
+    parse_case!(smooth_quadratic_after_relative_smooth_curve_to, SimplifyingPathParser; "M 30 30 T 40 170 s 90 -20 90 -90",
         SimplePathSegment::MoveTo { x: 30.0, y: 30.0 },
         SimplePathSegment::Quadratic { x1: 30.0, y1: 30.0, x: 40.0, y: 170.0 },
         SimplePathSegment::CurveTo { x1: 40.0, y1: 170.0, x2: 130.0, y2: 150.0, x: 130.0, y: 80.0 }
     );
 
-    test!(quadratic_after_smooth_quadratic, "M 30 30 T 40 140 Q 80 180 170 30",
+    parse_case!(quadratic_after_smooth_quadratic, SimplifyingPathParser; "M 30 30 T 40 140 Q 80 180 170 30",
         SimplePathSegment::MoveTo { x: 30.0, y: 30.0 },
         SimplePathSegment::Quadratic { x1: 30.0, y1: 30.0, x: 40.0, y: 140.0 },
         SimplePathSegment::Quadratic { x1: 80.0, y1: 180.0, x: 170.0, y: 30.0 }
     );
 
-    test!(relative_smooth_quadratic_to_after_arc_to, "M 1 5 A 5 5 0 0 1 3 1 t 8 2",
+    parse_case!(relative_smooth_quadratic_to_after_arc_to, SimplifyingPathParser; "M 1 5 A 5 5 0 0 1 3 1 t 8 2",
         SimplePathSegment::MoveTo { x: 1.0, y: 5.0 },
         SimplePathSegment::CurveTo {
             x1: 1.0, y1: 3.4262134833347355,
@@ -1309,7 +1269,7 @@ mod simple_tests {
         }
     );
 
-    test!(implicit_move_to_after_close_path, "M 10 20 L 30 40 Z L 50 60",
+    parse_case!(implicit_move_to_after_close_path, SimplifyingPathParser; "M 10 20 L 30 40 Z L 50 60",
         SimplePathSegment::MoveTo { x: 10.0, y: 20.0 },
         SimplePathSegment::LineTo { x: 30.0, y: 40.0 },
         SimplePathSegment::ClosePath,

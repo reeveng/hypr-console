@@ -10,8 +10,8 @@
 //! The CLI supplies observations and carries out effects. A check must answer
 //! before the machine asks for the next one, and its reply names the check.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
@@ -146,49 +146,65 @@ fn decide(state: State, event: Event<ReadyEvent>) -> Turn {
     (_, Event::Stopping) => stop(Exit::Failure(
       "ready stopped before it finished".to_string(),
     )),
-    (_, Event::Custom(ReadyEvent::Failed(fault))) => stop(Exit::Failure(fault)),
-    (State::Inspecting, Event::Custom(ReadyEvent::Inspected { before, last_pass })) => {
+    (current, Event::Custom(reply)) => advance(current, reply),
+    (unchanged, _) => Transition::without_effects(unchanged),
+  }
+}
+
+fn advance(state: State, reply: ReadyEvent) -> Turn {
+  match (state, reply) {
+    (_, ReadyEvent::Failed(fault)) => stop(Exit::Failure(fault)),
+    (State::Inspecting, ReadyEvent::Inspected { before, last_pass }) => {
       inspected(before, last_pass.as_deref())
     }
-    (State::FindingScope(before), Event::Custom(ReadyEvent::ScopeFound(scope))) => {
-      let Ok(flags) = scope.flags();
-      let Ok(checks) = steps(&scope);
-      let notice = Effect::Print(format!(
-        "clippy and the rules are asked of: {}",
-        flags.join(" ")
-      ));
-      let Ok(mut turn) = next_check(Completion::Recheck(before), VecDeque::from(checks));
+    (State::FindingScope(before), ReadyEvent::ScopeFound(scope)) => begin_checks(before, &scope),
+    (current, observed) => check_progress(current, observed),
+  }
+}
 
-      turn.effects.insert(0, notice);
+fn check_progress(state: State, reply: ReadyEvent) -> Turn {
+  match (state, reply) {
+    (current, ReadyEvent::Checked { step, result }) => checked(current, step, result),
+    (State::Rechecking(before), ReadyEvent::TreeRechecked(after)) => reviewed(before, after),
+    (State::Recording, ReadyEvent::PassRecorded) => stop(Exit::Success),
+    (unchanged, _) => Transition::without_effects(unchanged),
+  }
+}
 
-      Ok(turn)
-    }
-    (
-      State::Checking {
+fn begin_checks(before: Before, scope: &Scope) -> Turn {
+  let Ok(flags) = scope.flags();
+  let Ok(checks) = steps(scope);
+  let notice = Effect::Print(format!(
+    "clippy and the rules are asked of: {}",
+    flags.join(" ")
+  ));
+  let Ok(mut turn) = next_check(Completion::Recheck(before), VecDeque::from(checks));
+
+  turn.effects.insert(0, notice);
+
+  Ok(turn)
+}
+
+fn checked(state: State, step: Step, result: Result<(), String>) -> Turn {
+  match state {
+    State::Checking {
+      completion,
+      pending,
+      remaining,
+    } => match (Equality::from(step == pending), result) {
+      (Equality::Equal, Ok(())) => next_check(completion, remaining),
+      (Equality::Equal, Err(fault)) => stop(Exit::Failure(fault)),
+      (Equality::Unequal, _) => Transition::without_effects(State::Checking {
         completion,
         pending,
         remaining,
-      },
-      Event::Custom(ReadyEvent::Checked { step, result }),
-    ) => {
-      match (
-        ::core::primitive::bool::then_some(step == pending, ()),
-        result,
-      ) {
-        (Some(()), Ok(())) => next_check(completion, remaining),
-        (Some(()), Err(fault)) => stop(Exit::Failure(fault)),
-        (None, _) => Transition::without_effects(State::Checking {
-          completion,
-          pending,
-          remaining,
-        }),
-      }
-    }
-    (State::Rechecking(before), Event::Custom(ReadyEvent::TreeRechecked(after))) => {
-      reviewed(before, after)
-    }
-    (State::Recording, Event::Custom(ReadyEvent::PassRecorded)) => stop(Exit::Success),
-    (unchanged, _) => Transition::without_effects(unchanged),
+      }),
+    },
+    unchanged @ (State::Inspecting
+    | State::FindingScope(_)
+    | State::Rechecking(_)
+    | State::Recording
+    | State::Finished) => Transition::without_effects(unchanged),
   }
 }
 

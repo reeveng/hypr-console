@@ -1,10 +1,10 @@
 //! Pair the two asynchronously arriving halves of a rootless X11 window.
 //! Only the Wayland connection inherited by our X server can see this global.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::protocol::{HandleRequest, RequestContext};
 use console_compositor_core::window::{Identity, ManagedWindow};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_operating_system::wayland::protocols::xwayland::shell::v1::server::{
   xwayland_shell_v1::{self, XwaylandShellV1},
   xwayland_surface_v1::{self, XwaylandSurfaceV1},
@@ -209,6 +209,15 @@ impl Desktop {
     self.windows.push(window);
     let _added = self.workspace_request(workspaces::Request::Add { window: id, mode });
 
+    self.associate_x11_request_repaint(floating, id, mapped)
+  }
+
+  fn associate_x11_request_repaint(
+    &mut self,
+    floating: Option<Rectangle<i32>>,
+    id: u64,
+    mapped: Presence,
+  ) -> Result<Option<u64>, Never> {
     match floating {
       Some(area) => {
         let _placed = self.act(DesktopAction::PlaceFloating {
@@ -226,7 +235,7 @@ impl Desktop {
       Presence::Absent => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
     Ok(Some(id))
   }
 
@@ -254,6 +263,13 @@ impl Desktop {
       Some(found) => found,
       None => return Ok(None),
     };
+    Self::x11_state_with_window(xid, window)
+  }
+
+  fn x11_state_with_window(
+    xid: u32,
+    window: &mut Window,
+  ) -> Result<Option<(WindowState, Option<Close>)>, Never> {
     Ok(match &mut window.protocol {
       window::Protocol::X11 {
         xid: current,
@@ -270,7 +286,10 @@ impl Desktop {
     let removed = self
       .windows
       .extract_if(.., |window| {
-        window.managed.id == id && matches!(window.protocol, window::Protocol::X11 { .. })
+        matches!(
+          (window.managed.id == id, &window.protocol),
+          (true, window::Protocol::X11 { .. })
+        )
       })
       .next();
 
@@ -281,7 +300,7 @@ impl Desktop {
         let Ok(()) = self.clipboard.drag_surface_unmapped(&surface);
         let Ok(()) = self.end_window_mapping(id);
         let _removed = self.workspace_request(workspaces::Request::Remove { window: id });
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
       None => {}
     }

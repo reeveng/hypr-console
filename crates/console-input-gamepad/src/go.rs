@@ -171,6 +171,10 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
       Names::AButton => {}
     }
 
+    self.button_spoken(spoken, value)
+  }
+
+  fn button_spoken(&mut self, spoken: &str, value: i32) -> Result<(), GamepadError> {
     let name = vocabulary::button_name(spoken)?;
 
     let Ok(profile) = self.profile();
@@ -178,10 +182,19 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
     let aimed = profile.targets_of(spoken)?;
     let targets: Vec<Target> = aimed.into_iter().cloned().collect();
 
+    self.button_with_targets(value, name, &targets)
+  }
+
+  fn button_with_targets(
+    &mut self,
+    value: i32,
+    name: &str,
+    targets: &[Target],
+  ) -> Result<(), GamepadError> {
     match targets.len() {
       0 => self.passthrough(name, value),
       1.. => {
-        for target in &targets {
+        for target in targets {
           self.send(target, value)?;
         }
 
@@ -218,19 +231,38 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
     let Ok(has) = self.devices.has(role);
 
     match target.kind {
-      Kind::GamepadButton => match has {
-        Has::Yes => self.on_the_pad(&target.name, value),
-        Has::No => Ok(()),
-      },
-      Kind::Key | Kind::MouseButton => match has {
-        Has::No => Ok(()),
-        Has::Yes => {
-          let code = target.code()?;
-
-          self.emit_key(role, code, value)
-        }
-      },
+      Kind::GamepadButton => self.send_gamepad_button(target, value, has),
+      Kind::Key | Kind::MouseButton => self.send_role(target, value, role, has),
       Kind::MouseMotion | Kind::GamepadAxis | Kind::GamepadTrigger => Ok(()),
+    }
+  }
+
+  fn send_gamepad_button(
+    &mut self,
+    target: &Target,
+    value: i32,
+    has: Has,
+  ) -> Result<(), GamepadError> {
+    match has {
+      Has::Yes => self.on_the_pad(&target.name, value),
+      Has::No => Ok(()),
+    }
+  }
+
+  fn send_role(
+    &mut self,
+    target: &Target,
+    value: i32,
+    role: &str,
+    has: Has,
+  ) -> Result<(), GamepadError> {
+    match has {
+      Has::No => Ok(()),
+      Has::Yes => {
+        let code = target.code()?;
+
+        self.emit_key(role, code, value)
+      }
     }
   }
 
@@ -255,6 +287,14 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
 
     let Ok(code) = vocabulary::gamepad_code(name);
 
+    self.on_the_pad_with_code(value, code)
+  }
+
+  fn on_the_pad_with_code(
+    &mut self,
+    value: i32,
+    code: Option<KeyCode>,
+  ) -> Result<(), GamepadError> {
     match code {
       Some(code_2) => self.emit_key("pad", code_2, value),
       None => Ok(()),
@@ -378,10 +418,12 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
     steps: i32,
     DragSeconds(seconds): DragSeconds,
   ) -> Result<(), Never> {
-    self.touch_down(from)?;
+    let Ok(()) = self.touch_down(from);
 
     let part = |from_2: i32, to_2: i32, step: i32| {
-      let across = to_2.within_limits_subtract(from_2).within_limits_multiply(step);
+      let across = to_2
+        .within_limits_subtract(from_2)
+        .within_limits_multiply(step);
 
       let part = match across.checked_div(steps) {
         Some(part) => part,
@@ -392,10 +434,10 @@ impl<S: Sink, C: Clock> LegionGo<S, C> {
     };
 
     for step in 1..=steps {
-      self.touch_move(Point {
+      let Ok(()) = self.touch_move(Point {
         x: part(from.x, to.x, step),
         y: part(from.y, to.y, step),
-      })?;
+      });
 
       match seconds.partial_cmp(&0.0) {
         Some(std::cmp::Ordering::Greater) => {

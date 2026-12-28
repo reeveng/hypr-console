@@ -1,5 +1,3 @@
-use console_core_iteration::{Reject, RejectSome};
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::ModifierIndex;
 use crate::ModifierMask;
 use crate::by_variant::ByVariant;
@@ -61,7 +59,9 @@ use crate::xkb::resolved::SymbolsKeyGroup;
 use crate::xkb::resolved::SymbolsKeyWithKey;
 use crate::xkb::span::Despan;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::{Reject, RejectSome};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use hashbrown::DefaultHashBuilder;
@@ -193,20 +193,7 @@ impl Building<'_> {
   }
 
   fn key_type(&mut self, ty: &ResolvedKeyTypeWithName) -> Result<KeyType, Never> {
-    let mut mappings = Vec::with_capacity(ty.ty.map.len());
-
-    for (modifiers, level, preserved) in &ty.ty.map_preserve {
-      let kept = match preserved.despan() {
-        Some(kept) => kept,
-        None => ModifierMask::NONE,
-      };
-
-      mappings.push(KeyTypeMapping {
-        modifiers: *modifiers,
-        preserved: kept,
-        level: level.val,
-      });
-    }
+    let Ok(mut mappings) = Self::key_type_mappings(ty);
 
     mappings.sort_unstable_by_key(|k| (k.level, k.modifiers.0));
     let mut level_names = Vec::new();
@@ -236,20 +223,37 @@ impl Building<'_> {
     })
   }
 
+  fn key_type_mappings(ty: &ResolvedKeyTypeWithName) -> Result<Vec<KeyTypeMapping>, Never> {
+    let mut mappings = Vec::with_capacity(ty.ty.map.len());
+
+    for (modifiers, level, preserved) in &ty.ty.map_preserve {
+      let kept = match preserved.despan() {
+        Some(kept) => kept,
+        None => ModifierMask::NONE,
+      };
+
+      mappings.push(KeyTypeMapping {
+        modifiers: *modifiers,
+        preserved: kept,
+        level: level.val,
+      });
+    }
+
+    Ok(mappings)
+  }
+
   fn indicators(&mut self, resolved: &Resolved) -> Result<Vec<Indicator>, Never> {
     let mut indicators = Vec::new();
 
     for named in resolved.compat.indicator_maps.values() {
-      let Ok(found) = self.compat_indicator(named);
-
-      match found {
-        Some(made) => indicators.push(made),
-        None => {}
-      }
+      let Ok(()) = self.indicators_for_named(&mut indicators, named);
     }
 
     let missing = resolved.keycodes.indicators.iter().reject(|declared| {
-      resolved.compat.indicator_maps.contains_key(&declared.name.val)
+      resolved
+        .compat
+        .indicator_maps
+        .contains_key(&declared.name.val)
     });
 
     for declared in missing {
@@ -285,47 +289,35 @@ impl Building<'_> {
     Ok(indicators)
   }
 
+  fn indicators_for_named(
+    &mut self,
+    indicators: &mut Vec<Indicator>,
+    named: &IndicatorMapWithKey,
+  ) -> Result<(), Never> {
+    let Ok(found) = self.compat_indicator(named);
+
+    match found {
+      Some(made) => indicators.push(made),
+      None => {}
+    }
+
+    Ok(())
+  }
+
   fn compat_indicator(
     &mut self,
     named: &IndicatorMapWithKey,
   ) -> Result<Option<Indicator>, Never> {
     let map = &named.indicator_map;
 
-    let modifier_mask = match &map.modifiers {
-      Some(tree) => {
-        let Ok(mask) = tree.val.get_effective(self.mods);
-        mask
-      }
-      None => ModifierMask::NONE,
-    };
+    let Ok(modifier_mask) = self.compat_indicator_modifier_mask(map);
 
-    let group_mask = match map.groups.despan() {
-      Some(mask) => mask,
-      None => GroupMask(0),
-    };
+    let Ok((group_mask, asked_components)) = Self::compat_indicator_group_mask(map);
 
-    let asked_components = match map.which_modifier_state.despan() {
-      Some(components) => components,
-      None => ModComponentMask::NONE,
-    };
+    let Ok(mod_components) =
+      Self::compat_indicator_mod_components(modifier_mask, asked_components);
 
-    let mod_components = match modifier_mask.0 {
-      0 => ModComponentMask::NONE,
-      _ => match Equality::from(asked_components == ModComponentMask::NONE) {
-        Equality::Equal => ModComponentMask::EFFECTIVE,
-        Equality::Unequal => asked_components,
-      },
-    };
-
-    let group_component = match map.which_group_state.despan() {
-      Some(component) => component,
-      None => GroupComponent::Effective,
-    };
-
-    let controls = match map.controls.despan() {
-      Some(controls) => controls,
-      None => ControlMask::NONE,
-    };
+    let Ok((group_component, controls)) = Self::compat_indicator_group_component(map);
 
     Ok(match map.slot {
       Some(slot) => {
@@ -348,6 +340,62 @@ impl Building<'_> {
       }
       None => None,
     })
+  }
+
+  fn compat_indicator_modifier_mask(
+    &mut self,
+    map: &crate::xkb::resolved::IndicatorMap,
+  ) -> Result<ModifierMask, Never> {
+    Ok(match &map.modifiers {
+      Some(tree) => {
+        let Ok(mask) = tree.val.get_effective(self.mods);
+        mask
+      }
+      None => ModifierMask::NONE,
+    })
+  }
+
+  fn compat_indicator_group_mask(
+    map: &crate::xkb::resolved::IndicatorMap,
+  ) -> Result<(GroupMask, ModComponentMask), Never> {
+    let group_mask = match map.groups.despan() {
+      Some(mask) => mask,
+      None => GroupMask(0),
+    };
+
+    let asked_components = match map.which_modifier_state.despan() {
+      Some(components) => components,
+      None => ModComponentMask::NONE,
+    };
+    Ok((group_mask, asked_components))
+  }
+
+  fn compat_indicator_mod_components(
+    modifier_mask: ModifierMask,
+    asked_components: ModComponentMask,
+  ) -> Result<ModComponentMask, Never> {
+    Ok(match modifier_mask.0 {
+      0 => ModComponentMask::NONE,
+      _ => match Equality::from(asked_components == ModComponentMask::NONE) {
+        Equality::Equal => ModComponentMask::EFFECTIVE,
+        Equality::Unequal => asked_components,
+      },
+    })
+  }
+
+  fn compat_indicator_group_component(
+    map: &crate::xkb::resolved::IndicatorMap,
+  ) -> Result<(GroupComponent, ControlMask), Never> {
+    let group_component = match map.which_group_state.despan() {
+      Some(component) => component,
+      None => GroupComponent::Effective,
+    };
+
+    let controls = match map.controls.despan() {
+      Some(controls) => controls,
+      None => ControlMask::NONE,
+    };
+    Ok((group_component, controls))
   }
 
   fn mod_maps(
@@ -382,15 +430,7 @@ impl Building<'_> {
       None => return Ok(None),
     };
 
-    let target = match entry.key.val {
-      ModMapField::Keysym(sym, Some(keycode)) => Some((keycode, Some(sym))),
-      ModMapField::Keysym(_, None) => None,
-      ModMapField::Keycode(keycode) => Some((keycode, None)),
-    };
-
-    let named = target
-      .reject(|(code, _)| !resolved.symbols.keys.contains_key(code))
-      .and_then(|(code, symbol)| resolved.keycodes.keycode_to_name.get(&code).map(|name| (*name, symbol)));
+    let Ok(named) = Self::mod_map_named(resolved, entry);
 
     Ok(match named {
       Some((name, key_sym)) => {
@@ -399,6 +439,29 @@ impl Building<'_> {
       }
       None => None,
     })
+  }
+
+  fn mod_map_named(
+    resolved: &Resolved,
+    entry: &ModMapEntryWithKey,
+  ) -> Result<Option<(Interned, Option<console_input_key_symbols::Keysym>)>, Never> {
+    let target = match entry.key.val {
+      ModMapField::Keysym(sym, Some(keycode)) => Some((keycode, Some(sym))),
+      ModMapField::Keysym(_, None) => None,
+      ModMapField::Keycode(keycode) => Some((keycode, None)),
+    };
+
+    Ok(
+      target
+        .reject(|(code, _)| !resolved.symbols.keys.contains_key(code))
+        .and_then(|(code, symbol)| {
+          resolved
+            .keycodes
+            .keycode_to_name
+            .get(&code)
+            .map(|name| (*name, symbol))
+        }),
+    )
   }
 
   fn group_names(&mut self, resolved: &Resolved) -> Result<Vec<(GroupIdx, String)>, Never> {
@@ -490,13 +553,7 @@ impl Building<'_> {
     modmap: ModifierMask,
     group: &SymbolsKeyGroup,
   ) -> Result<Option<KeyGroup>, Never> {
-    let found = match &group.key_type {
-      Some(key_type) => {
-        let Ok(found) = known.named(key_type);
-        found
-      }
-      None => None,
-    };
+    let Ok(found) = Self::group_key_type(known, group);
 
     Ok(match found {
       Some(key_type) => {
@@ -510,6 +567,19 @@ impl Building<'_> {
             Some(KeyGroup { key_type, levels })
           }
         }
+      }
+      None => None,
+    })
+  }
+
+  fn group_key_type(
+    known: &KnownTypes,
+    group: &SymbolsKeyGroup,
+  ) -> Result<Option<TypeId>, Never> {
+    Ok(match &group.key_type {
+      Some(key_type) => {
+        let Ok(found) = known.named(key_type);
+        found
       }
       None => None,
     })
@@ -539,7 +609,7 @@ impl Building<'_> {
     }
 
     let Ok(()) = without_trailing(&mut levels, |level| {
-      level.symbols.is_empty() && level.actions.is_empty()
+      matches!((level.symbols.len(), level.actions.len()), (0, 0))
     });
     Ok(levels)
   }
@@ -681,7 +751,10 @@ fn pack_types(
   let mut remapped = HashMap::new();
   let mut kept = Vec::new();
 
-  for (previous, ty) in ordered.into_iter().reject(|(previous, _)| !used.contains(previous)) {
+  for (previous, ty) in ordered
+    .into_iter()
+    .reject(|(previous, _)| !used.contains(previous))
+  {
     let Ok(position) = fitted::<_, u32>(kept.len());
     remapped.insert(previous, TypeId(position));
     kept.push(ty);
@@ -1136,6 +1209,14 @@ impl Present {
       None => NONE,
     };
 
+    Self::for_type_with_level_three(extra, num_lock, level_three)
+  }
+
+  fn for_type_with_level_three(
+    extra: Extra,
+    num_lock: ModifierMask,
+    level_three: ModifierMask,
+  ) -> Result<ModifierMask, Never> {
     Ok(match extra {
       Extra::Neither => NONE,
       Extra::NumLock => num_lock,
@@ -1149,10 +1230,9 @@ impl Present {
       Extra::Neither => Some(NONE),
       Extra::NumLock => self.num_lock,
       Extra::LevelThree => self.level_three,
-      Extra::Both => match self.num_lock {
-        Some(num_lock) => self.level_three.map(|level_three| num_lock | level_three),
-        None => None,
-      },
+      Extra::Both => self
+        .num_lock
+        .and_then(|num_lock| self.level_three.map(|level_three| num_lock | level_three)),
     })
   }
 }
@@ -1202,16 +1282,7 @@ fn built_in_type(kind: BuiltInKeytype, present: &Present) -> Result<KeyType, Nev
   }
 
   mappings.sort_unstable_by_key(|k| (k.level, k.modifiers.0));
-  let mut level_names = Vec::with_capacity(table.names.len());
-
-  for (number, name) in table.names {
-    let Ok(numbered) = Level::new(*number);
-
-    match numbered {
-      Some(level) => level_names.push((level, name.to_string())),
-      None => {}
-    }
-  }
+  let Ok(mut level_names) = built_in_type_level_names(table);
 
   level_names.sort_unstable_by_key(|l| l.0);
   let Ok(name) = kind.name();
@@ -1223,6 +1294,21 @@ fn built_in_type(kind: BuiltInKeytype, present: &Present) -> Result<KeyType, Nev
     mappings,
     level_names,
   })
+}
+
+fn built_in_type_level_names(table: &BuiltIn) -> Result<Vec<(Level, String)>, Never> {
+  let mut level_names = Vec::with_capacity(table.names.len());
+
+  for (number, name) in table.names {
+    let Ok(numbered) = Level::new(*number);
+
+    match numbered {
+      Some(level) => level_names.push((level, name.to_string())),
+      None => {}
+    }
+  }
+
+  Ok(level_names)
 }
 
 struct Referred {
@@ -1305,33 +1391,34 @@ impl Query<'_> {
     let Ok(spelled) = kind.name();
     let Ok(interned) = self.interner.get_existing(spelled.as_bytes());
 
-    let found = match interned {
-      Some(name) => self.by_name.get(&name),
-      None => None,
-    };
+    let Ok(found) = self.choose_interned(interned);
 
-    let named = match interned {
-      Some(name) => self.referred.named.contains(&name),
-      None => false,
-    };
+    let named = interned.is_some_and(|name| self.referred.named.contains(&name));
 
     let Ok(marked) = self.referred.built_in.get(kind);
     let referred = matches!(marked, Some(true));
 
     let held = match found {
       Some(existing) => Acquired::Found(*existing),
-      None => match BuiltInUse::from(referred || named) {
-        BuiltInUse::Referenced => {
+      None => match (BuiltInUse::from(referred), BuiltInUse::from(named)) {
+        (BuiltInUse::Referenced, _) | (_, BuiltInUse::Referenced) => {
           let Ok(made) = built_in_type(kind, &self.present);
           Acquired::Made(made)
         }
-        BuiltInUse::Unused => Acquired::Absent,
+        (BuiltInUse::Unused, BuiltInUse::Unused) => Acquired::Absent,
       },
     };
 
     Ok(Chosen {
       name: interned,
       held,
+    })
+  }
+
+  fn choose_interned(&self, interned: Option<Interned>) -> Result<Option<&TypeId>, Never> {
+    Ok(match interned {
+      Some(name) => self.by_name.get(&name),
+      None => None,
     })
   }
 }

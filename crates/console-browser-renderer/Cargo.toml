@@ -13,7 +13,7 @@ console-core-never.workspace = true
 console-core-percent-decoding.workspace = true
 console-core-state-machine.workspace = true
 console-core-web-engine.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 console-operating-system-descriptors = { workspace = true, features = ["packets"] }
 
 [dev-dependencies]

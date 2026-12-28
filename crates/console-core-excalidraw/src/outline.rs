@@ -170,8 +170,12 @@ impl Path {
 
   pub(crate) fn translate(&mut self, [from, to]: [Point<i32>; 2]) -> Result<(), Never> {
     for point in &mut self.points {
-      point.x = point.x.within_limits_add(to.x.within_limits_subtract(from.x));
-      point.y = point.y.within_limits_add(to.y.within_limits_subtract(from.y));
+      point.x = point
+        .x
+        .within_limits_add(to.x.within_limits_subtract(from.x));
+      point.y = point
+        .y
+        .within_limits_add(to.y.within_limits_subtract(from.y));
     }
 
     Ok(())
@@ -182,19 +186,7 @@ pub(crate) fn outline(
   kind: Kind,
   [first, last]: [Point<i32>; 2],
 ) -> Result<Vec<Point<i32>>, Never> {
-  let (a, b) = match kind {
-    Kind::Ellipse | Kind::Rectangle | Kind::Frame | Kind::Image | Kind::Text | Kind::Diamond => (
-      Point {
-        x: first.x.min(last.x),
-        y: first.y.min(last.y),
-      },
-      Point {
-        x: first.x.max(last.x),
-        y: first.y.max(last.y),
-      },
-    ),
-    Kind::Freedraw | Kind::Line | Kind::Arrow => (first, last),
-  };
+  let Ok((a, b)) = outline_kind(kind, first, last);
 
   match kind {
     Kind::Freedraw => Ok(vec![a]),
@@ -223,21 +215,43 @@ pub(crate) fn outline(
       Point { x: a.x, y: b.y },
       a,
     ]),
-    Kind::Ellipse => {
-      let rx = (f64::from(b.x) - f64::from(a.x)) * 0.5;
-      let ry = (f64::from(b.y) - f64::from(a.y)) * 0.5;
-      let mut points = Vec::with_capacity(65);
-
-      for step in 0..=64 {
-        let angle = f64::from(step) * std::f64::consts::TAU / 64.0;
-        let Ok(at) = rounded(Point {
-          x: f64::from(a.x) + rx * (1.0 + angle.cos()),
-          y: f64::from(a.y) + ry * (1.0 + angle.sin()),
-        });
-        points.push(at);
-      }
-
-      Ok(points)
-    }
+    Kind::Ellipse => outline_for_ellipse(a, b),
   }
+}
+
+fn outline_for_ellipse(a: Point<i32>, b: Point<i32>) -> Result<Vec<Point<i32>>, Never> {
+  let rx = (f64::from(b.x) - f64::from(a.x)) * 0.5;
+  let ry = (f64::from(b.y) - f64::from(a.y)) * 0.5;
+  let mut points = Vec::with_capacity(65);
+
+  for step in 0..=64 {
+    let angle = f64::from(step) * std::f64::consts::TAU / 64.0;
+    let Ok(at) = rounded(Point {
+      x: f64::from(a.x) + rx * (1.0 + angle.cos()),
+      y: f64::from(a.y) + ry * (1.0 + angle.sin()),
+    });
+    points.push(at);
+  }
+
+  Ok(points)
+}
+
+fn outline_kind(
+  kind: Kind,
+  first: Point<i32>,
+  last: Point<i32>,
+) -> Result<(Point<i32>, Point<i32>), Never> {
+  Ok(match kind {
+    Kind::Ellipse | Kind::Rectangle | Kind::Frame | Kind::Image | Kind::Text | Kind::Diamond => (
+      Point {
+        x: first.x.min(last.x),
+        y: first.y.min(last.y),
+      },
+      Point {
+        x: first.x.max(last.x),
+        y: first.y.max(last.y),
+      },
+    ),
+    Kind::Freedraw | Kind::Line | Kind::Arrow => (first, last),
+  })
 }

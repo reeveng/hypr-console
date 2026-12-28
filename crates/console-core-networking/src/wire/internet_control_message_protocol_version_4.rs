@@ -492,31 +492,10 @@ impl<'a> InternetControlMessageProtocolVersion4Representation<'a> {
   {
     packet.check_len()?;
 
-    {
-      let match_value = {
-        let Ok(rx) = checksum_caps
-          .internet_control_message_protocol_version_4
-          .rx();
-
-        crate::explicit_answers::Flag::from(
-          matches!(rx, crate::explicit_answers::ChecksumComputation::Computed)
-            && !matches!(
-              {
-                let Ok(explicit_value) = packet.verify_checksum();
-                explicit_value
-              },
-              crate::explicit_answers::ChecksumValidity::Valid
-            ),
-        )
-      };
-
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
-          return Err(Error);
-        }
-        crate::explicit_answers::Flag::Clear => {}
-      }
-    }
+    super::check_received_checksum(
+      checksum_caps.internet_control_message_protocol_version_4,
+      || packet.verify_checksum(),
+    )?;
 
     let Ok(msg_type) = packet.msg_type();
     let Ok(msg_code) = packet.msg_code();

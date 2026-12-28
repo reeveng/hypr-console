@@ -1,7 +1,7 @@
 //! Keep broker device grants tied to the session that opened them.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_iteration::reject::*;
 use console_operating_system_linux_input::{Device, device};
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -84,6 +84,10 @@ impl Session {
       [_, ..] => pending,
     };
 
+    self.activate_with_events(&events)
+  }
+
+  fn activate_with_events(&self, events: &Vec<SessionEvent>) -> io::Result<()> {
     match events.as_slice() {
       [.., SessionEvent::Enabled] => Ok(()),
       [.., SessionEvent::Disabled] => {
@@ -151,9 +155,7 @@ impl Session {
       let entry = candidate?;
       let name = entry.file_name();
       let number = name.as_encoded_bytes().strip_prefix(b"event");
-      let node = InputNode::from(
-        number.is_some_and(|suffix| !suffix.is_empty() && suffix.iter().all(u8::is_ascii_digit)),
-      );
+      let Ok(node) = Self::input_paths_for_candidate(number);
 
       match node {
         InputNode::EventDevice => paths.push(entry.path()),
@@ -163,6 +165,16 @@ impl Session {
 
     paths.sort_unstable();
     Ok(paths)
+  }
+
+  fn input_paths_for_candidate(
+    number: Option<&[u8]>,
+  ) -> core::result::Result<InputNode, console_core_never::Never> {
+    Ok(InputNode::from(
+      number
+        .reject(|suffix| suffix.is_empty())
+        .is_some_and(|suffix| suffix.iter().all(u8::is_ascii_digit)),
+    ))
   }
 
   pub fn open_input(&self, path: &Path) -> io::Result<(Device, DeviceLease)> {
@@ -250,13 +262,7 @@ mod tests {
   #[ignore = "requires LIBSEAT_BACKEND=noop"]
   fn dropping_a_lease_closes_the_transferred_descriptor() -> io::Result<()> {
     let session = Session::open()?;
-    session.activate()?;
-    let lease = session.lease(Path::new("/dev/null"))?;
-    let device = lease
-      .device
-      .as_ref()
-      .ok_or_else(|| io::Error::other("missing device"))?;
-    let path = console_operating_system_files::transactions::descriptor_path(&device.as_fd())?;
+    let (lease, path) = activate_and_lease(&session)?;
     let duplicate = lease.descriptor()?;
     let device_path = LocalFiles::run(filesystem::read_link(&path))?;
     assert_eq!(device_path, Path::new("/dev/null"));
@@ -267,9 +273,22 @@ mod tests {
     );
     assert!(matches!(observed, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
     let duplicate_stat =
-      console_operating_system_files::transactions::descriptor_metadata(&duplicate)?;
+      console_operating_system_files_local::transactions::descriptor_metadata(&duplicate)?;
     assert_eq!(rustix::fs::major(duplicate_stat.st_rdev), 1);
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn activate_and_lease(session: &Session) -> io::Result<(DeviceLease, PathBuf)> {
+    session.activate()?;
+    let lease = session.lease(Path::new("/dev/null"))?;
+    let device = lease
+      .device
+      .as_ref()
+      .ok_or_else(|| io::Error::other("missing device"))?;
+    let path =
+      console_operating_system_files_local::transactions::descriptor_path(&device.as_fd())?;
+    Ok((lease, path))
   }
 }

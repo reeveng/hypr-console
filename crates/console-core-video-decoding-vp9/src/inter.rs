@@ -231,22 +231,7 @@ fn predict_unscaled(
 
   match (horizontal_phase, vertical_phase) {
     (0, 0) => {
-      for row in 0..shape.height {
-        let Ok(start) = source.row_start(row.wrapping_add(3));
-        let position = start.wrapping_add(3);
-        let Ok(samples) = span(source.samples, position..position.wrapping_add(shape.width));
-        let Ok(destination) = destination_row(
-          output,
-          RowPosition {
-            row,
-            width: shape.width,
-          },
-        );
-
-        for (out, sample) in destination.iter_mut().zip(samples) {
-          *out = *sample;
-        }
-      }
+      let Ok(()) = predict_unscaled_row(output, shape, &source);
     }
     (_, 0) => {
       for row in 0..shape.height {
@@ -301,6 +286,31 @@ fn predict_unscaled(
         );
         let Ok(()) = filter_row(simd, samples, shape.width, vertical, maximum, destination);
       }
+    }
+  }
+
+  Ok(())
+}
+
+fn predict_unscaled_row(
+  output: &mut [u16],
+  shape: Size<u64>,
+  source: &SourceWindow<'_>,
+) -> Result<(), Never> {
+  for row in 0..shape.height {
+    let Ok(start) = source.row_start(row.wrapping_add(3));
+    let position = start.wrapping_add(3);
+    let Ok(samples) = span(source.samples, position..position.wrapping_add(shape.width));
+    let Ok(destination) = destination_row(
+      output,
+      RowPosition {
+        row,
+        width: shape.width,
+      },
+    );
+
+    for (out, sample) in destination.iter_mut().zip(samples) {
+      *out = *sample;
     }
   }
 
@@ -378,10 +388,7 @@ fn filter_row_n<const WIDTH: usize>(
     (255, None) => filter_row_8_bit(source, step, coefficients, destination),
     (sample_maximum, capability) => {
       let Ok(clip) = wrapped(sample_maximum);
-      let backend = match capability {
-        Some(selected) => selected,
-        None => Simd::SCALAR,
-      };
+      let Ok(backend) = filter_row_n_for_capability(capability);
 
       match filter_8tap_u16_row::<7>(
         backend,
@@ -401,6 +408,14 @@ fn filter_row_n<const WIDTH: usize>(
       }
     }
   }
+}
+
+#[inline(always)]
+fn filter_row_n_for_capability(capability: Option<Simd>) -> Result<Simd, Never> {
+  Ok(match capability {
+    Some(selected) => selected,
+    None => Simd::SCALAR,
+  })
 }
 
 #[inline(always)]
@@ -430,12 +445,18 @@ fn filter_row_8_bit<const WIDTH: usize>(
   }
 
   for (pixel, sum) in output.iter_mut().zip(sums) {
-    *pixel = match sum.cmp(&0xC000) {
-      core::cmp::Ordering::Less => sum.wrapping_shr(7).min(255),
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => 0,
-    };
+    let Ok(()) = filter_row_8_bit_for_sum(pixel, sum);
   }
 
+  Ok(())
+}
+
+#[inline(always)]
+fn filter_row_8_bit_for_sum(pixel: &mut u16, sum: u16) -> Result<(), Never> {
+  *pixel = match sum.cmp(&0xC000) {
+    core::cmp::Ordering::Less => sum.wrapping_shr(7).min(255),
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => 0,
+  };
   Ok(())
 }
 

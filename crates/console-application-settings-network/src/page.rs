@@ -95,9 +95,10 @@ fn bluetooth_at<P: crate::BluetoothSettings>(
   let Ok(devices) = P::bluetooth(reading);
 
   match devices.freshness {
-    Freshness::Unavailable => {
-      unavailable("Bluetooth", devices.shown.into_iter().map(|device| device.alias))
-    }
+    Freshness::Unavailable => unavailable(
+      "Bluetooth",
+      devices.shown.into_iter().map(|device| device.alias),
+    ),
     Freshness::Preview | Freshness::Current => shown_bluetooth::<P>(looking, devices),
   }
 }

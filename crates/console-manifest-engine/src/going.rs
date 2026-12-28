@@ -432,9 +432,9 @@ fn weight_of(label: &str) -> Result<u16, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
+  use console_core_iteration::reject::*;
   use std::cell::Cell;
   use std::collections::BTreeSet;
 

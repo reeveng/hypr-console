@@ -161,7 +161,6 @@ use mock::MockEngine;
 
 #[cfg(test)]
 mod mock {
-  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
   use super::{
     super::{
       Point, PointFlags,
@@ -172,6 +171,7 @@ mod mock {
     },
     Engine, F26Dot6, GraphicsState, LoopBudget, ValueStack,
   };
+  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
 
   pub(super) struct MockEngine {
     cvt_storage: Vec<i32>,
@@ -200,7 +200,10 @@ mod mock {
       for (i, point) in self.unscaled.iter_mut().enumerate() {
         let Ok(offset) = console_core_number_conversion::fitted::<_, i32>(i);
         point.x = 57i32.within_limits_add(offset.within_limits_multiply(2));
-        point.y = point.x.within_limits_reverse_sign().within_limits_multiply(3);
+        point.y = point
+          .x
+          .within_limits_reverse_sign()
+          .within_limits_multiply(3);
       }
 
       let (points, original) = self.points.split_at_mut(32);

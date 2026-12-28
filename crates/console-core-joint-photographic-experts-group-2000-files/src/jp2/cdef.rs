@@ -1,7 +1,7 @@
 //! The channel definition box (cdef), defined in I.5.3.6.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 use crate::error::{FormatError, Result};
 use crate::jp2::ImageBoxes;
@@ -9,8 +9,9 @@ use crate::reader::BitReader;
 
 pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   let Ok(mut reader) = BitReader::new(data);
-  let checked_value = (match reader.read_u16() {
-    Ok(value) => value,
+  let checked_value = ({
+    let Ok(value) = reader.read_u16();
+    value
   })
   .ok_or(FormatError::InvalidBox)?;
   let Ok(count) = console_core_number_conversion::wrapped_index(checked_value);
@@ -28,34 +29,12 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
     Vec::with_capacity(count.min(data.len().within_limits_subtract(2).wrapping_div(6)));
 
   for _ in 0..count {
-    let channel_index = (match reader.read_u16() {
-      Ok(value) => value,
+    let channel_index = ({
+      let Ok(value) = reader.read_u16();
+      value
     })
     .ok_or(FormatError::InvalidBox)?;
-    let channel_type = (match reader.read_u16() {
-      Ok(value) => value,
-    })
-    .ok_or(FormatError::InvalidBox)?;
-    let association = (match reader.read_u16() {
-      Ok(value) => value,
-    })
-    .ok_or(FormatError::InvalidBox)?;
-
-    definitions.push(ChannelDefinition {
-      channel_index,
-      channel_type: {
-        (match ChannelType::from_raw(channel_type) {
-          Ok(value) => value,
-        })
-        .ok_or(FormatError::InvalidBox)?
-      },
-      _association: {
-        (match ChannelAssociation::from_raw(association) {
-          Ok(value) => value,
-        })
-        .ok_or(FormatError::InvalidBox)?
-      },
-    });
+    parse_read_u(&mut reader, &mut definitions, channel_index)?;
   }
 
   definitions.sort_by_key(|definition| definition.channel_index);
@@ -74,6 +53,42 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
     channel_definitions: definitions,
   });
 
+  Ok(())
+}
+
+fn parse_read_u(
+  reader: &mut BitReader<'_>,
+  definitions: &mut Vec<ChannelDefinition>,
+  channel_index: u16,
+) -> Result<()> {
+  let channel_type = ({
+    let Ok(value) = reader.read_u16();
+    value
+  })
+  .ok_or(FormatError::InvalidBox)?;
+  let association = ({
+    let Ok(value) = reader.read_u16();
+    value
+  })
+  .ok_or(FormatError::InvalidBox)?;
+
+  definitions.push(ChannelDefinition {
+    channel_index,
+    channel_type: {
+      ({
+        let Ok(value) = ChannelType::from_raw(channel_type);
+        value
+      })
+      .ok_or(FormatError::InvalidBox)?
+    },
+    _association: {
+      ({
+        let Ok(value) = ChannelAssociation::from_raw(association);
+        value
+      })
+      .ok_or(FormatError::InvalidBox)?
+    },
+  });
   Ok(())
 }
 

@@ -1,6 +1,5 @@
 //! Compare retained scanout buffers with an independently redrawn frame.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::{
   Desktop, OUTPUT, OutputMode, TilingAppearance, color::SurfaceColor, output, session_lock,
 };
@@ -13,13 +12,16 @@ use console_compositor_core::WindowMode;
 use console_compositor_core::input::Input;
 use console_compositor_core::output::{DisplayScale, InvalidScale};
 use console_compositor_layout::workspaces::{Request, WindowPlacement};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_effect::{Clock, LiveClock};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_screen_orientation::Transform;
 use console_operating_system::kms::Slot;
-use console_operating_system::wayland::protocols::xdg::shell::server::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use console_operating_system::wayland::protocols::xdg::shell::server::{
+  xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 use console_operating_system::wayland::server::protocol::wl_surface;
 use console_operating_system::wayland::server::{Client, Display, DisplayHandle};
 use std::collections::BTreeMap;
@@ -118,6 +120,10 @@ fn floating_window(
   desktop
     .add_window(surface, shell, toplevel)
     .map_err(|_| io::Error::other("could not register the test window"))?;
+  floating_window_last_mut(desktop)
+}
+
+fn floating_window_last_mut(desktop: &mut Desktop) -> io::Result<u64> {
   let picture = desktop
     .windows
     .last_mut()
@@ -177,6 +183,7 @@ fn client_connection(handle: &mut DisplayHandle) -> io::Result<(Client, UnixStre
 #[test]
 fn pixel_updates_preserve_pending_visibility_and_still_request_drawing() -> io::Result<()> {
   use super::{Paint, SceneChange};
+  use console_core_state_machine::batch::Batch;
   use console_operating_system::wayland::server::Resource;
 
   let mut scene = desktop(OUTPUT.size, Transform::Normal)?;
@@ -191,28 +198,29 @@ fn pixel_updates_preserve_pending_visibility_and_still_request_drawing() -> io::
     .ok_or_else(|| io::Error::other("no window"))?;
   let id = window.surface.id();
   let Ok(_children) = scene.apply_surface_state(&id);
-  assert!(scene.change == SceneChange::Visibility);
+  assert!(scene.change == Batch::Pending(SceneChange::Visibility));
   let Ok(()) = scene.refresh_output_surfaces();
-  assert!(scene.change == SceneChange::Pixels);
+  assert!(scene.change == Batch::Pending(SceneChange::Pixels));
   let Ok(()) = scene.begin_paint();
+  assert!(scene.paint() == Ok(Paint::Current));
   let Ok(_children) = scene.apply_surface_state(&id);
-  assert!(scene.change == SceneChange::Pixels);
+  assert!(scene.change == Batch::Pending(SceneChange::Pixels));
   assert!(scene.paint() == Ok(Paint::Pending));
   let Ok(()) = scene.begin_paint();
   let Ok(()) = scene.cursor_moved();
-  assert!(scene.change == SceneChange::Pixels);
+  assert!(scene.change == Batch::Pending(SceneChange::Pixels));
   let Ok(target) = scene.surface_mut(&id);
   let input = target.ok_or_else(|| io::Error::other("no input surface"))?;
   input.cached_input = super::RegionUpdate::Set(None);
   let Ok(_children) = scene.apply_surface_state(&id);
-  assert!(scene.change == SceneChange::Visibility);
+  assert!(scene.change == Batch::Pending(SceneChange::Visibility));
   let Ok(()) = scene.refresh_output_surfaces();
-  assert!(scene.change == SceneChange::Pixels);
+  assert!(scene.change == Batch::Pending(SceneChange::Pixels));
   let Ok(slot) = scene.surface_mut(&id);
   let surface = slot.ok_or_else(|| io::Error::other("no surface"))?;
   surface.window_origin = Some(Point { x: 8, y: 4 });
   let Ok(_children) = scene.apply_surface_state(&id);
-  assert!(scene.change == SceneChange::Visibility);
+  assert!(scene.change == Batch::Pending(SceneChange::Visibility));
 
   Ok(())
 }

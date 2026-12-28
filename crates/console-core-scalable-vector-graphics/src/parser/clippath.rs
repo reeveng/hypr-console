@@ -170,10 +170,16 @@ fn render_fresh_clip(
     Ok(Some(transform)) => transform,
   };
 
-  compose_clip(node, state, object_bbox, cache, ClipPlacement {
-    transform,
-    units: frame.units,
-  })
+  compose_clip(
+    node,
+    state,
+    object_bbox,
+    cache,
+    ClipPlacement {
+      transform,
+      units: frame.units,
+    },
+  )
 }
 
 struct ClipPlacement {

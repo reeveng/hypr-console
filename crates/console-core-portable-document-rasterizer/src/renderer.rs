@@ -1,5 +1,5 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::{ScaleFactor, derive_settings};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -255,9 +255,8 @@ impl<'cache> Renderer<'cache> {
 
     match alpha {
       Some(alpha_2) => match AlphaLayout::from(
-        alpha_2.width != width
-          || alpha_2.height != height
-          || alpha_2.interpolation != interpolation,
+        (&alpha_2.width, &alpha_2.height, &alpha_2.interpolation)
+          != (&width, &height, &interpolation),
       ) {
         AlphaLayout::Inline => self.draw_pixels(image, Some(alpha_2)),
         AlphaLayout::SeparateMask => self.draw_image_with_alpha_mask(image, alpha_2),
@@ -288,10 +287,7 @@ impl<'cache> Renderer<'cache> {
       None => return Ok(()),
     };
     let count_3 = u64::from(count_2);
-    let Ok(rgb_samples) = fitted::<_, u64>(match &image_data {
-      ImageData::Rgb(rgb) => rgb.data.len(),
-      ImageData::Luma(luma) => luma.data.len(),
-    });
+    let Ok(rgb_samples) = Self::draw_rgb_samples(&image_data);
     let expected = match image_data {
       ImageData::Rgb(_) => count_3.within_limits_multiply(3),
       ImageData::Luma(_) => count_3,
@@ -315,10 +311,7 @@ impl<'cache> Renderer<'cache> {
     }
 
     let Ok(interpolation) = image_data.interpolate();
-    let mut quality = match interpolation {
-      Interpolation::Smooth => ImageQuality::Medium,
-      Interpolation::Nearest => ImageQuality::Low,
-    };
+    let Ok(mut quality) = Self::draw_quality(interpolation);
 
     let (alpha, mut transparency) = alpha_data.as_ref().map_or_else(
       || {
@@ -328,7 +321,7 @@ impl<'cache> Renderer<'cache> {
       },
       |_| (AlphaChannel::Present, Transparency::Possible),
     );
-    let resampling = Resampling::from(x_scale < 1.0 || y_scale < 1.0);
+    let resampling = Resampling::from([x_scale, y_scale].into_iter().any(|value| value < 1.0));
     let (new_width, new_height) = match resampling {
       Resampling::Downsample => {
         let Ok(width) = nearest_f32_from_u64(u64::from(img_width));
@@ -338,10 +331,7 @@ impl<'cache> Renderer<'cache> {
         let Ok(w) = toward_zero_u32(f64::from((width * x_scale).ceil().max(1.0).min(maximum)));
         let Ok(h) = toward_zero_u32(f64::from((height * y_scale).ceil().max(1.0).min(maximum)));
 
-        match self.glyph {
-          GlyphContext::Type3 => quality = ImageQuality::High,
-          GlyphContext::Ordinary => {}
-        }
+        let Ok(()) = self.adjust_glyph_quality(&mut quality);
 
         (w, h)
       }
@@ -476,20 +466,7 @@ impl<'cache> Renderer<'cache> {
       }
     };
 
-    match alpha {
-      AlphaChannel::Present => {
-        let (chunks, _) = rgba_data.as_chunks_mut::<4>();
-
-        for chunk in chunks {
-          let [red, green, blue, opacity] = *chunk;
-          *chunk = AlphaColor::from_rgba8(red, green, blue, opacity)
-            .premultiply()
-            .to_rgba8()
-            .to_u8_array();
-        }
-      }
-      AlphaChannel::Absent => {}
-    }
+    let Ok(()) = Self::draw_alpha(alpha, &mut rgba_data);
 
     match self.glyph {
       GlyphContext::Type3 => {
@@ -531,6 +508,48 @@ impl<'cache> Renderer<'cache> {
     let pixmap = Pixmap::from_parts_with_opacity(rgba, width, height, bool::from(transparency));
 
     self.draw_pixmap(pixmap, quality, cur_transform * additional_transform)
+  }
+
+  fn draw_rgb_samples(image_data: &ImageData) -> Result<u64, Never> {
+    fitted::<_, u64>(match image_data {
+      ImageData::Rgb(rgb) => rgb.data.len(),
+      ImageData::Luma(luma) => luma.data.len(),
+    })
+  }
+
+  fn draw_quality(interpolation: Interpolation) -> Result<ImageQuality, Never> {
+    Ok(match interpolation {
+      Interpolation::Smooth => ImageQuality::Medium,
+      Interpolation::Nearest => ImageQuality::Low,
+    })
+  }
+
+  fn adjust_glyph_quality(&mut self, quality: &mut ImageQuality) -> Result<(), Never> {
+    match self.glyph {
+      GlyphContext::Type3 => *quality = ImageQuality::High,
+      GlyphContext::Ordinary => {}
+    }
+
+    Ok(())
+  }
+
+  fn draw_alpha(alpha: AlphaChannel, rgba_data: &mut Vec<u8>) -> Result<(), Never> {
+    match alpha {
+      AlphaChannel::Present => {
+        let (chunks, _) = rgba_data.as_chunks_mut::<4>();
+
+        for chunk in chunks {
+          let [red, green, blue, opacity] = *chunk;
+          *chunk = AlphaColor::from_rgba8(red, green, blue, opacity)
+            .premultiply()
+            .to_rgba8()
+            .to_u8_array();
+        }
+      }
+      AlphaChannel::Absent => {}
+    }
+
+    Ok(())
   }
 
   fn with_paint_clip(
@@ -613,26 +632,32 @@ impl<'cache> Renderer<'cache> {
             .iter()
             .flat_map(|_| {
               [
-                match color {
-                  [_explicit_element, ..] => _explicit_element,
+                {
+                  let [element, ..] = color;
+                  element
                 },
-                match color {
-                  [_, _explicit_element, ..] => _explicit_element,
+                {
+                  let [_, element, ..] = color;
+                  element
                 },
-                match color {
-                  [_, _, _explicit_element, ..] => _explicit_element,
+                {
+                  let [_, _, element, ..] = color;
+                  element
                 },
               ]
             })
             .collect::<Vec<u8>>(),
-          match color {
-            [_, _, _, _explicit_element, ..] => _explicit_element,
+          {
+            let [_, _, _, element, ..] = color;
+            element
           },
         );
 
         let blend_mode = self.ctx.blend_mode();
-        let compositing =
-          Compositing::from(alpha != 255 || blend_mode != peniko::BlendMode::default());
+        let compositing = match Compositing::from(alpha != 255) {
+          Compositing::Layered => Compositing::Layered,
+          Compositing::Direct => Compositing::from(blend_mode != peniko::BlendMode::default()),
+        };
         self.ctx.set_transform(displayed);
 
         match compositing {
@@ -1002,14 +1027,18 @@ impl<'cache> Renderer<'cache> {
   }
 
   fn image_transparency(&self) -> Result<Transparency, Never> {
-    Ok(Transparency::from(
-      self.cur_mask.is_some()
-        || matches!(
-          self.image_transparency_stack.last(),
-          Some(Transparency::Possible)
-        )
-        || self.ctx.blend_mode() != peniko::BlendMode::default(),
-    ))
+    Ok(match Transparency::from(self.cur_mask.is_some()) {
+      Transparency::Possible => Transparency::Possible,
+      Transparency::Opaque => match Transparency::from(matches!(
+        self.image_transparency_stack.last(),
+        Some(Transparency::Possible)
+      )) {
+        Transparency::Possible => Transparency::Possible,
+        Transparency::Opaque => {
+          Transparency::from(self.ctx.blend_mode() != peniko::BlendMode::default())
+        }
+      },
+    })
   }
 }
 
@@ -1078,14 +1107,16 @@ impl<'a> Device<'a> for Renderer<'_> {
     mask: Option<SoftMask<'_>>,
     blend_mode: BlendMode,
   ) {
-    let transparency = Transparency::from(
-      mask.is_some()
-        || blend_mode != BlendMode::Normal
-        || matches!(
+    let transparency = match Transparency::from(mask.is_some()) {
+      Transparency::Possible => Transparency::Possible,
+      Transparency::Opaque => match Transparency::from(blend_mode != BlendMode::Normal) {
+        Transparency::Possible => Transparency::Possible,
+        Transparency::Opaque => Transparency::from(matches!(
           self.image_transparency_stack.last(),
           Some(Transparency::Possible)
-        ),
-    );
+        )),
+      },
+    };
     let layer_mask = match mask {
       Some(mask_2) => {
         let Ok(raster) = self.cached_mask(&mask_2);
@@ -1341,12 +1372,7 @@ fn render_shading_texture(
 
     for _ in 0..width {
       let Ok(sample) = shading.sample(point);
-      let pixel = AlphaColor::<Srgb>::new(sample).premultiply().to_rgba8();
-
-      match pixel.a {
-        255 => {}
-        _ => transparency = Transparency::Possible,
-      }
+      let Ok(pixel) = render_pixel(&mut transparency, sample);
 
       pixels.push(pixel);
       point += x_advance;
@@ -1361,6 +1387,20 @@ fn render_shading_texture(
     height,
     bool::from(transparency),
   )))
+}
+
+fn render_pixel(
+  transparency: &mut Transparency,
+  sample: [f32; 4],
+) -> Result<crate::vello_cpu::color::PremulRgba8, Never> {
+  let pixel = AlphaColor::<Srgb>::new(sample).premultiply().to_rgba8();
+
+  match pixel.a {
+    255 => {}
+    _ => *transparency = Transparency::Possible,
+  }
+
+  Ok(pixel)
 }
 
 struct PreparedPaint {
@@ -1489,11 +1529,21 @@ fn draw_soft_mask(
   renderer.ctx.render_to_pixmap(&mut resources, &mut pix);
 
   let Ok(mask_type) = mask.mask_type();
-  let mut rendered_mask = match mask_type {
-    MaskType::Luminosity => Mask::new_luminance(&pix),
-    MaskType::Alpha => Mask::new_alpha(&pix),
-  };
+  let Ok(mut rendered_mask) = draw_rendered_mask(&pix, mask_type);
 
+  let Ok(()) = draw_transfer_function(mask, &mut rendered_mask);
+
+  Ok(rendered_mask)
+}
+
+fn draw_rendered_mask(pix: &Pixmap, mask_type: MaskType) -> Result<Mask, Never> {
+  Ok(match mask_type {
+    MaskType::Luminosity => Mask::new_luminance(pix),
+    MaskType::Alpha => Mask::new_alpha(pix),
+  })
+}
+
+fn draw_transfer_function(mask: &SoftMask<'_>, rendered_mask: &mut Mask) -> Result<(), Never> {
   let Ok(mask_transfer_function) = mask.transfer_function();
 
   match mask_transfer_function {
@@ -1512,12 +1562,12 @@ fn draw_soft_mask(
         }
       }
 
-      rendered_mask = Mask::from_parts(map, rendered_mask.width(), rendered_mask.height());
+      *rendered_mask = Mask::from_parts(map, rendered_mask.width(), rendered_mask.height());
     }
     ::core::option::Option::None => {}
   }
 
-  Ok(rendered_mask)
+  Ok(())
 }
 
 fn max_factor(transform: &Affine) -> Result<ScaleFactor, Never> {

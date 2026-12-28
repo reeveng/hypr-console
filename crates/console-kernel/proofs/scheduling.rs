@@ -55,7 +55,7 @@ fn a_continuously_runnable_slot_gets_a_quantum_within_one_revolution() {
     assert!(after < before);
   }
 
-  kani::cover!(start.0 == 0 && target.0 == 63 && chosen.0 == 0);
+  kani::cover!(matches!((start.0, target.0, chosen.0), (0, 63, 0)));
 }
 
 // Each decision removes its chosen slot from the arc up to the target, and

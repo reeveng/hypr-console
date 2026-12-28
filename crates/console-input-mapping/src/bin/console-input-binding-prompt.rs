@@ -32,11 +32,11 @@
 //! shortcuts while the prompt is open. The keycode identifies the physical key,
 //! and the seat's modifier state includes layout options such as Caps as Super.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -136,7 +136,10 @@ impl Reading {
   }
 }
 
-fn claim_refused(complained: &mut Silent, refused: &ClaimError) -> Result<Option<Reading>, Never> {
+fn claim_refused(
+  complained: &mut Silent,
+  refused: &ClaimError,
+) -> Result<Option<Reading>, Never> {
   match *complained {
     Silent::Yes => {}
     Silent::No => {
@@ -692,7 +695,7 @@ fn main() -> ExitCode {
       let Ok(returned) = open_prompt(slug, on);
 
       returned
-    },
+    }
     Ok(Request::RegisterSpecialWorkspace(name)) => {
       let Ok(status) = register_special_workspace(&name);
 
@@ -717,7 +720,7 @@ fn open_prompt(slug: String, on: Input) -> Result<ExitCode, Never> {
       eprintln!("console-input-binding-prompt: this desktop does nothing called {slug}");
 
       ExitCode::FAILURE
-    })
+    }),
   }
 }
 
@@ -784,8 +787,12 @@ fn card_background(
 
   Ok(Panel {
     at: Point {
-      x: room_wide.within_limits_subtract(card_wide).within_limits_divide(2),
-      y: room_tall.within_limits_subtract(card_tall).within_limits_divide(2),
+      x: room_wide
+        .within_limits_subtract(card_wide)
+        .within_limits_divide(2),
+      y: room_tall
+        .within_limits_subtract(card_tall)
+        .within_limits_divide(2),
     },
     size: Size { width, height },
     round: Round(CARD_ROUND),

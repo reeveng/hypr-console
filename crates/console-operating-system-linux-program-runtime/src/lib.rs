@@ -55,8 +55,8 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use console_core_time::ElapsedTime;
 use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 pub mod commands;
 mod executables;
 mod jobs;
@@ -74,13 +74,13 @@ use console_concurrency::{HostWorkers, Worker, Workers};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Unwritten;
 use console_core_effect::portable::{self, Layer, layer};
-use console_program_contract::services;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_state_machine::{EffectDependencies, Machine};
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system_wall_clock::{UnixTime, WallClock, wall_time};
+use console_program_contract::services;
 use console_program_contract::{
   Answer, Choice, Command, Effect, Elapsed, Event, Exit, ExitStatus, FileWrite, Notification,
   Prompt, Subscription, Task, Timer, WriteAnswer, WriteFailure, WriteStage,
@@ -247,17 +247,24 @@ where
 pub fn execute<Subject, Context>(
   called: &str,
   input: &Subject::Input,
-) -> impl console_core_effect::portable::Effect<Completed<Subject::State>, ExecutionError<Context::Error>, Context>
+) -> impl console_core_effect::portable::Effect<
+  Completed<Subject::State>,
+  ExecutionError<Context::Error>,
+  Context,
+>
 where
   Subject: Machine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
   Context: Interpreter<Event: Send + 'static>,
 {
   move |interpreter: &mut Context| {
     let drivers = layer::succeed(Drivers {
-      workers: HostWorkers,
+      workers: HostWorkers::default(),
       events: subscription::LocalSubscriptions,
     });
-    let platform = PlatformLayer { called, interpreter };
+    let platform = PlatformLayer {
+      called,
+      interpreter,
+    };
     let program = console_program_runtime::execute::<Subject, _>(input, Limit::Unbounded);
 
     portable::Effect::run(drivers.then(platform).provide(program), &mut ())
@@ -287,19 +294,21 @@ where
     program: impl portable::Effect<A, ExecutionError<C::Error>, Linux<'a, C>>,
   ) -> impl portable::Effect<A, ExecutionError<C::Error>, Drivers<W, S>> {
     let acquire = move |drivers: &mut Drivers<W, S>| {
-      let PlatformLayer { called, interpreter } = self;
+      let PlatformLayer {
+        called,
+        interpreter,
+      } = self;
       let Drivers { workers, events } = drivers;
       let Ok(subscriber) = portable::Effect::run(subscription::connect(&[]), events);
       let Ok((subscriptions, pool)) = subscriber.split();
       let Ok(room) = index(ARRIVING);
       let (telling, arrived) = sync_channel::<Arrived<C::Event>>(room);
       let start = forwarding(pool, telling.clone());
-      let forwarder = portable::Effect::run(start, workers).map_err(|fault| {
-        ExecutionError::ServiceStart {
+      let forwarder =
+        portable::Effect::run(start, workers).map_err(|fault| ExecutionError::ServiceStart {
           service: "program event forwarding",
           detail: fault.to_string(),
-        }
-      })?;
+        })?;
 
       let Ok(clock) = Clock::started();
       let Ok(commands) = commands::Linux::new(Timing::Inherited);
@@ -318,21 +327,26 @@ where
       Ok((platform, forwarder))
     };
 
-    let session = portable::Effect::requiring(program, |pair: &mut (Linux<'a, C>, Worker)| &mut pair.0);
-    portable::Effect::provide_scoped(session, acquire, |drivers, (platform, forwarder), result| {
-      drop(platform);
+    let session =
+      portable::Effect::requiring(program, |pair: &mut (Linux<'a, C>, Worker)| &mut pair.0);
+    portable::Effect::provide_scoped(
+      session,
+      acquire,
+      |drivers, (platform, forwarder), result| {
+        drop(platform);
 
-      match drivers.workers.join(forwarder) {
-        Ok(()) => {}
-        Err(console_concurrency::Failed) => {
-          console_core_logging::warn!(
-            "the program event forwarding worker failed before it could be joined"
-          );
+        match drivers.workers.join(forwarder) {
+          Ok(()) => {}
+          Err(console_concurrency::Failed) => {
+            console_core_logging::warn!(
+              "the program event forwarding worker failed before it could be joined"
+            );
+          }
         }
-      }
 
-      result
-    })
+        result
+      },
+    )
   }
 }
 
@@ -432,17 +446,17 @@ impl<C: Interpreter<Event: Send + 'static>> Linux<'_, C> {
     invocation: Option<Invocation>,
   ) -> Result<Vec<Event<C::Event>>, Never> {
     Ok(match invocation {
-        Some(issued) => {
-          match self
-            .jobs
-            .start(self.called, &mut self.commands, fork, issued, &self.forking)
-          {
-            Ok(()) => Vec::new(),
-            Err(answer) => vec![Event::Replied(answer)],
-          }
+      Some(issued) => {
+        match self
+          .jobs
+          .start(self.called, &mut self.commands, fork, issued, &self.forking)
+        {
+          Ok(()) => Vec::new(),
+          Err(answer) => vec![Event::Replied(answer)],
         }
-        None => Vec::new(),
-      })
+      }
+      None => Vec::new(),
+    })
   }
 }
 
@@ -528,12 +542,14 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
   ) -> Result<Vec<Event<C::Event>>, C::Error> {
     let events = match effect {
       Effect::Run(command) => {
-        let Ok(answer) = console_core_effect::portable::Effect::run(services::capture(command), self);
+        let Ok(answer) =
+          console_core_effect::portable::Effect::run(services::capture(command), self);
 
         vec![Event::Replied(answer)]
       }
       Effect::Stream(command) => {
-        let Ok(answer) = console_core_effect::portable::Effect::run(services::stream(command), self);
+        let Ok(answer) =
+          console_core_effect::portable::Effect::run(services::stream(command), self);
 
         vec![Event::Replied(answer)]
       }
@@ -547,7 +563,8 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         Vec::new()
       }
       Effect::Prompt(prompt) => {
-        let Ok(answer) = console_core_effect::portable::Effect::run(services::prompt(prompt), self);
+        let Ok(answer) =
+          console_core_effect::portable::Effect::run(services::prompt(prompt), self);
 
         match answer {
           console_core_state_machine::prompt::Answer::Chosen(choice) => {
@@ -591,7 +608,8 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         vec![Event::Written(answer)]
       }
       Effect::Notify(notification) => {
-        let Ok(()) = console_core_effect::portable::Effect::run(services::notify(notification), self);
+        let Ok(()) =
+          console_core_effect::portable::Effect::run(services::notify(notification), self);
 
         Vec::new()
       }
@@ -755,8 +773,8 @@ fn notify(
 
 #[cfg(test)]
 mod platform_tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::io;
   use std::num::NonZeroU32;
 
@@ -769,11 +787,7 @@ mod platform_tests {
       Ok(NonZeroU32::MIN)
     }
 
-    fn start(
-      &self,
-      _name: String,
-      _work: impl FnOnce() + Send + 'static,
-    ) -> io::Result<Worker> {
+    fn start(&self, _name: String, _work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
       Err(io::Error::other("no worker available"))
     }
   }

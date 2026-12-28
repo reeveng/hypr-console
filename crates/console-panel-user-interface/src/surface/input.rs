@@ -1,9 +1,9 @@
 //! Keyboard, pointer, clipboard, and accessibility input for a panel surface.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_controls::Press;
 use console_core_geometry::{Containment, Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_shapes::Covers;
@@ -24,13 +24,12 @@ use crate::scrolling::{self, LogicalPixels};
 use crate::strip;
 
 use super::{
-  Card, Dirty, Down, Dragged, Filled, Lands, Leaving, Panelled, Reported, SearchFocus, Stale,
-  Restored, State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at, asked_wide,
-  driving, finger_down, hit_test, in_the_line, line_area, measured_line, outside,
-  keep_adjustment, paint_animation, press_picker, pressed_here, restore_running, scroll_limit,
+  Card, Dirty, Down, Dragged, Filled, Lands, Leaving, Panelled, Reported, Restored, SearchFocus,
+  Stale, State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at, asked_wide,
+  driving, finger_down, hit_test, in_the_line, keep_adjustment, line_area, measured_line,
+  outside, paint_animation, press_picker, pressed_here, restore_running, scroll_limit,
   scrolled_to, search_line, slide, sliding_under, stepped_onto, stirred, stood_on, tapped,
-  text_input_state, wait_for_turn,
-  zoomed_to,
+  text_input_state, wait_for_turn, zoomed_to,
 };
 
 const DRAGGED: f64 = 12.0;
@@ -39,22 +38,19 @@ const A_NOTCH: f64 = 10.0;
 #[doc = "Honor a pending toplevel close before dispatching input from the same batch."]
 pub(super) fn handle_input(
   turning: &mut Turning<'_>,
-  card: &Card,
-  logical: Size<u32>,
+  layout: &super::TurnLayout,
   room: i32,
   accessibility_changed: accessibility::ViewChange,
   waking: &crate::frames::WakeReceiver,
 ) -> Result<ActionOutcome, Never> {
+  let card = &layout.card;
+  let logical = layout.target.logical;
   let Turning {
     surface,
     accessibility,
     state,
     panelled,
-    asked,
-    finger,
-    reported,
     dirty,
-    stale,
     pending_animation,
     ..
   } = turning;
@@ -78,6 +74,23 @@ pub(super) fn handle_input(
     }
   }
 
+  await_input(turning, card, room, waking)
+}
+
+fn await_input(
+  turning: &mut Turning<'_>,
+  card: &Card,
+  room: i32,
+  waking: &crate::frames::WakeReceiver,
+) -> Result<ActionOutcome, Never> {
+  let Turning {
+    surface,
+    state,
+    dirty,
+    stale,
+    pending_animation,
+    ..
+  } = turning;
   let Ok(clipboard) = state.clipboard.descriptor();
   let updates = wait_for_turn(
     waking,
@@ -100,8 +113,63 @@ pub(super) fn handle_input(
     Ok(console_draw_surface::Closed::No) => {}
   }
 
-  let Ok(focus_2) = surface.keyboard_focus();
-  let accessibility_focus = asked.as_ref().map_or(focus_2, |_| KeyboardFocus::Elsewhere);
+  dispatch_input(turning, card, room)
+}
+
+fn dispatch_input(
+  turning: &mut Turning<'_>,
+  card: &Card,
+  room: i32,
+) -> Result<ActionOutcome, Never> {
+  let Ok(outcome) = accessible_input(turning, card, room);
+
+  match outcome {
+    ActionOutcome::Close => return Ok(ActionOutcome::Close),
+    ActionOutcome::Stay => {}
+  }
+
+  let Turning {
+    surface,
+    state,
+    panelled,
+    finger,
+    reported,
+    dirty,
+    stale,
+    ..
+  } = turning;
+  let mut input = PanelInput {
+    state,
+    step_sound: &mut step_sound,
+    view: panelled,
+    card,
+    room,
+    finger,
+    reported,
+    dirty,
+    stale,
+  };
+  input.process(surface)
+}
+
+fn accessible_input(
+  turning: &mut Turning<'_>,
+  card: &Card,
+  room: i32,
+) -> Result<ActionOutcome, Never> {
+  let Turning {
+    surface,
+    accessibility,
+    state,
+    panelled,
+    reads,
+    dirty,
+    stale,
+    ..
+  } = turning;
+  let Ok(focus) = surface.keyboard_focus();
+  let Ok(asked) = reads.pending();
+  let accessibility_focus = asked.map_or(focus, |_| KeyboardFocus::Elsewhere);
   let Ok(accessible_action) = accessibility.action(accessibility_focus, panelled);
 
   match accessible_action {
@@ -124,31 +192,19 @@ pub(super) fn handle_input(
       )
       .then_some(Stale::Yes);
 
-      match changed {
-        Some(next) => *stale = next,
-        None => {}
-      }
+      *stale = changed.map_or(*stale, std::convert::identity);
 
       *dirty = Dirty::Yes;
     }
     None => {}
   }
 
-  let mut input = PanelInput {
-    state,
-    view: panelled,
-    card,
-    room,
-    finger,
-    reported,
-    dirty,
-    stale,
-  };
-  input.process(surface)
+  Ok(ActionOutcome::Stay)
 }
 
 pub(super) struct PanelInput<'a> {
   pub(super) state: &'a mut State,
+  pub(super) step_sound: &'a mut dyn FnMut(u32) -> Result<(), Never>,
   pub(super) view: &'a Panelled,
   pub(super) card: &'a Card,
   pub(super) room: i32,
@@ -278,6 +334,45 @@ impl PanelInput<'_> {
   }
 
   fn process(&mut self, surface: &mut Surface) -> Result<ActionOutcome, Never> {
+    let keys = self.process_keys(surface)?;
+
+    for key in keys {
+      let Ok(outcome) = self.key(key);
+
+      match outcome {
+        ActionOutcome::Close => return Ok(ActionOutcome::Close),
+        ActionOutcome::Stay => {}
+      }
+    }
+
+    self.process_keyboard_focus(surface)
+  }
+
+  fn process_keyboard_focus(&mut self, surface: &mut Surface) -> Result<ActionOutcome, Never> {
+    let Ok(keyboard) = surface.keyboard_focus();
+
+    let pointers = self.process_pointers(surface, keyboard)?;
+
+    for event in pointers {
+      let Ok(outcome) = self.pointer(event);
+
+      match outcome {
+        ActionOutcome::Close => return Ok(ActionOutcome::Close),
+        ActionOutcome::Stay => {}
+      }
+    }
+
+    let Ok(()) = self.context_presses(surface);
+
+    let Ok(reply) = self.state.clipboard.receive();
+
+    self.process_reply(reply)
+  }
+
+  fn process_keys(
+    &mut self,
+    surface: &mut Surface,
+  ) -> Result<std::vec::Vec<PhysicalKeyPress>, Never> {
     let Ok(changes) = surface.text_input_changes();
 
     for change in changes {
@@ -290,19 +385,14 @@ impl PanelInput<'_> {
       }
     }
 
-    let keys = surface.physical_key_presses()?;
+    surface.physical_key_presses()
+  }
 
-    for key in keys {
-      let Ok(outcome) = self.key(key);
-
-      match outcome {
-        ActionOutcome::Close => return Ok(ActionOutcome::Close),
-        ActionOutcome::Stay => {}
-      }
-    }
-
-    let Ok(keyboard) = surface.keyboard_focus();
-
+  fn process_pointers(
+    &mut self,
+    surface: &mut Surface,
+    keyboard: KeyboardFocus,
+  ) -> Result<std::vec::Vec<PointerEvent>, Never> {
     match keyboard {
       KeyboardFocus::Elsewhere => {
         let Ok(()) = self.state.cancel_navigation();
@@ -318,21 +408,13 @@ impl PanelInput<'_> {
       None => {}
     }
 
-    let pointers = surface.pointer_events()?;
+    surface.pointer_events()
+  }
 
-    for event in pointers {
-      let Ok(outcome) = self.pointer(event);
-
-      match outcome {
-        ActionOutcome::Close => return Ok(ActionOutcome::Close),
-        ActionOutcome::Stay => {}
-      }
-    }
-
-    let Ok(()) = self.context_presses(surface);
-
-    let Ok(reply) = self.state.clipboard.receive();
-
+  fn process_reply(
+    &mut self,
+    reply: Option<console_panel_user_interface_field::field::clipboard::Change>,
+  ) -> Result<ActionOutcome, Never> {
     match reply {
       Some(change) => {
         self.state.preedit = None;
@@ -399,6 +481,10 @@ impl PanelInput<'_> {
       WakeOutcome::AlreadyAwake => {}
     }
 
+    self.key_with_press(press)
+  }
+
+  fn key_with_press(&mut self, press: PhysicalKeyPress) -> Result<ActionOutcome, Never> {
     let Ok(driving) = driving(self.state);
     let Ok(shortcut) = menu::Effect::shortcut(press.translated);
 
@@ -424,6 +510,18 @@ impl PanelInput<'_> {
     };
     let before = self.state.at;
     self.state.preedit = None;
+    let Ok(outcome) = self.key_pressed_here(press, driving, meaning, before);
+
+    self.key_with_meaning(meaning, before, outcome)
+  }
+
+  fn key_pressed_here(
+    &mut self,
+    press: PhysicalKeyPress,
+    driving: Driving,
+    meaning: Meaning,
+    before: Option<u32>,
+  ) -> Result<ActionOutcome, Never> {
     let Ok(outcome) = pressed_here(
       &mut self.state.model,
       &self.state.rows,
@@ -442,13 +540,28 @@ impl PanelInput<'_> {
       ::core::cmp::Ordering::Equal => {}
     }
 
+    Ok(outcome)
+  }
+
+  fn key_with_meaning(
+    &mut self,
+    meaning: Meaning,
+    before: Option<u32>,
+    outcome: ActionOutcome,
+  ) -> Result<ActionOutcome, Never> {
     match outcome {
       ActionOutcome::Close => return Ok(outcome),
       ActionOutcome::Stay => {}
     }
 
     let Ok(landed) = stepped_onto(meaning, before, self.state);
-    let Ok(()) = step_sound(landed);
+
+    match landed {
+      Some(row) => {
+        let Ok(()) = (self.step_sound)(row);
+      }
+      None => {}
+    }
 
     match meaning {
       Meaning::Step(_) | Meaning::Tab(_) => {}
@@ -493,14 +606,7 @@ impl PanelInput<'_> {
       PointerEvent::Pinched { by } => {
         self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
 
-        match self.finger.as_mut() {
-          Some(held) => {
-            held.dragged = Dragged::Yes;
-            held.picker_drag = None;
-            held.pans = None;
-          }
-          None => {}
-        }
+        let Ok(()) = self.pointer_for_pinched();
 
         let Ok(()) = zoomed_to(&mut self.state.model, &self.state.rows, |was| {
           let Ok(zoom) = was.times(by);
@@ -515,51 +621,64 @@ impl PanelInput<'_> {
     Ok(ActionOutcome::Stay)
   }
 
+  fn pointer_for_pinched(&mut self) -> Result<(), Never> {
+    match self.finger.as_mut() {
+      Some(held) => {
+        held.dragged = Dragged::Yes;
+        held.picker_drag = None;
+        held.pans = None;
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
   fn touch_row(&mut self, at: (f64, f64), point: Point<i32>) -> Result<ActionOutcome, Never> {
     let Ok(selected) = self.begin_selection(point);
 
-        match selected {
-          Dirty::Yes => {
-            *self.finger = None;
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          Dirty::No => {
-            let Ok(()) = self.state.selection.cancel();
-          }
-        }
+    match selected {
+      Dirty::Yes => {
+        *self.finger = None;
+        *self.dirty = Dirty::Yes;
+        return Ok(ActionOutcome::Stay);
+      }
+      Dirty::No => {
+        let Ok(()) = self.state.selection.cancel();
+      }
+    }
 
-        self.state.wheel = scrolling::Position::default();
-        let Ok(down) = finger_down(self.state, self.view, at);
-        *self.finger = match down {
-          Down::Woke => {
-            *self.stale = Stale::Yes;
-            *self.dirty = Dirty::Yes;
-            None
-          }
-          Down::Touched(held) => Some(held),
-        };
+    self.state.wheel = scrolling::Position::default();
+    let Ok(down) = finger_down(self.state, self.view, at);
+    *self.finger = match down {
+      Down::Woke => {
+        *self.stale = Stale::Yes;
+        *self.dirty = Dirty::Yes;
+        None
+      }
+      Down::Touched(held) => Some(held),
+    };
 
     Ok(ActionOutcome::Stay)
   }
 
   fn pointer_down(&mut self, at: (f64, f64)) -> Result<ActionOutcome, Never> {
-        let Ok(point) = pointer_position(at);
-        let Ok(menu) = self.state.edit_menu.click(point);
+    let Ok(point) = pointer_position(at);
+    let Ok(menu) = self.state.edit_menu.click(point);
 
-        match menu {
-          Some(effect) => return self.edit(effect),
-          None => {}
-        }
+    match menu {
+      Some(effect) => return self.edit(effect),
+      None => {}
+    }
 
-        let Ok(()) = self.state.clipboard.cancel();
-        let Ok(()) = self.state.cancel_navigation();
-        let Ok(grabbed) = self.press_scrollbar(at);
+    let Ok(()) = self.state.clipboard.cancel();
+    let Ok(()) = self.state.cancel_navigation();
+    let Ok(grabbed) = self.press_scrollbar(at);
 
-        match grabbed {
-          ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
-          ScrollbarInput::Unclaimed => {}
-        }
+    match grabbed {
+      ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
+      ScrollbarInput::Unclaimed => {}
+    }
 
     self.touch_row(at, point)
   }
@@ -567,25 +686,25 @@ impl PanelInput<'_> {
   fn pointer_move(&mut self, at: (f64, f64)) -> Result<ActionOutcome, Never> {
     let Ok(grabbed) = self.move_scrollbar(at);
 
-        match grabbed {
-          ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
-          ScrollbarInput::Unclaimed => {}
-        }
+    match grabbed {
+      ScrollbarInput::Handled => return Ok(ActionOutcome::Stay),
+      ScrollbarInput::Unclaimed => {}
+    }
 
-        let Ok(point) = pointer_position(at);
-        let Ok(gesture) = self.state.selection.moved(point);
-        let Ok(editor) = self.editor_area();
+    let Ok(point) = pointer_position(at);
+    let Ok(gesture) = self.state.selection.moved(point);
+    let Ok(editor) = self.editor_area();
 
-        match (gesture, editor) {
-          (Some(select), Some(area)) => {
-            let Ok(_moved) = self.select_at(area, point, select);
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          _ => {}
-        }
+    match (gesture, editor) {
+      (Some(select), Some(area)) => {
+        let Ok(_moved) = self.select_at(area, point, select);
+        *self.dirty = Dirty::Yes;
+        return Ok(ActionOutcome::Stay);
+      }
+      _ => {}
+    }
 
-        let Ok(()) = self.moved(at);
+    let Ok(()) = self.moved(at);
 
     Ok(ActionOutcome::Stay)
   }
@@ -593,41 +712,41 @@ impl PanelInput<'_> {
   fn pointer_up(&mut self) -> Result<ActionOutcome, Never> {
     use crate::ui::list::scrollbar::Drag;
 
-        match std::mem::take(&mut self.state.scrollbar_drag) {
-          Drag::Holding(_) => return Ok(ActionOutcome::Stay),
-          Drag::Idle => {}
-        }
+    match std::mem::take(&mut self.state.scrollbar_drag) {
+      Drag::Holding(_) => return Ok(ActionOutcome::Stay),
+      Drag::Idle => {}
+    }
 
-        let Ok(when) = SystemMonotonicClock::run(monotonic_time());
-        let Ok(held) = self.state.selection.released(when);
+    let Ok(when) = SystemMonotonicClock::run(monotonic_time());
+    let Ok(held) = self.state.selection.released(when);
 
-        match held {
-          Some(point) => {
-            let Ok(room) = self.menu_room();
-            let Ok(()) = self.state.edit_menu.open(point, room);
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
-          None => {}
-        }
+    match held {
+      Some(point) => {
+        let Ok(room) = self.menu_room();
+        let Ok(()) = self.state.edit_menu.open(point, room);
+        *self.dirty = Dirty::Yes;
+        return Ok(ActionOutcome::Stay);
+      }
+      None => {}
+    }
 
     self.lifted()
   }
 
   fn cancel_pointer(&mut self) -> Result<ActionOutcome, Never> {
-        self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
-        let Ok(()) = self.state.selection.cancel();
-        let Ok(restored) = restore_running(&mut self.state.model.adjustment, &self.state.rows);
+    self.state.scrollbar_drag = crate::ui::list::scrollbar::Drag::Idle;
+    let Ok(()) = self.state.selection.cancel();
+    let Ok(restored) = restore_running(&mut self.state.model.adjustment, &self.state.rows);
 
-        match restored {
-          Restored::Yes => {
-            *self.stale = Stale::Yes;
-            *self.dirty = Dirty::Yes;
-          }
-          Restored::No => {}
-        }
+    match restored {
+      Restored::Yes => {
+        *self.stale = Stale::Yes;
+        *self.dirty = Dirty::Yes;
+      }
+      Restored::No => {}
+    }
 
-        *self.finger = None;
+    *self.finger = None;
 
     Ok(ActionOutcome::Stay)
   }
@@ -724,13 +843,7 @@ impl PanelInput<'_> {
         );
         held.dragged = Dragged::Yes;
 
-        match Dirty::from(step.is_some()) {
-          Dirty::Yes => {
-            *self.stale = Stale::Yes;
-            *self.dirty = Dirty::Yes;
-          }
-          Dirty::No => {}
-        }
+        let Ok(()) = self.moved_for_frame(step);
 
         return Ok(());
       }
@@ -740,21 +853,21 @@ impl PanelInput<'_> {
     let across = (at.0 - held.from.0).abs();
     let by = at.1 - held.from.1;
 
-    let picker_drag = (matches!(held.lands, Some(Lands::Picker { .. }))
-      && (held.picker_drag.is_some()
-        || (held.dragged == Dragged::No && across >= DRAGGED && across > by.abs())))
-    .then(|| {
-      let Ok(point) = pointer_position(at);
-      point
-    });
-
-    match picker_drag {
-      Some(point) => {
+    match (
+      held.lands,
+      &held.picker_drag,
+      held.dragged,
+      across >= DRAGGED,
+      across > by.abs(),
+    ) {
+      (Some(Lands::Picker { .. }), Some(_), _, _, _)
+      | (Some(Lands::Picker { .. }), None, Dragged::No, true, true) => {
+        let Ok(point) = pointer_position(at);
         held.dragged = Dragged::Yes;
         held.picker_drag = Some(point);
         return Ok(());
       }
-      None => {}
+      _ => {}
     }
 
     match (held.dragged, by.abs() >= DRAGGED) {
@@ -779,6 +892,18 @@ impl PanelInput<'_> {
         let y = held.scroll.within_limits_subtract(pixels);
         let Ok(()) = self.scroll(y);
       }
+    }
+
+    Ok(())
+  }
+
+  fn moved_for_frame(&mut self, step: Option<u32>) -> Result<(), Never> {
+    match Dirty::from(step.is_some()) {
+      Dirty::Yes => {
+        *self.stale = Stale::Yes;
+        *self.dirty = Dirty::Yes;
+      }
+      Dirty::No => {}
     }
 
     Ok(())
@@ -840,6 +965,10 @@ impl PanelInput<'_> {
     }
 
     self.reported.presses = self.reported.presses.within_limits_add(1);
+    self.lifted_pointer_position(&touch)
+  }
+
+  fn lifted_pointer_position(&mut self, touch: &Touch) -> Result<ActionOutcome, Never> {
     let Ok(at) = pointer_position(touch.from);
     let Ok(outcome) = tapped(self.state, touch.lands, at, self.card);
 
@@ -848,6 +977,10 @@ impl PanelInput<'_> {
       ActionOutcome::Stay => {}
     }
 
+    self.lifted_with_touch(touch, at)
+  }
+
+  fn lifted_with_touch(&mut self, touch: &Touch, at: Point<i32>) -> Result<ActionOutcome, Never> {
     match touch.lands {
       Some(Lands::Tab(_) | Lands::More(_) | Lands::Search | Lands::Reveal) => {}
       None => {
@@ -887,13 +1020,13 @@ pub(super) fn pointer_position((x, y): (f64, f64)) -> Result<Point<i32>, Never> 
   Ok(Point { x: across, y: down })
 }
 
-fn step_sound(row: Option<u32>) -> Result<(), Never> {
-  let landed = match row {
-    Some(index) => index,
-    None => return Ok(()),
-  };
+fn step_sound(landed: u32) -> Result<(), Never> {
   let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
 
+  step_sound_with_effects(landed, effects)
+}
+
+fn step_sound_with_effects(landed: u32, effects: SoundEffects) -> Result<(), Never> {
   match effects {
     SoundEffects::On => {
       let Ok(root) = Degree::degree_at(landed);

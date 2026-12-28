@@ -107,6 +107,7 @@ dependencies = [
 name = "console-core-iteration"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-never",
 ]

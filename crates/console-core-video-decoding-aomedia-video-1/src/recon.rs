@@ -1,6 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
@@ -18,7 +16,9 @@ use crate::include::dav1d::headers::Rav1dWarpedMotionType;
 use crate::include::dav1d::headers::{Rav1dFilterMode, Rav1dFrameHeader, Rav1dFrameType};
 use crate::include::dav1d::picture::PicOffset;
 use crate::include::dav1d::picture::Rav1dPictureDataComponent;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 
 use crate::src::cdef_apply::{CdefRowSpan, CdefRows, rav1d_cdef_brow};
 use crate::src::ctx::case_set_al;
@@ -32,7 +32,6 @@ use console_core_geometry::{Point, Rectangle, Size};
 #[path = "palette_cache.rs"]
 mod palette_cache;
 use crate::src::in_range::InRange;
-use crate::src::internal::Bxy;
 use crate::src::internal::Cf;
 use crate::src::internal::ChromaNeighborPrediction;
 use crate::src::internal::CodedBlockInfo;
@@ -42,6 +41,7 @@ use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::ScratchEmuEdge;
 use crate::src::internal::TaskContextScratch;
 use crate::src::internal::TileStateRef;
+use crate::src::internal::{BlockPlanes, Bxy};
 use crate::src::internal::{Rav1dTileState, Rav1dTileStateContext};
 use crate::src::intra_edge::{EdgeAvailability, EdgeFlags};
 use crate::src::ipred::{CflAcExtraction, CflPrediction, IntraPrediction};
@@ -278,10 +278,13 @@ fn get_skip_ctx(
       }
     },
     ResidualPlane::Chroma(layout) => {
-      let horizontal = u8::from(width != 0 && layout != Rav1dPixelLayout::I444);
-      let vertical = u8::from(height != 0 && layout == Rav1dPixelLayout::I420);
-      let more_than_one =
-        width.wrapping_sub(horizontal) > t_dim.lw || height.wrapping_sub(vertical) > t_dim.lh;
+      let Ok(shifts) = layout.chroma_shifts();
+      let columns = u32::from(width).saturating_sub(shifts.x);
+      let rows = u32::from(height).saturating_sub(shifts.y);
+      let more_than_one = !matches!(
+        (columns <= u32::from(t_dim.lw), rows <= u32::from(t_dim.lh)),
+        (true, true)
+      );
       let base = 7_u8.wrapping_add(u8::from(more_than_one).wrapping_mul(3));
       let top = chroma_neighbor_evidence(above)?;
       let side = chroma_neighbor_evidence(left)?;
@@ -339,30 +342,34 @@ mod coefficient_neighborhood_tests {
     let Ok(last_size) = TxfmSize::R64x16.ordinal();
 
     for size in 0..=last_size {
-      let tx = TxfmSize::from_repr(
-        match ::console_core_number_conversion::index::<::core::primitive::u8>(size) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        },
-      )
+      let tx = TxfmSize::from_repr({
+        let Ok(converted_position) =
+          ::console_core_number_conversion::index::<::core::primitive::u8>(size);
+        converted_position
+      })
       .ok_or(EINVAL)?;
       let dimensions = dav1d_txfm_dimensions
-        .get(
-          match ::console_core_number_conversion::index::<::core::primitive::u8>(size) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          },
-        )
+        .get({
+          let Ok(converted_position) =
+            ::console_core_number_conversion::index::<::core::primitive::u8>(size);
+          converted_position
+        })
         .ok_or(EINVAL)?;
       let top = neutral
         .get(
-          ..match ::console_core_number_conversion::index::<::core::primitive::u8>(dimensions.w) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
+          ..{
+            let Ok(converted_position) =
+              ::console_core_number_conversion::index::<::core::primitive::u8>(dimensions.w);
+            converted_position
           },
         )
         .ok_or(EINVAL)?;
       let left = neutral
         .get(
-          ..match ::console_core_number_conversion::index::<::core::primitive::u8>(dimensions.h) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
+          ..{
+            let Ok(converted_position) =
+              ::console_core_number_conversion::index::<::core::primitive::u8>(dimensions.h);
+            converted_position
           },
         )
         .ok_or(EINVAL)?;
@@ -2033,8 +2040,11 @@ impl<'a> CoefficientNode<'a> {
     let y_step = i32::from(sub.h);
     let right = self.position.x.wrapping_add(x_step);
     let bottom = self.position.y.wrapping_add(y_step);
-    let has_right = dimensions.w >= dimensions.h && right < frame.width;
-    let has_bottom = dimensions.h >= dimensions.w && bottom < frame.height;
+    let (has_right, has_bottom) = match dimensions.w.cmp(&dimensions.h) {
+      core::cmp::Ordering::Less => (false, bottom < frame.height),
+      core::cmp::Ordering::Greater => (right < frame.width, false),
+      core::cmp::Ordering::Equal => (right < frame.width, bottom < frame.height),
+    };
     let split_x = self.split_cell.x.wrapping_mul(2);
     let split_y = self.split_cell.y.wrapping_mul(2);
 
@@ -2068,7 +2078,8 @@ impl<'a> CoefficientNode<'a> {
     let top_left = Some(make_child(Point { x: 0, y: 0 }));
     let top_right = has_right.then(|| make_child(Point { x: 1, y: 0 }));
     let bottom_left = has_bottom.then(|| make_child(Point { x: 0, y: 1 }));
-    let bottom_right = (has_right && has_bottom).then(|| make_child(Point { x: 1, y: 1 }));
+    let bottom_right =
+      matches!((has_right, has_bottom), (true, true)).then(|| make_child(Point { x: 1, y: 1 }));
     Ok(Some([top_left, top_right, bottom_left, bottom_right]))
   }
 }
@@ -2737,14 +2748,9 @@ pub(crate) fn rav1d_read_coef_blocks<BD: BitDepth>(
     height: i32::from(height),
   };
   let layout = frame.cur.p.layout;
-  let shifts = Point {
-    x: u32::from(layout != Rav1dPixelLayout::I444),
-    y: u32::from(layout == Rav1dPixelLayout::I420),
-  };
-  let chroma = (layout != Rav1dPixelLayout::I400
-    && (u32::from(width) > shifts.x || origin.x & 1 != 0)
-    && (u32::from(height) > shifts.y || origin.y & 1 != 0))
-    .then_some(shifts);
+  let Ok(shifts) = layout.chroma_shifts();
+  let Ok(planes) = BlockPlanes::for_block(layout, origin, extent);
+  let Ok(chroma) = planes.chroma(shifts);
 
   match syntax.skip {
     0 => {}
@@ -2834,12 +2840,34 @@ enum MotionSource {
   Picture,
 }
 
-impl From<bool> for MotionSource {
-  fn from(needs_edge: bool) -> Self {
-    match needs_edge {
-      true => Self::ExtendedEdge,
-      false => Self::Picture,
+impl MotionSource {
+  fn for_window(
+    source: Point<i32>,
+    margin: Point<i32>,
+    end: Point<i32>,
+    extent: Size<i32>,
+  ) -> Result<Self, console_core_never::Never> {
+    for (start, minimum, limit, size) in [
+      (source.x, margin.x, end.x, extent.width),
+      (source.y, margin.y, end.y, extent.height),
+    ] {
+      match (start >= minimum, limit <= size) {
+        (true, true) => {}
+        _ => return Ok(Self::ExtendedEdge),
+      }
     }
+
+    Ok(Self::Picture)
+  }
+}
+
+fn plane_shifts(
+  layout: Rav1dPixelLayout,
+  plane: u8,
+) -> Result<Point<u32>, console_core_never::Never> {
+  match plane {
+    0 => Ok(Point { x: 0, y: 0 }),
+    _ => layout.chroma_shifts(),
   }
 }
 
@@ -2877,10 +2905,7 @@ fn mc<BD: BitDepth>(
   let Ok(plane_index) = console_core_number_conversion::index(plane);
   let component = ref_data.get(plane_index).ok_or(())?;
   let layout = f.cur.p.layout;
-  let subsample = Point {
-    x: u32::from(plane != 0 && layout != Rav1dPixelLayout::I444),
-    y: u32::from(plane != 0 && layout == Rav1dPixelLayout::I420),
-  };
+  let Ok(subsample) = plane_shifts(layout, plane);
   let block = Size {
     width: size.width.wrapping_mul(4_i32.wrapping_shr(subsample.x)),
     height: size.height.wrapping_mul(4_i32.wrapping_shr(subsample.y)),
@@ -2955,15 +2980,16 @@ fn mc<BD: BitDepth>(
         x: window_width.wrapping_sub(block.width).wrapping_sub(left),
         y: window_height.wrapping_sub(block.height).wrapping_sub(top),
       };
-      let outside = source.x < lower.x
-        || source.y < lower.y
-        || source.x.wrapping_add(block.width).wrapping_add(upper.x) > extent.width
-        || source.y.wrapping_add(block.height).wrapping_add(upper.y) > extent.height;
+      let end = Point {
+        x: source.x.wrapping_add(block.width).wrapping_add(upper.x),
+        y: source.y.wrapping_add(block.height).wrapping_add(upper.y),
+      };
+      let Ok(input_source) = MotionSource::for_window(source, lower, end, extent);
       let (motion_scratch, edge_pixels) = emu_edge
         .motion_and_edges::<BD>()
         .map_err(|_invalid_scratch| ())?;
       let edge_component;
-      let input = match MotionSource::from(outside) {
+      let input = match input_source {
         MotionSource::ExtendedEdge => {
           const STRIDE: u32 = 192;
           let buffer = edge_pixels;
@@ -3115,12 +3141,13 @@ fn mc<BD: BitDepth>(
           .wrapping_add(i32::from(subsample.y != 0))
           .wrapping_shr(subsample.y),
       };
-      let outside = source.x < 3
-        || source.y < 3
-        || right.wrapping_add(4) > extent.width
-        || bottom.wrapping_add(4) > extent.height;
+      let end = Point {
+        x: right.wrapping_add(4),
+        y: bottom.wrapping_add(4),
+      };
+      let Ok(input_source) = MotionSource::for_window(source, Point { x: 3, y: 3 }, end, extent);
       let edge_component;
-      let input = match MotionSource::from(outside) {
+      let input = match input_source {
         MotionSource::ExtendedEdge => {
           const STRIDE: u32 = 320;
           let buffer = emu_edge.buf_mut::<BD>().map_err(|_invalid_scratch| ())?;
@@ -3282,8 +3309,10 @@ fn obmc<BD: BitDepth>(
   let position = t.b;
   let ring_row = (position.y & 31).wrapping_add(5);
   let layout = f.cur.p.layout;
-  let x_shift = u32::from(plane != 0 && layout != Rav1dPixelLayout::I444);
-  let y_shift = u32::from(plane != 0 && layout == Rav1dPixelLayout::I420);
+  let Ok(Point {
+    x: x_shift,
+    y: y_shift,
+  }) = plane_shifts(layout, plane);
   let pixel_width = 4_i32.wrapping_shr(x_shift);
   let pixel_height = 4_i32.wrapping_shr(y_shift);
   let luma = plane == 0;
@@ -3301,8 +3330,11 @@ fn obmc<BD: BitDepth>(
 
   for axis in [BlendAxis::Horizontal, BlendAxis::Vertical] {
     let overlap = match axis {
-      BlendAxis::Horizontal => (position.y > tile.tiling.row_start && (luma || fits_above))
-        .then_some((visible.width, horizontal_limit.min(4))),
+      BlendAxis::Horizontal => matches!(
+        (position.y > tile.tiling.row_start, luma, fits_above),
+        (true, true, _) | (true, _, true)
+      )
+      .then_some((visible.width, horizontal_limit.min(4))),
       BlendAxis::Vertical => {
         (position.x > tile.tiling.col_start).then_some((visible.height, vertical_limit.min(4)))
       }
@@ -3464,12 +3496,13 @@ fn apply_warp_subblock<BD: BitDepth>(
     sampling,
   }: WarpPlacement,
 ) -> Result<(), ()> {
-  let outside = source.x < 3
-    || source.y < 3
-    || source.x.wrapping_add(12) > extent.width
-    || source.y.wrapping_add(12) > extent.height;
+  let end = Point {
+    x: source.x.wrapping_add(12),
+    y: source.y.wrapping_add(12),
+  };
+  let Ok(input_source) = MotionSource::for_window(source, Point { x: 3, y: 3 }, end, extent);
   let edge_component;
-  let input = match MotionSource::from(outside) {
+  let input = match input_source {
     MotionSource::ExtendedEdge => {
       const STRIDE: u32 = 32;
       let buffer = emu_edge.buf_mut::<BD>().map_err(|_invalid_scratch| ())?;
@@ -3578,10 +3611,7 @@ fn warp_affine<BD: BitDepth>(
   let Ok(plane_index) = console_core_number_conversion::index(plane);
   let component = ref_data.get(plane_index).ok_or(())?;
   let layout = f.cur.p.layout;
-  let subsample = Point {
-    x: u32::from(plane != 0 && layout != Rav1dPixelLayout::I444),
-    y: u32::from(plane != 0 && layout == Rav1dPixelLayout::I420),
-  };
+  let Ok(subsample) = plane_shifts(layout, plane);
   let [width, height, ..] = dimensions;
   let block = Size {
     width: i32::from(width).wrapping_mul(4_i32.wrapping_shr(subsample.x)),
@@ -3809,6 +3839,31 @@ struct IntraCorners {
   top_right: EdgeAvailability,
   bottom_left: EdgeAvailability,
   smooth_flags: i32,
+}
+
+impl IntraCorners {
+  fn for_site(
+    &self,
+    chunk: &TransformChunk,
+    site: Point<i32>,
+    transform: &TxfmInfo,
+  ) -> Result<EdgeFlags, console_core_never::Never> {
+    let right = site.x.wrapping_add(i32::from(transform.w));
+    let bottom = site.y.wrapping_add(i32::from(transform.h));
+    let top_right = match (right < chunk.end.x, site.y <= chunk.first.y) {
+      (true, _) => EdgeAvailability::Present,
+      (false, true) => self.top_right,
+      (false, false) => EdgeAvailability::Absent,
+    };
+    let bottom_left = match (site.x <= chunk.first.x, bottom < chunk.end.y) {
+      (false, _) => EdgeAvailability::Absent,
+      (true, true) => EdgeAvailability::Present,
+      (true, false) => self.bottom_left,
+    };
+    let Ok(top) = EdgeFlags::I444_TOP_HAS_RIGHT.select(top_right);
+    let Ok(left) = EdgeFlags::I444_LEFT_HAS_BOTTOM.select(bottom_left);
+    EdgeFlags::union_all([top, left])
+  }
 }
 
 fn paint_luma_palette<BD: BitDepth>(
@@ -4098,13 +4153,7 @@ fn reconstruct_luma_site<BD: BitDepth>(
   let bx4 = scan.luma.context.x;
   let by4 = scan.luma.context.y;
   let t_dim = scan.luma.dimensions;
-  let init_x = chunk.first.x;
-  let init_y = chunk.first.y;
-  let sub_w4 = chunk.end.x;
-  let sub_h4 = chunk.end.y;
   let Point { x, y } = site;
-  let sb_has_tr = matches!(corners.top_right, EdgeAvailability::Present);
-  let sb_has_bl = matches!(corners.bottom_left, EdgeAvailability::Present);
   let intra_flags = corners.smooth_flags;
   let mut y_dst = planes.dst::<BD>(
     0,
@@ -4117,44 +4166,17 @@ fn reconstruct_luma_site<BD: BitDepth>(
   let edge_flags;
   let m;
 
-  match match intra.pal_sz {
-    [element, ..] => element,
+  match {
+    let [element, ..] = intra.pal_sz;
+    element
   } {
     0 => {
       angle = {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(intra.y_angle);
         numeric_value
       };
-      edge_flags = {
-        let Ok(explicit_value) = EdgeFlags::union_all([
-          ({
-            let Ok(explicit_value) =
-              EdgeFlags::I444_TOP_HAS_RIGHT.select(EdgeAvailability::from(
-                !((y > init_y || !sb_has_tr)
-                  && i32::wrapping_add(x, {
-                    let Ok(numeric_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(t_dim.w);
-                    numeric_value
-                  }) >= sub_w4),
-              ));
-            explicit_value
-          }),
-          ({
-            let Ok(explicit_value) =
-              EdgeFlags::I444_LEFT_HAS_BOTTOM.select(EdgeAvailability::from(
-                !(x > init_x
-                  || (!sb_has_bl
-                    && i32::wrapping_add(y, {
-                      let Ok(numeric_value) =
-                        console_core_number_conversion::wrapped::<_, i32>(t_dim.h);
-                      numeric_value
-                    }) >= sub_h4)),
-              ));
-            explicit_value
-          }),
-        ]);
-        explicit_value
-      };
+      let Ok(flags) = corners.for_site(chunk, site, t_dim);
+      edge_flags = flags;
       let saved_row = PredictionEdgeRow {
         block_y: t.b.y,
         chroma_rounding: 0,
@@ -4410,21 +4432,19 @@ fn intra_chunk_corners(
 ) -> Result<IntraCorners, console_core_never::Never> {
   let right = chunk.first.x.wrapping_add(16).wrapping_shr(shifts.x);
   let bottom = chunk.first.y.wrapping_add(16).wrapping_shr(shifts.y);
-  let top_right = right < visible.width
-    || (chunk.first.y == 0
-      && matches!(
-        available.availability(right_edge),
-        Ok(EdgeAvailability::Present)
-      ));
-  let bottom_left = chunk.first.x == 0
-    && (bottom < visible.height
-      || matches!(
-        available.availability(bottom_edge),
-        Ok(EdgeAvailability::Present)
-      ));
+  let Ok(top_right) = match (right < visible.width, chunk.first.y) {
+    (true, _) => Ok(EdgeAvailability::Present),
+    (false, 0) => available.availability(right_edge),
+    _ => Ok(EdgeAvailability::Absent),
+  };
+  let Ok(bottom_left) = match (chunk.first.x, bottom < visible.height) {
+    (0, true) => Ok(EdgeAvailability::Present),
+    (0, false) => available.availability(bottom_edge),
+    _ => Ok(EdgeAvailability::Absent),
+  };
   Ok(IntraCorners {
-    top_right: EdgeAvailability::from(top_right),
-    bottom_left: EdgeAvailability::from(bottom_left),
+    top_right,
+    bottom_left,
     smooth_flags,
   })
 }
@@ -4832,8 +4852,6 @@ fn reconstruct_chroma_site<BD: BitDepth>(
   );
   let Ok(pl) = console_core_number_conversion::index(plane);
   let Point { x, y } = site;
-  let uv_sb_has_tr = matches!(corners.top_right, EdgeAvailability::Present);
-  let uv_sb_has_bl = matches!(corners.bottom_left, EdgeAvailability::Present);
   let sm_uv_fl = corners.smooth_flags;
   let Ok(origin) = block_plane_origin(t.b, chroma_shifts);
   let mut uv_dst = planes.dst::<BD>(plane.wrapping_add(1), origin)?;
@@ -4848,51 +4866,33 @@ fn reconstruct_chroma_site<BD: BitDepth>(
 
   let [_, chroma_palette_size] = intra.pal_sz;
 
-  match ChromaPrediction::from(
-    (intra.uv_mode == CFL_PRED
-      && *match intra.cfl_alpha.get(pl) {
-        Some(alpha) => alpha,
-        None => return Err(EINVAL),
-      } != 0)
-      || chroma_palette_size != 0,
-  ) {
+  let alpha = match Equality::from(intra.uv_mode == CFL_PRED) {
+    Equality::Equal => {
+      let value = intra.cfl_alpha.get(pl).ok_or(EINVAL)?;
+      *value
+    }
+    Equality::Unequal => 0,
+  };
+
+  match ChromaPrediction::from((alpha, chroma_palette_size) != (0, 0)) {
     ChromaPrediction::FromNeighbors => {
       angle = {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, i32>(intra.uv_angle);
         numeric_value
       };
 
-      edge_flags = ({
-        let Ok(explicit_value) = EdgeFlags::I444_TOP_HAS_RIGHT.select(EdgeAvailability::from(
-          !((y
-            > i32::wrapping_shr(init_y, {
-              let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(ss_ver);
-              numeric_value
-            })
-            || !uv_sb_has_tr)
-            && i32::wrapping_add(x, {
-              let Ok(numeric_value) =
-                console_core_number_conversion::wrapped::<_, i32>(uv_t_dim.w);
-              numeric_value
-            }) >= sub_cw4),
-        ));
-        explicit_value
-      }) | ({
-        let Ok(explicit_value) = EdgeFlags::I444_LEFT_HAS_BOTTOM.select(EdgeAvailability::from(
-          !(x
-            > i32::wrapping_shr(init_x, {
-              let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(ss_hor);
-              numeric_value
-            })
-            || !uv_sb_has_bl
-              && i32::wrapping_add(y, {
-                let Ok(numeric_value) =
-                  console_core_number_conversion::wrapped::<_, i32>(uv_t_dim.h);
-                numeric_value
-              }) >= sub_ch4),
-        ));
-        explicit_value
-      });
+      let chroma_chunk = TransformChunk {
+        first: Point {
+          x: init_x.wrapping_shr(chroma_shifts.x),
+          y: init_y.wrapping_shr(chroma_shifts.y),
+        },
+        end: Point {
+          x: sub_cw4,
+          y: sub_ch4,
+        },
+      };
+      let Ok(flags) = corners.for_site(&chroma_chunk, site, uv_t_dim);
+      edge_flags = flags;
       let chroma_plane = u8::try_from(pl).map_err(|_invalid_plane| EINVAL)?;
       let saved_row = PredictionEdgeRow {
         block_y: t.b.y,
@@ -5246,21 +5246,6 @@ fn reconstruct_intra_chroma<BD: BitDepth>(
   Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum BlockPlanes {
-  LumaOnly,
-  LumaAndChroma,
-}
-
-impl From<bool> for BlockPlanes {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::LumaAndChroma,
-      false => Self::LumaOnly,
-    }
-  }
-}
-
 pub(crate) fn rav1d_recon_b_intra<BD: BitDepth>(
   f: &Rav1dFrameData,
   t: &mut Rav1dTaskContext,
@@ -5276,10 +5261,7 @@ pub(crate) fn rav1d_recon_b_intra<BD: BitDepth>(
   let Ok(mut planes) =
     crate::src::owned_recon::ReconPlanes::bind(&picture.data, &mut t.recon_band);
   let layout = f.cur.p.layout;
-  let chroma_shifts = Point {
-    x: u32::from(layout != Rav1dPixelLayout::I444),
-    y: u32::from(layout == Rav1dPixelLayout::I420),
-  };
+  let Ok(chroma_shifts) = layout.chroma_shifts();
   let Ok(&[width, height, ..]) = bs.dimensions();
   let ext = Size {
     width: i32::from(width),
@@ -5295,11 +5277,7 @@ pub(crate) fn rav1d_recon_b_intra<BD: BitDepth>(
   };
   let luma = IntraPlaneGeometry::new(ext, visible, context, intra.tx)?;
   let chroma = luma.subsampled(chroma_shifts, b.uvtx)?;
-  let planes_to_reconstruct = BlockPlanes::from(
-    layout != Rav1dPixelLayout::I400
-      && (u32::from(width) > chroma_shifts.x || t.b.x & 1 != 0)
-      && (u32::from(height) > chroma_shifts.y || t.b.y & 1 != 0),
-  );
+  let Ok(planes_to_reconstruct) = BlockPlanes::for_block(layout, t.b, ext);
   let sequence = f.seq_hdr()?;
   let scan = IntraReconstruction {
     f,
@@ -5458,10 +5436,7 @@ impl InterGeometry {
       height: extent.height.min(frame.bh.wrapping_sub(origin.y)),
     };
     let layout = frame.cur.p.layout;
-    let shifts = Point {
-      x: u32::from(layout != Rav1dPixelLayout::I444),
-      y: u32::from(layout == Rav1dPixelLayout::I420),
-    };
+    let Ok(shifts) = layout.chroma_shifts();
     let horizontal = i32::from(shifts.x != 0);
     let vertical = i32::from(shifts.y != 0);
     let context_cell = Point {
@@ -5476,11 +5451,7 @@ impl InterGeometry {
       width: extent.width.wrapping_add(horizontal).wrapping_shr(shifts.x),
       height: extent.height.wrapping_add(vertical).wrapping_shr(shifts.y),
     };
-    let planes = BlockPlanes::from(
-      layout != Rav1dPixelLayout::I400
-        && (extent.width > horizontal || origin.x & 1 != 0)
-        && (extent.height > vertical || origin.y & 1 != 0),
-    );
+    let Ok(planes) = BlockPlanes::for_block(layout, origin, extent);
     let (chroma_layout, mask_layout) = match layout {
       Rav1dPixelLayout::I400 | Rav1dPixelLayout::I444 => (Rav1dPixelLayoutSubSampled::I444, 0),
       Rav1dPixelLayout::I420 => (Rav1dPixelLayoutSubSampled::I420, 2),
@@ -5631,8 +5602,9 @@ fn predict_intrabc<BD: BitDepth>(
       },
       origin: Point { x: t.b.x, y: t.b.y },
       plane: 0,
-      motion: match inter.nd.one_d.mv {
-        [_explicit_element, ..] => _explicit_element,
+      motion: {
+        let [element, ..] = inter.nd.one_d.mv;
+        element
       },
       reference: &f.sr_cur,
       reference_index: 0,
@@ -5668,8 +5640,9 @@ fn predict_intrabc<BD: BitDepth>(
               y: t.b.y & !ss_ver,
             },
             plane: motion_plane,
-            motion: match inter.nd.one_d.mv {
-              [_explicit_element, ..] => _explicit_element,
+            motion: {
+              let [element, ..] = inter.nd.one_d.mv;
+              element
             },
             reference: &f.sr_cur,
             reference_index: 0,
@@ -6003,14 +5976,15 @@ fn single_warp<'a>(
     }
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => false,
   };
-  let local_warp = inter.motion_mode == MotionMode::Warp;
-  let allowed =
-    global_allowed || (local_warp && local.r#type > Rav1dWarpedMotionType::Translation);
 
-  match (allowed.then_some(()), local_warp.then_some(())) {
-    (None, _) => Ok(None),
-    (Some(()), Some(())) => Ok(Some(local)),
-    (Some(()), None) => {
+  match (
+    global_allowed,
+    inter.motion_mode,
+    local.r#type > Rav1dWarpedMotionType::Translation,
+  ) {
+    (true, MotionMode::Warp, _) | (false, MotionMode::Warp, true) => Ok(Some(local)),
+    (false, _, _) => Ok(None),
+    (true, _, _) => {
       let global = frame_hdr.gmv.get(index).ok_or(())?;
       Ok(Some(global))
     }
@@ -7246,20 +7220,15 @@ pub(crate) fn rav1d_filter_sbrow_resize<BD: BitDepth>(
   };
   let [luma_step, chroma_step] = f.resize_step;
   let [luma_start, chroma_start] = f.resize_start;
-  let phases = [
-    ResizePhase {
-      step: luma_step,
-      initial: luma_start,
-    },
-    ResizePhase {
-      step: chroma_step,
-      initial: chroma_start,
-    },
-    ResizePhase {
-      step: chroma_step,
-      initial: chroma_start,
-    },
-  ];
+  let luma = ResizePhase {
+    step: luma_step,
+    initial: luma_start,
+  };
+  let chroma = ResizePhase {
+    step: chroma_step,
+    initial: chroma_start,
+  };
+  let phases = [luma, chroma, chroma];
   let margin = 8_i32.wrapping_mul(i32::from(sby != 0));
   let body = f
     .sb_step
@@ -7270,8 +7239,10 @@ pub(crate) fn rav1d_filter_sbrow_resize<BD: BitDepth>(
   for (plane, ((dst, src), phase)) in
     (0_u8..planes).zip(resized.into_iter().zip(source).zip(phases))
   {
-    let vertical = u32::from(plane != 0 && layout == Rav1dPixelLayout::I420);
-    let horizontal = u32::from(plane != 0 && layout != Rav1dPixelLayout::I444);
+    let Ok(Point {
+      x: horizontal,
+      y: vertical,
+    }) = plane_shifts(layout, plane);
     let padded_width = |width: i32| {
       width
         .wrapping_add(i32::from(horizontal != 0))
@@ -7352,11 +7323,13 @@ pub(crate) fn rav1d_filter_sbrow<BD: BitDepth>(
     let frame_hdr = &***frame;
 
     match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(match frame_hdr.size.width {
-        [element, ..] => element,
+      &::core::convert::identity({
+        let [element, ..] = frame_hdr.size.width;
+        element
       }),
-      &::core::convert::identity(match frame_hdr.size.width {
-        [_, element, ..] => element,
+      &::core::convert::identity({
+        let [_, element, ..] = frame_hdr.size.width;
+        element
       }),
     ) {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
@@ -7406,8 +7379,10 @@ pub(crate) fn rav1d_backup_ipred_edge<BD: BitDepth>(
   let capacity = BD::pxstride(bytes);
 
   for plane in 0..plane_count {
-    let horizontal = u32::from(plane != 0 && layout != Rav1dPixelLayout::I444);
-    let vertical = u32::from(plane != 0 && layout == Rav1dPixelLayout::I420);
+    let Ok(Point {
+      x: horizontal,
+      y: vertical,
+    }) = plane_shifts(layout, plane);
     let origin = Point {
       x: first_column.wrapping_shr(horizontal),
       y: luma_rows.wrapping_shr(vertical).wrapping_sub(1),
@@ -7529,10 +7504,7 @@ fn read_palette_size(
   let Ok(position) = console_core_number_conversion::index(size_context);
   let cdf = probabilities.get_mut(position).ok_or(EINVAL)?;
   let Ok(symbol) = decode_symbol_adapt8(&mut context.msac, cdf, 6);
-  symbol
-    .checked_add(2)
-    .reject(|size| *size > 8)
-    .ok_or(EINVAL)
+  symbol.checked_add(2).reject(|size| *size > 8).ok_or(EINVAL)
 }
 
 fn select_cached_palette<'a, Pixel: Copy>(
@@ -7834,4 +7806,98 @@ pub(crate) fn rav1d_read_pal_uv<BD: BitDepth>(
 
     pal_sz
   })
+}
+
+#[cfg(test)]
+mod reconstruction_bounds_tests {
+  use super::{
+    BlockPlanes, Bxy, EdgeAvailability, EdgeFlags, IntraCorners, MotionSource, Point,
+    Rav1dPixelLayout, Rav1dResult, Size, TransformChunk, TxfmSize, coefficient_dimensions,
+  };
+
+  #[test]
+  fn a_subsampled_cell_gets_chroma_at_the_end_of_each_pair() {
+    let extent = Size {
+      width: 1,
+      height: 1,
+    };
+
+    for layout in [
+      Rav1dPixelLayout::I400,
+      Rav1dPixelLayout::I420,
+      Rav1dPixelLayout::I422,
+      Rav1dPixelLayout::I444,
+    ] {
+      for x in 0..=1 {
+        for y in 0..=1 {
+          let Ok(planes) = BlockPlanes::for_block(layout, Bxy { x, y }, extent);
+          let chroma = match layout {
+            Rav1dPixelLayout::I400 => false,
+            Rav1dPixelLayout::I420 => (x, y) == (1, 1),
+            Rav1dPixelLayout::I422 => x == 1,
+            Rav1dPixelLayout::I444 => true,
+          };
+          assert_eq!(matches!(planes, BlockPlanes::LumaAndChroma), chroma);
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn prediction_window_accepts_exact_edges_and_extends_one_pixel_outside() {
+    let margin = Point { x: 3, y: 3 };
+    let extent = Size {
+      width: 32,
+      height: 16,
+    };
+    let end = Point { x: 32, y: 16 };
+    let Ok(exact) = MotionSource::for_window(margin, margin, end, extent);
+    assert!(matches!(exact, MotionSource::Picture));
+
+    for (start, limit) in [
+      (Point { x: 2, ..margin }, end),
+      (Point { y: 2, ..margin }, end),
+      (margin, Point { x: 33, ..end }),
+      (margin, Point { y: 17, ..end }),
+    ] {
+      let Ok(source) = MotionSource::for_window(start, margin, limit, extent);
+      assert!(matches!(source, MotionSource::ExtendedEdge));
+    }
+  }
+
+  #[test]
+  fn outside_corners_apply_only_to_the_first_row_or_column() -> Rav1dResult {
+    let transform = coefficient_dimensions(TxfmSize::S4x4)?;
+    let chunk = TransformChunk {
+      first: Point { x: 4, y: 8 },
+      end: Point { x: 6, y: 10 },
+    };
+    let corners = IntraCorners {
+      top_right: EdgeAvailability::Present,
+      bottom_left: EdgeAvailability::Present,
+      smooth_flags: 0,
+    };
+    let top = EdgeFlags::I444_TOP_HAS_RIGHT;
+    let left = EdgeFlags::I444_LEFT_HAS_BOTTOM;
+    let Ok(both) = EdgeFlags::union_all([top, left]);
+
+    for (x, y, expected) in [
+      (4, 8, both),
+      (5, 8, top),
+      (4, 9, both),
+      (5, 9, EdgeFlags::EMPTY),
+    ] {
+      let Ok(flags) = corners.for_site(&chunk, Point { x, y }, transform);
+      assert!(flags == expected);
+    }
+
+    let unavailable = IntraCorners {
+      top_right: EdgeAvailability::Absent,
+      bottom_left: EdgeAvailability::Absent,
+      smooth_flags: 0,
+    };
+    let Ok(flags) = unavailable.for_site(&chunk, Point { x: 5, y: 8 }, transform);
+    assert!(flags == EdgeFlags::EMPTY);
+    Ok(())
+  }
 }

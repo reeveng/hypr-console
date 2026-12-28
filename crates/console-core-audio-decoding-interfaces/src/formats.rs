@@ -337,17 +337,27 @@ pub mod util {
             SeekSearchResult::Lower(*last)
           }
           (Ordering::Equal | Ordering::Greater, Ordering::Less) => {
-            match self
-              .points
-              .split_at_checked(self.points.partition_point(|p| p.frame_ts <= frame_ts))
-            {
-              Some((before, after)) => match (before.last(), after.first()) {
-                (Some(lower), Some(upper)) => SeekSearchResult::Range(*lower, *upper),
-                (None, _) | (_, None) => SeekSearchResult::Stream,
-              },
-              None => SeekSearchResult::Stream,
-            }
+            let Ok(seek_search_result) = self.search_split_at_checked(frame_ts);
+            seek_search_result
           }
+        },
+      )
+    }
+
+    fn search_split_at_checked(
+      &self,
+      frame_ts: u64,
+    ) -> core::result::Result<SeekSearchResult, console_core_never::Never> {
+      Ok(
+        match self
+          .points
+          .split_at_checked(self.points.partition_point(|p| p.frame_ts <= frame_ts))
+        {
+          Some((before, after)) => match (before.last(), after.first()) {
+            (Some(lower), Some(upper)) => SeekSearchResult::Range(*lower, *upper),
+            (None, _) | (_, None) => SeekSearchResult::Stream,
+          },
+          None => SeekSearchResult::Stream,
         },
       )
     }
@@ -378,22 +388,30 @@ pub mod util {
 
     match num_frames {
       Some(num_frames_2) => {
-        let end = packet.ts.within_limits_add(packet.dur);
-
-        packet.trim_end = match end.cmp(&num_frames_2) {
-          Ordering::Greater => {
-            let trim = end.within_limits_subtract(num_frames_2).min(packet.dur);
-            packet.dur = packet.dur.within_limits_subtract(trim);
-            let Ok(trimmed) = fitted::<u64, u32>(trim & u64::from(u32::MAX));
-
-            trimmed
-          }
-          Ordering::Less | Ordering::Equal => 0,
-        };
+        let Ok(()) = trim_packet_for_num_frames(packet, num_frames_2);
       }
       None => {}
     };
 
+    Ok(())
+  }
+
+  fn trim_packet_for_num_frames(
+    packet: &mut Packet,
+    num_frames_2: u64,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let end = packet.ts.within_limits_add(packet.dur);
+
+    packet.trim_end = match end.cmp(&num_frames_2) {
+      Ordering::Greater => {
+        let trim = end.within_limits_subtract(num_frames_2).min(packet.dur);
+        packet.dur = packet.dur.within_limits_subtract(trim);
+        let Ok(trimmed) = fitted::<u64, u32>(trim & u64::from(u32::MAX));
+
+        trimmed
+      }
+      Ordering::Less | Ordering::Equal => 0,
+    };
     Ok(())
   }
 }

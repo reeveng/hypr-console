@@ -61,7 +61,9 @@ impl<S: Stage> SingleEffectMachine for Sequence<S> {
       None => issue(*first),
       Some(State::MismatchedOperation) => stop(State::MismatchedOperation),
       Some(State::Pending(request)) => resume(first, request.operation, State::Pending(request)),
-      Some(State::Finished(saved, result)) => resume(first, saved, State::Finished(saved, result)),
+      Some(State::Finished(saved, result)) => {
+        resume(first, saved, State::Finished(saved, result))
+      }
     }
   }
 
@@ -71,14 +73,21 @@ impl<S: Stage> SingleEffectMachine for Sequence<S> {
       State::Finished(..) | State::MismatchedOperation => return stop(state),
     };
 
-    match (request.operation == event.request.operation, request.stage == event.request.stage) {
+    match (
+      request.operation == event.request.operation,
+      request.stage == event.request.stage,
+    ) {
       (true, true) => advance(request, event.reply),
       (false, _) | (true, false) => stop(state),
     }
   }
 }
 
-fn resume<S: Stage>(first: &Issued<S>, saved: Operation, state: State<S, S::Output>) -> Result<Turn<S>, Never> {
+fn resume<S: Stage>(
+  first: &Issued<S>,
+  saved: Operation,
+  state: State<S, S::Output>,
+) -> Result<Turn<S>, Never> {
   match (saved == first.operation, state) {
     (true, State::Pending(request)) => issue(request),
     (true, settled) => stop(settled),
@@ -90,15 +99,24 @@ fn advance<S: Stage>(request: Issued<S>, reply: S::Reply) -> Result<Turn<S>, Nev
   let Ok(next) = request.stage.advance(reply);
 
   match next {
-    Next::Run(stage) => issue(Issued { operation: request.operation, stage }),
+    Next::Run(stage) => issue(Issued {
+      operation: request.operation,
+      stage,
+    }),
     Next::Finish(result) => stop(State::Finished(request.operation, result)),
   }
 }
 
 fn issue<S: Stage>(request: Issued<S>) -> Result<Turn<S>, Never> {
-  Ok(SingleTransition { state: State::Pending(request), effect: Some(request) })
+  Ok(SingleTransition {
+    state: State::Pending(request),
+    effect: Some(request),
+  })
 }
 
 fn stop<S: Stage>(state: State<S, S::Output>) -> Result<Turn<S>, Never> {
-  Ok(SingleTransition { state, effect: None })
+  Ok(SingleTransition {
+    state,
+    effect: None,
+  })
 }

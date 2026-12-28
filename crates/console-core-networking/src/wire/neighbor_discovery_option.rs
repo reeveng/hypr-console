@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::network_byte_order::NetworkEndian;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::fmt;
 
 use super::{Error, Result};
@@ -532,17 +532,19 @@ impl NeighborDiscoveryPrefixInformation {
     &self,
   ) -> core::result::Result<crate::explicit_answers::PrefixValidity, console_core_never::Never>
   {
-    Ok(crate::explicit_answers::PrefixValidity::from({
-      let Ok(membership) = self
-        .flags
-        .contains(NeighborDiscoveryPrefixInfoFlags::ADDRCONF);
-      matches!(membership, crate::explicit_answers::Membership::Contained)
-        && {
-          let Ok(link_local) = self.prefix.is_link_local();
-          !matches!(link_local, crate::explicit_answers::LinkLocal::LinkLocal)
-        }
-        && self.preferred_lifetime <= self.valid_lifetime
-    }))
+    use crate::explicit_answers::{LinkLocal, Membership, PrefixValidity};
+
+    let Ok(membership) = self
+      .flags
+      .contains(NeighborDiscoveryPrefixInfoFlags::ADDRCONF);
+    let Ok(scope) = self.prefix.is_link_local();
+
+    Ok(match (membership, scope) {
+      (Membership::Contained, LinkLocal::Other) => {
+        PrefixValidity::from(self.preferred_lifetime <= self.valid_lifetime)
+      }
+      _ => PrefixValidity::Invalid,
+    })
   }
 }
 
@@ -579,132 +581,148 @@ impl<'a> NeighborDiscoveryOptionRepresentation<'a> {
 
     match option_type {
       NeighborDiscoveryOptionType::SourceLinkLayerAddr => {
-        let match_value = {
-          let Ok(data_len) = opt.data_len();
-          data_len.cmp(&1)
-        };
-
-        match match_value {
-          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-            let Ok(link_layer_addr) = opt.link_layer_addr();
-
-            Ok(NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(
-              link_layer_addr,
-            ))
-          }
-          core::cmp::Ordering::Less => Err(Error),
-        }
+        Self::parse_link_layer_addr(opt).map(Self::SourceLinkLayerAddr)
       }
       NeighborDiscoveryOptionType::TargetLinkLayerAddr => {
-        let match_value = {
-          let Ok(data_len) = opt.data_len();
-          data_len.cmp(&1)
-        };
-
-        match match_value {
-          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-            let Ok(link_layer_addr) = opt.link_layer_addr();
-
-            Ok(NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(
-              link_layer_addr,
-            ))
-          }
-          core::cmp::Ordering::Less => Err(Error),
-        }
+        Self::parse_link_layer_addr(opt).map(Self::TargetLinkLayerAddr)
       }
-      NeighborDiscoveryOptionType::PrefixInformation => {
-        let match_value = {
-          let Ok(data_len) = opt.data_len();
-          data_len.cmp(&4)
-        };
+      NeighborDiscoveryOptionType::PrefixInformation => Self::parse_prefix_information(opt),
+      NeighborDiscoveryOptionType::RedirectedHeader => Self::parse_redirected_header(opt),
+      NeighborDiscoveryOptionType::Mtu => Self::parse_mtu(opt),
+      NeighborDiscoveryOptionType::Unknown(id) => Self::parse_unknown(opt, id),
+    }
+  }
 
-        match match_value {
-          core::cmp::Ordering::Equal => {
-            let Ok(prefix_len) = opt.prefix_len();
-            let Ok(flags) = opt.prefix_flags();
-            let Ok(valid_lifetime) = opt.valid_lifetime();
-            let Ok(preferred_lifetime) = opt.preferred_lifetime();
-            let Ok(prefix) = opt.prefix();
+  fn parse_prefix_information<T>(
+    opt: &NeighborDiscoveryOption<&'a T>,
+  ) -> Result<NeighborDiscoveryOptionRepresentation<'a>>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let match_value = {
+      let Ok(data_len) = opt.data_len();
+      data_len.cmp(&4)
+    };
 
-            Ok(NeighborDiscoveryOptionRepresentation::PrefixInformation(
-              NeighborDiscoveryPrefixInformation {
-                prefix_len,
-                flags,
-                valid_lifetime,
-                preferred_lifetime,
-                prefix,
-              },
-            ))
-          }
-          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(Error),
-        }
+    match match_value {
+      core::cmp::Ordering::Equal => {
+        let Ok(prefix_len) = opt.prefix_len();
+        let Ok(flags) = opt.prefix_flags();
+        let Ok(valid_lifetime) = opt.valid_lifetime();
+        let Ok(preferred_lifetime) = opt.preferred_lifetime();
+        let Ok(prefix) = opt.prefix();
+
+        Ok(NeighborDiscoveryOptionRepresentation::PrefixInformation(
+          NeighborDiscoveryPrefixInformation {
+            prefix_len,
+            flags,
+            valid_lifetime,
+            preferred_lifetime,
+            prefix,
+          },
+        ))
       }
-      NeighborDiscoveryOptionType::RedirectedHeader => {
-        let match_value = {
-          let Ok(data_len) = opt.data_len();
-          data_len.cmp(&6)
-        };
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(Error),
+    }
+  }
 
-        match match_value {
-          core::cmp::Ordering::Less => Err(Error),
-          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-            let Ok(data) = opt.data();
-            let Ok(reserved) =
-              console_core_number_conversion::fitted::<_, u32>(field::REDIRECTED_RESERVED.len());
-            let Ok(redirected_packet) = crate::slice_storage::region(data, reserved..);
+  fn parse_link_layer_addr<T>(opt: &NeighborDiscoveryOption<&'a T>) -> Result<RawHardwareAddress>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let Ok(data_len) = opt.data_len();
 
-            let ip_packet = InternetProtocolVersion6Packet::new_checked(redirected_packet)?;
-            let ip_repr = InternetProtocolVersion6Representation::parse(&ip_packet)?;
-
-            Ok(NeighborDiscoveryOptionRepresentation::RedirectedHeader(
-              NeighborDiscoveryRedirectedHeader {
-                header: ip_repr,
-
-                data: {
-                  let Ok(header) = ip_repr.buffer_len();
-                  let Ok(range) = console_core_number_conversion::indices(
-                    header..header.within_limits_add(ip_repr.payload_len),
-                  );
-
-                  redirected_packet.get(range).ok_or(Error)?
-                },
-              },
-            ))
-          }
-        }
+    match data_len {
+      0 => Err(Error),
+      _ => {
+        let Ok(address) = opt.link_layer_addr();
+        Ok(address)
       }
-      NeighborDiscoveryOptionType::Mtu => {
-        let match_value = {
-          let Ok(data_len) = opt.data_len();
-          data_len.cmp(&1)
-        };
+    }
+  }
 
-        match match_value {
-          core::cmp::Ordering::Equal => {
-            let Ok(mtu) = opt.mtu();
+  fn parse_redirected_header<T>(
+    opt: &NeighborDiscoveryOption<&'a T>,
+  ) -> Result<NeighborDiscoveryOptionRepresentation<'a>>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let match_value = {
+      let Ok(data_len) = opt.data_len();
+      data_len.cmp(&6)
+    };
 
-            Ok(NeighborDiscoveryOptionRepresentation::Mtu(mtu))
-          }
-          core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(Error),
-        }
+    match match_value {
+      core::cmp::Ordering::Less => Err(Error),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+        let Ok(data) = opt.data();
+        let Ok(reserved) =
+          console_core_number_conversion::fitted::<_, u32>(field::REDIRECTED_RESERVED.len());
+        let Ok(redirected_packet) = crate::slice_storage::region(data, reserved..);
+
+        let ip_packet = InternetProtocolVersion6Packet::new_checked(redirected_packet)?;
+        let ip_repr = InternetProtocolVersion6Representation::parse(&ip_packet)?;
+
+        Ok(NeighborDiscoveryOptionRepresentation::RedirectedHeader(
+          NeighborDiscoveryRedirectedHeader {
+            header: ip_repr,
+
+            data: {
+              let Ok(header) = ip_repr.buffer_len();
+              let Ok(range) = console_core_number_conversion::indices(
+                header..header.within_limits_add(ip_repr.payload_len),
+              );
+
+              redirected_packet.get(range).ok_or(Error)?
+            },
+          },
+        ))
       }
-      NeighborDiscoveryOptionType::Unknown(id) => {
-        let Ok(data_len) = opt.data_len();
+    }
+  }
 
-        match data_len {
-          1.. => {
-            let Ok(length) = opt.data_len();
-            let Ok(data) = opt.data();
+  fn parse_mtu<T>(
+    opt: &NeighborDiscoveryOption<&'a T>,
+  ) -> Result<NeighborDiscoveryOptionRepresentation<'a>>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let match_value = {
+      let Ok(data_len) = opt.data_len();
+      data_len.cmp(&1)
+    };
 
-            Ok(NeighborDiscoveryOptionRepresentation::Unknown {
-              type_: id,
-              length,
-              data,
-            })
-          }
-          0 => Err(Error),
-        }
+    match match_value {
+      core::cmp::Ordering::Equal => {
+        let Ok(mtu) = opt.mtu();
+
+        Ok(NeighborDiscoveryOptionRepresentation::Mtu(mtu))
       }
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => Err(Error),
+    }
+  }
+
+  fn parse_unknown<T>(
+    opt: &NeighborDiscoveryOption<&'a T>,
+    id: u8,
+  ) -> Result<NeighborDiscoveryOptionRepresentation<'a>>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let Ok(data_len) = opt.data_len();
+
+    match data_len {
+      1.. => {
+        let Ok(length) = opt.data_len();
+        let Ok(data) = opt.data();
+
+        Ok(NeighborDiscoveryOptionRepresentation::Unknown {
+          type_: id,
+          length,
+          data,
+        })
+      }
+      0 => Err(Error),
     }
   }
 
@@ -755,22 +773,22 @@ impl<'a> NeighborDiscoveryOptionRepresentation<'a> {
         let Ok(()) = opt.set_option_type(NeighborDiscoveryOptionType::SourceLinkLayerAddr);
         let Ok(addr_length) = addr.len();
         let opt_len = addr_length.wrapping_add(2);
-        let Ok(()) = opt.set_data_len(
-          match console_core_number_conversion::wrapped::<_, u8>(opt_len.div_ceil(8)) {
-            Ok(converted_position) => converted_position,
-          },
-        );
+        let Ok(()) = opt.set_data_len({
+          let Ok(converted_position) =
+            console_core_number_conversion::wrapped::<_, u8>(opt_len.div_ceil(8));
+          converted_position
+        });
         let Ok(()) = opt.set_link_layer_addr(addr);
       }
       NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(addr) => {
         let Ok(()) = opt.set_option_type(NeighborDiscoveryOptionType::TargetLinkLayerAddr);
         let Ok(addr_length) = addr.len();
         let opt_len = addr_length.wrapping_add(2);
-        let Ok(()) = opt.set_data_len(
-          match console_core_number_conversion::wrapped::<_, u8>(opt_len.div_ceil(8)) {
-            Ok(converted_position) => converted_position,
-          },
-        );
+        let Ok(()) = opt.set_data_len({
+          let Ok(converted_position) =
+            console_core_number_conversion::wrapped::<_, u8>(opt_len.div_ceil(8));
+          converted_position
+        });
         let Ok(()) = opt.set_link_layer_addr(addr);
       }
       NeighborDiscoveryOptionRepresentation::PrefixInformation(
@@ -797,8 +815,8 @@ impl<'a> NeighborDiscoveryOptionRepresentation<'a> {
         let Ok(()) = opt.clear_redirected_reserved();
         let Ok(()) = opt.set_option_type(NeighborDiscoveryOptionType::RedirectedHeader);
         let Ok(buffer_len) = header.buffer_len();
-        let Ok(()) = opt.set_data_len(
-          match console_core_number_conversion::wrapped::<_, u8>(
+        let Ok(()) = opt.set_data_len({
+          let Ok(converted_position) = console_core_number_conversion::wrapped::<_, u8>(
             buffer_len
               .wrapping_add(8)
               .wrapping_add({
@@ -806,10 +824,9 @@ impl<'a> NeighborDiscoveryOptionRepresentation<'a> {
                 length
               })
               .div_ceil(8),
-          ) {
-            Ok(converted_position) => converted_position,
-          },
-        );
+          );
+          converted_position
+        });
         let Ok(data_mut) = opt.data_mut();
         let mut packet = {
           let Ok(part) = crate::slice_storage::region_mut(

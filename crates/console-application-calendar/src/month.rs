@@ -93,7 +93,7 @@ impl Month {
 
   pub fn holds(self, day: Day) -> Result<Holds, Never> {
     Ok(Holds::from(
-      self.year == day.year && self.month == day.month,
+      (&self.year, &self.month) == (&day.year, &day.month),
     ))
   }
 

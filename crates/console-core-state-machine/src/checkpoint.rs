@@ -137,8 +137,8 @@ impl<T: Record> Checkpoint<T> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   struct Position(u32);
 

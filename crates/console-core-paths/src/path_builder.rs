@@ -1,6 +1,6 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -580,12 +580,7 @@ impl PathBuilder {
     }
 
     let Ok(rect) = FloatRectangle::from_points(&self.points);
-    let bounds = match rect {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-
-    Ok(Some(Path {
+    Ok(rect.map(|bounds| Path {
       bounds,
       verbs: self.verbs,
       points: self.points,
@@ -601,14 +596,25 @@ mod coordinate_tests {
   #[test]
   fn positional_and_typed_calls_build_the_same_points_and_verbs() -> Result<(), Never> {
     let mut positional = PathBuilder::new()?;
-    let mut typed = PathBuilder::new()?;
-    let old_move: fn(&mut PathBuilder, f32, f32) -> Result<(), Never> = PathBuilder::move_to;
-    old_move(&mut positional, -1.0, 1.0)?;
-    old_move(&mut positional, -0.0, 2.0)?;
-    PathBuilder::line_to(&mut positional, 3.0, 4.0)?;
+    let mut typed = check_old_move(&mut positional)?;
     PathBuilder::quad_to(&mut positional, 5.0, 6.0, 7.0, 8.0)?;
     PathBuilder::cubic_to(&mut positional, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0)?;
 
+    check_move_to_pt(&positional, &mut typed)
+  }
+
+  #[cfg(test)]
+  fn check_old_move(positional: &mut PathBuilder) -> Result<PathBuilder, Never> {
+    let typed = PathBuilder::new()?;
+    let old_move: fn(&mut PathBuilder, f32, f32) -> Result<(), Never> = PathBuilder::move_to;
+    old_move(positional, -1.0, 1.0)?;
+    old_move(positional, -0.0, 2.0)?;
+    PathBuilder::line_to(positional, 3.0, 4.0)?;
+    Ok(typed)
+  }
+
+  #[cfg(test)]
+  fn check_move_to_pt(positional: &PathBuilder, typed: &mut PathBuilder) -> Result<(), Never> {
     typed.move_to_pt(Point { x: -1.0, y: 1.0 })?;
     typed.move_to_pt(Point { x: -0.0, y: 2.0 })?;
     typed.line_to_pt(Point { x: 3.0, y: 4.0 })?;

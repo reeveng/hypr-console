@@ -115,10 +115,7 @@ fn missing_directory(at: &Path, fault: std::io::Error) -> Result<(), Never> {
   Ok(())
 }
 
-fn opened(
-  at: &Path,
-  files: &mut impl FileSystem,
-) -> Result<Option<filesystem::ReadDir>, Never> {
+fn opened(at: &Path, files: &mut impl FileSystem) -> Result<Option<filesystem::ReadDir>, Never> {
   match filesystem::read_directory(at).run(files) {
     Ok(entries) => Ok(Some(entries)),
     Err(fault) => {

@@ -1,9 +1,9 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{
   Alternatives, BreakSafety, ConcatSafety, Flag, GlyphInterval, GlyphSource, GraphemesClass,
   LowerBound, Membership, MonotoneClass, Overlap, PatternMatch, Requirements, TatweelSafety,
   UpperBound,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -24,7 +24,6 @@ use alloc::{string::String, vec::Vec};
 use console_core_font_reading::types::{F2Dot14, GlyphId, GlyphId16};
 use core::cmp::min;
 use core::convert::TryFrom;
-use core::fmt;
 
 #[doc = " Holds the positions of the glyph in both horizontal and vertical directions."]
 #[doc = ""]
@@ -443,15 +442,7 @@ impl GlyphInfo {
 
     match crate::explicit_answers::Minimum::from(u >= 0x80) {
       crate::explicit_answers::Minimum::Reached => {
-        match Flag::from(
-          u.is_default_ignorable() == crate::explicit_answers::DefaultHandling::Ignorable,
-        ) {
-          Flag::Set => {
-            let Ok(bits) = ignorable_properties(u, scratch_flags);
-            props |= bits;
-          }
-          Flag::Clear => {}
-        }
+        let Ok(()) = Self::init_unicode_props_for_reached(scratch_flags, u, &mut props);
 
         let Ok(is_mark) = gc.is_mark();
 
@@ -470,6 +461,24 @@ impl GlyphInfo {
     }
 
     self.unicode_props = props;
+
+    Ok(())
+  }
+
+  fn init_unicode_props_for_reached(
+    scratch_flags: &mut hb_buffer_scratch_flags_t,
+    u: u32,
+    props: &mut u16,
+  ) -> Result<(), Never> {
+    match Flag::from(
+      u.is_default_ignorable() == crate::explicit_answers::DefaultHandling::Ignorable,
+    ) {
+      Flag::Set => {
+        let Ok(bits) = ignorable_properties(u, scratch_flags);
+        *props |= bits;
+      }
+      Flag::Clear => {}
+    }
 
     Ok(())
   }
@@ -501,22 +510,24 @@ pub enum BufferState {
   Failed(BufferLimit),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-#[doc = "The condition that stopped shaping."]
-pub enum BufferLimit {
-  #[doc = "The buffer reached its maximum length."]
-  Length,
-  #[doc = "The shaping operation budget ran out."]
-  Operations,
-  #[doc = "The lookup nesting depth reached its limit."]
-  LookupNesting,
-  #[doc = "A shaping operation addressed a glyph outside the active buffer."]
-  GlyphIndex,
-  #[doc = "No shaping plan matches the font, script and direction of this buffer."]
-  InvalidPlan,
-  #[doc = "The shaping stage used glyph storage reserved for a different stage."]
-  StorageConflict,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  #[non_exhaustive]
+  #[doc = "The condition that stopped shaping."]
+  pub enum BufferLimit {
+    #[doc = "The buffer reached its maximum length."]
+    Length => "the shaping buffer length limit was exceeded",
+    #[doc = "The shaping operation budget ran out."]
+    Operations => "the shaping operation limit was exceeded",
+    #[doc = "The lookup nesting depth reached its limit."]
+    LookupNesting => "the shaping lookup nesting limit was exceeded",
+    #[doc = "A shaping operation addressed a glyph outside the active buffer."]
+    GlyphIndex => "a glyph index fell outside the shaping buffer",
+    #[doc = "No shaping plan matches the font, script and direction of this buffer."]
+    InvalidPlan => "the font or buffer is incompatible with the shaping plan",
+    #[doc = "The shaping stage used glyph storage reserved for a different stage."]
+    StorageConflict => "glyph storage is unavailable for this shaping stage",
+  }
 }
 
 enum ContextSide {
@@ -524,22 +535,14 @@ enum ContextSide {
   After,
 }
 
+enum GlyphInput {
+  Consume,
+  Retain,
+}
+
 pub(crate) enum VariableAllocation {
   Allocated,
   Occupied,
-}
-
-impl fmt::Display for BufferLimit {
-  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-    formatter.write_str(match self {
-      Self::StorageConflict => "glyph storage is unavailable for this shaping stage",
-      Self::InvalidPlan => "the font or buffer is incompatible with the shaping plan",
-      Self::GlyphIndex => "a glyph index fell outside the shaping buffer",
-      Self::Length => "the shaping buffer length limit was exceeded",
-      Self::Operations => "the shaping operation limit was exceeded",
-      Self::LookupNesting => "the shaping lookup nesting limit was exceeded",
-    })
-  }
 }
 
 impl core::error::Error for BufferLimit {}
@@ -1052,6 +1055,31 @@ impl hb_buffer_t {
   }
 
   pub fn guess_segment_properties(&mut self) -> core::result::Result<(), Never> {
+    let Ok(()) = self.prepare_script();
+
+    match Equality::from(self.direction == Direction::Invalid) {
+      Equality::Equal => {
+        match self.script {
+          Some(script) => {
+            let Ok(()) = self.prepare_direction(script);
+          }
+          None => {}
+        }
+
+        match Equality::from(self.direction == Direction::Invalid) {
+          Equality::Equal => {
+            self.direction = Direction::LeftToRight;
+          }
+          Equality::Unequal => {}
+        }
+      }
+      Equality::Unequal => {}
+    }
+
+    Ok(())
+  }
+
+  fn prepare_script(&mut self) -> Result<(), Never> {
     match crate::explicit_answers::Presence::from(self.script.is_some()) {
       crate::explicit_answers::Presence::Absent => {
         for info in &self.info {
@@ -1072,28 +1100,14 @@ impl hb_buffer_t {
       crate::explicit_answers::Presence::Present => {}
     }
 
-    match Equality::from(self.direction == Direction::Invalid) {
-      Equality::Equal => {
-        match self.script {
-          Some(script) => {
-            self.direction = match Direction::from_script(script) {
-              Ok(Some(found_value)) => found_value,
-              Ok(None) => Default::default(),
-            };
-          }
-          None => {}
-        }
+    Ok(())
+  }
 
-        match Equality::from(self.direction == Direction::Invalid) {
-          Equality::Equal => {
-            self.direction = Direction::LeftToRight;
-          }
-          Equality::Unequal => {}
-        }
-      }
-      Equality::Unequal => {}
-    }
-
+  fn prepare_direction(&mut self, script: Script) -> Result<(), Never> {
+    self.direction = match Direction::from_script(script) {
+      Ok(Some(found_value)) => found_value,
+      Ok(None) => Default::default(),
+    };
     Ok(())
   }
 
@@ -1115,6 +1129,10 @@ impl hb_buffer_t {
       }
     }
 
+    self.sync_next_glyphs()
+  }
+
+  fn sync_next_glyphs(&mut self) -> core::result::Result<(), Never> {
     match self.state {
       BufferState::Failed(_) => {
         self.storage = BufferStorage::Input;
@@ -1215,10 +1233,11 @@ impl hb_buffer_t {
   }
 
   pub fn replace_glyph(&mut self, glyph_index: u32) -> core::result::Result<(), Never> {
-    match Alternatives::from(
-      matches!(self.storage, BufferStorage::SeparateOutput) || self.out_len != self.idx,
+    match (
+      Alternatives::from(matches!(self.storage, BufferStorage::SeparateOutput)),
+      Alternatives::from(self.out_len != self.idx),
     ) {
-      Alternatives::Any => {
+      (Alternatives::Any, _) | (_, Alternatives::Any) => {
         match self.make_room_for(crate::arguments::GlyphCounts {
           num_in: 1,
           num_out: 1,
@@ -1235,11 +1254,18 @@ impl hb_buffer_t {
           },
         );
       }
-      Alternatives::None => {}
+      (Alternatives::None, Alternatives::None) => {}
     }
 
-    let out_len = self.out_len;
-    let Ok(position) = console_core_number_conversion::index(out_len);
+    self.finish_output_glyph(glyph_index, GlyphInput::Consume)
+  }
+
+  fn finish_output_glyph(
+    &mut self,
+    glyph_index: u32,
+    input: GlyphInput,
+  ) -> core::result::Result<(), Never> {
+    let Ok(position) = console_core_number_conversion::index(self.out_len);
     let Ok(output) = self.out_info_mut();
 
     match output.get_mut(position) {
@@ -1247,7 +1273,11 @@ impl hb_buffer_t {
       None => return self.record_limit(crate::BufferLimit::GlyphIndex),
     }
 
-    self.idx = self.idx.wrapping_add(1);
+    match input {
+      GlyphInput::Consume => self.idx = self.idx.wrapping_add(1),
+      GlyphInput::Retain => {}
+    }
+
     self.out_len = self.out_len.wrapping_add(1);
 
     Ok(())
@@ -1262,7 +1292,7 @@ impl hb_buffer_t {
       Ok(()) => {}
     }
 
-    match Requirements::from(self.idx == self.len && self.out_len == 0) {
+    match Requirements::from((&self.idx, &self.out_len) == (&self.len, &0)) {
       Requirements::Met => return Ok(()),
       Requirements::Unmet => {}
     }
@@ -1295,17 +1325,7 @@ impl hb_buffer_t {
       }
     }
 
-    let Ok(position) = console_core_number_conversion::index(out_len);
-    let Ok(output) = self.out_info_mut();
-
-    match output.get_mut(position) {
-      Some(glyph) => glyph.glyph_id = glyph_index,
-      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
-    }
-
-    self.out_len = self.out_len.wrapping_add(1);
-
-    Ok(())
+    self.finish_output_glyph(glyph_index, GlyphInput::Retain)
   }
 
   pub fn output_info(&mut self, glyph_info: GlyphInfo) -> core::result::Result<(), Never> {
@@ -1358,15 +1378,12 @@ impl hb_buffer_t {
     match self.storage {
       BufferStorage::Input | BufferStorage::Positions => {}
       BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput => {
-        let copy =
-          matches!(self.storage, BufferStorage::SeparateOutput) || self.out_len != self.idx;
-
-        match Flag::from(copy) {
-          Flag::Set => match self.copy_next_glyphs(n) {
+        match (self.storage, self.out_len == self.idx) {
+          (BufferStorage::InPlaceOutput, true) => {}
+          _ => match self.copy_next_glyphs(n) {
             Ok(()) => {}
             Err(limit) => return self.record_limit(limit),
           },
-          Flag::Clear => {}
         }
 
         self.out_len = self.out_len.wrapping_add(n);
@@ -1431,16 +1448,12 @@ impl hb_buffer_t {
       self.max_ops = i32::wrapping_sub(self.max_ops, amount);
     };
 
-    match LowerBound::from(self.max_ops < 0) {
-      LowerBound::Below => {
-        let Ok(()) = self.record_limit(BufferLimit::Operations);
-      }
-      LowerBound::NotBelow => {}
-    }
+    let Ok(()) = self.set_max_ops();
 
-    match Requirements::from(
-      cluster_start == 0 && cluster_end == crate::hb::common::HB_FEATURE_GLOBAL_END,
-    ) {
+    match Requirements::from(matches!(
+      (cluster_start, cluster_end),
+      (0, crate::hb::common::HB_FEATURE_GLOBAL_END)
+    )) {
       Requirements::Met => {
         for info in match self.info.get_mut({
           let Ok(range) = console_core_number_conversion::indices_to(..self.len);
@@ -1464,12 +1477,23 @@ impl hb_buffer_t {
       Some(element) => element,
       None => return self.record_limit(crate::BufferLimit::GlyphIndex),
     } {
-      match Requirements::from(cluster_start <= info.cluster && info.cluster < cluster_end) {
+      match Requirements::from((cluster_start..cluster_end).contains(&info.cluster)) {
         Requirements::Met => {
           info.mask = (info.mask & not_mask) | value;
         }
         Requirements::Unmet => {}
       }
+    }
+
+    Ok(())
+  }
+
+  fn set_max_ops(&mut self) -> Result<(), Never> {
+    match LowerBound::from(self.max_ops < 0) {
+      LowerBound::Below => {
+        let Ok(()) = self.record_limit(BufferLimit::Operations);
+      }
+      LowerBound::NotBelow => {}
     }
 
     Ok(())
@@ -1581,15 +1605,9 @@ impl hb_buffer_t {
       Equality::Equal => {}
     }
 
-    match Requirements::from(
-      self.idx == start
-        && ({
-          let adjacent_3 = self.info.glyph_record(start)?;
-          adjacent_3
-        })
-        .cluster
-          != cluster,
-    ) {
+    let idx_requirements = self.prepare_idx_requirements(start, cluster)?;
+
+    match idx_requirements {
       Requirements::Met => {
         let mut i = self.out_len;
 
@@ -1641,6 +1659,24 @@ impl hb_buffer_t {
     }
 
     Ok(())
+  }
+
+  fn prepare_idx_requirements(
+    &mut self,
+    start: u64,
+    cluster: u32,
+  ) -> Result<Requirements, crate::BufferLimit> {
+    Ok(match Requirements::from(self.idx == start) {
+      Requirements::Met => Requirements::from(
+        ({
+          let adjacent_3 = self.info.glyph_record(start)?;
+          adjacent_3
+        })
+        .cluster
+          != cluster,
+      ),
+      Requirements::Unmet => Requirements::Unmet,
+    })
   }
 
   pub fn merge_grapheme_clusters(
@@ -1842,42 +1878,56 @@ impl hb_buffer_t {
     }
   }
 
-  fn delete_glyph_checked(&mut self) -> Result<(), crate::BufferLimit> {
-    let glyph_2 = self.info.glyph_record(self.idx)?;
-    let cluster = glyph_2.cluster;
+  fn shares_cluster(&self, cluster: u32) -> Result<Equality, crate::BufferLimit> {
+    let next_index = self.idx.wrapping_add(1);
 
-    match Alternatives::from(
-      (self.idx.wrapping_add(1) < self.len
-        && cluster
-          == ({
-            let adjacent_8 = self.info.glyph_record(self.idx.wrapping_add(1))?;
-            adjacent_8
-          })
-          .cluster)
-        || (self.out_len != 0
-          && cluster
-            == ({
-              let adjacent_9 = ({
-                let Ok(explicit_value) = self.out_info();
-                explicit_value
-              })
-              .get({
-                let Ok(position) =
-                  console_core_number_conversion::index(self.out_len.wrapping_sub(1));
-                position
-              })
-              .ok_or(crate::BufferLimit::GlyphIndex)?;
-              adjacent_9
-            })
-            .cluster),
-    ) {
-      Alternatives::Any => {
+    match LowerBound::from(next_index < self.len) {
+      LowerBound::Below => {
+        let next = self.info.glyph_record(next_index)?;
+
+        match Equality::from(cluster == next.cluster) {
+          Equality::Equal => return Ok(Equality::Equal),
+          Equality::Unequal => {}
+        }
+      }
+      LowerBound::NotBelow => {}
+    }
+
+    self.shares_output_cluster(cluster)
+  }
+
+  fn shares_output_cluster(&self, cluster: u32) -> Result<Equality, crate::BufferLimit> {
+    match self.out_len.checked_sub(1) {
+      None => Ok(Equality::Unequal),
+      Some(last) => {
+        let Ok(output) = self.out_info();
+        let Ok(position) = console_core_number_conversion::index(last);
+        let previous = output.get(position).ok_or(crate::BufferLimit::GlyphIndex)?;
+        Ok(Equality::from(cluster == previous.cluster))
+      }
+    }
+  }
+
+  fn delete_glyph_checked(&mut self) -> Result<(), crate::BufferLimit> {
+    let glyph = self.info.glyph_record(self.idx)?;
+    let cluster = glyph.cluster;
+    let shared = self.shares_cluster(cluster)?;
+
+    match shared {
+      Equality::Equal => {
         let Ok(()) = self.skip_glyph();
         return Ok(());
       }
-      Alternatives::None => {}
+      Equality::Unequal => {}
     }
 
+    self.delete_glyph_checked_with_cluster(cluster)
+  }
+
+  fn delete_glyph_checked_with_cluster(
+    &mut self,
+    cluster: u32,
+  ) -> Result<(), crate::BufferLimit> {
     match self.out_len {
       0 => {}
       _ => {
@@ -1891,6 +1941,10 @@ impl hb_buffer_t {
       }
     }
 
+    self.delete_first_glyph()
+  }
+
+  fn delete_first_glyph(&mut self) -> Result<(), crate::BufferLimit> {
     match LowerBound::from(self.idx.wrapping_add(1) < self.len) {
       LowerBound::Below => {
         let Ok(()) = self.merge_clusters(self.idx..self.idx.wrapping_add(2));
@@ -1924,18 +1978,9 @@ impl hb_buffer_t {
 
       match PatternMatch::from(reject(glyph_i)) {
         PatternMatch::Matched => {
-          let glyph_i_2 = self.info.glyph_record(i)?;
-          let cluster = glyph_i_2.cluster;
+          let (cluster, wrapping_add_requirements) = self.prepare_cluster(i)?;
 
-          match Requirements::from(
-            i.wrapping_add(1) < self.len
-              && cluster
-                == ({
-                  let adjacent_10 = self.info.glyph_record(i.wrapping_add(1))?;
-                  adjacent_10
-                })
-                .cluster,
-          ) {
+          match wrapping_add_requirements {
             Requirements::Met => continue,
             Requirements::Unmet => {}
           }
@@ -1954,12 +1999,7 @@ impl hb_buffer_t {
             }
           }
 
-          match LowerBound::from(i.wrapping_add(1) < self.len) {
-            LowerBound::Below => {
-              let Ok(()) = self.merge_clusters(i..i.wrapping_add(2));
-            }
-            LowerBound::NotBelow => {}
-          }
+          let Ok(()) = self.prepare_matched(i);
 
           continue;
         }
@@ -1988,6 +2028,35 @@ impl hb_buffer_t {
     Ok(())
   }
 
+  fn prepare_cluster(&mut self, i: u64) -> Result<(u32, Requirements), crate::BufferLimit> {
+    let glyph_i_2 = self.info.glyph_record(i)?;
+    let cluster = glyph_i_2.cluster;
+
+    let wrapping_add_requirements = match Requirements::from(i.wrapping_add(1) < self.len) {
+      Requirements::Met => Requirements::from(
+        cluster
+          == ({
+            let adjacent_10 = self.info.glyph_record(i.wrapping_add(1))?;
+            adjacent_10
+          })
+          .cluster,
+      ),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+    Ok((cluster, wrapping_add_requirements))
+  }
+
+  fn prepare_matched(&mut self, i: u64) -> core::result::Result<(), Never> {
+    match LowerBound::from(i.wrapping_add(1) < self.len) {
+      LowerBound::Below => {
+        let Ok(()) = self.merge_clusters(i..i.wrapping_add(2));
+      }
+      LowerBound::NotBelow => {}
+    }
+
+    Ok(())
+  }
+
   pub fn unsafe_to_break(
     &mut self,
     start: Option<u64>,
@@ -2009,7 +2078,10 @@ impl hb_buffer_t {
     start: Option<u64>,
     end: Option<u64>,
   ) -> core::result::Result<(), Never> {
-    match self.flags.includes(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL) {
+    match self
+      .flags
+      .includes(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL)
+    {
       Ok(Membership::Excluded) => {
         let Ok(()) = self.unsafe_to_break(start, end);
         return Ok(());
@@ -2057,14 +2129,14 @@ impl hb_buffer_t {
 
     let interior = matches!(glyph_interval, GlyphInterval::Interior);
 
-    match Alternatives::from(
-      !from_out_buffer
-        || !matches!(
-          self.storage,
-          BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
-        ),
+    match (
+      Alternatives::from(!from_out_buffer),
+      Alternatives::from(!matches!(
+        self.storage,
+        BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+      )),
     ) {
-      Alternatives::Any => match Flag::from(interior) {
+      (Alternatives::Any, _) | (_, Alternatives::Any) => match Flag::from(interior) {
         Flag::Clear => {
           let Ok(indices) = console_core_number_conversion::indices(start..end);
 
@@ -2086,7 +2158,7 @@ impl hb_buffer_t {
           );
         }
       },
-      Alternatives::None => {
+      (Alternatives::None, Alternatives::None) => {
         match Requirements::from(start <= self.out_len) {
           Requirements::Met => {}
           Requirements::Unmet => {
@@ -2174,17 +2246,7 @@ impl hb_buffer_t {
       (None, _) | (_, None) => {}
     }
 
-    let start_3 = match start {
-      Some(option_value) => option_value,
-      None => 0,
-    };
-    let end_3 = min(
-      match end {
-        Some(found_value) => found_value,
-        None => self.len,
-      },
-      self.len,
-    );
+    let Ok((start_3, end_3)) = self.set_min(start, end);
     let interior_2 = match interior {
       Some(option_value) => option_value,
       None => false,
@@ -2194,9 +2256,15 @@ impl hb_buffer_t {
       None => false,
     };
 
-    match Requirements::from(
-      interior_2 && !from_out_buffer_2 && u64::wrapping_sub(end_3, start_3) < 2,
-    ) {
+    let interior_2_requirements = match Requirements::from(interior_2) {
+      Requirements::Met => match Requirements::from(!from_out_buffer_2) {
+        Requirements::Met => Requirements::from(u64::wrapping_sub(end_3, start_3) < 2),
+        Requirements::Unmet => Requirements::Unmet,
+      },
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match interior_2_requirements {
       Requirements::Met => return Ok(()),
       Requirements::Unmet => {}
     }
@@ -2209,6 +2277,21 @@ impl hb_buffer_t {
     );
 
     Ok(())
+  }
+
+  fn set_min(&mut self, start: Option<u64>, end: Option<u64>) -> Result<(u64, u64), Never> {
+    let start_3 = match start {
+      Some(option_value) => option_value,
+      None => 0,
+    };
+    let end_3 = min(
+      match end {
+        Some(found_value) => found_value,
+        None => self.len,
+      },
+      self.len,
+    );
+    Ok((start_3, end_3))
   }
 
   pub fn unsafe_to_concat(
@@ -2284,40 +2367,11 @@ impl hb_buffer_t {
       Flag::Set => {}
     }
 
-    match self.state {
-      BufferState::Failed(limit) => return Err(limit),
-      BufferState::Ready => {}
-    }
-
-    match Requirements::from(
-      i <= self
-        .out_len
-        .within_limits_add(self.len.within_limits_subtract(self.idx)),
-    ) {
-      Requirements::Met => {}
-      Requirements::Unmet => {
-        let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
-        return Err(BufferLimit::GlyphIndex);
-      }
-    }
+    self.move_to_out_len(i)?;
 
     match LowerBound::from(self.out_len < i) {
       LowerBound::Below => {
-        let count = i.wrapping_sub(self.out_len);
-        self.make_room_for(crate::arguments::GlyphCounts {
-          num_in: count,
-          num_out: count,
-        })?;
-
-        for j in 0..count {
-          let Ok(()) = self.set_out_info(
-            self.out_len.wrapping_add(j),
-            *match self.info.font_record(self.idx.wrapping_add(j)) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
-            },
-          );
-        }
+        let count = self.move_to_for_wrapping_sub(i)?;
 
         self.idx = self.idx.wrapping_add(count);
         self.out_len = self.out_len.wrapping_add(count);
@@ -2328,20 +2382,7 @@ impl hb_buffer_t {
           UpperBound::Above => {}
         }
 
-        let count = self.out_len.wrapping_sub(i);
-
-        match LowerBound::from(self.idx < count) {
-          LowerBound::Below => self.shift_forward(count.wrapping_sub(self.idx))?,
-          LowerBound::NotBelow => {}
-        }
-
-        match Requirements::from(self.idx >= count) {
-          Requirements::Met => {}
-          Requirements::Unmet => {
-            let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
-            return Err(BufferLimit::GlyphIndex);
-          }
-        }
+        let count = self.move_to_wrapping_sub(i)?;
 
         self.idx = self.idx.wrapping_sub(count);
         self.out_len = self.out_len.wrapping_sub(count);
@@ -2369,6 +2410,66 @@ impl hb_buffer_t {
     Ok(())
   }
 
+  fn move_to_out_len(&mut self, i: u64) -> Result<(), BufferLimit> {
+    match self.state {
+      BufferState::Failed(limit) => return Err(limit),
+      BufferState::Ready => {}
+    }
+
+    match Requirements::from(
+      i <= self
+        .out_len
+        .within_limits_add(self.len.within_limits_subtract(self.idx)),
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
+        return Err(BufferLimit::GlyphIndex);
+      }
+    }
+
+    Ok(())
+  }
+
+  fn move_to_for_wrapping_sub(&mut self, i: u64) -> Result<u64, BufferLimit> {
+    let count = i.wrapping_sub(self.out_len);
+    self.make_room_for(crate::arguments::GlyphCounts {
+      num_in: count,
+      num_out: count,
+    })?;
+
+    for j in 0..count {
+      let Ok(()) = self.set_out_info(
+        self.out_len.wrapping_add(j),
+        *match self.info.font_record(self.idx.wrapping_add(j)) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+        },
+      );
+    }
+
+    Ok(count)
+  }
+
+  fn move_to_wrapping_sub(&mut self, i: u64) -> Result<u64, BufferLimit> {
+    let count = self.out_len.wrapping_sub(i);
+
+    match LowerBound::from(self.idx < count) {
+      LowerBound::Below => self.shift_forward(count.wrapping_sub(self.idx))?,
+      LowerBound::NotBelow => {}
+    }
+
+    match Requirements::from(self.idx >= count) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
+        return Err(BufferLimit::GlyphIndex);
+      }
+    }
+
+    Ok(count)
+  }
+
   #[inline(always)]
   pub fn ensure(&mut self, size: u64) -> Result<(), BufferLimit> {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(self.info.len());
@@ -2388,9 +2489,14 @@ impl hb_buffer_t {
       UpperBound::NotAbove => {}
     }
 
+    self.enlarge_size(size)
+  }
+
+  fn enlarge_size(&mut self, size: u64) -> Result<(), BufferLimit> {
     let Ok(length) = console_core_number_conversion::index(size);
     let Ok(in_use) = console_core_number_conversion::fixed_index(self.info.len());
-    let Ok(additional) = console_core_number_conversion::index(size.within_limits_subtract(in_use));
+    let Ok(additional) =
+      console_core_number_conversion::index(size.within_limits_subtract(in_use));
 
     match self.info.try_reserve(additional.min(0x3FFF_FFFF)) {
       Ok(()) => {}
@@ -2426,33 +2532,21 @@ impl hb_buffer_t {
   ) -> Result<(), BufferLimit> {
     self.ensure(self.out_len.wrapping_add(num_out))?;
 
-    match Requirements::from(
-      !matches!(self.storage, BufferStorage::SeparateOutput)
-        && self.out_len.wrapping_add(num_out) > self.idx.wrapping_add(num_in),
-    ) {
+    let requirements =
+      match Requirements::from(!matches!(self.storage, BufferStorage::SeparateOutput)) {
+        Requirements::Met => {
+          Requirements::from(self.out_len.wrapping_add(num_out) > self.idx.wrapping_add(num_in))
+        }
+        Requirements::Unmet => Requirements::Unmet,
+      };
+
+    self.make_requirements(requirements)
+  }
+
+  fn make_requirements(&mut self, requirements: Requirements) -> Result<(), BufferLimit> {
+    match requirements {
       Requirements::Met => {
-        match Requirements::from(matches!(
-          self.storage,
-          BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
-        )) {
-          Requirements::Met => {}
-          Requirements::Unmet => {
-            let Ok(()) = self.record_limit(BufferLimit::StorageConflict);
-            return Err(BufferLimit::StorageConflict);
-          }
-        }
-
-        self.storage = BufferStorage::SeparateOutput;
-
-        for i in 0..self.out_len {
-          let Ok(()) = self.set_out_info(
-            i,
-            *match self.info.font_record(i) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
-            },
-          );
-        }
+        self.make_met()?;
       }
       Requirements::Unmet => {}
     }
@@ -2460,7 +2554,53 @@ impl hb_buffer_t {
     Ok(())
   }
 
+  fn make_met(&mut self) -> Result<(), BufferLimit> {
+    match Requirements::from(matches!(
+      self.storage,
+      BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+    )) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        let Ok(()) = self.record_limit(BufferLimit::StorageConflict);
+        return Err(BufferLimit::StorageConflict);
+      }
+    }
+
+    self.storage = BufferStorage::SeparateOutput;
+
+    for i in 0..self.out_len {
+      let Ok(()) = self.set_out_info(
+        i,
+        *match self.info.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+        },
+      );
+    }
+
+    Ok(())
+  }
+
   fn shift_forward(&mut self, count: u64) -> Result<(), BufferLimit> {
+    self.shift_forward_ensure(count)?;
+
+    for i in (0..self.len.wrapping_sub(self.idx)).rev() {
+      *match self
+        .info
+        .font_record_mut(self.idx.wrapping_add(count).wrapping_add(i))
+      {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+      } = *match self.info.font_record(self.idx.wrapping_add(i)) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+      };
+    }
+
+    self.shift_forward_wrapping_add(count)
+  }
+
+  fn shift_forward_ensure(&mut self, count: u64) -> Result<(), BufferLimit> {
     match Requirements::from(matches!(
       self.storage,
       BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
@@ -2488,19 +2628,10 @@ impl hb_buffer_t {
       LowerBound::NotBelow => {}
     }
 
-    for i in (0..self.len.wrapping_sub(self.idx)).rev() {
-      *match self
-        .info
-        .font_record_mut(self.idx.wrapping_add(count).wrapping_add(i))
-      {
-        Ok(element) => element,
-        Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
-      } = *match self.info.font_record(self.idx.wrapping_add(i)) {
-        Ok(element) => element,
-        Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
-      };
-    }
+    Ok(())
+  }
 
+  fn shift_forward_wrapping_add(&mut self, count: u64) -> Result<(), BufferLimit> {
     match UpperBound::from(self.idx.wrapping_add(count) > self.len) {
       UpperBound::Above => {
         for info in match self.info.get_mut({
@@ -2662,6 +2793,10 @@ impl hb_buffer_t {
       None => return Ok(limit),
     };
 
+    self.finish_slice(limit, slice)
+  }
+
+  fn finish_slice(&self, limit: u32, slice: &[GlyphInfo]) -> core::result::Result<u32, Never> {
     match self.cluster_level {
       HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS => Ok(
         slice
@@ -2724,10 +2859,15 @@ impl hb_buffer_t {
     let glyph_2 = infos.glyph_record(end.wrapping_sub(1))?;
     let cluster_last = glyph_2.cluster;
 
-    match Alternatives::from(
-      cluster_level == HB_BUFFER_CLUSTER_LEVEL_CHARACTERS
-        || (cluster != cluster_first && cluster != cluster_last),
-    ) {
+    let cluster_level_alternatives =
+      match Alternatives::from(cluster_level == HB_BUFFER_CLUSTER_LEVEL_CHARACTERS) {
+        Alternatives::Any => Alternatives::Any,
+        Alternatives::None => {
+          Alternatives::from(![&cluster_first, &cluster_last].contains(&&cluster))
+        }
+      };
+
+    match cluster_level_alternatives {
       Alternatives::Any => {
         let Ok(indices) = console_core_number_conversion::indices(start..end);
 
@@ -3431,10 +3571,13 @@ impl GlyphBuffer {
 
       match flags.includes(SerializeFlags::NO_POSITIONS) {
         Ok(Membership::Excluded) => {
-          match Alternatives::from(
-            i32::wrapping_add(x, pos_2.x_offset) != 0
-              || i32::wrapping_add(y, pos_2.y_offset) != 0,
-          ) {
+          let wrapping_add_alternatives =
+            match Alternatives::from(i32::wrapping_add(x, pos_2.x_offset) != 0) {
+              Alternatives::Any => Alternatives::Any,
+              Alternatives::None => Alternatives::from(i32::wrapping_add(y, pos_2.y_offset) != 0),
+            };
+
+          match wrapping_add_alternatives {
             Alternatives::Any => {
               write!(
                 &mut s,
@@ -3472,9 +3615,9 @@ impl GlyphBuffer {
         Some(metrics) => {
           let Ok(glyph) = info_2.as_glyph();
           let Ok(measured) = metrics.extents(glyph, font.coords());
-          let extents = match measured {
-            Some(found) => found,
-            None => Default::default(),
+          let extents = {
+            let Ok(glyph_extents) = Self::serialize_impl_measured(measured);
+            glyph_extents
           };
           write!(
             &mut s,
@@ -3502,6 +3645,15 @@ impl GlyphBuffer {
     }
 
     Ok(s)
+  }
+
+  fn serialize_impl_measured(
+    measured: Option<crate::hb::face::GlyphExtents>,
+  ) -> core::result::Result<crate::hb::face::GlyphExtents, Never> {
+    Ok(match measured {
+      Some(found) => found,
+      None => Default::default(),
+    })
   }
 }
 
@@ -3635,6 +3787,15 @@ impl hb_buffer_t {
       LowerBound::Below => {}
     }
 
+    Self::merge_preceding_with_old(glyphs, end, flags, old)
+  }
+
+  fn merge_preceding_with_old(
+    glyphs: &mut [GlyphInfo],
+    end: u64,
+    flags: crate::arguments::ClusterFlags,
+    old: u32,
+  ) -> Result<(), crate::BufferLimit> {
     for k in (0..end).rev() {
       let info = glyphs.glyph_record_mut(k)?;
 
@@ -3672,8 +3833,8 @@ fn write_advances(s: &mut String, pos_2: &GlyphPosition) -> Result<(), core::fmt
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn an_unusable_plan_cannot_expose_unicode_as_shaped_glyphs() {
@@ -3713,11 +3874,10 @@ mod tests {
         let Ok(()) = preprocess_text_vowel_constraints(&mut buffer.0);
         let output = GlyphBuffer(buffer.0);
         let Ok(glyphs) = output.glyph_infos();
-        let want =
-          match flags.includes(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE) {
-            Ok(Membership::Included) => input,
-            Ok(Membership::Excluded) => expected,
-          };
+        let want = match flags.includes(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE) {
+          Ok(Membership::Included) => input,
+          Ok(Membership::Excluded) => expected,
+        };
         assert!(
           glyphs
             .iter()
@@ -3733,8 +3893,9 @@ mod tests {
     let Ok(mut buffer) = UnicodeBuffer::new();
     assert_eq!(
       buffer.reserve({
-        let Ok(size) =
-          console_core_number_conversion::index(hb_buffer_t::MAX_LEN_DEFAULT.within_limits_add(1));
+        let Ok(size) = console_core_number_conversion::index(
+          hb_buffer_t::MAX_LEN_DEFAULT.within_limits_add(1),
+        );
         size
       }),
       Err(BufferLimit::Length)

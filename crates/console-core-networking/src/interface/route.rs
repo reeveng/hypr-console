@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_fixed_capacity_vectors::FixedVec;
+use console_core_iteration::reject::*;
 
 use crate::capacity::INTERFACE_ROUTE_CAPACITY;
 use crate::time::Instant;
@@ -218,7 +218,10 @@ impl Routes {
         .reject(|route| {
           let Ok(contains_addr) = route.cidr.contains_addr(addr);
 
-          !matches!(contains_addr, crate::explicit_answers::Membership::Contained)
+          !matches!(
+            contains_addr,
+            crate::explicit_answers::Membership::Contained
+          )
         })
         .max_by_key(|route| {
           let Ok(prefix_len) = route.cidr.prefix_len();
@@ -323,19 +326,7 @@ mod test {
     });
 
     for now in [Instant::ZERO, expiration] {
-      for address in [ADDR_1A, ADDR_1B, ADDR_1C] {
-        assert_eq!(
-          routes.lookup(&InternetAddress::from(address), now),
-          Ok(Some(first))
-        );
-      }
-
-      for address in [ADDR_2A, ADDR_2B] {
-        assert_eq!(
-          routes.lookup(&InternetAddress::from(address), now),
-          Ok(Some(second))
-        );
-      }
+      let Ok(()) = test_now(&routes, first, second, now);
     }
 
     let Ok(after_expiration) = Instant::from_millis(11);
@@ -343,5 +334,29 @@ mod test {
       routes.lookup(&InternetAddress::from(ADDR_2A), after_expiration),
       Ok(None)
     );
+  }
+
+  #[cfg(test)]
+  fn test_now(
+    routes: &Routes,
+    first: InternetAddress,
+    second: InternetAddress,
+    now: Instant,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    for address in [ADDR_1A, ADDR_1B, ADDR_1C] {
+      assert_eq!(
+        routes.lookup(&InternetAddress::from(address), now),
+        Ok(Some(first))
+      );
+    }
+
+    for address in [ADDR_2A, ADDR_2B] {
+      assert_eq!(
+        routes.lookup(&InternetAddress::from(address), now),
+        Ok(Some(second))
+      );
+    }
+
+    Ok(())
   }
 }

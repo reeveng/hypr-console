@@ -1,7 +1,7 @@
 //! Observe idle transitions until the owner closes the control stream.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use crate::client::{EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch};
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;

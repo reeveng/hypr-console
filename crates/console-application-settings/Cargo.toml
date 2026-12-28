@@ -85,6 +85,7 @@ name = "console-security"
 path = "src/bin/console-security.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-operating-system.workspace = true
 console-core-arithmetic.workspace = true
 console-operating-system-battery.workspace = true

@@ -75,18 +75,21 @@
 //!
 //! ```no_run
 //! # use console_test_stages::panels::Panel;
+//! # fn main() -> Result<(), console_test_stages::Error> {
 //! let Ok(mut panel) = Panel::opening("console-application-media-viewer", &["/home/me/Pictures/beach.jpg"]);
-//! let drawn = panel.descriptions().expect("the viewer drew nothing");
+//! let drawn = panel.descriptions()?;
 //!
 //! for card in &drawn {
-//!     console_test_stages::panels::every_offer_answered(card).expect("a finger can reach it");
+//!     console_test_stages::panels::every_offer_answered(card)?;
 //! }
+//! # Ok(())
+//! # }
 //! ```
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_internal_programs::LocalInternalPrograms;
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::path::Path;
 
@@ -118,9 +121,9 @@ impl Room {
 
 fn opened_lock(at: &std::path::Path) -> Result<Option<std::fs::File>, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::open_lock_file(at),
-    ) {
+    match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::open_lock_file(
+      at,
+    )) {
       Ok(file) => Some(file),
       Err(fault) => {
         console_core_logging::warn!("console-test-stages: {}: {fault}", at.display());
@@ -139,7 +142,10 @@ fn lock_room(held: &Option<std::fs::File>, at: &std::path::Path) -> Result<(), N
 }
 
 fn lock_file(file: &std::fs::File, at: &std::path::Path) -> Result<(), Never> {
-  match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), file) {
+  match console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::lock(),
+    file,
+  ) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!(
@@ -155,7 +161,10 @@ fn lock_file(file: &std::fs::File, at: &std::path::Path) -> Result<(), Never> {
 impl Drop for Room {
   fn drop(&mut self) {
     match &self.0 {
-      Some(file) => match console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::unlock(), file) {
+      Some(file) => match console_core_atomic_writes::run_shared(
+        console_core_atomic_writes::filesystem::unlock(),
+        file,
+      ) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::warn!(
@@ -223,7 +232,9 @@ fn descend_bin(at: &Path) -> Result<Descend, Never> {
   })
 }
 
-fn listed_entry<E>(entry: Result<std::path::PathBuf, E>) -> Result<Option<std::path::PathBuf>, Never> {
+fn listed_entry<E>(
+  entry: Result<std::path::PathBuf, E>,
+) -> Result<Option<std::path::PathBuf>, Never> {
   Ok(match entry {
     Ok(at) => Some(at),
     Err(_unreadable) => None,
@@ -540,9 +551,9 @@ impl Panel {
 }
 
 fn require_vm() -> Result<(), Error> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
-  )
+  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(
+    "/etc/console-test-vm",
+  ))
   .map_err(|fault| {
     Error::Machine(std::io::Error::new(
       fault.kind(),
@@ -653,7 +664,7 @@ pub fn every_offer_answered(card: &Description) -> Result<(), Error> {
   let missing: Vec<String> = card
     .lines
     .iter()
-    .reject(|line| line.offers != Offers::Yes || line.bare != Bare::No)
+    .reject(|line| !matches!((line.offers, line.bare), (Offers::Yes, Bare::No)))
     .reject(|line| {
       let Ok(worn) = line.spot("else");
 

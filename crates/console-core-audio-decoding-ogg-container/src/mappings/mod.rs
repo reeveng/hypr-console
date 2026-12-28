@@ -45,6 +45,13 @@ pub fn detect(buf: &[u8]) -> Result<Mapper> {
 
   let vorbis = vorbis::detect(buf)?;
 
+  detect_with_vorbis(buf, vorbis)
+}
+
+fn detect_with_vorbis(
+  buf: &[u8],
+  vorbis: Option<crate::mappings::vorbis::VorbisMapper>,
+) -> Result<Mapper> {
   match vorbis {
     Some(mapper) => return Ok(Mapper::Vorbis(mapper)),
     None => {}

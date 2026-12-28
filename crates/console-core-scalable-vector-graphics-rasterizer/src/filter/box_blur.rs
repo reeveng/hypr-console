@@ -1,8 +1,8 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{BlurDeviation, Error, ImageAxis, ImageRefMut};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{
@@ -73,10 +73,7 @@ fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> 
   const PASSES: f32 = 5.0;
   let ideal_width = (sigma_variance / PASSES).sqrt() + 1.0;
   let Ok(floor) = toward_zero_u32(f64::from(ideal_width.floor()));
-  let lower = match floor & 1 {
-    0 => floor.within_limits_subtract(1).max(1),
-    _ => floor,
-  };
+  let Ok(lower) = box_radii_lower(floor);
   let upper = lower.within_limits_add(2);
   let Ok(lower_width) = nearest_f32_from_u64(u64::from(lower));
   let ideal_count = (sigma_variance
@@ -94,6 +91,13 @@ fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> 
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => long_radius,
     }
   }))
+}
+
+fn box_radii_lower(floor: u32) -> Result<u32, Never> {
+  Ok(match floor & 1 {
+    0 => floor.within_limits_subtract(1).max(1),
+    _ => floor,
+  })
 }
 
 fn blur_axis(
@@ -163,7 +167,11 @@ impl LineWindow {
       }
     }
 
-    let Ok(location) = index(self.origin.within_limits_add(offset.within_limits_multiply(self.step)));
+    let Ok(location) = index(
+      self
+        .origin
+        .within_limits_add(offset.within_limits_multiply(self.step)),
+    );
 
     Ok(source.get(location).copied())
   }
@@ -186,12 +194,7 @@ fn blur_line(window: LineWindow, input: &[Rgba8], output: &mut [Rgba8]) -> Resul
   for position in 0..window.length {
     let Ok(entering) = window.pixel(input, position.within_limits_add(window.radius));
 
-    match entering {
-      Some(pixel) => {
-        let Ok(()) = total.add(pixel);
-      }
-      None => {}
-    }
+    let Ok(()) = blur_line_entering(&mut total, entering);
 
     let leaving = position.checked_sub(window.radius.within_limits_add(1));
 
@@ -220,6 +223,17 @@ fn blur_line(window: LineWindow, input: &[Rgba8], output: &mut [Rgba8]) -> Resul
       Some(target) => *target = color,
       None => return Ok(()),
     }
+  }
+
+  Ok(())
+}
+
+fn blur_line_entering(total: &mut PixelTotal, entering: Option<[u8; 4]>) -> Result<(), Never> {
+  match entering {
+    Some(pixel) => {
+      let Ok(()) = total.add(pixel);
+    }
+    None => {}
   }
 
   Ok(())

@@ -181,11 +181,13 @@ pub fn one_of_with<T: Copy + PartialEq>(
 }
 
 pub fn tabs() -> Result<[String; 13], Never> {
-  Ok(console_panel_user_interface::settings::SettingsTab::EVERY.map(|tab| {
-    let Ok(title) = tab.title();
+  Ok(
+    console_panel_user_interface::settings::SettingsTab::EVERY.map(|tab| {
+      let Ok(title) = tab.title();
 
-    title
-  }))
+      title
+    }),
+  )
 }
 
 pub fn the_language() -> Result<String, Never> {
@@ -222,12 +224,13 @@ pub fn running(
   Handler::and_stay(move |showing| {
     match &note {
       Some(said) => {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
             console_notifications_client::Application("Settings"),
             said,
             None,
-          ));
+          ),
+        );
       }
       None => {}
     }

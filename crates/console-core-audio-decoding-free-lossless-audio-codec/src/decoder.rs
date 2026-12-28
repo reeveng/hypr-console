@@ -135,6 +135,15 @@ impl FlacDecoder {
     self.buf.render_reserved(Some(block))?;
 
     let Ok(available) = reader.read_buf_bytes_available_ref();
+    self.decode_available(&header, bits_per_sample, available)
+  }
+
+  fn decode_available(
+    &mut self,
+    header: &crate::frame::FrameHeader,
+    bits_per_sample: u32,
+    available: &[u8],
+  ) -> Result<()> {
     let Ok(mut bs) = BitReaderLtr::new(available);
 
     read_subframes(
@@ -318,19 +327,7 @@ fn read_subframe<B: ReadBitsLtr>(bs: &mut B, frame_bps: u32, buf: &mut [i32]) ->
     Bit::Zero => (),
   }
 
-  let encoded = bs.read_bits_leq32(6)?;
-  let kind = subframe_type(encoded)?;
-
-  let wasted = bs.read_flag()?;
-
-  let dropped_bps = match wasted {
-    Bit::One => {
-      let zeros = bs.read_unary_zeros()?;
-
-      zeros.within_limits_add(1)
-    }
-    Bit::Zero => 0,
-  };
+  let (kind, dropped_bps) = read_kind(bs)?;
 
   let bps = match frame_bps.checked_sub(dropped_bps) {
     Some(bps) => bps,
@@ -357,6 +354,27 @@ fn read_subframe<B: ReadBitsLtr>(bs: &mut B, frame_bps: u32, buf: &mut [i32]) ->
   }
 
   Ok(())
+}
+
+fn read_kind<B: ReadBitsLtr>(bs: &mut B) -> Result<(SubFrameType, u32)> {
+  let encoded = bs.read_bits_leq32(6)?;
+  let kind = subframe_type(encoded)?;
+
+  let dropped_bps = read_dropped_bps(bs)?;
+  Ok((kind, dropped_bps))
+}
+
+fn read_dropped_bps<B: ReadBitsLtr>(bs: &mut B) -> Result<u32> {
+  let wasted = bs.read_flag()?;
+
+  Ok(match wasted {
+    Bit::One => {
+      let zeros = bs.read_unary_zeros()?;
+
+      zeros.within_limits_add(1)
+    }
+    Bit::Zero => 0,
+  })
 }
 
 fn decode_constant<B: ReadBitsLtr>(bs: &mut B, bps: u32, buf: &mut [i32]) -> Result<()> {
@@ -440,11 +458,7 @@ fn decode_linear<B: ReadBitsLtr>(
     _out_of_range => return decode_error("flac: linear predictor order is out of range"),
   }
 
-  let warm = warm_up(order, buf)?;
-
-  decode_verbatim(bs, bps, warm)?;
-
-  let encoded_precision = bs.read_bits_leq32(4)?;
+  let encoded_precision = decode_encoded_precision(bs, bps, order, buf)?;
   let precision = encoded_precision.within_limits_add(1);
 
   match precision {
@@ -452,6 +466,29 @@ fn decode_linear<B: ReadBitsLtr>(
     _ => return decode_error("flac: qlp precision set to reserved value"),
   }
 
+  decode_precision(bs, order, buf, precision)
+}
+
+fn decode_encoded_precision<B: ReadBitsLtr>(
+  bs: &mut B,
+  bps: u32,
+  order: Order,
+  buf: &mut [i32],
+) -> Result<u32> {
+  let warm = warm_up(order, buf)?;
+
+  decode_verbatim(bs, bps, warm)?;
+
+  let encoded_precision = bs.read_bits_leq32(4)?;
+  Ok(encoded_precision)
+}
+
+fn decode_precision<B: ReadBitsLtr>(
+  bs: &mut B,
+  order: Order,
+  buf: &mut [i32],
+  precision: u32,
+) -> Result<()> {
   let shift = bs.read_bits_leq32_signed(5)?;
 
   let shift_3 = match u32::try_from(shift) {
@@ -487,10 +524,7 @@ fn decode_residual<B: ReadBitsLtr>(
   n_prelude_samples: u32,
   buf: &mut [i32],
 ) -> Result<()> {
-  let method = bs.read_bits_leq32(2)?;
-  let coding = rice_parameter_width(method)?;
-
-  let order = bs.read_bits_leq32(4)?;
+  let (coding, order) = decode_coding(bs)?;
 
   let Ok(length) = fitted::<_, u32>(buf.len());
   let n_partitions = 1u32.wrapping_shl(order);
@@ -539,6 +573,14 @@ fn decode_residual<B: ReadBitsLtr>(
   Ok(())
 }
 
+fn decode_coding<B: ReadBitsLtr>(bs: &mut B) -> Result<(RiceCoding, u32)> {
+  let method = bs.read_bits_leq32(2)?;
+  let coding = rice_parameter_width(method)?;
+
+  let order = bs.read_bits_leq32(4)?;
+  Ok((coding, order))
+}
+
 fn decode_rice_partition<B: ReadBitsLtr>(
   bs: &mut B,
   coding: &RiceCoding,
@@ -548,23 +590,35 @@ fn decode_rice_partition<B: ReadBitsLtr>(
 
   match rice_param.cmp(&coding.escape) {
     Ordering::Less | Ordering::Greater => {
-      for sample in buf.iter_mut() {
-        let q = bs.read_unary_zeros()?;
-        let r = bs.read_bits_leq32(rice_param)?;
-        let Ok(residual) = rice_signed_to_i32(q.wrapping_shl(rice_param) | r);
-
-        *sample = residual;
-      }
+      decode_sample(bs, buf, rice_param)?;
     }
     Ordering::Equal => {
-      let residual_bits = bs.read_bits_leq32(5)?;
-
-      for sample in buf.iter_mut() {
-        let value = bs.read_bits_leq32_signed(residual_bits)?;
-
-        *sample = value;
-      }
+      read_raw_residuals(bs, buf)?;
     }
+  }
+
+  Ok(())
+}
+
+fn decode_sample<B: ReadBitsLtr>(bs: &mut B, buf: &mut [i32], rice_param: u32) -> Result<()> {
+  for sample in buf.iter_mut() {
+    let q = bs.read_unary_zeros()?;
+    let r = bs.read_bits_leq32(rice_param)?;
+    let Ok(residual) = rice_signed_to_i32(q.wrapping_shl(rice_param) | r);
+
+    *sample = residual;
+  }
+
+  Ok(())
+}
+
+fn read_raw_residuals<B: ReadBitsLtr>(bs: &mut B, buf: &mut [i32]) -> Result<()> {
+  let residual_bits = bs.read_bits_leq32(5)?;
+
+  for sample in buf.iter_mut() {
+    let value = bs.read_bits_leq32_signed(residual_bits)?;
+
+    *sample = value;
   }
 
   Ok(())

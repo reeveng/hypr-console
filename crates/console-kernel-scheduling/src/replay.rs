@@ -1,11 +1,11 @@
-use console_core_iteration::reject::*;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_time::DurationArithmetic;
-use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::vec::Vec;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 use core::mem;
 
@@ -384,7 +384,9 @@ impl<'w> Machine<'w> {
     for budget in &workload.budgets {
       let Ok(allowed) = Energy::spent(budget.cap, elapsed);
       let Ok(spent) = self.spent_by(budget.job);
-      let over = spent.microjoules.within_limits_subtract(allowed.microjoules);
+      let over = spent
+        .microjoules
+        .within_limits_subtract(allowed.microjoules);
       let total = self.outcome.over_budget.microjoules.within_limits_add(over);
 
       self.outcome.over_budget = Energy { microjoules: total };

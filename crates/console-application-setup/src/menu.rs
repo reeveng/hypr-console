@@ -51,7 +51,9 @@ const ITEMS: [(&str, &str); 16] = [
 type Answers = BTreeMap<String, bool>;
 
 fn engine_argument(names: &[String]) -> Result<String> {
-  (!names.is_empty() && names.iter().all(|n| ENGINES.contains(&n.as_str())))
+  names
+    .first()
+    .is_some_and(|_| names.iter().all(|n| ENGINES.contains(&n.as_str())))
     .require("Choose one or more engines from webkit, servo and chromium")?;
   let chosen = ENGINES
     .into_iter()
@@ -188,9 +190,10 @@ fn service(user: &Account, name: &str) -> Result<Presence> {
   )?;
   let entry = current(&link)?;
   let Ok(installed) = file(&unit);
-  Ok(Presence::from(
-    installed == Presence::Present && entry == Entry::Link(unit),
-  ))
+  Ok(match Presence::from(installed == Presence::Present) {
+    Presence::Present => Presence::from(entry == Entry::Link(unit)),
+    Presence::Absent => Presence::Absent,
+  })
 }
 
 fn installed(user: &Account, (section, name): (&str, &str)) -> Result<Presence> {
@@ -361,7 +364,6 @@ fn desktop_report(user: &Account) -> Result<()> {
   displays()?;
   report(user)?;
   desktop_status(user)
-
 }
 
 pub(super) fn status(user: &Account) -> Result<Device> {
@@ -415,7 +417,7 @@ fn settings(answers: &mut Answers, body: &str) -> Result<()> {
   for row in body
     .lines()
     .map(str::trim)
-    .reject(|row| row.is_empty() || row.starts_with(['#', ';']))
+    .reject(|row| matches!(row.as_bytes(), [] | [b'#' | b';', ..]))
   {
     let Ok(group) = console_core_initialization_files::heading(row);
 
@@ -470,7 +472,10 @@ fn preserve(user: &Account, answers: &mut Answers) -> Result<()> {
 
 fn preserve_terminal(user: &Account, answers: &mut Answers) -> Result<()> {
   let terminals = optional(user.home.join(".config/xdg-terminals.list"))?;
-  let other = !terminals.is_empty() && !terminals.contains("Alacritty.desktop");
+  let other = terminals
+    .as_bytes()
+    .first()
+    .is_some_and(|_| !terminals.contains("Alacritty.desktop"));
 
   match Presence::from(other) {
     Presence::Present => {}
@@ -565,7 +570,6 @@ fn run_group(user: &Account, answers: &Answers, key: &str) -> Result<()> {
       Some(false) | None => Ok(()),
     },
   }
-
 }
 
 fn batch(
@@ -654,11 +658,13 @@ fn ask_choices(device: &Device, suggested: Answers) -> Result<Answers> {
 
 fn first_run(user: &Account, id: &str) -> Result<Choice> {
   let machine = id.trim();
-  (machine.len() == 32 && machine.bytes().all(|c| c.is_ascii_hexdigit()))
+  machine
+    .as_bytes()
+    .as_array::<32>()
+    .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
     .require("Invalid machine ID")?;
   let stamp = under(&user.home.join(STATE), format!("first-run-{machine}"))?;
   stamp_first_visit(&stamp)
-
 }
 
 fn stamp_first_visit(stamp: &Path) -> Result<Choice> {

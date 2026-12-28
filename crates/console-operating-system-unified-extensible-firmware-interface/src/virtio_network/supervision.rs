@@ -9,7 +9,9 @@ use console_core_effect::{
 };
 use console_core_never::Never;
 use console_core_time::Duration;
-use console_kernel::interprocess_communication::supervised::{Failure, Ticket};
+use console_operating_system_consoleos::interprocess_communication::supervised::{
+  Failure, Ticket,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Error {
@@ -129,7 +131,7 @@ impl<T: Transport> Worker<Error> for Driver<'_, T> {
   }
 }
 
-#[must_use]
+#[must_use = "the restart check runs only when supplied with a transport"]
 pub(super) fn check<T: Transport>() -> impl Effect<[u8; 4], Error, T> {
   |transport: &mut T| {
     let clients = Clients::start()?;

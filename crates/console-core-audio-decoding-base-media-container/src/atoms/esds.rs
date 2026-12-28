@@ -78,10 +78,19 @@ fn codec_type_of(object_type_indication: u8) -> std::result::Result<CodecType, N
 const DECODER_CONFIG_REMAINING_HEADER: u64 = 1 + 3 + 4 + 4;
 
 fn read_decoder_config<B: ReadBytes>(reader: &mut B, len: u32) -> Result<DecoderConfig> {
-  let object_type_indication = reader.read_u8()?;
-  reader.ignore_bytes(DECODER_CONFIG_REMAINING_HEADER)?;
-  let scope = u64::from(len).checked_sub(13).ok_or(OVERFLOW)?;
+  let (object_type_indication, scope) = read_object_type_indication(reader, len)?;
   let Ok(mut scoped) = ScopedStream::new(reader, scope);
+  let extra_data = read_extra_data(&mut scoped)?;
+
+  scoped.ignore()?;
+  let Ok(codec_type) = codec_type_of(object_type_indication);
+  Ok(DecoderConfig {
+    codec_type,
+    extra_data,
+  })
+}
+
+fn read_extra_data<B: ReadBytes>(scoped: &mut ScopedStream<&mut B>) -> Result<Option<Box<[u8]>>> {
   let mut extra_data = None;
   let Ok(limit) = descriptors_at_most(scoped.bytes_available());
 
@@ -94,23 +103,34 @@ fn read_decoder_config<B: ReadBytes>(reader: &mut B, len: u32) -> Result<Decoder
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => break,
     }
 
-    let (desc, desc_len) = read_descriptor_header(&mut scoped)?;
-
-    match desc {
-      DECODER_SPECIFIC_DESCRIPTOR => {
-        let parsed_extra_data = scoped.read_boxed_slice_exact(u64::from(desc_len))?;
-        extra_data = Some(parsed_extra_data);
-      }
-      _ => scoped.ignore_bytes(u64::from(desc_len))?,
-    }
+    read_scoped(scoped, &mut extra_data)?;
   }
 
-  scoped.ignore()?;
-  let Ok(codec_type) = codec_type_of(object_type_indication);
-  Ok(DecoderConfig {
-    codec_type,
-    extra_data,
-  })
+  Ok(extra_data)
+}
+
+fn read_object_type_indication<B: ReadBytes>(reader: &mut B, len: u32) -> Result<(u8, u64)> {
+  let object_type_indication = reader.read_u8()?;
+  reader.ignore_bytes(DECODER_CONFIG_REMAINING_HEADER)?;
+  let scope = u64::from(len).checked_sub(13).ok_or(OVERFLOW)?;
+  Ok((object_type_indication, scope))
+}
+
+fn read_scoped<B: ReadBytes>(
+  scoped: &mut ScopedStream<&mut B>,
+  extra_data: &mut Option<Box<[u8]>>,
+) -> Result<()> {
+  let (desc, desc_len) = read_descriptor_header(scoped)?;
+
+  match desc {
+    DECODER_SPECIFIC_DESCRIPTOR => {
+      let parsed_extra_data = scoped.read_boxed_slice_exact(u64::from(desc_len))?;
+      *extra_data = Some(parsed_extra_data);
+    }
+    _ => scoped.ignore_bytes(u64::from(desc_len))?,
+  }
+
+  Ok(())
 }
 
 fn read_sl_config<B: ReadBytes>(reader: &mut B) -> Result<()> {

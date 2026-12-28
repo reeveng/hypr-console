@@ -32,7 +32,11 @@ fn mapped_fallback(
   han: fn(&str) -> Result<&'static [&'static str], Never>,
   fonts: &[(Script, &'static [&'static str])],
 ) -> Result<&'static [&'static str], Never> {
-  match unified.iter().find(|candidate| **candidate == script).map(|_| locale) {
+  match unified
+    .iter()
+    .find(|candidate| **candidate == script)
+    .map(|_| locale)
+  {
     Some(language) => return han(language),
     None => {}
   }

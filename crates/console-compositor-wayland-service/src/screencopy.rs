@@ -1,7 +1,7 @@
 //! Shared-memory output captures used by screenshot and screen-sharing clients.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 mod frame;
 
 use crate::buffers::{Buffer, MAX_SIDE, PIXEL_BYTES, frame_pixels};
@@ -23,7 +23,9 @@ use console_operating_system::wayland::protocols_wlr::screencopy::v1::server::{
 };
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
 use console_operating_system::wayland::server::protocol::{wl_buffer, wl_shm};
-use console_operating_system::wayland::server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource};
+use console_operating_system::wayland::server::{
+  Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
+};
 use std::collections::HashMap;
 use std::io;
 use std::sync::Mutex;
@@ -142,14 +144,14 @@ impl Captures {
       let Ok(current) = revision(revisions, capture.spec.output.id, capture.spec.cursor);
       let Ok(previous) = capture.spec.last_capture();
 
-      matches!(lock, LockStatus::Locked)
-        || matches!(
-          capture.spec.check_output(desktop),
-          Err(OutputFault::NotFound | OutputFault::GeometryChanged)
-        )
-        || !capture.buffer.is_alive()
-        || capture.timing == Timing::NextFrame
-        || previous != Some(current)
+      match (lock, capture.timing, previous == Some(current)) {
+        (LockStatus::Unlocked, Timing::Damaged, true) => match capture.spec.check_output(desktop)
+        {
+          Ok(()) => !capture.buffer.is_alive(),
+          Err(OutputFault::NotFound | OutputFault::GeometryChanged) => true,
+        },
+        _ => true,
+      }
     }) {
       match lock {
         LockStatus::Locked => {
@@ -162,15 +164,7 @@ impl Captures {
       match capture.copy(desktop) {
         Ok(()) => {}
         Err(fault) => {
-          match &fault {
-            CopyFault::OutputUnavailable => {}
-            CopyFault::Output(output) => {
-              console_core_logging::debug!("could not copy the compositor output: {output:?}");
-            }
-            CopyFault::CopyFailed(error) => {
-              console_core_logging::debug!("could not copy the compositor output: {error}");
-            }
-          }
+          let Ok(()) = Self::fulfill_for_fault(&fault);
 
           let Ok(()) = capture.finished(frames, Err(fault));
           continue;
@@ -179,14 +173,32 @@ impl Captures {
 
       let Ok(copied) = revision(revisions, capture.spec.output.id, capture.spec.cursor);
       let Ok(()) = capture.spec.record_capture(copied);
-      let damage = match capture.timing {
-        Timing::Damaged => Some(capture.spec.bounds.size),
-        Timing::NextFrame => None,
-      };
+      let Ok(damage) = Self::fulfill_for_capture(&capture);
       let Ok(()) = capture.finished(frames, Ok(Presentation { time: now, damage }));
     }
 
     Ok(())
+  }
+
+  fn fulfill_for_fault(fault: &CopyFault) -> Result<(), Never> {
+    match fault {
+      CopyFault::OutputUnavailable => {}
+      CopyFault::Output(output) => {
+        console_core_logging::debug!("could not copy the compositor output: {output:?}");
+      }
+      CopyFault::CopyFailed(error) => {
+        console_core_logging::debug!("could not copy the compositor output: {error}");
+      }
+    }
+
+    Ok(())
+  }
+
+  fn fulfill_for_capture(capture: &Capture) -> Result<Option<Size<u32>>, Never> {
+    Ok(match capture.timing {
+      Timing::Damaged => Some(capture.spec.bounds.size),
+      Timing::NextFrame => None,
+    })
   }
 
   fn forget(&mut self, id: &ObjectId) -> core::result::Result<(), console_core_never::Never> {
@@ -257,12 +269,7 @@ fn notify(wire: &ZwlrScreencopyFrameV1, effect: Option<Effect>) -> Result<(), Ne
     Some(Effect::Notify(Notice::Ready(presentation))) => {
       wire.flags(Flags::empty());
 
-      match presentation.damage {
-        Some(size) => wire.damage(0, 0, size.width, size.height),
-        None => {}
-      }
-
-      let seconds = presentation.time.as_secs();
+      let Ok(seconds) = notify_seconds(wire, &presentation);
       let Ok(high) = fitted::<u64, u32>(seconds.wrapping_shr(u32::BITS));
       let Ok(low) = fitted::<u64, u32>(seconds & u64::from(u32::MAX));
       wire.ready(high, low, presentation.time.subsec_nanos());
@@ -284,6 +291,18 @@ fn notify(wire: &ZwlrScreencopyFrameV1, effect: Option<Effect>) -> Result<(), Ne
   Ok(())
 }
 
+fn notify_seconds(
+  wire: &ZwlrScreencopyFrameV1,
+  presentation: &Presentation,
+) -> Result<u64, Never> {
+  match presentation.damage {
+    Some(size) => wire.damage(0, 0, size.width, size.height),
+    None => {}
+  }
+
+  Ok(presentation.time.as_secs())
+}
+
 pub fn copy_output(
   desktop: &Desktop,
   output: OutputBinding,
@@ -296,7 +315,10 @@ pub fn copy_output(
   let bound = available?;
   let pixels = bound.geometry.pixels;
   let Ok(end) = bounds.end();
-  let within_output = (end.x <= pixels.width && end.y <= pixels.height).then_some(());
+  let within_output = [(end.x, pixels.width), (end.y, pixels.height)]
+    .into_iter()
+    .all(|(lower, upper)| lower <= upper)
+    .then_some(());
   let checked =
     within_output.ok_or_else(|| io::Error::other("capture exceeds the output bounds"));
   checked?;
@@ -312,8 +334,12 @@ pub fn copy_output(
     Equality::Equal => {
       let Ok(source) = capture_source(desktop, bound, cursor);
 
-      let supported = source.reject(|frame| {
-        frame.size != pixels && !matches!(backing.check_packed_capture(pixels), Ok(()))
+      let supported = source.reject(|frame| match Equality::from(frame.size == pixels) {
+        Equality::Equal => false,
+        Equality::Unequal => match backing.check_packed_capture(pixels) {
+          Ok(()) => false,
+          Err(_requires_compositing) => true,
+        },
       });
 
       match supported {
@@ -368,7 +394,7 @@ impl Configuration {
 
     match output {
       Some(display) => match Equality::from(
-        self.geometry == display.geometry && self.transform == display.transform,
+        (&self.geometry, &self.transform) == (&display.geometry, &display.transform),
       ) {
         Equality::Equal => Ok(()),
         Equality::Unequal => Err(OutputFault::GeometryChanged),
@@ -476,10 +502,7 @@ impl HandleRequest<ZwlrScreencopyManagerV1, Manager> for Desktop {
 
     match clip.reject(|_| !matches!(state.lock_status(), Ok(LockStatus::Unlocked))) {
       Some((output_2, display, bounds)) => {
-        let cursor_2 = match cursor {
-          0 => Cursor::Hidden,
-          _ => Cursor::Visible,
-        };
+        let Ok(cursor_2) = Self::request_for_bounds(cursor);
         let offered = State::Offered(Configuration {
           manager: manager.clone(),
           output: output_2,
@@ -498,16 +521,31 @@ impl HandleRequest<ZwlrScreencopyManagerV1, Manager> for Desktop {
           size.width.within_limits_multiply(PIXEL_BYTES),
         );
 
-        match wire.version() {
-          zwlr_screencopy_frame_v1::EVT_BUFFER_DONE_SINCE.. => wire.buffer_done(),
-          _ => {}
-        }
+        let Ok(()) = Self::request_on_bounds(&wire);
       }
       None => {
         let wire = data.init(frame, ());
         let _previous = state.captures.frames.insert(wire.id(), State::Failed);
         wire.failed();
       }
+    }
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_for_bounds(cursor: i32) -> Result<Cursor, Never> {
+    Ok(match cursor {
+      0 => Cursor::Hidden,
+      _ => Cursor::Visible,
+    })
+  }
+
+  fn request_on_bounds(wire: &ZwlrScreencopyFrameV1) -> Result<(), Never> {
+    match wire.version() {
+      zwlr_screencopy_frame_v1::EVT_BUFFER_DONE_SINCE.. => wire.buffer_done(),
+      _ => {}
     }
 
     Ok(())
@@ -594,16 +632,7 @@ fn queue(
     None => return Err(AdmissionFault::InvalidBuffer),
   }
 
-  let Ok(count) = fixed_index(desktop.captures.pending.len());
-
-  match (desktop.lock_status(), count) {
-    (Ok(LockStatus::Unlocked), ..MAX_PENDING) => {}
-    (Ok(LockStatus::Locked), _) | (_, MAX_PENDING..) => return Err(AdmissionFault::Unavailable),
-  }
-
-  let output = spec
-    .check_output(desktop)
-    .map_err(|_output| AdmissionFault::Unavailable);
+  let output = queue_check_output(desktop, &spec)?;
   output?;
   desktop.captures.pending.push(Capture {
     wire: wire.clone(),
@@ -612,4 +641,22 @@ fn queue(
     timing,
   });
   Ok(())
+}
+
+fn queue_check_output(
+  desktop: &mut Desktop,
+  spec: &Configuration,
+) -> Result<Result<(), AdmissionFault>, AdmissionFault> {
+  let Ok(count) = fixed_index(desktop.captures.pending.len());
+
+  match (desktop.lock_status(), count) {
+    (Ok(LockStatus::Unlocked), ..MAX_PENDING) => {}
+    (Ok(LockStatus::Locked), _) | (_, MAX_PENDING..) => return Err(AdmissionFault::Unavailable),
+  }
+
+  Ok(
+    spec
+      .check_output(desktop)
+      .map_err(|_output| AdmissionFault::Unavailable),
+  )
 }

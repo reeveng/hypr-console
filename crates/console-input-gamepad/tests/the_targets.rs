@@ -26,7 +26,7 @@ fn every_target_this_desktop_asks_for_is_on_the_device_wearing_what_it_says()
 
     let found = every
       .values()
-      .find(|told| told.vendor == identity.vendor && told.product == identity.product);
+      .find(|told| (&told.vendor, &told.product) == (&identity.vendor, &identity.product));
 
     assert!(
       found.is_some(),
@@ -52,7 +52,7 @@ fn nothing_else_on_the_device_is_wearing_a_targets_numbers() -> Result<(), Gamep
 
     let wearing: Vec<&str> = every
       .values()
-      .reject(|told| told.vendor != identity.vendor || told.product != identity.product)
+      .reject(|told| (&told.vendor, &told.product) != (&identity.vendor, &identity.product))
       .map(|told| told.name.as_str())
       .collect();
 

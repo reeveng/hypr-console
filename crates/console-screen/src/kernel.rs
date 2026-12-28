@@ -182,6 +182,10 @@ fn read_mode(at: &Path, files: &mut impl FileSystem) -> Result<Option<Size<u32>>
     None => return Ok(None),
   };
 
+  read_split_once(&first)
+}
+
+fn read_split_once(first: &str) -> Result<Option<Size<u32>>, Never> {
   let (wide, tall) = match first.split_once('x') {
     Some(both) => both,
     None => return Ok(None),

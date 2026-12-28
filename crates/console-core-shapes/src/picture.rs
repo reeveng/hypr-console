@@ -140,7 +140,11 @@ impl<P> Picture<P> {
           pixels,
         );
         let Ok(end) = whole.end();
-        let across = whole.size.width.within_limits_subtract(width).within_limits_divide(2);
+        let across = whole
+          .size
+          .width
+          .within_limits_subtract(width)
+          .within_limits_divide(2);
         (origin_x.within_limits_add(across), end.y)
       }
       PictureGeometry::Circle(_) | PictureGeometry::Triangle(_) => {
@@ -153,7 +157,9 @@ impl<P> Picture<P> {
 
     Ok(Point {
       x,
-      y: bottom.within_limits_subtract(height).within_limits_subtract(inset),
+      y: bottom
+        .within_limits_subtract(height)
+        .within_limits_subtract(inset),
     })
   }
 }
@@ -167,8 +173,8 @@ fn pixel_size(bounds: Bounds<f64>) -> Result<Size<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   #[test]
   fn a_pictures_edges_and_anchors_follow_its_geometry() {

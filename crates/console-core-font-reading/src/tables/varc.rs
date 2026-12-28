@@ -85,12 +85,7 @@ impl SparseVariationRegion<'_> {
           console_core_number_conversion::wrapped::<_, u64>(axis_axis_index);
         migrated_value
       };
-      let Ok(value_26) = console_core_number_conversion::index(axis_index);
-
-      let coord = match coords.get(value_26).copied() {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => F2Dot14::ZERO,
-      };
+      let Ok(coord) = Self::compute_scalar_f32_for_axis(coords, axis_index);
 
       match ::core::cmp::Ord::cmp(
         &::core::convert::identity(coord),
@@ -158,6 +153,18 @@ impl SparseVariationRegion<'_> {
     }
 
     scalar
+  }
+
+  fn compute_scalar_f32_for_axis(
+    coords: &[F2Dot14],
+    axis_index: u64,
+  ) -> Result<F2Dot14, console_core_never::Never> {
+    let Ok(value_26) = console_core_number_conversion::index(axis_index);
+
+    Ok(match coords.get(value_26).copied() {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => F2Dot14::ZERO,
+    })
   }
 }
 
@@ -239,25 +246,7 @@ fn read_component_deltas<'a>(
 impl<'a> VarcComponent<'a> {
   fn parse(table: &Varc, cursor: &mut Cursor<'a>) -> Result<Self, ReadError> {
     let raw_flags = cursor.read_u32_var()?;
-    let Ok(flags) = VarcFlags::from_bits_truncate(raw_flags);
-
-    let Ok(gid_is_24bit) = flags.contains(VarcFlags::GID_IS_24BIT);
-
-    let gid = match gid_is_24bit {
-      Presence::Present => {
-        let read = cursor.read::<Uint24>()?;
-        let Ok(value_11) = read.to_u32();
-
-        let Ok(value_25) = GlyphId::new(value_11);
-
-        value_25
-      }
-      Presence::Absent => {
-        let read = cursor.read::<u16>()?;
-
-        GlyphId::from(read)
-      }
-    };
+    let (flags, gid) = Self::parse_flags(cursor, raw_flags)?;
 
     let Ok(have_condition) = flags.contains(VarcFlags::HAVE_CONDITION);
 
@@ -343,36 +332,11 @@ impl<'a> VarcComponent<'a> {
       Overlap::Disjoint => {}
     }
 
-    let Ok(have_rotation) = flags.contains(VarcFlags::HAVE_ROTATION);
-
-    match have_rotation {
-      Presence::Present => {
-        let read = cursor.read::<F4Dot12>()?;
-        let Ok(value_14) = read.to_f32();
-
-        transform.rotation = HalfTurns(value_14)
-      }
-      Presence::Absent => {}
-    }
-
-    let Ok(intersecting_flag) =
-      flags.intersects(VarcFlags::HAVE_SCALE_X | VarcFlags::HAVE_SCALE_Y);
+    let intersecting_flag = Self::parse_intersecting_flag(cursor, flags, &mut transform)?;
 
     match intersecting_flag {
       Overlap::Intersecting => {
-        let Ok(have_scale_x) = flags.contains(VarcFlags::HAVE_SCALE_X);
-
-        match have_scale_x {
-          Presence::Present => {
-            let read = cursor.read::<F6Dot10>()?;
-            let Ok(value_15) = read.to_f32();
-
-            transform.scale_x = TransformScale(value_15)
-          }
-          Presence::Absent => {}
-        }
-
-        let Ok(have_scale_y) = flags.contains(VarcFlags::HAVE_SCALE_Y);
+        let have_scale_y = Self::parse_on_intersecting(cursor, flags, &mut transform)?;
 
         transform.scale_y = match have_scale_y {
           Presence::Present => {
@@ -392,19 +356,7 @@ impl<'a> VarcComponent<'a> {
 
     match intersecting_flag_2 {
       Overlap::Intersecting => {
-        let Ok(have_skew_x) = flags.contains(VarcFlags::HAVE_SKEW_X);
-
-        match have_skew_x {
-          Presence::Present => {
-            let read = cursor.read::<F4Dot12>()?;
-            let Ok(value_17) = read.to_f32();
-
-            transform.skew_x = HalfTurns(value_17)
-          }
-          Presence::Absent => {}
-        }
-
-        let Ok(have_skew_y) = flags.contains(VarcFlags::HAVE_SKEW_Y);
+        let have_skew_y = Self::parse_intersecting(cursor, flags, &mut transform)?;
 
         match have_skew_y {
           Presence::Present => {
@@ -453,16 +405,7 @@ impl<'a> VarcComponent<'a> {
 
     let reserved = raw_flags & VarcFlags::RESERVED_MASK.bits;
 
-    match reserved {
-      0 => {}
-      _ => {
-        let num_reserved = reserved.count_ones();
-
-        for _ in 0..num_reserved {
-          cursor.read_u32_var()?;
-        }
-      }
-    }
+    Self::parse_reserved(cursor, reserved)?;
 
     Ok(VarcComponent {
       flags,
@@ -474,6 +417,111 @@ impl<'a> VarcComponent<'a> {
       transform_var_index,
       transform,
     })
+  }
+
+  fn parse_flags(
+    cursor: &mut Cursor<'a>,
+    raw_flags: u32,
+  ) -> Result<(VarcFlags, console_core_font_types::GlyphId), ReadError> {
+    let Ok(flags) = VarcFlags::from_bits_truncate(raw_flags);
+
+    let Ok(gid_is_24bit) = flags.contains(VarcFlags::GID_IS_24BIT);
+
+    let gid = match gid_is_24bit {
+      Presence::Present => {
+        let read = cursor.read::<Uint24>()?;
+        let Ok(value_11) = read.to_u32();
+
+        let Ok(value_25) = GlyphId::new(value_11);
+
+        value_25
+      }
+      Presence::Absent => {
+        let read = cursor.read::<u16>()?;
+
+        GlyphId::from(read)
+      }
+    };
+    Ok((flags, gid))
+  }
+
+  fn parse_intersecting_flag(
+    cursor: &mut Cursor<'a>,
+    flags: VarcFlags,
+    transform: &mut DecomposedTransform,
+  ) -> Result<console_core_integer_sets::Overlap, ReadError> {
+    let Ok(have_rotation) = flags.contains(VarcFlags::HAVE_ROTATION);
+
+    match have_rotation {
+      Presence::Present => {
+        let read = cursor.read::<F4Dot12>()?;
+        let Ok(value_14) = read.to_f32();
+
+        transform.rotation = HalfTurns(value_14)
+      }
+      Presence::Absent => {}
+    }
+
+    let Ok(intersecting_flag) =
+      flags.intersects(VarcFlags::HAVE_SCALE_X | VarcFlags::HAVE_SCALE_Y);
+    Ok(intersecting_flag)
+  }
+
+  fn parse_on_intersecting(
+    cursor: &mut Cursor<'a>,
+    flags: VarcFlags,
+    transform: &mut DecomposedTransform,
+  ) -> Result<console_core_integer_sets::Presence, ReadError> {
+    let Ok(have_scale_x) = flags.contains(VarcFlags::HAVE_SCALE_X);
+
+    match have_scale_x {
+      Presence::Present => {
+        let read = cursor.read::<F6Dot10>()?;
+        let Ok(value_15) = read.to_f32();
+
+        transform.scale_x = TransformScale(value_15)
+      }
+      Presence::Absent => {}
+    }
+
+    let Ok(have_scale_y) = flags.contains(VarcFlags::HAVE_SCALE_Y);
+    Ok(have_scale_y)
+  }
+
+  fn parse_intersecting(
+    cursor: &mut Cursor<'a>,
+    flags: VarcFlags,
+    transform: &mut DecomposedTransform,
+  ) -> Result<console_core_integer_sets::Presence, ReadError> {
+    let Ok(have_skew_x) = flags.contains(VarcFlags::HAVE_SKEW_X);
+
+    match have_skew_x {
+      Presence::Present => {
+        let read = cursor.read::<F4Dot12>()?;
+        let Ok(value_17) = read.to_f32();
+
+        transform.skew_x = HalfTurns(value_17)
+      }
+      Presence::Absent => {}
+    }
+
+    let Ok(have_skew_y) = flags.contains(VarcFlags::HAVE_SKEW_Y);
+    Ok(have_skew_y)
+  }
+
+  fn parse_reserved(cursor: &mut Cursor<'a>, reserved: u32) -> Result<(), ReadError> {
+    match reserved {
+      0 => {}
+      _ => {
+        let num_reserved = reserved.count_ones();
+
+        for _ in 0..num_reserved {
+          cursor.read_u32_var()?;
+        }
+      }
+    }
+
+    Ok(())
   }
 
   #[must_use]
@@ -981,6 +1029,13 @@ mod tests {
   fn read_condition_format1_axis_range()
   -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
+    read_fixture_value(&font)
+  }
+
+  #[cfg(test)]
+  fn read_fixture_value(
+    font: &FontRef<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1033,6 +1088,13 @@ mod tests {
       conditions.find(|condition| condition.format() == Ok(2)),
       "VARC condition format 2",
     )?;
+    read_record(record)
+  }
+
+  #[cfg(test)]
+  fn read_record(
+    record: Condition<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let condition = match record {
       Condition::Format2VariableValue(condition) => condition,
       Condition::Format1AxisRange(_)
@@ -1063,6 +1125,16 @@ mod tests {
       conditions.find(|condition| condition.format() == Ok(3)),
       "VARC condition format 3",
     )?;
+    let formats = read_formats(record)?;
+
+    assert_eq!(formats, [1, 2]);
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn read_formats(
+    record: Condition<'_>,
+  ) -> ::core::result::Result<Vec<u16>, crate::test_support::Failure> {
     let condition = match record {
       Condition::Format3And(condition) => condition,
       Condition::Format1AxisRange(_)
@@ -1085,8 +1157,7 @@ mod tests {
       formats.push(format);
     }
 
-    assert_eq!(formats, [1, 2]);
-    ::core::result::Result::Ok(())
+    Ok(formats)
   }
 
   #[test]
@@ -1100,6 +1171,13 @@ mod tests {
       conditions.find(|condition| condition.format() == Ok(4)),
       "VARC condition format 4",
     )?;
+    read_child_conditions(record)
+  }
+
+  #[cfg(test)]
+  fn read_child_conditions(
+    record: Condition<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let condition = match record {
       Condition::Format4Or(condition) => condition,
       Condition::Format1AxisRange(_)
@@ -1129,6 +1207,11 @@ mod tests {
   #[test]
   fn read_condition_format5_negate() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
+    read_font(&font)
+  }
+
+  #[cfg(test)]
+  fn read_font(font: &FontRef<'_>) -> ::core::result::Result<(), crate::test_support::Failure> {
     let table = font.varc()?;
 
     let mut conditions = table.conditions()?;
@@ -1247,7 +1330,12 @@ mod tests {
     let beyond_table = length.within_limits_add(8);
     patch_bytes(&mut bytes, axis_indices_offset, beyond_table.to_be_bytes())?;
 
-    let font = FontRef::new(&bytes)?;
+    check_font(&bytes)
+  }
+
+  #[cfg(test)]
+  fn check_font(bytes: &[u8]) -> ::core::result::Result<(), crate::read::ReadError> {
+    let font = FontRef::new(bytes)?;
     let table = font.varc()?;
     assert!(matches!(table.axis_indices(0), Err(ReadError::OutOfBounds)));
     ::core::result::Result::Ok(())
@@ -1257,17 +1345,24 @@ mod tests {
   fn var_composite_glyphs_offset_out_of_bounds_errors()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let mut bytes = console_core_font_fixtures::varc::CJK_6868.to_vec();
-    let (varc_offset, varc_len) = sfnt_table_range(&bytes, *b"VARC")?;
+    let font = prepare_font(&mut bytes)?;
+    let table = font.varc()?;
+    assert!(matches!(table.glyph(0), Err(ReadError::OutOfBounds)));
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_font(
+    bytes: &mut Vec<u8>,
+  ) -> ::core::result::Result<FontRef<'_>, crate::read::ReadError> {
+    let (varc_offset, varc_len) = sfnt_table_range(bytes, *b"VARC")?;
 
     let glyphs_offset = varc_offset.checked_add(20).ok_or(ReadError::OutOfBounds)?;
     let length = u32::try_from(varc_len).map_err(|_| ReadError::OutOfBounds)?;
     let beyond_table = length.within_limits_add(8);
-    patch_bytes(&mut bytes, glyphs_offset, beyond_table.to_be_bytes())?;
+    patch_bytes(bytes, glyphs_offset, beyond_table.to_be_bytes())?;
 
-    let font = FontRef::new(&bytes)?;
-    let table = font.varc()?;
-    assert!(matches!(table.glyph(0), Err(ReadError::OutOfBounds)));
-    ::core::result::Result::Ok(())
+    FontRef::new(bytes)
   }
 
   #[test]
@@ -1972,10 +2067,13 @@ mod tests {
               1_000_000,
             );
             payload.extend_from_slice(&v.to_be_bytes());
-            *out = match ::console_core_number_conversion::nearest_f32_from_i64(
-              <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(v),
-            ) {
-              ::core::result::Result::Ok(_converted_number) => _converted_number,
+            *out = {
+              let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+                <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+                  v,
+                ),
+              );
+              _converted_number
             };
           }
         }
@@ -2085,6 +2183,14 @@ mod tests {
       "fixture value",
     )?;
     let table = font.varc()?;
+    read_gid(gid, &table)
+  }
+
+  #[cfg(test)]
+  fn read_gid(
+    gid: console_core_font_types::GlyphId,
+    table: &Varc<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let idx = crate::test_support::fixture_value(
       match table.coverage() {
         ::core::result::Result::Ok(read_value) => read_value,
@@ -2314,7 +2420,7 @@ mod tests {
   {
     let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let table = font.varc()?;
-    let varstore = crate::test_support::fixture_value(
+    let store = crate::test_support::fixture_value(
       match table.multi_var_store() {
         ::core::result::Result::Ok(read_value) => read_value,
         ::core::result::Result::Err(read_error) => {
@@ -2323,7 +2429,14 @@ mod tests {
       },
       "fixture value",
     )?;
-    let Ok(regions) = match varstore.region_list() {
+    check_region_list(&store)
+  }
+
+  #[cfg(test)]
+  fn check_region_list(
+    store: &crate::tables::varc::MultiItemVariationStore<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
+    let Ok(regions) = match store.region_list() {
       ::core::result::Result::Ok(read_value) => read_value,
       ::core::result::Result::Err(read_error) => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
@@ -2396,8 +2509,15 @@ mod tests {
     let table = crate::test_support::fixture_value(font.varc(), "fixture value")?;
     let fixture_value =
       crate::test_support::fixture_value(table.multi_var_store(), "fixture value")?;
-    let varstore = crate::test_support::fixture_value(fixture_value, "fixture value")?;
-    let Ok(data_offsets) = varstore.variation_data();
+    let store = crate::test_support::fixture_value(fixture_value, "fixture value")?;
+    read_variation_data(&store)
+  }
+
+  #[cfg(test)]
+  fn read_variation_data(
+    store: &crate::tables::varc::MultiItemVariationStore<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
+    let Ok(data_offsets) = store.variation_data();
     let Ok(records) = data_offsets.iter();
     let mut counts = Vec::new();
 
@@ -2424,7 +2544,7 @@ mod tests {
           {
             crate::test_support::fixture_value(
               ({
-                let Ok(explicit_value) = varstore.variation_data();
+                let Ok(explicit_value) = store.variation_data();
                 explicit_value
               })
               .get(0),

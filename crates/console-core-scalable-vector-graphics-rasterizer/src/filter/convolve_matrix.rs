@@ -1,8 +1,8 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::{ChannelValue, Error, ImageRef, ImageRefMut, PixelPosition};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, toward_zero_u8};
@@ -19,6 +19,20 @@ pub(crate) fn apply(matrix: &ConvolveMatrix, source: ImageRefMut<'_>) -> Result<
     (_, _) => {}
   }
 
+  let output = apply_from_matrix(matrix, &source, size)?;
+
+  for (pixel, filtered) in source.data.iter_mut().zip(output) {
+    *pixel = filtered;
+  }
+
+  Ok(())
+}
+
+fn apply_from_matrix(
+  matrix: &ConvolveMatrix,
+  source: &ImageRefMut<'_>,
+  size: Size<u32>,
+) -> Result<Vec<[u8; 4]>, Error> {
   let kernel = Kernel::from_matrix(matrix)?;
   let Ok(input) = source.borrowed();
   let mut output = Vec::new();
@@ -33,11 +47,7 @@ pub(crate) fn apply(matrix: &ConvolveMatrix, source: ImageRefMut<'_>) -> Result<
     }
   }
 
-  for (pixel, filtered) in source.data.iter_mut().zip(output) {
-    *pixel = filtered;
-  }
-
-  Ok(())
+  Ok(output)
 }
 
 struct Kernel<'a> {
@@ -180,6 +190,7 @@ fn crop_axis(value: i64, span: u32, edge: EdgeMode) -> Result<Option<u32>, Never
       Err(_out_of_range) => return Ok(None),
     },
   };
+
   Ok(match u32::try_from(bounded) {
     ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
     ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,

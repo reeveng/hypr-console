@@ -1,6 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::include::common::bitdepth::BitDepth8;
 #[cfg(feature = "bitdepth_16")]
 use crate::include::common::bitdepth::BitDepth16;
@@ -45,6 +43,8 @@ use crate::src::iter::wrapping_iter;
 use crate::src::relaxed_atomic::RelaxedAtomic;
 use atomig::Atom;
 use atomig::Atomic;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_synchronization::nonpoison::{
   Mutex, MutexGuard, RwLock, RwLockReadGuard, unpoison, wait_while,
 };
@@ -116,14 +116,40 @@ pub(crate) fn wait_for_frame_slot<'a>(
   let control = &decoder.task_thread;
   let owned = control.lock.lock();
   let scheduler = wait_while(&frame.task_thread.cond, owned, |_schedule| {
-    frame.task_thread.slot_phase.load(Ordering::SeqCst) == FrameSlotPhase::InUse
-      && control.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
+    match frame.task_thread.slot_phase.load(Ordering::SeqCst) {
+      FrameSlotPhase::Available => false,
+      FrameSlotPhase::InUse => {
+        control.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
+      }
+    }
   });
 
   match frame.task_thread.slot_phase.load(Ordering::SeqCst) {
     FrameSlotPhase::Available => Ok(scheduler),
     FrameSlotPhase::InUse => Err(EGeneric),
   }
+}
+
+pub(crate) enum DrainScan {
+  NoFrames,
+  FramesFound,
+}
+
+pub(crate) fn delayed_output_state(
+  frame: &Rav1dFrameContext,
+  delayed: &crate::src::picture::Rav1dThreadPicture,
+) -> Result<DrainScan, console_core_never::Never> {
+  Ok(delayed.p.data.as_ref().map_or_else(
+    || {
+      let Ok(health) = frame.task_thread.decode_health.load(Ordering::SeqCst);
+
+      match health {
+        FrameDecodeStatus::Healthy => DrainScan::NoFrames,
+        FrameDecodeStatus::Aborted | FrameDecodeStatus::Invalid => DrainScan::FramesFound,
+      }
+    },
+    |_| DrainScan::FramesFound,
+  ))
 }
 
 enum DelayedFrameOutput {
@@ -163,22 +189,23 @@ fn retire_delayed_output(
       let Ok(counters) = delayed.progress();
       let [_, final_progress] = counters.ok_or(EINVAL)?;
       use crate::src::picture::FramePresentation;
-      let visible = matches!(
-        delayed.presentation,
-        FramePresentation::Visible | FramePresentation::VisibleShowable
-      ) || decoder.frame_visibility == FrameVisibilityPolicy::IncludeInvisible;
 
-      DelayedFrameOutput::from(visible && final_progress.load(Ordering::Relaxed) != FRAME_ERROR)
+      match (delayed.presentation, decoder.frame_visibility) {
+        (
+          FramePresentation::Hidden | FramePresentation::HiddenShowable,
+          FrameVisibilityPolicy::VisibleOnly,
+        ) => DelayedFrameOutput::Discard,
+        _ => DelayedFrameOutput::from(final_progress.load(Ordering::Relaxed) != FRAME_ERROR),
+      }
     }
   };
-  let had_pending_output = delayed.p.data.is_some()
-    || frame.task_thread.decode_health.load(Ordering::SeqCst) != Ok(FrameDecodeStatus::Healthy);
+  let Ok(pending) = delayed_output_state(frame, delayed);
 
-  match had_pending_output.then_some(frame_count) {
-    Some(completed_ring) => {
-      let Ok(()) = advance_completed_frame(&decoder.task_thread, completed_ring.get());
+  match pending {
+    DrainScan::FramesFound => {
+      let Ok(()) = advance_completed_frame(&decoder.task_thread, frame_count.get());
     }
-    None => {}
+    DrainScan::NoFrames => {}
   }
 
   match output {
@@ -358,9 +385,12 @@ fn reset_task_cur_async(
       Err(None) => return Ok(()),
     };
 
-  match (active.get().wrapping_sub(1) == first && ttd.first.load(Ordering::SeqCst) != first)
-    .then_some(active)
-  {
+  let superseded = match active.get().wrapping_sub(1).cmp(&first) {
+    cmp::Ordering::Less | cmp::Ordering::Greater => None,
+    cmp::Ordering::Equal => (ttd.first.load(Ordering::SeqCst) != first).then_some(active),
+  };
+
+  match superseded {
     Some(previous_request) => {
       let _superseded = ttd.reset_task_cur.compare_exchange(
         Some(previous_request),
@@ -488,7 +518,8 @@ fn stage_pending_tasks(
   let final_length = retained.checked_add(additional).ok_or(ENOMEM)?;
   let start = u32::try_from(retained).map_err(|_queue_capacity| ENOMEM)?;
   let end = u32::try_from(final_length).map_err(|_queue_capacity| ENOMEM)?;
-  let Ok(extra) = console_core_number_conversion::index(final_length.within_limits_subtract(current));
+  let Ok(extra) =
+    console_core_number_conversion::index(final_length.within_limits_subtract(current));
   tasks
     .try_reserve(extra.min(pending.len()))
     .map_err(|_allocation| ENOMEM)?;
@@ -846,7 +877,10 @@ fn first_row_task(
         .store(0, Ordering::SeqCst);
 
       let needs_deblock = header.loopfilter.level_y != [0; 2];
-      let needs_copy = sequence.cdef != 0 || !data.lf.restore_planes.is_empty();
+      let needs_copy = !matches!(
+        (sequence.cdef, data.lf.restore_planes.is_empty()),
+        (0, true)
+      );
       let [coded_width, display_width] = header.size.width;
 
       match (needs_deblock, needs_copy, coded_width != display_width) {
@@ -964,8 +998,14 @@ pub(crate) fn rav1d_task_delayed_fg(
     let [submitted, finished] = &ttd.delayed_fg_progress;
     let scheduler = wait_while(&ttd.delayed_fg_cond, task_thread_lock, |_lock| {
       let Ok(active) = ttd.delayed_fg_exec.get();
-      ttd.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
-        && (active != 0 || submitted.load(Ordering::SeqCst) != finished.load(Ordering::SeqCst))
+
+      match (ttd.worker_health.load(Ordering::SeqCst), active) {
+        (WorkerHealth::Panicked, _) => false,
+        (WorkerHealth::Running, 0) => {
+          submitted.load(Ordering::SeqCst) != finished.load(Ordering::SeqCst)
+        }
+        (WorkerHealth::Running, _) => true,
+      }
     });
 
     match ttd.worker_health.load(Ordering::SeqCst) {
@@ -1003,6 +1043,20 @@ pub(crate) fn rav1d_task_delayed_fg(
 enum FramePipeline {
   Serial,
   Parallel,
+}
+
+impl FramePipeline {
+  fn progress(
+    self,
+    tasks: &Rav1dFrameContextTaskThread,
+  ) -> Result<FrameStageProgress, console_core_never::Never> {
+    let [reconstruction, entropy] = &tasks.stage_completion;
+    Ok(match (reconstruction.load(Ordering::SeqCst), self) {
+      (FrameStageProgress::Pending, _) => FrameStageProgress::Pending,
+      (FrameStageProgress::Complete, Self::Serial) => FrameStageProgress::Complete,
+      (FrameStageProgress::Complete, Self::Parallel) => entropy.load(Ordering::SeqCst),
+    })
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -2082,19 +2136,12 @@ fn complete_worker_row<'a>(
     .task_counter
     .fetch_sub(1, Ordering::SeqCst)
     .wrapping_sub(1);
-  let [reconstruction, entropy] = &frame.task_thread.stage_completion;
   let Ok(pipeline) = tile_pipeline(decoder);
-  let complete = match (stage, pipeline) {
-    (TileQueueStage::Reconstruction, FramePipeline::Serial) => {
-      reconstruction.load(Ordering::SeqCst)
-    }
-    (TileQueueStage::Entropy, _) | (TileQueueStage::Reconstruction, FramePipeline::Parallel) => {
-      match reconstruction.load(Ordering::SeqCst) {
-        FrameStageProgress::Pending => FrameStageProgress::Pending,
-        FrameStageProgress::Complete => entropy.load(Ordering::SeqCst),
-      }
-    }
+  let required = match stage {
+    TileQueueStage::Reconstruction => pipeline,
+    TileQueueStage::Entropy => FramePipeline::Parallel,
   };
+  let Ok(complete) = required.progress(&frame.task_thread);
 
   match (remaining, complete) {
     (0, FrameStageProgress::Complete) => {
@@ -2389,13 +2436,10 @@ fn decode_worker_tile_row<'a>(
         .task_counter
         .fetch_sub(1, Ordering::SeqCst)
         .wrapping_sub(1);
-      let [reconstruction, entropy] = &frame.task_thread.stage_completion;
-      let completion = FrameStageProgress::from(
-        left == 0
-          && reconstruction.load(Ordering::SeqCst) == FrameStageProgress::Complete
-          && (matches!(pipeline, FramePipeline::Serial)
-            || entropy.load(Ordering::SeqCst) == FrameStageProgress::Complete),
-      );
+      let Ok(completion) = match left {
+        0 => pipeline.progress(&frame.task_thread),
+        _ => Ok(FrameStageProgress::Pending),
+      };
 
       match completion {
         FrameStageProgress::Pending => {}
@@ -2747,10 +2791,14 @@ fn prepare_worker_cycle<'a>(
     }
   };
 
-  match (task.type_0 > TaskType::InitCdf
-    && frame.task_thread.tasks.head.load(Ordering::SeqCst) == Rav1dTaskIndex::None)
-    .then_some(&control.cur)
-  {
+  let idle_cursor = match task.type_0.cmp(&TaskType::InitCdf) {
+    cmp::Ordering::Less | cmp::Ordering::Equal => None,
+    cmp::Ordering::Greater => (frame.task_thread.tasks.head.load(Ordering::SeqCst)
+      == Rav1dTaskIndex::None)
+      .then_some(&control.cur),
+  };
+
+  match idle_cursor {
     Some(cursor) => {
       let Ok(()) = cursor.update(|position| position.wrapping_add(1));
     }
@@ -2860,10 +2908,15 @@ fn resize_worker_row(
   let header = data.frame_hdr.as_ref().ok_or(EINVAL)?;
   let [source, output] = header.size.width;
 
-  match (source != output
-    && frame.task_thread.decode_health.load(Ordering::SeqCst) == Ok(FrameDecodeStatus::Healthy))
-  .then_some(&*data)
-  {
+  let resize_input = match source.cmp(&output) {
+    cmp::Ordering::Equal => None,
+    cmp::Ordering::Less | cmp::Ordering::Greater => {
+      (frame.task_thread.decode_health.load(Ordering::SeqCst) == Ok(FrameDecodeStatus::Healthy))
+        .then_some(&*data)
+    }
+  };
+
+  match resize_input {
     Some(pixels) => {
       let Ok(depth) = pixels.bd_fn();
 
@@ -2892,11 +2945,12 @@ fn restore_worker_row(
   let data = frame.data.try_read().ok_or(EINVAL)?;
   let restore = !data.lf.restore_planes.is_empty();
 
-  match (frame.task_thread.decode_health.load(Ordering::SeqCst) == Ok(FrameDecodeStatus::Healthy)
-    && restore)
-    .then_some(&*data)
-  {
-    Some(pixels) => {
+  match (
+    frame.task_thread.decode_health.load(Ordering::SeqCst),
+    restore,
+  ) {
+    (Ok(FrameDecodeStatus::Healthy), true) => {
+      let pixels = &*data;
       let Ok(depth) = pixels.bd_fn();
 
       match (depth.filter_sbrow_lr)(decoder, pixels, worker, row) {
@@ -2909,7 +2963,7 @@ fn restore_worker_row(
         }
       }
     }
-    None => {}
+    _ => {}
   }
 
   Ok(())
@@ -2989,11 +3043,11 @@ fn process_worker_stages<'scheduler>(
   let Ok(stop_token) = decoder.stop_token();
   let stopped =
     stop_token.is_some_and(|token| matches!(token.state(), Ok(DecoderStopState::Requested)));
-  let flushing = decoder.flush.load(Ordering::SeqCst) == DecoderFlush::Requested;
-  let Ok(status) = frame
-    .task_thread
-    .decode_health
-    .record(FrameDecodeStatus::from(flushing || stopped));
+  let invalidation = match (decoder.flush.load(Ordering::SeqCst), stopped) {
+    (DecoderFlush::Idle, false) => FrameDecodeStatus::Healthy,
+    _ => FrameDecodeStatus::Invalid,
+  };
+  let Ok(status) = frame.task_thread.decode_health.record(invalidation);
   let mut stage = task.type_0;
 
   for _stage in 0..WORKER_ROW_FILTER_STAGES {

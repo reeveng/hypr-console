@@ -124,29 +124,8 @@ impl<HostFault> SingleEffectMachine for NetworkMachine<HostFault> {
       (
         State::Waiting { previous, receive },
         Reply::Observed(Observation::Ready(now), sources),
-      ) => match now.cmp(&previous) {
-        Ordering::Less => stop(Err(ServiceError::ClockMovedBackward)),
-        Ordering::Equal | Ordering::Greater => match (receive, sources) {
-          (ReceiveWork::Drain, _) | (_, Completions::First | Completions::Both) => {
-            Ok(SingleTransition {
-              state: State::Receiving(now),
-              effect: Some(Effect::Receive(now)),
-            })
-          }
-          (ReceiveWork::WaitForDevice, Completions::Waiting | Completions::Second) => {
-            process(now, ReceiveWork::WaitForDevice)
-          }
-        },
-      },
-      (State::Receiving(now), Reply::Received(outcome)) => {
-        let receive = match outcome {
-          ReceivePollOutcome::None => ReceiveWork::WaitForDevice,
-          ReceivePollOutcome::PacketProcessed | ReceivePollOutcome::SocketStateChanged => {
-            ReceiveWork::Drain
-          }
-        };
-        process(now, receive)
-      }
+      ) => Self::handle_observed(previous, receive, now, sources),
+      (State::Receiving(now), Reply::Received(outcome)) => Self::handle_receiving(now, outcome),
       (
         State::Processing {
           observed_at,
@@ -168,33 +147,14 @@ impl<HostFault> SingleEffectMachine for NetworkMachine<HostFault> {
           application,
         },
         Reply::Transmitted(transmitted),
-      ) => match (&receive, application) {
-        (ReceiveWork::Drain, _) | (_, ApplicationWork::MorePending) => {
-          wait(observed_at, receive, Wait::Continue)
-        }
-        (ReceiveWork::WaitForDevice, ApplicationWork::Drained) => Ok(SingleTransition {
-          state: State::Scheduling {
-            observed_at,
-            transmitted,
-          },
-          effect: Some(Effect::PollDeadline(observed_at)),
-        }),
-      },
+      ) => Self::handle_transmitted(observed_at, receive, application, transmitted),
       (
         State::Scheduling {
           observed_at,
           transmitted,
         },
         Reply::Deadline(deadline),
-      ) => {
-        let until = match transmitted {
-          SocketPollOutcome::TransmitBufferUnavailable => {
-            deadline.reject(|when| when.cmp(&observed_at) != Ordering::Greater)
-          }
-          SocketPollOutcome::None | SocketPollOutcome::SocketStateChanged => deadline,
-        };
-        wait(observed_at, ReceiveWork::WaitForDevice, Wait::Until(until))
-      }
+      ) => Self::handle_deadline(observed_at, transmitted, deadline),
       (
         State::Waiting { .. }
         | State::Receiving(_)
@@ -208,6 +168,77 @@ impl<HostFault> SingleEffectMachine for NetworkMachine<HostFault> {
         | Reply::Deadline(_),
       ) => stop(Err(ServiceError::UnexpectedCompletion)),
     }
+  }
+}
+
+impl<HostFault> NetworkMachine<HostFault> {
+  fn handle_observed(
+    previous: Instant,
+    receive: ReceiveWork,
+    now: Instant,
+    sources: Completions,
+  ) -> Result<Turn<HostFault>, Never> {
+    match now.cmp(&previous) {
+      Ordering::Less => stop(Err(ServiceError::ClockMovedBackward)),
+      Ordering::Equal | Ordering::Greater => match (receive, sources) {
+        (ReceiveWork::Drain, _) | (_, Completions::First | Completions::Both) => {
+          Ok(SingleTransition {
+            state: State::Receiving(now),
+            effect: Some(Effect::Receive(now)),
+          })
+        }
+        (ReceiveWork::WaitForDevice, Completions::Waiting | Completions::Second) => {
+          process(now, ReceiveWork::WaitForDevice)
+        }
+      },
+    }
+  }
+
+  fn handle_receiving(
+    now: Instant,
+    outcome: ReceivePollOutcome,
+  ) -> Result<Turn<HostFault>, Never> {
+    let receive = match outcome {
+      ReceivePollOutcome::None => ReceiveWork::WaitForDevice,
+      ReceivePollOutcome::PacketProcessed | ReceivePollOutcome::SocketStateChanged => {
+        ReceiveWork::Drain
+      }
+    };
+    process(now, receive)
+  }
+
+  fn handle_transmitted(
+    observed_at: Instant,
+    receive: ReceiveWork,
+    application: ApplicationWork,
+    transmitted: SocketPollOutcome,
+  ) -> Result<Turn<HostFault>, Never> {
+    match (&receive, application) {
+      (ReceiveWork::Drain, _) | (_, ApplicationWork::MorePending) => {
+        wait(observed_at, receive, Wait::Continue)
+      }
+      (ReceiveWork::WaitForDevice, ApplicationWork::Drained) => Ok(SingleTransition {
+        state: State::Scheduling {
+          observed_at,
+          transmitted,
+        },
+        effect: Some(Effect::PollDeadline(observed_at)),
+      }),
+    }
+  }
+
+  fn handle_deadline(
+    observed_at: Instant,
+    transmitted: SocketPollOutcome,
+    deadline: Option<Instant>,
+  ) -> Result<Turn<HostFault>, Never> {
+    let until = match transmitted {
+      SocketPollOutcome::TransmitBufferUnavailable => {
+        deadline.reject(|when| when.cmp(&observed_at) != Ordering::Greater)
+      }
+      SocketPollOutcome::None | SocketPollOutcome::SocketStateChanged => deadline,
+    };
+    wait(observed_at, ReceiveWork::WaitForDevice, Wait::Until(until))
   }
 }
 

@@ -308,6 +308,10 @@ impl<'a> RangeDecoder<'a> {
       _some => {}
     }
 
+    self.bits_window(count)
+  }
+
+  fn bits_window(&mut self, count: u32) -> Result<u32, Never> {
     let mut window = self.window;
     let mut available = self.window_bits;
 

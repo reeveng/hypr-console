@@ -9,11 +9,11 @@
 //! several drawing threads can discover installed faces once and pass each
 //! thread a copy of that catalog. The thread owns its layout and glyph caches.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -40,7 +40,7 @@ pub use console_core_text_layout::{Effect, FontEnvironment, LocalFontEnvironment
 
 use crate::{Cannot, Run};
 
-const PAINT_LAYOUTS: u16 = 256;
+const LAYOUT_SLOTS: u16 = 256;
 const CACHEABLE_TEXT_BYTES: u16 = 256;
 const CACHED_RASTER_SCALES: u8 = 8;
 const IMAGE_GENERATION_BYTES: u64 = 1024 * 1024;
@@ -57,7 +57,9 @@ struct TextSystem {
   surfaces: Recent<GlyphKey, Option<Glyph>>,
   ink_bounds: Recent<CacheKey, Option<InkBounds>>,
   raster_scales: Vec<Size<u32>>,
-  layouts: Vec<Option<PaintLayout>>,
+  layouts: Vec<Option<CachedLayout>>,
+  #[cfg(test)]
+  layout_builds: u32,
 }
 
 thread_local! {
@@ -66,7 +68,35 @@ thread_local! {
 
 pub struct Layout(Buffer, PhantomData<*const ()>);
 
-struct PaintLayout {
+#[doc = "Only normal style is cached. Styled and owned layouts go through build_layout."]
+#[doc = "Device scale affects glyphs, so it is absent from the logical layout key."]
+#[derive(Clone, Copy, PartialEq)]
+struct LayoutRequest<'a> {
+  run: Run<'a>,
+  font: &'a Font,
+}
+
+impl LayoutRequest<'_> {
+  fn slot(self) -> Result<Option<u16>, Never> {
+    let Ok(bytes) = fitted::<_, u64>(self.run.said.len());
+
+    match bytes.cmp(&u64::from(CACHEABLE_TEXT_BYTES)) {
+      std::cmp::Ordering::Greater => return Ok(None),
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
+    }
+
+    let mut hash = DefaultHasher::new();
+    self.run.said.hash(&mut hash);
+    self.font.family.hash(&mut hash);
+    self.font.height.hash(&mut hash);
+    self.run.width.hash(&mut hash);
+    std::mem::discriminant(&self.run.weight).hash(&mut hash);
+    let Ok(slot) = fitted(hash.finish() & u64::from(LAYOUT_SLOTS.within_limits_subtract(1)));
+    Ok(Some(slot))
+  }
+}
+
+struct CachedLayout {
   said: String,
   font: Font,
   weight: Weight,
@@ -74,22 +104,73 @@ struct PaintLayout {
   layout: Layout,
 }
 
-impl PaintLayout {
-  fn for_text(words: &Text, system: &mut TextSystem) -> Result<Self, Never> {
-    let run = Run {
-      said: &words.said,
-      weight: words.weight,
-      width: words.width,
-    };
-    let Ok(layout) = build_layout(system, run, &words.font, Style::Normal);
-
-    Ok(Self {
-      said: words.said.clone(),
-      font: words.font.clone(),
-      weight: words.weight,
-      width: words.width,
-      layout,
+impl CachedLayout {
+  fn request(&self) -> Result<LayoutRequest<'_>, Never> {
+    Ok(LayoutRequest {
+      run: Run {
+        said: &self.said,
+        weight: self.weight,
+        width: self.width,
+      },
+      font: &self.font,
     })
+  }
+}
+
+impl TextSystem {
+  #[doc = "Temporarily taking the layout out lets measurement and paint use it"]
+  #[doc = "while updating glyph caches without borrowing the text system twice."]
+  fn with_layout<Context, Value, Error>(
+    &mut self,
+    request: LayoutRequest<'_>,
+    context: Context,
+    use_layout: impl FnOnce(Context, &Layout, &mut Self) -> Result<Value, Error>,
+  ) -> Result<Value, Error> {
+    let LayoutRequest { run, font } = request;
+    let Ok(slot) = request.slot();
+    let at = match slot {
+      None => {
+        let Ok(layout) = build_layout(self, run, font, Style::Normal);
+        return use_layout(context, &layout, self);
+      }
+      Some(slot_number) => slot_number,
+    };
+    let Ok(position) = index(at);
+    let cached = self.layouts.get_mut(position).and_then(Option::take);
+    let Ok(entry) = self.reuse_or_build(cached, request);
+    let result = use_layout(context, &entry.layout, self);
+
+    match self.layouts.get_mut(position) {
+      Some(cell) => *cell = Some(entry),
+      None => {}
+    }
+
+    result
+  }
+
+  fn reuse_or_build(
+    &mut self,
+    cached: Option<CachedLayout>,
+    request: LayoutRequest<'_>,
+  ) -> Result<CachedLayout, Never> {
+    let entry = match cached.reject(|entry| {
+      let Ok(previous) = entry.request();
+      previous != request
+    }) {
+      Some(hit) => hit,
+      None => {
+        let LayoutRequest { run, font } = request;
+        let Ok(layout) = build_layout(self, run, font, Style::Normal);
+        CachedLayout {
+          said: run.said.to_owned(),
+          font: font.clone(),
+          weight: run.weight,
+          width: run.width,
+          layout,
+        }
+      }
+    };
+    Ok(entry)
   }
 }
 
@@ -105,60 +186,26 @@ pub(super) fn paint(canvas: &mut Canvas<'_>, words: &Text, ink: Color) -> Result
     x: f64::from(words.at.x),
     y: f64::from(words.at.y),
   };
-  let Ok(length) = fitted::<_, u16>(words.said.len());
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(CACHEABLE_TEXT_BYTES)) {
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
-    Some(::core::cmp::Ordering::Greater) | None => {
-      let Ok(layout) = layout(&words.said, &words.font, words.weight, words.width);
-
-      return layout.draw(canvas, at, ink);
-    }
-  }
-
   TEXT.with(|cache| {
     let mut held = cache.try_borrow_mut().map_err(|_| Cannot::TextBusy)?;
     let system = held.get_or_insert_with(|| {
       let Ok(system) = TextSystem::new();
-
       system
     });
-    let Ok(slot) = paint_slot(words);
-    let Ok(index) = index(slot);
-    let cached = system.layouts.get_mut(index).and_then(Option::take);
-    let drawing = match cached.reject(|former| {
-      former.said != words.said
-        || former.font != words.font
-        || former.weight != words.weight
-        || former.width != words.width
-    }) {
-      Some(layout) => layout,
-      None => {
-        let Ok(layout) = PaintLayout::for_text(words, system);
-
-        layout
-      }
+    let request = LayoutRequest {
+      run: Run {
+        said: &words.said,
+        weight: words.weight,
+        width: words.width,
+      },
+      font: &words.font,
     };
-    let result = drawing.layout.draw_in(system, canvas, at, ink);
-
-    match system.layouts.get_mut(index) {
-      Some(cell) => *cell = Some(drawing),
-      None => {}
-    }
-
-    result
+    system.with_layout(
+      request,
+      (canvas, at, ink),
+      |(target, origin, color), layout, drawing| layout.draw_in(drawing, target, origin, color),
+    )
   })
-}
-
-fn paint_slot(words: &Text) -> Result<u16, Never> {
-  let mut hash = DefaultHasher::new();
-  words.said.hash(&mut hash);
-  words.font.family.hash(&mut hash);
-  words.font.height.hash(&mut hash);
-  words.width.hash(&mut hash);
-  std::mem::discriminant(&words.weight).hash(&mut hash);
-
-  fitted(hash.finish() & u64::from(PAINT_LAYOUTS.within_limits_subtract(1)))
 }
 
 pub struct FontCatalog(FontSystem);
@@ -324,8 +371,18 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(self.used.within_limits_add(bytes)), &(self.limit))
-    {
+    let Ok(()) = self.insert_miss_partial_cmp(bytes);
+
+    self.used = self.used.within_limits_add(bytes);
+
+    Ok(self.current.entry(key).or_insert(value))
+  }
+
+  fn insert_miss_partial_cmp(&mut self, bytes: u64) -> core::result::Result<(), Never> {
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(self.used.within_limits_add(bytes)),
+      &(self.limit),
+    ) {
       Some(::core::cmp::Ordering::Greater) => {
         self.previous = core::mem::take(&mut self.current);
         self.used = 0;
@@ -333,9 +390,7 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    self.used = self.used.within_limits_add(bytes);
-
-    Ok(self.current.entry(key).or_insert(value))
+    Ok(())
   }
 }
 
@@ -352,6 +407,50 @@ pub fn styled_layout(
   width: u32,
   style: Style,
 ) -> Result<Layout, Never> {
+  with_system(
+    (
+      Run {
+        said,
+        weight,
+        width,
+      },
+      font,
+      style,
+    ),
+    |(run, face, variant), system| build_layout(system, run, face, variant),
+  )
+}
+
+pub fn measure_text(run: Run<'_>, font: &Font) -> Result<Size<u32>, Never> {
+  with_system(LayoutRequest { run, font }, |request, system| {
+    system.with_layout(request, (), |(), layout, _| layout.measured())
+  })
+}
+
+pub fn wrapped(run: Run<'_>, font: &Font) -> Result<Vec<String>, Never> {
+  with_system(LayoutRequest { run, font }, |request, system| {
+    system.with_layout(request, (), |(), layout, _| layout.wrapped())
+  })
+}
+
+#[doc = "Measure the logical size and visible ink in one pass for vertical centering."]
+pub fn measure_with_ink(
+  run: Run<'_>,
+  font: &Font,
+) -> Result<(Size<u32>, Option<InkBounds>), Never> {
+  with_system(LayoutRequest { run, font }, |request, system| {
+    system.with_layout(request, (), |(), layout, drawing| {
+      let Ok(size) = layout.measured();
+      let Ok(ink) = layout.ink_in(drawing);
+      Ok((size, ink))
+    })
+  })
+}
+
+fn with_system<Context, Value>(
+  context: Context,
+  inspect: impl FnOnce(Context, &mut TextSystem) -> Result<Value, Never>,
+) -> Result<Value, Never> {
   Ok(TEXT.with(|held| {
     #[cfg_attr(
       dylint_lib = "explicit056_no_hidden_panic_api",
@@ -366,8 +465,8 @@ pub fn styled_layout(
 
       system
     });
-    let Ok(layout) = build_layout(system, crate::Run { said, weight, width }, font, style);
-    layout
+    let Ok(value) = inspect(context, system);
+    value
   }))
 }
 
@@ -381,6 +480,11 @@ fn build_layout(
   font: &Font,
   style: Style,
 ) -> Result<Layout, Never> {
+  #[cfg(test)]
+  {
+    system.layout_builds = system.layout_builds.within_limits_add(1);
+  }
+
   let Ok(height) = fitted::<u32, u16>(font.height.max(1));
   let height_2 = f32::from(height);
   let width_3 = match width {
@@ -459,39 +563,43 @@ impl Layout {
         Some(system) => system,
         None => return Ok(None),
       };
-      let Ok(runs) = self.0.layout_runs();
-      let mut bounds: Option<(i32, i32)> = None;
-
-      for run in runs {
-        for glyph in run.glyphs {
-          let Ok(physical) = glyph.physical_on_device(
-            Point {
-              x: 0.0,
-              y: run.line_y,
-            },
-            Size {
-              width: ScaleFactor(1.0),
-              height: ScaleFactor(1.0),
-            },
-          );
-          let Ok(ink) = system.ink_bounds(physical.cache_key);
-
-          match ink {
-            Some((above, height)) => {
-              let top = physical.y.within_limits_subtract(above);
-              let bottom = top.within_limits_add(height);
-              bounds = Some(match bounds {
-                Some((first, last)) => (first.min(top), last.max(bottom)),
-                None => (top, bottom),
-              });
-            }
-            None => {}
-          }
-        }
-      }
-
+      let Ok(bounds) = self.ink_in(system);
       Ok(bounds)
     })
+  }
+
+  fn ink_in(&self, system: &mut TextSystem) -> Result<Option<InkBounds>, Never> {
+    let Ok(runs) = self.0.layout_runs();
+    let mut bounds: Option<(i32, i32)> = None;
+
+    for run in runs {
+      for glyph in run.glyphs {
+        let Ok(physical) = glyph.physical_on_device(
+          Point {
+            x: 0.0,
+            y: run.line_y,
+          },
+          Size {
+            width: ScaleFactor(1.0),
+            height: ScaleFactor(1.0),
+          },
+        );
+        let Ok(ink) = system.ink_bounds(physical.cache_key);
+
+        match ink {
+          Some((above, height)) => {
+            let top = physical.y.within_limits_subtract(above);
+            let bottom = top.within_limits_add(height);
+            bounds = Some(bounds.map_or((top, bottom), |(first, last)| {
+              (first.min(top), last.max(bottom))
+            }));
+          }
+          None => {}
+        }
+      }
+    }
+
+    Ok(bounds)
   }
 
   pub fn measured(&self) -> Result<Size<u32>, Never> {
@@ -923,17 +1031,7 @@ fn blit_mask_span(
 ) -> Result<(), Never> {
   match tint.alpha {
     255 => {
-      let Ok(written) = simd.source_over_mask_bgra(cov_span, tint.opaque_pixel, dst_span);
-      let Ok(tail_at) = index(written);
-
-      match (cov_span.get(tail_at..), dst_span.get_mut(tail_at..)) {
-        (Some(cov_tail), Some(dst_tail)) => {
-          for (dst, &alpha) in dst_tail.iter_mut().zip(cov_tail) {
-            let Ok(()) = blend_mask_pixel(dst, alpha, tint.opaque_pixel);
-          }
-        }
-        _ => {}
-      }
+      let Ok(()) = blit_mask_span_source_over_mask_bgra(simd, cov_span, dst_span, tint);
     }
     0 => {}
     tint_alpha => {
@@ -946,6 +1044,27 @@ fn blit_mask_span(
         let Ok(()) = blend_mask_pixel(dst, alpha, tint.opaque_pixel);
       }
     }
+  }
+
+  Ok(())
+}
+
+fn blit_mask_span_source_over_mask_bgra(
+  simd: Simd,
+  cov_span: &[u8],
+  dst_span: &mut [[u8; 4]],
+  tint: InkTint,
+) -> Result<(), Never> {
+  let Ok(written) = simd.source_over_mask_bgra(cov_span, tint.opaque_pixel, dst_span);
+  let Ok(tail_at) = index(written);
+
+  match (cov_span.get(tail_at..), dst_span.get_mut(tail_at..)) {
+    (Some(cov_tail), Some(dst_tail)) => {
+      for (dst, &alpha) in dst_tail.iter_mut().zip(cov_tail) {
+        let Ok(()) = blend_mask_pixel(dst, alpha, tint.opaque_pixel);
+      }
+    }
+    _ => {}
   }
 
   Ok(())
@@ -1053,18 +1172,27 @@ impl Glyph {
           at,
           clip,
         );
-        let region = match visible {
-          Some(region) => region,
-          None => return Ok(()),
-        };
-        let Ok(src_bytes) = surface.data();
-        let Ok(dst_bytes) = canvas.pixels.data_mut();
-        let src_pixels = src_bytes.as_chunks::<4>().0;
-        let dst_pixels = dst_bytes.as_chunks_mut::<4>().0;
-
-        blit_color_rows(src_pixels, &region, target_width, dst_pixels)
+        Self::blit_device_for_color(canvas, target_width, surface, visible)
       }
     }
+  }
+
+  fn blit_device_for_color(
+    canvas: &mut Canvas<'_>,
+    target_width: u32,
+    surface: &Pixmap,
+    visible: Option<BlitBox>,
+  ) -> Result<(), Never> {
+    let region = match visible {
+      Some(region) => region,
+      None => return Ok(()),
+    };
+    let Ok(src_bytes) = surface.data();
+    let Ok(dst_bytes) = canvas.pixels.data_mut();
+    let src_pixels = src_bytes.as_chunks::<4>().0;
+    let dst_pixels = dst_bytes.as_chunks_mut::<4>().0;
+
+    blit_color_rows(src_pixels, &region, target_width, dst_pixels)
   }
 
   fn draw(
@@ -1174,6 +1302,10 @@ fn icon_family(db: &Database) -> Result<String, Never> {
     })
     .min();
 
+  icon_family_with_best(best)
+}
+
+fn icon_family_with_best(best: Option<(u8, &String)>) -> Result<String, Never> {
   Ok(match best {
     Some((_rank, family)) => family.clone(),
     None => ICONS.to_owned(),
@@ -1197,7 +1329,7 @@ impl TextSystem {
     let Ok(glyphs) = GlyphCache::new();
     let Ok(db) = fonts.db();
     let Ok(icon_family) = icon_family(db);
-    let layouts = (0..PAINT_LAYOUTS).map(|_| None).collect();
+    let layouts = (0..LAYOUT_SLOTS).map(|_| None).collect();
     let Ok(surfaces) = Recent::new(IMAGE_GENERATION_BYTES);
     let Ok(ink_bounds) = Recent::new(INK_GENERATION_BYTES);
 
@@ -1209,6 +1341,8 @@ impl TextSystem {
       ink_bounds,
       raster_scales: Vec::new(),
       layouts,
+      #[cfg(test)]
+      layout_builds: 0,
     })
   }
 
@@ -1370,8 +1504,8 @@ fn raster_image(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use console_core_path_rasterizer::Transform;
 
   struct CacheProbe {
@@ -1432,6 +1566,126 @@ mod tests {
     assert_eq!(reused_again, 1);
   }
 
+  fn fixture_fonts() -> Result<FontCatalog, Never> {
+    let Ok(mut database) = Database::new();
+    let Ok(()) = database.load_font_data(
+      include_bytes!("../../console-core-text-layout/fonts/NotoSans-Regular.ttf").to_vec(),
+    );
+    let Ok(fonts) = FontSystem::new_with_locale_and_db(String::from("en-US"), database);
+    Ok(FontCatalog(fonts))
+  }
+
+  #[test]
+  fn measurement_and_paint_share_one_shape_until_the_catalog_changes()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(catalog) = fixture_fonts();
+    let Ok(()) = catalog.use_on_draw_thread();
+    let font = Font {
+      family: String::from("Noto Sans"),
+      height: 13,
+    };
+    let words = Text {
+      at: Point { x: 4, y: 1 },
+      width: 96,
+      said: String::from("Settings"),
+      weight: Weight::Plain,
+      font: font.clone(),
+      ink: console_core_color::Oklch::WHITE,
+    };
+    let run = Run {
+      said: &words.said,
+      weight: words.weight,
+      width: words.width,
+    };
+    let Ok(first) = layout(&words.said, &font, words.weight, words.width);
+    let ink = first.vertical_ink_bounds()?;
+    let Ok(measured) = first.measured();
+    assert_eq!(measure_text(run, &font), Ok(measured));
+    assert_eq!(wrapped(run, &font), first.wrapped());
+    assert_eq!(measure_with_ink(run, &font), Ok((measured, ink)));
+    let Ok(transform) = Transform::identity();
+    let size = Size {
+      width: 100,
+      height: 24,
+    };
+    let mut pixels = [0; 100 * 24 * 4];
+    let mut canvas = Canvas::new(&mut pixels, size, transform)?;
+    paint(&mut canvas, &words, Color::BLACK)?;
+    drop(canvas);
+    let mut reference = [0; 100 * 24 * 4];
+    let mut direct = Canvas::new(&mut reference, size, transform)?;
+    first.draw(&mut direct, Point { x: 4.0, y: 1.0 }, Color::BLACK)?;
+    drop(direct);
+    assert_eq!(pixels, reference);
+    assert!(pixels.iter().any(|byte| *byte != 0));
+    let Ok(builds) = with_system((), |(), system| Ok(system.layout_builds));
+    assert_eq!(builds, 2, "one reference and one shared layout");
+
+    let Ok(replacement) = fixture_fonts();
+    let Ok(()) = replacement.use_on_draw_thread();
+    let Ok(empty) = with_system((), |(), system| {
+      Ok(system.layouts.iter().all(Option::is_none))
+    });
+    assert!(empty);
+    Ok(())
+  }
+
+  #[test]
+  fn collisions_never_substitute_a_different_run_and_long_labels_bypass_the_cache()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let Ok(catalog) = fixture_fonts();
+    let Ok(mut system) = TextSystem::with_fonts(catalog.0);
+    let font = Font {
+      family: String::from("Noto Sans"),
+      height: 12,
+    };
+    let run = Run {
+      said: "One two three",
+      weight: Weight::Plain,
+      width: 80,
+    };
+    let request = LayoutRequest { run, font: &font };
+    let Ok(slot) = request.slot();
+    let target = slot.ok_or("short label needs a slot")?;
+    let Ok(at) = index(target);
+    let Ok(original) = build_layout(&mut system, run, &font, Style::Normal);
+    let Ok(wrong) = build_layout(&mut system, Run { width: 12, ..run }, &font, Style::Normal);
+    assert_ne!(original.measured(), wrong.measured());
+    let target_slot = system.layouts.get_mut(at).ok_or("missing target")?;
+    *target_slot = Some(CachedLayout {
+      said: run.said.to_owned(),
+      font: font.clone(),
+      weight: run.weight,
+      width: 12,
+      layout: wrong,
+    });
+    let Ok(correct) = system.with_layout(request, (), |(), layout, _| layout.measured());
+    assert_eq!(original.measured(), Ok(correct));
+    let Ok(limit) = index(CACHEABLE_TEXT_BYTES);
+    let boundary = "a".repeat(limit);
+    let oversized = format!("{boundary}b");
+    let short = LayoutRequest {
+      run: Run {
+        said: &boundary,
+        ..run
+      },
+      ..request
+    };
+    let long = LayoutRequest {
+      run: Run {
+        said: &oversized,
+        ..run
+      },
+      ..request
+    };
+    let Ok(boundary_slot) = short.slot();
+    assert!(boundary_slot.is_some());
+    assert_eq!(long.slot(), Ok(None));
+    let Ok(_measured) = system.with_layout(long, (), |(), layout, _| layout.measured());
+    assert_eq!(system.layouts.iter().flatten().count(), 1);
+    Ok(())
+  }
+
   #[test]
   fn drawing_reports_a_borrowed_text_cache() -> Result<(), Box<dyn std::error::Error>> {
     let font = Font {
@@ -1463,12 +1717,8 @@ mod tests {
   #[test]
   fn fractional_frames_composite_the_device_mask_without_resampling()
   -> Result<(), Box<dyn std::error::Error>> {
-    let Ok(mut database) = Database::new();
-    let Ok(()) = database.load_font_data(
-      include_bytes!("../../console-core-text-layout/fonts/NotoSans-Regular.ttf").to_vec(),
-    );
-    let Ok(fonts) = FontSystem::new_with_locale_and_db(String::from("en-US"), database);
-    let Ok(mut system) = TextSystem::with_fonts(fonts);
+    let Ok(catalog) = fixture_fonts();
+    let Ok(mut system) = TextSystem::with_fonts(catalog.0);
     let font = Font {
       family: String::from("Noto Sans"),
       height: 13,

@@ -91,14 +91,15 @@ pub struct AtomHeader {
 
 impl AtomHeader {
   pub fn read<B: ReadBytes>(reader: &mut B) -> Result<AtomHeader> {
-    let first = reader.read_quad_bytes()?;
-    let second = reader.read_quad_bytes()?;
-    let mut bytes = BoxHeader::BUFFER;
+    let mut bytes = Self::read_two_quads(reader)?;
 
-    for (destination, source) in bytes.iter_mut().zip(first.into_iter().chain(second)) {
-      *destination = source;
-    }
+    Self::read_base_header_len(reader, &mut bytes)
+  }
 
+  fn read_base_header_len<B: ReadBytes>(
+    reader: &mut B,
+    bytes: &mut [u8; 32],
+  ) -> Result<AtomHeader> {
     let Ok(base) = index(BoxHeader::BASE_HEADER_LEN);
     let prefix = bytes.get(..base).ok_or(ATOM_SIZE_INVALID)?;
     let width = BoxHeader::required_len(prefix)
@@ -113,6 +114,22 @@ impl AtomHeader {
     reader.read_buf_exact(remainder)?;
 
     let encoded = bytes.get(..end).ok_or(ATOM_SIZE_INVALID)?;
+    Self::read_encoded(encoded)
+  }
+
+  fn read_two_quads<B: ReadBytes>(reader: &mut B) -> Result<[u8; 32]> {
+    let first = reader.read_quad_bytes()?;
+    let second = reader.read_quad_bytes()?;
+    let mut bytes = BoxHeader::BUFFER;
+
+    for (destination, source) in bytes.iter_mut().zip(first.into_iter().chain(second)) {
+      *destination = source;
+    }
+
+    Ok(bytes)
+  }
+
+  fn read_encoded(encoded: &[u8]) -> Result<AtomHeader> {
     let header = BoxHeader::parse(encoded).map_err(|_invalid| ATOM_SIZE_INVALID)?;
     let atom_len = match header.size {
       Some(total) => total,
@@ -282,13 +299,7 @@ mod framing_tests {
       (*b"uuid", 24, 27, 27),
       (*b"uuid", 32, 1, 35),
     ] {
-      let mut bytes = size_field.to_be_bytes().to_vec();
-      bytes.extend(kind);
-
-      match size_field {
-        1 => bytes.extend(total_size.to_be_bytes()),
-        _ => {}
-      }
+      let Ok(mut bytes) = check_total_size(kind, size_field, total_size);
 
       match &kind {
         b"uuid" => bytes.extend([7; 16]),
@@ -309,6 +320,23 @@ mod framing_tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_total_size(
+    kind: [u8; 4],
+    size_field: u32,
+    total_size: u64,
+  ) -> core::result::Result<std::vec::Vec<u8>, Never> {
+    let mut bytes = size_field.to_be_bytes().to_vec();
+    bytes.extend(kind);
+
+    match size_field {
+      1 => bytes.extend(total_size.to_be_bytes()),
+      _ => {}
+    }
+
+    Ok(bytes)
   }
 
   #[test]

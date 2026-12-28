@@ -187,8 +187,9 @@ impl DrawTestCfg {
     let Ok(metrics) = Metrics::new(self.font_size.0, self.line_height);
     let Ok(mut buffer) = Buffer::new(&mut fonts_2, metrics);
     let Ok(mut buffer_2) = buffer.borrow_with(&mut fonts_2);
-    let Ok(width) =
-      console_core_number_conversion::narrow_f32(f64::from(self.canvas_width.within_limits_subtract(10)));
+    let Ok(width) = console_core_number_conversion::narrow_f32(f64::from(
+      self.canvas_width.within_limits_subtract(10),
+    ));
     let Ok(height) = console_core_number_conversion::narrow_f32(f64::from(
       self.canvas_height.within_limits_subtract(10),
     ));

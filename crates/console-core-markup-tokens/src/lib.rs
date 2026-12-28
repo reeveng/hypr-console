@@ -113,14 +113,11 @@ pub fn unescape(text: &str) -> Result<String, Never> {
       !(named.len() <= limit)
     });
 
-    let letter = match named {
-      Some((named_2, _)) => {
-        let Ok(letter) = named_entity(named_2);
+    let letter = named.and_then(|(named_2, _)| {
+      let Ok(letter) = named_entity(named_2);
 
-        letter
-      }
-      None => None,
-    };
+      letter
+    });
 
     let rest_2 = match (letter, named) {
       (Some(letter_2), Some((_, past))) => {
@@ -138,6 +135,13 @@ pub fn unescape(text: &str) -> Result<String, Never> {
     Ok(Step::Again((rest_2, unescaped)))
   });
 
+  unescape_with_unescaped(text, unescaped)
+}
+
+fn unescape_with_unescaped(
+  text: &str,
+  unescaped: core::result::Result<String, Endless>,
+) -> Result<String, Never> {
   Ok(match unescaped {
     Ok(unescaped_2) => unescaped_2,
     Err(Endless) => text.to_string(),
@@ -195,6 +199,10 @@ fn parse_tag(inside: &str) -> Result<Vec<Token>, Never> {
     (None, None) => (TagForm::Opening, unmarked),
   };
 
+  parse_form(form, body)
+}
+
+fn parse_form(form: TagForm, body: &str) -> Result<Vec<Token>, Never> {
   let (qualified_name, rest) = match body.split_once(|letter: char| letter.is_whitespace()) {
     Some(both) => both,
     None => (body, ""),

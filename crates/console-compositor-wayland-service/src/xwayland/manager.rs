@@ -1,15 +1,15 @@
 //! X11 policy adapter. The Wayland thread owns layout, focus and placement.
 //! This worker owns the X connection and all requests that need a round trip.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
-use console_core_iteration::reject::*;
 use super::{Close, Instruction, Observation, Target, channel::Channel};
 use console_compositor_core::{WindowMode, WindowState, window::Identity};
 use console_core_computer_concepts::Equality;
 use console_core_effect::Step;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::collections::BTreeMap;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -66,22 +66,22 @@ pub(super) fn run(socket: UnixStream, channel: Channel<Observation, Instruction>
     clients: BTreeMap::new(),
     channel,
   };
+  run_manager(&mut manager)
+}
+
+fn run_manager(manager: &mut Manager) -> Result<()> {
   manager.claim()?;
   manager.channel.post(Observation::Ready)?;
 
   console_core_effect::portable::Effect::run(
     console_core_effect::iterate_effect((), |()| Manager::dispatch),
-    &mut manager,
+    manager,
   )
 }
 
 impl Manager {
   fn dispatch(&mut self) -> Result<Step<(), ()>> {
-    let instructions = self.channel.drain()?;
-
-    for instruction in instructions {
-      self.apply(instruction)?;
-    }
+    self.dispatch_instructions()?;
 
     for _ in 0..256 {
       let pending = self.connection.poll_for_event()?;
@@ -92,8 +92,22 @@ impl Manager {
       }
     }
 
+    self.dispatch_flush()
+  }
+
+  fn dispatch_flush(&mut self) -> Result<Step<(), ()>> {
     self.connection.flush()?;
     Ok(Step::Again(()))
+  }
+
+  fn dispatch_instructions(&mut self) -> Result<()> {
+    let instructions = self.channel.drain()?;
+
+    for instruction in instructions {
+      self.apply(instruction)?;
+    }
+
+    Ok(())
   }
 
   fn wait(&self) -> Result<Step<(), ()>> {
@@ -107,10 +121,15 @@ impl Manager {
       Err((_condition, fault)) => return Err(Box::new(fault)),
     }
 
+    Self::wait_with_fds(&fds)
+  }
+
+  fn wait_with_fds(fds: &[WatchSource<'_>; 2]) -> Result<Step<(), ()>> {
     Ok(
       match Equality::from(fds.iter().any(|fd| {
-        fd.observed & (Conditions::CLOSED | Conditions::FAILED) != Conditions::EMPTY
-          && fd.observed & Conditions::READABLE != Conditions::READABLE
+        let fault = fd.observed & (Conditions::CLOSED | Conditions::FAILED);
+        let readable = fd.observed & Conditions::READABLE;
+        (fault != Conditions::EMPTY, readable != Conditions::READABLE) == (true, true)
       })) {
         Equality::Equal => Step::Halt(()),
         Equality::Unequal => Step::Again(()),
@@ -161,6 +180,10 @@ impl Manager {
       )?;
     }
 
+    self.claim_with_owner(c, a, owner)
+  }
+
+  fn claim_with_owner(&self, c: &RustConnection, a: &Atoms, owner: u32) -> Result<()> {
     wrapper::ConnectionExt::change_property8(
       c,
       PropMode::REPLACE,
@@ -203,19 +226,7 @@ impl Manager {
     match event {
       Event::MapRequest(request) => {
         let xid = request.window;
-        c.change_window_attributes(
-          xid,
-          &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-        )?;
-        wrapper::ConnectionExt::change_property32(
-          c,
-          PropMode::REPLACE,
-          xid,
-          a.WM_STATE,
-          a.WM_STATE,
-          &[1, NONE],
-        )?;
-        c.map_window(xid)?;
+        Self::event_for_map_request(c, a, xid)?;
       }
       Event::ConfigureRequest(request) => {
         match self
@@ -225,31 +236,7 @@ impl Manager {
         {
           Some(state) => {
             let geometry = state.area;
-            let x = i16::try_from(
-              geometry
-                .origin
-                .x
-                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)),
-            )?;
-            let y = i16::try_from(
-              geometry
-                .origin
-                .y
-                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)),
-            )?;
-            let width = u16::try_from(geometry.size.width.clamp(1, 65535))?;
-            let height = u16::try_from(geometry.size.height.clamp(1, 65535))?;
-            let response = ConfigureNotifyEvent {
-              response_type: CONFIGURE_NOTIFY_EVENT,
-              event: request.window,
-              window: request.window,
-              x,
-              y,
-              width,
-              height,
-              ..ConfigureNotifyEvent::default()
-            };
-            c.send_event(false, request.window, EventMask::STRUCTURE_NOTIFY, response)?;
+            Self::event_for_configure_request(c, request, geometry)?;
           }
           None => {
             let change = ConfigureWindowAux::from_configure_request(&request);
@@ -265,24 +252,86 @@ impl Manager {
           Atom::from(AtomEnum::WM_CLASS),
         ];
 
-        match Equality::from(
-          names.contains(&property.atom) && self.clients.contains_key(&property.window),
-        ) {
+        let contains_equality = match Equality::from(names.contains(&property.atom)) {
+          Equality::Equal => Equality::from(self.clients.contains_key(&property.window)),
+          Equality::Unequal => Equality::Unequal,
+        };
+
+        match contains_equality {
           Equality::Unequal => return Ok(()),
           Equality::Equal => {}
         }
 
-        match self.identity(property.window) {
-          Ok(identity) => self
-            .channel
-            .post(Observation::Identity(property.window, identity))?,
-          Err(fault) => console_core_logging::debug!("X11 property no longer available: {fault}"),
-        }
+        self.event_for_property_notify(property)?;
       }
       Event::UnmapNotify(unmapped) => self.unmap(unmapped.window)?,
       Event::DestroyNotify(destroyed) => self.unmap(destroyed.window)?,
       Event::Error(fault) => console_core_logging::debug!("X11 request rejected: {fault:?}"),
       _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn event_for_map_request(c: &RustConnection, a: &Atoms, xid: u32) -> Result<()> {
+    c.change_window_attributes(
+      xid,
+      &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+    )?;
+    wrapper::ConnectionExt::change_property32(
+      c,
+      PropMode::REPLACE,
+      xid,
+      a.WM_STATE,
+      a.WM_STATE,
+      &[1, NONE],
+    )?;
+    c.map_window(xid)?;
+    Ok(())
+  }
+
+  fn event_for_configure_request(
+    c: &RustConnection,
+    request: x11rb::protocol::xproto::ConfigureRequestEvent,
+    geometry: Rectangle<i32>,
+  ) -> Result<()> {
+    let x = i16::try_from(
+      geometry
+        .origin
+        .x
+        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)),
+    )?;
+    let y = i16::try_from(
+      geometry
+        .origin
+        .y
+        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)),
+    )?;
+    let width = u16::try_from(geometry.size.width.clamp(1, 65535))?;
+    let height = u16::try_from(geometry.size.height.clamp(1, 65535))?;
+    let response = ConfigureNotifyEvent {
+      response_type: CONFIGURE_NOTIFY_EVENT,
+      event: request.window,
+      window: request.window,
+      x,
+      y,
+      width,
+      height,
+      ..ConfigureNotifyEvent::default()
+    };
+    c.send_event(false, request.window, EventMask::STRUCTURE_NOTIFY, response)?;
+    Ok(())
+  }
+
+  fn event_for_property_notify(
+    &mut self,
+    property: x11rb::protocol::xproto::PropertyNotifyEvent,
+  ) -> Result<()> {
+    match self.identity(property.window) {
+      Ok(identity) => self
+        .channel
+        .post(Observation::Identity(property.window, identity))?,
+      Err(fault) => console_core_logging::debug!("X11 property no longer available: {fault}"),
     }
 
     Ok(())
@@ -307,12 +356,7 @@ impl Manager {
       (Equality::Equal, _, _) => {
         let serial = u64::from(first) | u64::from(second).wrapping_shl(32);
 
-        match self.map(xid, serial) {
-          Ok(()) => {}
-          Err(fault) => {
-            console_core_logging::debug!("X11 window disappeared while mapping: {fault}")
-          }
-        }
+        let Ok(()) = self.message_xid(xid, serial);
       }
       (_, Equality::Equal, _) => {
         match Equality::from([second, third].contains(&a._NET_WM_STATE_FULLSCREEN)) {
@@ -342,6 +386,17 @@ impl Manager {
     Ok(())
   }
 
+  fn message_xid(&mut self, xid: u32, serial: u64) -> core::result::Result<(), Never> {
+    match self.map(xid, serial) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::debug!("X11 window disappeared while mapping: {fault}")
+      }
+    }
+
+    Ok(())
+  }
+
   fn property(&self, xid: Window, atom: impl Into<Atom>) -> Result<GetPropertyReply> {
     let request = self
       .connection
@@ -352,15 +407,7 @@ impl Manager {
 
   fn identity(&self, xid: Window) -> Result<Identity> {
     let class = self.property(xid, AtomEnum::WM_CLASS)?;
-    let mut parts = class.value.split(|byte| *byte == 0);
-    let instance = match parts.next() {
-      Some(value) => value,
-      None => &[],
-    };
-    let app = match parts.next() {
-      None | Some([]) => instance,
-      Some(value) => value,
-    };
+    let Ok(app) = Self::identity_app(&class);
     let name = self.property(xid, self.atoms._NET_WM_NAME)?;
     let title = match Equality::from(name.value.is_empty()) {
       Equality::Equal => {
@@ -381,6 +428,20 @@ impl Manager {
     })
   }
 
+  fn identity_app(
+    class: &x11rb::protocol::xproto::GetPropertyReply,
+  ) -> core::result::Result<&[u8], Never> {
+    let mut parts = class.value.split(|byte| *byte == 0);
+    let instance = match parts.next() {
+      Some(value) => value,
+      None => &[],
+    };
+    Ok(match parts.next() {
+      None | Some([]) => instance,
+      Some(value) => value,
+    })
+  }
+
   fn map(&mut self, xid: Window, serial: u64) -> Result<()> {
     let c = &self.connection;
     let a = &self.atoms;
@@ -394,37 +455,33 @@ impl Manager {
 
     let identity = self.identity(xid)?;
     let property_fullscreen = self.property(xid, a._NET_WM_STATE)?;
-    let fullscreen = property_fullscreen
-      .value32()
-      .is_some_and(|mut atoms| atoms.any(|atom| atom == a._NET_WM_STATE_FULLSCREEN));
-    let mode = match Equality::from(fullscreen) {
-      Equality::Equal => WindowMode::Fullscreen,
-      Equality::Unequal => WindowMode::Tiled,
-    };
+    let Ok(mode) = Self::map_fullscreen(a, &property_fullscreen);
     let property_dialog = self.property(xid, a._NET_WM_WINDOW_TYPE)?;
     let dialog = property_dialog
       .value32()
       .is_some_and(|mut atoms| atoms.any(|atom| atom == a._NET_WM_WINDOW_TYPE_DIALOG));
     let transient = self.property(xid, AtomEnum::WM_TRANSIENT_FOR)?;
-    let floating =
-      match Equality::from(attributes.override_redirect || dialog || !transient.value.is_empty())
-      {
-        Equality::Equal => {
-          let query = c.get_geometry(xid)?;
-          let geometry = query.reply()?;
-          Some(Rectangle {
-            origin: Point {
-              x: i32::from(geometry.x),
-              y: i32::from(geometry.y),
-            },
-            size: Size {
-              width: i32::from(geometry.width),
-              height: i32::from(geometry.height),
-            },
-          })
-        }
-        Equality::Unequal => None,
-      };
+    let floating = match (
+      Equality::from(attributes.override_redirect),
+      Equality::from(dialog),
+      Equality::from(!transient.value.is_empty()),
+    ) {
+      (Equality::Equal, _, _) | (_, Equality::Equal, _) | (_, _, Equality::Equal) => {
+        let query = c.get_geometry(xid)?;
+        let geometry = query.reply()?;
+        Some(Rectangle {
+          origin: Point {
+            x: i32::from(geometry.x),
+            y: i32::from(geometry.y),
+          },
+          size: Size {
+            width: i32::from(geometry.width),
+            height: i32::from(geometry.height),
+          },
+        })
+      }
+      (Equality::Unequal, Equality::Unequal, Equality::Unequal) => None,
+    };
     self.channel.post(Observation::Associate {
       xid,
       serial,
@@ -434,6 +491,19 @@ impl Manager {
     })?;
     let _previous = self.clients.insert(xid, Client { serial, sent: None });
     self.client_list()
+  }
+
+  fn map_fullscreen(
+    a: &Atoms,
+    property_fullscreen: &x11rb::protocol::xproto::GetPropertyReply,
+  ) -> core::result::Result<WindowMode, Never> {
+    let fullscreen = property_fullscreen
+      .value32()
+      .is_some_and(|mut atoms| atoms.any(|atom| atom == a._NET_WM_STATE_FULLSCREEN));
+    Ok(match Equality::from(fullscreen) {
+      Equality::Equal => WindowMode::Fullscreen,
+      Equality::Unequal => WindowMode::Tiled,
+    })
   }
 
   fn unmap(&mut self, xid: Window) -> Result<()> {
@@ -491,6 +561,16 @@ impl Manager {
         return Ok(());
       }
     };
+    self.fullscreen_with_property(xid, mode, a, &property)
+  }
+
+  fn fullscreen_with_property(
+    &self,
+    xid: Window,
+    mode: WindowMode,
+    a: &Atoms,
+    property: &x11rb::protocol::xproto::GetPropertyReply,
+  ) -> Result<()> {
     let mut flags: Vec<_> = property.value32().into_iter().flatten().collect();
     let fullscreen = a._NET_WM_STATE_FULLSCREEN;
 
@@ -591,6 +671,16 @@ impl Manager {
         return Ok(());
       }
     };
+    self.close_with_protocols(xid, action, a, &protocols)
+  }
+
+  fn close_with_protocols(
+    &self,
+    xid: Window,
+    action: Close,
+    a: &Atoms,
+    protocols: &x11rb::protocol::xproto::GetPropertyReply,
+  ) -> Result<()> {
     let delete = protocols
       .value32()
       .is_some_and(|mut atoms| atoms.any(|atom| atom == a.WM_DELETE_WINDOW));

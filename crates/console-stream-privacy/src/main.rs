@@ -13,9 +13,7 @@ use console_core_computer_concepts::Equality;
 use console_core_places::{Locations, application_runtime};
 use console_core_state_machine::Never;
 use console_operating_system::Effect;
-use console_operating_system::program_runtime::{
-  self, Clock, Interpreter, Subscribed, Tell,
-};
+use console_operating_system::program_runtime::{self, Clock, Interpreter, Subscribed, Tell};
 use console_program_contract::Event;
 use console_stream_privacy::{DesktopEffect, Obs, Observation, Output, StreamPrivacy};
 
@@ -24,7 +22,9 @@ use host::{Host, LocalHost};
 use obs::{LogFiles, Logs};
 
 fn main() -> ExitCode {
-  let Ok(code) = serve::<LocalHost>(Path::new("/proc")).provide_default().run(&mut ());
+  let Ok(code) = serve::<LocalHost>(Path::new("/proc"))
+    .provide_default()
+    .run(&mut ());
 
   code
 }
@@ -196,9 +196,9 @@ fn report<T, E: std::fmt::Display>(
   previous: &mut Option<String>,
   result: &Result<T, E>,
 ) -> Result<(), Never> {
-  let current = match result {
-    Ok(_value) => None,
-    Err(fault) => Some(fault.to_string()),
+  let current = {
+    let Ok(selected) = report_fault(result);
+    selected
   };
 
   match Equality::from(current == *previous) {
@@ -211,4 +211,11 @@ fn report<T, E: std::fmt::Display>(
 
   *previous = current;
   Ok(())
+}
+
+fn report_fault<T, E: std::fmt::Display>(result: &Result<T, E>) -> Result<Option<String>, Never> {
+  Ok(match result {
+    Ok(_value) => None,
+    Err(fault) => Some(fault.to_string()),
+  })
 }

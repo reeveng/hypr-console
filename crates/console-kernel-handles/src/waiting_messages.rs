@@ -1,9 +1,9 @@
 //! Keep the oldest message in the endpoint. Additional messages retain their
 //! ordered index, including for revocation of capabilities in transit.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::collections::BTreeMap;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;

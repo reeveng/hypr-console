@@ -26,21 +26,20 @@
 //! allocator, and answers failure at the exit port instead of leaving the
 //! machine to reset on a third fault.
 
-use alloc::boxed::Box;
-use alloc::vec;
-use alloc::vec::Vec;
+mod tables;
 use core::arch::{asm, global_asm};
 use core::fmt::Write;
 use core::sync::atomic::{AtomicU64, Ordering};
+pub(super) use tables::install;
 
 use console_core_never::Never;
-use console_kernel::heap::ByteCount;
+
 use console_kernel::interrupts::scheduled::{
   DOUBLE_FAULT, MACHINE_CHECK, NON_MASKABLE_INTERRUPT, SELECTOR_OFFSET, USER_CONTEXT_OFFSET,
 };
 use console_kernel::interrupts::{
-  Address, Arrival, ExceptionReport, Gate, InterruptAction, KERNEL_CODE, KERNEL_DATA, Segments,
-  TASK_STATE, TableError, TaskState, USER_SYSCALL, VECTORS, Vector, stack_top, table_pointer,
+  Address, Arrival, ExceptionReport, InterruptAction, KERNEL_CODE, KERNEL_DATA, TASK_STATE,
+  USER_SYSCALL, Vector,
 };
 
 use crate::boot;
@@ -264,88 +263,16 @@ fn last_page_fault() -> Result<Address, Never> {
   Ok(Address(accessed))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit059_no_unchecked_api",
-  allow(
-    explicit059_no_unchecked_api,
-    reason = "the processor reads the tables and the double-fault stack by address for as long as the machine is up, so there is no owner whose end could be said: freeing any of them would leave it pointing at memory the heap hands to somebody else"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "the boot CPU reserves the exception tables and double-fault stack before enabling interrupts; the CPU retains them for the kernel lifetime"
-  )
-)]
-pub fn install(trap_top: Address) -> Result<(), TableError> {
-  let double_fault = vec![0_u8; 16384].leak();
-  let stack_base = address(double_fault.as_ptr())?;
-  let stack_bytes = length(double_fault)?;
-  let double_fault_top = stack_top(stack_base, stack_bytes)?;
-  let Ok(state) = TaskState::new(trap_top, double_fault_top);
-  let kept_state = Box::leak(Box::new(state));
-  install_segments(kept_state)
-}
+impl tables::Processor for crate::userspace::BootstrapProcessor {
+  fn first_stub(&self) -> Result<Address, Never> {
+    first_stub()
+  }
 
-#[cfg_attr(
-  dylint_lib = "explicit059_no_unchecked_api",
-  allow(
-    explicit059_no_unchecked_api,
-    reason = "the processor reads the tables and the double-fault stack by address for as long as the machine is up, so there is no owner whose end could be said: freeing any of them would leave it pointing at memory the heap hands to somebody else"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "the boot CPU reserves the exception tables and double-fault stack before enabling interrupts; the CPU retains them for the kernel lifetime"
-  )
-)]
-fn install_segments(kept_state: &mut TaskState) -> Result<(), TableError> {
-  let state_at = address(core::ptr::from_ref(kept_state))?;
-  let Ok(segments) = Segments::new(state_at);
-  let kept_segments = Box::leak(Box::new(segments));
-  let segments_at = address(core::ptr::from_ref(kept_segments))?;
-  let segments_length = length(kept_segments)?;
-  install_gates(segments_at, segments_length)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit059_no_unchecked_api",
-  allow(
-    explicit059_no_unchecked_api,
-    reason = "the processor reads the tables and the double-fault stack by address for as long as the machine is up, so there is no owner whose end could be said: freeing any of them would leave it pointing at memory the heap hands to somebody else"
-  )
-)]
-fn install_gates(segments_at: Address, segments_length: ByteCount) -> Result<(), TableError> {
-  let segments_pointer = table_pointer(segments_at, segments_length)?;
-  let Ok(()) = load_segments(&segments_pointer);
-  let Ok(first_stub) = first_stub();
-  let built = (0..VECTORS)
-    .map(|vector| Gate::of(first_stub, Vector(vector)))
-    .collect::<Result<Vec<Gate>, TableError>>();
-  let every = built?;
-  let gates = every.leak();
-  let gates_at = address(gates.as_ptr())?;
-  let gates_length = length(gates)?;
-  let gates_pointer = table_pointer(gates_at, gates_length)?;
-
-  let Ok(()) = load_gates(&gates_pointer);
-
-  Ok(())
-}
-
-fn address<T>(of: *const T) -> Result<Address, TableError> {
-  u64::try_from(of.expose_provenance())
-    .map(Address)
-    .map_err(|_too_wide| TableError::Overflow)
-}
-
-fn length<T: ?Sized>(of: &T) -> Result<ByteCount, TableError> {
-  u64::try_from(core::mem::size_of_val(of))
-    .map(ByteCount)
-    .map_err(|_too_wide| TableError::Overflow)
+  fn activate(&mut self, prepared: tables::Prepared) -> Result<(), Never> {
+    let Ok([segments, gates]) = prepared.pointers();
+    let Ok(()) = load_segments(&segments);
+    load_gates(&gates)
+  }
 }
 
 #[must_use]

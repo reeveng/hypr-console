@@ -80,7 +80,16 @@ pub fn turn(spot: PagePosition, turn: Turn) -> Result<Destination, Never> {
       },
       (false, false) => Destination::AtEnd,
     },
-    Turn::Back => match (page.index.checked_sub(1), section.index.checked_sub(1)) {
+    Turn::Back => {
+      let Ok(selected) = turn_for_back(section, page);
+      selected
+    }
+  })
+}
+
+fn turn_for_back(section: Position, page: Position) -> Result<Destination, Never> {
+  Ok(
+    match (page.index.checked_sub(1), section.index.checked_sub(1)) {
       (Some(before), _) => Destination::Page(before),
       (None, Some(before)) => Destination::Section {
         section: before,
@@ -88,7 +97,7 @@ pub fn turn(spot: PagePosition, turn: Turn) -> Result<Destination, Never> {
       },
       (None, None) => Destination::AtEnd,
     },
-  })
+  )
 }
 
 #[cfg(test)]

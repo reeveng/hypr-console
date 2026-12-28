@@ -10,8 +10,12 @@ use console_input_event_devices::keys::KeyCode;
 use console_operating_system::wayland::client::protocol::{
   wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_surface,
 };
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
-use console_operating_system::wayland::client::{QueueHandle, WEnum, delegate_noop, event_created_child};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
+use console_operating_system::wayland::client::{
+  QueueHandle, WEnum, delegate_noop, event_created_child,
+};
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsFd;
@@ -200,16 +204,7 @@ impl HandleEvent<Source, ()> for super::Events {
           dnd_action: WEnum::Value(action),
         },
       ) => {
-        match state.drag.source_progress {
-          SourceProgress::Dropped => state.drag.post_drop_action = Some(action),
-          SourceProgress::Dragging
-          | SourceProgress::Finished
-          | SourceProgress::Cancelled
-          | SourceProgress::Rejected
-          | SourceProgress::InvalidSequence => {}
-        }
-
-        state.drag.selected = Some(action);
+        let Ok(()) = Self::event_for_evt_action_opcode(state, action);
       }
       (wl_data_source::EVT_SEND_OPCODE, wl_data_source::Event::Send { mime_type, fd }) => {
         state.drag.sent = match Equality::from(mime_type == FORMAT) {
@@ -237,6 +232,25 @@ impl HandleEvent<Source, ()> for super::Events {
       (_, _) => {}
     }
 
+    Ok(())
+  }
+}
+
+impl super::Events {
+  fn event_for_evt_action_opcode(
+    state: &mut Self,
+    action: console_operating_system::wayland::client::protocol::wl_data_device_manager::DndAction,
+  ) -> core::result::Result<(), Never> {
+    match state.drag.source_progress {
+      SourceProgress::Dropped => state.drag.post_drop_action = Some(action),
+      SourceProgress::Dragging
+      | SourceProgress::Finished
+      | SourceProgress::Cancelled
+      | SourceProgress::Rejected
+      | SourceProgress::InvalidSequence => {}
+    }
+
+    state.drag.selected = Some(action);
     Ok(())
   }
 }
@@ -397,10 +411,10 @@ fn drag_through_host(completion: DragEnd) -> Result<()> {
         "source did not receive a release followed by cancellation",
       )?;
       check(
-        Equality::from(
-          left.events.drag.selected == Some(Action::empty())
-            && left.events.drag.post_drop_action.is_none(),
-        ),
+        match Equality::from(left.events.drag.selected == Some(Action::empty())) {
+          Equality::Equal => Equality::from(left.events.drag.post_drop_action.is_none()),
+          Equality::Unequal => Equality::Unequal,
+        },
         "rejected drop sent an action update after the release event",
       )?;
       offer.destroy();
@@ -428,10 +442,7 @@ fn negotiate_at_destination(
     DragEnd::Reject => {}
   }
 
-  let preferred = match completion {
-    DragEnd::Complete(action) => action,
-    DragEnd::DestroySource | DragEnd::Reject => Action::Move,
-  };
+  let Ok(preferred) = prepare_preferred(completion);
   offer.set_actions(Action::Copy | Action::Move | Action::Ask, preferred);
   client.wait_for(
     |observed| Ok(observed.events.drag.selected == Some(preferred)),
@@ -439,6 +450,18 @@ fn negotiate_at_destination(
   )?;
 
   Ok((entry, offer))
+}
+
+fn prepare_preferred(
+  completion: DragEnd,
+) -> core::result::Result<
+  console_operating_system::wayland::client::protocol::wl_data_device_manager::DndAction,
+  Never,
+> {
+  Ok(match completion {
+    DragEnd::Complete(action) => action,
+    DragEnd::DestroySource | DragEnd::Reject => Action::Move,
+  })
 }
 
 fn check(observed: Equality, fault: &'static str) -> Result<()> {
@@ -507,11 +530,15 @@ fn accept_drop(client: &mut Client, surface: &wl_surface::WlSurface) -> Result<(
     .any(|format| format == FORMAT);
 
   check(
-    Equality::from(
-      &entered.surface == surface
-        && format_valid
-        && client.events.drag.actions == Some(Action::Copy | Action::Move | Action::Ask),
-    ),
+    match Equality::from(&entered.surface == surface) {
+      Equality::Equal => match Equality::from(format_valid) {
+        Equality::Equal => Equality::from(
+          client.events.drag.actions == Some(Action::Copy | Action::Move | Action::Ask),
+        ),
+        Equality::Unequal => Equality::Unequal,
+      },
+      Equality::Unequal => Equality::Unequal,
+    },
     "drag advertised the wrong surface, formats, or actions",
   )?;
   let offer = entered.offer.clone().ok_or("missing data offer")?;
@@ -527,6 +554,37 @@ fn complete_drop(left: &mut Client, right: &mut Client, offer: Offer, entry: u32
   let fd = console_operating_system_descriptors::memory::anonymous("console-drag-test")?;
   let data = File::from(fd);
   offer.receive(FORMAT.to_owned(), data.as_fd());
+  let mut bytes = complete_drop_roundtrip(left, right)?;
+  data.read_exact_at(&mut bytes, 0)?;
+
+  check(
+    Equality::from(&bytes == PAYLOAD),
+    "destination received the wrong drag payload",
+  )?;
+
+  complete_drop_finish(left, right, &offer, entry)
+}
+
+fn complete_drop_finish(
+  left: &mut Client,
+  right: &mut Client,
+  offer: &Offer,
+  entry: u32,
+) -> Result<()> {
+  match right.events.drag.selected {
+    Some(Action::Ask) => {
+      offer.set_actions(Action::Move, Action::Move);
+      offer.accept(entry, Some(ALTERNATE_FORMAT.to_owned()));
+      complete_drop_for_ask(left, right)?;
+    }
+    Some(_) | None => {}
+  }
+
+  offer.finish();
+  complete_drop_for_roundtrip(left, right, offer)
+}
+
+fn complete_drop_roundtrip(left: &mut Client, right: &mut Client) -> Result<[u8; 12]> {
   right.roundtrip()?;
   left.wait_for(
     |client| {
@@ -544,43 +602,42 @@ fn complete_drop(left: &mut Client, right: &mut Client, offer: Offer, entry: u32
     Payload::Waiting => return Err(Failure::from("missing send result")),
   }
 
-  let mut bytes = [0; 12];
-  data.read_exact_at(&mut bytes, 0)?;
+  let bytes = [0; 12];
+  Ok(bytes)
+}
 
+fn complete_drop_for_ask(left: &mut Client, right: &mut Client) -> Result<()> {
+  right.roundtrip()?;
+  left.roundtrip()?;
   check(
-    Equality::from(&bytes == PAYLOAD),
-    "destination received the wrong drag payload",
+    Equality::from(matches!(
+      (&right.events.drag.selected, &left.events.drag.selected),
+      (Some(Action::Ask), Some(Action::Ask))
+    )),
+    "the final action was published before the destination finished",
   )?;
+  check(
+    Equality::from(left.events.drag.accepted.as_deref() == Some(ALTERNATE_FORMAT)),
+    "the source did not receive the MIME type chosen after the Ask drop",
+  )?;
+  Ok(())
+}
 
-  match right.events.drag.selected {
-    Some(Action::Ask) => {
-      offer.set_actions(Action::Move, Action::Move);
-      offer.accept(entry, Some(ALTERNATE_FORMAT.to_owned()));
-      right.roundtrip()?;
-      left.roundtrip()?;
-      check(
-        Equality::from(
-          right.events.drag.selected == Some(Action::Ask)
-            && left.events.drag.selected == Some(Action::Ask),
-        ),
-        "the final action was published before the destination finished",
-      )?;
-      check(
-        Equality::from(left.events.drag.accepted.as_deref() == Some(ALTERNATE_FORMAT)),
-        "the source did not receive the MIME type chosen after the Ask drop",
-      )?;
-    }
-    Some(_) | None => {}
-  }
-
-  offer.finish();
+fn complete_drop_for_roundtrip(
+  left: &mut Client,
+  right: &mut Client,
+  offer: &Offer,
+) -> Result<()> {
   right.roundtrip()?;
   left.wait_for(
     |client| {
-      Ok(
-        client.events.drag.source_progress == SourceProgress::Finished
-          && client.events.drag.selected == Some(Action::Move),
-      )
+      Ok(matches!(
+        (
+          &client.events.drag.source_progress,
+          &client.events.drag.selected
+        ),
+        (SourceProgress::Finished, Some(Action::Move))
+      ))
     },
     "origin did not receive the completed move",
   )?;

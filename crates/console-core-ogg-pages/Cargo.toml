@@ -12,6 +12,7 @@ path = "src/lib.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-checksums.workspace = true
+console-core-failures.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

@@ -77,11 +77,13 @@ fn a_partition_maps_linear_items_to_unique_active_grid_points() {
   let second: u32 = kani::any();
   kani::assume(first < size && second < size);
   let Ok([x, y, z]) = layout.coordinate(first);
-  assert!(x < width && y < height && z < depth);
+  assert!(x < width);
+  assert!(y < height);
+  assert!(z < depth);
   assert_eq!(x + y * width + z * width * height, first);
   let Ok([other_x, other_y, other_z]) = layout.coordinate(second);
   assert_eq!(
-    x == other_x && y == other_y && z == other_z,
+    (&x, &y, &z) == (&other_x, &other_y, &other_z),
     first == second
   );
   assert!(layout.output.contains(&origin.within_limits_add(first)));

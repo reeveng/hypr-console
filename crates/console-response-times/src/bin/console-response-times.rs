@@ -233,18 +233,24 @@ fn read_lines(store: File, window: Option<u32>) -> Result<(VecDeque<String>, u64
 
     match window {
       Some(many) => {
-        let Ok(many_2) = index(many);
-
-        match ::core::cmp::PartialOrd::partial_cmp(&(kept.len()), &(many_2)) {
-          Some(::core::cmp::Ordering::Greater) => {
-            let _ = kept.pop_front();
-          }
-          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-        }
+        let Ok(()) = read_many(&mut kept, many);
       }
       None => {}
     }
   }
 
   Ok((kept, whole))
+}
+
+fn read_many(kept: &mut VecDeque<String>, many: u32) -> Result<(), Never> {
+  let Ok(many_2) = index(many);
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(kept.len()), &(many_2)) {
+    Some(::core::cmp::Ordering::Greater) => {
+      let _ = kept.pop_front();
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  Ok(())
 }

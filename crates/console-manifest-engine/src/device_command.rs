@@ -205,7 +205,11 @@ fn in_session(owner: &str, mut command: Command) -> Result<ExitCode, Never> {
   const SESSION_UNAVAILABLE: u8 = 97;
   let launch = |program: &mut Command| {
     let uid = match owner {
-      "-" => { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user },
+      "-" => {
+        let Ok(user) =
+          console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+        user
+      }
       name => {
         let Ok(mut id) = Program::Id.command();
         let text = LocalPrograms::run(read_program(id.args(["-u", "--", name])))?;
@@ -250,20 +254,22 @@ fn inspect(arguments: &[String]) -> io::Result<()> {
   match words.as_slice() {
     ["boot-menu"] => boot_menu(),
     ["claimed-gamepad"] => claimed_gamepad(),
-    ["input-holders"] => {
-      let holders = LocalFiles::run(input_holders())?;
-
-      for (command, path) in holders {
-        println!("{command} {}", path.display());
-      }
-
-      Ok(())
-    }
+    ["input-holders"] => inspect_holders(),
     ["icons-missing", theme, icons @ ..] => {
       missing_icons(Path::new("/usr/share/icons"), theme, icons)
     }
     _ => Err(io::Error::from(InvalidRequest::Inspection)),
   }
+}
+
+fn inspect_holders() -> io::Result<()> {
+  let holders = LocalFiles::run(input_holders())?;
+
+  for (command, path) in holders {
+    println!("{command} {}", path.display());
+  }
+
+  Ok(())
 }
 
 fn device_progress(arguments: &[String]) -> io::Result<()> {
@@ -277,10 +283,11 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
       std::cmp::Ordering::Greater => return Err(io::Error::from(InvalidRequest::ProgressRange)),
     }
 
-    let Ok(()) = console_notifications_client::LocalNotifications::run(updating::wrote(&Progress {
-      permille,
-      label: label.to_owned(),
-    }));
+    let Ok(()) =
+      console_notifications_client::LocalNotifications::run(updating::wrote(&Progress {
+        permille,
+        label: label.to_owned(),
+      }));
     Ok(())
   };
 
@@ -506,36 +513,41 @@ fn query_claims<'a>(composites: impl Iterator<Item = &'a str>) -> io::Result<BTr
   let mut claimed = BTreeSet::new();
   let mut system = Bus::system().run(&mut LocalBus).map_err(io::Error::other)?;
 
-      for object in composites {
-        let Ok(query) = front::source_device_paths(object);
-        let reply = Bus::call(&query)
-          .run(&mut system)
-          .map_err(io::Error::other)?;
-        let paths = source_paths(&reply)?;
-        let Ok(names) = source_names(paths);
-        claimed.extend(names);
+  for object in composites {
+    let Ok(query) = front::source_device_paths(object);
+    let reply = Bus::call(&query)
+      .run(&mut system)
+      .map_err(io::Error::other)?;
+    let paths = source_paths(&reply)?;
+    let Ok(names) = source_names(paths);
+    claimed.extend(names);
   }
 
   Ok(claimed)
 }
 
 fn source_names(paths: &[Value]) -> Result<Vec<String>, Never> {
-  Ok(paths.iter().flat_map(|path| match path {
-          Value::Word(name) | Value::Path(name) => Some(name.clone()),
-          Value::Byte(_)
-          | Value::Truth(_)
-          | Value::Signed16(_)
-          | Value::Unsigned16(_)
-          | Value::Signed32(_)
-          | Value::Unsigned32(_)
-          | Value::Signed64(_)
-          | Value::Unsigned64(_)
-          | Value::Fraction(_)
-          | Value::Shape(_)
-          | Value::List(_)
-          | Value::Group(_)
-          | Value::Variant { .. } => None,
-        }).collect())
+  Ok(
+    paths
+      .iter()
+      .flat_map(|path| match path {
+        Value::Word(name) | Value::Path(name) => Some(name.clone()),
+        Value::Byte(_)
+        | Value::Truth(_)
+        | Value::Signed16(_)
+        | Value::Unsigned16(_)
+        | Value::Signed32(_)
+        | Value::Unsigned32(_)
+        | Value::Signed64(_)
+        | Value::Unsigned64(_)
+        | Value::Fraction(_)
+        | Value::Shape(_)
+        | Value::List(_)
+        | Value::Group(_)
+        | Value::Variant { .. } => None,
+      })
+      .collect(),
+  )
 }
 
 fn list_claims(claimed: BTreeSet<String>) -> io::Result<()> {
@@ -600,7 +612,8 @@ fn controller_nodes(devices: &str) -> Result<impl Iterator<Item = &str>, Never> 
           line
             .strip_prefix("N: Name=\"Legion-Controller ")
             .and_then(|name| name.strip_suffix('"'))
-            .is_some_and(|name| !name.is_empty() && !name.contains([' ', '"']))
+            .reject(|name| name.is_empty())
+            .is_some_and(|name| !name.contains([' ', '"']))
         })
       })
       .flat_map(|device| {
@@ -681,6 +694,10 @@ impl ThemeWalk {
       ThemePath::OutsideRoot => return Ok(()),
     }
 
+    self.visit_inherited(at)
+  }
+
+  fn visit_inherited(&mut self, at: PathBuf) -> Result<(), Never> {
     let index = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(at.join("index.theme")),
     ) {
@@ -720,7 +737,16 @@ impl IconWalk {
       Err(_directory_unavailable) => return Ok(()),
     };
 
-    match Visit::from(real.starts_with(root) && self.walked.insert(real.clone())) {
+    match ThemePath::from(real.starts_with(root)) {
+      ThemePath::OutsideRoot => return Ok(()),
+      ThemePath::BeneathRoot => {}
+    }
+
+    self.visit_real(real)
+  }
+
+  fn visit_real(&mut self, real: PathBuf) -> Result<(), Never> {
+    match Visit::from(self.walked.insert(real.clone())) {
       Visit::New => {}
       Visit::Seen => return Ok(()),
     }

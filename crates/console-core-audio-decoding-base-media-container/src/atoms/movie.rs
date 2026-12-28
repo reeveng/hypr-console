@@ -19,11 +19,7 @@ pub struct TrexAtom {
 
 impl Atom for TrexAtom {
   fn read<B: ReadBytes>(reader: &mut B, _header: AtomHeader) -> Result<Self> {
-    AtomHeader::read_full_box(reader)?;
-
-    let track_id = reader.read_be_u32()?;
-
-    reader.ignore_bytes(4)?;
+    let track_id = Self::read_track_id(reader)?;
 
     let default_sample_duration = reader.read_be_u32()?;
     let default_sample_size = reader.read_be_u32()?;
@@ -35,6 +31,17 @@ impl Atom for TrexAtom {
       default_sample_duration,
       default_sample_size,
     })
+  }
+}
+
+impl TrexAtom {
+  fn read_track_id<B: ReadBytes>(reader: &mut B) -> Result<u32> {
+    AtomHeader::read_full_box(reader)?;
+
+    let track_id = reader.read_be_u32()?;
+
+    reader.ignore_bytes(4)?;
+    Ok(track_id)
   }
 }
 

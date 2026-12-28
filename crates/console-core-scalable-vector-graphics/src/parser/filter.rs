@@ -50,7 +50,6 @@ pub(crate) fn convert(
   object_bbox: Option<NonZeroRect>,
   cache: &mut converter::Cache,
 ) -> Result<Vec<Arc<Filter>>, FilterReferenceFault> {
-
   let Ok(attribute) = node.attribute::<&str>(AId::Filter);
 
   match attribute {
@@ -100,7 +99,8 @@ fn convert_filter_source(
   };
 
   for parsed in FilterValueListParser::from(source) {
-    let Ok(keep_going) = apply_parsed_filter(build, parsed, &mut filters, &mut invalid_reference, cache);
+    let Ok(keep_going) =
+      apply_parsed_filter(build, parsed, &mut filters, &mut invalid_reference, cache);
 
     match keep_going {
       crate::Presence::Present => {}
@@ -141,7 +141,10 @@ fn apply_parsed_filter(
   match parsed {
     Ok(value) => apply_filter_value(build, value, filters, invalid_reference, cache),
     Err(problem) => {
-      console_core_logging::warn!("Ignoring malformed SVG filter {:?}: {problem}", build.source);
+      console_core_logging::warn!(
+        "Ignoring malformed SVG filter {:?}: {problem}",
+        build.source
+      );
 
       Ok(crate::Presence::Absent)
     }
@@ -517,9 +520,10 @@ fn convert_url(
 ) -> Result<Arc<Filter>, FilterReferenceFault> {
   let Ok(units) = convert_units(node, AId::FilterUnits, Units::ObjectBoundingBox);
   let Ok(primitive_units) = convert_units(node, AId::PrimitiveUnits, Units::UserSpaceOnUse);
-  let reuse = converter::DefinitionReuse::from(
-    units == Units::UserSpaceOnUse && primitive_units == Units::UserSpaceOnUse,
-  );
+  let reuse = converter::DefinitionReuse::from(matches!(
+    (units, primitive_units),
+    (Units::UserSpaceOnUse, Units::UserSpaceOnUse)
+  ));
 
   match reuse {
     converter::DefinitionReuse::Shared => shared_filter_url(
@@ -726,6 +730,7 @@ fn find_filter_with_primitives<'a>(
 }
 
 struct FilterResults {
+  primitives: Vec<Primitive>,
   names: HashSet<String>,
   idx: u64,
 }
@@ -740,8 +745,7 @@ struct FilterCollect<'a, 'input, 'state> {
 }
 
 enum ChildStep {
-  Added(Primitive),
-  Skipped,
+  Continue,
   Stopped,
 }
 
@@ -800,60 +804,23 @@ fn collect_scaled_children(
   scale: Size,
   cache: &mut converter::Cache,
 ) -> Result<Vec<Primitive>, Never> {
-  let mut primitives = Vec::new();
   let mut results = FilterResults {
+    primitives: Vec::new(),
     names: HashSet::new(),
     idx: 1,
   };
   let Ok(children) = walk.filter.children();
 
   for child in children {
-    let Ok(step) = collect_one_child(
-      ChildWalk {
-        walk,
-        scale,
-        child,
-        primitives: &primitives,
-        results: &mut results,
-      },
-      cache,
-    );
+    let Ok(step) = collect_one_child(walk, scale, child, &mut results, cache);
 
     match step {
-      ChildStep::Added(primitive) => primitives.push(primitive),
-      ChildStep::Skipped => {}
+      ChildStep::Continue => {}
       ChildStep::Stopped => break,
     }
   }
 
-  Ok(primitives)
-}
-
-struct ChildWalk<'a, 'input, 'state, 'walk> {
-  walk: FilterCollect<'a, 'input, 'state>,
-  scale: Size,
-  child: SvgNode<'a, 'input>,
-  primitives: &'walk [Primitive],
-  results: &'walk mut FilterResults,
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The feImage target that can reference this filter enters the conversion depth guard in convert_element"
-  )
-)]
-fn collect_one_child(
-  child_walk: ChildWalk<'_, '_, '_, '_>,
-  cache: &mut converter::Cache,
-) -> Result<ChildStep, Never> {
-  let Ok(child_tag_name) = child_walk.child.tag_name();
-
-  match child_tag_name {
-    Some(tag_name) => tagged_filter_child(child_walk, tag_name, cache),
-    None => Ok(ChildStep::Skipped),
-  }
+  Ok(results.primitives)
 }
 
 struct PrimitiveDraw<'a, 'input, 'state, 'cache, 'data> {
@@ -872,78 +839,72 @@ struct PrimitiveDraw<'a, 'input, 'state, 'cache, 'data> {
     reason = "A filter image target enters the depth guard in convert_element"
   )
 )]
-fn tagged_filter_child(
-  child_walk: ChildWalk<'_, '_, '_, '_>,
-  tag_name: EId,
+#[doc = "An invalid region ends the chain. Unsupported children leave both the input history and result numbering unchanged."]
+fn collect_one_child(
+  walk: FilterCollect<'_, '_, '_>,
+  scale: Size,
+  child: SvgNode,
+  results: &mut FilterResults,
   cache: &mut converter::Cache,
 ) -> Result<ChildStep, Never> {
-  let Ok(region) = resolve_primitive_region(PrimitiveRegion {
-    fe: child_walk.child,
-    kind: tag_name,
-    units: child_walk.walk.units,
-    state: child_walk.walk.state,
-    bbox: child_walk.walk.object_bbox,
-    region: child_walk.walk.filter_region,
-  });
-
-  match region {
-    Some(filter_subregion) => drawn_filter_child(
-      PrimitiveDraw {
-        child: child_walk.child,
-        scale: child_walk.scale,
-        primitives: child_walk.primitives,
-        filter_subregion,
-        state: child_walk.walk.state,
-        cache,
-      },
-      tag_name,
-      child_walk.results,
-    ),
-    None => Ok(ChildStep::Stopped),
-  }
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A filter image target enters the depth guard in convert_element"
-  )
-)]
-fn drawn_filter_child(
-  draw: PrimitiveDraw<'_, '_, '_, '_, '_>,
-  tag_name: EId,
-  results: &mut FilterResults,
-) -> Result<ChildStep, Never> {
-  let child = draw.child;
-  let filter_subregion = draw.filter_subregion;
-  let Ok(kind) = primitive_kind(draw, tag_name);
-
-  match kind {
-    Some(kind_2) => stored_filter_child(child, filter_subregion, kind_2, results),
-    None => Ok(ChildStep::Skipped),
-  }
-}
-
-fn stored_filter_child(
-  child: SvgNode,
-  filter_subregion: NonZeroRect,
-  kind: Kind,
-  results: &mut FilterResults,
-) -> Result<ChildStep, Never> {
-  let Ok(find_attribute) = child.find_attribute(AId::ColorInterpolationFilters);
-  let color_interpolation = match find_attribute {
-    Some(color_space) => color_space,
-    None => ColorInterpolation::default(),
+  let Ok(tag) = child.tag_name();
+  let tag_name = match tag {
+    Some(name) => name,
+    None => return Ok(ChildStep::Continue),
   };
-  let Ok(result) = gen_result(child, results);
+  let Ok(region) = resolve_primitive_region(PrimitiveRegion {
+    fe: child,
+    kind: tag_name,
+    units: walk.units,
+    state: walk.state,
+    bbox: walk.object_bbox,
+    region: walk.filter_region,
+  });
+  let filter_subregion = match region {
+    Some(rect) => rect,
+    None => return Ok(ChildStep::Stopped),
+  };
+  let Ok(kind) = primitive_kind(
+    PrimitiveDraw {
+      child,
+      scale,
+      primitives: &results.primitives,
+      filter_subregion,
+      state: walk.state,
+      cache,
+    },
+    tag_name,
+  );
+  let Ok(()) = results.record(child, filter_subregion, kind);
+  Ok(ChildStep::Continue)
+}
 
-  Ok(ChildStep::Added(Primitive {
-    rect: filter_subregion,
-    color_interpolation,
-    result,
-    kind,
-  }))
+impl FilterResults {
+  fn record(
+    &mut self,
+    child: SvgNode,
+    filter_subregion: NonZeroRect,
+    converted: Option<Kind>,
+  ) -> Result<(), Never> {
+    let kind = match converted {
+      Some(primitive) => primitive,
+      None => return Ok(()),
+    };
+    let Ok(find_attribute) = child.find_attribute(AId::ColorInterpolationFilters);
+    let color_interpolation = match find_attribute {
+      Some(color_space) => color_space,
+      None => ColorInterpolation::default(),
+    };
+    let Ok(result) = gen_result(child, self);
+
+    self.primitives.push(Primitive {
+      rect: filter_subregion,
+      color_interpolation,
+      result,
+      kind,
+    });
+    Ok(())
+  }
 }
 
 type ConvertPrimitive = fn(PrimitiveDraw<'_, '_, '_, '_, '_>) -> Result<Option<Kind>, Never>;
@@ -997,9 +958,11 @@ const PRIMITIVE_CONVERTERS: &[(EId, ConvertPrimitive)] = &[
   (EId::FeColorMatrix, |draw| {
     let Ok(kind) = convert_color_matrix(draw.child, draw.primitives);
 
-      Ok(Some(kind))
-    }),
-  (EId::FeConvolveMatrix, |draw| dummy_or_kind(convert_convolve_matrix(draw.child, draw.primitives))),
+    Ok(Some(kind))
+  }),
+  (EId::FeConvolveMatrix, |draw| {
+    dummy_or_kind(convert_convolve_matrix(draw.child, draw.primitives))
+  }),
   (EId::FeMorphology, |draw| {
     let Ok(kind) = convert_morphology(draw.child, draw.scale, draw.primitives);
 
@@ -2488,7 +2451,8 @@ fn turbulence_octaves(fe: SvgNode) -> core::result::Result<u32, console_core_nev
     Some(authored) => authored,
     None => 1.0,
   };
-  let Ok(converted) = ::console_core_number_conversion::toward_zero_u32(f64::from(num_octaves.round()));
+  let Ok(converted) =
+    ::console_core_number_conversion::toward_zero_u32(f64::from(num_octaves.round()));
 
   Ok(converted)
 }
@@ -2780,5 +2744,37 @@ fn inherited_drop_shadow_color(
   match inherited {
     Some(color) => Ok(color),
     None => console_core_scalable_vector_graphics_values::Color::black(),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  #[test]
+  fn a_filter_skips_unrecognized_children_and_stops_at_an_empty_region()
+  -> Result<(), crate::Error> {
+    let source = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+      <filter id="effects">
+        <feFlood result="background"/>
+        <rect width="1" height="1"/>
+        <feOffset in="background" dx="2" result="shift"/>
+        <feFlood width="0" result="empty"/>
+        <feFlood result="too-late"/>
+      </filter>
+      <rect width="100" height="100" filter="url(#effects)"/>
+    </svg>"##;
+    let tree = crate::Tree::from_str(source, &crate::Options::default())?;
+    let Ok(filters) = tree.filters();
+    let names: Vec<_> = filters
+      .iter()
+      .flat_map(|filter| {
+        let Ok(primitives) = filter.primitives();
+        primitives.iter().map(|primitive| {
+          let Ok(name) = primitive.result();
+          name
+        })
+      })
+      .collect();
+    assert_eq!(names, ["background", "shift"]);
+    Ok(())
   }
 }

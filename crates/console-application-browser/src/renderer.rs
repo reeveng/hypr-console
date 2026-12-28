@@ -1,3 +1,5 @@
+//! A private tab owns its pool control channel until the tab closes.
+
 #![forbid(unsafe_code)]
 
 use console_core_atomic_writes::filesystem::TemporaryPath;
@@ -12,7 +14,7 @@ use console_browser_renderer::{Effect, LocalRenderer, Packet, RendererChannel};
 use console_core_never::Never;
 use console_core_web_engine::{Request, encoded_request};
 use console_operating_system::program_lifetime::{Forked, forked};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
 use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_operating_system::{files::access, processes::sandbox::Isolation};
@@ -109,23 +111,26 @@ impl std::fmt::Display for Renderer {
 
 pub struct Worker {
   pub channel: OwnedFd,
-  engine: Engine,
   selections: TemporaryPath,
+  engine: Engine,
 }
 
 enum Engine {
   Dedicated { _process: Forked },
   Shared(PoolId),
+  Private { _host: Pool },
 }
 
 #[derive(Default)]
 pub(crate) struct PrivateChromium {
+  ids: console_operating_system::identifiers::SharedRegistry,
   pool: Option<Pool>,
-  next_id: u64,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-struct PoolId(u64);
+enum ChromiumPool {}
+
+type PoolId = console_operating_system::identifiers::Uuid<ChromiumPool>;
 
 struct Pool {
   id: PoolId,
@@ -191,6 +196,17 @@ impl PrivateChromium {
     mode: Browsing,
     services: &mut impl RendererProcesses,
   ) -> io::Result<Worker> {
+    match mode {
+      Browsing::Private => {
+        let id = self.ids.identifier()?;
+        let host = Pool::start(executable, id, services)?;
+        let mut tab = host.tab(mode, services)?;
+        tab.engine = Engine::Private { _host: host };
+        return Ok(tab);
+      }
+      Browsing::Standard => {}
+    }
+
     let reusable = self.reuse_tab(mode, services)?;
 
     match reusable {
@@ -222,14 +238,9 @@ impl PrivateChromium {
     mode: Browsing,
     services: &mut impl RendererProcesses,
   ) -> io::Result<Worker> {
-    let id = PoolId(self.next_id);
-    let next_id = self
-      .next_id
-      .checked_add(1)
-      .ok_or_else(|| io::Error::other("private Chromium pool numbers exhausted"))?;
+    let id = self.ids.identifier()?;
     let pool = Pool::start(executable, id, services)?;
     let tab = pool.tab(mode, services)?;
-    self.next_id = next_id;
     self.pool = Some(pool);
     Ok(tab)
   }
@@ -328,7 +339,7 @@ impl Worker {
   fn pool(&self) -> Result<Option<PoolId>, Never> {
     Ok(match self.engine {
       Engine::Shared(id) => Some(id),
-      Engine::Dedicated { .. } => None,
+      Engine::Dedicated { .. } | Engine::Private { .. } => None,
     })
   }
 

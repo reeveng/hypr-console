@@ -15,7 +15,7 @@
 //!     FontRef, MetadataProvider,
 //! };
 //!
-//! # fn wrapper(font: FontRef) {
+//! # fn wrapper(font: FontRef) -> Result<(), Box<dyn std::error::Error>> {
 //! // First, grab the set of outline glyphs from the font.
 //! let outlines = font.outline_glyphs();
 //!
@@ -23,8 +23,9 @@
 //! let Ok(glyph_id) = font.charmap().map('Q');
 //!
 //! // Grab the outline glyph.
-//! let Ok(glyph) = outlines.get(glyph_id.expect("No Q in this font"));
-//! let glyph = glyph.expect("No outline for Q");
+//! let id = glyph_id.ok_or("No Q in this font")?;
+//! let Ok(glyph) = outlines.get(id);
+//! let glyph = glyph.ok_or("No outline for Q")?;
 //!
 //! // Define how we want the glyph to be drawn. This creates
 //! // settings for an instance without hinting at a size of
@@ -73,10 +74,11 @@
 //! let mut svg_path = SvgPath::default();
 //!
 //! // And draw the glyph!
-//! glyph.draw(settings, &mut svg_path).unwrap();
+//! glyph.draw(settings, &mut svg_path)?;
 //!
 //! // See what we've drawn.
 //! println!("{}", svg_path.0);
+//! # Ok(())
 //! # }
 //! ```
 
@@ -99,6 +101,8 @@ pub mod pen;
 
 pub use autohint::GlyphStyles;
 use console_core_font_reading::FontRef;
+#[cfg(test)]
+use console_core_font_reading::types::Point;
 pub use hint::{
   Engine, HintingInstance, HintingMode, HintingOptions, LcdLayout, LinearMetrics, SmoothMode,
   SymmetricRendering, Target,
@@ -812,6 +816,10 @@ impl<'a> OutlineGlyphCollection<'a> {
       None => {}
     }
 
+    Self::from_compact(font)
+  }
+
+  fn from_compact(font: &FontRef<'a>) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(compact) = cff::Outlines::new(font);
     let kind = match compact {
       Some(cff) => OutlineCollectionKind::Cff(cff),
@@ -841,12 +849,9 @@ impl<'a> OutlineGlyphCollection<'a> {
         }
       }),
       OutlineGlyphFormat::Cff => {
-        let Ok(upem) = (match match font.head() {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        let Ok(upem) = (match font.head() {
+          ::core::result::Result::Ok(value_) => value_,
+          ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
         })
         .units_per_em();
         OutlineCollectionKind::Cff({
@@ -859,12 +864,9 @@ impl<'a> OutlineGlyphCollection<'a> {
         })
       }
       OutlineGlyphFormat::Cff2 => {
-        let Ok(upem) = (match match font.head() {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        let Ok(upem) = (match font.head() {
+          ::core::result::Result::Ok(value_) => value_,
+          ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
         })
         .units_per_em();
         OutlineCollectionKind::Cff({
@@ -919,12 +921,9 @@ impl<'a> OutlineGlyphCollection<'a> {
       OutlineCollectionKind::Glyf(glyf) => Some(OutlineGlyph {
         kind: OutlineKind::Glyf(
           glyf.clone(),
-          match match glyf.outline(glyph_id) {
-            Ok(value) => Some(value),
-            Err(_missing_glyph_outline) => None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
+          match glyf.outline(glyph_id) {
+            Ok(value) => value,
+            Err(_missing_glyph_outline) => return Ok(None),
           },
         ),
       }),
@@ -935,12 +934,9 @@ impl<'a> OutlineGlyphCollection<'a> {
         }),
       }),
       OutlineCollectionKind::Varc(varc) => Some(OutlineGlyph {
-        kind: match match match varc.outline(glyph_id) {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        kind: match match varc.outline(glyph_id) {
+          ::core::result::Result::Ok(value_) => value_,
+          ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
         } {
           Some(outline) => OutlineKind::Varc(varc.clone(), outline),
           None => {
@@ -1177,9 +1173,11 @@ impl AdjustedMetrics {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{MetadataProvider, instance::Location, outline::pen::SvgPen};
+  use crate::{
+    MetadataProvider, explicit_answers::Flag, instance::Location, outline::pen::SvgPen,
+  };
   use console_core_font_reading::{FontRef, TableProvider, types::GlyphId};
-  use kurbo::{Affine, BezPath, PathEl, Point};
+  use kurbo::{Affine, BezPath, PathEl};
 
   const PERIOD: u32 = 0x2E_u32;
   const COMMA: u32 = 0x2C_u32;
@@ -1252,6 +1250,17 @@ mod tests {
       value
     };
 
+    let overlaps = overlap_flags_overlaps(&outlines, glyph_count)?;
+
+    assert_eq!(overlaps, [2, 3]);
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn overlap_flags_overlaps(
+    outlines: &OutlineGlyphCollection<'_>,
+    glyph_count: u16,
+  ) -> ::core::result::Result<Vec<u16>, console_core_font_reading::ReadError> {
     let mut overlaps = Vec::new();
 
     for gid in 0..glyph_count {
@@ -1266,8 +1275,7 @@ mod tests {
       }
     }
 
-    assert_eq!(overlaps, [2, 3]);
-    ::core::result::Result::Ok(())
+    Ok(overlaps)
   }
 
   fn compare_glyphs(
@@ -1279,14 +1287,12 @@ mod tests {
     let mut path = testing::Path::default();
 
     for expected_outline in &expected_outlines_2 {
-      match crate::explicit_answers::Requirements::from(
-        ::core::matches!(
-          ::core::primitive::f32::classify(expected_outline.size.0),
-          ::core::num::FpCategory::Zero
-        ) && !expected_outline.coords.is_empty(),
+      match (
+        expected_outline.size.0.classify(),
+        expected_outline.coords.is_empty(),
       ) {
-        crate::explicit_answers::Requirements::Met => continue,
-        crate::explicit_answers::Requirements::Unmet => {}
+        (core::num::FpCategory::Zero, false) => continue,
+        _ => {}
       }
 
       let size = match crate::explicit_answers::PatternMatch::from(::core::matches!(
@@ -1399,10 +1405,18 @@ mod tests {
       self.points.push(GlyphPoint::On { x, y });
     }
 
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+    console_core_font_reading::font_curve_coordinates!(curve_to_points, f32, Point);
+
+    fn curve_to_points(
+      &mut self,
+      Point { x: cx0, y: cy0 }: Point<f32>,
+      Point { x: cx1, y: cy1 }: Point<f32>,
+      Point { x, y }: Point<f32>,
+    ) -> core::result::Result<(), console_core_never::Never> {
       self.points.push(GlyphPoint::Off { x: cx0, y: cy0 });
       self.points.push(GlyphPoint::Off { x: cx1, y: cy1 });
       self.points.push(GlyphPoint::On { x, y });
+      Ok(())
     }
 
     fn close(&mut self) {
@@ -1459,8 +1473,16 @@ mod tests {
       self.commands.push('Q');
     }
 
-    fn curve_to(&mut self, _cx0: f32, _cy0: f32, _cx1: f32, _cy1: f32, _x: f32, _y: f32) {
+    console_core_font_reading::font_curve_coordinates!(curve_to_points, f32, Point);
+
+    fn curve_to_points(
+      &mut self,
+      _: Point<f32>,
+      _: Point<f32>,
+      _: Point<f32>,
+    ) -> core::result::Result<(), console_core_never::Never> {
       self.commands.push('C');
+      Ok(())
     }
 
     fn close(&mut self) {
@@ -1641,30 +1663,7 @@ mod tests {
     let last = ::core::result::Result::<&_, _>::copied(expected_points.last().ok_or(
       console_core_font_reading::ReadError::MalformedData("empty point stream"),
     ))?;
-    let first_move =
-      match crate::explicit_answers::PatternMatch::from(matches!(last, GlyphPoint::Off { .. })) {
-        crate::explicit_answers::PatternMatch::Matched => {
-          let Ok(explicit_value) = (*match expected_points.first() {
-            Some(item) => item,
-            None => {
-              return Err(
-                <crate::outline::error::DrawError as ::core::convert::From<
-                  ::console_core_font_reading::ReadError,
-                >>::from(console_core_font_reading::ReadError::OutOfBounds),
-              );
-            }
-          })
-          .implied_oncurve(last);
-          explicit_value
-        }
-        crate::explicit_answers::PatternMatch::Mismatched => {
-          expected_points
-            .pop()
-            .ok_or(console_core_font_reading::ReadError::MalformedData(
-              "empty point stream",
-            ))?
-        }
-      };
+    let first_move = prepare_first_move(&mut expected_points, last)?;
     expected_points.insert(0, first_move);
 
     let expanded_points = insert_implicit_oncurve(&expected_points)?;
@@ -1688,6 +1687,37 @@ mod tests {
     Ok(())
   }
 
+  fn prepare_first_move(
+    expected_points: &mut Vec<GlyphPoint>,
+    last: GlyphPoint,
+  ) -> core::result::Result<GlyphPoint, crate::outline::error::DrawError> {
+    Ok(
+      match crate::explicit_answers::PatternMatch::from(matches!(last, GlyphPoint::Off { .. })) {
+        crate::explicit_answers::PatternMatch::Matched => {
+          let Ok(explicit_value) = (*match expected_points.first() {
+            Some(item) => item,
+            None => {
+              return Err(
+                <crate::outline::error::DrawError as ::core::convert::From<
+                  ::console_core_font_reading::ReadError,
+                >>::from(console_core_font_reading::ReadError::OutOfBounds),
+              );
+            }
+          })
+          .implied_oncurve(last);
+          explicit_value
+        }
+        crate::explicit_answers::PatternMatch::Mismatched => {
+          expected_points
+            .pop()
+            .ok_or(console_core_font_reading::ReadError::MalformedData(
+              "empty point stream",
+            ))?
+        }
+      },
+    )
+  }
+
   fn assert_walked_forwards_like_harfbuzz(
     pointstream: &[GlyphPoint],
     font: &[u8],
@@ -1703,6 +1733,28 @@ mod tests {
     ))?;
     expected_points.rotate_left(1);
 
+    let expanded_points = prepare_expanded_points(&mut expected_points, first)?;
+    expected_points = expanded_points;
+
+    let settings: DrawSettings =
+      <crate::outline::DrawSettings<'_> as ::core::convert::From<crate::instance::Size>>::from({
+        let Ok(explicit_value) = Size::unscaled();
+        explicit_value
+      });
+    let Ok(settings_2) = settings.with_path_style(PathStyle::HarfBuzz);
+    let actual = drawn_points(font, PERIOD, settings_2)?;
+    assert_eq!(
+      expected_points, actual,
+      "expected\n{expected_points:#?}\nactual\n{actual:#?}"
+    );
+
+    Ok(())
+  }
+
+  fn prepare_expanded_points(
+    expected_points: &mut Vec<GlyphPoint>,
+    first: GlyphPoint,
+  ) -> core::result::Result<Vec<GlyphPoint>, crate::outline::error::DrawError> {
     match crate::explicit_answers::PatternMatch::from(matches!(
       expected_points.first(),
       Some(GlyphPoint::Off { .. })
@@ -1723,22 +1775,7 @@ mod tests {
       crate::explicit_answers::PatternMatch::Mismatched => {}
     };
 
-    let expanded_points = insert_implicit_oncurve(&expected_points)?;
-    expected_points = expanded_points;
-
-    let settings: DrawSettings =
-      <crate::outline::DrawSettings<'_> as ::core::convert::From<crate::instance::Size>>::from({
-        let Ok(explicit_value) = Size::unscaled();
-        explicit_value
-      });
-    let Ok(settings_2) = settings.with_path_style(PathStyle::HarfBuzz);
-    let actual = drawn_points(font, PERIOD, settings_2)?;
-    assert_eq!(
-      expected_points, actual,
-      "expected\n{expected_points:#?}\nactual\n{actual:#?}"
-    );
-
-    Ok(())
+    insert_implicit_oncurve(expected_points)
   }
 
   #[test]
@@ -1804,7 +1841,7 @@ mod tests {
     console_core_font_reading::types::Point { x, y }: console_core_font_reading::types::Point<
       f32,
     >,
-  ) -> core::result::Result<Point, console_core_never::Never> {
+  ) -> core::result::Result<kurbo::Point, console_core_never::Never> {
     Ok(<::kurbo::Point as ::core::convert::From<(
       ::core::primitive::f64,
       ::core::primitive::f64,
@@ -1865,7 +1902,14 @@ mod tests {
       );
     }
 
-    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+    console_core_font_reading::font_curve_coordinates!(curve_to_points, f32, Point);
+
+    fn curve_to_points(
+      &mut self,
+      Point { x: cx0, y: cy0 }: Point<f32>,
+      Point { x: cx1, y: cy1 }: Point<f32>,
+      Point { x, y }: Point<f32>,
+    ) -> core::result::Result<(), console_core_never::Never> {
       self.path.curve_to(
         {
           let Ok(explicit_value) = pt(console_core_font_reading::types::Point { x: cx0, y: cy0 });
@@ -1880,6 +1924,7 @@ mod tests {
           explicit_value
         },
       );
+      Ok(())
     }
 
     fn close(&mut self) {
@@ -2417,6 +2462,13 @@ mod tests {
       "fixture has no outline for the glyph",
     ))?;
     let draw = outline.draw(&hinter, &mut super::pen::NullPen)?;
+    check_draw(draw)
+  }
+
+  #[cfg(test)]
+  fn check_draw(
+    draw: AdjustedMetrics,
+  ) -> ::core::result::Result<(), crate::outline::error::DrawError> {
     let advance =
       draw
         .advance_width
@@ -2444,78 +2496,39 @@ mod tests {
       HintingOptions::default(),
     )?;
     let Ok(gid) = GlyphId::new(2);
-    let outline_with_fractional = {
-      let glyf = match &mut outlines.kind {
-        OutlineCollectionKind::Glyf(value) => value,
-        OutlineCollectionKind::None
-        | OutlineCollectionKind::Cff(_)
-        | OutlineCollectionKind::Varc(_) => {
-          return Err(
-            <crate::outline::error::DrawError as ::core::convert::From<
-              ::console_core_font_reading::ReadError,
-            >>::from(console_core_font_reading::ReadError::MalformedData(
-              "expected fixture OutlineCollectionKind::Glyf",
-            )),
-          );
-        }
-      };
+    let fractional = draw_with_fractional_hinting(&mut outlines, &instance, gid, Flag::Set)?;
+    let whole = draw_with_fractional_hinting(&mut outlines, &instance, gid, Flag::Clear)?;
+    assert_ne!(fractional, whole);
+    Ok(())
+  }
 
-      glyf.fractional_size_hinting = true;
-      let mut pen = SvgPen::new();
-      let outline = ({
-        let Ok(explicit_value) = outlines.get(gid);
-        explicit_value
-      })
-      .ok_or(console_core_font_reading::ReadError::MalformedData(
-        "fixture has no outline for the glyph",
-      ))?;
-
-      match outline.draw(&instance, &mut pen) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(read_error);
-        }
-      };
-
-      pen.to_string()
+  fn draw_with_fractional_hinting(
+    outlines: &mut OutlineGlyphCollection<'_>,
+    instance: &HintingInstance,
+    gid: GlyphId,
+    fractional: Flag,
+  ) -> Result<String, DrawError> {
+    let glyf = match &mut outlines.kind {
+      OutlineCollectionKind::Glyf(value) => value,
+      OutlineCollectionKind::None
+      | OutlineCollectionKind::Cff(_)
+      | OutlineCollectionKind::Varc(_) => {
+        return Err(DrawError::from(
+          console_core_font_reading::ReadError::MalformedData(
+            "expected fixture OutlineCollectionKind::Glyf",
+          ),
+        ));
+      }
     };
-    let outline_without_fractional = {
-      let glyf = match &mut outlines.kind {
-        OutlineCollectionKind::Glyf(value) => value,
-        OutlineCollectionKind::None
-        | OutlineCollectionKind::Cff(_)
-        | OutlineCollectionKind::Varc(_) => {
-          return Err(
-            <crate::outline::error::DrawError as ::core::convert::From<
-              ::console_core_font_reading::ReadError,
-            >>::from(console_core_font_reading::ReadError::MalformedData(
-              "expected fixture OutlineCollectionKind::Glyf",
-            )),
-          );
-        }
-      };
+    glyf.fractional_size_hinting = fractional == Flag::Set;
+    let Ok(glyph) = outlines.get(gid);
+    let outline = glyph.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "fixture has no outline for the glyph",
+    ))?;
+    let mut pen = SvgPen::new();
+    let _metrics = outline.draw(instance, &mut pen)?;
 
-      glyf.fractional_size_hinting = false;
-      let mut pen = SvgPen::new();
-      let outline = ({
-        let Ok(explicit_value) = outlines.get(gid);
-        explicit_value
-      })
-      .ok_or(console_core_font_reading::ReadError::MalformedData(
-        "fixture has no outline for the glyph",
-      ))?;
-
-      match outline.draw(&instance, &mut pen) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(read_error);
-        }
-      };
-
-      pen.to_string()
-    };
-    assert_ne!(outline_with_fractional, outline_without_fractional);
-    ::core::result::Result::Ok(())
+    Ok(pen.to_string())
   }
 
   #[test]

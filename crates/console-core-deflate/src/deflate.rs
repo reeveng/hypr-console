@@ -28,10 +28,10 @@
 //! own. All three are counted before anything is written, so the choice is
 //! exact rather than guessed.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::{vec, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -162,12 +162,7 @@ struct Chosen {
 }
 
 pub fn deflate(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
-  let end = match u32::try_from(bytes.len()) {
-    Ok(end) => end,
-    Err(_more_than_four_gigabytes) => return Err(DeflateError::TooLarge),
-  };
-
-  let alphabet = alphabet()?;
+  let (end, alphabet) = deflate_alphabet(bytes)?;
   let Ok(window) = Window::new();
   let Ok(writer) = BitWriter::new();
   let Ok(room) = index(SYMBOLS_A_BLOCK);
@@ -195,6 +190,25 @@ pub fn deflate(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
     )
   });
 
+  deflate_with_walked(bytes, end, &alphabet, walked)
+}
+
+fn deflate_alphabet(bytes: &[u8]) -> Result<(u32, Alphabet), DeflateError> {
+  let end = match u32::try_from(bytes.len()) {
+    Ok(end) => end,
+    Err(_more_than_four_gigabytes) => return Err(DeflateError::TooLarge),
+  };
+
+  let alphabet = alphabet()?;
+  Ok((end, alphabet))
+}
+
+fn deflate_with_walked(
+  bytes: &[u8],
+  end: u32,
+  alphabet: &Alphabet,
+  walked: core::result::Result<core::result::Result<Deflating, DeflateError>, Endless>,
+) -> Result<Vec<u8>, DeflateError> {
   let mut ended = match walked {
     Ok(walked_2) => walked_2?,
     Err(Endless) => return Err(DeflateError::Corrupt),
@@ -206,7 +220,7 @@ pub fn deflate(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
     &mut ended.writer,
     (&ended.tokens, raw),
     Block::Last,
-    &alphabet,
+    alphabet,
   )?;
 
   let Ok(written) = ended.writer.finished();
@@ -239,15 +253,7 @@ fn advanced(
     mut writer,
   } = state;
 
-  let found = match pending {
-    Some(found) => Some(found),
-    None => {
-      let Ok(found) = window.longest(bytes, at);
-      let Ok(()) = window.inserted(bytes, at);
-
-      found
-    }
-  };
+  let Ok(found) = advanced_pending(bytes, at, pending, &mut window);
 
   let chosen = chosen(bytes, &mut window, (at, found))?;
   let Ok(held) = fitted::<_, u32>(tokens.len());
@@ -272,6 +278,23 @@ fn advanced(
     tokens,
     from,
     writer,
+  })
+}
+
+fn advanced_pending(
+  bytes: &[u8],
+  at: u32,
+  pending: Option<BackReference>,
+  window: &mut Window,
+) -> core::result::Result<Option<BackReference>, Never> {
+  Ok(match pending {
+    Some(found) => Some(found),
+    None => {
+      let Ok(found) = window.longest(bytes, at);
+      let Ok(()) = window.inserted(bytes, at);
+
+      found
+    }
   })
 }
 
@@ -375,6 +398,11 @@ fn reach(pair: (&[u8], &[u8]), beat: u32) -> Result<Option<u32>, Never> {
       .count(),
   );
   let compared = same_words.within_limits_multiply(8);
+  reach_with_compared(ahead, behind, compared)
+}
+
+#[inline(always)]
+fn reach_with_compared(ahead: &[u8], behind: &[u8], compared: u32) -> Result<Option<u32>, Never> {
   let Ok(from) = index(compared);
   let Ok(left) = index(LONGEST.within_limits_subtract(compared));
 
@@ -460,14 +488,7 @@ impl Window {
   fn longest(&self, bytes: &[u8], at: u32) -> Result<Option<BackReference>, Never> {
     let Ok(hash) = hashed(bytes, at);
     let Ok(from) = index(at);
-    let mut candidate = match hash {
-      Some(hash_2) => {
-        let Ok(slot) = index(hash_2);
-
-        self.head.get(slot).copied().flatten()
-      }
-      None => None,
-    };
+    let Ok(mut candidate) = self.longest_candidate(hash);
 
     let ahead = match bytes.get(from..) {
       Some(ahead) => ahead,
@@ -504,6 +525,17 @@ impl Window {
 
     Ok(best.reject(|best_2| best_2.length <= SHORTEST && best_2.distance > TOO_FAR))
   }
+
+  fn longest_candidate(&self, hash: Option<u32>) -> Result<Option<u32>, Never> {
+    Ok(match hash {
+      Some(hash_2) => {
+        let Ok(slot) = index(hash_2);
+
+        self.head.get(slot).copied().flatten()
+      }
+      None => None,
+    })
+  }
 }
 
 #[inline(always)]
@@ -516,10 +548,7 @@ fn better(
   let (place, best) = tried;
   let Ok(from) = index(place);
 
-  let beat = match best {
-    Some(best_2) => best_2.length,
-    None => SHORTEST.within_limits_subtract(1),
-  };
+  let Ok(beat) = better_beat(best);
 
   let behind = match bytes.get(from..) {
     Some(behind) => behind,
@@ -537,6 +566,14 @@ fn better(
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => best,
     },
     None => best,
+  })
+}
+
+#[inline(always)]
+fn better_beat(best: Option<BackReference>) -> Result<u32, Never> {
+  Ok(match best {
+    Some(best_2) => best_2.length,
+    None => SHORTEST.within_limits_subtract(1),
   })
 }
 
@@ -661,14 +698,7 @@ fn counted(tokens: &[Token], alphabet: &Alphabet) -> Result<Counts, DeflateError
     match token {
       Token::Literal(byte) => tallied(&mut counts.lengths, u16::from(*byte))?,
       Token::Copy(reference) => {
-        let [length, distance] = copy_coded(alphabet, *reference)?;
-
-        tallied(&mut counts.lengths, length.symbol)?;
-        tallied(&mut counts.distances, distance.symbol)?;
-        counts.extra = counts
-          .extra
-          .within_limits_add(u64::from(length.extra.width))
-          .within_limits_add(u64::from(distance.extra.width));
+        counted_for_copy(alphabet, &mut counts, reference)?;
       }
     }
   }
@@ -676,6 +706,22 @@ fn counted(tokens: &[Token], alphabet: &Alphabet) -> Result<Counts, DeflateError
   tallied(&mut counts.lengths, END_OF_BLOCK)?;
 
   Ok(counts)
+}
+
+fn counted_for_copy(
+  alphabet: &Alphabet,
+  counts: &mut Counts,
+  reference: &BackReference,
+) -> Result<(), DeflateError> {
+  let [length, distance] = copy_coded(alphabet, *reference)?;
+
+  tallied(&mut counts.lengths, length.symbol)?;
+  tallied(&mut counts.distances, distance.symbol)?;
+  counts.extra = counts
+    .extra
+    .within_limits_add(u64::from(length.extra.width))
+    .within_limits_add(u64::from(distance.extra.width));
+  Ok(())
 }
 
 fn put(book: &Codebook, writer: &mut BitWriter, symbol: u16) -> Result<(), DeflateError> {
@@ -695,20 +741,30 @@ fn tokens_put(
     match token {
       Token::Literal(byte) => put(&books.lengths, writer, u16::from(*byte))?,
       Token::Copy(reference) => {
-        let [length, distance] = copy_coded(alphabet, *reference)?;
-
-        put(&books.lengths, writer, length.symbol)?;
-
-        let Ok(()) = writer.put(length.extra);
-
-        put(&books.distances, writer, distance.symbol)?;
-
-        let Ok(()) = writer.put(distance.extra);
+        tokens_put_for_copy(writer, books, alphabet, reference)?;
       }
     }
   }
 
   put(&books.lengths, writer, END_OF_BLOCK)
+}
+
+fn tokens_put_for_copy(
+  writer: &mut BitWriter,
+  books: &Books,
+  alphabet: &Alphabet,
+  reference: &BackReference,
+) -> Result<(), DeflateError> {
+  let [length, distance] = copy_coded(alphabet, *reference)?;
+
+  put(&books.lengths, writer, length.symbol)?;
+
+  let Ok(()) = writer.put(length.extra);
+
+  put(&books.distances, writer, distance.symbol)?;
+
+  let Ok(()) = writer.put(distance.extra);
+  Ok(())
 }
 
 fn used(lengths: &[u8], fewest: u32) -> Result<u32, Never> {
@@ -746,6 +802,10 @@ fn header(counts: &Counts) -> Result<Header, DeflateError> {
   }
 
   let distances = book(Codebook::from_counts(&distance_counts, LONGEST_CODE))?;
+  header_with_distances(lengths, distances)
+}
+
+fn header_with_distances(lengths: Codebook, distances: Codebook) -> Result<Header, DeflateError> {
   let Ok(literal_lengths) = lengths.lengths();
   let Ok(distance_lengths) = distances.lengths();
   let Ok(literals) = used(literal_lengths, FEWEST_LITERALS_AND_LENGTHS);
@@ -876,7 +936,9 @@ fn header_cost(header: &Header) -> Result<u64, Never> {
 
   Ok(
     CODE_COUNTS
-      .within_limits_add(u64::from(header.shorts).within_limits_multiply(u64::from(LENGTH_CODE_WIDTH)))
+      .within_limits_add(
+        u64::from(header.shorts).within_limits_multiply(u64::from(LENGTH_CODE_WIDTH)),
+      )
       .within_limits_add(said),
   )
 }
@@ -887,7 +949,9 @@ fn header_put(writer: &mut BitWriter, header: &Header) -> Result<(), DeflateErro
 
   for value in [
     (
-      header.literals.within_limits_subtract(FEWEST_LITERALS_AND_LENGTHS),
+      header
+        .literals
+        .within_limits_subtract(FEWEST_LITERALS_AND_LENGTHS),
       5,
     ),
     (header.distances.within_limits_subtract(1), 5),
@@ -901,12 +965,7 @@ fn header_put(writer: &mut BitWriter, header: &Header) -> Result<(), DeflateErro
   }
 
   for symbol in LENGTHS_IN_ORDER.iter().take(shorts) {
-    let Ok(at) = index(*symbol);
-
-    let length = match lengths.get(at) {
-      Some(length) => *length,
-      None => 0,
-    };
+    let Ok(length) = header_put_for_symbol(lengths, symbol);
 
     let Ok(()) = writer.put(Field {
       value: u32::from(length),
@@ -925,6 +984,15 @@ fn header_put(writer: &mut BitWriter, header: &Header) -> Result<(), DeflateErro
   }
 
   Ok(())
+}
+
+fn header_put_for_symbol(lengths: &[u8], symbol: &u8) -> core::result::Result<u8, Never> {
+  let Ok(at) = index(*symbol);
+
+  Ok(match lengths.get(at) {
+    Some(length) => *length,
+    None => 0,
+  })
 }
 
 fn stored_cost(raw: &[u8]) -> Result<Option<u64>, Never> {
@@ -1038,10 +1106,10 @@ fn stored(writer: &mut BitWriter, raw: &[u8], last: Block) -> Result<(), Never> 
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use crate::inflate::inflate;
   use alloc::boxed::Box;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use core::error::Error;
 
   const MAX_ROUND_TRIP_BYTES: u32 = 1_000_000;

@@ -1,8 +1,8 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::{
   BudgetOutcome, Buffer, EndToEndFeedback, FeedbackTimestamps, Frames, INPUT_FEEDBACK_BUDGET,
   Painting,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_time::Duration;
 
 #[kani::proof]

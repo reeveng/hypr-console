@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::Error;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_bytes::base64;
 use console_core_geometry::Point;
 use console_core_number_conversion::fitted;

@@ -8,12 +8,12 @@
 //! Beside them the transform is held to the definition, summed directly in
 //! double precision, so the digests cannot agree on something that is wrong.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_frequency_transforms::{
   TransformError,
   mdct::{Imdct, Scale},
 };
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use core::f64::consts::PI;

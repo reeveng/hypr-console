@@ -93,19 +93,22 @@ fn run(request: Request) -> Result<(), Error> {
       )
       .map_err(Error::StartSudo)?;
 
-      let () = status
-        .success()
-        .then_some(())
-        .ok_or(Error::SudoExited(status))?;
-
-      require_real_access(Path::new(DEVICE), RequiredAccess::ReadWrite)
-        .map_err(Error::Access)?;
-
-      println!("The current account can read and write {DEVICE}.");
-
-      Ok(())
+      run_ordinary(status)
     }
   }
+}
+
+fn run_ordinary(status: ExitStatus) -> Result<(), Error> {
+  let () = status
+    .success()
+    .then_some(())
+    .ok_or(Error::SudoExited(status))?;
+
+  require_real_access(Path::new(DEVICE), RequiredAccess::ReadWrite).map_err(Error::Access)?;
+
+  println!("The current account can read and write {DEVICE}.");
+
+  Ok(())
 }
 
 fn main() -> ExitCode {

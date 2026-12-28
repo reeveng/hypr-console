@@ -11,8 +11,8 @@
 //! the first frame looks, which index in it is transparent, and it is the one
 //! read; the rest are walked past.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 
 use core::ops::Range;
 
@@ -83,10 +83,7 @@ pub(crate) fn screen(bytes: &[u8]) -> Result<Screen<'_>, GifError> {
 }
 
 pub(crate) fn described(bytes: &[u8]) -> Result<(Size<u32>, u8), GifError> {
-  let (version, rest) = match bytes.split_first_chunk::<6>() {
-    Some(split) => split,
-    None => return Err(GifError::Truncated),
-  };
+  let (version, rest) = bytes.split_first_chunk::<6>().ok_or(GifError::Truncated)?;
 
   match version {
     b"GIF87a" | b"GIF89a" => {}
@@ -103,6 +100,10 @@ pub(crate) fn described(bytes: &[u8]) -> Result<(Size<u32>, u8), GifError> {
     height: u32::from(u16::from_le_bytes([h0, h1])),
   };
 
+  described_with_size(flags, size)
+}
+
+fn described_with_size(flags: u8, size: Size<u32>) -> Result<(Size<u32>, u8), GifError> {
   match (size.width, size.height) {
     (0, _) | (_, 0) => Err(GifError::Corrupt),
     (1.., 1..) => Ok((size, flags)),
@@ -127,12 +128,16 @@ pub(crate) fn first_frame<'a>(
     },
   );
 
-  let walk = match walked {
-    Ok(walk) => walk?,
-    Err(Endless) => return Err(GifError::Corrupt),
-  };
+  let walk = first_frame_walk(walked)?;
 
   frame(bytes, screen, walk)
+}
+
+fn first_frame_walk(walked: Result<Result<Walk, GifError>, Endless>) -> Result<Walk, GifError> {
+  Ok(match walked {
+    Ok(walk) => walk?,
+    Err(Endless) => return Err(GifError::Corrupt),
+  })
 }
 
 fn walked(bytes: &[u8], walk: Walk) -> Result<Option<Walk>, GifError> {
@@ -143,14 +148,13 @@ fn walked(bytes: &[u8], walk: Walk) -> Result<Option<Walk>, GifError> {
     None => return Err(GifError::Truncated),
   };
 
+  walked_with_label(bytes, walk, label)
+}
+
+fn walked_with_label(bytes: &[u8], walk: Walk, label: [u8; 2]) -> Result<Option<Walk>, GifError> {
   match label {
     [FRAME, _] => Ok(None),
-    [EXTENSION, GRAPHIC_CONTROL] => {
-      let clear = controlled(bytes, walk.at.within_limits_add(2))?;
-      let past = skipped(bytes, walk.at.within_limits_add(2))?;
-
-      Ok(Some(Walk { at: past, clear }))
-    }
+    [EXTENSION, GRAPHIC_CONTROL] => walked_controlled(bytes, walk),
     [EXTENSION, _] => {
       let past = skipped(bytes, walk.at.within_limits_add(2))?;
 
@@ -161,6 +165,13 @@ fn walked(bytes: &[u8], walk: Walk) -> Result<Option<Walk>, GifError> {
     }
     [TRAILER, _] | [_, _] => Err(GifError::Corrupt),
   }
+}
+
+fn walked_controlled(bytes: &[u8], walk: Walk) -> Result<Option<Walk>, GifError> {
+  let clear = controlled(bytes, walk.at.within_limits_add(2))?;
+  let past = skipped(bytes, walk.at.within_limits_add(2))?;
+
+  Ok(Some(Walk { at: past, clear }))
 }
 
 fn controlled(bytes: &[u8], at: u32) -> Result<Option<u8>, GifError> {
@@ -197,18 +208,11 @@ fn frame<'a>(bytes: &'a [u8], screen: &Screen<'a>, walk: Walk) -> Result<Frame<'
     ([], []) => return Err(GifError::Corrupt),
   };
 
-  let least = taken(bytes, after..after.within_limits_add(1))?;
+  let (least_3, packed) = frame_least(bytes, after)?;
 
-  let least_3 = match least {
-    [least_2 @ 1..=11] => u32::from(*least_2),
-    _ => return Err(GifError::Corrupt),
-  };
-
-  let packed = gathered(bytes, after.within_limits_add(1))?;
-
-  let lacing = match flags & INTERLACED {
-    INTERLACED => Lacing::Interlaced,
-    _ => Lacing::Straight,
+  let lacing = {
+    let Ok(selected_flags) = frame_flags(flags);
+    selected_flags
   };
 
   Ok(Frame {
@@ -225,6 +229,25 @@ fn frame<'a>(bytes: &'a [u8], screen: &Screen<'a>, walk: Walk) -> Result<Frame<'
     lacing,
     least: least_3,
     packed,
+  })
+}
+
+fn frame_least<'a>(bytes: &'a [u8], after: u32) -> Result<(u32, Vec<u8>), GifError> {
+  let least = taken(bytes, after..after.within_limits_add(1))?;
+
+  let least_3 = match least {
+    [least_2 @ 1..=11] => u32::from(*least_2),
+    _ => return Err(GifError::Corrupt),
+  };
+
+  let packed = gathered(bytes, after.within_limits_add(1))?;
+  Ok((least_3, packed))
+}
+
+fn frame_flags(flags: u8) -> Result<Lacing, console_core_never::Never> {
+  Ok(match flags & INTERLACED {
+    INTERLACED => Lacing::Interlaced,
+    _ => Lacing::Straight,
   })
 }
 
@@ -249,12 +272,20 @@ fn skipped(bytes: &[u8], at: u32) -> Result<u32, GifError> {
   let walked = iterate(at, |at_2| {
     Ok(match taken(bytes, at_2..at_2.within_limits_add(1)) {
       Ok([0]) => Step::Halt(Ok(at_2.within_limits_add(1))),
-      Ok([long]) => Step::Again(at_2.within_limits_add(1).within_limits_add(u32::from(*long))),
+      Ok([long]) => Step::Again(
+        at_2
+          .within_limits_add(1)
+          .within_limits_add(u32::from(*long)),
+      ),
       Ok(_) => Step::Halt(Err(GifError::Corrupt)),
       Err(fault) => Step::Halt(Err(fault)),
     })
   });
 
+  skipped_with_walked(walked)
+}
+
+fn skipped_with_walked(walked: Result<Result<u32, GifError>, Endless>) -> Result<u32, GifError> {
   match walked {
     Ok(walked_2) => walked_2,
     Err(Endless) => Err(GifError::Corrupt),
@@ -284,6 +315,12 @@ fn gathered(bytes: &[u8], at: u32) -> Result<Vec<u8>, GifError> {
     )
   });
 
+  gathered_with_walked(walked)
+}
+
+fn gathered_with_walked(
+  walked: Result<Result<Vec<u8>, GifError>, Endless>,
+) -> Result<Vec<u8>, GifError> {
   match walked {
     Ok(walked_2) => walked_2,
     Err(Endless) => Err(GifError::Corrupt),

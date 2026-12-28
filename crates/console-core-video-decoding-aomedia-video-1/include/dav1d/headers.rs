@@ -606,6 +606,15 @@ pub enum Rav1dPixelLayout {
 }
 
 impl Rav1dPixelLayout {
+  pub(crate) fn chroma_shifts(self) -> Result<console_core_geometry::Point<u32>, Never> {
+    use console_core_geometry::Point;
+    Ok(match self {
+      Self::I444 => Point { x: 0, y: 0 },
+      Self::I420 => Point { x: 1, y: 1 },
+      Self::I400 | Self::I422 => Point { x: 1, y: 0 },
+    })
+  }
+
   #[must_use]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",

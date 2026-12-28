@@ -260,11 +260,7 @@ impl<'a> Zone<'a> {
     let Ok(point_count) = console_core_number_conversion::fitted::<_, u64>(self.points.len());
 
     for &contour_end in self.contours {
-      let declared_end = u64::from(contour_end);
-      let end_point = match point_count {
-        0 => u64::MAX,
-        _ => declared_end.min(point_count.wrapping_sub(1)),
-      };
+      let Ok(end_point) = Self::iup_for_contour_end(point_count, contour_end);
 
       match end_point.cmp(&first_point) {
         core::cmp::Ordering::Less => continue,
@@ -278,6 +274,14 @@ impl<'a> Zone<'a> {
     Ok(())
   }
 
+  fn iup_for_contour_end(point_count: u64, contour_end: u16) -> Result<u64, Never> {
+    let declared_end = u64::from(contour_end);
+    Ok(match point_count {
+      0 => u64::MAX,
+      _ => declared_end.min(point_count.wrapping_sub(1)),
+    })
+  }
+
   fn iup_contour(
     &mut self,
     axis: CoordAxis,
@@ -285,19 +289,7 @@ impl<'a> Zone<'a> {
   ) -> Result<(), HintErrorKind> {
     let first_point = *points.start();
     let end_point = *points.end();
-    let mut touched = None;
-
-    for point in points {
-      let touch = self.point_touch(point, axis)?;
-
-      match touch {
-        PointTouch::Touched => {
-          touched = Some(point);
-          break;
-        }
-        PointTouch::Untouched => {}
-      }
-    }
+    let touched = self.iup_contour_touched(axis, points)?;
 
     let first_touched = match touched {
       Some(point) => point,
@@ -306,23 +298,7 @@ impl<'a> Zone<'a> {
     let mut previous_touched = first_touched;
 
     for point in first_touched.wrapping_add(1)..=end_point {
-      let touch = self.point_touch(point, axis)?;
-
-      match touch {
-        PointTouch::Touched => {
-          self.iup_interpolate(
-            axis,
-            InterpolationRegion {
-              start: previous_touched.wrapping_add(1),
-              end: point.wrapping_sub(1),
-              first_reference: previous_touched,
-              second_reference: point,
-            },
-          )?;
-          previous_touched = point;
-        }
-        PointTouch::Untouched => {}
-      }
+      self.iup_contour_for_point(axis, &mut previous_touched, point)?;
     }
 
     match Equality::from(previous_touched == first_touched) {
@@ -362,6 +338,55 @@ impl<'a> Zone<'a> {
           },
         )?;
       }
+    }
+
+    Ok(())
+  }
+
+  fn iup_contour_touched(
+    &mut self,
+    axis: CoordAxis,
+    points: core::ops::RangeInclusive<u64>,
+  ) -> Result<Option<u64>, HintErrorKind> {
+    let mut touched = None;
+
+    for point in points {
+      let touch = self.point_touch(point, axis)?;
+
+      match touch {
+        PointTouch::Touched => {
+          touched = Some(point);
+          break;
+        }
+        PointTouch::Untouched => {}
+      }
+    }
+
+    Ok(touched)
+  }
+
+  fn iup_contour_for_point(
+    &mut self,
+    axis: CoordAxis,
+    previous_touched: &mut u64,
+    point: u64,
+  ) -> Result<(), HintErrorKind> {
+    let touch = self.point_touch(point, axis)?;
+
+    match touch {
+      PointTouch::Touched => {
+        self.iup_interpolate(
+          axis,
+          InterpolationRegion {
+            start: previous_touched.wrapping_add(1),
+            end: point.wrapping_sub(1),
+            first_reference: *previous_touched,
+            second_reference: point,
+          },
+        )?;
+        *previous_touched = point;
+      }
+      PointTouch::Untouched => {}
     }
 
     Ok(())
@@ -624,31 +649,42 @@ impl GraphicsState<'_> {
       CoordAxis::X => point.x += distance,
       CoordAxis::Y => point.y += distance,
       CoordAxis::Both => {
-        let Ok(bits) = distance.to_bits();
+        let Ok(()) = Self::move_original_for_both(distance, fv, fdotp, point);
+      }
+    }
 
-        match fv.x {
-          0 => {}
-          _ => {
-            let Ok(delta) = displacement_on_axis(math::ProductRatio {
-              value: bits,
-              multiplier: fv.x,
-              divisor: fdotp,
-            });
-            point.x += delta;
-          }
-        }
+    Ok(())
+  }
 
-        match fv.y {
-          0 => {}
-          _ => {
-            let Ok(delta) = displacement_on_axis(math::ProductRatio {
-              value: bits,
-              multiplier: fv.y,
-              divisor: fdotp,
-            });
-            point.y += delta;
-          }
-        }
+  fn move_original_for_both(
+    distance: F26Dot6,
+    fv: Point<i32>,
+    fdotp: i32,
+    point: &mut Point<F26Dot6>,
+  ) -> Result<(), Never> {
+    let Ok(bits) = distance.to_bits();
+
+    match fv.x {
+      0 => {}
+      _ => {
+        let Ok(delta) = displacement_on_axis(math::ProductRatio {
+          value: bits,
+          multiplier: fv.x,
+          divisor: fdotp,
+        });
+        point.x += delta;
+      }
+    }
+
+    match fv.y {
+      0 => {}
+      _ => {
+        let Ok(delta) = displacement_on_axis(math::ProductRatio {
+          value: bits,
+          multiplier: fv.y,
+          divisor: fdotp,
+        });
+        point.y += delta;
       }
     }
 
@@ -752,42 +788,84 @@ impl GraphicsState<'_> {
 
     match Equality::from(fv.x == 0) {
       Equality::Unequal => {
-        match phase {
-          CompatibilityPhase::Disabled => {
-            let point = zone.point_mut(point_ix)?;
-            point.x += dx;
-          }
-          CompatibilityPhase::BeforeInterpolation | CompatibilityPhase::AfterInterpolation => {}
-        }
+        Self::move_zp2_point_for_phase(point_ix, dx, phase, zone)?;
 
-        match touch {
-          crate::truetype::graphics::Touch::Mark => {
-            zone.touch(point_ix, CoordAxis::X)?;
-          }
-          crate::truetype::graphics::Touch::Retain => {}
-        }
+        Self::move_zp2_point_for_touch(point_ix, touch, zone)?;
       }
       Equality::Equal => {}
     }
 
     match Equality::from(fv.y == 0) {
       Equality::Unequal => {
-        match phase {
-          CompatibilityPhase::AfterInterpolation => {}
-          CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {
-            let point = zone.point_mut(point_ix)?;
-            point.y += dy;
-          }
-        }
+        Self::move_zp2_point_phase(point_ix, dy, phase, zone)?;
 
-        match touch {
-          crate::truetype::graphics::Touch::Mark => {
-            zone.touch(point_ix, CoordAxis::Y)?;
-          }
-          crate::truetype::graphics::Touch::Retain => {}
-        }
+        Self::move_zp2_point_touch(point_ix, touch, zone)?;
       }
       Equality::Equal => {}
+    }
+
+    Ok(())
+  }
+
+  fn move_zp2_point_for_phase(
+    point_ix: u64,
+    dx: F26Dot6,
+    phase: CompatibilityPhase,
+    zone: &mut Zone<'_>,
+  ) -> Result<(), HintErrorKind> {
+    match phase {
+      CompatibilityPhase::Disabled => {
+        let point = zone.point_mut(point_ix)?;
+        point.x += dx;
+      }
+      CompatibilityPhase::BeforeInterpolation | CompatibilityPhase::AfterInterpolation => {}
+    }
+
+    Ok(())
+  }
+
+  fn move_zp2_point_for_touch(
+    point_ix: u64,
+    touch: Touch,
+    zone: &mut Zone<'_>,
+  ) -> Result<(), HintErrorKind> {
+    match touch {
+      crate::truetype::graphics::Touch::Mark => {
+        zone.touch(point_ix, CoordAxis::X)?;
+      }
+      crate::truetype::graphics::Touch::Retain => {}
+    }
+
+    Ok(())
+  }
+
+  fn move_zp2_point_phase(
+    point_ix: u64,
+    dy: F26Dot6,
+    phase: CompatibilityPhase,
+    zone: &mut Zone<'_>,
+  ) -> Result<(), HintErrorKind> {
+    match phase {
+      CompatibilityPhase::AfterInterpolation => {}
+      CompatibilityPhase::Disabled | CompatibilityPhase::BeforeInterpolation => {
+        let point = zone.point_mut(point_ix)?;
+        point.y += dy;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn move_zp2_point_touch(
+    point_ix: u64,
+    touch: Touch,
+    zone: &mut Zone<'_>,
+  ) -> Result<(), HintErrorKind> {
+    match touch {
+      crate::truetype::graphics::Touch::Mark => {
+        zone.touch(point_ix, CoordAxis::Y)?;
+      }
+      crate::truetype::graphics::Touch::Retain => {}
     }
 
     Ok(())
@@ -1113,31 +1191,22 @@ mod tests {
     };
     let point_ix = 0;
     let orig_x = {
-      let queried_value = (*match &gs.zones {
-        [_, element, ..] => element,
-      })
-      .point(point_ix)
-      .required()?;
+      let Ok(glyph_zone) = gs.zone(ZonePointer::Glyph);
+      let queried_value = glyph_zone.point(point_ix).required()?;
       queried_value.x
     };
     let Ok(dx) = F26Dot6::from_bits(10);
 
     gs.move_point(ZonePointer::Glyph, 0, dx).required()?;
-    let required = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone) = gs.zone(ZonePointer::Glyph);
+    let required = glyph_zone.point(point_ix).required()?;
     assert_eq!(orig_x, required.x);
 
     gs.backward_compatibility = crate::BackwardCompatibility::Disabled;
     gs.move_point(ZonePointer::Glyph, 0, dx).required()?;
     let new_x = {
-      let queried_value = (*match &gs.zones {
-        [_, element, ..] => element,
-      })
-      .point(point_ix)
-      .required()?;
+      let Ok(moved_zone) = gs.zone(ZonePointer::Glyph);
+      let queried_value = moved_zone.point(point_ix).required()?;
       queried_value.x
     };
     assert_ne!(orig_x, new_x);
@@ -1160,11 +1229,8 @@ mod tests {
     };
     let point_ix = 0;
     let orig_y = {
-      let queried_value = (*match &gs.zones {
-        [_, element, ..] => element,
-      })
-      .point(point_ix)
-      .required()?;
+      let Ok(glyph_zone) = gs.zone(ZonePointer::Glyph);
+      let queried_value = glyph_zone.point(point_ix).required()?;
       queried_value.y
     };
     let Ok(dy) = F26Dot6::from_bits(10);
@@ -1172,22 +1238,16 @@ mod tests {
     gs.did_iup_x = crate::InterpolationProgress::Applied;
     gs.did_iup_y = crate::InterpolationProgress::Applied;
     gs.move_point(ZonePointer::Glyph, 0, dy).required()?;
-    let required = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone) = gs.zone(ZonePointer::Glyph);
+    let required = glyph_zone.point(point_ix).required()?;
     assert_eq!(orig_y, required.y);
 
     gs.did_iup_x = crate::InterpolationProgress::Pending;
     gs.did_iup_y = crate::InterpolationProgress::Pending;
     gs.move_point(ZonePointer::Glyph, 0, dy).required()?;
     let new_y = {
-      let queried_value = (*match &gs.zones {
-        [_, element, ..] => element,
-      })
-      .point(point_ix)
-      .required()?;
+      let Ok(moved_zone) = gs.zone(ZonePointer::Glyph);
+      let queried_value = moved_zone.point(point_ix).required()?;
       queried_value.y
     };
     assert_ne!(orig_y, new_y);
@@ -1209,32 +1269,23 @@ mod tests {
       migrated_value
     };
     let point_ix = 0;
-    let orig_point = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone) = gs.zone(ZonePointer::Glyph);
+    let orig_point = glyph_zone.point(point_ix).required()?;
     let Ok(dist) = F26Dot6::from_bits(10);
 
     gs.did_iup_x = crate::InterpolationProgress::Applied;
     gs.did_iup_y = crate::InterpolationProgress::Applied;
     gs.move_point(ZonePointer::Glyph, 0, dist).required()?;
-    let required = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone_2) = gs.zone(ZonePointer::Glyph);
+    let required = glyph_zone_2.point(point_ix).required()?;
     assert_eq!(orig_point, required);
 
     gs.backward_compatibility = crate::BackwardCompatibility::Disabled;
     gs.did_iup_x = crate::InterpolationProgress::Pending;
     gs.did_iup_y = crate::InterpolationProgress::Pending;
     gs.move_point(ZonePointer::Glyph, 0, dist).required()?;
-    let point = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone_3) = gs.zone(ZonePointer::Glyph);
+    let point = glyph_zone_3.point(point_ix).required()?;
     assert_eq!(
       ({
         let Ok(mapped) = point.map(|coordinate| {
@@ -1375,11 +1426,8 @@ mod tests {
     };
     gs.zp2 = ZonePointer::Glyph;
     let point_ix = 0;
-    let orig_point = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone) = gs.zone(ZonePointer::Glyph);
+    let orig_point = glyph_zone.point(point_ix).required()?;
     let Ok(dx) = F26Dot6::from_bits(10);
     let Ok(dy) = F26Dot6::from_bits(-10);
 
@@ -1387,11 +1435,8 @@ mod tests {
     gs.did_iup_y = crate::InterpolationProgress::Applied;
     gs.move_zp2_point(point_ix, dx, dy, crate::truetype::graphics::Touch::Retain)
       .required()?;
-    let required = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone_2) = gs.zone(ZonePointer::Glyph);
+    let required = glyph_zone_2.point(point_ix).required()?;
     assert_eq!(orig_point, required);
 
     gs.backward_compatibility = crate::BackwardCompatibility::Disabled;
@@ -1399,11 +1444,8 @@ mod tests {
     gs.did_iup_y = crate::InterpolationProgress::Pending;
     gs.move_zp2_point(point_ix, dx, dy, crate::truetype::graphics::Touch::Retain)
       .required()?;
-    let point = (*match &gs.zones {
-      [_, element, ..] => element,
-    })
-    .point(point_ix)
-    .required()?;
+    let Ok(glyph_zone_3) = gs.zone(ZonePointer::Glyph);
+    let point = glyph_zone_3.point(point_ix).required()?;
     assert_eq!(
       point,
       orig_point

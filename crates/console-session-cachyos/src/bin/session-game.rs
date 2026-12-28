@@ -40,7 +40,14 @@ fn remember_session() -> Result<(), Never> {
     }
   };
 
-  match radio::LocalFiles::run(radio::remember(&runtime_3, asked)) {
+  remember_session_with_asked(&runtime_3, asked)
+}
+
+fn remember_session_with_asked(
+  runtime_3: &std::path::PathBuf,
+  asked: console_session::radio::Radio,
+) -> Result<(), Never> {
+  match radio::LocalFiles::run(radio::remember(runtime_3, asked)) {
     Ok(()) => {}
     Err(fault) => eprintln!("session-game: {fault}"),
   }

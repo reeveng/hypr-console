@@ -86,17 +86,14 @@ impl<S> SingleEffectMachine for State<S> {
         _ => None,
       },
       Request::Started => {
-        match state.connection {
-          Connection::Dormant => state.connection = Connection::Reconnecting,
-          Connection::Established(_) | Connection::Reconnecting | Connection::Closed => {}
-        }
+        let Ok(()) = Self::handle_started(&mut state);
 
         None
       }
-      Request::Connected => match state.connection {
-        Connection::Reconnecting => Some(Work::Replay),
-        Connection::Dormant | Connection::Established(_) | Connection::Closed => None,
-      },
+      Request::Connected => {
+        let Ok(selected_connection) = Self::handle_connection(&state);
+        selected_connection
+      }
       Request::Replayed(writer) => match state.connection {
         Connection::Reconnecting => {
           state.connection = Connection::Established(writer);
@@ -119,6 +116,24 @@ impl<S> SingleEffectMachine for State<S> {
       }
     };
     Ok(SingleTransition { state, effect })
+  }
+}
+
+impl<S> State<S> {
+  fn handle_started(state: &mut Self) -> Result<(), Never> {
+    match state.connection {
+      Connection::Dormant => state.connection = Connection::Reconnecting,
+      Connection::Established(_) | Connection::Reconnecting | Connection::Closed => {}
+    }
+
+    Ok(())
+  }
+
+  fn handle_connection(state: &Self) -> Result<Option<Work<S>>, Never> {
+    Ok(match state.connection {
+      Connection::Reconnecting => Some(Work::Replay),
+      Connection::Dormant | Connection::Established(_) | Connection::Closed => None,
+    })
   }
 }
 

@@ -41,11 +41,13 @@ impl EntryKind {
   fn from_metadata(
     metadata: &Metadata,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok(match (metadata.is_dir(), metadata.is_file() && metadata.nlink() == 1) {
-      (true, _) => Some(Self::Folder),
-      (false, true) => Some(Self::File),
-      (false, false) => None,
-    })
+    Ok(
+      match (metadata.is_dir(), metadata.is_file(), metadata.nlink()) {
+        (true, _, _) => Some(Self::Folder),
+        (false, true, 1) => Some(Self::File),
+        (false, _, _) => None,
+      },
+    )
   }
 }
 
@@ -454,7 +456,10 @@ mod tests {
       LocalFiles::run(console_core_atomic_writes::whole(&path, b"")).map_err(io::Error::other)?;
     }
 
-    LocalFiles::run(filesystem::hard_link(folder.join(".env"), folder.join("alias")))?;
+    LocalFiles::run(filesystem::hard_link(
+      folder.join(".env"),
+      folder.join("alias"),
+    ))?;
     LocalFiles::run(filesystem::create_directory(folder.join("z-folder")))
   }
 

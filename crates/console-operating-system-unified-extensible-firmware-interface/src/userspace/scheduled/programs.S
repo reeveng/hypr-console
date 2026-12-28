@@ -182,6 +182,87 @@ client_failed:
   int {syscall}
 scheduled_client_end:
 
+.global scheduled_child_start, scheduled_child_end
+scheduled_child_start:
+  mov r12, rsi
+  cmp rsi, 3
+  jb child_stream
+  # The interactive child emits its unique start marker and blocks on
+  # the keyboard reply. Both stack and registers must survive parking.
+  push r12
+  xor edx, edx
+  mov rcx, rsi
+  invoke {submit}
+  cmp eax, {ok}
+  jne child_failed
+  mov rsi, r12
+  invoke {take}
+  cmp eax, {ok}
+  jne child_failed
+  pop rdi
+  cmp rdi, r12
+  jne child_failed
+  cmp rcx, rdi
+  jne child_failed
+  xor edi, edi
+  mov eax, {exit}
+  int {syscall}
+child_stream:
+  xor esi, esi
+child_write:
+  inc rsi
+  xor edx, edx
+  mov rcx, rsi
+  invoke {submit}
+  cmp eax, {ok}
+  jne child_failed
+  test r12, r12
+  jz child_write
+  cmp r12, 1
+  je child_fault
+  xor edi, edi
+  mov eax, {exit}
+  int {syscall}
+child_fault:
+  ud2
+child_failed:
+  mov edi, 7
+  mov eax, {exit}
+  int {syscall}
+scheduled_child_end:
+
+.global scheduled_reader_start, scheduled_reader_end
+scheduled_reader_start:
+  mov esi, 1
+  xor edx, edx
+  movabs rcx, {marker}
+  invoke {call}
+  cmp eax, {ok}
+  jne reader_failed
+  movabs r12, {marker}
+  cmp rdx, r12
+  jne reader_failed
+  mov esi, 1
+  invoke {take}
+  cmp eax, {rejected}
+  jne reader_failed
+  mov esi, 2
+  xor edx, edx
+  mov ecx, {open_document}
+  invoke {call}
+  cmp eax, {document_denied}
+  jne reader_failed
+  test rdx, rdx
+  jnz reader_failed
+  xor edi, edi
+  mov eax, {exit}
+  int {syscall}
+reader_failed:
+  mov edi, 3
+  mov eax, {exit}
+  int {syscall}
+scheduled_reader_end:
+
 .global scheduled_worker_start, scheduled_worker_end
 scheduled_worker_start:
   pcmpeqb xmm15, xmm15

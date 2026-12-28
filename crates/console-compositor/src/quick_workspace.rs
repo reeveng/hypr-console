@@ -153,7 +153,13 @@ fn read_workspaces(at: &Path, files: &mut impl Reader) -> io::Result<Workspaces>
 
 #[must_use]
 fn token(word: &str) -> Result<Option<&str>, Never> {
-  Ok((!word.is_empty() && !word.chars().any(char::is_control)).then_some(word))
+  Ok(
+    (match word {
+      "" => false,
+      _ => !word.chars().any(char::is_control),
+    })
+    .then_some(word),
+  )
 }
 
 #[must_use]
@@ -264,7 +270,12 @@ fn assigned_app<'a>(
   name
     .zip(desktop_id)
     .reject(|(_, desktop)| *desktop == WORKSPACE_RECORD)
-    .reject(|_| assignment.selection != AppSelection::Remove && valid_classes.is_empty())
+    .reject(|_| {
+      matches!(
+        (assignment.selection, valid_classes.is_empty()),
+        (AppSelection::Include, true)
+      )
+    })
     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid workspace app"))
 }
 
@@ -960,16 +971,14 @@ fn native_music(at: &Path, command: &str) -> Result<DispatchResult, Never> {
   let mut steps = Vec::new();
 
   match music {
-    Some(window) => music_present(
-      MusicPresent {
-        at,
-        identifier: &window.identifier,
-        id: window.id,
-        seen,
-        focused: shell.focused,
-        target,
-      },
-    ),
+    Some(window) => music_present(MusicPresent {
+      at,
+      identifier: &window.identifier,
+      id: window.id,
+      seen,
+      focused: shell.focused,
+      target,
+    }),
     None => music_missing(at, command, seen, &mut steps),
   }
 }

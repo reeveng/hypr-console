@@ -1,14 +1,14 @@
-//! The native session has one client slot. Only its installed, verified
+//! Only the installed editor may request storage access. Its verified
 //! program asks for access. Storage restarts never become client approvals.
 
 use console_core_never::Never;
 use console_core_state_machine::identity::{Context, Grant};
-use console_kernel::interprocess_communication::{
+use console_kernel::programs::{Decision, Exit, Fault, Lifetime, Permission, Session, Term};
+use console_kernel::software::StorePath;
+use console_operating_system_consoleos::interprocess_communication::{
   Slot,
   storage::{Access, Request, Window},
 };
-use console_kernel::programs::{Decision, Exit, Fault, Lifetime, Permission, Session, Term};
-use console_kernel::software::StorePath;
 use core::fmt::Write;
 
 use super::{CLIENT, Content, Installed, RECORD};
@@ -173,6 +173,35 @@ impl Installed {
       .window
       .claim(slot, access)
       .map_err(|_| Fault::Denied)
+  }
+
+  pub(in crate::userspace::scheduled) fn queued_read(
+    &mut self,
+    slot: Slot,
+  ) -> Result<Admission, Fault> {
+    let mut port = PrimarySerialPort;
+    let Ok(()) = port.discard_input();
+    let _written = writeln!(
+      Serial,
+      "console-kernel: editor requests queued read [c continue, x revoke]\r"
+    );
+    let Ok(choice) = port.answer();
+
+    match choice {
+      Some(b'c') => Ok(Admission::Allowed),
+      Some(_) | None => self.revoke_read(slot),
+    }
+  }
+
+  fn revoke_read(&mut self, slot: Slot) -> Result<Admission, Fault> {
+    self.client.window.revoke(slot).map_err(|_| Fault::Denied)?;
+
+    match self.client.read.take() {
+      Some(grant) => self.programs.revoke_document(self.client.context, grant)?,
+      None => {}
+    }
+
+    Ok(Admission::Denied)
   }
 
   pub(in crate::userspace::scheduled) fn clear_request(&mut self) -> Result<(), Never> {

@@ -41,6 +41,16 @@ pub fn fill_path(
     Some(bounds_2) => bounds_2,
     None => return Ok(()),
   };
+  fill_path_to_int_rect(path, fill_rule, clip, blitter, bounds_2)
+}
+
+fn fill_path_to_int_rect(
+  path: &Path,
+  fill_rule: FillRule,
+  clip: &ScreenIntRect,
+  blitter: &mut dyn Blitter,
+  bounds_2: IntRect,
+) -> Result<(), Never> {
   let Ok(clip_bounds) = clip.to_int_rect();
   let Ok(intersection) = bounds_2.intersect(&clip_bounds);
   let clipped = match intersection {
@@ -64,6 +74,16 @@ pub fn fill_path(
     _ => return super::path::fill_path(path, fill_rule, clip, blitter),
   }
 
+  fill_path_with_bounds(path, fill_rule, clip, blitter, bounds_2)
+}
+
+fn fill_path_with_bounds(
+  path: &Path,
+  fill_rule: FillRule,
+  clip: &ScreenIntRect,
+  blitter: &mut dyn Blitter,
+  bounds_2: IntRect,
+) -> Result<(), Never> {
   let Ok(clip_right) = clip.right();
   let Ok(clip_bottom) = clip.bottom();
 
@@ -122,6 +142,13 @@ impl<'a> SuperBlitter<'a> {
       Some(intersection) => intersection,
       None => return Ok(None),
     };
+    Self::from_intersection(real, intersection)
+  }
+
+  fn from_intersection(
+    real: &'a mut dyn CoverageBlitter,
+    intersection: ScreenIntRect,
+  ) -> Result<Option<Self>, Never> {
     let Ok(width) = intersection.width();
     let width_2 = match match u16::try_from(width) {
       ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
@@ -201,6 +228,12 @@ impl SpanBlitter for SuperBlitter<'_> {
       }
     }
 
+    self.blit_h_stop(at, width)
+  }
+}
+
+impl SuperBlitter<'_> {
+  fn blit_h_stop(&mut self, at: PixelPosition, width: LengthU32) -> Result<(), Never> {
     let (start, extent) = match at.x.checked_sub(self.sample_left) {
       Some(start) => (start, width.get()),
       None => (0, at.x.wrapping_add(width.get())),

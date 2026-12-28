@@ -147,12 +147,10 @@ fn main() -> ExitCode {
   let Ok(switch) = Switch::of(&line, pad);
   use console_operating_system::Effect;
 
-  let Ok(code) = console_operating_system::program_runtime::run::<Profile, Buzzing>(
-    COMMAND.name,
-    &switch,
-  )
-  .provide_service(Buzzing)
-  .run(&mut ());
+  let Ok(code) =
+    console_operating_system::program_runtime::run::<Profile, Buzzing>(COMMAND.name, &switch)
+      .provide_service(Buzzing)
+      .run(&mut ());
 
   code
 }

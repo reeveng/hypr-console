@@ -53,7 +53,11 @@ pub fn wanted_at(home: &Path, said: &[(&str, Option<PathBuf>)]) -> Result<Vec<Pl
   Ok(places)
 }
 
-fn resolved_path(home: &Path, title: &str, path: &Option<PathBuf>) -> Result<Option<PathBuf>, Never> {
+fn resolved_path(
+  home: &Path,
+  title: &str,
+  path: &Option<PathBuf>,
+) -> Result<Option<PathBuf>, Never> {
   match path.clone() {
     Some(given) => Ok(Some(given)),
     None => named_under(home, title),
@@ -138,7 +142,11 @@ fn file_target(path: &Path) -> Result<Option<(PathBuf, Option<String>)>, Never> 
   Ok(Some((holding.to_path_buf(), Some(named))))
 }
 
-fn placed<'a>(into: &'a Path, at: u32, place: &'a Place) -> Result<Option<(u32, &'a Place, &'a Path)>, Never> {
+fn placed<'a>(
+  into: &'a Path,
+  at: u32,
+  place: &'a Place,
+) -> Result<Option<(u32, &'a Place, &'a Path)>, Never> {
   Ok(match into.strip_prefix(&place.path) {
     Ok(within) => Some((at, place, within)),
     Err(_outside_the_folder) => None,
@@ -254,7 +262,8 @@ fn removable(location: &[u8]) -> Result<Option<Place>, Never> {
   let at = PathBuf::from(decoded);
   let under = PLUGGED_IN
     .iter()
-    .any(|root| at.starts_with(root) && at != Path::new(root));
+    .reject(|root| at == Path::new(*root))
+    .any(|root| at.starts_with(root));
 
   Ok(under.then(|| {
     let Ok(title) = paths::display_name(&at);
@@ -264,7 +273,9 @@ fn removable(location: &[u8]) -> Result<Option<Place>, Never> {
 }
 
 fn unescaped(said: &[u8]) -> Result<OsString, Never> {
-  let unescaped = iterate((said, Vec::new()), |(rest, written)| unescape_step(rest, written));
+  let unescaped = iterate((said, Vec::new()), |(rest, written)| {
+    unescape_step(rest, written)
+  });
 
   Ok(match unescaped {
     Ok(decoded) => OsString::from_vec(decoded),

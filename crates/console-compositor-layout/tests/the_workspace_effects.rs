@@ -1,65 +1,50 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use console_compositor_core::WindowMode;
 use console_compositor_core::output::OutputId;
 use console_compositor_layout::workspaces::{
   Effect, Rejected, Request, SpecialWorkspace, Visibility, Visit, WorkspaceId, WorkspaceName,
   Workspaces,
 };
+use console_core_arithmetic::WithinLimitsAdd;
 use core::num::NonZeroU32;
 
 const FIRST: WorkspaceId = WorkspaceId::FIRST;
 const SECOND: WorkspaceId = WorkspaceId::Number(NonZeroU32::MAX);
 
 #[test]
-fn temporarily_disconnected_displays_recover_their_workspace_views() -> Result<(), String> {
+fn temporarily_disconnected_displays_recover_their_workspace_views() {
   let Ok(mut workspaces) = Workspaces::new();
   let right = OutputId(2);
-  workspaces
-    .attach_output(right, SECOND)
-    .map_err(|fault| format!("{fault:?}"))?;
+  assert_eq!(workspaces.attach_output(right, SECOND), Ok(()));
   let _selected = workspaces.request(Request::SelectOutput(right));
   let _added = workspaces.request(Request::Add {
     window: 12,
     mode: WindowMode::Tiled,
   });
 
-  workspaces
-    .disconnect_output(right)
-    .map_err(|fault| format!("{fault:?}"))?;
+  assert_eq!(workspaces.disconnect_output(right), Ok(()));
   assert_eq!(workspaces.selected_output(), Ok(Some(OutputId::PRIMARY)));
   assert_eq!(workspaces.workspace_of(12), Ok(Some(&SECOND)));
   assert_eq!(workspaces.workspace_visibility(12), Ok(Visibility::Hidden));
-  workspaces
-    .connect_output(right)
-    .map_err(|fault| format!("{fault:?}"))?;
+  assert_eq!(workspaces.connect_output(right), Ok(()));
   assert_eq!(workspaces.workspace_output(&SECOND), Ok(Some(right)));
 
-  workspaces
-    .disconnect_output(right)
-    .map_err(|fault| format!("{fault:?}"))?;
-  workspaces
-    .disconnect_output(OutputId::PRIMARY)
-    .map_err(|fault| format!("{fault:?}"))?;
+  assert_eq!(workspaces.disconnect_output(right), Ok(()));
+  assert_eq!(workspaces.disconnect_output(OutputId::PRIMARY), Ok(()));
   assert_eq!(workspaces.selected_output(), Ok(None));
   assert_eq!(workspaces.workspace_output(&FIRST), Ok(None));
-  workspaces
-    .connect_output(right)
-    .map_err(|fault| format!("{fault:?}"))?;
+
+  assert_eq!(workspaces.connect_output(right), Ok(()));
   assert_eq!(workspaces.selected_output(), Ok(Some(right)));
   assert_eq!(workspaces.workspace_output(&SECOND), Ok(Some(right)));
   assert_eq!(
     workspaces.workspace_visibility(12),
     Ok(Visibility::Interactive)
   );
-  workspaces
-    .connect_output(OutputId::PRIMARY)
-    .map_err(|fault| format!("{fault:?}"))?;
+  assert_eq!(workspaces.connect_output(OutputId::PRIMARY), Ok(()));
   assert_eq!(
     workspaces.workspace_output(&FIRST),
     Ok(Some(OutputId::PRIMARY))
   );
-
-  Ok(())
 }
 
 #[test]

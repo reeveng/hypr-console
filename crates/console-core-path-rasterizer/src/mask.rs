@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsMultiply;
 use crate::CoverageMode;
+use console_core_arithmetic::WithinLimitsMultiply;
 #[cfg(feature = "png-format")]
 use console_core_atomic_writes::{Effect, Writer, filesystem};
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
@@ -338,20 +338,32 @@ impl Mask {
         }
       };
       let Ok(bounds) = tile.to_int_rect();
-      let Ok(surface) = self.subpixmap(bounds);
-
-      match surface {
-        Some(mut target) => {
-          let Ok(()) = fill_mask(&geometry, fill_rule, coverage, &mut target);
-        }
-        None => {}
-      }
+      let Ok(()) = self.fill_tile(fill_rule, coverage, &geometry, bounds);
 
       let Ok(restored) = geometry.transform(from_tile);
       path = match restored {
         Some(value) => value,
         None => return Ok(()),
       };
+    }
+
+    Ok(())
+  }
+
+  fn fill_tile(
+    &mut self,
+    fill_rule: FillRule,
+    coverage: CoverageMode,
+    geometry: &Path,
+    bounds: IntRect,
+  ) -> Result<(), Never> {
+    let Ok(surface) = self.subpixmap(bounds);
+
+    match surface {
+      Some(mut target) => {
+        let Ok(()) = fill_mask(geometry, fill_rule, coverage, &mut target);
+      }
+      None => {}
     }
 
     Ok(())

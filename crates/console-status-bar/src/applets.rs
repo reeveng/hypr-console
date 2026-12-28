@@ -118,9 +118,9 @@ impl<'de> Deserialize<'de> for DesktopEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct LiveName(String);
+struct AppletFileName(String);
 
-impl AsRef<Path> for LiveName {
+impl AsRef<Path> for AppletFileName {
   fn as_ref(&self) -> &Path {
     Path::new(&self.0)
   }
@@ -131,7 +131,7 @@ pub struct Applet {
   pub id: String,
   pub name: String,
   pub settings_icon: Icon,
-  live_name: LiveName,
+  live_name: AppletFileName,
   text: String,
   application: Application,
   states: BTreeMap<String, IndicatorTone>,
@@ -173,13 +173,16 @@ impl From<bool> for IdValidity {
 }
 
 fn id_validity(id: &str) -> Result<IdValidity, Never> {
-  Ok(IdValidity::from(
-    id.len() <= 120
-      && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-      && id
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)),
-  ))
+  let bytes = id.as_bytes();
+
+  Ok(match (bytes.len(), bytes) {
+    (1..=120, [b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9', rest @ ..]) => IdValidity::from(
+      rest
+        .iter()
+        .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-')),
+    ),
+    (_, _) => IdValidity::Invalid,
+  })
 }
 
 fn label(text: &str) -> Result<String, Never> {
@@ -209,9 +212,9 @@ fn manifest(at: &Path, id: &str) -> io::Result<Option<Applet>> {
       .copied()
       .find(|icon| icon.name() == Ok(named.as_str()))
   });
-  let settings_icon = match named_icon {
-    Some(icon) => icon,
-    None => Icon::Applet,
+  let settings_icon = {
+    let Ok(selected_named_icon) = manifest_named_icon(named_icon);
+    selected_named_icon
   };
   let fallback = match manifest.text {
     Some(text_2) => text_2.0,
@@ -248,10 +251,60 @@ fn manifest(at: &Path, id: &str) -> io::Result<Option<Applet>> {
     id: id.to_owned(),
     name,
     settings_icon,
-    live_name: LiveName(format!("{id}.txt")),
+    live_name: AppletFileName(format!("{id}.txt")),
     text: fallback,
     application,
     states: manifest.states,
+  }))
+}
+
+fn manifest_named_icon(named_icon: Option<Icon>) -> core::result::Result<Icon, Never> {
+  Ok(match named_icon {
+    Some(icon) => icon,
+    None => Icon::Applet,
+  })
+}
+
+#[doc = "The running bar needs only enabled IDs, in the same order as full discovery in Settings."]
+pub fn enabled(
+  folders: &[PathBuf],
+  applications: &[PathBuf],
+  preferences: &Preferences,
+) -> Result<Vec<Applet>, Never> {
+  let Ok(ids) = preferences.enabled_applets();
+  let selected = ids.flat_map(|id| {
+    let Ok(found) = first_manifest(folders, id);
+    let applet = found?;
+    let Ok(available) = applet.availability(applications);
+
+    match available {
+      Availability::Available => Some(applet),
+      Availability::MissingApplication => None,
+    }
+  });
+
+  Ok(selected.collect())
+}
+
+fn first_manifest(folders: &[PathBuf], id: &str) -> Result<Option<Applet>, Never> {
+  let Ok(validity) = id_validity(id);
+
+  match validity {
+    IdValidity::Invalid => return Ok(None),
+    IdValidity::Valid => {}
+  }
+
+  let filename = AppletFileName(format!("{id}.json"));
+  Ok(folders.iter().find_map(|folder| {
+    let path = folder.join(&filename);
+
+    match manifest(&path, id) {
+      Ok(found) => found,
+      Err(error) => {
+        console_core_logging::warn!("{}: {error}", path.display());
+        None
+      }
+    }
   }))
 }
 
@@ -489,6 +542,43 @@ mod tests {
   }
 
   #[test]
+  fn enabled_ids_respect_discovery_order_and_cannot_leave_the_manifest_folder()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("enabled-applets"),
+    )?;
+    let folders = [root.join("user"), root.join("system")];
+    let [user, system] = &folders;
+    make_test_folders([user.as_path(), system.as_path()])?;
+
+    for (folder, id, label) in [
+      (system, "z", "Second"),
+      (system, "a", "Shadowed"),
+      (user, "a", "First"),
+      (user, "hidden", "Disabled"),
+      (&root, "outside", "Outside"),
+    ] {
+      let data = format!(r#"{{"name":"{label}"}}"#);
+      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+        &folder.join(AppletFileName(format!("{id}.json"))),
+        data.as_bytes(),
+      ))?;
+    }
+
+    let mut preferences = Preferences::default();
+
+    for id in ["z", "../outside", "missing", "a"] {
+      let Ok(()) = preferences.toggle_applet(id);
+    }
+
+    let Ok(shown) = enabled(&folders, &[], &preferences);
+    let names: Vec<_> = shown.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["First", "Second"]);
+
+    Ok(())
+  }
+
+  #[test]
   fn preferences_enable_discovered_applets_and_live_text_can_hide_or_replace_them()
   -> Result<(), Box<dyn std::error::Error>> {
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
@@ -517,14 +607,24 @@ mod tests {
       preferences.placement = Placement::Right;
       let Ok(()) = preferences.toggle_applet(id);
     })?;
-    Preferences::update(&config, |preferences| {
+    check_config(&live, &config, status, &found)
+  }
+
+  #[cfg(test)]
+  fn check_config(
+    live: &Path,
+    config: &Path,
+    status: PathBuf,
+    found: &[Applet],
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    Preferences::update(config, |preferences| {
       let Ok(()) = preferences.toggle(Item::Clock);
     })?;
-    let preferences = Preferences::load(&config)?;
+    let preferences = Preferences::load(config)?;
     assert_eq!(preferences.placement, Placement::Right);
     assert_eq!(preferences.visibility(Item::Clock), Ok(Visibility::Hidden));
     let reading = || {
-      let Ok(slots) = slots(&found, &preferences, Some(&live));
+      let Ok(slots) = slots(found, &preferences, Some(live));
 
       slots.into_iter().next().and_then(|slot| {
         slot
@@ -624,11 +724,20 @@ mod tests {
       assert_eq!(indicator.spans, dot.spans, "{state}");
     }
 
-    Preferences::update(&config, |preferences_2| {
+    check_update(&live, &config, &installed)
+  }
+
+  #[cfg(test)]
+  fn check_update(
+    live: &Path,
+    config: &Path,
+    installed: &[Applet],
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    Preferences::update(config, |preferences_2| {
       let Ok(()) = preferences_2.toggle_applet("obs");
     })?;
-    let hidden_2 = Preferences::load(&config)?;
-    let Ok(standing) = slots(&installed, &hidden_2, Some(&live));
+    let hidden_2 = Preferences::load(config)?;
+    let Ok(standing) = slots(installed, &hidden_2, Some(live));
     assert!(standing.is_empty());
 
     Ok(())

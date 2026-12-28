@@ -116,55 +116,74 @@ impl Stream<'_> {
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use core::str::FromStr;
+  use super::*;
+  use core::str::FromStr;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
+  parse_case!(
+    parse_1,
+    DirectionalPosition::from_str("left"),
+    Ok(DirectionalPosition::Left)
+  );
+  parse_case!(
+    parse_2,
+    DirectionalPosition::from_str("right"),
+    Ok(DirectionalPosition::Right)
+  );
+  parse_case!(
+    parse_3,
+    DirectionalPosition::from_str("center"),
+    Ok(DirectionalPosition::Center)
+  );
+  parse_case!(
+    parse_4,
+    DirectionalPosition::from_str("top"),
+    Ok(DirectionalPosition::Top)
+  );
+  parse_case!(
+    parse_5,
+    DirectionalPosition::from_str("bottom"),
+    Ok(DirectionalPosition::Bottom)
+  );
+
+  #[test]
+  fn parse_6() {
+    let mut s = Stream::from("left,");
+    assert_eq!(
+      s.parse_directional_position(),
+      Ok(DirectionalPosition::Left)
+    );
+  }
+
+  #[test]
+  fn parse_7() {
+    let mut s = Stream::from("left ,");
+    assert_eq!(
+      s.parse_directional_position(),
+      Ok(DirectionalPosition::Left)
+    );
+  }
+
+  #[test]
+  fn parse_16() {
+    let mut s = Stream::from("left center");
+    assert_eq!(
+      s.parse_directional_position(),
+      Ok(DirectionalPosition::Left)
+    );
+  }
+
+  #[test]
+  fn err_1() {
+    let mut s = Stream::from("something");
+    assert_eq!(
+      s.parse_directional_position()
+        .map_err(|fault| fault.to_string()),
+      Err(
+        "expected 'left', 'right', 'top', 'bottom', 'center' not 'something' at position 1"
+          .to_string()
       )
-    )]
-    macro_rules! test_p {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(DirectionalPosition::from_str($text), Ok($result));
-            }
-        )
-    }
-
-    test_p!(parse_1,  "left", DirectionalPosition::Left);
-    test_p!(parse_2,  "right", DirectionalPosition::Right);
-    test_p!(parse_3,  "center", DirectionalPosition::Center);
-    test_p!(parse_4,  "top", DirectionalPosition::Top);
-    test_p!(parse_5,  "bottom", DirectionalPosition::Bottom);
-
-    #[test]
-    fn parse_6() {
-        let mut s = Stream::from("left,");
-        assert_eq!(s.parse_directional_position(), Ok(DirectionalPosition::Left));
-    }
-
-    #[test]
-    fn parse_7() {
-        let mut s = Stream::from("left ,");
-        assert_eq!(s.parse_directional_position(), Ok(DirectionalPosition::Left));
-    }
-
-    #[test]
-    fn parse_16() {
-        let mut s = Stream::from("left center");
-        assert_eq!(s.parse_directional_position(), Ok(DirectionalPosition::Left));
-    }
-
-    #[test]
-    fn err_1() {
-        let mut s = Stream::from("something");
-        assert_eq!(s.parse_directional_position().map_err(|fault| fault.to_string()), Err("expected 'left', 'right', 'top', 'bottom', 'center' not 'something' at position 1".to_string()));
-    }
+    );
+  }
 }

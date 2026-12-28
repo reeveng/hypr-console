@@ -1,7 +1,7 @@
 //! An invocation identifies a fork during one execution, including when its job key is reused.
 
-use console_core_iteration::reject::*;
 use alloc::collections::{BTreeMap, btree_map::Entry};
+use console_core_iteration::reject::*;
 
 use console_core_never::Never;
 use console_program_contract::Task;

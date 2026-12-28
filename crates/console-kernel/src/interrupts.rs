@@ -566,9 +566,9 @@ impl fmt::Display for TableError {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use alloc::format;
   use alloc::vec::Vec;
+  use console_core_iteration::reject::*;
 
   use super::*;
 

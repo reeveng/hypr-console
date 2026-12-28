@@ -88,8 +88,8 @@ pub fn apply_step(level: i32, step: Step) -> Result<i32, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn a_level_is_a_picture_and_a_number() {

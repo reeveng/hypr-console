@@ -1,7 +1,6 @@
 //! Residual syntax (6.4.21 - 6.4.26) with the prediction and reconstruction processes it
 //! triggers (8.5, 8.6).
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{Blk, BlockPrediction, ContextChoice, TileDecoder, count_choice};
 use crate::boolcoder::BoolDecoder;
 use crate::error::Error;
@@ -11,6 +10,7 @@ use crate::intra::{self, AdjacentEdges, IntraBlock, IntraEdge, RightExtension};
 use crate::places::{after_mut, length, read, row, span, span_mut, write};
 use crate::tables::*;
 use crate::transform;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 
@@ -191,18 +191,17 @@ impl<'a> TileDecoder<'a> {
       _ => return Ok(0),
     }
 
-    let Ok(kind) = self.tx_type(block, geometry, at.index);
-    let transform = Transform {
-      size: geometry.size,
-      kind,
-    };
+    self.reconstruct_block_for_transform(bd, block, geometry, at)
+  }
 
-    match block.prediction {
-      BlockPrediction::Inter => {}
-      BlockPrediction::Intra => {
-        let Ok(()) = self.predict_intra_block(block, geometry, &at);
-      }
-    }
+  fn reconstruct_block_for_transform(
+    &mut self,
+    bd: &mut BoolDecoder,
+    block: &mut Blk,
+    geometry: &TransformPlane,
+    at: ResidualPosition,
+  ) -> Result<u8, Never> {
+    let Ok(transform) = self.reconstruct_block_transform(block, geometry, &at);
 
     match block.residual_coding {
       ResidualCoding::Skipped => return Ok(0),
@@ -228,6 +227,28 @@ impl<'a> TileDecoder<'a> {
     }
   }
 
+  fn reconstruct_block_transform(
+    &mut self,
+    block: &mut Blk,
+    geometry: &TransformPlane,
+    at: &ResidualPosition,
+  ) -> Result<Transform, Never> {
+    let Ok(kind) = self.tx_type(block, geometry, at.index);
+    let transform = Transform {
+      size: geometry.size,
+      kind,
+    };
+
+    match block.prediction {
+      BlockPrediction::Inter => {}
+      BlockPrediction::Intra => {
+        let Ok(()) = self.predict_intra_block(block, geometry, at);
+      }
+    }
+
+    Ok(transform)
+  }
+
   fn predict_intra_block(
     &mut self,
     block: &Blk,
@@ -238,26 +259,7 @@ impl<'a> TileDecoder<'a> {
       0 => intra_mode(block, at.index),
       _ => Ok(block.uv_mode),
     };
-    let right = match ::core::cmp::PartialOrd::partial_cmp(
-      &(at.column.wrapping_add(geometry.step)),
-      &(geometry.width_units),
-    ) {
-      Some(::core::cmp::Ordering::Less) => RightExtension::ReadSamples,
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-        RightExtension::RepeatEdge
-      }
-    };
-    let edge = IntraEdge {
-      adjacent: AdjacentEdges::from((
-        block.neighbors.left.is_some() || at.column > 0,
-        block.neighbors.above.is_some() || at.row > 0,
-      )),
-      right,
-      tx_size: geometry.size,
-      max_x: geometry.max_x.wrapping_sub(1),
-      max_y: geometry.max_y.wrapping_sub(1),
-      bit_depth: self.bit_depth,
-    };
+    let Ok(edge) = self.predict_intra_block_edge(block, geometry, at);
     let Ok((stride, band_start)) = strip_layout(&self.strip, geometry.plane);
     let Ok(native_plane) = index(geometry.plane);
 
@@ -273,6 +275,34 @@ impl<'a> TileDecoder<'a> {
       }
       None => Ok(()),
     }
+  }
+
+  fn predict_intra_block_edge(
+    &mut self,
+    block: &Blk,
+    geometry: &TransformPlane,
+    at: &ResidualPosition,
+  ) -> Result<IntraEdge, Never> {
+    let right = match ::core::cmp::PartialOrd::partial_cmp(
+      &(at.column.wrapping_add(geometry.step)),
+      &(geometry.width_units),
+    ) {
+      Some(::core::cmp::Ordering::Less) => RightExtension::ReadSamples,
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+        RightExtension::RepeatEdge
+      }
+    };
+    Ok(IntraEdge {
+      adjacent: AdjacentEdges::from((
+        !matches!((&block.neighbors.left, at.column), (None, ..=0)),
+        !matches!((&block.neighbors.above, at.row), (None, ..=0)),
+      )),
+      right,
+      tx_size: geometry.size,
+      max_x: geometry.max_x.wrapping_sub(1),
+      max_y: geometry.max_y.wrapping_sub(1),
+      bit_depth: self.bit_depth,
+    })
   }
 
   fn apply_residual(
@@ -784,11 +814,21 @@ impl<'a> TileDecoder<'a> {
         PredictionSlot::Second => {
           let Ok(second) = span(&self.pred2, start..end);
 
-          for ((sample, &a), &b) in output.iter_mut().zip(first).zip(second) {
-            *sample = u16::midpoint(a, b).wrapping_add((a ^ b) & 1);
-          }
+          let Ok(()) = Self::blend_prediction_sample(first, output, second);
         }
       }
+    }
+
+    Ok(())
+  }
+
+  fn blend_prediction_sample(
+    first: &[u16],
+    output: &mut [u16],
+    second: &[u16],
+  ) -> Result<(), Never> {
+    for ((sample, &a), &b) in output.iter_mut().zip(first).zip(second) {
+      *sample = u16::midpoint(a, b).wrapping_add((a ^ b) & 1);
     }
 
     Ok(())
@@ -817,11 +857,7 @@ fn prediction_vector(
   vectors: &[Mv; 4],
   position: u64,
 ) -> Result<Mv, Never> {
-  let Ok(at) = index(position);
-  let first = match vectors.get(at) {
-    Some(&mv) => mv,
-    None => Mv::ZERO,
-  };
+  let Ok(first) = prediction_vector_vectors(vectors, position);
 
   match (size, subsampling.x, subsampling.y) {
     (BLOCK_8X8.., _, _) | (_, 0, 0) => Ok(first),
@@ -841,6 +877,14 @@ fn prediction_vector(
       Mv::narrowed(WideMv { row, col })
     }
   }
+}
+
+fn prediction_vector_vectors(vectors: &[Mv; 4], position: u64) -> Result<Mv, Never> {
+  let Ok(at) = index(position);
+  Ok(match vectors.get(at) {
+    Some(&mv) => mv,
+    None => Mv::ZERO,
+  })
 }
 
 fn average_pair(vectors: &[Mv; 4], first: Mv, place: u64) -> Result<Mv, Never> {

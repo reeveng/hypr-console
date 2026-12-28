@@ -126,7 +126,7 @@ pub fn showing(cues: &[Cue], at: Seconds) -> Result<Vec<String>, Never> {
   Ok(
     cues
       .iter()
-      .reject(|cue| !(cue.from <= at && at < cue.until))
+      .reject(|cue| !((cue.from..cue.until).contains(&at)))
       .flat_map(|cue| cue.lines.iter().cloned())
       .collect(),
   )
@@ -163,6 +163,14 @@ fn timed_block(block: &[&str], written: Written) -> Result<Option<Cue>, Never> {
   let text: Vec<&str> = after.copied().collect();
   let Ok(lines) = words(&text.join("\n"), written);
 
+  timed_block_with_lines(from_2, until_2, lines)
+}
+
+fn timed_block_with_lines(
+  from_2: Option<Seconds>,
+  until_2: Option<Seconds>,
+  lines: Vec<String>,
+) -> Result<Option<Cue>, Never> {
   Ok(match (from_2, until_2) {
     (Some(from_3), Some(until_3)) => Some(Cue {
       from: from_3,
@@ -179,10 +187,7 @@ fn events(text: &str) -> Result<Vec<Cue>, Never> {
     None => return Ok(Vec::new()),
   };
 
-  let listed_3 = match listed.split_once("\n[") {
-    Some((listed_2, _the_next_section)) => listed_2,
-    None => listed,
-  };
+  let Ok(listed_3) = events_listed(listed);
 
   let named = listed_3
     .lines()
@@ -208,6 +213,13 @@ fn events(text: &str) -> Result<Vec<Cue>, Never> {
   }
 
   Ok(cues)
+}
+
+fn events_listed(listed: &str) -> Result<&str, Never> {
+  Ok(match listed.split_once("\n[") {
+    Some((listed_2, _the_next_section)) => listed_2,
+    None => listed,
+  })
 }
 
 fn dialogue(line: &str, names: &[String]) -> Result<Option<Cue>, Never> {

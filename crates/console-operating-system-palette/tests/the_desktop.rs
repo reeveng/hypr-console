@@ -309,7 +309,7 @@ fn take_name<'a>(after: &'a str, found: &mut Vec<String>) -> Result<&'a str, Nev
   let variable = after
     .chars()
     .next()
-    .reject(|character| !character.is_ascii_alphabetic() && *character != '_')
+    .reject(|character| !matches!(*character, 'a'..='z' | 'A'..='Z' | '_'))
     .map(|_| {
       let Ok(parsed) = run_of(after, IS_NAME);
 
@@ -523,7 +523,6 @@ fn shown<'a>(path: &'a Path, under: &Path) -> Result<std::path::Display<'a>, Nev
 }
 
 mod the_names {
-  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]
@@ -564,7 +563,8 @@ mod the_names {
 
         for name in names
           .into_iter()
-          .reject(|name| rules.contains(name.as_str()) || defined.contains(name))
+          .reject(|name| rules.contains(name.as_str()))
+          .reject(|name| defined.contains(name))
         {
           let Ok(shown) = shown(path, &files);
 
@@ -615,7 +615,8 @@ mod the_names {
 
         for (name, _) in asked
           .into_iter()
-          .reject(|(name, closed)| *closed == ',' || defined.contains(name))
+          .reject(|(_, closed)| *closed == ',')
+          .reject(|(name, _)| defined.contains(name))
         {
           let Ok(shown) = shown(path, &files);
 
@@ -961,11 +962,11 @@ fn color_from_line(line: &str) -> Result<Option<(String, String)>, Never> {
   }
 
   let code_2 = code.trim_matches('`').trim_start_matches('#');
-  let color = (code_2.len() == 6
-    && code_2
-      .chars()
-      .all(|character| character.is_ascii_hexdigit()))
-  .then(|| (name.trim_matches('`').to_string(), code_2.to_string()));
+  let color = code_2
+    .as_bytes()
+    .as_array::<6>()
+    .is_some_and(|sequence| sequence.iter().all(u8::is_ascii_hexdigit))
+    .then(|| (name.trim_matches('`').to_string(), code_2.to_string()));
 
   Ok(color)
 }

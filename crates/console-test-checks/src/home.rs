@@ -272,7 +272,11 @@ fn launcher_at(stage: &mut Device) -> Result<(u32, u32), Why> {
       left.within_limits_add(tall.within_limits_divide(2)),
       top.within_limits_add(tall.within_limits_divide(2)),
     ),
-    None => return Err(Why::Cannot("the bar is not on the screen to be pressed".to_string())),
+    None => {
+      return Err(Why::Cannot(
+        "the bar is not on the screen to be pressed".to_string(),
+      ));
+    }
   })
 }
 
@@ -652,7 +656,8 @@ fn newly(
     before,
     want,
   };
-  let _waited = stage.until_handed::<Lighting<'_>, Unchecked>(&mut lighting, light_step, PATIENCE)?;
+  let _waited =
+    stage.until_handed::<Lighting<'_>, Unchecked>(&mut lighting, light_step, PATIENCE)?;
 
   Ok(lighting.found)
 }
@@ -791,7 +796,10 @@ fn pointed_here(stage: &mut Desktop) -> CheckResult {
   let screen = console_test_stages::screen()?;
   let Ok(room) = screen.logical();
   let over = (0, 0, room.width, room.height);
-  let at = (room.width.within_limits_divide(2), room.height.within_limits_divide(2));
+  let at = (
+    room.width.within_limits_divide(2),
+    room.height.within_limits_divide(2),
+  );
   let () = stage.open("console-home")?;
   let () = stage.point(at)?;
   let found = lit(stage, over, STANDING, Desktop::color)?;
@@ -833,10 +841,16 @@ fn home_over(stage: &mut Device) -> Result<(u32, u32, u32, u32), Why> {
   })
 }
 
-fn lit_square(stage: &mut Device, over: &(u32, u32, u32, u32)) -> Result<((u32, u32), BTreeSet<u32>, (u32, u32), (u32, u32)), Why> {
+fn lit_square(
+  stage: &mut Device,
+  over: &(u32, u32, u32, u32),
+) -> Result<((u32, u32), BTreeSet<u32>, (u32, u32), (u32, u32)), Why> {
   let middle = over.1.within_limits_add(over.3.within_limits_divide(2));
   let away = (over.0.within_limits_add(EDGE), middle);
-  let at = (over.0.within_limits_add(over.2.within_limits_divide(2)), middle);
+  let at = (
+    over.0.within_limits_add(over.2.within_limits_divide(2)),
+    middle,
+  );
   let () = stage.point(away)?;
   let before = sample_until_settled(stage, *over, STANDING)?;
   let () = stage.point(at)?;

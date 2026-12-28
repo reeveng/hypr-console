@@ -75,7 +75,9 @@ impl Fft {
       Err(_too_large) => return Err(TransformError::Size),
     };
 
-    match TransformSize::from(size.is_power_of_two() && size >= 2) {
+    let Ok(is_power_of_two_transform_size) = Self::prepare_is_power_of_two_transform_size(size);
+
+    match is_power_of_two_transform_size {
       TransformSize::Supported => {
         let shift = count.leading_zeros().within_limits_add(1);
         let permutation = (0..count)
@@ -98,6 +100,13 @@ impl Fft {
     }
   }
 
+  fn prepare_is_power_of_two_transform_size(size: u32) -> Result<TransformSize, Never> {
+    Ok(match TransformSize::from(size.is_power_of_two()) {
+      TransformSize::Supported => TransformSize::from(size >= 2),
+      TransformSize::Unsupported => TransformSize::Unsupported,
+    })
+  }
+
   pub(crate) fn fft(&self, x: &[Complex], y: &mut [Complex]) -> Result<(), TransformError> {
     match (
       BufferLength::from(x.len() == self.permutation.len()),
@@ -110,14 +119,7 @@ impl Fft {
       (BufferLength::Exact, BufferLength::Mismatched) => return Err(TransformError::Output),
     }
 
-    for (slot, source) in y.iter_mut().zip(self.permutation.iter()) {
-      let Ok(at) = index(*source);
-
-      match x.get(at) {
-        Some(value) => *slot = *value,
-        None => return Err(TransformError::Spectrum),
-      }
-    }
+    self.fft_slot(x, y)?;
 
     match y.len() {
       2 => {
@@ -149,16 +151,35 @@ impl Fft {
         }
       }
       _ => {
-        for block in y.as_chunks_mut::<16>().0.as_chunks_mut::<2>().0 {
-          let Ok(()) = fft32(block);
-        }
+        let Ok(()) = self.fft_block(y);
+      }
+    }
 
-        for table in self.stages.iter() {
-          for block in y.chunks_exact_mut(table.len().within_limits_multiply(2).max(1)) {
-            let (even, odd) = block.split_at_mut(table.len());
-            let Ok(()) = butterflies(even, odd, table);
-          }
-        }
+    Ok(())
+  }
+
+  fn fft_slot(&self, x: &[Complex], y: &mut [Complex]) -> Result<(), TransformError> {
+    for (slot, source) in y.iter_mut().zip(self.permutation.iter()) {
+      let Ok(at) = index(*source);
+
+      match x.get(at) {
+        Some(value) => *slot = *value,
+        None => return Err(TransformError::Spectrum),
+      }
+    }
+
+    Ok(())
+  }
+
+  fn fft_block(&self, y: &mut [Complex]) -> Result<(), Never> {
+    for block in y.as_chunks_mut::<16>().0.as_chunks_mut::<2>().0 {
+      let Ok(()) = fft32(block);
+    }
+
+    for table in self.stages.iter() {
+      for block in y.chunks_exact_mut(table.len().within_limits_multiply(2).max(1)) {
+        let (even, odd) = block.split_at_mut(table.len());
+        let Ok(()) = butterflies(even, odd, table);
       }
     }
 

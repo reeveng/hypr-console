@@ -7,9 +7,9 @@ impl WouldApply for MultipleSubstFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> crate::explicit_answers::GlyphMatch {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
 
-    crate::explicit_answers::GlyphMatch::from(
-      fixed_index == 1
-        && match self.coverage() {
+    match crate::explicit_answers::GlyphMatch::from(fixed_index == 1) {
+      crate::explicit_answers::GlyphMatch::Matched => {
+        crate::explicit_answers::GlyphMatch::from(match self.coverage() {
           Ok(cov) => cov
             .get(*match ctx.glyphs.first() {
               Some(element) => element,
@@ -17,8 +17,12 @@ impl WouldApply for MultipleSubstFormat1<'_> {
             })
             .is_some(),
           Err(_invalid_coverage) => false,
-        },
-    )
+        })
+      }
+      crate::explicit_answers::GlyphMatch::Mismatched => {
+        crate::explicit_answers::GlyphMatch::Mismatched
+      }
+    }
   }
 }
 
@@ -38,12 +42,9 @@ impl Apply for MultipleSubstFormat1<'_> {
     .as_glyph();
     let index = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match (match match self.coverage() {
-          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        match (match self.coverage() {
+          ::core::result::Result::Ok(value_) => value_,
+          ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
         })
         .get(gid)
         {
@@ -54,12 +55,9 @@ impl Apply for MultipleSubstFormat1<'_> {
       migrated_value
     };
     let Ok(sequences) = self.sequences();
-    let Ok(substs) = (match match sequences.get(index) {
-      Ok(value) => Some(value),
-      Err(_unreadable_sequence) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let Ok(substs) = (match sequences.get(index) {
+      Ok(value) => value,
+      Err(_unreadable_sequence) => return Ok(None),
     })
     .substitute_glyph_ids();
 

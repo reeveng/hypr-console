@@ -4,6 +4,7 @@ use console_core_geometry::Size;
 use core::f64;
 
 use crate::{Error, Stream};
+use console_core_never::Never;
 
 #[cfg(not(feature = "std"))]
 use kurbo::common::FloatFuncs;
@@ -101,16 +102,23 @@ pub enum TransformListToken {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct TransformListParser<'a> {
   stream: Stream<'a>,
-  rotate_ts: Option<(f64, f64)>,
-  last_angle: Option<f64>,
+  pending: Pending,
+}
+
+#[doc = "A centered rotation is three ordered transforms. Only a complete function can queue the rotation and inverse translation. End of input and syntax errors are terminal."]
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Pending {
+  Read,
+  Rotate { angle: f64, center: Point<f64> },
+  Restore(Point<f64>),
+  Finished,
 }
 
 impl<'a> From<&'a str> for TransformListParser<'a> {
   fn from(text: &'a str) -> Self {
-    TransformListParser {
+    Self {
       stream: Stream::from(text),
-      rotate_ts: None,
-      last_angle: None,
+      pending: Pending::Read,
     }
   }
 }
@@ -119,145 +127,165 @@ impl Iterator for TransformListParser<'_> {
   type Item = Result<TransformListToken, Error>;
 
   fn next(&mut self) -> Option<Self::Item> {
-    match self.last_angle {
-      Some(a) => {
-        self.last_angle = None;
-        return Some(Ok(TransformListToken::Rotate { angle: a }));
+    match self.pending {
+      Pending::Finished => None,
+      Pending::Read => self.read_function().transpose(),
+      Pending::Rotate { angle, center } => {
+        self.pending = Pending::Restore(center);
+        Some(Ok(TransformListToken::Rotate { angle }))
       }
-      None => {}
-    }
-
-    match self.rotate_ts {
-      Some((x, y)) => {
-        self.rotate_ts = None;
-        return Some(Ok(TransformListToken::Translate { tx: -x, ty: -y }));
+      Pending::Restore(center) => {
+        self.pending = Pending::Read;
+        Some(Ok(TransformListToken::Translate {
+          tx: -center.x,
+          ty: -center.y,
+        }))
       }
-      None => {}
     }
-
-    let Ok(()) = self.stream.skip_spaces();
-
-    let Ok(at_end) = self.stream.at_end();
-
-    match at_end {
-      crate::End::Reached => {
-        return None;
-      }
-      crate::End::Pending => {}
-    }
-
-    let res = self.parse_next();
-
-    match res {
-      ::core::result::Result::Err(ref _invalid_transform_ends_list) => {
-        let Ok(()) = self.stream.jump_to_end();
-      }
-      ::core::result::Result::Ok(_) => {}
-    }
-
-    Some(res)
   }
 }
 
+impl core::iter::FusedIterator for TransformListParser<'_> {}
+
 impl TransformListParser<'_> {
-  fn parse_next(&mut self) -> Result<TransformListToken, Error> {
-    let s = &mut self.stream;
+  fn read_function(&mut self) -> Result<Option<TransformListToken>, Error> {
+    self.pending = Pending::Finished;
+    let Ok(()) = self.stream.skip_spaces();
+    let Ok(end) = self.stream.at_end();
 
-    let Ok(start) = s.pos();
-    let Ok(name) = s.consume_ascii_ident();
-    let Ok(()) = s.skip_spaces();
-    s.consume_byte(b'(')?;
-
-    let t = match name.as_bytes() {
-      b"matrix" => {
-        let list_number = s.parse_list_number()?;
-        let b = s.parse_list_number()?;
-        let c = s.parse_list_number()?;
-        let d = s.parse_list_number()?;
-        let e = s.parse_list_number()?;
-        let f = s.parse_list_number()?;
-
-        TransformListToken::Matrix {
-          a: list_number,
-          b,
-          c,
-          d,
-          e,
-          f,
-        }
-      }
-      b"translate" => {
-        let x = s.parse_list_number()?;
-        let Ok(()) = s.skip_spaces();
-
-        let Ok(is_curr_byte_eq) = s.is_curr_byte_eq(b')');
-        let y = match is_curr_byte_eq {
-          crate::IsCurrByteEqAnswer::Yes => 0.0,
-          crate::IsCurrByteEqAnswer::No => s.parse_list_number()?,
-        };
-
-        TransformListToken::Translate { tx: x, ty: y }
-      }
-      b"scale" => {
-        let x = s.parse_list_number()?;
-        let Ok(()) = s.skip_spaces();
-
-        let Ok(is_curr_byte_eq) = s.is_curr_byte_eq(b')');
-        let y = match is_curr_byte_eq {
-          crate::IsCurrByteEqAnswer::Yes => x,
-          crate::IsCurrByteEqAnswer::No => s.parse_list_number()?,
-        };
-
-        TransformListToken::Scale { sx: x, sy: y }
-      }
-      b"rotate" => {
-        let a = s.parse_list_number()?;
-        let Ok(()) = s.skip_spaces();
-
-        let Ok(is_curr_byte_eq) = s.is_curr_byte_eq(b')');
-
-        match is_curr_byte_eq {
-          crate::IsCurrByteEqAnswer::No => {
-            let cx = s.parse_list_number()?;
-            let cy = s.parse_list_number()?;
-            self.rotate_ts = Some((cx, cy));
-            self.last_angle = Some(a);
-
-            TransformListToken::Translate { tx: cx, ty: cy }
-          }
-          crate::IsCurrByteEqAnswer::Yes => TransformListToken::Rotate { angle: a },
-        }
-      }
-      b"skewX" => {
-        let angle = s.parse_list_number()?;
-
-        TransformListToken::SkewX { angle }
-      }
-      b"skewY" => {
-        let angle = s.parse_list_number()?;
-
-        TransformListToken::SkewY { angle }
-      }
-      _ => {
-        let Ok(calc_char_pos_at) = s.calc_char_pos_at(start);
-        return Err(Error::UnexpectedData(calc_char_pos_at));
-      }
-    };
-
-    let Ok(()) = s.skip_spaces();
-    s.consume_byte(b')')?;
-    let Ok(()) = s.skip_spaces();
-
-    let Ok(is_curr_byte_eq) = s.is_curr_byte_eq(b',');
-
-    match is_curr_byte_eq {
-      crate::IsCurrByteEqAnswer::Yes => {
-        let Ok(()) = s.advance(1);
-      }
-      crate::IsCurrByteEqAnswer::No => {}
+    match end {
+      crate::End::Reached => return Ok(None),
+      crate::End::Pending => {}
     }
 
-    Ok(t)
+    let (token, next) = self.stream.parse_transform()?;
+    self.pending = next;
+    Ok(Some(token))
+  }
+}
+
+type Step = Result<(TransformListToken, Pending), Error>;
+
+impl Stream<'_> {
+  fn parse_transform(&mut self) -> Step {
+    let Ok(start) = self.pos();
+    let Ok(name) = self.consume_ascii_ident();
+    let Ok(()) = self.skip_spaces();
+    self.consume_byte(b'(')?;
+    let step = self.arguments(name, start)?;
+    let Ok(()) = self.skip_spaces();
+    self.consume_byte(b')')?;
+    let Ok(()) = self.skip_spaces();
+    let Ok(()) = self.parse_list_separator();
+    Ok(step)
+  }
+
+  fn arguments(&mut self, name: &str, start: u64) -> Step {
+    match name {
+      "matrix" => self.matrix(),
+      "translate" => self.translation(),
+      "scale" => self.scale(),
+      "rotate" => self.rotation(),
+      "skewX" => self
+        .parse_list_number()
+        .map(|angle| (TransformListToken::SkewX { angle }, Pending::Read)),
+      "skewY" => self
+        .parse_list_number()
+        .map(|angle| (TransformListToken::SkewY { angle }, Pending::Read)),
+      _ => {
+        let Ok(position) = self.calc_char_pos_at(start);
+        Err(Error::UnexpectedData(position))
+      }
+    }
+  }
+
+  fn matrix(&mut self) -> Step {
+    let [a, b, c, d, e, f] = self.parse_numbers()?;
+    Ok((
+      TransformListToken::Matrix { a, b, c, d, e, f },
+      Pending::Read,
+    ))
+  }
+
+  fn translation(&mut self) -> Step {
+    let (tx, vertical) = self.components()?;
+    let ty = match vertical {
+      Some(value) => value,
+      None => 0.0,
+    };
+    Ok((TransformListToken::Translate { tx, ty }, Pending::Read))
+  }
+
+  fn scale(&mut self) -> Step {
+    let (sx, vertical) = self.components()?;
+    let sy = match vertical {
+      Some(value) => value,
+      None => sx,
+    };
+    Ok((TransformListToken::Scale { sx, sy }, Pending::Read))
+  }
+
+  fn components(&mut self) -> Result<(f64, Option<f64>), Error> {
+    let first = self.parse_list_number()?;
+    let Ok(()) = self.skip_spaces();
+    let Ok(end) = self.is_curr_byte_eq(b')');
+
+    match end {
+      crate::IsCurrByteEqAnswer::Yes => Ok((first, None)),
+      crate::IsCurrByteEqAnswer::No => {
+        self.parse_list_number().map(|second| (first, Some(second)))
+      }
+    }
+  }
+
+  fn rotation(&mut self) -> Step {
+    let angle = self.parse_list_number()?;
+    let Ok(()) = self.skip_spaces();
+    let Ok(end) = self.is_curr_byte_eq(b')');
+
+    match end {
+      crate::IsCurrByteEqAnswer::Yes => Ok((TransformListToken::Rotate { angle }, Pending::Read)),
+      crate::IsCurrByteEqAnswer::No => {
+        let [x, y] = self.parse_numbers()?;
+        Ok((
+          TransformListToken::Translate { tx: x, ty: y },
+          Pending::Rotate {
+            angle,
+            center: Point { x, y },
+          },
+        ))
+      }
+    }
+  }
+}
+
+impl TransformListToken {
+  fn affine(self) -> Result<AffineTransform, Never> {
+    match self {
+      Self::Matrix { a, b, c, d, e, f } => AffineTransform::from_coefficients([a, b, c, d, e, f]),
+      Self::Translate { tx, ty } => AffineTransform::translate(Point { x: tx, y: ty }),
+      Self::Scale { sx, sy } => AffineTransform::scale(Size {
+        width: sx,
+        height: sy,
+      }),
+      Self::Rotate { angle } => {
+        let radians = angle.to_radians();
+        let cosine = radians.cos();
+        let sine = radians.sin();
+
+        AffineTransform::from_coefficients([cosine, sine, -sine, cosine, 0.0, 0.0])
+      }
+      Self::SkewX { angle } => {
+        let skew = angle.to_radians().tan();
+
+        AffineTransform::from_coefficients([1.0, 0.0, skew, 1.0, 0.0, 0.0])
+      }
+      Self::SkewY { angle } => {
+        let skew = angle.to_radians().tan();
+
+        AffineTransform::from_coefficients([1.0, skew, 0.0, 1.0, 0.0, 0.0])
+      }
+    }
   }
 }
 
@@ -269,36 +297,7 @@ impl core::str::FromStr for Transform {
 
     for token in TransformListParser::from(text) {
       let checked_value = token?;
-      let Ok(transform) = match checked_value {
-        TransformListToken::Matrix { a, b, c, d, e, f } => {
-          AffineTransform::from_coefficients([a, b, c, d, e, f])
-        }
-        TransformListToken::Translate { tx, ty } => {
-          AffineTransform::translate(Point { x: tx, y: ty })
-        }
-        TransformListToken::Scale { sx, sy } => AffineTransform::scale(Size {
-          width: sx,
-          height: sy,
-        }),
-        TransformListToken::Rotate { angle } => {
-          let radians = angle.to_radians();
-          let cosine = radians.cos();
-          let sine = radians.sin();
-
-          AffineTransform::from_coefficients([cosine, sine, -sine, cosine, 0.0, 0.0])
-        }
-        TransformListToken::SkewX { angle } => {
-          let skew = angle.to_radians().tan();
-
-          AffineTransform::from_coefficients([1.0, 0.0, skew, 1.0, 0.0, 0.0])
-        }
-        TransformListToken::SkewY { angle } => {
-          let skew = angle.to_radians().tan();
-
-          AffineTransform::from_coefficients([1.0, skew, 0.0, 1.0, 0.0, 0.0])
-        }
-      };
-
+      let Ok(transform) = checked_value.affine();
       combined = combined * transform;
     }
 
@@ -308,120 +307,155 @@ impl core::str::FromStr for Transform {
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloc::format;
-    use alloc::string::ToString;
-    use core::str::FromStr;
+  use super::*;
+  use alloc::format;
+  use alloc::string::ToString;
+  use core::str::FromStr;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() -> Result<(), Error> {
-                let ts = Transform::from_str($text)?;
-                let s = format!("matrix({} {} {} {} {} {})", ts.a, ts.b, ts.c, ts.d, ts.e, ts.f);
-                assert_eq!(s, $result);
+  #[test]
+  fn a_bad_rotation_never_emits_a_partial_sequence() {
+    for text in [
+      "rotate(30 10 20",
+      "rotate(30 10 20 40) scale(2)",
+      "rotate(30 10)",
+    ] {
+      let mut parser = TransformListParser::from(text);
+      assert!(matches!(parser.next(), Some(Err(_invalid_rotation))));
+      assert_eq!(parser.next(), None);
+      assert_eq!(parser.next(), None);
+    }
+  }
 
-                Ok(())
-            }
-        )
+  #[test]
+  fn the_center_is_restored_before_consuming_the_next_function() {
+    use TransformListToken::{Rotate, Scale, Translate};
+    let mut parser = TransformListParser::from("rotate(30 10 20),scale(2)");
+
+    for token in [
+      Translate { tx: 10.0, ty: 20.0 },
+      Rotate { angle: 30.0 },
+      Translate {
+        tx: -10.0,
+        ty: -20.0,
+      },
+      Scale { sx: 2.0, sy: 2.0 },
+    ] {
+      assert_eq!(parser.next(), Some(Ok(token)));
     }
 
-    test!(parse_1,
-        "matrix(1 0 0 1 10 20)",
-        "matrix(1 0 0 1 10 20)"
+    assert_eq!(parser.next(), None);
+  }
+
+  fn matrix(text: &str) -> Result<alloc::string::String, Error> {
+    let ts = Transform::from_str(text)?;
+    Ok(format!(
+      "matrix({} {} {} {} {} {})",
+      ts.a, ts.b, ts.c, ts.d, ts.e, ts.f
+    ))
+  }
+
+  parse_case!(
+    parse_1,
+    matrix("matrix(1 0 0 1 10 20)"),
+    Ok("matrix(1 0 0 1 10 20)".to_string())
+  );
+
+  parse_case!(
+    parse_2,
+    matrix("translate(10 20)"),
+    Ok("matrix(1 0 0 1 10 20)".to_string())
+  );
+
+  parse_case!(
+    parse_3,
+    matrix("scale(2 3)"),
+    Ok("matrix(2 0 0 3 0 0)".to_string())
+  );
+
+  parse_case!(parse_4,
+        matrix("rotate(30)"),
+        Ok("matrix(0.8660254037844387 0.49999999999999994 -0.49999999999999994 0.8660254037844387 0 0)".to_string())
     );
 
-    test!(parse_2,
-        "translate(10 20)",
-        "matrix(1 0 0 1 10 20)"
+  parse_case!(parse_5,
+        matrix("rotate(30 10 20)"),
+        Ok("matrix(0.8660254037844387 0.49999999999999994 -0.49999999999999994 0.8660254037844387 11.339745962155611 -2.3205080756887746)".to_string())
     );
 
-    test!(parse_3,
-        "scale(2 3)",
-        "matrix(2 0 0 3 0 0)"
+  parse_case!(
+    parse_6,
+    matrix("translate(10 15) translate(0 5)"),
+    Ok("matrix(1 0 0 1 10 20)".to_string())
+  );
+
+  parse_case!(
+    parse_7,
+    matrix("translate(10) scale(2)"),
+    Ok("matrix(2 0 0 2 10 0)".to_string())
+  );
+
+  parse_case!(
+    parse_8,
+    matrix("translate(25 215) scale(2) skewX(45)"),
+    Ok("matrix(2 0 1.9999999999999998 2 25 215)".to_string())
+  );
+
+  parse_case!(
+    parse_9,
+    matrix("skewX(45)"),
+    Ok("matrix(1 0 0.9999999999999999 1 0 0)".to_string())
+  );
+
+  parse_case!(
+    parse_err_1,
+    Transform::from_str("text").map_err(|fault| fault.to_string()),
+    Err("unexpected end of stream".to_string())
+  );
+
+  #[test]
+  fn parse_err_2() {
+    let mut ts = TransformListParser::from("scale(2) text");
+    assert!(ts.next().is_some());
+    assert_eq!(
+      ts.next()
+        .map(|item| item.map_err(|fault| fault.to_string())),
+      Some(Err("unexpected end of stream".to_string()))
     );
+  }
 
-    test!(parse_4,
-        "rotate(30)",
-        "matrix(0.8660254037844387 0.49999999999999994 -0.49999999999999994 0.8660254037844387 0 0)"
+  parse_case!(
+    parse_err_3,
+    Transform::from_str("???G").map_err(|fault| fault.to_string()),
+    Err("expected '(' not '?' at position 1".to_string())
+  );
+
+  #[test]
+  fn parse_err_4() {
+    let mut ts = TransformListParser::from(" ");
+    assert!(ts.next().is_none());
+  }
+
+  #[test]
+  fn parse_err_5() {
+    let mut ts = TransformListParser::from("\x01");
+    assert_eq!(
+      ts.next()
+        .map(|item| item.map_err(|fault| fault.to_string())),
+      Some(Err("expected '(' not '\u{1}' at position 1".to_string()))
     );
+  }
 
-    test!(parse_5,
-        "rotate(30 10 20)",
-        "matrix(0.8660254037844387 0.49999999999999994 -0.49999999999999994 0.8660254037844387 11.339745962155611 -2.3205080756887746)"
-    );
+  parse_case!(
+    parse_err_6,
+    Transform::from_str("rect()").map_err(|fault| fault.to_string()),
+    Err("unexpected data at position 1".to_string())
+  );
 
-    test!(parse_6,
-        "translate(10 15) translate(0 5)",
-        "matrix(1 0 0 1 10 20)"
-    );
-
-    test!(parse_7,
-        "translate(10) scale(2)",
-        "matrix(2 0 0 2 10 0)"
-    );
-
-    test!(parse_8,
-        "translate(25 215) scale(2) skewX(45)",
-        "matrix(2 0 1.9999999999999998 2 25 215)"
-    );
-
-    test!(parse_9,
-        "skewX(45)",
-        "matrix(1 0 0.9999999999999999 1 0 0)"
-    );
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_err {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                let ts = Transform::from_str($text);
-                assert_eq!(ts.map_err(|fault| fault.to_string()), Err($result.to_string()));
-            }
-        )
-    }
-
-    test_err!(parse_err_1, "text", "unexpected end of stream");
-
-    #[test]
-    fn parse_err_2() {
-        let mut ts = TransformListParser::from("scale(2) text");
-        assert!(ts.next().is_some());
-        assert_eq!(ts.next().map(|item| item.map_err(|fault| fault.to_string())), Some(Err("unexpected end of stream".to_string())));
-    }
-
-    test_err!(parse_err_3, "???G", "expected '(' not '?' at position 1");
-
-    #[test]
-    fn parse_err_4() {
-        let mut ts = TransformListParser::from(" ");
-        assert!(ts.next().is_none());
-    }
-
-    #[test]
-    fn parse_err_5() {
-        let mut ts = TransformListParser::from("\x01");
-        assert_eq!(ts.next().map(|item| item.map_err(|fault| fault.to_string())), Some(Err("expected '(' not '\u{1}' at position 1".to_string())));
-    }
-
-    test_err!(parse_err_6, "rect()", "unexpected data at position 1");
-
-    test_err!(parse_err_7, "scale(2) rect()", "unexpected data at position 10");
+  parse_case!(
+    parse_err_7,
+    Transform::from_str("scale(2) rect()").map_err(|fault| fault.to_string()),
+    Err("unexpected data at position 10".to_string())
+  );
 }

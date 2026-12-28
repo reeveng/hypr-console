@@ -1,5 +1,5 @@
 use crate::explicit_answers::{
-  Alternatives, Flag, GlyphChange, HalantClass, Presence, Requirements, Substitution,
+  Alternatives, Flag, GlyphChange, HalantClass, Presence, Substitution,
 };
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
@@ -70,18 +70,14 @@ impl GlyphInfo {
 
   #[must_use]
   fn is_halant_use(&self) -> Result<HalantClass, Never> {
-    Ok(HalantClass::from(
-      matches!(
-        self.shaper_category,
-        category::H | category::HVM | category::IS
-      ) && !matches!(
-        {
-          let Ok(explicit_value) = self.ligated();
-          explicit_value
-        },
-        crate::explicit_answers::Ligation::Ligated
-      ),
-    ))
+    let Ok(ligation) = self.ligated();
+    Ok(match (self.shaper_category, ligation) {
+      (
+        category::H | category::HVM | category::IS,
+        crate::explicit_answers::Ligation::Separate,
+      ) => HalantClass::Halant,
+      _ => HalantClass::Other,
+    })
   }
 }
 
@@ -486,15 +482,20 @@ fn setup_topographical_masks_checked(
     let syllable = glyph_start.layout.syllable & 0x0F;
 
     match Alternatives::from(
-      syllable == u8::from(SyllableType::HieroglyphCluster)
-        || syllable == u8::from(SyllableType::NonCluster),
+      [
+        &u8::from(SyllableType::HieroglyphCluster),
+        &u8::from(SyllableType::NonCluster),
+      ]
+      .contains(&&syllable),
     ) {
       Alternatives::Any => {
         last_form = None;
       }
       Alternatives::None => {
-        let join =
-          last_form == Some(JoiningForm::Terminal) || last_form == Some(JoiningForm::Isolated);
+        let join = matches!(
+          last_form,
+          Some(JoiningForm::Terminal) | Some(JoiningForm::Isolated)
+        );
 
         let previous_form = match last_form {
           Some(JoiningForm::Terminal) => Some(JoiningForm::Medial),
@@ -755,30 +756,21 @@ fn reorder_syllable_use_checked(
 
   let glyph_start_2 = buffer.info.glyph_record(start)?;
 
-  match Requirements::from(
-    glyph_start_2.shaper_category == category::R && end.wrapping_sub(start) > 1,
-  ) {
-    Requirements::Met => {
+  match (glyph_start_2.shaper_category, end.wrapping_sub(start)) {
+    (category::R, 2..) => {
       for i in start.wrapping_add(1)..end {
         let glyph_i = buffer.info.glyph_record(i)?;
         let Ok(category_flag) = rb_flag64_unsafe(u32::from(glyph_i.shaper_category));
         let Ok(halant) = glyph_i.is_halant_use();
-        let is_post_base_glyph =
-          (category_flag & POST_BASE_FLAGS) != 0 || matches!(halant, HalantClass::Halant);
-
-        match Alternatives::from(is_post_base_glyph || i == end.wrapping_sub(1)) {
-          Alternatives::None => continue,
-          Alternatives::Any => {}
-        }
-
-        let mut i_2 = i;
-
-        match Flag::from(is_post_base_glyph) {
-          Flag::Set => {
-            i_2 = i_2.wrapping_sub(1);
-          }
-          Flag::Clear => {}
-        }
+        let i_2 = match (
+          category_flag & POST_BASE_FLAGS,
+          halant,
+          i == end.wrapping_sub(1),
+        ) {
+          (0, HalantClass::Other, false) => continue,
+          (0, HalantClass::Other, true) => i,
+          _ => i.wrapping_sub(1),
+        };
 
         let Ok(()) = buffer.merge_clusters(start..i_2.wrapping_add(1));
         let glyph_start_3 = buffer.info.glyph_record(start)?;
@@ -799,7 +791,7 @@ fn reorder_syllable_use_checked(
         break;
       }
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let mut j = start;
@@ -820,29 +812,17 @@ fn reorder_syllable_use_checked(
         j = i.wrapping_add(1);
       }
       HalantClass::Other => {
-        let Ok(category_flag_2) = category_flag(category::VPre);
+        let Ok(vowel) = category_flag(category::VPre);
+        let Ok(modifier) = category_flag(category::VMPre);
+        let Ok(component) = glyph_i_4.lig_comp();
 
-        match Requirements::from(
-          (flag
-            & (category_flag_2
-              | ({
-                let Ok(explicit_value) = category_flag(category::VMPre);
-                explicit_value
-              })))
-            != 0
-            && ({
-              let glyph_i_5 = buffer.info.glyph_record(i)?;
-              let Ok(explicit_value) = (*glyph_i_5).lig_comp();
-              explicit_value
-            }) == 0
-            && j < i,
-        ) {
-          Requirements::Met => {
+        match (flag & (vowel | modifier), component, j < i) {
+          (1.., 0, true) => {
             let span = j..i.wrapping_add(1);
             let Ok(()) = buffer.merge_clusters(span.clone());
             crate::hb::buffer::move_last_to_front(&mut buffer.info, span)?;
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
       }
     }

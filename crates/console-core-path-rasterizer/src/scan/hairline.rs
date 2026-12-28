@@ -48,15 +48,7 @@ fn hair_line_rgn(
 
     rect
   });
-  let max_y = match clip_bounds {
-    Some(rect) => {
-      let Ok(bottom) = rect.bottom();
-      let Ok(fixed) = fdot16::from_f32(PixelCoordinate(bottom));
-
-      fixed
-    }
-    None => i32::MAX,
-  };
+  let Ok(max_y) = clip_bottom(clip_bounds);
 
   for segment in points.array_windows::<2>() {
     let Ok(fixed) = intersect_segment(segment, &fixed_bounds);
@@ -64,17 +56,40 @@ fn hair_line_rgn(
       Some(line) => line,
       None => continue,
     };
-    let Ok(clipped) = match clip_bounds {
-      Some(rect) => intersect_segment(&bounded, &rect),
-      None => Ok(Some(bounded)),
-    };
+    let Ok(()) = draw_line_segment(blitter, clip_bounds, max_y, bounded);
+  }
 
-    match clipped {
-      Some(line) => {
-        let Ok(()) = draw_hairline(line, max_y, blitter);
-      }
-      None => {}
+  Ok(())
+}
+
+fn clip_bottom(clip_bounds: Option<FloatRectangle>) -> Result<i32, Never> {
+  Ok(match clip_bounds {
+    Some(rect) => {
+      let Ok(bottom) = rect.bottom();
+      let Ok(fixed) = fdot16::from_f32(PixelCoordinate(bottom));
+
+      fixed
     }
+    None => i32::MAX,
+  })
+}
+
+fn draw_line_segment(
+  blitter: &mut dyn Blitter,
+  clip_bounds: Option<FloatRectangle>,
+  max_y: i32,
+  bounded: [Point; 2],
+) -> Result<(), Never> {
+  let Ok(clipped) = match clip_bounds {
+    Some(rect) => intersect_segment(&bounded, &rect),
+    None => Ok(Some(bounded)),
+  };
+
+  match clipped {
+    Some(line) => {
+      let Ok(()) = draw_hairline(line, max_y, blitter);
+    }
+    None => {}
   }
 
   Ok(())
@@ -277,12 +292,7 @@ enum PathVisibility {
 }
 
 fn path_clip(path: &Path, cap: LineCap, clip: &ScreenIntRect) -> Result<PathVisibility, Never> {
-  let outset = match cap {
-    LineCap::Butt => 1.0,
-    LineCap::Round | LineCap::Square => 2.0,
-  };
-  let Ok(bounds) = path.bounds();
-  let Ok(outer) = bounds.outset(outset, outset);
+  let Ok(outer) = path_clip_outer(path, cap);
   let bounds_rounded = match outer.and_then(|rect| {
     let Ok(value) = rect.round_out();
 
@@ -319,6 +329,15 @@ fn path_clip(path: &Path, cap: LineCap, clip: &ScreenIntRect) -> Result<PathVisi
     }
     _ => Ok(PathVisibility::Outside),
   }
+}
+
+fn path_clip_outer(path: &Path, cap: LineCap) -> Result<Option<FloatRectangle>, Never> {
+  let outset = match cap {
+    LineCap::Butt => 1.0,
+    LineCap::Round | LineCap::Square => 2.0,
+  };
+  let Ok(bounds) = path.bounds();
+  bounds.outset(outset, outset)
 }
 
 struct StrokeSegments<'a>(PathSegmentsIter<'a>);
@@ -461,14 +480,7 @@ impl StrokeRasterizer<'_> {
         (PathVerb::Cubic, start)
       }
       PathSegment::Close => {
-        let mut points = [*last, *first];
-
-        match ends.previous {
-          PathVerb::Move => {
-            let Ok(()) = extend_caps(&mut points, self.cap, ends);
-          }
-          PathVerb::Close | PathVerb::Line | PathVerb::Quad | PathVerb::Cubic => {}
-        }
+        let Ok(points) = self.segment_for_close(ends, first, last);
 
         let Ok(()) = self.line(&points);
 
@@ -476,6 +488,34 @@ impl StrokeRasterizer<'_> {
       }
     };
 
+    self.segment_with_verb(ends, first, verb, start)
+  }
+
+  fn segment_for_close(
+    &mut self,
+    ends: Ends,
+    first: &mut Point,
+    last: &mut Point,
+  ) -> Result<[Point; 2], Never> {
+    let mut points = [*last, *first];
+
+    match ends.previous {
+      PathVerb::Move => {
+        let Ok(()) = extend_caps(&mut points, self.cap, ends);
+      }
+      PathVerb::Close | PathVerb::Line | PathVerb::Quad | PathVerb::Cubic => {}
+    }
+
+    Ok(points)
+  }
+
+  fn segment_with_verb(
+    &mut self,
+    ends: Ends,
+    first: &mut Point,
+    verb: PathVerb,
+    start: Point,
+  ) -> Result<PathVerb, Never> {
     match (ends.previous, self.cap) {
       (PathVerb::Move, LineCap::Round | LineCap::Square) => *first = start,
       _ => {}
@@ -510,6 +550,14 @@ fn extend_caps(points: &mut [Point], cap: LineCap, ends: Ends) -> Result<(), Nev
     PathVerb::Close | PathVerb::Line | PathVerb::Quad | PathVerb::Cubic => {}
   }
 
+  extend_caps_with_outset(points, ends, outset)
+}
+
+fn extend_caps_with_outset(
+  points: &mut [Point],
+  ends: Ends,
+  outset: CapOutset,
+) -> Result<(), Never> {
   match ends.next {
     Some(PathVerb::Move | PathVerb::Close) | None => {
       let Ok((direction, count)) =
@@ -572,6 +620,14 @@ fn curve_bounds(points: &[Point]) -> Result<Option<FloatRectangle>, Never> {
   };
   let Ok(finite) = first.is_finite();
 
+  curve_bounds_with_finite(first, remaining, finite)
+}
+
+fn curve_bounds_with_finite(
+  first: &Point,
+  remaining: &[Point],
+  finite: IsFiniteAnswer,
+) -> Result<Option<FloatRectangle>, Never> {
   match finite {
     IsFiniteAnswer::Yes => {}
     IsFiniteAnswer::No => return Ok(None),
@@ -607,70 +663,33 @@ fn geometric_overlap(
   a: &FloatRectangle,
   b: &FloatRectangle,
 ) -> core::result::Result<crate::GeometricOverlapAnswer, console_core_never::Never> {
-  let decided = {
-    ({
-      let Ok(explicit_value) = a.left();
-      explicit_value
-    }) < ({
-      let Ok(explicit_value) = b.right();
-      explicit_value
-    }) && ({
-      let Ok(explicit_value) = b.left();
-      explicit_value
-    }) < ({
-      let Ok(explicit_value) = a.right();
-      explicit_value
-    }) && ({
-      let Ok(explicit_value) = a.top();
-      explicit_value
-    }) < ({
-      let Ok(explicit_value) = b.bottom();
-      explicit_value
-    }) && ({
-      let Ok(explicit_value) = b.top();
-      explicit_value
-    }) < ({
-      let Ok(explicit_value) = a.bottom();
-      explicit_value
-    })
-  };
-
-  Ok(crate::GeometricOverlapAnswer::from(decided))
+  let Ok(left) = a.left();
+  let Ok(top) = a.top();
+  let Ok(right) = a.right();
+  let Ok(bottom) = a.bottom();
+  let Ok(other_left) = b.left();
+  let Ok(other_top) = b.top();
+  let Ok(other_right) = b.right();
+  let Ok(other_bottom) = b.bottom();
+  let overlaps = [
+    (left, other_right),
+    (other_left, right),
+    (top, other_bottom),
+    (other_top, bottom),
+  ]
+  .into_iter()
+  .all(|(start, end)| start < end);
+  Ok(crate::GeometricOverlapAnswer::from(overlaps))
 }
 
 fn geometric_contains(
   outer: &FloatRectangle,
   inner: &FloatRectangle,
 ) -> core::result::Result<crate::GeometricContainsAnswer, console_core_never::Never> {
-  let decided = {
-    ({
-      let Ok(explicit_value) = inner.right();
-      explicit_value
-    }) <= ({
-      let Ok(explicit_value) = outer.right();
-      explicit_value
-    }) && ({
-      let Ok(explicit_value) = inner.left();
-      explicit_value
-    }) >= ({
-      let Ok(explicit_value) = outer.left();
-      explicit_value
-    }) && ({
-      let Ok(explicit_value) = inner.bottom();
-      explicit_value
-    }) <= ({
-      let Ok(explicit_value) = outer.bottom();
-      explicit_value
-    }) && ({
-      let Ok(explicit_value) = inner.top();
-      explicit_value
-    }) >= ({
-      let Ok(explicit_value) = outer.top();
-      explicit_value
-    })
-  };
-
-  Ok(crate::GeometricContainsAnswer::from(decided))
+  let Ok(intersection) = outer.intersect(inner);
+  Ok(crate::GeometricContainsAnswer::from(
+    intersection == Some(*inner),
+  ))
 }
 
 fn hair_quad(
@@ -768,75 +787,20 @@ fn hair_cubic(
 fn quick_cubic_niceness_check(
   points: &[Point; 4],
 ) -> core::result::Result<crate::QuickCubicNicenessCheckAnswer, console_core_never::Never> {
-  let decided = {
-    matches!(
-      {
-        let Ok(explicit_value) = lt_90(
-          match points {
-            &[_, _explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_, _, _, _explicit_element, ..] => _explicit_element,
-          },
-        );
-        explicit_value
-      },
-      crate::Lt90Answer::Yes
-    ) && matches!(
-      {
-        let Ok(explicit_value) = lt_90(
-          match points {
-            &[_, _, _explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_, _, _, _explicit_element, ..] => _explicit_element,
-          },
-        );
-        explicit_value
-      },
-      crate::Lt90Answer::Yes
-    ) && matches!(
-      {
-        let Ok(explicit_value) = lt_90(
-          match points {
-            &[_, _explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_, _, _, _explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_explicit_element, ..] => _explicit_element,
-          },
-        );
-        explicit_value
-      },
-      crate::Lt90Answer::Yes
-    ) && matches!(
-      {
-        let Ok(explicit_value) = lt_90(
-          match points {
-            &[_, _, _explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_, _, _, _explicit_element, ..] => _explicit_element,
-          },
-          match points {
-            &[_explicit_element, ..] => _explicit_element,
-          },
-        );
-        explicit_value
-      },
-      crate::Lt90Answer::Yes
-    )
-  };
+  let [start, first, second, end] = *points;
 
-  Ok(crate::QuickCubicNicenessCheckAnswer::from(decided))
+  for (pivot, opposite) in [(start, end), (end, start)] {
+    for control in [first, second] {
+      let Ok(angle) = lt_90(control, pivot, opposite);
+
+      match angle {
+        crate::Lt90Answer::Yes => {}
+        crate::Lt90Answer::No => return Ok(crate::QuickCubicNicenessCheckAnswer::No),
+      }
+    }
+  }
+
+  Ok(crate::QuickCubicNicenessCheckAnswer::Yes)
 }
 
 fn lt_90(
@@ -890,10 +854,9 @@ fn hair_cubic2(
         *target = point;
       }
 
-      let finite = first
-        .is_finite()
-        .is_ok_and(|answer| answer == IsFiniteAnswer::Yes)
-        && interior.iter().all(|point| {
+      let finite = core::iter::once(&*first)
+        .chain(interior.iter())
+        .all(|point| {
           point
             .is_finite()
             .is_ok_and(|answer| answer == IsFiniteAnswer::Yes)

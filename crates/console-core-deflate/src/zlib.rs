@@ -2,8 +2,8 @@
 //!
 //! Decoding rejects bytes between the raw stream and its checksum, and trailing bytes.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 
 use console_core_checksums::adler32;
@@ -25,6 +25,23 @@ pub fn encode(bytes: &[u8]) -> Result<Vec<u8>, DeflateError> {
 }
 
 pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
+  let (flags, rest) = decode_flags(bytes)?;
+
+  let framed_length = decode_framed_length(flags, rest)?;
+  let (payload, trailer) = rest
+    .split_last_chunk::<4>()
+    .ok_or(DeflateError::Truncated)?;
+  let expected = u32::from_be_bytes(*trailer);
+  let (output, consumed) = crate::inflate::stream(payload, limit)?;
+
+  (consumed.within_limits_add(4) == framed_length)
+    .then_some(())
+    .ok_or(DeflateError::Corrupt)?;
+
+  decode_of(expected, output)
+}
+
+fn decode_flags(bytes: &[u8]) -> Result<(u8, &[u8]), DeflateError> {
   let (method, flags, rest) = match bytes {
     [method, flags, rest @ ..] => (*method, *flags, rest),
     _ => return Err(DeflateError::Truncated),
@@ -39,23 +56,19 @@ pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
     _ => return Err(DeflateError::Corrupt),
   }
 
+  Ok((flags, rest))
+}
+
+fn decode_framed_length(flags: u8, rest: &[u8]) -> Result<u32, DeflateError> {
   match flags & 0x20 {
     0 => {}
     _ => return Err(DeflateError::UnsupportedDictionary),
   }
 
-  let framed_length = u32::try_from(rest.len()).map_err(|_too_large| DeflateError::TooLarge)?;
-  let (payload, trailer) = match rest.split_last_chunk::<4>() {
-    Some(parts) => parts,
-    None => return Err(DeflateError::Truncated),
-  };
-  let expected = u32::from_be_bytes(*trailer);
-  let (output, consumed) = crate::inflate::stream(payload, limit)?;
+  u32::try_from(rest.len()).map_err(|_too_large| DeflateError::TooLarge)
+}
 
-  (consumed.within_limits_add(4) == framed_length)
-    .then_some(())
-    .ok_or(DeflateError::Corrupt)?;
-
+fn decode_of(expected: u32, output: Vec<u8>) -> Result<Vec<u8>, DeflateError> {
   let Ok(actual) = adler32::of(&output);
 
   match Equality::from(actual == expected) {

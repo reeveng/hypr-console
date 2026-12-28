@@ -1,7 +1,7 @@
 //! Loop filter process (8.8).
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, wrapped};
 
@@ -76,13 +76,7 @@ fn segment_levels(
 
   for (id, references) in (0u8..).zip(&mut levels) {
     let Ok(feature) = segmentation.feature(id, SEG_LVL_ALT_L);
-    let level = match (feature, segmentation.values) {
-      (None, _) => default,
-      (Some(changed), FeatureValues::Absolute) => i32::from(changed).clamp(0, MAX_LOOP_FILTER),
-      (Some(changed), _) => default
-        .wrapping_add(i32::from(changed))
-        .clamp(0, MAX_LOOP_FILTER),
-    };
+    let Ok(level) = segment_levels_for_references(segmentation, default, feature);
 
     match filter.deltas {
       LoopFilterDeltas::Disabled => {
@@ -111,13 +105,23 @@ fn segment_levels(
   Ok(levels)
 }
 
+fn segment_levels_for_references(
+  segmentation: &Segmentation,
+  default: i32,
+  feature: Option<i16>,
+) -> Result<i32, Never> {
+  Ok(match (feature, segmentation.values) {
+    (None, _) => default,
+    (Some(changed), FeatureValues::Absolute) => i32::from(changed).clamp(0, MAX_LOOP_FILTER),
+    (Some(changed), _) => default
+      .wrapping_add(i32::from(changed))
+      .clamp(0, MAX_LOOP_FILTER),
+  })
+}
+
 fn sample_limits(sharpness: u8) -> Result<[SampleLimits; 64], Never> {
   let mut limits = [SampleLimits::default(); 64];
-  let shift = match sharpness {
-    0 => 0,
-    1..=4 => 1,
-    _ => 2,
-  };
+  let Ok(shift) = sample_limits_shift(sharpness);
 
   for (level, entry) in (0i32..).zip(&mut limits) {
     let reduced = level.wrapping_shr(shift);
@@ -133,6 +137,14 @@ fn sample_limits(sharpness: u8) -> Result<[SampleLimits; 64], Never> {
   }
 
   Ok(limits)
+}
+
+fn sample_limits_shift(sharpness: u8) -> Result<u32, Never> {
+  Ok(match sharpness {
+    0 => 0,
+    1..=4 => 1,
+    _ => 2,
+  })
 }
 
 pub(crate) struct PlaneView<'a> {
@@ -195,11 +207,7 @@ fn filter_edges(
   context: &EdgeContext<'_>,
   direction: Direction,
 ) -> Result<(), Never> {
-  let Subsampling { x, y } = context.subsampling;
-  let (count, extent) = match direction {
-    Direction::Vertical => (16u64.wrapping_shr(x), 64u64.wrapping_shr(y)),
-    Direction::Horizontal => (16u64.wrapping_shr(y), 64u64.wrapping_shr(x)),
-  };
+  let Ok((count, extent)) = filter_edges_extent(context, direction);
 
   for edge in 0..count {
     for segment in (0..extent).step_by(8) {
@@ -215,6 +223,17 @@ fn filter_edges(
   }
 
   Ok(())
+}
+
+fn filter_edges_extent(
+  context: &EdgeContext<'_>,
+  direction: Direction,
+) -> Result<(u64, u64), Never> {
+  let Subsampling { x, y } = context.subsampling;
+  Ok(match direction {
+    Direction::Vertical => (16u64.wrapping_shr(x), 64u64.wrapping_shr(y)),
+    Direction::Horizontal => (16u64.wrapping_shr(y), 64u64.wrapping_shr(x)),
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -242,10 +261,7 @@ fn edge_group(
   let Ok(pixel) = edge_coordinate(context, direction, &place);
   let width = context.filter.grid.col.wrapping_mul(8);
   let height = context.filter.grid.row.wrapping_mul(8);
-  let edge_neighbor = match direction {
-    Direction::Vertical => pixel.x,
-    Direction::Horizontal => pixel.y,
-  };
+  let Ok(edge_neighbor) = neighboring_edge(direction, &pixel);
 
   match (pixel.x.cmp(&width), pixel.y.cmp(&height), edge_neighbor) {
     (core::cmp::Ordering::Less, core::cmp::Ordering::Less, 1..) => {}
@@ -287,10 +303,7 @@ fn edge_group(
     .wrapping_mul(view.stride)
     .wrapping_add(geometry.pixel.x.wrapping_shr(sub_x))
     .wrapping_sub(view.ox);
-  let (along, across) = match direction {
-    Direction::Vertical => (view.stride, 1),
-    Direction::Horizontal => (1, view.stride),
-  };
+  let Ok((along, across)) = edge_group_along(view, direction);
   let Ok(limits) = context.filter.limits(level);
   Ok(Some(Group {
     location: GroupLocation {
@@ -303,6 +316,20 @@ fn edge_group(
     bit_depth: context.filter.bit_depth,
     lanes: geometry.lanes,
   }))
+}
+
+fn neighboring_edge(direction: Direction, pixel: &Pixel) -> Result<u64, Never> {
+  Ok(match direction {
+    Direction::Vertical => pixel.x,
+    Direction::Horizontal => pixel.y,
+  })
+}
+
+fn edge_group_along(view: &PlaneView<'_>, direction: Direction) -> Result<(u64, u64), Never> {
+  Ok(match direction {
+    Direction::Vertical => (view.stride, 1),
+    Direction::Horizontal => (1, view.stride),
+  })
 }
 
 fn edge_coordinate(
@@ -372,28 +399,26 @@ fn edge_geometry(
       sub_x,
     ),
   };
-  let block = match sub {
-    0 => info.sb_size,
-    _ => info.sb_size.max(BLOCK_16X16),
-  };
+  let Ok(block) = edge_geometry_block(info, sub);
   let Ok(block_length) = read(lengths, u64::from(block));
   let block_edge = coordinate & u64::from(block_length).wrapping_mul(8).wrapping_sub(1) == 0;
   let [reference, ..] = info.ref_frame;
   let tx_alignment = 1u64.wrapping_shl(u32::from(tx_size)).wrapping_sub(1);
-  let tx_edge = place.edge & tx_alignment == 0
-    && (reference <= INTRA_FRAME || info.residual_coding == ResidualCoding::Coded);
-  let last_subsampled = match direction {
-    Direction::Vertical => {
-      sub_x == 1 && pixel.x.wrapping_shr(3) == context.filter.grid.col.wrapping_sub(1)
-    }
-    Direction::Horizontal => {
-      sub_y == 1 && pixel.y.wrapping_shr(3) == context.filter.grid.row.wrapping_sub(1)
-    }
+  let tx_edge = matches!(
+    (
+      place.edge & tx_alignment,
+      reference <= INTRA_FRAME,
+      info.residual_coding
+    ),
+    (0, true, _) | (0, false, ResidualCoding::Coded)
+  );
+  let extent = match direction {
+    Direction::Vertical => context.filter.grid.col,
+    Direction::Horizontal => context.filter.grid.row,
   };
-  let base_size = match (tx_size, place.edge.wrapping_rem(8)) {
-    (TX_4X4, 0) => TX_8X8,
-    _ => tx_size.min(TX_16X16),
-  };
+  let last_subsampled = (sub, coordinate.wrapping_shr(3)) == (1, extent.wrapping_sub(1));
+
+  let Ok(base_size) = edge_geometry_base_size(&place, tx_size);
   let filter_size = match (base_size, last_subsampled) {
     (TX_16X16, true) => TX_8X8,
     _ => base_size,
@@ -402,21 +427,32 @@ fn edge_geometry(
     .div_ceil(1u64.wrapping_shl(along_sub))
     .min(8)
     .min(64u64.wrapping_shr(along_sub).wrapping_sub(place.segment));
-  let odd_last = matches!(direction, Direction::Horizontal)
-    && sub_x == 1
-    && context.filter.grid.col & 1 == 1
-    && place.edge & 1 == 1;
+  let odd_last = matches!(
+    (
+      direction,
+      sub_x,
+      context.filter.grid.col & 1,
+      place.edge & 1
+    ),
+    (Direction::Horizontal, 1, 1, 1)
+  );
+
   let Ok(available_lanes) = fitted::<_, u32>(available);
   let mut lanes = 0u8;
 
   for lane in 0..available_lanes {
-    let trailing = odd_last
-      && pixel
-        .x
-        .wrapping_add(u64::from(lane).wrapping_shl(sub_x))
-        .wrapping_add(8)
-        >= width;
-    let enabled = block_edge || (tx_edge && !trailing);
+    let enabled = match (block_edge, tx_edge, odd_last) {
+      (true, ..) | (false, true, false) => true,
+      (false, false, _) => false,
+      (false, true, true) => {
+        pixel
+          .x
+          .wrapping_add(u64::from(lane).wrapping_shl(sub_x))
+          .wrapping_add(8)
+          < width
+      }
+    };
+
     lanes |= u8::from(enabled).wrapping_shl(lane);
   }
 
@@ -424,6 +460,20 @@ fn edge_geometry(
     pixel,
     filter_size,
     lanes,
+  })
+}
+
+fn edge_geometry_block(info: &MiInfo, sub: u32) -> Result<u8, Never> {
+  Ok(match sub {
+    0 => info.sb_size,
+    _ => info.sb_size.max(BLOCK_16X16),
+  })
+}
+
+fn edge_geometry_base_size(place: &EdgePlace, tx_size: u8) -> Result<u8, Never> {
+  Ok(match (tx_size, place.edge.wrapping_rem(8)) {
+    (TX_4X4, 0) => TX_8X8,
+    _ => tx_size.min(TX_16X16),
   })
 }
 
@@ -438,10 +488,7 @@ enum FilterStrength {
 
 #[inline]
 fn filter_group(destination: &mut [u16], group: Group) -> Result<(), Never> {
-  let radius = match group.filter_size {
-    TX_16X16 => 8,
-    _ => 4,
-  };
+  let Ok(radius) = filter_group_radius(&group);
 
   for lane in (0u32..8).reject(|&lane| group.lanes & 1u8.wrapping_shl(lane) == 0) {
     let center = group
@@ -486,6 +533,14 @@ fn filter_group(destination: &mut [u16], group: Group) -> Result<(), Never> {
   }
 
   Ok(())
+}
+
+#[inline]
+fn filter_group_radius(group: &Group) -> Result<u64, Never> {
+  Ok(match group.filter_size {
+    TX_16X16 => 8,
+    _ => 4,
+  })
 }
 
 struct LaneSpan {
@@ -562,8 +617,8 @@ fn filter_strength(samples: [i32; 16], group: &Group) -> Result<FilterStrength, 
     _ => {}
   }
 
-  let flat8 = group.filter_size >= TX_8X8
-    && [
+  let flat8 = match group.filter_size {
+    TX_8X8.. => [
       dp,
       dq,
       p2.abs_diff(p0),
@@ -572,10 +627,16 @@ fn filter_strength(samples: [i32; 16], group: &Group) -> Result<FilterStrength, 
       q3.abs_diff(q0),
     ]
     .into_iter()
-    .all(|delta| delta <= one);
-  let flat16 = group.filter_size >= TX_16X16
-    && [a0, a1, a2, a3].into_iter().all(|p| p.abs_diff(p0) <= one)
-    && [b0, b1, b2, b3].into_iter().all(|q| q.abs_diff(q0) <= one);
+    .all(|delta| delta <= one),
+    _ => false,
+  };
+  let flat16 = match (flat8, group.filter_size) {
+    (true, TX_16X16..) => [([a0, a1, a2, a3], p0), ([b0, b1, b2, b3], q0)]
+      .into_iter()
+      .all(|(outer, center)| outer.into_iter().all(|value| value.abs_diff(center) <= one)),
+    _ => false,
+  };
+
   let variance = i64::from(dp.max(dq)) > i64::from(threshold);
 
   Ok(match (flat8, flat16, variance) {
@@ -659,4 +720,48 @@ fn wide_filter(input: [i32; 16], logarithm: u32) -> Result<[i32; 16], Never> {
   }
 
   Ok(output)
+}
+
+#[test]
+fn wide_filter_checks_both_outer_edges_and_transform_size() {
+  let mut group = Group {
+    location: GroupLocation {
+      position: 0,
+      along: 1,
+      column: 0,
+    },
+    filter_size: TX_16X16,
+    limits: SampleLimits {
+      limit: 5,
+      boundary_limit: 10,
+      threshold: 1,
+    },
+    bit_depth: 8,
+    lanes: 1,
+  };
+  let mut samples = [10; 16];
+  let Ok(flat) = filter_strength(samples, &group);
+  assert!(matches!(flat, FilterStrength::Wide16));
+
+  let [first, ..] = &mut samples;
+  *first = 12;
+  let Ok(left) = filter_strength(samples, &group);
+  assert!(matches!(left, FilterStrength::Wide8));
+
+  samples.reverse();
+  let Ok(right) = filter_strength(samples, &group);
+  assert!(matches!(right, FilterStrength::Wide8));
+
+  let [.., last] = &mut samples;
+  *last = 11;
+  let Ok(boundary) = filter_strength(samples, &group);
+  assert!(matches!(boundary, FilterStrength::Wide16));
+
+  group.filter_size = TX_8X8;
+  let Ok(medium) = filter_strength(samples, &group);
+  assert!(matches!(medium, FilterStrength::Wide8));
+
+  group.filter_size = TX_4X4;
+  let Ok(small) = filter_strength(samples, &group);
+  assert!(matches!(small, FilterStrength::Narrow));
 }

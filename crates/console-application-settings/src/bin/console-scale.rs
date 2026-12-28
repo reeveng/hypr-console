@@ -415,7 +415,9 @@ fn ensure_parent(remembering: &std::path::Path) -> Result<Option<ExitCode>, Neve
 }
 
 fn make_holding(holding: &std::path::Path) -> Result<Option<ExitCode>, Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(holding)) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    holding,
+  )) {
     Ok(()) => Ok(None),
     Err(fault) => {
       let Ok(status) = display::failed(&format!("{}: {fault}", holding.display()));
@@ -685,9 +687,13 @@ fn configuration<'a>(
   Ok(OutputRule {
     scale,
     transform,
-    touch: TouchUpdate::from(
-      previous.connector.starts_with("eDP-") && transform != previous.transform,
-    ),
+    touch: TouchUpdate::from(matches!(
+      (
+        previous.connector.starts_with("eDP-"),
+        transform != previous.transform
+      ),
+      (true, true)
+    )),
     ..previous
   })
 }

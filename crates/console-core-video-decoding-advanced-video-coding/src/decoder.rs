@@ -6,8 +6,6 @@
 //! jobs of later pictures block per row on the reference data they need, so several pictures decode
 //! concurrently (frame-level parallelism).
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::dpb::{Dpb, FrameNumbers, Output, OutputMeta, PictureOutput, ReferenceLimits};
 use crate::error::{Error, Result, ensure, invalid, unsupported};
 use crate::params::{EntropyCoding, Pps, PredictionWeighting, Sps, SyntaxField};
@@ -22,10 +20,12 @@ use crate::slicedec::{PicState, RowFlush, SliceDecoder};
 use crate::transform::LevelScale;
 use crate::{ColorInfo, DecodeQuality, Picture};
 use console_core_application_programming_interface_compatibility::NativeSize;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index, wrapped};
+use console_core_number_conversion::{fixed_index, index};
 use console_core_video_decoding_bitstream::{
   BitReader, annexb_nals, length_prefixed_nals, unescape_rbsp,
 };
@@ -182,7 +182,7 @@ impl Shared {
       Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner().pop(),
       Err(std::sync::TryLockError::WouldBlock) => None,
     };
-    Ok(picture.reject(|picture_2| picture_2.mb_w != frame.mb_w || picture_2.mb_h != rows))
+    Ok(picture.reject(|picture_2| (&picture_2.mb_w, &picture_2.mb_h) != (&frame.mb_w, &rows)))
   }
 
   fn recycle_picture(&self, picture: PicState) -> core::result::Result<(), Never> {
@@ -332,6 +332,14 @@ fn picture_boundary(
     (PictureRefresh::Idr, Equality::Equal) | (PictureRefresh::NonIdr, _) => {}
   }
 
+  picture_boundary_order_count(prev, sh, sps)
+}
+
+fn picture_boundary_order_count(
+  prev: &SliceHeader,
+  sh: &SliceHeader,
+  sps: &Sps,
+) -> core::result::Result<PictureBoundary, Never> {
   let order_count = match sps.pic_order_cnt_type {
     0 => Equality::from(
       (sh.pic_order_cnt_lsb, sh.delta_pic_order_cnt_bottom)
@@ -359,6 +367,10 @@ fn ensure_supported_slice(header: &SliceHeader, pps: &Pps) -> Result<()> {
     SyntaxField::Absent => {}
   }
 
+  ensure_supported_slice_slice_type(header)
+}
+
+fn ensure_supported_slice_slice_type(header: &SliceHeader) -> Result<()> {
   match header.slice_type {
     SliceType::Sp | SliceType::Si => unsupported("SP/SI slices"),
     SliceType::I | SliceType::P | SliceType::B => Ok(()),
@@ -378,6 +390,10 @@ fn ensure_slice_references(kind: SliceType, references: &[Vec<RefPic>; 2]) -> Re
     SliceType::I | SliceType::Si => {}
   }
 
+  finish_kind(kind, second)
+}
+
+fn finish_kind(kind: SliceType, second: &[RefPic]) -> Result<()> {
   match kind {
     SliceType::B => {
       ensure(!second.is_empty(), || "empty RefPicList1 in B slice")?;
@@ -404,10 +420,31 @@ fn count_slice(
     SliceType::B => stats.slices_b = stats.slices_b.wrapping_add(1),
   }
 
-  let weighted = (matches!(pps.weighted_pred, PredictionWeighting::Weighted)
-    && matches!(header.slice_type, SliceType::P | SliceType::Sp))
-    || (pps.weighted_bipred_idc != 0 && header.slice_type == SliceType::B);
-  let temporal = header.slice_type == SliceType::B && !header.direct_spatial_mv_pred;
+  count_weighted(stats, header, pps)
+}
+
+fn count_weighted(
+  stats: &mut DecodeStats,
+  header: &SliceHeader,
+  pps: &Pps,
+) -> core::result::Result<(), Never> {
+  let weighted = matches!(
+    (
+      header.slice_type,
+      pps.weighted_pred,
+      pps.weighted_bipred_idc
+    ),
+    (
+      SliceType::P | SliceType::Sp,
+      PredictionWeighting::Weighted,
+      _
+    ) | (SliceType::B, _, 1..)
+  );
+  let temporal = matches!(
+    (header.slice_type, header.direct_spatial_mv_pred),
+    (SliceType::B, false)
+  );
+
   let Ok(operations) = fixed_index(header.mmcos.len());
   let Ok(long_term) = fixed_index(
     header
@@ -534,6 +571,10 @@ impl Decoder {
 
   pub fn configure_avcc(&mut self, avcc: &[u8]) -> Result<()> {
     ensure(avcc.len() >= 7, || "avcC too short")?;
+    self.configure_avcc_prefix(avcc)
+  }
+
+  fn configure_avcc_prefix(&mut self, avcc: &[u8]) -> Result<()> {
     let prefix = match avcc.first_chunk::<6>() {
       Some(prefix) => prefix,
       None => return invalid("avcC too short"),
@@ -547,6 +588,10 @@ impl Decoder {
       Some(bytes) => bytes,
       None => return invalid("avcC truncated"),
     };
+    self.configure_avcc_with_remainder(sps_count, remainder)
+  }
+
+  fn configure_avcc_with_remainder(&mut self, sps_count: u8, remainder: &[u8]) -> Result<()> {
     let after_sps = self.read_avcc_sets(remainder, sps_count & 0x1f)?;
     let (pps_count, after_count) = match after_sps.split_first() {
       Some((&count, bytes)) => (count, bytes),
@@ -787,6 +832,15 @@ impl Decoder {
 
     let Ok(()) = self.submit_pending();
 
+    self.start_slice_picture_header(header, sps, pts)
+  }
+
+  fn start_slice_picture_header(
+    &mut self,
+    header: &SliceHeader,
+    sps: &HeaderSnapshot<Sps>,
+    pts: i64,
+  ) -> Result<()> {
     match (header.first_mb_in_slice, self.active_sps.as_ref()) {
       (1.., None) => return invalid("stream does not start with the first slice of a picture"),
       (0, _) | (1.., Some(_)) => {}
@@ -797,14 +851,8 @@ impl Decoder {
 
   fn handle_slice(&mut self, bytes: &[u8], nal: NalHeader, pts: i64) -> Result<()> {
     let Ok(rbsp) = unescape_rbsp(bytes);
-    let (header, _, _) = SliceHeader::parse(&rbsp, nal, |id| {
-      let (pps, sps) = self.parameter_sets(id)?;
-      Ok((&**pps, &**sps))
-    })?;
-    let (pps_ref, sps_ref) = self.parameter_sets(header.pps_id)?;
-    let (pps, sps) = (pps_ref.clone(), sps_ref.clone());
-    sps.check_supported()?;
-    ensure_supported_slice(&header, &pps)?;
+    let header = self.handle_header(nal, &rbsp)?;
+    let (pps, sps) = self.handle_pps(&header)?;
 
     match header.redundant_pic_cnt {
       0 => {}
@@ -814,6 +862,35 @@ impl Decoder {
     }
 
     self.start_slice_picture(&header, &sps, pts)?;
+    self.handle_sps(rbsp, header, pps, sps)
+  }
+
+  fn handle_header(&mut self, nal: NalHeader, rbsp: &[u8]) -> Result<SliceHeader> {
+    let (header, _, _) = SliceHeader::parse(rbsp, nal, |id| {
+      let (pps, sps) = self.parameter_sets(id)?;
+      Ok((&**pps, &**sps))
+    })?;
+    Ok(header)
+  }
+
+  fn handle_pps(
+    &mut self,
+    header: &SliceHeader,
+  ) -> Result<(HeaderSnapshot<Pps>, HeaderSnapshot<Sps>)> {
+    let (pps_ref, sps_ref) = self.parameter_sets(header.pps_id)?;
+    let (pps, sps) = (pps_ref.clone(), sps_ref.clone());
+    sps.check_supported()?;
+    ensure_supported_slice(header, &pps)?;
+    Ok((pps, sps))
+  }
+
+  fn handle_sps(
+    &mut self,
+    rbsp: Vec<u8>,
+    header: SliceHeader,
+    pps: HeaderSnapshot<Pps>,
+    sps: HeaderSnapshot<Sps>,
+  ) -> Result<()> {
     let Ok(level_scale) = self.level_scale(&pps);
 
     let pending = match self.pending.as_mut() {
@@ -843,21 +920,13 @@ impl Decoder {
   fn configure_dpb(&mut self, sps: &HeaderSnapshot<Sps>) -> core::result::Result<(), Never> {
     let Ok(width) = sps.width();
     let Ok(height) = sps.height();
-    let Ok(max_frames) =
-      ::console_core_number_conversion::fixed_index(match sps.max_dpb_frames() {
-        ::core::result::Result::Ok(max_frames) => max_frames,
-      });
+    let Ok(capacity) = sps.dpb_capacity();
     let layout = match &self.active_sps {
       Some(previous) => {
         let Ok(last_width) = previous.width();
         let Ok(last_height) = previous.height();
-        let Ok(last_frames) =
-          ::console_core_number_conversion::fixed_index(match previous.max_dpb_frames() {
-            ::core::result::Result::Ok(last_frames) => last_frames,
-          });
-        let Ok(capacity) = index(max_frames);
-        let Ok(previous_capacity) = index(last_frames);
-        Equality::from((width, height, capacity) == (last_width, last_height, previous_capacity))
+        let Ok(last_capacity) = previous.dpb_capacity();
+        Equality::from((width, height, capacity) == (last_width, last_height, last_capacity))
       }
       None => Equality::Equal,
     };
@@ -873,19 +942,7 @@ impl Decoder {
     }
 
     self.active_sps = Some(sps.clone());
-    let Ok(capacity) =
-      wrapped::<_, u32>(match ::console_core_number_conversion::index(max_frames) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      });
-    let Ok(reorder_count) =
-      ::console_core_number_conversion::fixed_index(match sps.max_num_reorder_frames() {
-        ::core::result::Result::Ok(reorder_count) => reorder_count,
-      });
-    let Ok(reorder_limit) = wrapped::<_, u32>(
-      match ::console_core_number_conversion::index(reorder_count) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    );
+    let Ok(reorder_limit) = sps.reorder_depth();
     self.dpb.capacity = capacity;
     self.dpb.max_reorder = reorder_limit.min(capacity);
     Ok(())
@@ -982,7 +1039,7 @@ impl Decoder {
       });
     let last_matching = last.as_deref().reject(|frame| {
       let Ok(height) = frame.mb_h();
-      frame.mb_w != blocks.width || height != blocks.height
+      (&frame.mb_w, &height) != (&blocks.width, &blocks.height)
     });
     let dimensions = Size {
       width: blocks.width.wrapping_mul(16),
@@ -1022,6 +1079,14 @@ impl Decoder {
       };
     }
 
+    self.fill_gap_with_modulus(header, modulus)
+  }
+
+  fn fill_gap_with_modulus(
+    &mut self,
+    header: &SliceHeader,
+    modulus: u32,
+  ) -> core::result::Result<(), Never> {
     let previous = header.frame_num.wrapping_add(modulus).wrapping_sub(1);
 
     match previous.checked_rem(modulus) {
@@ -1055,15 +1120,7 @@ impl Decoder {
       let Ok(()) = self.dispatch(queued, slices, draft);
       let Ok(()) = self.poc_state.update(&first, &poc);
 
-      match first.nal_ref_idc {
-        0 => {}
-        _ => {
-          self.prev_ref_frame_num = match first.reference_reset() {
-            ReferenceReset::Reset => 0,
-            ReferenceReset::Retain => first.frame_num,
-          };
-        }
-      }
+      let Ok(()) = self.submit_pending_nal_ref_idc(&first);
 
       let Ok(base_meta) = output_meta(&sps, pts, refresh);
       let meta = OutputMeta {
@@ -1088,6 +1145,23 @@ impl Decoder {
       );
       let Ok(()) = self.emit(outs);
     };
+
+    Ok(())
+  }
+
+  fn submit_pending_nal_ref_idc(
+    &mut self,
+    first: &SliceHeader,
+  ) -> core::result::Result<(), Never> {
+    match first.nal_ref_idc {
+      0 => {}
+      _ => {
+        self.prev_ref_frame_num = match first.reference_reset() {
+          ReferenceReset::Reset => 0,
+          ReferenceReset::Retain => first.frame_num,
+        };
+      }
+    }
 
     Ok(())
   }
@@ -1248,11 +1322,10 @@ fn count_picture(
       MbKind::None => continue,
     };
     *counter = counter.wrapping_add(1);
-    let inter_8x8 = block.transform_size == TransformSize::EightByEight
-      && matches!(
-        MacroblockPrediction::from(block.kind),
-        MacroblockPrediction::Inter
-      );
+    let inter_8x8 = matches!(
+      (block.transform_size, MacroblockPrediction::from(block.kind)),
+      (TransformSize::EightByEight, MacroblockPrediction::Inter)
+    );
     stats.mb_inter_8x8_transform = stats
       .mb_inter_8x8_transform
       .wrapping_add(u64::from(inter_8x8));
@@ -1296,6 +1369,14 @@ fn run_job(
     let Ok(()) = count_picture(stats, &completed.mbs, quality);
   });
 
+  run_completed(shared, completed, error)
+}
+
+fn run_completed(
+  shared: &Shared,
+  completed: PicState,
+  error: Option<Error>,
+) -> core::result::Result<(), Never> {
   match error {
     Some(error_2) => {
       let Ok(()) = shared.remember_error(error_2);

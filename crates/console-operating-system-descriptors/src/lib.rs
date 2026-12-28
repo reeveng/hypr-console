@@ -9,6 +9,7 @@
 #![cfg(unix)]
 #![forbid(unsafe_code)]
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use rustix::event::{PollFd, PollFlags, Timespec};
 use std::io;
@@ -184,25 +185,11 @@ pub fn notification_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
   pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK).map_err(io::Error::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The native byte count indexes the supplied byte slice at the I/O boundary."
-  )
-)]
-pub fn read_available(source: impl AsFd, buffer: &mut [u8]) -> io::Result<usize> {
+pub fn read_available(source: impl AsFd, buffer: &mut [u8]) -> io::Result<NativeSize> {
   rustix::io::read(source, buffer).map_err(io::Error::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The native byte count indexes the supplied byte slice at the I/O boundary."
-  )
-)]
-pub fn write_available(source: impl AsFd, bytes: &[u8]) -> io::Result<usize> {
+pub fn write_available(source: impl AsFd, bytes: &[u8]) -> io::Result<NativeSize> {
   rustix::io::write(source, bytes).map_err(io::Error::from)
 }
 

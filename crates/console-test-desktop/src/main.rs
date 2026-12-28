@@ -47,8 +47,8 @@
 //! short panel check could finish first and the daemon would arrive during
 //! teardown. Panel descriptions run alone without the desktop services.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 mod panel_cycles;
 
 use console_core_atomic_writes::LocalFiles;
@@ -494,8 +494,6 @@ fn panel_cycles_exit() -> Result<Option<ExitCode>, Never> {
   }
 }
 
-
-
 fn shot_file(asked: &Arguments) -> Result<DesktopCompletion, Unnested> {
   match asked.file.clone() {
     Some(file) => run(asked, Some(file), Action::Running),
@@ -723,11 +721,9 @@ fn apply_environment(
 }
 
 fn checked(asking: &mut std::process::Command) -> Result<DesktopCompletion, Unnested> {
-  let done = console_program_lifetime::Effect::run(
-    console_program_lifetime::capture_output(),
-    asking,
-  )
-  .map_err(Unnested::Machine)?;
+  let done =
+    console_program_lifetime::Effect::run(console_program_lifetime::capture_output(), asking)
+      .map_err(Unnested::Machine)?;
   let Ok(said) = process_text(&done.stdout, "Hyprland stdout");
   let Ok(complained) = process_text(&done.stderr, "Hyprland stderr");
   println!(
@@ -850,7 +846,10 @@ fn run(
   probe: Action,
 ) -> Result<DesktopCompletion, Unnested> {
   let Ok(showing) = shown_screen(asked.screen, &shot, probe);
-  let ended = Ended::from(shot.is_none() && asked.seconds.is_none() && probe == Action::Running);
+  let ended = Ended::from(matches!(
+    (&shot, &asked.seconds, probe),
+    (None, None, Action::Running)
+  ));
   let Ok(wallpaper) = wallpaper_for(ended, probe);
   let Ok(services) = services_for(probe);
   let nested = stage_desktop(Verbosity::Quietly, showing, wallpaper, services)?;
@@ -1116,13 +1115,7 @@ fn saved_shot(
   held: HeldRun,
   file: &std::path::Path,
 ) -> Result<HeldRun, Unnested> {
-  match screenshot(
-    session.asked,
-    inside,
-    file,
-    &held.monitors,
-    &session.go,
-  ) {
+  match screenshot(session.asked, inside, file, &held.monitors, &session.go) {
     Ok(()) => Ok(held),
     Err(cause) => {
       let Ok(()) = LiveClock::run(inside.stop_the_wallpaper(held.daemon, &mut LocalPrograms));
@@ -1726,9 +1719,7 @@ fn report_exit(command: &str, ended: ExitStatus, said: String) -> Result<(), Nev
 }
 
 fn stderr_excerpt(voice: ChildStderr) -> Result<String, Never> {
-
-  let nonblocking =
-    console_operating_system_descriptors::nonblocking(&voice);
+  let nonblocking = console_operating_system_descriptors::nonblocking(&voice);
 
   match nonblocking {
     Ok(()) => read_excerpt(&voice),
@@ -1737,7 +1728,6 @@ fn stderr_excerpt(voice: ChildStderr) -> Result<String, Never> {
 }
 
 fn read_excerpt(voice: &ChildStderr) -> Result<String, Never> {
-
   let mut excerpt = [0u8; 65_536];
 
   match console_operating_system_descriptors::read_available(voice, &mut excerpt) {
@@ -1745,7 +1735,14 @@ fn read_excerpt(voice: &ChildStderr) -> Result<String, Never> {
       Some(bytes) => process_text(bytes, "child stderr"),
       None => Ok(String::from("invalid stderr length")),
     },
-    Err(fault) if matches!(fault.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => Ok(String::new()),
+    Err(fault)
+      if matches!(
+        fault.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+      ) =>
+    {
+      Ok(String::new())
+    }
     Err(cause) => Ok(format!("could not read stderr: {cause}")),
   }
 }

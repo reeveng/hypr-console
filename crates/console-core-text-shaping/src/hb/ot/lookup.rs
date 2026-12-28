@@ -247,11 +247,10 @@ fn is_extension_lookup_type(
   lookup_kind: LookupKind,
   lookup_type: u8,
 ) -> Result<ExtensionLookupTypeClass, console_core_never::Never> {
-  let is_subst = matches!(lookup_kind, LookupKind::Substitution);
-
-  Ok(ExtensionLookupTypeClass::from(
-    (is_subst && lookup_type == 7) || (!is_subst && lookup_type == 9),
-  ))
+  Ok(ExtensionLookupTypeClass::from(matches!(
+    (lookup_kind, lookup_type),
+    (LookupKind::Substitution, 7) | (LookupKind::Positioning, 9)
+  )))
 }
 
 #[must_use]
@@ -288,12 +287,9 @@ fn is_reversed(
           None => return Ok(None),
         }
       };
-      let ext = match match ExtensionSubstFormat1::<()>::read(data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      let ext = match ExtensionSubstFormat1::<()>::read(data) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       };
 
       {
@@ -349,12 +345,9 @@ impl LookupInfo {
         None => return Ok(None),
       }
     };
-    let lookup: Lookup<()> = match match Lookup::read(lookup_data) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let lookup: Lookup<()> = match Lookup::read(lookup_data) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let Ok(lookup_type) = lookup.lookup_type();
     let Ok(lookup_flag) = lookup.lookup_flag();
@@ -503,12 +496,9 @@ impl LookupInfo {
         PossibleMember::Possible => {}
       }
 
-      let is_cached = use_hot_subtable_cache
-        && (self.subtable_cache_user_idx
-          == Some({
-            let Ok(converted) = console_core_number_conversion::fixed_index(subtable_idx);
-            converted
-          }));
+      let Ok(index) = console_core_number_conversion::fixed_index(subtable_idx);
+      let is_cached =
+        (use_hot_subtable_cache, self.subtable_cache_user_idx) == (true, Some(index));
 
       match crate::explicit_answers::Presence::from(
         ({
@@ -575,6 +565,13 @@ impl LookupInfo {
       Err(_out_of_bounds) => return Ok(()),
     };
 
+    Self::cache_leave_with_subtable_info(ctx, subtable_info)
+  }
+
+  fn cache_leave_with_subtable_info(
+    ctx: &mut hb_ot_apply_context_t,
+    subtable_info: &SubtableInfo,
+  ) -> Result<(), console_core_never::Never> {
     match PatternMatch::from(matches!(
       subtable_info.kind,
       SubtableKind::ContextFormat2 | SubtableKind::ChainedContextFormat2
@@ -924,12 +921,9 @@ impl SubtableInfo {
       (SubtableExternalCache, u32, CoverageTable),
       [SubtableApplyFn; 2],
     ) = match (is_subst, lookup_type_2) {
-      (true, 1) => match match match SingleSubst::read(data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      (true, 1) => match match SingleSubst::read(data) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       } {
         SingleSubst::Format1(s) => (
           SubtableKind::SingleSubst1,
@@ -939,12 +933,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [single_subst1, single_subst1_cached],
@@ -957,23 +948,17 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [single_subst2, single_subst2_cached],
         ),
       },
-      (false, 1) => match match match SinglePos::read(data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      (false, 1) => match match SinglePos::read(data) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       } {
         SinglePos::Format1(s) => (
           SubtableKind::SinglePos1,
@@ -983,12 +968,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [single_pos1, single_pos1_cached],
@@ -1001,12 +983,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [single_pos2, single_pos2_cached],
@@ -1014,30 +993,25 @@ impl SubtableInfo {
       },
       (true, 2) => (
         SubtableKind::MultipleSubst1,
-        (match match MultipleSubstFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match MultipleSubstFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
         [multiple_subst1, multiple_subst1_cached],
       ),
-      (false, 2) => match match match PairPos::read(data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      (false, 2) => match match PairPos::read(data) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       } {
         PairPos::Format1(s) => (
           SubtableKind::PairPos1,
@@ -1047,12 +1021,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [pair_pos1, pair_pos1_cached],
@@ -1065,12 +1036,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [pair_pos2, pair_pos2_cached],
@@ -1078,19 +1046,17 @@ impl SubtableInfo {
       },
       (true, 3) => (
         SubtableKind::AlternateSubst1,
-        (match match AlternateSubstFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match AlternateSubstFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
@@ -1098,19 +1064,17 @@ impl SubtableInfo {
       ),
       (false, 3) => (
         SubtableKind::CursivePos1,
-        (match match CursivePosFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match CursivePosFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
@@ -1118,19 +1082,17 @@ impl SubtableInfo {
       ),
       (true, 4) => (
         SubtableKind::LigatureSubst1,
-        (match match LigatureSubstFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match LigatureSubstFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
@@ -1138,30 +1100,25 @@ impl SubtableInfo {
       ),
       (false, 4) => (
         SubtableKind::MarkBasePos1,
-        (match match MarkBasePosFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.mark_coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match MarkBasePosFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.mark_coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
         [mark_base_pos1, mark_base_pos1_cached],
       ),
-      (true, 5) | (false, 7) => match match match SequenceContext::read(data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      (true, 5) | (false, 7) => match match SequenceContext::read(data) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       } {
         SequenceContext::Format1(s) => (
           SubtableKind::ContextFormat1,
@@ -1171,12 +1128,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [context1, context1_cached],
@@ -1189,12 +1143,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [context2, context2_cached],
@@ -1207,17 +1158,14 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match ({
+            (match ({
               let Ok(explicit_value) = s.coverages();
               explicit_value
             })
             .get(0)
             {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [context3, context3_cached],
@@ -1225,30 +1173,25 @@ impl SubtableInfo {
       },
       (false, 5) => (
         SubtableKind::MarkLigPos1,
-        (match match MarkLigPosFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.mark_coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match MarkLigPosFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.mark_coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
         [mark_lig_pos1, mark_lig_pos1_cached],
       ),
-      (true, 6) | (false, 8) => match match match ChainedSequenceContext::read(data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      (true, 6) | (false, 8) => match match ChainedSequenceContext::read(data) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       } {
         ChainedSequenceContext::Format1(s) => (
           SubtableKind::ChainedContextFormat1,
@@ -1258,12 +1201,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [chained_context1, chained_context1_cached],
@@ -1276,12 +1216,9 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match s.coverage() {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            (match s.coverage() {
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [chained_context2, chained_context2_cached],
@@ -1294,17 +1231,14 @@ impl SubtableInfo {
               let Ok(explicit_value) = s.cache_cost();
               explicit_value
             }),
-            (match match ({
+            (match ({
               let Ok(explicit_value) = s.input_coverages();
               explicit_value
             })
             .get(0)
             {
-              Ok(value_) => Some(value_),
-              Err(_unreadable_font_data) => None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+              Ok(value_) => value_,
+              Err(_unreadable_font_data) => return Ok(None),
             }),
           ),
           [chained_context3, chained_context3_cached],
@@ -1312,19 +1246,17 @@ impl SubtableInfo {
       },
       (false, 6) => (
         SubtableKind::MarkMarkPos1,
-        (match match MarkMarkPosFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.mark1_coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match MarkMarkPosFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.mark1_coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),
@@ -1332,19 +1264,17 @@ impl SubtableInfo {
       ),
       (true, 8) => (
         SubtableKind::ReverseChainContext,
-        (match match ReverseChainSingleSubstFormat1::read(data) {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .and_then(|t| {
-          let cache = maybe_external_cache(&t);
-          let Ok(cost) = t.cache_cost();
-          let coverage = match t.coverage() {
-            Ok(value) => value,
-            Err(_invalid_coverage) => return None,
-          };
-          Some((cache, cost, coverage))
-        }) {
+        (match ReverseChainSingleSubstFormat1::read(data)
+          .map_or_else(|_unreadable_font_data| None, Some)
+          .and_then(|t| {
+            let cache = maybe_external_cache(&t);
+            let Ok(cost) = t.cache_cost();
+            let coverage = match t.coverage() {
+              Ok(value) => value,
+              Err(_invalid_coverage) => return None,
+            };
+            Some((cache, cost, coverage))
+          }) {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         }),

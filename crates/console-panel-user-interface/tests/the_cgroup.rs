@@ -22,9 +22,9 @@ use std::process::Stdio;
 use console_core_external_programs::command_for;
 use console_core_never::Never;
 use console_operating_system::Effect;
+use console_operating_system::program_lifetime::alongside;
 use console_operating_system::systemd::LocalSystemd;
 use console_operating_system::systemd::{Scopes, in_a_scope_of_its_own, scopes};
-use console_operating_system::program_lifetime::alongside;
 use console_waiting::clock::LiveClock;
 
 type Failure = Box<dyn std::error::Error>;

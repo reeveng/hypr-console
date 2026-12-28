@@ -19,8 +19,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use console_core_number_conversion::index;
-use console_operating_system_files::read_directory;
-use console_operating_system_files::transactions::open_nonblocking_read_write;
+use console_operating_system_files_local::read_directory;
+use console_operating_system_files_local::transactions::open_nonblocking_read_write;
 
 use crate::device::{INPUT, NODE};
 use crate::kernel::{self, AbsInfo, AbsoluteSetup, InputId, UinputCode};
@@ -116,6 +116,10 @@ impl VirtualDevice {
     device.codes(setup)?;
     device.axes(&setup.absolute_axes)?;
     device.plugged(setup.physical_path.as_deref())?;
+    Self::create_device(setup, device)
+  }
+
+  fn create_device(setup: &Setup, device: VirtualDevice) -> Result<VirtualDevice, Unmade> {
     device.set_name(setup)?;
     check_step(Step::Creating, kernel::create(device.file.as_fd()))?;
 
@@ -270,7 +274,11 @@ impl VirtualDevice {
       }
     };
     let directory = Path::new(VIRTUAL).join(named);
-    let entries = read_directory(&directory)?;
+    Self::list_nodes_with_directory(&directory)
+  }
+
+  fn list_nodes_with_directory(directory: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = read_directory(directory)?;
     let mut nodes = Vec::new();
 
     for entry in entries.flatten() {

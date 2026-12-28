@@ -90,10 +90,7 @@ pub fn adts_frame([a, b, c, d, e, f, g]: [u8; 7]) -> Result<Option<AdtsFrame>> {
   let bytes = u32::from(d & 3).wrapping_shl(11)
     | u32::from(e).wrapping_shl(3)
     | u32::from(f.wrapping_shr(5));
-  let header_size = match b & 1 {
-    0 => 9,
-    _unprotected => 7,
-  };
+  let Ok(header_size) = adts_frame_header_size(b);
 
   Ok(match bytes.cmp(&header_size) {
     Ordering::Equal | Ordering::Greater => Some(AdtsFrame {
@@ -106,9 +103,30 @@ pub fn adts_frame([a, b, c, d, e, f, g]: [u8; 7]) -> Result<Option<AdtsFrame>> {
   })
 }
 
+fn adts_frame_header_size(b: u8) -> core::result::Result<u32, console_core_never::Never> {
+  Ok(match b & 1 {
+    0 => 9,
+    _unprotected => 7,
+  })
+}
+
 impl AdtsHeader {
   fn sync<B: ReadBytes>(reader: &mut B) -> Result<()> {
-    let synchronized = iterate((reader, 0u16), |(source, window)| {
+    let Ok(synchronized) = Self::sync_synchronized(reader);
+
+    match synchronized {
+      Ok(result) => result,
+      Err(Endless) => invalid(),
+    }
+  }
+
+  fn sync_synchronized<B: ReadBytes>(
+    reader: &mut B,
+  ) -> core::result::Result<
+    core::result::Result<core::result::Result<(), Error>, Endless>,
+    console_core_never::Never,
+  > {
+    Ok(iterate((reader, 0u16), |(source, window)| {
       let byte = match source.read_u8() {
         Ok(byte) => byte,
         Err(fault) => return Ok(Step::Halt(Err(Error::IoError(fault)))),
@@ -119,12 +137,7 @@ impl AdtsHeader {
         0xfff1 => Step::Halt(Ok(())),
         _other => Step::Again((source, next)),
       })
-    });
-
-    match synchronized {
-      Ok(result) => result,
-      Err(Endless) => invalid(),
-    }
+    }))
   }
 
   fn read<B: ReadBytes>(reader: &mut B) -> Result<Self> {
@@ -138,6 +151,10 @@ impl AdtsHeader {
     let frame = adts_frame([0xff, 0xf1, c, d, e, f, g])?;
     let frame_2 = frame.ok_or(Error::DecodeError("adts: invalid frame header"))?;
     let channel_config = u32::from(c & 1).wrapping_shl(2) | u32::from(d.wrapping_shr(6));
+    Self::read_channel_config(&frame_2, channel_config)
+  }
+
+  fn read_channel_config(frame_2: &AdtsFrame, channel_config: u32) -> Result<Self> {
     let channels = match channel_config {
       0 => None,
       config => {
@@ -166,21 +183,7 @@ fn rewind(source: &mut MediaSourceStream) -> Sure<()> {
 
 impl FormatReader for AdtsReader {
   fn try_new(mut source: MediaSourceStream, _options: &FormatOptions) -> Result<Self> {
-    let header = AdtsHeader::read(&mut source)?;
-    let Ok(mut params) = CodecParameters::new();
-
-    let time_base = TimeBase::new(1, header.sample_rate)?;
-
-    let Ok(_configured) = params.for_codec(CODEC_TYPE_AAC);
-    let Ok(_configured) = params.with_sample_rate(header.sample_rate);
-    let Ok(_configured) = params.with_time_base(time_base);
-
-    match header.channels {
-      Some(channels) => {
-        let Ok(_configured_with_channels) = params.with_channels(channels);
-      }
-      None => {}
-    }
+    let mut params = Self::try_params(&mut source)?;
 
     let Ok(()) = rewind(&mut source);
     let first_frame_pos = source.pos();
@@ -210,7 +213,9 @@ impl FormatReader for AdtsReader {
     let ts = self.next_packet_ts;
     let length = u64::from(header.frame_len);
 
-    self.next_packet_ts = self.next_packet_ts.within_limits_add(SAMPLES_PER_AAC_PACKET);
+    self.next_packet_ts = self
+      .next_packet_ts
+      .within_limits_add(SAMPLES_PER_AAC_PACKET);
 
     let body = self.reader.read_boxed_slice_exact(length)?;
 
@@ -257,6 +262,38 @@ impl FormatReader for AdtsReader {
       }
     };
 
+    self.seek_with_required_ts(required_ts)
+  }
+
+  fn into_inner(
+    self: Box<Self>,
+  ) -> std::result::Result<MediaSourceStream, console_core_never::Never> {
+    Ok(self.reader)
+  }
+}
+
+impl AdtsReader {
+  fn try_params(source: &mut MediaSourceStream) -> Result<CodecParameters> {
+    let header = AdtsHeader::read(source)?;
+    let Ok(mut params) = CodecParameters::new();
+
+    let time_base = TimeBase::new(1, header.sample_rate)?;
+
+    let Ok(_configured) = params.for_codec(CODEC_TYPE_AAC);
+    let Ok(_configured) = params.with_sample_rate(header.sample_rate);
+    let Ok(_configured) = params.with_time_base(time_base);
+
+    match header.channels {
+      Some(channels) => {
+        let Ok(_configured_with_channels) = params.with_channels(channels);
+      }
+      None => {}
+    }
+
+    Ok(params)
+  }
+
+  fn seek_with_required_ts(&mut self, required_ts: u64) -> Result<SeekedTo> {
     match required_ts.cmp(&self.next_packet_ts) {
       Ordering::Less => self.rewind_to_start()?,
       Ordering::Equal | Ordering::Greater => {}
@@ -269,12 +306,6 @@ impl FormatReader for AdtsReader {
       required_ts,
       actual_ts: self.next_packet_ts,
     })
-  }
-
-  fn into_inner(
-    self: Box<Self>,
-  ) -> std::result::Result<MediaSourceStream, console_core_never::Never> {
-    Ok(self.reader)
   }
 }
 
@@ -305,7 +336,9 @@ impl AdtsReader {
     for _ in 0..=remaining {
       let header = AdtsHeader::read(&mut self.reader)?;
 
-      let next_ts = self.next_packet_ts.within_limits_add(SAMPLES_PER_AAC_PACKET);
+      let next_ts = self
+        .next_packet_ts
+        .within_limits_add(SAMPLES_PER_AAC_PACKET);
 
       match next_ts.cmp(&required_ts) {
         Ordering::Greater => {
@@ -317,7 +350,9 @@ impl AdtsReader {
       }
 
       self.reader.ignore_bytes(u64::from(header.frame_len))?;
-      self.next_packet_ts = self.next_packet_ts.within_limits_add(SAMPLES_PER_AAC_PACKET);
+      self.next_packet_ts = self
+        .next_packet_ts
+        .within_limits_add(SAMPLES_PER_AAC_PACKET);
     }
 
     invalid()
@@ -351,6 +386,10 @@ fn approximate_frame_count(source: &mut MediaSourceStream) -> Result<Option<u64>
     )?,
   };
 
+  finish_sampled(total_len, &sampled)
+}
+
+fn finish_sampled(total_len: u64, sampled: &Sampled) -> Result<Option<u64>> {
   match sampled.bytes.checked_div(sampled.frames) {
     None => Ok(None),
     Some(average) => Ok(
@@ -422,6 +461,14 @@ fn sample_file(source: &mut MediaSourceStream, extent: Extent) -> Result<Sampled
     }
   }
 
+  sample_file_with_sampled(source, original_pos, sampled)
+}
+
+fn sample_file_with_sampled(
+  source: &mut MediaSourceStream,
+  original_pos: u64,
+  sampled: Sampled,
+) -> Result<Sampled> {
   source.seek(SeekFrom::Start(original_pos))?;
 
   Ok(sampled)

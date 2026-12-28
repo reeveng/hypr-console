@@ -1,7 +1,7 @@
 //! Per-picture overrides for the automatic wallpaper rotation.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -270,8 +270,8 @@ fn path(name: &str, places: &mut impl Locations) -> io::Result<PathBuf> {
 const MAX_RULE_BYTES: u32 = 16 * 1024;
 
 fn parse(at: &Path, files: &mut impl Reader) -> io::Result<Rule> {
-  let bytes =
-    console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.within_limits_add(1)).run(files)?;
+  let bytes = console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.within_limits_add(1))
+    .run(files)?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
   match length.cmp(&MAX_RULE_BYTES) {

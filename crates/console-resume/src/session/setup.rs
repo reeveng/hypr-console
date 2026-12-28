@@ -142,11 +142,19 @@ impl Geometry {
     };
 
     let Ok(agreement) = saved_mode.matches(actual_mode);
-    let same = agreement == ModeMatch::Same
-      && self.position == actual.position
-      && self.scale == actual.scale
-      && self.transform == actual.transform
-      && self.mirror == actual.mirror;
+    let same = (
+      &agreement,
+      &self.position,
+      &self.scale,
+      &self.transform,
+      &self.mirror,
+    ) == (
+      &ModeMatch::Same,
+      &actual.position,
+      &actual.scale,
+      &actual.transform,
+      &actual.mirror,
+    );
     Ok(Agreement::from(same))
   }
 }
@@ -285,7 +293,11 @@ impl Live {
         let serial = output.serial.trim();
         let unique = !serial.is_empty()
           && serial != "0"
-          && outputs.iter().reject(|item| !same_panel(item)).nth(1).is_none();
+          && outputs
+            .iter()
+            .reject(|item| !same_panel(item))
+            .nth(1)
+            .is_none();
         Display {
           make: super::SavedText(output.make.clone()),
           model: super::SavedText(output.model.clone()),
@@ -1040,9 +1052,13 @@ impl Geometry {
       .into_iter()
       .all(|value| value.is_finite() && value > 0.0);
 
-    Ok(ModeValidity::from(
-      dimensions && rates && (0..=7).contains(&self.transform),
-    ))
+    Ok(match ModeValidity::from(dimensions) {
+      ModeValidity::Valid => match ModeValidity::from(rates) {
+        ModeValidity::Valid => ModeValidity::from((0..=7).contains(&self.transform)),
+        ModeValidity::Invalid => ModeValidity::Invalid,
+      },
+      ModeValidity::Invalid => ModeValidity::Invalid,
+    })
   }
 
   fn rule<'a>(&self, live: &'a Live, output: &'a Output) -> Result<OutputRule<'a>, Unresumed> {
@@ -1076,9 +1092,10 @@ impl Geometry {
       scale: self.scale.0,
       transform: self.transform,
       mirror,
-      touch: TouchUpdate::from(
-        output.connector.starts_with("eDP-") && output.transform != self.transform,
-      ),
+      touch: match TouchUpdate::from(output.connector.starts_with("eDP-")) {
+        TouchUpdate::Rotate => TouchUpdate::from(output.transform != self.transform),
+        TouchUpdate::Preserve => TouchUpdate::Preserve,
+      },
     })
   }
 }

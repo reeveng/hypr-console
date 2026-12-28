@@ -1071,7 +1071,7 @@ pub(crate) fn inv_txfm_add_16x16_8bpc_neon(
 ) {
   match {
     ::core::primitive::bool::then_some(
-      matches!(row_tx, TxType16::Dct) && matches!(col_tx, TxType16::Dct) && eob == 0,
+      matches!((row_tx, col_tx, eob), (TxType16::Dct, TxType16::Dct, 0)),
       (),
     )
   } {
@@ -1275,7 +1275,7 @@ pub(crate) fn inv_txfm_add_16x16_16bpc_neon(
 ) {
   match {
     ::core::primitive::bool::then_some(
-      matches!(row_tx, TxType16::Dct) && matches!(col_tx, TxType16::Dct) && eob == 0,
+      matches!((row_tx, col_tx, eob), (TxType16::Dct, TxType16::Dct, 0)),
       (),
     )
   } {
@@ -1725,10 +1725,9 @@ def_16x16_16bpc!(
 #[cfg(test)]
 #[cfg(target_arch = "aarch64")]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use crate::include::common::intops::iclip;
-  use archmage::SimdToken;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   const MAX_DIFF: i32 = 40;
 
@@ -2352,9 +2351,8 @@ mod tests {
   }
 
   #[test]
-  fn test_dct_dct_16x16_neon_vs_scalar() {
-    let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-    let token = archmage::Arm64::summon().expect("NEON must be available");
+  fn test_dct_dct_16x16_neon_vs_scalar() -> Result<(), &'static str> {
+    let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
 
     for pattern in 0..3 {
       let mut coeff_neon = [0i16; 256];
@@ -2433,12 +2431,12 @@ mod tests {
         "DCT_DCT 16x16 pattern {pattern}: max diff = {max_diff_seen} (expected <= {MAX_DIFF})"
       );
     }
+    Ok(())
   }
 
   #[test]
-  fn test_identity_identity_16x16_neon_vs_scalar() {
-    let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-    let token = archmage::Arm64::summon().expect("NEON must be available");
+  fn test_identity_identity_16x16_neon_vs_scalar() -> Result<(), &'static str> {
+    let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
 
     for pattern in 0..3 {
       let mut coeff_neon = [0i16; 256];
@@ -2517,12 +2515,12 @@ mod tests {
         "IDENTITY_IDENTITY 16x16 pattern {pattern}: max diff = {max_diff_seen} (expected <= {MAX_DIFF})"
       );
     }
+    Ok(())
   }
 
   #[test]
-  fn test_dc_only_16x16() {
-    let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-    let token = archmage::Arm64::summon().expect("NEON must be available");
+  fn test_dc_only_16x16() -> Result<(), &'static str> {
+    let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
 
     let mut coeff = [0i16; 256];
     *{
@@ -2552,5 +2550,6 @@ mod tests {
     for i in 1..256 {
       assert_eq!(dst[i], first, "DC output not uniform at pixel {i}");
     }
+    Ok(())
   }
 }

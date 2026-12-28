@@ -10,8 +10,8 @@
 //! a quotient of the one above it and every child's first value a sum inside
 //! its parent, so those never reach the edge they saturate at.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::{collections::VecDeque, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use core::cmp::Ordering;
 use core::error::Error;
 use core::fmt;
@@ -99,6 +99,15 @@ impl IntSet<u32> {
       Ordering::Greater => return Err(DecodingError),
     }
 
+    Self::from_height(data, bounds, factor, height)
+  }
+
+  fn from_height(
+    data: &[u8],
+    bounds: DecodingBounds,
+    factor: BranchFactor,
+    height: u8,
+  ) -> Result<(IntSet<u32>, &[u8]), DecodingError> {
     let (bits, remaining) = match factor {
       BranchFactor::Two => decode_nodes::<2>(data, height, bounds),
       BranchFactor::Four => decode_nodes::<4>(data, height, bounds),
@@ -125,21 +134,35 @@ impl IntSet<u32> {
 
       match height.cmp(&limit) {
         Ordering::Less | Ordering::Equal => {
-          let candidate = ranges.encode(factor)?;
-          let length_order = match &best {
-            Some(previous) => candidate.len().cmp(&previous.len()),
-            None => Ordering::Less,
-          };
-
-          match length_order {
-            Ordering::Less => best = Some(candidate),
-            Ordering::Equal | Ordering::Greater => {}
-          }
+          Self::to_sparse_bit_set_for_factor(&ranges, &mut best, factor)?;
         }
         Ordering::Greater => {}
       }
     }
 
+    Self::to_sparse_bit_set_with_best(best)
+  }
+
+  fn to_sparse_bit_set_for_factor(
+    ranges: &EncodingRanges,
+    best: &mut Option<Vec<u8>>,
+    factor: BranchFactor,
+  ) -> Result<(), EncodingError> {
+    let candidate = ranges.encode(factor)?;
+    let length_order = match best {
+      Some(previous) => candidate.len().cmp(&previous.len()),
+      None => Ordering::Less,
+    };
+
+    match length_order {
+      Ordering::Less => *best = Some(candidate),
+      Ordering::Equal | Ordering::Greater => {}
+    }
+
+    Ok(())
+  }
+
+  fn to_sparse_bit_set_with_best(best: Option<Vec<u8>>) -> Result<Vec<u8>, EncodingError> {
     match best {
       Some(bytes) => Ok(bytes),
       None => Err(EncodingError::HeightTooLarge(32)),
@@ -251,7 +274,9 @@ impl EncodingRanges {
   }
 
   fn coverage(&self, node: Extent) -> Result<Coverage, Never> {
-    let last = node.first.within_limits_add(node.width.within_limits_subtract(1));
+    let last = node
+      .first
+      .within_limits_add(node.width.within_limits_subtract(1));
 
     Ok(
       match self.members.get(
@@ -286,10 +311,7 @@ impl EncodingRanges {
     };
     let Ok(branches) = factor.value();
     let Ok(root) = Extent::root(branches, height);
-    let root_3 = match root {
-      Some(root_2) => root_2,
-      None => return Err(EncodingError::HeightTooLarge(height)),
-    };
+    let root_3 = Self::encode_root(height, root)?;
     let mut current = alloc::vec![root_3];
 
     for depth in 1..=height {
@@ -305,6 +327,13 @@ impl EncodingRanges {
     let Ok(bytes) = writer.output.into_bytes();
 
     Ok(bytes)
+  }
+
+  fn encode_root(height: u8, root: Option<Extent>) -> Result<Extent, EncodingError> {
+    Ok(match root {
+      Some(root_2) => root_2,
+      None => return Err(EncodingError::HeightTooLarge(height)),
+    })
   }
 }
 
@@ -459,7 +488,8 @@ where
   }
 
   let Ok(bytes) = fitted::<_, u64>(data.len());
-  let node_budget = bytes.within_limits_subtract(1).within_limits_multiply(8) / NonZeroU64::from(branches);
+  let node_budget =
+    bytes.within_limits_subtract(1).within_limits_multiply(8) / NonZeroU64::from(branches);
 
   'nodes: for _node in 0..node_budget {
     let extent = match reader.pending.pop_front() {
@@ -486,24 +516,26 @@ impl TreeReader {
   fn node(&mut self, extent: Extent, mask: u32) -> Result<(), Never> {
     match mask {
       0 => self.insert(extent),
-      _children => {
-        let Ok(children) = extent.children(self.branches);
+      _children => self.node_for_children(extent, mask),
+    }
+  }
 
-        for (bit, child) in children {
-          let Ok(leaf) = child.leaf();
+  fn node_for_children(&mut self, extent: Extent, mask: u32) -> Result<(), Never> {
+    let Ok(children) = extent.children(self.branches);
 
-          match (mask & bit, leaf) {
-            (0, Leaf::Value | Leaf::Subtree) => {}
-            (_set, Leaf::Value) => {
-              let Ok(()) = self.insert(child);
-            }
-            (_set, Leaf::Subtree) => self.pending.push_back(child),
-          }
+    for (bit, child) in children {
+      let Ok(leaf) = child.leaf();
+
+      match (mask & bit, leaf) {
+        (0, Leaf::Value | Leaf::Subtree) => {}
+        (_set, Leaf::Value) => {
+          let Ok(()) = self.insert(child);
         }
-
-        Ok(())
+        (_set, Leaf::Subtree) => self.pending.push_back(child),
       }
     }
+
+    Ok(())
   }
 
   fn insert(&mut self, extent: Extent) -> Result<(), Never> {
@@ -993,10 +1025,15 @@ mod test {
     check_round_trip::<8>(&s1)?;
     check_round_trip::<32>(&s1)?;
 
-    check_round_trip::<2>(&s2)?;
-    check_round_trip::<4>(&s2)?;
-    check_round_trip::<8>(&s2)?;
-    check_round_trip::<32>(&s2)?;
+    check_block_sizes(&s2)
+  }
+
+  #[cfg(test)]
+  fn check_block_sizes(s2: &IntSet<u32>) -> Result<(), crate::TestFailure> {
+    check_round_trip::<2>(s2)?;
+    check_round_trip::<4>(s2)?;
+    check_round_trip::<8>(s2)?;
+    check_round_trip::<32>(s2)?;
     Ok(())
   }
 
@@ -1045,6 +1082,13 @@ mod test {
     let s_prime_3 = IntSet::<u32>::from_sparse_bit_set(&bytes_3);
     let decoded_3 = s_prime_3.required()?;
     assert_eq!(s_3, decoded_3);
+    encode_to_sparse_bit_set_with_bf()
+  }
+
+  #[cfg(test)]
+  fn encode_to_sparse_bit_set_with_bf() -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
     let s_4: IntSet<u32> = [1, u32::MAX].iter().copied().collect();
     let bytes_4 = crate::test_support::Required::required(to_sparse_bit_set_with_bf::<8>(&s_4))?;
     let s_prime_4 = IntSet::<u32>::from_sparse_bit_set(&bytes_4);

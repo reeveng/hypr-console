@@ -14,8 +14,8 @@ use std::os::fd::{BorrowedFd, OwnedFd};
 
 pub use console_core_state_machine::portable::Effect;
 use console_core_web_engine::{FrameLayout, Page, Request, decoded_request};
-use console_operating_system_files::transactions::descriptor_metadata;
 use console_operating_system_descriptors::{memory, packets};
+use console_operating_system_files_local::transactions::descriptor_metadata;
 
 type PacketBytes = [u8; 65_536];
 

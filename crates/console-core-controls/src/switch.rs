@@ -73,6 +73,10 @@ impl Switch {
       ::core::option::Option::None => {}
     }
 
+    self.pressed_press(press, frame)
+  }
+
+  fn pressed_press(self, press: Press, frame: Rectangle<i32>) -> Result<Answer<Switch>, Never> {
     match press {
       Press::Toward(heading) => self.moved(heading),
       Press::Select | Press::Tap(_) | Press::Hover(_) => Ok(Answer::Passes),
@@ -94,7 +98,9 @@ impl Switch {
 
     let Ok(track) = pill(frame, fill);
     let inset = edges.tall.within_limits_divide(8);
-    let side = edges.tall.within_limits_subtract(inset.within_limits_multiply(2));
+    let side = edges
+      .tall
+      .within_limits_subtract(inset.within_limits_multiply(2));
     let Ok(inset_across) = whole(inset);
     let Ok(knob_wide) = whole(side);
 
@@ -140,8 +146,8 @@ fn side(frame: Rectangle<i32>, at: Point<i32>) -> Result<Switch, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   use crate::testing::{INKS, frame, panel_of};
 

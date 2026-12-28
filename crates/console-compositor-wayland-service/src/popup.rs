@@ -373,15 +373,7 @@ impl HandleRequest<xdg_popup::XdgPopup, Shell> for Desktop {
         ),
       },
       (REQ_DESTROY_SINCE.., Request::Destroy) => {
-        let Ok(children) = desktop.popup_children(&shell.surface.id());
-
-        match children {
-          PopupChildren::Present => shell.base.post_error(
-            xdg_wm_base::Error::NotTheTopmostPopup,
-            "destroy popups in reverse order",
-          ),
-          PopupChildren::Absent => {}
-        }
+        let Ok(()) = Self::request_for_destroy(desktop, shell);
       }
       (_, _) => {
         let Ok(()) = unsupported_request(wire, opcode);
@@ -398,6 +390,22 @@ impl HandleRequest<xdg_popup::XdgPopup, Shell> for Desktop {
     _: &Shell,
   ) -> Result<(), Never> {
     let Ok(()) = desktop.forget_popup(wire.id());
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_for_destroy(desktop: &mut Self, shell: &Shell) -> Result<(), Never> {
+    let Ok(children) = desktop.popup_children(&shell.surface.id());
+
+    match children {
+      PopupChildren::Present => shell.base.post_error(
+        xdg_wm_base::Error::NotTheTopmostPopup,
+        "destroy popups in reverse order",
+      ),
+      PopupChildren::Absent => {}
+    }
 
     Ok(())
   }

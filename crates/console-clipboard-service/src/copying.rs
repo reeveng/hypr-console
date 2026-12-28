@@ -52,10 +52,7 @@ impl Machine for Copying {
       (State::Ready(capture), Request::Copy(contents)) => {
         let Ok(length) = contents.length();
         let Ok(history_limit) = contents.format.limit();
-        let limit = match contents.format {
-          Format::Text => history_limit,
-          Format::Image(_) => MAX_PNG_REQUEST,
-        };
+        let Ok(limit) = Self::handle_copy(&contents, history_limit);
 
         match (length, length.cmp(&limit)) {
           (0, _) | (_, Ordering::Greater) => return Ok(State::Finished(Reply::Unavailable)),
@@ -82,6 +79,15 @@ impl Machine for Copying {
       }
       (state_2, _) => Ok(state_2),
     }
+  }
+}
+
+impl Copying {
+  fn handle_copy(contents: &Contents, history_limit: u32) -> Result<u32, Never> {
+    Ok(match contents.format {
+      Format::Text => history_limit,
+      Format::Image(_) => MAX_PNG_REQUEST,
+    })
   }
 }
 

@@ -213,16 +213,11 @@ pub fn parse_frame_header(header: u32) -> Result<FrameHeader> {
   let channel_mode = channel_mode(header)?;
   let Ok(sample_rate) = hertz(rate);
 
-  let protection = match header & 0x1_0000 {
-    0 => Protection::Crc,
-    _ => Protection::None,
-  };
+  let Ok(protection) = parse_protection(header);
 
-  let (factor, granules, duration, slot_size): (u32, u32, u64, u32) = match (layer, version) {
-    (Layer::One, _) => (12, 1, 384, 4),
-    (Layer::Two, _) => (144, 1, 1152, 1),
-    (Layer::Three, Version::Mpeg1) => (144, 2, 1152, 1),
-    (Layer::Three, Version::Mpeg2 | Version::Mpeg2p5) => (72, 1, 576, 1),
+  let (factor, granules, duration, slot_size): (u32, u32, u64, u32) = {
+    let Ok(u32u32u64u) = parse_layer(layer, version);
+    u32u32u64u
   };
 
   match (layer, channel_mode, bitrate) {
@@ -246,18 +241,7 @@ pub fn parse_frame_header(header: u32) -> Result<FrameHeader> {
     None => return decode_error("mpa: invalid sample rate"),
   };
 
-  let (channels, side_info_len) = match (version, channel_mode) {
-    (Version::Mpeg1, ChannelMode::Mono) => (1, 17),
-    (
-      Version::Mpeg1,
-      ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. },
-    ) => (2, 32),
-    (Version::Mpeg2 | Version::Mpeg2p5, ChannelMode::Mono) => (1, 9),
-    (
-      Version::Mpeg2 | Version::Mpeg2p5,
-      ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. },
-    ) => (2, 17),
-  };
+  let Ok((channels, side_info_len)) = parse_channels(version, channel_mode);
 
   Ok(FrameHeader {
     version,
@@ -275,6 +259,43 @@ pub fn parse_frame_header(header: u32) -> Result<FrameHeader> {
     intensity_bound: (header.wrapping_shr(4) & 0x3)
       .within_limits_add(1)
       .within_limits_multiply(4),
+  })
+}
+
+fn parse_layer(
+  layer: Layer,
+  version: Version,
+) -> core::result::Result<(u32, u32, u64, u32), console_core_never::Never> {
+  Ok(match (layer, version) {
+    (Layer::One, _) => (12, 1, 384, 4),
+    (Layer::Two, _) => (144, 1, 1152, 1),
+    (Layer::Three, Version::Mpeg1) => (144, 2, 1152, 1),
+    (Layer::Three, Version::Mpeg2 | Version::Mpeg2p5) => (72, 1, 576, 1),
+  })
+}
+
+fn parse_protection(header: u32) -> core::result::Result<Protection, console_core_never::Never> {
+  Ok(match header & 0x1_0000 {
+    0 => Protection::Crc,
+    _ => Protection::None,
+  })
+}
+
+fn parse_channels(
+  version: Version,
+  channel_mode: ChannelMode,
+) -> core::result::Result<(u32, u32), console_core_never::Never> {
+  Ok(match (version, channel_mode) {
+    (Version::Mpeg1, ChannelMode::Mono) => (1, 17),
+    (
+      Version::Mpeg1,
+      ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. },
+    ) => (2, 32),
+    (Version::Mpeg2 | Version::Mpeg2p5, ChannelMode::Mono) => (1, 9),
+    (
+      Version::Mpeg2 | Version::Mpeg2p5,
+      ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. },
+    ) => (2, 17),
   })
 }
 

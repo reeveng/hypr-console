@@ -24,8 +24,8 @@
 //! }
 //! ```
 
-use console_core_iteration::reject::*;
 use console_core_font_reading::array::FontSlice;
+use console_core_iteration::reject::*;
 
 use console_core_font_reading::{
   FontRef, TableProvider,
@@ -132,19 +132,21 @@ fn english_step<'a>(
   index: u64,
   string: LocalizedString<'a>,
 ) -> core::result::Result<EnglishStep<'a>, console_core_never::Never> {
-  Ok(match (
-    index,
-    ({
-      let Ok(explicit_value) = string.language();
-      explicit_value
-    }),
-  ) {
-    (_, Some("en-US")) => EnglishStep::Found(string),
-    (_, Some("en")) => EnglishStep::Rank(2, string),
-    (_, None) => EnglishStep::Rank(1, string),
-    (0, _) => EnglishStep::Rank(0, string),
-    _ => EnglishStep::Skip,
-  })
+  Ok(
+    match (
+      index,
+      ({
+        let Ok(explicit_value) = string.language();
+        explicit_value
+      }),
+    ) {
+      (_, Some("en-US")) => EnglishStep::Found(string),
+      (_, Some("en")) => EnglishStep::Rank(2, string),
+      (_, None) => EnglishStep::Rank(1, string),
+      (0, _) => EnglishStep::Rank(0, string),
+      _ => EnglishStep::Skip,
+    },
+  )
 }
 
 fn consider_english<'a>(
@@ -327,9 +329,12 @@ fn language_char_rejected(
   ch: char,
   len: u64,
 ) -> core::result::Result<crate::explicit_answers::Alternatives, console_core_never::Never> {
-  Ok(crate::explicit_answers::Alternatives::from(
-    !ch.is_ascii() || len == u64::from(MAX_INLINE_LANGUAGE_LEN),
-  ))
+  Ok(
+    match (ch.is_ascii(), len == u64::from(MAX_INLINE_LANGUAGE_LEN)) {
+      (true, false) => crate::explicit_answers::Alternatives::None,
+      _ => crate::explicit_answers::Alternatives::Any,
+    },
+  )
 }
 
 fn write_language_char(
@@ -359,11 +364,9 @@ impl Language {
     const BASE_LANGUAGE_TAG_ID: u16 = 0x8000;
     let Ok(version) = name.version();
 
-    match crate::explicit_answers::Requirements::from(
-      version == 1 && language_id >= BASE_LANGUAGE_TAG_ID,
-    ) {
-      crate::explicit_answers::Requirements::Met => language_from_tag(name, language_id),
-      crate::explicit_answers::Requirements::Unmet => language_from_platform(record, language_id),
+    match (version, language_id) {
+      (1, BASE_LANGUAGE_TAG_ID..) => language_from_tag(name, language_id),
+      _ => language_from_platform(record, language_id),
     }
   }
 
@@ -433,10 +436,7 @@ impl Language {
     }
   }
 
-  fn inline_str(
-    data: &[u8],
-    len: u8,
-  ) -> core::result::Result<&str, console_core_never::Never> {
+  fn inline_str(data: &[u8], len: u8) -> core::result::Result<&str, console_core_never::Never> {
     let Ok(indices_to) = console_core_number_conversion::indices_to(
       ..({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(len);

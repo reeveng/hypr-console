@@ -13,12 +13,7 @@ pub(super) struct PalettePosition {
 pub(super) fn record_index(position: PalettePosition, stride: i64) -> Rav1dResult<u64> {
   let x = u64::try_from(position.x).map_err(|_negative_column| EINVAL)?;
   let y = u64::try_from(position.y).map_err(|_negative_row| EINVAL)?;
-  let stride_width = u64::try_from(stride).map_err(|_negative_stride| EINVAL)?;
-
-  match (x.cmp(&stride_width), stride_width & 1) {
-    (Ordering::Less, 0) => {}
-    _ => return Err(EINVAL),
-  }
+  let stride_width = record_stride_width(stride, x)?;
 
   let row = y.wrapping_shr(1).checked_add(x & 1).ok_or(EINVAL)?;
   let record = row
@@ -26,6 +21,21 @@ pub(super) fn record_index(position: PalettePosition, stride: i64) -> Rav1dResul
     .and_then(|offset| offset.checked_add(x.wrapping_shr(1)))
     .and_then(|offset| offset.checked_add(y & 1))
     .ok_or(EINVAL)?;
+  record_native_position(record)
+}
+
+fn record_stride_width(stride: i64, x: u64) -> Rav1dResult<u64> {
+  let stride_width = u64::try_from(stride).map_err(|_negative_stride| EINVAL)?;
+
+  match (x.cmp(&stride_width), stride_width & 1) {
+    (Ordering::Less, 0) => {}
+    _ => return Err(EINVAL),
+  }
+
+  Ok(stride_width)
+}
+
+fn record_native_position(record: u64) -> Rav1dResult<u64> {
   let Ok(native_position) = index(record);
   let Ok(round_trip) = fixed_index(native_position);
 
@@ -106,23 +116,31 @@ pub(super) fn merge_decoded<T: Copy + Ord>(colors: &mut [T], cached: &[T]) -> Ra
       }
       None => Some(*pixel),
     };
-    let next_cached = from_cache.peek().copied();
-    let selected = match decoded
-      .reject(|value| !next_cached.is_none_or(|cached_value| cached_value > *value))
-    {
-      Some(value) => value,
-      None => {
-        let checked_value = fresh.checked_sub(1).ok_or(EINVAL)?;
-        fresh = checked_value;
-        let cached_value = from_cache.next().ok_or(EINVAL)?;
-        cached_value
-      }
-    };
+    let selected = merge_decoded_next_cached(&mut from_cache, &mut fresh, decoded)?;
     *pixel = selected;
     remaining = rest;
   }
 
   Ok(())
+}
+
+fn merge_decoded_next_cached<T: Copy + Ord>(
+  from_cache: &mut std::iter::Peekable<std::iter::Copied<std::slice::Iter<'_, T>>>,
+  fresh: &mut u64,
+  decoded: Option<T>,
+) -> Rav1dResult<T> {
+  let next_cached = from_cache.peek().copied();
+  Ok(
+    match decoded.reject(|value| !next_cached.is_none_or(|cached_value| cached_value > *value)) {
+      Some(value) => value,
+      None => {
+        let checked_value = fresh.checked_sub(1).ok_or(EINVAL)?;
+        *fresh = checked_value;
+        let cached_value = from_cache.next().ok_or(EINVAL)?;
+        cached_value
+      }
+    },
+  )
 }
 
 #[cfg(test)]

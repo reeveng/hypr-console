@@ -9,8 +9,8 @@
 //! asks a person to pick a format anyway, and which file is fetched is decided
 //! in `getting` by a rule that never changes.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsDivide;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 
 use console_core_external_programs::Program;
@@ -62,7 +62,9 @@ pub fn target(asked: &str) -> Result<String, Never> {
   let asked_2 = asked.trim();
 
   Ok(
-    (asked_2.starts_with("http://") || asked_2.starts_with("https://"))
+    ["http://", "https://"]
+      .into_iter()
+      .any(|prefix| asked_2.starts_with(prefix))
       .then_some(asked_2)
       .map_or_else(|| format!("ytsearch{MANY}:{asked_2}"), str::to_owned),
   )
@@ -171,10 +173,7 @@ fn one(entry: &Value) -> Result<Option<Found>, Never> {
   let Ok(views) = toward_zero_u64(view_count);
   let Ok(picture) = picture_in(entry);
   let Ok(by) = first_word_in(entry, ["channel", "uploader"]);
-  let live = match entry.get("live_status").and_then(Value::as_str) {
-    Some("is_live") => LiveStatus::Live,
-    Some(_) | None => LiveStatus::NotLive,
-  };
+  let Ok(live) = prepare_live(entry);
 
   Ok(Some(Found {
     id,
@@ -186,6 +185,13 @@ fn one(entry: &Value) -> Result<Option<Found>, Never> {
     live,
     picture,
   }))
+}
+
+fn prepare_live(entry: &Value) -> Result<LiveStatus, Never> {
+  Ok(match entry.get("live_status").and_then(Value::as_str) {
+    Some("is_live") => LiveStatus::Live,
+    Some(_) | None => LiveStatus::NotLive,
+  })
 }
 
 pub const SAID_NOTHING: &str = "";
@@ -367,19 +373,23 @@ pub fn aside(kind: Kind, found: &Found, have: Have) -> Result<String, Never> {
       clock
     }
   };
-  let Ok(said) = match kind {
-    Kind::Sound => joined(&[&found.by, &when]),
-    Kind::Film => {
-      let Ok(counted) = counted(found.views);
-
-      joined(&[&when, &counted])
-    }
-    Kind::Book => joined(&[&found.by]),
-  };
+  let Ok(said) = aside_kind(kind, found, &when);
 
   match have {
     Have::It => joined(&[&said, HAVE_IT]),
     Have::Not => Ok(said),
+  }
+}
+
+fn aside_kind(kind: Kind, found: &Found, when: &str) -> Result<String, Never> {
+  match kind {
+    Kind::Sound => joined(&[&found.by, when]),
+    Kind::Film => {
+      let Ok(counted) = counted(found.views);
+
+      joined(&[when, &counted])
+    }
+    Kind::Book => joined(&[&found.by]),
   }
 }
 
@@ -394,8 +404,8 @@ fn joined(words: &[&str]) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_number_conversion::fitted;
 
   type Failure = Box<dyn std::error::Error>;

@@ -56,9 +56,9 @@ pub(super) fn subscribed(
     ) {
       console_core_computer_concepts::Equality::Equal => Delivery::Closed,
       console_core_computer_concepts::Equality::Unequal => {
-      console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
-      Delivery::Closed
-    }
+        console_core_logging::warn!("console-bar: could not signal a changed reading: {fault}");
+        Delivery::Closed
+      }
     },
   })
   .run(services.events());
@@ -205,9 +205,7 @@ fn watch_resume(
 ) -> Result<(), ConnectionError> {
   let mut bus = Bus::system_until(stopped).run(connection)?;
   let Ok(rule) = sleep_match();
-  Bus::subscribe(&rule).run(&mut bus)?;
-  Bus::subscribe(POWER_MATCH).run(&mut bus)?;
-  pulse(wake).map_err(io::Error::from)?;
+  watch_resume_subscribe(wake, &mut bus, &rule)?;
 
   #[cfg_attr(
     dylint_lib = "explicit054_no_loop",
@@ -239,6 +237,13 @@ fn watch_resume(
       None => {}
     }
   }
+}
+
+fn watch_resume_subscribe(wake: &File, bus: &mut Bus, rule: &str) -> Result<(), ConnectionError> {
+  Bus::subscribe(rule).run(bus)?;
+  Bus::subscribe(POWER_MATCH).run(bus)?;
+  pulse(wake).map_err(io::Error::from)?;
+  Ok(())
 }
 
 fn sleep_sample(signal: SleepSignal, wake: &File) -> io::Result<Sample> {
@@ -309,7 +314,18 @@ fn power_edge(message: &Message) -> Result<Option<Sample>, Never> {
 }
 
 fn record_power(sample: Sample) -> Result<(), Never> {
-  let refresh = match sample {
+  let Ok(refresh) = record_refresh(sample);
+
+  match LocalResources::run(capture_power(sample, refresh)) {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("console-bar: recording power state: {fault}"),
+  }
+
+  Ok(())
+}
+
+fn record_refresh(sample: Sample) -> Result<Option<u32>, Never> {
+  Ok(match sample {
     Sample::BeforeSleep | Sample::Periodic => None,
     Sample::AfterSleep | Sample::PluggedIn | Sample::Unplugged => match output_refresh() {
       Ok(refresh) => refresh,
@@ -319,14 +335,7 @@ fn record_power(sample: Sample) -> Result<(), Never> {
         None
       }
     },
-  };
-
-  match LocalResources::run(capture_power(sample, refresh)) {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("console-bar: recording power state: {fault}"),
-  }
-
-  Ok(())
+  })
 }
 
 fn output_refresh() -> Result<Option<u32>, console_compositor::HyprctlError> {
@@ -451,13 +460,17 @@ mod tests {
   fn a_full_wake_pipe_keeps_the_pending_signal_and_accepts_the_next_one()
   -> Result<(), Box<dyn std::error::Error>> {
     let pipe = latch::LocalWakeups::run(latch::pipe())?;
-    let full = (0..4096).find_map(|_| {
-      match console_operating_system_descriptors::write_available(&pipe.saying, &[1; 4096]) {
-        Ok(_written) => None,
-        Err(fault) => Some(fault),
-      }
-    });
-    assert_eq!(full.map(|fault| fault.kind()), Some(io::ErrorKind::WouldBlock));
+    let full =
+      (0..4096).find_map(|_| {
+        match console_operating_system_descriptors::write_available(&pipe.saying, &[1; 4096]) {
+          Ok(_written) => None,
+          Err(fault) => Some(fault),
+        }
+      });
+    assert_eq!(
+      full.map(|fault| fault.kind()),
+      Some(io::ErrorKind::WouldBlock)
+    );
     let Ok(sound) = source(Woke::Sound, pipe.waiting);
     let mut sources = vec![sound];
 
@@ -489,7 +502,8 @@ mod tests {
     let Ok(quiet) = take_woken(&mut sources);
     assert!(quiet.is_empty());
     assert_eq!(sources.len(), 1);
-    let _once_more = console_operating_system_descriptors::write_available(&network.saying, &[1])?;
+    let _once_more =
+      console_operating_system_descriptors::write_available(&network.saying, &[1])?;
     let Ok(later) = take_woken(&mut sources);
     assert_eq!(later, BTreeSet::from([Woke::Network]));
 

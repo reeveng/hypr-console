@@ -645,10 +645,10 @@ impl<'de, T: Domain> serde::Deserialize<'de> for IntSet<T> {
 
 #[cfg(test)]
 mod test {
-  use console_core_iteration::reject::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   #[cfg(feature = "font-types")]
   use console_core_font_types::{GlyphId, GlyphId16, Tag};
+  use console_core_iteration::reject::*;
   use core::cmp::Ordering;
   use std::{collections::HashSet, hash::Hash};
 
@@ -676,9 +676,10 @@ mod test {
     }
 
     fn contains(value: u32) -> Result<Presence, Never> {
-      Ok(Presence::from(
-        value <= u32::from(u16::MAX) && value.is_multiple_of(2),
-      ))
+      Ok(match Presence::from(value <= u32::from(u16::MAX)) {
+        Presence::Present => Presence::from(value.is_multiple_of(2)),
+        Presence::Absent => Presence::Absent,
+      })
     }
 
     fn from_u32(member: InDomain) -> Result<EvenInts, Never> {
@@ -764,7 +765,10 @@ mod test {
     }
 
     fn contains(value: u32) -> Result<Presence, Never> {
-      among(&[0..=1, u32::MAX.within_limits_subtract(1)..=u32::MAX], value)
+      among(
+        &[0..=1, u32::MAX.within_limits_subtract(1)..=u32::MAX],
+        value,
+      )
     }
 
     fn from_u32(member: InDomain) -> Result<TwoPartsBounds, Never> {
@@ -1123,7 +1127,10 @@ mod test {
     let Ok(()) = set_3.insert_range(u32::MAX.within_limits_subtract(5)..=u32::MAX);
     let Ok(ranges_4) = set_3.iter_ranges();
     let items_4: Vec<_> = ranges_4.collect();
-    assert_eq!(items_4, vec![0..=5, u32::MAX.within_limits_subtract(5)..=u32::MAX]);
+    assert_eq!(
+      items_4,
+      vec![0..=5, u32::MAX.within_limits_subtract(5)..=u32::MAX]
+    );
     let mut inverted = set_3.clone();
     let Ok(()) = inverted.invert();
     let Ok(ranges_5) = set_3.iter_ranges();
@@ -1326,7 +1333,10 @@ mod test {
       (2, &[4, 8, 12, 14, 16]),
       (4, &[8, 12, 14, 16, 18]),
       (last, &[]),
-      (last.within_limits_subtract(4), &[last.within_limits_subtract(2), last]),
+      (
+        last.within_limits_subtract(4),
+        &[last.within_limits_subtract(2), last],
+      ),
     ];
 
     for (start, expected) in cases {
@@ -1603,31 +1613,50 @@ mod test {
         for operation in [Operation::Union, Operation::Intersect, Operation::Subtract] {
           let mut actual = left.clone();
 
-          match operation {
-            Operation::Union => {
-              let Ok(()) = actual.union(&right);
-            }
-            Operation::Intersect => {
-              let Ok(()) = actual.intersect(&right);
-            }
-            Operation::Subtract => {
-              let Ok(()) = actual.subtract(&right);
-            }
-          }
-
-          let Ok(expected_x) = operation.expected(left_x, right_x);
+          let Ok(expected_x) = set_expected_x(left_x, &right, right_x, operation, &mut actual);
           let Ok(expected_other) = operation.expected(left_other, right_other);
-          let expected = match (expected_x, expected_other) {
-            (Presence::Absent, Presence::Absent) => SetCase::Empty,
-            (Presence::Present, Presence::Absent) => SetCase::OnlyX,
-            (Presence::Absent, Presence::Present) => SetCase::AllExceptX,
-            (Presence::Present, Presence::Present) => SetCase::All,
-          };
+          let Ok(expected) = set_cases(expected_x, expected_other);
           let Ok(expected_set) = expected.to_set(13);
           assert!(actual == expected_set, "{first:?} {operation:?} {second:?}");
         }
       }
     }
+  }
+
+  #[cfg(test)]
+  fn set_expected_x(
+    left_x: Presence,
+    right: &IntSet<u32>,
+    right_x: Presence,
+    operation: Operation,
+    actual: &mut IntSet<u32>,
+  ) -> core::result::Result<Presence, Never> {
+    match operation {
+      Operation::Union => {
+        let Ok(()) = actual.union(right);
+      }
+      Operation::Intersect => {
+        let Ok(()) = actual.intersect(right);
+      }
+      Operation::Subtract => {
+        let Ok(()) = actual.subtract(right);
+      }
+    }
+
+    operation.expected(left_x, right_x)
+  }
+
+  #[cfg(test)]
+  fn set_cases(
+    expected_x: Presence,
+    expected_other: Presence,
+  ) -> core::result::Result<SetCase, Never> {
+    Ok(match (expected_x, expected_other) {
+      (Presence::Absent, Presence::Absent) => SetCase::Empty,
+      (Presence::Present, Presence::Absent) => SetCase::OnlyX,
+      (Presence::Absent, Presence::Present) => SetCase::AllExceptX,
+      (Presence::Present, Presence::Present) => SetCase::All,
+    })
   }
 
   #[test]
@@ -2010,7 +2039,8 @@ mod test {
     );
     assert_eq!(
       set.intersects_range(
-        EvenInts(u16::MAX.within_limits_subtract(1))..=EvenInts(u16::MAX.within_limits_subtract(1))
+        EvenInts(u16::MAX.within_limits_subtract(1))
+          ..=EvenInts(u16::MAX.within_limits_subtract(1))
       ),
       Ok(Overlap::Disjoint)
     );
@@ -2151,7 +2181,8 @@ mod test {
     assert_eq!(s.len(), Ok(2));
     let Ok(()) = s.invert();
     let Ok(length) = s.len();
-    let Ok(fitted) = console_core_number_conversion::fitted::<_, u64>(u32::MAX.within_limits_subtract(1));
+    let Ok(fitted) =
+      console_core_number_conversion::fitted::<_, u64>(u32::MAX.within_limits_subtract(1));
     assert_eq!(length, fitted);
     let Ok(all) = IntSet::<u32>::all();
     let Ok(length_2) = all.len();

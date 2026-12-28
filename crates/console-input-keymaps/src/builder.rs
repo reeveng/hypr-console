@@ -1,4 +1,3 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::GroupType;
 use crate::KeyRepeat;
 use crate::Keycode;
@@ -10,6 +9,7 @@ use crate::group_type::TypeId;
 use crate::key_storage::KeyStorage;
 use crate::lookup;
 use crate::lookup::LookupTable;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use hashbrown::HashMap;

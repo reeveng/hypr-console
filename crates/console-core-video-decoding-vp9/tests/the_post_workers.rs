@@ -17,16 +17,7 @@ fn the_workers_preserve_picture_order_and_samples_through_flush()
   let mut actual = Vec::new();
 
   for timestamp in 0..24 {
-    let (header, data) = remaining
-      .split_at_checked(12)
-      .ok_or_else(|| Error::from(ErrorKind::UnexpectedEof))?;
-    let size = header
-      .first_chunk::<4>()
-      .ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
-    let length = checked_index(u32::from_le_bytes(*size))?;
-    let (packet, rest) = data
-      .split_at_checked(length)
-      .ok_or_else(|| Error::from(ErrorKind::UnexpectedEof))?;
+    let (packet, rest) = check_timestamp(remaining)?;
     remaining = rest;
     let serial_pictures = serial.decode(packet, timestamp)?;
     let parallel_pictures = parallel.decode(packet, timestamp)?;
@@ -52,4 +43,19 @@ fn the_workers_preserve_picture_order_and_samples_through_flush()
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_timestamp(remaining: &[u8]) -> Result<(&[u8], &[u8]), Box<dyn std::error::Error>> {
+  let (header, data) = remaining
+    .split_at_checked(12)
+    .ok_or_else(|| Error::from(ErrorKind::UnexpectedEof))?;
+  let size = header
+    .first_chunk::<4>()
+    .ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
+  let length = checked_index(u32::from_le_bytes(*size))?;
+  let (packet, rest) = data
+    .split_at_checked(length)
+    .ok_or_else(|| Error::from(ErrorKind::UnexpectedEof))?;
+  Ok((packet, rest))
 }

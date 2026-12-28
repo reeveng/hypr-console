@@ -70,13 +70,30 @@ pub struct Decoded {
 }
 
 pub fn decode(packed: &[u8], parameters: Parameters) -> Result<Decoded, LzwError> {
+  let mut decoder = decode_wrapping_shl(packed, parameters)?;
+  let Ok(()) = decoder.reset();
+
+  let Ok(result) = decode_iterate(&mut decoder);
+
+  let end = match result {
+    Ok(end) => end?,
+    Err(Endless) => return Err(LzwError::InvalidCode),
+  };
+
+  Ok(Decoded {
+    bytes: decoder.output,
+    end,
+  })
+}
+
+fn decode_wrapping_shl(packed: &[u8], parameters: Parameters) -> Result<Decoder<'_>, LzwError> {
   match parameters.literal_width {
     1..=8 => {}
     _ => return Err(LzwError::InvalidLiteralWidth),
   }
 
   let clear = 1u32.wrapping_shl(parameters.literal_width);
-  let mut decoder = Decoder {
+  Ok(Decoder {
     codes: Codes {
       bytes: packed.iter(),
       order: parameters.bit_order,
@@ -96,26 +113,20 @@ pub fn decode(packed: &[u8], parameters: Parameters) -> Result<Decoded, LzwError
     next: 0,
     width: 0,
     previous: None,
-  };
-  let Ok(()) = decoder.reset();
+  })
+}
 
-  let result = iterate(&mut decoder, |decoder_2| {
+fn decode_iterate(
+  decoder: &mut Decoder<'_>,
+) -> core::result::Result<core::result::Result<core::result::Result<End, LzwError>, Endless>, Never>
+{
+  Ok(iterate(decoder, |decoder_2| {
     Ok(match decoder_2.step() {
       Ok(None) => Step::Again(decoder_2),
       Ok(Some(end)) => Step::Halt(Ok(end)),
       Err(fault) => Step::Halt(Err(fault)),
     })
-  });
-
-  let end = match result {
-    Ok(end) => end?,
-    Err(Endless) => return Err(LzwError::InvalidCode),
-  };
-
-  Ok(Decoded {
-    bytes: decoder.output,
-    end,
-  })
+  }))
 }
 
 struct Codes<'a> {
@@ -142,8 +153,15 @@ impl Codes<'_> {
     }
 
     self.count = self.count.within_limits_subtract(width);
+    let Ok(code) = self.read_for_code(width);
+
+    Ok(Some(code))
+  }
+
+  #[inline]
+  fn read_for_code(&mut self, width: u32) -> Result<u32, Never> {
     let mask = 1u32.wrapping_shl(width).wrapping_sub(1);
-    let code = match self.order {
+    Ok(match self.order {
       BitOrder::LeastSignificantFirst => {
         let code = self.held & mask;
 
@@ -151,9 +169,7 @@ impl Codes<'_> {
         code
       }
       BitOrder::MostSignificantFirst => self.held.wrapping_shr(self.count) & mask,
-    };
-
-    Ok(Some(code))
+    })
   }
 }
 
@@ -287,22 +303,33 @@ impl Decoder<'_> {
     };
     self.next = self.next.within_limits_add(1);
 
-    match WidthUpdate::from(
-      self.next.within_limits_add(self.early) == 1u32.wrapping_shl(self.width)
-        && self.width < MAX_CODE_WIDTH,
-    ) {
+    let Ok(within_limits_add_width_update) = self.register_within_limits_add_width_update();
+
+    match within_limits_add_width_update {
       WidthUpdate::Widen => self.width = self.width.within_limits_add(1),
       WidthUpdate::Retain => {}
     }
 
     Ok(())
   }
+
+  #[inline]
+  fn register_within_limits_add_width_update(&mut self) -> Result<WidthUpdate, Never> {
+    Ok(
+      match WidthUpdate::from(
+        self.next.within_limits_add(self.early) == 1u32.wrapping_shl(self.width),
+      ) {
+        WidthUpdate::Widen => WidthUpdate::from(self.width < MAX_CODE_WIDTH),
+        WidthUpdate::Retain => WidthUpdate::Retain,
+      },
+    )
+  }
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
   #[must_use]
   fn msb_codes(codes: impl IntoIterator<Item = (u32, u32)>) -> Result<Vec<u8>, Never> {
@@ -315,13 +342,7 @@ mod tests {
         pending = pending.wrapping_shl(1) | u8::from(code & 1u32.wrapping_shl(bit) != 0);
         count = count.within_limits_add(1);
 
-        match count {
-          8 => {
-            bytes.push(pending);
-            count = 0;
-          }
-          _ => {}
-        }
+        let Ok(()) = msb_codes_for_bit(&mut bytes, pending, &mut count);
       }
     }
 
@@ -331,6 +352,18 @@ mod tests {
     }
 
     Ok(bytes)
+  }
+
+  fn msb_codes_for_bit(bytes: &mut Vec<u8>, pending: u8, count: &mut u32) -> Result<(), Never> {
+    match *count {
+      8 => {
+        bytes.push(pending);
+        *count = 0;
+      }
+      _ => {}
+    }
+
+    Ok(())
   }
 
   #[test]

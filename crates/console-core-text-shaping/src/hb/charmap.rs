@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use crate::hb::tables::{SelectedCmapSubtable, TableRanges};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::cache::hb_cache_t;
@@ -27,7 +27,7 @@ impl<'a> Charmap<'a> {
         let Ok(data) = cmap.offset_data();
         let Ok(records) = cmap.encoding_records();
         let subtable = table_ranges.cmap_subtable.and_then(|s| {
-          let stored = match {
+          let stored = {
             let Ok(s_index) = console_core_number_conversion::index({
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(s.index);
               migrated_value
@@ -36,10 +36,7 @@ impl<'a> Charmap<'a> {
             checked_value
           }
           .subtable(data)
-          {
-            Ok(value__) => Some(value__),
-            Err(_unreadable_font_data_) => None,
-          }?;
+          .map_or_else(|_unreadable_font_data_| None, Some)?;
           Some((s, stored))
         });
         let vs_subtable = table_ranges
@@ -53,9 +50,10 @@ impl<'a> Charmap<'a> {
               position
             })
           })
-          .and_then(|rec| match rec.subtable(data) {
-            Ok(value_) => Some(value_),
-            Err(_unreadable_font_data) => None,
+          .and_then(|rec| {
+            rec
+              .subtable(data)
+              .map_or_else(|_unreadable_font_data| None, Some)
           })
           .and_then(|subtable_2| match subtable_2 {
             CmapSubtable::Format14(table) => Some(table),
@@ -126,6 +124,14 @@ impl<'a> Charmap<'a> {
 
     let Ok(result) = Self::map_codepoint(&subtable.1, c);
 
+    Self::map_with_subtable(c, subtable, result)
+  }
+
+  fn map_with_subtable(
+    c: u32,
+    subtable: &(SelectedCmapSubtable, CmapSubtable<'_>),
+    result: Option<GlyphId>,
+  ) -> Result<Option<GlyphId>, Never> {
     match (result, subtable.0.legacy_encoding, c) {
       (None, LegacyEncoding::WindowsSymbol, ..=0x00FF) => {
         Self::map_codepoint(&subtable.1, c.wrapping_add(0xF000))
@@ -174,23 +180,17 @@ impl<'a> Charmap<'a> {
       selector: vs,
     }: crate::arguments::VariationGlyph,
   ) -> Result<Option<GlyphId>, Never> {
-    let subtable = match self.vs_subtable.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(self.vs_subtable.as_ref().and_then(|subtable| {
+      let checked_value = subtable.map_variant(c, vs)?;
 
-    let checked_value = match subtable.map_variant(c, vs) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    Ok(match checked_value {
-      MapVariant::UseDefault => {
-        let Ok(explicit_value) = self.map(c);
-        explicit_value
+      match checked_value {
+        MapVariant::UseDefault => {
+          let Ok(explicit_value) = self.map(c);
+          explicit_value
+        }
+        MapVariant::Variant(gid) => Some(gid),
       }
-      MapVariant::Variant(gid) => Some(gid),
-    })
+    }))
   }
 }
 

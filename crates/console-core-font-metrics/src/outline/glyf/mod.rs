@@ -57,12 +57,9 @@ pub struct Outlines<'a> {
 impl<'a> Outlines<'a> {
   #[must_use]
   pub fn new(font: &FontRef<'a>) -> Result<Option<Self>, Never> {
-    let head = match match font.head() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let head = match font.head() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
 
     let Ok(flags) = head.flags();
@@ -74,19 +71,13 @@ impl<'a> Outlines<'a> {
       Ok(1) => console_core_font_reading::tables::loca::OffsetFormat::Long,
       Ok(_) => console_core_font_reading::tables::loca::OffsetFormat::Short,
     };
-    let loca = match match font.loca(loca_format) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let loca = match font.loca(loca_format) {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
-    let glyf = match match font.glyf() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let glyf = match font.glyf() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let glyph_metrics = {
       let Ok(explicit_value) = GlyphHMetrics::new(font);
@@ -96,6 +87,41 @@ impl<'a> Outlines<'a> {
         None => return Ok(None),
       }
     };
+    let Ok((glyph_count, os2_vmetrics)) = Self::prepare_glyph_count(font);
+    let program = match FontProgram::new(font) {
+      Ok(program) => program,
+      Err(_malformed_program) => return Ok(None),
+    };
+    let Ok(instructions) = program.instruction_presence();
+    let prefer_interpreter = matches!(
+      instructions,
+      console_core_font_hinting::InstructionPresence::Present
+    );
+
+    Ok(Some(Self {
+      font: font.clone(),
+      glyph_metrics,
+      loca,
+      glyf,
+      gvar: font.gvar().map_or_else(|_unreadable_font_data| None, Some),
+      hdmx: font.hdmx().map_or_else(|_unreadable_font_data| None, Some),
+      program,
+      glyph_count: (glyph_count),
+      units_per_em: ({
+        let Ok(value) = (match font.head() {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
+        })
+        .units_per_em();
+        value
+      }),
+      os2_vmetrics,
+      prefer_interpreter,
+      fractional_size_hinting,
+    }))
+  }
+
+  fn prepare_glyph_count(font: &FontRef<'a>) -> Result<(u16, [i16; 2]), Never> {
     let glyph_count = match font.maxp().map(|maxp| {
       let Ok(value) = maxp.num_glyphs();
       value
@@ -112,46 +138,7 @@ impl<'a> Outlines<'a> {
       Ok(value) => value,
       Err(_missing_os2_table) => Default::default(),
     };
-    let program = match FontProgram::new(font) {
-      Ok(program) => program,
-      Err(_malformed_program) => return Ok(None),
-    };
-    let Ok(instructions) = program.instruction_presence();
-    let prefer_interpreter = matches!(
-      instructions,
-      console_core_font_hinting::InstructionPresence::Present
-    );
-
-    Ok(Some(Self {
-      font: font.clone(),
-      glyph_metrics,
-      loca,
-      glyf,
-      gvar: match font.gvar() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      },
-      hdmx: match font.hdmx() {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      },
-      program,
-      glyph_count: (glyph_count),
-      units_per_em: ({
-        let Ok(value) = (match match font.head() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
-        })
-        .units_per_em();
-        value
-      }),
-      os2_vmetrics,
-      prefer_interpreter,
-      fractional_size_hinting,
-    }))
+    Ok((glyph_count, os2_vmetrics))
   }
 
   #[must_use]
@@ -289,11 +276,10 @@ impl Outlines<'_> {
           outline.contours = outline.contours.wrapping_add(amount);
         };
 
-        outline.has_hinting = outline.has_hinting
-          || ({
-            let Ok(explicit_value) = simple.instruction_length();
-            explicit_value
-          }) != 0;
+        let Ok(instructions) = simple.instruction_length();
+
+        let Ok(()) = Self::outline_rec_for_simple(outline, instructions);
+
         outline.max_other_points = outline.max_other_points.max(num_points_with_phantom);
         outline.has_overlaps |= matches!(
           simple.overlap_flag(),
@@ -333,28 +319,44 @@ impl Outlines<'_> {
           )?;
         }
 
-        let has_hinting = !match instructions {
-          Some(present) => present,
-          None => &[],
-        }
-        .is_empty();
-
-        match crate::explicit_answers::Presence::from(has_hinting) {
-          crate::explicit_answers::Presence::Present => {
-            let num_points_in_composite = outline
-              .points
-              .wrapping_sub(point_base)
-              .wrapping_add(PHANTOM_POINT_COUNT);
-            outline.max_other_points = outline.max_other_points.max(num_points_in_composite);
-          }
-          crate::explicit_answers::Presence::Absent => {}
-        }
+        let Ok(()) = Self::outline_rec_for_composite(outline, instructions, point_base);
 
         outline.max_component_delta_stack = outline
           .max_component_delta_stack
           .max(component_depth.wrapping_add(count));
-        outline.has_hinting = outline.has_hinting || has_hinting;
       }
+    }
+
+    Ok(())
+  }
+
+  fn outline_rec_for_simple(
+    outline: &mut Outline,
+    instructions: u16,
+  ) -> core::result::Result<(), Never> {
+    match instructions {
+      0 => {}
+      _ => outline.has_hinting = true,
+    }
+
+    Ok(())
+  }
+
+  fn outline_rec_for_composite(
+    outline: &mut Outline,
+    instructions: Option<&[u8]>,
+    point_base: u64,
+  ) -> core::result::Result<(), Never> {
+    match instructions {
+      Some([_, ..]) => {
+        outline.has_hinting = true;
+        let num_points_in_composite = outline
+          .points
+          .wrapping_sub(point_base)
+          .wrapping_add(PHANTOM_POINT_COUNT);
+        outline.max_other_points = outline.max_other_points.max(num_points_in_composite);
+      }
+      Some([]) | None => {}
     }
 
     Ok(())
@@ -399,17 +401,47 @@ impl Outlines<'_> {
   }
 }
 
+struct PhantomMetrics {
+  x_min: i16,
+  y_max: i16,
+  left_bearing: i32,
+  top_bearing: i32,
+  advance_width: i32,
+  advance_height: i32,
+}
+
+impl PhantomMetrics {
+  fn for_glyph(
+    outlines: &Outlines<'_>,
+    glyph: Option<&Glyph<'_>>,
+    glyph_id: GlyphId,
+  ) -> Result<Self, Never> {
+    let (x_min, y_max) = match glyph {
+      Some(outline) => {
+        let Ok(left) = outline.x_min();
+        let Ok(top) = outline.y_max();
+        (left, top)
+      }
+      None => (0, 0),
+    };
+    let Ok(left_bearing) = outlines.glyph_metrics.lsb(glyph_id, &[]);
+    let Ok(advance_width) = outlines.glyph_metrics.advance_width(glyph_id, &[]);
+    let [ascent, descent] = outlines.os2_vmetrics.map(i32::from);
+    Ok(Self {
+      x_min,
+      y_max,
+      left_bearing,
+      top_bearing: ascent.wrapping_sub(i32::from(y_max)),
+      advance_width,
+      advance_height: ascent.wrapping_sub(descent),
+    })
+  }
+}
+
 trait Scaler {
   fn outlines(&self) -> &Outlines<'_>;
 
-  fn setup_phantom_points(
-    &mut self,
-    bounds: [i16; 4],
-    lsb: i32,
-    advance: i32,
-    tsb: i32,
-    vadvance: i32,
-  );
+  fn setup_phantom_points(&mut self, metrics: PhantomMetrics) -> Result<(), Never>;
 
   fn load_empty(&mut self, glyph_id: GlyphId) -> Result<(), DrawError>;
 
@@ -435,32 +467,8 @@ trait Scaler {
       UpperBound::NotAbove => {}
     }
 
-    let bounds = match &glyph {
-      Some(glyph_2) => {
-        let Ok(x_min) = glyph_2.x_min();
-        let Ok(x_max) = glyph_2.x_max();
-        let Ok(y_min) = glyph_2.y_min();
-        let Ok(y_max) = glyph_2.y_max();
-
-        [x_min, x_max, y_min, y_max]
-      }
-      None => [0; 4],
-    };
-    let outlines = self.outlines();
-    let Ok(lsb) = outlines.glyph_metrics.lsb(glyph_id, &[]);
-    let Ok(advance) = outlines.glyph_metrics.advance_width(glyph_id, &[]);
-    let [ascent, descent] = outlines.os2_vmetrics.map(|x| {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(x);
-      migrated_value
-    });
-    let tsb = i32::wrapping_sub(ascent, {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(match bounds {
-        [_, _, _, _explicit_element, ..] => _explicit_element,
-      });
-      migrated_value
-    });
-    let vadvance = i32::wrapping_sub(ascent, descent);
-    self.setup_phantom_points(bounds, lsb, advance, tsb, vadvance);
+    let Ok(metrics) = PhantomMetrics::for_glyph(self.outlines(), glyph.as_ref(), glyph_id);
+    let Ok(()) = self.setup_phantom_points(metrics);
 
     match glyph {
       Some(Glyph::Simple(simple)) => self.load_simple(simple, glyph_id),
@@ -795,20 +803,7 @@ impl<'a> FreeTypeScaler<'a> {
   ) -> Result<ScaledOutline<'a, F26Dot6>, DrawError> {
     self.load(glyph, glyph_id, 0)?;
 
-    let hdmx_width = match self.hinter {
-      Some((hinter, _)) => {
-        let Ok(compatibility) = hinter.backward_compatibility();
-
-        match compatibility {
-          console_core_font_hinting::BackwardCompatibility::Enabled => None,
-          console_core_font_hinting::BackwardCompatibility::Disabled => {
-            let Ok(width) = self.outlines.hdmx_width(self.ppem, glyph_id);
-            width
-          }
-        }
-      }
-      None => None,
-    };
+    let Ok(hdmx_width) = self.scale_hdmx_width(glyph_id);
     Ok({
       let scaled = self
         .memory
@@ -844,86 +839,46 @@ impl<'a> FreeTypeScaler<'a> {
       explicit_value
     })
   }
+
+  fn scale_hdmx_width(&self, glyph_id: GlyphId) -> core::result::Result<Option<u8>, Never> {
+    Ok(match self.hinter {
+      Some((hinter, _)) => {
+        let Ok(compatibility) = hinter.backward_compatibility();
+
+        match compatibility {
+          console_core_font_hinting::BackwardCompatibility::Enabled => None,
+          console_core_font_hinting::BackwardCompatibility::Disabled => {
+            let Ok(width) = self.outlines.hdmx_width(self.ppem, glyph_id);
+            width
+          }
+        }
+      }
+      None => None,
+    })
+  }
 }
 
 impl Scaler for FreeTypeScaler<'_> {
-  fn setup_phantom_points(
-    &mut self,
-    bounds: [i16; 4],
-    lsb: i32,
-    advance: i32,
-    tsb: i32,
-    vadvance: i32,
-  ) {
-    match &mut self.phantom {
-      [element_2, ..] => element_2,
-    }
-    .x = {
-      let Ok(value) = F26Dot6::from_bits(i32::wrapping_sub(
-        {
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(match bounds {
-              [_explicit_element, ..] => _explicit_element,
-            });
-          migrated_value
-        },
-        lsb,
-      ));
-      value
-    };
-    match &mut self.phantom {
-      [element_2, ..] => element_2,
-    }
-    .y = F26Dot6::ZERO;
-    match &mut self.phantom {
-      [_, element_2, ..] => element_2,
-    }
-    .x = match &self.phantom {
-      [element_2, ..] => element_2,
-    }
-    .x + ({
-      let Ok(value) = F26Dot6::from_bits(advance);
-      value
-    });
-    match &mut self.phantom {
-      [_, element_2, ..] => element_2,
-    }
-    .y = F26Dot6::ZERO;
-
-    match &mut self.phantom {
-      [_, _, element_2, ..] => element_2,
-    }
-    .x = F26Dot6::ZERO;
-    match &mut self.phantom {
-      [_, _, element_2, ..] => element_2,
-    }
-    .y = {
-      let Ok(value) = F26Dot6::from_bits(i32::wrapping_add(
-        {
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(match bounds {
-              [_, _, _, _explicit_element, ..] => _explicit_element,
-            });
-          migrated_value
-        },
-        tsb,
-      ));
-      value
-    };
-    match &mut self.phantom {
-      [_, _, _, element_2, ..] => element_2,
-    }
-    .x = F26Dot6::ZERO;
-    match &mut self.phantom {
-      [_, _, _, element_2, ..] => element_2,
-    }
-    .y = match &self.phantom {
-      [_, _, element_2, ..] => element_2,
-    }
-    .y - ({
-      let Ok(value) = F26Dot6::from_bits(vadvance);
-      value
-    });
+  fn setup_phantom_points(&mut self, metrics: PhantomMetrics) -> Result<(), Never> {
+    let Ok(left) =
+      F26Dot6::from_bits(i32::from(metrics.x_min).wrapping_sub(metrics.left_bearing));
+    let Ok(top) = F26Dot6::from_bits(i32::from(metrics.y_max).wrapping_add(metrics.top_bearing));
+    let Ok(width) = F26Dot6::from_bits(metrics.advance_width);
+    let Ok(height) = F26Dot6::from_bits(metrics.advance_height);
+    let zero = F26Dot6::ZERO;
+    self.phantom = [
+      Point { x: left, y: zero },
+      Point {
+        x: left + width,
+        y: zero,
+      },
+      Point { x: zero, y: top },
+      Point {
+        x: zero,
+        y: top - height,
+      },
+    ];
+    Ok(())
   }
 
   fn outlines(&self) -> &Outlines<'_> {
@@ -1305,17 +1260,14 @@ impl Scaler for FreeTypeScaler<'_> {
       let phantom = self.phantom;
 
       let start_point = self.point_count;
-      let component_glyph = self.outlines.loca.get_glyf(
-        <::console_core_font_reading::types::GlyphId as ::core::convert::From<
-          ::console_core_font_reading::types::GlyphId16,
-        >>::from(component.glyph),
-        &self.outlines.glyf,
-      )?;
+      let component_id = GlyphId::from(component.glyph);
+      let component_glyph = self
+        .outlines
+        .loca
+        .get_glyf(component_id, &self.outlines.glyf)?;
       self.load(
         &component_glyph,
-        <::console_core_font_reading::types::GlyphId as ::core::convert::From<
-          ::console_core_font_reading::types::GlyphId16,
-        >>::from(component.glyph),
+        component_id,
         recurse_depth.wrapping_add(1),
       )?;
       let end_point = self.point_count;
@@ -1330,30 +1282,7 @@ impl Scaler for FreeTypeScaler<'_> {
         Flag::Set => {}
       }
 
-      #[must_use]
-      fn scale_component(x: F2Dot14) -> Result<Fixed, Never> {
-        let Ok(value) = Fixed::from_bits(i32::wrapping_mul(
-          {
-            let Ok(x_bits_2) = x.to_bits();
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(x_bits_2);
-            migrated_value
-          },
-          4,
-        ));
-
-        Ok(value)
-      }
-
-      let xform = &component.transform;
-      let Ok(xx) = scale_component(xform.xx);
-      let Ok(yx) = scale_component(xform.yx);
-      let Ok(xy) = scale_component(xform.xy);
-      let Ok(yy) = scale_component(xform.yy);
-      let Ok(have_xform) = component.flags.intersects(
-        CompositeGlyphFlags::WE_HAVE_A_SCALE
-          | CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE
-          | CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO,
-      );
+      let Ok((matrix, have_xform)) = component_transform(&component);
 
       match Equality::from(({ have_xform }) == console_core_font_reading::Overlap::Intersecting) {
         Equality::Equal => {
@@ -1364,8 +1293,7 @@ impl Scaler for FreeTypeScaler<'_> {
             .get_mut(indices)
             .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
 
-          let Ok(()) =
-            transform_component(scaled, [xx, xy, yx, yy], Flag::from(self.scale.is_scaled));
+          let Ok(()) = transform_component(scaled, matrix, Flag::from(self.scale.is_scaled));
         }
         Equality::Unequal => {}
       }
@@ -1374,13 +1302,8 @@ impl Scaler for FreeTypeScaler<'_> {
         Anchor::Offset { x, y } => {
           let Ok(component_index) = fixed_index(i);
           let delta_index = have_deltas.then_some(delta_base.wrapping_add(component_index));
-          let Ok(offset) = self.component_offset(
-            Point { x, y },
-            &component,
-            [xx, xy, yx, yy],
-            have_xform,
-            delta_index,
-          );
+          let Ok(offset) =
+            self.component_offset(Point { x, y }, &component, matrix, have_xform, delta_index);
           offset
         }
         Anchor::Point {
@@ -1404,9 +1327,10 @@ impl Scaler for FreeTypeScaler<'_> {
         }
       };
 
-      match crate::explicit_answers::Alternatives::from(
-        anchor_offset.x != F26Dot6::ZERO || anchor_offset.y != F26Dot6::ZERO,
-      ) {
+      match crate::explicit_answers::Alternatives::from(!matches!(
+        (anchor_offset.x, anchor_offset.y),
+        (F26Dot6::ZERO, F26Dot6::ZERO)
+      )) {
         crate::explicit_answers::Alternatives::Any => {
           let Ok(indices) = console_core_number_conversion::indices(start_point..end_point);
           let own_scaled = self
@@ -1446,81 +1370,29 @@ impl Scaler for FreeTypeScaler<'_> {
 }
 
 impl Scaler for HarfBuzzScaler<'_> {
-  fn setup_phantom_points(
-    &mut self,
-    bounds: [i16; 4],
-    lsb: i32,
-    advance: i32,
-    tsb: i32,
-    vadvance: i32,
-  ) {
-    match &mut self.phantom {
-      [element_2, ..] => element_2,
-    }
-    .x = f32::from(match bounds {
-      [_explicit_element, ..] => _explicit_element,
-    }) - {
-      let Ok(_converted_number) =
-        ::console_core_number_conversion::nearest_f32_from_i64(<i64 as ::core::convert::From<
-          i32,
-        >>::from(lsb));
-      _converted_number
-    };
-    match &mut self.phantom {
-      [element_2, ..] => element_2,
-    }
-    .y = 0.0;
-    match &mut self.phantom {
-      [_, element_2, ..] => element_2,
-    }
-    .x = match &self.phantom {
-      [element_2, ..] => element_2,
-    }
-    .x + {
-      let Ok(_converted_number) =
-        ::console_core_number_conversion::nearest_f32_from_i64(<i64 as ::core::convert::From<
-          i32,
-        >>::from(advance));
-      _converted_number
-    };
-    match &mut self.phantom {
-      [_, element_2, ..] => element_2,
-    }
-    .y = 0.0;
+  fn setup_phantom_points(&mut self, metrics: PhantomMetrics) -> Result<(), Never> {
+    use console_core_number_conversion::nearest_f32_from_i64;
 
-    match &mut self.phantom {
-      [_, _, element_2, ..] => element_2,
-    }
-    .x = 0.0;
-    match &mut self.phantom {
-      [_, _, element_2, ..] => element_2,
-    }
-    .y = f32::from(match bounds {
-      [_, _, _, _explicit_element, ..] => _explicit_element,
-    }) + {
-      let Ok(_converted_number) =
-        ::console_core_number_conversion::nearest_f32_from_i64(<i64 as ::core::convert::From<
-          i32,
-        >>::from(tsb));
-      _converted_number
-    };
-    match &mut self.phantom {
-      [_, _, _, element_2, ..] => element_2,
-    }
-    .x = 0.0;
-    match &mut self.phantom {
-      [_, _, _, element_2, ..] => element_2,
-    }
-    .y = match &self.phantom {
-      [_, _, element_2, ..] => element_2,
-    }
-    .y - {
-      let Ok(_converted_number) =
-        ::console_core_number_conversion::nearest_f32_from_i64(<i64 as ::core::convert::From<
-          i32,
-        >>::from(vadvance));
-      _converted_number
-    };
+    let Ok(horizontal) = nearest_f32_from_i64(i64::from(metrics.left_bearing));
+    let Ok(vertical) = nearest_f32_from_i64(i64::from(metrics.top_bearing));
+    let Ok(width) = nearest_f32_from_i64(i64::from(metrics.advance_width));
+    let Ok(height) = nearest_f32_from_i64(i64::from(metrics.advance_height));
+    let left = f32::from(metrics.x_min) - horizontal;
+    let top = f32::from(metrics.y_max) + vertical;
+    let zero = 0.0;
+    self.phantom = [
+      Point { x: left, y: zero },
+      Point {
+        x: left + width,
+        y: zero,
+      },
+      Point { x: zero, y: top },
+      Point {
+        x: zero,
+        y: top - height,
+      },
+    ];
+    Ok(())
   }
 
   fn outlines(&self) -> &Outlines<'_> {
@@ -1770,15 +1642,9 @@ impl Scaler for HarfBuzzScaler<'_> {
         Anchor::Offset { x, y } => {
           let (mut x_2, mut y_2) = (f32::from(x), f32::from(y));
 
-          match Requirements::from(
-            ({
-              let explicit_value = have_xform;
-              explicit_value == console_core_font_reading::Overlap::Intersecting
-            }) && component.flags
-              & (CompositeGlyphFlags::SCALED_COMPONENT_OFFSET
-                | CompositeGlyphFlags::UNSCALED_COMPONENT_OFFSET)
-              == CompositeGlyphFlags::SCALED_COMPONENT_OFFSET,
-          ) {
+          let Ok(scaling) = offset_scaling(have_xform, component.flags);
+
+          match scaling {
             Requirements::Met => {
               let [xx, yx, xy, yy, ..] = transform;
               let Ok(x_scale) = hypot(Point { x: xx, y: xy });
@@ -1873,23 +1739,29 @@ fn hypot(
 #[must_use]
 fn map_point(transform: [f32; 6], p: Point<f32>) -> Result<Point<f32>, Never> {
   Ok(Point {
-    x: (match transform {
-      [_explicit_element, ..] => _explicit_element,
+    x: ({
+      let [element, ..] = transform;
+      element
     }) * p.x
-      + (match transform {
-        [_, _, _explicit_element, ..] => _explicit_element,
+      + ({
+        let [_, _, element, ..] = transform;
+        element
       }) * p.y
-      + (match transform {
-        [_, _, _, _, _explicit_element, ..] => _explicit_element,
+      + ({
+        let [_, _, _, _, element, ..] = transform;
+        element
       }),
-    y: (match transform {
-      [_, _explicit_element, ..] => _explicit_element,
+    y: ({
+      let [_, element, ..] = transform;
+      element
     }) * p.x
-      + (match transform {
-        [_, _, _, _explicit_element, ..] => _explicit_element,
+      + ({
+        let [_, _, _, element, ..] = transform;
+        element
       }) * p.y
-      + (match transform {
-        [_, _, _, _, _, _explicit_element, ..] => _explicit_element,
+      + ({
+        let [_, _, _, _, _, element, ..] = transform;
+        element
       }),
   })
 }
@@ -1922,7 +1794,7 @@ fn write_phantom_points<C: Copy>(
     .ok_or(ReadError::OutOfBounds)?;
   let extra = flags.get_mut(suffix).ok_or(ReadError::OutOfBounds)?;
 
-  match Requirements::from(remaining.len() == phantom.len() && extra.len() == phantom.len()) {
+  match Requirements::from((&remaining.len(), &extra.len()) == (&phantom.len(), &phantom.len())) {
     Requirements::Met => {
       for (target, source) in remaining.iter_mut().zip(phantom) {
         *target = source;
@@ -2026,6 +1898,16 @@ fn scale_varied_points(
     Some(start) => start,
     None => return Ok(()),
   };
+  scale_varied_points_with_phantom_start(scale, scaled, unscaled, deltas, phantom_start)
+}
+
+fn scale_varied_points_with_phantom_start(
+  scale: Scale26Dot6,
+  scaled: &mut [Point<F26Dot6>],
+  unscaled: &[Point<i32>],
+  deltas: &[Point<Fixed>],
+  phantom_start: u64,
+) -> Result<(), ReadError> {
   let Ok(suffix) = indices_from(phantom_start..);
   let active_points = scaled
     .get_mut(suffix.clone())
@@ -2062,6 +1944,40 @@ fn scale_varied_points(
   }
 
   Ok(())
+}
+
+fn offset_scaling(
+  transform: console_core_font_reading::Overlap,
+  flags: CompositeGlyphFlags,
+) -> Result<Requirements, Never> {
+  let offsets = flags
+    & (CompositeGlyphFlags::SCALED_COMPONENT_OFFSET
+      | CompositeGlyphFlags::UNSCALED_COMPONENT_OFFSET);
+  Ok(Requirements::from(
+    (transform, offsets)
+      == (
+        console_core_font_reading::Overlap::Intersecting,
+        CompositeGlyphFlags::SCALED_COMPONENT_OFFSET,
+      ),
+  ))
+}
+
+fn component_transform(
+  component: &console_core_font_reading::tables::glyf::Component,
+) -> Result<([Fixed; 4], console_core_font_reading::Overlap), Never> {
+  let Ok(present) = component.flags.intersects(
+    CompositeGlyphFlags::WE_HAVE_A_SCALE
+      | CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE
+      | CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO,
+  );
+  let transform = &component.transform;
+  let matrix = [transform.xx, transform.xy, transform.yx, transform.yy].map(|coordinate| {
+    let Ok(bits) = coordinate.to_bits();
+    let Ok(wide) = console_core_number_conversion::wrapped::<_, i32>(bits);
+    let Ok(fixed) = Fixed::from_bits(wide.wrapping_mul(4));
+    fixed
+  });
+  Ok((matrix, present))
 }
 
 fn transform_component(
@@ -2109,15 +2025,9 @@ impl FreeTypeScaler<'_> {
     let Ok(y_i32) = console_core_number_conversion::wrapped::<_, i32>(y);
     let (mut x_3, mut y_3) = (x_i32, y_i32);
 
-    match Requirements::from(
-      ({
-        let explicit_value = have_xform;
-        explicit_value == console_core_font_reading::Overlap::Intersecting
-      }) && component.flags
-        & (CompositeGlyphFlags::SCALED_COMPONENT_OFFSET
-          | CompositeGlyphFlags::UNSCALED_COMPONENT_OFFSET)
-        == CompositeGlyphFlags::SCALED_COMPONENT_OFFSET,
-    ) {
+    let Ok(scaling) = offset_scaling(have_xform, component.flags);
+
+    match scaling {
       Requirements::Met => {
         #[must_use]
         fn hypot(a: Fixed, b: Fixed) -> Result<Fixed, Never> {
@@ -2162,11 +2072,7 @@ impl FreeTypeScaler<'_> {
 
     match delta_index {
       Some(index) => {
-        let Ok(position) = console_core_number_conversion::index(index);
-        let delta = match self.memory.composite_deltas.get(position).copied() {
-          Some(found) => found,
-          None => Default::default(),
-        };
+        let Ok(delta) = self.component_offset_delta(index);
         let Ok(dx) = delta.x.to_i32();
         let Ok(dy) = delta.y.to_i32();
         x_3 = x_3.wrapping_add(dx);
@@ -2178,23 +2084,7 @@ impl FreeTypeScaler<'_> {
     Ok(match Flag::from(scale.is_scaled) {
       Flag::Set => {
         let Ok(point_value_2) = Point::new(x_3, y_3);
-        let Ok(mut offset) = scale.apply_point(point_value_2);
-
-        match Requirements::from(
-          self.hinter.is_some()
-            && ({
-              let Ok(explicit_value) = component
-                .flags
-                .contains(CompositeGlyphFlags::ROUND_XY_TO_GRID);
-              explicit_value == console_core_font_reading::Presence::Present
-            }),
-        ) {
-          Requirements::Met => {
-            let Ok(y_round) = offset.y.round();
-            offset.y = y_round;
-          }
-          Requirements::Unmet => {}
-        }
+        let Ok(offset) = self.component_offset_apply_point(component, scale, point_value_2);
 
         offset
       }
@@ -2207,6 +2097,37 @@ impl FreeTypeScaler<'_> {
         value
       }
     })
+  }
+
+  fn component_offset_delta(&self, index: u64) -> Result<Point<Fixed>, Never> {
+    let Ok(position) = console_core_number_conversion::index(index);
+    Ok(match self.memory.composite_deltas.get(position).copied() {
+      Some(found) => found,
+      None => Default::default(),
+    })
+  }
+
+  fn component_offset_apply_point(
+    &self,
+    component: &console_core_font_reading::tables::glyf::Component,
+    scale: Scale26Dot6,
+    point_value_2: Point<i32>,
+  ) -> Result<Point<F26Dot6>, Never> {
+    let Ok(mut offset) = scale.apply_point(point_value_2);
+
+    let Ok(round) = component
+      .flags
+      .contains(CompositeGlyphFlags::ROUND_XY_TO_GRID);
+
+    match (&self.hinter, round) {
+      (Some(_), console_core_font_reading::Presence::Present) => {
+        let Ok(y_round) = offset.y.round();
+        offset.y = y_round;
+      }
+      _ => {}
+    }
+
+    Ok(offset)
   }
 
   fn hint_composite(
@@ -2282,16 +2203,7 @@ impl FreeTypeScaler<'_> {
       console_core_font_hinting::Validation::from(pedantic),
     );
 
-    match point_base {
-      0 => {}
-      _ => {
-        let Ok(delta) = console_core_number_conversion::wrapped::<_, u16>(point_base);
-
-        for contour in contours.iter_mut() {
-          *contour = u16::wrapping_add(*contour, delta);
-        }
-      }
-    }
+    let Ok(()) = rebase_contours(contours, point_base, ContourSpace::Glyph);
 
     match (hint_res, pedantic) {
       (Err(e), true) => return Err(DrawError::from(e)),
@@ -2345,15 +2257,34 @@ fn prepare_composite_hint(
     flag.clear_marker(PointMarker::TOUCHED);
   }
 
-  match point_base {
-    0 => {}
-    _ => {
-      let Ok(delta) = console_core_number_conversion::wrapped::<_, u16>(point_base);
+  let Ok(()) = rebase_contours(contours, point_base, ContourSpace::Component);
 
-      for contour in contours.iter_mut() {
-        *contour = u16::wrapping_sub(*contour, delta);
-      }
-    }
+  Ok(())
+}
+
+enum ContourSpace {
+  Component,
+  Glyph,
+}
+
+fn rebase_contours(
+  contours: &mut [u16],
+  point_base: u64,
+  destination: ContourSpace,
+) -> Result<(), Never> {
+  match point_base {
+    0 => return Ok(()),
+    _ => {}
+  }
+
+  let Ok(base) = console_core_number_conversion::wrapped::<_, u16>(point_base);
+  let offset = match destination {
+    ContourSpace::Component => base.wrapping_neg(),
+    ContourSpace::Glyph => base,
+  };
+
+  for contour in contours {
+    *contour = contour.wrapping_add(offset);
   }
 
   Ok(())
@@ -2387,6 +2318,17 @@ mod tests {
       value
     };
 
+    let overlapping = overlap_flags_overlapping(&scaler, glyph_count)?;
+
+    assert_eq!(overlapping, [2, 3]);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn overlap_flags_overlapping(
+    scaler: &Outlines<'_>,
+    glyph_count: u16,
+  ) -> Result<Vec<u16>, crate::outline::error::DrawError> {
     let mut overlapping = Vec::new();
 
     for gid in 0..glyph_count {
@@ -2398,8 +2340,7 @@ mod tests {
       }
     }
 
-    assert_eq!(overlapping, [2, 3]);
-    Ok(())
+    Ok(overlapping)
   }
 
   #[test]
@@ -2439,8 +2380,15 @@ mod tests {
   #[test]
   fn empty_glyph_advance() -> Result<(), crate::outline::error::DrawError> {
     let font = FontRef::new(console_core_font_fixtures::HVAR_WITH_TRUNCATED_ADVANCE_INDEX_MAP)?;
+    empty_glyph_advance_with_font(&font)
+  }
+
+  #[cfg(test)]
+  fn empty_glyph_advance_with_font(
+    font: &FontRef<'_>,
+  ) -> Result<(), crate::outline::error::DrawError> {
     let outlines = ({
-      let Ok(explicit_value) = Outlines::new(&font);
+      let Ok(explicit_value) = Outlines::new(font);
       explicit_value
     })
     .ok_or(console_core_font_reading::ReadError::MalformedData(

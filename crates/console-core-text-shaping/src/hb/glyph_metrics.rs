@@ -53,9 +53,8 @@ impl<'a> GlyphMetrics<'a> {
       let Ok(explicit_value) = table_ranges.hmtx.resolve_data(font);
       explicit_value
     })
-    .and_then(|data| match Hmtx::read(data, table_ranges.num_h_metrics) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
+    .and_then(|data| {
+      Hmtx::read(data, table_ranges.num_h_metrics).map_or_else(|_unreadable_font_data| None, Some)
     });
     let h_metrics = match hmtx.as_ref().map(|hmtx_2| {
       let Ok(value) = hmtx_2.h_metrics();
@@ -69,9 +68,8 @@ impl<'a> GlyphMetrics<'a> {
       let Ok(explicit_value) = table_ranges.vmtx.resolve_data(font);
       explicit_value
     })
-    .and_then(|data| match Vmtx::read(data, table_ranges.num_v_metrics) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
+    .and_then(|data| {
+      Vmtx::read(data, table_ranges.num_v_metrics).map_or_else(|_unreadable_font_data| None, Some)
     });
     let Ok(vvar) = table_ranges.vvar.resolve_table(font);
     let Ok(vorg) = table_ranges.vorg.resolve_table(font);
@@ -79,9 +77,8 @@ impl<'a> GlyphMetrics<'a> {
       let Ok(explicit_value) = table_ranges.loca.resolve_data(font);
       explicit_value
     })
-    .and_then(|data| match Loca::read(data, table_ranges.loca_format) {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
+    .and_then(|data| {
+      Loca::read(data, table_ranges.loca_format).map_or_else(|_unreadable_font_data| None, Some)
     });
     let Ok(glyf) = table_ranges.glyf.resolve_table(font);
     let glyf_3 = match loca.zip(glyf) {
@@ -119,10 +116,7 @@ impl<'a> GlyphMetrics<'a> {
     font: &impl TableProvider<'a>,
     metrics: &BasicFontMetrics,
   ) -> Result<Self, Never> {
-    let hmtx = match font.hmtx() {
-      Ok(value) => Some(value),
-      Err(_missing_hmtx_table) => None,
-    };
+    let hmtx = font.hmtx().map_or_else(|_missing_hmtx_table| None, Some);
     let h_metrics = match hmtx.as_ref().map(|hmtx_2| {
       let Ok(value) = hmtx_2.h_metrics();
       value
@@ -130,36 +124,17 @@ impl<'a> GlyphMetrics<'a> {
       Some(present) => present,
       None => &[],
     };
-    let hvar = match font.hvar() {
-      Ok(value) => Some(value),
-      Err(_missing_hvar_table) => None,
-    };
-    let vmtx = match font.vmtx() {
-      Ok(value) => Some(value),
-      Err(_missing_vmtx_table) => None,
-    };
-    let vvar = match font.vvar() {
-      Ok(value) => Some(value),
-      Err(_missing_vvar_table) => None,
-    };
-    let vorg = match font.vorg() {
-      Ok(value) => Some(value),
-      Err(_missing_vorg_table) => None,
-    };
-    let loca = match font.loca(None) {
-      Ok(value) => Some(value),
-      Err(_missing_loca_table) => None,
-    };
-    let glyf = match font.glyf() {
-      Ok(value) => Some(value),
-      Err(_missing_glyf_table) => None,
-    };
+    let hvar = font.hvar().map_or_else(|_missing_hvar_table| None, Some);
+    let vmtx = font.vmtx().map_or_else(|_missing_vmtx_table| None, Some);
+    let vvar = font.vvar().map_or_else(|_missing_vvar_table| None, Some);
+    let vorg = font.vorg().map_or_else(|_missing_vorg_table| None, Some);
+    let loca = font
+      .loca(None)
+      .map_or_else(|_missing_loca_table| None, Some);
+    let glyf = font.glyf().map_or_else(|_missing_glyf_table| None, Some);
     let glyf_3 = match loca.zip(glyf) {
       Some((loca_2, glyf_2)) => {
-        let gvar = match font.gvar() {
-          Ok(value) => Some(value),
-          Err(_missing_gvar_table) => None,
-        };
+        let gvar = font.gvar().map_or_else(|_missing_gvar_table| None, Some);
         Some(GlyfTables {
           loca: loca_2,
           glyf: glyf_2,
@@ -168,10 +143,7 @@ impl<'a> GlyphMetrics<'a> {
       }
       None => None,
     };
-    let mvar = match font.mvar() {
-      Ok(value) => Some(value),
-      Err(_missing_mvar_table) => None,
-    };
+    let mvar = font.mvar().map_or_else(|_missing_mvar_table| None, Some);
 
     Ok(Self {
       h_metrics: (h_metrics),
@@ -196,7 +168,7 @@ impl<'a> GlyphMetrics<'a> {
   ) -> Result<Option<i32>, Never> {
     let gid_2 =
       <_ as ::core::convert::Into<::console_core_font_reading::types::GlyphId>>::into(gid);
-    let mut advance = match self
+    let advance = match self
       .h_metrics
       .get({
         let Ok(position) = console_core_number_conversion::index({
@@ -233,25 +205,57 @@ impl<'a> GlyphMetrics<'a> {
       }
     };
 
-    match coords {
-      [_, ..] => match self.hvar.as_ref() {
-        Some(hvar) => {
-          let Ok(amount) = match hvar.advance_width_delta(gid_2, coords) {
-            Ok(value) => value,
-            Err(_missing_variation_delta) => Default::default(),
-          }
-          .to_i32();
-          advance = i32::wrapping_add(advance, amount);
-        }
-        None => {
-          let Ok(amount) = self.phantom_metric(gid_2, coords, PhantomMetric::AdvanceWidth);
-          advance = advance.wrapping_add(amount);
-        }
-      },
-      [] => {}
-    }
+    self.varied_metric(gid_2, coords, advance, PhantomMetric::AdvanceWidth)
+  }
 
-    Ok(Some(advance))
+  fn varied_metric(
+    &self,
+    gid: GlyphId,
+    coords: &[F2Dot14],
+    base: i32,
+    metric: PhantomMetric,
+  ) -> Result<Option<i32>, Never> {
+    match coords {
+      [] => Ok(Some(base)),
+      [_, ..] => {
+        let Ok(delta) = self.metric_delta(gid, coords, metric);
+        Ok(Some(base.wrapping_add(delta)))
+      }
+    }
+  }
+
+  fn metric_delta(
+    &self,
+    gid: GlyphId,
+    coords: &[F2Dot14],
+    metric: PhantomMetric,
+  ) -> Result<i32, Never> {
+    match metric {
+      PhantomMetric::AdvanceWidth => match &self.hvar {
+        Some(table) => Self::advance_width_for_hvar(coords, gid, table),
+        None => self.phantom_metric(gid, coords, metric),
+      },
+      PhantomMetric::AdvanceHeight => match &self.vvar {
+        Some(table) => Self::advance_height_for_vvar(coords, gid, table),
+        None => self.phantom_metric(gid, coords, metric),
+      },
+      PhantomMetric::TopBearing => match &self.vvar {
+        Some(table) => Self::top_side_bearing_for_vvar(coords, gid, table),
+        None => self.phantom_metric(gid, coords, metric),
+      },
+    }
+  }
+
+  fn advance_width_for_hvar(
+    coords: &[F2Dot14],
+    gid_2: GlyphId,
+    hvar: &Hvar<'_>,
+  ) -> Result<i32, Never> {
+    match hvar.advance_width_delta(gid_2, coords) {
+      Ok(value) => value,
+      Err(_missing_variation_delta) => Default::default(),
+    }
+    .to_i32()
   }
 
   pub(crate) fn populate_advance_widths(
@@ -261,6 +265,40 @@ impl<'a> GlyphMetrics<'a> {
     coords: &[F2Dot14],
     scale: Scale,
   ) -> Result<(), Never> {
+    let Ok(()) = self.prepare_pos(infos, pos);
+
+    match coords {
+      [_, ..] => match self.hvar.as_ref() {
+        Some(hvar) => {
+          let Ok(()) = Self::prepare_hvar(infos, pos, coords, hvar);
+        }
+        None => {
+          for (info, pos_4) in infos.iter().zip(pos.iter_mut()) {
+            let Ok(info_as_glyph_2) = info.as_glyph();
+            let Ok(amount) =
+              self.phantom_metric(info_as_glyph_2, coords, PhantomMetric::AdvanceWidth);
+            pos_4.x_advance = pos_4.x_advance.wrapping_add(amount);
+          }
+        }
+      },
+      [] => {}
+    }
+
+    Self::finish_pos(pos, scale)
+  }
+
+  fn finish_pos(pos: &mut [GlyphPosition], scale: Scale) -> Result<(), Never> {
+    for pos_5 in pos.iter_mut() {
+      pos_5.x_advance = {
+        let Ok(explicit_value) = scale.scale_x(pos_5.x_advance);
+        explicit_value
+      };
+    }
+
+    Ok(())
+  }
+
+  fn prepare_pos(&self, infos: &[GlyphInfo], pos: &mut [GlyphPosition]) -> Result<(), Never> {
     for (info, pos_2) in infos.iter().zip(pos.iter_mut()) {
       let Ok(glyph_id) = console_core_number_conversion::index({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(info.glyph_id);
@@ -285,36 +323,23 @@ impl<'a> GlyphMetrics<'a> {
       };
     }
 
-    match coords {
-      [_, ..] => match self.hvar.as_ref() {
-        Some(hvar) => {
-          for (info, pos_3) in infos.iter().zip(pos.iter_mut()) {
-            let Ok(info_as_glyph) = info.as_glyph();
-            let Ok(amount) = match hvar.advance_width_delta(info_as_glyph, coords) {
-              Ok(value) => value,
-              Err(_missing_variation_delta) => Default::default(),
-            }
-            .to_i32();
-            pos_3.x_advance = i32::wrapping_add(pos_3.x_advance, amount);
-          }
-        }
-        None => {
-          for (info, pos_4) in infos.iter().zip(pos.iter_mut()) {
-            let Ok(info_as_glyph_2) = info.as_glyph();
-            let Ok(amount) =
-              self.phantom_metric(info_as_glyph_2, coords, PhantomMetric::AdvanceWidth);
-            pos_4.x_advance = pos_4.x_advance.wrapping_add(amount);
-          }
-        }
-      },
-      [] => {}
-    }
+    Ok(())
+  }
 
-    for pos_5 in pos.iter_mut() {
-      pos_5.x_advance = {
-        let Ok(explicit_value) = scale.scale_x(pos_5.x_advance);
-        explicit_value
-      };
+  fn prepare_hvar(
+    infos: &[GlyphInfo],
+    pos: &mut [GlyphPosition],
+    coords: &[F2Dot14],
+    hvar: &Hvar<'_>,
+  ) -> Result<(), Never> {
+    for (info, pos_3) in infos.iter().zip(pos.iter_mut()) {
+      let Ok(info_as_glyph) = info.as_glyph();
+      let Ok(amount) = match hvar.advance_width_delta(info_as_glyph, coords) {
+        Ok(value) => value,
+        Err(_missing_variation_delta) => Default::default(),
+      }
+      .to_i32();
+      pos_3.x_advance = i32::wrapping_add(pos_3.x_advance, amount);
     }
 
     Ok(())
@@ -328,7 +353,7 @@ impl<'a> GlyphMetrics<'a> {
   ) -> Result<Option<i32>, Never> {
     let gid_2 =
       <_ as ::core::convert::Into<::console_core_font_reading::types::GlyphId>>::into(gid);
-    let mut advance = match self
+    let advance = match self
       .vmtx
       .as_ref()
       .and_then(|vmtx| {
@@ -356,25 +381,19 @@ impl<'a> GlyphMetrics<'a> {
       }
     };
 
-    match coords {
-      [_, ..] => match self.vvar.as_ref() {
-        Some(vvar) => {
-          let Ok(amount) = match vvar.advance_height_delta(gid_2, coords) {
-            Ok(value) => value,
-            Err(_missing_variation_delta) => Default::default(),
-          }
-          .to_i32();
-          advance = i32::wrapping_add(advance, amount);
-        }
-        None => {
-          let Ok(amount) = self.phantom_metric(gid_2, coords, PhantomMetric::AdvanceHeight);
-          advance = advance.wrapping_add(amount);
-        }
-      },
-      [] => {}
-    }
+    self.varied_metric(gid_2, coords, advance, PhantomMetric::AdvanceHeight)
+  }
 
-    Ok(Some(advance))
+  fn advance_height_for_vvar(
+    coords: &[F2Dot14],
+    gid_2: GlyphId,
+    vvar: &Vvar<'_>,
+  ) -> Result<i32, Never> {
+    match vvar.advance_height_delta(gid_2, coords) {
+      Ok(value) => value,
+      Err(_missing_variation_delta) => Default::default(),
+    }
+    .to_i32()
   }
 
   #[must_use]
@@ -385,41 +404,39 @@ impl<'a> GlyphMetrics<'a> {
   ) -> Result<Option<i32>, Never> {
     let gid_2 =
       <_ as ::core::convert::Into<::console_core_font_reading::types::GlyphId>>::into(gid);
-    let mut bearing = match self.vmtx.as_ref() {
+    let bearing = match self.vmtx.as_ref() {
       Some(vmtx) => {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-          match match vmtx.side_bearing(gid_2) {
-            Ok(value) => value,
-            Err(_missing_glyph_metric) => Default::default(),
-          } {
-            Some(option_value) => option_value,
-            None => 0,
-          },
-        );
+        let Ok(migrated_value) = Self::top_side_bearing_for_vmtx(gid_2, vmtx);
         migrated_value
       }
       None => return Ok(None),
     };
 
-    match coords {
-      [_, ..] => match self.vvar.as_ref() {
-        Some(vvar) => {
-          let Ok(amount) = match vvar.tsb_delta(gid_2, coords) {
-            Ok(value) => value,
-            Err(_missing_variation_delta) => Default::default(),
-          }
-          .to_i32();
-          bearing = i32::wrapping_add(bearing, amount);
-        }
-        None => {
-          let Ok(amount) = self.phantom_metric(gid_2, coords, PhantomMetric::TopBearing);
-          bearing = bearing.wrapping_add(amount);
-        }
-      },
-      [] => {}
-    }
+    self.varied_metric(gid_2, coords, bearing, PhantomMetric::TopBearing)
+  }
 
-    Ok(Some(bearing))
+  fn top_side_bearing_for_vmtx(gid_2: GlyphId, vmtx: &Vmtx<'_>) -> Result<i32, Never> {
+    console_core_number_conversion::wrapped::<_, i32>(
+      match match vmtx.side_bearing(gid_2) {
+        Ok(value) => value,
+        Err(_missing_glyph_metric) => Default::default(),
+      } {
+        Some(option_value) => option_value,
+        None => 0,
+      },
+    )
+  }
+
+  fn top_side_bearing_for_vvar(
+    coords: &[F2Dot14],
+    gid_2: GlyphId,
+    vvar: &Vvar<'_>,
+  ) -> Result<i32, Never> {
+    match vvar.tsb_delta(gid_2, coords) {
+      Ok(value) => value,
+      Err(_missing_variation_delta) => Default::default(),
+    }
+    .to_i32()
   }
 
   #[must_use]
@@ -545,12 +562,9 @@ impl<'a> GlyphMetrics<'a> {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    let glyph = match match glyf.loca.get_glyf(gid_2, &glyf.glyf) {
-      Ok(value) => Some(value),
-      Err(_missing_glyph_outline) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let glyph = match glyf.loca.get_glyf(gid_2, &glyf.glyf) {
+      Ok(value) => value,
+      Err(_missing_glyph_outline) => return Ok(None),
     };
     let glyph_3 = match glyph {
       Some(glyph_2) => glyph_2,
@@ -609,24 +623,14 @@ impl<'a> GlyphMetrics<'a> {
     gid: GlyphId,
     coords: &[F2Dot14],
   ) -> Result<Option<[Point<Fixed>; 4]>, Never> {
-    let glyf = match self.glyf.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let gvar = match glyf.gvar.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(self.glyf.as_ref().and_then(|glyf| {
+      let gvar = glyf.gvar.as_ref()?;
 
-    Ok(
-      match match gvar.phantom_point_deltas(&glyf.glyf, &glyf.loca, coords, gid) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      },
-    )
+      match gvar.phantom_point_deltas(&glyf.glyf, &glyf.loca, coords, gid) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return None,
+      }
+    }))
   }
 }
 

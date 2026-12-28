@@ -53,7 +53,7 @@ impl<T: AsRef<[u8]>> UserDatagramProtocolPacket<T> {
         let field_len = u32::from(length);
 
         match crate::explicit_answers::Flag::from(
-          buffer_len < field_len || field_len < UDP_HEADER_LEN,
+          !(UDP_HEADER_LEN..=buffer_len).contains(&field_len),
         ) {
           crate::explicit_answers::Flag::Set => Err(Error),
           crate::explicit_answers::Flag::Clear => Ok(()),
@@ -380,33 +380,25 @@ impl UserDatagramProtocolRepresentation {
   where
     T: AsRef<[u8]> + ?Sized,
   {
-    packet.check_len()?;
-
-    {
-      let Ok(dst_port) = packet.dst_port();
-
-      match dst_port {
-        0 => {
-          return Err(Error);
-        }
-        1.. => {}
-      }
-    }
+    Self::parse_check_len(packet)?;
 
     {
       let match_value = {
         let Ok(rx) = checksum_caps.user_datagram_protocol.rx();
 
-        crate::explicit_answers::Flag::from(
-          matches!(rx, crate::explicit_answers::ChecksumComputation::Computed)
-            && !matches!(
-              {
-                let Ok(explicit_value) = packet.verify_checksum(src_addr, dst_addr);
-                explicit_value
-              },
-              crate::explicit_answers::ChecksumValidity::Valid
-            ),
-        )
+        match crate::explicit_answers::Flag::from(matches!(
+          rx,
+          crate::explicit_answers::ChecksumComputation::Computed
+        )) {
+          crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::from(!matches!(
+            {
+              let Ok(explicit_value) = packet.verify_checksum(src_addr, dst_addr);
+              explicit_value
+            },
+            crate::explicit_answers::ChecksumValidity::Valid
+          )),
+          crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+        }
       };
 
       match match_value {
@@ -419,6 +411,35 @@ impl UserDatagramProtocolRepresentation {
     let Ok(dst_port) = packet.dst_port();
 
     Ok(UserDatagramProtocolRepresentation { src_port, dst_port })
+  }
+
+  fn parse_check_len<T>(packet: &UserDatagramProtocolPacket<&T>) -> Result<()>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    packet.check_len()?;
+
+    {
+      Self::parse_dst_port(packet)?;
+    }
+
+    Ok(())
+  }
+
+  fn parse_dst_port<T>(packet: &UserDatagramProtocolPacket<&T>) -> Result<()>
+  where
+    T: AsRef<[u8]> + ?Sized,
+  {
+    let Ok(dst_port) = packet.dst_port();
+
+    match dst_port {
+      0 => {
+        return Err(Error);
+      }
+      1.. => {}
+    }
+
+    Ok(())
   }
 
   pub const fn header_len(&self) -> core::result::Result<u32, console_core_never::Never> {
@@ -506,9 +527,9 @@ impl<T: AsRef<[u8]>> PrettyPrint for UserDatagramProtocolPacket<T> {
 
 #[cfg(test)]
 mod test {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::wire::InternetProtocolVersion4Address;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   const SRC_ADDR: InternetProtocolVersion4Address =
     InternetProtocolVersion4Address::new(192, 168, 1, 1);

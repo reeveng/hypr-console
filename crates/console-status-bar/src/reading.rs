@@ -17,19 +17,19 @@
 //! worth -- so `Pressed` lives here with the rest of them and no reading ever
 //! returns it.
 
-use console_core_arithmetic::{Percent, WithinLimitsSubtract};
-use console_panel_user_interface::settings::SettingsTab;
 use console_battery::{Charge, Filling};
 use console_bluetooth_client::adapter::Power;
 use console_bluetooth_client::device::Connection;
 use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
 use console_bus::connection::{Effect, LocalBus};
+use console_core_arithmetic::{Percent, WithinLimitsSubtract};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, whole_u32};
 use console_panel_user_interface::door::Up;
 use console_panel_user_interface::running::run_output;
+use console_panel_user_interface::settings::SettingsTab;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tone {
@@ -158,19 +158,23 @@ pub fn line(reading: &Reading, open: Up) -> Result<String, Never> {
     0 => String::new(),
     1.. => format!(r#","class":{}"#, serde_json::Value::from(worn)),
   };
-  let text = match &reading.beside {
+  let Ok(text) = line_text(reading);
+
+  Ok(format!(
+    r#"{{"text":{}{class}}}"#,
+    serde_json::Value::String(text)
+  ))
+}
+
+fn line_text(reading: &Reading) -> Result<String, Never> {
+  Ok(match &reading.beside {
     Some(beside) => {
       let Ok(small) = small(beside);
 
       format!("{} {small}", reading.icon)
     }
     None => reading.icon.clone(),
-  };
-
-  Ok(format!(
-    r#"{{"text":{}{class}}}"#,
-    serde_json::Value::String(text)
-  ))
+  })
 }
 
 fn whole(percent: i32) -> Result<Option<u32>, Never> {
@@ -222,17 +226,21 @@ pub fn battery_charge(reading: Charge) -> Result<Reading, Never> {
     Filling::Charged => PLUGGED,
     Filling::No => level,
   };
-  let tone = match (filling, charge) {
-    (Filling::Yes | Filling::Charged, _) => Tone::Well,
-    (_, 0..=10) => Tone::Error,
-    (_, 11..=25) => Tone::Low,
-    _ => Tone::Plain,
-  };
+  let Ok(tone) = battery_charge_tone(charge, filling);
 
   let Ok(percent) = wide(&format!("{charge}%"));
   let Ok(reading_3) = Reading::new(icon, tone);
 
   reading_3.and(percent)
+}
+
+fn battery_charge_tone(charge: u32, filling: Filling) -> Result<Tone, Never> {
+  Ok(match (filling, charge) {
+    (Filling::Yes | Filling::Charged, _) => Tone::Well,
+    (_, 0..=10) => Tone::Error,
+    (_, 11..=25) => Tone::Low,
+    _ => Tone::Plain,
+  })
 }
 
 fn wide(reading: &str) -> Result<String, Never> {
@@ -286,9 +294,13 @@ fn radio() -> Result<Option<Objects>, Never> {
     Err(_unreachable) => return Ok(None),
   };
 
+  radio_with_bus(&mut bus)
+}
+
+fn radio_with_bus(bus: &mut Bus) -> Result<Option<Objects>, Never> {
   let Ok(asking) = objects::managed();
 
-  let answer = match Bus::call(&asking).run(&mut bus) {
+  let answer = match Bus::call(&asking).run(bus) {
     Ok(answer) => answer,
     Err(_hung_up) => return Ok(None),
   };
@@ -353,15 +365,7 @@ enum NetworkLink {
 
 pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
   let Readings { devices, wifi } = asked;
-  let connection = devices.lines().fold(NetworkLink::Offline, |current, line| {
-    let mut fields = line.split(':');
-
-    match (current, fields.next(), fields.next()) {
-      (_, Some("wifi"), Some("connected")) => NetworkLink::Wifi,
-      (NetworkLink::Offline, Some("ethernet"), Some("connected")) => NetworkLink::Ethernet,
-      _ => current,
-    }
-  });
+  let Ok(connection) = network_connection(devices);
 
   match connection {
     NetworkLink::Wifi => {
@@ -387,6 +391,18 @@ pub fn network(asked: Readings<'_>) -> Result<Reading, Never> {
     NetworkLink::Ethernet => Reading::new("\u{f0200}", Tone::Plain),
     NetworkLink::Offline => Reading::new("\u{f05aa}", Tone::Secondary),
   }
+}
+
+fn network_connection(devices: &str) -> Result<NetworkLink, Never> {
+  Ok(devices.lines().fold(NetworkLink::Offline, |current, line| {
+    let mut fields = line.split(':');
+
+    match (current, fields.next(), fields.next()) {
+      (_, Some("wifi"), Some("connected")) => NetworkLink::Wifi,
+      (NetworkLink::Offline, Some("ethernet"), Some("connected")) => NetworkLink::Ethernet,
+      _ => current,
+    }
+  }))
 }
 
 const BARS: [&str; 4] = ["\u{f091f}", "\u{f0922}", "\u{f0925}", "\u{f0928}"];
@@ -445,13 +461,15 @@ pub fn read_level() -> Result<Option<Reading>, Never> {
 
 pub fn sound(said: &str) -> Result<Reading, Never> {
   let Ok(told) = loudness(said);
-  told.map_or(crate::retained::Volume::Unavailable, |level| level.icon).reading()
+  told
+    .map_or(crate::retained::Volume::Unavailable, |level| level.icon)
+    .reading()
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;
 
   use console_bluetooth_client::objects::written::{self, managed, object, set};

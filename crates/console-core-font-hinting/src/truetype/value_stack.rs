@@ -1,9 +1,9 @@
 //! Value stack for the TrueType interpreter.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::error::HintErrorKind;
 use crate::Validation;
 use HintErrorKind::{ValueStackOverflow, ValueStackUnderflow};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_font_reading::tables::glyf::bytecode::InlineOperands;
 use console_core_font_reading::types::F26Dot6;
 use console_core_never::Never;
@@ -182,15 +182,7 @@ impl<'a> ValueStack<'a> {
 
   pub fn copy_index(&mut self) -> Result<(), HintErrorKind> {
     let top = self.len.checked_sub(1).ok_or(ValueStackUnderflow)?;
-    let value = self
-      .values
-      .get({
-        let Ok(value) = console_core_number_conversion::index(top);
-        value
-      })
-      .copied()
-      .ok_or(ValueStackUnderflow)?;
-    let offset = u64::try_from(value).map_err(|_not_an_index| ValueStackUnderflow)?;
+    let offset = self.copy_offset(top)?;
     let source = top.checked_sub(offset).ok_or(ValueStackUnderflow)?;
     let value_3 = self
       .values
@@ -211,8 +203,37 @@ impl<'a> ValueStack<'a> {
     Ok(())
   }
 
+  fn copy_offset(&mut self, top: u64) -> Result<u64, HintErrorKind> {
+    let value = self
+      .values
+      .get({
+        let Ok(value) = console_core_number_conversion::index(top);
+        value
+      })
+      .copied()
+      .ok_or(ValueStackUnderflow)?;
+    u64::try_from(value).map_err(|_not_an_index| ValueStackUnderflow)
+  }
+
   pub fn move_index(&mut self) -> Result<(), HintErrorKind> {
     let top = self.len.checked_sub(1).ok_or(ValueStackUnderflow)?;
+    let source = self.move_index_offset_value(top)?;
+    let target_index = top.checked_sub(1).ok_or(ValueStackUnderflow)?;
+    let value = self.move_index_values(source)?;
+
+    let target = self
+      .values
+      .get_mut({
+        let Ok(value_3) = console_core_number_conversion::index(target_index);
+        value_3
+      })
+      .ok_or(ValueStackUnderflow)?;
+    *target = value;
+    self.len = top;
+    Ok(())
+  }
+
+  fn move_index_offset_value(&mut self, top: u64) -> Result<u64, HintErrorKind> {
     let offset_value = self
       .values
       .get({
@@ -222,8 +243,10 @@ impl<'a> ValueStack<'a> {
       .copied()
       .ok_or(ValueStackUnderflow)?;
     let offset = u64::try_from(offset_value).map_err(|_not_an_index| ValueStackUnderflow)?;
-    let source = top.checked_sub(offset).ok_or(ValueStackUnderflow)?;
-    let target_index = top.checked_sub(1).ok_or(ValueStackUnderflow)?;
+    top.checked_sub(offset).ok_or(ValueStackUnderflow)
+  }
+
+  fn move_index_values(&mut self, source: u64) -> Result<i32, HintErrorKind> {
     let value = self
       .values
       .get({
@@ -247,26 +270,22 @@ impl<'a> ValueStack<'a> {
       previous = next;
     }
 
-    let target = self
-      .values
-      .get_mut({
-        let Ok(value_3) = console_core_number_conversion::index(target_index);
-        value_3
-      })
-      .ok_or(ValueStackUnderflow)?;
-    *target = value;
-    self.len = top;
-    Ok(())
+    Ok(value)
   }
 
   pub fn roll(&mut self) -> Result<(), HintErrorKind> {
+    let first = self.roll_pop()?;
+    self.push(first)?;
+    Ok(())
+  }
+
+  fn roll_pop(&mut self) -> Result<i32, HintErrorKind> {
     let last = self.pop()?;
     let middle = self.pop()?;
     let first = self.pop()?;
     self.push(middle)?;
     self.push(last)?;
-    self.push(first)?;
-    Ok(())
+    Ok(first)
   }
 }
 
@@ -434,15 +453,7 @@ mod tests {
     use crate::test_support::Required;
 
     let mut buffer = [0; 32];
-    let Ok(mut stack) = ValueStack::new(&mut buffer, crate::Validation::Pedantic);
-
-    for value in 1..=5 {
-      stack.push(value).required()?;
-    }
-
-    stack
-      .apply_binary(|a, b| Ok(i32::wrapping_add(a, b)))
-      .required()?;
+    let mut stack = binop_stack(&mut buffer)?;
     assert_eq!(stack.peek(), Ok(Some(9)));
     stack
       .apply_binary(|a, b| Ok(i32::wrapping_mul(a, b)))
@@ -458,6 +469,22 @@ mod tests {
     assert_eq!(stack.peek(), Ok(Some(0)));
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn binop_stack(buffer: &mut [i32; 32]) -> Result<ValueStack<'_>, crate::TestFailure> {
+    use crate::test_support::Required;
+
+    let Ok(mut stack) = ValueStack::new(buffer, crate::Validation::Pedantic);
+
+    for value in 1..=5 {
+      stack.push(value).required()?;
+    }
+
+    stack
+      .apply_binary(|a, b| Ok(i32::wrapping_add(a, b)))
+      .required()?;
+    Ok(stack)
   }
 
   #[test]

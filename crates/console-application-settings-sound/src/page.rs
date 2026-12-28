@@ -22,9 +22,7 @@ fn sound_settings<P: Sound, M: crate::MicrophoneSettings>(
   }
 }
 
-fn microphone_section<M: crate::MicrophoneSettings>(
-  reading: Reading,
-) -> Result<Vec<Row>, Never> {
+fn microphone_section<M: crate::MicrophoneSettings>(reading: Reading) -> Result<Vec<Row>, Never> {
   let Ok(mut provider) = M::microphones(reading);
 
   Ok(match microphone::inputs().run(&mut provider) {

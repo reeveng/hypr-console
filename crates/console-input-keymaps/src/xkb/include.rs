@@ -145,14 +145,7 @@ fn include_group(
   };
   let Ok(interned_group) = interner.intern(&g.val);
   let group_name = interned_group.spanned2(g.span);
-  let Ok(as_bytes) = g.val.as_bytes();
-  let number = match u32::from_bytes_dec(as_bytes) {
-    Some(number) => number,
-    None => {
-      let Ok(invalid) = invalid_group(&g.val, g.span);
-      return Err(invalid);
-    }
-  };
+  let number = include_group_as_bytes(&g)?;
   let Ok(checked) = GroupIdx::new(number);
   let group = match checked {
     Some(group) => group,
@@ -162,6 +155,17 @@ fn include_group(
     }
   };
   Ok(Some(IncludeGroup { group_name, group }))
+}
+
+fn include_group_as_bytes(g: &Spanned<CodeSlice<'_>>) -> Result<u32, Spanned<ParseIncludeError>> {
+  let Ok(as_bytes) = g.val.as_bytes();
+  Ok(match u32::from_bytes_dec(as_bytes) {
+    Some(number) => number,
+    None => {
+      let Ok(invalid) = invalid_group(&g.val, g.span);
+      return Err(invalid);
+    }
+  })
 }
 
 struct Capture<'a> {
@@ -221,13 +225,7 @@ fn capture(written: Written<'_>, from: u32) -> Result<Capture<'_>, Spanned<Parse
     matches!(byte, b'(' | b'|' | b'+' | b'^' | b':')
   });
   let Ok(after_file) = byte_at(bytes, file_end);
-  let map = match Equality::from(after_file == Some(b'(')) {
-    Equality::Equal => map_at(written, file_end)?,
-    Equality::Unequal => Part {
-      written: None,
-      after: file_end,
-    },
-  };
+  let map = capture_after_file(written, file_end, after_file)?;
   let Ok(after_map) = byte_at(bytes, map.after);
   let group = match Equality::from(after_map == Some(b':')) {
     Equality::Equal => group_at(written, map.after)?,
@@ -246,18 +244,27 @@ fn capture(written: Written<'_>, from: u32) -> Result<Capture<'_>, Spanned<Parse
   })
 }
 
+fn capture_after_file(
+  written: Written<'_>,
+  file_end: u32,
+  after_file: Option<u8>,
+) -> Result<Part<'_>, Spanned<ParseIncludeError>> {
+  Ok(match Equality::from(after_file == Some(b'(')) {
+    Equality::Equal => map_at(written, file_end)?,
+    Equality::Unequal => Part {
+      written: None,
+      after: file_end,
+    },
+  })
+}
+
 fn merge_mode_at(
   written: Written<'_>,
   at: u32,
 ) -> Result<(Option<Spanned<MergeMode>>, u32), Never> {
   let Ok(bytes) = written.bytes();
   let Ok(byte) = byte_at(bytes, at);
-  let found = match byte {
-    Some(b'|') => Some(MergeMode::Augment),
-    Some(b'+') => Some(MergeMode::Override),
-    Some(b'^') => Some(MergeMode::Replace),
-    Some(_) | None => None,
-  };
+  let Ok(found) = merge_mode_at_byte(byte);
   let Ok(mm_lo) = written.at(at);
 
   Ok(match found {
@@ -266,6 +273,15 @@ fn merge_mode_at(
       at.within_limits_add(1),
     ),
     None => (None, at),
+  })
+}
+
+fn merge_mode_at_byte(byte: Option<u8>) -> Result<Option<MergeMode>, Never> {
+  Ok(match byte {
+    Some(b'|') => Some(MergeMode::Augment),
+    Some(b'+') => Some(MergeMode::Override),
+    Some(b'^') => Some(MergeMode::Replace),
+    Some(_) | None => None,
   })
 }
 

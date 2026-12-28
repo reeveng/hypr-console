@@ -654,23 +654,17 @@ impl Context {
     &self,
     addr: T,
   ) -> core::result::Result<crate::explicit_answers::Presence, console_core_never::Never> {
-    Ok(crate::explicit_answers::Presence::from({
-      let addr_2 = Into::<crate::wire::InternetAddress>::into(addr);
+    use crate::explicit_answers::Presence;
 
-      match addr_2 {
-        InternetAddress::InternetProtocolVersion4(key) => key == IPV4_MULTICAST_ALL_SYSTEMS,
-        InternetAddress::InternetProtocolVersion6(key) => {
-          key == IPV6_LINK_LOCAL_ALL_NODES
-            || matches!(
-              {
-                let Ok(explicit_value) = self.has_solicited_node(key);
-                explicit_value
-              },
-              crate::explicit_answers::Presence::Present
-            )
-        }
+    match Into::<InternetAddress>::into(addr) {
+      InternetAddress::InternetProtocolVersion4(key) => {
+        Ok(Presence::from(key == IPV4_MULTICAST_ALL_SYSTEMS))
       }
-    }))
+      InternetAddress::InternetProtocolVersion6(IPV6_LINK_LOCAL_ALL_NODES) => {
+        Ok(Presence::Present)
+      }
+      InternetAddress::InternetProtocolVersion6(key) => self.has_solicited_node(key),
+    }
   }
 
   fn process_ip<'frame>(
@@ -773,16 +767,19 @@ impl Context {
       let match_value = {
         let Ok(in_same_network) = self.in_same_network(addr);
 
-        crate::explicit_answers::Flag::from(
-          matches!(in_same_network, crate::explicit_answers::Network::Same)
-            || matches!(
-              {
-                let Ok(explicit_value) = addr.is_broadcast();
-                explicit_value
-              },
-              crate::explicit_answers::Broadcast::Broadcast
-            ),
-        )
+        match crate::explicit_answers::Flag::from(matches!(
+          in_same_network,
+          crate::explicit_answers::Network::Same
+        )) {
+          crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::Set,
+          crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::from(matches!(
+            {
+              let Ok(explicit_value) = addr.is_broadcast();
+              explicit_value
+            },
+            crate::explicit_answers::Broadcast::Broadcast
+          )),
+        }
       };
 
       match match_value {
@@ -1010,13 +1007,7 @@ impl Context {
       core::cmp::Ordering::Equal | core::cmp::Ordering::Less => {}
     }
 
-    let frame_length = match ethernet {
-      Some((_source, _target)) => {
-        let Ok(size) = EthernetFrame::<&[u8]>::buffer_len(length);
-        size
-      }
-      None => length,
-    };
+    let Ok(frame_length) = Self::emit_frame_length(ethernet, length);
     let Ok(()) = token.set_meta(meta);
     token.consume(frame_length, move |buffer| {
       let bytes = match ethernet {
@@ -1046,6 +1037,19 @@ impl Context {
       let Ok(()) = packet.emit_payload(&repr, payload, &self.caps);
     });
     Ok(())
+  }
+
+  fn emit_frame_length(
+    ethernet: Option<(EthernetAddress, EthernetAddress)>,
+    length: u32,
+  ) -> core::result::Result<u32, Never> {
+    Ok(match ethernet {
+      Some((_source, _target)) => {
+        let Ok(size) = EthernetFrame::<&[u8]>::buffer_len(length);
+        size
+      }
+      None => length,
+    })
   }
 }
 

@@ -40,10 +40,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 extern crate alloc;
 
 #[cfg(test)]
@@ -225,19 +225,7 @@ impl Pattern {
     let Ok(lifted) = self.lifted();
 
     match (touch, self.finger) {
-      (Touch::Down(at), _) => {
-        let Ok(login) = on_login(at);
-
-        match login {
-          Some(target) => self.activated(Activation::At(target)),
-          None => {
-            let Ok(start) = self.cleared();
-            let Ok(drawn) = start.cross(at, at);
-
-            Ok(Clicked::Traced(drawn))
-          }
-        }
-      }
+      (Touch::Down(at), _) => self.touch_for_down(at),
       (Touch::Moved(to), Some(from)) => {
         let Ok(drawn) = self.cross(from, to);
 
@@ -257,6 +245,20 @@ impl Pattern {
         Ok(Clicked::Traced(cleared))
       }
       (Touch::Moved(_) | Touch::Up | Touch::Cancelled, None) => Ok(Clicked::Traced(lifted)),
+    }
+  }
+
+  fn touch_for_down(&self, at: Point<i32>) -> Result<Clicked, Never> {
+    let Ok(login) = on_login(at);
+
+    match login {
+      Some(target) => self.activated(Activation::At(target)),
+      None => {
+        let Ok(start) = self.cleared();
+        let Ok(drawn) = start.cross(at, at);
+
+        Ok(Clicked::Traced(drawn))
+      }
     }
   }
 
@@ -282,10 +284,7 @@ impl Pattern {
   }
 
   fn activated(&self, activation: Activation<Target>) -> Result<Clicked, Never> {
-    let target = match activation {
-      Activation::Focused => self.at,
-      Activation::At(touched) => touched,
-    };
+    let Ok(target) = self.activated_activation(activation);
 
     Ok(match (target, self.path.last()) {
       (Target::Login, None) => Clicked::Traced(match activation {
@@ -306,6 +305,13 @@ impl Pattern {
 
         Clicked::Traced(drawn)
       }
+    })
+  }
+
+  fn activated_activation(&self, activation: Activation<Target>) -> Result<Target, Never> {
+    Ok(match activation {
+      Activation::Focused => self.at,
+      Activation::At(touched) => touched,
     })
   }
 
@@ -449,6 +455,10 @@ pub fn toward(from: Target, direction: Direction) -> Result<Target, Never> {
     })
     .min_by_key(|(cost, _)| *cost);
 
+  toward_with_best(from, best)
+}
+
+fn toward_with_best(from: Target, best: Option<(i64, Target)>) -> Result<Target, Never> {
   Ok(match best {
     Some((_, target)) => target,
     None => from,
@@ -456,14 +466,7 @@ pub fn toward(from: Target, direction: Direction) -> Result<Target, Never> {
 }
 
 fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Option<i64>, Never> {
-  let across = i64::from(there.x).within_limits_subtract(i64::from(here.x));
-  let down = i64::from(there.y).within_limits_subtract(i64::from(here.y));
-  let (along, off) = match direction {
-    Direction::Up => (down.within_limits_reverse_sign(), across),
-    Direction::Down => (down, across),
-    Direction::Left => (across.within_limits_reverse_sign(), down),
-    Direction::Right => (across, down),
-  };
+  let Ok((along, off)) = cost_along(here, there, direction);
 
   Ok(match ::core::cmp::PartialOrd::partial_cmp(&(along), &(0)) {
     Some(::core::cmp::Ordering::Greater) => {
@@ -473,14 +476,29 @@ fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Opt
   })
 }
 
+fn cost_along(
+  here: Point<i32>,
+  there: Point<i32>,
+  direction: Direction,
+) -> Result<(i64, i64), Never> {
+  let across = i64::from(there.x).within_limits_subtract(i64::from(here.x));
+  let down = i64::from(there.y).within_limits_subtract(i64::from(here.y));
+  Ok(match direction {
+    Direction::Up => (down.within_limits_reverse_sign(), across),
+    Direction::Down => (down, across),
+    Direction::Left => (across.within_limits_reverse_sign(), down),
+    Direction::Right => (across, down),
+  })
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use alloc::boxed::Box;
   use alloc::format;
   use alloc::string::ToString;
   use alloc::vec;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
+  use console_core_iteration::reject::*;
 
   use super::*;
   use console_core_number_conversion::toward_zero_i32;
@@ -596,8 +614,7 @@ mod tests {
   #[test]
   fn every_dot_sits_inside_the_room() {
     let inside = |across: i32, down: i32| {
-      across >= 0
-        && down >= 0
+      matches!((across, down), (0.., 0..))
         && across.unsigned_abs() <= ROOM.width
         && down.unsigned_abs() <= ROOM.height
     };
@@ -681,17 +698,28 @@ mod tests {
       for direction in every {
         let Ok(next) = toward(here, direction);
 
-        match reached.entry(next) {
-          Entry::Vacant(unreached) => {
-            unreached.insert(());
-            pending.push_back(next);
-          }
-          Entry::Occupied(_) => {}
-        }
+        let Ok(()) = check_direction(&mut reached, &mut pending, next);
       }
     }
 
     assert_eq!(reached.len(), DOTS.len().within_limits_add(1));
+  }
+
+  #[cfg(test)]
+  fn check_direction(
+    reached: &mut HashMap<Target, ()>,
+    pending: &mut VecDeque<Target>,
+    next: Target,
+  ) -> core::result::Result<(), Never> {
+    match reached.entry(next) {
+      Entry::Vacant(unreached) => {
+        unreached.insert(());
+        pending.push_back(next);
+      }
+      Entry::Occupied(_) => {}
+    }
+
+    Ok(())
   }
 
   #[test]
@@ -927,6 +955,17 @@ mod tests {
 
   #[test]
   fn a_new_touch_starts_a_new_pattern() -> Result<(), Failure> {
+    let clicked = prepare_clicked()?;
+    let path = path_of(&clicked)?;
+    let e = number('e')?;
+
+    assert_eq!(path, vec![e]);
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_clicked() -> Result<Clicked, Failure> {
     let b = at('b')?;
     let joined = each(['a', 'b'], number)?;
     let drawn = Pattern {
@@ -936,12 +975,7 @@ mod tests {
     };
     let centre = centre_of('e')?;
     let clicked = touch_all(&drawn, &[Touch::Down(centre)])?;
-    let path = path_of(&clicked)?;
-    let e = number('e')?;
-
-    assert_eq!(path, vec![e]);
-
-    Ok(())
+    Ok(clicked)
   }
 
   #[test]

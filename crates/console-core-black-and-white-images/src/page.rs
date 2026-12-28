@@ -112,10 +112,10 @@ fn symbol_dictionary(state: &mut State, segment: &Segment<'_>) -> Result<(), Dec
   let Ok(mut reader) = Reader::new(segment.data);
   let header = symbols::parse(&mut reader)?;
   let retained = match segment.header.refers.last() {
-    Some(last) => match state.dictionaries.get(last) {
-      Some(dictionary) => dictionary.retained.as_ref(),
-      None => None,
-    },
+    Some(last) => state
+      .dictionaries
+      .get(last)
+      .and_then(|dictionary| dictionary.retained.as_ref()),
     None => None,
   };
   let Ok(input) = state.symbols_of(&segment.header);

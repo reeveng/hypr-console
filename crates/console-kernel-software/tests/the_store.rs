@@ -223,15 +223,25 @@ fn the_closure_of_a_diamond_reaches_the_shared_object_once() -> Result<(), Store
   let libc = data(&mut store, "libc", &[])?;
   let parser = data(&mut store, "parser", &[&libc])?;
   let widgets = data(&mut store, "widgets", &[&libc])?;
-  let shell = program(&mut store, "shell", &[&parser, &widgets])?;
-  let unrelated = data(&mut store, "fonts", &[])?;
+  check_widgets(&mut store, &libc, &parser, &widgets)
+}
+
+#[cfg(test)]
+fn check_widgets(
+  store: &mut Store<Hashed>,
+  libc: &StorePath,
+  parser: &StorePath,
+  widgets: &StorePath,
+) -> Result<(), StoreError> {
+  let shell = program(store, "shell", &[parser, widgets])?;
+  let unrelated = data(store, "fonts", &[])?;
 
   let closure = store.closure(&shell)?;
 
-  let Ok(diamond) = set(&[&libc, &parser, &widgets, &shell]);
+  let Ok(diamond) = set(&[libc, parser, widgets, &shell]);
   assert_eq!(closure, diamond);
-  let side = store.closure(&parser)?;
-  let Ok(half) = set(&[&libc, &parser]);
+  let side = store.closure(parser)?;
+  let Ok(half) = set(&[libc, parser]);
   assert_eq!(side, half);
   let alone = store.closure(&unrelated)?;
   let Ok(itself) = set(&[&unrelated]);
@@ -243,15 +253,7 @@ fn the_closure_of_a_diamond_reaches_the_shared_object_once() -> Result<(), Store
 #[test]
 fn the_closure_of_a_long_chain_is_the_whole_chain() -> Result<(), StoreError> {
   let Ok(mut store) = empty();
-  let bottom = data(&mut store, "link-0", &[])?;
-  let mut chain = vec![bottom];
-
-  for step in 1..20_000_u32 {
-    let below: Vec<&StorePath> = chain.last().into_iter().collect();
-    let next = data(&mut store, &format!("link-{step}"), &below)?;
-
-    chain.push(next);
-  }
+  let chain = check_bottom(&mut store)?;
 
   let (top, middle) = match (chain.last(), chain.get(7_000)) {
     (Some(top), Some(middle)) => (top, middle),
@@ -265,6 +267,21 @@ fn the_closure_of_a_long_chain_is_the_whole_chain() -> Result<(), StoreError> {
   assert_eq!(part, chain.iter().take(7_001).cloned().collect());
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_bottom(store: &mut Store<Hashed>) -> Result<Vec<StorePath>, StoreError> {
+  let bottom = data(store, "link-0", &[])?;
+  let mut chain = vec![bottom];
+
+  for step in 1..20_000_u32 {
+    let below: Vec<&StorePath> = chain.last().into_iter().collect();
+    let next = data(store, &format!("link-{step}"), &below)?;
+
+    chain.push(next);
+  }
+
+  Ok(chain)
 }
 
 #[test]
@@ -291,17 +308,7 @@ fn collecting_keeps_everything_a_root_reaches_and_takes_the_rest() -> Result<(),
   let libc = data(&mut store, "libc", &[])?;
   let parser = data(&mut store, "parser", &[&libc])?;
   let shell = program(&mut store, "shell", &[&parser])?;
-  let fonts = data(&mut store, "fonts", &[])?;
-  let editor = program(&mut store, "editor", &[&libc, &fonts])?;
-  let game = program(&mut store, "game", &[&shell])?;
-  store.retain(&shell)?;
-
-  let Ok(went) = store.collect();
-
-  let Ok(taken) = set(&[&fonts, &editor, &game]);
-  assert_eq!(went.iter().cloned().collect::<BTreeSet<_>>(), taken);
-  assert_eq!(went.len(), taken.len());
-  let Ok(left) = store.paths();
+  let left = check_fonts(&mut store, &libc, &shell)?;
   let Ok(kept) = set(&[&libc, &parser, &shell]);
   assert_eq!(left, kept);
   let closure = store.closure(&shell)?;
@@ -312,14 +319,30 @@ fn collecting_keeps_everything_a_root_reaches_and_takes_the_rest() -> Result<(),
   Ok(())
 }
 
+#[cfg(test)]
+fn check_fonts(
+  store: &mut Store<Hashed>,
+  libc: &StorePath,
+  shell: &StorePath,
+) -> Result<BTreeSet<StorePath>, StoreError> {
+  let fonts = data(store, "fonts", &[])?;
+  let editor = program(store, "editor", &[libc, &fonts])?;
+  let game = program(store, "game", &[shell])?;
+  store.retain(shell)?;
+
+  let Ok(went) = store.collect();
+
+  let Ok(taken) = set(&[&fonts, &editor, &game]);
+  assert_eq!(went.iter().cloned().collect::<BTreeSet<_>>(), taken);
+  assert_eq!(went.len(), taken.len());
+  let Ok(left) = store.paths();
+  Ok(left)
+}
+
 #[test]
 fn what_is_left_after_collecting_still_refers_only_to_what_is_there() -> Result<(), StoreError> {
   let Ok(mut store) = empty();
-  let libc = data(&mut store, "libc", &[])?;
-  let parser = data(&mut store, "parser", &[&libc])?;
-  let shell = program(&mut store, "shell", &[&parser, &libc])?;
-  let _editor = program(&mut store, "editor", &[&parser])?;
-  let _game = program(&mut store, "game", &[&shell])?;
+  let parser = prepare_parser(&mut store)?;
   store.retain(&parser)?;
 
   let Ok(went) = store.collect();
@@ -336,12 +359,20 @@ fn what_is_left_after_collecting_still_refers_only_to_what_is_there() -> Result<
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_parser(store: &mut Store<Hashed>) -> Result<StorePath, StoreError> {
+  let libc = data(store, "libc", &[])?;
+  let parser = data(store, "parser", &[&libc])?;
+  let shell = program(store, "shell", &[&parser, &libc])?;
+  let _editor = program(store, "editor", &[&parser])?;
+  let _game = program(store, "game", &[&shell])?;
+  Ok(parser)
+}
+
 #[test]
 fn a_path_retained_twice_stays_until_it_is_released_twice() -> Result<(), StoreError> {
   let Ok(mut store) = empty();
-  let libc = data(&mut store, "libc", &[])?;
-  let shell = program(&mut store, "shell", &[&libc])?;
-  store.retain(&shell)?;
+  let shell = prepare_shell(&mut store)?;
   store.retain(&shell)?;
 
   store.release(&shell)?;
@@ -365,6 +396,14 @@ fn a_path_retained_twice_stays_until_it_is_released_twice() -> Result<(), StoreE
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_shell(store: &mut Store<Hashed>) -> Result<StorePath, StoreError> {
+  let libc = data(store, "libc", &[])?;
+  let shell = program(store, "shell", &[&libc])?;
+  store.retain(&shell)?;
+  Ok(shell)
+}
+
 #[test]
 fn a_program_is_granted_its_closure_and_nothing_else() -> Result<(), StoreError> {
   let Ok(mut store) = empty();
@@ -373,10 +412,21 @@ fn a_program_is_granted_its_closure_and_nothing_else() -> Result<(), StoreError>
   let script = data(&mut store, "script", &[])?;
   let tool = program(&mut store, "tool", &[&interpreter, &script])?;
   let _secrets = data(&mut store, "secrets", &[])?;
-  let _other = program(&mut store, "other", &[&libc])?;
-  let _wrapper = program(&mut store, "wrapper", &[&tool])?;
+  check_tool(&mut store, libc, interpreter, script, &tool)
+}
 
-  let grants = store.grants(&tool)?;
+#[cfg(test)]
+fn check_tool(
+  store: &mut Store<Hashed>,
+  libc: StorePath,
+  interpreter: StorePath,
+  script: StorePath,
+  tool: &StorePath,
+) -> Result<(), StoreError> {
+  let _other = program(store, "other", &[&libc])?;
+  let _wrapper = program(store, "wrapper", &[tool])?;
+
+  let grants = store.grants(tool)?;
   let granted = grants.collect::<Result<Vec<_>, _>>()?;
 
   let read = BTreeSet::from([Right::Read]);
@@ -401,7 +451,7 @@ fn a_program_is_granted_its_closure_and_nothing_else() -> Result<(), StoreError>
   ];
   expected.sort_by(|one, other| one.path.cmp(&other.path));
   assert_eq!(granted, expected);
-  let closure = store.closure(&tool)?;
+  let closure = store.closure(tool)?;
   assert_eq!(
     granted
       .iter()

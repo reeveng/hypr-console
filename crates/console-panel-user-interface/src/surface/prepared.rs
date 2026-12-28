@@ -1,8 +1,8 @@
 //! Retain an opening's pixels only when a later opening can validate the same
 //! shapes and geometry. The compositor can attach the retained storage directly.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 use console_core_color::palette::Wearing;
@@ -42,7 +42,7 @@ impl PreparedCard {
       self
         .fixed
         .as_ref()
-        .reject(|known| &known.appearance != appearance || stored != device)
+        .reject(|known| (&(&known.appearance), &stored) != (&appearance, &device))
         .map(|fixed| fixed.rows),
     )
   }
@@ -216,19 +216,30 @@ pub(super) fn preview_identity(
     Some(current) => current,
     None => return Ok(None),
   };
-  let reusable = matches!(page.rows, page::Rows::Computed(_))
-    && page.meanwhile.is_some()
-    && page.entered.is_none()
-    && page.sought.is_none()
-    && page.opening.is_none()
-    && page.back.is_none()
-    && state.pages.iter().all(|tab| tab.tab_updates.is_none())
-    && !rows.is_empty()
-    && rows.len() <= 32;
 
-  match DrawingMode::from(reusable) {
-    DrawingMode::Prepared => {}
-    DrawingMode::Backdrop => return Ok(None),
+  match (
+    &page.rows,
+    &page.meanwhile,
+    &page.entered,
+    &page.sought,
+    &page.opening,
+    &page.back,
+    rows.len(),
+  ) {
+    (page::Rows::Computed(_), Some(_), None, None, None, None, 1..=32) => {}
+    _ => return Ok(None),
+  }
+
+  preview_identity_with_capacity(state, rows)
+}
+
+fn preview_identity_with_capacity(
+  state: &super::State,
+  rows: &[Row],
+) -> Result<Option<Identity>, Never> {
+  match state.pages.iter().find_map(|tab| tab.tab_updates.as_ref()) {
+    Some(_updates) => return Ok(None),
+    None => {}
   }
 
   let mut visible = Vec::with_capacity(rows.len());
@@ -295,15 +306,14 @@ fn drawing_mode(panel: &Panelled, device: Size<u32>) -> Result<DrawingMode, Neve
     .within_limits_multiply(u64::from(device.height))
     .within_limits_multiply(4);
 
-  Ok(DrawingMode::from(
-    bytes <= MAX_FRAME_BYTES
-      && panel.shapes.len() <= shape_limit
-      && panel.moving.is_none()
-      && !panel
-        .shapes
-        .iter()
-        .any(|shape| matches!(shape, Shape::Picture(_) | Shape::Cropped(_))),
-  ))
+  match (bytes, panel.shapes.len() <= shape_limit, &panel.moving) {
+    (..=MAX_FRAME_BYTES, true, None) => {}
+    _ => return Ok(DrawingMode::Backdrop),
+  }
+
+  Ok(DrawingMode::from(panel.shapes.iter().all(|shape| {
+    !matches!(shape, Shape::Picture(_) | Shape::Cropped(_))
+  })))
 }
 
 impl super::Connected {
@@ -436,11 +446,9 @@ impl Preparing {
     }
 
     let Ok(current) = super::nth(&state.pages, state.here);
-    let eligible = current.reject(|page| {
-      page.entered.is_some()
-        || page.sought.is_some()
-        || !state.pages.iter().all(|tab| tab.tab_updates.is_none())
-    });
+    let eligible = current
+      .reject(|page| !matches!((&page.entered, &page.sought), (None, None)))
+      .reject(|_| state.pages.iter().any(|tab| tab.tab_updates.is_some()));
 
     Ok(
       eligible
@@ -532,6 +540,16 @@ impl Preparing {
         return Ok(None);
       }
     };
+    self.submit_fixed_with_wearing(surface, key, finished, wearing)
+  }
+
+  fn submit_fixed_with_wearing(
+    &mut self,
+    surface: &mut Surface,
+    key: &'static str,
+    finished: &mut Option<DrawingSender>,
+    wearing: Wearing,
+  ) -> Result<Option<Preview>, SurfaceError> {
     surface.perform(Surface::wait(&[], Some(super::Duration::from_micros(100))))?;
     let Ok(configured) = surface.logical();
 
@@ -653,9 +671,10 @@ impl Preparing {
       DrawingMode::Prepared => {}
     }
 
-    let matching = self.previous.reject(|held| {
-      held.part != part || held.shapes != panel.shapes || held.pixels.size() != Ok(device)
-    });
+    let matching = self
+      .previous
+      .reject(|held| (&held.part, &held.shapes) != (&part, &panel.shapes))
+      .reject(|held| held.pixels.size() != Ok(device));
     let Ok(mut saved) = Reusable::from_previous(matching);
     let visible = surface.perform(Surface::draw_prepared_layer(
       part,

@@ -161,17 +161,7 @@ impl Slot {
         )
       }
       Contact::Reported { id, at } => {
-        let effect = match (self.position.x.cmp(&at.x), self.position.y.cmp(&at.y)) {
-          (Ordering::Equal, Ordering::Equal) => None,
-          (Ordering::Less | Ordering::Greater, _) | (_, Ordering::Less | Ordering::Greater) => {
-            let Ok(projected) = self.project(axes);
-
-            Some(SlotEffect::Emit(ContactChange::Motion {
-              contact: id,
-              at: projected,
-            }))
-          }
-        };
+        let Ok(effect) = self.report_for_reported(axes, id, at);
 
         (
           Contact::Reported {
@@ -203,6 +193,27 @@ impl Slot {
       state: self,
       effect,
     })
+  }
+
+  fn report_for_reported(
+    self,
+    axes: Axes,
+    id: i32,
+    at: Point<i32>,
+  ) -> Result<Option<SlotEffect>, Never> {
+    Ok(
+      match (self.position.x.cmp(&at.x), self.position.y.cmp(&at.y)) {
+        (Ordering::Equal, Ordering::Equal) => None,
+        (Ordering::Less | Ordering::Greater, _) | (_, Ordering::Less | Ordering::Greater) => {
+          let Ok(projected) = self.project(axes);
+
+          Some(SlotEffect::Emit(ContactChange::Motion {
+            contact: id,
+            at: projected,
+          }))
+        }
+      },
+    )
   }
 
   fn project(&self, axes: Axes) -> Result<Point<f64>, Never> {

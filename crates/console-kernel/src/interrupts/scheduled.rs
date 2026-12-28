@@ -120,15 +120,15 @@ pub struct UserReturn {
 
 pub fn check_return(frame: UserReturn) -> Result<(), InvalidReturn> {
   match (
-    (frame.instruction < USER_ADDRESS_LIMIT).then_some(()),
-    (frame.stack < USER_ADDRESS_LIMIT).then_some(()),
-    (frame.flags & !ALLOWED_FLAGS == 0 && frame.flags & REQUIRED_FLAGS == REQUIRED_FLAGS)
-      .then_some(()),
+    frame.instruction < USER_ADDRESS_LIMIT,
+    frame.stack < USER_ADDRESS_LIMIT,
+    frame.flags & !ALLOWED_FLAGS,
+    frame.flags & REQUIRED_FLAGS,
   ) {
-    (None, _, _) => Err(InvalidReturn::InstructionAddress),
-    (Some(()), None, _) => Err(InvalidReturn::StackAddress),
-    (Some(()), Some(()), None) => Err(InvalidReturn::Flags),
-    (Some(()), Some(()), Some(())) => Ok(()),
+    (false, _, _, _) => Err(InvalidReturn::InstructionAddress),
+    (true, false, _, _) => Err(InvalidReturn::StackAddress),
+    (true, true, 0, REQUIRED_FLAGS) => Ok(()),
+    (true, true, _, _) => Err(InvalidReturn::Flags),
   }
 }
 
@@ -199,7 +199,8 @@ mod proofs {
     })
     .is_ok();
     if accepted {
-      assert!(instruction >> 47 == 0 && stack >> 47 == 0);
+      assert!(instruction >> 47 == 0);
+      assert!(stack >> 47 == 0);
       assert!(flags & 0x202 == 0x202);
       assert!(flags & 0x001a_f028 == 0);
       assert!(flags >> 22 == 0);

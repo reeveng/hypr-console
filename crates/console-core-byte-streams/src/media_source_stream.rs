@@ -294,7 +294,9 @@ impl MediaSourceStream {
             let delta = most.within_limits_subtract(kept);
 
             match stream.seek(io::SeekFrom::Current(delta)) {
-              Ok(_position) => Step::Again((stream, left.within_limits_subtract(delta.unsigned_abs()))),
+              Ok(_position) => {
+                Step::Again((stream, left.within_limits_subtract(delta.unsigned_abs())))
+              }
               Err(fault) => Step::Halt(Err(fault)),
             }
           }
@@ -474,7 +476,9 @@ impl ReadBytes for MediaSourceStream {
   }
 
   fn pos(&self) -> u64 {
-    self.abs_pos.within_limits_subtract(self.unread_buffer_len())
+    self
+      .abs_pos
+      .within_limits_subtract(self.unread_buffer_len())
   }
 }
 

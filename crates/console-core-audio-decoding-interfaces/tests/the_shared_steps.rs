@@ -9,8 +9,7 @@ fn extracted_sample_types_work_in_decoder_buffers() -> Result<(), Error> {
   let Ok(value_1) = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
 
   let spec = value_1;
-  let mut decoded = AudioBuffer::<i24>::new(2, spec)?;
-  decoded.render_reserved(Some(2))?;
+  let mut decoded = prepare_decoded(spec)?;
   let Ok(value_2) = decoded.chan_mut(0);
 
   assert_eq!(value_2.len(), 2);
@@ -41,4 +40,11 @@ fn extracted_sample_types_work_in_decoder_buffers() -> Result<(), Error> {
 
   assert_eq!(value_5, &[-1.0, 0.5, 0.0, 8_388_607.0 / 8_388_608.0]);
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_decoded(spec: SignalSpec) -> Result<AudioBuffer<i24>, Error> {
+  let mut decoded = AudioBuffer::<i24>::new(2, spec)?;
+  decoded.render_reserved(Some(2))?;
+  Ok(decoded)
 }

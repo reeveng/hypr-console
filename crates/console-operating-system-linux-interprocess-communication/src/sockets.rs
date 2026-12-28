@@ -1,5 +1,6 @@
 //! Operations shared by stream and packet transports.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use rustix::io::Errno;
 use rustix::net::{
@@ -25,54 +26,25 @@ pub fn packet_channel() -> io::Result<(OwnedFd, OwnedFd)> {
   Ok((channel, peer))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
-  )
-)]
-pub fn send_packet(socket: impl AsFd, packet: &[u8]) -> io::Result<usize> {
+pub fn send_packet(socket: impl AsFd, packet: &[u8]) -> io::Result<NativeSize> {
   net::send(socket, packet, SendFlags::NOSIGNAL).map_err(io::Error::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
-  )
-)]
-pub fn receive_packet(socket: impl AsFd, packet: &mut [u8]) -> io::Result<(usize, usize)> {
-  let checked_value = net::recv(socket, packet, RecvFlags::TRUNC)?;
-  Ok(checked_value)
+pub fn receive_packet(
+  socket: impl AsFd,
+  packet: &mut [u8],
+) -> io::Result<(NativeSize, NativeSize)> {
+  net::recv(socket, packet, RecvFlags::TRUNC).map_err(io::Error::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
-  )
-)]
-pub fn receive_available(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<usize> {
-  let (received, _) = net::recv(socket, buffer, RecvFlags::DONTWAIT)?;
-  Ok(received)
+pub fn receive_available(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<NativeSize> {
+  net::recv(socket, buffer, RecvFlags::DONTWAIT)
+    .map(|(received, _)| received)
+    .map_err(io::Error::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The socket API exchanges native byte counts for indexing the caller’s buffer."
-  )
-)]
-pub fn send_available(socket: impl AsFd, bytes: &[u8]) -> io::Result<usize> {
-  net::send(
-    socket,
-    bytes,
-    SendFlags::DONTWAIT | SendFlags::NOSIGNAL,
-  ).map_err(io::Error::from)
+pub fn send_available(socket: impl AsFd, bytes: &[u8]) -> io::Result<NativeSize> {
+  net::send(socket, bytes, SendFlags::DONTWAIT | SendFlags::NOSIGNAL).map_err(io::Error::from)
 }
 
 pub fn disconnect(socket: impl AsFd) -> io::Result<()> {

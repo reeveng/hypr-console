@@ -7,8 +7,8 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-pub(crate) use console_operating_system_files::transactions::ReadMode;
-use console_operating_system_files::transactions::{
+pub(crate) use console_operating_system_files_local::transactions::ReadMode;
+use console_operating_system_files_local::transactions::{
   open_directory_no_follow, open_read_only_beneath, read_directory_descriptor,
 };
 
@@ -68,7 +68,7 @@ mod tests {
   use super::*;
   use console_core_atomic_writes::{LocalFiles, whole_without_overwriting};
   use console_core_temporary_directories::{LocalTemporaryDirectories, create_private, private};
-  use console_operating_system_files::transactions::symbolic_link;
+  use console_operating_system_files_local::transactions::symbolic_link;
   use rustix::io::Errno;
 
   fn empty_file(at: &Path) -> io::Result<()> {
@@ -77,14 +77,7 @@ mod tests {
 
   #[test]
   fn the_kernel_refuses_to_resolve_a_node_outside_the_input_grant() -> io::Result<()> {
-    let base =
-      LocalTemporaryDirectories::run(private("console-input-grant")).map_err(io::Error::other)?;
-    let inside = base.join("input");
-    let outside = base.join("outside");
-    LocalTemporaryDirectories::run(create_private(&inside))?;
-    empty_file(&inside.join("event0"))?;
-    empty_file(&outside)?;
-    symbolic_link(&outside, &inside.join("event1"))?;
+    let inside = prepare_inside()?;
     let grant = InputDirectory::at(&inside)?;
 
     let _inside_node = grant.read_node(OsStr::new("event0"), ReadMode::Blocking)?;
@@ -98,5 +91,18 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_inside() -> io::Result<std::path::PathBuf> {
+    let base =
+      LocalTemporaryDirectories::run(private("console-input-grant")).map_err(io::Error::other)?;
+    let inside = base.join("input");
+    let outside = base.join("outside");
+    LocalTemporaryDirectories::run(create_private(&inside))?;
+    empty_file(&inside.join("event0"))?;
+    empty_file(&outside)?;
+    symbolic_link(&outside, &inside.join("event1"))?;
+    Ok(inside)
   }
 }

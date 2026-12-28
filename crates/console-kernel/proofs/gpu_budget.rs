@@ -89,7 +89,7 @@ impl WorkItem {
       .slots
       .iter_mut()
       .flatten()
-      .find(|r| r.id == id && r.state == State::Running)?;
+      .find(|r| (&r.id, &r.state) == (&id, &State::Running))?;
     batch.state = State::Retained;
     Some(())
   }
@@ -98,7 +98,7 @@ impl WorkItem {
     let slot = self
       .slots
       .iter_mut()
-      .find(|slot| slot.is_some_and(|r| r.id == id && r.state == State::Retained))?;
+      .find(|slot| slot.is_some_and(|r| (&r.id, &r.state) == (&id, &State::Retained)))?;
     let reservation = (*slot)?;
     let remaining = self.charged.checked_sub(reservation.cost.bytes)?;
     *slot = None;

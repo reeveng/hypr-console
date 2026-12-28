@@ -57,13 +57,39 @@ pub use fifo::FifoPool;
 pub use latest::{Latest, LatestValue, Unsubmitted, WorkerStopped};
 pub use work_queue::WorkQueue;
 
-pub struct HostWorkers;
+#[derive(Default)]
+pub struct HostWorkers {
+  ids: console_core_randomness::SharedRegistry,
+}
+
+impl From<console_core_randomness::SharedRegistry> for HostWorkers {
+  fn from(ids: console_core_randomness::SharedRegistry) -> Self {
+    Self { ids }
+  }
+}
 
 impl HostWorkers {
+  pub fn identifiers(&self) -> Result<&console_core_randomness::SharedRegistry, Never> {
+    Ok(&self.ids)
+  }
+
+  #[doc = "Run one independent worker group. For a longer session, reuse a host."]
   pub fn run<Value, Failure>(
     effect: impl crate::Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    crate::Effect::run(effect.provide_service(Self), &mut ())
+    crate::Effect::run(effect.provide_service(Self::default()), &mut ())
+  }
+}
+
+impl Workers for &HostWorkers {
+  type StartError = std::io::Error;
+
+  fn parallelism(&self) -> Result<NonZeroU32, Never> {
+    HostWorkers::parallelism(self)
+  }
+
+  fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> std::io::Result<Worker> {
+    HostWorkers::start(self, name, work)
   }
 }
 
@@ -80,6 +106,7 @@ impl Workers for HostWorkers {
   }
 
   fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> std::io::Result<Worker> {
+    let id = self.ids.identifier()?;
     let started = thread::Builder::new().name(name).spawn(work)?;
 
     #[cfg_attr(
@@ -90,6 +117,7 @@ impl Workers for HostWorkers {
       )
     )]
     let Ok(worker) = Worker::with_completion(
+      id,
       started,
       |handle| Ok(WorkerState::from(handle.is_finished())),
       |handle| handle.join().map_err(|_panicked| Failed),
@@ -146,7 +174,7 @@ impl Workers for Cores {
   }
 
   fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> std::io::Result<Worker> {
-    HostWorkers.start(name, work)
+    HostWorkers::default().start(name, work)
   }
 }
 
@@ -261,8 +289,8 @@ where
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use console_core_time::Duration;
   use console_waiting::{Outcome, Ready, Schedule, until};
   use std::collections::BTreeSet;
@@ -273,7 +301,7 @@ mod tests {
   #[test]
   fn a_host_worker_reports_completion_after_its_work_ends() -> Result<(), Failure> {
     let (release, waiting) = sync_channel::<()>(1);
-    let worker = HostWorkers.start("completion fixture".to_owned(), move || {
+    let worker = HostWorkers::default().start("completion fixture".to_owned(), move || {
       let _released = waiting.recv_timeout(Duration::from_secs(5));
     })?;
 
@@ -291,7 +319,7 @@ mod tests {
     }));
 
     assert_eq!(outcome, Outcome::Happened);
-    assert_eq!(HostWorkers.join(worker), Ok(()));
+    assert_eq!(worker.join(), Ok(()));
 
     Ok(())
   }
@@ -411,5 +439,43 @@ mod tests {
       7 => panic!("the seventh piece"),
       other => other,
     })
+  }
+}
+
+#[cfg(test)]
+mod worker_identity {
+  use super::*;
+  use console_core_randomness::{Claim, Randomness};
+
+  struct Replay([u8; 16]);
+
+  impl Randomness for Replay {
+    type Error = std::io::Error;
+
+    fn fill(&mut self, bytes: &mut [u8]) -> std::io::Result<()> {
+      let destination: &mut [u8; 16] = bytes.try_into().map_err(std::io::Error::other)?;
+      *destination = self.0;
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn restarting_a_named_worker_issues_a_new_id() -> std::io::Result<()> {
+    let host = HostWorkers::default();
+    let first = host.start(String::from("same"), || {})?;
+    let Ok(id) = first.id();
+    assert_eq!(first.join(), Ok(()));
+    let Ok(bits) = id.bits();
+    let mut replay = Replay(bits.to_be_bytes());
+    let Ok(registry) = host.identifiers();
+    let collision = registry.reserve_identifier::<()>(&mut replay, |_| {
+      Ok(Claim::Reserved)
+    });
+    assert!(matches!(collision, Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists));
+    let next = host.start(String::from("same"), || {})?;
+    let Ok(replacement) = next.id();
+    assert_ne!(id, replacement);
+    assert_eq!(next.join(), Ok(()));
+    Ok(())
   }
 }

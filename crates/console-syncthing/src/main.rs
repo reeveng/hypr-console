@@ -1,7 +1,7 @@
 //! Offers the shared Documents and Pictures to the devices paired with Syncthing.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::HashSet;
@@ -177,6 +177,10 @@ fn offer_folder(
     }
   }
 
+  offer_folder_with_failures(label, failures)
+}
+
+fn offer_folder_with_failures(label: &str, failures: u32) -> Result<(), Failure> {
   match failures {
     0 => Ok(()),
     _ => Err(Failure::from(format!(
@@ -229,6 +233,10 @@ fn run(shared: &Path, services: &mut impl SyncthingServices) -> Result<(), Failu
     }
   }
 
+  run_configured(configured)
+}
+
+fn run_configured(configured: Configuration) -> Result<(), Failure> {
   match configured {
     Configuration::Applied => Ok(()),
     Configuration::Incomplete => Err(Failure::from(
@@ -242,5 +250,7 @@ fn main() -> Result<(), Failure> {
   let home = configured
     .reject(|path| path.as_os_str().is_empty())
     .ok_or("HOME is required for the shared folders")?;
-  configure(&home.join("Shared")).provide_service(LocalSyncthing).run(&mut ())
+  configure(&home.join("Shared"))
+    .provide_service(LocalSyncthing)
+    .run(&mut ())
 }

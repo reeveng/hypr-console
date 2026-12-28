@@ -22,6 +22,7 @@
 //! so the same question answers whether it is already there.
 
 use console_core_iteration::reject::*;
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -200,27 +201,35 @@ fn book(fetch: Fetch<'_>) -> io::Result<Vec<OsString>> {
 }
 
 pub fn file_name(title: &str) -> Result<String, Never> {
-  let Ok(longest) = console_core_number_conversion::index(LONGEST_TITLE);
-
-  let plain: String = title
-    .chars()
-    .map(
-      |letter| match (letter != '/' && !letter.is_control()).then_some(letter) {
-        Some(kept) => kept,
-        None => ' ',
-      },
-    )
-    .take(longest)
-    .collect();
+  let Ok(plain) = file_name_plain(title);
 
   let plain_2 = plain
-    .trim_start_matches(|letter: char| letter == '.' || letter.is_whitespace())
+    .trim_start_matches(|letter: char| match letter {
+      '.' => true,
+      _ => letter.is_whitespace(),
+    })
     .trim_end();
 
   Ok(match plain_2.len() {
     0 => "Book".to_string(),
     1.. => plain_2.to_string(),
   })
+}
+
+fn file_name_plain(title: &str) -> Result<String, Never> {
+  let Ok(longest) = console_core_number_conversion::index(LONGEST_TITLE);
+
+  let plain: String = title
+    .chars()
+    .map(|letter| {
+      match ((letter == '/', letter.is_control()) == (false, false)).then_some(letter) {
+        Some(kept) => kept,
+        None => ' ',
+      }
+    })
+    .take(longest)
+    .collect();
+  Ok(plain)
 }
 
 pub fn id_in(url: &str) -> Result<Option<String>, Never> {
@@ -243,16 +252,18 @@ pub fn id_in(url: &str) -> Result<Option<String>, Never> {
     None => return Ok(None),
   };
 
-  let end = |letter: char| {
-    letter == '&' || letter == '?' || letter == '/' || letter == '#' || letter == '.'
-  };
-
-  let before = match said.split(end).next() {
-    Some(before) => before,
-    None => said,
-  };
+  let Ok(before) = id_in_split(said);
 
   crate::store::valid_id(before)
+}
+
+fn id_in_split(said: &str) -> Result<&str, Never> {
+  let end = |letter: char| matches!(letter, '&' | '?' | '/' | '#' | '.');
+
+  Ok(match said.split(end).next() {
+    Some(before) => before,
+    None => said,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,27 +299,28 @@ impl From<bool> for Have {
 pub fn leftover(name: impl AsRef<OsStr>) -> Result<Litter, Never> {
   let bytes = name.as_ref().as_encoded_bytes();
   let ends = [b".part".as_slice(), b".ytdl", b".meta"];
-  let half = bytes.windows(6).any(|window| window == b".temp.")
-    || ends.iter().any(|ending| bytes.ends_with(ending));
+  let half = match bytes.windows(6).find(|window| *window == b".temp.") {
+    Some(_temporary) => true,
+    None => ends.iter().any(|ending| bytes.ends_with(ending)),
+  };
 
   Ok(Litter::from(half))
 }
 
 pub fn matches_id(name: &OsStr, id: &str) -> Result<Have, Never> {
-  let Ok(litter) = leftover(name);
-  let mark = format!("[{id}]");
   let bytes = name.as_encoded_bytes();
-  let marked = bytes
-    .iter()
-    .enumerate()
-    .reject(|(_, byte)| **byte != b'[')
-    .any(|(offset, _)| {
-      bytes
-        .get(offset..)
-        .is_some_and(|tail| tail.starts_with(mark.as_bytes()))
-    });
+  let marked = bytes.iter().enumerate().any(|(offset, _byte)| {
+    bytes
+      .get(offset..)
+      .and_then(|start| start.strip_prefix(b"["))
+      .and_then(|tail| tail.strip_prefix(id.as_bytes()))
+      .is_some_and(|end| end.starts_with(b"]"))
+  });
 
-  Ok(Have::from(litter == Litter::No && marked))
+  Ok(match Have::from(marked) {
+    Have::It => Have::from(leftover(name) == Ok(Litter::No)),
+    Have::Not => Have::Not,
+  })
 }
 
 pub fn have_it(
@@ -320,6 +332,107 @@ pub fn have_it(
       .into_iter()
       .any(|name| matches_id(name.as_ref(), id) == Ok(Have::It)),
   ))
+}
+
+#[doc = "Stream basenames without requiring a native directory handle or a complete listing."]
+pub trait DownloadNames {
+  fn names(&mut self, folder: &Path) -> io::Result<impl Iterator<Item = OsString>>;
+}
+
+impl DownloadNames for console_core_atomic_writes::LocalFiles {
+  fn names(&mut self, folder: &Path) -> io::Result<impl Iterator<Item = OsString>> {
+    let entries = filesystem::read_directory(folder).run(self)?;
+    Ok(entries.flatten().map(|entry| entry.file_name()))
+  }
+}
+
+#[derive(Default)]
+pub struct Present<'a>(BTreeSet<&'a [u8]>);
+
+impl Present<'_> {
+  pub fn has(&self, id: &str) -> Result<Have, Never> {
+    Ok(Have::from(self.0.contains(id.as_bytes())))
+  }
+}
+
+#[doc = "Read the folder once and retain only IDs in the query."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn present<'a, Files: DownloadNames>(
+  folder: &'a Path,
+  ids: impl Iterator<Item = &'a str> + 'a,
+) -> impl Effect<Present<'a>, Never, Files> {
+  move |files: &mut Files| {
+    let (unusual, plain): (Vec<_>, Vec<_>) = ids.partition(|id| id.contains(['[', ']']));
+    let missing: BTreeSet<_> = plain
+      .into_iter()
+      .chain(unusual.iter().copied())
+      .map(str::as_bytes)
+      .collect();
+
+    match missing.len() {
+      0 => return Ok(Present::default()),
+      1.. => {}
+    }
+
+    match files.names(folder) {
+      Ok(entries) => scan_names(entries, missing, &unusual),
+      Err(_unreadable) => Ok(Present::default()),
+    }
+  }
+}
+
+fn scan_names<'a>(
+  names: impl Iterator<Item = OsString>,
+  mut missing: BTreeSet<&'a [u8]>,
+  unusual: &[&str],
+) -> Result<Present<'a>, Never> {
+  let mut found = Present::default();
+
+  for name in names {
+    let Ok(()) = check_name(&name, &mut missing, unusual, &mut found);
+
+    match missing.len() {
+      0 => break,
+      1.. => {}
+    }
+  }
+
+  Ok(found)
+}
+
+#[doc = "Keep exact matching for IDs that contain a literal bracket. Read ordinary tags as bytes so a non-UTF-8 title does not hide them."]
+fn check_name<'a>(
+  name: &OsStr,
+  missing: &mut BTreeSet<&'a [u8]>,
+  unusual: &[&str],
+  found: &mut Present<'a>,
+) -> Result<(), Never> {
+  let Ok(litter) = leftover(name);
+
+  match litter {
+    Litter::Yes => return Ok(()),
+    Litter::No => {}
+  }
+
+  let tags = name
+    .as_encoded_bytes()
+    .split(|byte| *byte == b'[')
+    .skip(1)
+    .flat_map(|part| part.split_inclusive(|byte| *byte == b']').next())
+    .flat_map(|tag| tag.strip_suffix(b"]"));
+
+  for tag in tags {
+    found.0.extend(missing.take(tag));
+  }
+
+  for id in unusual
+    .iter()
+    .reject(|id| matches_id(name, id) != Ok(Have::It))
+  {
+    found.0.extend(missing.take(id.as_bytes()));
+  }
+
+  Ok(())
 }
 
 pub const UNFINISHED: &str = ".part";
@@ -348,9 +461,19 @@ pub fn copies(
       .reject(|name| {
         let Ok(litter) = leftover(name);
         let stem = name.rsplit_once(" [").map(|(stem, _)| stem);
-        let same = name.contains(&mark) || stem == Some(called.as_str()) || *name == untagged;
+        let same = matches!(
+          (
+            name.contains(&mark),
+            stem == Some(called.as_str()),
+            *name == untagged
+          ),
+          (true, _, _) | (_, true, _) | (_, _, true)
+        );
 
-        litter != Litter::No || !name.ends_with(&format!(".{BOOK}")) || !same
+        match (litter, same) {
+          (Litter::No, true) => !name.ends_with(&format!(".{BOOK}")),
+          _ => true,
+        }
       })
       .collect(),
   )
@@ -374,6 +497,65 @@ pub fn holds<'a, Files: filesystem::FileSystem>(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  struct Folder<I>(Option<I>);
+
+  impl<I: Iterator<Item = OsString>> DownloadNames for Folder<I> {
+    fn names(&mut self, _: &Path) -> io::Result<impl Iterator<Item = OsString>> {
+      self
+        .0
+        .take()
+        .ok_or_else(|| io::Error::other("folder read twice"))
+    }
+  }
+
+  #[test]
+  fn one_read_agrees_with_individual_checks() {
+    let names = [
+      "title [a].opus",
+      "other [b].part",
+      "[a] [c].epub",
+      "[a[b]c].opus",
+      "title.temp.[d].mp4",
+      "file [e].ytdl",
+    ]
+    .map(OsString::from);
+    let ids = ["a", "b", "c", "a[b]c", "d", "e", "missing", "a"];
+    let mut folder = Folder(Some(names.iter().cloned()));
+    let Ok(result) = present(Path::new("music"), ids.into_iter()).run(&mut folder);
+
+    for id in ids {
+      assert_eq!(result.has(id), have_it(&names, id), "{id}");
+    }
+
+    assert!(folder.0.is_none());
+  }
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_downloads() {
+    let names = (0..1_000_000).map(|id| OsString::from(format!("Track [{id}].opus")));
+    let mut folder = Folder(Some(names));
+    let ids = ["0", "999999", "missing"];
+    let Ok(result) = present(Path::new("music"), ids.into_iter()).run(&mut folder);
+    assert_eq!(result.has("0"), Ok(Have::It));
+    assert_eq!(result.has("999999"), Ok(Have::It));
+    assert_eq!(result.has("missing"), Ok(Have::Not));
+  }
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_conversion_candidates() {
+    use crate::same::{Wants, wants};
+    let names = ["A.FLAC", "B.wav", "C.mp3", "D.m4a", "E.opus"];
+    let Ok(count) = console_core_number_conversion::fixed_index(
+      (0..200_000)
+        .flat_map(|_| names)
+        .reject(|name| wants(std::hint::black_box(name)) != Ok(Wants::Made(Kind::Sound)))
+        .count(),
+    );
+    assert_eq!(count, 800_000);
+  }
 
   fn words(kind: Kind) -> io::Result<Vec<OsString>> {
     arguments(Fetch {

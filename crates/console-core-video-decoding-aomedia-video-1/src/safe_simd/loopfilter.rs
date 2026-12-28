@@ -18,13 +18,13 @@
 #![cfg_attr(not(feature = "unchecked"), forbid(unsafe_code))]
 #![cfg_attr(feature = "unchecked", deny(unsafe_code))]
 
-#[cfg(target_arch = "wasm32")]
-use console_core_arithmetic::WithinLimitsAdd;
-use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(target_arch = "x86_64")]
 use crate::src::safe_simd::pixel_access::{loadu_128, storeu_128};
 #[cfg(target_arch = "x86_64")]
 use archmage::{Desktop64, Server64, arcane, rite};
+#[cfg(target_arch = "wasm32")]
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_arithmetic::WithinLimitsSubtract;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
@@ -2376,6 +2376,11 @@ impl FilterLevelLookup<'_> {
       value => value,
     };
 
+    self.at_with_level(level)
+  }
+
+  #[inline]
+  fn at_with_level(&self, level: u8) -> Result<Option<FilterLevel>, console_core_never::Never> {
     match level {
       0 => return Ok(None),
       _ => {}
@@ -2785,7 +2790,9 @@ struct FilterReach {
 #[cfg(target_arch = "x86_64")]
 impl FilterSpan {
   fn relative_reach(&self, taps: FilterReach) -> Rav1dResult<FilterReach> {
-    let last_lane = u64::from(self.groups).wrapping_mul(4).within_limits_subtract(1);
+    let last_lane = u64::from(self.groups)
+      .wrapping_mul(4)
+      .within_limits_subtract(1);
     let (before, after) = match self.direction {
       HV::H => (
         Some(taps.before),
@@ -2814,21 +2821,28 @@ impl FilterSpan {
   }
 
   fn validate(&self, remaining: core::ops::Range<u64>, plane: YUV) -> Rav1dResult {
+    let reach = self.validate_reach(plane)?;
+    let end = remaining
+      .start
+      .checked_add(reach.after)
+      .ok_or(Rav1dError::ERANGE)?;
+
+    (remaining.start >= reach.before)
+      .then_some(())
+      .ok_or(Rav1dError::EINVAL)?;
+    (end <= remaining.end)
+      .then_some(())
+      .ok_or(Rav1dError::EINVAL)
+  }
+
+  fn validate_reach(&self, plane: YUV) -> core::result::Result<FilterReach, Rav1dError> {
     let [before, after] = match (plane, self.direction) {
       (YUV::Y, HV::V) => [7, 7],
       (YUV::Y, HV::H) => [7, 9],
       (YUV::UV, HV::V) => [3, 3],
       (YUV::UV, HV::H) => [3, 5],
     };
-    let reach = self.relative_reach(FilterReach { before, after })?;
-    let end = remaining
-      .start
-      .checked_add(reach.after)
-      .ok_or(Rav1dError::ERANGE)?;
-
-    (remaining.start >= reach.before && end <= remaining.end)
-      .then_some(())
-      .ok_or(Rav1dError::EINVAL)
+    self.relative_reach(FilterReach { before, after })
   }
 }
 
@@ -2939,16 +2953,7 @@ fn prepare_loop_filter<'a>(
   level_stride: i64,
   tile: FilterTile<'a>,
 ) -> Rav1dResult<FilterTile<'a>> {
-  let Ok(offset) = console_core_number_conversion::fixed_index(lvl.offset);
-  let Ok(available) = console_core_number_conversion::fixed_index(lvl.data.len());
-
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(offset),
-    &::core::convert::identity(available),
-  ) {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
-    ::core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
-  }
+  let offset = prepare_offset(lvl)?;
 
   let lookback_cells = match tile.direction {
     HV::H => 1,
@@ -2966,6 +2971,22 @@ fn prepare_loop_filter<'a>(
     level_component: offset.wrapping_rem(4),
     ..tile
   })
+}
+
+#[cfg(target_arch = "x86_64")]
+fn prepare_offset<'a>(lvl: WithOffset<&'a [AtomicU8]>) -> Rav1dResult<u64> {
+  let Ok(offset) = console_core_number_conversion::fixed_index(lvl.offset);
+  let Ok(available) = console_core_number_conversion::fixed_index(lvl.data.len());
+
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(offset),
+    &::core::convert::identity(available),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+    ::core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
+  }
+
+  Ok(offset)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -3117,7 +3138,8 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
       };
 
       let buf_pixel_len = dst.data.pixel_len::<BitDepth8>();
-      match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len {
+      match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len
+      {
         true => {
           return FilterDispatch::ScalarFallback;
         }
@@ -3162,7 +3184,8 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
       };
 
       let buf_pixel_len = dst.data.pixel_len::<BitDepth16>();
-      match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len {
+      match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len
+      {
         true => {
           return FilterDispatch::ScalarFallback;
         }

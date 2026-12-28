@@ -904,7 +904,7 @@ dependencies = [
  "console-core-state-machine",
  "console-core-web-engine",
  "console-operating-system-descriptors",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -916,6 +916,7 @@ dependencies = [
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-state-machine",
  "console-core-time",
  "console-core-web-engine",
  "console-operating-system-descriptors",
@@ -1075,6 +1076,7 @@ dependencies = [
 name = "console-core-iteration"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-never",
 ]
@@ -1117,13 +1119,16 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-words",
- "console-operating-system-files",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
 name = "console-core-randomness"
 version = "0.1.0"
 dependencies = [
+ "console-core-never",
+ "console-core-synchronization",
+ "console-core-universally-unique-identifiers",
  "console-operating-system-randomness",
 ]
 
@@ -1147,11 +1152,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-synchronization"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-time",
+]
+
+[[package]]
 name = "console-core-time"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-core-state-machine",
+]
+
+[[package]]
+name = "console-core-universally-unique-identifiers"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
 ]
 
 [[package]]
@@ -1184,7 +1207,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-state-machine",
- "console-operating-system-files",
+ "console-operating-system-files-local",
  "rustix",
 ]
 
@@ -1192,6 +1215,7 @@ dependencies = [
 name = "console-operating-system-descriptors"
 version = "0.1.0"
 dependencies = [
+ "console-core-application-programming-interface-compatibility",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-time",
@@ -1222,9 +1246,33 @@ dependencies = [
 name = "console-operating-system-files"
 version = "0.1.0"
 dependencies = [
- "console-core-arithmetic",
  "console-core-iteration",
  "console-core-never",
+ "console-core-number-conversion",
+ "console-core-state-machine",
+]
+
+[[package]]
+name = "console-operating-system-files-local"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
+ "console-operating-system-linux-files",
+ "console-operating-system-macos-files",
+ "console-operating-system-unix-files",
+ "console-operating-system-windows-files",
+]
+
+[[package]]
+name = "console-operating-system-linux-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
  "rustix",
 ]
 
@@ -1239,9 +1287,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-macos-files"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "rustix",
 ]
 
@@ -1251,6 +1307,16 @@ version = "0.1.0"
 dependencies = [
  "console-core-never",
  "console-operating-system-wall-clock",
+]
+
+[[package]]
+name = "console-operating-system-unix-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
+ "rustix",
 ]
 
 [[package]]
@@ -1270,6 +1336,15 @@ dependencies = [
  "console-operating-system-linux-wall-clock",
  "console-operating-system-standard-library-wall-clock",
  "console-operating-system-wall-clock",
+]
+
+[[package]]
+name = "console-operating-system-windows-files"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-files",
 ]
 
 [[package]]

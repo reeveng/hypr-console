@@ -42,8 +42,8 @@
 //! `.cargo/` and the toolchain, and everything when there is no pass to measure
 //! from.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::path::Path;
@@ -218,7 +218,8 @@ fn tables(said: &str) -> Result<Option<Vec<Table<'_>>>, Never> {
   let every = said
     .lines()
     .map(str::trim)
-    .reject(|line| line.is_empty() || line.starts_with(COMMENT))
+    .reject(|line| line.is_empty())
+    .reject(|line| line.starts_with(COMMENT))
     .map(str::to_string);
   Ok(match TableCoverage::from(again.eq(every)) {
     TableCoverage::Complete => Some(read),
@@ -351,7 +352,9 @@ fn read_by(path: &str, sources: &BTreeSet<&str>) -> Result<ReadBy, Never> {
   Ok(match (path, folder) {
     (MANIFEST | LOCK, None) => ReadBy::TheBuild,
     (_beside_the_manifest, None) => ReadBy::ThePrograms,
-    (_in_a_folder, Some(top)) => sources.get(top).map_or(ReadBy::ThePrograms, |_| ReadBy::TheBuild),
+    (_in_a_folder, Some(top)) => sources
+      .get(top)
+      .map_or(ReadBy::ThePrograms, |_| ReadBy::TheBuild),
   })
 }
 
@@ -438,7 +441,11 @@ fn started(
     .map(str::to_string)
     .chain(seeded.iter().cloned());
 
-  Ok(named.chain(readers.iter().take_while(|_| outside).cloned()).collect())
+  Ok(
+    named
+      .chain(readers.iter().take_while(|_| outside).cloned())
+      .collect(),
+  )
 }
 
 pub fn readers(

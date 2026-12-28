@@ -90,9 +90,10 @@ impl From<bool> for Tagged {
 
 impl Tags {
   pub fn tagged(&self) -> Result<Tagged, Never> {
-    Ok(Tagged::from(
-      !self.title.is_empty() || !self.artist.is_empty() || !self.rest.is_empty(),
-    ))
+    Ok(Tagged::from(!matches!(
+      (self.title.len(), self.artist.len(), self.rest.len()),
+      (0, 0, 0)
+    )))
   }
 }
 
@@ -248,13 +249,15 @@ fn named_tags(all: &[(String, String)]) -> Result<BTreeMap<&str, &String>, Never
 }
 
 fn first_said(named: &BTreeMap<&str, &String>, wanted: &[&str]) -> Result<String, Never> {
-  Ok(match wanted
-    .iter()
-    .find_map(|want| named.get(want).map(|said| (*said).clone()))
-  {
-    Some(said) => said,
-    None => String::new(),
-  })
+  Ok(
+    match wanted
+      .iter()
+      .find_map(|want| named.get(want).map(|said| (*said).clone()))
+    {
+      Some(said) => said,
+      None => String::new(),
+    },
+  )
 }
 
 fn album_from(named: &BTreeMap<&str, &String>) -> Result<Album, Never> {
@@ -274,15 +277,10 @@ fn album_from(named: &BTreeMap<&str, &String>) -> Result<Album, Never> {
 }
 
 fn numbered(named: &BTreeMap<&str, &String>, key: &str) -> Result<Option<u32>, Never> {
-  Ok(
-    named
-      .get(key)
-      .map(|said| (*said).clone())
-      .and_then(|said| {
-        let Ok(value) = number(&said);
-        value
-      }),
-  )
+  Ok(named.get(key).map(|said| (*said).clone()).and_then(|said| {
+    let Ok(value) = number(&said);
+    value
+  }))
 }
 
 #[must_use]
@@ -346,7 +344,7 @@ fn rest(all: &[(String, String)], song: Song<'_>) -> Result<String, Never> {
 
   for (_name, said) in all
     .iter()
-    .reject(|(_, said)| said == title || said == artist)
+    .reject(|(_, said)| [title, artist].contains(&said.as_str()))
   {
     rest.extend(already.insert(said.as_str()).then_some(said.as_str()));
   }
@@ -371,8 +369,8 @@ fn cut(said: &str, to: u32) -> Result<String, Never> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use console_core_audio_decoding::metadata::TagType;
   use console_core_number_conversion::fitted;
 

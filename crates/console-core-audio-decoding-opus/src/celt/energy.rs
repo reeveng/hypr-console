@@ -114,26 +114,7 @@ fn coarse_step(
   let left = budget.wrapping_sub(told);
 
   match (left.cmp(&15), left.cmp(&2), left.cmp(&1)) {
-    (Ordering::Equal | Ordering::Greater, _, _) => {
-      let Ok(at) = index(band.min(20).wrapping_mul(2));
-      let mut pair = prob.iter().skip(at).map(|value| u32::from(*value));
-      let zero = match pair.next() {
-        Some(zero) => zero,
-        None => 0,
-      };
-      let decay = match pair.next() {
-        Some(decay) => decay,
-        None => 0,
-      };
-
-      laplace_decode(
-        dec,
-        Laplace {
-          zero: zero.wrapping_shl(7),
-          decay: decay.wrapping_shl(6),
-        },
-      )
-    }
+    (Ordering::Equal | Ordering::Greater, _, _) => coarse_step_wrapping_mul(dec, prob, band),
     (Ordering::Less, Ordering::Equal | Ordering::Greater, _) => {
       let Ok(symbol) = dec.symbol(&SMALL_ENERGY, 2);
       let symbol_2 = symbol.cast_signed();
@@ -143,13 +124,42 @@ fn coarse_step(
     (Ordering::Less, Ordering::Less, Ordering::Equal | Ordering::Greater) => {
       let Ok(bit) = dec.bit_logp(1);
 
-      Ok(match bit {
-        Bit::One => -1,
-        Bit::Zero => 0,
-      })
+      coarse_step_with_bit(bit)
     }
     (Ordering::Less, Ordering::Less, Ordering::Less) => Ok(-1),
   }
+}
+
+fn coarse_step_wrapping_mul(
+  dec: &mut RangeDecoder<'_>,
+  prob: &[u8; 42],
+  band: u32,
+) -> Result<i32, Never> {
+  let Ok(at) = index(band.min(20).wrapping_mul(2));
+  let mut pair = prob.iter().skip(at).map(|value| u32::from(*value));
+  let zero = match pair.next() {
+    Some(zero) => zero,
+    None => 0,
+  };
+  let decay = match pair.next() {
+    Some(decay) => decay,
+    None => 0,
+  };
+
+  laplace_decode(
+    dec,
+    Laplace {
+      zero: zero.wrapping_shl(7),
+      decay: decay.wrapping_shl(6),
+    },
+  )
+}
+
+fn coarse_step_with_bit(bit: Bit) -> Result<i32, Never> {
+  Ok(match bit {
+    Bit::One => -1,
+    Bit::Zero => 0,
+  })
 }
 
 pub(crate) fn unquant_coarse_energy(
@@ -168,14 +178,8 @@ pub(crate) fn unquant_coarse_energy(
     Bit::One => (intra_prob, 0.0, BETA_INTRA),
     Bit::Zero => (
       inter_prob,
-      match PRED_COEF.get(row) {
-        Some(coef) => *coef,
-        None => 0.0,
-      },
-      match BETA_COEF.get(row) {
-        Some(beta) => *beta,
-        None => 0.0,
-      },
+      PRED_COEF.get(row).map_or(0.0, |coef| *coef),
+      BETA_COEF.get(row).map_or(0.0, |beta| *beta),
     ),
   };
   let Ok(storage) = dec.storage();
@@ -218,19 +222,31 @@ pub(crate) fn unquant_fine_energy(
       Ordering::Less | Ordering::Equal => continue,
     }
 
-    for channel in 0..layout.channels {
-      let Ok(bits) = dec.bits(fine.cast_unsigned());
-      let Ok(quantum) = narrow_f32(f64::from(bits));
-      let Ok(scale) = narrow_f32(f64::from(
-        1i32.wrapping_shl(14i32.wrapping_sub(fine).cast_unsigned()),
-      ));
-      let offset = (quantum + 0.5) * scale / 16384.0 - 0.5;
-      let Ok(at) = index(band.wrapping_add(channel.wrapping_mul(BANDS)));
+    let Ok(()) = unquant_fine_energy_for_band(layout, old_e, dec, band, fine);
+  }
 
-      match old_e.get_mut(at) {
-        Some(energy) => *energy += offset,
-        None => {}
-      }
+  Ok(())
+}
+
+fn unquant_fine_energy_for_band(
+  layout: Layout,
+  old_e: &mut [f32; 42],
+  dec: &mut RangeDecoder<'_>,
+  band: u32,
+  fine: i32,
+) -> Result<(), Never> {
+  for channel in 0..layout.channels {
+    let Ok(bits) = dec.bits(fine.cast_unsigned());
+    let Ok(quantum) = narrow_f32(f64::from(bits));
+    let Ok(scale) = narrow_f32(f64::from(
+      1i32.wrapping_shl(14i32.wrapping_sub(fine).cast_unsigned()),
+    ));
+    let offset = (quantum + 0.5) * scale / 16384.0 - 0.5;
+    let Ok(at) = index(band.wrapping_add(channel.wrapping_mul(BANDS)));
+
+    match old_e.get_mut(at) {
+      Some(energy) => *energy += offset,
+      None => {}
     }
   }
 

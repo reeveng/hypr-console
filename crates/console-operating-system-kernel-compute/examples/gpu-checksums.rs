@@ -8,14 +8,14 @@ use std::sync::Arc;
 
 use console_core_effect::{AsyncLayer, Effect, Exit, Runtime};
 use console_kernel::compute::{BLOCK_BYTES, Block, MAX_BLOCKS, checksum_sum, checksums};
-use console_operating_system_kernel_compute::{
-  CHECKSUM_KERNEL, Checksummed, Output, checksums_effect,
-};
 use console_operating_system::program_runtime::compute::effect::{
   Compute, ComputeError, VulkanMode,
 };
 use console_operating_system::program_runtime::compute::{
   MapKernel, RoutingPolicy, WRAPPING_SUM,
+};
+use console_operating_system_kernel_compute::{
+  CHECKSUM_KERNEL, Checksummed, Output, checksums_effect,
 };
 
 fn input(count: u32) -> io::Result<Vec<Block>> {
@@ -141,14 +141,7 @@ fn command(arguments: &[OsString]) -> io::Result<Command<'_>> {
   match (mode, arguments) {
     (_, []) => Ok(Command::Cpu),
     (Some("--emit-shader"), [_]) => Ok(Command::Shader(&CHECKSUM_KERNEL)),
-    (Some("--emit-shader"), [_, name]) => {
-      let kernel = match name.to_str() {
-        Some("checksums") => &CHECKSUM_KERNEL,
-        Some("wrapping-sum") => &WRAPPING_SUM,
-        Some(_) | None => return Err(io::Error::other("unknown checksum shader")),
-      };
-      Ok(Command::Shader(kernel))
-    }
+    (Some("--emit-shader"), [_, name]) => command_kernel(name),
     (Some("--prefer"), [_, worker, shader]) => Ok(Command::Vulkan {
       worker: Path::new(worker),
       shader: Path::new(shader),
@@ -169,6 +162,15 @@ fn command(arguments: &[OsString]) -> io::Result<Command<'_>> {
   }
 }
 
+fn command_kernel(name: &OsString) -> io::Result<Command<'_>> {
+  let kernel = match name.to_str() {
+    Some("checksums") => &CHECKSUM_KERNEL,
+    Some("wrapping-sum") => &WRAPPING_SUM,
+    Some(_) | None => return Err(io::Error::other("unknown checksum shader")),
+  };
+  Ok(Command::Shader(kernel))
+}
+
 fn main() -> io::Result<()> {
   let arguments: Vec<_> = std::env::args_os().skip(1).collect();
   let requested = command(&arguments)?;
@@ -183,20 +185,22 @@ fn main() -> io::Result<()> {
       worker,
       shader,
       route,
-    } => {
-      let mode = match route {
-        Route::Require => VulkanMode::Require,
-        Route::Prefer => VulkanMode::Prefer,
-        Route::Automatic => VulkanMode::Automatic(RoutingPolicy::default()),
-      };
-      run(Compute::cpu_layer(), None, Report::Silent)?;
-      run(
-        Compute::vulkan_layer(worker.to_path_buf(), mode),
-        Some(shader.to_path_buf()),
-        Report::Stdout,
-      )
-    }
+    } => main_for_vulkan(worker, shader, route),
   }
+}
+
+fn main_for_vulkan(worker: &Path, shader: &Path, route: Route) -> io::Result<()> {
+  let mode = match route {
+    Route::Require => VulkanMode::Require,
+    Route::Prefer => VulkanMode::Prefer,
+    Route::Automatic => VulkanMode::Automatic(RoutingPolicy::default()),
+  };
+  run(Compute::cpu_layer(), None, Report::Silent)?;
+  run(
+    Compute::vulkan_layer(worker.to_path_buf(), mode),
+    Some(shader.to_path_buf()),
+    Report::Stdout,
+  )
 }
 
 fn run(

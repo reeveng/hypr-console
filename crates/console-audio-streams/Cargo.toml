@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 console-core-audio-stream-contract.workspace = true
+console-core-failures.workspace = true
 console-core-state-machine.workspace = true
 console-operating-system-audio.workspace = true
 console-program-contract.workspace = true

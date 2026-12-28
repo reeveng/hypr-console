@@ -137,19 +137,27 @@ fn memory_usage(text: &str) -> Result<(Option<Memory>, Option<Memory>), Never> {
       Some(_) | None => continue,
     };
 
-    *target = match (fields.next(), fields.next()) {
-      (Some(amount), Some("kB")) => match amount.parse::<u64>() {
-        Ok(kibibytes) => kibibytes.checked_mul(1024),
-        Err(_invalid_amount) => None,
-      },
-      (Some(_), Some(_) | None) | (None, _) => None,
-    };
+    let Ok(()) = memory_usage_for_line(&mut fields, target);
   }
 
   let Ok(memory) = used_memory(total.zip(available));
   let Ok(swap) = used_memory(swap_total.zip(swap_free));
 
   Ok((memory, swap))
+}
+
+fn memory_usage_for_line(
+  fields: &mut std::str::SplitWhitespace<'_>,
+  target: &mut Option<u64>,
+) -> Result<(), Never> {
+  *target = match (fields.next(), fields.next()) {
+    (Some(amount), Some("kB")) => match amount.parse::<u64>() {
+      Ok(kibibytes) => kibibytes.checked_mul(1024),
+      Err(_invalid_amount) => None,
+    },
+    (Some(_), Some(_) | None) | (None, _) => None,
+  };
+  Ok(())
 }
 
 fn used_memory(amounts: Option<(u64, u64)>) -> Result<Option<Memory>, Never> {
@@ -200,6 +208,10 @@ fn graphics_busy(link: &Path) -> Result<Option<Percent>, Never> {
     Err(_unavailable) => return Ok(None),
   };
 
+  graphics_busy_with_word(&word)
+}
+
+fn graphics_busy_with_word(word: &str) -> Result<Option<Percent>, Never> {
   match word.trim().parse::<u8>() {
     Ok(percent) => Percent::of(percent),
     Err(_invalid_percentage) => Ok(None),

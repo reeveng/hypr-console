@@ -23,13 +23,21 @@ pub fn read_coded_number<B: ReadBytes>(src: &mut B) -> std::io::Result<Option<u6
 
   state &= u64::from(mask);
 
+  read_mask(src, &mut state, mask)
+}
+
+fn read_mask<B: ReadBytes>(
+  src: &mut B,
+  state: &mut u64,
+  mask: u8,
+) -> std::io::Result<Option<u64>> {
   for _ in 2..mask.leading_zeros() {
     let byte = src.read_u8()?;
 
-    state = state.wrapping_shl(6) | u64::from(byte & 0x3f);
+    *state = state.wrapping_shl(6) | u64::from(byte & 0x3f);
   }
 
-  Ok(Some(state))
+  Ok(Some(*state))
 }
 
 pub fn read_block_size<B: ReadBytes>(encoded: u32, reader: &mut B) -> Result<u16> {

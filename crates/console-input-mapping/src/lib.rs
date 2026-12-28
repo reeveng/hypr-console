@@ -23,30 +23,19 @@ pub mod update;
 
 pub use card::{COMMAND, WHO, card, door};
 
-#[derive(Debug)]
-pub enum Unmapped {
-  NoOnes,
-  InvalidWorkspaceName,
-  Holding(std::path::PathBuf, std::io::Error),
-  Locking(std::path::PathBuf, std::io::Error),
-  Reading(std::path::PathBuf, String),
-  Decoding(std::path::PathBuf, console_input_bindings::Unbound),
-  Writing(console_core_atomic_writes::Unwritten),
-}
-
-impl std::fmt::Display for Unmapped {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unmapped::NoOnes => write!(to, "can't identify this controller"),
-      Unmapped::InvalidWorkspaceName => to.write_str(
-        "Enter a separate special workspace name. Quick Workspace has its own shortcut row.",
-      ),
-      Unmapped::Holding(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unmapped::Locking(at, fault) => write!(to, "locking {}: {fault}", at.display()),
-      Unmapped::Reading(at, said) => write!(to, "reading {}: {said}", at.display()),
-      Unmapped::Decoding(at, said) => write!(to, "reading {}: {said}", at.display()),
-      Unmapped::Writing(said) => write!(to, "{said}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unmapped {
+    NoOnes => "can't identify this controller",
+    InvalidWorkspaceName =>
+      "Enter a separate special workspace name. Quick Workspace has its own shortcut row.",
+    Holding(at: std::path::PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    Locking(at: std::path::PathBuf, fault: std::io::Error) =>
+      ("locking {}: {fault}", at.display()),
+    Reading(at: std::path::PathBuf, said: String) => ("reading {}: {said}", at.display()),
+    Decoding(at: std::path::PathBuf, said: console_input_bindings::Unbound) =>
+      ("reading {}: {said}", at.display()),
+    Writing(said: console_core_atomic_writes::Unwritten) => "{said}",
   }
 }
 

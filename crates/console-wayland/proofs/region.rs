@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{AxisSpan, Fit};
+use console_core_arithmetic::WithinLimitsAdd;
 
 #[kani::proof]
 fn a_layer_extent_is_nonempty_and_inside_its_parent_without_wrapping() {

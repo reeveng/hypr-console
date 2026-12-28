@@ -223,34 +223,53 @@ fn seeks(reader: &mut dyn FormatReader, out: &mut String) -> Result<(), Failure>
 
   for track_id in track_ids {
     for ts in SEEK_STAMPS {
-      let result = reader.seek(SeekMode::Accurate, SeekTo::TimeStamp { ts, track_id });
-
-      match result {
-        Ok(to) => writeln!(out, "seek ts={ts} track={track_id} -> {to:?}")?,
-        Err(error) => writeln!(out, "seek ts={ts} track={track_id} failed: {error}")?,
-      }
-
-      then(reader, out)?;
+      seeks_for_ts(reader, out, track_id, ts)?;
     }
   }
 
   for seconds in SEEK_SECONDS {
-    let Ok(time) = Time::new(seconds, 0.25);
-
-    match reader.seek(
-      SeekMode::Accurate,
-      SeekTo::Time {
-        time,
-        track_id: None,
-      },
-    ) {
-      Ok(to) => writeln!(out, "seek time={seconds} -> {to:?}")?,
-      Err(error) => writeln!(out, "seek time={seconds} failed: {error}")?,
-    }
-
-    then(reader, out)?;
+    seeks_for_seconds(reader, out, seconds)?;
   }
 
+  Ok(())
+}
+
+fn seeks_for_ts(
+  reader: &mut dyn FormatReader,
+  out: &mut String,
+  track_id: u32,
+  ts: u64,
+) -> Result<(), Failure> {
+  let result = reader.seek(SeekMode::Accurate, SeekTo::TimeStamp { ts, track_id });
+
+  match result {
+    Ok(to) => writeln!(out, "seek ts={ts} track={track_id} -> {to:?}")?,
+    Err(error) => writeln!(out, "seek ts={ts} track={track_id} failed: {error}")?,
+  }
+
+  then(reader, out)?;
+  Ok(())
+}
+
+fn seeks_for_seconds(
+  reader: &mut dyn FormatReader,
+  out: &mut String,
+  seconds: u64,
+) -> Result<(), Failure> {
+  let Ok(time) = Time::new(seconds, 0.25);
+
+  match reader.seek(
+    SeekMode::Accurate,
+    SeekTo::Time {
+      time,
+      track_id: None,
+    },
+  ) {
+    Ok(to) => writeln!(out, "seek time={seconds} -> {to:?}")?,
+    Err(error) => writeln!(out, "seek time={seconds} failed: {error}")?,
+  }
+
+  then(reader, out)?;
   Ok(())
 }
 
@@ -306,10 +325,7 @@ fn prefix_line(
       let mut tail = String::new();
       packets(reader.as_mut(), &mut tail)?;
 
-      let last = match tail.lines().last() {
-        Some(line) => line,
-        None => "",
-      };
+      let Ok(last) = prefix_line_for_reader(&tail);
 
       writeln!(
         out,
@@ -322,4 +338,11 @@ fn prefix_line(
   }
 
   Ok(())
+}
+
+fn prefix_line_for_reader(tail: &str) -> Result<&str, Never> {
+  Ok(match tail.lines().last() {
+    Some(line) => line,
+    None => "",
+  })
 }

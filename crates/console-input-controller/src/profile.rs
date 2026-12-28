@@ -341,9 +341,7 @@ fn waiting_exit(
   }
 }
 
-fn waiting_loaded(
-  state: &Attempt,
-) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+fn waiting_loaded(state: &Attempt) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
   let Ok(file) = state.subscriptions.file();
 
   match file {
@@ -367,16 +365,12 @@ fn loading_exit(
   went: &ExitStatus,
 ) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
   match went {
-    ExitStatus::Success => {
-      Transition::new(state.clone(), vec![Effect::Stop(Exit::Success)])
-    }
+    ExitStatus::Success => Transition::new(state.clone(), vec![Effect::Stop(Exit::Success)]),
     ExitStatus::Failure(_) | ExitStatus::Interrupt => loading_failed(state),
   }
 }
 
-fn loading_failed(
-  state: &Attempt,
-) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
+fn loading_failed(state: &Attempt) -> Result<Transition<Attempt, Effect<ProfileEffect>>, Never> {
   let Ok(file) = state.subscriptions.file();
   let named = match file {
     Some(named) => named,

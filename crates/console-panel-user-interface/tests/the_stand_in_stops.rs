@@ -19,7 +19,6 @@
 //! shape nextest reads, and nothing at all when the list asked for is the
 //! ignored ones.
 
-use std::fmt;
 use std::io::{self, BufReader};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
@@ -38,29 +37,15 @@ const CHILD: &str = "--stand-in-at";
 
 const TERMINATED: i32 = 15;
 
-#[derive(Debug)]
-enum Unrun {
-  Folder(Unmade),
-  Myself(io::Error),
-  Child(io::Error),
-  Socket(io::Error),
-  HungUp,
-  DrewNothing,
-}
-
-impl fmt::Display for Unrun {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unrun::Folder(fault) => write!(to, "no directory to listen in: {fault}"),
-      Unrun::Myself(fault) => write!(to, "this test could not find itself: {fault}"),
-      Unrun::Child(fault) => write!(to, "the child would not run: {fault}"),
-      Unrun::Socket(fault) => write!(to, "the host could not listen: {fault}"),
-      Unrun::HungUp => write!(to, "the host did not finish hanging up"),
-      Unrun::DrewNothing => write!(
-        to,
-        "a host that hung up left a panel that does not draw itself"
-      ),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Unrun {
+    Folder(fault: Unmade) => "no directory to listen in: {fault}",
+    Myself(fault: io::Error) => "this test could not find itself: {fault}",
+    Child(fault: io::Error) => "the child would not run: {fault}",
+    Socket(fault: io::Error) => "the host could not listen: {fault}",
+    HungUp => "the host did not finish hanging up",
+    DrewNothing => "a host that hung up left a panel that does not draw itself",
   }
 }
 
@@ -107,10 +92,7 @@ fn main() -> ExitCode {
 
   let mut asked = every.into_iter();
 
-  let ran = match (asked.next().as_deref(), asked.next()) {
-    (Some(CHILD), Some(at)) => stands_in_and_is_stopped(Path::new(&at)),
-    (Some(_), _) | (None, _) => asks_a_child(),
-  };
+  let ran = main_stands_in_and_is_stopped(&mut asked);
 
   match ran {
     Ok(Verdict::Stopped) => {
@@ -131,6 +113,15 @@ fn main() -> ExitCode {
 
       ExitCode::FAILURE
     }
+  }
+}
+
+fn main_stands_in_and_is_stopped(
+  asked: &mut std::vec::IntoIter<String>,
+) -> Result<Verdict, Unrun> {
+  match (asked.next().as_deref(), asked.next()) {
+    (Some(CHILD), Some(at)) => stands_in_and_is_stopped(Path::new(&at)),
+    (Some(_), _) | (None, _) => asks_a_child(),
   }
 }
 
@@ -190,14 +181,19 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
   let joined = hanging_up.join();
   joined.map_err(|_panicked| Unrun::HungUp)?;
 
+  finish_drawn(drawn)
+}
+
+fn finish_drawn(drawn: Result<DrawnBy, Never>) -> Result<Verdict, Unrun> {
   match drawn {
     Ok(DrawnBy::Here) => {}
     Ok(DrawnBy::ByTheHost) => return Err(Unrun::DrewNothing),
     Err(never) => match never {},
   }
 
-  let _sent =
-    console_operating_system::program_lifetime::LocalSignals::interrupt_current(console_program_lifetime::Insistence::Ask);
+  let _sent = console_operating_system::program_lifetime::LocalSignals::interrupt_current(
+    console_program_lifetime::Insistence::Ask,
+  );
 
   Ok(Verdict::Survived)
 }

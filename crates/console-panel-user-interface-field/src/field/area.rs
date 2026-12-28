@@ -70,18 +70,7 @@ impl View<'_> {
   ) -> Result<(), Never> {
     let Ok(text) = self.area.text();
     let Ok(caret) = self.area.caret();
-    let (selection, caret_row) = match focus {
-      Focus::Editing => {
-        let Ok(selection) = self.area.selection();
-        let caret_row = self
-          .lines
-          .iter()
-          .rev()
-          .find(|line| line.row.start <= caret && caret <= line.row.end);
-        (selection, caret_row)
-      }
-      Focus::Reading => (None, None),
-    };
+    let Ok((selection, caret_row)) = self.paint_selection(focus, caret);
     let Ok(fill) = colors
       .background
       .at(colors.background.lightness * 0.8 + colors.text.lightness * 0.2);
@@ -114,6 +103,25 @@ impl View<'_> {
     }
 
     Ok(())
+  }
+
+  fn paint_selection(
+    &self,
+    focus: Focus,
+    caret: u32,
+  ) -> Result<(Option<Range<u32>>, Option<&Line>), Never> {
+    Ok(match focus {
+      Focus::Editing => {
+        let Ok(selection) = self.area.selection();
+        let caret_row = self
+          .lines
+          .iter()
+          .rev()
+          .find(|line| (line.row.start..=line.row.end).contains(&caret));
+        (selection, caret_row)
+      }
+      Focus::Reading => (None, None),
+    })
   }
 }
 

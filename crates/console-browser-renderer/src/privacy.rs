@@ -128,7 +128,13 @@ pub fn retention(web_address: &str) -> Result<Retention, Never> {
         .chain(SIGNATURES)
         .any(|name| key.eq_ignore_ascii_case(name.as_bytes()))
     });
-  Ok(Retention::from(credentials || sensitive))
+
+  Ok(
+    match (Retention::from(credentials), Retention::from(sensitive)) {
+      (Retention::Restore, Retention::Restore) => Retention::Restore,
+      (Retention::Omit, _) | (_, Retention::Omit) => Retention::Omit,
+    },
+  )
 }
 
 fn policy(query: &str) -> Result<Query, Never> {
@@ -173,7 +179,9 @@ impl<'a> Address<'a> {
       .base
       .split_once("://")
       .reject(|(scheme, _)| {
-        !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http")
+        ["https", "http"]
+          .into_iter()
+          .all(|supported| !scheme.eq_ignore_ascii_case(supported))
       })
       .and_then(|(_, site)| site.split_once('/'))
       .and_then(|(authority, path)| {
@@ -235,9 +243,14 @@ impl<'a> Address<'a> {
     let mut output = self.base.to_owned();
     let mut separator = '?';
     let extra: &[&str] = feature.map_or(&[], |_| YOUTUBE_FIELDS);
-    let kept = self.query.split('&').reject(|field| {
+    let fields = (!self.query.is_empty())
+      .then_some(self.query)
+      .into_iter()
+      .flat_map(|query| query.split('&'));
+    let kept = fields.reject(|field| {
       let Ok(kind) = classify(field, extra);
-      self.query.is_empty() || matches!(kind, Field::Tracking)
+
+      matches!(kind, Field::Tracking)
     });
 
     for field in kept.chain(feature) {
@@ -259,12 +272,16 @@ impl<'a> Address<'a> {
 }
 
 fn video(id: &str) -> Result<Option<&'static str>, Never> {
-  let valid = !id.is_empty()
-    && !matches!(id, "videoseries" | "live_stream")
-    && id
-      .bytes()
-      .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-  Ok(valid.then_some(YOUTUBE_FEATURE))
+  match id {
+    "" | "videoseries" | "live_stream" => Ok(None),
+    _ => {
+      let valid = id
+        .bytes()
+        .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_'));
+
+      Ok(valid.then_some(YOUTUBE_FEATURE))
+    }
+  }
 }
 
 pub fn clean_web_address(address: String) -> Result<String, Never> {
@@ -283,8 +300,24 @@ mod tests {
   use super::*;
 
   #[test]
+  fn restoring_an_address_requires_both_authority_and_query_to_be_public() {
+    for (address, policy) in [
+      ("https://example.org/?q=page", Retention::Restore),
+      ("https://user@example.org/", Retention::Omit),
+      ("https://example.org/#access%5ftoken=abc", Retention::Omit),
+      ("https://user@example.org/?password=abc", Retention::Omit),
+    ] {
+      assert_eq!(retention(address), Ok(policy));
+    }
+  }
+
+  #[test]
   fn youtube_videos_have_one_shared_marker_and_no_individual_share_id() {
     for (url, expected) in [
+      (
+        "HtTp://youtu.be/A_b-3?&q=one&&",
+        "HtTp://youtu.be/A_b-3?&q=one&&&feature=shared",
+      ),
       (
         "https://www.youtube.com/watch?v=Abcd-1234_X&feature=other&si=one&t=3&list=p%2fQ#time",
         "https://www.youtube.com/watch?v=Abcd-1234_X&t=3&list=p%2fQ&feature=shared#time",

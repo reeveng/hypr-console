@@ -122,12 +122,16 @@ fn main() -> ExitCode {
   let result = match command {
     None => {
       let _installed = install_journal();
-      let Ok(status) = show_lock::<LocalHost>(Request::Lock).provide_default().run(&mut ());
+      let Ok(status) = show_lock::<LocalHost>(Request::Lock)
+        .provide_default()
+        .run(&mut ());
       return status;
     }
     Some((Some(RECOVER), [])) => {
       let _installed = install_journal();
-      let Ok(status) = show_lock::<LocalHost>(Request::Recover).provide_default().run(&mut ());
+      let Ok(status) = show_lock::<LocalHost>(Request::Recover)
+        .provide_default()
+        .run(&mut ());
       return status;
     }
     Some((Some("idle"), [])) => install_journal()
@@ -136,7 +140,11 @@ fn main() -> ExitCode {
           "a log destination is already installed",
         ))
       })
-      .and_then(|()| idle_daemon::run::<idle_daemon::LocalServices>().provide_default().run(&mut ())),
+      .and_then(|()| {
+        idle_daemon::run::<idle_daemon::LocalServices>()
+          .provide_default()
+          .run(&mut ())
+      }),
     Some(_) => {
       eprintln!("Usage: {WHO} [idle]");
       return ExitCode::FAILURE;
@@ -225,7 +233,25 @@ fn lock_session(request: Request, services: &mut impl Services) -> Result<(), Lo
     (LockScreen::On, _) | (LockScreen::Off, Some(_)) => {}
   }
 
-  let (hash, opening, pattern, pattern_state) = match &stored {
+  let (hash, opening, pattern, pattern_state) = {
+    let Ok(selected_stored) = lock_session_stored(&stored);
+    selected_stored
+  };
+  let Ok(unlock) = Unlock::prepare(preferred, pattern).run(services.credentials());
+  let Ok(first) = unlock.first_method();
+
+  match (first, pattern_state) {
+    (None, PatternState::Absent) => Err(LockScreenError::NoUnlockMethod),
+    (Some(_), _) | (None, PatternState::Present | PatternState::Invalid) => {
+      lock(inherited, hash, opening, unlock, services)
+    }
+  }
+}
+
+fn lock_session_stored(
+  stored: &Result<StoredPattern, console_login_window::stored_pattern::PatternStoreError>,
+) -> Result<(Option<&Hash>, Status, Availability, PatternState), Never> {
+  Ok(match stored {
     Ok(StoredPattern::Hash(hash)) => (
       Some(hash),
       Status::Waiting,
@@ -247,16 +273,7 @@ fn lock_session(request: Request, services: &mut impl Services) -> Result<(), Lo
         PatternState::Invalid,
       )
     }
-  };
-  let Ok(unlock) = Unlock::prepare(preferred, pattern).run(services.credentials());
-  let Ok(first) = unlock.first_method();
-
-  match (first, pattern_state) {
-    (None, PatternState::Absent) => Err(LockScreenError::NoUnlockMethod),
-    (Some(_), _) | (None, PatternState::Present | PatternState::Invalid) => {
-      lock(inherited, hash, opening, unlock, services)
-    }
-  }
+  })
 }
 
 fn worn(
@@ -614,6 +631,13 @@ fn answering_round(
     },
   );
 
+  answering_round_with_replies(answering_2, replies)
+}
+
+fn answering_round_with_replies(
+  answering_2: Answering,
+  replies: Vec<GreeterEvent>,
+) -> Result<AnsweringRound, Never> {
   Ok(match replies.as_slice() {
     [] => Step::Halt(answering_2),
     [_first, ..] => Step::Again((answering_2, replies)),

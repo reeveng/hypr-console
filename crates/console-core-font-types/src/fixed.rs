@@ -441,11 +441,15 @@ fn fmt_shortest(raw: i64, fract_bits: u32, f: &mut fmt::Formatter) -> fmt::Resul
     }
   }
 
-  let Ok(length) = index(written.length);
-  let text = written.held.get(..length).ok_or(fmt::Error)?;
-  let shown = core::str::from_utf8(text).map_err(|_not_text| fmt::Error)?;
+  let shown = fmt_shortest_shown(&written)?;
 
   f.pad_integral(raw >= 0, "", shown)
+}
+
+fn fmt_shortest_shown(written: &Written) -> Result<&str, core::fmt::Error> {
+  let Ok(length) = index(written.length);
+  let text = written.held.get(..length).ok_or(fmt::Error)?;
+  core::str::from_utf8(text).map_err(|_not_text| fmt::Error)
 }
 
 fixed_impl!(F2Dot14, 16, 14, i16);

@@ -15,19 +15,13 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   let Ok(mut reader) = BitReader::new(data);
 
   let Ok(byte) = reader.read_byte();
-  let meth = byte.ok_or(FormatError::InvalidBox)?;
-
-  let Ok(reader_byte) = reader.read_byte();
-  let _prec = reader_byte.ok_or(FormatError::InvalidBox)?;
-  let _approx = (match reader.read_byte() {
-    Ok(value) => value,
-  })
-  .ok_or(FormatError::InvalidBox)?;
+  let meth = parse_meth(&mut reader, byte)?;
 
   let method = match meth {
     1 => {
-      let enumerated = (match reader.read_u32() {
-        Ok(value) => value,
+      let enumerated = ({
+        let Ok(value) = reader.read_u32();
+        value
       })
       .ok_or(FormatError::InvalidBox)?;
       let Ok(enumerated_colorspace) = EnumeratedColorspace::from_raw(enumerated, &mut reader);
@@ -47,6 +41,19 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   boxes.color_specification = ColorSpecificationBox::Present(method);
 
   Ok(())
+}
+
+fn parse_meth(reader: &mut BitReader<'_>, byte: Option<u8>) -> Result<u8> {
+  let meth = byte.ok_or(FormatError::InvalidBox)?;
+
+  let Ok(reader_byte) = reader.read_byte();
+  let _prec = reader_byte.ok_or(FormatError::InvalidBox)?;
+  let _approx = ({
+    let Ok(value) = reader.read_byte();
+    value
+  })
+  .ok_or(FormatError::InvalidBox)?;
+  Ok(meth)
 }
 
 #[derive(Debug, Clone, Default)]

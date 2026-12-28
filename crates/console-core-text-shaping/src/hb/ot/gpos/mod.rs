@@ -42,12 +42,9 @@ fn read_delta(
   coords: &[F2Dot14],
 ) -> core::result::Result<Option<f32>, console_core_never::Never> {
   let Ok(position) = fitted::<_, u64>(*offset);
-  let relative_offset = match match data.read_at::<u16>(position) {
-    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let relative_offset = match data.read_at::<u16>(position) {
+    ::core::result::Result::Ok(value_) => value_,
+    ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
   };
   *offset = (*offset).wrapping_add(2);
   let record_offset = match relative_offset {
@@ -55,33 +52,45 @@ fn read_delta(
     offset_2 => u64::from(offset_2),
   };
 
-  const VARIATION_INDEX_FORMAT: u16 = 0x8000;
-  let format = match match data.read_at::<u16>(u64::wrapping_add(record_offset, 4)) {
-    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let format = match data.read_at::<u16>(u64::wrapping_add(record_offset, 4)) {
+    ::core::result::Result::Ok(value_) => value_,
+    ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
   };
+
+  read_variation_delta(data, variation_store, coords, record_offset, format)
+}
+
+fn read_variation_delta(
+  data: &FontData<'_>,
+  variation_store: &ItemVariationStore<'_>,
+  coords: &[F2Dot14],
+  record_offset: u64,
+  format: u16,
+) -> core::result::Result<Option<f32>, console_core_never::Never> {
+  const VARIATION_INDEX_FORMAT: u16 = 0x8000;
 
   match format {
     VARIATION_INDEX_FORMAT => {}
     _ => return Ok(Some(0.0)),
   }
 
-  let outer = match match data.read_at::<u16>(record_offset) {
-    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let outer = match data.read_at::<u16>(record_offset) {
+    ::core::result::Result::Ok(value_) => value_,
+    ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
   };
-  let inner = match match data.read_at::<u16>(u64::wrapping_add(record_offset, 2)) {
-    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  read_outer(data, variation_store, coords, record_offset, outer)
+}
+
+fn read_outer(
+  data: &FontData<'_>,
+  variation_store: &ItemVariationStore<'_>,
+  coords: &[F2Dot14],
+  record_offset: u64,
+  outer: u16,
+) -> core::result::Result<Option<f32>, console_core_never::Never> {
+  let inner = match data.read_at::<u16>(u64::wrapping_add(record_offset, 2)) {
+    ::core::result::Result::Ok(value_) => value_,
+    ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
   };
   let ::core::result::Result::Ok(value) = ::console_core_number_conversion::nearest_f32_from_f64(
     match variation_store.compute_float_delta(DeltaSetIndex { outer, inner }, coords) {

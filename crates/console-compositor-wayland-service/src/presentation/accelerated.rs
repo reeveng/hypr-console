@@ -1,13 +1,13 @@
 //! Translate portable compositor drawing commands into the Linux Vulkan renderer.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{FrameLayout, Projection, paint_scene_clipped};
 use crate::buffers::{Frame, PixelFormat};
 use crate::desktop::{Desktop, output::Display};
 use crate::graphics_buffers::{Format, Importer, Layout, Pixels};
 use console_compositor_core::rendering::{Draw, Image, Renderer, Target};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Bounds, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fitted, index};
 use console_core_picture_scaling::SamplingAxis;
@@ -351,9 +351,15 @@ impl Surface<'_> {
       .map_err(|fault| io::Error::other(format!("Vulkan target storage: {fault:?}")))?;
 
     for (from, to) in canvas.chunks_exact(width.max(1)).zip(destination) {
-      for (pixel, bytes) in from.iter().zip(to.as_chunks_mut::<4>().0) {
-        *bytes = pixel.to_le_bytes();
-      }
+      let Ok(()) = Self::render_pixel(from, to);
+    }
+
+    Ok(())
+  }
+
+  fn render_pixel(from: &[u32], to: &mut [u8]) -> core::result::Result<(), Never> {
+    for (pixel, bytes) in from.iter().zip(to.as_chunks_mut::<4>().0) {
+      *bytes = pixel.to_le_bytes();
     }
 
     Ok(())
@@ -394,10 +400,7 @@ fn add_image(
   };
   samples(&horizontal, size.width, target_pixels, &mut maps.columns)?;
   samples(&vertical, size.height, target_pixels, &mut maps.rows)?;
-  let alpha = match frame.format {
-    PixelFormat::Opaque => Alpha::Opaque,
-    PixelFormat::Premultiplied => Alpha::Premultiplied,
-  };
+  let Ok(alpha) = add_alpha(frame);
 
   scene.image(console_operating_system::vulkan::Image {
     pixels: frame.pixels.as_chunks::<4>().0,
@@ -407,6 +410,13 @@ fn add_image(
     rows: &maps.rows,
     transform: image.transform,
     alpha,
+  })
+}
+
+fn add_alpha(frame: &Frame) -> core::result::Result<Alpha, Never> {
+  Ok(match frame.format {
+    PixelFormat::Opaque => Alpha::Opaque,
+    PixelFormat::Premultiplied => Alpha::Premultiplied,
   })
 }
 
@@ -589,13 +599,7 @@ mod tests {
       },
     };
 
-    let full = Target {
-      logical,
-      pixels: extent,
-      clip: None,
-    };
-    check_clear(&mut renderer, full, pitch)?;
-    check_single_image(&mut renderer, full, pitch)?;
+    let full = prepare_full(&mut renderer, extent, logical, pitch)?;
 
     for rotation in console_core_screen_orientation::EVERY {
       let transform = PictureTransform {
@@ -617,6 +621,23 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_full(
+    renderer: &mut Accelerated,
+    extent: Size<u32>,
+    logical: Size<u32>,
+    pitch: u32,
+  ) -> io::Result<Target> {
+    let full = Target {
+      logical,
+      pixels: extent,
+      clip: None,
+    };
+    check_clear(renderer, full, pitch)?;
+    check_single_image(renderer, full, pitch)?;
+    Ok(full)
   }
 
   fn check_clear(renderer: &mut Accelerated, target: Target, pitch: u32) -> io::Result<()> {

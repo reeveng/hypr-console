@@ -3,10 +3,6 @@
 #![no_std]
 #![no_main]
 
-#[path = "../../console-core-iteration/src/reject.rs"]
-pub mod reject;
-use reject::RejectSome;
-
 #[path = "../../console-core-arithmetic/src/operations.rs"]
 mod operations;
 
@@ -83,6 +79,7 @@ fn render(document: &Document, pixels: &mut Pixels, scroll: u64) -> Result<u16, 
     scroll,
     pixels,
     font: &document.font,
+    field: &document.field,
     body: Body::Before,
   };
   let mut html = document.html.as_slice();
@@ -107,6 +104,7 @@ struct Page<'a> {
   scroll: u64,
   pixels: &'a mut Pixels,
   font: &'a Font,
+  field: &'a [u8; 16],
   body: Body,
 }
 
@@ -142,6 +140,12 @@ impl Page<'_> {
     match (name, &self.body) {
       (Some(b"body"), _) => self.body = Body::Visible,
       (Some(b"/body"), _) => return Ok(Step::Done),
+      (Some(b"input"), Body::Visible) => {
+        // Form data never enters the markup parser.
+        for byte in self.field.iter().copied().take_while(|byte| *byte != 0) {
+          let Ok(()) = self.character(byte);
+        }
+      }
       (Some(b"br"), Body::Visible) => {
         let Ok(()) = self.break_line();
       }
@@ -191,15 +195,11 @@ impl Page<'_> {
     }
 
     self.space = false;
-    let visible = u64::from(self.rows)
-      .checked_sub(self.scroll)
-      .reject(|row| *row >= u64::from(ROWS));
-
-    match visible {
-      Some(row) => {
+    match u64::from(self.rows).checked_sub(self.scroll) {
+      Some(row) if row < u64::from(ROWS) => {
         let Ok(()) = self.draw(row, byte);
       }
-      None => {}
+      Some(_) | None => {}
     }
 
     self.column = self.column.within_limits_add(1);

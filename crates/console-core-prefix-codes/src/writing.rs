@@ -26,9 +26,9 @@
 //! A code is written low bit first like everything else in the stream but is
 //! read from its high bit, so each is kept reversed and written as it is kept.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::{vec, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -137,10 +137,7 @@ impl Codebook {
     for length in lengths {
       let Ok(at) = index(*length);
 
-      let assigned = match next.get_mut(at) {
-        Some(assigned) => assigned,
-        None => return Err(CodeError::Oversubscribed),
-      };
+      let assigned = next.get_mut(at).ok_or(CodeError::Oversubscribed)?;
 
       let wide_reversed = assigned
         .reverse_bits()
@@ -213,16 +210,7 @@ fn lengths(counts: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
 
   let weights: Vec<u64> = used.iter().map(|(count, _)| u64::from(*count)).collect();
 
-  let given = match weights.as_slice() {
-    [] => Vec::new(),
-    [_] => vec![1u8],
-    [_, _, ..] => {
-      let Ok(depths) = depths(&weights);
-      let Ok(limited) = limited(&depths, longest);
-
-      limited
-    }
-  };
+  let Ok(given) = lengths_given(longest, &weights);
 
   let mut lengths = vec![0u8; counts.len()];
 
@@ -236,6 +224,19 @@ fn lengths(counts: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
   }
 
   Ok(lengths)
+}
+
+fn lengths_given(longest: u8, weights: &Vec<u64>) -> Result<Vec<u8>, Never> {
+  Ok(match weights.as_slice() {
+    [] => Vec::new(),
+    [_] => vec![1u8],
+    [_, _, ..] => {
+      let Ok(depths) = depths(weights);
+      let Ok(limited) = limited(&depths, longest);
+
+      limited
+    }
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,27 +349,38 @@ fn depths(leaves: &[u64]) -> Result<Vec<u32>, Never> {
     };
 
     for child in children {
-      let slot = match *child {
-        Node::Leaf(leaf) => {
-          let Ok(leaf_at) = index(leaf);
-
-          leaf_depths.get_mut(leaf_at)
-        }
-        Node::Joined(branch) => {
-          let Ok(branch_at) = index(branch);
-
-          joined_depths.get_mut(branch_at)
-        }
-      };
-
-      match slot {
-        Some(depth) => *depth = below,
-        None => {}
-      }
+      let Ok(()) = depths_for_child(&mut leaf_depths, &mut joined_depths, below, child);
     }
   }
 
   Ok(leaf_depths)
+}
+
+fn depths_for_child(
+  leaf_depths: &mut Vec<u32>,
+  joined_depths: &mut Vec<u32>,
+  below: u32,
+  child: &Node,
+) -> Result<(), Never> {
+  let slot = match *child {
+    Node::Leaf(leaf) => {
+      let Ok(leaf_at) = index(leaf);
+
+      leaf_depths.get_mut(leaf_at)
+    }
+    Node::Joined(branch) => {
+      let Ok(branch_at) = index(branch);
+
+      joined_depths.get_mut(branch_at)
+    }
+  };
+
+  match slot {
+    Some(depth) => *depth = below,
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn limited(depths: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
@@ -385,7 +397,8 @@ fn limited(depths: &[u32], longest: u8) -> Result<Vec<u8>, Never> {
   }
 
   let total = (0u32..).zip(count).fold(0u64, |total, (length, counted)| {
-    total.within_limits_add(u64::from(counted).wrapping_shl(ceiling.within_limits_subtract(length)))
+    total
+      .within_limits_add(u64::from(counted).wrapping_shl(ceiling.within_limits_subtract(length)))
   });
 
   for _over in 0..total.within_limits_subtract(1u64.wrapping_shl(ceiling)) {
@@ -420,13 +433,19 @@ fn moved_up(count: &mut [u32; 16], ceiling: u32) -> Result<(), Never> {
     (split, Change::Less),
     (split.within_limits_add(1), Change::Two),
   ] {
-    let Ok(at) = index(length);
+    let Ok(()) = moved_up_for_change(count, length, change);
+  }
 
-    match (count.get_mut(at), change) {
-      (Some(counted), Change::Less) => *counted = counted.within_limits_subtract(1),
-      (Some(counted), Change::Two) => *counted = counted.within_limits_add(2),
-      (None, Change::Less | Change::Two) => {}
-    }
+  Ok(())
+}
+
+fn moved_up_for_change(count: &mut [u32; 16], length: u32, change: Change) -> Result<(), Never> {
+  let Ok(at) = index(length);
+
+  match (count.get_mut(at), change) {
+    (Some(counted), Change::Less) => *counted = counted.within_limits_subtract(1),
+    (Some(counted), Change::Two) => *counted = counted.within_limits_add(2),
+    (None, Change::Less | Change::Two) => {}
   }
 
   Ok(())
@@ -440,11 +459,10 @@ enum Change {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use crate::{Bits, Code};
   use alloc::boxed::Box;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
   fn strings_used(lengths: &[u8]) -> Result<u64, Never> {
     Ok(
@@ -452,7 +470,9 @@ mod tests {
         .iter()
         .reject(|length| **length == 0)
         .fold(0u64, |used, length| {
-          used.within_limits_add(1u64.wrapping_shl(DEEPEST.within_limits_subtract(u32::from(*length))))
+          used.within_limits_add(
+            1u64.wrapping_shl(DEEPEST.within_limits_subtract(u32::from(*length))),
+          )
         }),
     )
   }
@@ -595,9 +615,18 @@ mod tests {
     }
 
     let book = Codebook::from_counts(&counts, 15)?;
+    check_book(&message, &counts, &book)
+  }
+
+  #[cfg(test)]
+  fn check_book(
+    message: &[u16],
+    counts: &[u32],
+    book: &Codebook,
+  ) -> Result<(), Box<dyn core::error::Error>> {
     let Ok(mut writer) = BitWriter::new();
 
-    for symbol in &message {
+    for symbol in message {
       book.put(&mut writer, *symbol)?;
     }
 
@@ -606,13 +635,13 @@ mod tests {
     let code = Code::partial(lengths)?;
     let mut bits = Bits::new(&written)?;
 
-    for symbol in &message {
+    for symbol in message {
       let Ok(()) = bits.fill();
 
       assert_eq!(code.decoded(&mut bits), Ok(*symbol));
     }
 
-    let Ok(cost) = book.cost(&counts);
+    let Ok(cost) = book.cost(counts);
     let Ok(long) = fitted::<_, u64>(written.len());
 
     assert_eq!(cost.div_ceil(8), long);

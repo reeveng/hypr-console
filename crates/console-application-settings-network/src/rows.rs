@@ -1,12 +1,12 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use crate::{bluetooth, wifi};
 use console_application_settings_controls::level::{CELLS, Muted, bar};
 use console_application_settings_controls::rows::{Chosen, answer, turned_by};
 use console_bluetooth_client::adapter::{Discovery, Power};
 use console_bluetooth_client::agent::{self, LONGEST_PIN, PinCode, PinEntry};
-use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::cards;
 use console_bluetooth_client::command::{Action, Once};
+use console_bluetooth_client::device::{Connection, Device, Pairing};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_controls::Switch;
 #[cfg(test)]
 use console_core_external_programs::Program;
@@ -173,7 +173,8 @@ const TURNING_OFF: Underway<'static> = Underway("Turning Off");
 fn bluetooth_task<P: crate::BluetoothSettings>(action: &Action) -> Result<Task, Never> {
   let Ok(command) = P::bluetooth_action(action);
   let Ok(task) = Task::of(command);
-  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
+  let Ok(attributed) =
+    task.from_application(console_notifications_client::Application("Settings"));
   let Ok(answered) = attributed.then(cards::told);
 
   match action {
@@ -455,10 +456,11 @@ pub fn join_with<P: crate::WifiSettings>(
         let asking = name.clone();
 
         let Ok(respond) = answer(move |showing_2, word| {
-          let Ok(typed) = P::connect_with(&asking, wifi::Password(word));
+          let Ok(typed) = P::connect_with_password(&asking);
           let Ok(joins) = joining(&asking, typed);
 
-          showing_2.run(joins);
+          let Ok(private) = joins.with_private_line(word);
+          showing_2.run(private);
         });
         showing.ask(&format!("Password for {name}"), respond);
       }
@@ -470,7 +472,8 @@ fn joining(name: &str, command: console_program_contract::Command) -> Result<Tas
   let name_2 = name.to_string();
   let Ok(task) = Task::of(command);
 
-  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
+  let Ok(attributed) =
+    task.from_application(console_notifications_client::Application("Settings"));
   attributed.then(move |answer| {
     let Ok(said) = wifi::joined(&name_2, answer);
 
@@ -480,11 +483,11 @@ fn joining(name: &str, command: console_program_contract::Command) -> Result<Tas
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::bluetooth::room::{FRIEND, JOINED, STRANGER, device, named, quiet};
-  use console_bluetooth_client::device::PairingMethod;
   use console_bluetooth_client::command;
+  use console_bluetooth_client::device::PairingMethod;
+  use console_core_iteration::reject::*;
   use console_core_number_conversion::fitted;
   use console_panel_user_interface::page::{Active, Control, Nowhere};
   use console_panel_user_interface::tasks::{self, Running, Speaks, Started};
@@ -813,7 +816,7 @@ mod tests {
     let locked = pressed(&rows, "Locked", Typing("hunter2"))?;
     let Ok(bringing_up) = wifi::joining("Home", wifi::Known::Yes);
     let Ok(connecting) = wifi::joining("Cafe", wifi::Known::No);
-    let Ok(with_its_password) = wifi::joining_with("Locked", wifi::Password("hunter2"));
+    let Ok(with_its_password) = wifi::joining_with_password("Locked");
 
     assert_eq!(
       read_back(&home.ran),
@@ -836,7 +839,7 @@ mod tests {
     let Ok(rows) = joined_by_the_card(HOME_CAFE_AND_LOCKED, &saved);
     let Ok(bringing_up) = wifi::joining("Home", wifi::Known::Yes);
     let Ok(asked_for) = wifi::joining("Locked", wifi::Known::No);
-    let Ok(typed) = wifi::joining_with("Locked", wifi::Password("hunter2"));
+    let Ok(typed) = wifi::joining_with_password("Locked");
 
     let Ok(home) = while_running(rows.clone(), &bringing_up, &bringing_up);
     let Ok(locked) = while_running(rows, &typed, &asked_for);

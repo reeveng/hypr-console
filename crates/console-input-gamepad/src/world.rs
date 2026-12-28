@@ -93,7 +93,8 @@ impl World {
       self
         .devices
         .iter()
-        .find(|(_, device)| device.path == path && device.plugged)
+        .reject(|(_, device)| device.path != path)
+        .find(|(_, device)| device.plugged)
         .map(|(role, _)| role.as_str()),
     )
   }
@@ -120,7 +121,8 @@ impl World {
     Ok(
       written
         .into_iter()
-        .reject(|what| what.kind != kind || !code.is_none_or(|wanted| what.code == wanted))
+        .reject(|what| what.kind != kind)
+        .reject(|what| !code.is_none_or(|wanted| what.code == wanted))
         .collect(),
     )
   }

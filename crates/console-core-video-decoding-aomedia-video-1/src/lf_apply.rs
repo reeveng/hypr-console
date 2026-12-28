@@ -165,9 +165,8 @@ fn copy_backup_rows<BD: BitDepth>(copy: BackupCopy<'_>) -> Rav1dResult {
     let src_end = src_position.checked_add(samples).ok_or(EINVAL)?;
     let dst_end = dst_position.checked_add(samples).ok_or(EINVAL)?;
 
-    (src_end <= source_capacity && dst_end <= buffer_capacity)
-      .then_some(())
-      .ok_or_else(|| EINVAL)?;
+    (src_end <= source_capacity).then_some(()).ok_or(EINVAL)?;
+    (dst_end <= buffer_capacity).then_some(()).ok_or(EINVAL)?;
 
     let Ok(src_index) = index(src_position);
     let Ok(dst_range) = console_core_number_conversion::indices(dst_position..dst_end);
@@ -196,7 +195,7 @@ fn backup_line_copy<BD: BitDepth>(
   let source_end = line.source.checked_add(line.samples).ok_or(EINVAL)?;
   let destination_end = line.destination.checked_add(line.samples).ok_or(EINVAL)?;
 
-  (source_end <= capacity && destination_end <= capacity)
+  (source_end.max(destination_end) <= capacity)
     .then_some(())
     .ok_or_else(|| EINVAL)?;
 
@@ -486,16 +485,15 @@ pub(crate) fn rav1d_copy_lpf<BD: BitDepth>(
     let luma = plane.restore.contains(LrRestorePlanes::Y);
     let restores = f.lf.restore_planes.contains(plane.restore);
 
-    match (luma, main_layout, sequence.cdef, restores) {
+    let Ok(shifts) = chroma_layout.chroma_shifts();
+    let (horizontal, vertical) = match (luma, main_layout, sequence.cdef, restores) {
       (false, Rav1dPixelLayout::I400, _, _) | (_, _, 0, false) => continue,
-      (_, _, _, _) => {}
-    }
-
-    let horizontal = u32::from(!luma && chroma_layout != Rav1dPixelLayout::I444);
-    let vertical = u32::from(!luma && chroma_layout == Rav1dPixelLayout::I420);
+      (true, ..) => (0, 0),
+      (false, ..) => (shifts.x, shifts.y),
+    };
     let subsampling = console_core_geometry::Point {
-      x: i32::from(!luma && chroma_layout != Rav1dPixelLayout::I444),
-      y: i32::from(!luma && chroma_layout == Rav1dPixelLayout::I420),
+      x: horizontal.cast_signed(),
+      y: vertical.cast_signed(),
     };
     let height = f.cur.p.h.wrapping_add(subsampling.y).wrapping_shr(vertical);
     let source_size = Size {
@@ -760,19 +758,12 @@ fn filter_plane<BD: BitDepth, const LEVELS: usize>(
     }
 
     let lane = displacement(coordinate);
-    let level_delta = match sweep {
-      FilterSweep::Columns => lane,
-      FilterSweep::Rows { level_stride } => lane.checked_mul(level_stride).ok_or(EINVAL)?,
-    };
+    let level_delta = filter_plane_for_coordinate(sweep, lane)?;
     let level = levels.checked_add(level_delta).ok_or(EINVAL)?;
 
     match pictures {
       FilterPictures::Luma(picture) => {
-        let (dsp, channel_offset) = match sweep {
-          FilterSweep::Columns => (&filter.y.h, 0),
-          FilterSweep::Rows { .. } => (&filter.y.v, 1),
-        };
-        let channel = level.checked_add(channel_offset).ok_or(EINVAL)?;
+        let (dsp, channel) = filter_plane_for_luma(sweep, filter, level)?;
         let offset = checked_index(channel).map_err(|_outside_levels| EINVAL)?;
         let destination = filter_pixel_offset::<BD>(picture, sweep, lane)?;
         let Ok(()) = dsp.call::<BD>(
@@ -818,6 +809,26 @@ fn filter_plane<BD: BitDepth, const LEVELS: usize>(
   Ok(())
 }
 
+fn filter_plane_for_coordinate(sweep: FilterSweep, lane: i64) -> Rav1dResult<i64> {
+  Ok(match sweep {
+    FilterSweep::Columns => lane,
+    FilterSweep::Rows { level_stride } => lane.checked_mul(level_stride).ok_or(EINVAL)?,
+  })
+}
+
+fn filter_plane_for_luma(
+  sweep: FilterSweep,
+  filter: &crate::src::loopfilter::LoopFilterYUVDSPContext,
+  level: i64,
+) -> Rav1dResult<(&crate::src::loopfilter::loopfilter_sb::Fn, i64)> {
+  let (dsp, channel_offset) = match sweep {
+    FilterSweep::Columns => (&filter.y.h, 0),
+    FilterSweep::Rows { .. } => (&filter.y.v, 1),
+  };
+  let channel = level.checked_add(channel_offset).ok_or(EINVAL)?;
+  Ok((dsp, channel))
+}
+
 #[derive(Clone, Copy)]
 enum EdgeHalf {
   Lower,
@@ -850,6 +861,18 @@ fn limit_edge_strength<const LEVELS: usize>(
   };
   let bit = 1_u16.checked_shl(lane).ok_or(EINVAL)?;
 
+  let strength = limit_edge_strength_medium_lane(lengths, half, bit)?;
+  let Ok(level_index) = index(strength.min(neighbor_strength));
+  let selected = lengths.get(level_index).ok_or(EINVAL)?;
+
+  limit_edge_strength_with_bit(lengths, half, bit, selected)
+}
+
+fn limit_edge_strength_medium_lane<const LEVELS: usize>(
+  lengths: &[[RelaxedAtomic<u16>; 2]; LEVELS],
+  half: EdgeHalf,
+  bit: u16,
+) -> Rav1dResult<u8> {
   let (medium, high) = match lengths.as_slice() {
     [_, medium, high @ ..] => (medium, high),
     [] | [_] => return Err(EINVAL),
@@ -866,10 +889,15 @@ fn limit_edge_strength<const LEVELS: usize>(
   };
   let Ok(medium_lane) = half.select(medium);
   let Ok(medium_mask) = medium_lane.get();
-  let strength = high_strength.wrapping_add(u8::from(medium_mask & bit != 0));
-  let Ok(level_index) = index(strength.min(neighbor_strength));
-  let selected = lengths.get(level_index).ok_or(EINVAL)?;
+  Ok(high_strength.wrapping_add(u8::from(medium_mask & bit != 0)))
+}
 
+fn limit_edge_strength_with_bit<const LEVELS: usize>(
+  lengths: &[[RelaxedAtomic<u16>; 2]; LEVELS],
+  half: EdgeHalf,
+  bit: u16,
+  selected: &[RelaxedAtomic<u16>; 2],
+) -> Rav1dResult {
   for pair in lengths.iter().rev() {
     let Ok(lane_2) = half.select(pair);
     let Ok(()) = lane_2.update(|mask| mask & !bit);
@@ -1115,18 +1143,12 @@ impl DeblockRow<'_> {
 }
 
 fn deblock_row(f: &Rav1dFrameData, sby: u32) -> Rav1dResult<DeblockRow<'_>> {
-  let seq_hdr = f.seq_hdr.as_ref().ok_or(EINVAL)?;
-  let small_superblock = u32::from(seq_hdr.sb128 == 0);
-  let block_count = u32::try_from(f.sb128w).map_err(|_invalid_width| EINVAL)?;
-  let row = ::core::primitive::u32::wrapping_shr(sby, small_superblock);
-  let start = row.checked_mul(block_count).ok_or(EINVAL)?;
-  let end = start.checked_add(block_count).ok_or(EINVAL)?;
-  let Ok(first_column) = index(start);
-  let Ok(last_column) = index(end);
-  let masks = f.lf.mask.get(first_column..last_column).ok_or(EINVAL)?;
+  let (small_superblock, masks) = deblock_row_small_superblock(f, sby)?;
   let layout = f.cur.p.layout;
-  let vertical_shift = u32::from(layout == Rav1dPixelLayout::I420);
-  let horizontal_shift = u32::from(layout != Rav1dPixelLayout::I444);
+  let Ok(console_core_geometry::Point {
+    x: horizontal_shift,
+    y: vertical_shift,
+  }) = layout.chroma_shifts();
   let side = ::core::primitive::u32::wrapping_shr(32, small_superblock);
   let base = sby.checked_mul(side).ok_or(EINVAL)?;
   let height = u32::try_from(f.h4).map_err(|_invalid_height| EINVAL)?;
@@ -1149,6 +1171,22 @@ fn deblock_row(f: &Rav1dFrameData, sby: u32) -> Rav1dResult<DeblockRow<'_>> {
     base,
     width,
   })
+}
+
+fn deblock_row_small_superblock(
+  f: &Rav1dFrameData,
+  sby: u32,
+) -> Rav1dResult<(u32, &[crate::src::lf_mask::Av1Filter])> {
+  let seq_hdr = f.seq_hdr.as_ref().ok_or(EINVAL)?;
+  let small_superblock = u32::from(seq_hdr.sb128 == 0);
+  let block_count = u32::try_from(f.sb128w).map_err(|_invalid_width| EINVAL)?;
+  let row = ::core::primitive::u32::wrapping_shr(sby, small_superblock);
+  let start = row.checked_mul(block_count).ok_or(EINVAL)?;
+  let end = start.checked_add(block_count).ok_or(EINVAL)?;
+  let Ok(first_column) = index(start);
+  let Ok(last_column) = index(end);
+  let masks = f.lf.mask.get(first_column..last_column).ok_or(EINVAL)?;
+  Ok((small_superblock, masks))
 }
 
 pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
@@ -1235,11 +1273,7 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
     0 => {}
     _ => {
       let row = u64::from(start_of_tile_row.wrapping_sub(1));
-      let columns = u64::try_from(f.sb128w).map_err(|_invalid_width| EINVAL)?;
-      let top_row = row.wrapping_mul(columns);
-      let top_end = top_row.checked_add(columns).ok_or(EINVAL)?;
-      let Ok(above_contexts) = console_core_number_conversion::indices(top_row..top_end);
-      let top = f.a.get(above_contexts).ok_or(EINVAL)?;
+      let top = prepare_top(f, row)?;
       let Ok(luma_index) = index(luma_row.start);
       let Ok(chroma_index) = index(chroma_row.start);
 
@@ -1276,6 +1310,14 @@ pub(crate) fn rav1d_loopfilter_sbrow_cols<BD: BitDepth>(
   }
 
   geometry.dispatch::<BD>(f, [py, pu, pv], FilterSweep::Columns, sby)
+}
+
+fn prepare_top(f: &Rav1dFrameData, row: u64) -> Rav1dResult<&[crate::src::env::BlockContext]> {
+  let columns = u64::try_from(f.sb128w).map_err(|_invalid_width| EINVAL)?;
+  let top_row = row.wrapping_mul(columns);
+  let top_end = top_row.checked_add(columns).ok_or(EINVAL)?;
+  let Ok(above_contexts) = console_core_number_conversion::indices(top_row..top_end);
+  f.a.get(above_contexts).ok_or(EINVAL)
 }
 
 pub(crate) fn rav1d_loopfilter_sbrow_rows<BD: BitDepth>(

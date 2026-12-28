@@ -35,6 +35,7 @@ features = ["scaler_test"]
 workspace = true
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true

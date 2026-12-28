@@ -77,13 +77,19 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         let Ok(cross) = hb_ot_layout_has_cross_kerning(self.face);
         (
           matches!(machine, Presence::Present),
-          positioning == Positioning::LegacyKern && matches!(cross, Presence::Absent),
+          matches!(
+            (positioning, cross),
+            (Positioning::LegacyKern, Presence::Absent)
+          ),
         )
       }
       Positioning::Fallback => (false, true),
     };
     Ok((
-      Flag::from(self.script_zero_marks && !preserve_widths),
+      match Flag::from(self.script_zero_marks) {
+        Flag::Set => Flag::from(!preserve_widths),
+        Flag::Clear => Flag::Clear,
+      },
       Flag::from(adjust),
     ))
   }
@@ -94,14 +100,17 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     kern_tag: Tag,
   ) -> Result<Positioning, console_core_never::Never> {
     let Ok(chosen) = map.chosen_script(TableIndex::Positioning);
-    let supported = self.shaper.gpos_tag.is_none() || self.shaper.gpos_tag == chosen;
-    let has_gpos = supported && self.face.ot_tables.gpos.is_some();
-    let has_gsub = !self.apply_morx && self.face.ot_tables.gsub.is_some();
+    let supported = self.shaper.gpos_tag.is_none_or(|tag| Some(tag) == chosen);
+    let has_gpos = matches!((supported, &self.face.ot_tables.gpos), (true, Some(_)));
+    let has_gsub = matches!(
+      (self.apply_morx, &self.face.ot_tables.gsub),
+      (false, Some(_))
+    );
     let has_kerx = self.face.aat_tables.kerx.is_some();
 
-    match Requirements::from(has_kerx && !(has_gsub && has_gpos)) {
-      Requirements::Met => return Ok(Positioning::Kerx),
-      Requirements::Unmet => {}
+    match (has_kerx, has_gsub, has_gpos) {
+      (true, false, _) | (true, true, false) => return Ok(Positioning::Kerx),
+      _ => {}
     }
 
     let Ok(index) = map.get_feature_index(TableIndex::Positioning, kern_tag);
@@ -113,8 +122,10 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     }
 
     let Ok(legacy) = hb_ot_layout_has_kerning(self.face);
-    let use_kern = self.script_fallback_position
-      && matches!(legacy, crate::explicit_answers::Presence::Present);
+    let use_kern = matches!(
+      (self.script_fallback_position, legacy),
+      (true, crate::explicit_answers::Presence::Present)
+    );
     Ok(match (has_gpos, use_kern) {
       (true, true) => Positioning::OpenTypeWithLegacyKern,
       (true, false) => Positioning::OpenType,
@@ -147,18 +158,21 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     let script_zero_marks = shaper.zero_width_marks != HB_OT_SHAPE_ZERO_WIDTH_MARKS_NONE;
     let script_fallback_position = shaper.fallback_position;
 
-    let apply_morx = face.aat_tables.morx.is_some()
-      && (matches!(
-        {
-          let Ok(explicit_value) = direction.is_horizontal();
-          explicit_value
-        },
-        Orientation::Horizontal
-      ) || face.ot_tables.gsub.is_none());
+    let Ok(orientation) = direction.is_horizontal();
+    let apply_morx = matches!(
+      (&face.aat_tables.morx, orientation, &face.ot_tables.gsub),
+      (Some(_), Orientation::Horizontal, _) | (Some(_), Orientation::Vertical, None)
+    );
 
-    match Requirements::from(
-      apply_morx && !ptr::eq(ptr::from_ref(shaper), ptr::from_ref(&DEFAULT_SHAPER)),
-    ) {
+    let apply_morx_requirements = match Requirements::from(apply_morx) {
+      Requirements::Met => Requirements::from(!ptr::eq(
+        ptr::from_ref(shaper),
+        ptr::from_ref(&DEFAULT_SHAPER),
+      )),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match apply_morx_requirements {
       Requirements::Met => {
         shaper = &DUMBER_SHAPER;
       }
@@ -258,6 +272,14 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       [] => {}
     }
 
+    self.collect_features_feature(user_features, empty)
+  }
+
+  fn collect_features_feature(
+    &mut self,
+    user_features: &[Feature],
+    empty: u32,
+  ) -> Result<(), console_core_never::Never> {
     for feature in user_features {
       let Ok(is_global) = feature.is_global();
       let flags = match is_global {
@@ -301,7 +323,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     let Ok(numr_mask) = ot_map.get_1_mask(tag_value_2);
     let Ok(tag_value_3) = Tag::new(b"dnom");
     let Ok(dnom_mask) = ot_map.get_1_mask(tag_value_3);
-    let has_frac = frac_mask != 0 || (numr_mask != 0 && dnom_mask != 0);
+    let has_frac = !matches!((frac_mask, numr_mask, dnom_mask), (0, 0, _) | (0, _, 0));
 
     let Ok(tag_value_4) = Tag::new(b"rtlm");
     let Ok(rtlm_mask) = ot_map.get_1_mask(tag_value_4);
@@ -329,9 +351,10 @@ impl<'a> hb_ot_shape_planner_t<'a> {
     let has_gpos_mark = mark_mask != 0;
     let Ok((zero, adjust)) = self.mark_policy(positioning);
     let zero_marks = matches!(zero, crate::explicit_answers::Flag::Set);
-    let adjust_marks = matches!(adjust, crate::explicit_answers::Flag::Set);
-    let fallback_mark_positioning = adjust_marks && self.script_fallback_position;
-    let adjust_mark_positioning_when_zeroing = adjust_marks && !apply_morx;
+    let (fallback_mark_positioning, adjust_mark_positioning_when_zeroing) = match adjust {
+      crate::explicit_answers::Flag::Set => (self.script_fallback_position, !apply_morx),
+      crate::explicit_answers::Flag::Clear => (false, false),
+    };
 
     let mut plan = ShapePlan {
       direction: self.direction,
@@ -438,38 +461,38 @@ impl OtShapeContext<'_, '_> {
 
     let Ok(()) = self.substitute_plan();
 
-    match Requirements::from(
-      self.plan.apply_morx
-        && matches!(
-          self.plan.positioning,
-          Positioning::OpenType
-            | Positioning::OpenTypeWithLegacyKern
-            | Positioning::OpenTypeWithKerxTables
-        ),
+    match (
+      Requirements::from(self.plan.apply_morx),
+      Requirements::from(matches!(
+        self.plan.positioning,
+        Positioning::OpenType
+          | Positioning::OpenTypeWithLegacyKern
+          | Positioning::OpenTypeWithKerxTables
+      )),
     ) {
-      Requirements::Met => {
+      (Requirements::Met, Requirements::Met) => {
         let Ok(()) = aat::layout::remove_deleted_glyphs(self.buffer);
       }
-      Requirements::Unmet => {}
+      (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
     }
 
     Ok(())
   }
 
   fn substitute_post(&mut self) -> Result<(), console_core_never::Never> {
-    match Requirements::from(
-      self.plan.apply_morx
-        && !matches!(
-          self.plan.positioning,
-          Positioning::OpenType
-            | Positioning::OpenTypeWithLegacyKern
-            | Positioning::OpenTypeWithKerxTables
-        ),
+    match (
+      Requirements::from(self.plan.apply_morx),
+      Requirements::from(!matches!(
+        self.plan.positioning,
+        Positioning::OpenType
+          | Positioning::OpenTypeWithLegacyKern
+          | Positioning::OpenTypeWithKerxTables
+      )),
     ) {
-      Requirements::Met => {
+      (Requirements::Met, Requirements::Met) => {
         let Ok(()) = aat::layout::remove_deleted_glyphs(self.buffer);
       }
-      Requirements::Unmet => {}
+      (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
     }
 
     let Ok(()) = deal_with_variation_selectors(self.buffer);
@@ -607,6 +630,10 @@ impl OtShapeContext<'_, '_> {
       }
     }
 
+    self.position_default_scratch_flags()
+  }
+
+  fn position_default_scratch_flags(&mut self) -> Result<(), console_core_never::Never> {
     match Equality::from(
       self.buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_SPACE_FALLBACK == 0,
     ) {
@@ -625,39 +652,40 @@ impl OtShapeContext<'_, '_> {
   }
 
   fn position_plan(&mut self) -> Result<(), console_core_never::Never> {
-    let adjust_offsets_when_zeroing = self.plan.adjust_mark_positioning_when_zeroing
-      && matches!(
-        {
-          let Ok(explicit_value) = self.buffer.direction.is_forward();
-          explicit_value
-        },
-        Flow::Forward
-      );
+    let Ok(flow) = self.buffer.direction.is_forward();
+    let adjust_offsets_when_zeroing = matches!(
+      (self.plan.adjust_mark_positioning_when_zeroing, flow),
+      (true, Flow::Forward)
+    );
 
     let Ok(()) = GPOS::position_start(self.face, self.buffer);
 
-    match Requirements::from(
-      self.plan.zero_marks
-        && self.plan.shaper.zero_width_marks == HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_EARLY,
+    match (
+      Requirements::from(self.plan.zero_marks),
+      Requirements::from(
+        self.plan.shaper.zero_width_marks == HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_EARLY,
+      ),
     ) {
-      Requirements::Met => {
+      (Requirements::Met, Requirements::Met) => {
         let Ok(()) =
           zero_mark_widths_by_gdef(self.buffer, MarkOffsets::from(adjust_offsets_when_zeroing));
       }
-      Requirements::Unmet => {}
+      (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
     }
 
     let Ok(()) = self.position_by_plan();
 
-    match Requirements::from(
-      self.plan.zero_marks
-        && self.plan.shaper.zero_width_marks == HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_LATE,
+    match (
+      Requirements::from(self.plan.zero_marks),
+      Requirements::from(
+        self.plan.shaper.zero_width_marks == HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_LATE,
+      ),
     ) {
-      Requirements::Met => {
+      (Requirements::Met, Requirements::Met) => {
         let Ok(()) =
           zero_mark_widths_by_gdef(self.buffer, MarkOffsets::from(adjust_offsets_when_zeroing));
       }
-      Requirements::Unmet => {}
+      (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
     }
 
     let Ok(()) = GPOS::position_finish_advances(self.face, self.buffer);
@@ -779,10 +807,14 @@ impl OtShapeContext<'_, '_> {
   fn setup_masks_fraction_checked(&mut self) -> Result<(), crate::BufferLimit> {
     let buffer = &mut *self.buffer;
 
-    match Alternatives::from(
-      buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_FRACTION_SLASH == 0
-        || !self.plan.has_frac,
+    let alternatives = match Alternatives::from(
+      buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_FRACTION_SLASH == 0,
     ) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(!self.plan.has_frac),
+    };
+
+    match alternatives {
       Alternatives::Any => return Ok(()),
       Alternatives::None => {}
     }
@@ -911,9 +943,10 @@ impl OtShapeContext<'_, '_> {
 
       let current = info_2.glyph_id;
 
-      match Requirements::from(
-        gen_cat == GeneralCategory::MODIFIER_SYMBOL && matches!(current, 0x1F3FB..=0x1F3FF),
-      ) {
+      match Requirements::from(matches!(
+        (gen_cat, current),
+        (GeneralCategory::MODIFIER_SYMBOL, 0x1F3FB..=0x1F3FF)
+      )) {
         Requirements::Met => {
           let Ok(()) = info_2.set_continuation(&mut buffer.scratch_flags);
           i = i.wrapping_add(1);
@@ -922,7 +955,7 @@ impl OtShapeContext<'_, '_> {
         Requirements::Unmet => {}
       }
 
-      match Requirements::from(i != 0 && matches!(current, 0x1F1E6..=0x1F1FF)) {
+      match Requirements::from(matches!((i, current), (1.., 0x1F1E6..=0x1F1FF))) {
         Requirements::Met => {
           let previous = prior.last().ok_or(crate::BufferLimit::GlyphIndex)?;
           let Ok(pair) = regional_pair(previous);
@@ -947,31 +980,32 @@ impl OtShapeContext<'_, '_> {
   }
 
   fn insert_dotted_circle(&mut self) -> Result<(), console_core_never::Never> {
-    let should_insert = {
-      let buffer = &*self.buffer;
-      !buffer
-        .flags
-        .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
-        && buffer.flags.contains(BufferFlags::BEGINNING_OF_TEXT)
-        && (match buffer.context_len {
-          [_explicit_element, ..] => _explicit_element,
-        }) == 0
-        && buffer.info.first().is_some_and(|first| {
-          matches!(
-            first.is_unicode_mark(),
-            Ok(crate::explicit_answers::MarkClass::Mark)
-          )
-        })
-    };
+    let buffer = &*self.buffer;
+    let [preceding, ..] = buffer.context_len;
 
-    match Requirements::from(
-      should_insert
-        && ({
-          let Ok(explicit_value) = self.font_funcs.nominal_glyph(0x25CC);
-          explicit_value
-        })
-        .is_some(),
+    match (
+      buffer
+        .flags
+        .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE),
+      buffer.flags.contains(BufferFlags::BEGINNING_OF_TEXT),
+      preceding,
+      buffer.info.first(),
     ) {
+      (false, true, 0, Some(first)) => {
+        let Ok(class) = first.is_unicode_mark();
+
+        match class {
+          crate::explicit_answers::MarkClass::Mark => {}
+          crate::explicit_answers::MarkClass::Other => return Ok(()),
+        }
+      }
+      _ => return Ok(()),
+    }
+
+    let Ok(circle) = self.font_funcs.nominal_glyph(0x25CC);
+    let should_insert_requirements = Requirements::from(circle.is_some());
+
+    match should_insert_requirements {
       Requirements::Met => {
         let mask = ({
           let explicit_value = match self.buffer.cur(0) {
@@ -989,7 +1023,6 @@ impl OtShapeContext<'_, '_> {
           explicit_value
         })
         .cluster;
-        let buffer = &mut *self.buffer;
         let mut info = GlyphInfo {
           glyph_id: 0x25CC,
           mask,
@@ -997,10 +1030,10 @@ impl OtShapeContext<'_, '_> {
           ..GlyphInfo::default()
         };
 
-        let Ok(()) = info.init_unicode_props(&mut buffer.scratch_flags);
-        let Ok(()) = buffer.clear_output();
-        let Ok(()) = buffer.output_info(info);
-        let Ok(()) = buffer.sync();
+        let Ok(()) = info.init_unicode_props(&mut self.buffer.scratch_flags);
+        let Ok(()) = self.buffer.clear_output();
+        let Ok(()) = self.buffer.output_info(info);
+        let Ok(()) = self.buffer.sync();
       }
       Requirements::Unmet => {}
     }
@@ -1054,9 +1087,11 @@ impl OtShapeContext<'_, '_> {
 
     let Ok(is_vertical) = self.target_direction.is_vertical();
 
-    match Requirements::from(matches!(is_vertical, Orientation::Vertical) && !self.plan.has_vert)
-    {
-      Requirements::Met => {
+    match (
+      Requirements::from(matches!(is_vertical, Orientation::Vertical)),
+      Requirements::from(!self.plan.has_vert),
+    ) {
+      (Requirements::Met, Requirements::Met) => {
         let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
 
         let glyphs_2 = self
@@ -1080,7 +1115,7 @@ impl OtShapeContext<'_, '_> {
           }
         }
       }
-      Requirements::Unmet => {}
+      (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
     }
 
     Ok(())
@@ -1109,74 +1144,63 @@ fn form_clusters(buffer: &mut hb_buffer_t) -> Result<(), ::console_core_never::N
 
 fn ensure_native_direction(buffer: &mut hb_buffer_t) -> Result<(), ::console_core_never::Never> {
   let dir = buffer.direction;
-  let mut hor = match buffer.script.and_then(|explicit_argument_0| {
-    let Ok(explicit_value) = Direction::from_script(explicit_argument_0);
-    explicit_value
-  }) {
-    Some(found_value) => found_value,
-    None => Default::default(),
+  let Ok(horizontal) = horizontal_direction(buffer);
+  let Ok(orientation) = dir.is_horizontal();
+  let reverse = match (orientation, horizontal) {
+    (Orientation::Horizontal, Direction::Invalid) => Requirements::Unmet,
+    (Orientation::Horizontal, _) => Requirements::from(dir != horizontal),
+    (Orientation::Vertical, _) => Requirements::from(dir != Direction::TopToBottom),
   };
 
-  match Requirements::from(hor == Direction::RightToLeft && dir == Direction::LeftToRight) {
+  match reverse {
     Requirements::Met => {
-      let mut found_number = false;
-      let mut found_letter = false;
-      let mut found_ri = false;
-
-      for info in &buffer.info {
-        let Ok(gc) = info.general_category();
-        let Ok(letter) = gc.is_letter();
-
-        match (
-          Equality::from(gc == GeneralCategory::DECIMAL_NUMBER),
-          letter,
-        ) {
-          (Equality::Equal, _) => found_number = true,
-          (_, crate::explicit_answers::LetterClass::Letter) => {
-            found_letter = true;
-            break;
-          }
-          (_, crate::explicit_answers::LetterClass::Other) => {
-            found_ri |= matches!(info.glyph_id, 0x1F1E6..=0x1F1FF)
-          }
-        }
-      }
-
-      match Requirements::from((found_number || found_ri) && !found_letter) {
-        Requirements::Met => {
-          hor = Direction::LeftToRight;
-        }
-        Requirements::Unmet => {}
-      }
+      let Ok(()) = _hb_ot_layout_reverse_graphemes(buffer);
+      let Ok(direction) = buffer.direction.reverse();
+      buffer.direction = direction;
     }
     Requirements::Unmet => {}
   }
 
-  let Ok(is_horizontal) = dir.is_horizontal();
+  Ok(())
+}
 
-  {
-    match Alternatives::from(
-      (matches!(is_horizontal, Orientation::Horizontal)
-        && dir != hor
-        && hor != Direction::Invalid)
-        || (matches!(
-          {
-            let Ok(explicit_value) = dir.is_vertical();
-            explicit_value
-          },
-          Orientation::Vertical
-        ) && dir != Direction::TopToBottom),
-    ) {
-      Alternatives::Any => {
-        let Ok(()) = _hb_ot_layout_reverse_graphemes(buffer);
-        let Ok(direction_reverse) = buffer.direction.reverse();
-        buffer.direction = direction_reverse;
-      }
-      Alternatives::None => {}
-    };
+fn horizontal_direction(buffer: &hb_buffer_t) -> Result<Direction, console_core_never::Never> {
+  let horizontal = match buffer.script {
+    Some(script) => {
+      let Ok(direction) = Direction::from_script(script);
+      direction
+    }
+    None => None,
+  };
 
-    Ok(())
+  match (horizontal, buffer.direction) {
+    (Some(Direction::RightToLeft), Direction::LeftToRight) => mixed_direction(&buffer.info),
+    (Some(direction), _) => Ok(direction),
+    (None, _) => Ok(Direction::default()),
   }
+}
+
+fn mixed_direction(glyphs: &[GlyphInfo]) -> Result<Direction, console_core_never::Never> {
+  use crate::explicit_answers::LetterClass;
+  let mut direction = Direction::RightToLeft;
+
+  for glyph in glyphs {
+    let Ok(category) = glyph.general_category();
+    let Ok(letter) = category.is_letter();
+
+    match (
+      Equality::from(category == GeneralCategory::DECIMAL_NUMBER),
+      letter,
+      glyph.glyph_id,
+    ) {
+      (Equality::Equal, _, _) => direction = Direction::LeftToRight,
+      (_, LetterClass::Letter, _) => return Ok(Direction::RightToLeft),
+      (_, LetterClass::Other, 0x1F1E6..=0x1F1FF) => direction = Direction::LeftToRight,
+      (_, LetterClass::Other, _) => {}
+    }
+  }
+
+  Ok(direction)
 }
 
 fn map_glyphs_fast(buffer: &mut hb_buffer_t) -> Result<(), console_core_never::Never> {
@@ -1191,6 +1215,13 @@ fn map_glyphs_fast(buffer: &mut hb_buffer_t) -> Result<(), console_core_never::N
     info.glyph_id = bytemuck::cast::<_, u32>(info.layout);
   }
 
+  map_glyphs_fast_info(buffer, len)
+}
+
+fn map_glyphs_fast_info(
+  buffer: &mut hb_buffer_t,
+  len: u64,
+) -> Result<(), console_core_never::Never> {
   for info in match ({
     let Ok(explicit_value) = buffer.out_info_mut();
     explicit_value
@@ -1219,19 +1250,23 @@ fn hb_synthesize_glyph_classes(
     Some(element) => element,
     None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
   } {
-    let class = match Alternatives::from(
+    let hb_synthesize_glyph_classes_alternatives = match Alternatives::from(
       ({
         let Ok(explicit_value) = info.general_category();
         explicit_value
-      }) != GeneralCategory::NON_SPACING_MARK
-        || matches!(
-          {
-            let Ok(explicit_value) = info.is_default_ignorable();
-            explicit_value
-          },
-          DefaultHandling::Ignorable
-        ),
+      }) != GeneralCategory::NON_SPACING_MARK,
     ) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(matches!(
+        {
+          let Ok(explicit_value) = info.is_default_ignorable();
+          explicit_value
+        },
+        DefaultHandling::Ignorable
+      )),
+    };
+
+    let class = match hb_synthesize_glyph_classes_alternatives {
       Alternatives::Any => GlyphPropsFlags::BASE_GLYPH,
       Alternatives::None => GlyphPropsFlags::MARK,
     };
@@ -1245,15 +1280,25 @@ fn hb_synthesize_glyph_classes(
 fn zero_width_default_ignorables(
   buffer: &mut hb_buffer_t,
 ) -> Result<(), ::console_core_never::Never> {
-  match Requirements::from(
-    buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES != 0
-      && !buffer
-        .flags
-        .contains(BufferFlags::PRESERVE_DEFAULT_IGNORABLES)
-      && !buffer
-        .flags
-        .contains(BufferFlags::REMOVE_DEFAULT_IGNORABLES),
+  let requirements = match Requirements::from(
+    buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES != 0,
   ) {
+    Requirements::Met => match Requirements::from(
+      !buffer
+        .flags
+        .contains(BufferFlags::PRESERVE_DEFAULT_IGNORABLES),
+    ) {
+      Requirements::Met => Requirements::from(
+        !buffer
+          .flags
+          .contains(BufferFlags::REMOVE_DEFAULT_IGNORABLES),
+      ),
+      Requirements::Unmet => Requirements::Unmet,
+    },
+    Requirements::Unmet => Requirements::Unmet,
+  };
+
+  match requirements {
     Requirements::Unmet => return Ok(()),
     Requirements::Met => {}
   }
@@ -1417,17 +1462,26 @@ fn hide_default_ignorables(
   buffer: &mut hb_buffer_t,
   font_funcs: &mut FontFuncsDispatch<'_, '_>,
 ) -> Result<(), console_core_never::Never> {
-  match Requirements::from(
-    buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES != 0
-      && !buffer
+  let hide_default_ignorables_requirements = match Requirements::from(
+    buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES != 0,
+  ) {
+    Requirements::Met => Requirements::from(
+      !buffer
         .flags
         .contains(BufferFlags::PRESERVE_DEFAULT_IGNORABLES),
-  ) {
+    ),
+    Requirements::Unmet => Requirements::Unmet,
+  };
+
+  match hide_default_ignorables_requirements {
     Requirements::Unmet => return Ok(()),
     Requirements::Met => {}
   }
 
-  match buffer.flags.includes(BufferFlags::REMOVE_DEFAULT_IGNORABLES) {
+  match buffer
+    .flags
+    .includes(BufferFlags::REMOVE_DEFAULT_IGNORABLES)
+  {
     Ok(crate::explicit_answers::Membership::Excluded) => {
       let replacement = match buffer.invisible {
         Some(glyph) => Some(glyph),
@@ -1463,7 +1517,9 @@ fn propagate_flags(buffer: &mut hb_buffer_t) -> Result<(), console_core_never::N
     Ok(Membership::Included) => GlyphFlags::DEFINED_BITS,
     Ok(Membership::Excluded) => GlyphFlags::DEFINED_BITS & !GlyphFlags::UNSAFE_TO_CONCAT.0,
   };
-  let Ok(tatweel) = buffer.flags.includes(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
+  let Ok(tatweel) = buffer
+    .flags
+    .includes(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL);
   let glyphs = match buffer.info_slice_mut() {
     Ok(info) => info,
     Err(limit) => return buffer.record_limit(limit),
@@ -1651,7 +1707,12 @@ fn mask_fraction(
     end = end.wrapping_add(1);
   }
 
-  match Alternatives::from(start == i || end == u64::wrapping_add(i, 1)) {
+  let start_alternatives = match Alternatives::from(start == i) {
+    Alternatives::Any => Alternatives::Any,
+    Alternatives::None => Alternatives::from(end == u64::wrapping_add(i, 1)),
+  };
+
+  match start_alternatives {
     Alternatives::Any => {
       match ::core::cmp::Ord::cmp(
         &::core::convert::identity(start),
@@ -1707,13 +1768,15 @@ fn mask_fraction(
 
 fn regional_pair(previous: &GlyphInfo) -> Result<Requirements, console_core_never::Never> {
   let Ok(kind) = previous.is_continuation();
-  Ok(Requirements::from(
-    matches!(previous.glyph_id, 0x1F1E6..=0x1F1FF)
-      && !matches!(
+  Ok(
+    match Requirements::from(matches!(previous.glyph_id, 0x1F1E6..=0x1F1FF)) {
+      Requirements::Met => Requirements::from(!matches!(
         kind,
         crate::explicit_answers::ContinuationClass::Continuation
-      ),
-  ))
+      )),
+      Requirements::Unmet => Requirements::Unmet,
+    },
+  )
 }
 
 fn join_pictograph(buffer: &mut hb_buffer_t, i: u64) -> Result<u64, crate::BufferLimit> {

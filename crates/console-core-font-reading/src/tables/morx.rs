@@ -329,6 +329,18 @@ mod tests {
     let chain = fixture_value?;
     assert_eq!(chain.default_flags(), Ok(1));
     let Ok(features) = chain.features();
+    let feature = parse_feature(features)?;
+    assert_eq!(feature.feature_type(), Ok(4));
+    assert_eq!(feature.feature_settings(), Ok(0));
+    assert_eq!(feature.enable_flags(), Ok(1));
+    assert_eq!(feature.disable_flags(), Ok(0xFFFFFFFF));
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn parse_feature(
+    features: &[crate::tables::morx::Feature],
+  ) -> ::core::result::Result<crate::tables::morx::Feature, crate::test_support::Failure> {
     let feature = *match <[_]>::get(features, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
@@ -337,11 +349,7 @@ mod tests {
         ));
       }
     };
-    assert_eq!(feature.feature_type(), Ok(4));
-    assert_eq!(feature.feature_settings(), Ok(0));
-    assert_eq!(feature.enable_flags(), Ok(1));
-    assert_eq!(feature.disable_flags(), Ok(0xFFFFFFFF));
-    ::core::result::Result::Ok(())
+    Ok(feature)
   }
 
   #[test]
@@ -353,6 +361,11 @@ mod tests {
 
     let fixture_value = crate::test_support::fixture_value(value_4.next(), "fixture value")?;
     let chain = fixture_value?;
+    parse_chain(chain)
+  }
+
+  #[cfg(test)]
+  fn parse_chain(chain: Chain<'_>) -> ::core::result::Result<(), crate::test_support::Failure> {
     let subtable = {
       crate::test_support::fixture_value(
         ({
@@ -420,9 +433,10 @@ mod tests {
     let lookup = kind.lookups.get(0)?;
     let expected = [None, None, Some(7u16), Some(8), Some(9), Some(10), Some(11)];
     let values = (0..7)
-      .map(|gid| match lookup.value(gid) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+      .map(|gid| {
+        lookup
+          .value(gid)
+          .map_or_else(|_unreadable_font_data| None, Some)
       })
       .collect::<Vec<_>>();
     assert_eq!(values, &expected);
@@ -553,9 +567,10 @@ mod tests {
 
     let expected_values = [None, None, Some(5u16), None, Some(7)];
     let values = (0..5)
-      .map(|gid| match kind.value(gid) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+      .map(|gid| {
+        kind
+          .value(gid)
+          .map_or_else(|_unreadable_font_data| None, Some)
       })
       .collect::<Vec<_>>();
     assert_eq!(values, &expected_values);

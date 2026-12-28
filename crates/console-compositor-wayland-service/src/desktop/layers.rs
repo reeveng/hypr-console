@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use super::*;
 use crate::layer_shell::{self, Commit, FRONT_TO_BACK};
 use console_operating_system::wayland::protocols_wlr::layer_shell::v1::server::{
@@ -107,7 +106,7 @@ impl Desktop {
       None => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
     self.arrangement = Arrangement::Pending;
 
     Ok(())
@@ -141,11 +140,7 @@ impl Desktop {
       None => return release(attachment),
     };
 
-    let commit = match &attachment {
-      Attachment::Unchanged => Commit::Empty,
-      Attachment::Detach => Commit::Detach,
-      Attachment::Buffer(_) => Commit::Buffer,
-    };
+    let Ok(commit) = Self::commit_layer_attachment(&attachment);
     let Ok(previous) = layer.settings();
     let committed = layer.commit(commit);
     let Ok(current) = layer.settings();
@@ -181,6 +176,14 @@ impl Desktop {
     }
 
     release(attachment)
+  }
+
+  fn commit_layer_attachment(attachment: &Attachment) -> Result<Commit, Never> {
+    Ok(match attachment {
+      Attachment::Unchanged => Commit::Empty,
+      Attachment::Detach => Commit::Detach,
+      Attachment::Buffer(_) => Commit::Buffer,
+    })
   }
 
   fn read_layer_buffer(
@@ -233,6 +236,10 @@ impl Desktop {
       [_, ..] => {}
     }
 
+    self.arrange_mapped_layers()
+  }
+
+  fn arrange_mapped_layers(&mut self) -> Result<(), Never> {
     let Ok(outputs) = self.displays();
     let displays: Vec<_> = outputs.collect();
     let mapped = self
@@ -286,6 +293,15 @@ impl Desktop {
       }
     }
 
+    self.arrange_output_layers_with_available(display, full, available)
+  }
+
+  fn arrange_output_layers_with_available(
+    &mut self,
+    display: output::Display,
+    full: Rectangle<i32>,
+    available: Rectangle<i32>,
+  ) -> Result<(), Never> {
     for layer in self
       .layers
       .iter_mut()
@@ -321,7 +337,7 @@ impl Desktop {
     for layer in self.layers.iter().reject(|layer| {
       let Ok(settings) = layer.settings();
 
-      settings.layer != level || layer.output != output
+      (&settings.layer, &layer.output) != (&level, &output)
     }) {
       let id = layer.surface.id();
 
@@ -406,6 +422,10 @@ impl Desktop {
       .and_then(|backing| backing.frame.as_ref())
       .map(|_| Visibility::Interactive);
 
+    Self::layer_visibility_on_with_drawn(drawn)
+  }
+
+  fn layer_visibility_on_with_drawn(drawn: Option<Visibility>) -> Result<Visibility, Never> {
     Ok(match drawn {
       Some(visible) => visible,
       None => Visibility::Hidden,
@@ -420,13 +440,18 @@ impl Desktop {
     Ok(FRONT_TO_BACK.into_iter().find_map(|level| {
       self.layers.iter().rev().find(|layer| {
         let Ok(settings) = layer.settings();
-        Some(layer.output) == output
-          && settings.layer == level
-          && settings.keyboard == KeyboardInteractivity::Exclusive
-          && matches!(
+
+        match (
+          Some(layer.output) == output,
+          settings.layer == level,
+          settings.keyboard,
+        ) {
+          (true, true, KeyboardInteractivity::Exclusive) => matches!(
             self.layer_visibility_on(layer, level),
             Ok(Visibility::Interactive)
-          )
+          ),
+          _ => false,
+        }
       })
     }))
   }
@@ -440,11 +465,13 @@ impl Desktop {
 
     Ok(found.and_then(|layer| {
       let Ok(settings) = layer.settings();
-      (settings.keyboard == KeyboardInteractivity::OnDemand
-        && matches!(
-          self.layer_visibility_on(layer, settings.layer),
-          Ok(Visibility::Interactive)
-        ))
+      matches!(
+        (
+          settings.keyboard,
+          self.layer_visibility_on(layer, settings.layer)
+        ),
+        (KeyboardInteractivity::OnDemand, Ok(Visibility::Interactive))
+      )
       .then(|| id.clone())
     }))
   }
@@ -483,8 +510,11 @@ impl Desktop {
       .find(|popup| popup.wire == *wire)
       .ok_or(Error::InvalidSurfaceState)?;
 
-    let pending = (popup.parent == popup.surface.id() && popup.phase == popup::Phase::Initial)
-      .then_some(popup);
+    let pending = matches!(
+      (popup.parent == popup.surface.id(), popup.phase),
+      (true, popup::Phase::Initial)
+    )
+    .then_some(popup);
     let child = pending.ok_or(Error::InvalidSurfaceState)?;
 
     child.parent = root.clone();

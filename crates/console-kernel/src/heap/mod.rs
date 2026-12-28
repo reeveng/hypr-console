@@ -56,6 +56,13 @@ pub struct Statistics {
   pub allocations: u64,
 }
 
+struct Selection {
+  previous: Option<NonNull<Free>>,
+  pointer: NonNull<Free>,
+  block: Free,
+  fit: blocks::Fit,
+}
+
 pub struct Heap<'memory> {
   regions: Option<NonNull<Region>>,
   free: Option<NonNull<Free>>,
@@ -232,9 +239,10 @@ impl<'memory> Heap<'memory> {
 
   pub fn allocate(&mut self, layout: Layout) -> Result<NonNull<u8>, HeapError> {
     let request = Request::new(layout)?;
-    let (previous, pointer, block, fit) = self.first_fit(request)?;
-    self.take(previous, pointer, block, fit)?;
-    Ok(fit.at)
+    let selected = self.first_fit(request)?;
+    let address = selected.fit.at;
+    self.take(selected)?;
+    Ok(address)
   }
 
   #[cfg_attr(
@@ -244,10 +252,7 @@ impl<'memory> Heap<'memory> {
       reason = "free-list links refer to initialized headers kept in the unavailable portion of the caller's borrowed storage"
     )
   )]
-  fn first_fit(
-    &self,
-    request: Request,
-  ) -> Result<(Option<NonNull<Free>>, NonNull<Free>, Free, blocks::Fit), HeapError> {
+  fn first_fit(&self, request: Request) -> Result<Selection, HeapError> {
     let mut current = self.free;
     let mut previous = None;
 
@@ -260,7 +265,12 @@ impl<'memory> Heap<'memory> {
 
       match found {
         Some(fit) => {
-          return Ok((previous, pointer, block, fit));
+          return Ok(Selection {
+            previous,
+            pointer,
+            block,
+            fit,
+          });
         }
         None => {
           previous = current;
@@ -272,10 +282,8 @@ impl<'memory> Heap<'memory> {
     Err(HeapError::Exhausted)
   }
 
-  #[allow(
-    clippy::missing_safety_doc,
-    reason = "the module head states the allocation, layout, lifetime and exclusive-access requirements of deallocate"
-  )]
+  #[doc = "# Safety"]
+  #[doc = "Pass a live allocation from this heap with its original layout. End all access to its bytes before returning it."]
   pub unsafe fn deallocate(&mut self, at: NonNull<u8>, layout: Layout) -> Result<(), HeapError> {
     let request = Request::new(layout)?;
     let Ok(ownership) = self.owns(at);
@@ -310,10 +318,12 @@ impl<'memory> Heap<'memory> {
 
   fn take(
     &mut self,
-    previous: Option<NonNull<Free>>,
-    pointer: NonNull<Free>,
-    block: Free,
-    fit: blocks::Fit,
+    Selection {
+      previous,
+      pointer,
+      block,
+      fit,
+    }: Selection,
   ) -> Result<(), HeapError> {
     let free = self
       .statistics
@@ -458,7 +468,7 @@ fn split_free_block(
     }
   }
 
-  Ok(match fit.before.0 {
+  match fit.before.0 {
     0 => {}
     _remaining => {
       // SAFETY: the prefix is an aligned free block at least a header long, and the allocation starts after it.
@@ -471,7 +481,9 @@ fn split_free_block(
 
       *next = Some(pointer);
     }
-  })
+  }
+
+  Ok(())
 }
 
 impl fmt::Display for HeapError {
@@ -489,7 +501,7 @@ impl fmt::Display for HeapError {
 impl core::error::Error for HeapError {}
 
 fn region_start(pointer: NonNull<Region>) -> Result<u64, Never> {
-  let start =
-    u64::try_from(pointer.as_ptr().addr()).map_or(u64::MAX, |origin| origin.within_limits_add(UNIT));
+  let start = u64::try_from(pointer.as_ptr().addr())
+    .map_or(u64::MAX, |origin| origin.within_limits_add(UNIT));
   Ok(start)
 }

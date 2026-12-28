@@ -1,5 +1,3 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::Keycode;
 use crate::Keysym;
 use crate::ModifierIndex;
@@ -61,7 +59,9 @@ use crate::xkb::span::SpanResult2;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
 use EvalError::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_words::Words;
@@ -1184,14 +1184,21 @@ fn eval_keycode(
     .name_to_key
     .get(&name)
     .ok_or(UnknownKeycode.spanned2(expr.span))?;
-  let resolved = match key.kind {
+  let Ok(resolved) = eval_keycode_resolved(name, key);
+  Ok(resolved.spanned2(expr.span))
+}
+
+fn eval_keycode_resolved(
+  name: Interned,
+  key: &crate::xkb::resolved::ResolvedKey,
+) -> Result<(Interned, Keycode), Never> {
+  Ok(match key.kind {
     ResolvedKeyKind::Real(code) => (name, code.val),
     ResolvedKeyKind::Alias(alias, code, target) => match target {
       Some(target_name) => (target_name.val, code),
       None => (alias.val, code),
     },
-  };
-  Ok(resolved.spanned2(expr.span))
+  })
 }
 
 #[derive(Copy, Clone)]
@@ -1400,34 +1407,14 @@ fn keysyms(
     Expr::Path(path) => {
       let Ok(unique_ident) = path.unique_ident();
       let ident = unique_ident.ok_or(UnknownKeysym.spanned2(expr.span))?;
-      let sym = keysym_from_ident(interner, meaning_cache, ident.spanned2(expr.span))?;
-      Ok(vec![sym.val])
+      keysyms_for_path(interner, meaning_cache, expr, ident)
     }
-    Expr::Integer(_, integer) => {
-      let sym = match (*integer, u32::try_from(*integer)) {
-        (0..=9, Ok(digit)) => syms::_0.0.checked_add(digit).map(Keysym),
-        (_, Ok(code)) => Some(Keysym(code)),
-        (_, Err(_negative_or_wider_than_a_keysym)) => None,
-      };
-      let found = sym.ok_or(KeysymCalculationOverflow.spanned2(expr.span))?;
-      Ok(vec![found])
-    }
+    Expr::Integer(_, integer) => keysyms_for_integer(expr, integer),
     Expr::String(string) => {
       let Ok(cooked) = cooker.cook(map, diagnostics, interner, (*string).spanned2(expr.span));
       let Ok(bytes) = interner.get(cooked);
 
-      match std::str::from_utf8(bytes) {
-        Ok(text) => Ok(
-          text
-            .chars()
-            .map(|c| {
-              let Ok(sym) = Keysym::from_char(c);
-              sym
-            })
-            .collect(),
-        ),
-        Err(_) => Err(KeysymStringNotUtf8.spanned2(expr.span)),
-      }
+      keysyms_for_string(expr, bytes)
     }
     Expr::UnMinus(_)
     | Expr::UnPlus(_)
@@ -1443,6 +1430,47 @@ fn keysyms(
     | Expr::Sub(..)
     | Expr::BracketList(_)
     | Expr::BraceList(_) => Err(UnsupportedExpressionForKeysym.spanned2(expr.span)),
+  }
+}
+
+fn keysyms_for_path(
+  interner: &mut Interner,
+  meaning_cache: &mut MeaningCache,
+  expr: Spanned<&Expr>,
+  ident: Interned,
+) -> Result<Keysyms, Spanned<EvalError>> {
+  let sym = keysym_from_ident(interner, meaning_cache, ident.spanned2(expr.span))?;
+  Ok(vec![sym.val])
+}
+
+fn keysyms_for_integer(
+  expr: Spanned<&Expr>,
+  integer: &i64,
+) -> Result<Keysyms, Spanned<EvalError>> {
+  let sym = match (*integer, u32::try_from(*integer)) {
+    (0..=9, Ok(digit)) => syms::_0.0.checked_add(digit).map(Keysym),
+    (_, Ok(code)) => Some(Keysym(code)),
+    (_, Err(_negative_or_wider_than_a_keysym)) => None,
+  };
+  let found = sym.ok_or(KeysymCalculationOverflow.spanned2(expr.span))?;
+  Ok(vec![found])
+}
+
+fn keysyms_for_string(
+  expr: Spanned<&Expr>,
+  bytes: &crate::xkb::code_slice::CodeSlice<'_>,
+) -> Result<Keysyms, Spanned<EvalError>> {
+  match std::str::from_utf8(bytes) {
+    Ok(text) => Ok(
+      text
+        .chars()
+        .map(|c| {
+          let Ok(sym) = Keysym::from_char(c);
+          sym
+        })
+        .collect(),
+    ),
+    Err(_) => Err(KeysymStringNotUtf8.spanned2(expr.span)),
   }
 }
 
@@ -1770,6 +1798,14 @@ fn filter_predicate<'f>(
   let Ok(spoken) = PREDICATES.get(meaning);
   let predicate = spoken.ok_or(UnknownFilterPredicate.spanned2(call.path.span))?;
 
+  filter_predicate_call(call, span, predicate)
+}
+
+fn filter_predicate_call<'f>(
+  call: &'f Call,
+  span: Span,
+  predicate: Predicate,
+) -> Result<Filtered<'f>, Spanned<EvalError>> {
   match &*call.args {
     [argument] => match &argument.val {
       CallArg::Expr(operand) => Ok(Filtered {
@@ -1946,9 +1982,7 @@ impl ActionParameters for ResolvedModsSet {
       }
       Some(ActionParameter::Modifiers) => {
         let operand = expression_value(value, MissingValueForSetModsMods)?;
-        let modifiers = eval_action_mods(context, operand)?;
-        self.modifiers = Some(modifiers);
-        Ok(())
+        self.handle_modifiers(context, operand)
       }
       Some(
         ActionParameter::LatchToLock
@@ -1963,6 +1997,18 @@ impl ActionParameters for ResolvedModsSet {
   }
 }
 
+impl ResolvedModsSet {
+  fn handle_modifiers(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    operand: Spanned<&Expr>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let modifiers = eval_action_mods(context, operand)?;
+    self.modifiers = Some(modifiers);
+    Ok(())
+  }
+}
+
 impl ActionParameters for ResolvedModsLatch {
   const UNKNOWN_PARAMETER: EvalError = UnknownParameterForLatchMods;
 
@@ -1973,24 +2019,14 @@ impl ActionParameters for ResolvedModsLatch {
     value: Spanned<ActionParameterValue<'_>>,
   ) -> Result<(), Spanned<EvalError>> {
     match parameter.val {
-      Some(ActionParameter::ClearLocks) => {
-        let clear_locks = boolean_value(context, value)?;
-        let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
-        self.clear_locks = Some(setting);
-        Ok(())
-      }
+      Some(ActionParameter::ClearLocks) => self.handle_clear_locks(context, value),
       Some(ActionParameter::LatchToLock) => {
         let latch_to_lock = boolean_value(context, value)?;
         let Ok(setting) = latch_to_lock.map(|value_3| value_3 == BooleanValue::On);
         self.latch_to_lock = Some(setting);
         Ok(())
       }
-      Some(ActionParameter::Modifiers) => {
-        let operand = expression_value(value, MissingValueForLatchModsMods)?;
-        let modifiers = eval_action_mods(context, operand)?;
-        self.modifiers = Some(modifiers);
-        Ok(())
-      }
+      Some(ActionParameter::Modifiers) => self.handle_field_on_modifiers(context, value),
       Some(
         ActionParameter::Affect
         | ActionParameter::Group
@@ -2000,6 +2036,30 @@ impl ActionParameters for ResolvedModsLatch {
       )
       | None => Err(Self::UNKNOWN_PARAMETER.spanned2(parameter.span)),
     }
+  }
+}
+
+impl ResolvedModsLatch {
+  fn handle_clear_locks(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let clear_locks = boolean_value(context, value)?;
+    let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
+    self.clear_locks = Some(setting);
+    Ok(())
+  }
+
+  fn handle_field_on_modifiers(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let operand = expression_value(value, MissingValueForLatchModsMods)?;
+    let modifiers = eval_action_mods(context, operand)?;
+    self.modifiers = Some(modifiers);
+    Ok(())
   }
 }
 
@@ -2019,12 +2079,7 @@ impl ActionParameters for ResolvedModsLock {
         self.modifiers = Some(modifiers);
         Ok(())
       }
-      Some(ActionParameter::Affect) => {
-        let operand = expression_value(value, MissingValueForLockModsAffect)?;
-        let affect = eval_action_affect(context, operand)?;
-        self.affect = Some(affect.spanned2(value.span));
-        Ok(())
-      }
+      Some(ActionParameter::Affect) => self.handle_affect(context, value),
       Some(
         ActionParameter::ClearLocks
         | ActionParameter::LatchToLock
@@ -2035,6 +2090,19 @@ impl ActionParameters for ResolvedModsLock {
       )
       | None => Err(Self::UNKNOWN_PARAMETER.spanned2(parameter.span)),
     }
+  }
+}
+
+impl ResolvedModsLock {
+  fn handle_affect(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let operand = expression_value(value, MissingValueForLockModsAffect)?;
+    let affect = eval_action_affect(context, operand)?;
+    self.affect = Some(affect.spanned2(value.span));
+    Ok(())
   }
 }
 
@@ -2050,9 +2118,7 @@ impl ActionParameters for ResolvedGroupSet {
     match parameter.val {
       Some(ActionParameter::Group) => {
         let operand = expression_value(value, MissingValueForSetGroupGroup)?;
-        let group = eval_group_change(context.interner, operand)?;
-        self.group = Some(group);
-        Ok(())
+        self.handle_group(context, operand)
       }
       Some(ActionParameter::ClearLocks) => {
         let clear_locks = boolean_value(context, value)?;
@@ -2073,6 +2139,18 @@ impl ActionParameters for ResolvedGroupSet {
   }
 }
 
+impl ResolvedGroupSet {
+  fn handle_group(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    operand: Spanned<&Expr>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let group = eval_group_change(context.interner, operand)?;
+    self.group = Some(group);
+    Ok(())
+  }
+}
+
 impl ActionParameters for ResolvedGroupLatch {
   const UNKNOWN_PARAMETER: EvalError = UnknownParameterForLatchGroup;
 
@@ -2083,18 +2161,8 @@ impl ActionParameters for ResolvedGroupLatch {
     value: Spanned<ActionParameterValue<'_>>,
   ) -> Result<(), Spanned<EvalError>> {
     match parameter.val {
-      Some(ActionParameter::Group) => {
-        let operand = expression_value(value, MissingValueForLatchGroupGroup)?;
-        let group = eval_group_change(context.interner, operand)?;
-        self.group = Some(group);
-        Ok(())
-      }
-      Some(ActionParameter::ClearLocks) => {
-        let clear_locks = boolean_value(context, value)?;
-        let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
-        self.clear_locks = Some(setting);
-        Ok(())
-      }
+      Some(ActionParameter::Group) => self.handle_field_on_group(context, value),
+      Some(ActionParameter::ClearLocks) => self.handle_field_on_clear_locks(context, value),
       Some(ActionParameter::LatchToLock) => {
         let latch_to_lock = boolean_value(context, value)?;
         let Ok(setting) = latch_to_lock.map(|value_3| value_3 == BooleanValue::On);
@@ -2110,6 +2178,30 @@ impl ActionParameters for ResolvedGroupLatch {
       )
       | None => Err(Self::UNKNOWN_PARAMETER.spanned2(parameter.span)),
     }
+  }
+}
+
+impl ResolvedGroupLatch {
+  fn handle_field_on_group(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let operand = expression_value(value, MissingValueForLatchGroupGroup)?;
+    let group = eval_group_change(context.interner, operand)?;
+    self.group = Some(group);
+    Ok(())
+  }
+
+  fn handle_field_on_clear_locks(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let clear_locks = boolean_value(context, value)?;
+    let Ok(setting) = clear_locks.map(|value_2| value_2 == BooleanValue::On);
+    self.clear_locks = Some(setting);
+    Ok(())
   }
 }
 
@@ -2153,23 +2245,11 @@ impl ActionParameters for ResolvedRedirectKey {
     value: Spanned<ActionParameterValue<'_>>,
   ) -> Result<(), Spanned<EvalError>> {
     match parameter.val {
-      Some(ActionParameter::Keycode) => {
-        let operand = expression_value(value, MissingValueForRedirectKeyKey)?;
-        let keycode = eval_keycode(context.keycodes, operand)?;
-        self.keycode = Some(keycode);
-        Ok(())
-      }
-      Some(ActionParameter::ClearModifiers) => {
-        let operand = expression_value(value, MissingValueForRedirectKeyClearmods)?;
-        let mods_to_clear = eval_action_mods(context, operand)?;
-        self.mods_to_clear = Some(mods_to_clear);
-        Ok(())
-      }
+      Some(ActionParameter::Keycode) => self.handle_keycode(context, value),
+      Some(ActionParameter::ClearModifiers) => self.handle_clear_modifiers(context, value),
       Some(ActionParameter::Modifiers) => {
         let operand = expression_value(value, MissingValueForRedirectKeyMods)?;
-        let mods_to_set = eval_action_mods(context, operand)?;
-        self.mods_to_set = Some(mods_to_set);
-        Ok(())
+        self.handle_operand(context, operand)
       }
       Some(
         ActionParameter::ClearLocks
@@ -2180,6 +2260,40 @@ impl ActionParameters for ResolvedRedirectKey {
       )
       | None => Err(Self::UNKNOWN_PARAMETER.spanned2(parameter.span)),
     }
+  }
+}
+
+impl ResolvedRedirectKey {
+  fn handle_keycode(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let operand = expression_value(value, MissingValueForRedirectKeyKey)?;
+    let keycode = eval_keycode(context.keycodes, operand)?;
+    self.keycode = Some(keycode);
+    Ok(())
+  }
+
+  fn handle_clear_modifiers(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let operand = expression_value(value, MissingValueForRedirectKeyClearmods)?;
+    let mods_to_clear = eval_action_mods(context, operand)?;
+    self.mods_to_clear = Some(mods_to_clear);
+    Ok(())
+  }
+
+  fn handle_operand(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    operand: Spanned<&Expr>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let mods_to_set = eval_action_mods(context, operand)?;
+    self.mods_to_set = Some(mods_to_set);
+    Ok(())
   }
 }
 
@@ -2229,12 +2343,7 @@ impl ActionParameters for ResolvedLockControls {
         self.controls = Some(controls);
         Ok(())
       }
-      Some(ActionParameter::Affect) => {
-        let operand = expression_value(value, MissingValueForLockControlsAffect)?;
-        let affect = eval_action_affect(context, operand)?;
-        self.affect = Some(affect.spanned2(value.span));
-        Ok(())
-      }
+      Some(ActionParameter::Affect) => self.handle_field_on_affect(context, value),
       Some(
         ActionParameter::ClearLocks
         | ActionParameter::LatchToLock
@@ -2245,6 +2354,19 @@ impl ActionParameters for ResolvedLockControls {
       )
       | None => Err(Self::UNKNOWN_PARAMETER.spanned2(parameter.span)),
     }
+  }
+}
+
+impl ResolvedLockControls {
+  fn handle_field_on_affect(
+    &mut self,
+    context: &mut ActionContext<'_>,
+    value: Spanned<ActionParameterValue<'_>>,
+  ) -> Result<(), Spanned<EvalError>> {
+    let operand = expression_value(value, MissingValueForLockControlsAffect)?;
+    let affect = eval_action_affect(context, operand)?;
+    self.affect = Some(affect.spanned2(value.span));
+    Ok(())
   }
 }
 
@@ -2509,14 +2631,7 @@ pub(crate) fn eval_action_default(
 ) -> Result<(), Spanned<EvalError>> {
   let Ok(first) = decl.path.val.first_ident();
 
-  let action_name = match first {
-    Some(first_ident) => {
-      let Ok(meaning) = meaning_cache.get_case_insensitive(interner, first_ident);
-      let Ok(named) = ACTION_NAMES.get(meaning);
-      named
-    }
-    None => None,
-  };
+  let Ok(action_name) = eval_action_default_action_name(interner, meaning_cache, first);
 
   let mut context = ActionContext {
     interner,
@@ -2562,6 +2677,21 @@ pub(crate) fn eval_action_default(
     Some(ActionName::Unimplemented) => Err(UnimplementedAction.spanned2(span)),
     None => Err(UnknownAction.spanned2(span)),
   }
+}
+
+fn eval_action_default_action_name(
+  interner: &Interner,
+  meaning_cache: &mut MeaningCache,
+  first: Option<Interned>,
+) -> Result<Option<ActionName>, Never> {
+  Ok(match first {
+    Some(first_ident) => {
+      let Ok(meaning) = meaning_cache.get_case_insensitive(interner, first_ident);
+      let Ok(named) = ACTION_NAMES.get(meaning);
+      named
+    }
+    None => None,
+  })
 }
 
 #[derive(Copy, Clone)]
@@ -2733,13 +2863,7 @@ fn eval_symbols_list<E: Element>(
   expr: Spanned<&Expr>,
   element: &mut E,
 ) -> Result<PlacedGroupList<E::Item>, Spanned<EvalError>> {
-  let group = match group_expr {
-    Some(index) => {
-      let evaluated = eval_group(interner, index)?;
-      Some(evaluated.val)
-    }
-    None => None,
-  };
+  let group = eval_symbols_list_group(group_expr, interner)?;
   let Ok(listed) = bracket_list_of(expr.val);
   let members = listed.ok_or(UnsupportedExpressionForSymbolsOrActions.spanned2(expr.span))?;
   let mut levels = Vec::with_capacity(members.len());
@@ -2756,6 +2880,19 @@ fn eval_symbols_list<E: Element>(
   }
 
   Ok((group, levels))
+}
+
+fn eval_symbols_list_group(
+  group_expr: Option<Spanned<&Expr>>,
+  interner: &mut Interner,
+) -> Result<Option<GroupIdx>, Spanned<EvalError>> {
+  Ok(match group_expr {
+    Some(index) => {
+      let evaluated = eval_group(interner, index)?;
+      Some(evaluated.val)
+    }
+    None => None,
+  })
 }
 
 pub(crate) enum InterpField {
@@ -3079,10 +3216,7 @@ pub(crate) fn eval_mod_map_field<M>(
   match key_name {
     Some(name) => match keycodes.name_to_key.get(&name) {
       Some(key) => {
-        let code = match key.kind {
-          ResolvedKeyKind::Real(real) => real.val,
-          ResolvedKeyKind::Alias(_, aliased, _) => aliased,
-        };
+        let Ok(code) = eval_mod_map_field_for_key(key);
         handler(handed, ModMapField::Keycode(code).spanned2(span));
         Ok(())
       }
@@ -3105,6 +3239,13 @@ pub(crate) fn eval_mod_map_field<M>(
       Ok(())
     }
   }
+}
+
+fn eval_mod_map_field_for_key(key: &crate::xkb::resolved::ResolvedKey) -> Result<Keycode, Never> {
+  Ok(match key.kind {
+    ResolvedKeyKind::Real(real) => real.val,
+    ResolvedKeyKind::Alias(_, aliased, _) => aliased,
+  })
 }
 
 pub(crate) enum KeyRepeat {
@@ -3217,17 +3358,7 @@ fn unnamed_key_field(expr: Option<Spanned<&Expr>>) -> Result<KeyFieldName, Never
     }
     None => None,
   };
-  let first_element = match first_level {
-    Some(level) => {
-      let Ok(elements) = brace_list_of(&level.val);
-
-      match elements {
-        Some(members) => members.first(),
-        None => Some(level),
-      }
-    }
-    None => None,
-  };
+  let Ok(first_element) = unnamed_key_field_first_element(first_level);
   let Ok(call) = match first_element {
     Some(element) => call_of(&element.val),
     None => Ok(None),
@@ -3238,6 +3369,22 @@ fn unnamed_key_field(expr: Option<Spanned<&Expr>>) -> Result<KeyFieldName, Never
       .as_ref()
       .map_or(KeyFieldName::Symbols, |_| KeyFieldName::Actions),
   )
+}
+
+fn unnamed_key_field_first_element(
+  first_level: Option<&Spanned<Expr>>,
+) -> Result<Option<&Spanned<Expr>>, Never> {
+  Ok(match first_level {
+    Some(level) => {
+      let Ok(elements) = brace_list_of(&level.val);
+
+      match elements {
+        Some(members) => members.first(),
+        None => Some(level),
+      }
+    }
+    None => None,
+  })
 }
 
 fn key_field<'k>(
@@ -3284,7 +3431,9 @@ fn key_type_named(
 
   match built_in {
     Some(kind) => Ok(KeyTypeRef::BuiltIn(kind)),
-    None => key_types.key_types.get(&name.val)
+    None => key_types
+      .key_types
+      .get(&name.val)
       .map(|_| KeyTypeRef::Named(name))
       .ok_or_else(|| UnknownKeyType.spanned2(name.span)),
   }
@@ -3300,20 +3449,27 @@ fn key_repeats(
     Some(value) => {
       let name = eval_interned(value, UnsupportedExpressionForKeyRepeats)?;
       let Ok(meaning) = meaning_cache.get_case_insensitive(interner, name.val);
-      let Ok(spoken) = BOOLEANS.get(meaning);
-
-      match (spoken, meaning) {
-        (Some(BooleanValue::On), _) => Ok(KeyRepeat::Enabled),
-        (Some(BooleanValue::Off), _) => Ok(KeyRepeat::Disabled),
-        (None, Meaning::Default) => Ok(KeyRepeat::LayoutDefault),
-        (None, _) => Err(UnknownKeyRepeatingValue.spanned2(name.span)),
-      }
+      key_repeats_with_meaning(name, meaning)
     }
     None => Ok(
       not
         .as_ref()
         .map_or(KeyRepeat::Enabled, |_| KeyRepeat::Disabled),
     ),
+  }
+}
+
+fn key_repeats_with_meaning(
+  name: Spanned<Interned>,
+  meaning: Meaning,
+) -> Result<KeyRepeat, Spanned<EvalError>> {
+  let Ok(spoken) = BOOLEANS.get(meaning);
+
+  match (spoken, meaning) {
+    (Some(BooleanValue::On), _) => Ok(KeyRepeat::Enabled),
+    (Some(BooleanValue::Off), _) => Ok(KeyRepeat::Disabled),
+    (None, Meaning::Default) => Ok(KeyRepeat::LayoutDefault),
+    (None, _) => Err(UnknownKeyRepeatingValue.spanned2(name.span)),
   }
 }
 
@@ -3380,9 +3536,7 @@ pub(crate) fn eval_symbols_field(
       SymbolsField::Actions(listed)
     }
     Some(KeyFieldName::VirtualModifiers) => {
-      unindexed(&field, span)?;
-      let value = expr.ok_or(MissingKeyVirtualModifiersValue.spanned2(span))?;
-      let virtual_modifiers = eval_virtual_mods(mods, value)?;
+      let virtual_modifiers = eval_symbols_field_for_virtual_modifiers(mods, span, expr, &field)?;
       SymbolsField::Virtualmodifiers(virtual_modifiers.val)
     }
     Some(KeyFieldName::Repeating) => {
@@ -3399,42 +3553,31 @@ pub(crate) fn eval_symbols_field(
       unindexed(&field, span)?;
       let wraps = flag(interner, meaning_cache, expr, not)?;
 
-      match wraps {
-        BooleanValue::On => SymbolsField::Groupswrap,
-        BooleanValue::Off => SymbolsField::Groupsclamp,
+      {
+        let Ok(symbols_field) = eval_symbols_field_wraps(wraps);
+        symbols_field
       }
     }
     Some(KeyFieldName::GroupsClamp) => {
       unindexed(&field, span)?;
       let clamps = flag(interner, meaning_cache, expr, not)?;
 
-      match clamps {
-        BooleanValue::On => SymbolsField::Groupsclamp,
-        BooleanValue::Off => SymbolsField::Groupswrap,
+      {
+        let Ok(symbols_field) = eval_symbols_field_clamps(clamps);
+        symbols_field
       }
     }
     Some(KeyFieldName::GroupsRedirect) => {
-      unindexed(&field, span)?;
-      let value = expr.ok_or(MissingKeyGroupsRedirectValue.spanned2(span))?;
-      let group = eval_group(interner, value)?;
+      let group = eval_symbols_field_for_groups_redirect(interner, span, expr, &field)?;
       SymbolsField::Groupsredirect(group.val)
     }
     Some(KeyFieldName::Overlay(overlay)) => {
-      unindexed(&field, span)?;
-      let value = expr.ok_or(MissingKeyOverlayValue.spanned2(span))?;
-      let key = eval_keycode(keycodes, value)?;
+      let key = eval_symbols_field_for_overlay(keycodes, span, expr, &field)?;
       let (name, code) = key.val;
       SymbolsField::Overlay((overlay, name, code))
     }
     Some(KeyFieldName::AllowNone) => {
-      let groups = match field.index {
-        None => !0,
-        Some(index) => {
-          let radio_group = eval_radio_group(interner, index)?;
-          let Ok(mask) = radio_group.val.to_mask();
-          mask
-        }
-      };
+      let groups = eval_symbols_field_for_allow_none(interner, &field)?;
       let allowed = flag(interner, meaning_cache, expr, not)?;
       SymbolsField::AllowNone(allowed == BooleanValue::On, groups)
     }
@@ -3453,4 +3596,65 @@ pub(crate) fn eval_symbols_field(
     None => return Err(UnknownKeyField.spanned2(span)),
   };
   Ok(symbols.spanned2(span))
+}
+
+fn eval_symbols_field_wraps(wraps: BooleanValue) -> Result<SymbolsField, Never> {
+  Ok(match wraps {
+    BooleanValue::On => SymbolsField::Groupswrap,
+    BooleanValue::Off => SymbolsField::Groupsclamp,
+  })
+}
+
+fn eval_symbols_field_clamps(clamps: BooleanValue) -> Result<SymbolsField, Never> {
+  Ok(match clamps {
+    BooleanValue::On => SymbolsField::Groupsclamp,
+    BooleanValue::Off => SymbolsField::Groupswrap,
+  })
+}
+
+fn eval_symbols_field_for_virtual_modifiers(
+  mods: &Vmodmap,
+  span: Span,
+  expr: Option<Spanned<&Expr>>,
+  field: &KeyField<'_>,
+) -> Result<Spanned<ModifierMask>, Spanned<EvalError>> {
+  unindexed(field, span)?;
+  let value = expr.ok_or(MissingKeyVirtualModifiersValue.spanned2(span))?;
+  eval_virtual_mods(mods, value)
+}
+
+fn eval_symbols_field_for_groups_redirect(
+  interner: &mut &mut Interner,
+  span: Span,
+  expr: Option<Spanned<&Expr>>,
+  field: &KeyField<'_>,
+) -> Result<Spanned<GroupIdx>, Spanned<EvalError>> {
+  unindexed(field, span)?;
+  let value = expr.ok_or(MissingKeyGroupsRedirectValue.spanned2(span))?;
+  eval_group(interner, value)
+}
+
+fn eval_symbols_field_for_overlay(
+  keycodes: &ResolvedKeycodes,
+  span: Span,
+  expr: Option<Spanned<&Expr>>,
+  field: &KeyField<'_>,
+) -> Result<Spanned<(Interned, Keycode)>, Spanned<EvalError>> {
+  unindexed(field, span)?;
+  let value = expr.ok_or(MissingKeyOverlayValue.spanned2(span))?;
+  eval_keycode(keycodes, value)
+}
+
+fn eval_symbols_field_for_allow_none(
+  interner: &mut &mut Interner,
+  field: &KeyField<'_>,
+) -> Result<u32, Spanned<EvalError>> {
+  Ok(match field.index {
+    None => !0,
+    Some(index) => {
+      let radio_group = eval_radio_group(interner, index)?;
+      let Ok(mask) = radio_group.val.to_mask();
+      mask
+    }
+  })
 }

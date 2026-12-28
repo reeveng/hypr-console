@@ -12,7 +12,8 @@ fn may_start(observed: Result<Status, &'static str>) -> bool {
 }
 
 assert!(!may_start(Err("offline")));
-assert!(!may_start(Ok(Status::Running(Some(Id(7))))));
+let Ok(id) = Id::from_bits(7);
+assert!(!may_start(Ok(Status::Running(Some(id)))));
 assert!(may_start(Ok(Status::Idle)));
 ```
 

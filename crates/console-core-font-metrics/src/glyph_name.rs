@@ -1,6 +1,5 @@
 //! Support for accessing glyph names.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_reading::{
   FontRef, TableProvider,
@@ -11,6 +10,7 @@ use console_core_font_reading::{
   tables::{cff::Cff, post::Post},
   types::GlyphId,
 };
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::ops::Range;
 
@@ -38,16 +38,18 @@ enum Inner<'a> {
 }
 
 fn glyph_count(font: &FontRef<'_>) -> core::result::Result<u32, Never> {
-  Ok(match font.maxp().map(|maxp| {
-    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-      let Ok(value) = maxp.num_glyphs();
-      value
-    });
-    migrated_value
-  }) {
-    Ok(value) => value,
-    Err(_missing_maxp_table) => Default::default(),
-  })
+  Ok(
+    match font.maxp().map(|maxp| {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
+        let Ok(value) = maxp.num_glyphs();
+        value
+      });
+      migrated_value
+    }) {
+      Ok(value) => value,
+      Err(_missing_maxp_table) => Default::default(),
+    },
+  )
 }
 
 fn post_names<'a>(font: &FontRef<'a>) -> core::result::Result<Option<Post<'a>>, Never> {
@@ -165,10 +167,7 @@ impl<'a> GlyphNames<'a> {
     found_or_synthesized(name, glyph_id)
   }
 
-  fn name_from_inner(
-    &self,
-    glyph_id: GlyphId,
-  ) -> core::result::Result<Option<GlyphName>, Never> {
+  fn name_from_inner(&self, glyph_id: GlyphId) -> core::result::Result<Option<GlyphName>, Never> {
     Ok(match &self.inner {
       Inner::Post(post, _) => {
         let Ok(explicit_value) = GlyphName::from_post(post, glyph_id);
@@ -528,8 +527,8 @@ impl Iterator for Iter<'_> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
   use console_core_font_reading::{FontData, FontRead};
 
   #[test]

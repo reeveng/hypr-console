@@ -1,14 +1,15 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{
-  ActionReadiness, Alternatives, Flag, LowerBound, Minimum, Orientation, Requirements,
+  ActionReadiness, Flag, LowerBound, Minimum, Orientation, Presence, Requirements,
 };
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
 use super::layout::DELETED_GLYPH;
 use crate::U32Set;
 use crate::hb::aat::layout_common::{
-  AatApplyContext, ClassCache, START_OF_TEXT, TypedCollectGlyphs, get_class,
+  AatApplyContext, ClassCache, START_OF_TEXT, StateTransition, TypedCollectGlyphs, get_class,
+  mark_boundary,
 };
 use crate::hb::{
   buffer::*,
@@ -97,13 +98,13 @@ pub(crate) fn apply(c: &mut AatApplyContext) -> Result<Option<()>, console_core_
     let Ok(is_backward) = c.buffer.direction.is_backward();
     let reverse = matches!(is_backward, crate::explicit_answers::Flow::Backward);
 
-    match Requirements::from(!seen_cross_stream && subtable_3.is_cross_stream()) {
-      Requirements::Met => {
+    match (seen_cross_stream, subtable_3.is_cross_stream()) {
+      (false, true) => {
         seen_cross_stream = true;
 
         let Ok(()) = crate::hb::kerning::begin_cross_stream(c.buffer);
       }
-      Requirements::Unmet => {}
+      _ => {}
     }
 
     let kind = match subtable_3.kind() {
@@ -319,24 +320,16 @@ fn apply_simple_kerning<T: SimpleKerning>(
         Err(_out_of_bounds) => return c.buffer.record_limit(crate::BufferLimit::GlyphIndex),
       })
       .as_glyph();
-      let kern = match Alternatives::from(
-        !{
-          let Ok(a_u32) = a.to_u32();
-          let Ok(value) = first_set.contains(a_u32);
-
-          matches!(value, console_core_integer_sets::Presence::Present)
-        } || !{
-          let Ok(b_u32) = b.to_u32();
-          let Ok(value) = second_set.contains(b_u32);
-
-          matches!(value, console_core_integer_sets::Presence::Present)
-        },
-      ) {
-        Alternatives::Any => 0,
-        Alternatives::None => match kind.simple_kerning(a, b) {
-          Some(present) => present,
-          None => 0,
-        },
+      let Ok(left) = a.to_u32();
+      let Ok(right) = b.to_u32();
+      let Ok(first) = first_set.contains(left);
+      let Ok(second) = second_set.contains(right);
+      let kern = match (first, second) {
+        (
+          console_core_integer_sets::Presence::Present,
+          console_core_integer_sets::Presence::Present,
+        ) => kind.simple_kerning(a, b).map_or(0, |value| value),
+        _ => 0,
       };
       let kern_2 = match Flag::from(use_x_scale) {
         Flag::Set => {
@@ -445,25 +438,16 @@ where
       migrated_value
     }) {
       Ok(entry) => {
-        match Requirements::from(
-          entry.new_state == START_OF_TEXT
-            && !matches!(
-              {
-                let Ok(explicit_value) = entry.is_action_initiable();
-                explicit_value
-              },
-              crate::explicit_answers::ActionStart::Possible
-            )
-            && !matches!(
-              {
-                let Ok(explicit_value) = entry.is_actionable();
-                explicit_value
-              },
-              ActionReadiness::Ready
-            ),
-        ) {
-          Requirements::Met => continue,
-          Requirements::Unmet => {}
+        let Ok(start) = entry.is_action_initiable();
+        let Ok(action) = entry.is_actionable();
+
+        match (entry.new_state, start, action) {
+          (
+            START_OF_TEXT,
+            crate::explicit_answers::ActionStart::Blocked,
+            ActionReadiness::Blocked,
+          ) => continue,
+          _ => {}
         }
 
         let Ok(_) = classes.insert({
@@ -586,58 +570,35 @@ where
 
       let Ok(is_actionable) = entry.is_actionable();
       let Ok(advance) = entry.has_advance();
-      let is_safe_to_break = !matches!(is_actionable, ActionReadiness::Ready)
-        && (state == START_OF_TEXT
-          || (matches!(advance, crate::explicit_answers::Presence::Absent)
-            && next_state == START_OF_TEXT)
-          || {
-            match state_table.entry(START_OF_TEXT, class) {
-              Ok(wouldbe_entry) => {
-                let Ok(wouldbe_entry_is_actionable) = wouldbe_entry.is_actionable();
-
-                let Ok(would_advance) = wouldbe_entry.has_advance();
-                !matches!(wouldbe_entry_is_actionable, ActionReadiness::Ready)
-                  && next_state == wouldbe_entry.new_state
-                  && advance == would_advance
-              }
-              Err(_invalid_state_entry) => false,
-            }
-          })
-        && (match LowerBound::from(state < 64) {
-          LowerBound::Below => {
-            let Ok(state_u32) = console_core_number_conversion::wrapped::<_, u32>(state);
-            (c.start_end_safe_to_break & u64::wrapping_shl(1, state_u32)) != 0
+      let transition = StateTransition {
+        action: is_actionable,
+        next_state,
+        advance,
+      };
+      let Ok(safety) = transition.break_safety(
+        state,
+        c.start_end_safe_to_break,
+        || match state_table.entry(START_OF_TEXT, class) {
+          Ok(initial) => {
+            let Ok(action) = initial.is_actionable();
+            let Ok(initial_advance) = initial.has_advance();
+            Some(StateTransition {
+              action,
+              next_state: initial.new_state,
+              advance: initial_advance,
+            })
           }
-          LowerBound::NotBelow => state_table
-            .entry(state, u16::from(aat::class::END_OF_TEXT))
-            .is_ok_and(|end_entry| {
-              let Ok(action) = end_entry.is_actionable();
-              !matches!(action, crate::explicit_answers::ActionReadiness::Ready)
-            }),
-        });
-
-      match Requirements::from(
-        !is_safe_to_break
-          && ({
-            let Ok(explicit_value) = c.buffer.backtrack_len();
-            explicit_value
-          }) > 0
-          && c.buffer.idx < c.buffer.len,
-      ) {
-        Requirements::Met => {
-          let Ok(()) = c.buffer.unsafe_to_break_from_outbuffer(
-            Some(
-              ({
-                let Ok(explicit_value) = c.buffer.backtrack_len();
-                explicit_value
-              })
-              .wrapping_sub(1),
-            ),
-            Some(c.buffer.idx.wrapping_add(1)),
-          );
-        }
-        Requirements::Unmet => {}
-      }
+          Err(_invalid_state_entry) => None,
+        },
+        || match state_table.entry(state, u16::from(aat::class::END_OF_TEXT)) {
+          Ok(final_entry) => {
+            let Ok(action) = final_entry.is_actionable();
+            Some(action)
+          }
+          Err(_invalid_state_entry) => None,
+        },
+      );
+      let Ok(()) = mark_boundary(c.buffer, safety);
 
       let _ = driver.transition(
         kind,
@@ -657,16 +618,11 @@ where
         Minimum::NotReached => {}
       }
 
-      let Ok(has_advance) = entry.has_advance();
-
-      match Alternatives::from(
-        matches!(has_advance, crate::explicit_answers::Presence::Present)
-          || c.buffer.max_ops <= 0,
-      ) {
-        Alternatives::Any => {
+      match (advance, c.buffer.max_ops) {
+        (Presence::Present, _) | (_, ..=0) => {
           let Ok(()) = c.buffer.next_glyph();
         }
-        Alternatives::None => {}
+        (Presence::Absent, 1..) => {}
       }
 
       c.buffer.max_ops = i32::wrapping_sub(c.buffer.max_ops, 1);
@@ -734,9 +690,9 @@ impl StateTableDriver<Subtable1<'_>, BigEndian<u16>> for Driver1 {
 
     let Ok(is_actionable) = entry.is_actionable();
 
-    match Requirements::from(matches!(is_actionable, ActionReadiness::Ready) && self.depth != 0) {
-      Requirements::Unmet => return Some(()),
-      Requirements::Met => {}
+    match (is_actionable, self.depth) {
+      (ActionReadiness::Ready, 1..) => {}
+      _ => return Some(()),
     }
 
     let tuple_count_2 = match u16::try_from(tuple_count.max(1)) {
@@ -753,9 +709,9 @@ impl StateTableDriver<Subtable1<'_>, BigEndian<u16>> for Driver1 {
     let component_steps = 0..self.depth;
 
     for _component_step in component_steps {
-      match Requirements::from(!last && self.depth != 0) {
-        Requirements::Met => {}
-        Requirements::Unmet => break,
+      match (last, self.depth) {
+        (false, 1..) => {}
+        _ => break,
       }
 
       self.depth = self.depth.wrapping_sub(1);

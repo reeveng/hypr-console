@@ -34,8 +34,8 @@
 //! to the page; a highlight or a typed note there is kept against the words
 //! `live_text` found on it.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_geometry::Point;
@@ -166,16 +166,20 @@ pub fn widen(text: &str, run: std::ops::Range<u32>) -> Result<std::ops::Range<u3
     None => "",
   };
 
-  let Ok(start_2) = match before.rfind(char::is_whitespace).map(fitted::<_, u32>) {
-    Some(Ok(space)) => Ok::<u32, Never>(space.within_limits_add(1)),
-    None => Ok(0),
-  };
+  let Ok(start_2) = widen_rfind(before);
   let Ok(end_2) = match after.find(char::is_whitespace).map(fitted::<_, u32>) {
     Some(Ok(space)) => Ok(end.within_limits_add(space)),
     None => fitted::<_, u32>(text.len()),
   };
 
   Ok(start_2..end_2)
+}
+
+fn widen_rfind(before: &str) -> Result<u32, Never> {
+  match before.rfind(char::is_whitespace).map(fitted::<_, u32>) {
+    Some(Ok(space)) => Ok::<u32, Never>(space.within_limits_add(1)),
+    None => Ok(0),
+  }
 }
 
 pub fn marked(text: &str, run: std::ops::Range<u32>) -> Result<String, Never> {
@@ -194,10 +198,11 @@ pub fn highlight_at(notes: &[Note], spot: Spot) -> Result<Option<u32>, Never> {
     .iter()
     .position(|note| match note.mark {
       Mark::Highlight { end } => {
-        note.spot.section == spot.section
-          && note.spot.block == spot.block
-          && note.spot.start <= spot.start
-          && spot.start < end
+        (
+          &note.spot.section,
+          &note.spot.block,
+          (note.spot.start..end).contains(&spot.start),
+        ) == (&spot.section, &spot.block, true)
       }
       Mark::Handwriting { .. } | Mark::Text { .. } => false,
     })
@@ -212,10 +217,12 @@ pub fn text_at(notes: &[Note], spot: Spot, end: u32) -> Result<Option<u32>, Neve
     .iter()
     .position(|note| match note.mark {
       Mark::Text { end: last, .. } => {
-        note.spot.section == spot.section
-          && note.spot.block == spot.block
-          && note.spot.start < through
-          && spot.start < last
+        (
+          &note.spot.section,
+          &note.spot.block,
+          note.spot.start < through,
+          spot.start < last,
+        ) == (&spot.section, &spot.block, true, true)
       }
       Mark::Highlight { .. } | Mark::Handwriting { .. } => false,
     })
@@ -265,9 +272,10 @@ fn drawn(strokes: &[Stroke]) -> Result<String, Never> {
       stroke
         .0
         .iter()
-        .zip(
-          std::iter::once("M").chain(std::iter::repeat_n("L", stroke.0.len().within_limits_subtract(1))),
-        )
+        .zip(std::iter::once("M").chain(std::iter::repeat_n(
+          "L",
+          stroke.0.len().within_limits_subtract(1),
+        )))
         .map(|(point, pen)| format!("{pen}{} {}", point.x, point.y))
         .collect::<String>()
     })
@@ -331,21 +339,23 @@ pub fn serialize(title: &str, notes: &[Note]) -> Result<String, Never> {
   for note in notes {
     let Ok(quote) = quoted(&note.context);
     let Ok(anchor) = anchor(note);
-    let Ok(body) = match &note.mark {
-      Mark::Highlight { .. } => Ok(String::new()),
-      Mark::Handwriting { strokes, .. } => drawn(strokes).map(|svg| format!("{svg}\n")),
-      Mark::Text { text, .. } => {
-        escaped(text.trim_matches('\n')).map(|typed| match typed.len() {
-          0 => typed,
-          1.. => format!("{typed}\n"),
-        })
-      }
-    };
+    let Ok(body) = serialize_for_note(note);
 
     written.push_str(&format!("\n## {}\n\n{quote}\n{body}{anchor}", note.heading));
   }
 
   Ok(written)
+}
+
+fn serialize_for_note(note: &Note) -> Result<String, Never> {
+  match &note.mark {
+    Mark::Highlight { .. } => Ok(String::new()),
+    Mark::Handwriting { strokes, .. } => drawn(strokes).map(|svg| format!("{svg}\n")),
+    Mark::Text { text, .. } => escaped(text.trim_matches('\n')).map(|typed| match typed.len() {
+      0 => typed,
+      1.. => format!("{typed}\n"),
+    }),
+  }
 }
 
 fn strokes(path: &str) -> Result<Vec<Stroke>, Never> {
@@ -393,6 +403,19 @@ struct AnchorLine<'a> {
 
 fn read_anchor(line: AnchorLine<'_>) -> Result<Option<(Spot, Mark)>, Never> {
   let words: Vec<&str> = line.said.split_whitespace().collect();
+  let Ok((scope, popup)) = read_anchor_for_scope(&words);
+
+  let (kind, rest) = match words.split_first() {
+    Some((kind, rest)) => (*kind, rest),
+    None => return Ok(None),
+  };
+
+  let Ok(read) = read_scope(scope, kind, rest);
+
+  read_kind(&line, scope, popup, kind, &read)
+}
+
+fn read_anchor_for_scope(words: &[&str]) -> Result<(Option<Scope>, Option<Popup>), Never> {
   let Ok(scope) = match words.get(1) {
     Some(word) => Ok(
       SCOPES
@@ -406,21 +429,31 @@ fn read_anchor(line: AnchorLine<'_>) -> Result<Option<(Spot, Mark)>, Never> {
     Some(word) => Popup::from_word(word),
     None => Ok(None),
   };
+  Ok((scope, popup))
+}
 
-  let (kind, rest) = match words.split_first() {
-    Some((kind, rest)) => (*kind, rest),
-    None => return Ok(None),
-  };
-
-  let Ok(read) = match (kind, scope) {
+fn read_scope(
+  scope: Option<Scope>,
+  kind: &str,
+  rest: &[&str],
+) -> Result<Option<Vec<u32>>, Never> {
+  match (kind, scope) {
     (HIGHLIGHT, _) => numbers(rest),
     (HANDWRITING, Some(_)) | (TEXT, _) => match rest.get(1..) {
       Some(after) => numbers(after),
       None => Ok(None),
     },
     (_, _) => Ok(None),
-  };
+  }
+}
 
+fn read_kind(
+  line: &AnchorLine<'_>,
+  scope: Option<Scope>,
+  popup: Option<Popup>,
+  kind: &str,
+  read: &Option<Vec<u32>>,
+) -> Result<Option<(Spot, Mark)>, Never> {
   let Ok(strokes) = strokes(line.picture);
 
   Ok(match (kind, scope, read.as_deref()) {

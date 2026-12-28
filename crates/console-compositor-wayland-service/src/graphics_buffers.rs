@@ -1,12 +1,12 @@
 //! Wayland import of linear, single-plane graphics buffers.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsMultiply;
 use crate::buffers::{Frame, MAX_SIDE, PIXEL_BYTES, PixelFormat};
 use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_pixel_buffers::RowLayout;
@@ -121,18 +121,7 @@ pub fn register(
 ) -> Result<(), Never> {
   match importer {
     Some(adapter) => {
-      let mut seen = HashSet::new();
-      let mut formats = Vec::new();
-
-      for &format in adapter.formats() {
-        match Equality::from(seen.contains(&format)) {
-          Equality::Equal => {}
-          Equality::Unequal => {
-            let _added = seen.insert(format);
-            formats.push(format);
-          }
-        }
-      }
+      let Ok(formats) = register_for_adapter(&adapter);
 
       match formats.as_slice() {
         [] => {}
@@ -146,6 +135,23 @@ pub fn register(
   }
 
   Ok(())
+}
+
+fn register_for_adapter(adapter: &Box<dyn Importer>) -> Result<Vec<Format>, Never> {
+  let mut seen = HashSet::new();
+  let mut formats = Vec::new();
+
+  for &format in adapter.formats() {
+    match Equality::from(seen.contains(&format)) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        let _added = seen.insert(format);
+        formats.push(format);
+      }
+    }
+  }
+
+  Ok(formats)
 }
 
 pub fn size(buffer: &WlBuffer) -> Result<Option<Size<u32>>, Never> {
@@ -171,6 +177,14 @@ pub fn snapshot(
     Some(ResourceBuffer::Rejected) => return Ok(Snapshot::Unavailable),
     None => return Ok(Snapshot::OtherBuffer),
   };
+  snapshot_with_imported(encoding, conversion, imported)
+}
+
+fn snapshot_with_imported(
+  encoding: crate::desktop::color::Encoding,
+  conversion: &crate::desktop::color::Conversion,
+  imported: &Imported,
+) -> Result<Snapshot, Never> {
   let mut pixels = match imported.pixels.snapshot() {
     Ok(pixels) => pixels,
     Err(fault) => {
@@ -185,15 +199,7 @@ pub fn snapshot(
   match length.cmp(&expected) {
     Ordering::Equal => {
       let Ok(()) = imported.layout.normalize(&mut pixels);
-      let Ok(format) = imported.layout.format.pixel_format();
-
-      let Ok(()) = match imported.layout.format {
-        Format::Xrgb2101010 => conversion.unpack(encoding, &mut pixels),
-        Format::BlueGreenRedUnused
-        | Format::BlueGreenRedAlpha
-        | Format::RedGreenBlueUnused
-        | Format::RedGreenBlueAlpha => conversion.convert(encoding, &mut pixels, format),
-      };
+      let Ok(format) = snapshot_format(encoding, conversion, imported, &mut pixels);
       Ok(Snapshot::Frame(Frame {
         size: imported.layout.size,
         pixels,
@@ -207,6 +213,24 @@ pub fn snapshot(
       Ok(Snapshot::Unavailable)
     }
   }
+}
+
+fn snapshot_format(
+  encoding: crate::desktop::color::Encoding,
+  conversion: &crate::desktop::color::Conversion,
+  imported: &Imported,
+  pixels: &mut Vec<u8>,
+) -> Result<PixelFormat, Never> {
+  let Ok(format) = imported.layout.format.pixel_format();
+
+  let Ok(()) = match imported.layout.format {
+    Format::Xrgb2101010 => conversion.unpack(encoding, pixels),
+    Format::BlueGreenRedUnused
+    | Format::BlueGreenRedAlpha
+    | Format::RedGreenBlueUnused
+    | Format::RedGreenBlueAlpha => conversion.convert(encoding, pixels, format),
+  };
+  Ok(format)
 }
 
 impl Layout {
@@ -395,12 +419,9 @@ impl Collection {
     };
     let Ok(selected) = Format::from_code(format);
     let supported = selected
-      .reject(|candidate| {
-        !importer.formats().contains(candidate)
-          || plane.modifier != LINEAR_MODIFIER
-          || !(size.width <= MAX_SIDE)
-          || !(size.height <= MAX_SIDE)
-      })
+      .reject(|candidate| !importer.formats().contains(candidate))
+      .reject(|_| plane.modifier != LINEAR_MODIFIER)
+      .reject(|_| size.width.max(size.height) > MAX_SIDE)
       .ok_or_else(|| {
         CreationFault::Rejected(io::Error::other(
           "unsupported graphics buffer format, modifier, or size",

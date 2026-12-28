@@ -6,8 +6,8 @@
 //! 2^15, keeping the intermediate values and rounding term within u32.
 //! PQ follows SMPTE ST 2084 with a 10,000 cd/m² reference.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::DynamicRange;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{index, whole_u32};
 use std::cmp::Ordering;
@@ -157,6 +157,10 @@ pub(super) fn supported(edid: &[u8]) -> Result<DynamicRange, Never> {
     1.. => return Ok(DynamicRange::Sdr),
   }
 
+  advertised_range(extensions, advertised)
+}
+
+fn advertised_range(extensions: &[[u8; 128]], advertised: u8) -> Result<DynamicRange, Never> {
   let Ok(limit) = index(advertised);
 
   for extension in extensions.iter().take(limit) {
@@ -175,11 +179,10 @@ fn checksum(block: &[u8; 128]) -> Result<u8, Never> {
   Ok(block.iter().copied().fold(0u8, u8::wrapping_add))
 }
 
-fn extension_range(block: &[u8; 128]) -> Result<DynamicRange, Never> {
-  const PQ_STATIC_METADATA: u8 = 1;
-  const BT2020_RGB: u8 = 2;
-  const HDR10: u8 = PQ_STATIC_METADATA | BT2020_RGB;
+const PQ_STATIC_METADATA: u8 = 1;
+const BT2020_RGB: u8 = 2;
 
+fn extension_range(block: &[u8; 128]) -> Result<DynamicRange, Never> {
   let [tag, revision, end, _, collection @ .., _] = block;
   let Ok(sum) = checksum(block);
   let last = match (*tag, *revision, *end, sum) {
@@ -187,10 +190,14 @@ fn extension_range(block: &[u8; 128]) -> Result<DynamicRange, Never> {
     (_, _, _, _) => return Ok(DynamicRange::Sdr),
   };
   let Ok(length) = index(last.within_limits_subtract(4));
-  let mut remaining = match collection.get(..length) {
-    Some(data) => data,
-    None => return Ok(DynamicRange::Sdr),
-  };
+
+  match collection.get(..length) {
+    Some(data) => descriptor_range(data, last),
+    None => Ok(DynamicRange::Sdr),
+  }
+}
+
+fn descriptor_range(mut remaining: &[u8], last: u8) -> Result<DynamicRange, Never> {
   let mut capabilities = 0;
 
   for _ in 4..last {
@@ -203,20 +210,34 @@ fn extension_range(block: &[u8; 128]) -> Result<DynamicRange, Never> {
       Some(descriptor) => descriptor,
       None => return Ok(DynamicRange::Sdr),
     };
-    let capability = match (header.wrapping_shr(5), payload) {
-      (7, [6, transfer, types, ..]) => match (transfer & 4, types & 1) {
-        (4, 1) => PQ_STATIC_METADATA,
-        (_, _) => 0,
-      },
-      (7, [5, flags, ..]) => match flags & 128 {
-        128 => BT2020_RGB,
-        _ => 0,
-      },
-      (_, _) => 0,
-    };
+    let Ok(capability) = video_capability(header, payload);
     capabilities |= capability;
     remaining = next;
   }
+
+  dynamic_range(capabilities)
+}
+
+fn video_capability(header: u8, payload: &[u8]) -> Result<u8, Never> {
+  match (header.wrapping_shr(5), payload) {
+    (7, [6, transfer, types, ..]) => Ok(match (transfer & 4, types & 1) {
+      (4, 1) => PQ_STATIC_METADATA,
+      (_, _) => 0,
+    }),
+    (7, [5, flags, ..]) => colorimetry(*flags),
+    (_, _) => Ok(0),
+  }
+}
+
+fn colorimetry(flags: u8) -> Result<u8, Never> {
+  Ok(match flags & 128 {
+    128 => BT2020_RGB,
+    _ => 0,
+  })
+}
+
+fn dynamic_range(capabilities: u8) -> Result<DynamicRange, Never> {
+  const HDR10: u8 = PQ_STATIC_METADATA | BT2020_RGB;
 
   Ok(match capabilities {
     HDR10 => DynamicRange::Hdr10,

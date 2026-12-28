@@ -26,7 +26,7 @@ console-core-arithmetic.workspace = true
 console-compositor-commands.workspace = true
 console-compositor-buffers.workspace = true
 console-monitor = { workspace = true, features = ["serde"] }
-console-core-randomness.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
 console-operating-system-file-watching.workspace = true
 console-core-time.workspace = true
 console-compositor-core.workspace = true

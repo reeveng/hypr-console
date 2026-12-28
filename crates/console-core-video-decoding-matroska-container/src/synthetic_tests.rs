@@ -6,9 +6,9 @@
 //! to a function, and read back through the sample tables: what a frame is,
 //! where it begins, when, and what reading it hands back.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_extensible_binary_meta_language::{write_id, write_size, write_unknown_size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 

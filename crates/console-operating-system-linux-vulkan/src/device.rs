@@ -1,9 +1,9 @@
 //! Own the Vulkan instance, compute device, and allocated buffers.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsMultiply;
 use super::{DeviceSelection, fault};
 use ash::{Entry, vk};
+use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use std::cmp::{Ordering, Reverse};
@@ -33,8 +33,35 @@ pub(super) struct Device {
   pub(super) family: u32,
   pub(super) limits: vk::PhysicalDeviceLimits,
   pub(super) external_memory: Option<ash::khr::external_memory_fd::Device>,
+  #[cfg(test)]
+  pub(super) export: ExportSupport,
   memory: vk::PhysicalDeviceMemoryProperties,
   _instance: Instance,
+}
+
+#[cfg(test)]
+pub(super) struct ExportSupport {
+  pub(super) transfer: vk::ExternalMemoryFeatureFlags,
+  pub(super) storage: vk::ExternalMemoryFeatureFlags,
+}
+
+struct Sharing {
+  enabled: Extension,
+  #[cfg(test)]
+  export: ExportSupport,
+}
+
+const EXTERNAL: [&CStr; 2] = [
+  ash::khr::external_memory_fd::NAME,
+  ash::ext::external_memory_dma_buf::NAME,
+];
+
+struct Created {
+  raw: ash::Device,
+  queue: vk::Queue,
+  external_memory: Option<ash::khr::external_memory_fd::Device>,
+  #[cfg(test)]
+  export: ExportSupport,
 }
 
 impl Device {
@@ -56,10 +83,20 @@ impl Device {
     let instance = Instance(instance_handle);
     // SAFETY: The instance is live for enumeration and all subsequent device queries.
     let devices = unsafe { instance.0.enumerate_physical_devices() }.map_err(fault)?;
+    let Ok(suitable) = Self::candidates(&instance, devices, selection);
+
+    Self::open_first(instance, suitable)
+  }
+
+  fn candidates(
+    instance: &Instance,
+    devices: Vec<vk::PhysicalDevice>,
+    selection: DeviceSelection,
+  ) -> Result<Vec<Physical>, Never> {
     let mut suitable = Vec::new();
 
     for physical in devices {
-      match Physical::select(&instance, physical, selection) {
+      match Physical::select(instance, physical, selection) {
         Ok(Some(candidate)) => suitable.push(candidate),
         Ok(None) => {}
         Err(reason) => console_core_logging::debug!("Vulkan device selection: {reason}"),
@@ -67,6 +104,10 @@ impl Device {
     }
 
     suitable.sort_by_key(|candidate| Reverse(candidate.rank));
+    Ok(suitable)
+  }
+
+  fn open_first(instance: Instance, suitable: Vec<Physical>) -> io::Result<Self> {
     let mut last = io::Error::other("no Vulkan 1.1 compute device is available");
 
     for Physical {
@@ -78,13 +119,15 @@ impl Device {
     } in suitable
     {
       match Self::create(&instance, handle, family) {
-        Ok((raw, queue, external_memory)) => {
+        Ok(created) => {
           return Ok(Self {
-            raw,
-            queue,
+            raw: created.raw,
+            queue: created.queue,
             family,
             limits,
-            external_memory,
+            external_memory: created.external_memory,
+            #[cfg(test)]
+            export: created.export,
             memory,
             _instance: instance,
           });
@@ -100,30 +143,20 @@ impl Device {
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
-      reason = "the device owner queries the Vulkan driver's extensions and creates a raw device and its enumerated compute queue"
+      reason = "the device owner queries external buffer features only for a physical device supporting both required extensions"
     )
   )]
-  fn create(
-    instance: &Instance,
-    physical: vk::PhysicalDevice,
-    family: u32,
-  ) -> io::Result<(
-    ash::Device,
-    vk::Queue,
-    Option<ash::khr::external_memory_fd::Device>,
-  )> {
+  fn sharing(instance: &Instance, physical: vk::PhysicalDevice) -> io::Result<Sharing> {
     let available =
       // SAFETY: The physical device belongs to the live instance and was selected for compute.
       unsafe { instance.0.enumerate_device_extension_properties(physical) }.map_err(fault)?;
-    let external = [
-      ash::khr::external_memory_fd::NAME,
-      ash::ext::external_memory_dma_buf::NAME,
-    ];
     let query = vk::PhysicalDeviceExternalBufferInfo::default()
       .usage(vk::BufferUsageFlags::TRANSFER_SRC)
       .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
     let mut support = vk::ExternalBufferProperties::default();
-    let [external_fd, dma_buf] = external.map(|name| {
+    #[cfg(test)]
+    let mut storage = vk::ExternalBufferProperties::default();
+    let [external_fd, dma_buf] = EXTERNAL.map(|name| {
       let Ok(found) = extension(&available, name);
       found
     });
@@ -136,7 +169,14 @@ impl Device {
             physical,
             &query,
             &mut support,
-          )
+          );
+          #[cfg(test)]
+          instance.0.get_physical_device_external_buffer_properties(
+            physical,
+            &query
+              .usage(vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC),
+            &mut storage,
+          );
         };
       }
       (Extension::Absent, _) | (_, Extension::Absent) => {}
@@ -144,8 +184,31 @@ impl Device {
 
     let features = support.external_memory_properties.external_memory_features;
     let enabled = Extension::from(features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE));
-    let extensions = external.map(|name| name.as_ptr());
-    let enabled_names: &[_] = match enabled {
+    Ok(Sharing {
+      enabled,
+      #[cfg(test)]
+      export: ExportSupport {
+        transfer: features,
+        storage: storage.external_memory_properties.external_memory_features,
+      },
+    })
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the device owner creates the raw Vulkan device and obtains its enumerated compute queue"
+    )
+  )]
+  fn create(
+    instance: &Instance,
+    physical: vk::PhysicalDevice,
+    family: u32,
+  ) -> io::Result<Created> {
+    let support = Self::sharing(instance, physical)?;
+    let extensions = EXTERNAL.map(|name| name.as_ptr());
+    let enabled_names: &[_] = match support.enabled {
       Extension::Available => &extensions,
       Extension::Absent => &[],
     };
@@ -159,12 +222,16 @@ impl Device {
     let raw = unsafe { instance.0.create_device(physical, &info, None) }.map_err(fault)?;
     // SAFETY: The creation above requested one queue from this family.
     let queue = unsafe { raw.get_device_queue(family, 0) };
-    let external_memory = match enabled {
-      Extension::Available => Some(ash::khr::external_memory_fd::Device::new(&instance.0, &raw)),
-      Extension::Absent => None,
-    };
+    let external_memory = (!enabled_names.is_empty())
+      .then(|| ash::khr::external_memory_fd::Device::new(&instance.0, &raw));
 
-    Ok((raw, queue, external_memory))
+    Ok(Created {
+      raw,
+      queue,
+      external_memory,
+      #[cfg(test)]
+      export: support.export,
+    })
   }
 
   pub(super) fn memory_type(
@@ -514,7 +581,8 @@ impl Buffer {
     )
   )]
   fn map(&mut self, length: u64) -> io::Result<Mapping<'_>> {
-    (length > 0 && length <= self.bytes)
+    (1..=self.bytes)
+      .contains(&length)
       .then_some(())
       .ok_or_else(|| io::Error::other("Vulkan map exceeds the buffer"))?;
     // SAFETY: Mapping is scoped by a mutable borrow and only used for coherent staging allocations on the idle queue.

@@ -1,6 +1,6 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::slice_storage::SliceStorage;
 use crate::storage::BufferRegion;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp;
 
 use crate::storage::Resettable;
@@ -817,6 +817,13 @@ mod test {
       assert_eq!(ring.storage.as_ref(), expected);
     }
 
+    test_ring(&mut ring)
+  }
+
+  #[cfg(test)]
+  fn test_ring(
+    ring: &mut RingBuffer<'_, u8>,
+  ) -> ::core::result::Result<(), crate::storage::Empty> {
     for _ in 0..4 {
       let item = ring.dequeue_one()?;
       *item = b'.';

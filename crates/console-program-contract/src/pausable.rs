@@ -8,7 +8,7 @@
 
 use console_core_effect::portable::Effect;
 pub use console_core_state_machine::pausable::{
-  Activity, Control, Intent, Operation, Request, Task,
+  Activity, Control, Intent, Operation, Request, StartDenied, Task,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +19,10 @@ pub enum Pausable<Work> {
   Manage { key: Key, control: Control },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Key(pub u128);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BackgroundJob {}
+
+pub type Key = console_core_universally_unique_identifiers::Uuid<BackgroundJob>;
 
 pub trait Scheduler<Work> {
   type Error;
@@ -63,29 +65,41 @@ mod tests {
     turn: &SingleTransition<Intent, Operation>,
   ) -> Result<(), Violation> {
     match event {
-      None => (turn.state == Intent::Ready && turn.effect.is_none())
+      None => (matches!((turn.state, &turn.effect), (Intent::Ready, None)))
         .then_some(())
         .ok_or(Violation::StartedBeforeRecovery),
-      Some((Intent::Removed, _)) => (turn.state == Intent::Removed && turn.effect.is_none())
-        .then_some(())
-        .ok_or(Violation::RestartedRemovedTask),
-      Some((before, Request::Recover(activity))) => {
-        let expected = match (before, activity) {
-          (Intent::Ready | Intent::Retry | Intent::LastAttempt, Activity::Idle) => {
-            Some(Operation::Start)
-          }
-          _ => None,
-        };
-        (turn.state == *before && turn.effect == expected)
+      Some((Intent::Removed, _)) => {
+        (matches!((turn.state, &turn.effect), (Intent::Removed, None)))
           .then_some(())
-          .ok_or(Violation::IncorrectRecovery)
+          .ok_or(Violation::RestartedRemovedTask)
       }
-      Some((_, Request::Manage(Control::Cancel))) => (turn.state == Intent::Removed
-        && turn.effect == Some(Operation::Stop))
+      Some((before, Request::Recover(activity))) => {
+        recovery_policy_for_recover(turn, before, activity)
+      }
+      Some((_, Request::Manage(Control::Cancel))) => (matches!(
+        (turn.state, &turn.effect),
+        (Intent::Removed, Some(Operation::Stop))
+      ))
       .then_some(())
       .ok_or(Violation::FailedCancellation),
       Some((_, _)) => Ok(()),
     }
+  }
+
+  fn recovery_policy_for_recover(
+    turn: &SingleTransition<Intent, Operation>,
+    before: &Intent,
+    activity: &Activity,
+  ) -> Result<(), Violation> {
+    let expected = match (before, activity) {
+      (Intent::Ready | Intent::Retry | Intent::LastAttempt, Activity::Idle) => {
+        Some(Operation::Start)
+      }
+      _ => None,
+    };
+    ((&turn.state, &turn.effect) == (&(*before), &expected))
+      .then_some(())
+      .ok_or(Violation::IncorrectRecovery)
   }
 
   #[test]

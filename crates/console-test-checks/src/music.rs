@@ -31,15 +31,15 @@
 //! press and written back after the last one, and a machine that had none has
 //! none afterwards.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_awake::InhibitReason;
 use console_core_never::Never;
 use console_core_places::{APPLICATION, Base};
-use console_music_client::answers::{NAME, OBJECT, PLAYER, Status};
 use console_music_client::NOTE;
+use console_music_client::answers::{NAME, OBJECT, PLAYER, Status};
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, failed};
 use console_test_stages::device::{Device, Outcome, PATIENCE, Ready};
 
@@ -148,7 +148,9 @@ fn library_present(stage: &mut Device) -> Result<Vec<String>, Why> {
   let Ok(songs) = library(stage);
 
   match songs.len() {
-    0 => Err(Why::Cannot("this machine has no music on it to play".to_string())),
+    0 => Err(Why::Cannot(
+      "this machine has no music on it to play".to_string(),
+    )),
     1.. => Ok(songs),
   }
 }
@@ -173,12 +175,7 @@ fn walked_shuffle(stage: &mut Device, songs: &[String]) -> CheckResult {
   Ok(())
 }
 
-fn one_shuffle(
-  stage: &mut Device,
-  far: u32,
-  when: &str,
-  press: ShuffleRequest,
-) -> CheckResult {
+fn one_shuffle(stage: &mut Device, far: u32, when: &str, press: ShuffleRequest) -> CheckResult {
   match press {
     ShuffleRequest::Press => {
       let Ok(_) = stage.user(&format!(

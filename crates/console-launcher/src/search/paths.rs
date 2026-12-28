@@ -1,7 +1,7 @@
 //! A filename index shared by launcher openings in the panel host.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_time::DurationArithmetic;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
@@ -276,6 +276,14 @@ impl Catalog {
       }
     }
 
+    self.apply_changed(effects, changed)
+  }
+
+  fn apply_changed(
+    &mut self,
+    effects: &mut Queue<IndexEffect>,
+    changed: Edited,
+  ) -> Result<(), Never> {
     match changed {
       Edited::Modified => self.changed(effects),
       Edited::Unchanged => Ok(()),
@@ -294,10 +302,7 @@ impl Catalog {
         );
       }
     };
-    let count = match u16::try_from(self.entries.len()) {
-      Ok(count) => count,
-      Err(_beyond_catalog_capacity) => u16::MAX,
-    };
+    let Ok(count) = self.edit_entries();
 
     Ok(
       match (
@@ -312,6 +317,13 @@ impl Catalog {
         }
       },
     )
+  }
+
+  fn edit_entries(&mut self) -> Result<u16, Never> {
+    Ok(match u16::try_from(self.entries.len()) {
+      Ok(count) => count,
+      Err(_beyond_catalog_capacity) => u16::MAX,
+    })
   }
 }
 
@@ -353,6 +365,10 @@ impl Observation {
   pub(super) fn matching(&self, word: &str) -> Result<PathMatches, SearchFault> {
     let cache = self.0.ok_or(SearchFault::IndexUnavailable)?;
 
+    Self::matching_with_cache(word, cache)
+  }
+
+  fn matching_with_cache(word: &str, cache: &Cache) -> Result<PathMatches, SearchFault> {
     match cache.index.send(Request::Match(word.to_owned())) {
       Ok(mut effects) => match effects.pop() {
         Some(IndexEffect::Matches(matches)) => Ok(matches),
@@ -420,7 +436,9 @@ fn files_places_outside_home(home: &Path) -> Result<BTreeSet<PathBuf>, Never> {
 
       root
     })
-    .reject(|root| !root.is_absolute() || home.starts_with(root) || root.starts_with(home))
+    .reject(|root| !root.is_absolute())
+    .reject(|root| home.starts_with(root))
+    .reject(|root| root.starts_with(home))
     .collect();
 
   Ok(roots)
@@ -575,13 +593,11 @@ impl Batch {
           continue;
         }
       };
-      let kind = metadata.is_dir().then_some(Kind::Folder).or_else(|| {
-        (metadata.is_file() || metadata.file_type().is_symlink()).then_some(Kind::File)
-      });
-      let Ok(entry) = match kind {
-        Some(Kind::Folder) => return Ok(Request::Rescan),
-        Some(Kind::File) => Hit::from_path(&path, Kind::File),
-        None => Ok(None),
+      let kind = metadata.file_type();
+      let Ok(entry) = match (kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+        (true, _, _) => return Ok(Request::Rescan),
+        (_, true, _) | (_, _, true) => Hit::from_path(&path, Kind::File),
+        (false, false, false) => Ok(None),
       };
 
       edits.push(Patch { path, entry });
@@ -744,16 +760,26 @@ fn paths(
         None => continue 'entries,
       };
 
-      match kind {
-        Kind::Folder => pending.push_back(path.clone()),
-        Kind::File => {}
-      }
+      let Ok(()) = paths_for_listing(&mut pending, &path, kind);
 
       let _previous = found.insert(path, hit);
     }
   }
 
   Ok(found)
+}
+
+fn paths_for_listing(
+  pending: &mut VecDeque<PathBuf>,
+  path: &PathBuf,
+  kind: Kind,
+) -> Result<(), Never> {
+  match kind {
+    Kind::Folder => pending.push_back(path.clone()),
+    Kind::File => {}
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]

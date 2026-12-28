@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{AboveBaseMarkClass, Presence, Requirements, SaraAmClass};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -652,19 +652,19 @@ fn do_pua_shaping(
   face: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
 ) -> Result<(), console_core_never::Never> {
-  let mut above_state = *match ABOVE_START_STATE.get(
-    match ::console_core_number_conversion::index::<u8>(u8::from(Consonant::Other)) {
-      Ok(converted_position) => converted_position,
-    },
-  ) {
+  let mut above_state = *match ABOVE_START_STATE.get({
+    let Ok(converted_position) =
+      ::console_core_number_conversion::index::<u8>(u8::from(Consonant::Other));
+    converted_position
+  }) {
     Some(element) => element,
     None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
   };
-  let mut below_state = *match BELOW_START_STATE.get(
-    match ::console_core_number_conversion::index::<u8>(u8::from(Consonant::Other)) {
-      Ok(converted_position) => converted_position,
-    },
-  ) {
+  let mut below_state = *match BELOW_START_STATE.get({
+    let Ok(converted_position) =
+      ::console_core_number_conversion::index::<u8>(u8::from(Consonant::Other));
+    converted_position
+  }) {
     Some(element) => element,
     None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
   };
@@ -688,19 +688,19 @@ fn do_pua_shaping(
           }
           .glyph_id,
         );
-        above_state = *match ABOVE_START_STATE.get(
-          match ::console_core_number_conversion::index::<u8>(u8::from(ct)) {
-            Ok(converted_position) => converted_position,
-          },
-        ) {
+        above_state = *match ABOVE_START_STATE.get({
+          let Ok(converted_position) =
+            ::console_core_number_conversion::index::<u8>(u8::from(ct));
+          converted_position
+        }) {
           Some(element) => element,
           None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
         };
-        below_state = *match BELOW_START_STATE.get(
-          match ::console_core_number_conversion::index::<u8>(u8::from(ct)) {
-            Ok(converted_position) => converted_position,
-          },
-        ) {
+        below_state = *match BELOW_START_STATE.get({
+          let Ok(converted_position) =
+            ::console_core_number_conversion::index::<u8>(u8::from(ct));
+          converted_position
+        }) {
           Some(element) => element,
           None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
         };
@@ -710,35 +710,33 @@ fn do_pua_shaping(
       Equality::Unequal => {}
     }
 
-    let above_edge = *match match ABOVE_STATE_MACHINE.get(
-      match ::console_core_number_conversion::index::<u8>(u8::from(above_state)) {
-        Ok(converted_position) => converted_position,
-      },
-    ) {
+    let above_edge = *match match ABOVE_STATE_MACHINE.get({
+      let Ok(converted_position) =
+        ::console_core_number_conversion::index::<u8>(u8::from(above_state));
+      converted_position
+    }) {
       Some(element) => element,
       None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
     }
-    .get(
-      match ::console_core_number_conversion::index::<u8>(u8::from(mt)) {
-        Ok(converted_position) => converted_position,
-      },
-    ) {
+    .get({
+      let Ok(converted_position) = ::console_core_number_conversion::index::<u8>(u8::from(mt));
+      converted_position
+    }) {
       Some(element) => element,
       None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
     };
-    let below_edge = *match match BELOW_STATE_MACHINE.get(
-      match ::console_core_number_conversion::index::<u8>(u8::from(below_state)) {
-        Ok(converted_position) => converted_position,
-      },
-    ) {
+    let below_edge = *match match BELOW_STATE_MACHINE.get({
+      let Ok(converted_position) =
+        ::console_core_number_conversion::index::<u8>(u8::from(below_state));
+      converted_position
+    }) {
       Some(element) => element,
       None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
     }
-    .get(
-      match ::console_core_number_conversion::index::<u8>(u8::from(mt)) {
-        Ok(converted_position) => converted_position,
-      },
-    ) {
+    .get({
+      let Ok(converted_position) = ::console_core_number_conversion::index::<u8>(u8::from(mt));
+      converted_position
+    }) {
       Some(element) => element,
       None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
     };
@@ -842,64 +840,86 @@ fn preprocess_text_checked(
       explicit_value
     });
 
-    {
-      let out_idx = buffer.out_len.wrapping_sub(1);
-      let Ok(buffer_out_info_mut) = buffer.out_info_mut();
-      let Ok(out_idx_index) = console_core_number_conversion::index(out_idx);
-      let glyph_2 = buffer_out_info_mut
-        .get(out_idx_index)
-        .ok_or(crate::BufferLimit::GlyphIndex)?;
-      let mut info = *glyph_2;
-      let Ok(()) = info.set_continuation(&mut buffer.scratch_flags);
-    }
-
-    let Ok(()) = buffer.replace_glyph({
-      let Ok(explicit_value) = sara_aa_from_sara_am(u);
-      explicit_value
-    });
-
-    let end = buffer.out_len;
-
-    let glyph_3 = ({
-      let Ok(explicit_value) = buffer.out_info_mut();
-      explicit_value
-    })
-    .get_mut({
-      let Ok(position) = console_core_number_conversion::index(end.wrapping_sub(2));
-      position
-    })
-    .ok_or(crate::BufferLimit::GlyphIndex)?;
-    let Ok(()) = glyph_3.set_general_category(GeneralCategory::NON_SPACING_MARK);
-
-    let start = nikhahit_position(buffer, end)?;
-
-    match crate::explicit_answers::LowerBound::from(start.wrapping_add(2) < end) {
-      crate::explicit_answers::LowerBound::Below => {
-        reposition_nikhahit(buffer, start..end)?;
-      }
-      crate::explicit_answers::LowerBound::NotBelow => {}
-    }
-
-    match start {
-      0 => {}
-      _ => {
-        let Ok(()) = buffer.merge_out_grapheme_clusters(start.wrapping_sub(1)..end);
-      }
-    }
+    prepare_replace_glyph(buffer, u)?;
   }
 
   let Ok(()) = buffer.sync();
 
-  match Requirements::from(
-    plan.script == Some(script::THAI)
-      && !matches!(
-        {
-          let Ok(explicit_value) = plan.ot_map.found_script(TableIndex::Substitution);
-          explicit_value
-        },
-        Presence::Present
-      ),
-  ) {
+  finish_script(plan, face, buffer)
+}
+
+fn prepare_replace_glyph(buffer: &mut hb_buffer_t, u: u32) -> Result<(), crate::BufferLimit> {
+  {
+    let out_idx = buffer.out_len.wrapping_sub(1);
+    let Ok(buffer_out_info_mut) = buffer.out_info_mut();
+    let Ok(out_idx_index) = console_core_number_conversion::index(out_idx);
+    let glyph_2 = buffer_out_info_mut
+      .get(out_idx_index)
+      .ok_or(crate::BufferLimit::GlyphIndex)?;
+    let mut info = *glyph_2;
+    let Ok(()) = info.set_continuation(&mut buffer.scratch_flags);
+  }
+
+  let Ok(()) = buffer.replace_glyph({
+    let Ok(explicit_value) = sara_aa_from_sara_am(u);
+    explicit_value
+  });
+
+  let end = buffer.out_len;
+
+  let start = prepare_idx_step(buffer, end)?;
+
+  match start {
+    0 => {}
+    _ => {
+      let Ok(()) = buffer.merge_out_grapheme_clusters(start.wrapping_sub(1)..end);
+    }
+  }
+
+  Ok(())
+}
+
+fn prepare_idx_step(buffer: &mut hb_buffer_t, end: u64) -> Result<u64, crate::BufferLimit> {
+  let glyph_3 = ({
+    let Ok(explicit_value) = buffer.out_info_mut();
+    explicit_value
+  })
+  .get_mut({
+    let Ok(position) = console_core_number_conversion::index(end.wrapping_sub(2));
+    position
+  })
+  .ok_or(crate::BufferLimit::GlyphIndex)?;
+  let Ok(()) = glyph_3.set_general_category(GeneralCategory::NON_SPACING_MARK);
+
+  let start = nikhahit_position(buffer, end)?;
+
+  match crate::explicit_answers::LowerBound::from(start.wrapping_add(2) < end) {
+    crate::explicit_answers::LowerBound::Below => {
+      reposition_nikhahit(buffer, start..end)?;
+    }
+    crate::explicit_answers::LowerBound::NotBelow => {}
+  }
+
+  Ok(start)
+}
+
+fn finish_script(
+  plan: &ShapePlan,
+  face: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+) -> Result<(), crate::BufferLimit> {
+  let script_requirements = match Requirements::from(plan.script == Some(script::THAI)) {
+    Requirements::Met => Requirements::from(!matches!(
+      {
+        let Ok(explicit_value) = plan.ot_map.found_script(TableIndex::Substitution);
+        explicit_value
+      },
+      Presence::Present
+    )),
+    Requirements::Unmet => Requirements::Unmet,
+  };
+
+  match script_requirements {
     Requirements::Met => {
       let Ok(()) = do_pua_shaping(face, buffer);
     }

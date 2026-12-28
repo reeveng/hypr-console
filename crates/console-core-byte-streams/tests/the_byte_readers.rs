@@ -73,23 +73,42 @@ fn note<Answer: Debug>(
 
 fn words<B: ReadBytes>(reader: &mut B, out: &mut String) -> Result<(), Failure> {
   note(out, "byte", reader.read_byte(), reader.pos())?;
+  words_for_note(reader, out)?;
+  note(out, "be u16", reader.read_be_u16(), reader.pos())?;
+  note(out, "be i16", reader.read_be_i16(), reader.pos())?;
+  words_for_reader(reader, out)?;
+  words_reader(reader, out)?;
+  words_note(reader, out)
+}
+
+fn words_for_note<B: ReadBytes>(reader: &mut B, out: &mut String) -> Result<(), Failure> {
   note(out, "u8", reader.read_u8(), reader.pos())?;
   note(out, "i8", reader.read_i8(), reader.pos())?;
   note(out, "double", reader.read_double_bytes(), reader.pos())?;
   note(out, "u16", reader.read_u16(), reader.pos())?;
   note(out, "i16", reader.read_i16(), reader.pos())?;
-  note(out, "be u16", reader.read_be_u16(), reader.pos())?;
-  note(out, "be i16", reader.read_be_i16(), reader.pos())?;
+  Ok(())
+}
+
+fn words_for_reader<B: ReadBytes>(reader: &mut B, out: &mut String) -> Result<(), Failure> {
   note(out, "triple", reader.read_triple_bytes(), reader.pos())?;
   note(out, "u24", reader.read_u24(), reader.pos())?;
   note(out, "i24", reader.read_i24(), reader.pos())?;
   note(out, "be u24", reader.read_be_u24(), reader.pos())?;
   note(out, "be i24", reader.read_be_i24(), reader.pos())?;
+  Ok(())
+}
+
+fn words_reader<B: ReadBytes>(reader: &mut B, out: &mut String) -> Result<(), Failure> {
   note(out, "quad", reader.read_quad_bytes(), reader.pos())?;
   note(out, "u32", reader.read_u32(), reader.pos())?;
   note(out, "i32", reader.read_i32(), reader.pos())?;
   note(out, "be u32", reader.read_be_u32(), reader.pos())?;
   note(out, "be i32", reader.read_be_i32(), reader.pos())?;
+  Ok(())
+}
+
+fn words_note<B: ReadBytes>(reader: &mut B, out: &mut String) -> Result<(), Failure> {
   note(out, "be u64", reader.read_be_u64(), reader.pos())?;
   note(
     out,
@@ -220,7 +239,7 @@ const EVERY_WIDTH: &str = concat!(
 
 #[test]
 fn every_reader_reads_every_width_in_both_orders_alike() -> Result<(), Failure> {
-  let bytes = noise(128)?;
+  let Ok(bytes) = noise(128);
   let Ok(mut by_slice) = slice(&bytes);
   let Ok(mut lent) = slice(&bytes);
   let Ok(mut by_seeking) = seekable(bytes.clone());
@@ -297,12 +316,17 @@ const SCOPE_END: &str = concat!(
 fn each_reader_says_where_its_bytes_ran_out() -> Result<(), Failure> {
   let bytes = noise(9)?;
   let longer = noise(20)?;
-  let Ok(mut by_slice) = slice(&bytes);
+  check_longer(&bytes, &longer)
+}
+
+#[cfg(test)]
+fn check_longer(bytes: &Vec<u8>, longer: &[u8]) -> Result<(), Failure> {
+  let Ok(mut by_slice) = slice(bytes);
   let Ok(mut by_seeking) = seekable(bytes.clone());
   let Ok(mut by_reading) = forward_only(bytes.clone());
-  let Ok(within) = slice(&longer);
+  let Ok(within) = slice(longer);
   let Ok(mut by_scope) = scoped(within, 9);
-  let Ok(watched) = slice(&bytes);
+  let Ok(watched) = slice(bytes);
   let Ok(mut by_monitor) = monitored(watched);
 
   let from_slice = the_end(&mut by_slice)?;
@@ -524,7 +548,7 @@ fn at<const WIDTH: usize>(bytes: &[u8], from: u32) -> Result<Option<[u8; WIDTH]>
 
 #[test]
 fn a_seekable_stream_goes_where_it_is_sent() -> Result<(), Failure> {
-  let bytes = noise(300_000)?;
+  let Ok(bytes) = noise(300_000);
   let Ok(mut stream) = seekable(bytes.clone());
   let started = stream.seek(SeekFrom::Start(100_000))?;
   let quad = stream.read_quad_bytes()?;
@@ -544,10 +568,19 @@ fn a_seekable_stream_goes_where_it_is_sent() -> Result<(), Failure> {
   assert_eq!(ahead, 100_955);
   assert_eq!(ahead_pos, 100_955);
   assert_eq!(Ok(Some(double)), at::<2>(&bytes, 100_955));
+  check_near_end(bytes, &mut stream, near_end)
+}
+
+#[cfg(test)]
+fn check_near_end(
+  bytes: Vec<u8>,
+  stream: &mut MediaSourceStream,
+  near_end: u64,
+) -> Result<(), Failure> {
   assert_eq!(near_end, 299_990);
 
   let mut rest = [0_u8; 16];
-  let count = ReadBytes::read_buf(&mut stream, &mut rest)?;
+  let count = ReadBytes::read_buf(stream, &mut rest)?;
 
   assert_eq!(
     Ok(rest.first_chunk::<10>().copied()),
@@ -555,7 +588,7 @@ fn a_seekable_stream_goes_where_it_is_sent() -> Result<(), Failure> {
   );
   assert_eq!(count, 10);
 
-  let ended = ReadBytes::read_buf(&mut stream, &mut rest).map_err(|fault| fault.kind());
+  let ended = ReadBytes::read_buf(stream, &mut rest).map_err(|fault| fault.kind());
   let rewound = stream.seek(SeekFrom::Start(0))?;
   let first = stream.read_byte()?;
   let skipped = stream.ignore_bytes(200_000).map_err(|fault| fault.kind());
@@ -694,7 +727,7 @@ fn a_stream_keeps_what_it_was_asked_to_keep_for_seeking_back() -> Result<(), Fai
 
 #[test]
 fn a_monitor_sees_every_byte_read_and_none_skipped() -> Result<(), Failure> {
-  let bytes = noise(64)?;
+  let Ok(bytes) = noise(64);
   let Ok(inner) = slice(&bytes);
   let Ok(mut watched) = monitored(inner);
   let mut block = [0_u8; 5];
@@ -884,7 +917,8 @@ fn a_slice_reader_scans_and_lends_what_it_holds() -> Result<(), Failure> {
 fn each_source_says_whether_it_can_seek_and_how_long_it_is() -> Result<(), Failure> {
   let bytes = noise(1000)?;
   let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
-  let file = console_operating_system_files::open_read_only(std::path::Path::new(manifest))?;
+  let file =
+    console_operating_system_files_local::open_read_only(std::path::Path::new(manifest))?;
   let Ok(measured) = fitted::<_, u64>(include_bytes!("../Cargo.toml").len());
   let Ok(sought) = seekable(bytes.clone());
   let Ok(read) = forward_only(bytes.clone());

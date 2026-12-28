@@ -3,7 +3,6 @@
 //! The login creates the shared runtime directory so panels can start before
 //! another service opens a session socket.
 
-use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -29,7 +28,9 @@ use console_operating_system::program_lifetime::{
 use console_program_lifetime::LocalChildren;
 use console_program_lifetime::{Cause, Exit, acquire_release};
 use console_session::switching_compositor;
-use console_waiting::clock::{LiveClock, SystemMonotonicClock};
+use console_waiting::clock::LiveClock;
+
+use native::startup::{Outcome, StartupFault, StartupServices, ready};
 
 pub(super) const TARGET: &str = "console-rust.target";
 const IDLE_SERVICE: &str = "console-idle.service";
@@ -38,8 +39,6 @@ const SESSION_TYPE: &str = "XDG_SESSION_TYPE";
 const CURRENT_DESKTOP: &str = "XDG_CURRENT_DESKTOP";
 const SESSION_DESKTOP: &str = "XDG_SESSION_DESKTOP";
 const RUNTIME: &str = "XDG_RUNTIME_DIR";
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
-const STARTUP_RETRY: Duration = Duration::from_millis(100);
 const IMPORT: &[&str] = &[
   session::DISPLAY,
   native::CONTROL_ENV,
@@ -180,9 +179,7 @@ fn open_arguments(arguments: &[OsString]) -> Result<Opened<'_>, Failure> {
   }
 }
 
-fn recovery_args(
-  rest: &[OsString],
-) -> Result<(Option<&Path>, &[OsString]), Failure> {
+fn recovery_args(rest: &[OsString]) -> Result<(Option<&Path>, &[OsString]), Failure> {
   match rest {
     [flag, program, remaining @ ..] => recovery_flag(flag, program, remaining, rest),
     [] | [_] => Ok((None, rest)),
@@ -407,11 +404,34 @@ fn after_descriptor(
   idle: IdleStartup,
   exit: BorrowedFd<'_>,
 ) -> Exit<(), Failure> {
-  match ready(runtime, child, stopped, exit) {
-    Ok(Startup::Ready) => publish(runtime, child, stopped, idle, exit),
-    Ok(Startup::Interrupted) => Exit::Success(()),
-    Err(fault) => Exit::Failure(Cause::Fail(fault)),
+  let Ok(clock) = LiveClock::started();
+  let mut services = StartupServices {
+    clock,
+    control: &runtime.control,
+    stopped,
+    exit,
+  };
+  let Ok(outcome) = ready().run(&mut services);
+
+  match outcome {
+    Outcome::Ready => publish(runtime, child, stopped, idle, exit),
+    Outcome::Interrupted => Exit::Success(()),
+    Outcome::ChildExited => early_exit(child),
+    Outcome::Failed(fault) => startup_failed(fault),
   }
+}
+
+#[must_use]
+fn startup_failed(fault: StartupFault) -> Exit<(), Failure> {
+  let reason = match fault {
+    StartupFault::TimedOut => {
+      Failure::from("the compositor did not become ready before the login timeout")
+    }
+    StartupFault::WaitFailed(error) => Failure::from(error),
+    StartupFault::ProbeFailed(error) => Failure::from(error),
+  };
+
+  Exit::Failure(Cause::Fail(reason))
 }
 
 fn publish(
@@ -474,187 +494,20 @@ fn record_control(runtime: &Runtime) -> Result<(), Failure> {
     Some(socket) => socket,
     None => return Ok(()),
   };
-  let at = socket.with_extension(switching_compositor::CONTROL_RECORD);
-  let control = runtime
-    .control
-    .to_str()
-    .ok_or("the compositor control path must be UTF-8")?;
-  LocalFiles::run(console_core_atomic_writes::whole(&at, control.as_bytes()))?;
-
-  Ok(())
+  let Ok(record) = native::ControlRecord::beside(&socket);
+  LocalFiles::run(record.publish(&runtime.control)).map_err(Failure::from)
 }
 
-enum Startup {
-  Ready,
-  Interrupted,
-}
-
-enum Probe {
-  Continue,
-  Done(Startup),
-  TimedOut,
-}
-
-fn ready(
-  runtime: &Runtime,
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-) -> Result<Startup, Failure> {
-  let Ok(started) = SystemMonotonicClock::observe();
-
-  for _attempt in 0..100 {
-    let probed = probe_once(runtime, child, stopped, exited, started);
-    let step = probed?;
-
-    match step {
-      Probe::Continue => {}
-      Probe::Done(startup) => return Ok(startup),
-      Probe::TimedOut => break,
-    }
-  }
-
-  Err(Failure::from(
-    "the compositor did not become ready before the login timeout",
-  ))
-}
-
-fn probe_once(
-  runtime: &Runtime,
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-  started: std::time::Instant,
-) -> Result<Probe, Failure> {
-  let before = LocalWakeups::run(latch::wait(stopped, Some(exited), Some(Duration::ZERO)))?;
-  let early = early_ready(before, child)?;
-
-  match early {
-    Probe::Continue => after_elapsed(runtime, child, stopped, exited, started),
-    Probe::Done(_) | Probe::TimedOut => Ok(early),
-  }
-}
-
-fn early_ready(before: Ready, child: &mut BoundToParent) -> Result<Probe, Failure> {
-  match before {
-    Ready::Stopped => Ok(Probe::Done(Startup::Interrupted)),
-    Ready::Readable => early_exit(child).map(Probe::Done),
-    Ready::Elapsed => Ok(Probe::Continue),
-  }
-}
-
-fn after_elapsed(
-  runtime: &Runtime,
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-  started: std::time::Instant,
-) -> Result<Probe, Failure> {
-  let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
-
-  match elapsed.cmp(&STARTUP_TIMEOUT) {
-    Ordering::Less => workspace_or_pause(runtime, child, stopped, exited, started),
-    Ordering::Equal | Ordering::Greater => Ok(Probe::TimedOut),
-  }
-}
-
-fn workspace_or_pause(
-  runtime: &Runtime,
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-  started: std::time::Instant,
-) -> Result<Probe, Failure> {
-  let response =
-    console_compositor::native::LocalDatagrams::run(native::workspace_state(&runtime.control));
-  let Ok(after_probe) = SystemMonotonicClock::elapsed_since(started);
-
-  match after_probe.cmp(&STARTUP_TIMEOUT) {
-    Ordering::Less => classify_response(response, child, stopped, exited, after_probe),
-    Ordering::Equal | Ordering::Greater => Ok(Probe::TimedOut),
-  }
-}
-
-fn classify_response<State>(
-  response: Result<State, native::Error>,
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-  after_probe: Duration,
-) -> Result<Probe, Failure> {
-  match response {
-    Ok(_state) => Ok(Probe::Done(Startup::Ready)),
-    Err(native::Error::Io(fault)) => retry_io(fault, child, stopped, exited, after_probe),
-    Err(fault) => Err(Failure::from(fault)),
-  }
-}
-
-fn retry_io(
-  fault: io::Error,
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-  after_probe: Duration,
-) -> Result<Probe, Failure> {
-  let Ok(recovery) = retryable_probe(fault.kind());
-
-  match recovery {
-    ProbeFailure::Starting => {
-      console_core_logging::trace!("waiting for the compositor control socket: {fault}");
-
-      pause_for(child, stopped, exited, after_probe)
-    }
-    ProbeFailure::Failed => Err(Failure::from(native::Error::Io(fault))),
-  }
-}
-
-fn pause_for(
-  child: &mut BoundToParent,
-  stopped: BorrowedFd<'_>,
-  exited: BorrowedFd<'_>,
-  after_probe: Duration,
-) -> Result<Probe, Failure> {
-  let pause = STARTUP_TIMEOUT
-    .within_limits_subtract(after_probe)
-    .min(STARTUP_RETRY);
-  let next = LocalWakeups::run(latch::wait(stopped, Some(exited), Some(pause)))?;
-
-  match next {
-    Ready::Stopped => Ok(Probe::Done(Startup::Interrupted)),
-    Ready::Readable => early_exit(child).map(Probe::Done),
-    Ready::Elapsed => Ok(Probe::Continue),
-  }
-}
-
-enum ProbeFailure {
-  Starting,
-  Failed,
-}
-
-fn retryable_probe(kind: io::ErrorKind) -> Result<ProbeFailure, Never> {
-  let starting = matches!(
-    kind,
-    io::ErrorKind::NotFound
-      | io::ErrorKind::ConnectionRefused
-      | io::ErrorKind::TimedOut
-      | io::ErrorKind::WouldBlock
-  );
-
-  Ok(match starting.then_some(ProbeFailure::Starting) {
-    Some(retryable) => retryable,
-    None => ProbeFailure::Failed,
-  })
-}
-
-fn early_exit(child: &mut BoundToParent) -> Result<Startup, Failure> {
-  let observed = LocalChildren::run(child.try_wait())?;
-
-  Err(match observed {
-    Some(status) => Failure::from(format!(
+fn early_exit(child: &mut BoundToParent) -> Exit<(), Failure> {
+  let fault = match LocalChildren::run(child.try_wait()) {
+    Ok(Some(status)) => Failure::from(format!(
       "the compositor exited before the desktop started ({status})"
     )),
-    None => Failure::from("the compositor exit descriptor became readable during startup"),
-  })
+    Ok(None) => Failure::from("the compositor exit descriptor became readable during startup"),
+    Err(fault) => Failure::from(fault),
+  };
+
+  Exit::Failure(Cause::Fail(fault))
 }
 
 fn until_exit(
@@ -675,9 +528,8 @@ fn until_exit(
 
 fn child_status(child: &mut BoundToParent) -> Result<(), Failure> {
   let observed = LocalChildren::run(child.try_wait())?;
-  let status = observed.ok_or(
-    "the compositor exit descriptor became readable while the compositor was running",
-  )?;
+  let status = observed
+    .ok_or("the compositor exit descriptor became readable while the compositor was running")?;
 
   match status.code() {
     Some(0) => Ok(()),
@@ -727,11 +579,7 @@ fn environment_lists(runtime: &Runtime) -> Result<(Vec<&str>, Vec<&str>), Never>
   Ok((clear, import))
 }
 
-fn apply_environment(
-  clear: &[&str],
-  import: &[&str],
-  runtime: &Runtime,
-) -> Result<(), Failure> {
+fn apply_environment(clear: &[&str], import: &[&str], runtime: &Runtime) -> Result<(), Failure> {
   let cleared = manager(clear, None)?;
   let cleared_ok = require_success(cleared, "clearing the old display environment");
 

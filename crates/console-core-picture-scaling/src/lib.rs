@@ -136,27 +136,33 @@ impl Scaling {
     let bottom = top.within_limits_add(self.region.size.height);
 
     for line in rgba.as_chunks::<4>().0.chunks_exact(width.max(1)) {
-      match Scanline::from(self.next >= top && self.next < bottom) {
+      match Scanline::from((top..bottom).contains(&self.next)) {
         Scanline::Visible => {
           let part = match line.get(left..) {
             Some(part) => part,
             None => &[],
           };
 
-          let Ok(start) = index(self.narrowed.len());
-          self.narrowed.extend(self.columns.iter().map(|_| [0; 4]));
-
-          match self.narrowed.get_mut(start..) {
-            Some(into) => {
-              let Ok(()) = horizontally(part, (&self.columns, into));
-            }
-            None => {}
-          }
+          let Ok(()) = self.received_for_visible(part);
         }
         Scanline::Clipped => {}
       }
 
       self.next = self.next.within_limits_add(1);
+    }
+
+    Ok(())
+  }
+
+  fn received_for_visible(&mut self, part: &[[u8; 4]]) -> Result<(), Never> {
+    let Ok(start) = index(self.narrowed.len());
+    self.narrowed.extend(self.columns.iter().map(|_| [0; 4]));
+
+    match self.narrowed.get_mut(start..) {
+      Some(into) => {
+        let Ok(()) = horizontally(part, (&self.columns, into));
+      }
+      None => {}
     }
 
     Ok(())
@@ -184,9 +190,7 @@ impl Scaling {
         .skip(first)
         .zip(&row.weights)
       {
-        for (sum, pixel) in sums.iter_mut().zip(line) {
-          let Ok(()) = added(sum, pixel, *weight);
-        }
+        let Ok(()) = Self::finished_for_weight(&mut sums, line, weight);
       }
 
       for sum in &sums {
@@ -197,6 +201,18 @@ impl Scaling {
     }
 
     Ok(made)
+  }
+
+  fn finished_for_weight(
+    sums: &mut Vec<[i32; 4]>,
+    line: &[[u8; 4]],
+    weight: &i32,
+  ) -> Result<(), Never> {
+    for (sum, pixel) in sums.iter_mut().zip(line) {
+      let Ok(()) = added(sum, pixel, *weight);
+    }
+
+    Ok(())
   }
 }
 
@@ -248,6 +264,14 @@ pub fn scaled_plane(plane: Plane<'_>, to: Size<u32>) -> Result<Vec<u8>, Never> {
     rows: &rows,
   };
 
+  scaled_plane_with_taps(plane, widest_3, taps)
+}
+
+fn scaled_plane_with_taps(
+  plane: Plane<'_>,
+  widest_3: u32,
+  taps: Both<'_>,
+) -> Result<Vec<u8>, Never> {
   match widest_3 {
     0..=4 => planed::<4>(plane, taps),
     5..=8 => planed::<8>(plane, taps),
@@ -303,15 +327,7 @@ fn planed<const WIDEST: usize>(plane: Plane<'_>, taps: Both<'_>) -> Result<Vec<u
   let mut made = Vec::new();
 
   for row in taps.rows {
-    let Ok(first) = index(row.first);
-
-    sums.fill(0);
-
-    for (line, weight) in lines.iter().skip(first).zip(&row.weights) {
-      for (sum, sample) in sums.iter_mut().zip(line.iter()) {
-        *sum = sum.wrapping_add(weight.wrapping_mul(i32::from(*sample)));
-      }
-    }
+    let Ok(()) = apply_vertical_weights(&lines, &mut sums, row);
 
     for (into, sum) in down.iter_mut().zip(&sums) {
       let Ok(sample) = descaled_one(*sum);
@@ -319,26 +335,50 @@ fn planed<const WIDEST: usize>(plane: Plane<'_>, taps: Both<'_>) -> Result<Vec<u
       *into = sample;
     }
 
-    for (first_2, weights) in &across {
-      let Ok(first_3) = index(*first_2);
-
-      let sum = match down.get(first_3..).and_then(<[u8]>::first_chunk::<WIDEST>) {
-        Some(window) => window
-          .iter()
-          .zip(weights)
-          .fold(0i32, |sum, (sample, weight)| {
-            sum.wrapping_add(weight.wrapping_mul(i32::from(*sample)))
-          }),
-        None => 0,
-      };
-
-      let Ok(sample) = descaled_one(sum);
-
-      made.push(sample);
-    }
+    let Ok(()) = apply_horizontal_weights(&across, &down, &mut made);
   }
 
   Ok(made)
+}
+
+fn apply_vertical_weights(lines: &[&[u8]], sums: &mut Vec<i32>, row: &Taps) -> Result<(), Never> {
+  let Ok(first) = index(row.first);
+
+  sums.fill(0);
+
+  for (line, weight) in lines.iter().skip(first).zip(&row.weights) {
+    for (sum, sample) in sums.iter_mut().zip(line.iter()) {
+      *sum = sum.wrapping_add(weight.wrapping_mul(i32::from(*sample)));
+    }
+  }
+
+  Ok(())
+}
+
+fn apply_horizontal_weights<const WIDEST: usize>(
+  across: &[(u32, [i32; WIDEST])],
+  down: &[u8],
+  made: &mut Vec<u8>,
+) -> Result<(), Never> {
+  for (first_2, weights) in across {
+    let Ok(first_3) = index(*first_2);
+
+    let sum = match down.get(first_3..).and_then(<[u8]>::first_chunk::<WIDEST>) {
+      Some(window) => window
+        .iter()
+        .zip(weights)
+        .fold(0i32, |sum, (sample, weight)| {
+          sum.wrapping_add(weight.wrapping_mul(i32::from(*sample)))
+        }),
+      None => 0,
+    };
+
+    let Ok(sample) = descaled_one(sum);
+
+    made.push(sample);
+  }
+
+  Ok(())
 }
 
 #[inline(always)]

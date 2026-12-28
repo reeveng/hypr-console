@@ -65,22 +65,6 @@ impl Wake {
     self.0 = arrivals;
     Ok(delivery)
   }
-
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "this instruction window atomically enables interrupts and halts"
-    )
-  )]
-  pub(super) fn park() -> Result<(), Never> {
-    // SAFETY: the caller holds IF clear and has armed the periodic deadline
-    // timer. The STI interrupt shadow covers HLT, so even an interrupt pending
-    // in the controller before this instruction wakes the CPU.
-    unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
-
-    Ok(())
-  }
 }
 
 #[cfg_attr(

@@ -5,9 +5,9 @@
 //! do not. The search box looks through the entire tree under the current
 //! folder. Each result shows where the file lives.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -344,7 +344,10 @@ fn reading(mut walked: Walked, read: ReadBatch) -> Result<Turn, Never> {
 fn absorb(walked: &mut Walked, directory: Directory) -> Result<(), Never> {
   let Ok(entries) = fitted::<_, u64>(directory.entries.len());
   walked.searched.entries = walked.searched.entries.within_limits_add(entries);
-  walked.searched.directory_work = walked.searched.directory_work.within_limits_add(directory.read);
+  walked.searched.directory_work = walked
+    .searched
+    .directory_work
+    .within_limits_add(directory.read);
   walked.searched.sort_work = walked.searched.sort_work.within_limits_add(directory.sort);
   let Ok(enough) = walked.enough();
 
@@ -447,8 +450,8 @@ fn held_limit(opened: u32, enough: Answers) -> Result<Limit, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;
 
   struct Sample<'a> {

@@ -5,14 +5,14 @@
 
 use core::cmp::Ordering;
 
+use crate::services::Grant;
 use console_core_computer_concepts::Equality;
-use console_core_state_machine::{Never, Service, RestorableMachine};
+use console_core_effect::portable::Effect;
 pub use console_core_state_machine::handoff::{
   Action, Handoff, Outcome, Plan, Reply, Source, State, Step,
 };
-use console_core_effect::portable::Effect;
-use crate::services::Grant;
 pub use console_core_state_machine::identity::{Device, Operation};
+use console_core_state_machine::{Never, RestorableMachine, Service};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct File {
@@ -106,7 +106,8 @@ impl Transfer {
     match (self.intent, current.protection) {
       (Intent::Move, Protection::Free) => {}
       (Intent::KeepTemporarily, _)
-      | (_, Protection::Pinned | Protection::InUse | Protection::Saving | Protection::Conflict) => {
+      | (_, Protection::Pinned | Protection::InUse | Protection::Saving | Protection::Conflict) =>
+      {
         return Err(Failure::Protected);
       }
     }
@@ -141,7 +142,8 @@ impl Local {
     match (self.placement, self.protection) {
       (Placement::Temporary, Protection::Free) => {}
       (Placement::Responsible, _)
-      | (_, Protection::Pinned | Protection::InUse | Protection::Saving | Protection::Conflict) => {
+      | (_, Protection::Pinned | Protection::InUse | Protection::Saving | Protection::Conflict) =>
+      {
         return Err(Failure::Protected);
       }
     }
@@ -153,7 +155,10 @@ impl Local {
 
     self.replica.covered_by(retained)?;
 
-    Ok(Reclaim { local: self.replica, retained })
+    Ok(Reclaim {
+      local: self.replica,
+      retained,
+    })
   }
 }
 

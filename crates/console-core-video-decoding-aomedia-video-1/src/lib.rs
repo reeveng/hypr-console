@@ -1,9 +1,6 @@
 #![cfg_attr(not(feature = "c-ffi"), forbid(unsafe_code))]
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use console_core_arithmetic::WithinLimits;
-#[cfg(feature = "unchecked")]
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(feature = "bitdepth_8")]
 use crate::include::common::bitdepth::BitDepth8;
 #[cfg(feature = "bitdepth_16")]
@@ -32,7 +29,7 @@ use crate::src::internal::Rav1dFrameContext;
 use crate::src::internal::Rav1dState;
 use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::Rav1dTaskContextTaskThread;
-use crate::src::internal::{DecoderFlush, FrameDecodeStatus, FrameSlotPhase};
+use crate::src::internal::{DecoderFlush, FrameSlotPhase};
 use crate::src::internal::{FrameVisibilityPolicy, GrainOutputPolicy, LayerOutputPolicy};
 use crate::src::internal::{TaskThreadData, WorkerHealth};
 use crate::src::iter::wrapping_iter;
@@ -45,7 +42,12 @@ use crate::src::picture::TemporalUnitChange;
 use crate::src::picture::rav1d_picture_alloc_copy;
 use crate::src::thread_task::rav1d_task_delayed_fg;
 use crate::src::thread_task::rav1d_worker_task;
-use crate::src::thread_task::{FRAME_ERROR, advance_completed_frame, wait_for_frame_slot};
+use crate::src::thread_task::{
+  DrainScan, FRAME_ERROR, advance_completed_frame, wait_for_frame_slot,
+};
+use console_core_arithmetic::WithinLimits;
+#[cfg(feature = "unchecked")]
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_parallel_execution::{Worker, Workers};
 use console_core_synchronization::nonpoison::{Mutex, wait_while};
 #[cfg(feature = "c-ffi")]
@@ -135,8 +137,8 @@ pub(crate) fn rav1d_get_frame_delay(
   s: &Rav1dSettings,
   workers: &impl Workers,
 ) -> Rav1dResult<u32> {
-  validate_input!((s.n_threads >= 0 && s.n_threads <= 256, EINVAL))?;
-  validate_input!((s.max_frame_delay >= 0 && s.max_frame_delay <= 256, EINVAL))?;
+  validate_input!(((0..=256).contains(&s.n_threads), EINVAL))?;
+  validate_input!(((0..=256).contains(&s.max_frame_delay), EINVAL))?;
   let Ok(NumThreads { n_tc: _, n_fc }) = get_num_threads(s, workers);
   Ok(n_fc)
 }
@@ -172,15 +174,18 @@ pub(crate) fn rav1d_open_with_flags(
 ) -> Rav1dResult<(Arc<Rav1dContext>, Vec<Worker>)> {
   let Ok(()) = init_internal();
 
-  validate_input!((s.n_threads >= 0 && s.n_threads <= 256, EINVAL))?;
-  validate_input!((s.max_frame_delay >= 0 && s.max_frame_delay <= 256, EINVAL))?;
+  validate_input!(((0..=256).contains(&s.n_threads), EINVAL))?;
+  validate_input!(((0..=256).contains(&s.max_frame_delay), EINVAL))?;
   validate_input!((s.operating_point <= 31, EINVAL))?;
 
   #[cfg(feature = "c-ffi")]
   {
     let Ok(kind) = s.allocator.allocation_kind();
     validate_input!((
-      kind == crate::src::picture::AllocationKind::Custom || s.allocator.cookie.is_none(),
+      matches!(
+        (kind, &s.allocator.cookie),
+        (crate::src::picture::AllocationKind::Custom, _) | (_, None)
+      ),
       EINVAL
     ))?;
   }
@@ -373,24 +378,21 @@ enum GrainPresence {
   Absent,
 }
 
-impl From<bool> for GrainPresence {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Present,
-      false => Self::Absent,
-    }
-  }
-}
-
 impl Rav1dFilmGrainData {
   #[must_use]
   fn grain(&self) -> Result<GrainPresence, console_core_never::Never> {
-    Ok(match (self.num_y_points, self.num_uv_points) {
-      (0, [0, 0]) => {
-        GrainPresence::from(self.clip_to_restricted_range && self.chroma_scaling_from_luma)
-      }
-      _ => GrainPresence::Present,
-    })
+    Ok(
+      match (
+        self.num_y_points,
+        self.num_uv_points,
+        self.clip_to_restricted_range,
+        self.chroma_scaling_from_luma,
+      ) {
+        (0, [0, 0], true, true) => GrainPresence::Present,
+        (0, [0, 0], ..) => GrainPresence::Absent,
+        _ => GrainPresence::Present,
+      },
+    )
   }
 }
 
@@ -409,23 +411,16 @@ enum OutputLayer {
   CachedSpatial,
 }
 
-impl From<bool> for OutputLayer {
-  fn from(use_spatial_cache: bool) -> Self {
-    match use_spatial_cache {
-      true => Self::CachedSpatial,
-      false => Self::Current,
-    }
-  }
-}
-
 #[must_use]
 fn output_layer(
   c: &Rav1dContext,
   state: &Rav1dState,
 ) -> Result<OutputLayer, console_core_never::Never> {
-  Ok(OutputLayer::from(
-    c.layer_output == LayerOutputPolicy::HighestSpatial && state.max_spatial_id != 0,
-  ))
+  Ok(match (c.layer_output, state.max_spatial_id) {
+    (_, 0) => OutputLayer::Current,
+    (LayerOutputPolicy::HighestSpatial, _) => OutputLayer::CachedSpatial,
+    _ => OutputLayer::Current,
+  })
 }
 
 fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture) -> Rav1dResult {
@@ -435,10 +430,7 @@ fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture
     OutputLayer::CachedSpatial => &mut state.cache,
   };
 
-  let grain = match c.grain_output {
-    GrainOutputPolicy::Synthesized => picture.p.grain(),
-    GrainOutputPolicy::Original => Ok(GrainPresence::Absent),
-  };
+  let grain = output_image_grain(c, picture);
   let result = match grain {
     Ok(GrainPresence::Present) => rav1d_apply_grain(c, out, &picture.p),
     Ok(GrainPresence::Absent) => {
@@ -450,6 +442,24 @@ fn output_image(c: &Rav1dContext, state: &mut Rav1dState, out: &mut Rav1dPicture
 
   let _ = mem::take(picture);
 
+  output_image_with_layer(state, layer, result)
+}
+
+fn output_image_grain(
+  c: &Rav1dContext,
+  picture: &mut crate::src::picture::Rav1dThreadPicture,
+) -> Result<GrainPresence, crate::src::error::Rav1dError> {
+  match c.grain_output {
+    GrainOutputPolicy::Synthesized => picture.p.grain(),
+    GrainOutputPolicy::Original => Ok(GrainPresence::Absent),
+  }
+}
+
+fn output_image_with_layer(
+  state: &mut Rav1dState,
+  layer: OutputLayer,
+  result: Result<(), crate::src::error::Rav1dError>,
+) -> Rav1dResult {
   match (layer, &state.out.p.data) {
     (OutputLayer::CachedSpatial, Some(_)) => state.cache = mem::take(&mut state.out),
     _ => {}
@@ -514,20 +524,6 @@ fn picture_output(
   })
 }
 
-enum DrainScan {
-  NoFrames,
-  FramesFound,
-}
-
-impl From<bool> for DrainScan {
-  fn from(found: bool) -> Self {
-    match found {
-      true => Self::FramesFound,
-      false => Self::NoFrames,
-    }
-  }
-}
-
 fn drain_picture(
   decoder: &Rav1dContext,
   state: &mut Rav1dState,
@@ -549,11 +545,7 @@ fn drain_picture(
       .get_mut(index)
       .ok_or(EINVAL)?;
     let mut result = frame.task_thread.retval.try_lock().ok_or(EAGAIN)?;
-    let pending = DrainScan::from(
-      delayed.p.data.is_some()
-        || frame.task_thread.decode_health.load(Ordering::SeqCst)
-          != Ok(FrameDecodeStatus::Healthy),
-    );
+    let Ok(pending) = crate::src::thread_task::delayed_output_state(frame, delayed);
 
     match (pending, &drained) {
       (DrainScan::FramesFound, _) => {
@@ -616,6 +608,14 @@ fn drain_picture(
     }
   }
 
+  drain_picture_picture_output(decoder, state, output)
+}
+
+fn drain_picture_picture_output(
+  decoder: &Rav1dContext,
+  state: &mut Rav1dState,
+  output: &mut Rav1dPicture,
+) -> Rav1dResult {
   let pending = picture_output(decoder, state, OutputPhase::Draining)?;
 
   match pending {
@@ -679,12 +679,18 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
       PictureOutput::Pending => {}
     }
 
-    let consumed = parsed?;
+    gen_picture_for_obu(parsed)?;
+  }
 
-    match consumed {
-      0 => return Err(EINVAL),
-      1.. => {}
-    }
+  Ok(())
+}
+
+fn gen_picture_for_obu(parsed: Result<u64, crate::src::error::Rav1dError>) -> Rav1dResult {
+  let consumed = parsed?;
+
+  match consumed {
+    0 => return Err(EINVAL),
+    1.. => {}
   }
 
   Ok(())
@@ -693,6 +699,23 @@ fn gen_picture(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResult {
 pub(crate) fn rav1d_send_data(c: &Rav1dContext, in_0: &mut Rav1dData) -> Rav1dResult {
   let mut state = c.state.try_lock().ok_or(EAGAIN)?;
 
+  let res = rav1d_send_data_res(c, in_0, &mut state)?;
+
+  match res {
+    ::core::result::Result::Ok(_) => {
+      let _ = mem::take(in_0);
+    }
+    Err(fault) => return Err(fault),
+  }
+
+  res
+}
+
+fn rav1d_send_data_res(
+  c: &Rav1dContext,
+  in_0: &mut Rav1dData,
+  state: &mut std::sync::MutexGuard<'_, Rav1dState>,
+) -> Rav1dResult<Result<(), crate::src::error::Rav1dError>> {
   match &in_0.data {
     Some(data) => {
       validate_input!((!data.is_empty(), EINVAL))?;
@@ -709,16 +732,7 @@ pub(crate) fn rav1d_send_data(c: &Rav1dContext, in_0: &mut Rav1dData) -> Rav1dRe
     .ok_or_else(|| EAGAIN)?;
 
   state.in_0 = in_0.clone();
-  let res = gen_picture(c, &mut state);
-
-  match res {
-    ::core::result::Result::Ok(_) => {
-      let _ = mem::take(in_0);
-    }
-    Err(fault) => return Err(fault),
-  }
-
-  res
+  Ok(gen_picture(c, state))
 }
 
 pub(crate) fn rav1d_get_picture(c: &Rav1dContext, out: &mut Rav1dPicture) -> Rav1dResult {
@@ -792,10 +806,7 @@ pub(crate) fn rav1d_apply_grain(
     2.. => {
       let result = rav1d_task_delayed_fg(c, out, in_0);
 
-      match c.task_thread.worker_health.load(Ordering::SeqCst) {
-        WorkerHealth::Panicked => Err(EGeneric),
-        WorkerHealth::Running => result,
-      }
+      rav1d_apply_grain_load(c, result)
     }
     _single_worker => match bit_depth {
       #[cfg(feature = "bitdepth_8")]
@@ -815,6 +826,16 @@ pub(crate) fn rav1d_apply_grain(
   }
 
   Ok(())
+}
+
+fn rav1d_apply_grain_load(
+  c: &Rav1dContext,
+  result: Result<(), crate::src::error::Rav1dError>,
+) -> Result<(), crate::src::error::Rav1dError> {
+  match c.task_thread.worker_health.load(Ordering::SeqCst) {
+    WorkerHealth::Panicked => Err(EGeneric),
+    WorkerHealth::Running => result,
+  }
 }
 
 pub(crate) fn rav1d_flush(

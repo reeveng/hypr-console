@@ -105,17 +105,9 @@ impl Triangle<f64> {
 
   pub fn side_center(&self, side: Side) -> Result<Point<f64>, Never> {
     let Ok(bounds) = self.bounds();
-    let (edge, vertices) = match side {
-      Side::Top => (bounds.y0, self.vertices),
-      Side::Bottom => (bounds.y1, self.vertices),
-      Side::Left => (
-        bounds.x0,
-        self.vertices.map(|Point { x, y }| Point { x: y, y: x }),
-      ),
-      Side::Right => (
-        bounds.x1,
-        self.vertices.map(|Point { x, y }| Point { x: y, y: x }),
-      ),
+    let (edge, vertices) = {
+      let Ok(selected_side) = self.side_center_bounds(side, bounds);
+      selected_side
     };
     let span = vertices
       .into_iter()
@@ -130,6 +122,25 @@ impl Triangle<f64> {
     Ok(match side {
       Side::Top | Side::Bottom => Point { x: center, y: edge },
       Side::Left | Side::Right => Point { x: edge, y: center },
+    })
+  }
+
+  fn side_center_bounds(
+    &self,
+    side: Side,
+    bounds: Bounds<f64>,
+  ) -> Result<(f64, [Point<f64>; 3]), Never> {
+    Ok(match side {
+      Side::Top => (bounds.y0, self.vertices),
+      Side::Bottom => (bounds.y1, self.vertices),
+      Side::Left => (
+        bounds.x0,
+        self.vertices.map(|Point { x, y }| Point { x: y, y: x }),
+      ),
+      Side::Right => (
+        bounds.x1,
+        self.vertices.map(|Point { x, y }| Point { x: y, y: x }),
+      ),
     })
   }
 

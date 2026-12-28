@@ -148,7 +148,7 @@ pub enum FrameNameValidity {
 pub fn check_frame_name(bytes: &[u8]) -> Result<FrameNameValidity, Never> {
   let characters = bytes
     .iter()
-    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit());
+    .all(|byte| matches!(byte, b'A'..=b'Z' | b'0'..=b'9'));
 
   Ok(match (bytes.len(), characters) {
     (3 | 4, true) => FrameNameValidity::Valid,

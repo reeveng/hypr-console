@@ -178,9 +178,10 @@ mod tests {
       let Ok(value) = given(&arguments, &format!("--{option}"));
 
       assert!(
-        value.is_some_and(
-          |given| given.len() == 6 && given.chars().all(|one| one.is_ascii_hexdigit())
-        ),
+        value.is_some_and(|given| given
+          .as_bytes()
+          .as_array::<6>()
+          .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))),
         "--{option} is given {value:?}"
       );
     }

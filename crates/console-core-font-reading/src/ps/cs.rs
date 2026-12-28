@@ -1,6 +1,8 @@
 //! Parsing and evaluation of charstrings.
+//!
+//! [`CommandSink::curve_to_fixed`] carries the two control points and endpoint
+//! in fixed-point coordinates. Its default uses [`CommandSink::curve_to`].
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{
   Cursor, FontData, FontRead, Presence,
   model::pen::OutlinePen,
@@ -19,6 +21,7 @@ use crate::{
   tables::cff::Cff,
   types::{Fixed, Point},
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 
 pub const NESTING_DEPTH_LIMIT: u32 = 10;
@@ -62,18 +65,15 @@ impl<'a> CharstringContext for (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Inde
     let cff = Cff::read(value_1)?;
     let cff_charset = cff.charset(0)?;
     let charset = cff_charset
-      .or_else(
-        || match Charset::new(FontData::default(), 0, self.1.count()) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        },
-      )
+      .or_else(|| {
+        Charset::new(FontData::default(), 0, self.1.count())
+          .map_or_else(|_unreadable_font_data| None, Some)
+      })
       .ok_or(Error::MissingCharset)?;
     let seac_to_gid = |code: i32| {
-      let code_2: u8 = match code.try_into() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-      }?;
+      let code_2: u8 = code
+        .try_into()
+        .map_or_else(|_outside_integer_range| None, Some)?;
       let Ok(value_22) = console_core_number_conversion::index({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(code_2);
         migrated_value
@@ -83,10 +83,9 @@ impl<'a> CharstringContext for (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Inde
         ::core::option::Option::<&_>::copied(super::encoding::STANDARD_ENCODING.get(value_22))?;
       let Ok(sid_2) = console_core_number_conversion::wrapped::<_, u16>(sid);
 
-      match charset.glyph_id(Sid::new(sid_2)) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }
+      charset
+        .glyph_id(Sid::new(sid_2))
+        .map_or_else(|_unreadable_font_data| None, Some)
     };
     let accent_gid = seac_to_gid(accent_code).ok_or(Error::InvalidSeacCode(accent_code))?;
     let base_gid = seac_to_gid(base_code).ok_or(Error::InvalidSeacCode(base_code))?;
@@ -130,6 +129,16 @@ pub trait CommandSink {
   fn line_to(&mut self, x: Fixed, y: Fixed);
 
   fn curve_to(&mut self, cx0: Fixed, cy0: Fixed, cx1: Fixed, cy1: Fixed, x: Fixed, y: Fixed);
+
+  fn curve_to_fixed(
+    &mut self,
+    first: Point<Fixed>,
+    second: Point<Fixed>,
+    end: Point<Fixed>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    self.curve_to(first.x, first.y, second.x, second.y, end.x, end.y);
+    Ok(())
+  }
 
   fn close(&mut self);
 
@@ -323,6 +332,10 @@ where
       (CharstringKind::Type1, _) | (_, CharstringEnd::EndChar) => {}
     }
 
+    self.evaluate_contour_start()
+  }
+
+  fn evaluate_contour_start(&mut self) -> Result<(), Error> {
     match self.contour_start {
       ContourStart::EmittedMove => {
         self.sink.close();
@@ -373,15 +386,7 @@ where
           OperatorFlow::Continue
         }
         255 => {
-          let signed_operand = cursor.read::<i32>()?;
-
-          match self.kind {
-            CharstringKind::Type1 => self.stack.push(signed_operand)?,
-            CharstringKind::Type2 => {
-              let Ok(fixed_operand) = Fixed::from_bits(signed_operand);
-              self.stack.push(fixed_operand)?;
-            }
-          };
+          self.evaluate_opcode(&mut cursor)?;
 
           OperatorFlow::Continue
         }
@@ -402,6 +407,20 @@ where
     }
 
     Ok(CharstringEnd::NoEndChar)
+  }
+
+  fn evaluate_opcode(&mut self, cursor: &mut Cursor<'_>) -> Result<(), Error> {
+    let signed_operand = cursor.read::<i32>()?;
+
+    match self.kind {
+      CharstringKind::Type1 => self.stack.push(signed_operand)?,
+      CharstringKind::Type2 => {
+        let Ok(fixed_operand) = Fixed::from_bits(signed_operand);
+        self.stack.push(fixed_operand)?;
+      }
+    };
+
+    Ok(())
   }
 
   #[cfg_attr(
@@ -501,8 +520,9 @@ where
 
         for pair_index in (first_operand..self.stack.len()).step_by(2) {
           let args = self.stack.fixed_array::<2>(pair_index)?;
-          u += *match &args {
-            [element, ..] => element,
+          u += *{
+            let [element, ..] = &args;
+            element
           };
           let [_, w, ..] = args;
           let Ok(edge) = u.wrapping_add(w);
@@ -529,8 +549,9 @@ where
 
         for pair_index in (first_operand..self.stack.len()).step_by(2) {
           let args = self.stack.fixed_array::<2>(pair_index)?;
-          u += *match &args {
-            [element, ..] => element,
+          u += *{
+            let [element, ..] = &args;
+            element
           };
           let [_, w, ..] = args;
           let v = u + w;
@@ -936,9 +957,7 @@ where
     let final_y = self.stack.pop_fixed()?;
     let final_x = self.stack.pop_fixed()?;
 
-    let _ = self.stack.pop_fixed()?;
-    let p3y = self.stack.pop_fixed()?;
-    let p3x = self.stack.pop_fixed()?;
+    let (p3y, p3x) = self.handle_p3y()?;
     let bcp4y = self.stack.pop_fixed()?;
     let bcp4x = self.stack.pop_fixed()?;
     let bcp3y = self.stack.pop_fixed()?;
@@ -946,24 +965,73 @@ where
     let p2y = self.stack.pop_fixed()?;
     let p2x = self.stack.pop_fixed()?;
     let bcp2y = self.stack.pop_fixed()?;
+    let bcp2x = self.handle_bcp2x()?;
+    self.handle_emit_curves(p2y, p2x, bcp2y, bcp2x)?;
+    let Ok(()) = self.reset_stack();
+    self.handle_stack(bcp4y, bcp4x, bcp3y, bcp3x)?;
+    self.handle_p3x(final_y, final_x, p3y, p3x)
+  }
+
+  fn handle_bcp2x(&mut self) -> Result<Fixed, Error> {
     let bcp2x = self.stack.pop_fixed()?;
     let bcp1y = self.stack.pop_fixed()?;
+    let rpy = self.handle_rpy()?;
+    self.stack.push(bcp1y + rpy)?;
+    Ok(bcp2x)
+  }
+
+  fn handle_p3y(&mut self) -> Result<(Fixed, Fixed), Error> {
+    let _ = self.stack.pop_fixed()?;
+    let p3y = self.stack.pop_fixed()?;
+    let p3x = self.stack.pop_fixed()?;
+    Ok((p3y, p3x))
+  }
+
+  fn handle_rpy(&mut self) -> Result<Fixed, Error> {
     let bcp1x = self.stack.pop_fixed()?;
     let rpy = self.stack.pop_fixed()?;
     let rpx = self.stack.pop_fixed()?;
     let Ok(()) = self.reset_stack();
     self.stack.push(bcp1x + rpx)?;
-    self.stack.push(bcp1y + rpy)?;
+    Ok(rpy)
+  }
+
+  fn handle_emit_curves(
+    &mut self,
+    p2y: Fixed,
+    p2x: Fixed,
+    bcp2y: Fixed,
+    bcp2x: Fixed,
+  ) -> Result<(), Error> {
     self.stack.push(bcp2x)?;
     self.stack.push(bcp2y)?;
     self.stack.push(p2x)?;
     self.stack.push(p2y)?;
     self.emit_curves([PointMode::DxDy; 3])?;
-    let Ok(()) = self.reset_stack();
+    Ok(())
+  }
+
+  fn handle_stack(
+    &mut self,
+    bcp4y: Fixed,
+    bcp4x: Fixed,
+    bcp3y: Fixed,
+    bcp3x: Fixed,
+  ) -> Result<(), Error> {
     self.stack.push(bcp3x)?;
     self.stack.push(bcp3y)?;
     self.stack.push(bcp4x)?;
     self.stack.push(bcp4y)?;
+    Ok(())
+  }
+
+  fn handle_p3x(
+    &mut self,
+    final_y: Fixed,
+    final_x: Fixed,
+    p3y: Fixed,
+    p3x: Fixed,
+  ) -> Result<(), Error> {
     self.stack.push(p3x)?;
     self.stack.push(p3y)?;
     self.emit_curves([PointMode::DxDy; 3])?;
@@ -1054,10 +1122,7 @@ where
     let operand_count = self.stack.len();
     let complete_count = operand_count & !2;
     self.stack_ix = operand_count.wrapping_sub(complete_count);
-    let control = match axis {
-      CurveAxis::Horizontal => PointMode::DxY,
-      CurveAxis::Vertical => PointMode::XDy,
-    };
+    let Ok(control) = Self::draw_control(axis);
 
     for _ in (self.stack_ix..complete_count).step_by(4) {
       match self.stack_ix.cmp(&complete_count) {
@@ -1065,24 +1130,37 @@ where
         core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => break,
       }
 
-      match (complete_count.wrapping_sub(self.stack_ix) & 1).cmp(&0) {
-        core::cmp::Ordering::Greater => {
-          let perpendicular_delta = self.stack.get_fixed(self.stack_ix)?;
-
-          match axis {
-            CurveAxis::Horizontal => self.y += perpendicular_delta,
-            CurveAxis::Vertical => self.x += perpendicular_delta,
-          }
-
-          self.stack_ix = self.stack_ix.wrapping_add(1);
-        }
-        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
-      }
+      self.draw_wrapping_sub(axis, complete_count)?;
 
       self.emit_curves([control, PointMode::DxDy, control])?;
     }
 
     let Ok(()) = self.reset_stack();
+    Ok(())
+  }
+
+  fn draw_control(axis: CurveAxis) -> Result<PointMode, console_core_never::Never> {
+    Ok(match axis {
+      CurveAxis::Horizontal => PointMode::DxY,
+      CurveAxis::Vertical => PointMode::XDy,
+    })
+  }
+
+  fn draw_wrapping_sub(&mut self, axis: CurveAxis, complete_count: u64) -> Result<(), Error> {
+    match (complete_count.wrapping_sub(self.stack_ix) & 1).cmp(&0) {
+      core::cmp::Ordering::Greater => {
+        let perpendicular_delta = self.stack.get_fixed(self.stack_ix)?;
+
+        match axis {
+          CurveAxis::Horizontal => self.y += perpendicular_delta,
+          CurveAxis::Vertical => self.x += perpendicular_delta,
+        }
+
+        self.stack_ix = self.stack_ix.wrapping_add(1);
+      }
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
+    }
+
     Ok(())
   }
 
@@ -1104,6 +1182,23 @@ where
   }
 
   fn move_single_axis(&mut self, operator: Operator) -> Result<(), Error> {
+    self.move_single_axis_width()?;
+
+    let Ok(()) = self.record_width_command();
+
+    match self.flex_state {
+      FlexState::GatheringPoints => {
+        self.move_single_axis_for_gathering_points(operator)?;
+      }
+      FlexState::Inactive => {
+        self.move_single_axis_for_inactive(operator)?;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn move_single_axis_width(&mut self) -> Result<(), Error> {
     let Ok(width) = self
       .width_state
       .operand(Presence::from(self.stack.len() > 1));
@@ -1115,35 +1210,35 @@ where
       WidthOperand::Skip => {}
     }
 
-    let Ok(()) = self.record_width_command();
+    Ok(())
+  }
 
-    match self.flex_state {
-      FlexState::GatheringPoints => {
-        self.stack.push(0)?;
+  fn move_single_axis_for_gathering_points(&mut self, operator: Operator) -> Result<(), Error> {
+    self.stack.push(0)?;
 
-        match Equality::from(operator == Operator::VMoveTo) {
-          Equality::Equal => {
-            self.stack.exch()?;
-          }
-          Equality::Unequal => {}
-        }
+    match Equality::from(operator == Operator::VMoveTo) {
+      Equality::Equal => {
+        self.stack.exch()?;
       }
-      FlexState::Inactive => {
-        let delta = self.stack.pop_fixed()?;
+      Equality::Unequal => {}
+    }
 
-        match Equality::from(operator == Operator::HMoveTo) {
-          Equality::Equal => {
-            self.x += delta;
-          }
-          Equality::Unequal => {
-            self.y += delta;
-          }
-        }
+    Ok(())
+  }
 
-        let Ok(()) = self.begin_contour();
+  fn move_single_axis_for_inactive(&mut self, operator: Operator) -> Result<(), Error> {
+    let delta = self.stack.pop_fixed()?;
+
+    match Equality::from(operator == Operator::HMoveTo) {
+      Equality::Equal => {
+        self.x += delta;
+      }
+      Equality::Unequal => {
+        self.y += delta;
       }
     }
 
+    let Ok(()) = self.begin_contour();
     Ok(())
   }
 
@@ -1188,9 +1283,14 @@ where
           CurveControls::Both([first, second])
         }
         CurveControls::Both([first, second]) => {
-          self
-            .sink
-            .curve_to(first.x, first.y, second.x, second.y, self.x, self.y);
+          let Ok(()) = self.sink.curve_to_fixed(
+            first,
+            second,
+            Point {
+              x: self.x,
+              y: self.y,
+            },
+          );
           CurveControls::Empty
         }
       };
@@ -1223,19 +1323,7 @@ where
         1
       }
       DLargerCoordDist => {
-        let Ok(x_distance) = (self.x - initial.x).abs();
-        let Ok(y_distance) = (self.y - initial.y).abs();
-
-        match x_distance.cmp(&y_distance) {
-          core::cmp::Ordering::Greater => {
-            self.x += delta;
-            self.y = initial.y;
-          }
-          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
-            self.y += delta;
-            self.x = initial.x;
-          }
-        }
+        let Ok(()) = self.apply_dlarger_coord_dist(initial, delta);
 
         1
       }
@@ -1248,6 +1336,28 @@ where
     };
 
     self.stack_ix = self.stack_ix.wrapping_add(operands);
+    Ok(())
+  }
+
+  fn apply_dlarger_coord_dist(
+    &mut self,
+    initial: Point<Fixed>,
+    delta: Fixed,
+  ) -> Result<(), console_core_never::Never> {
+    let Ok(x_distance) = (self.x - initial.x).abs();
+    let Ok(y_distance) = (self.y - initial.y).abs();
+
+    match x_distance.cmp(&y_distance) {
+      core::cmp::Ordering::Greater => {
+        self.x += delta;
+        self.y = initial.y;
+      }
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+        self.y += delta;
+        self.x = initial.x;
+      }
+    }
+
     Ok(())
   }
 
@@ -1551,11 +1661,22 @@ impl<S: CommandSink> CommandSink for TransformSink<'_, S> {
     self.inner.line_to(x_2, y_2);
   }
 
-  fn curve_to(&mut self, cx1: Fixed, cy1: Fixed, cx2: Fixed, cy2: Fixed, x: Fixed, y: Fixed) {
+  crate::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+  fn curve_to_fixed(
+    &mut self,
+    Point { x: cx1, y: cy1 }: Point<Fixed>,
+    Point { x: cx2, y: cy2 }: Point<Fixed>,
+    Point { x, y }: Point<Fixed>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok((cx1_2, cy1_2)) = self.transform(cx1, cy1);
     let Ok((cx2_2, cy2_2)) = self.transform(cx2, cy2);
     let Ok((x_2, y_2)) = self.transform(x, y);
-    self.inner.curve_to(cx1_2, cy1_2, cx2_2, cy2_2, x_2, y_2);
+    self.inner.curve_to_fixed(
+      Point { x: cx1_2, y: cy1_2 },
+      Point { x: cx2_2, y: cy2_2 },
+      Point { x: x_2, y: y_2 },
+    )
   }
 
   fn close(&mut self) {
@@ -1636,10 +1757,7 @@ where
         FlushReason::Closing => {}
       },
       PendingElement::Line([x, y]) => {
-        let start = match self.contour {
-          FilteredContour::Absent => None,
-          FilteredContour::Open(start) | FilteredContour::Closed(start) => Some(start),
-        };
+        let Ok(start) = self.flush_pending_for_line();
 
         match (reason, start == Some([x, y])) {
           (FlushReason::Closing, true) => {}
@@ -1647,11 +1765,22 @@ where
         }
       }
       PendingElement::Curve([cx0, cy0, cx1, cy1, x, y]) => {
-        self.inner.curve_to(cx0, cy0, cx1, cy1, x, y);
+        let Ok(()) = self.inner.curve_to_fixed(
+          Point { x: cx0, y: cy0 },
+          Point { x: cx1, y: cy1 },
+          Point { x, y },
+        );
       }
     }
 
     Ok(())
+  }
+
+  fn flush_pending_for_line(&mut self) -> Result<Option<[Fixed; 2]>, console_core_never::Never> {
+    Ok(match self.contour {
+      FilteredContour::Absent => None,
+      FilteredContour::Open(start) | FilteredContour::Closed(start) => Some(start),
+    })
   }
 }
 
@@ -1700,9 +1829,17 @@ where
     self.pending_element = Some(PendingElement::Line([x, y]));
   }
 
-  fn curve_to(&mut self, cx1: Fixed, cy1: Fixed, cx2: Fixed, cy2: Fixed, x: Fixed, y: Fixed) {
+  crate::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+  fn curve_to_fixed(
+    &mut self,
+    Point { x: cx1, y: cy1 }: Point<Fixed>,
+    Point { x: cx2, y: cy2 }: Point<Fixed>,
+    Point { x, y }: Point<Fixed>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(()) = self.flush_pending(FlushReason::Drawing);
     self.pending_element = Some(PendingElement::Curve([cx1, cy1, cx2, cy2, x, y]));
+    Ok(())
   }
 
   fn close(&mut self) {
@@ -1738,15 +1875,32 @@ impl<P: OutlinePen> CommandSink for P {
     self.line_to(value_27, value_28);
   }
 
-  fn curve_to(&mut self, cx0: Fixed, cy0: Fixed, cx1: Fixed, cy1: Fixed, x: Fixed, y: Fixed) {
-    let Ok(value_29) = cx0.to_f32();
-    let Ok(value_30) = cy0.to_f32();
-    let Ok(value_31) = cx1.to_f32();
-    let Ok(value_32) = cy1.to_f32();
-    let Ok(value_33) = x.to_f32();
-    let Ok(value_34) = y.to_f32();
+  crate::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
 
-    self.curve_to(value_29, value_30, value_31, value_32, value_33, value_34);
+  fn curve_to_fixed(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<Fixed>,
+    Point { x: cx1, y: cy1 }: Point<Fixed>,
+    Point { x, y }: Point<Fixed>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let Ok(first_x) = cx0.to_f32();
+    let Ok(first_y) = cy0.to_f32();
+    let Ok(second_x) = cx1.to_f32();
+    let Ok(second_y) = cy1.to_f32();
+    let Ok(end_x) = x.to_f32();
+    let Ok(end_y) = y.to_f32();
+
+    self.curve_to_points(
+      Point {
+        x: first_x,
+        y: first_y,
+      },
+      Point {
+        x: second_x,
+        y: second_y,
+      },
+      Point { x: end_x, y: end_y },
+    )
   }
 
   fn close(&mut self) {
@@ -1756,7 +1910,7 @@ impl<P: OutlinePen> CommandSink for P {
 
 #[cfg(test)]
 pub(crate) mod test_helpers {
-  use super::{CommandSink, Fixed};
+  use super::{CommandSink, Fixed, Point};
 
   #[derive(Copy, Clone, PartialEq, Debug)]
   pub enum Command<T = Fixed> {
@@ -1798,8 +1952,16 @@ pub(crate) mod test_helpers {
       self.0.push(Command::Line(x, y))
     }
 
-    fn curve_to(&mut self, cx0: Fixed, cy0: Fixed, cx1: Fixed, cy1: Fixed, x: Fixed, y: Fixed) {
-      self.0.push(Command::Curve(cx0, cy0, cx1, cy1, x, y))
+    crate::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+    fn curve_to_fixed(
+      &mut self,
+      Point { x: cx0, y: cy0 }: Point<Fixed>,
+      Point { x: cx1, y: cy1 }: Point<Fixed>,
+      Point { x, y }: Point<Fixed>,
+    ) -> core::result::Result<(), console_core_never::Never> {
+      self.0.push(Command::Curve(cx0, cy0, cx1, cy1, x, y));
+      Ok(())
     }
 
     fn close(&mut self) {
@@ -1891,15 +2053,14 @@ pub(crate) mod test_helpers {
       };
     }
 
-    fn curve_to(
+    crate::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+    fn curve_to_fixed(
       &mut self,
-      _cx0: Fixed,
-      _cy0: Fixed,
-      _cx1: Fixed,
-      _cy1: Fixed,
-      _x: Fixed,
-      _y: Fixed,
-    ) {
+      _: Point<Fixed>,
+      _: Point<Fixed>,
+      _: Point<Fixed>,
+    ) -> core::result::Result<(), console_core_never::Never> {
       {
         let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.0);
         *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
@@ -1907,6 +2068,8 @@ pub(crate) mod test_helpers {
           explicit_arithmetic_amount,
         )
       };
+
+      Ok(())
     }
 
     fn close(&mut self) {
@@ -2299,6 +2462,36 @@ mod tests {
     fn subr(&self, _index: i32) -> Result<&[u8], Error> {
       Err(Error::MissingSubroutines)
     }
+  }
+
+  #[test]
+  fn scalar_and_fixed_curve_callbacks_keep_each_coordinate_pair() {
+    use crate::model::pen::PathElement;
+
+    let [x0, y0, x1, y1, x, y] = [-10.5, 1.25, 3.75, -4.5, 5.0, 6.25].map(|coordinate| {
+      let Ok(value) = Fixed::from_f64(coordinate);
+      value
+    });
+    let mut outline = Vec::<PathElement>::new();
+    let Ok(()) = outline.curve_to_fixed(
+      Point { x: x0, y: y0 },
+      Point { x: x1, y: y1 },
+      Point { x, y },
+    );
+    let mut scalar = Vec::<PathElement>::new();
+    OutlinePen::curve_to(&mut scalar, -10.5, 1.25, 3.75, -4.5, 5.0, 6.25);
+    assert_eq!(outline, scalar);
+    assert_eq!(
+      outline.as_slice(),
+      &[PathElement::CurveTo {
+        cx0: -10.5,
+        cy0: 1.25,
+        cx1: 3.75,
+        cy1: -4.5,
+        x: 5.0,
+        y: 6.25,
+      }]
+    );
   }
 
   #[test]

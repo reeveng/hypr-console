@@ -431,7 +431,7 @@ fn main() -> ExitCode {
 
   let mut services = IndexServices {
     storage: (LocalPlaces, LocalFiles),
-    workers: HostWorkers,
+    workers: HostWorkers::default(),
   };
 
   match portable::Effect::run(run(&words), &mut services) {

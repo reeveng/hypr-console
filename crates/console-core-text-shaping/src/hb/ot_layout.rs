@@ -1,8 +1,8 @@
 //! OpenType layout.
 
 use crate::explicit_answers::{
-  Application, Flag, GlyphChange, Ligation, MarkClass, Requirements, UnicodeFormatClass,
-  UnicodeSpaceClass,
+  Application, Flag, GlyphChange, GlyphMatch, Ligation, MarkClass, PossibleMember, Requirements,
+  UnicodeFormatClass, UnicodeSpaceClass,
 };
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -258,13 +258,20 @@ fn apply_string<T: LayoutTable>(
 ) -> core::result::Result<(), Never> {
   let Ok(is_empty) = ctx.buffer.is_empty();
 
-  match crate::explicit_answers::Alternatives::from(
-    matches!(is_empty, crate::explicit_answers::Emptiness::Empty)
-      || ({
+  let alternatives = match crate::explicit_answers::Alternatives::from(matches!(
+    is_empty,
+    crate::explicit_answers::Emptiness::Empty
+  )) {
+    crate::explicit_answers::Alternatives::Any => crate::explicit_answers::Alternatives::Any,
+    crate::explicit_answers::Alternatives::None => crate::explicit_answers::Alternatives::from(
+      ({
         let Ok(explicit_value) = ctx.lookup_mask();
         explicit_value
       }) == 0,
-  ) {
+    ),
+  };
+
+  match alternatives {
     crate::explicit_answers::Alternatives::Any => return Ok(()),
     crate::explicit_answers::Alternatives::None => {}
   }
@@ -327,6 +334,20 @@ fn apply_string<T: LayoutTable>(
   Ok(())
 }
 
+fn lookup_candidate(
+  ctx: &OT::hb_ot_apply_context_t,
+  lookup: &LookupInfo,
+  glyph: &GlyphInfo,
+) -> Result<GlyphMatch, Never> {
+  let Ok(member) = lookup.digest.may_have(glyph.glyph_id);
+  let Ok(mask) = ctx.lookup_mask();
+
+  match (member, glyph.mask & mask) {
+    (PossibleMember::Excluded, _) | (_, 0) => Ok(GlyphMatch::Mismatched),
+    (PossibleMember::Possible, _) => check_glyph_property(ctx.face, glyph, ctx.lookup_props),
+  }
+}
+
 fn apply_forward(
   ctx: &mut OT::hb_ot_apply_context_t,
   lookup: &LookupInfo,
@@ -365,44 +386,21 @@ fn apply_forward(
     let j_steps = j..ctx.buffer.len;
 
     'over__j_step_2: for _j_step in j_steps {
-      match Requirements::from({
-        let info = match ctx.buffer.info.font_record(j) {
-          Ok(element) => element,
-          Err(_out_of_bounds) => return Ok(Application::Skipped),
-        };
-        !(matches!(
-          {
-            let Ok(explicit_value) = lookup.digest.may_have(info.glyph_id);
-            explicit_value
-          },
-          crate::explicit_answers::PossibleMember::Possible
-        ) && (info.mask
-          & ({
-            let Ok(explicit_value) = ctx.lookup_mask();
-            explicit_value
-          }))
-          != 0
-          && matches!(
-            {
-              let Ok(explicit_value) = check_glyph_property(ctx.face, info, ctx.lookup_props);
-              explicit_value
-            },
-            crate::explicit_answers::GlyphMatch::Matched
-          ))
-      }) {
-        Requirements::Met => {}
-        Requirements::Unmet => break 'over__j_step_2,
+      let info = match ctx.buffer.info.font_record(j) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(Application::Skipped),
+      };
+      let Ok(candidate) = lookup_candidate(ctx, lookup, info);
+
+      match candidate {
+        GlyphMatch::Matched => break 'over__j_step_2,
+        GlyphMatch::Mismatched => {}
       }
 
       j = j.wrapping_add(1);
     }
 
-    match crate::explicit_answers::UpperBound::from(j > ctx.buffer.idx) {
-      crate::explicit_answers::UpperBound::Above => {
-        let Ok(()) = ctx.buffer.next_glyphs(j.wrapping_sub(ctx.buffer.idx));
-      }
-      crate::explicit_answers::UpperBound::NotAbove => {}
-    }
+    let Ok(()) = apply_ctx(ctx, j);
 
     match crate::explicit_answers::Minimum::from(ctx.buffer.idx >= ctx.buffer.len) {
       crate::explicit_answers::Minimum::Reached => {
@@ -449,6 +447,17 @@ fn apply_forward(
   Ok(Application::from(ret))
 }
 
+fn apply_ctx(ctx: &mut OT::hb_ot_apply_context_t, j: u64) -> Result<(), Never> {
+  match crate::explicit_answers::UpperBound::from(j > ctx.buffer.idx) {
+    crate::explicit_answers::UpperBound::Above => {
+      let Ok(()) = ctx.buffer.next_glyphs(j.wrapping_sub(ctx.buffer.idx));
+    }
+    crate::explicit_answers::UpperBound::NotAbove => {}
+  }
+
+  Ok(())
+}
+
 fn apply_backward(
   ctx: &mut OT::hb_ot_apply_context_t,
   lookup: &LookupInfo,
@@ -475,34 +484,19 @@ fn apply_backward(
         return Ok(Application::Skipped);
       }
     };
-    ret |= matches!(
-      {
-        let Ok(explicit_value) = lookup.digest.may_have(cur.glyph_id);
-        explicit_value
-      },
-      crate::explicit_answers::PossibleMember::Possible
-    ) && (cur.mask
-      & ({
-        let Ok(explicit_value) = ctx.lookup_mask();
-        explicit_value
-      }))
-      != 0
-      && matches!(
-        {
-          let Ok(explicit_value) = check_glyph_property(ctx.face, cur, ctx.lookup_props);
-          explicit_value
-        },
-        crate::explicit_answers::GlyphMatch::Matched
-      )
-      && ({
-        let Ok(explicit_value) = lookup.apply(
+    let Ok(candidate) = lookup_candidate(ctx, lookup, cur);
+
+    match candidate {
+      GlyphMatch::Matched => {
+        let Ok(applied) = lookup.apply(
           ctx,
           table_data,
           crate::explicit_answers::CachePolicy::Bypass,
         );
-        explicit_value
-      })
-      .is_some();
+        ret |= applied.is_some();
+      }
+      GlyphMatch::Mismatched => {}
+    }
 
     match console_core_computer_concepts::Equality::from(ctx.buffer.idx == 0) {
       console_core_computer_concepts::Equality::Equal => break,
@@ -695,7 +689,14 @@ impl GlyphInfo {
     }) == GeneralCategory::FORMAT;
     let b = (self.unicode_props & UnicodeProps::CF_VS.bits()) != 0;
 
-    Ok(crate::explicit_answers::VariationRole::from(a && b))
+    Ok(match crate::explicit_answers::VariationRole::from(a) {
+      crate::explicit_answers::VariationRole::Selector => {
+        crate::explicit_answers::VariationRole::from(b)
+      }
+      crate::explicit_answers::VariationRole::Other => {
+        crate::explicit_answers::VariationRole::Other
+      }
+    })
   }
 
   #[doc = " HB: _hb_glyph_info_set_variation_selector"]
@@ -736,16 +737,22 @@ impl GlyphInfo {
   ) -> core::result::Result<crate::explicit_answers::DefaultHandling, Never> {
     let n = self.unicode_props & UnicodeProps::IGNORABLE.bits();
 
-    Ok(crate::explicit_answers::DefaultHandling::from(
-      n != 0
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.substituted();
-            explicit_value
-          },
-          crate::explicit_answers::Substitution::Substituted
-        ),
-    ))
+    Ok(
+      match crate::explicit_answers::DefaultHandling::from(n != 0) {
+        crate::explicit_answers::DefaultHandling::Ignorable => {
+          crate::explicit_answers::DefaultHandling::from(!matches!(
+            {
+              let Ok(explicit_value) = self.substituted();
+              explicit_value
+            },
+            crate::explicit_answers::Substitution::Substituted
+          ))
+        }
+        crate::explicit_answers::DefaultHandling::Retained => {
+          crate::explicit_answers::DefaultHandling::Retained
+        }
+      },
+    )
   }
 
   #[doc = " HB: _hb_glyph_info_set_default_ignorable"]
@@ -893,10 +900,17 @@ impl GlyphInfo {
   ) -> core::result::Result<crate::explicit_answers::ZwnjClass, Never> {
     let Ok(is_unicode_format) = self.is_unicode_format();
 
-    Ok(crate::explicit_answers::ZwnjClass::from(
-      matches!(is_unicode_format, UnicodeFormatClass::UnicodeFormat)
-        && (self.unicode_props & UnicodeProps::CF_ZWNJ.bits() != 0),
-    ))
+    Ok(
+      match crate::explicit_answers::ZwnjClass::from(matches!(
+        is_unicode_format,
+        UnicodeFormatClass::UnicodeFormat
+      )) {
+        crate::explicit_answers::ZwnjClass::Zwnj => crate::explicit_answers::ZwnjClass::from(
+          self.unicode_props & UnicodeProps::CF_ZWNJ.bits() != 0,
+        ),
+        crate::explicit_answers::ZwnjClass::Other => crate::explicit_answers::ZwnjClass::Other,
+      },
+    )
   }
 
   #[doc = " HB: _hb_glyph_info_is_zwj"]
@@ -908,10 +922,17 @@ impl GlyphInfo {
   pub(crate) fn is_zwj(&self) -> core::result::Result<crate::explicit_answers::ZwjClass, Never> {
     let Ok(is_unicode_format) = self.is_unicode_format();
 
-    Ok(crate::explicit_answers::ZwjClass::from(
-      matches!(is_unicode_format, UnicodeFormatClass::UnicodeFormat)
-        && (self.unicode_props & UnicodeProps::CF_ZWJ.bits() != 0),
-    ))
+    Ok(
+      match crate::explicit_answers::ZwjClass::from(matches!(
+        is_unicode_format,
+        UnicodeFormatClass::UnicodeFormat
+      )) {
+        crate::explicit_answers::ZwjClass::Zwj => crate::explicit_answers::ZwjClass::from(
+          self.unicode_props & UnicodeProps::CF_ZWJ.bits() != 0,
+        ),
+        crate::explicit_answers::ZwjClass::Other => crate::explicit_answers::ZwjClass::Other,
+      },
+    )
   }
 
   #[doc = " HB: _hb_glyph_info_is_aat_deleted"]
@@ -925,10 +946,21 @@ impl GlyphInfo {
   ) -> core::result::Result<crate::explicit_answers::GlyphStatus, Never> {
     let Ok(is_unicode_format) = self.is_unicode_format();
 
-    Ok(crate::explicit_answers::GlyphStatus::from(
-      matches!(is_unicode_format, UnicodeFormatClass::UnicodeFormat)
-        && (self.unicode_props & UnicodeProps::CF_AAT_DELETED.bits() != 0),
-    ))
+    Ok(
+      match crate::explicit_answers::GlyphStatus::from(matches!(
+        is_unicode_format,
+        UnicodeFormatClass::UnicodeFormat
+      )) {
+        crate::explicit_answers::GlyphStatus::Deleted => {
+          crate::explicit_answers::GlyphStatus::from(
+            self.unicode_props & UnicodeProps::CF_AAT_DELETED.bits() != 0,
+          )
+        }
+        crate::explicit_answers::GlyphStatus::Retained => {
+          crate::explicit_answers::GlyphStatus::Retained
+        }
+      },
+    )
   }
 
   #[doc = " HB: _hb_glyph_info_set_aat_deleted"]
@@ -1039,21 +1071,22 @@ impl GlyphInfo {
   #[inline]
   #[must_use]
   pub(crate) fn lig_num_comps(&self) -> core::result::Result<u8, Never> {
-    Ok(
-      match Requirements::from(
-        self.layout.glyph_props & GlyphPropsFlags::LIGATURE.bits() != 0
-          && matches!(
-            {
-              let Ok(explicit_value) = self.ligated_internal();
-              explicit_value
-            },
-            Ligation::Ligated
-          ),
-      ) {
-        Requirements::Met => self.layout.lig_props & 0x0F,
-        Requirements::Unmet => 1,
-      },
-    )
+    let requirements =
+      match Requirements::from(self.layout.glyph_props & GlyphPropsFlags::LIGATURE.bits() != 0) {
+        Requirements::Met => Requirements::from(matches!(
+          {
+            let Ok(explicit_value) = self.ligated_internal();
+            explicit_value
+          },
+          Ligation::Ligated
+        )),
+        Requirements::Unmet => Requirements::Unmet,
+      };
+
+    Ok(match requirements {
+      Requirements::Met => self.layout.lig_props & 0x0F,
+      Requirements::Unmet => 1,
+    })
   }
 
   #[doc = " HB: _hb_glyph_info_is_base_glyph"]
@@ -1147,16 +1180,22 @@ impl GlyphInfo {
   ) -> core::result::Result<crate::explicit_answers::LigatureKind, Never> {
     let Ok(ligated) = self.ligated();
 
-    Ok(crate::explicit_answers::LigatureKind::from(
-      matches!(ligated, Ligation::Ligated)
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.multiplied();
-            explicit_value
-          },
-          crate::explicit_answers::Multiplication::Multiplied
-        ),
-    ))
+    Ok(
+      match crate::explicit_answers::LigatureKind::from(matches!(ligated, Ligation::Ligated)) {
+        crate::explicit_answers::LigatureKind::Single => {
+          crate::explicit_answers::LigatureKind::from(!matches!(
+            {
+              let Ok(explicit_value) = self.multiplied();
+              explicit_value
+            },
+            crate::explicit_answers::Multiplication::Multiplied
+          ))
+        }
+        crate::explicit_answers::LigatureKind::Other => {
+          crate::explicit_answers::LigatureKind::Other
+        }
+      },
+    )
   }
 
   #[doc = " HB: _hb_glyph_info_clear_ligated_and_multiplied"]

@@ -43,8 +43,7 @@ the `Representation::emit()` method never panics as long as the underlying buffe
 To emit an IP packet header into an octet buffer, and then parse it back:
 
 ```rust
-# #[cfg(feature = "proto-internet_protocol_version_4")]
-# {
+# fn main() -> console_core_networking::wire::Result<()> {
 use console_core_networking::device::ChecksumCapabilities;
 use console_core_networking::wire::*;
 let repr = InternetProtocolVersion4Representation {
@@ -54,18 +53,15 @@ let repr = InternetProtocolVersion4Representation {
     payload_len: 10,
     hop_limit:   64,
 };
-let mut buffer = vec![0; repr.buffer_len() + repr.payload_len];
-{ // emission
-    let mut packet = InternetProtocolVersion4Packet::new_unchecked(&mut buffer);
-    repr.emit(&mut packet, &ChecksumCapabilities::default());
-}
-{ // parsing
-    let packet = InternetProtocolVersion4Packet::new_checked(&buffer)
-                            .expect("truncated packet");
-    let parsed = InternetProtocolVersion4Representation::parse(&packet, &ChecksumCapabilities::default())
-                          .expect("malformed packet");
-    assert_eq!(repr, parsed);
-}
+let checksums = ChecksumCapabilities::default();
+let mut buffer = [0; 30]; // 20-byte IPv4 header and 10-byte payload.
+let Ok(mut packet) = InternetProtocolVersion4Packet::new_unchecked(&mut buffer);
+let Ok(()) = repr.emit(&mut packet, &checksums);
+
+let packet = InternetProtocolVersion4Packet::new_checked(&buffer)?;
+let parsed = InternetProtocolVersion4Representation::parse(&packet, &checksums)?;
+assert_eq!(repr, parsed);
+# Ok(())
 # }
 ```
 */
@@ -127,14 +123,12 @@ pub use self::internet_protocol_version_4::{
 
 pub(crate) use self::internet_protocol_version_4::InternetProtocolVersion4AddressExt;
 
+pub(crate) use self::internet_protocol_version_6::InternetProtocolVersion6AddressExt;
 pub use self::internet_protocol_version_6::{
   IPV6_HEADER_LEN, IPV6_LINK_LOCAL_ALL_MLDV2_ROUTERS, IPV6_LINK_LOCAL_ALL_NODES,
   IPV6_LINK_LOCAL_ALL_ROUTERS, IPV6_LINK_LOCAL_ALL_RPL_NODES, IPV6_MIN_MTU,
   InternetProtocolVersion6Address, InternetProtocolVersion6Packet,
   InternetProtocolVersion6Representation, InternetProtocolVersion6Subnet,
-};
-pub(crate) use self::internet_protocol_version_6::{
-  InternetProtocolVersion6AddressExt, InternetProtocolVersion6MulticastScope,
 };
 
 pub use self::version_6_option::{
@@ -222,6 +216,30 @@ impl fmt::Display for Error {
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+fn check_received_checksum(
+  policy: crate::device::Checksum,
+  verify: impl FnOnce() -> core::result::Result<
+    crate::explicit_answers::ChecksumValidity,
+    console_core_never::Never,
+  >,
+) -> Result<()> {
+  use crate::explicit_answers::{ChecksumComputation, ChecksumValidity};
+
+  let Ok(computation) = policy.rx();
+
+  match computation {
+    ChecksumComputation::Skipped => Ok(()),
+    ChecksumComputation::Computed => {
+      let Ok(validity) = verify();
+
+      match validity {
+        ChecksumValidity::Valid => Ok(()),
+        ChecksumValidity::Invalid => Err(Error),
+      }
+    }
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HardwareAddress {

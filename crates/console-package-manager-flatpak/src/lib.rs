@@ -158,11 +158,14 @@ impl Reference {
         let installed = size_column.trim();
         let download = download_column.trim();
 
-        (reference.starts_with(&prefix) && reference.ends_with(&suffix) && !installed.is_empty())
-          .then(|| PackageSizes {
-            installed: installed.to_owned(),
-            download: (!download.is_empty()).then(|| download.to_owned()),
-          })
+        (reference
+          .strip_prefix(&prefix)
+          .is_some_and(|_| reference.ends_with(&suffix))
+          && !installed.is_empty())
+        .then(|| PackageSizes {
+          installed: installed.to_owned(),
+          download: (!download.is_empty()).then(|| download.to_owned()),
+        })
       }))
     }
   }

@@ -8,8 +8,8 @@
 //! nobody decodes costs one walk over it and a string that will not decode
 //! says so only when its bytes are wanted.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_number_conversion::fitted;
 
 use crate::ScanError;

@@ -282,11 +282,22 @@ impl Database {
     let Ok(shared_data) = shared_font_data(data);
     let shared_source = Source::SharedFile(path.clone(), SharedFontData::clone(&shared_data));
 
+    let Ok(()) = self.share_face_data_faces(&path, &shared_source);
+
+    Ok(Some((shared_data, face_index)))
+  }
+
+  #[cfg(feature = "memmap")]
+  fn share_face_data_faces(
+    &mut self,
+    path: &PathBuf,
+    shared_source: &Source,
+  ) -> Result<(), Never> {
     let Ok(faces) = self.faces.iter_mut();
 
     for face in faces {
       match &face.source {
-        Source::File(face_path) => match face_path.cmp(&path) {
+        Source::File(face_path) => match face_path.cmp(path) {
           Ordering::Equal => face.source = shared_source.clone(),
           Ordering::Less | Ordering::Greater => {}
         },
@@ -294,7 +305,7 @@ impl Database {
       }
     }
 
-    Ok(Some((shared_data, face_index)))
+    Ok(())
   }
 
   #[cfg(feature = "memmap")]
@@ -308,13 +319,18 @@ impl Database {
       Source::SharedFile(path, _) => path.clone(),
       Source::File(_) | Source::Binary(_) => return Ok(()),
     };
+    self.make_shared_path(&shared_path)
+  }
+
+  #[cfg(feature = "memmap")]
+  fn make_shared_path(&mut self, shared_path: &PathBuf) -> Result<(), Never> {
     let unshared_source = Source::File(shared_path.clone());
 
     let Ok(faces) = self.faces.iter_mut();
 
     for face in faces {
       match &face.source {
-        Source::SharedFile(face_path, _) => match face_path.cmp(&shared_path) {
+        Source::SharedFile(face_path, _) => match face_path.cmp(shared_path) {
           Ordering::Equal => face.source = unshared_source.clone(),
           Ordering::Less | Ordering::Greater => {}
         },
@@ -352,6 +368,13 @@ fn font_files(
       Step::Halt(paths) => Step::Halt(paths),
     })
   });
+  font_files_with_walked(dir, walked)
+}
+
+fn font_files_with_walked(
+  dir: &Path,
+  walked: Result<Vec<PathBuf>, console_core_iteration::Endless>,
+) -> Result<Vec<PathBuf>, Never> {
   Ok(match walked {
     Ok(files_3) => files_3,
     Err(endless) => {
@@ -480,14 +503,22 @@ fn reach(
   match EntryKind::from(file_type) {
     EntryKind::Link => followed(path, seen, files),
     kind @ (EntryKind::File | EntryKind::Directory | EntryKind::Other) => {
-      match Emptiness::from(seen.is_empty()) {
-        Emptiness::Empty => Ok(Some((path, kind))),
-        Emptiness::NonEmpty => match Visit::from(seen.insert(path.clone())) {
-          Visit::First => Ok(Some((path, kind))),
-          Visit::Repeated => Ok(None),
-        },
-      }
+      reach_for_kind(seen, path, kind)
     }
+  }
+}
+
+fn reach_for_kind(
+  seen: &mut Seen,
+  path: PathBuf,
+  kind: EntryKind,
+) -> Result<Option<(PathBuf, EntryKind)>, Never> {
+  match Emptiness::from(seen.is_empty()) {
+    Emptiness::Empty => Ok(Some((path, kind))),
+    Emptiness::NonEmpty => match Visit::from(seen.insert(path.clone())) {
+      Visit::First => Ok(Some((path, kind))),
+      Visit::Repeated => Ok(None),
+    },
   }
 }
 
@@ -513,6 +544,14 @@ fn followed(
     }
   };
 
+  followed_with_canonical(seen, &target, canonical)
+}
+
+fn followed_with_canonical(
+  seen: &mut Seen,
+  target: &std::fs::Metadata,
+  canonical: PathBuf,
+) -> Result<Option<(PathBuf, EntryKind)>, Never> {
   Ok(match Visit::from(seen.insert(canonical.clone())) {
     Visit::First => Some((canonical, EntryKind::from(target.file_type()))),
     Visit::Repeated => None,

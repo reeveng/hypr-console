@@ -14,8 +14,8 @@
 //! codeword table that ran out of room was an index past the end; it is the
 //! fault "codebook overspecified" now.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::iter::repeat_n;
@@ -90,7 +90,11 @@ fn float32_unpack(x: u32) -> Result<f32, Never> {
 fn lookup1_values(entries: u32, dimensions: u16) -> Result<u32, Never> {
   let power = u32::from(dimensions);
   let Ok(guess) = toward_zero_u32(f64::from(entries).powf(1.0 / f64::from(dimensions)));
-  let candidates = [guess.within_limits_subtract(1), guess, guess.within_limits_add(1)];
+  let candidates = [
+    guess.within_limits_subtract(1),
+    guess,
+    guess.within_limits_add(1),
+  ];
 
   Ok(
     candidates
@@ -322,24 +326,32 @@ fn read_listed_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u
   let mut code_lens = Vec::new();
 
   for _ in 0..entries {
-    let used = match sparse {
-      Bit::One => bs.read_flag()?,
-      Bit::Zero => Bit::One,
-    };
+    let used = read_sparse(bs, sparse)?;
 
-    let code_len = match used {
-      Bit::One => {
-        let encoded_length = bs.bits_u8(5)?;
-
-        encoded_length.within_limits_add(1)
-      }
-      Bit::Zero => 0,
-    };
+    let code_len = read_code_len(bs, used)?;
 
     code_lens.push(code_len);
   }
 
   Ok(code_lens)
+}
+
+fn read_sparse<B: ReadBitsRtl>(bs: &mut B, sparse: Bit) -> Result<Bit, Error> {
+  Ok(match sparse {
+    Bit::One => bs.read_flag()?,
+    Bit::Zero => Bit::One,
+  })
+}
+
+fn read_code_len<B: ReadBitsRtl>(bs: &mut B, used: Bit) -> Result<u8, Error> {
+  Ok(match used {
+    Bit::One => {
+      let encoded_length = bs.bits_u8(5)?;
+
+      encoded_length.within_limits_add(1)
+    }
+    Bit::Zero => 0,
+  })
 }
 
 fn read_ordered_lengths<B: ReadBitsRtl>(bs: &mut B, entries: u32) -> Result<Vec<u8>, Error> {
@@ -404,10 +416,7 @@ fn read_quantizer<B: ReadBitsRtl>(bs: &mut B) -> Result<(Quantizer, u32), Error>
   let sequence = bs.read_flag()?;
   let Ok(minimum) = float32_unpack(raw_minimum);
   let Ok(delta) = float32_unpack(raw_delta);
-  let accumulation = match sequence {
-    Bit::One => Accumulation::Running,
-    Bit::Zero => Accumulation::Fresh,
-  };
+  let Ok(accumulation) = read_accumulation(sequence);
 
   Ok((
     Quantizer {
@@ -417,6 +426,13 @@ fn read_quantizer<B: ReadBitsRtl>(bs: &mut B) -> Result<(Quantizer, u32), Error>
     },
     value_bits,
   ))
+}
+
+fn read_accumulation(sequence: Bit) -> core::result::Result<Accumulation, Never> {
+  Ok(match sequence {
+    Bit::One => Accumulation::Running,
+    Bit::Zero => Accumulation::Fresh,
+  })
 }
 
 fn read_quantized<B: ReadBitsRtl>(
@@ -431,11 +447,7 @@ fn read_quantized<B: ReadBitsRtl>(
     _ => {}
   }
 
-  let Ok(per_dimension) = lookup1_values(shape.entries, shape.dimensions);
-  let lookup_values = match kind {
-    Population::Implicit => per_dimension,
-    Population::Explicit => shape.entries.within_limits_multiply(u32::from(shape.dimensions)),
-  };
+  let Ok(lookup_values) = read_lookup_values(shape, kind);
   let mut multiplicands = Vec::new();
 
   for _ in 0..lookup_values {
@@ -444,6 +456,26 @@ fn read_quantized<B: ReadBitsRtl>(
     multiplicands.push(multiplicand);
   }
 
+  read_multiplicands(shape, kind, quantizer, lookup_values, multiplicands)
+}
+
+fn read_lookup_values(shape: Shape, kind: Population) -> core::result::Result<u32, Never> {
+  let Ok(per_dimension) = lookup1_values(shape.entries, shape.dimensions);
+  Ok(match kind {
+    Population::Implicit => per_dimension,
+    Population::Explicit => shape
+      .entries
+      .within_limits_multiply(u32::from(shape.dimensions)),
+  })
+}
+
+fn read_multiplicands(
+  shape: Shape,
+  kind: Population,
+  quantizer: Quantizer,
+  lookup_values: u32,
+  multiplicands: Vec<u16>,
+) -> Result<Option<Vectors>, Error> {
   let vectors = match kind {
     Population::Implicit => ImplicitVectors {
       quantizer,
@@ -470,6 +502,10 @@ impl VorbisCodebook {
     }
 
     let dimensions = bs.bits_u16(16)?;
+    Self::read_dimensions(bs, dimensions)
+  }
+
+  fn read_dimensions<B: ReadBitsRtl>(bs: &mut B, dimensions: u16) -> Result<Self, Error> {
     let entries = bs.read_bits_leq32(24)?;
     let code_lens = read_lengths(bs, entries)?;
     let vectors = read_vectors(

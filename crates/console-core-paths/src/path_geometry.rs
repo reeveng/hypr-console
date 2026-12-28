@@ -2,9 +2,9 @@
 //!
 //! Mainly for internal use. Do not rely on it!
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::{Point, Transform};
 use crate::{StrictNormalized, StrictNum};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{index, nearest_f32_from_f64};
@@ -204,32 +204,45 @@ pub(crate) fn quadratic_roots(
 
   Ok(match (first, second) {
     (Some(first_2), Some(second_2)) => {
-      let Ok(first_parameter) = first_2.get();
-      let Ok(second_parameter) = second_2.get();
-
-      match first_parameter.total_cmp(&second_parameter) {
-        core::cmp::Ordering::Less => {
-          *left = first_2;
-          *right = second_2;
-          2
-        }
-        core::cmp::Ordering::Equal => {
-          *left = first_2;
-          *right = second_2;
-          1
-        }
-        core::cmp::Ordering::Greater => {
-          *left = second_2;
-          *right = first_2;
-          2
-        }
-      }
+      let Ok(selected_first_parameter) =
+        quadratic_roots_first_parameter(left, right, first_2, second_2);
+      selected_first_parameter
     }
     (Some(root), None) | (None, Some(root)) => {
       *left = root;
       1
     }
     (None, None) => 0,
+  })
+}
+
+fn quadratic_roots_first_parameter(
+  left: &mut NormalizedF32Exclusive,
+  right: &mut NormalizedF32Exclusive,
+  first_2: NormalizedF32Exclusive,
+  second_2: NormalizedF32Exclusive,
+) -> Result<u8, Never> {
+  Ok({
+    let Ok(first_parameter) = first_2.get();
+    let Ok(second_parameter) = second_2.get();
+
+    match first_parameter.total_cmp(&second_parameter) {
+      core::cmp::Ordering::Less => {
+        *left = first_2;
+        *right = second_2;
+        2
+      }
+      core::cmp::Ordering::Equal => {
+        *left = first_2;
+        *right = second_2;
+        1
+      }
+      core::cmp::Ordering::Greater => {
+        *left = second_2;
+        *right = first_2;
+        2
+      }
+    }
   })
 }
 
@@ -520,62 +533,17 @@ fn solve_cubic_poly(
   }
 }
 
-fn sort_array3(array: &mut [NormalizedF32; 3]) -> Result<(), Never> {
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(*{
-      let [projected_element, ..] = &*array;
-      projected_element
-    }),
-    &::core::convert::identity(*{
-      let [_, projected_element, ..] = &*array;
-      projected_element
-    }),
-  ) {
-    ::core::cmp::Ordering::Greater => {
-      {
-        let [swap_first, swap_second, ..] = &mut *array;
-        ::core::mem::swap(swap_first, swap_second);
-      };
-    }
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
-  }
+fn sort_array3([first, second, third]: &mut [NormalizedF32; 3]) -> Result<(), Never> {
+  let Ok(()) = order_pair(first, second);
+  let Ok(()) = order_pair(second, third);
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(*{
-      let [_, projected_element, ..] = &*array;
-      projected_element
-    }),
-    &::core::convert::identity(*{
-      let [_, _, projected_element, ..] = &*array;
-      projected_element
-    }),
-  ) {
-    ::core::cmp::Ordering::Greater => {
-      {
-        let [_, swap_first, swap_second, ..] = &mut *array;
-        ::core::mem::swap(swap_first, swap_second);
-      };
-    }
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
-  }
+  order_pair(first, second)
+}
 
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(*{
-      let [projected_element, ..] = &*array;
-      projected_element
-    }),
-    &::core::convert::identity(*{
-      let [_, projected_element, ..] = &*array;
-      projected_element
-    }),
-  ) {
-    ::core::cmp::Ordering::Greater => {
-      {
-        let [swap_first, swap_second, ..] = &mut *array;
-        ::core::mem::swap(swap_first, swap_second);
-      };
-    }
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+fn order_pair(left: &mut NormalizedF32, right: &mut NormalizedF32) -> Result<(), Never> {
+  match Ord::cmp(&*left, &*right) {
+    core::cmp::Ordering::Greater => core::mem::swap(left, right),
+    core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}
   }
 
   Ok(())
@@ -600,11 +568,7 @@ pub(crate) fn eval_cubic_pos_at(src: &[Point; 4], t: NormalizedF32) -> Result<Po
 
 pub(crate) fn eval_cubic_tangent_at(src: &[Point; 4], t: NormalizedF32) -> Result<Point, Never> {
   let [start, first, second, end] = *src;
-  let fallback = match CurvePosition::from(t) {
-    CurvePosition::Start => (start == first).then(|| second - start),
-    CurvePosition::End => (second == end).then(|| end - first),
-    CurvePosition::Interior => None,
-  };
+  let Ok(fallback) = eval_cubic_tangent_at_fallback(t, start, first, second, end);
   let tangent = match fallback {
     Some(tangent) => tangent,
     None => return eval_cubic_derivative(src, t),
@@ -613,6 +577,20 @@ pub(crate) fn eval_cubic_tangent_at(src: &[Point; 4], t: NormalizedF32) -> Resul
   Ok(match (tangent.x.classify(), tangent.y.classify()) {
     (FpCategory::Zero, FpCategory::Zero) => end - start,
     _ => tangent,
+  })
+}
+
+fn eval_cubic_tangent_at_fallback(
+  t: NormalizedF32,
+  start: Point,
+  first: Point,
+  second: Point,
+  end: Point,
+) -> Result<Option<Point>, Never> {
+  Ok(match CurvePosition::from(t) {
+    CurvePosition::Start => (start == first).then(|| second - start),
+    CurvePosition::End => (second == end).then(|| end - first),
+    CurvePosition::Interior => None,
   })
 }
 
@@ -716,6 +694,16 @@ pub(crate) fn find_cubic_cusp(src: &[Point; 4]) -> Result<Option<NormalizedF32Ex
     Equality::Unequal => {}
   }
 
+  probe_cubic_edges(src, start, first, second, end)
+}
+
+fn probe_cubic_edges(
+  src: &[Point; 4],
+  start: Point,
+  first: Point,
+  second: Point,
+  end: Point,
+) -> Result<Option<NormalizedF32Exclusive>, Never> {
   for pair in [
     EdgePair {
       axis: [second, end],
@@ -737,6 +725,13 @@ pub(crate) fn find_cubic_cusp(src: &[Point; 4]) -> Result<Option<NormalizedF32Ex
   let mut t_values = [NormalizedF32::ZERO; 3];
   let Ok(max_curvature) = find_cubic_max_curvature(src, &mut t_values);
 
+  find_max_curvature(src, max_curvature)
+}
+
+fn find_max_curvature(
+  src: &[Point; 4],
+  max_curvature: &[NormalizedF32],
+) -> Result<Option<NormalizedF32Exclusive>, Never> {
   for test_t in max_curvature {
     match CurvePosition::from(*test_t) {
       CurvePosition::Start | CurvePosition::End => continue,
@@ -874,22 +869,7 @@ impl Conic {
   }
 
   fn approximate(&self, depth: u8, points: &mut [Point; 33]) -> Result<u8, Never> {
-    let mut conics = [*self; 16];
-    let mut count = 1_u8;
-
-    for _ in 0..depth.min(MAX_CONIC_SUBDIVISIONS) {
-      let mut next = conics;
-      let Ok(length) = index(u64::from(count));
-
-      for (conic, [left, right]) in conics.iter().take(length).zip(next.as_chunks_mut::<2>().0) {
-        let Ok((first, second)) = conic.chop_monotonically();
-        *left = first;
-        *right = second;
-      }
-
-      conics = next;
-      count = count.within_limits_multiply(2);
-    }
+    let Ok((conics, count)) = self.approximate_conics(depth);
 
     let [start, rest @ ..] = points;
     let [original_start, original_control, original_end] = self.points;
@@ -933,6 +913,27 @@ impl Conic {
     }
 
     Ok(count)
+  }
+
+  fn approximate_conics(&self, depth: u8) -> Result<([Conic; 16], u8), Never> {
+    let mut conics = [*self; 16];
+    let mut count = 1_u8;
+
+    for _ in 0..depth.min(MAX_CONIC_SUBDIVISIONS) {
+      let mut next = conics;
+      let Ok(length) = index(u64::from(count));
+
+      for (conic, [left, right]) in conics.iter().take(length).zip(next.as_chunks_mut::<2>().0) {
+        let Ok((first, second)) = conic.chop_monotonically();
+        *left = first;
+        *right = second;
+      }
+
+      conics = next;
+      count = count.within_limits_multiply(2);
+    }
+
+    Ok((conics, count))
   }
 
   fn chop_monotonically(&self) -> Result<(Conic, Conic), Never> {
@@ -1067,12 +1068,7 @@ impl Conic {
       [south, Point { x: -1.0, y: 1.0 }, west],
       [west, Point { x: -1.0, y: -1.0 }, north],
     ];
-    let cardinal = match quadrant {
-      0 => east,
-      1 => south,
-      2 => west,
-      _ => north,
-    };
+    let Ok(cardinal) = Self::build_cardinal(quadrant, east, south, west, north);
     let Ok(full_sections) = index(u64::from(quadrant));
     let mut output = dst.iter_mut();
 
@@ -1084,13 +1080,46 @@ impl Conic {
     }
 
     let Ok(partial) = partial_arc([cardinal, endpoint]);
-    let count = match (partial, output.next()) {
+    let Ok(count) = Self::build_quadrant(quadrant, &mut output, partial);
+    Self::build_from_unit_direction(u_start, dir, user_transform, dst, count)
+  }
+
+  fn build_cardinal(
+    quadrant: u8,
+    east: Point,
+    south: Point,
+    west: Point,
+    north: Point,
+  ) -> Result<Point, Never> {
+    Ok(match quadrant {
+      0 => east,
+      1 => south,
+      2 => west,
+      _ => north,
+    })
+  }
+
+  fn build_quadrant(
+    quadrant: u8,
+    output: &mut core::slice::IterMut<'_, Conic>,
+    partial: Option<Conic>,
+  ) -> Result<u8, Never> {
+    Ok(match (partial, output.next()) {
       (Some(conic), Some(slot)) => {
         *slot = conic;
         quadrant.within_limits_add(1)
       }
       (None, _) | (Some(_), None) => quadrant,
-    };
+    })
+  }
+
+  fn build_from_unit_direction(
+    u_start: Point,
+    dir: PathDirection,
+    user_transform: Transform,
+    dst: &mut [Conic; 5],
+    count: u8,
+  ) -> Result<Option<&[Conic]>, Never> {
     let Ok(length) = index(u64::from(count));
     let used = match dst.get_mut(..length) {
       Some(used @ [_, ..]) => used,

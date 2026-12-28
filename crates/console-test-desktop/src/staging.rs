@@ -60,7 +60,7 @@ fn clone_file(from: &Path, to: &Path) -> std::io::Result<Shared> {
   let (source, metadata) = crate::open_regular(from)?;
   let mut target = LocalFiles::run(console_core_atomic_writes::filesystem::open_staged_copy(to))?;
 
-  match console_operating_system_files::transactions::clone_extents(&target, &source) {
+  match console_operating_system::files::transactions::clone_extents(&target, &source) {
     Ok(()) => Ok(Shared::Extents),
     Err(_sharing) => copy_bytes(&source, &mut target, &metadata),
   }
@@ -153,9 +153,9 @@ fn copied(source: &Path, target: &Path) -> std::io::Result<()> {
 fn place(source: &Path, target: &Path, kind: std::fs::FileType) -> std::io::Result<()> {
   match (kind.is_symlink(), kind.is_dir(), kind.is_file()) {
     (true, _, _) => link_over(source, target),
-    (false, true, _) => {
-      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(target))
-    }
+    (false, true, _) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      target,
+    )),
     (false, false, true) => cloned_file(source, target),
     (false, false, false) => Err(std::io::Error::new(
       std::io::ErrorKind::InvalidInput,
@@ -438,7 +438,9 @@ fn copy_program(bin: &Path, name: &str, at: PathBuf) -> Result<(), Unnested> {
 fn missing_program(at: PathBuf, cause: std::io::Error) -> Result<(), Unnested> {
   match cause.kind().cmp(&std::io::ErrorKind::NotFound) {
     ::core::cmp::Ordering::Equal => Ok(()),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(Unnested::Read(at, cause)),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      Err(Unnested::Read(at, cause))
+    }
   }
 }
 
@@ -479,13 +481,14 @@ fn apply_mode(path: &Path, mode: u32) -> Result<(), Unnested> {
   use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
   use console_operating_system::files::LocalFileDescriptors;
 
-  let file = LocalFileDescriptors::run(open_nonblocking_read(path, LinkResolution::RefuseFinalLink))
-    .map_err(|cause| Unnested::Read(path.to_path_buf(), cause))?;
+  let file =
+    LocalFileDescriptors::run(open_nonblocking_read(path, LinkResolution::RefuseFinalLink))
+      .map_err(|cause| Unnested::Read(path.to_path_buf(), cause))?;
 
   console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::set_file_permissions(std::fs::Permissions::from_mode(
-      mode,
-    )),
+    console_core_atomic_writes::filesystem::set_file_permissions(
+      std::fs::Permissions::from_mode(mode),
+    ),
     &file,
   )
   .map_err(|cause| Unnested::Staging("setting the mode of a staged file", cause))
@@ -589,10 +592,9 @@ fn link_start(here: &Path) -> Result<(), Unnested> {
   let executable = std::env::current_exe()
     .map_err(|error| Unnested::Staging("finding console-desktop", error))?;
 
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::symbolic_link(
-    executable,
-    &start,
-  ))
+  console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::symbolic_link(executable, &start),
+  )
   .map_err(|error| Unnested::Staging("linking the staged session-start", error))
 }
 
@@ -666,7 +668,10 @@ fn warn_scale(
 
       Ok(())
     }
-    (Verbosity::Aloud, Some(core::cmp::Ordering::Less) | Some(core::cmp::Ordering::Equal) | None)
+    (
+      Verbosity::Aloud,
+      Some(core::cmp::Ordering::Less) | Some(core::cmp::Ordering::Equal) | None,
+    )
     | (Verbosity::Quietly, _) => Ok(()),
   }
 }
@@ -928,7 +933,7 @@ mod tests {
         "the clone followed the symlink: {shared:?}"
       ))),
       Err(cause) => {
-        use console_operating_system_files::transactions::PathFailure;
+        use console_operating_system::files::transactions::PathFailure;
         assert!(matches!(
           PathFailure::from(&cause),
           PathFailure::SymlinkLoop

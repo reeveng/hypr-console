@@ -71,10 +71,10 @@ pub(super) fn page(held: &Panel) -> Result<Page, Never> {
 }
 
 fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let root = music_folder()?;
-  let songs = visible_songs(&root)?;
-  let artists = groups(&songs)?;
-  let state = panel_state(held)?;
+  let Ok(root) = music_folder();
+  let Ok(songs) = visible_songs(&root);
+  let Ok(artists) = groups(&songs);
+  let Ok(state) = panel_state(held);
 
   match state
     .management
@@ -94,7 +94,7 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
       1 => "1 track".to_owned(),
       _many => format!("{count} tracks"),
     };
-    let open = action(held, Request::BrowseArtist(Some(key)))?;
+    let Ok(open) = action(held, Request::BrowseArtist(Some(key)));
     let Ok(row) = Row::new(artist.name, Aside(&aside), open);
     let Ok(opening) = row.opening();
     rows.push(opening);
@@ -151,6 +151,14 @@ pub(super) fn play_artist(start: &ArtistStart, showing: &dyn Showing) -> Result<
     Some(artist) => artist,
     None => return Ok(()),
   };
+  artist_start_position(start, showing, artist)
+}
+
+fn artist_start_position(
+  start: &ArtistStart,
+  showing: &dyn Showing,
+  artist: &Artist<'_>,
+) -> Result<(), Never> {
   let first = match &start.track {
     Some(track) => match (0_u32..)
       .zip(&artist.tracks)

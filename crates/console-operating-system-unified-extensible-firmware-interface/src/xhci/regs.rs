@@ -40,6 +40,7 @@ pub const PORTSC_CONNECTED: u32 = 1 << 0;
 pub const PORTSC_ENABLED: u32 = 1 << 1;
 pub const PORTSC_RESET: u32 = 1 << 4;
 pub const PORTSC_POWER: u32 = 1 << 9;
+pub const PORTSC_CONNECTION_CHANGED: u32 = 1 << 17;
 
 pub const PORTSC_SPEED_SHIFT: u32 = 10;
 pub const PORTSC_SPEED_MASK: u32 = 0xF;

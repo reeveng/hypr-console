@@ -69,6 +69,7 @@ Other layouts use an embedded SVG with the Mermaid source attached.
 
 ## Browser host
 
+Install the browser dependency with `pnpm install --frozen-lockfile` in this crate.
 From the Legion workspace run `sh crates/console-core-excalidraw/build-web.sh`
 with the WebAssembly toolchain, TypeScript 5.8+ and esbuild on PATH.
 Pass `dev` for the debug build used by the tests. The build checks the TypeScript

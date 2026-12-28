@@ -53,17 +53,13 @@ impl Request {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "a checked byte distance becomes the machine width only where a pointer is advanced within lent memory"
-  )
-)]
 pub(crate) fn advance(at: NonNull<u8>, bytes: ByteCount) -> Result<NonNull<u8>, HeapError> {
-  let distance = usize::try_from(bytes.0).map_err(|_too_wide| HeapError::Overflow)?;
-  let address = at.addr().checked_add(distance).ok_or(HeapError::Overflow)?;
-  Ok(at.with_addr(address))
+  let distance = console_core_number_conversion::checked_index(bytes.0)
+    .map_err(|_too_wide| HeapError::Overflow)?;
+  at.addr()
+    .checked_add(distance)
+    .map(|address| at.with_addr(address))
+    .ok_or(HeapError::Overflow)
 }
 
 pub(crate) fn fit(

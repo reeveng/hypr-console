@@ -2,10 +2,10 @@
 //!
 //! This means taking a set of glyphs and updating it to include any other glyphs
 //! reachable from those glyphs via substitution, recursively.
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_types::GlyphId;
 use console_core_integer_sets::Overlap;
+use console_core_iteration::reject::*;
 
 use crate::{
   FontRead, ReadError, Tag,
@@ -149,6 +149,16 @@ mod ctx {
         Ok(VisitDecision::Visit) => {}
       }
 
+      Self::recurse_substitution_cardinality(lookup, seen_seq_indices, sequences)?;
+
+      self.recurse_closure_glyphs(lookup_list, lookup, lookup_index)
+    }
+
+    fn recurse_substitution_cardinality(
+      lookup: &SubstitutionLookup,
+      seen_seq_indices: &mut IntSet<u16>,
+      sequences: core::ops::RangeInclusive<u16>,
+    ) -> Result<(), ReadError> {
       let cardinality = lookup.substitution_cardinality()?;
 
       match cardinality {
@@ -158,6 +168,15 @@ mod ctx {
         SubstitutionCardinality::OneToOne => {}
       }
 
+      Ok(())
+    }
+
+    fn recurse_closure_glyphs(
+      &mut self,
+      lookup_list: &SubstitutionLookupList,
+      lookup: &SubstitutionLookup,
+      lookup_index: u16,
+    ) -> Result<(), ReadError> {
       let subtables = lookup.subtables()?;
       subtables.closure_glyphs(self, lookup_list, lookup_index)?;
 
@@ -223,6 +242,13 @@ mod ctx {
         ::core::cmp::Ordering::Equal => {}
       }
 
+      Self::record_covered(&cur_active_glyphs, covered)
+    }
+
+    fn record_covered(
+      cur_active_glyphs: &IntSet<GlyphId>,
+      covered: &mut IntSet<GlyphId>,
+    ) -> Result<VisitDecision, Never> {
       let Ok(active) = cur_active_glyphs.iter();
       let mut decision = VisitDecision::Skip;
 
@@ -241,7 +267,7 @@ mod ctx {
       match decision {
         VisitDecision::Skip => {}
         VisitDecision::Visit => {
-          let Ok(()) = covered.union(&cur_active_glyphs);
+          let Ok(()) = covered.union(cur_active_glyphs);
         }
       }
 
@@ -323,8 +349,8 @@ fn apply_closure_stage(
     Ok(Membership::Exclusive) => {
       let Ok(count) = lookup_list.lookup_count();
 
-      for position in
-        (0..count).reject(|&position| !matches!(lookups.contains(position), Ok(Presence::Present)))
+      for position in (0..count)
+        .reject(|&position| !matches!(lookups.contains(position), Ok(Presence::Present)))
       {
         let lookup = match offsets.get(u64::from(position)) {
           Ok(lookup) => lookup,
@@ -369,6 +395,14 @@ impl Gsub<'_> {
       console_core_font_types::Nullness::NonNull => {}
     }
 
+    self.closure_glyphs_lookup_list(lookups, glyphs)
+  }
+
+  fn closure_glyphs_lookup_list(
+    &self,
+    lookups: &IntSet<u16>,
+    glyphs: &mut IntSet<GlyphId>,
+  ) -> Result<(), ReadError> {
     let lookup_list = self.lookup_list()?;
     let Ok(mut ctx) = ClosureCtx::new(glyphs);
     let total_stages = u16::from(CLOSURE_MAX_STAGES).within_limits_add(2);
@@ -450,6 +484,15 @@ impl Gsub<'_> {
       console_core_font_types::Nullness::NonNull => {}
     }
 
+    self.collect_features_feature_list(scripts, languages, features)
+  }
+
+  fn collect_features_feature_list(
+    &self,
+    scripts: &IntSet<Tag>,
+    languages: &IntSet<Tag>,
+    features: &IntSet<Tag>,
+  ) -> Result<IntSet<u16>, ReadError> {
     let feature_list = self.feature_list()?;
     let script_list = self.script_list()?;
     let Ok(value_16) = self.offset_data();
@@ -635,7 +678,9 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
     );
     let Ok(input_count) = intersection.len();
     let bounds = min_before..=max_before;
-    let endpoint_covered = bounds.contains(&min_after) || bounds.contains(&max_after);
+    let endpoint_covered = [min_after, max_after]
+      .iter()
+      .any(|endpoint| bounds.contains(endpoint));
 
     match (input_count.cmp(&range_count), endpoint_covered) {
       (core::cmp::Ordering::Equal, true) => return Ok(()),
@@ -773,13 +818,12 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
         value_26
           .flat_map(|g| coverage.get(g))
           .flat_map(|idx| {
-            match sequences.get({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
-              migrated_value
-            }) {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }
+            sequences
+              .get({
+                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
+                migrated_value
+              })
+              .map_or_else(|_unreadable_font_data| None, Some)
           })
           .flat_map(|seq| {
             let Ok(substitute_glyph_ids) = seq.substitute_glyph_ids();
@@ -873,13 +917,12 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
         value_29
           .flat_map(|g| coverage.get(g))
           .flat_map(|idx| {
-            match alts.get({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
-              migrated_value
-            }) {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }
+            alts
+              .get({
+                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
+                migrated_value
+              })
+              .map_or_else(|_unreadable_font_data| None, Some)
           })
           .flat_map(|alt_set| {
             let Ok(alternate_glyph_ids) = alt_set.alternate_glyph_ids();
@@ -1947,8 +1990,8 @@ impl Intersect for ReverseChainSingleSubstFormat1<'_> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use console_core_computer_concepts::Equality;
+  use console_core_iteration::reject::*;
   use std::collections::{HashMap, HashSet};
 
   use crate::{
@@ -1969,7 +2012,7 @@ mod tests {
       let names = raw_order
         .lines()
         .map(str::trim)
-        .reject(|line| line.starts_with('#') || line.is_empty());
+        .reject(|line| matches!(line.as_bytes(), [] | [b'#', ..]));
 
       for (index, name) in names.enumerate() {
         let id = u32::try_from(index)?;

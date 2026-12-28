@@ -56,8 +56,45 @@ fn dispatch_with(
   batch: Batch<'_, Program<'_>>,
   partitions: Option<&[Partition]>,
 ) -> io::Result<Vec<u32>> {
+  let grids = dispatch_grids(&batch)?;
+
+  let layouts = match partitions {
+    Some(declared) => {
+      dispatch_declared(&batch, declared)?;
+
+      declared
+        .iter()
+        .zip(batch.passes)
+        .map(|(&partition, pass)| {
+          let kernel = kernel_for(batch.shaders, pass.shader)?;
+          let Ok(workgroup) = kernel.workgroup();
+          partition.layout(batch.arena_words, pass.groups, workgroup)
+        })
+        .collect::<io::Result<Vec<_>>>()?
+    }
+    None => Vec::new(),
+  };
+
+  dispatch_layouts(target, &batch, &grids, &layouts)
+}
+
+fn dispatch_declared(batch: &Batch<'_, Program<'_>>, declared: &[Partition]) -> io::Result<()> {
+  match declared.len().cmp(&batch.passes.len()) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "partition count differs from compute pass count",
+      ));
+    }
+  }
+
+  Ok(())
+}
+
+fn dispatch_grids(batch: &Batch<'_, Program<'_>>) -> io::Result<Vec<[u32; 3]>> {
   let _ = batch.header()?;
-  let grids = batch
+  batch
     .passes
     .iter()
     .map(|pass| {
@@ -75,34 +112,16 @@ fn dispatch_with(
         _ => Err(io::Error::from(InvalidGrid)),
       }
     })
-    .collect::<io::Result<Vec<_>>>()?;
+    .collect::<io::Result<Vec<_>>>()
+}
 
-  let layouts = match partitions {
-    Some(declared) => {
-      match declared.len().cmp(&batch.passes.len()) {
-        Ordering::Equal => {}
-        Ordering::Less | Ordering::Greater => {
-          return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "partition count differs from compute pass count",
-          ));
-        }
-      }
-
-      declared
-        .iter()
-        .zip(batch.passes)
-        .map(|(&partition, pass)| {
-          let kernel = kernel_for(batch.shaders, pass.shader)?;
-          let Ok(workgroup) = kernel.workgroup();
-          partition.layout(batch.arena_words, pass.groups, workgroup)
-        })
-        .collect::<io::Result<Vec<_>>>()?
-    }
-    None => Vec::new(),
-  };
-
-  let cpu = || on_cpu(&batch, &grids, &layouts);
+fn dispatch_layouts(
+  target: Target<'_>,
+  batch: &Batch<'_, Program<'_>>,
+  grids: &[[u32; 3]],
+  layouts: &[Layout],
+) -> io::Result<Vec<u32>> {
+  let cpu = || on_cpu(batch, grids, layouts);
   let gpu = |device: &Vulkan| {
     let modules = batch
       .shaders
@@ -113,12 +132,12 @@ fn dispatch_with(
           .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "portable kernel has no SPIR-V"))
       })
       .collect::<io::Result<Vec<_>>>()?;
-    device.dispatch_programs(&batch, modules)
+    device.dispatch_programs(batch, modules)
   };
 
   match target {
     Target::Cpu => cpu(),
-    Target::SerialCpu => on_cpu(&batch, &grids, &[]),
+    Target::SerialCpu => on_cpu(batch, grids, &[]),
     Target::PreferVulkan(device) => super::run(Some(device), gpu, cpu),
     Target::RequireVulkan(device) => gpu(device),
   }

@@ -5,11 +5,12 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
+use console_core_number_conversion::{fixed_index, index};
 
 use crate::events::KeyEdge;
 
@@ -23,13 +24,6 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "USB descriptor lengths are converted to Rust slice offsets at the bounded lookups"
-    )
-  )]
   pub fn from_configuration(bytes: &[u8]) -> Result<Option<Self>, Never> {
     let (total, configuration, tail) = match bytes {
       &[9, 2, low, high, _, configuration, _, _, _, ref tail @ ..] => {
@@ -38,7 +32,9 @@ impl Endpoint {
       _ => return Ok(None),
     };
 
-    match (usize::from(total).cmp(&bytes.len()), configuration) {
+    let Ok(actual) = fixed_index(bytes.len());
+
+    match (u64::from(total).cmp(&actual), configuration) {
       (Ordering::Equal, 1..) => {}
       (Ordering::Equal, 0) | (Ordering::Less | Ordering::Greater, _) => return Ok(None),
     }
@@ -52,7 +48,10 @@ impl Endpoint {
 
     for _descriptor in 0..total.div_euclid(2) {
       let Ok(parsed) = descriptor(remaining);
-      let (part, next) = match parsed {
+      let Descriptor {
+        bytes: part,
+        remaining: next,
+      } = match parsed {
         Some(parts) => parts,
         None => return Ok(None),
       };
@@ -96,31 +95,39 @@ impl Endpoint {
   ) -> Result<Option<Self>, Never> {
     let max_packet = u16::from_le_bytes([low, high]);
     let number = address & 0xf;
-    let supported = address & 0xf0 == 0x80
-      && number != 0
-      && attributes & 3 == 3
-      && (8..=64).contains(&max_packet)
-      && interval != 0;
-    Ok(boot.reject(|_| !supported).map(|interface| Self {
-      configuration,
-      interface,
-      dci: number.wrapping_shl(1) | 1,
-      max_packet,
-      interval,
-    }))
+    Ok(
+      match (boot, address, attributes & 3, max_packet, interval) {
+        (Some(interface), 0x81..=0x8f, 3, 8..=64, 1..) => Some(Self {
+          configuration,
+          interface,
+          dci: number.wrapping_shl(1) | 1,
+          max_packet,
+          interval,
+        }),
+        _ => None,
+      },
+    )
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "USB descriptor lengths are converted to Rust slice offsets at the bounded lookups"
-  )
-)]
-fn descriptor(remaining: &[u8]) -> Result<Option<(&[u8], &[u8])>, Never> {
+struct Descriptor<'a> {
+  bytes: &'a [u8],
+  remaining: &'a [u8],
+}
+
+fn descriptor(remaining: &[u8]) -> Result<Option<Descriptor<'_>>, Never> {
   match remaining {
-    &[length @ 2..=255, ..] => Ok(remaining.split_at_checked(usize::from(length))),
+    &[length @ 2..=255, ..] => {
+      let Ok(end) = index(length);
+      Ok(
+        remaining
+          .split_at_checked(end)
+          .map(|(bytes, tail)| Descriptor {
+            bytes,
+            remaining: tail,
+          }),
+      )
+    }
     _ => Ok(None),
   }
 }
@@ -153,14 +160,7 @@ pub struct BootReport {
 }
 
 impl BootReport {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Rust array lengths use usize; the HID report is eight bytes"
-    )
-  )]
-  pub const LENGTH: usize = 8;
+  pub const LENGTH: NativeSize = 8;
   pub const BYTES: u32 = 8;
   pub const EMPTY: Self = Self {
     modifiers: 0,
@@ -196,13 +196,6 @@ impl BootReport {
     Ok(Presence::from(held))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the byte-sized HID usage becomes an index in the array of previously seen usages"
-    )
-  )]
   pub fn edges(self, next: Self) -> Result<impl Iterator<Item = (u8, KeyEdge)>, Never> {
     let mut earlier = [false; 256];
     Ok(
@@ -212,7 +205,8 @@ impl BootReport {
         .chain(next.keys)
         .chain(0xe0..=0xe7)
         .flat_map(move |usage| {
-          let seen = earlier.get_mut(usize::from(usage))?;
+          let Ok(position) = index(usage);
+          let seen = earlier.get_mut(position)?;
 
           match Presence::from(core::mem::replace(seen, true)) {
             Presence::Present => return None,
@@ -244,6 +238,24 @@ pub fn character(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
     0x2c => Some(' '),
     _ => None,
   })
+}
+
+fn letter(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
+  let base = match shift {
+    Shift::Pressed => b'A',
+    Shift::Clear => b'a',
+  };
+  let code = u16::from(base).within_limits_add(usage.within_limits_subtract(0x04));
+  Ok(char::from_u32(u32::from(code)))
+}
+
+fn digit(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
+  let digits = match shift {
+    Shift::Pressed => b"!@#$%^&*()",
+    Shift::Clear => b"1234567890",
+  };
+  let Ok(position) = index(usage.within_limits_subtract(0x1e));
+  Ok(digits.get(position).copied().map(char::from))
 }
 
 #[cfg(test)]
@@ -327,33 +339,4 @@ mod tests {
 
     Ok(())
   }
-}
-
-fn letter(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
-  let base = match shift {
-    Shift::Pressed => b'A',
-    Shift::Clear => b'a',
-  };
-  let code = u16::from(base).within_limits_add(usage.within_limits_subtract(0x04));
-  Ok(char::from_u32(u32::from(code)))
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the bounded digit number becomes a Rust byte-array index"
-  )
-)]
-fn digit(usage: u16, shift: Shift) -> Result<Option<char>, Never> {
-  let digits = match shift {
-    Shift::Pressed => b"!@#$%^&*()",
-    Shift::Clear => b"1234567890",
-  };
-  Ok(
-    digits
-      .get(usize::from(usage.within_limits_subtract(0x1e)))
-      .copied()
-      .map(char::from),
-  )
 }

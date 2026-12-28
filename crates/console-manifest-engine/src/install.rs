@@ -9,8 +9,8 @@
 //! beside the path, which is the difference between a file no one compares and a
 //! file that happens to match today.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -219,10 +219,12 @@ pub fn owner_of(live: impl AsRef<Path>, user: User<'_>) -> Result<String, Never>
       .is_ok_and(|inside| !inside.as_os_str().is_empty())
   };
 
-  Ok(match FileOwner::from(under(&marked) || under(&theirs)) {
-    FileOwner::User => user.0.to_string(),
-    FileOwner::Root => "root".to_string(),
-  })
+  Ok(
+    match FileOwner::from([marked.as_str(), theirs.as_str()].into_iter().any(under)) {
+      FileOwner::User => user.0.to_string(),
+      FileOwner::Root => "root".to_string(),
+    },
+  )
 }
 
 pub fn parent_directories(live: &str) -> Result<Vec<PathBuf>, Never> {
@@ -230,7 +232,8 @@ pub fn parent_directories(live: &str) -> Result<Vec<PathBuf>, Never> {
     .parent()
     .into_iter()
     .flat_map(Path::ancestors)
-    .reject(|directory| directory.as_os_str().is_empty() || *directory == Path::new("/"))
+    .reject(|directory| directory.as_os_str().is_empty())
+    .reject(|directory| *directory == Path::new("/"))
     .map(Path::to_path_buf)
     .collect();
   directories.reverse();
@@ -284,16 +287,7 @@ mod tests {
       console_core_temporary_directories::fresh("manifest-source"),
     )?;
     let live = here.join("live/bar.css");
-    let source = laid_out((&here, &live), (b"declared\n", b"live\n"))?;
-    let declared = live.to_str().ok_or("a UTF-8 test path")?;
-    let at = source_of(&source, declared)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(&live, at),
-    )?;
-    let observed = state(&source, declared, LIVING_HERE, Written::Always);
+    let observed = prepare_observed(&here, &live)?;
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
       here,
     ))?;
@@ -301,6 +295,23 @@ mod tests {
     assert_eq!(observed, Ok(State::Unsourced));
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_observed(
+    here: &Path,
+    live: &Path,
+  ) -> Result<core::result::Result<State, Never>, Failure> {
+    let source = laid_out((here, live), (b"declared\n", b"live\n"))?;
+    let declared = live.to_str().ok_or("a UTF-8 test path")?;
+    let at = source_of(&source, declared)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_file(&at),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(live, at),
+    )?;
+    Ok(state(&source, declared, LIVING_HERE, Written::Always))
   }
 
   fn laid_out((here, live): (&Path, &Path), held: (&[u8], &[u8])) -> Result<PathBuf, Failure> {
@@ -314,6 +325,15 @@ mod tests {
       above,
     ))?;
     LocalFiles::run(console_core_atomic_writes::whole(&at, should_be))?;
+    laid_out_with_is(here, live, source, is)
+  }
+
+  fn laid_out_with_is(
+    here: &Path,
+    live: &Path,
+    source: PathBuf,
+    is: &[u8],
+  ) -> Result<PathBuf, Failure> {
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
       here.join("live"),
     ))?;

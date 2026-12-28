@@ -41,7 +41,7 @@ fn active(text: &str) -> Result<Vec<String>, Never> {
     text
       .lines()
       .map(str::trim)
-      .reject(|line| line.is_empty() || line.starts_with(['#', ';']))
+      .reject(|line| matches!(line.as_bytes(), [] | [b'#' | b';', ..]))
       .map(|line| line.replace(' ', ""))
       .collect(),
   )
@@ -91,7 +91,6 @@ fn conflicts(path: &Path, key: &str) -> Result<Option<String>> {
 }
 
 fn conflicting_setting(candidates: Vec<PathBuf>, key: &str) -> Result<Option<String>> {
-
   for other in candidates
     .into_iter()
     .rev()
@@ -270,7 +269,6 @@ fn enable(path: &Path, backup: &Path, desired: &str) -> Result<()> {
       Err(fault)
     }
   }
-
 }
 
 fn save_if_unused(backup: &Path, original: &Entry) -> Result<()> {
@@ -331,7 +329,6 @@ fn write_preset(path: &Path, backup: &Path, name: &str) -> Result<()> {
   let (_, desired) = preset(name)?;
   permissions(path)?;
   enable(path, backup, desired)
-
 }
 
 fn update(name: &str, operation: &Operation, saved: &Path) -> Result<()> {

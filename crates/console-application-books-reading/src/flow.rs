@@ -70,14 +70,20 @@ impl BlockBuilder {
     }
 
     for letter in words.chars() {
-      match (
-        letter.is_whitespace() && letter != '\u{a0}',
-        self.contents.ends_with([' ', '\n']) || self.contents.is_empty(),
-      ) {
-        (true, true) => {}
-        (true, false) => self.contents.push(' '),
-        (false, _) => self.contents.push(letter),
-      }
+      let Ok(()) = self.text_for_letter(letter);
+    }
+
+    Ok(())
+  }
+
+  fn text_for_letter(&mut self, letter: char) -> Result<(), Never> {
+    match (
+      (letter.is_whitespace(), letter != '\u{a0}') == (true, true),
+      matches!(self.contents.as_bytes().last(), None | Some(b' ' | b'\n')),
+    ) {
+      (true, true) => {}
+      (true, false) => self.contents.push(' '),
+      (false, _) => self.contents.push(letter),
     }
 
     Ok(())
@@ -127,19 +133,25 @@ impl BlockBuilder {
         let Ok(()) = self.line_break();
       }
       Element::Picture => {
-        let Ok(source) = console_core_markup_tokens::attribute(attributes, "src");
-        let Ok(linked) = console_core_markup_tokens::attribute(attributes, "href");
-
-        match (source.or(linked), self.hidden) {
-          (Some(named), 0) => {
-            let Ok(()) = self.end_block();
-
-            self.blocks.push(Block::Picture(named.to_string()));
-          }
-          (Some(_), _) | (None, _) => {}
-        }
+        let Ok(()) = self.start_tag_for_picture(attributes);
       }
       Element::Inline => {}
+    }
+
+    Ok(())
+  }
+
+  fn start_tag_for_picture(&mut self, attributes: &[(String, String)]) -> Result<(), Never> {
+    let Ok(source) = console_core_markup_tokens::attribute(attributes, "src");
+    let Ok(linked) = console_core_markup_tokens::attribute(attributes, "href");
+
+    match (source.or(linked), self.hidden) {
+      (Some(named), 0) => {
+        let Ok(()) = self.end_block();
+
+        self.blocks.push(Block::Picture(named.to_string()));
+      }
+      (Some(_), _) | (None, _) => {}
     }
 
     Ok(())

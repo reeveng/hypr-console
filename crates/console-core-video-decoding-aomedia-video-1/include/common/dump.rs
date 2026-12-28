@@ -9,10 +9,7 @@ use console_core_pixel_buffers::RowLayout;
 use core::fmt::Display;
 use std::io::{self, Write};
 
-fn write_pixel_row<BD: BitDepth>(
-  out: &mut impl io::Write,
-  row: &[BD::Pixel],
-) -> io::Result<()> {
+fn write_pixel_row<BD: BitDepth>(out: &mut impl io::Write, row: &[BD::Pixel]) -> io::Result<()> {
   for &pixel in row {
     write!(out, " {}", BD::display(pixel))?;
   }
@@ -95,10 +92,7 @@ pub fn hex_dump_pic<BD: BitDepth>(
   let Ok(stride) = buf.fixed_pixel_stride::<BD>();
 
   for y in 0..size.height {
-    let position = picture_row_offset(y, stride)?;
-    let offset =
-      checked_offset(position).map_err(|_outside_offsets| io::ErrorKind::InvalidInput)?;
-    let Ok(row) = source.at(offset);
+    let row = hex_dump_pic_row(source, stride, y)?;
     let pixels = row.slice::<BD>(width).map_err(|fault| {
       io::Error::new(
         io::ErrorKind::InvalidData,
@@ -110,6 +104,18 @@ pub fn hex_dump_pic<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn hex_dump_pic_row(
+  source: crate::src::owned_recon::ReconSrc<'_>,
+  stride: i64,
+  y: u64,
+) -> io::Result<crate::src::owned_recon::ReconSrc<'_>> {
+  let position = picture_row_offset(y, stride)?;
+  let offset =
+    checked_offset(position).map_err(|_outside_offsets| io::ErrorKind::InvalidInput)?;
+  let Ok(row) = source.at(offset);
+  Ok(row)
 }
 
 fn write_coefficient_row<Coef: Display>(

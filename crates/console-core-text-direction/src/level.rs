@@ -10,8 +10,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#BD2>
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use core::fmt;
 
 use console_core_never::Never;

@@ -213,19 +213,13 @@ pub(crate) fn pair_kerning(
   left: GlyphId,
   right: GlyphId,
 ) -> core::result::Result<Option<i32>, console_core_never::Never> {
-  let left_2: GlyphId16 = match match left.try_into() {
-    Ok(value) => Some(value),
-    Err(_left_glyph_outside_font_range) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let left_2: GlyphId16 = match left.try_into() {
+    Ok(value) => value,
+    Err(_left_glyph_outside_font_range) => return Ok(None),
   };
-  let right_2: GlyphId16 = match match right.try_into() {
-    Ok(value) => Some(value),
-    Err(_right_glyph_outside_font_range) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let right_2: GlyphId16 = match right.try_into() {
+    Ok(value) => value,
+    Err(_right_glyph_outside_font_range) => return Ok(None),
   };
 
   #[must_use]
@@ -243,7 +237,7 @@ pub(crate) fn pair_kerning(
   }
 
   let ::core::result::Result::Ok(idx) = ::console_core_number_conversion::fixed_index(
-    match match pairs.binary_search_by_key(
+    match pairs.binary_search_by_key(
       &({
         let Ok(explicit_value) = make_key(left_2, right_2);
         explicit_value
@@ -258,18 +252,16 @@ pub(crate) fn pair_kerning(
         }
       },
     ) {
-      ::core::result::Result::Ok(value___) => ::core::option::Option::Some(value___),
-      ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      ::core::result::Result::Ok(value___) => value___,
+      ::core::result::Result::Err(_insertion_position) => return Ok(None),
     },
   );
 
   Ok(
     pairs
-      .get(match ::console_core_number_conversion::index(idx) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      .get({
+        let Ok(native_position) = ::console_core_number_conversion::index(idx);
+        native_position
       })
       .map(|pair| {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
@@ -370,34 +362,16 @@ impl Subtable2<'_> {
   pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
     let Ok(value_12) = left.to_u32();
 
-    let left_2: u16 = match value_12.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    }?;
+    let left_2: u16 = value_12
+      .try_into()
+      .map_or_else(|_outside_integer_range| None, Some)?;
     let Ok(value_13) = right.to_u32();
 
-    let right_2: u16 = match value_13.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    }?;
-    let left_idx = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match self.left_offset_table.value(left_2) {
-          Ok(value) => value,
-          Err(_missing_left_kerning_offset) => 0,
-        },
-      );
-      migrated_value
-    };
-    let right_idx = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match self.right_offset_table.value(right_2) {
-          Ok(value) => value,
-          Err(_missing_right_kerning_offset) => 0,
-        },
-      );
-      migrated_value
-    };
+    let right_2: u16 = value_13
+      .try_into()
+      .map_or_else(|_outside_integer_range| None, Some)?;
+    let Ok(left_idx) = Self::kerning_offset(&self.left_offset_table, left_2);
+    let Ok(right_idx) = Self::kerning_offset(&self.right_offset_table, right_2);
     let Ok(value_16) = console_core_number_conversion::index(
       ::core::primitive::u64::wrapping_add(left_idx, right_idx),
     );
@@ -409,6 +383,13 @@ impl Subtable2<'_> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_5);
         migrated_value
       }
+    })
+  }
+
+  fn kerning_offset(table: &LookupU16<'_>, glyph: u16) -> Result<u64, Never> {
+    Ok(match table.value(glyph) {
+      Ok(offset) => u64::from(offset),
+      Err(_missing_kerning_offset) => 0,
     })
   }
 }
@@ -579,16 +560,14 @@ impl Subtable6<'_> {
   pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
     let Ok(value_14) = left.to_u32();
 
-    let left_2: u16 = match value_14.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    }?;
+    let left_2: u16 = value_14
+      .try_into()
+      .map_or_else(|_outside_integer_range| None, Some)?;
     let Ok(value_15) = right.to_u32();
 
-    let right_2: u16 = match value_15.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    }?;
+    let right_2: u16 = value_15
+      .try_into()
+      .map_or_else(|_outside_integer_range| None, Some)?;
 
     #[must_use]
     fn tuple_kern(
@@ -621,14 +600,8 @@ impl Subtable6<'_> {
 
     match self {
       Self::ShortValues(rows, columns, array, vector) => {
-        let left_idx = match rows.value(left_2) {
-          Ok(value) => value,
-          Err(_missing_left_kerning_class) => Default::default(),
-        };
-        let right_idx = match columns.value(right_2) {
-          Ok(value) => value,
-          Err(_missing_right_kerning_class) => Default::default(),
-        };
+        let Ok(left_idx) = Self::kerning_for_short_values(left_2, rows);
+        let Ok(right_idx) = Self::kerning_on_short_values(right_2, columns);
         let idx = ::core::primitive::u64::wrapping_add(
           {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(left_idx);
@@ -656,14 +629,8 @@ impl Subtable6<'_> {
         }
       }
       Self::LongValues(rows, columns, array, vector) => {
-        let left_idx = match rows.value(left_2) {
-          Ok(value) => value,
-          Err(_missing_left_kerning_class) => Default::default(),
-        };
-        let right_idx = match columns.value(right_2) {
-          Ok(value) => value,
-          Err(_missing_right_kerning_class) => Default::default(),
-        };
+        let Ok(left_idx) = Self::kerning_for_long_values(left_2, rows);
+        let Ok(right_idx) = Self::kerning_on_long_values(right_2, columns);
         let idx = ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(left_idx);
           migrated_value
@@ -687,6 +654,46 @@ impl Subtable6<'_> {
         }
       }
     }
+  }
+
+  fn kerning_for_short_values(
+    left_2: u16,
+    rows: &crate::tables::aat::TypedLookup<'_, u16>,
+  ) -> core::result::Result<u16, Never> {
+    Ok(match rows.value(left_2) {
+      Ok(value) => value,
+      Err(_missing_left_kerning_class) => Default::default(),
+    })
+  }
+
+  fn kerning_on_short_values(
+    right_2: u16,
+    columns: &crate::tables::aat::TypedLookup<'_, u16>,
+  ) -> core::result::Result<u16, Never> {
+    Ok(match columns.value(right_2) {
+      Ok(value) => value,
+      Err(_missing_right_kerning_class) => Default::default(),
+    })
+  }
+
+  fn kerning_for_long_values(
+    left_2: u16,
+    rows: &crate::tables::aat::TypedLookup<'_, u32>,
+  ) -> core::result::Result<u32, Never> {
+    Ok(match rows.value(left_2) {
+      Ok(value) => value,
+      Err(_missing_left_kerning_class) => Default::default(),
+    })
+  }
+
+  fn kerning_on_long_values(
+    right_2: u16,
+    columns: &crate::tables::aat::TypedLookup<'_, u32>,
+  ) -> core::result::Result<u32, Never> {
+    Ok(match columns.value(right_2) {
+      Ok(value) => value,
+      Err(_missing_right_kerning_class) => Default::default(),
+    })
   }
 }
 
@@ -947,29 +954,33 @@ mod tests {
       .map(|values| {
         [
           ({
-            let Ok(value) = (*match values {
-              [element, ..] => element,
+            let Ok(value) = (*{
+              let [element, ..] = values;
+              element
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match values {
-              [_, element, ..] => element,
+            let Ok(value) = (*{
+              let [_, element, ..] = values;
+              element
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match values {
-              [_, _, element, ..] => element,
+            let Ok(value) = (*{
+              let [_, _, element, ..] = values;
+              element
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match values {
-              [_, _, _, element, ..] => element,
+            let Ok(value) = (*{
+              let [_, _, _, element, ..] = values;
+              element
             })
             .get();
             value
@@ -1103,20 +1114,7 @@ mod tests {
   impl FormatOneFour {
     #[must_use]
     fn build_subtable(&self) -> core::result::Result<Vec<u8>, console_core_never::Never> {
-      let mut flags_offset = ::core::primitive::u64::wrapping_add(
-        ExtendedStateTable::<()>::HEADER_LEN,
-        u32::RAW_BYTE_LEN,
-      );
-
-      match self {
-        Self::FourAnchorPoints => {
-          flags_offset |= ::core::primitive::u64::wrapping_shl(1, 30_u32);
-        }
-        Self::FourCoords => {
-          flags_offset |= ::core::primitive::u64::wrapping_shl(2, 30_u32);
-        }
-        Self::One | Self::FourControlPoints => {}
-      }
+      let Ok(flags_offset) = self.build_flags_offset();
 
       let mut buf = console_core_font_fixtures::bebuffer::BeBuffer::default();
       buf.extend([({
@@ -1185,6 +1183,25 @@ mod tests {
 
       Ok(console_core_font_fixtures::be_buffer! { (..(header)), (..(payload)), (..(class_table)), (..(state_array)), (..(entry_table)) }
                   .to_vec())
+    }
+
+    fn build_flags_offset(&self) -> core::result::Result<u64, Never> {
+      let mut flags_offset = ::core::primitive::u64::wrapping_add(
+        ExtendedStateTable::<()>::HEADER_LEN,
+        u32::RAW_BYTE_LEN,
+      );
+
+      match self {
+        Self::FourAnchorPoints => {
+          flags_offset |= ::core::primitive::u64::wrapping_shl(1, 30_u32);
+        }
+        Self::FourCoords => {
+          flags_offset |= ::core::primitive::u64::wrapping_shl(2, 30_u32);
+        }
+        Self::One | Self::FourControlPoints => {}
+      }
+
+      Ok(flags_offset)
     }
   }
 

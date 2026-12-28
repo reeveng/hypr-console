@@ -68,8 +68,8 @@ fn finished<E>(found: Option<Outcome>) -> Result<Outcome, E> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_waiting::clock::TestClock;
 
   #[test]

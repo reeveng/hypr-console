@@ -4,8 +4,8 @@
 //! painted. Key fills replace pixels and labels composite over them. The
 //! canvas arranges source colors for Wayland before the frame is submitted.
 
-use console_core_arithmetic::WithinLimitsDivide;
 use crate::configuration::Color;
+use console_core_arithmetic::WithinLimitsDivide;
 use console_core_fonts::{Font, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -339,7 +339,12 @@ mod tests {
       "the height went backwards: {inner:?}"
     );
     assert!(
-      inner.origin.x >= cell.origin.x && inner.origin.y >= cell.origin.y,
+      [
+        (inner.origin.x, cell.origin.x),
+        (inner.origin.y, cell.origin.y)
+      ]
+      .into_iter()
+      .all(|(upper, lower)| upper >= lower),
       "the corner moved out: {inner:?}"
     );
   }

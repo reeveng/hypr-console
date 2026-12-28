@@ -1,15 +1,15 @@
 //! Software presentation of the nested output. The host can scale the outer
 //! window. The client layout stays in the output's logical coordinates.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::buffers::{Frame, PIXEL_BYTES, PixelFormat};
 use crate::desktop::{Border, CursorImage, Desktop, OUTPUT, output::Display};
 use crate::nested_input::{deliver, project_position};
 use console_compositor_core::output::{AxisProjection, OutputGeometry};
 use console_compositor_core::rendering::{Draw, Image, Renderer, Target};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Containment, Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fitted, index};
 use console_core_picture_scaling::{CompositeSource, SourceAlpha, composite_nearest};
@@ -190,6 +190,16 @@ impl Nested {
       None => {}
     }
 
+    self.draw_logical(desktop, paint, scale, logical)
+  }
+
+  fn draw_logical(
+    &mut self,
+    desktop: &mut Desktop,
+    paint: crate::desktop::Paint,
+    scale: console_operating_system::wayland::scale::Scale,
+    logical: Size<u32>,
+  ) -> Result<Visible, SurfaceError> {
     match &mut self.frame {
       NestedFrame::Scene(scene) => {
         scene.draw(&mut self.surface, desktop, (logical, scale), paint)
@@ -271,9 +281,10 @@ impl<'buffer> Scanout<'buffer> {
   }
 
   fn prepare_scratch(&self, layout: FrameLayout, scratch: &mut Vec<u8>) -> io::Result<()> {
-    let length =
-      checked_index(u64::from(layout.pitch).within_limits_multiply(u64::from(layout.extent.height)))
-        .map_err(|_| io::Error::other(INVALID_SCANOUT))?;
+    let length = checked_index(
+      u64::from(layout.pitch).within_limits_multiply(u64::from(layout.extent.height)),
+    )
+    .map_err(|_| io::Error::other(INVALID_SCANOUT))?;
     let available = self
       .bytes
       .get(..length)
@@ -364,10 +375,17 @@ fn full_frame<'a>(
 ) -> Result<Option<&'a Frame>, Never> {
   let Ok(width) = fitted(logical.width);
   let Ok(height) = fitted(logical.height);
-  let full = image.area.origin == Point::default()
-    && image.area.size == Size { width, height }
-    && image.crop.is_none()
-    && image.transform == PictureTransform::NORMAL;
+  let full = (
+    image.area.origin,
+    image.area.size,
+    image.crop.is_none(),
+    image.transform,
+  ) == (
+    Point::default(),
+    Size { width, height },
+    true,
+    PictureTransform::NORMAL,
+  );
 
   Ok(full.then_some(image.resource))
 }
@@ -426,15 +444,7 @@ fn apply_gains_to_damage(
     _ => {}
   }
 
-  let bounds = match clip {
-    Some(damage) => damage,
-    None => Bounds {
-      x0: 0,
-      y0: 0,
-      x1: layout.extent.width,
-      y1: layout.extent.height,
-    },
-  };
+  let Ok(bounds) = apply_bounds(layout, clip);
   let Ok(pitch) = index(layout.pitch);
   let Ok(first) = index(bounds.y0);
   let Ok(rows) = index(bounds.y1.within_limits_subtract(bounds.y0));
@@ -464,6 +474,18 @@ fn apply_gains_to_damage(
   }
 
   Ok(())
+}
+
+fn apply_bounds(layout: FrameLayout, clip: Option<Bounds<u32>>) -> Result<Bounds<u32>, Never> {
+  Ok(match clip {
+    Some(damage) => damage,
+    None => Bounds {
+      x0: 0,
+      y0: 0,
+      x1: layout.extent.width,
+      y1: layout.extent.height,
+    },
+  })
 }
 
 pub enum Audience {
@@ -516,21 +538,40 @@ impl SoftwareRenderer<'_> {
         Draw::Image(_) | Draw::Border(_) => {}
       }
 
-      match background.take() {
-        Some(color) => {
-          let Ok(coverage) = projection.coverage(&command);
-
-          match coverage {
-            Coverage::Opaque => {}
-            Coverage::NeedsBackground => self.clear(projection, color)?,
-          }
-        }
-        None => {}
-      }
+      self.render_command(projection, &mut background, &command)?;
 
       self.draw(projection, command)?;
     }
 
+    self.render_background(projection, background)
+  }
+
+  fn render_command(
+    &mut self,
+    projection: Projection,
+    background: &mut Option<[u8; 3]>,
+    command: &Draw<&Frame>,
+  ) -> Result<(), RowLayoutError> {
+    match background.take() {
+      Some(color) => {
+        let Ok(coverage) = projection.coverage(command);
+
+        match coverage {
+          Coverage::Opaque => {}
+          Coverage::NeedsBackground => self.clear(projection, color)?,
+        }
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn render_background(
+    &mut self,
+    projection: Projection,
+    background: Option<[u8; 3]>,
+  ) -> Result<(), RowLayoutError> {
     match background {
       Some(color) => self.clear(projection, color),
       None => Ok(()),
@@ -649,12 +690,7 @@ pub fn paint_scanout(
   layout: FrameLayout,
   scratch: &mut Vec<u8>,
 ) -> io::Result<()> {
-  match Equality::from(display.panel_size == layout.extent) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(io::Error::other("scanout mode does not match the display")),
-  }
-
-  let target = Scanout::from_buffer(layout, scanout)?;
+  let target = paint_from_buffer(display, scanout, layout)?;
 
   match display.transform {
     Transform::Normal => {
@@ -680,6 +716,19 @@ pub fn paint_scanout(
       rotate_scanout(turn, scratch, target)
     }
   }
+}
+
+fn paint_from_buffer(
+  display: Display,
+  scanout: &mut [u8],
+  layout: FrameLayout,
+) -> io::Result<Scanout<'_>> {
+  match Equality::from(display.panel_size == layout.extent) {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(io::Error::other("scanout mode does not match the display")),
+  }
+
+  Scanout::from_buffer(layout, scanout)
 }
 
 fn rotate_scanout(
@@ -853,11 +902,7 @@ fn cursor(
     .zip(output.chunks_exact_mut(stride.max(1)).skip(first_row))
   {
     let (columns, _) = pixels.as_chunks_mut::<4>();
-    let width: u32 = match row {
-      0..=8 => row.within_limits_add(1),
-      9..=12 => 4,
-      _ => 0,
-    };
+    let Ok(width) = cursor_for_pixels(row);
     let visible = width
       .within_limits_subtract(skip_columns)
       .min(layout.extent.width.within_limits_subtract(left));
@@ -874,6 +919,15 @@ fn cursor(
   }
 
   Ok(())
+}
+
+fn cursor_for_pixels(row: u32) -> Result<u32, Never> {
+  let width: u32 = match row {
+    0..=8 => row.within_limits_add(1),
+    9..=12 => 4,
+    _ => 0,
+  };
+  Ok(width)
 }
 
 enum Coverage {
@@ -898,16 +952,18 @@ impl Projection {
     let Ok(end) = image.area.end();
     let start = image.area.origin;
     let Ok(bounds) = self.pixel_edges(start.x..end.x, start.y..end.y);
-    let covered = image.resource.format == PixelFormat::Opaque
-      && bounds.x0 <= i64::from(self.clip.x0)
-      && bounds.y0 <= i64::from(self.clip.y0)
-      && bounds.x1 >= i64::from(self.clip.x1)
-      && bounds.y1 >= i64::from(self.clip.y1);
-
-    Ok(match Equality::from(covered) {
-      Equality::Equal => Coverage::Opaque,
-      Equality::Unequal => Coverage::NeedsBackground,
-    })
+    Ok(
+      match (
+        image.resource.format,
+        bounds.x0 <= i64::from(self.clip.x0),
+        bounds.y0 <= i64::from(self.clip.y0),
+        bounds.x1 >= i64::from(self.clip.x1),
+        bounds.y1 >= i64::from(self.clip.y1),
+      ) {
+        (PixelFormat::Opaque, true, true, true, true) => Coverage::Opaque,
+        _ => Coverage::NeedsBackground,
+      },
+    )
   }
 
   fn full(layout: FrameLayout, logical: Size<u32>) -> Result<Self, Never> {
@@ -1059,8 +1115,8 @@ fn composite_window(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use console_core_geometry::Point;
 
   #[test]
@@ -1223,15 +1279,16 @@ mod tests {
       },
       pitch: 143,
     };
-    let count = panel.extent.width.within_limits_multiply(panel.extent.height);
+    let count = panel
+      .extent
+      .width
+      .within_limits_multiply(panel.extent.height);
     let picture: Vec<_> = (0..count).map(u32::to_le_bytes).collect();
     let Ok(pitch) = index(panel.pitch);
     let Ok(packed_width) = index(panel.extent.width.within_limits_multiply(PIXEL_BYTES));
 
     for rotation in [Transform::Degrees90, Transform::Degrees270] {
-      let mut target = [0xa5; const { 143 * 67 }];
-      let scanout = Scanout::from_buffer(panel, &mut target)?;
-      rotate_scanout(rotation, picture.as_flattened(), scanout)?;
+      let target = check_rotation(panel, &picture, rotation)?;
       let Ok(upright) = rotation.picture_size(panel.extent);
 
       for (y, row) in (0..panel.extent.height).zip(target.chunks_exact(pitch.max(1))) {
@@ -1243,15 +1300,40 @@ mod tests {
           .ok_or_else(|| io::Error::other(INVALID_SCANOUT))?;
         assert_eq!(padding, [0xa5; 3]);
 
-        for (x, pixel) in (0..panel.extent.width).zip(visible.as_chunks::<4>().0) {
-          let Ok(source) = rotation.pixel_on_picture(panel.extent, Point { x, y });
-          let position = source
-            .y
-            .within_limits_multiply(upright.width)
-            .within_limits_add(source.x);
-          assert_eq!(*pixel, position.to_le_bytes());
-        }
+        let Ok(()) = check_row(panel, rotation, upright, y, visible);
       }
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_rotation(
+    panel: FrameLayout,
+    picture: &[[u8; 4]],
+    rotation: Transform,
+  ) -> io::Result<[u8; 9581]> {
+    let mut target = [0xa5; const { 143 * 67 }];
+    let scanout = Scanout::from_buffer(panel, &mut target)?;
+    rotate_scanout(rotation, picture.as_flattened(), scanout)?;
+    Ok(target)
+  }
+
+  #[cfg(test)]
+  fn check_row(
+    panel: FrameLayout,
+    rotation: Transform,
+    upright: Size<u32>,
+    y: u32,
+    visible: &[u8],
+  ) -> core::result::Result<(), Never> {
+    for (x, pixel) in (0..panel.extent.width).zip(visible.as_chunks::<4>().0) {
+      let Ok(source) = rotation.pixel_on_picture(panel.extent, Point { x, y });
+      let position = source
+        .y
+        .within_limits_multiply(upright.width)
+        .within_limits_add(source.x);
+      assert_eq!(*pixel, position.to_le_bytes());
     }
 
     Ok(())

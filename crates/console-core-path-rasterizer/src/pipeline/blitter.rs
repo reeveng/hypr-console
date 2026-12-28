@@ -183,6 +183,14 @@ fn blend_for(paint: &Paint<'_>, mask: Masking) -> Result<Option<(Blend, Fill)>, 
     (mode, _, _, _, _) => mode,
   };
 
+  resolve_blend_mode(paint, mask, blend_mode)
+}
+
+fn resolve_blend_mode(
+  paint: &Paint<'_>,
+  mask: Masking,
+  blend_mode: BlendMode,
+) -> Result<Option<(Blend, Fill)>, Never> {
   let (mode, fill) = match (blend_mode, &paint.shader, mask, paint.coverage) {
     (BlendMode::Source, Shader::SolidColor(color), Masking::None, _) => {
       let Ok(premultiplied) = color.premultiply();
@@ -214,14 +222,7 @@ fn pipeline_for(
     PushStagesAnswer::Yes => {}
   }
 
-  match blend.mask {
-    Masking::None => {}
-    Masking::Present => {
-      let Ok(()) = pipeline.push(Stage::MaskU8);
-    }
-  }
-
-  let Ok(compress) = paint.colorspace.compress_stage();
+  let Ok(compress) = pipeline_for_compress(paint, blend, &mut pipeline);
 
   match (transfer, blend.mode, blend.mask) {
     (Transfer::Rectangle, BlendMode::SourceOver, Masking::None) => {
@@ -243,6 +244,21 @@ fn pipeline_for(
   let Ok(ready) = pipeline.compile();
 
   Ok(Some(ready))
+}
+
+fn pipeline_for_compress(
+  paint: &Paint<'_>,
+  blend: Blend,
+  pipeline: &mut RasterPipelineBuilder,
+) -> Result<Option<Stage>, Never> {
+  match blend.mask {
+    Masking::None => {}
+    Masking::Present => {
+      let Ok(()) = pipeline.push(Stage::MaskU8);
+    }
+  }
+
+  paint.colorspace.compress_stage()
 }
 
 fn rectangle_stages(
@@ -340,40 +356,7 @@ impl CoverageBlitter for RasterPipelineBlitter<'_, '_> {
         (Some(run), Some(&alpha_2)) => (run, alpha_2),
         (None, _) | (_, None) => break,
       };
-      let width = LengthU32::from(run);
-
-      match alpha_2 {
-        ALPHA_U8_TRANSPARENT => {}
-        ALPHA_U8_OPAQUE => {
-          let Ok(()) = self.blit_h(at, width);
-        }
-        partial => {
-          let Ok(coverage) =
-            console_core_paths::NormalizedF32::nearest(f32::from(partial) * (1.0 / 255.0));
-          self.blit_anti_h_rp.ctx.current_coverage = coverage;
-
-          let Ok(bounds) = ScreenIntRect::new(
-            at,
-            Size {
-              width: width.get(),
-              height: 1,
-            },
-          );
-
-          match bounds {
-            Some(rect) => {
-              let Ok(()) = self.blit_anti_h_rp.run(
-                &rect,
-                pipeline::AAMaskCtx::default(),
-                mask_ctx,
-                self.pixmap_src,
-                self.pixmap,
-              );
-            }
-            None => {}
-          }
-        }
-      }
+      let Ok(width) = self.blit_anti_h_for_runs(at, mask_ctx, run, alpha_2);
 
       at.x = at.x.wrapping_add(width.get());
       offset = offset.within_limits_add(width.get());
@@ -442,6 +425,53 @@ impl CoverageBlitter for RasterPipelineBlitter<'_, '_> {
       }),
       None => Ok(()),
     }
+  }
+}
+
+impl RasterPipelineBlitter<'_, '_> {
+  fn blit_anti_h_for_runs(
+    &mut self,
+    at: PixelPosition,
+    mask_ctx: crate::pipeline::MaskCtx<'_>,
+    run: core::num::NonZero<u16>,
+    alpha_2: u8,
+  ) -> Result<core::num::NonZero<u32>, Never> {
+    let width = LengthU32::from(run);
+
+    match alpha_2 {
+      ALPHA_U8_TRANSPARENT => {}
+      ALPHA_U8_OPAQUE => {
+        let Ok(()) = self.blit_h(at, width);
+      }
+      partial => {
+        let Ok(coverage) =
+          console_core_paths::NormalizedF32::nearest(f32::from(partial) * (1.0 / 255.0));
+        self.blit_anti_h_rp.ctx.current_coverage = coverage;
+
+        let Ok(bounds) = ScreenIntRect::new(
+          at,
+          Size {
+            width: width.get(),
+            height: 1,
+          },
+        );
+
+        match bounds {
+          Some(rect) => {
+            let Ok(()) = self.blit_anti_h_rp.run(
+              &rect,
+              pipeline::AAMaskCtx::default(),
+              mask_ctx,
+              self.pixmap_src,
+              self.pixmap,
+            );
+          }
+          None => {}
+        }
+      }
+    }
+
+    Ok(width)
   }
 }
 

@@ -3,8 +3,8 @@
 //! the complete HDR property and framebuffer change in a single transaction.
 //! Normal scanout teardown restores the CRTC and its previous framebuffer.
 
-use console_core_iteration::reject::*;
 use super::{Card, Frame, Head, Power, hdr};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use drm::control::{
   AtomicCommitFlags, Device, RawResourceHandle, ResourceHandle,
@@ -177,6 +177,15 @@ impl Head {
       }
     }
 
+    self.configure_signal_range(card, signal, port)
+  }
+
+  fn configure_signal_range(
+    &mut self,
+    card: &Card,
+    signal: Signal,
+    port: String,
+  ) -> Result<(), Never> {
     match signal.range {
       DynamicRange::Sdr => {}
       DynamicRange::Hdr10 => match self.enable_hdr(card) {
@@ -185,6 +194,15 @@ impl Head {
       },
     }
 
+    self.configure_signal_with_port(card, signal, port)
+  }
+
+  fn configure_signal_with_port(
+    &mut self,
+    card: &Card,
+    signal: Signal,
+    port: std::string::String,
+  ) -> Result<(), Never> {
     match signal.adaptive_sync {
       AdaptiveSync::Default => {}
       mode @ (AdaptiveSync::On | AdaptiveSync::Off) => match self.adaptive_sync(card, mode) {
@@ -203,7 +221,16 @@ impl Head {
 
   fn adaptive_sync(&self, card: &Card, mode: AdaptiveSync) -> io::Result<AtomicModeReq> {
     let mut change = Change::default();
-    let enabled = match mode {
+    let enabled = self.adaptive_sync_enabled(card, mode)?;
+
+    let property = read(card, self.controller, "VRR_ENABLED")?;
+    let Ok(()) = change.set(self.controller, property, enabled);
+
+    change.commit(card)
+  }
+
+  fn adaptive_sync_enabled(&self, card: &Card, mode: AdaptiveSync) -> io::Result<u64> {
+    Ok(match mode {
       AdaptiveSync::Default | AdaptiveSync::Off => 0,
       AdaptiveSync::On => {
         let advertised = read(card, self.output.connector.0, "vrr_capable")?;
@@ -217,82 +244,17 @@ impl Head {
           1.. => 1,
         }
       }
-    };
-
-    let property = read(card, self.controller, "VRR_ENABLED")?;
-    let Ok(()) = change.set(self.controller, property, enabled);
-
-    change.commit(card)
+    })
   }
 
   fn enable_hdr(&mut self, card: &Card) -> io::Result<()> {
     let mut change = Change::default();
     let connector = self.output.connector.0;
-    let edid = read(card, connector, "EDID")?;
-    let data = card.get_property_blob(edid.value)?;
+    let metadata = Self::enable_hdr_metadata(card, connector)?;
 
-    let Ok(supported) = hdr::supported(&data);
-
-    match supported {
-      DynamicRange::Sdr => {
-        return Err(io::Error::other(
-          "display does not advertise PQ and BT.2020 RGB",
-        ));
-      }
-      DynamicRange::Hdr10 => {}
-    }
-
-    let metadata = read(card, connector, "HDR_OUTPUT_METADATA")?;
-
-    match metadata.value {
-      0 => {}
-      1.. => return Err(io::Error::other("another HDR metadata blob is active")),
-    }
-
-    let space = read(card, connector, "Colorspace")?;
-    let bt2020 = match space.info.value_type() {
-      ValueType::Enum(values) => values
-        .values()
-        .1
-        .iter()
-        .find(|value| value.name().to_bytes() == b"BT2020_RGB")
-        .map(|value| value.value()),
-      ValueType::Unknown
-      | ValueType::Boolean
-      | ValueType::UnsignedRange(_, _)
-      | ValueType::SignedRange(_, _)
-      | ValueType::Bitmask
-      | ValueType::Blob
-      | ValueType::Object
-      | ValueType::CRTC
-      | ValueType::Connector
-      | ValueType::Encoder
-      | ValueType::Framebuffer
-      | ValueType::Plane
-      | ValueType::Property => None,
-    }
-    .ok_or_else(|| io::Error::other("BT.2020 RGB unavailable on this connector"))?;
-    let depth = read(card, connector, "max bpc")?;
-
-    match depth.info.value_type() {
-      ValueType::UnsignedRange(0..=10, 10..) => {}
-      ValueType::Unknown
-      | ValueType::Boolean
-      | ValueType::UnsignedRange(_, _)
-      | ValueType::SignedRange(_, _)
-      | ValueType::Enum(_)
-      | ValueType::Bitmask
-      | ValueType::Blob
-      | ValueType::Object
-      | ValueType::CRTC
-      | ValueType::Connector
-      | ValueType::Encoder
-      | ValueType::Framebuffer
-      | ValueType::Plane
-      | ValueType::Property => {
-        return Err(io::Error::other("10-bit output unavailable"));
-      }
-    }
+    let space = Self::enable_hdr_space(card, connector, &metadata)?;
+    let bt2020 = Self::enable_hdr_bt(&space)?;
+    let depth = Self::enable_hdr_depth(card, connector)?;
 
     let Ok(()) = change.set(connector, depth, 10);
     let Ok(()) = change.set(connector, space, bt2020);
@@ -308,7 +270,7 @@ impl Head {
         .crtc()
         .zip(plane.framebuffer())
         .reject(|(controller, framebuffer)| {
-          *controller != self.controller || *framebuffer != self.first.framebuffer
+          (&(*controller), &(*framebuffer)) != (&self.controller, &self.first.framebuffer)
         })
         .map(|_| handle);
 
@@ -325,14 +287,7 @@ impl Head {
     let fb = read(card, plane, "FB_ID")?;
     let tables = hdr::Tables::new()?;
     let Ok(size) = self.output.size();
-    let first = Frame::open_format(card, size, DynamicRange::Hdr10)?;
-    let second = match Frame::open_format(card, size, DynamicRange::Hdr10) {
-      Ok(frame) => frame,
-      Err(fault) => {
-        let Ok(()) = first.release(card);
-        return Err(fault);
-      }
-    };
+    let (first, second) = Self::enable_hdr_open_format(card, size)?;
     let applied = (|| {
       let Ok(packet) = hdr::metadata();
       let blob = card.create_property_blob(&packet)?;
@@ -368,6 +323,109 @@ impl Head {
         Err(fault)
       }
     }
+  }
+
+  fn enable_hdr_metadata(
+    card: &Card,
+    connector: drm::control::connector::Handle,
+  ) -> io::Result<Property> {
+    let edid = read(card, connector, "EDID")?;
+    let data = card.get_property_blob(edid.value)?;
+
+    let Ok(supported) = hdr::supported(&data);
+
+    match supported {
+      DynamicRange::Sdr => {
+        return Err(io::Error::other(
+          "display does not advertise PQ and BT.2020 RGB",
+        ));
+      }
+      DynamicRange::Hdr10 => {}
+    }
+
+    read(card, connector, "HDR_OUTPUT_METADATA")
+  }
+
+  fn enable_hdr_space(
+    card: &Card,
+    connector: drm::control::connector::Handle,
+    metadata: &Property,
+  ) -> io::Result<Property> {
+    match metadata.value {
+      0 => {}
+      1.. => return Err(io::Error::other("another HDR metadata blob is active")),
+    }
+
+    read(card, connector, "Colorspace")
+  }
+
+  fn enable_hdr_bt(space: &Property) -> io::Result<u64> {
+    match space.info.value_type() {
+      ValueType::Enum(values) => values
+        .values()
+        .1
+        .iter()
+        .find(|value| value.name().to_bytes() == b"BT2020_RGB")
+        .map(|value| value.value()),
+      ValueType::Unknown
+      | ValueType::Boolean
+      | ValueType::UnsignedRange(_, _)
+      | ValueType::SignedRange(_, _)
+      | ValueType::Bitmask
+      | ValueType::Blob
+      | ValueType::Object
+      | ValueType::CRTC
+      | ValueType::Connector
+      | ValueType::Encoder
+      | ValueType::Framebuffer
+      | ValueType::Plane
+      | ValueType::Property => None,
+    }
+    .ok_or_else(|| io::Error::other("BT.2020 RGB unavailable on this connector"))
+  }
+
+  fn enable_hdr_depth(
+    card: &Card,
+    connector: drm::control::connector::Handle,
+  ) -> io::Result<Property> {
+    let depth = read(card, connector, "max bpc")?;
+
+    match depth.info.value_type() {
+      ValueType::UnsignedRange(0..=10, 10..) => {}
+      ValueType::Unknown
+      | ValueType::Boolean
+      | ValueType::UnsignedRange(_, _)
+      | ValueType::SignedRange(_, _)
+      | ValueType::Enum(_)
+      | ValueType::Bitmask
+      | ValueType::Blob
+      | ValueType::Object
+      | ValueType::CRTC
+      | ValueType::Connector
+      | ValueType::Encoder
+      | ValueType::Framebuffer
+      | ValueType::Plane
+      | ValueType::Property => {
+        return Err(io::Error::other("10-bit output unavailable"));
+      }
+    }
+
+    Ok(depth)
+  }
+
+  fn enable_hdr_open_format(
+    card: &Card,
+    size: console_core_geometry::Size<u32>,
+  ) -> io::Result<(Frame, Frame)> {
+    let first = Frame::open_format(card, size, DynamicRange::Hdr10)?;
+    let second = match Frame::open_format(card, size, DynamicRange::Hdr10) {
+      Ok(frame) => frame,
+      Err(fault) => {
+        let Ok(()) = first.release(card);
+        return Err(fault);
+      }
+    };
+    Ok((first, second))
   }
 }
 

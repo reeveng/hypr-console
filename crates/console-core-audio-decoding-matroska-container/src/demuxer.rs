@@ -1,7 +1,7 @@
 //! Matroska and WebM as a `FormatReader`: the packets of a file, in order, and seeking among them.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::collections::{HashMap, VecDeque};
 
 use console_core_audio_decoding_interfaces::errors::{Error, SeekErrorKind};
@@ -179,7 +179,22 @@ impl MkvReader {
     track_id: u32,
     ts: u64,
   ) -> Result<SeekedTo, DecodeError> {
-    let found = iterate(self, |reader| {
+    let found = self.prepare_iterate(track_id, ts)?;
+    let actual_ts = found?;
+
+    Ok(SeekedTo {
+      track_id,
+      required_ts: ts,
+      actual_ts,
+    })
+  }
+
+  fn prepare_iterate(
+    &mut self,
+    track_id: u32,
+    ts: u64,
+  ) -> Result<Result<u64, DecodeError>, DecodeError> {
+    iterate(self, |reader| {
       let Ok(landed) = reader.drop_frames_before(track_id, ts);
 
       Ok(match landed {
@@ -190,14 +205,7 @@ impl MkvReader {
         },
       })
     })
-    .map_err(DecodeError::from)?;
-    let actual_ts = found?;
-
-    Ok(SeekedTo {
-      track_id,
-      required_ts: ts,
-      actual_ts,
-    })
+    .map_err(DecodeError::from)
   }
 
   fn seek_track_by_ts(&mut self, track_id: u32, ts: u64) -> Result<SeekedTo, DecodeError> {
@@ -274,14 +282,7 @@ impl FormatReader for MkvReader {
           .seek_track_by_ts(track_id_2, value_2)
           .map_err(Error::from)
       }
-      SeekTo::TimeStamp { ts, track_id } => {
-        let track = self
-          .tracks
-          .iter()
-          .find(|track| track.id == track_id)
-          .ok_or(Error::SeekError(SeekErrorKind::InvalidTrack))?;
-        self.seek_track_by_ts(track.id, ts).map_err(Error::from)
-      }
+      SeekTo::TimeStamp { ts, track_id } => self.seek_for_time_stamp(ts, track_id),
     }
   }
 
@@ -304,6 +305,21 @@ impl FormatReader for MkvReader {
     let Ok(reader) = self.walker.into_inner();
 
     Ok(reader)
+  }
+}
+
+impl MkvReader {
+  fn seek_for_time_stamp(
+    &mut self,
+    ts: u64,
+    track_id: u32,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<SeekedTo> {
+    let track = self
+      .tracks
+      .iter()
+      .find(|track| track.id == track_id)
+      .ok_or(Error::SeekError(SeekErrorKind::InvalidTrack))?;
+    self.seek_track_by_ts(track.id, ts).map_err(Error::from)
   }
 }
 

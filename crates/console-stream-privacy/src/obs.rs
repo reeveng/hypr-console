@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
@@ -85,12 +85,7 @@ impl Logs {
     user: u32,
     files: &mut impl LogFiles,
   ) -> io::Result<Obs> {
-    match &self.changes {
-      Some(changes) => {
-        let Ok(()) = changes.observing();
-      }
-      None => {}
-    }
+    let Ok(()) = self.read_changes();
 
     let processes_2 = filesystem::read_directory(processes).run(files.files())?;
     let mut reading = Obs::CLOSED;
@@ -108,6 +103,21 @@ impl Logs {
       reading = combined;
     }
 
+    self.read_reading(reading)
+  }
+
+  fn read_changes(&mut self) -> core::result::Result<(), Never> {
+    match &self.changes {
+      Some(changes) => {
+        let Ok(()) = changes.observing();
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn read_reading(&mut self, reading: Obs) -> io::Result<Obs> {
     match &mut self.changes {
       Some(changes) => {
         let Ok(()) = changes.retain(&self.progress);
@@ -138,22 +148,12 @@ impl Logs {
         Err(_descriptor_unavailable) => continue,
       };
 
-      let key = (metadata.dev(), metadata.ino());
-
-      match &mut self.changes {
-        Some(changes) => {
-          let Ok(()) = changes.observe(key, &file);
-        }
-        None => {}
-      }
+      let Ok(key) = self.read_process_on_fd(&file, &metadata);
 
       let progress = match self.progress.entry(key) {
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => {
-          let saved_progress = match previous.remove(&key) {
-            Some(saved) => saved,
-            None => Progress::default(),
-          };
+          let Ok(saved_progress) = Self::read_vacant(previous, key);
           entry.insert(saved_progress)
         }
       };
@@ -161,16 +161,51 @@ impl Logs {
         Ok(observed) => observed,
         Err(_log_unreadable) => Obs::UNREADABLE,
       };
-      let combined = match reading {
-        Some(earlier) => {
-          let Ok(merged) = combine(earlier, observed);
-          merged
-        }
-        None => observed,
-      };
+      let Ok(combined) = Self::read_fd(reading, observed);
       reading = Some(combined);
     }
 
+    Self::read_process_with_reading(reading)
+  }
+
+  fn read_process_on_fd(
+    &mut self,
+    file: &File,
+    metadata: &Metadata,
+  ) -> Result<(u64, u64), Never> {
+    let key = (metadata.dev(), metadata.ino());
+
+    match &mut self.changes {
+      Some(changes) => {
+        let Ok(()) = changes.observe(key, file);
+      }
+      None => {}
+    }
+
+    Ok(key)
+  }
+
+  fn read_vacant(
+    previous: &mut BTreeMap<(u64, u64), Progress>,
+    key: (u64, u64),
+  ) -> Result<Progress, Never> {
+    Ok(match previous.remove(&key) {
+      Some(saved) => saved,
+      None => Progress::default(),
+    })
+  }
+
+  fn read_fd(reading: Option<Obs>, observed: Obs) -> Result<Obs, Never> {
+    Ok(match reading {
+      Some(earlier) => {
+        let Ok(merged) = combine(earlier, observed);
+        merged
+      }
+      None => observed,
+    })
+  }
+
+  fn read_process_with_reading(reading: Option<Obs>) -> Result<Obs, Never> {
     Ok(match reading {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => Obs::UNREADABLE,
@@ -245,12 +280,11 @@ fn process_record(at: &Path, files: &mut impl FileSystem) -> io::Result<Vec<u8>>
 fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Metadata)>> {
   let target = filesystem::read_link(fd).run(files.files())?;
   let name = target.as_os_str().as_bytes();
-  let log_name = match name.strip_suffix(b" (deleted)") {
-    Some(before_deleted) => before_deleted,
-    None => name,
-  };
+  let Ok(log_name) = open_log_name(name);
   let path = Path::new(OsStr::from_bytes(log_name));
-  let directory = path.parent().reject(|dir| !dir.ends_with("obs-studio/logs"));
+  let directory = path
+    .parent()
+    .reject(|dir| !dir.ends_with("obs-studio/logs"));
   let extension = path.extension().and_then(OsStr::to_str);
 
   match (directory, extension) {
@@ -272,6 +306,13 @@ fn open_log(fd: &Path, files: &mut impl LogFiles) -> io::Result<Option<(File, Me
   )?;
 
   Ok(metadata.is_file().then_some((file, metadata)))
+}
+
+fn open_log_name(name: &[u8]) -> core::result::Result<&[u8], Never> {
+  Ok(match name.strip_suffix(b" (deleted)") {
+    Some(before_deleted) => before_deleted,
+    None => name,
+  })
 }
 
 #[derive(Clone, Copy, Default)]
@@ -327,30 +368,7 @@ impl Progress {
     )?;
     let read = u64::try_from(bytes.len()).map_err(io::Error::other)?;
 
-    let mut complete_bytes = 0_u64;
-
-    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
-      let text = match line.strip_suffix(b"\n") {
-        Some(text) => text,
-        None => break,
-      };
-
-      match self.line {
-        Line::Starting => {
-          let Ok(mark) = marker(text);
-
-          match mark {
-            Some(Mark::Streaming(state)) => self.streaming = state,
-            Some(Mark::Recording(state)) => self.recording = state,
-            None => {}
-          }
-        }
-        Line::SkippingOversized => self.line = Line::Starting,
-      }
-
-      let line_length = u64::try_from(line.len()).map_err(io::Error::other)?;
-      complete_bytes = complete_bytes.within_limits_add(line_length);
-    }
+    let complete_bytes = self.read_complete_bytes(&bytes)?;
 
     let advance = match (read, complete_bytes) {
       (READ_LIMIT, 0) => {
@@ -362,6 +380,45 @@ impl Progress {
     };
     self.offset = self.offset.within_limits_add(advance);
 
+    self.read_limit(read)
+  }
+
+  fn read_complete_bytes(&mut self, bytes: &[u8]) -> io::Result<u64> {
+    let mut complete_bytes = 0_u64;
+
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+      let text = match line.strip_suffix(b"\n") {
+        Some(text) => text,
+        None => break,
+      };
+
+      let Ok(()) = self.read_line(text);
+
+      let line_length = u64::try_from(line.len()).map_err(io::Error::other)?;
+      complete_bytes = complete_bytes.within_limits_add(line_length);
+    }
+
+    Ok(complete_bytes)
+  }
+
+  fn read_line(&mut self, text: &[u8]) -> core::result::Result<(), Never> {
+    match self.line {
+      Line::Starting => {
+        let Ok(mark) = marker(text);
+
+        match mark {
+          Some(Mark::Streaming(state)) => self.streaming = state,
+          Some(Mark::Recording(state)) => self.recording = state,
+          None => {}
+        }
+      }
+      Line::SkippingOversized => self.line = Line::Starting,
+    }
+
+    Ok(())
+  }
+
+  fn read_limit(&mut self, read: u64) -> io::Result<Obs> {
     let Ok(streaming) = self.streaming.output();
     let Ok(recording) = self.recording.output();
 
@@ -500,6 +557,16 @@ mod tests {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_folders(&log_dir),
     )?;
+    let mut logs = prepare_logs(&running, &log_dir, log)?;
+    check_logs(&proc, &running, &mut logs)
+  }
+
+  #[cfg(test)]
+  fn prepare_logs(
+    running: &std::path::PathBuf,
+    log_dir: &std::path::PathBuf,
+    log: std::path::PathBuf,
+  ) -> Result<Logs, Box<dyn std::error::Error>> {
     LocalFiles::run(whole(&running.join("comm"), b"obs\n"))?;
     LocalFiles::run(whole(&running.join("stat"), b"1234 (obs) S 1 2\n"))?;
     LocalFiles::run(whole(&log, b"00:00:01.000: ==== Streaming Start ======\n"))?;
@@ -512,11 +579,23 @@ mod tests {
         running.join("fd/12"),
       ),
     )?;
-    let mut logs = Logs::default();
-    let uid = { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user };
+    Ok(Logs::default())
+  }
+
+  #[cfg(test)]
+  fn check_logs(
+    proc: &std::path::PathBuf,
+    running: &std::path::PathBuf,
+    logs: &mut Logs,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    let uid = {
+      let Ok(user) =
+        console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+      user
+    };
 
     let mut files = LocalLogFiles::default();
-    let read = logs.read(&proc, uid).run(&mut files)?;
+    let read = logs.read(proc, uid).run(&mut files)?;
     assert_eq!(
       read,
       Obs {
@@ -525,7 +604,7 @@ mod tests {
       }
     );
     LocalFiles::run(whole(&running.join("stat"), b"1234 (obs) Z 1 2\n"))?;
-    let logs_read = logs.read(&proc, uid).run(&mut files)?;
+    let logs_read = logs.read(proc, uid).run(&mut files)?;
     assert_eq!(logs_read, Obs::CLOSED);
 
     Ok(())

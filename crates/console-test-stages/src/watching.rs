@@ -105,10 +105,10 @@
 //! `quietly`, which wipes before it prints: a `println!` beside the strip is a
 //! line drawn on top of it.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread::{Builder, ScopedJoinHandle};
@@ -695,7 +695,10 @@ mod tests {
       said.body.contains("120-a-page"),
       "the card does not say what failed"
     );
-    assert_eq!(said.expiry, console_notifications_client::saying::Expiry::Stays);
+    assert_eq!(
+      said.expiry,
+      console_notifications_client::saying::Expiry::Stays
+    );
   }
 
   #[test]

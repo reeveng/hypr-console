@@ -132,10 +132,7 @@ impl PredictionEdges {
     match edge.adjacent {
       AdjacentEdges::Neither | AdjacentEdges::Left => upper.fill(midpoint.wrapping_sub(1)),
       AdjacentEdges::Above | AdjacentEdges::Both => {
-        let last_column = match (edge.tx_size, edge.right) {
-          (TX_4X4, RightExtension::ReadSamples) => width.wrapping_mul(2).wrapping_sub(1),
-          _ => width.wrapping_sub(1),
-        };
+        let Ok(last_column) = Self::prepare_last_column(edge, width);
         let top_row = top_y.wrapping_mul(block.stride);
 
         for (column, sample) in (0..).zip(upper) {
@@ -182,6 +179,13 @@ impl PredictionEdges {
     };
 
     Ok(samples)
+  }
+
+  fn prepare_last_column(edge: &IntraEdge, width: u64) -> Result<u64, Never> {
+    Ok(match (edge.tx_size, edge.right) {
+      (TX_4X4, RightExtension::ReadSamples) => width.wrapping_mul(2).wrapping_sub(1),
+      _ => width.wrapping_sub(1),
+    })
   }
 
   #[inline]
@@ -277,16 +281,7 @@ impl Prediction {
       Self::Vertical => edges.above(column),
       Self::D45 => {
         let diagonal = row.wrapping_add(column);
-        let end = edges.size.wrapping_mul(2);
-
-        match (diagonal.wrapping_add(2)).cmp(&end) {
-          core::cmp::Ordering::Less => {
-            edges.line_triple(BoundaryLine::Above, diagonal.wrapping_add(1))
-          }
-          core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-            edges.above(end.wrapping_sub(1))
-          }
-        }
+        Self::sample_with_diagonal(edges, diagonal)
       }
       Self::D63 => {
         let start = column.wrapping_add(row.wrapping_div(2));
@@ -322,6 +317,20 @@ impl Prediction {
         )
       }
       Self::Constant(value) => Ok(value),
+    }
+  }
+
+  #[inline]
+  fn sample_with_diagonal(edges: &PredictionEdges, diagonal: i32) -> Result<i32, Never> {
+    let end = edges.size.wrapping_mul(2);
+
+    match (diagonal.wrapping_add(2)).cmp(&end) {
+      core::cmp::Ordering::Less => {
+        edges.line_triple(BoundaryLine::Above, diagonal.wrapping_add(1))
+      }
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+        edges.above(end.wrapping_sub(1))
+      }
     }
   }
 }

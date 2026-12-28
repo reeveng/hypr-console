@@ -6,9 +6,9 @@
 //! Keep the final inode outside the renderer's writable mount. An open
 //! handle to the incoming file must not permit edits after publication.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
@@ -231,11 +231,7 @@ pub struct Name(String);
 
 impl Name {
   pub fn suggested(suggested: &str) -> Result<Self, Never> {
-    let basename = match suggested.rsplit(['/', '\\']).next() {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => "",
-    }
-    .trim();
+    let Ok(basename) = Self::suggested_basename(suggested);
     let mut cleaned: String = basename
       .trim_start_matches('.')
       .chars()
@@ -258,6 +254,16 @@ impl Name {
     }))
   }
 
+  fn suggested_basename(suggested: &str) -> Result<&str, Never> {
+    Ok(
+      match suggested.rsplit(['/', '\\']).next() {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => "",
+      }
+      .trim(),
+    )
+  }
+
   pub fn as_str(&self) -> Result<&str, Never> {
     Ok(&self.0)
   }
@@ -270,10 +276,7 @@ impl AsRef<Path> for Name {
 }
 
 pub fn source_site(url: &str) -> Result<Option<&str>, Never> {
-  let address = match url.strip_prefix("blob:") {
-    Some(origin) => origin,
-    None => url,
-  };
+  let Ok(address) = source_site_strip_prefix(url);
   let without_scheme = address
     .strip_prefix("https://")
     .or_else(|| address.strip_prefix("http://"));
@@ -284,18 +287,27 @@ pub fn source_site(url: &str) -> Result<Option<&str>, Never> {
     Some(ipv6) => ipv6
       .split_once(']')
       .and_then(|(host, suffix)| match suffix {
-        "" => match host.parse::<core::net::Ipv6Addr>() {
-          Ok(_address) => Some(host),
-          Err(_invalid_address) => None,
-        },
-        _with_port => match part.parse::<core::net::SocketAddrV6>() {
-          Ok(_socket) => Some(host),
-          Err(_invalid_socket) => None,
-        },
+        "" => host
+          .parse::<core::net::Ipv6Addr>()
+          .map_or_else(|_invalid_address| None, |_address| Some(host)),
+        _with_port => part
+          .parse::<core::net::SocketAddrV6>()
+          .map_or_else(|_invalid_socket| None, |_socket| Some(host)),
       }),
     None => part.split(':').next(),
   });
 
+  source_site_with_host(host)
+}
+
+fn source_site_strip_prefix(url: &str) -> Result<&str, Never> {
+  Ok(match url.strip_prefix("blob:") {
+    Some(origin) => origin,
+    None => url,
+  })
+}
+
+fn source_site_with_host(host: Option<&str>) -> Result<Option<&str>, Never> {
   match host {
     Some(domain) => site_name(domain),
     None => Ok(None),
@@ -307,7 +319,7 @@ fn site_name(host: &str) -> Result<Option<&str>, Never> {
     && host.len() <= 253
     && host
       .bytes()
-      .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'));
+      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b':'));
 
   Ok(valid.then_some(host))
 }
@@ -329,7 +341,15 @@ impl Details {
       },
     };
 
-    let metadata = console_core_atomic_writes::run_shared(filesystem::file_metadata(), &file)?;
+    Self::read_run_shared(&file)?;
+
+    let bytes =
+      console_core_bounded_reads::run(file, console_core_bounded_reads::bytes(DETAILS_LIMIT))?;
+    Self::decode(&bytes)
+  }
+
+  fn read_run_shared(file: &File) -> io::Result<()> {
+    let metadata = console_core_atomic_writes::run_shared(filesystem::file_metadata(), file)?;
 
     match RegularFile::from(metadata.is_file()) {
       RegularFile::Regular => {}
@@ -338,9 +358,7 @@ impl Details {
       }
     }
 
-    let bytes =
-      console_core_bounded_reads::run(file, console_core_bounded_reads::bytes(DETAILS_LIMIT))?;
-    Self::decode(&bytes)
+    Ok(())
   }
 
   fn decode(bytes: &[u8]) -> io::Result<Self> {
@@ -417,33 +435,33 @@ fn read_stored(
   };
 
   let found = stored_file(&directory, details.name.as_deref(), services.files())?;
-  let DownloadFile {
-    filename,
-    path,
-    metadata,
-  } = match found {
-    Some(file) => file,
-    None => return Ok(None),
-  };
-  let saved_at = details.saved_at.or_else(|| match metadata.modified() {
-    Ok(modified) => {
-      let Ok(seconds) = unix_seconds(modified);
-      seconds
-    }
-    Err(fault) => {
-      let Ok(id_text) = id.as_str();
-      console_core_logging::debug!("reading modification time for {id_text}: {fault}");
+  Ok(found.map(
+    |DownloadFile {
+       filename,
+       path,
+       metadata,
+     }| {
+      let saved_at = details.saved_at.or_else(|| match metadata.modified() {
+        Ok(modified) => {
+          let Ok(seconds) = unix_seconds(modified);
+          seconds
+        }
+        Err(fault) => {
+          let Ok(id_text) = id.as_str();
+          console_core_logging::debug!("reading modification time for {id_text}: {fault}");
 
-      None
-    }
-  });
+          None
+        }
+      });
 
-  Ok(Some(Stored {
-    filename,
-    saved_at,
-    site: details.site,
-    path,
-  }))
+      Stored {
+        filename,
+        saved_at,
+        site: details.site,
+        path,
+      }
+    },
+  ))
 }
 
 struct DownloadFile {
@@ -470,9 +488,7 @@ fn stored_file(
   known_name: Option<&str>,
   files: &mut impl filesystem::FileSystem,
 ) -> io::Result<Option<DownloadFile>> {
-  let validated = known_name
-    .reject(|name| name.is_empty() || name.starts_with('.') || name.contains(['/', '\0']))
-    .map(MetadataName);
+  let Ok(validated) = stored_file_validated(known_name);
 
   match validated {
     Some(name) => {
@@ -534,6 +550,18 @@ fn stored_file(
     }
     LocatedFile::NotFound => Ok(None),
   }
+}
+
+fn stored_file_validated(
+  known_name: Option<&str>,
+) -> core::result::Result<Option<MetadataName<'_>>, Never> {
+  Ok(
+    known_name
+      .reject(|name| name.is_empty())
+      .reject(|name| name.starts_with('.'))
+      .reject(|name| name.contains(['/', '\0']))
+      .map(MetadataName),
+  )
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -616,10 +644,7 @@ fn choose_trash_target(
 
 fn unix_seconds(time: SystemTime) -> Result<Option<i64>, Never> {
   Ok(match time.duration_since(UNIX_EPOCH) {
-    Ok(after) => match i64::try_from(after.as_secs()) {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    },
+    Ok(after) => i64::try_from(after.as_secs()).map_or_else(|_outside_integer_range| None, Some),
     Err(before) => {
       let span = before.duration();
 
@@ -714,17 +739,7 @@ fn publish_download(
   let source = staging.join(id);
   let file = services.open_without_following_links(&source)?;
 
-  let metadata = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
-    &file,
-  )?;
-
-  match RegularFile::from(metadata.is_file()) {
-    RegularFile::Regular => {}
-    RegularFile::Other => {
-      return Err(io::Error::other("Chromium download data is not a file"));
-    }
-  }
+  let metadata = publish_download_metadata(&file)?;
 
   let completed = Staging::stage(root, services)?;
   copy_download(file, &metadata, &completed.0.join(name), services.files())?;
@@ -747,6 +762,22 @@ fn publish_download(
   let directory = filesystem::open_read_only(root).run(services.files())?;
 
   filesystem::sync_file().run(&mut &directory)
+}
+
+fn publish_download_metadata(file: &File) -> io::Result<Metadata> {
+  let metadata = console_core_atomic_writes::run_shared(
+    console_core_atomic_writes::filesystem::file_metadata(),
+    file,
+  )?;
+
+  match RegularFile::from(metadata.is_file()) {
+    RegularFile::Regular => {}
+    RegularFile::Other => {
+      return Err(io::Error::other("Chromium download data is not a file"));
+    }
+  }
+
+  Ok(metadata)
 }
 
 enum DirectoryKind {
@@ -794,6 +825,14 @@ mod tests {
     let root = LocalTemporaryDirectories::run(Staging::temporary("download-trash-target"))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let directory = root.0.join(&id);
+    let file = prepare_file(&root, &id, directory)?;
+    let individual = LocalDownloads::run(trash_target(&root.0, &id))?;
+    assert_eq!(individual, file);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_file(root: &Staging, id: &Id, directory: PathBuf) -> io::Result<PathBuf> {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(&directory),
     )?;
@@ -807,13 +846,11 @@ mod tests {
       UNIX_EPOCH,
       &mut LocalFiles,
     )?;
-    let bundled = LocalDownloads::run(trash_target(&root.0, &id))?;
+    let bundled = LocalDownloads::run(trash_target(&root.0, id))?;
     assert_eq!(bundled, directory);
 
     fixture(&directory.join("personal notes.txt"), b"keep")?;
-    let individual = LocalDownloads::run(trash_target(&root.0, &id))?;
-    assert_eq!(individual, file);
-    Ok(())
+    Ok(file)
   }
 
   #[test]
@@ -868,15 +905,21 @@ mod tests {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(&directory),
     )?;
-    fixture(&root.as_ref().join("outside.txt"), b"outside")?;
-    let file = directory.join("report.txt");
-    fixture(&file, b"report")?;
-    fixture(&directory.join(DETAILS), br#"{"name":"../outside.txt"}"#)?;
+    let file = check_fixture(&root, &directory)?;
 
     let located = LocalDownloads::run(locate(root.as_ref(), &id))?;
     assert_eq!(located, file);
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_fixture(root: &Staging, directory: &PathBuf) -> io::Result<PathBuf> {
+    fixture(&root.as_ref().join("outside.txt"), b"outside")?;
+    let file = directory.join("report.txt");
+    fixture(&file, b"report")?;
+    fixture(&directory.join(DETAILS), br#"{"name":"../outside.txt"}"#)?;
+    Ok(file)
   }
 
   #[test]

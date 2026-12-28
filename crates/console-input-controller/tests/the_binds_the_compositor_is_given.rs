@@ -12,8 +12,8 @@
 //! The `button-contract.md` note in Orbit is the argument for the move and what
 //! it costs.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::error::Error;
 
 use console_core_never::Never;
@@ -160,7 +160,9 @@ fn the_power_key_puts_the_panel_back_and_answers_with_the_screen_locked() -> Res
   let runs = command(power)?;
 
   assert!(
-    runs.contains("console-brightness") && runs.contains("undim"),
+    ["console-brightness", "undim"]
+      .into_iter()
+      .all(|needle| runs.contains(needle)),
     "the power key runs {runs:?}, which is not the program that puts the screen back"
   );
   assert_eq!(
@@ -288,11 +290,7 @@ fn tile_binds(
 
   Ok(
     vec![
-      (
-        swap,
-        "window.swap({ direction = 'up' })",
-        RepeatMode::Once,
-      ),
+      (swap, "window.swap({ direction = 'up' })", RepeatMode::Once),
       (
         resize,
         "window.resize({ x = 0, y = -32, relative = true })",
@@ -325,7 +323,11 @@ fn tile_binds_rest(
   let split = on(every, &["super", "shift"], "enter")?;
 
   Ok(vec![
-    (down, "window.swap({ direction = 'down' })", RepeatMode::Once),
+    (
+      down,
+      "window.swap({ direction = 'down' })",
+      RepeatMode::Once,
+    ),
     (
       below_left,
       "console-compositor tile-place left below",
@@ -435,8 +437,12 @@ fn the_alphabets_step_both_ways_and_shift_is_the_way_back() -> Result<(), Failur
     forward_command
   );
   assert!(
-    backward_command.contains(console_input_language::NAMED)
-      && backward_command.contains(console_input_language::BACK.spelling),
+    [
+      console_input_language::NAMED,
+      console_input_language::BACK.spelling
+    ]
+    .into_iter()
+    .all(|needle| backward_command.contains(needle)),
     "the other half runs {:?}, which is not the same walk the other way",
     backward_command
   );

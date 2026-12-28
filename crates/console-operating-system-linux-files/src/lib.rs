@@ -3,13 +3,12 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-pub mod access;
+pub mod selection;
+pub mod transactions;
 
 use std::io;
 use std::path::Path;
 
-pub use console_core_atomic_writes::filesystem::open_nonblocking_lock_file;
-pub use console_operating_system_unix::{LocalFileDescriptors, RegularFiles, file_paths};
 use rustix::fs::{Access, AtFlags, CWD, access, accessat};
 
 pub enum RequiredAccess {

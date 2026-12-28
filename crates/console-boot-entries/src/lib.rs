@@ -42,8 +42,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 extern crate alloc;
 
 use alloc::{
@@ -386,24 +386,19 @@ pub fn snapshot(entries: &[Entry], number: u32) -> Result<Option<Snapshot>, Neve
 }
 
 fn snapshot_of(entry: &Entry) -> Result<Option<Snapshot>, Never> {
-  let above = match entry.levels.iter().rev().nth(1) {
-    Some(above) => above,
-    None => return Ok(None),
-  };
-  let (front, taken) = match above.title.split_once(BESIDE) {
-    Some(split) => split,
-    None => return Ok(None),
-  };
+  Ok(entry.levels.iter().rev().nth(1).and_then(|above| {
+    let (front, taken) = above.title.split_once(BESIDE)?;
 
-  Ok(match front.trim().parse::<u32>() {
-    Ok(number) => Some(Snapshot {
-      number,
-      taken: taken.trim().to_string(),
-      comments: above.comments.clone(),
-      identifier: entry.identifier.clone(),
-    }),
-    Err(_not_a_snapshot) => None,
-  })
+    match front.trim().parse::<u32>() {
+      Ok(number) => Some(Snapshot {
+        number,
+        taken: taken.trim().to_string(),
+        comments: above.comments.clone(),
+        identifier: entry.identifier.clone(),
+      }),
+      Err(_not_a_snapshot) => None,
+    }
+  }))
 }
 
 #[cfg(test)]

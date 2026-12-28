@@ -19,6 +19,7 @@ path = "src/lib.rs"
 
 [dependencies]
 console-core-arithmetic.workspace = true
+console-core-failures.workspace = true
 console-core-processes.workspace = true
 console-battery-alert-settings.workspace = true
 console-operating-system-battery.workspace = true

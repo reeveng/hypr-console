@@ -20,11 +20,11 @@
 //! separator, and a wrapped row never cuts an accent or joined emoji in half.
 //! Row bounds include their start and exclude their end.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 use core::ops::Range;
 
@@ -167,10 +167,7 @@ impl TextArea {
     let Ok(landing_3) = console_core_number_conversion::index(match landing {
       Some(landing_2) => landing_2,
       None => {
-        let edge = match way {
-          Way::Up => 0,
-          Way::Down => last,
-        };
+        let Ok(edge) = Self::step_caret_edge(way, last);
         return self.field.move_caret(edge, movement);
       }
     });
@@ -183,6 +180,13 @@ impl TextArea {
     self
       .field
       .move_caret(to.start.within_limits_add(into).min(to.end), movement)
+  }
+
+  fn step_caret_edge(way: Way, last: u32) -> Result<u32, Never> {
+    Ok(match way {
+      Way::Up => 0,
+      Way::Down => last,
+    })
   }
 
   pub fn row(&self, rows: &[Row]) -> Result<Option<Row>, Never> {
@@ -224,17 +228,15 @@ pub fn rows(text: &str, wrap: Wrap<'_>) -> Result<Vec<Row>, Never> {
   let mut found = Vec::new();
   let mut from = 0_u32;
 
-  let trailing = (text.is_empty() || text.ends_with('\n')).then_some("");
+  let trailing = text
+    .as_bytes()
+    .first()
+    .is_none_or(|_| text.ends_with('\n'))
+    .then_some("");
   let paragraphs = text.split_inclusive('\n').chain(trailing);
 
   for (paragraph, line) in (0_u32..).zip(paragraphs) {
-    let said = match line.strip_suffix('\n') {
-      Some(content) => match content.strip_suffix('\r') {
-        Some(content_2) => content_2,
-        None => content,
-      },
-      None => line,
-    };
+    let Ok(said) = rows_for_line(line);
     let Ok(long) = boundaries::grapheme_count(said);
     let Ok(starts) = starts(said, &wrap(paragraph, said), long);
     let ends = starts.iter().copied().skip(1).chain(core::iter::once(long));
@@ -253,6 +255,16 @@ pub fn rows(text: &str, wrap: Wrap<'_>) -> Result<Vec<Row>, Never> {
   Ok(found)
 }
 
+fn rows_for_line(line: &str) -> Result<&str, Never> {
+  Ok(match line.strip_suffix('\n') {
+    Some(content) => match content.strip_suffix('\r') {
+      Some(content_2) => content_2,
+      None => content,
+    },
+    None => line,
+  })
+}
+
 fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
   let mut found = vec![0_u32];
   let Ok(mut past) = fitted::<_, u32>(match pieces.first() {
@@ -261,23 +273,14 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
   });
 
   for piece in pieces.iter().skip(1) {
-    let Ok(from) = console_core_number_conversion::index(past);
-
-    let rest = match said.get(from..) {
-      Some(rest) => rest,
-      None => "",
-    };
-
-    let Ok(after) = match rest.find(piece.as_str()) {
-      Some(at) => fitted::<_, u32>(at).map(|at_2| past.within_limits_add(at_2)),
-      None => Ok(past),
-    };
+    let Ok(after) = starts_for_piece(said, past, piece);
 
     let Ok(letters) = boundaries::at_or_after(said, after);
     let Ok(wide) = fitted::<_, u32>(piece.len());
 
-    let start = Some(letters)
-      .reject(|letter| *letter >= long || !found.last().is_some_and(|previous| previous < letter));
+    let start = Some(letters).reject(|letter| {
+      *letter >= long || !found.last().is_some_and(|previous| previous < letter)
+    });
     found.extend(start);
 
     past = after.within_limits_add(wide);
@@ -286,11 +289,25 @@ fn starts(said: &str, pieces: &[String], long: u32) -> Result<Vec<u32>, Never> {
   Ok(found)
 }
 
+fn starts_for_piece(said: &str, past: u32, piece: &String) -> Result<u32, Never> {
+  let Ok(from) = console_core_number_conversion::index(past);
+
+  let rest = match said.get(from..) {
+    Some(rest) => rest,
+    None => "",
+  };
+
+  match rest.find(piece.as_str()) {
+    Some(at) => fitted::<_, u32>(at).map(|at_2| past.within_limits_add(at_2)),
+    None => Ok(past),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_arithmetic::WithinLimits;
   use alloc::string::ToString;
+  use console_core_arithmetic::WithinLimits;
   use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
   use core::num::{NonZero, NonZeroU8};
 

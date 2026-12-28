@@ -1,8 +1,8 @@
 //! Popup positioning and the configure handshake. The driver supplies
 //! the constraint rectangle, serials, and buffer I/O.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{SurfaceEffect, SurfaceRequest};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
 use core::cmp::Ordering;
@@ -160,7 +160,10 @@ impl Positioner {
           let clipped_end = slid.within_limits_add(length).min(end);
 
           match clipped_start.cmp(&clipped_end) {
-            Ordering::Less => (clipped_start, clipped_end.within_limits_subtract(clipped_start)),
+            Ordering::Less => (
+              clipped_start,
+              clipped_end.within_limits_subtract(clipped_start),
+            ),
             Ordering::Equal | Ordering::Greater => (slid, length),
           }
         }

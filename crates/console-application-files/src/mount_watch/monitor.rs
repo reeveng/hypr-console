@@ -66,7 +66,9 @@ fn step(state: Monitor, observation: Observation) -> Result<(Monitor, Option<Wor
 
 fn stopped(observation: Observation) -> Result<(Monitor, Option<Work>), Never> {
   match observation {
-    Observation::Read(_) | Observation::Failed | Observation::Woke(_) => Ok((Monitor::Stopped, None)),
+    Observation::Read(_) | Observation::Failed | Observation::Woke(_) => {
+      Ok((Monitor::Stopped, None))
+    }
   }
 }
 
@@ -90,7 +92,9 @@ fn watching(cache: Snapshot, observation: Observation) -> Result<(Monitor, Optio
     (Shape::Reading, Observation::Failed) => fail(cache),
     (Shape::Settled, Observation::Woke(change)) => wake(cache, change),
     (Shape::Reading, Observation::Woke(_))
-    | (Shape::Settled, Observation::Read(_) | Observation::Failed) => Ok((Monitor::Watching(cache), None)),
+    | (Shape::Settled, Observation::Read(_) | Observation::Failed) => {
+      Ok((Monitor::Watching(cache), None))
+    }
   }
 }
 

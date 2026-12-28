@@ -1,8 +1,8 @@
 //! The on-screen keyboard: X brings it up, X puts it away, and it has depth.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;

@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::Instant;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };

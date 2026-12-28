@@ -127,10 +127,7 @@ fn segment(reader: &mut Cursor<'_>, size: u64, before: Before) -> Result<Option<
       Class::Digit(digit) => {
         let value = u16::from(digit.within_limits_subtract(b'0'));
 
-        let held = match number {
-          Some(held) => held,
-          None => 0,
-        };
+        let Ok(held) = segment_for_digit(number);
 
         number = Some(held.within_limits_multiply(10).within_limits_add(value));
         counted = counted.within_limits_add(1);
@@ -143,6 +140,21 @@ fn segment(reader: &mut Cursor<'_>, size: u64, before: Before) -> Result<Option<
     }
   }
 
+  segment_with_counted(reader, number, counted)
+}
+
+fn segment_for_digit(number: Option<u16>) -> Result<u16, Never> {
+  Ok(match number {
+    Some(held) => held,
+    None => 0,
+  })
+}
+
+fn segment_with_counted(
+  reader: &mut Cursor<'_>,
+  number: Option<u16>,
+  counted: u64,
+) -> Result<Option<u16>, Malformed> {
   match number {
     Some(number_2) => {
       reader.skip(counted)?;
@@ -190,10 +202,7 @@ impl Timestamp {
       (Some(_), _) | (None, _) => return Ok(None),
     };
 
-    let (date, clock) = match layout {
-      Layout::Delimited => (Before::DateSeparator, Before::TimeSeparator),
-      Layout::Compact => (Before::Absent, Before::Absent),
-    };
+    let Ok((date, clock)) = Self::parsed_date(layout);
 
     let mut fields: [Option<u8>; 5] = [None; 5];
 
@@ -226,6 +235,13 @@ impl Timestamp {
     }))
   }
 
+  fn parsed_date(layout: Layout) -> Result<(Before, Before), Never> {
+    Ok(match layout {
+      Layout::Delimited => (Before::DateSeparator, Before::TimeSeparator),
+      Layout::Compact => (Before::Absent, Before::Absent),
+    })
+  }
+
   pub(crate) fn verified(&self) -> Result<Validity, Never> {
     let limits = [
       (self.month, 12, Some(1)),
@@ -243,7 +259,10 @@ impl Timestamp {
         (Some(_value), None) => false,
       });
 
-    Ok(Validity::from(self.year <= 9999 && fields))
+    Ok(match Validity::from(self.year <= 9999) {
+      Validity::Valid => Validity::from(fields),
+      Validity::Invalid => Validity::Invalid,
+    })
   }
 }
 

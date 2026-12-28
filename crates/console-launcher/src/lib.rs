@@ -58,8 +58,9 @@ use console_compositor::socket::Connection;
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Takes, read,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored};
-use console_core_internal_programs::LAUNCHER_KEEP;
+use console_core_internal_programs::{InternalProgram, LAUNCHER_KEEP};
 use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
@@ -69,7 +70,7 @@ use console_home_screen::shape::Shape;
 use console_home_screen::{Holding, HomeScreen, Spot, Unkept};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
-  ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows,
+  ActionOutcome, Aside, Handler, LoadedRows, Page, Picture, Row, Rows, Subject,
 };
 use console_panel_user_interface::picker::Again;
 use console_program_contract::EventGroup;
@@ -87,10 +88,16 @@ pub const PLACE: Flag = Flag {
   about: "put what is chosen on this square of the home screen, written pane.row.column",
 };
 
+const DISPOSABLE: Flag = Flag {
+  spelling: "--disposable",
+  takes: Takes::None,
+  about: "open a Wayland app with a temporary home and a network choice",
+};
+
 pub const COMMAND: Command = Command {
   name: WHO,
   about: "the menu",
-  flags: &[LAUNCHER_KEEP, PLACE],
+  flags: &[LAUNCHER_KEEP, PLACE, DISPOSABLE],
   operands: Operands::None,
 };
 
@@ -133,7 +140,7 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
 struct Everything {
   applications: BTreeMap<String, entry::Application>,
   icon: BTreeMap<String, String>,
-  order: Vec<String>,
+  order: narrow::Catalog,
 }
 
 struct Menu;
@@ -149,6 +156,7 @@ enum Catalog {
 struct View {
   going: For,
   word: String,
+  first_app: u64,
   catalog: Catalog,
   catalog_revision: u64,
   search: search::Results,
@@ -157,6 +165,11 @@ struct View {
 
 enum Request {
   Typed(String),
+  Browse {
+    word: String,
+    from: u64,
+    to: u64,
+  },
   PreviewShown,
   CatalogChanged,
   ReadSearch {
@@ -209,11 +222,21 @@ impl Machine for Menu {
       Request::Typed(word) => match view.word.cmp(&word) {
         Ordering::Less | Ordering::Greater => {
           view.word = word;
+          view.first_app = 0;
           let Ok(()) = view.search.clear();
           let Ok(()) = effects.offer(MenuEffect::FocusFirst);
         }
         Ordering::Equal => {}
       },
+      Request::Browse { word, from, to } => {
+        match (view.word.cmp(&word), view.first_app.cmp(&from)) {
+          (Ordering::Equal, Ordering::Equal) => {
+            view.first_app = to;
+            let Ok(()) = effects.offer(MenuEffect::FocusFirst);
+          }
+          _ => {}
+        }
+      }
       Request::PreviewShown => match view.catalog {
         Catalog::Cached => {
           view.catalog = Catalog::Live;
@@ -226,13 +249,7 @@ impl Machine for Menu {
         path_revision,
         sources,
       } => {
-        match view.sources.cmp(&sources) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => {
-            view.sources = sources;
-            let Ok(()) = view.search.clear();
-          }
-        }
+        let Ok(()) = Self::handle_read_search(&mut view, sources);
 
         let Ok(()) = view.request_search(path_revision, effects);
       }
@@ -252,6 +269,20 @@ impl Machine for Menu {
   }
 }
 
+impl Menu {
+  fn handle_read_search(view: &mut View, sources: Sources) -> Result<(), Never> {
+    match view.sources.cmp(&sources) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => {
+        view.sources = sources;
+        let Ok(()) = view.search.clear();
+      }
+    }
+
+    Ok(())
+  }
+}
+
 impl View {
   fn request_search(
     &mut self,
@@ -259,7 +290,7 @@ impl View {
     effects: &mut Queue<MenuEffect>,
   ) -> Result<(), Never> {
     match (self.going, self.word.as_str()) {
-      (For::Opening, "") | (For::Placing(_), _) => return Ok(()),
+      (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => return Ok(()),
       (For::Opening, _) => {}
     }
 
@@ -314,6 +345,7 @@ const ON: &str = "on the home screen";
 enum For {
   #[default]
   Opening,
+  Disposable,
   Placing(Spot),
 }
 
@@ -446,13 +478,18 @@ fn toggle_in(mut home: HomeScreen, shape: Shape, name: &str) -> Result<HomeScree
   match Holding::from(placed.is_some()) {
     Holding::Occupied => home.forget(name)?,
     Holding::Empty => {
-      let spot = home.first_free(shape)?;
-
-      home.place(spot, name)?;
+      toggle_in_first_free(&mut home, shape, name)?;
     }
   }
 
   Ok(home)
+}
+
+fn toggle_in_first_free(home: &mut HomeScreen, shape: Shape, name: &str) -> Result<(), Never> {
+  let spot = home.first_free(shape)?;
+
+  home.place(spot, name)?;
+  Ok(())
 }
 
 fn place_in(mut home: HomeScreen, spot: Spot, name: &str) -> Result<HomeScreen, Never> {
@@ -474,7 +511,8 @@ fn with_counts(found: found::Found) -> Result<Everything, Never> {
 
   let counted = LocalDiscovery::run(found::load_counts())?;
 
-  let order = counts::order(&names, &counted)?;
+  let ordered = counts::order_owned(names, &counted)?;
+  let order = narrow::Catalog::ordered(ordered)?;
 
   Ok(Everything {
     applications: found.applications,
@@ -496,6 +534,7 @@ fn application_row(
   let named = name.to_string();
 
   match going {
+    For::Disposable => disposable_row(all.applications.get(name), name, picture),
     For::Placing(spot) => {
       let Ok(places) = Handler::call(move |_| {
         let Ok(()) = update_home(HomeEdit::Place { spot, name: &named });
@@ -507,7 +546,7 @@ fn application_row(
     }
     For::Opening => {
       let application = all.applications.get(name).cloned();
-      let placed = on.where_(name)?;
+      let Ok(placed) = on.where_(name);
 
       let aside = match Holding::from(placed.is_some()) {
         Holding::Occupied => ON,
@@ -529,6 +568,71 @@ fn application_row(
   }
 }
 
+fn disposable_program(command: &str) -> Result<Option<Vec<String>>, Never> {
+  let Ok(parsed) = console_applications::words::split(command);
+  Ok(parsed.and_then(|mut words| {
+    let program = words.first_mut()?;
+    let path = Path::new(program);
+
+    match (
+      path.is_absolute(),
+      path.file_name() == Some(path.as_os_str()),
+      program.starts_with('-'),
+    ) {
+      (true, _, _) => {}
+      (false, true, false) => *program = format!("/usr/bin/{program}"),
+      (false, false, _) | (false, true, true) => return None,
+    }
+
+    Some(words)
+  }))
+}
+
+fn disposable_row(
+  application: Option<&entry::Application>,
+  name: &str,
+  picture: Picture,
+) -> Result<Row, Never> {
+  let command = match application {
+    Some(entry::Application {
+      terminal: false,
+      command,
+      ..
+    }) => disposable_program(command)?,
+    Some(entry::Application { terminal: true, .. }) | None => None,
+  };
+  let words = match command {
+    Some(words) => words,
+    None => return Row::text(name, Aside("No direct window command")),
+  };
+  let Ok(security) = InternalProgram::Security.name();
+  let Ok(choose) = Handler::and_stay(move |showing| {
+    let launch = words.clone();
+    showing.sure(
+      "Share the Wayland display? Files in this app disappear on exit.",
+      Subject(&words.join(" ")),
+      &["Open offline", "Request network"],
+      Box::new(move |confirmed, position| {
+        let network = match position {
+          0 => "offline",
+          1 => "online",
+          _ => return,
+        };
+        let mut arguments = vec![
+          security.to_owned(),
+          "disposable".to_owned(),
+          network.to_owned(),
+          "--wayland".to_owned(),
+        ];
+        arguments.extend(launch);
+        confirmed.leave_running(arguments);
+      }),
+    );
+  });
+  let Ok(row) = Row::new(name, Aside("Temporary home"), choose);
+  row.picturing(picture)
+}
+
 fn looking_up_row(said: &str) -> Result<Row, Never> {
   let word = said.to_string();
   let Ok(looks) = Handler::after_close(move || looked_up(&word));
@@ -537,31 +641,86 @@ fn looking_up_row(said: &str) -> Result<Row, Never> {
   row.picturing(Picture::Space)
 }
 
-fn rows(view: &View, all: &Everything) -> Result<Vec<Row>, Never> {
+fn browse(menu: &MenuActor, view: &View, title: &str, to: u64) -> Result<Row, Never> {
+  let browsing = menu.clone();
+  let word = view.word.clone();
+  let from = view.first_app;
+  let Ok(turn) = Handler::and_stay(move |showing| {
+    match browsing
+      .send(Request::Browse {
+        word: word.clone(),
+        from,
+        to,
+      })
+      .as_deref()
+    {
+      Ok([MenuEffect::FocusFirst]) => showing.replace(0),
+      Ok(_) => {}
+      Err(SendError::Closed) => {
+        console_core_logging::debug!("launcher: the menu closed before the page changed")
+      }
+      Err(SendError::MachineDefect(_)) => {
+        console_core_logging::warn!("launcher: the menu could not change pages")
+      }
+    }
+  });
+
+  Row::new(title, Aside(""), turn)
+}
+
+fn rows(view: &View, all: &Everything, menu: &MenuActor) -> Result<Vec<Row>, Never> {
   let Ok(on) = home_with(&all.applications).run(&mut (
     LocalPlaces,
     LocalFiles,
     console_screen::LocalCompositor::default(),
   ));
-  let standing = narrow::matching(&all.order, &view.word)?;
-  let applications: Vec<Row> = standing
-    .iter()
-    .map(|name| {
-      let Ok(row) = application_row(all, name, view.going, &on);
+  let page = all.order.page(&view.word, view.first_app)?;
+  let mut applications = Vec::new();
 
-      row
-    })
-    .collect();
+  for name in page.names {
+    let Ok(row) = application_row(all, name, view.going, &on);
+    applications.push(row);
+  }
+
+  let Ok(()) = navigation(menu, view, page.next, &mut applications);
 
   match (view.going, view.word.as_str()) {
-    (For::Opening, "") | (For::Placing(_), _) => Ok(applications),
+    (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => Ok(applications),
     (For::Opening, _) => view.query_rows(applications),
   }
+}
+
+#[doc = "Append navigation after applications so the first match retains focus and other search sources remain reachable."]
+fn navigation(
+  menu: &MenuActor,
+  view: &View,
+  next_page: Option<u64>,
+  applications: &mut Vec<Row>,
+) -> Result<(), Never> {
+  match next_page {
+    Some(next) => {
+      let Ok(row) = browse(menu, view, "Next apps", next);
+      applications.push(row);
+    }
+    None => {}
+  }
+
+  match view.first_app {
+    0 => {}
+    first => {
+      let previous = first.within_limits_subtract(narrow::PAGE_SIZE);
+      let Ok(row) = browse(menu, view, "Previous apps", previous);
+      applications.push(row);
+    }
+  }
+
+  Ok(())
 }
 
 fn title(going: For) -> Result<&'static str, Never> {
   Ok(match going {
     For::Opening => "Menu",
+    For::Disposable => "Open a Disposable App",
     For::Placing(_) => "Put one on the home screen",
   })
 }
@@ -581,29 +740,35 @@ impl Catalogs {
       all
     });
 
-    Ok((!remembered.order.is_empty()).then_some(remembered))
+    use console_core_iteration::Emptiness;
+    let Ok(availability) = remembered.order.emptiness();
+
+    Ok(match availability {
+      Emptiness::Empty => None,
+      Emptiness::NonEmpty => Some(remembered),
+    })
   }
 
-  fn live_rows(&self, view: &View) -> Result<Vec<Row>, Never> {
+  fn live_rows(&self, view: &View, menu: &MenuActor) -> Result<Vec<Row>, Never> {
     let mut live = match self.live.try_lock() {
       Ok(live) => live,
       Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
       Err(TryLockError::WouldBlock) => {
         let Ok(all) = everything();
-        return rows(view, &all);
+        return rows(view, &all, menu);
       }
     };
 
     match live.as_ref() {
       Some((cached_revision, catalog)) => match cached_revision.cmp(&view.catalog_revision) {
-        Ordering::Equal => return rows(view, catalog),
+        Ordering::Equal => return rows(view, catalog, menu),
         Ordering::Less | Ordering::Greater => {}
       },
       None => {}
     }
 
     let Ok(all) = everything();
-    let Ok(listed) = rows(view, &all);
+    let Ok(listed) = rows(view, &all, menu);
     *live = Some((view.catalog_revision, all));
 
     Ok(listed)
@@ -621,7 +786,7 @@ fn menu_rows(
   };
 
   match (view.going, view.word.as_str()) {
-    (For::Opening, "") | (For::Placing(_), _) => {}
+    (For::Opening, "") | (For::Placing(_) | For::Disposable, _) => {}
     (For::Opening, _) => {
       let Ok(sources) = search_sources::LocalDefaults::run(search_sources::current());
       let Ok(()) = searches.read(held, sources);
@@ -651,11 +816,11 @@ fn menu_rows(
   };
   let (listed, source) = match cache {
     Some(cached) => {
-      let Ok(listed) = rows(&view, cached);
+      let Ok(listed) = rows(&view, cached, held);
       (listed, Catalog::Cached)
     }
     None => {
-      let Ok(listed) = catalogs.live_rows(&view);
+      let Ok(listed) = catalogs.live_rows(&view, held);
       (listed, Catalog::Live)
     }
   };
@@ -699,6 +864,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
   let Ok(heading) = title(going);
   let identity = match going {
     For::Opening => OPENING,
+    For::Disposable => "launcher disposable loading",
     For::Placing(_) => "launcher placement loading",
   };
 
@@ -736,12 +902,23 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
 }
 
 fn asked_for(asked: &[String]) -> Result<For, Never> {
+  match asked.iter().position(|word| word == DISPOSABLE.spelling) {
+    Some(_disposable) => return Ok(For::Disposable),
+    None => {}
+  }
+
   let Ok(read) = command_line(asked);
   let placing = match &read {
     Some(line) => line.value(PLACE),
     None => Ok(None),
   };
 
+  asked_for_with_placing(placing)
+}
+
+fn asked_for_with_placing(
+  placing: core::result::Result<Option<&str>, Never>,
+) -> Result<For, Never> {
   let said = match placing {
     Ok(Some(said)) => said,
     Ok(None) => return Ok(For::Opening),
@@ -792,6 +969,13 @@ fn looked_up(said: &str) -> Result<(), Never> {
     None => return Ok(()),
   };
 
+  looked_up_with_engine(said, engine)
+}
+
+fn looked_up_with_engine(
+  said: &str,
+  engine: &console_default_applications::engines::Engine,
+) -> Result<(), Never> {
   let asked = engines::address(said, engine)?;
 
   let address = match asked {
@@ -800,17 +984,15 @@ fn looked_up(said: &str) -> Result<(), Never> {
   };
 
   let Ok(opening) = console_default_applications::opening::arguments(&address);
-  let Ok(()) = console_panel_user_interface::running::pressed(
+  console_panel_user_interface::running::pressed(
     console_panel_user_interface::running::left_running(&opening),
-  );
-
-  Ok(())
+  )
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::ffi::OsString;
 
   struct HomePaths(PathBuf);
@@ -926,6 +1108,28 @@ mod tests {
     assert!(matches!(wide, Stored::Absent));
 
     Ok(())
+  }
+
+  #[test]
+  fn a_new_query_resets_the_page_and_ignores_old_navigation() {
+    let Ok(initial) = Menu::initial_transition(&For::Opening, None);
+    let next = || Request::Browse {
+      word: String::new(),
+      from: 0,
+      to: narrow::PAGE_SIZE,
+    };
+    let Ok(second) = Menu::transition(initial.state, next());
+    assert_eq!(second.state.first_app, narrow::PAGE_SIZE);
+    assert!(matches!(
+      second.effects.as_slice(),
+      [MenuEffect::FocusFirst]
+    ));
+    let Ok(repeated) = Menu::transition(second.state, next());
+    assert!(repeated.effects.is_empty());
+    let Ok(typed) = Menu::transition(repeated.state, Request::Typed("files".to_owned()));
+    let Ok(stale) = Menu::transition(typed.state, next());
+    assert_eq!(stale.state.first_app, 0);
+    assert!(stale.effects.is_empty());
   }
 
   #[test]
@@ -1113,6 +1317,22 @@ mod tests {
       Ok(None),
       "and it left the square it was on"
     );
+  }
+
+  #[test]
+  fn disposable_launch_preserves_arguments_and_rejects_relative_paths() {
+    assert_eq!(
+      disposable_program("editor --new 'two words'"),
+      Ok(Some(
+        ["/usr/bin/editor", "--new", "two words"]
+          .map(String::from)
+          .to_vec()
+      ))
+    );
+    assert_eq!(disposable_program("./relative"), Ok(None));
+    assert_eq!(disposable_program(""), Ok(None));
+    assert_eq!(disposable_program("--help"), Ok(None));
+    assert_eq!(asked_for(&["--disposable".to_owned()]), Ok(For::Disposable));
   }
 
   #[test]

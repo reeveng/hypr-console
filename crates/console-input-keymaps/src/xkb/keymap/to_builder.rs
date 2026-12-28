@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::GroupType;
 use crate::ModifierIndex;
 use crate::builder::Builder;
@@ -9,6 +8,7 @@ use crate::xkb::Keymap;
 use crate::xkb::keymap::Key;
 use crate::xkb::keymap::KeyGroup;
 use crate::xkb::keymap::KeyType;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 
 impl Keymap {

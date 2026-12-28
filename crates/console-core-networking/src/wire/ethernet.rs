@@ -51,18 +51,12 @@ impl EthernetAddress {
   pub fn is_unicast(
     &self,
   ) -> core::result::Result<crate::explicit_answers::Unicast, console_core_never::Never> {
-    let Ok(is_broadcast) = self.is_broadcast();
+    let Ok(group) = self.is_multicast();
 
-    Ok(crate::explicit_answers::Unicast::from(
-      !(matches!(is_broadcast, crate::explicit_answers::Broadcast::Broadcast)
-        || matches!(
-          {
-            let Ok(explicit_value) = self.is_multicast();
-            explicit_value
-          },
-          crate::explicit_answers::Multicast::Multicast
-        )),
-    ))
+    Ok(match group {
+      crate::explicit_answers::Multicast::Multicast => crate::explicit_answers::Unicast::Other,
+      crate::explicit_answers::Multicast::Other => crate::explicit_answers::Unicast::Unicast,
+    })
   }
 
   pub fn is_broadcast(

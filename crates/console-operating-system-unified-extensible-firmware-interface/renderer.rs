@@ -33,11 +33,11 @@ impl LocalBuildTools {
 
 impl BuildTools for LocalBuildTools {
   fn metadata(&mut self, at: &Path) -> io::Result<Metadata> {
-    console_operating_system_files::path_metadata(at)
+    console_operating_system_files_local::path_metadata(at)
   }
 
   fn open(&mut self, at: &Path) -> io::Result<File> {
-    console_operating_system_files::open_read_only(at)
+    console_operating_system_files_local::open_read_only(at)
   }
 
   fn write(&mut self, at: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -206,9 +206,14 @@ fn section_bytes<'image>(
 ) -> Result<&'image [u8], InvalidProgram> {
   let (_, data) = split(image, fields.start)?;
   let (contents, _) = split(data, fields.size)?;
-  let readable = fields.size <= fields.declared_size && fields.flags & 0x8000_0000 == 0;
 
-  (readable).then_some(contents).ok_or(InvalidProgram)
+  match (
+    fields.size <= fields.declared_size,
+    fields.flags & 0x8000_0000,
+  ) {
+    (true, 0) => Ok(contents),
+    _ => Err(InvalidProgram),
+  }
 }
 
 struct Found<'image> {
@@ -223,15 +228,13 @@ fn take_text<'image>(
   entry: u32,
   contents: &'image [u8],
 ) -> Result<(), InvalidProgram> {
-  let matches_entry = fields.address == entry && (1..=PAGE_BYTES).contains(&fields.size);
-
-  match (code.is_none(), bool::then_some(matches_entry, ())) {
-    (true, Some(())) => {
+  match (code.as_ref(), fields.address == entry, fields.size) {
+    (None, true, 1..=PAGE_BYTES) => {
       *code = Some(contents);
 
       Ok(())
     }
-    (true, None) | (false, _) => Err(InvalidProgram),
+    _ => Err(InvalidProgram),
   }
 }
 
@@ -328,22 +331,32 @@ pub fn program(image: &[u8]) -> Result<&[u8], InvalidProgram> {
   finish_program(found)
 }
 
-fn next_block(blocks: &[u8]) -> Result<Option<(u32, &[u8], &[u8])>, InvalidProgram> {
+struct RelocationBlock<'a> {
+  page: u32,
+  payload: &'a [u8],
+  remaining: &'a [u8],
+}
+
+fn next_block(blocks: &[u8]) -> Result<Option<RelocationBlock<'_>>, InvalidProgram> {
   match blocks {
     [] => return Ok(None),
     [_, ..] => {}
   }
 
-  read_block(blocks)
+  read_block(blocks).map(Some)
 }
 
-fn read_block(blocks: &[u8]) -> Result<Option<(u32, &[u8], &[u8])>, InvalidProgram> {
+fn read_block(blocks: &[u8]) -> Result<RelocationBlock<'_>, InvalidProgram> {
   let page = dword(blocks, 0)?;
   let length = dword(blocks, 4)?;
   let (block, remaining) = split(blocks, length)?;
   let (_, payload) = split(block, 8)?;
 
-  Ok(Some((page, payload, remaining)))
+  Ok(RelocationBlock {
+    page,
+    payload,
+    remaining,
+  })
 }
 
 fn check_entry(page: u32, entry: &[u8], unwind: &Range<u32>) -> Result<(), InvalidProgram> {
@@ -376,9 +389,9 @@ fn check_relocations(mut blocks: &[u8], unwind: Range<u32>) -> Result<(), Invali
 
     match next {
       None => return Ok(()),
-      Some((page, payload, remaining)) => {
-        check_entries(page, payload, &unwind)?;
-        blocks = remaining;
+      Some(block) => {
+        check_entries(block.page, block.payload, &unwind)?;
+        blocks = block.remaining;
       }
     }
   }

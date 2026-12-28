@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::os::fd::{AsFd, BorrowedFd};
 
 use console_core_color::palette::Wearing;
@@ -157,26 +157,12 @@ impl Unlock {
   }
 
   pub fn verified(&mut self) -> Result<Confirmation, Never> {
-    let fingerprint_result = match &mut self.fingerprint {
-      Some(verifier) => {
-        let Ok(event) = Verifier::response().run(verifier);
-        event
-      }
-      None => None,
-    };
+    let Ok(fingerprint_result) = self.verified_fingerprint_result();
 
     match fingerprint_result {
       Some(Event::Accepted) => return Ok(Confirmation::Accepted),
       Some(Event::Available) => {
-        let Ok(opening) = opening_method(self.preferred, |method| self.availability(method));
-
-        match (opening, self.interaction) {
-          (Some(Method::Fingerprint), Interaction::Waiting) => {
-            let Ok(()) = self.select(Method::Fingerprint);
-          }
-          (Some(Method::Pattern | Method::Password) | None, _)
-          | (Some(Method::Fingerprint), Interaction::Received) => {}
-        }
+        let Ok(()) = self.verified_for_available();
       }
       Some(Event::Denied) => self.fingerprint_feedback = FingerprintFeedback::Retry,
       None => {}
@@ -187,6 +173,34 @@ impl Unlock {
       None => return Ok(Confirmation::AwaitingInput),
     };
     let Ok(outcome) = Check::result().run(check);
+    self.verified_work(outcome)
+  }
+
+  fn verified_fingerprint_result(&mut self) -> Result<Option<Event>, Never> {
+    Ok(match &mut self.fingerprint {
+      Some(verifier) => {
+        let Ok(event) = Verifier::response().run(verifier);
+        event
+      }
+      None => None,
+    })
+  }
+
+  fn verified_for_available(&mut self) -> Result<(), Never> {
+    let Ok(opening) = opening_method(self.preferred, |method| self.availability(method));
+
+    match (opening, self.interaction) {
+      (Some(Method::Fingerprint), Interaction::Waiting) => {
+        let Ok(()) = self.select(Method::Fingerprint);
+      }
+      (Some(Method::Pattern | Method::Password) | None, _)
+      | (Some(Method::Fingerprint), Interaction::Received) => {}
+    }
+
+    Ok(())
+  }
+
+  fn verified_work(&mut self, outcome: Verification) -> Result<Confirmation, Never> {
     let Ok(work) = self.update(Request::Result(outcome));
     let result = match work {
       Some(Work::Finished(result)) => {
@@ -271,6 +285,10 @@ impl Unlock {
       }
     }
 
+    self.select_method(method)
+  }
+
+  fn select_method(&mut self, method: Method) -> Result<(), Never> {
     match method {
       Method::Fingerprint => self.scan(),
       Method::Pattern | Method::Password => Ok(()),
@@ -299,10 +317,7 @@ impl Unlock {
     credentials: &mut impl Credentials,
   ) -> Result<InputDisposition, Never> {
     self.interaction = Interaction::Received;
-    let tab_focus = match self.state.method {
-      Method::Fingerprint | Method::Pattern => TabFocus::Navigation,
-      Method::Password => TabFocus::Password,
-    };
+    let Ok(tab_focus) = self.key_tab_focus();
 
     match self.tabs.key(physical, tab_focus) {
       Ok(TabInput::Switch(motion)) => {
@@ -318,20 +333,14 @@ impl Unlock {
       (Method::Fingerprint | Method::Password, Keysym::Down, _)
       | (Method::Pattern, Keysym::Down, PatternFocus::Submit) => self.cycle(TabMotion::Next),
       (Method::Pattern, _, _) => return Ok(InputDisposition::ForwardToGreeter),
-      (_, Keysym::Escape, _) => match self.first_method() {
-        Ok(Some(method)) => self.select(method),
-        Ok(None) => Ok(()),
-      },
+      (_, Keysym::Escape, _) => self.key_first_method(),
       (Method::Fingerprint, Keysym::Return | Keysym::KP_Enter | Keysym::space, _) => self.scan(),
       (Method::Fingerprint, _, _) => Ok(()),
       (Method::Password, Keysym::Return | Keysym::KP_Enter, _) => {
         self.act(Action::Submit, credentials)
       }
       (Method::Password, Keysym::BackSpace, _) => {
-        let action = match Equality::from(press.modifiers & KeyPress::CONTROL == 0) {
-          Equality::Unequal => Action::EraseWord,
-          Equality::Equal => Action::Erase,
-        };
+        let Ok(action) = Self::key_for_back_space(press);
 
         self.act(action, credentials)
       }
@@ -346,6 +355,29 @@ impl Unlock {
     };
 
     Ok(InputDisposition::Handled)
+  }
+
+  fn key_first_method(&mut self) -> core::result::Result<(), Never> {
+    match self.first_method() {
+      Ok(Some(method)) => self.select(method),
+      Ok(None) => Ok(()),
+    }
+  }
+
+  fn key_tab_focus(&mut self) -> Result<TabFocus, Never> {
+    Ok(match self.state.method {
+      Method::Fingerprint | Method::Pattern => TabFocus::Navigation,
+      Method::Password => TabFocus::Password,
+    })
+  }
+
+  fn key_for_back_space(press: KeyPress) -> Result<Action, Never> {
+    Ok(
+      match Equality::from(press.modifiers & KeyPress::CONTROL == 0) {
+        Equality::Unequal => Action::EraseWord,
+        Equality::Equal => Action::Erase,
+      },
+    )
   }
 
   pub fn pointer(
@@ -383,6 +415,10 @@ impl Unlock {
       ) => {}
     }
 
+    self.pointer_method()
+  }
+
+  fn pointer_method(&mut self) -> Result<InputDisposition, Never> {
     Ok(match self.state.method {
       Method::Pattern => InputDisposition::ForwardToGreeter,
       Method::Fingerprint | Method::Password => InputDisposition::Handled,
@@ -511,33 +547,14 @@ impl Unlock {
     let Ok(buttons) = self.buttons();
 
     for button in buttons {
-      let style = match button.action {
-        Action::Select(method) => {
-          let Ok(style) = Style::for_tab(Some(self.state.method), method);
-          style
-        }
-        Action::Scan => Style::Highlighted,
-        Action::Type(_)
-        | Action::Shift
-        | Action::Symbols
-        | Action::Erase
-        | Action::EraseWord
-        | Action::Submit => Style::Ordinary,
-      };
+      let Ok(style) = self.paint_button(&button);
       let Ok(()) = controls::panel(canvas, wearing, button.bounds, style, button.label, shapes);
     }
 
     match self.state.method {
       Method::Pattern | Method::Fingerprint => {}
       Method::Password => {
-        let label = match self.state.attempt {
-          Attempt::Abandoned => "Waiting for previous password check…",
-          Attempt::Current => "Checking password…",
-          Attempt::Idle => match self.verification_feedback {
-            Some(message) => message,
-            None => "Account password",
-          },
-        };
+        let Ok(label) = self.paint_password();
         let Ok(()) = controls::panel(
           canvas,
           wearing,
@@ -559,6 +576,33 @@ impl Unlock {
     }
 
     Ok(())
+  }
+
+  fn paint_button(&self, button: &Button) -> Result<Style, Never> {
+    Ok(match button.action {
+      Action::Select(method) => {
+        let Ok(style) = Style::for_tab(Some(self.state.method), method);
+        style
+      }
+      Action::Scan => Style::Highlighted,
+      Action::Type(_)
+      | Action::Shift
+      | Action::Symbols
+      | Action::Erase
+      | Action::EraseWord
+      | Action::Submit => Style::Ordinary,
+    })
+  }
+
+  fn paint_password(&self) -> Result<&str, Never> {
+    Ok(match self.state.attempt {
+      Attempt::Abandoned => "Waiting for previous password check…",
+      Attempt::Current => "Checking password…",
+      Attempt::Idle => match self.verification_feedback {
+        Some(message) => message,
+        None => "Account password",
+      },
+    })
   }
 }
 

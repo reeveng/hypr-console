@@ -107,10 +107,10 @@ impl<'a> Iterator for Subtables<'a> {
 
     let len = match self.format {
       KerningFormat::Aat => {
-        let at = match self.data.read_at::<u32>(0) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let at = self
+          .data
+          .read_at::<u32>(0)
+          .map_or_else(|_unreadable_font_data| None, Some)?;
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
         migrated_value
       }
@@ -121,10 +121,10 @@ impl<'a> Iterator for Subtables<'a> {
           value_17
         }
         _ => {
-          let at = match self.data.read_at::<u16>(2) {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let at = self
+            .data
+            .read_at::<u16>(2)
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
           migrated_value
         }
@@ -388,15 +388,7 @@ impl<'a> SubtableKind<'a> {
 
         Ok(Self::Format1(read))
       }
-      2 => {
-        let header_len = match kerning {
-          KerningFormat::Aat => AatSubtable::HEADER_LEN,
-          KerningFormat::OpenType => OtSubtable::HEADER_LEN,
-        };
-        let with_args = Subtable2::read_with_args(data, &header_len)?;
-
-        Ok(Self::Format2(with_args))
-      }
+      2 => Self::read_kerning_subtable(data, kerning),
       3 => {
         let read = Subtable3::read(data)?;
 
@@ -407,6 +399,19 @@ impl<'a> SubtableKind<'a> {
         migrated_value
       })),
     }
+  }
+
+  fn read_kerning_subtable(
+    data: FontData<'a>,
+    kerning: KerningFormat,
+  ) -> Result<Self, ReadError> {
+    let header_len = match kerning {
+      KerningFormat::Aat => AatSubtable::HEADER_LEN,
+      KerningFormat::OpenType => OtSubtable::HEADER_LEN,
+    };
+    let with_args = Subtable2::read_with_args(data, &header_len)?;
+
+    Ok(Self::Format2(with_args))
   }
 }
 
@@ -497,6 +502,33 @@ impl Subtable2<'_> {
     )
   )]
   pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
+    let Ok((left_offset, right_offset)) = self.kerning_left_offset(left, right);
+
+    let left_offset_2 = left_offset.checked_sub(self.header_len)?;
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(left_offset_2), &(self.array_offset)) {
+      Some(::core::cmp::Ordering::Less) => {
+        return None;
+      }
+      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
+    }
+
+    let offset = left_offset_2.checked_add(right_offset)?;
+    self
+      .data
+      .read_at::<i16>(offset)
+      .map_or_else(|_unreadable_font_data| None, Some)
+      .map(|value| {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value);
+        migrated_value
+      })
+  }
+
+  fn kerning_left_offset(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> core::result::Result<(u64, u64), console_core_never::Never> {
     let left_offset = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>({
         let Ok(explicit_value) = self.left_offset_table.value(left);
@@ -519,25 +551,7 @@ impl Subtable2<'_> {
       });
       migrated_value
     };
-
-    let left_offset_2 = left_offset.checked_sub(self.header_len)?;
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(left_offset_2), &(self.array_offset)) {
-      Some(::core::cmp::Ordering::Less) => {
-        return None;
-      }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-    }
-
-    let offset = left_offset_2.checked_add(right_offset)?;
-    match self.data.read_at::<i16>(offset) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }
-    .map(|value| {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value);
-      migrated_value
-    })
+    Ok((left_offset, right_offset))
   }
 }
 
@@ -549,12 +563,9 @@ impl Subtable2ClassTable<'_> {
   ) -> core::result::Result<Option<u16>, console_core_never::Never> {
     let Ok(value_10) = glyph_id.to_u32();
 
-    let glyph_id_2: u16 = match match value_10.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let glyph_id_2: u16 = match value_10.try_into() {
+      ::core::result::Result::Ok(value__) => value__,
+      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
     };
     let Ok(first_glyph) = self.first_glyph();
     let Ok(value_5) = first_glyph.to_u16();
@@ -702,6 +713,13 @@ mod tests {
     let subtable = crate::test_support::fixture_value(fixture_value.as_ref(), "fixture value")?;
     assert!(subtable.is_horizontal());
 
+    ot_format_0_with_subtable(subtable)
+  }
+
+  #[cfg(test)]
+  fn ot_format_0_with_subtable(
+    subtable: &Subtable<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let ot_subtable = match subtable {
       Subtable::Ot(matched_ot_subtable) => matched_ot_subtable,
       crate::tables::kern::Subtable::Aat(..) => {
@@ -761,6 +779,13 @@ mod tests {
     let subtable = crate::test_support::fixture_value(fixture_value.as_ref(), "fixture value")?;
     assert!(subtable.is_horizontal());
 
+    aat_format_0_with_subtable(subtable)
+  }
+
+  #[cfg(test)]
+  fn aat_format_0_with_subtable(
+    subtable: &Subtable<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let aat_subtable = match subtable {
       Subtable::Aat(matched_aat_subtable) => matched_aat_subtable,
       crate::tables::kern::Subtable::Ot(..) => {
@@ -843,10 +868,7 @@ mod tests {
     })?;
     let subtables = kern
       .subtables()
-      .flat_map(|t| match t {
-        ::core::result::Result::Ok(value___) => ::core::option::Option::Some(value___),
-        ::core::result::Result::Err(_unreadable_font_data_) => ::core::option::Option::None,
-      })
+      .flat_map(|t| t.map_or_else(|_unreadable_font_data_| None, Some))
       .collect::<Vec<_>>();
     assert_eq!(subtables.len(), 3);
 
@@ -897,8 +919,15 @@ mod tests {
         (88, 83, -20),
       ],
     )?;
+    format_2_with_subtables(&subtables)
+  }
+
+  #[cfg(test)]
+  fn format_2_with_subtables(
+    subtables: &[Subtable<'_>],
+  ) -> ::core::result::Result<(), crate::read::ReadError> {
     check_format_2(
-      match <[_]>::get(&subtables, 2) {
+      match <[_]>::get(subtables, 2) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds)?;

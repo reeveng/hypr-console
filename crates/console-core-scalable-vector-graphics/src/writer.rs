@@ -54,6 +54,52 @@ enum ElementDestination {
   ClipPath,
 }
 
+#[derive(Clone, Copy)]
+enum ElementScope<'a> {
+  Drawing,
+  ClipRoot,
+  ClipGroup(&'a Group),
+}
+
+impl<'a> ElementScope<'a> {
+  fn destination(self) -> Result<ElementDestination, Never> {
+    Ok(match self {
+      Self::Drawing => ElementDestination::Drawing,
+      Self::ClipRoot | Self::ClipGroup(_) => ElementDestination::ClipPath,
+    })
+  }
+
+  fn path_geometry(self) -> Result<(Transform, Option<&'a str>), Never> {
+    Ok(match self {
+      Self::Drawing | Self::ClipRoot => (Transform::default(), None),
+      Self::ClipGroup(group) => {
+        let clip_id = group.clip_path.as_ref().map(|clip| {
+          let Ok(id) = clip.id();
+          id
+        });
+        (group.transform, clip_id)
+      }
+    })
+  }
+}
+
+enum ImageSource<'a> {
+  Raster(&'static str, &'a [u8]),
+  Vector(&'a Tree),
+}
+
+impl<'a> ImageSource<'a> {
+  fn from_kind(kind: &'a ImageKind) -> Result<Self, Never> {
+    Ok(match kind {
+      ImageKind::JPEG(data) => Self::Raster("jpeg", data.as_slice()),
+      ImageKind::PNG(data) => Self::Raster("png", data.as_slice()),
+      ImageKind::GIF(data) => Self::Raster("gif", data.as_slice()),
+      ImageKind::WEBP(data) => Self::Raster("webp", data.as_slice()),
+      ImageKind::SVG(tree) => Self::Vector(tree),
+    })
+  }
+}
+
 #[derive(Clone, Debug)]
 pub struct WriteOptions {
   pub id_prefix: Option<String>,
@@ -131,7 +177,7 @@ pub(crate) fn convert(
     (crate::HasDefsNodesAnswer::No, false) => {}
   }
 
-  write_elements(&tree.root, ElementDestination::Drawing, opt, &mut xml)?;
+  write_elements(&tree.root, ElementScope::Drawing, opt, &mut xml)?;
 
   xml.end_document()
 }
@@ -221,7 +267,7 @@ fn write_filter_image_target<'a>(
   let Ok(id) = child.id();
 
   match SetInsertion::from(written.insert(id)) {
-    SetInsertion::Inserted => write_element(child, ElementDestination::Drawing, opt, xml),
+    SetInsertion::Inserted => write_element(child, ElementScope::Drawing, opt, xml),
     SetInsertion::AlreadyPresent => Ok(()),
   }
 }
@@ -283,17 +329,7 @@ fn write_filters(
           xml.start_svg_element(EId::FeDropShadow)?;
           let Ok(rect) = filter.rect();
           xml.write_filter_primitive_attrs(rect, fe)?;
-          xml.write_filter_input(AId::In, &shadow.input)?;
-          xml.write_attribute_fmt(
-            {
-              let Ok(explicit_value) = AId::StdDeviation.to_str();
-              explicit_value
-            },
-            format_args!("{} {}", shadow.std_dev_x.get(), shadow.std_dev_y.get()),
-          )?;
-          xml.write_svg_attribute(AId::Dx, &shadow.offset.x)?;
-          xml.write_svg_attribute(AId::Dy, &shadow.offset.y)?;
-          xml.write_color(AId::FloodColor, shadow.color)?;
+          write_drop_shadow(xml, shadow)?;
           xml.write_svg_attribute(AId::FloodOpacity, &shadow.opacity.get())?;
           xml.write_svg_attribute(AId::Result, &fe.result)?;
           xml.end_element()?;
@@ -317,21 +353,13 @@ fn write_filters(
           xml.start_svg_element(EId::FeOffset)?;
           let Ok(rect) = filter.rect();
           xml.write_filter_primitive_attrs(rect, fe)?;
-          xml.write_filter_input(AId::In, &offset.input)?;
-          xml.write_svg_attribute(AId::Dx, &offset.offset.x)?;
-          xml.write_svg_attribute(AId::Dy, &offset.offset.y)?;
-          xml.write_svg_attribute(AId::Result, &fe.result)?;
-          xml.end_element()?;
+          write_offset(xml, fe, offset)?;
         }
         filter::Kind::Blend(ref blend) => {
           xml.start_svg_element(EId::FeBlend)?;
           let Ok(rect) = filter.rect();
           xml.write_filter_primitive_attrs(rect, fe)?;
-          xml.write_filter_input(AId::In, &blend.input1)?;
-          xml.write_filter_input(AId::In2, &blend.input2)?;
-          xml.write_svg_attribute(AId::Mode, &blend.mode.to_string())?;
-          xml.write_svg_attribute(AId::Result, &fe.result)?;
-          xml.end_element()?;
+          write_blend(xml, fe, blend)?;
         }
         filter::Kind::Flood(ref flood) => {
           xml.start_svg_element(EId::FeFlood)?;
@@ -371,13 +399,7 @@ fn write_filters(
           xml.write_filter_primitive_attrs(rect, fe)?;
           xml.write_svg_attribute(AId::Result, &fe.result)?;
 
-          for input in &merge.inputs {
-            xml.start_svg_element(EId::FeMergeNode)?;
-            xml.write_filter_input(AId::In, input)?;
-            xml.end_element()?;
-          }
-
-          xml.end_element()?;
+          write_merge(xml, merge)?;
         }
         filter::Kind::Tile(ref tile) => {
           xml.start_svg_element(EId::FeTile)?;
@@ -404,12 +426,7 @@ fn write_filters(
           xml.write_filter_input(AId::In, &transfer.input)?;
           xml.write_svg_attribute(AId::Result, &fe.result)?;
 
-          xml.write_filter_transfer_function(EId::FeFuncR, &transfer.func_r)?;
-          xml.write_filter_transfer_function(EId::FeFuncG, &transfer.func_g)?;
-          xml.write_filter_transfer_function(EId::FeFuncB, &transfer.func_b)?;
-          xml.write_filter_transfer_function(EId::FeFuncA, &transfer.func_a)?;
-
-          xml.end_element()?;
+          write_component_transfer(xml, transfer)?;
         }
         filter::Kind::ColorMatrix(ref matrix) => {
           xml.start_svg_element(EId::FeColorMatrix)?;
@@ -441,24 +458,7 @@ fn write_filters(
           xml.write_svg_attribute(AId::Divisor, &divisor)?;
           xml.write_svg_attribute(AId::Bias, &matrix.bias)?;
           xml.write_svg_attribute(AId::TargetX, &matrix.matrix.target_x)?;
-          xml.write_svg_attribute(AId::TargetY, &matrix.matrix.target_y)?;
-          xml.write_svg_attribute(
-            AId::EdgeMode,
-            match matrix.edge_mode {
-              filter::EdgeMode::None => "none",
-              filter::EdgeMode::Duplicate => "duplicate",
-              filter::EdgeMode::Wrap => "wrap",
-            },
-          )?;
-          xml.write_svg_attribute(
-            AId::PreserveAlpha,
-            match PreserveAlphaAnswer::from(matrix.preserve_alpha) {
-              PreserveAlphaAnswer::Yes => "true",
-              PreserveAlphaAnswer::No => "false",
-            },
-          )?;
-
-          xml.end_element()?;
+          write_filters_on_convolve_matrix(xml, matrix)?;
         }
         filter::Kind::Morphology(ref morphology) => {
           xml.start_svg_element(EId::FeMorphology)?;
@@ -520,15 +520,7 @@ fn write_filters(
               turbulence.base_frequency_y.get()
             ),
           )?;
-          xml.write_svg_attribute(AId::NumOctaves, &turbulence.num_octaves)?;
-          xml.write_svg_attribute(AId::Seed, &turbulence.seed)?;
-          xml.write_svg_attribute(
-            AId::StitchTiles,
-            match StitchTilesAnswer::from(turbulence.stitch_tiles) {
-              StitchTilesAnswer::Yes => "stitch",
-              StitchTilesAnswer::No => "noStitch",
-            },
-          )?;
+          write_turbulence(xml, turbulence)?;
           xml.write_svg_attribute(
             AId::Type,
             match turbulence.kind {
@@ -545,12 +537,7 @@ fn write_filters(
           xml.write_filter_primitive_attrs(rect, fe)?;
           xml.write_svg_attribute(AId::Result, &fe.result)?;
 
-          xml.write_svg_attribute(AId::SurfaceScale, &light.surface_scale)?;
-          xml.write_svg_attribute(AId::DiffuseConstant, &light.diffuse_constant)?;
-          xml.write_color(AId::LightingColor, light.lighting_color)?;
-          write_light_source(&light.light_source, xml)?;
-
-          xml.end_element()?;
+          write_diffuse_lighting(xml, light)?;
         }
         filter::Kind::SpecularLighting(ref light) => {
           xml.start_svg_element(EId::FeSpecularLighting)?;
@@ -559,12 +546,7 @@ fn write_filters(
           xml.write_svg_attribute(AId::Result, &fe.result)?;
 
           xml.write_svg_attribute(AId::SurfaceScale, &light.surface_scale)?;
-          xml.write_svg_attribute(AId::SpecularConstant, &light.specular_constant)?;
-          xml.write_svg_attribute(AId::SpecularExponent, &light.specular_exponent)?;
-          xml.write_color(AId::LightingColor, light.lighting_color)?;
-          write_light_source(&light.light_source, xml)?;
-
-          xml.end_element()?;
+          write_specular_lighting(xml, light)?;
         }
       };
     }
@@ -572,6 +554,152 @@ fn write_filters(
     xml.end_element()?;
   }
 
+  Ok(())
+}
+
+fn write_drop_shadow(
+  xml: &mut XmlWriter,
+  shadow: &crate::tree::filter::DropShadow,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_filter_input(AId::In, &shadow.input)?;
+  xml.write_attribute_fmt(
+    {
+      let Ok(explicit_value) = AId::StdDeviation.to_str();
+      explicit_value
+    },
+    format_args!("{} {}", shadow.std_dev_x.get(), shadow.std_dev_y.get()),
+  )?;
+  xml.write_svg_attribute(AId::Dx, &shadow.offset.x)?;
+  xml.write_svg_attribute(AId::Dy, &shadow.offset.y)?;
+  xml.write_color(AId::FloodColor, shadow.color)?;
+  Ok(())
+}
+
+fn write_offset(
+  xml: &mut XmlWriter,
+  fe: &crate::tree::filter::Primitive,
+  offset: &crate::tree::filter::Offset,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_filter_input(AId::In, &offset.input)?;
+  xml.write_svg_attribute(AId::Dx, &offset.offset.x)?;
+  xml.write_svg_attribute(AId::Dy, &offset.offset.y)?;
+  xml.write_svg_attribute(AId::Result, &fe.result)?;
+  xml.end_element()?;
+  Ok(())
+}
+
+fn write_blend(
+  xml: &mut XmlWriter,
+  fe: &crate::tree::filter::Primitive,
+  blend: &crate::tree::filter::Blend,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_filter_input(AId::In, &blend.input1)?;
+  xml.write_filter_input(AId::In2, &blend.input2)?;
+  xml.write_svg_attribute(AId::Mode, &blend.mode.to_string())?;
+  xml.write_svg_attribute(AId::Result, &fe.result)?;
+  xml.end_element()?;
+  Ok(())
+}
+
+fn write_filters_on_convolve_matrix(
+  xml: &mut XmlWriter,
+  matrix: &crate::tree::filter::ConvolveMatrix,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_convolve_matrix(xml, matrix)?;
+  xml.write_svg_attribute(
+    AId::PreserveAlpha,
+    match PreserveAlphaAnswer::from(matrix.preserve_alpha) {
+      PreserveAlphaAnswer::Yes => "true",
+      PreserveAlphaAnswer::No => "false",
+    },
+  )?;
+
+  xml.end_element()?;
+  Ok(())
+}
+
+fn write_turbulence(
+  xml: &mut XmlWriter,
+  turbulence: &crate::tree::filter::Turbulence,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_svg_attribute(AId::NumOctaves, &turbulence.num_octaves)?;
+  xml.write_svg_attribute(AId::Seed, &turbulence.seed)?;
+  xml.write_svg_attribute(
+    AId::StitchTiles,
+    match StitchTilesAnswer::from(turbulence.stitch_tiles) {
+      StitchTilesAnswer::Yes => "stitch",
+      StitchTilesAnswer::No => "noStitch",
+    },
+  )?;
+  Ok(())
+}
+
+fn write_merge(
+  xml: &mut XmlWriter,
+  merge: &crate::tree::filter::Merge,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  for input in &merge.inputs {
+    xml.start_svg_element(EId::FeMergeNode)?;
+    xml.write_filter_input(AId::In, input)?;
+    xml.end_element()?;
+  }
+
+  xml.end_element()?;
+  Ok(())
+}
+
+fn write_component_transfer(
+  xml: &mut XmlWriter,
+  transfer: &crate::tree::filter::ComponentTransfer,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_filter_transfer_function(EId::FeFuncR, &transfer.func_r)?;
+  xml.write_filter_transfer_function(EId::FeFuncG, &transfer.func_g)?;
+  xml.write_filter_transfer_function(EId::FeFuncB, &transfer.func_b)?;
+  xml.write_filter_transfer_function(EId::FeFuncA, &transfer.func_a)?;
+
+  xml.end_element()?;
+  Ok(())
+}
+
+fn write_convolve_matrix(
+  xml: &mut XmlWriter,
+  matrix: &crate::tree::filter::ConvolveMatrix,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_svg_attribute(AId::TargetY, &matrix.matrix.target_y)?;
+  xml.write_svg_attribute(
+    AId::EdgeMode,
+    match matrix.edge_mode {
+      filter::EdgeMode::None => "none",
+      filter::EdgeMode::Duplicate => "duplicate",
+      filter::EdgeMode::Wrap => "wrap",
+    },
+  )?;
+  Ok(())
+}
+
+fn write_diffuse_lighting(
+  xml: &mut XmlWriter,
+  light: &crate::tree::filter::DiffuseLighting,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_svg_attribute(AId::SurfaceScale, &light.surface_scale)?;
+  xml.write_svg_attribute(AId::DiffuseConstant, &light.diffuse_constant)?;
+  xml.write_color(AId::LightingColor, light.lighting_color)?;
+  write_light_source(&light.light_source, xml)?;
+
+  xml.end_element()?;
+  Ok(())
+}
+
+fn write_specular_lighting(
+  xml: &mut XmlWriter,
+  light: &crate::tree::filter::SpecularLighting,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_svg_attribute(AId::SpecularConstant, &light.specular_constant)?;
+  xml.write_svg_attribute(AId::SpecularExponent, &light.specular_exponent)?;
+  xml.write_color(AId::LightingColor, light.lighting_color)?;
+  write_light_source(&light.light_source, xml)?;
+
+  xml.end_element()?;
   Ok(())
 }
 
@@ -650,10 +778,7 @@ fn write_text_path_start(
   xml: &mut XmlWriter,
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::TextPath)?;
-  let prefix = match opt.id_prefix.as_deref() {
-    Some(prefix) => prefix,
-    None => "",
-  };
+  let Ok(prefix) = write_prefix(opt);
   let Ok(id) = path.id();
   xml.write_attribute_fmt("xlink:href", format_args!("#{prefix}{id}"))?;
 
@@ -666,6 +791,13 @@ fn write_text_path_start(
       xml.write_svg_attribute(AId::StartOffset, &path.start_offset.0)
     }
   }
+}
+
+fn write_prefix(opt: &WriteOptions) -> core::result::Result<&str, Never> {
+  Ok(match opt.id_prefix.as_deref() {
+    Some(prefix) => prefix,
+    None => "",
+  })
 }
 
 fn write_channel(
@@ -715,20 +847,13 @@ fn write_defs(
     )?;
     xml.write_transform(AId::PatternTransform, pattern.transform, opt)?;
 
-    write_elements(&pattern.root, ElementDestination::Drawing, opt, xml)?;
+    write_elements(&pattern.root, ElementScope::Drawing, opt, xml)?;
 
     xml.end_element()?;
   }
 
   for path in text_paths {
-    write_path(
-      &path,
-      ElementDestination::Drawing,
-      Transform::default(),
-      None,
-      opt,
-      xml,
-    )?;
+    write_path(&path, ElementScope::Drawing, opt, xml)?;
   }
 
   write_filters(tree, opt, xml)?;
@@ -749,7 +874,7 @@ fn write_defs(
       None => {}
     }
 
-    write_elements(&clip.root, ElementDestination::ClipPath, opt, xml)?;
+    write_elements(&clip.root, ElementScope::ClipRoot, opt, xml)?;
 
     xml.end_element()?;
   }
@@ -783,7 +908,7 @@ fn write_defs(
       None => {}
     }
 
-    write_elements(&mask.root, ElementDestination::Drawing, opt, xml)?;
+    write_elements(&mask.root, ElementScope::Drawing, opt, xml)?;
 
     xml.end_element()?;
   }
@@ -884,12 +1009,18 @@ fn text_path_definition(text_path: &TextPath) -> Result<Option<Path>, console_co
 )]
 fn write_elements(
   parent: &Group,
-  destination: ElementDestination,
+  scope: ElementScope<'_>,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
-  for n in &parent.children {
-    write_element(n, destination, opt, xml)?;
+  for node in &parent.children {
+    match (scope, node) {
+      (ElementScope::ClipGroup(_), Node::Image(_) | Node::Text(_)) => {}
+      (ElementScope::Drawing | ElementScope::ClipRoot, _)
+      | (_, Node::Path(_) | Node::Group(_)) => {
+        write_element(node, scope, opt, xml)?;
+      }
+    }
   }
 
   Ok(())
@@ -904,132 +1035,149 @@ fn write_elements(
 )]
 fn write_element(
   node: &Node,
+  scope: ElementScope<'_>,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  let Ok(destination) = scope.destination();
+
+  match (node, opt.text_output) {
+    (Node::Path(path), _) => write_path(path, scope, opt, xml),
+    (Node::Image(image), _) => xml.write_image_element(image, opt),
+    (Node::Group(group), _) => write_group_element(group, destination, opt, xml),
+    (Node::Text(text), TextOutput::Text) => write_text_element(text, destination, opt, xml),
+    (Node::Text(text), TextOutput::Paths) => {
+      let Ok(flattened) = text.flattened();
+      write_group_element(flattened, destination, opt, xml)
+    }
+  }
+}
+
+fn write_text_element(
+  text: &Text,
   destination: ElementDestination,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
-  match node {
-    Node::Path(p) => {
-      write_path(p, destination, Transform::default(), None, opt, xml)?;
+  start_text(opt, xml, text)?;
+  write_writing_mode(xml, text)?;
+  write_text_rendering(xml, text)?;
+  write_text_attributes(destination, opt, xml, text)?;
+  let Ok(()) =
+    xml.set_preserve_whitespaces(console_core_extensible_markup_writer::Whitespace::Indent);
+  Ok(())
+}
+
+fn write_image_rendering(
+  mode: ImageRendering,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  let style = match mode {
+    ImageRendering::Smooth => "image-rendering:smooth",
+    ImageRendering::HighQuality => "image-rendering:high-quality",
+    ImageRendering::CrispEdges => "image-rendering:crisp-edges",
+    ImageRendering::Pixelated => "image-rendering:pixelated",
+    ImageRendering::OptimizeQuality | ImageRendering::OptimizeSpeed => {
+      return write_image_hint(mode, xml);
     }
-    Node::Image(img) => {
-      xml.start_svg_element(EId::Image)?;
-
-      match img.id.len() {
-        1.. => {
-          xml.write_id_attribute(&img.id, opt)?;
-        }
-        0 => {}
-      }
-
-      let Ok(size) = img.size();
-      let Ok(width) = size.width();
-      xml.write_svg_attribute(AId::Width, &width)?;
-      let Ok(img_size) = img.size();
-      let Ok(height) = img_size.height();
-      xml.write_svg_attribute(AId::Height, &height)?;
-
-      xml.write_visibility(img.visible)?;
-
-      match img.rendering_mode {
-        ImageRendering::OptimizeQuality => {}
-        ImageRendering::OptimizeSpeed => {
-          xml.write_svg_attribute(AId::ImageRendering, "optimizeSpeed")?;
-        }
-        ImageRendering::Smooth => {
-          xml.write_attribute(
-            {
-              let Ok(explicit_value) = AId::Style.to_str();
-              explicit_value
-            },
-            "image-rendering:smooth",
-          )?;
-        }
-        ImageRendering::HighQuality => {
-          xml.write_attribute(
-            {
-              let Ok(explicit_value) = AId::Style.to_str();
-              explicit_value
-            },
-            "image-rendering:high-quality",
-          )?;
-        }
-        ImageRendering::CrispEdges => {
-          xml.write_attribute(
-            {
-              let Ok(explicit_value) = AId::Style.to_str();
-              explicit_value
-            },
-            "image-rendering:crisp-edges",
-          )?;
-        }
-        ImageRendering::Pixelated => {
-          xml.write_attribute(
-            {
-              let Ok(explicit_value) = AId::Style.to_str();
-              explicit_value
-            },
-            "image-rendering:pixelated",
-          )?;
-        }
-      }
-
-      xml.write_image_data(&img.kind)?;
-
-      xml.end_element()?;
-    }
-    Node::Group(g) => {
-      write_group_element(g, destination, opt, xml)?;
-    }
-    Node::Text(text) => match opt.text_output {
-      TextOutput::Text => {
-        xml.start_svg_element(EId::Text)?;
-
-        match text.id.len() {
-          1.. => {
-            xml.write_id_attribute(&text.id, opt)?;
-          }
-          0 => {}
-        }
-
-        xml.write_attribute("xml:space", "preserve")?;
-
-        match text.writing_mode {
-          WritingMode::LeftToRight => {}
-          WritingMode::TopToBottom => xml.write_svg_attribute(AId::WritingMode, "tb")?,
-        }
-
-        match text.rendering_mode {
-          TextRendering::OptimizeSpeed => {
-            xml.write_svg_attribute(AId::TextRendering, "optimizeSpeed")?;
-          }
-          TextRendering::GeometricPrecision => {
-            xml.write_svg_attribute(AId::TextRendering, "geometricPrecision")?;
-          }
-          TextRendering::OptimizeLegibility => {}
-        }
-
-        write_text_positioning(text, xml)?;
-
-        xml.set_preserve_whitespaces(
-          console_core_extensible_markup_writer::Whitespace::Preserve,
-        )?;
-
-        for chunk in &text.chunks {
-          write_text_chunk(chunk, destination, opt, xml)?;
-        }
-
-        xml.end_element()?;
-        xml
-          .set_preserve_whitespaces(console_core_extensible_markup_writer::Whitespace::Indent)?;
-      }
-      TextOutput::Paths => {
-        let Ok(flattened) = text.flattened();
-        write_group_element(flattened, destination, opt, xml)?;
-      }
-    },
   };
+  let Ok(name) = AId::Style.to_str();
+  xml.write_attribute(name, style)
+}
 
+fn write_image_hint(
+  mode: ImageRendering,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match Equality::from(mode == ImageRendering::OptimizeSpeed) {
+    Equality::Equal => xml.write_svg_attribute(AId::ImageRendering, "optimizeSpeed"),
+    Equality::Unequal => Ok(()),
+  }
+}
+
+fn start_image(
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+  img: &Image,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.start_svg_element(EId::Image)?;
+
+  match img.id.len() {
+    1.. => {
+      xml.write_id_attribute(&img.id, opt)?;
+    }
+    0 => {}
+  }
+
+  let Ok(size) = img.size();
+  let Ok(width) = size.width();
+  let Ok(height) = size.height();
+  xml.write_svg_attribute(AId::Width, &width)?;
+  xml.write_svg_attribute(AId::Height, &height)
+}
+
+fn start_text(
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+  text: &Text,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.start_svg_element(EId::Text)?;
+
+  match text.id.len() {
+    1.. => {
+      xml.write_id_attribute(&text.id, opt)?;
+    }
+    0 => {}
+  }
+
+  xml.write_attribute("xml:space", "preserve")?;
+  Ok(())
+}
+
+fn write_writing_mode(
+  xml: &mut XmlWriter,
+  text: &Text,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match text.writing_mode {
+    WritingMode::LeftToRight => {}
+    WritingMode::TopToBottom => xml.write_svg_attribute(AId::WritingMode, "tb")?,
+  }
+
+  Ok(())
+}
+
+fn write_text_rendering(
+  xml: &mut XmlWriter,
+  text: &Text,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match text.rendering_mode {
+    TextRendering::OptimizeSpeed => {
+      xml.write_svg_attribute(AId::TextRendering, "optimizeSpeed")?;
+    }
+    TextRendering::GeometricPrecision => {
+      xml.write_svg_attribute(AId::TextRendering, "geometricPrecision")?;
+    }
+    TextRendering::OptimizeLegibility => {}
+  }
+
+  Ok(())
+}
+
+fn write_text_attributes(
+  destination: ElementDestination,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+  text: &Text,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_text_positioning(text, xml)?;
+
+  xml.set_preserve_whitespaces(console_core_extensible_markup_writer::Whitespace::Preserve)?;
+
+  for chunk in &text.chunks {
+    write_text_chunk(chunk, destination, opt, xml)?;
+  }
+
+  xml.end_element()?;
   Ok(())
 }
 
@@ -1069,53 +1217,61 @@ fn write_group_element(
   xml: &mut XmlWriter,
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
   match destination {
-    ElementDestination::ClipPath => {
-      for child in &g.children {
-        match child {
-          Node::Group(child_group) => {
-            write_group_element(child_group, destination, opt, xml)?;
-          }
-          Node::Path(child_path) => {
-            let clip_id = g.clip_path.as_ref().map(|cp| {
-              let Ok(id) = cp.id();
-
-              id.to_string()
-            });
-            write_path(
-              child_path,
-              destination,
-              g.transform,
-              clip_id.as_deref(),
-              opt,
-              xml,
-            )?;
-          }
-          Node::Image(_) | Node::Text(_) => {}
-        }
-      }
-
-      return Ok(());
+    ElementDestination::ClipPath => write_elements(g, ElementScope::ClipGroup(g), opt, xml),
+    ElementDestination::Drawing => {
+      start_group(g, opt, xml)?;
+      write_group_style(g, opt, xml)?;
+      write_elements(g, ElementScope::Drawing, opt, xml)?;
+      xml.end_element()
     }
-    ElementDestination::Drawing => {}
   }
+}
 
+fn start_group(
+  g: &Group,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::G)?;
 
-  match g.id.len() {
-    1.. => {
-      xml.write_id_attribute(&g.id, opt)?;
-    }
-    0 => {}
-  };
-
-  match g.clip_path {
-    Some(ref clip) => {
-      let Ok(id) = clip.id();
-      xml.write_func_iri(AId::ClipPath, id, opt)?;
-    }
-    None => {}
+  match g.id.as_str() {
+    "" => {}
+    id => xml.write_id_attribute(id, opt)?,
   }
 
+  write_group_clip(g, opt, xml)
+}
+
+fn write_group_clip(
+  g: &Group,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match &g.clip_path {
+    Some(clip) => {
+      let Ok(id) = clip.id();
+      xml.write_func_iri(AId::ClipPath, id, opt)
+    }
+    None => Ok(()),
+  }
+}
+
+fn write_group_style(
+  g: &Group,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_mask(g, opt, xml)?;
+  write_group_filters(g, opt, xml)?;
+  write_opacity(g, opt, xml)?;
+  write_blending(g, xml)
+}
+
+fn write_mask(
+  g: &Group,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match g.mask {
     Some(ref mask) => {
       let Ok(id) = mask.id();
@@ -1124,6 +1280,14 @@ fn write_group_element(
     None => {}
   }
 
+  Ok(())
+}
+
+fn write_group_filters(
+  g: &Group,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match g.filters.len() {
     1.. => {
       let prefix = match opt.id_prefix.as_deref() {
@@ -1144,15 +1308,24 @@ fn write_group_element(
     0 => {}
   }
 
-  match Equality::from(g.opacity == Opacity::ONE) {
-    Equality::Unequal => {
-      xml.write_svg_attribute(AId::Opacity, &g.opacity.get())?;
-    }
-    Equality::Equal => {}
-  }
+  Ok(())
+}
+
+fn write_opacity(
+  g: &Group,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_opacity_attribute(AId::Opacity, g.opacity, xml)?;
 
   xml.write_transform(AId::Transform, g.transform, opt)?;
+  Ok(())
+}
 
+fn write_blending(
+  g: &Group,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match (g.blend_mode, g.isolation) {
     (BlendMode::Normal, crate::IsolateAnswer::No) => {}
     (_, _) => {
@@ -1169,10 +1342,6 @@ fn write_group_element(
       )?;
     }
   }
-
-  write_elements(g, ElementDestination::Drawing, opt, xml)?;
-
-  xml.end_element()?;
 
   Ok(())
 }
@@ -1238,9 +1407,10 @@ trait XmlWriterExt {
     list: &[f32],
   ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
-  fn write_image_data(
+  fn write_image_element(
     &mut self,
-    kind: &ImageKind,
+    image: &Image,
+    opt: &WriteOptions,
   ) -> Result<(), console_core_extensible_markup_writer::Error>;
 
   fn write_filter_input(
@@ -1664,31 +1834,44 @@ impl XmlWriterExt for XmlWriter {
       reason = "Embedded SVG trees share the parser's bound on nested document depth"
     )
   )]
-  fn write_image_data(
+  fn write_image_element(
     &mut self,
-    kind: &ImageKind,
+    image: &Image,
+    opt: &WriteOptions,
   ) -> Result<(), console_core_extensible_markup_writer::Error> {
-    let svg_string;
-    let (mime, data) = match kind {
-      ImageKind::JPEG(data) => ("jpeg", data.as_slice()),
-      ImageKind::PNG(data) => ("png", data.as_slice()),
-      ImageKind::GIF(data) => ("gif", data.as_slice()),
-      ImageKind::WEBP(data) => ("webp", data.as_slice()),
-      ImageKind::SVG(tree) => {
-        let serialized = tree.to_string(&WriteOptions::default())?;
-        svg_string = serialized;
+    start_image(opt, self, image)?;
+    write_image_properties(image, self)?;
+    let Ok(source) = ImageSource::from_kind(&image.kind);
 
-        ("svg+xml", svg_string.as_bytes())
+    match source {
+      ImageSource::Raster(mime, bytes) => write_image_href(self, mime, bytes),
+      ImageSource::Vector(tree) => {
+        let svg = tree.to_string(&WriteOptions::default())?;
+        write_image_href(self, "svg+xml", svg.as_bytes())
       }
-    };
-
-    let Ok(encoded) = base64::display(data);
-
-    self.write_attribute_fmt(
-      "xlink:href",
-      format_args!("data:image/{mime};base64, {encoded}"),
-    )
+    }
   }
+}
+
+fn write_image_properties(
+  image: &Image,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_visibility(image.visible)?;
+  write_image_rendering(image.rendering_mode, xml)
+}
+
+fn write_image_href(
+  xml: &mut XmlWriter,
+  mime: &str,
+  data: &[u8],
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  let Ok(encoded) = base64::display(data);
+  xml.write_attribute_fmt(
+    "xlink:href",
+    format_args!("data:image/{mime};base64, {encoded}"),
+  )?;
+  xml.end_element()
 }
 
 fn node_xlink(node: &Node) -> Result<crate::HasXlinkAnswer, Never> {
@@ -1727,38 +1910,127 @@ fn write_base_grad(
   xml.write_units(AId::GradientUnits, g.units, Units::ObjectBoundingBox)?;
   xml.write_transform(AId::GradientTransform, g.transform, opt)?;
 
+  write_spread_method(g, xml)?;
+
+  for s in &g.stops {
+    write_base_grad_on_stops(xml, s)?;
+  }
+
+  Ok(())
+}
+
+fn write_base_grad_on_stops(
+  xml: &mut XmlWriter,
+  s: &crate::tree::Stop,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.start_svg_element(EId::Stop)?;
+  xml.write_svg_attribute(AId::Offset, &s.offset.get())?;
+  write_stops(xml, s)?;
+  Ok(())
+}
+
+fn write_spread_method(
+  g: &BaseGradient,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match g.spread_method {
     SpreadMethod::Pad => {}
     SpreadMethod::Reflect => xml.write_svg_attribute(AId::SpreadMethod, "reflect")?,
     SpreadMethod::Repeat => xml.write_svg_attribute(AId::SpreadMethod, "repeat")?,
   }
 
-  for s in &g.stops {
-    xml.start_svg_element(EId::Stop)?;
-    xml.write_svg_attribute(AId::Offset, &s.offset.get())?;
-    xml.write_color(AId::StopColor, s.color)?;
+  Ok(())
+}
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(s.opacity),
-      &::core::convert::identity(Opacity::ONE),
-    ) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-        xml.write_svg_attribute(AId::StopOpacity, &s.opacity.get())?;
-      }
-      ::core::cmp::Ordering::Equal => {}
+fn write_stops(
+  xml: &mut XmlWriter,
+  s: &crate::tree::Stop,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_color(AId::StopColor, s.color)?;
+
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(s.opacity),
+    &::core::convert::identity(Opacity::ONE),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      xml.write_svg_attribute(AId::StopOpacity, &s.opacity.get())?;
     }
-
-    xml.end_element()?;
+    ::core::cmp::Ordering::Equal => {}
   }
 
+  xml.end_element()?;
   Ok(())
 }
 
 fn write_path(
   path: &Path,
+  scope: ElementScope<'_>,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  let Ok(destination) = scope.destination();
+  let Ok((transform, clip_id)) = scope.path_geometry();
+  start_path(path, destination, opt, xml)?;
+  write_path_style(path, opt, xml)?;
+  write_rendering_mode(path, xml)?;
+  write_path_geometry(transform, clip_id, opt, xml)?;
+  write_path_data(path, opt, xml)
+}
+
+fn write_path_data(
+  path: &Path,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_attribute_raw("d", |buf| {
+    let Ok(segments) = path.data.segments();
+
+    for segment in segments {
+      let Ok(()) = write_segment(segment, buf, opt.coordinates_precision);
+    }
+
+    buf.pop();
+  })?;
+  xml.end_element()
+}
+
+fn write_segment(
+  segment: console_core_paths::PathSegment,
+  buf: &mut Vec<u8>,
+  precision: u8,
+) -> Result<(), Never> {
+  use console_core_paths::PathSegment;
+
+  match segment {
+    PathSegment::MoveTo(p) => write_points(b"M ", &[p], buf, precision),
+    PathSegment::LineTo(p) => write_points(b"L ", &[p], buf, precision),
+    PathSegment::QuadTo(a, p) => write_points(b"Q ", &[a, p], buf, precision),
+    PathSegment::CubicTo(a, b, p) => write_points(b"C ", &[a, b, p], buf, precision),
+    PathSegment::Close => write_points(b"Z ", &[], buf, precision),
+  }
+}
+
+fn write_points(
+  command: &[u8; 2],
+  points: &[console_core_paths::Point],
+  buf: &mut Vec<u8>,
+  precision: u8,
+) -> Result<(), Never> {
+  buf.extend_from_slice(command);
+
+  for point in points {
+    let Ok(()) = write_num(point.x, buf, precision);
+    buf.push(b' ');
+    let Ok(()) = write_num(point.y, buf, precision);
+    buf.push(b' ');
+  }
+
+  Ok(())
+}
+
+fn start_path(
+  path: &Path,
   destination: ElementDestination,
-  path_transform: Transform,
-  clip_path: Option<&str>,
   opt: &WriteOptions,
   xml: &mut XmlWriter,
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
@@ -1772,6 +2044,14 @@ fn write_path(
   }
 
   write_fill(&path.fill, destination, opt, xml)?;
+  Ok(())
+}
+
+fn write_path_style(
+  path: &Path,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   write_stroke(&path.stroke, opt, xml)?;
 
   xml.write_visibility(path.visible)?;
@@ -1783,14 +2063,28 @@ fn write_path(
     Equality::Unequal => {}
   }
 
+  Ok(())
+}
+
+fn write_rendering_mode(
+  path: &Path,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match path.rendering_mode {
     ShapeRendering::OptimizeSpeed => {
-      xml.write_svg_attribute(AId::ShapeRendering, "optimizeSpeed")?;
+      xml.write_svg_attribute(AId::ShapeRendering, "optimizeSpeed")
     }
-    ShapeRendering::CrispEdges => xml.write_svg_attribute(AId::ShapeRendering, "crispEdges")?,
-    ShapeRendering::GeometricPrecision => {}
+    ShapeRendering::CrispEdges => xml.write_svg_attribute(AId::ShapeRendering, "crispEdges"),
+    ShapeRendering::GeometricPrecision => Ok(()),
   }
+}
 
+fn write_path_geometry(
+  path_transform: Transform,
+  clip_path: Option<&str>,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   match clip_path {
     Some(id) => {
       xml.write_func_iri(AId::ClipPath, id, opt)?;
@@ -1799,65 +2093,6 @@ fn write_path(
   }
 
   xml.write_transform(AId::Transform, path_transform, opt)?;
-
-  xml.write_attribute_raw("d", |buf| {
-    use console_core_paths::PathSegment;
-
-    let Ok(segments) = path.data.segments();
-
-    for seg in segments {
-      match seg {
-        PathSegment::MoveTo(p) => {
-          buf.extend_from_slice(b"M ");
-          let Ok(()) = write_num(p.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-        }
-        PathSegment::LineTo(p) => {
-          buf.extend_from_slice(b"L ");
-          let Ok(()) = write_num(p.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-        }
-        PathSegment::QuadTo(p1, p) => {
-          buf.extend_from_slice(b"Q ");
-          let Ok(()) = write_num(p1.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p1.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-        }
-        PathSegment::CubicTo(p1, p2, p) => {
-          buf.extend_from_slice(b"C ");
-          let Ok(()) = write_num(p1.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p1.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p2.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p2.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p.x, buf, opt.coordinates_precision);
-          buf.push(b' ');
-          let Ok(()) = write_num(p.y, buf, opt.coordinates_precision);
-          buf.push(b' ');
-        }
-        PathSegment::Close => {
-          buf.extend_from_slice(b"Z ");
-        }
-      }
-    }
-
-    buf.pop();
-  })?;
-
-  xml.end_element()?;
-
   Ok(())
 }
 
@@ -1870,33 +2105,47 @@ fn write_fill(
   match fill {
     Some(fill_2) => {
       write_paint(AId::Fill, &fill_2.paint, opt, xml)?;
+      write_opacity_attribute(AId::FillOpacity, fill_2.opacity, xml)?;
 
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(fill_2.opacity),
-        &::core::convert::identity(Opacity::ONE),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          xml.write_svg_attribute(AId::FillOpacity, &fill_2.opacity.get())?;
-        }
-        ::core::cmp::Ordering::Equal => {}
-      }
-
-      match fill_2.rule {
-        FillRule::EvenOdd => {
-          let name = match destination {
-            ElementDestination::ClipPath => AId::ClipRule,
-            ElementDestination::Drawing => AId::FillRule,
-          };
-
-          xml.write_svg_attribute(name, "evenodd")?;
-        }
-        FillRule::NonZero => {}
-      }
+      write_rule(destination, xml, fill_2)?;
     }
     None => {
       xml.write_svg_attribute(AId::Fill, "none")?;
     }
   };
+
+  Ok(())
+}
+
+fn write_opacity_attribute(
+  name: AId,
+  opacity: Opacity,
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match Equality::from(opacity == Opacity::ONE) {
+    Equality::Unequal => xml.write_svg_attribute(name, &opacity.get())?,
+    Equality::Equal => {}
+  }
+
+  Ok(())
+}
+
+fn write_rule(
+  destination: ElementDestination,
+  xml: &mut XmlWriter,
+  fill_2: &Fill,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match fill_2.rule {
+    FillRule::EvenOdd => {
+      let name = match destination {
+        ElementDestination::ClipPath => AId::ClipRule,
+        ElementDestination::Drawing => AId::FillRule,
+      };
+
+      xml.write_svg_attribute(name, "evenodd")?;
+    }
+    FillRule::NonZero => {}
+  }
 
   Ok(())
 }
@@ -1909,47 +2158,11 @@ fn write_stroke(
   match stroke {
     Some(stroke_2) => {
       write_paint(AId::Stroke, &stroke_2.paint, opt, xml)?;
+      write_opacity_attribute(AId::StrokeOpacity, stroke_2.opacity, xml)?;
 
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(stroke_2.opacity),
-        &::core::convert::identity(Opacity::ONE),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          xml.write_svg_attribute(AId::StrokeOpacity, &stroke_2.opacity.get())?;
-        }
-        ::core::cmp::Ordering::Equal => {}
-      }
+      write_zero_proximity(xml, stroke_2)?;
 
-      match stroke_2.dashoffset.0.zero_proximity(4) {
-        crate::ZeroProximity::Nonzero => {
-          xml.write_svg_attribute(AId::StrokeDashoffset, &stroke_2.dashoffset.0)?;
-        }
-        crate::ZeroProximity::NearZero => {}
-      }
-
-      match DefaultValue::from(stroke_2.miterlimit == StrokeMiterlimit::default()) {
-        DefaultValue::Custom => {
-          let Ok(miterlimit) = stroke_2.miterlimit.get();
-          xml.write_svg_attribute(AId::StrokeMiterlimit, &miterlimit)?;
-        }
-        DefaultValue::Default => {}
-      }
-
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(::core::primitive::f32::to_bits(stroke_2.width.get())),
-        &::core::convert::identity(::core::primitive::f32::to_bits(1.0)),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          xml.write_svg_attribute(AId::StrokeWidth, &stroke_2.width.get())?;
-        }
-        ::core::cmp::Ordering::Equal => {}
-      }
-
-      match stroke_2.linecap {
-        LineCap::Butt => {}
-        LineCap::Round => xml.write_svg_attribute(AId::StrokeLinecap, "round")?,
-        LineCap::Square => xml.write_svg_attribute(AId::StrokeLinecap, "square")?,
-      }
+      write_stroke_limits(xml, stroke_2)?;
 
       match stroke_2.linejoin {
         LineJoin::Miter => {}
@@ -1958,17 +2171,88 @@ fn write_stroke(
         LineJoin::Bevel => xml.write_svg_attribute(AId::StrokeLinejoin, "bevel")?,
       }
 
-      match stroke_2.dasharray {
-        Some(ref array) => {
-          xml.write_numbers(AId::StrokeDasharray, array)?;
-        }
-        None => {}
-      }
+      write_dasharray(xml, stroke_2)?;
     }
     None => {
       xml.write_svg_attribute(AId::Stroke, "none")?;
     }
   };
+
+  Ok(())
+}
+
+fn write_stroke_limits(
+  xml: &mut XmlWriter,
+  stroke_2: &Stroke,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_miterlimit(xml, stroke_2)?;
+
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(::core::primitive::f32::to_bits(stroke_2.width.get())),
+    &::core::convert::identity(::core::primitive::f32::to_bits(1.0)),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      xml.write_svg_attribute(AId::StrokeWidth, &stroke_2.width.get())?;
+    }
+    ::core::cmp::Ordering::Equal => {}
+  }
+
+  write_linecap(xml, stroke_2)?;
+  Ok(())
+}
+
+fn write_zero_proximity(
+  xml: &mut XmlWriter,
+  stroke_2: &Stroke,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match stroke_2.dashoffset.0.zero_proximity(4) {
+    crate::ZeroProximity::Nonzero => {
+      xml.write_svg_attribute(AId::StrokeDashoffset, &stroke_2.dashoffset.0)?;
+    }
+    crate::ZeroProximity::NearZero => {}
+  }
+
+  Ok(())
+}
+
+fn write_miterlimit(
+  xml: &mut XmlWriter,
+  stroke_2: &Stroke,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match DefaultValue::from(stroke_2.miterlimit == StrokeMiterlimit::default()) {
+    DefaultValue::Custom => {
+      let Ok(miterlimit) = stroke_2.miterlimit.get();
+      xml.write_svg_attribute(AId::StrokeMiterlimit, &miterlimit)?;
+    }
+    DefaultValue::Default => {}
+  }
+
+  Ok(())
+}
+
+fn write_linecap(
+  xml: &mut XmlWriter,
+  stroke_2: &Stroke,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match stroke_2.linecap {
+    LineCap::Butt => {}
+    LineCap::Round => xml.write_svg_attribute(AId::StrokeLinecap, "round")?,
+    LineCap::Square => xml.write_svg_attribute(AId::StrokeLinecap, "square")?,
+  }
+
+  Ok(())
+}
+
+fn write_dasharray(
+  xml: &mut XmlWriter,
+  stroke_2: &Stroke,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match stroke_2.dasharray {
+    Some(ref array) => {
+      xml.write_numbers(AId::StrokeDasharray, array)?;
+    }
+    None => {}
+  }
 
   Ok(())
 }
@@ -2004,36 +2288,83 @@ fn write_light_source(
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
   match light {
     filter::LightSource::DistantLight(light_2) => {
-      xml.start_svg_element(EId::FeDistantLight)?;
-      xml.write_svg_attribute(AId::Azimuth, &light_2.azimuth)?;
-      xml.write_svg_attribute(AId::Elevation, &light_2.elevation)?;
+      write_distant_light(xml, light_2)?;
     }
     filter::LightSource::PointLight(light_3) => {
-      xml.start_svg_element(EId::FePointLight)?;
-      xml.write_svg_attribute(AId::X, &light_3.x)?;
-      xml.write_svg_attribute(AId::Y, &light_3.y)?;
-      xml.write_svg_attribute(AId::Z, &light_3.z)?;
+      write_point_light(xml, light_3)?;
     }
     filter::LightSource::SpotLight(light_4) => {
-      xml.start_svg_element(EId::FeSpotLight)?;
-      xml.write_svg_attribute(AId::X, &light_4.x)?;
-      xml.write_svg_attribute(AId::Y, &light_4.y)?;
-      xml.write_svg_attribute(AId::Z, &light_4.z)?;
-      xml.write_svg_attribute(AId::PointsAtX, &light_4.points_at_x)?;
-      xml.write_svg_attribute(AId::PointsAtY, &light_4.points_at_y)?;
-      xml.write_svg_attribute(AId::PointsAtZ, &light_4.points_at_z)?;
-      xml.write_svg_attribute(AId::SpecularExponent, &light_4.specular_exponent)?;
-
-      match light_4.limiting_cone_angle {
-        Some(n) => {
-          xml.write_svg_attribute(AId::LimitingConeAngle, &n)?;
-        }
-        None => {}
-      }
+      write_spot_light_target(xml, light_4)?;
     }
   }
 
+  write_light_source_for_end_element(xml)
+}
+
+fn write_spot_light_target(
+  xml: &mut XmlWriter,
+  light_4: &crate::tree::filter::SpotLight,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_spot_light(xml, light_4)?;
+  xml.write_svg_attribute(AId::PointsAtY, &light_4.points_at_y)?;
+  write_light_source_on_spot_light(xml, light_4)?;
+  Ok(())
+}
+
+fn write_light_source_for_end_element(
+  xml: &mut XmlWriter,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.end_element()?;
+
+  Ok(())
+}
+
+fn write_distant_light(
+  xml: &mut XmlWriter,
+  light_2: &crate::tree::filter::DistantLight,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.start_svg_element(EId::FeDistantLight)?;
+  xml.write_svg_attribute(AId::Azimuth, &light_2.azimuth)?;
+  xml.write_svg_attribute(AId::Elevation, &light_2.elevation)?;
+  Ok(())
+}
+
+fn write_point_light(
+  xml: &mut XmlWriter,
+  light_3: &crate::tree::filter::PointLight,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.start_svg_element(EId::FePointLight)?;
+  xml.write_svg_attribute(AId::X, &light_3.x)?;
+  xml.write_svg_attribute(AId::Y, &light_3.y)?;
+  xml.write_svg_attribute(AId::Z, &light_3.z)?;
+  Ok(())
+}
+
+fn write_spot_light(
+  xml: &mut XmlWriter,
+  light_4: &crate::tree::filter::SpotLight,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.start_svg_element(EId::FeSpotLight)?;
+  xml.write_svg_attribute(AId::X, &light_4.x)?;
+  xml.write_svg_attribute(AId::Y, &light_4.y)?;
+  xml.write_svg_attribute(AId::Z, &light_4.z)?;
+  xml.write_svg_attribute(AId::PointsAtX, &light_4.points_at_x)?;
+  Ok(())
+}
+
+fn write_light_source_on_spot_light(
+  xml: &mut XmlWriter,
+  light_4: &crate::tree::filter::SpotLight,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_svg_attribute(AId::PointsAtZ, &light_4.points_at_z)?;
+  xml.write_svg_attribute(AId::SpecularExponent, &light_4.specular_exponent)?;
+
+  match light_4.limiting_cone_angle {
+    Some(n) => {
+      xml.write_svg_attribute(AId::LimitingConeAngle, &n)?;
+    }
+    None => {}
+  }
 
   Ok(())
 }
@@ -2150,20 +2481,7 @@ fn write_span(
 ) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.start_svg_element(EId::Tspan)?;
 
-  write_font_families(xml, &span.font.families, opt.attribute_quote)?;
-
-  match span.font.style {
-    FontStyle::Normal => {}
-    FontStyle::Italic => xml.write_svg_attribute(AId::FontStyle, "italic")?,
-    FontStyle::Oblique => xml.write_svg_attribute(AId::FontStyle, "oblique")?,
-  }
-
-  match span.font.weight {
-    400 => {}
-    _ => {
-      xml.write_svg_attribute(AId::FontWeight, &span.font.weight)?;
-    }
-  }
+  write_font_and_style(opt, xml, span)?;
 
   let stretch = match span.font.stretch {
     FontStretch::Condensed => Some("condensed"),
@@ -2177,41 +2495,9 @@ fn write_span(
     FontStretch::Normal => None,
   };
 
-  match stretch {
-    Some(name) => xml.write_svg_attribute(AId::FontStretch, name)?,
-    None => {}
-  }
+  write_font_properties(xml, span, stretch)?;
 
-  xml.write_svg_attribute(AId::FontSize, &span.font_size)?;
-
-  xml.write_visibility(span.visibility)?;
-
-  match ::core::primitive::f32::classify(span.letter_spacing.0) {
-    ::core::num::FpCategory::Nan
-    | ::core::num::FpCategory::Infinite
-    | ::core::num::FpCategory::Subnormal
-    | ::core::num::FpCategory::Normal => {
-      xml.write_svg_attribute(AId::LetterSpacing, &span.letter_spacing.0)?;
-    }
-    ::core::num::FpCategory::Zero => {}
-  }
-
-  match ::core::primitive::f32::classify(span.word_spacing.0) {
-    ::core::num::FpCategory::Nan
-    | ::core::num::FpCategory::Infinite
-    | ::core::num::FpCategory::Subnormal
-    | ::core::num::FpCategory::Normal => {
-      xml.write_svg_attribute(AId::WordSpacing, &span.word_spacing.0)?;
-    }
-    ::core::num::FpCategory::Zero => {}
-  }
-
-  match span.text_length {
-    Some(text_length) => {
-      xml.write_svg_attribute(AId::TextLength, &text_length.0)?;
-    }
-    None => {}
-  }
+  write_text_length(xml, span)?;
 
   match Equality::from(span.length_adjust == LengthAdjust::SpacingAndGlyphs) {
     Equality::Equal => {
@@ -2256,10 +2542,7 @@ fn write_span(
     DominantBaseline::Auto => None,
   };
 
-  match dominant_baseline {
-    Some(name) => xml.write_svg_attribute(AId::DominantBaseline, name)?,
-    None => {}
-  }
+  write_dominant_baseline(xml, dominant_baseline)?;
 
   let alignment_baseline = match span.alignment_baseline {
     AlignmentBaseline::Baseline => Some("baseline"),
@@ -2276,13 +2559,7 @@ fn write_span(
     AlignmentBaseline::Auto => None,
   };
 
-  match alignment_baseline {
-    Some(name) => xml.write_svg_attribute(AId::AlignmentBaseline, name)?,
-    None => {}
-  }
-
-  write_fill(&span.fill, destination, opt, xml)?;
-  write_stroke(&span.stroke, opt, xml)?;
+  write_span_baseline_and_paint(destination, opt, xml, span, alignment_baseline)?;
 
   for baseline_shift in &span.baseline_shift {
     xml.start_svg_element(EId::Tspan)?;
@@ -2295,6 +2572,81 @@ fn write_span(
     }
   }
 
+  write_span_text(xml, chunk, span)
+}
+
+fn write_font_and_style(
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_font_families(xml, &span.font.families, opt.attribute_quote)?;
+
+  write_style(xml, span)?;
+
+  match span.font.weight {
+    400 => {}
+    _ => {
+      xml.write_svg_attribute(AId::FontWeight, &span.font.weight)?;
+    }
+  }
+
+  Ok(())
+}
+
+fn write_font_properties(
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+  stretch: Option<&str>,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  write_stretch(xml, stretch)?;
+
+  write_span_font_attributes(xml, span)?;
+
+  match ::core::primitive::f32::classify(span.word_spacing.0) {
+    ::core::num::FpCategory::Nan
+    | ::core::num::FpCategory::Infinite
+    | ::core::num::FpCategory::Subnormal
+    | ::core::num::FpCategory::Normal => {
+      xml.write_svg_attribute(AId::WordSpacing, &span.word_spacing.0)?;
+    }
+    ::core::num::FpCategory::Zero => {}
+  }
+
+  Ok(())
+}
+
+fn write_text_length(
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match span.text_length {
+    Some(text_length) => {
+      xml.write_svg_attribute(AId::TextLength, &text_length.0)?;
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn write_dominant_baseline(
+  xml: &mut XmlWriter,
+  dominant_baseline: Option<&str>,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match dominant_baseline {
+    Some(name) => xml.write_svg_attribute(AId::DominantBaseline, name)?,
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn write_span_text(
+  xml: &mut XmlWriter,
+  chunk: &TextChunk,
+  span: &TextSpan,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   let Ok(start) = console_core_number_conversion::index(span.byte_range.start);
   let Ok(end) = console_core_number_conversion::index(span.byte_range.end);
   let cur_text = match chunk.text.get(start..end) {
@@ -2306,6 +2658,77 @@ fn write_span(
     }
   };
 
+  write_cur_text(xml, span, cur_text)
+}
+
+fn write_style(
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match span.font.style {
+    FontStyle::Normal => {}
+    FontStyle::Italic => xml.write_svg_attribute(AId::FontStyle, "italic")?,
+    FontStyle::Oblique => xml.write_svg_attribute(AId::FontStyle, "oblique")?,
+  }
+
+  Ok(())
+}
+
+fn write_stretch(
+  xml: &mut XmlWriter,
+  stretch: Option<&str>,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match stretch {
+    Some(name) => xml.write_svg_attribute(AId::FontStretch, name)?,
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn write_span_font_attributes(
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  xml.write_svg_attribute(AId::FontSize, &span.font_size)?;
+
+  xml.write_visibility(span.visibility)?;
+
+  match ::core::primitive::f32::classify(span.letter_spacing.0) {
+    ::core::num::FpCategory::Nan
+    | ::core::num::FpCategory::Infinite
+    | ::core::num::FpCategory::Subnormal
+    | ::core::num::FpCategory::Normal => {
+      xml.write_svg_attribute(AId::LetterSpacing, &span.letter_spacing.0)?;
+    }
+    ::core::num::FpCategory::Zero => {}
+  }
+
+  Ok(())
+}
+
+fn write_span_baseline_and_paint(
+  destination: ElementDestination,
+  opt: &WriteOptions,
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+  alignment_baseline: Option<&str>,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
+  match alignment_baseline {
+    Some(name) => xml.write_svg_attribute(AId::AlignmentBaseline, name)?,
+    None => {}
+  }
+
+  write_fill(&span.fill, destination, opt, xml)?;
+  write_stroke(&span.stroke, opt, xml)?;
+  Ok(())
+}
+
+fn write_cur_text(
+  xml: &mut XmlWriter,
+  span: &TextSpan,
+  cur_text: &str,
+) -> Result<(), console_core_extensible_markup_writer::Error> {
   xml.write_text(&cur_text.replace('&', "&amp;"))?;
 
   for _ in &span.baseline_shift {

@@ -14,7 +14,6 @@
 //! and a caller that wants to tell a picture that would not come from a picture
 //! that came and would not decode can now ask.
 
-use std::fmt;
 use std::path::PathBuf;
 
 pub mod choose;
@@ -47,72 +46,38 @@ pub mod units {
 
 pub mod webp;
 
-#[derive(Debug)]
-pub enum Unpainted {
-  NoColor(String),
-  NoColors,
-  NotTheRamp,
-  NothingRendered,
-  Read(PathBuf, std::io::Error),
-  Holding(PathBuf, std::io::Error),
-  NoCurl(std::io::Error),
-  Unfetched(String, String),
-  Unplaced(PathBuf, std::io::Error),
-  ChunkTooBig(u64),
-  FrameBytes(u64),
-  FrameMemory(std::collections::TryReserveError),
-  NotASide(i32),
-  CutShort,
-  NoPicture,
-  NoFfmpeg(std::io::Error),
-  NoPipeOut,
-  NoPipeIn,
-  Stopped(std::io::Error),
-  Unfinished(std::io::Error),
-  Rejected(PathBuf, String),
-  RefusedAFrame(String),
-  DecodedToNothing(PathBuf),
-  Untaken(std::io::Error),
-}
-
-impl fmt::Display for Unpainted {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unpainted::NoColor(name) => write!(to, "the palette names no {name}"),
-      Unpainted::NoColors => write!(to, "theme/report.md holds no colors; run `just theme`"),
-      Unpainted::NotTheRamp => write!(to, "the ramp is not the colors it is made of"),
-      Unpainted::NothingRendered => write!(to, "nothing was rendered"),
-      Unpainted::Read(at, inner) => write!(to, "{} could not be read: {inner}", at.display()),
-      Unpainted::Holding(at, inner) => write!(to, "{} could not be made: {inner}", at.display()),
-      Unpainted::NoCurl(inner) => write!(to, "curl would not run: {inner}"),
-      Unpainted::Unfetched(from, said) => write!(to, "{from} would not come: {said}"),
-      Unpainted::Unplaced(at, inner) => {
-        write!(to, "{} could not be put in place: {inner}", at.display())
-      }
-      Unpainted::ChunkTooBig(bytes) => {
-        write!(to, "a chunk of {bytes} bytes is too big for a WebP")
-      }
-      Unpainted::FrameBytes(bytes) => write!(to, "a renderer frame cannot hold {bytes} bytes"),
-      Unpainted::FrameMemory(inner) => {
-        write!(to, "the renderer cannot reserve a frame buffer: {inner}")
-      }
-      Unpainted::NotASide(pixels) => write!(to, "{pixels} is not a size a WebP can hold"),
-      Unpainted::CutShort => write!(to, "that WebP is cut short"),
-      Unpainted::NoPicture => write!(to, "that WebP holds no picture"),
-      Unpainted::NoFfmpeg(inner) => write!(to, "ffmpeg would not run: {inner}"),
-      Unpainted::NoPipeOut => write!(to, "ffmpeg gave no pipe"),
-      Unpainted::NoPipeIn => write!(to, "ffmpeg took no pipe"),
-      Unpainted::Stopped(inner) => write!(to, "ffmpeg stopped talking: {inner}"),
-      Unpainted::Unfinished(inner) => write!(to, "ffmpeg would not finish: {inner}"),
-      Unpainted::Rejected(source, said) => {
-        write!(to, "ffmpeg refused {}: {said}", source.display())
-      }
-      Unpainted::RefusedAFrame(said) => write!(to, "ffmpeg refused a frame: {said}"),
-      Unpainted::DecodedToNothing(source) => {
-        write!(to, "{} decoded to nothing", source.display())
-      }
-      Unpainted::Untaken(inner) => write!(to, "ffmpeg would not take the picture: {inner}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unpainted {
+    NoColor(name: String) => "the palette names no {name}",
+    NoColors => "theme/report.md holds no colors; run `just theme`",
+    NotTheRamp => "the ramp is not the colors it is made of",
+    NothingRendered => "nothing was rendered",
+    Read(at: PathBuf, inner: std::io::Error) =>
+      ("{} could not be read: {inner}", at.display()),
+    Holding(at: PathBuf, inner: std::io::Error) =>
+      ("{} could not be made: {inner}", at.display()),
+    NoCurl(inner: std::io::Error) => "curl would not run: {inner}",
+    Unfetched(from: String, said: String) => "{from} would not come: {said}",
+    Unplaced(at: PathBuf, inner: std::io::Error) =>
+      ("{} could not be put in place: {inner}", at.display()),
+    ChunkTooBig(bytes: u64) => "a chunk of {bytes} bytes is too big for a WebP",
+    FrameBytes(bytes: u64) => "a renderer frame cannot hold {bytes} bytes",
+    FrameMemory(inner: std::collections::TryReserveError) =>
+      "the renderer cannot reserve a frame buffer: {inner}",
+    NotASide(pixels: i32) => "{pixels} is not a size a WebP can hold",
+    CutShort => "that WebP is cut short",
+    NoPicture => "that WebP holds no picture",
+    NoFfmpeg(inner: std::io::Error) => "ffmpeg would not run: {inner}",
+    NoPipeOut => "ffmpeg gave no pipe",
+    NoPipeIn => "ffmpeg took no pipe",
+    Stopped(inner: std::io::Error) => "ffmpeg stopped talking: {inner}",
+    Unfinished(inner: std::io::Error) => "ffmpeg would not finish: {inner}",
+    Rejected(source: PathBuf, said: String) =>
+      ("ffmpeg refused {}: {said}", source.display()),
+    RefusedAFrame(said: String) => "ffmpeg refused a frame: {said}",
+    DecodedToNothing(source: PathBuf) => ("{} decoded to nothing", source.display()),
+    Untaken(inner: std::io::Error) => "ffmpeg would not take the picture: {inner}",
   }
 }
 

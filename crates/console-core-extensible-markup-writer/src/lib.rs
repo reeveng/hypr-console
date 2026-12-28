@@ -53,28 +53,15 @@ pub enum Whitespace {
   Preserve,
 }
 
-#[derive(Debug)]
-pub enum Error {
-  DeclarationAlreadyWritten,
-  AttributeOutsideElement,
-  TextOutsideElement,
-  InvalidElementName,
-  Formatting(fmt::Error),
-  InvalidText(FromUtf8Error),
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::DeclarationAlreadyWritten => write!(to, "declaration was already written"),
-      Self::AttributeOutsideElement => write!(to, "attribute must follow start_element"),
-      Self::TextOutsideElement => write!(to, "text must follow start_element"),
-      Self::InvalidElementName => {
-        write!(to, "an element name was removed from the output buffer")
-      }
-      Self::Formatting(fault) => write!(to, "XML value could not be formatted: {fault}"),
-      Self::InvalidText(fault) => write!(to, "XML output is not UTF-8: {fault}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    DeclarationAlreadyWritten => "declaration was already written",
+    AttributeOutsideElement => "attribute must follow start_element",
+    TextOutsideElement => "text must follow start_element",
+    InvalidElementName => "an element name was removed from the output buffer",
+    Formatting(fault: fmt::Error) => "XML value could not be formatted: {fault}",
+    InvalidText(fault: FromUtf8Error) => "XML output is not UTF-8: {fault}",
   }
 }
 
@@ -434,15 +421,21 @@ impl XmlWriter {
     }
 
     for _level in 0..depth {
-      match indent {
-        Indent::None => {}
-        Indent::Spaces(spaces) => {
-          for _space in 0..spaces {
-            self.buf.push(b' ');
-          }
+      let Ok(()) = self.write_level(indent);
+    }
+
+    Ok(())
+  }
+
+  fn write_level(&mut self, indent: Indent) -> Result<(), Never> {
+    match indent {
+      Indent::None => {}
+      Indent::Spaces(spaces) => {
+        for _space in 0..spaces {
+          self.buf.push(b' ');
         }
-        Indent::Tabs => self.buf.push(b'\t'),
       }
+      Indent::Tabs => self.buf.push(b'\t'),
     }
 
     Ok(())

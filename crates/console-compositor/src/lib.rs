@@ -118,7 +118,7 @@ pub type BatchError = batch::Error;
 pub use lua::{
   BindingFlag, Coordinates, FullscreenMode, LaunchRules, MonitorRule, WindowChange, quote,
 };
-pub use operation::{WindowToggle, Binding, BindingAction, Operation, Script, launch, unbind};
+pub use operation::{Binding, BindingAction, Operation, Script, WindowToggle, launch, unbind};
 pub use socket::LocalCompositor;
 
 #[cfg(kani)]
@@ -690,49 +690,59 @@ fn parsed_window(window: &serde_json::Value, address: String) -> Result<Window, 
 }
 
 fn parsed_workspace_id(workspace: Option<&serde_json::Value>) -> Result<i64, Never> {
-  Ok(match workspace
-    .and_then(|one| one.get("id"))
-    .and_then(serde_json::Value::as_i64)
-  {
-    Some(id) => id,
-    None => NO_WORKSPACE,
-  })
+  Ok(
+    match workspace
+      .and_then(|one| one.get("id"))
+      .and_then(serde_json::Value::as_i64)
+    {
+      Some(id) => id,
+      None => NO_WORKSPACE,
+    },
+  )
 }
 
 fn parsed_workspace_name(
   workspace: Option<&serde_json::Value>,
   workspace_id: i64,
 ) -> Result<String, Never> {
-  Ok(match workspace
-    .and_then(|one| one.get("name"))
-    .and_then(serde_json::Value::as_str)
-  {
-    Some(named) => named.to_string(),
-    None => workspace_id.to_string(),
-  })
+  Ok(
+    match workspace
+      .and_then(|one| one.get("name"))
+      .and_then(serde_json::Value::as_str)
+    {
+      Some(named) => named.to_string(),
+      None => workspace_id.to_string(),
+    },
+  )
 }
 
 fn parsed_floating(window: &serde_json::Value) -> Result<Floating, Never> {
-  Ok(match window.get("floating").and_then(serde_json::Value::as_bool) {
-    Some(true) => Floating::Yes,
-    Some(false) | None => Floating::No,
-  })
+  Ok(
+    match window.get("floating").and_then(serde_json::Value::as_bool) {
+      Some(true) => Floating::Yes,
+      Some(false) | None => Floating::No,
+    },
+  )
 }
 
 fn parsed_pinned(window: &serde_json::Value) -> Result<Pinned, Never> {
-  Ok(match window.get("pinned").and_then(serde_json::Value::as_bool) {
-    Some(true) => Pinned::Yes,
-    Some(false) | None => Pinned::No,
-  })
+  Ok(
+    match window.get("pinned").and_then(serde_json::Value::as_bool) {
+      Some(true) => Pinned::Yes,
+      Some(false) | None => Pinned::No,
+    },
+  )
 }
 
 fn parsed_filling(window: &serde_json::Value) -> Result<Filling, Never> {
-  Ok(match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
-    Some(MAXIMIZED) => Filling::Maximized,
-    Some(SCREEN) => Filling::Screen,
-    Some(_nothing_hyprland_names_for) => Filling::None,
-    None => Filling::None,
-  })
+  Ok(
+    match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
+      Some(MAXIMIZED) => Filling::Maximized,
+      Some(SCREEN) => Filling::Screen,
+      Some(_nothing_hyprland_names_for) => Filling::None,
+      None => Filling::None,
+    },
+  )
 }
 
 fn parsed_place(window: &serde_json::Value) -> Result<((i64, i64), (i64, i64)), Never> {
@@ -752,10 +762,12 @@ fn origin_or(pair: Option<(i64, i64)>) -> Result<(i64, i64), Never> {
 }
 
 fn parsed_pid(window: &serde_json::Value) -> Result<i64, Never> {
-  Ok(match window.get("pid").and_then(serde_json::Value::as_i64) {
-    Some(pid) => pid,
-    None => NO_PROCESS,
-  })
+  Ok(
+    match window.get("pid").and_then(serde_json::Value::as_i64) {
+      Some(pid) => pid,
+      None => NO_PROCESS,
+    },
+  )
 }
 
 fn string_or_empty(window: &serde_json::Value, name: &str) -> Result<String, Never> {
@@ -841,15 +853,17 @@ fn parsed_keyboard(one: &serde_json::Value) -> Result<Keyboard, HyprctlError> {
 }
 
 fn parsed_layouts(one: &serde_json::Value) -> Result<Vec<String>, Never> {
-  Ok(match one.get("layout").and_then(serde_json::Value::as_str) {
-    Some(value_2) => value_2
-      .split(',')
-      .map(str::trim)
-      .reject(|value_3| value_3.is_empty())
-      .map(str::to_string)
-      .collect(),
-    None => Vec::new(),
-  })
+  Ok(
+    match one.get("layout").and_then(serde_json::Value::as_str) {
+      Some(value_2) => value_2
+        .split(',')
+        .map(str::trim)
+        .reject(|value_3| value_3.is_empty())
+        .map(str::to_string)
+        .collect(),
+      None => Vec::new(),
+    },
+  )
 }
 
 fn parsed_leading(one: &serde_json::Value) -> Result<Leading, Never> {
@@ -899,33 +913,39 @@ fn parsed_bind_name(one: &serde_json::Value) -> Result<String, HyprctlError> {
 }
 
 fn coded_bind_name(one: &serde_json::Value) -> Result<String, Never> {
-  Ok(match one.get("keycode").and_then(serde_json::Value::as_u64) {
-    Some(code) => format!("code:{code}"),
-    None => String::new(),
-  })
+  Ok(
+    match one.get("keycode").and_then(serde_json::Value::as_u64) {
+      Some(code) => format!("code:{code}"),
+      None => String::new(),
+    },
+  )
 }
 
 fn parsed_bind_about(one: &serde_json::Value) -> Result<String, HyprctlError> {
-  Ok(match one.get("description").and_then(serde_json::Value::as_str) {
-    Some("") => {
-      let Ok(about) = dispatcher_about(one);
+  Ok(
+    match one.get("description").and_then(serde_json::Value::as_str) {
+      Some("") => {
+        let Ok(about) = dispatcher_about(one);
 
-      about
-    }
-    Some(about) => about.to_string(),
-    None => return Err(HyprctlError::MissingField(Query::Binds, "description")),
-  })
+        about
+      }
+      Some(about) => about.to_string(),
+      None => return Err(HyprctlError::MissingField(Query::Binds, "description")),
+    },
+  )
 }
 
 fn dispatcher_about(one: &serde_json::Value) -> Result<String, Never> {
-  Ok(match one.get("dispatcher").and_then(serde_json::Value::as_str) {
-    Some(dispatcher) => {
-      let Ok(about) = dispatcher_argument(one, dispatcher);
+  Ok(
+    match one.get("dispatcher").and_then(serde_json::Value::as_str) {
+      Some(dispatcher) => {
+        let Ok(about) = dispatcher_argument(one, dispatcher);
 
-      about
-    }
-    None => String::new(),
-  })
+        about
+      }
+      None => String::new(),
+    },
+  )
 }
 
 fn dispatcher_argument(one: &serde_json::Value, dispatcher: &str) -> Result<String, Never> {
@@ -1033,7 +1053,9 @@ fn result_of(output: &std::process::Output) -> Result<DispatchResult, Never> {
 fn parse_dispatch_result(printed: &str) -> Result<DispatchResult, Never> {
   let read = printed.to_lowercase();
 
-  let failure = (read.contains(COMPLAINED) || read.contains(BY_THE_PARSER))
+  let failure = [COMPLAINED, BY_THE_PARSER]
+    .into_iter()
+    .any(|needle| read.contains(needle))
     .then(|| DispatchResult::Failure(printed.trim().to_string()));
 
   Ok(match failure {
@@ -1193,11 +1215,13 @@ pub fn exit<CompositorConnection: socket::Connection>()
     let Ok(native) = connection.native_control();
 
     match native {
-      Some(at) => match crate::native::LocalDatagrams::run(native::stop_when_unlocked(&at)) {
-        Ok(native::Protection::Unlocked) => Ok(DispatchResult::Success),
-        Ok(native::Protection::Securing | native::Protection::Locked) => Ok(
-          DispatchResult::Failure("unlock before logging out".to_owned()),
-        ),
+      Some(at) => match connection.stop_when_unlocked(&at) {
+        Ok(native::GuardedStop::Accepted) => Ok(DispatchResult::Success),
+        Ok(
+          native::GuardedStop::RefusedWhileSecuring | native::GuardedStop::RefusedWhileLocked,
+        ) => Ok(DispatchResult::Failure(
+          "unlock before logging out".to_owned(),
+        )),
         Err(fault) => Ok(DispatchResult::Failure(fault.to_string())),
       },
       None => request(Request::Dispatch, lua::EXIT).run(connection),
@@ -1869,28 +1893,34 @@ fn said_workspace_name(workspace: Option<&serde_json::Value>) -> Result<String, 
 }
 
 fn said_floating(window: &serde_json::Value) -> Result<Floating, Never> {
-  Ok(match window.get("floating").and_then(serde_json::Value::as_bool) {
-    Some(true) => Floating::Yes,
-    Some(false) | None => Floating::No,
-  })
+  Ok(
+    match window.get("floating").and_then(serde_json::Value::as_bool) {
+      Some(true) => Floating::Yes,
+      Some(false) | None => Floating::No,
+    },
+  )
 }
 
 fn said_pinned(window: &serde_json::Value) -> Result<Pinned, Never> {
-  Ok(match window.get("pinned").and_then(serde_json::Value::as_bool) {
-    Some(true) => Pinned::Yes,
-    Some(false) | None => Pinned::No,
-  })
+  Ok(
+    match window.get("pinned").and_then(serde_json::Value::as_bool) {
+      Some(true) => Pinned::Yes,
+      Some(false) | None => Pinned::No,
+    },
+  )
 }
 
 fn said_filling(window: &serde_json::Value) -> Result<Filling, Never> {
-  Ok(match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
-    Some(value) => {
-      let Ok(filling) = filling_of(value);
+  Ok(
+    match window.get("fullscreen").and_then(serde_json::Value::as_i64) {
+      Some(value) => {
+        let Ok(filling) = filling_of(value);
 
-      filling
-    }
-    None => Filling::None,
-  })
+        filling
+      }
+      None => Filling::None,
+    },
+  )
 }
 
 fn filling_of(value: i64) -> Result<Filling, Never> {
@@ -1954,7 +1984,6 @@ fn unicode_signature(signature: std::ffi::OsString) -> Result<Option<String>, Ne
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use std::error::Error;
 
@@ -2287,10 +2316,7 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let layers = layers_of(ON_THE_SCREEN)?;
 
-    let hidden: Vec<String> = layers
-      .into_iter()
-      .flat_map(|layer| layer.address)
-      .collect();
+    let hidden: Vec<String> = layers.into_iter().flat_map(|layer| layer.address).collect();
 
     assert_eq!(hidden, ["0x1", "0x2", "0x3"]);
 
@@ -2538,7 +2564,7 @@ mod tests {
     listener: &std::os::unix::net::UnixListener,
     answer: &[u8],
   ) -> std::io::Result<String> {
-    use console_operating_system_descriptors::{WatchSource, Conditions};
+    use console_operating_system_descriptors::{Conditions, WatchSource};
     use std::io::Write;
 
     let mut sockets = [WatchSource::from((listener, Conditions::READABLE))];

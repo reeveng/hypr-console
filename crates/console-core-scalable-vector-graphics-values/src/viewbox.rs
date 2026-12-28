@@ -77,80 +77,81 @@ impl core::str::FromStr for ViewBox {
   type Err = ViewBoxError;
 
   fn from_str(text: &str) -> Result<Self, ViewBoxError> {
-    let mut s = Stream::from(text);
-
-    let x = s
-      .parse_list_number()
-      .map_err(|_| ViewBoxError::InvalidNumber)?;
-    let y = s
-      .parse_list_number()
-      .map_err(|_| ViewBoxError::InvalidNumber)?;
-    let w = s
-      .parse_list_number()
-      .map_err(|_| ViewBoxError::InvalidNumber)?;
-    let h = s
-      .parse_list_number()
-      .map_err(|_| ViewBoxError::InvalidNumber)?;
-
-    (!(w <= 0.0 || h <= 0.0))
-      .then_some(())
-      .ok_or(ViewBoxError::InvalidSize)?;
-
-    let Ok(view_box) = Self::new(x, y, w, h);
-
-    Ok(view_box)
+    let mut stream = Stream::from(text);
+    let region = stream
+      .parse_region()
+      .map_err(|_syntax| ViewBoxError::InvalidNumber)?;
+    region.positive_size()
   }
 }
 
-#[rustfmt::skip]
+impl Stream<'_> {
+  pub(crate) fn parse_region(&mut self) -> Result<ViewBox, crate::Error> {
+    let [x, y, w, h] = self.parse_numbers()?;
+    Ok(ViewBox { x, y, w, h })
+  }
+}
+
+impl ViewBox {
+  pub(crate) fn positive_size(self) -> Result<Self, ViewBoxError> {
+    [self.w, self.h]
+      .into_iter()
+      .all(|value| value > 0.0)
+      .then_some(self)
+      .ok_or(ViewBoxError::InvalidSize)
+  }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloc::string::ToString;
-    use core::str::FromStr;
+  use super::*;
+  use alloc::string::ToString;
+  use core::str::FromStr;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() -> Result<(), ViewBoxError> {
-                let parsed = ViewBox::from_str($text)?;
-                assert_eq!(parsed, $result);
+  parse_case!(
+    parse_1,
+    ViewBox::from_str("-20 30 100 500").map_err(|fault| fault.to_string()),
+    Ok(ViewBox {
+      x: -20.0,
+      y: 30.0,
+      w: 100.0,
+      h: 500.0
+    })
+  );
 
-                Ok(())
-            }
-        )
-    }
-
-    test!(parse_1, "-20 30 100 500", ViewBox { x: -20.0, y: 30.0, w: 100.0, h: 500.0 });
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_err {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(ViewBox::from_str($text).map_err(|fault| fault.to_string()), Err($result.to_string()));
-            }
-        )
-    }
-
-    test_err!(parse_err_1, "qwe", "viewBox contains an invalid number");
-    test_err!(parse_err_2, "10 20 30 0", "viewBox has a negative or zero size");
-    test_err!(parse_err_3, "10 20 0 40", "viewBox has a negative or zero size");
-    test_err!(parse_err_4, "10 20 0 0", "viewBox has a negative or zero size");
-    test_err!(parse_err_5, "10 20 -30 0", "viewBox has a negative or zero size");
-    test_err!(parse_err_6, "10 20 30 -40", "viewBox has a negative or zero size");
-    test_err!(parse_err_7, "10 20 -30 -40", "viewBox has a negative or zero size");
+  parse_case!(
+    parse_err_1,
+    ViewBox::from_str("qwe").map_err(|fault| fault.to_string()),
+    Err("viewBox contains an invalid number".to_string())
+  );
+  parse_case!(
+    parse_err_2,
+    ViewBox::from_str("10 20 30 0").map_err(|fault| fault.to_string()),
+    Err("viewBox has a negative or zero size".to_string())
+  );
+  parse_case!(
+    parse_err_3,
+    ViewBox::from_str("10 20 0 40").map_err(|fault| fault.to_string()),
+    Err("viewBox has a negative or zero size".to_string())
+  );
+  parse_case!(
+    parse_err_4,
+    ViewBox::from_str("10 20 0 0").map_err(|fault| fault.to_string()),
+    Err("viewBox has a negative or zero size".to_string())
+  );
+  parse_case!(
+    parse_err_5,
+    ViewBox::from_str("10 20 -30 0").map_err(|fault| fault.to_string()),
+    Err("viewBox has a negative or zero size".to_string())
+  );
+  parse_case!(
+    parse_err_6,
+    ViewBox::from_str("10 20 30 -40").map_err(|fault| fault.to_string()),
+    Err("viewBox has a negative or zero size".to_string())
+  );
+  parse_case!(
+    parse_err_7,
+    ViewBox::from_str("10 20 -30 -40").map_err(|fault| fault.to_string()),
+    Err("viewBox has a negative or zero size".to_string())
+  );
 }

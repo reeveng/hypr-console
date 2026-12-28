@@ -146,7 +146,7 @@ impl<T: ?Sized> AsRef<T> for CArc<T> {
     let Ok(base) = fixed_index(std::ptr::from_ref(allocation).cast::<()>().addr());
     let Ok(address) = fixed_index(self.stable_ref.0.as_ptr().cast::<()>().addr());
     let Ok(length) = fixed_index(size_of_val(allocation));
-    assert!(address >= base && address <= base.within_limits_add(length));
+    assert!((base..=base.within_limits_add(length)).contains(&address));
 
     // SAFETY: Pin preserves the backing allocation and slice_in_place only stores a checked subslice.
     unsafe { self.stable_ref.0.as_ref() }
@@ -452,35 +452,38 @@ impl<T: ?Sized> CArc<T> {
 }
 
 impl<T> CArc<[T]> {
-  pub fn slice_in_place(&mut self, range: Range<u64>) -> Rav1dResult {
-    #[cfg(not(feature = "c-ffi"))]
-    {
-      let backing = match &self.view {
-        Some(view) => view.clone(),
-        None => {
-          let Ok(length) = fixed_index(self.owner.len());
-          0..length
-        }
-      };
-      let start = backing.start.checked_add(range.start).ok_or(EINVAL)?;
-      let end = backing.start.checked_add(range.end).ok_or(EINVAL)?;
+  #[cfg(not(feature = "c-ffi"))]
+  fn backing_range(&self) -> Result<Range<u64>, console_core_never::Never> {
+    Ok(match &self.view {
+      Some(view) => view.clone(),
+      None => {
+        let Ok(length) = fixed_index(self.owner.len());
+        0..length
+      }
+    })
+  }
 
-      match (start.cmp(&end), end.cmp(&backing.end)) {
-        (core::cmp::Ordering::Greater, _) | (_, core::cmp::Ordering::Greater) => {
-          return Err(EINVAL);
-        }
-        _ => self.view = Some(start..end),
+  #[cfg(not(feature = "c-ffi"))]
+  pub fn slice_in_place(&mut self, range: Range<u64>) -> Rav1dResult {
+    let Ok(backing) = self.backing_range();
+    let start = backing.start.checked_add(range.start).ok_or(EINVAL)?;
+    let end = backing.start.checked_add(range.end).ok_or(EINVAL)?;
+
+    match (start.cmp(&end), end.cmp(&backing.end)) {
+      (core::cmp::Ordering::Greater, _) | (_, core::cmp::Ordering::Greater) => Err(EINVAL),
+      _ => {
+        self.view = Some(start..end);
+        Ok(())
       }
     }
+  }
 
-    #[cfg(feature = "c-ffi")]
-    {
-      let start = checked_index(range.start).map_err(|_unrepresentable_start| EINVAL)?;
-      let end = checked_index(range.end).map_err(|_unrepresentable_end| EINVAL)?;
-      let sub = self.as_ref().get(start..end).ok_or(EINVAL)?;
-      self.stable_ref = StableRef(NonNull::from(sub));
-    }
-
+  #[cfg(feature = "c-ffi")]
+  pub fn slice_in_place(&mut self, range: Range<u64>) -> Rav1dResult {
+    let start = checked_index(range.start).map_err(|_unrepresentable_start| EINVAL)?;
+    let end = checked_index(range.end).map_err(|_unrepresentable_end| EINVAL)?;
+    let sub = self.as_ref().get(start..end).ok_or(EINVAL)?;
+    self.stable_ref = StableRef(NonNull::from(sub));
     Ok(())
   }
 

@@ -1,7 +1,5 @@
 //! Slice data decoding: macroblock parsing (CAVLC), motion vector derivation, and reconstruction.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::DecodeQuality;
 use crate::cavlc;
 use crate::deblock;
@@ -16,8 +14,10 @@ use crate::picture::*;
 use crate::slice::{PredWeightTable, SliceHeader, SliceType, WeightEntry};
 use crate::tables::*;
 use crate::transform::{self, LevelScale};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};
 use console_core_pixel_buffers::RowLayoutError;
@@ -376,9 +376,19 @@ impl<'a> Weights<'a> {
     refs: &[Vec<RefPic>; 2],
     poc: i32,
   ) -> core::result::Result<Self, Never> {
-    let explicit = (matches!(pps.weighted_pred, PredictionWeighting::Weighted)
-      && matches!(header.slice_type, SliceType::P | SliceType::Sp))
-      || (pps.weighted_bipred_idc == 1 && header.slice_type == SliceType::B);
+    let explicit = matches!(
+      (
+        header.slice_type,
+        pps.weighted_pred,
+        pps.weighted_bipred_idc
+      ),
+      (
+        SliceType::P | SliceType::Sp,
+        PredictionWeighting::Weighted,
+        _
+      ) | (SliceType::B, _, 1)
+    );
+
     let [first, second] = refs;
     Ok(
       match (
@@ -630,8 +640,18 @@ fn spatial_motion(
     }
     SpatialDirect::NeighborPrediction(motion) => motion,
   };
-  let zero = matches!(lifetime, Some(ReferenceLifetime::ShortTerm))
-    && matches!(colocated, Some(sample) if sample.reference == 0 && sample.vector.iter().all(|component| (-1..=1).contains(component)));
+  let zero = matches!(
+    (lifetime, colocated),
+    (
+      Some(ReferenceLifetime::ShortTerm),
+      Some(ColocatedMotion {
+        reference: 0,
+        vector: [-1..=1, -1..=1],
+        ..
+      })
+    )
+  );
+
   let [first, second] = motion.references;
   let [first_mv, second_mv] = motion.vectors;
   let vectors =
@@ -1127,9 +1147,9 @@ impl<'a> SliceDecoder<'a> {
     let candidates = [
       (x != 0).then_some(address.wrapping_sub(1)),
       (y != 0).then_some(address.wrapping_sub(width)),
-      (y != 0 && x.wrapping_add(1) < width)
+      matches!((y, x.wrapping_add(1) < width), (1.., true))
         .then_some(address.wrapping_sub(width).wrapping_add(1)),
-      (y != 0 && x != 0).then_some(address.wrapping_sub(width).wrapping_sub(1)),
+      (![&y, &x].contains(&&0)).then_some(address.wrapping_sub(width).wrapping_sub(1)),
     ];
     self.nb = candidates.map(|candidate| {
       candidate.reject(|&neighbor| {
@@ -1200,9 +1220,12 @@ impl<'a> SliceDecoder<'a> {
     let Ok(neighbor) = self.macroblock(address);
     Ok(neighbor.reject(|state| {
       matches!(
-        self.pps.constrained_intra_pred,
-        IntraPrediction::IntraNeighbors
-      ) && MacroblockPrediction::from(state.kind) != MacroblockPrediction::Intra
+        (
+          self.pps.constrained_intra_pred,
+          MacroblockPrediction::from(state.kind)
+        ),
+        (IntraPrediction::IntraNeighbors, MacroblockPrediction::Inter)
+      )
     }))
   }
 
@@ -1441,75 +1464,70 @@ impl<'a> SliceDecoder<'a> {
 
   fn colocated_motion(&self, raster: u8) -> core::result::Result<Option<ColocatedMotion>, Never> {
     let [_first, second] = self.refs;
-    let colocated = match second.first() {
-      Some(picture) => picture,
-      None => return Ok(None),
-    };
-    let Ok(height) = colocated.frame.mb_h();
+    Ok(second.first().and_then(|colocated| {
+      let Ok(height) = colocated.frame.mb_h();
 
-    match (
-      colocated.frame.mb_w.cmp(&self.pic.mb_w),
-      self.mb_y.cmp(&height),
-    ) {
-      (Ordering::Equal, Ordering::Less) => {}
-      _ => return Ok(None),
-    }
-
-    let Ok(frame_row) = colocated.frame.row(self.mb_y);
-    let row = match frame_row {
-      Some(row) => row,
-      None => return Ok(None),
-    };
-    let Ok(mb) = index(self.mb_x);
-
-    match row.intra.get(mb) {
-      Some(&false) => {}
-      Some(&true) | None => return Ok(None),
-    }
-
-    let block = match self.sps.direct_8x8_inference {
-      DirectInference::Block8x8 => {
-        let row_bit = match raster & 8 {
-          0 => 0,
-          _ => 12,
-        };
-        let column_bit = match raster & 2 {
-          0 => 0,
-          _ => 3,
-        };
-        row_bit | column_bit
-      }
-      DirectInference::Subblock4x4 => raster,
-    };
-    let block8 = block.wrapping_shr(3).wrapping_mul(2) | (block & 3).wrapping_shr(1);
-    let Ok(reference_slot) = index(self.mb_x.wrapping_mul(4).wrapping_add(u32::from(block8)));
-    let Ok(vector_slot) = index(self.mb_x.wrapping_mul(16).wrapping_add(u32::from(block)));
-    let [first_indexes, second_indexes] = &row.ref_idx;
-    let [first_ids, second_ids] = &row.ref_id;
-    let [first_vectors, second_vectors] = &row.mv;
-
-    for (indexes, (ids, vectors)) in [first_indexes, second_indexes].into_iter().zip(
-      [first_ids, second_ids]
-        .into_iter()
-        .zip([first_vectors, second_vectors]),
-    ) {
       match (
-        indexes.get(reference_slot).copied().map(u8::try_from),
-        vectors.get(vector_slot),
+        colocated.frame.mb_w.cmp(&self.pic.mb_w),
+        self.mb_y.cmp(&height),
       ) {
-        (Some(Ok(reference)), Some(&vector)) => {
-          let id = ids.get(reference_slot).copied().flatten();
-          return Ok(Some(ColocatedMotion {
-            reference,
-            id,
-            vector,
-          }));
-        }
-        _ => continue,
+        (Ordering::Equal, Ordering::Less) => {}
+        _ => return None,
       }
-    }
 
-    Ok(None)
+      let Ok(frame_row) = colocated.frame.row(self.mb_y);
+      let row = frame_row?;
+      let Ok(mb) = index(self.mb_x);
+
+      match row.intra.get(mb) {
+        Some(&false) => {}
+        Some(&true) | None => return None,
+      }
+
+      let block = match self.sps.direct_8x8_inference {
+        DirectInference::Block8x8 => {
+          let row_bit = match raster & 8 {
+            0 => 0,
+            _ => 12,
+          };
+          let column_bit = match raster & 2 {
+            0 => 0,
+            _ => 3,
+          };
+          row_bit | column_bit
+        }
+        DirectInference::Subblock4x4 => raster,
+      };
+      let block8 = block.wrapping_shr(3).wrapping_mul(2) | (block & 3).wrapping_shr(1);
+      let Ok(reference_slot) = index(self.mb_x.wrapping_mul(4).wrapping_add(u32::from(block8)));
+      let Ok(vector_slot) = index(self.mb_x.wrapping_mul(16).wrapping_add(u32::from(block)));
+      let [first_indexes, second_indexes] = &row.ref_idx;
+      let [first_ids, second_ids] = &row.ref_id;
+      let [first_vectors, second_vectors] = &row.mv;
+
+      for (indexes, (ids, vectors)) in [first_indexes, second_indexes].into_iter().zip(
+        [first_ids, second_ids]
+          .into_iter()
+          .zip([first_vectors, second_vectors]),
+      ) {
+        match (
+          indexes.get(reference_slot).copied().map(u8::try_from),
+          vectors.get(vector_slot),
+        ) {
+          (Some(Ok(reference)), Some(&vector)) => {
+            let id = ids.get(reference_slot).copied().flatten();
+            return Some(ColocatedMotion {
+              reference,
+              id,
+              vector,
+            });
+          }
+          _ => continue,
+        }
+      }
+
+      None
+    }))
   }
 
   fn spatial_direct_base(&self) -> core::result::Result<SpatialDirect, Never> {
@@ -1641,7 +1659,7 @@ impl<'a> SliceDecoder<'a> {
     let zero_neighbor = [left, top]
       .into_iter()
       .flatten()
-      .any(|neighbor| neighbor.reference == Some(0) && neighbor.vector == [0, 0]);
+      .any(|neighbor| (neighbor.reference, neighbor.vector) == (Some(0), [0, 0]));
     let Ok(block) = Part::P16x16.block(0);
     let vector = match (left_address, top_address, zero_neighbor) {
       (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), true) => [0, 0],
@@ -2278,8 +2296,8 @@ impl<'a> SliceDecoder<'a> {
       }
     };
     Ok(Avail {
-      left: x != 0 || external.left,
-      top: y != 0 || external.top,
+      left: (x, external.left) != (0, false),
+      top: (y, external.top) != (0, false),
       top_left,
       top_right,
     })

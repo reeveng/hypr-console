@@ -95,7 +95,7 @@ impl Ring {
       .at(u64::from(self.index).within_limits_multiply(TRB_BYTES))
   }
 
-  #[must_use]
+  #[must_use = "run with the controller memory that owns this ring"]
   pub(super) fn append<const COUNT: usize, Dependency: ControllerMemory>(
     &mut self,
     transfer: [Trb; COUNT],
@@ -180,7 +180,7 @@ impl Ring {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "run with the controller memory that owns this ring"]
   pub(super) fn pop<Dependency: ControllerMemory>(
     &mut self,
   ) -> impl Effect<Option<Trb>, Never, Dependency> {
@@ -285,7 +285,7 @@ fn read_word_locally(address: u64) -> Result<u32, Never> {
   Ok(unsafe { ptr::with_exposed_provenance::<u32>(at).read_volatile() })
 }
 
-#[must_use]
+#[must_use = "run with the controller memory that owns this ring"]
 pub(super) fn write32<Dependency: ControllerMemory>(
   address: u64,
   value: u32,
@@ -293,14 +293,14 @@ pub(super) fn write32<Dependency: ControllerMemory>(
   move |memory: &mut Dependency| memory.write_word(address, value)
 }
 
-#[must_use]
+#[must_use = "run with the controller memory that owns this ring"]
 pub(super) fn read32<Dependency: ControllerMemory>(
   address: u64,
 ) -> impl Effect<u32, Never, Dependency> {
   move |memory: &mut Dependency| memory.read_word(address)
 }
 
-#[must_use]
+#[must_use = "run with the controller memory that owns this ring"]
 pub(super) fn copy_buffer<Dependency: ControllerMemory>(
   address: u64,
   destination: &mut [u8],
@@ -308,7 +308,7 @@ pub(super) fn copy_buffer<Dependency: ControllerMemory>(
   move |memory: &mut Dependency| memory.copy_buffer(address, destination)
 }
 
-#[must_use]
+#[must_use = "run with the controller memory that owns this ring"]
 pub(super) fn cycle_count<Dependency: ControllerMemory>() -> impl Effect<u64, Never, Dependency> {
   |memory: &mut Dependency| memory.cycles()
 }
@@ -316,7 +316,7 @@ pub(super) fn cycle_count<Dependency: ControllerMemory>() -> impl Effect<u64, Ne
 pub(super) struct Quadword(pub(super) u64);
 
 impl Quadword {
-  #[must_use]
+  #[must_use = "run with the controller memory that owns this ring"]
   pub(super) fn write<Dependency: ControllerMemory>(
     self,
     value: u64,

@@ -148,6 +148,12 @@ fn radix(written: Radix<'_>) -> Result<(Number, &[u8]), ScanError> {
     Follows::from(byte.is_ascii_alphanumeric())
   });
 
+  let integer = radix_integer(base, value, rest)?;
+
+  Ok((Number::Integer(integer), rest))
+}
+
+fn radix_integer(base: u32, value: &[u8], rest: &[u8]) -> Result<i32, ScanError> {
   match (value, what_follows(rest)) {
     ([_digit, ..], Ok(Follows::Boundary)) => {}
     ([], Ok(Follows::Boundary | Follows::More)) => return Err(ScanError::SyntaxError),
@@ -155,8 +161,5 @@ fn radix(written: Radix<'_>) -> Result<(Number, &[u8]), ScanError> {
   }
 
   let value_text = core::str::from_utf8(value).map_err(|_not_text| ScanError::SyntaxError)?;
-  let integer =
-    i32::from_str_radix(value_text, base).map_err(|_unread| ScanError::SyntaxError)?;
-
-  Ok((Number::Integer(integer), rest))
+  i32::from_str_radix(value_text, base).map_err(|_unread| ScanError::SyntaxError)
 }

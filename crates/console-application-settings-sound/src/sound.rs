@@ -290,8 +290,9 @@ impl Thing {
 
   #[must_use]
   pub fn node(&self) -> Result<AudioNode, Never> {
-    let internal = self.properties.contains_key("console.balance.output")
-      || self.properties.contains_key("console.balance.preview");
+    let internal = ["console.balance.output", "console.balance.preview"]
+      .into_iter()
+      .any(|key| self.properties.contains_key(key));
 
     Ok(AudioNode::from(internal))
   }
@@ -507,18 +508,22 @@ pub fn read(json: &str) -> Result<Vec<Thing>, Never> {
 #[must_use = "iterators are lazy and must be consumed"]
 pub fn outputs(sinks: &[Thing]) -> Result<impl Iterator<Item = &Thing>, Never> {
   Ok(sinks.iter().reject(|sink| {
-    sink.name.is_empty()
-      || sink.name == "auto_null"
-      || sink.properties.contains_key("wireplumber.is-fallback")
-      || sink.properties.contains_key("console.balance.sink")
+    match sink.name.as_str() {
+      "" | "auto_null" => true,
+      _ => ["wireplumber.is-fallback", "console.balance.sink"]
+        .into_iter()
+        .any(|key| sink.properties.contains_key(key)),
+    }
   }))
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
 pub(crate) fn microphones(sources: &[Thing]) -> Result<impl Iterator<Item = &Thing>, Never> {
-  Ok(sources
-    .iter()
-    .reject(|source| !matches!(heard_microphone(source), Ok(Heard::Yes))))
+  Ok(
+    sources
+      .iter()
+      .reject(|source| !matches!(heard_microphone(source), Ok(Heard::Yes))),
+  )
 }
 
 enum Heard {
@@ -623,11 +628,7 @@ fn device_class(source: &Thing) -> Result<Class, Never> {
 
 fn media_class(source: &Thing) -> Result<Media, Never> {
   Ok(
-    match source
-      .properties
-      .get("media.class")
-      .and_then(Value::as_str)
-    {
+    match source.properties.get("media.class").and_then(Value::as_str) {
       Some("Audio/Sink") => Media::Sink,
       Some(_) | None => Media::Other,
     },
@@ -635,18 +636,22 @@ fn media_class(source: &Thing) -> Result<Media, Never> {
 }
 
 fn marked_source(source: &Thing) -> Result<Marked, Never> {
-  Ok(match (
-    source.properties.contains_key("wireplumber.is-fallback"),
-    source.properties.contains_key("console.balance.sink"),
-  ) {
-    (false, false) => Marked::No,
-    (true, _) | (false, true) => Marked::Yes,
-  })
+  Ok(
+    match (
+      source.properties.contains_key("wireplumber.is-fallback"),
+      source.properties.contains_key("console.balance.sink"),
+    ) {
+      (false, false) => Marked::No,
+      (true, _) | (false, true) => Marked::Yes,
+    },
+  )
 }
 
 #[must_use]
 pub fn selected(outputs: &[&Thing], default: &str) -> Result<u32, Never> {
-  match outputs.iter().position(|sink| sink.name == default.trim()) {
+  let name = default.trim();
+
+  match outputs.iter().position(|sink| sink.name == name) {
     Some(position) => console_core_number_conversion::fitted(position),
     None => Ok(0),
   }
@@ -749,6 +754,25 @@ pub fn volume_argument(step: VolumeStep) -> Result<String, Never> {
 mod tests {
   use super::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_audio_sources() {
+    let sources: Vec<_> = (0_i64..1_000_000)
+      .map(|index| Thing {
+        index,
+        name: match index.wrapping_rem(2) {
+          0 => format!("input-{index}"),
+          _ => format!("output-{index}.monitor"),
+        },
+        ..Thing::default()
+      })
+      .collect();
+    let Ok(inputs) = microphones(&sources);
+    let kept: Vec<_> = inputs.collect();
+    assert_eq!(kept.len(), 500_000);
+    assert_eq!(selected(&kept, "input-999998\n"), Ok(499_999));
+  }
 
   const SAID: &str = r#"[
       {"index": 43, "name": "alsa_output.pci", "mute": false, "driver": "PipeWire",

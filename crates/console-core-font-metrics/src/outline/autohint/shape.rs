@@ -1,6 +1,6 @@
 //! Shaping support for autohinting.
 
-use crate::explicit_answers::{Application, Flag, Insertion, Presence, Requirements, UpperBound};
+use crate::explicit_answers::{Application, Flag, Insertion, Presence, UpperBound};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -142,35 +142,29 @@ impl<'a> Shaper<'a> {
       Equality::Equal => match style.feature {
         Some(feature_tag) => {
           match self.gsub.as_ref().and_then(|gsub| {
-            let script_list = match gsub.script_list() {
-              ::core::result::Result::Ok(value__) => Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data_) => None,
-            }?;
+            let script_list = gsub
+              .script_list()
+              .map_or_else(|_unreadable_font_data_| None, Some)?;
             let selected_script =
               script_list.select(&ScriptTags::from_unicode(style.script.tag))?;
-            let script = match script_list.get(selected_script.index) {
-              ::core::result::Result::Ok(value__) => Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data_) => None,
-            }?;
-            let default_language = match script.default_lang_sys() {
-              ::core::result::Result::Ok(value__) => Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data_) => None,
-            }?;
+            let script = script_list
+              .get(selected_script.index)
+              .map_or_else(|_unreadable_font_data_| None, Some)?;
+            let default_language = script
+              .default_lang_sys()
+              .map_or_else(|_unreadable_font_data_| None, Some)?;
             let lang_sys = default_language?;
-            let feature_list = match gsub.feature_list() {
-              ::core::result::Result::Ok(value__) => Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data_) => None,
-            }?;
+            let feature_list = gsub
+              .feature_list()
+              .map_or_else(|_unreadable_font_data_| None, Some)?;
             let feature_ix = lang_sys.feature_index_for_tag(&feature_list, feature_tag)?;
-            let feature_record = match feature_list.get(feature_ix) {
-              ::core::result::Result::Ok(value__) => Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data_) => None,
-            }?;
+            let feature_record = feature_list
+              .get(feature_ix)
+              .map_or_else(|_unreadable_font_data_| None, Some)?;
             let feature = feature_record.element;
-            let lookup_list = match gsub.lookup_list() {
-              ::core::result::Result::Ok(value__) => Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data_) => None,
-            }?;
+            let lookup_list = gsub
+              .lookup_list()
+              .map_or_else(|_unreadable_font_data_| None, Some)?;
             Some((lookup_list, feature))
           }) {
             Some((lookup_list, feature)) => {
@@ -259,10 +253,9 @@ impl<'a> Shaper<'a> {
         .and_then(|rec| {
           let Ok(script_list_offset_data) = script_list.offset_data();
 
-          match rec.script(script_list_offset_data) {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          }
+          rec
+            .script(script_list_offset_data)
+            .map_or_else(|_unreadable_font_data| None, Some)
         })
     }) {
       let Ok(lang_sys_records) = script.lang_sys_records();
@@ -272,17 +265,15 @@ impl<'a> Shaper<'a> {
         .flat_map(|rec| {
           let Ok(script_offset_data) = script.offset_data();
 
-          match rec.lang_sys(script_offset_data) {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          }
+          rec
+            .lang_sys(script_offset_data)
+            .map_or_else(|_unreadable_font_data| None, Some)
         })
         .chain(
-          match script.default_lang_sys() {
-            Ok(value) => Some(value),
-            Err(_missing_language_system) => None,
-          }
-          .flatten(),
+          script
+            .default_lang_sys()
+            .map_or_else(|_missing_language_system| None, Some)
+            .flatten(),
         )
       {
         let Ok(()) = gsub_handler.process_features(&langsys, &feature_list);
@@ -290,6 +281,14 @@ impl<'a> Shaper<'a> {
     }
 
     let Ok(output) = gsub_handler.finish();
+    Self::compute_coverage_range(style, glyph_styles, output)
+  }
+
+  fn compute_coverage_range(
+    style: &StyleClass,
+    glyph_styles: &mut [GlyphStyle],
+    output: Option<Range<u64>>,
+  ) -> core::result::Result<Application, Never> {
     let range = match output {
       Some(range) => range,
       None => return Ok(Application::Skipped),
@@ -324,30 +323,15 @@ impl ClusterShaper<'_> {
   ) -> core::result::Result<(), Never> {
     output.clear();
 
-    for ch in input.chars() {
-      output.push(ShapedGlyph {
-        id: match self.shaper.charmap.map(ch) {
-          Ok(Some(found_value)) => found_value,
-          Ok(None) => Default::default(),
-        },
-        y_offset: 0,
-      });
-    }
+    let Ok(()) = self.shape_ch(input, output);
 
     match self.kind.clone() {
-      ClusterShaperKind::Nominal => {
-        match Requirements::from(
-          self.shaper.mode == ShaperMode::Nominal && {
-            let Ok(length) = console_core_number_conversion::fixed_index(output.len());
-            length
-          } > 1,
-        ) {
-          Requirements::Met => {
-            output.clear();
-          }
-          Requirements::Unmet => {}
+      ClusterShaperKind::Nominal => match (self.shaper.mode, output.len()) {
+        (ShaperMode::Nominal, 2..) => {
+          output.clear();
         }
-      }
+        _ => {}
+      },
       ClusterShaperKind::SingleFeature(feature) => {
         let mut did_subst = false;
         let Ok(lookup_list_indices) = feature.lookup_list_indices();
@@ -388,6 +372,20 @@ impl ClusterShaper<'_> {
     Ok(())
   }
 
+  fn shape_ch(&mut self, input: &str, output: &mut ShapedCluster) -> Result<(), Never> {
+    for ch in input.chars() {
+      output.push(ShapedGlyph {
+        id: match self.shaper.charmap.map(ch) {
+          Ok(Some(found_value)) => found_value,
+          Ok(None) => Default::default(),
+        },
+        y_offset: 0,
+      });
+    }
+
+    Ok(())
+  }
+
   fn apply_lookup(
     &self,
     lookup_index: u16,
@@ -419,14 +417,14 @@ impl ClusterShaper<'_> {
         let Ok(lookup_index_u64) =
           console_core_number_conversion::wrapped::<_, u64>(lookup_index);
 
-        match lookups.get(lookup_index_u64) {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        }
+        lookups
+          .get(lookup_index_u64)
+          .map_or_else(|_unreadable_font_data| None, Some)
       })
-      .and_then(|lookup| match lookup.subtables() {
-        ::core::result::Result::Ok(value_) => Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => None,
+      .and_then(|lookup| {
+        lookup
+          .subtables()
+          .map_or_else(|_unreadable_font_data| None, Some)
       }) {
       Some(subtables) => subtables,
       None => {
@@ -742,15 +740,14 @@ impl GsubHandler<'_, '_> {
         let Ok(feature_tag) = rec.feature_tag();
 
         match crate::explicit_answers::Alternatives::from(
-          style.feature == Some(feature_tag) || style.feature.is_none(),
+          style.feature.is_none_or(|tag| tag == feature_tag),
         ) {
-          crate::explicit_answers::Alternatives::Any => match rec.feature({
-            let Ok(value) = feature_list.offset_data();
-            value
-          }) {
-            ::core::result::Result::Ok(value_) => Some(value_),
-            ::core::result::Result::Err(_unreadable_font_data) => None,
-          },
+          crate::explicit_answers::Alternatives::Any => rec
+            .feature({
+              let Ok(value) = feature_list.offset_data();
+              value
+            })
+            .map_or_else(|_unreadable_font_data| None, Some),
           crate::explicit_answers::Alternatives::None => None,
         }
       }) {
@@ -778,10 +775,7 @@ fn apply_single_substitution<'a>(
   glyph: &mut ShapedGlyph,
   tables: impl Iterator<Item = Result<SingleSubst<'a>, ReadError>>,
 ) -> Result<Application, Never> {
-  for table in tables.flat_map(|table| match table {
-    ::core::result::Result::Ok(value_) => Some(value_),
-    ::core::result::Result::Err(_unreadable_font_data) => None,
-  }) {
+  for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
     match table {
       SingleSubst::Format1(table_2) => {
         let coverage = match table_2.coverage() {
@@ -816,11 +810,10 @@ fn apply_single_substitution<'a>(
         return Ok(Application::from(true));
       }
       SingleSubst::Format2(table_3) => {
-        let cov_ix = match match table_3.coverage() {
-          Ok(value) => Some(value),
-          Err(_invalid_coverage) => None,
-        }
-        .and_then(|cov| cov.get(glyph.id))
+        let cov_ix = match table_3
+          .coverage()
+          .map_or_else(|_invalid_coverage| None, Some)
+          .and_then(|cov| cov.get(glyph.id))
         {
           Some(cov_ix) => cov_ix,
           None => continue,
@@ -849,10 +842,7 @@ impl<'a> GsubHandler<'a, '_> {
       Item = Result<console_core_font_reading::tables::gsub::SingleSubst<'a>, ReadError>,
     >,
   ) -> Result<(), Never> {
-    for table in tables.flat_map(|table| match table {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    }) {
+    for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
       match table {
         SingleSubst::Format1(table_2) => {
           let coverage = match table_2.coverage() {
@@ -874,11 +864,11 @@ impl<'a> GsubHandler<'a, '_> {
             let Ok(()) = self.capture_glyph(u32::from(output));
           }
 
-          match Requirements::from(self.need_blue_substs && self.lookup_depth == 1) {
-            Requirements::Met => {
+          match (self.need_blue_substs, self.lookup_depth) {
+            (true, 1) => {
               let Ok(()) = self.check_blue_coverage(Ok(coverage));
             }
-            Requirements::Unmet => {}
+            _ => {}
           }
         }
         SingleSubst::Format2(table_3) => {
@@ -890,11 +880,11 @@ impl<'a> GsubHandler<'a, '_> {
             let Ok(()) = self.capture_glyph(value);
           }
 
-          match Requirements::from(self.need_blue_substs && self.lookup_depth == 1) {
-            Requirements::Met => {
+          match (self.need_blue_substs, self.lookup_depth) {
+            (true, 1) => {
               let Ok(()) = self.check_blue_coverage(table_3.coverage());
             }
-            Requirements::Unmet => {}
+            _ => {}
           }
         }
       }
@@ -911,10 +901,7 @@ impl<'a> GsubHandler<'a, '_> {
       Item = Result<console_core_font_reading::tables::gsub::MultipleSubstFormat1<'a>, ReadError>,
     >,
   ) -> Result<(), Never> {
-    for table in tables.flat_map(|table| match table {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    }) {
+    for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
       for seq in ({
         let value = {
           let Ok(array) = table.sequences();
@@ -923,10 +910,8 @@ impl<'a> GsubHandler<'a, '_> {
         };
         value
       })
-      .flat_map(|seq| match seq {
-        ::core::result::Result::Ok(value_) => Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => None,
-      }) {
+      .flat_map(|seq| seq.map_or_else(|_unreadable_font_data| None, Some))
+      {
         let Ok(substitute_glyph_ids) = seq.substitute_glyph_ids();
 
         for gid in substitute_glyph_ids {
@@ -938,11 +923,11 @@ impl<'a> GsubHandler<'a, '_> {
         }
       }
 
-      match Requirements::from(self.need_blue_substs && self.lookup_depth == 1) {
-        Requirements::Met => {
+      match (self.need_blue_substs, self.lookup_depth) {
+        (true, 1) => {
           let Ok(()) = self.check_blue_coverage(table.coverage());
         }
-        Requirements::Unmet => {}
+        _ => {}
       }
     }
 
@@ -957,10 +942,7 @@ impl GsubHandler<'_, '_> {
       Item = Result<console_core_font_reading::tables::gsub::LigatureSubstFormat1<'a>, ReadError>,
     >,
   ) -> Result<(), Never> {
-    for table in tables.flat_map(|table| match table {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    }) {
+    for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
       for set in ({
         let value = {
           let Ok(array) = table.ligature_sets();
@@ -969,10 +951,8 @@ impl GsubHandler<'_, '_> {
         };
         value
       })
-      .flat_map(|set| match set {
-        ::core::result::Result::Ok(value_) => Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => None,
-      }) {
+      .flat_map(|set| set.map_or_else(|_unreadable_font_data| None, Some))
+      {
         for lig in ({
           let value = {
             let Ok(array) = set.ligatures();
@@ -981,10 +961,8 @@ impl GsubHandler<'_, '_> {
           };
           value
         })
-        .flat_map(|lig| match lig {
-          ::core::result::Result::Ok(value_) => Some(value_),
-          ::core::result::Result::Err(_unreadable_font_data) => None,
-        }) {
+        .flat_map(|lig| lig.map_or_else(|_unreadable_font_data| None, Some))
+        {
           let Ok(()) = self.capture_glyph({
             let Ok(ligature_glyph) = lig.ligature_glyph();
             let Ok(value) = ligature_glyph.to_u32();
@@ -1008,17 +986,11 @@ impl GsubHandler<'_, '_> {
       >,
     >,
   ) -> Result<(), Never> {
-    for table in tables.flat_map(|table| match table {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    }) {
+    for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
       let Ok(sets) = table.alternate_sets();
       let Ok(set_items) = sets.iter();
 
-      for set in set_items.flat_map(|set| match set {
-        ::core::result::Result::Ok(value_) => Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => None,
-      }) {
+      for set in set_items.flat_map(|set| set.map_or_else(|_unreadable_font_data| None, Some)) {
         let Ok(alternate_glyph_ids) = set.alternate_glyph_ids();
 
         for gid in alternate_glyph_ids {
@@ -1047,29 +1019,23 @@ impl GsubHandler<'_, '_> {
       Item = Result<console_core_font_reading::tables::gsub::SequenceContext<'a>, ReadError>,
     >,
   ) -> Result<(), ProcessLookupError> {
-    for table in tables.flat_map(|table| match table {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    }) {
+    for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
       match table {
         SequenceContext::Format1(table_4) => {
           let Ok(sets) = table_4.seq_rule_sets();
           let Ok(set_items) = sets.iter();
 
           for set in set_items.flat_map(|set| {
-            match set {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }
-            .flatten()
+            set
+              .map_or_else(|_unreadable_font_data| None, Some)
+              .flatten()
           }) {
             let Ok(rules) = set.seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.flat_map(|rule| match rule {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }) {
+            for rule in
+              rule_items.flat_map(|rule| rule.map_or_else(|_unreadable_font_data| None, Some))
+            {
               let Ok(seq_lookup_records) = rule.seq_lookup_records();
 
               self.process_records(seq_lookup_records)?;
@@ -1081,19 +1047,16 @@ impl GsubHandler<'_, '_> {
           let Ok(set_items) = sets.iter();
 
           for set in set_items.flat_map(|set| {
-            match set {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }
-            .flatten()
+            set
+              .map_or_else(|_unreadable_font_data| None, Some)
+              .flatten()
           }) {
             let Ok(rules) = set.class_seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.flat_map(|rule| match rule {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }) {
+            for rule in
+              rule_items.flat_map(|rule| rule.map_or_else(|_unreadable_font_data| None, Some))
+            {
               let Ok(seq_lookup_records) = rule.seq_lookup_records();
 
               self.process_records(seq_lookup_records)?;
@@ -1129,29 +1092,23 @@ impl GsubHandler<'_, '_> {
       >,
     >,
   ) -> Result<(), ProcessLookupError> {
-    for table in tables.flat_map(|table| match table {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    }) {
+    for table in tables.flat_map(|table| table.map_or_else(|_unreadable_font_data| None, Some)) {
       match table {
         ChainedSequenceContext::Format1(table_7) => {
           let Ok(sets) = table_7.chained_seq_rule_sets();
           let Ok(set_items) = sets.iter();
 
           for set in set_items.flat_map(|set| {
-            match set {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }
-            .flatten()
+            set
+              .map_or_else(|_unreadable_font_data| None, Some)
+              .flatten()
           }) {
             let Ok(rules) = set.chained_seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.flat_map(|rule| match rule {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }) {
+            for rule in
+              rule_items.flat_map(|rule| rule.map_or_else(|_unreadable_font_data| None, Some))
+            {
               let Ok(seq_lookup_records) = rule.seq_lookup_records();
 
               self.process_records(seq_lookup_records)?;
@@ -1163,19 +1120,16 @@ impl GsubHandler<'_, '_> {
           let Ok(set_items) = sets.iter();
 
           for set in set_items.flat_map(|set| {
-            match set {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }
-            .flatten()
+            set
+              .map_or_else(|_unreadable_font_data| None, Some)
+              .flatten()
           }) {
             let Ok(rules) = set.chained_class_seq_rules();
             let Ok(rule_items) = rules.iter();
 
-            for rule in rule_items.flat_map(|rule| match rule {
-              ::core::result::Result::Ok(value_) => Some(value_),
-              ::core::result::Result::Err(_unreadable_font_data) => None,
-            }) {
+            for rule in
+              rule_items.flat_map(|rule| rule.map_or_else(|_unreadable_font_data| None, Some))
+            {
               let Ok(seq_lookup_records) = rule.seq_lookup_records();
 
               self.process_records(seq_lookup_records)?;

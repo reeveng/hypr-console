@@ -69,11 +69,7 @@ fn final_page<R: Read + Seek>(reader: &mut R) -> Result<Option<PageHeader>, Pars
 }
 
 fn read<R: Read + Seek>(reader: &mut R, codec: Codec) -> Result<Contents, ParseError> {
-  reader.seek(SeekFrom::Start(0))?;
-
-  let first = PageHeader::read(reader)?;
-
-  reader.seek(SeekFrom::Start(0))?;
+  let first = read_seek(reader)?;
 
   let packets = Packets::read_count(reader, 2)?;
   let Ok(head) = packets.get(0);
@@ -90,13 +86,7 @@ fn read<R: Read + Seek>(reader: &mut R, codec: Codec) -> Result<Contents, ParseE
         .ok_or(Malformed::Signature)?;
       let Ok(mut fields_2) = Cursor::new(fields);
       let _version = fields_2.byte()?;
-      let channels = fields_2.byte()?;
-      let skip = fields_2.u16_le()?;
-
-      match channels {
-        0 => return Err(ParseError::Parse(Malformed::Properties)),
-        _channels => {}
-      }
+      let skip = read_on_opus(&mut fields_2)?;
 
       (48_000u64, u64::from(skip), comments_3)
     }
@@ -108,9 +98,7 @@ fn read<R: Read + Seek>(reader: &mut R, codec: Codec) -> Result<Contents, ParseE
         .strip_prefix(b"\x03vorbis")
         .ok_or(Malformed::Signature)?;
       let Ok(mut fields_3) = Cursor::new(fields);
-      let _version = fields_3.u32_le()?;
-      let _channels = fields_3.byte()?;
-      let rate = fields_3.u32_le()?;
+      let rate = read_on_vorbis(&mut fields_3)?;
 
       (u64::from(rate), 0, comments_4)
     }
@@ -142,6 +130,34 @@ fn read<R: Read + Seek>(reader: &mut R, codec: Codec) -> Result<Contents, ParseE
     duration: duration_2,
     tags: vec![tag],
   })
+}
+
+fn read_seek<R: Read + Seek>(reader: &mut R) -> Result<PageHeader, ParseError> {
+  reader.seek(SeekFrom::Start(0))?;
+
+  let first = PageHeader::read(reader)?;
+
+  reader.seek(SeekFrom::Start(0))?;
+  Ok(first)
+}
+
+fn read_on_opus(fields_2: &mut Cursor<'_>) -> Result<u16, ParseError> {
+  let channels = fields_2.byte()?;
+  let skip = fields_2.u16_le()?;
+
+  match channels {
+    0 => return Err(ParseError::Parse(Malformed::Properties)),
+    _channels => {}
+  }
+
+  Ok(skip)
+}
+
+fn read_on_vorbis(fields_3: &mut Cursor<'_>) -> Result<u32, ParseError> {
+  let _version = fields_3.u32_le()?;
+  let _channels = fields_3.byte()?;
+  let rate = fields_3.u32_le()?;
+  Ok(rate)
 }
 
 pub(crate) fn read_opus<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseError> {

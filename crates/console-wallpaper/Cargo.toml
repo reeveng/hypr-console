@@ -22,6 +22,7 @@ path = "src/bin/wallpaper-render.rs"
 
 [dependencies]
 console-core-arithmetic.workspace = true
+console-core-failures.workspace = true
 console-wallpaper-sky.workspace = true
 console-waiting.workspace = true
 console-core-processes.workspace = true

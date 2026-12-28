@@ -178,53 +178,41 @@ impl Shading {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(number) = dict.get::<u8>(SHADING_TYPE);
 
-    let shading_number = match number {
-      Some(matched_shading_number) => matched_shading_number,
-      ::core::option::Option::None => return Ok(None),
-    };
+    Ok(number.and_then(|shading_number| {
+      let Ok(object) = dict.get(COLORSPACE);
 
-    let Ok(object) = dict.get(COLORSPACE);
+      let color_space_object = object?;
 
-    let color_space_object = match object {
-      Some(matched_color_space_object) => matched_color_space_object,
-      ::core::option::Option::None => return Ok(None),
-    };
+      let Ok(space) = ColorSpace::new(color_space_object, cache);
 
-    let Ok(space) = ColorSpace::new(color_space_object, cache);
+      let color_space = space?;
 
-    let color_space = match space {
-      Some(matched_color_space) => matched_color_space,
-      ::core::option::Option::None => return Ok(None),
-    };
+      let Ok(kind) = match shading_number {
+        1 => read_function_shading(dict, &color_space),
+        2 => read_gradient(dict, &color_space, GradientGeometry::Axial),
+        3 => read_gradient(dict, &color_space, GradientGeometry::Radial),
+        4..=7 => match stream {
+          Some(mesh_stream) => read_mesh(dict, mesh_stream, &color_space, shading_number),
+          None => Ok(None),
+        },
+        _unsupported_shading => Ok(None),
+      };
 
-    let Ok(kind) = match shading_number {
-      1 => read_function_shading(dict, &color_space),
-      2 => read_gradient(dict, &color_space, GradientGeometry::Axial),
-      3 => read_gradient(dict, &color_space, GradientGeometry::Radial),
-      4..=7 => match stream {
-        Some(mesh_stream) => read_mesh(dict, mesh_stream, &color_space, shading_number),
-        None => Ok(None),
-      },
-      _unsupported_shading => Ok(None),
-    };
+      let shading_type = kind?;
 
-    let shading_type = match kind {
-      Some(matched_shading_type) => matched_shading_type,
-      ::core::option::Option::None => return Ok(None),
-    };
+      let Ok(bbox) = dict.get::<Rectangle>(BBOX);
+      let Ok(background_colors) = dict.get::<Array<'_>>(BACKGROUND);
 
-    let Ok(bbox) = dict.get::<Rectangle>(BBOX);
-    let Ok(background_colors) = dict.get::<Array<'_>>(BACKGROUND);
-
-    Ok(Some(Self {
-      cache_key: dict.cache_key(),
-      shading_type: Arc::new(shading_type),
-      color_space,
-      clip_path: bbox.map(|rect| rect.to_kurbo().to_path(0.1)),
-      background: background_colors.map(|array| {
-        let Ok(components) = array.iter::<f32>();
-        components.collect()
-      }),
+      Some(Self {
+        cache_key: dict.cache_key(),
+        shading_type: Arc::new(shading_type),
+        color_space,
+        clip_path: bbox.map(|rect| rect.to_kurbo().to_path(0.1)),
+        background: background_colors.map(|array| {
+          let Ok(components) = array.iter::<f32>();
+          components.collect()
+        }),
+      })
     }))
   }
 }
@@ -258,34 +246,35 @@ fn read_gradient(
   geometry: GradientGeometry,
 ) -> Result<Option<ShadingType>, Never> {
   let Ok(domain_values) = dict.get::<[f32; 2]>(DOMAIN);
-  let domain = match domain_values {
-    Some(domain) => domain,
-    None => [0.0, 1.0],
-  };
+  let Ok(domain) = read_domain(domain_values);
   let Ok(sampled_function) = read_function(dict, color_space);
 
-  let function = match sampled_function {
-    Some(matched_function) => matched_function,
-    ::core::option::Option::None => return Ok(None),
-  };
+  Ok(sampled_function.and_then(|function| {
+    let Ok(extension_options) = dict.get::<[PdfBoolean; 2]>(EXTEND);
+    let extend = match extension_options {
+      Some(extension) => extension.map(GradientExtension::from),
+      None => [GradientExtension::Stop; 2],
+    };
+    let Ok(coordinates) = gradient_coordinates(dict, geometry);
 
-  let Ok(extension_options) = dict.get::<[PdfBoolean; 2]>(EXTEND);
-  let extend = match extension_options {
-    Some(extension) => extension.map(GradientExtension::from),
-    None => [GradientExtension::Stop; 2],
-  };
-  let Ok(coordinates) = gradient_coordinates(dict, geometry);
+    match coordinates {
+      Some(GradientCoordinates::Draw(coords)) => Some(ShadingType::RadialAxial {
+        domain,
+        function,
+        extend,
+        coords,
+        geometry,
+      }),
+      Some(GradientCoordinates::Empty) => Some(ShadingType::Dummy),
+      None => None,
+    }
+  }))
+}
 
-  Ok(match coordinates {
-    Some(GradientCoordinates::Draw(coords)) => Some(ShadingType::RadialAxial {
-      domain,
-      function,
-      extend,
-      coords,
-      geometry,
-    }),
-    Some(GradientCoordinates::Empty) => Some(ShadingType::Dummy),
-    None => None,
+fn read_domain(domain_values: Option<[f32; 2]>) -> Result<[f32; 2], Never> {
+  Ok(match domain_values {
+    Some(domain) => domain,
+    None => [0.0, 1.0],
   })
 }
 
@@ -407,72 +396,66 @@ fn read_mesh(
   let decode: Vec<_> = decode_values.collect();
   let Ok(layout) = mesh_topology(dict, shading_number);
 
-  let topology = match layout {
-    Some(matched_topology) => matched_topology,
-    ::core::option::Option::None => return Ok(None),
-  };
+  Ok(layout.and_then(|topology| {
+    let encoding = MeshColorEncoding::from(function.as_ref());
+    let Ok(decoded_reader) = MeshReader::new(
+      &data,
+      SampleWidths {
+        coordinate,
+        component,
+      },
+      encoding,
+      &decode,
+    );
 
-  let encoding = MeshColorEncoding::from(function.as_ref());
-  let Ok(decoded_reader) = MeshReader::new(
-    &data,
-    SampleWidths {
-      coordinate,
-      component,
-    },
-    encoding,
-    &decode,
-  );
+    let reader = decoded_reader?;
 
-  let reader = match decoded_reader {
-    Some(matched_reader) => matched_reader,
-    ::core::option::Option::None => return Ok(None),
-  };
-
-  Ok(match topology {
-    MeshTopology::FreeForm { flag_bits } => {
-      let Ok(triangles) = read_free_form_triangles(reader, flag_bits);
-      triangles.map(|triangles_2| ShadingType::TriangleMesh {
-        triangles: triangles_2,
-        function,
-      })
-    }
-    MeshTopology::Lattice { vertices_per_row } => {
-      let Ok(triangles) = read_lattice_triangles(reader, vertices_per_row);
-      triangles.map(|triangles_3| ShadingType::TriangleMesh {
-        triangles: triangles_3,
-        function,
-      })
-    }
-    MeshTopology::Coons { flag_bits } => {
-      let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Coons);
-      patches.map(|patches_2| ShadingType::CoonsPatchMesh {
-        patches: patches_2
-          .into_iter()
-          .map(|patch| {
-            let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, ..] = patch.points;
-            CoonsPatch {
-              control_points: [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11],
+    match topology {
+      MeshTopology::FreeForm { flag_bits } => {
+        let Ok(triangles) = read_free_form_triangles(reader, flag_bits);
+        triangles.map(|triangles_2| ShadingType::TriangleMesh {
+          triangles: triangles_2,
+          function,
+        })
+      }
+      MeshTopology::Lattice { vertices_per_row } => {
+        let Ok(triangles) = read_lattice_triangles(reader, vertices_per_row);
+        triangles.map(|triangles_3| ShadingType::TriangleMesh {
+          triangles: triangles_3,
+          function,
+        })
+      }
+      MeshTopology::Coons { flag_bits } => {
+        let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Coons);
+        patches.map(|patches_2| ShadingType::CoonsPatchMesh {
+          patches: patches_2
+            .into_iter()
+            .map(|patch| {
+              let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, ..] = patch.points;
+              CoonsPatch {
+                control_points: [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11],
+                colors: patch.colors,
+              }
+            })
+            .collect(),
+          function,
+        })
+      }
+      MeshTopology::Tensor { flag_bits } => {
+        let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Tensor);
+        patches.map(|patches_3| ShadingType::TensorProductPatchMesh {
+          patches: patches_3
+            .into_iter()
+            .map(|patch| TensorProductPatch {
+              control_points: patch.points,
               colors: patch.colors,
-            }
-          })
-          .collect(),
-        function,
-      })
+            })
+            .collect(),
+          function,
+        })
+      }
     }
-    MeshTopology::Tensor { flag_bits } => {
-      let Ok(patches) = read_patch_mesh(reader, flag_bits, PatchSize::Tensor);
-      patches.map(|patches_3| ShadingType::TensorProductPatchMesh {
-        patches: patches_3
-          .into_iter()
-          .map(|patch| TensorProductPatch {
-            control_points: patch.points,
-            colors: patch.colors,
-          })
-          .collect(),
-        function,
-      })
-    }
-  })
+  }))
 }
 
 impl CacheKey for Shading {
@@ -705,23 +688,32 @@ fn read_free_form_triangles(
       (3.., Some(held)) => held,
       (_, None) => return Ok(None),
     };
-    let [p0, p1, p2] = &next;
-
-    match (
-      crate::util::nearly_same(p0.point, p1.point),
-      crate::util::nearly_same(p1.point, p2.point),
-    ) {
-      (Ok(crate::util::Sameness::Same), _) | (_, Ok(crate::util::Sameness::Same)) => {}
-      _ => {
-        let Ok(triangle) = Triangle::new(p0.clone(), p1.clone(), p2.clone());
-        triangles.push(triangle);
-      }
-    }
+    let Ok(()) = read_stream_byte(&mut triangles, &next);
 
     previous = Some(next);
   }
 
   Ok(Some(triangles))
+}
+
+fn read_stream_byte(
+  triangles: &mut Vec<Triangle>,
+  next: &[TriangleVertex; 3],
+) -> Result<(), Never> {
+  let [p0, p1, p2] = next;
+
+  match (
+    crate::util::nearly_same(p0.point, p1.point),
+    crate::util::nearly_same(p1.point, p2.point),
+  ) {
+    (Ok(crate::util::Sameness::Same), _) | (_, Ok(crate::util::Sameness::Same)) => {}
+    _ => {
+      let Ok(triangle) = Triangle::new(p0.clone(), p1.clone(), p2.clone());
+      triangles.push(triangle);
+    }
+  }
+
+  Ok(())
 }
 
 enum VertexFlag {
@@ -853,6 +845,10 @@ impl<'a> MeshReader<'a> {
         }
       }
     };
+    self.vertex_with_flag(flag)
+  }
+
+  fn vertex_with_flag(&mut self, flag: u32) -> Result<TriangleVertex, MeshReadError> {
     let point = self.point()?;
     let colors = self.colors()?;
     let Ok(()) = self.bits.align();
@@ -1169,21 +1165,18 @@ fn read_function(
     })
     .collect();
 
-  let functions = match collected {
-    Some(matched_functions) => matched_functions,
-    ::core::option::Option::None => return Ok(None),
-  };
+  Ok(collected.and_then(|functions| {
+    let Ok(components) = color_space.num_components();
+    let Ok(required) = console_core_number_conversion::index(components);
 
-  let Ok(components) = color_space.num_components();
-  let Ok(required) = console_core_number_conversion::index(components);
-
-  Ok(match functions.len().cmp(&required) {
-    core::cmp::Ordering::Equal => Some(ShadingFunction::Multiple(functions)),
-    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
-      warn!("function array of shading has wrong size");
-      None
+    match functions.len().cmp(&required) {
+      core::cmp::Ordering::Equal => Some(ShadingFunction::Multiple(functions)),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+        warn!("function array of shading has wrong size");
+        None
+      }
     }
-  })
+  }))
 }
 
 #[cfg(test)]

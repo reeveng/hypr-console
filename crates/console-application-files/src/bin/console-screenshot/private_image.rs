@@ -1,0 +1,149 @@
+//! Give LocalSend a fresh picture with a neutral name. Its existing window
+//! can open the path after the launcher exits, so successful copies live in
+//! the user's runtime directory until the session is cleaned up.
+//! Clear RGB channels in transparent pixels to discard erased content.
+
+use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_core_atomic_writes::{LocalFiles, create_private, read_bounded_bytes};
+use console_core_places::LocalPlaces;
+use console_core_portable_network_graphics_files::encoded;
+use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use std::io;
+use std::path::Path;
+
+const INPUT_BYTES: u32 = 32 * 1024 * 1024;
+const MAX_PIXELS: u64 = 25_000_000;
+
+pub(super) fn send(source: &Path, sharing: &mut impl super::ScreenshotSharing) -> io::Result<()> {
+  let Ok(root) = LocalPlaces::run(console_core_places::runtime_or_user());
+  send_under(&root, source, sharing, super::launch_sender)
+}
+
+fn send_under<Sender, Output>(
+  root: &Path,
+  source: &Path,
+  sender: &mut Sender,
+  launch: impl FnOnce(&Path, &mut Sender) -> io::Result<Output>,
+) -> io::Result<Output> {
+  let bytes = LocalFiles::run(read_bounded_bytes(source, INPUT_BYTES))?;
+  let clean = pixels_only(&bytes)?;
+  let folder =
+    LocalTemporaryDirectories::run(private_under(root, "image")).map_err(io::Error::other)?;
+  let Ok(staging) = TemporaryPath::directory(folder, |_, fault| {
+    console_core_logging::warn!("Failed to remove the private sharing copy: {fault}");
+  });
+  let path = staging.join("image.png");
+  LocalFiles::run(create_private(&path, &clean)).map_err(io::Error::other)?;
+  let output = launch(&path, sender)?;
+  let Ok(()) = staging.moved();
+  Ok(output)
+}
+
+fn pixels_only(bytes: &[u8]) -> io::Result<Vec<u8>> {
+  let mut picture = console_pictures::still_frame(bytes, MAX_PIXELS)?;
+
+  for pixel in picture.bytes.as_chunks_mut::<4>().0 {
+    match pixel {
+      [_, _, _, 0] => pixel.fill(0),
+      [_, _, _, 1..=255] => {}
+    }
+  }
+
+  encoded(&picture).map_err(io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_atomic_writes::filesystem;
+  use console_core_geometry::Size;
+  use console_core_portable_network_graphics_files::{Picture, Text, decoded, encoded_with_text};
+  use console_core_temporary_directories::private;
+  use std::os::unix::fs::PermissionsExt;
+
+  type Failure = Box<dyn std::error::Error>;
+
+  fn tagged() -> Result<Vec<u8>, Failure> {
+    let picture = Picture {
+      size: Size {
+        width: 2,
+        height: 1,
+      },
+      bytes: vec![10, 20, 30, 255, 40, 50, 60, 0],
+    };
+    let bytes = encoded_with_text(
+      &picture,
+      &[Text {
+        keyword: "Author",
+        value: "private-name",
+      }],
+    )?;
+    Ok(bytes)
+  }
+
+  #[test]
+  fn only_visible_pixels_reach_the_sender() -> Result<(), Failure> {
+    let original = tagged()?;
+    assert!(original.windows(12).any(|s| s == b"private-name"));
+    let clean = pixels_only(&original)?;
+    assert!(!clean.windows(12).any(|s| s == b"private-name"));
+    let picture = decoded(&clean)?;
+    assert_eq!(picture.bytes, [10, 20, 30, 255, 0, 0, 0, 0]);
+    assert!(
+      matches!(console_pictures::still_frame(&original, 1), Err(fault) if fault.kind() == io::ErrorKind::FileTooLarge)
+    );
+    assert!(
+      matches!(pixels_only(b"bad picture"), Err(fault) if fault.kind() == io::ErrorKind::InvalidData)
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn camera_orientation_survives_without_the_exif_record() -> Result<(), Failure> {
+    let jpeg = include_bytes!(
+      "../../../../console-core-joint-photographic-experts-group-files/tests/pictures/turned.jpg"
+    );
+    assert!(jpeg.windows(4).any(|s| s == b"Exif"));
+    let clean = pixels_only(jpeg)?;
+    assert!(!clean.windows(4).any(|s| s == b"Exif"));
+    let picture = decoded(&clean)?;
+    assert_eq!(
+      picture.size,
+      Size {
+        width: 53,
+        height: 75
+      }
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn handoff_uses_a_private_copy_and_cleans_up_on_launch_failure() -> Result<(), Failure> {
+    let path = LocalTemporaryDirectories::run(private("share-test"))?;
+    let Ok(root) = TemporaryPath::directory(path, |_, fault| {
+      console_core_logging::warn!("Could not clean up the sharing test: {fault}");
+    });
+    let source = root.join("personal-name.png");
+    let original = tagged()?;
+    LocalFiles::run(create_private(&source, &original))?;
+    let expected = pixels_only(&original)?;
+    let result: io::Result<()> = send_under(&root, &source, &mut (), |copy, ()| {
+      assert_eq!(copy.file_name(), Some(std::ffi::OsStr::new("image.png")));
+      let metadata = LocalFiles::run(filesystem::metadata(copy))?;
+      assert_eq!(metadata.permissions().mode() & 0o077, 0);
+      let bytes = LocalFiles::run(filesystem::read(copy))?;
+      assert_eq!(bytes, expected);
+      Err(io::Error::other("sender offline"))
+    });
+    assert!(matches!(result, Err(error) if error.to_string() == "sender offline"));
+    let unchanged = LocalFiles::run(filesystem::read(&source))?;
+    assert_eq!(unchanged, original);
+    let entries = LocalFiles::run(filesystem::read_directory(&root))?;
+    assert_eq!(entries.count(), 1);
+    let copy = send_under(&root, &source, &mut (), |copy, ()| Ok(copy.to_path_buf()))?;
+    let sent = LocalFiles::run(filesystem::read(copy))?;
+    assert_eq!(sent, expected);
+    root.remove()?;
+    Ok(())
+  }
+}

@@ -5,7 +5,6 @@
 //! encrypted PDFs. They solely serve the purpose of being able to decrypt and read
 //! _already_ encrypted documents, where security isn't really relevant.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::crypto::DecryptionError::InvalidEncryption;
 use crate::crypto::aes::{AES128Cipher, AES256Cipher, Padding};
 use crate::crypto::rc4::Rc4;
@@ -18,6 +17,7 @@ use crate::object::{Dict, Name, ObjectIdentifier, PdfBoolean};
 use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_number_conversion::index;
 use core::ops::Deref;
@@ -310,26 +310,18 @@ fn decrypt_aes256(
   key: &[u8],
   data: &[u8],
 ) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
-  let (iv, data_2) = match data.split_at_checked(16) {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-  let iv_2: [u8; 16] = match match iv.try_into() {
-    ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-    ::core::result::Result::Err(_wrong_slice_length) => ::core::option::Option::None,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-  let Ok(explicit_value) = AES256Cipher::new(key);
-  let cipher = match explicit_value {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+  Ok(data.split_at_checked(16).and_then(|(iv, data_2)| {
+    let iv_2: [u8; 16] = match iv.try_into() {
+      ::core::result::Result::Ok(value__) => value__,
+      ::core::result::Result::Err(_wrong_slice_length) => return None,
+    };
+    let Ok(explicit_value) = AES256Cipher::new(key);
+    let cipher = explicit_value?;
 
-  let Ok(decrypt_cbc) = cipher.decrypt_cbc(data_2, &iv_2, Padding::Remove);
+    let Ok(decrypt_cbc) = cipher.decrypt_cbc(data_2, &iv_2, Padding::Remove);
 
-  Ok(Some(decrypt_cbc))
+    Some(decrypt_cbc)
+  }))
 }
 
 fn decrypt_aes128(
@@ -440,23 +432,23 @@ impl DecryptorData {
       _ => { BTreeMap::new() }
     };
 
-    let Ok(explicit_value) = dict.get::<Dict<'_>>(CF);
+    let Ok(filter_dictionary) = dict.get::<Dict<'_>>(CF);
 
-    match explicit_value {
-      Some(dict_2) => {
-        let Ok(keys) = dict_2.keys();
+    match filter_dictionary {
+      Some(filters) => {
+        let Ok(keys) = filters.keys();
 
         for key in keys {
-          let Ok(filter_dict) = dict_2.get::<Dict<'_>>(key.as_ref());
-          let crypt_dict = filter_dict.and_then(|filter_dict_2| {
-            let Ok(crypt_dict) = CryptDictionary::from_dict(&filter_dict_2, default_length);
-            crypt_dict
+          let Ok(entry) = filters.get::<Dict<'_>>(key.as_ref());
+          let parsed = entry.and_then(|filter| {
+            let Ok(parsed) = CryptDictionary::from_dict(&filter, default_length);
+            parsed
           });
 
-          match crypt_dict {
-            Some(crypt_dict_2) => {
-              let Ok(filter_name) = key.as_str();
-              mappings.insert(filter_name.to_string(), crypt_dict_2);
+          match parsed {
+            Some(filter) => {
+              let Ok(name) = key.as_str();
+              mappings.insert(name.to_string(), filter);
             }
             None => {}
           }
@@ -465,31 +457,20 @@ impl DecryptorData {
       None => {}
     }
 
-    let Ok(stm_name) = dict.get::<Name<'_>>(STM_F);
-    let stm_name_2 = match stm_name {
-      Some(name) => name,
-      None => return Ok(None),
-    };
-    let Ok(stm_name_3) = stm_name_2.as_str();
-    let Ok(str_name) = dict.get::<Name<'_>>(STR_F);
-    let str_name_2 = match str_name {
-      Some(name) => name,
-      None => return Ok(None),
-    };
-    let Ok(str_name_3) = str_name_2.as_str();
-    let Ok(identity) = CryptDictionary::identity(default_length);
-    let stm_f = match mappings.get(stm_name_3) {
-      Some(filter) => *filter,
-      None => identity,
-    };
-    let str_f = match mappings.get(str_name_3) {
-      Some(filter) => *filter,
-      None => identity,
-    };
-
-    Ok(Some(Self {
-      stream_filter: stm_f,
-      string_filter: str_f,
+    let Ok(stream_entry) = dict.get::<Name<'_>>(STM_F);
+    Ok(stream_entry.and_then(|stream| {
+      let Ok(stream_name) = stream.as_str();
+      let Ok(string_entry) = dict.get::<Name<'_>>(STR_F);
+      string_entry.map(|string| {
+        let Ok(string_name) = string.as_str();
+        let Ok(identity) = CryptDictionary::identity(default_length);
+        let Ok(stream_filter) = identity.resolve(mappings.get(stream_name));
+        let Ok(string_filter) = identity.resolve(mappings.get(string_name));
+        Self {
+          stream_filter,
+          string_filter,
+        }
+      })
     }))
   }
 }
@@ -501,6 +482,16 @@ struct CryptDictionary {
 }
 
 impl CryptDictionary {
+  fn resolve(
+    self,
+    requested: Option<&Self>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(match requested {
+      Some(filter) => *filter,
+      None => self,
+    })
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit049_no_recursion",
     expect(
@@ -512,44 +503,38 @@ impl CryptDictionary {
     dict: &Dict<'_>,
     default_length: u16,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let Ok(explicit_value) = DecryptorTag::from_name(&match match dict.get::<Name<'_>>(CFM) {
-      Ok(explicit_value) => explicit_value,
-    } {
-      Some(value) => value,
-      None => return Ok(None),
+    let Ok(method) = dict.get::<Name<'_>>(CFM);
+    let selected = method.and_then(|name| {
+      let Ok(tag) = DecryptorTag::from_name(&name);
+      tag
     });
-    let cfm = match explicit_value {
-      Some(value) => value,
+    let cfm = match selected {
+      Some(tag) => tag,
       None => return Ok(None),
     };
-
-    let mut length = match (
-      ({
-        let Ok(explicit_value_2) = dict.get::<u16>(LENGTH);
-        explicit_value_2
-      }),
-      ::core::primitive::u16::wrapping_div(default_length, 8),
-    ) {
-      (::core::option::Option::Some(option_value), _) => option_value,
-      (::core::option::Option::None, alternate) => alternate,
+    let Ok(length) = dict.get::<u16>(LENGTH);
+    let declared = match length {
+      Some(bytes) => bytes,
+      None => default_length.wrapping_div(8),
     };
 
-    match cfm {
-      DecryptorTag::Aes128 => {
-        length = 16;
-      }
-      DecryptorTag::None | DecryptorTag::Rc4 | DecryptorTag::Aes256 => match cfm {
-        DecryptorTag::Aes256 => {
-          length = 32;
-        }
-        DecryptorTag::None | DecryptorTag::Rc4 | DecryptorTag::Aes128 => {}
-      },
-    }
+    let Ok(filter) = Self::with_declared_length(cfm, declared);
+    Ok(Some(filter))
+  }
 
-    Ok(Some(Self {
+  fn with_declared_length(
+    cfm: DecryptorTag,
+    declared: u16,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    let length = match cfm {
+      DecryptorTag::Aes128 => 16,
+      DecryptorTag::Aes256 => 32,
+      DecryptorTag::None | DecryptorTag::Rc4 => declared,
+    };
+    Ok(Self {
       cfm,
       _length: length,
-    }))
+    })
   }
 
   fn identity(default_length: u16) -> core::result::Result<Self, console_core_never::Never> {
@@ -591,42 +576,11 @@ fn compute_hash_rev56(
     let mut single = password.0.to_vec();
     single.extend_from_slice(&digest);
 
-    match user_string {
-      Some(user_bytes) => {
-        single.extend_from_slice(user_bytes);
-      }
-      ::core::option::Option::None => {}
-    }
-
-    let repeated = single.repeat(64);
-
-    let key = digest.first_chunk::<16>().ok_or(InvalidEncryption)?;
-    let iv = digest
-      .get(16..)
-      .and_then(<[u8]>::first_chunk::<16>)
-      .ok_or(InvalidEncryption)?;
-    let Ok(cipher) = AES128Cipher::new(key);
-    let aes = cipher.ok_or(InvalidEncryption)?;
-    let Ok(mut encrypted) = aes.encrypt_cbc(&repeated, iv);
+    let (repeated, mut encrypted) =
+      compute_hash_rev56_on_round(user_string, &digest, &mut single)?;
     encrypted.truncate(repeated.len());
 
-    let first_block = encrypted.first_chunk::<16>().ok_or(InvalidEncryption)?;
-    let selection = u128::from_be_bytes(*first_block).wrapping_rem(3);
-    digest = match selection {
-      0 => {
-        let Ok(next_digest) = sha256::calculate(&encrypted);
-        next_digest.to_vec()
-      }
-      1 => {
-        let Ok(next_digest) = sha384::calculate(&encrypted);
-        next_digest.to_vec()
-      }
-      2 => {
-        let Ok(next_digest) = sha512::calculate(&encrypted);
-        next_digest.to_vec()
-      }
-      _ => return Err(InvalidEncryption),
-    };
+    compute_hash_rev56_for_round(&mut digest, &encrypted)?;
 
     match ::core::cmp::PartialOrd::partial_cmp(&(round), &(64)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
@@ -645,6 +599,55 @@ fn compute_hash_rev56(
   }
 
   digest.first_chunk::<32>().copied().ok_or(InvalidEncryption)
+}
+
+fn compute_hash_rev56_on_round(
+  user_string: Option<&[u8]>,
+  digest: &[u8],
+  single: &mut Vec<u8>,
+) -> Result<(Vec<u8>, Vec<u8>), DecryptionError> {
+  match user_string {
+    Some(user_bytes) => {
+      single.extend_from_slice(user_bytes);
+    }
+    ::core::option::Option::None => {}
+  }
+
+  let repeated = single.repeat(64);
+
+  let key = digest.first_chunk::<16>().ok_or(InvalidEncryption)?;
+  let iv = digest
+    .get(16..)
+    .and_then(<[u8]>::first_chunk::<16>)
+    .ok_or(InvalidEncryption)?;
+  let Ok(cipher) = AES128Cipher::new(key);
+  let aes = cipher.ok_or(InvalidEncryption)?;
+  let Ok(encrypted) = aes.encrypt_cbc(&repeated, iv);
+  Ok((repeated, encrypted))
+}
+
+fn compute_hash_rev56_for_round(
+  digest: &mut Vec<u8>,
+  encrypted: &[u8],
+) -> Result<(), DecryptionError> {
+  let first_block = encrypted.first_chunk::<16>().ok_or(InvalidEncryption)?;
+  let selection = u128::from_be_bytes(*first_block).wrapping_rem(3);
+  *digest = match selection {
+    0 => {
+      let Ok(next_digest) = sha256::calculate(encrypted);
+      next_digest.to_vec()
+    }
+    1 => {
+      let Ok(next_digest) = sha384::calculate(encrypted);
+      next_digest.to_vec()
+    }
+    2 => {
+      let Ok(next_digest) = sha512::calculate(encrypted);
+      next_digest.to_vec()
+    }
+    _ => return Err(InvalidEncryption),
+  };
+  Ok(())
 }
 
 enum MetadataEncryption {
@@ -666,23 +669,24 @@ fn decryption_key_rev1234(
   let ::core::result::Result::Ok(copied_bytes) =
     ::console_core_number_conversion::fixed_index(password.0.len().min(padded_password.len()));
   let ::core::result::Result::Ok(padded_width) =
-    ::console_core_number_conversion::fixed_index(padded_password.len().wrapping_sub(
-      match ::console_core_number_conversion::index(copied_bytes) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    ));
+    ::console_core_number_conversion::fixed_index(padded_password.len().wrapping_sub({
+      let Ok(native_position) = ::console_core_number_conversion::index(copied_bytes);
+      native_position
+    }));
   let prefix = password
     .0
     .get(
-      ..match ::console_core_number_conversion::index(copied_bytes) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      ..{
+        let Ok(native_position) = ::console_core_number_conversion::index(copied_bytes);
+        native_position
       },
     )
     .ok_or(InvalidEncryption)?;
   let tail = PASSWORD_PADDING
     .get(
-      ..match ::console_core_number_conversion::index(padded_width) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      ..{
+        let Ok(native_position) = ::console_core_number_conversion::index(padded_width);
+        native_position
       },
     )
     .ok_or(InvalidEncryption)?;
@@ -701,7 +705,15 @@ fn decryption_key_rev1234(
     _ => {}
   }
 
-  let Ok(mut hash) = md5::calculate(&md5_input);
+  decryption_key_rev1234_with_md5_input(revision, byte_length, &md5_input)
+}
+
+fn decryption_key_rev1234_with_md5_input(
+  revision: u8,
+  byte_length: u16,
+  md5_input: &[u8],
+) -> Result<Vec<u8>, DecryptionError> {
+  let Ok(mut hash) = md5::calculate(md5_input);
   let Ok(key_width) = index(byte_length);
 
   match revision.cmp(&3) {
@@ -727,8 +739,7 @@ fn authenticate_user_password_rev234(
 ) -> Result<(), DecryptionError> {
   let matches = match revision {
     2 => {
-      let mut rc = Rc4::new(decryption_key)?;
-      let expected = rc.decrypt(&PASSWORD_PADDING)?;
+      let expected = prepare_decryption_key(decryption_key)?;
       expected.as_slice() == user_string.as_ref()
     }
     3 | 4 => {
@@ -742,6 +753,11 @@ fn authenticate_user_password_rev234(
   (matches)
     .then_some(())
     .ok_or(DecryptionError::PasswordProtected)
+}
+
+fn prepare_decryption_key(decryption_key: &[u8]) -> Result<Vec<u8>, DecryptionError> {
+  let mut rc = Rc4::new(decryption_key)?;
+  rc.decrypt(&PASSWORD_PADDING)
 }
 
 fn user_password_rev34(decryption_key: &[u8], id: &[u8]) -> Result<Vec<u8>, DecryptionError> {
@@ -790,15 +806,17 @@ fn decryption_key_rev56(
   );
   let owner_bytes = owner_string
     .get(
-      ..match ::console_core_number_conversion::index(string_width) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      ..{
+        let Ok(native_position) = ::console_core_number_conversion::index(string_width);
+        native_position
       },
     )
     .ok_or(InvalidEncryption)?;
   let user_bytes = user_string
     .get(
-      ..match ::console_core_number_conversion::index(string_width) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      ..{
+        let Ok(native_position) = ::console_core_number_conversion::index(string_width);
+        native_position
       },
     )
     .ok_or(InvalidEncryption)?;

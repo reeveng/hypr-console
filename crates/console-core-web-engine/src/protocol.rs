@@ -1,6 +1,5 @@
 //! The line protocol shared by the window and the three renderer workers.
 
-use console_core_iteration::reject::*;
 use super::{
   DownloadState, Event, FindDirection, LoadEvent, MAX_READER_BYTES, MAX_TITLE_BYTES, PageCommand,
   PageInput, PageUpdate, Request, TabCommand, TextRequest,
@@ -9,6 +8,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use core::str::FromStr;
@@ -394,7 +394,11 @@ fn point_of(text: &str) -> Result<Option<Point<f64>>, Never> {
 
   Ok(
     pair
-      .reject(|(x, y)| !x.is_finite() || !y.is_finite())
+      .reject(|(x, y)| {
+        [&x, &y]
+          .into_iter()
+          .any(|coordinate| !coordinate.is_finite())
+      })
       .map(|(x, y)| Point { x, y }),
   )
 }

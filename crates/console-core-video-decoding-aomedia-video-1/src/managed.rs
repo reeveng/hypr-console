@@ -79,29 +79,16 @@ use std::sync::Arc;
 
 pub use enough::{Stop, StopReason, Unstoppable};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
-  InvalidSettings(&'static str),
-  InitFailed,
-  OutOfMemory,
-  InvalidData,
-  NeedMoreData,
-
-  Cancelled,
-  Other(String),
-}
-
-impl std::fmt::Display for Error {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Self::InvalidSettings(msg) => write!(f, "invalid settings: {}", msg),
-      Self::InitFailed => write!(f, "decoder initialization failed"),
-      Self::OutOfMemory => write!(f, "out of memory"),
-      Self::InvalidData => write!(f, "invalid data"),
-      Self::NeedMoreData => write!(f, "need more data"),
-      Self::Cancelled => write!(f, "decode cancelled via stop token"),
-      Self::Other(msg) => write!(f, "decode error: {}", msg),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Error {
+    InvalidSettings(msg: &'static str) => ("invalid settings: {}", msg),
+    InitFailed => "decoder initialization failed",
+    OutOfMemory => "out of memory",
+    InvalidData => "invalid data",
+    NeedMoreData => "need more data",
+    Cancelled => "decode cancelled via stop token",
+    Other(msg: String) => ("decode error: {}", msg),
   }
 }
 
@@ -537,21 +524,7 @@ impl Decoder {
   }
 
   pub fn decode(&mut self, data: &[u8]) -> Result<Option<Frame>> {
-    let mut rav1d_data = match data.len() {
-      1.. => {
-        let owned = data.to_vec().into_boxed_slice();
-        let Ok(cbox) = crate::src::c_box::CBox::from_box(owned);
-        let carc = CArc::wrap(cbox).map_err(|_| Error::OutOfMemory)?;
-        Rav1dData {
-          data: Some(carc),
-          m: Default::default(),
-        }
-      }
-      0 => Rav1dData {
-        data: None,
-        m: Default::default(),
-      },
-    };
+    let mut rav1d_data = Self::decode_rav1d_data(data)?;
 
     crate::src::lib::rav1d_send_data(&self.ctx, &mut rav1d_data).map_err(|e| {
       let Ok(classify_decode_error) = self.classify_decode_error(e);
@@ -570,6 +543,24 @@ impl Decoder {
         Err(classify_decode_error)
       }
     }
+  }
+
+  fn decode_rav1d_data(data: &[u8]) -> Result<Rav1dData> {
+    Ok(match data.len() {
+      1.. => {
+        let owned = data.to_vec().into_boxed_slice();
+        let Ok(cbox) = crate::src::c_box::CBox::from_box(owned);
+        let carc = CArc::wrap(cbox).map_err(|_| Error::OutOfMemory)?;
+        Rav1dData {
+          data: Some(carc),
+          m: Default::default(),
+        }
+      }
+      0 => Rav1dData {
+        data: None,
+        m: Default::default(),
+      },
+    })
   }
 
   pub fn decode_stamped(&mut self, data: &[u8], timestamp: i64) -> Result<Option<Frame>> {
@@ -885,11 +876,7 @@ impl<'a, Depth: BitDepth> PlaneSet<'a, Depth> {
       Plane::Chroma(ChromaPlane::Red) => (red, chroma_byte_stride),
     };
     let guard = component.slice::<Depth, _>(..);
-    let Ok(sample_size) = fitted::<_, u64>(size_of::<Depth::Pixel>());
-    let stride = match byte_stride.checked_div(sample_size) {
-      Some(samples) => samples,
-      None => 0,
-    };
+    let Ok(stride) = Self::view_stride(byte_stride);
     let Ok(samples) = fitted::<_, u64>(guard.len());
 
     let buffer_height = match samples.checked_div(stride) {
@@ -903,18 +890,30 @@ impl<'a, Depth: BitDepth> PlaneSet<'a, Depth> {
       width: u64::from(size.width),
       height: u64::from(height),
     };
-    let row_layout = match i64::try_from(stride) {
-      Ok(row_stride) => match RowLayout::new(row_size, 0, row_stride) {
-        Ok(layout) => Some(layout),
-        Err(RowLayoutError::Empty | RowLayoutError::Stride | RowLayoutError::Bounds) => None,
-      },
-      Err(_outside_integer_range) => None,
-    };
+    let Ok(row_layout) = Self::view_row_layout(stride, row_size);
     Ok(PlaneView {
       guard,
       stride,
       size: Size { height, ..size },
       row_layout,
+    })
+  }
+
+  fn view_stride(byte_stride: u64) -> Result<u64, Never> {
+    let Ok(sample_size) = fitted::<_, u64>(size_of::<Depth::Pixel>());
+    Ok(match byte_stride.checked_div(sample_size) {
+      Some(samples) => samples,
+      None => 0,
+    })
+  }
+
+  fn view_row_layout(stride: u64, row_size: Size<u64>) -> Result<Option<RowLayout>, Never> {
+    Ok(match i64::try_from(stride) {
+      Ok(row_stride) => match RowLayout::new(row_size, 0, row_stride) {
+        Ok(layout) => Some(layout),
+        Err(RowLayoutError::Empty | RowLayoutError::Stride | RowLayoutError::Bounds) => None,
+      },
+      Err(_outside_integer_range) => None,
     })
   }
 }

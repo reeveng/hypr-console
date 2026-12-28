@@ -135,7 +135,11 @@ impl From<bool> for PageDimensions {
 }
 
 fn share(area: Area<PagePixels>, page: Size<PagePixels>) -> Result<Area, Never> {
-  let (across, down) = match PageDimensions::from(page.width.0 > 0.0 && page.height.0 > 0.0) {
+  let (across, down) = match PageDimensions::from(
+    [page.width.0, page.height.0]
+      .into_iter()
+      .all(|dimension| dimension > 0.0),
+  ) {
     PageDimensions::Measured => (page.width.0, page.height.0),
     PageDimensions::Unavailable => (1.0, 1.0),
   };
@@ -156,24 +160,14 @@ struct Row {
 }
 
 fn row(fields: &[&str]) -> Result<Option<(Row, Area<PagePixels>, String)>, Never> {
-  let numbers: Vec<Option<f64>> = fields
-    .iter()
-    .take(10)
-    .map(|field| match field.parse::<FiniteF64>() {
-      Ok(read) => Some(f64::from(read)),
-      Err(_not_a_finite_number) => None,
-    })
-    .collect();
+  let Ok(numbers) = row_numbers(fields);
 
   let whole = |at: u32| -> Option<u32> {
     let Ok(at_2) = console_core_number_conversion::index(at);
 
     fields
       .get(at_2)
-      .and_then(|field| match field.parse::<u32>() {
-        Ok(read) => Some(read),
-        Err(_not_a_number) => None,
-      })
+      .and_then(|field| field.parse::<u32>().map_or_else(|_not_a_number| None, Some))
   };
 
   let area = match (
@@ -191,10 +185,7 @@ fn row(fields: &[&str]) -> Result<Option<(Row, Area<PagePixels>, String)>, Never
     (_, _, _, _) => return Ok(None),
   };
 
-  let said = match fields.get(11) {
-    Some(said) => said.trim().to_string(),
-    None => String::new(),
-  };
+  let Ok(said) = row_fields(fields);
 
   Ok(match (whole(0), whole(2), whole(3)) {
     (Some(level), Some(block), Some(paragraph)) => Some((
@@ -207,6 +198,25 @@ fn row(fields: &[&str]) -> Result<Option<(Row, Area<PagePixels>, String)>, Never
       said,
     )),
     (None, _, _) | (_, None, _) | (_, _, None) => None,
+  })
+}
+
+fn row_numbers(fields: &[&str]) -> Result<Vec<Option<f64>>, Never> {
+  let numbers: Vec<Option<f64>> = fields
+    .iter()
+    .take(10)
+    .map(|field| match field.parse::<FiniteF64>() {
+      Ok(read) => Some(f64::from(read)),
+      Err(_not_a_finite_number) => None,
+    })
+    .collect();
+  Ok(numbers)
+}
+
+fn row_fields(fields: &[&str]) -> Result<String, Never> {
+  Ok(match fields.get(11) {
+    Some(said) => said.trim().to_string(),
+    None => String::new(),
   })
 }
 
@@ -334,10 +344,12 @@ pub fn word_at(paragraphs: &[Paragraph], at: Point<f64>) -> Result<Option<Found>
 pub fn widen(paragraph: &Paragraph, run: Range<u32>) -> Result<Range<u32>, Never> {
   let (low, high) = (run.start.min(run.end), run.start.max(run.end));
 
-  let mut touched = paragraph
-    .words
-    .iter()
-    .reject(|word| low >= word.run.end || word.run.start > high);
+  let mut touched = paragraph.words.iter().reject(|word| {
+    matches!(
+      (low >= word.run.end, word.run.start > high),
+      (true, _) | (_, true)
+    )
+  });
   let first = touched.next();
   let last = touched.next_back().or(first);
 
@@ -385,7 +397,7 @@ pub fn installed(listed: impl AsRef<[u8]>) -> Result<Vec<String>, Never> {
         Err(_unreadable_language_name) => None,
       })
       .map(str::trim)
-      .reject(|language| language.is_empty() || *language == "osd")
+      .reject(|language| matches!(*language, "" | "osd"))
       .map(str::to_string)
       .collect(),
   )
@@ -444,7 +456,11 @@ pub fn areas(paragraph: &Paragraph, run: &Range<u32>) -> Result<Vec<Area>, Never
     paragraph
       .words
       .iter()
-      .reject(|word| word.run.start >= run.end || run.start >= word.run.end)
+      .reject(|word| {
+        [(word.run.start, run.end), (run.start, word.run.end)]
+          .into_iter()
+          .any(|(upper, lower)| upper >= lower)
+      })
       .map(|word| word.area)
       .collect(),
   )

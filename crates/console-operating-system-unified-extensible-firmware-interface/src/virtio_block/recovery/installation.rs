@@ -3,7 +3,8 @@
 //! marker last so a normal boot never repairs or replaces a damaged program.
 
 use super::{
-  Disk, Error, RECORD_SECTOR, SELECTOR_SECTOR, SectorData, Transfer, Volume, read_header, record,
+  Disk, EMPTY, Error, FIRST_SECTOR, RECORD_SECTOR, SELECTOR_SECTOR, Transfer, Volume,
+  read_header, read_program, record,
 };
 use crate::virtio_block::LocalBlockStorage;
 use alloc::vec::Vec;
@@ -12,10 +13,8 @@ use console_core_state_machine::portable::Effect;
 
 const INSTALL: [u8; 8] = *b"CONS-IN1";
 const INSTALLED: [u8; 8] = *b"CONS-OS1";
-const FIRST_SECTOR: u64 = 16;
-const EMPTY: SectorData = [0; 512];
 
-#[must_use]
+#[must_use = "provide the local block device to mount the installation"]
 pub(crate) fn mount(approved: &[u8]) -> impl Effect<(Volume, Vec<u8>), Error, LocalBlockStorage> {
   move |_: &mut LocalBlockStorage| {
     match approved.len() {
@@ -25,7 +24,8 @@ pub(crate) fn mount(approved: &[u8]) -> impl Effect<(Volume, Vec<u8>), Error, Lo
 
     let mut disk = open(approved)?;
     let program = read_program(&mut disk, approved)?;
-    Ok((record::Volume(disk), program))
+    let checked = validate(program, approved)?;
+    Ok((record::Volume(disk), checked))
   }
 }
 
@@ -39,37 +39,6 @@ fn open(approved: &[u8]) -> Result<Disk, Error> {
   }
 
   Ok(disk)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "the boot loader reserves at most one checked page for the installed image before scheduling"
-  )
-)]
-fn read_program(disk: &mut Disk, approved: &[u8]) -> Result<Vec<u8>, Error> {
-  let mut program = Vec::new();
-  program
-    .try_reserve_exact(approved.len())
-    .map_err(|_| Error::SubmissionBudget)?;
-
-  for (number, chunk) in (FIRST_SECTOR..).zip(approved.chunks(512)) {
-    let sector = disk.transfer(Transfer::Read(number), EMPTY)?;
-    let bytes = sector
-      .get(..chunk.len())
-      .ok_or(Error::Media(super::super::MediaError::UnapprovedImage))?;
-    program.extend_from_slice(bytes);
-  }
-
-  validate(program, approved)
-}
-
-fn validate(program: Vec<u8>, approved: &[u8]) -> Result<Vec<u8>, Error> {
-  match Equality::from(program == approved) {
-    Equality::Equal => Ok(program),
-    Equality::Unequal => Err(Error::Media(super::super::MediaError::UnapprovedImage)),
-  }
 }
 
 fn install(disk: &mut Disk, approved: &[u8]) -> Result<(), Error> {
@@ -109,4 +78,11 @@ fn activate(disk: &mut Disk) -> Result<(), Error> {
   let _published = disk.transfer(Transfer::Write(0), header)?;
   let _committed = disk.transfer(Transfer::Flush, EMPTY)?;
   Ok(())
+}
+
+fn validate(program: Vec<u8>, approved: &[u8]) -> Result<Vec<u8>, Error> {
+  match Equality::from(program == approved) {
+    Equality::Equal => Ok(program),
+    Equality::Unequal => Err(Error::Media(super::super::MediaError::UnapprovedImage)),
+  }
 }

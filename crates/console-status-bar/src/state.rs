@@ -23,10 +23,10 @@
 //! Asking the machine is the program's, because it is the half that needs a
 //! machine.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use console_compositor::{Workspace, WorkspaceKind};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_state_machine::{SingleEffectMachine, SingleTransition};
 
@@ -37,8 +37,8 @@ use crate::preferences::{Item, Placement, Preferences, Visibility};
 use crate::reading::{Reading, StatusItem, Tone};
 use crate::resources::ResourceReadings;
 use crate::settings::Indicator;
-use console_panel_user_interface::settings::SettingsTab;
 use crate::showing::{BarAction, Face, Filling, Layout, Lit, Slot, Span};
+use console_panel_user_interface::settings::SettingsTab;
 
 pub const LAUNCHER: &str = "\u{f003b}";
 
@@ -265,17 +265,7 @@ impl BarState {
         WorkspaceKind::Regular => {}
       }
 
-      let named = match ::core::cmp::PartialOrd::partial_cmp(&(workspace.id), &(0)) {
-        Some(::core::cmp::Ordering::Greater) => workspace.id.to_string(),
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-          workspace.named.clone()
-        }
-      };
-
-      let lit = match Equality::from(self.front == Some(workspace.id)) {
-        Equality::Equal => Lit::Yes,
-        Equality::Unequal => Lit::No,
-      };
+      let Ok((named, lit)) = self.layout_with_clock_for_workspace(workspace);
 
       left.push(Slot {
         spans: vec![Span {
@@ -310,6 +300,39 @@ impl BarState {
       action: Some(BarAction::Calendar),
     }];
 
+    let Ok(mut right) = self.layout_with_clock_song(music);
+
+    let Ok(bell) = reading(&self.bell, notifications, BarAction::Notifications);
+
+    right.push(bell);
+
+    Ok(Layout {
+      left,
+      middle,
+      right,
+      filling,
+    })
+  }
+
+  fn layout_with_clock_for_workspace(
+    &self,
+    workspace: &Workspace,
+  ) -> Result<(String, Lit), Never> {
+    let named = match ::core::cmp::PartialOrd::partial_cmp(&(workspace.id), &(0)) {
+      Some(::core::cmp::Ordering::Greater) => workspace.id.to_string(),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+        workspace.named.clone()
+      }
+    };
+
+    let lit = match Equality::from(self.front == Some(workspace.id)) {
+      Equality::Equal => Lit::Yes,
+      Equality::Unequal => Lit::No,
+    };
+    Ok((named, lit))
+  }
+
+  fn layout_with_clock_song(&self, music: Lit) -> Result<Vec<Slot>, Never> {
     let Ok(song) = reading(&self.music, music, BarAction::Music);
     let mut right = vec![song];
 
@@ -328,16 +351,7 @@ impl BarState {
       }
     }
 
-    let Ok(bell) = reading(&self.bell, notifications, BarAction::Notifications);
-
-    right.push(bell);
-
-    Ok(Layout {
-      left,
-      middle,
-      right,
-      filling,
-    })
+    Ok(right)
   }
 
   pub fn configured(&self, preferences: &Preferences, filling: Filling) -> Result<Layout, Never> {
@@ -350,15 +364,7 @@ impl BarState {
     filling: Filling,
     applets: &[(Widget, Slot)],
   ) -> Result<Layout, Never> {
-    let (clock, face) = match preferences.placement {
-      Placement::Top | Placement::Bottom => (self.clock.as_str(), Face::Clock),
-      Placement::Left | Placement::Right => {
-        let Ok(time) = crate::clock::time_only(&self.clock);
-
-        (time, Face::SideClock)
-      }
-    };
-    let Ok(layout) = self.layout_with_clock(filling, clock, face);
+    let Ok(layout) = self.configured_with_layout(preferences, filling);
     let built_in = layout
       .left
       .into_iter()
@@ -367,10 +373,7 @@ impl BarState {
     let Ok(shortcuts) = self.settings_applets(preferences);
     let Ok(resources) = crate::resources::slots(self.resources, preferences);
     let Ok(progress) = preferences.visibility(Item::UpdateProgress);
-    let visible_filling = match progress {
-      Visibility::Hidden => Filling::None,
-      Visibility::Shown => filling,
-    };
+    let Ok(visible_filling) = Self::configured_with_visible_filling(filling, progress);
     let slots = built_in.chain(shortcuts).flat_map(|mut slot| {
       let action = slot.action?;
       let Ok(identified) = widget(action);
@@ -402,13 +405,41 @@ impl BarState {
     })
   }
 
+  fn configured_with_layout(
+    &self,
+    preferences: &Preferences,
+    filling: Filling,
+  ) -> Result<Layout, Never> {
+    let (clock, face) = match preferences.placement {
+      Placement::Top | Placement::Bottom => (self.clock.as_str(), Face::Clock),
+      Placement::Left | Placement::Right => {
+        let Ok(time) = crate::clock::time_only(&self.clock);
+
+        (time, Face::SideClock)
+      }
+    };
+    self.layout_with_clock(filling, clock, face)
+  }
+
+  fn configured_with_visible_filling(
+    filling: Filling,
+    progress: Visibility,
+  ) -> Result<Filling, Never> {
+    Ok(match progress {
+      Visibility::Hidden => Filling::None,
+      Visibility::Shown => filling,
+    })
+  }
+
   pub fn settings_applets(&self, preferences: &Preferences) -> Result<Vec<Slot>, Never> {
     Ok(
       SettingsTab::EVERY
         .into_iter()
         .reject(|tab| {
-          tab.indicator() != Ok(None)
-            || preferences.settings_visibility(*tab) != Ok(Visibility::Shown)
+          !matches!(
+            (tab.indicator(), preferences.settings_visibility(*tab)),
+            (Ok(None), Ok(Visibility::Shown))
+          )
         })
         .map(|tab| {
           let Ok(lit) = self.panels.lit(Panel::Settings(tab));
@@ -489,9 +520,9 @@ fn battery_display(spans: &mut Vec<Span>, preferences: &Preferences) -> Result<(
       }) => match Equality::from(text.trim().is_empty()) {
         Equality::Equal => {}
         Equality::Unequal => {
-          *face = match preferences.placement {
-            Placement::Top | Placement::Bottom => Face::Reading,
-            Placement::Left | Placement::Right => Face::SideReading,
+          *face = {
+            let Ok(selected_placement) = battery_display_placement(preferences);
+            selected_placement
           };
           spans.retain(|span| span.face != Face::Icon);
         }
@@ -503,9 +534,15 @@ fn battery_display(spans: &mut Vec<Span>, preferences: &Preferences) -> Result<(
   Ok(())
 }
 
+fn battery_display_placement(preferences: &Preferences) -> Result<Face, Never> {
+  Ok(match preferences.placement {
+    Placement::Top | Placement::Bottom => Face::Reading,
+    Placement::Left | Placement::Right => Face::SideReading,
+  })
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
 
   fn showing(up: Vec<Panel>) -> Result<Panels, Never> {

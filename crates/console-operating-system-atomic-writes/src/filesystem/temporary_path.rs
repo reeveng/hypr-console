@@ -175,18 +175,29 @@ mod tests {
     let Ok(owner) = TemporaryPath::directory(path, |_, fault| eprintln!("{fault}"));
     let old = owner.join("old");
     let new = owner.join("new");
-    LocalFiles::run(super::super::create_directory(&old))?;
-    let Ok(staging) = TemporaryPath::directory(old.clone(), |_, fault| eprintln!("{fault}"));
-    LocalFiles::run(super::super::rename(&old, &new))?;
-    LocalFiles::run(super::super::create_directory(&old))?;
-    let Ok(()) = staging.moved();
-    LocalFiles::run(super::super::metadata(&old))?;
-    LocalFiles::run(super::super::metadata(&new))?;
+    replace_moved_directory(&old, &new)?;
+    check_replacement(&old, &new)?;
     owner.remove()?;
     assert!(
       matches!(LocalFiles::run(super::super::metadata(&old)), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
     );
 
+    Ok(())
+  }
+
+  fn replace_moved_directory(old: &Path, new: &Path) -> io::Result<()> {
+    LocalFiles::run(super::super::create_directory(old))?;
+    let Ok(staging) =
+      TemporaryPath::directory(old.to_path_buf(), |_, fault| eprintln!("{fault}"));
+    LocalFiles::run(super::super::rename(old, new))?;
+    LocalFiles::run(super::super::create_directory(old))?;
+    let Ok(()) = staging.moved();
+    Ok(())
+  }
+
+  fn check_replacement(old: &Path, new: &Path) -> io::Result<()> {
+    LocalFiles::run(super::super::metadata(old))?;
+    LocalFiles::run(super::super::metadata(new))?;
     Ok(())
   }
 }

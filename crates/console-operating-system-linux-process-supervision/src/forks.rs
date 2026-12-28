@@ -163,18 +163,19 @@ impl Forked {
     );
 
     match ended {
-      Ok(Some(_ended)) => {
-        let Ok(()) = end_the_group(self.identity.process);
-        let exited = self.child.try_wait()?;
-        let status =
-          exited.ok_or_else(|| io::Error::other("the exited fork was not ready to reap"))?;
-        self.state = State::Reaped(status);
-
-        Ok(Some(status))
-      }
+      Ok(Some(_ended)) => self.reap_group().map(Some),
       Ok(None) | Err(Errno::INTR) => Ok(None),
       Err(fault) => Err(io::Error::from(fault)),
     }
+  }
+
+  fn reap_group(&mut self) -> io::Result<ExitStatus> {
+    let Ok(()) = end_the_group(self.identity.process);
+    let exited = self.child.try_wait()?;
+    let status =
+      exited.ok_or_else(|| io::Error::other("the exited fork was not ready to reap"))?;
+    self.state = State::Reaped(status);
+    Ok(status)
   }
 }
 
@@ -204,24 +205,37 @@ impl ProcessIdentity {
     insistence: Insistence,
     signals: &mut impl ProcessSignals,
   ) -> Result<Reached, Never> {
+    let Ok(identified) = self.identify(signals);
+
+    Ok(match identified {
+      None => Reached::Gone,
+      Some(descriptor) => match signals.send(descriptor.as_fd(), insistence) {
+        Ok(()) => Reached::Yes,
+        Err(_already_gone) => Reached::Gone,
+      },
+    })
+  }
+
+  fn identify(self, signals: &mut impl ProcessSignals) -> Result<Option<OwnedFd>, Never> {
     let descriptor = match signals.descriptor(self.process.as_raw_nonzero()) {
       Ok(descriptor) => descriptor,
-      Err(_already_gone) => return Ok(Reached::Gone),
+      Err(_already_gone) => return Ok(None),
     };
-    let same = match signals.inode(descriptor.as_fd()) {
+    let Ok(same) = self.compare(signals.inode(descriptor.as_fd()));
+
+    Ok(match same {
+      Same::Other => None,
+      Same::Process => Some(descriptor),
+    })
+  }
+
+  fn compare(self, observed: io::Result<u64>) -> Result<Same, Never> {
+    Ok(match observed {
       Ok(inode) => match inode.cmp(&self.inode) {
         Ordering::Equal => Same::Process,
         Ordering::Less | Ordering::Greater => Same::Other,
       },
       Err(_unasked) => Same::Other,
-    };
-
-    Ok(match same {
-      Same::Other => Reached::Gone,
-      Same::Process => match signals.send(descriptor.as_fd(), insistence) {
-        Ok(()) => Reached::Yes,
-        Err(_already_gone) => Reached::Gone,
-      },
     })
   }
 }

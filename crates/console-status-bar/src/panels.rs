@@ -37,8 +37,8 @@ use console_core_state_machine::{
 };
 use console_onscreen::Up;
 
-use console_panel_user_interface::settings::SettingsTab;
 use crate::showing::{BarAction, Lit};
+use console_panel_user_interface::settings::SettingsTab;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Panel {
@@ -276,13 +276,25 @@ impl Panels {
       (Phase::Closing(Closing::ForPicker(replacing)), Up::OnScreen, _) => {
         let Ok(replacement) = self.phase(replacing);
 
-        match (replacement, up.contains(&replacing).then_some(())) {
-          (Phase::Opening(Requested::Running), _) | (_, Some(())) => phase,
-          (_, None) => Phase::Open,
+        {
+          let Ok(selected) = Self::seen_for_on_screen(phase, up, replacing, replacement);
+          selected
         }
       }
       (_, Up::OnScreen, _) => Phase::Open,
       (_, Up::NotThere, _) => Phase::Closed,
+    })
+  }
+
+  fn seen_for_on_screen(
+    phase: Phase,
+    up: &BTreeSet<Panel>,
+    replacing: Panel,
+    replacement: Phase,
+  ) -> Result<Phase, Never> {
+    Ok(match (replacement, up.contains(&replacing).then_some(())) {
+      (Phase::Opening(Requested::Running), _) | (_, Some(())) => phase,
+      (_, None) => Phase::Open,
     })
   }
 }
@@ -344,10 +356,7 @@ impl SingleEffectMachine for Panels {
       PanelEvent::Ended(panel) => {
         let Ok(phase) = panels.phase(panel);
         let Ok(drawn) = panel.drawn();
-        let Ok(next) = match drawn {
-          Presentation::AsAPicker => ended(phase),
-          Presentation::ByTheKeyboard => Ok(phase),
-        };
+        let Ok(next) = Self::handle_panel(phase, drawn);
 
         let Ok(()) = panels.set_phase(panel, next);
 
@@ -365,6 +374,15 @@ impl SingleEffectMachine for Panels {
       state: panels,
       effect,
     })
+  }
+}
+
+impl Panels {
+  fn handle_panel(phase: Phase, drawn: Presentation) -> Result<Phase, Never> {
+    match drawn {
+      Presentation::AsAPicker => ended(phase),
+      Presentation::ByTheKeyboard => Ok(phase),
+    }
   }
 }
 

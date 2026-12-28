@@ -223,11 +223,11 @@ pub mod cff2 {
 }
 
 pub mod colrv1_json {
-  use console_core_arithmetic::WithinLimitsAdd;
   use alloc::format;
   use alloc::string::String;
   use alloc::string::ToString;
   use alloc::vec::Vec;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[derive(Debug)]
   pub struct MissingExpectedData {

@@ -10,8 +10,8 @@ use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_operating_system::program_runtime::commands::finished;
 use console_operating_system::program_lifetime::{ProcessIdentity, forked};
+use console_operating_system::program_runtime::commands::finished;
 use console_panel_user_interface::frames::{self, Notice};
 use console_program_contract::ExitStatus;
 use console_program_lifetime::Insistence;
@@ -96,18 +96,10 @@ impl SingleEffectMachine for Menu {
   fn handle(state: View, request: Request) -> Result<SingleTransition<View, Effect>, Never> {
     let mut next = state;
     let effect = match request {
-      Request::Check(seen) => match next.check {
-        Check::Ready { attempt, .. } => match Equality::from(attempt == seen) {
-          Equality::Equal => {
-            let started = attempt.wrapping_add(1);
-            next.check = Check::Checking(started);
-
-            Some(Effect::Check(started))
-          }
-          Equality::Unequal => None,
-        },
-        Check::Checking(_) => None,
-      },
+      Request::Check(seen) => {
+        let Ok(selected) = Self::handle_seen(&mut next, seen);
+        selected
+      }
       Request::Checked(finished, result) => {
         match next.check {
           Check::Checking(attempt) => match Equality::from(attempt == finished) {
@@ -129,6 +121,23 @@ impl SingleEffectMachine for Menu {
     Ok(SingleTransition {
       state: next,
       effect,
+    })
+  }
+}
+
+impl Menu {
+  fn handle_seen(next: &mut View, seen: u64) -> Result<Option<Effect>, Never> {
+    Ok(match next.check {
+      Check::Ready { attempt, .. } => match Equality::from(attempt == seen) {
+        Equality::Equal => {
+          let started = attempt.wrapping_add(1);
+          next.check = Check::Checking(started);
+
+          Some(Effect::Check(started))
+        }
+        Equality::Unequal => None,
+      },
+      Check::Checking(_) => None,
     })
   }
 }
@@ -251,12 +260,16 @@ impl Work {
         let message = format!("Could not start an update worker: {fault}");
         console_core_logging::warn!("Console Updates: {message}");
 
-        self.report(match effect {
-          Effect::ReadPrevious => Request::Previous(Rollback::Unavailable),
-          Effect::Check(attempt) => Request::Checked(attempt, CheckResult::Failed(message)),
-        })
+        self.start_for_fault(effect, message)
       }
     }
+  }
+
+  fn start_for_fault(&self, effect: Effect, message: String) -> Result<(), Never> {
+    self.report(match effect {
+      Effect::ReadPrevious => Request::Previous(Rollback::Unavailable),
+      Effect::Check(attempt) => Request::Checked(attempt, CheckResult::Failed(message)),
+    })
   }
 
   fn report(&self, reply: Request) -> Result<(), Never> {

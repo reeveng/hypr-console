@@ -1,9 +1,9 @@
 //! Drive graphics buffer creation and surface commits through a private Wayland connection.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Format, Importer, Layout, Pixels};
 use crate::desktop::{Desktop, OUTPUT, TilingAppearance};
 use console_compositor_core::output::OutputId;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_atomic_writes::{filesystem, run_shared};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
@@ -11,13 +11,19 @@ use console_core_number_conversion::index;
 use console_operating_system::wayland::client::protocol::{
   wl_buffer, wl_callback, wl_compositor, wl_registry, wl_surface,
 };
-use console_operating_system::wayland::client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::protocols::wp::linux_dmabuf::zv1::client::{
   zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
   zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
 };
-use console_operating_system::wayland::protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use console_operating_system::wayland::protocols::xdg::shell::client::{
+  xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 use console_operating_system::wayland::server::Display;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -46,8 +52,8 @@ impl Importer for Import {
   fn import(&mut self, descriptor: OwnedFd, layout: Layout) -> io::Result<Box<dyn Pixels>> {
     let file = File::from(descriptor);
     let width = u64::from(layout.size.width).within_limits_multiply(4);
-    let rows =
-      u64::from(layout.size.height.within_limits_subtract(1)).within_limits_multiply(u64::from(layout.stride));
+    let rows = u64::from(layout.size.height.within_limits_subtract(1))
+      .within_limits_multiply(u64::from(layout.stride));
     let required = u64::from(layout.offset)
       .within_limits_add(rows)
       .within_limits_add(width);
@@ -283,13 +289,7 @@ impl TestConnection {
   }
 
   fn exchange(&mut self) -> TestResult<()> {
-    self.connection.flush()?;
-    let _requests = self.server.dispatch_clients(&mut self.desktop)?;
-    let Ok(()) = self.desktop.arranged();
-    let barrier = self.connection.display().sync(&self.queue.handle(), ());
-    self.connection.flush()?;
-    let _barrier_requests = self.server.dispatch_clients(&mut self.desktop)?;
-    self.server.flush_clients()?;
+    let barrier = self.exchange_barrier()?;
 
     let _pending = self.queue.dispatch_pending(&mut self.events)?;
 
@@ -310,6 +310,20 @@ impl TestConnection {
     Err(Box::<dyn std::error::Error>::from(
       "Wayland exchange did not reach its barrier",
     ))
+  }
+
+  fn exchange_barrier(
+    &mut self,
+  ) -> TestResult<console_operating_system::wayland::client::protocol::wl_callback::WlCallback>
+  {
+    self.connection.flush()?;
+    let _requests = self.server.dispatch_clients(&mut self.desktop)?;
+    let Ok(()) = self.desktop.arranged();
+    let barrier = self.connection.display().sync(&self.queue.handle(), ());
+    self.connection.flush()?;
+    let _barrier_requests = self.server.dispatch_clients(&mut self.desktop)?;
+    self.server.flush_clients()?;
+    Ok(barrier)
   }
 
   fn bind<Interface: Proxy + 'static>(&self, version: u32) -> TestResult<Interface>
@@ -341,11 +355,7 @@ fn graphics_formats_are_only_advertised_with_an_importer() -> TestResult<()> {
 #[test]
 fn a_client_can_fall_back_after_import_failure_then_commit_an_inverted_graphics_buffer()
 -> TestResult<()> {
-  let mut wire = TestConnection::open(Some(Box::new(Import)))?;
-  let Ok(appearance) = TilingAppearance::borderless();
-  let Ok(()) = wire.desktop.configure_tiling(appearance);
-  let manager = wire.bind::<ZwpLinuxDmabufV1>(3)?;
-  wire.exchange()?;
+  let (mut wire, manager) = prepare_wire()?;
   let code = u32::from_le_bytes(*b"AB24");
   assert_eq!(wire.events.modifiers, vec![(code, 0, 0)]);
   let handle = wire.queue.handle();
@@ -355,13 +365,7 @@ fn a_client_can_fall_back_after_import_failure_then_commit_an_inverted_graphics_
   let rejected = manager.create_params(&handle, ());
   rejected.add(source.as_fd(), 0, 4, 12, 0, 0);
   rejected.create(2, 2, code, zwp_linux_buffer_params_v1::Flags::empty());
-  wire.exchange()?;
-  assert_eq!(wire.events.failed, 1);
-  assert!(wire.events.imported.is_none());
-  rejected.destroy();
-
-  source.write_all_at(&[1, 2, 3, 255, 4, 5, 6, 255], 4)?;
-  source.write_all_at(&[7, 8, 9, 255, 10, 11, 12, 255], 16)?;
+  check_write_all_at(&mut wire, &source, &rejected)?;
   let parameters = manager.create_params(&handle, ());
   parameters.add(source.as_fd(), 0, 4, 12, 0, 0);
   parameters.create(2, 2, code, zwp_linux_buffer_params_v1::Flags::YInvert);
@@ -375,7 +379,41 @@ fn a_client_can_fall_back_after_import_failure_then_commit_an_inverted_graphics_
   manager.destroy();
   drop(source);
 
-  let surface = map_buffer(&mut wire, &buffer)?;
+  check_map_buffer(&mut wire, buffer)
+}
+
+#[cfg(test)]
+fn prepare_wire() -> TestResult<(TestConnection, ZwpLinuxDmabufV1)> {
+  let mut wire = TestConnection::open(Some(Box::new(Import)))?;
+  let Ok(appearance) = TilingAppearance::borderless();
+  let Ok(()) = wire.desktop.configure_tiling(appearance);
+  let manager = wire.bind::<ZwpLinuxDmabufV1>(3)?;
+  wire.exchange()?;
+  Ok((wire, manager))
+}
+
+#[cfg(test)]
+fn check_write_all_at(
+  wire: &mut TestConnection,
+  source: &File,
+  rejected: &ZwpLinuxBufferParamsV1,
+) -> TestResult<()> {
+  wire.exchange()?;
+  assert_eq!(wire.events.failed, 1);
+  assert!(wire.events.imported.is_none());
+  rejected.destroy();
+
+  source.write_all_at(&[1, 2, 3, 255, 4, 5, 6, 255], 4)?;
+  source.write_all_at(&[7, 8, 9, 255, 10, 11, 12, 255], 16)?;
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_map_buffer(
+  wire: &mut TestConnection,
+  buffer: console_operating_system::wayland::client::protocol::wl_buffer::WlBuffer,
+) -> TestResult<()> {
+  let surface = map_buffer(wire, &buffer)?;
   assert!(wire.desktop.graphics_buffer_parameters.0.is_empty());
   let Ok(()) = wire.desktop.arranged();
   let Ok(scene) = wire.desktop.pictures_on(OutputId::PRIMARY);
@@ -401,7 +439,7 @@ fn a_client_can_fall_back_after_import_failure_then_commit_an_inverted_graphics_
   );
   assert_eq!(wire.events.released, vec![buffer]);
 
-  assert_committed_buffer_transform(&mut wire, &surface)
+  assert_committed_buffer_transform(wire, &surface)
 }
 
 fn map_buffer(
@@ -456,10 +494,18 @@ fn assert_committed_buffer_transform(
   wire.exchange()?;
   let Ok(()) = paint_scene(&wire.desktop, display, &mut painted, layout, Cursor::Hidden);
 
-  match Equality::from(
-    painted == [3, 2, 1, 255, 9, 8, 7, 255, 6, 5, 4, 255, 12, 11, 10, 255]
-      && wire.events.released.len() == 1,
+  finish_painted(wire, painted)
+}
+
+fn finish_painted(wire: &mut TestConnection, painted: [u8; 16]) -> TestResult<()> {
+  let painted_equality = match Equality::from(
+    painted == [3, 2, 1, 255, 9, 8, 7, 255, 6, 5, 4, 255, 12, 11, 10, 255],
   ) {
+    Equality::Equal => Equality::from(wire.events.released.len() == 1),
+    Equality::Unequal => Equality::Unequal,
+  };
+
+  match painted_equality {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(Box::<dyn std::error::Error>::from(format!(
       "the committed transform yielded {painted:?} and {:?} releases",

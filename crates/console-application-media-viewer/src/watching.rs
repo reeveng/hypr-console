@@ -26,8 +26,8 @@
 //! so the offer is the list's alone.
 
 use console_core_arithmetic::WithinLimitsMultiply;
-use console_core_time::DurationArithmetic;
 use console_core_internal_programs::InternalProgram;
+use console_core_time::DurationArithmetic;
 use std::path::PathBuf;
 
 use crate::units::Fraction;
@@ -403,8 +403,8 @@ pub fn plays(state: &Watching) -> Result<Kind, Never> {
 #[cfg(test)]
 mod tests {
   use console_core_iteration::reject::*;
-  use console_core_time::DurationArithmetic;
   use console_core_state_machine::{Trace, run_from};
+  use console_core_time::DurationArithmetic;
 
   use super::*;
 

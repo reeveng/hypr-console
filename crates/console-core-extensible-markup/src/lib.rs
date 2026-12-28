@@ -16,8 +16,9 @@ License: ISC.
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 extern crate alloc;
 
 #[cfg(any(feature = "std", test))]
@@ -242,6 +243,15 @@ fn print_node<'a, 'input>(
   writeln_indented(depth, f, format_args!("Element {{"))?;
   let Ok(tag_name) = node.tag_name();
   writeln_indented(depth, f, format_args!("    tag_name: {tag_name:?}"))?;
+  print_attributes_and_namespaces(node, depth, f, pending)
+}
+
+fn print_attributes_and_namespaces<'a, 'input>(
+  node: Node<'a, 'input>,
+  depth: u64,
+  f: &mut fmt::Formatter<'_>,
+  pending: &mut Vec<PrintFrame<'a, 'input>>,
+) -> fmt::Result {
   let Ok(attributes) = node.attributes();
   let Ok(namespaces) = node.namespaces();
   let field_depth = depth.within_limits_add(1);
@@ -584,7 +594,7 @@ impl PartialEq for Attribute<'_, '_> {
     let Ok(expanded_name) = self.data.name.as_expanded_name(self.doc);
     let Ok(other_expanded_name) = other.data.name.as_expanded_name(other.doc);
 
-    expanded_name == other_expanded_name && self.data.value == other.data.value
+    (&expanded_name, &self.data.value) == (&other_expanded_name, &other.data.value)
   }
 }
 
@@ -968,7 +978,7 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
             let Ok(expanded_name) = tag_name.as_expanded_name(self.doc);
 
             crate::NodeMatch::from(
-              expanded_name.uri == Some(uri) && expanded_name.name == name_2.name,
+              (&expanded_name.uri, &expanded_name.name) == (&Some(uri), &name_2.name),
             )
           }
           None => crate::NodeMatch::from(tag_name.local_name == name_2.name),
@@ -1056,7 +1066,7 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
       Some(uri) => attributes.find(|a| {
         let Ok(expanded_name) = a.data.name.as_expanded_name(self.doc);
 
-        expanded_name.uri == Some(uri) && expanded_name.name == name_2.name
+        (&expanded_name.uri, &expanded_name.name) == (&Some(uri), &name_2.name)
       }),
       None => attributes.find(|a| a.data.name.local_name == name_2.name),
     })
@@ -1159,6 +1169,12 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
       }
     }
 
+    self.tail_storage_next_sibling()
+  }
+
+  fn tail_storage_next_sibling(
+    &self,
+  ) -> core::result::Result<Option<&'a StringStorage<'input>>, console_core_never::Never> {
     let Ok(next) = self.next_sibling();
 
     Ok(match next {
@@ -1498,14 +1514,7 @@ impl<'a, 'input> Iterator for Attributes<'a, 'input> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator fixes the index and size types in this method signature"
-    )
-  )]
-  fn nth(&mut self, n: usize) -> Option<Self::Item> {
+  fn nth(&mut self, n: NativeSize) -> Option<Self::Item> {
     self.attrs.nth(n).map(|attr| Attribute {
       doc: self.doc,
       data: attr,
@@ -1513,14 +1522,7 @@ impl<'a, 'input> Iterator for Attributes<'a, 'input> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator fixes the index and size types in this method signature"
-    )
-  )]
-  fn size_hint(&self) -> (usize, Option<usize>) {
+  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
     self.attrs.size_hint()
   }
 }
@@ -1663,14 +1665,7 @@ impl<'a, 'input> Iterator for Descendants<'a, 'input> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator fixes the index type in this method signature"
-    )
-  )]
-  fn nth(&mut self, n: usize) -> Option<Self::Item> {
+  fn nth(&mut self, n: NativeSize) -> Option<Self::Item> {
     self.nodes.nth(n).and_then(|position| {
       let Ok(found) = self.doc.node_at(position);
 
@@ -1678,14 +1673,7 @@ impl<'a, 'input> Iterator for Descendants<'a, 'input> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator fixes the size types in this method signature"
-    )
-  )]
-  fn size_hint(&self) -> (usize, Option<usize>) {
+  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
     self.nodes.size_hint()
   }
 }
@@ -1729,14 +1717,7 @@ impl<'a, 'input> Iterator for NamespaceIter<'a, 'input> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator fixes the index and size types in this method signature"
-    )
-  )]
-  fn nth(&mut self, n: usize) -> Option<Self::Item> {
+  fn nth(&mut self, n: NativeSize) -> Option<Self::Item> {
     self.namespaces.nth(n).and_then(|idx| {
       let Ok(namespace) = self.doc.namespaces.get(*idx);
 
@@ -1745,14 +1726,7 @@ impl<'a, 'input> Iterator for NamespaceIter<'a, 'input> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator fixes the index and size types in this method signature"
-    )
-  )]
-  fn size_hint(&self) -> (usize, Option<usize>) {
+  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
     self.namespaces.size_hint()
   }
 }

@@ -28,8 +28,8 @@
 //!
 //! [`holds`]: crate::holds
 
-use console_core_iteration::reject::*;
 use crate::{Section, holds};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -123,7 +123,8 @@ impl Migration {
 
   pub fn first_apply(&self) -> Result<FirstApply, Never> {
     Ok(
-      self.steps
+      self
+        .steps
         .iter()
         .find(|step| matches!(step, Step::SetupNixDaemon))
         .map_or(FirstApply::Remember, |_| FirstApply::Run),

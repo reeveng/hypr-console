@@ -210,11 +210,13 @@ impl View {
       FileAction::Reveal => "Opening file location…",
       FileAction::Trash => "Moving to Trash…",
     };
-    let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-      console_notifications_client::Application("Browser"),
-      message,
-      None,
-    ));
+    let Ok(()) = console_notifications_client::LocalNotifications::run(
+      console_notifications_client::notify(
+        console_notifications_client::Application("Browser"),
+        message,
+        None,
+      ),
+    );
 
     let Ok(()) = self.invalidate();
 
@@ -226,12 +228,13 @@ impl View {
 
     match message {
       Some(notice) => {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
             console_notifications_client::Application("Browser"),
             notice,
             None,
-          ));
+          ),
+        );
       }
       None => {}
     }
@@ -551,11 +554,9 @@ impl View {
 
     let Ok(length) = fixed_index(current.len());
 
-    match SearchInput::from(
-      selected.is_none() && letter.is_some_and(|ch| !ch.is_control()) && length >= SEARCH_LIMIT,
-    ) {
-      SearchInput::Full => return Ok(()),
-      SearchInput::Accepting => {}
+    match (selected, letter.map(char::is_control), length) {
+      (None, Some(false), SEARCH_LIMIT..) => return Ok(()),
+      _ => {}
     }
 
     let Ok(edited) = self.search.typed_press(press);
@@ -863,13 +864,13 @@ impl View {
   }
 
   fn search_selection(&self) -> Result<(SelectionPaint, CaretPaint), Never> {
-    let focused = self.focus == Focus::Search;
     let Ok(query) = self.search.text();
     let Ok(selected) = self.search.selection();
-    Ok((
-      SelectionPaint::from(focused && selected.is_some() && !query.is_empty()),
-      CaretPaint::from(focused && selected.is_none()),
-    ))
+    Ok(match (self.focus, selected, query.is_empty()) {
+      (Focus::Search, None, _) => (SelectionPaint::Plain, CaretPaint::Visible),
+      (Focus::Search, Some(_), false) => (SelectionPaint::Highlight, CaretPaint::Hidden),
+      _ => (SelectionPaint::Plain, CaretPaint::Hidden),
+    })
   }
 
   fn paint_search(
@@ -1391,20 +1392,6 @@ fn edge(
   })
 }
 
-enum SearchInput {
-  Full,
-  Accepting,
-}
-
-impl From<bool> for SearchInput {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Full,
-      false => Self::Accepting,
-    }
-  }
-}
-
 enum RowHit {
   Inside,
   Outside,
@@ -1457,27 +1444,9 @@ enum SelectionPaint {
   Plain,
 }
 
-impl From<bool> for SelectionPaint {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Highlight,
-      false => Self::Plain,
-    }
-  }
-}
-
 enum CaretPaint {
   Visible,
   Hidden,
-}
-
-impl From<bool> for CaretPaint {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Visible,
-      false => Self::Hidden,
-    }
-  }
 }
 
 enum MenuRow {

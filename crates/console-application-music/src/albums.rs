@@ -86,11 +86,9 @@ pub fn release_id(said: &str) -> Result<Option<&str>, Never> {
   for length in [8, 4, 4, 4, 12] {
     match parts.next() {
       Some(part) => {
-        let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(part.len());
+        let Ok(bytes_release_id_part) = release_id_for_part(length, part);
 
-        match ReleaseIdPart::from(
-          bytes == length && part.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        ) {
+        match bytes_release_id_part {
           ReleaseIdPart::Valid => {}
           ReleaseIdPart::Invalid => return Ok(None),
         }
@@ -102,6 +100,17 @@ pub fn release_id(said: &str) -> Result<Option<&str>, Never> {
   Ok(match parts.next() {
     None => Some(said),
     Some(_extra) => None,
+  })
+}
+
+fn release_id_for_part(length: u32, part: &str) -> Result<ReleaseIdPart, Never> {
+  let Ok(bytes) = console_core_number_conversion::fitted::<_, u32>(part.len());
+
+  Ok(match ReleaseIdPart::from(bytes == length) {
+    ReleaseIdPart::Valid => {
+      ReleaseIdPart::from(part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    }
+    ReleaseIdPart::Invalid => ReleaseIdPart::Invalid,
   })
 }
 

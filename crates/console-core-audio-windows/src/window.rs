@@ -90,7 +90,9 @@ fn kaiser_bessel(
   let ratio = alpha.0 * PI / length;
   let alpha_squared = f64::from(ratio * ratio);
   let weight = |position: u32| {
-    bessel_i0((f64::from(position) * f64::from(size.within_limits_subtract(position))) * alpha_squared)
+    bessel_i0(
+      (f64::from(position) * f64::from(size.within_limits_subtract(position))) * alpha_squared,
+    )
   };
   let mut total = 0.0;
 

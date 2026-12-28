@@ -103,6 +103,24 @@ impl<E> Drop for EventReply<E> {
   }
 }
 
+impl<Id: Send + 'static, E: Send + 'static> Completions<Id, E> {
+  fn reply_for(&self, id: Id) -> Result<EventReply<E>, Never> {
+    let send = self.send.clone();
+    let deliver = Box::new(
+      move |result| match send.try_send(Completion { id, result }) {
+        Ok(()) => {}
+        Err(TrySendError::Disconnected(completion)) => drop(completion),
+        Err(TrySendError::Full(_)) => {
+          console_core_logging::warn!("the actor's reserved completion queue was full")
+        }
+      },
+    );
+    Ok(EventReply {
+      deliver: Some(deliver),
+    })
+  }
+}
+
 impl<M: Machine<Effect: Send + 'static>> Actor<M> {
   pub fn try_submit<Id: Copy + Send + 'static>(
     &self,
@@ -115,19 +133,7 @@ impl<M: Machine<Effect: Send + 'static>> Actor<M> {
       _ => {}
     }
 
-    let send = completions.send.clone();
-    let deliver = Box::new(
-      move |result| match send.try_send(Completion { id, result }) {
-        Ok(()) => {}
-        Err(TrySendError::Disconnected(completion)) => drop(completion),
-        Err(TrySendError::Full(_)) => {
-          console_core_logging::warn!("the actor's reserved completion queue was full")
-        }
-      },
-    );
-    let reply = EventReply {
-      deliver: Some(deliver),
-    };
+    let Ok(reply) = completions.reply_for(id);
 
     match self
       .mailbox

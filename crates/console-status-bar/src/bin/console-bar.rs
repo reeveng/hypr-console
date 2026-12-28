@@ -75,10 +75,10 @@
 //! opened, so asking again every pass cannot miss one, and nothing about it is
 //! inherited by the panels it watches.
 
-use console_core_iteration::reject::*;
-use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::ffi::{OsStr, OsString};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::{UnixDatagram, UnixStream};
@@ -97,19 +97,18 @@ use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Und
 use console_draw_surface::{KeyboardEvent, PointerEvent, Surface, SurfaceError};
 use console_notifications_client::updating;
 use console_onscreen::focus;
-use console_operating_system_file_watching::{changed, refresh};
 use console_operating_system::file_changes::Directories;
 use console_operating_system::latch;
 use console_operating_system::{Effect, run_shared, unix_stream};
+use console_operating_system_file_watching::{changed, refresh};
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Detached, Still};
 use console_status_bar::applets::Applet;
-use console_status_bar::arrangement::Widget;
 use console_status_bar::panels::{self, Panel, PanelEffect, PanelEvent};
 use console_status_bar::preferences::{Placement, Preferences};
 use console_status_bar::reading::StatusItem;
-use console_status_bar::retained::Scene;
-use console_status_bar::showing::{self, BarAction, Filling, Fitting, Rendered, Slot, Wearing};
+use console_status_bar::retained::{AppletSlots, Scene};
+use console_status_bar::showing::{self, BarAction, Filling, Fitting, Rendered, Wearing};
 use console_status_bar::state::{self, BarState, PressEffect};
 use console_status_bar::watch;
 use console_status_bar::{clock, preferences};
@@ -126,8 +125,11 @@ mod paint;
 mod readings;
 
 #[cfg(test)]
-fn wait_for_worker(fd: std::os::fd::BorrowedFd<'_>, failure: &'static str) -> Result<(), Box<dyn std::error::Error>> {
-  use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+fn wait_for_worker(
+  fd: std::os::fd::BorrowedFd<'_>,
+  failure: &'static str,
+) -> Result<(), Box<dyn std::error::Error>> {
+  use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
   let mut watched = [WatchSource::from((fd, Conditions::READABLE))];
   let timeout = console_core_time::Duration::new(2, 0);
@@ -150,30 +152,16 @@ const GATHERING: Duration = Duration::from_millis(120);
 
 const AT_MOST: Duration = Duration::from_secs(60);
 
-#[derive(Debug)]
-enum Cannot {
-  Palette(WearingError),
-  Pipe(std::io::Error),
-  Deaf(std::io::Error),
-  Screenless,
-  Compositor(SurfaceError),
-  WorkspaceFeed(Cause<console_events_client::ipc::Error>),
-  CompositorWorker(Cause<std::io::Error>),
-}
-
-impl std::fmt::Display for Cannot {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Cannot::Palette(why) => write!(to, "{why}"),
-      Cannot::Pipe(why) => write!(to, "nothing to be woken down: {why}"),
-      Cannot::Deaf(why) => write!(to, "nothing to hear an apply or a tab on: {why}"),
-      Cannot::Screenless => {
-        write!(to, "the compositor named no screen to draw a bar across")
-      }
-      Cannot::Compositor(why) => write!(to, "{why}"),
-      Cannot::WorkspaceFeed(why) => write!(to, "workspace feed: {why}"),
-      Cannot::CompositorWorker(why) => write!(to, "compositor worker: {why}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Cannot {
+    Palette(why: WearingError) => "{why}",
+    Pipe(why: std::io::Error) => "nothing to be woken down: {why}",
+    Deaf(why: std::io::Error) => "nothing to hear an apply or a tab on: {why}",
+    Screenless => "the compositor named no screen to draw a bar across",
+    Compositor(why: SurfaceError) => "{why}",
+    WorkspaceFeed(why: Cause<console_events_client::ipc::Error>) => "workspace feed: {why}",
+    CompositorWorker(why: Cause<std::io::Error>) => "compositor worker: {why}",
   }
 }
 
@@ -374,55 +362,77 @@ mod content_tests {
     let mut content = Content::default();
     let Ok(()) = run_shared(refresh(&files.folders), &files.hearing);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&manifests),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &manifests.join("example.json"),
-      br#"{"name":"Example"}"#,
-    ))?;
-    Preferences::update(&at, |preferences| {
-      preferences.placement = Placement::Bottom;
-      let Ok(()) = preferences.toggle_applet("example");
-    })?;
+    let status = check_update(&manifests, &live, &at, &files, &mut content)?;
     let Ok(()) = reload(&files, &mut content);
-    assert_eq!(content.preferences.placement, Placement::Bottom);
-    assert_eq!(content.slots.len(), 1);
-
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&live),
-    )?;
-    let status = live.join("example.txt");
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&status, b""))?;
-    let Ok(()) = reload(&files, &mut content);
-    assert!(content.slots.is_empty());
+    assert_eq!(content.slots.count(), Ok(0));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &status,
       b"Visible again",
     ))?;
     let Ok(()) = reload(&files, &mut content);
-    assert_eq!(content.slots.len(), 1);
+    assert_eq!(content.slots.count(), Ok(1));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &manifests.join("obs.json"),
       include_bytes!("../../../../files/usr/local/share/console/bar-applets/obs.json"),
     ))?;
-    Preferences::update(&at, |preferences| {
+    check_content(&applications, &at, &files, &mut content)
+  }
+
+  #[cfg(test)]
+  fn check_update(
+    manifests: &PathBuf,
+    live: &PathBuf,
+    at: &PathBuf,
+    files: &ContentFiles,
+    content: &mut Content,
+  ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(manifests),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &manifests.join("example.json"),
+      br#"{"name":"Example"}"#,
+    ))?;
+    Preferences::update(at, |preferences| {
+      preferences.placement = Placement::Bottom;
+      let Ok(()) = preferences.toggle_applet("example");
+    })?;
+    let Ok(()) = reload(files, content);
+    assert_eq!(content.preferences.placement, Placement::Bottom);
+    assert_eq!(content.slots.count(), Ok(1));
+
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(live),
+    )?;
+    let status = live.join("example.txt");
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&status, b""))?;
+    Ok(status)
+  }
+
+  #[cfg(test)]
+  fn check_content(
+    applications: &PathBuf,
+    at: &PathBuf,
+    files: &ContentFiles,
+    content: &mut Content,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    Preferences::update(at, |preferences| {
       let Ok(()) = preferences.toggle_applet("obs");
     })?;
-    let Ok(()) = reload(&files, &mut content);
-    assert_eq!(content.slots.len(), 1);
+    let Ok(()) = reload(files, content);
+    assert_eq!(content.slots.count(), Ok(1));
 
-    let desktop_entry = install_obs_desktop_entry(&applications)?;
-    let Ok(()) = reload(&files, &mut content);
-    assert_eq!(content.slots.len(), 2);
+    let desktop_entry = install_obs_desktop_entry(applications)?;
+    let Ok(()) = reload(files, content);
+    assert_eq!(content.slots.count(), Ok(2));
 
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_file(&desktop_entry),
     )?;
-    let Ok(()) = reload(&files, &mut content);
-    assert_eq!(content.slots.len(), 1);
+    let Ok(()) = reload(files, content);
+    assert_eq!(content.slots.count(), Ok(1));
 
     Ok(())
   }
@@ -432,7 +442,7 @@ mod content_tests {
 struct Content {
   preferences: Preferences,
   applets: Vec<Applet>,
-  slots: Vec<(Widget, Slot)>,
+  slots: AppletSlots,
 }
 
 struct ContentSnapshot {
@@ -534,7 +544,10 @@ fn drawing_with(resources: &BarServices, services: &mut impl Services) -> Exit<(
 
 fn drawing_in_scope(
   waiting: &OwnedFd,
-  context: Context<(&Option<console_events_client::ipc::Watch>, &mut surfaces::Worker)>,
+  context: Context<(
+    &Option<console_events_client::ipc::Watch>,
+    &mut surfaces::Worker,
+  )>,
   resources: &BarServices,
   services: &mut impl Services,
 ) -> Result<(), Cannot> {
@@ -710,26 +723,15 @@ fn turned<'a>(
   let Ok(mut requested) = user_input(&mut turning, around.focus_requests, services);
   let Ok(selected) = turning.selection.target();
   let Ok(pointer) = turning.paint.pointer_change(&turning.surface);
-  let pressed = requested.iter().find_map(|request| match request {
-    Requested::BuiltIn(effect @ (PressEffect::Panel(_) | PressEffect::Action(BarAction::Workspace(_)))) => {
-      Some(*effect)
-    }
-    Requested::BuiltIn(PressEffect::Action(_)) | Requested::Applet(_) => None,
-  });
+  let Ok(pressed) = turned_pressed(&requested);
 
   let Ok(()) = request_resident(&mut requested, &mut turning, services);
 
-  let frame = match (
-    pressed,
-    Equality::from(previous == selected),
-    pointer,
-  ) {
+  let frame = match (pressed, Equality::from(previous == selected), pointer) {
     (None, Equality::Equal, Equality::Equal) => Ok(()),
     (Some(_), _, _)
     | (None, Equality::Unequal, _)
-    | (None, Equality::Equal, Equality::Unequal) => {
-      draw_turn(&mut turning, around, services)
-    }
+    | (None, Equality::Equal, Equality::Unequal) => draw_turn(&mut turning, around, services),
   };
   let Ok(()) = begun(requested, &mut turning, services);
 
@@ -744,6 +746,15 @@ fn turned<'a>(
   let Ok(()) = refresh_turn(&mut turning, file_events, around, services);
 
   Ok(Step::Again(turning))
+}
+
+fn turned_pressed(requested: &[Requested]) -> Result<Option<PressEffect>, Never> {
+  Ok(requested.iter().find_map(|request| match request {
+    Requested::BuiltIn(
+      effect @ (PressEffect::Panel(_) | PressEffect::Action(BarAction::Workspace(_))),
+    ) => Some(*effect),
+    Requested::BuiltIn(PressEffect::Action(_)) | Requested::Applet(_) => None,
+  }))
 }
 
 fn request_resident(
@@ -780,23 +791,7 @@ fn draw_turn(
   let wished = turning.content.preferences.placement;
   let Ok(fitting) = Fitting::for_thickness(turning.content.preferences.thickness);
 
-  match Equality::from((turning.placement, turning.fitting) == (wished, fitting)) {
-    Equality::Unequal => {
-      turning.placement = wished;
-      turning.fitting = fitting;
-      turning.selection = Selection::Idle;
-      turning.focus_layer = LayerMode::Passive;
-      let Ok(()) = turning.paint.clear();
-      let Ok(()) = turning.surface.perform(Surface::hide());
-
-      raised(&mut turning.surface, fitting, wished, LayerMode::Passive)?;
-    }
-    Equality::Equal => {}
-  }
-
-  let Ok(previous) = turning.paint.picture();
-  let reservation = previous.map_or(Reservation::New, |_| Reservation::Existing);
-  sync_focus_layer(turning)?;
+  let reservation = draw_reservation(turning, wished, fitting)?;
   paint_turn(turning, around, services)?;
   let Ok(before) = turning.selection.target();
 
@@ -828,6 +823,31 @@ fn draw_turn(
   }
 }
 
+fn draw_reservation(
+  turning: &mut Turning<'_>,
+  wished: Placement,
+  fitting: Fitting,
+) -> Result<Reservation, Cannot> {
+  match Equality::from((turning.placement, turning.fitting) == (wished, fitting)) {
+    Equality::Unequal => {
+      turning.placement = wished;
+      turning.fitting = fitting;
+      turning.selection = Selection::Idle;
+      turning.focus_layer = LayerMode::Passive;
+      let Ok(()) = turning.paint.clear();
+      let Ok(()) = turning.surface.perform(Surface::hide());
+
+      raised(&mut turning.surface, fitting, wished, LayerMode::Passive)?;
+    }
+    Equality::Equal => {}
+  }
+
+  let Ok(previous) = turning.paint.picture();
+  let reservation = previous.map_or(Reservation::New, |_| Reservation::Existing);
+  sync_focus_layer(turning)?;
+  Ok(reservation)
+}
+
 fn paint_turn(
   turning: &mut Turning<'_>,
   around: Around<'_>,
@@ -847,18 +867,21 @@ fn paint_turn(
     }
   };
   let Ok(focus) = turning.selection.target();
-  let Ok(visibility) = progress_visibility(turning);
-  let filling = match visibility {
-    preferences::Visibility::Shown => turning.filling,
-    preferences::Visibility::Hidden => Filling::None,
-  };
+  let Ok(filling) = paint_filling(turning);
 
+  let Ok(slots) = turning.content.slots.for_room(room);
+  let Ok(visible) = console_status_bar::retained::visible_state(
+    &turning.held,
+    turning.placement,
+    turning.fitting,
+    room,
+  );
   turning.paint.draw(
     &mut turning.surface,
     Scene {
-      held: &turning.held,
+      held: &visible,
       preferences: &turning.content.preferences,
-      slots: &turning.content.slots,
+      slots,
       wearing: turning.wearing,
       room,
       fitting: turning.fitting,
@@ -869,6 +892,14 @@ fn paint_turn(
   )?;
 
   Ok(())
+}
+
+fn paint_filling(turning: &mut Turning<'_>) -> core::result::Result<Filling, Never> {
+  let Ok(visibility) = progress_visibility(turning);
+  Ok(match visibility {
+    preferences::Visibility::Shown => turning.filling,
+    preferences::Visibility::Hidden => Filling::None,
+  })
 }
 
 fn progress_visibility(turning: &Turning<'_>) -> Result<preferences::Visibility, Never> {
@@ -1046,6 +1077,14 @@ fn reload_content(
     Some(observed) => observed,
     None => return Ok(()),
   };
+  reload_content_with_wearing(turning, content, wearing)
+}
+
+fn reload_content_with_wearing(
+  turning: &mut Turning<'_>,
+  content: Content,
+  wearing: Wearing,
+) -> Result<(), Never> {
   let Ok(target) = turning.selection.target();
 
   match target {
@@ -1076,14 +1115,7 @@ fn refresh_turn(
   let Ok((running, mut ended)) = reaped(std::mem::take(&mut turning.started), services);
   turning.started = running;
   let Ok(()) = completed_requests(&mut turning.panel_requests, &mut ended);
-  let Ok(mut woke) = waking::take_woken(&mut turning.waking);
-
-  match Equality::from(woke.remove(&Woke::Resume)) {
-    Equality::Equal => {
-      woke.extend([Woke::Battery, Woke::Network, Woke::Sound, Woke::Bluetooth]);
-    }
-    Equality::Unequal => {}
-  }
+  let Ok(woke) = refresh_turn_woke(turning);
 
   turning.settling = woke.first().map_or(Settling::No, |_| Settling::Yes);
 
@@ -1115,6 +1147,21 @@ fn refresh_turn(
   refresh_clock(turning, file_events, elapsed, services)
 }
 
+fn refresh_turn_woke(
+  turning: &mut Turning<'_>,
+) -> Result<std::collections::BTreeSet<Woke>, Never> {
+  let Ok(mut woke) = waking::take_woken(&mut turning.waking);
+
+  match Equality::from(woke.remove(&Woke::Resume)) {
+    Equality::Equal => {
+      woke.extend([Woke::Battery, Woke::Network, Woke::Sound, Woke::Bluetooth]);
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(woke)
+}
+
 fn refresh_clock(
   turning: &mut Turning<'_>,
   file_events: FileEvents,
@@ -1135,7 +1182,9 @@ fn refresh_clock(
   }
 
   let refresh = match (changed, file_events) {
-    (Equality::Unequal, _) | (Equality::Equal, FileEvents::Received) => readings::Trigger::Changed,
+    (Equality::Unequal, _) | (Equality::Equal, FileEvents::Received) => {
+      readings::Trigger::Changed
+    }
     (Equality::Equal, FileEvents::Idle) => readings::Trigger::Poll,
   };
   let Ok(visibility) = progress_visibility(turning);
@@ -1143,6 +1192,13 @@ fn refresh_clock(
     .monitors
     .progress(elapsed, refresh, visibility, services.wakeups());
 
+  refresh_clock_with_latest(turning, latest)
+}
+
+fn refresh_clock_with_latest(
+  turning: &mut Turning<'_>,
+  latest: Option<Filling>,
+) -> Result<(), Never> {
   match latest {
     Some(filling) => turning.filling = filling,
     None => {}
@@ -1197,12 +1253,7 @@ fn raised(
     width: wide,
     height: 0,
   };
-  let (anchor, size) = match placement {
-    Placement::Top => (Anchor::Top, horizontal),
-    Placement::Bottom => (Anchor::Bottom, horizontal),
-    Placement::Left => (Anchor::Left, vertical),
-    Placement::Right => (Anchor::Right, vertical),
-  };
+  let Ok((anchor, size)) = raised_anchor(placement, horizontal, vertical);
 
   let (namespace, keyboard, under) = match layer {
     LayerMode::Focused => {
@@ -1224,6 +1275,19 @@ fn raised(
   }))?;
 
   Ok(())
+}
+
+fn raised_anchor(
+  placement: Placement,
+  horizontal: Size<u32>,
+  vertical: Size<u32>,
+) -> core::result::Result<(Anchor, Size<u32>), Never> {
+  Ok(match placement {
+    Placement::Top => (Anchor::Top, horizontal),
+    Placement::Bottom => (Anchor::Bottom, horizontal),
+    Placement::Left => (Anchor::Left, vertical),
+    Placement::Right => (Anchor::Right, vertical),
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1403,12 +1467,7 @@ fn begun(
       Requested::BuiltIn(PressEffect::Panel(effect)) => {
         let Ok(pending) = start_panel(turning, effect, 2, services);
 
-        match pending {
-          Some(extra) => {
-            console_core_logging::warn!("console-bar: unexpected panel effect {extra:?}")
-          }
-          None => {}
-        }
+        let Ok(()) = begun_for_built_in(pending);
 
         continue;
       }
@@ -1433,6 +1492,17 @@ fn begun(
       }
       None => {}
     }
+  }
+
+  Ok(())
+}
+
+fn begun_for_built_in(pending: Option<PanelEffect>) -> Result<(), Never> {
+  match pending {
+    Some(extra) => {
+      console_core_logging::warn!("console-bar: unexpected panel effect {extra:?}")
+    }
+    None => {}
   }
 
   Ok(())
@@ -1676,6 +1746,10 @@ fn screen(
     Ok(None) | Err(_) => None,
   });
 
+  screen_with_logical(logical)
+}
+
+fn screen_with_logical(logical: Option<Size<u32>>) -> Result<Size<u32>, Cannot> {
   match logical {
     Some(logical_2) => Ok(logical_2),
     None => Err(Cannot::Screenless),

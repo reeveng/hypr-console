@@ -21,6 +21,22 @@ use console_waiting::{Schedule, until_some_handed_result};
 const PATIENCE: Duration = Duration::from_secs(5);
 
 fn observed(at: &Path, wanted: &str) -> Result<(), Box<dyn Error>> {
+  let found = observed_clock(at, wanted)?;
+
+  let _observed = found.ok_or_else(|| {
+    io::Error::new(
+      io::ErrorKind::TimedOut,
+      "the requester did not report its milestone",
+    )
+  })?;
+
+  Ok(())
+}
+
+fn observed_clock(
+  at: &Path,
+  wanted: &str,
+) -> Result<Option<std::string::String>, Box<dyn Error>> {
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::of(PATIENCE);
   let found = console_waiting::Effect::run(
@@ -39,15 +55,7 @@ fn observed(at: &Path, wanted: &str) -> Result<(), Box<dyn Error>> {
     }),
     &mut clock,
   )?;
-
-  let _observed = found.ok_or_else(|| {
-    io::Error::new(
-      io::ErrorKind::TimedOut,
-      "the requester did not report its milestone",
-    )
-  })?;
-
-  Ok(())
+  Ok(found)
 }
 
 #[test]

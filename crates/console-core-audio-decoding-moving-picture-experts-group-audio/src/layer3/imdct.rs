@@ -276,17 +276,7 @@ pub fn imdct12_win(
   let mut tmp = [0f32; 36];
 
   for (w, lane) in (0u32..3).zip(lanes) {
-    let base = 6u32.within_limits_add(w.within_limits_multiply(6));
-
-    for ((i, (left, right)), (a, b, c, d)) in (0u32..3).zip(rows).zip(picks) {
-      let Ok(yl) = dot(lane, left);
-      let Ok(yr) = dot(lane, right);
-
-      accumulate(&mut tmp, base.within_limits_add(2).within_limits_subtract(i), -yl * a)?;
-      accumulate(&mut tmp, base.within_limits_add(3).within_limits_add(i), yl * b)?;
-      accumulate(&mut tmp, base.within_limits_add(6).within_limits_add(i), yr * c)?;
-      accumulate(&mut tmp, base.within_limits_add(11).within_limits_subtract(i), yr * d)?;
-    }
+    imdct12_win_for_lane(rows, picks, &mut tmp, w, lane)?;
   }
 
   let halves = tmp.iter().take(18).zip(tmp.iter().skip(18));
@@ -294,6 +284,36 @@ pub fn imdct12_win(
   for ((slot, kept), (now, later)) in x.iter_mut().zip(overlap.iter_mut()).zip(halves) {
     *slot = now + *kept;
     *kept = *later;
+  }
+
+  Ok(())
+}
+
+fn imdct12_win_for_lane(
+  rows: [([f32; 6], [f32; 6]); 3],
+  picks: [(&f32, &f32, &f32, &f32); 3],
+  tmp: &mut [f32; 36],
+  w: u32,
+  lane: [f32; 6],
+) -> Result<(), Never> {
+  let base = 6u32.within_limits_add(w.within_limits_multiply(6));
+
+  for ((i, (left, right)), (a, b, c, d)) in (0u32..3).zip(rows).zip(picks) {
+    let Ok(yl) = dot(lane, left);
+    let Ok(yr) = dot(lane, right);
+
+    accumulate(
+      tmp,
+      base.within_limits_add(2).within_limits_subtract(i),
+      -yl * a,
+    )?;
+    accumulate(tmp, base.within_limits_add(3).within_limits_add(i), yl * b)?;
+    accumulate(tmp, base.within_limits_add(6).within_limits_add(i), yr * c)?;
+    accumulate(
+      tmp,
+      base.within_limits_add(11).within_limits_subtract(i),
+      yr * d,
+    )?;
   }
 
   Ok(())

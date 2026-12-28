@@ -84,6 +84,13 @@ impl Chunks {
       None => (),
     }
 
+    self.finish_reader(reader)
+  }
+
+  fn finish_reader(
+    &mut self,
+    reader: &mut MediaSourceStream,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     match self.len & 1 {
       1 => {
         reader.read_u8()?;
@@ -98,6 +105,24 @@ impl Chunks {
     &mut self,
     reader: &mut MediaSourceStream,
   ) -> console_core_audio_decoding_interfaces::errors::Result<Option<([u8; 4], u32)>> {
+    self.header_consumed(reader)?;
+
+    match self.consumed.within_limits_add(8).cmp(&self.len) {
+      Ordering::Greater => return Ok(None),
+      Ordering::Less | Ordering::Equal => (),
+    }
+
+    let (tag, len) = self.header_tag(reader)?;
+
+    self.consumed = self.consumed.within_limits_add(8);
+
+    self.header_with_tag(tag, len)
+  }
+
+  fn header_consumed(
+    &mut self,
+    reader: &mut MediaSourceStream,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     match self.consumed & 1 {
       1 => {
         reader.read_u8()?;
@@ -106,19 +131,26 @@ impl Chunks {
       _ => (),
     }
 
-    match self.consumed.within_limits_add(8).cmp(&self.len) {
-      Ordering::Greater => return Ok(None),
-      Ordering::Less | Ordering::Equal => (),
-    }
+    Ok(())
+  }
 
+  fn header_tag(
+    &mut self,
+    reader: &mut MediaSourceStream,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<([u8; 4], u32)> {
     let tag = reader.read_quad_bytes()?;
     let len = match self.byte_order {
       ByteOrder::Little => reader.read_u32()?,
       ByteOrder::Big => reader.read_be_u32()?,
     };
+    Ok((tag, len))
+  }
 
-    self.consumed = self.consumed.within_limits_add(8);
-
+  fn header_with_tag(
+    &mut self,
+    tag: [u8; 4],
+    len: u32,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Option<([u8; 4], u32)>> {
     let remaining = self.len.within_limits_subtract(self.consumed);
 
     match (remaining.cmp(&len), (self.len, len)) {
@@ -328,10 +360,15 @@ impl Stream {
     let info = self
       .packet_info
       .ok_or(Error::DecodeError("riff: block size is 0"))?;
-    let blocks_left = match self.data_end_pos.checked_sub(pos) {
-      Some(left) => left / info.block_size,
-      None => 0,
-    };
+    self.next_packet_with_info(pos, info)
+  }
+
+  fn next_packet_with_info(
+    &mut self,
+    pos: u64,
+    info: PacketInfo,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<Packet> {
+    let Ok(blocks_left) = self.next_packet_blocks_left(pos, info);
 
     match blocks_left {
       0 => return end_of_stream_error(),
@@ -353,6 +390,13 @@ impl Stream {
     let Ok(value_2) = Packet::new_from_boxed_slice(0, pts, dur, buf.into_boxed_slice());
 
     Ok(value_2)
+  }
+
+  fn next_packet_blocks_left(&mut self, pos: u64, info: PacketInfo) -> Result<u64, Never> {
+    Ok(match self.data_end_pos.checked_sub(pos) {
+      Some(left) => left / info.block_size,
+      None => 0,
+    })
   }
 
   pub fn seek(

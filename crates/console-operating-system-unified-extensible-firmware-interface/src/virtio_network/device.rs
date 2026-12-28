@@ -4,12 +4,12 @@
 //! Every available slot refers to descriptor zero. The CPU writes sentinels
 //! to retired rings and frames only after the hardware reset is verified.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use super::ring::{CAPACITY, Direction, HEADER, Invalid, MTU, Ring, SIZE};
 use super::{Error, Frame};
 use crate::pci::{self, Function, LocalConfiguration, Master, Scope};
 use crate::virtio::{Dma, LocalDeviceAccess, Ports, Register};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use console_core_networking::device::{Device, DeviceCapabilities, ReceiveToken, TransmitToken};
 use console_core_networking::time::Instant;
 use console_core_never::Never;
@@ -43,7 +43,7 @@ impl Queue {
     let Ok(()) = LocalDeviceAccess::run(ports.write(Register::QUEUE_SELECT, number));
     let Ok(size) = LocalDeviceAccess::run(ports.read(Register::QUEUE_SIZE));
     let Ok(current) = LocalDeviceAccess::run(ports.read(Register::QUEUE_PAGE));
-    (size == u32::from(SIZE) && current == 0)
+    ((size, current) == (u32::from(SIZE), 0))
       .then_some(())
       .ok_or(Error::Queue)?;
     let page = u32::try_from(base.div_euclid(PAGE)).map_err(|_| Error::Queue)?;
@@ -80,7 +80,8 @@ impl Queue {
   }
 
   fn poll(&mut self) -> Result<Option<u32>, Error> {
-    let Ok(produced) = LocalDeviceAccess::run(self.memory.read::<u16, _>(USED.within_limits_add(2)));
+    let Ok(produced) =
+      LocalDeviceAccess::run(self.memory.read::<u16, _>(USED.within_limits_add(2)));
     let available = self.ring.entry(produced)?;
     let slot = match available {
       Some(slot) => u64::from(slot),
@@ -91,7 +92,8 @@ impl Queue {
       .within_limits_add(4)
       .within_limits_add(slot.within_limits_multiply(8));
     let Ok(head) = LocalDeviceAccess::run(self.memory.read::<u32, _>(entry));
-    let Ok(length) = LocalDeviceAccess::run(self.memory.read::<u32, _>(entry.within_limits_add(4)));
+    let Ok(length) =
+      LocalDeviceAccess::run(self.memory.read::<u32, _>(entry.within_limits_add(4)));
     self
       .ring
       .complete(self.direction, produced, (head, length))?;

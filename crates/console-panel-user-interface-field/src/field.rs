@@ -104,14 +104,7 @@ impl Editor<'_> {
       Effect::CopyAll => {
         let Ok(text) = self.copyable_text();
 
-        match text {
-          Some(contents) => {
-            let Ok(()) = clipboard.copy(contents);
-          }
-          None => {}
-        }
-
-        Ok(Typed::None)
+        Self::perform_copy_all(clipboard, text)
       }
       Effect::Copy | Effect::Cut => {
         let Ok(()) = self.copy(effect, clipboard);
@@ -125,11 +118,29 @@ impl Editor<'_> {
         let Ok(()) = clipboard.cancel();
         let Ok(press) = edit.press();
 
-        match self {
-          Self::Field(field) | Self::Password(field) => field.typed_press(press),
-          Self::Area(area) => area.typed_press(press, &[]),
-        }
+        self.perform_edit(press)
       }
+    }
+  }
+
+  fn perform_copy_all(
+    clipboard: &mut clipboard::Clipboard,
+    text: Option<&str>,
+  ) -> Result<Typed, Never> {
+    match text {
+      Some(contents) => {
+        let Ok(()) = clipboard.copy(contents);
+      }
+      None => {}
+    }
+
+    Ok(Typed::None)
+  }
+
+  fn perform_edit(self, press: KeyPress) -> Result<Typed, Never> {
+    match self {
+      Self::Field(field) | Self::Password(field) => field.typed_press(press),
+      Self::Area(area) => area.typed_press(press, &[]),
     }
   }
 
@@ -149,6 +160,14 @@ impl Editor<'_> {
       Self::Password(_) => Ok(None),
     };
 
+    Self::copy_effect(effect, clipboard, selected)
+  }
+
+  fn copy_effect(
+    effect: menu::Effect,
+    clipboard: &mut clipboard::Clipboard,
+    selected: Option<&str>,
+  ) -> Result<(), Never> {
     match (selected, effect) {
       (Some(text), menu::Effect::Copy) => clipboard.copy(text),
       (Some(text), menu::Effect::Cut) => clipboard.cut(text),
@@ -224,11 +243,7 @@ impl Draft {
         let Ok(end) = measure(&inserted);
         let caret = match (composition.cursor_begin, composition.cursor_end) {
           (0.., _) | (_, 0..) => {
-            let Ok(offset) = index(composition.cursor_end.max(0));
-            let prefix = match composition.text.get(..offset) {
-              Some(prefix) => prefix,
-              None => composition.text.as_str(),
-            };
+            let Ok(prefix) = Self::from_composition(composition);
             let Ok(through) = measure(&format!("{before}{prefix}"));
             Some(through.width)
           }
@@ -251,6 +266,14 @@ impl Draft {
       ),
     };
     Ok(Self { text, editing })
+  }
+
+  fn from_composition(composition: &Composition) -> Result<&str, Never> {
+    let Ok(offset) = index(composition.cursor_end.max(0));
+    Ok(match composition.text.get(..offset) {
+      Some(prefix) => prefix,
+      None => composition.text.as_str(),
+    })
   }
 }
 
@@ -295,7 +318,11 @@ impl Field<'_> {
   pub fn caret_at(&self, said: &str, point: Point<i32>) -> Result<u32, Never> {
     let Ok(line) = self.layout();
     let Ok(font) = TextStyle::Body.font();
-    let x = point.x.within_limits_subtract(line.origin.x).max(0).unsigned_abs();
+    let x = point
+      .x
+      .within_limits_subtract(line.origin.x)
+      .max(0)
+      .unsigned_abs();
     area::caret_position(said, &font, Weight::Plain, x)
   }
 
@@ -327,17 +354,25 @@ impl Field<'_> {
       Editing::Range { caret, .. } => caret,
       Editing::Active { caret: None, .. } | Editing::Inactive | Editing::Selected => 0,
     };
-    let overflow =
-      caret.within_limits_subtract(line.size.width.unsigned_abs().within_limits_subtract(CARET_WIDTH));
+    let overflow = caret.within_limits_subtract(
+      line
+        .size
+        .width
+        .unsigned_abs()
+        .within_limits_subtract(CARET_WIDTH),
+    );
     let Ok(shift) = fitted::<u32, i32>(overflow);
     Ok(Line {
       area: line,
       origin: Point {
         x: line.origin.x.within_limits_subtract(shift),
-        y: line
-          .origin
-          .y
-          .within_limits_add(line.size.height.within_limits_subtract(height).within_limits_divide(2)),
+        y: line.origin.y.within_limits_add(
+          line
+            .size
+            .height
+            .within_limits_subtract(height)
+            .within_limits_divide(2),
+        ),
       },
       height: metrics.height,
     })
@@ -400,6 +435,30 @@ impl Field<'_> {
       Content::Placeholder(hint) => (hint, colors.soft),
     };
 
+    let Ok(font) = self.paint_font(shapes, colors, &line, said);
+    shapes.push(Shape::Text(Text {
+      at: line.origin,
+      width: u32::MAX,
+      said: said.to_owned(),
+      weight: Weight::Plain,
+      font,
+      ink,
+    }));
+
+    let Ok(cursor) = self.paint_cursor(shapes, colors, &line);
+
+    shapes.push(Shape::Clip(Clip::Lifted));
+    let Ok(()) = self.paint_shortcut(shapes, colors);
+    Ok(cursor)
+  }
+
+  fn paint_font(
+    &self,
+    shapes: &mut Vec<Shape>,
+    colors: &Wearing,
+    line: &Line,
+    said: &str,
+  ) -> Result<console_core_fonts::Font, Never> {
     let highlight = match self.editing {
       Editing::Selected => {
         let Ok(width) = measure(said);
@@ -426,16 +485,15 @@ impl Field<'_> {
       None => {}
     }
 
-    let Ok(font) = TextStyle::Body.font();
-    shapes.push(Shape::Text(Text {
-      at: line.origin,
-      width: u32::MAX,
-      said: said.to_owned(),
-      weight: Weight::Plain,
-      font,
-      ink,
-    }));
+    TextStyle::Body.font()
+  }
 
+  fn paint_cursor(
+    &self,
+    shapes: &mut Vec<Shape>,
+    colors: &Wearing,
+    line: &Line,
+  ) -> Result<Option<Part>, Never> {
     match self.editing {
       Editing::Active {
         preedit: Some((start, end)),
@@ -464,7 +522,7 @@ impl Field<'_> {
       | Editing::Range { .. } => {}
     }
 
-    let Ok(cursor) = self.cursor(&line);
+    let Ok(cursor) = self.cursor(line);
 
     match cursor.as_ref() {
       Some(part) => shapes.push(Shape::Panel(Panel {
@@ -477,8 +535,6 @@ impl Field<'_> {
       None => {}
     }
 
-    shapes.push(Shape::Clip(Clip::Lifted));
-    let Ok(()) = self.paint_shortcut(shapes, colors);
     Ok(cursor)
   }
 
@@ -527,8 +583,18 @@ impl Field<'_> {
       },
       &font,
     );
-    let Ok(x) = fitted::<u32, i32>(size.width.within_limits_subtract(metrics.width).within_limits_divide(2));
-    let Ok(y) = fitted::<u32, i32>(size.height.within_limits_subtract(metrics.height).within_limits_divide(2));
+    let Ok(x) = fitted::<u32, i32>(
+      size
+        .width
+        .within_limits_subtract(metrics.width)
+        .within_limits_divide(2),
+    );
+    let Ok(y) = fitted::<u32, i32>(
+      size
+        .height
+        .within_limits_subtract(metrics.height)
+        .within_limits_divide(2),
+    );
     shapes.push(Shape::Text(Text {
       at: Point {
         x: at.x.within_limits_add(x),

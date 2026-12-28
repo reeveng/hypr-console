@@ -5,8 +5,8 @@
 mod companion;
 
 use console_core_computer_concepts::Equality;
-use console_operating_system::{Effect, run_shared, unix_datagram};
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system::{Effect, run_shared, unix_datagram};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,7 +22,7 @@ use console_core_atomic_writes::{whole_with_folders, whole_with_folders_and_perm
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -154,8 +154,9 @@ impl Sites {
       );
 
       let datagram = match bytes.get(
-        ..match ::console_core_number_conversion::index(received) {
-          ::core::result::Result::Ok(native_position) => native_position,
+        ..{
+          let Ok(native_position) = ::console_core_number_conversion::index(received);
+          native_position
         },
       ) {
         Some(bytes_2) => bytes_2,
@@ -179,23 +180,16 @@ impl Sites {
 
   #[must_use]
   pub fn domain(&self, window: &Window, at: u64) -> core::result::Result<Option<String>, Never> {
-    let pid = match window.pid {
-      Some(pid) => pid,
-      None => return Ok(None),
-    };
-    let signal = match self.signals.get(&pid) {
-      Some(signal) => signal,
-      None => return Ok(None),
-    };
+    Ok(window.pid.and_then(|pid| {
+      let signal = self.signals.get(&pid)?;
 
-    let age = signal.at.abs_diff(at).cmp(&FRESH_SECONDS);
+      let age = signal.at.abs_diff(at).cmp(&FRESH_SECONDS);
 
-    Ok(
       match (Equality::from(signal.address == window.address), age) {
         (Equality::Equal, Ordering::Less | Ordering::Equal) => signal.domain.clone(),
         (Equality::Unequal, _) | (_, Ordering::Greater) => None,
-      },
-    )
+      }
+    }))
   }
 }
 
@@ -331,13 +325,7 @@ fn relay(
     Ownership::OutsideLineage => return Ok(()),
   }
 
-  let domain = match message.domain.as_deref() {
-    Some(text) => {
-      let Ok(domain) = normalized_domain(text);
-      domain
-    }
-    None => None,
-  };
+  let Ok(domain) = relay_domain(&message);
   let Ok(at) = run_shared(now(), &SystemWallClock);
   let signal = Site {
     pid,
@@ -346,9 +334,23 @@ fn relay(
     domain,
   };
 
-  let vec = serde_json::to_vec(&signal)?;
+  relay_with_signal(&socket, &signal)
+}
 
-  match run_shared(unix_datagram::send(&vec), &socket) {
+fn relay_domain(message: &Message) -> core::result::Result<Option<String>, Never> {
+  Ok(match message.domain.as_deref() {
+    Some(text) => {
+      let Ok(domain) = normalized_domain(text);
+      domain
+    }
+    None => None,
+  })
+}
+
+fn relay_with_signal(socket: &UnixDatagram, signal: &Site) -> Result<()> {
+  let vec = serde_json::to_vec(signal)?;
+
+  match run_shared(unix_datagram::send(&vec), socket) {
     Ok(()) => Ok(()),
     Err(fault) => match Equality::from(matches!(
       fault.kind(),
@@ -367,9 +369,9 @@ pub fn host<Input: AsFd, Sockets: unix_datagram::Datagrams>(
   move |(input, sockets): &mut (Input, Sockets)| {
     let Ok(number) = console_operating_system::processes::parent_number();
     let parent = match number.map(|process| i32::cast_unsigned(process)) {
-        Some(present) => present,
-        None => 0,
-      };
+      Some(present) => present,
+      None => 0,
+    };
     let fd = input.as_fd();
     console_operating_system_descriptors::nonblocking(fd)?;
 
@@ -409,6 +411,13 @@ fn next_message(fd: BorrowedFd<'_>) -> Result<Option<Message>> {
     Ordering::Less | Ordering::Equal => {}
   }
 
+  next_message_with_message_size(fd, message_size)
+}
+
+fn next_message_with_message_size(
+  fd: BorrowedFd<'_>,
+  message_size: u32,
+) -> Result<Option<Message>> {
   let Ok(byte_count) = index(message_size);
   let mut storage = [0; 1024];
   let bytes = storage
@@ -435,10 +444,12 @@ fn retry_read(fd: BorrowedFd<'_>, fault: io::Error) -> Result<()> {
     Ordering::Less | Ordering::Greater => Err(fault),
   };
 
-  ready.or_else(|failure| match failure.kind().cmp(&io::ErrorKind::Interrupted) {
-    Ordering::Equal => Ok(()),
-    Ordering::Less | Ordering::Greater => Err(Box::from(failure)),
-  })
+  ready.or_else(
+    |failure| match failure.kind().cmp(&io::ErrorKind::Interrupted) {
+      Ordering::Equal => Ok(()),
+      Ordering::Less | Ordering::Greater => Err(Box::from(failure)),
+    },
+  )
 }
 
 fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
@@ -448,10 +459,11 @@ fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
       [_, ..] => {}
     }
 
-    let received = console_operating_system_descriptors::read_available(fd, &mut *remaining).map(|length| {
-      let Ok(count) = fixed_index(length);
-      count
-    });
+    let received =
+      console_operating_system_descriptors::read_available(fd, &mut *remaining).map(|length| {
+        let Ok(count) = fixed_index(length);
+        count
+      });
 
     Ok(match received {
       Ok(0) => Step::Halt(Ok(NativeRead::Closed)),

@@ -66,12 +66,12 @@ struct Leaves {
 
 const _: [(); 4096] = [(); size_of::<Leaves>()];
 const _: [(); 32] = [(); offset_of!(Leaves, frame)];
-const _: () =
-  assert!(DOCUMENT_ADDRESS == CODE_ADDRESS + 6 * PAGE && offset_of!(Leaves, document) == 48);
+const _: () = assert!(DOCUMENT_ADDRESS == CODE_ADDRESS + 6 * PAGE);
+const _: () = assert!(offset_of!(Leaves, document) == 48);
 #[cfg(feature = "native-ipc-benchmark")]
-const _: () = assert!(
-  BENCHMARK_STACK_TOP == CODE_ADDRESS + 9 * PAGE && offset_of!(Leaves, benchmark_stack) == 64
-);
+const _: () = assert!(BENCHMARK_STACK_TOP == CODE_ADDRESS + 9 * PAGE);
+#[cfg(feature = "native-ipc-benchmark")]
+const _: () = assert!(offset_of!(Leaves, benchmark_stack) == 64);
 
 pub struct Frame(Page<[u32; 1024]>);
 
@@ -93,6 +93,10 @@ pub struct Reserved {
   document: Page<Document>,
   #[cfg(feature = "native-task-scheduling")]
   pub(super) scheduled: [AddressSpace; 3],
+  #[cfg(feature = "consoleos")]
+  pub(super) desktop: [AddressSpace; 3],
+  #[cfg(feature = "native-session")]
+  pub(super) reader: AddressSpace,
   #[cfg(feature = "native-ipc-benchmark")]
   benchmark_ring: Page<[u64; 512]>,
   trap_stack: Page<[u8; 16_384]>,
@@ -173,14 +177,29 @@ impl<'space> Task<'space> {
 }
 
 #[cfg(not(feature = "native-task-scheduling"))]
-const RESERVED_PAGES: u64 = 18;
+const BASE_PAGES: u64 = 18;
 #[cfg(all(
   feature = "native-task-scheduling",
   not(feature = "native-ipc-benchmark")
 ))]
-const RESERVED_PAGES: u64 = 36;
+const BASE_PAGES: u64 = 36;
 #[cfg(feature = "native-ipc-benchmark")]
-const RESERVED_PAGES: u64 = 37;
+const BASE_PAGES: u64 = 37;
+
+#[cfg(feature = "native-session")]
+const SESSION_PAGES: u64 = {
+  let Ok(total) = WithinLimits(BASE_PAGES).add(6);
+  total
+};
+#[cfg(not(feature = "native-session"))]
+const SESSION_PAGES: u64 = BASE_PAGES;
+#[cfg(feature = "consoleos")]
+const RESERVED_PAGES: u64 = {
+  let Ok(total) = WithinLimits(SESSION_PAGES).add(18);
+  total
+};
+#[cfg(not(feature = "consoleos"))]
+const RESERVED_PAGES: u64 = SESSION_PAGES;
 const _: () = assert!(
   u64::from_le_bytes(size_of::<Reserved>().to_le_bytes()) == {
     let Ok(value) = WithinLimits(RESERVED_PAGES).multiply(PAGE);
@@ -265,10 +284,33 @@ impl Frame {
 }
 
 impl Reserved {
+  #[cfg(feature = "native-task-scheduling")]
+  fn prepare_tasks(&mut self) -> Result<(), PagingError> {
+    let supervisor = &self.renderer.root;
+
+    for space in &mut self.scheduled {
+      space.inherit(supervisor)?;
+    }
+
+    #[cfg(feature = "consoleos")]
+    for space in &mut self.desktop {
+      space.inherit(supervisor)?;
+    }
+
+    #[cfg(feature = "native-session")]
+    self.reader.inherit(supervisor)?;
+
+    Ok(())
+  }
+
   #[cfg(feature = "native-ipc-benchmark")]
   pub(super) fn prepare_benchmark_ring(&mut self) -> Result<u64, Never> {
     self.benchmark_ring.0.fill(0);
     self.benchmark_ring.physical()
+  }
+
+  pub(super) fn form(&mut self) -> Result<&mut [u8; 16], Never> {
+    Ok(&mut self.document.0.field)
   }
 
   pub(super) fn load_document(&mut self, document: Document) -> Result<(), PagingError> {
@@ -294,7 +336,7 @@ impl Reserved {
       reason = "the exclusive identity-mapped frames are initialized before creating a typed Reserved borrow"
     )
   )]
-  #[must_use]
+  #[must_use = "provide identity-mapped memory for the reservation"]
   pub(crate) fn take<'cursor, 'map>()
   -> impl Effect<&'static mut Self, MemoryError, IdentityMappedFrames<'cursor, 'map>> {
     |memory: &mut IdentityMappedFrames<'cursor, 'map>| {
@@ -329,13 +371,6 @@ impl Reserved {
 
 impl UserExecution for BootstrapProcessor {
   #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the address in CR3 becomes a Rust pointer at the firmware page-table adapter"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
@@ -350,7 +385,8 @@ impl UserExecution for BootstrapProcessor {
     // SAFETY: the boot code is running in kernel mode on the BSP.
     unsafe { asm!("mov {}, cr3", out(reg) kernel, options(nomem, nostack, preserves_flags)) };
 
-    let root = usize::from_le_bytes((kernel & ADDRESS).to_le_bytes());
+    let root = console_core_number_conversion::checked_index(kernel & ADDRESS)
+      .map_err(|_| PagingError::InvalidFrame)?;
     let source = core::ptr::with_exposed_provenance::<u64>(root);
 
     for (index, (renderer, browser)) in memory
@@ -370,10 +406,7 @@ impl UserExecution for BootstrapProcessor {
     }
 
     #[cfg(feature = "native-task-scheduling")]
-    for space in &mut memory.scheduled {
-      space.root.0 = memory.renderer.root.0;
-      space.map_user_pages()?;
-    }
+    memory.prepare_tasks()?;
 
     memory.renderer.map_user_pages()?;
     memory.browser.map_user_pages()
@@ -449,6 +482,12 @@ impl AddressSpace {
   #[cfg(feature = "native-hibernation")]
   pub(super) fn task_stack(&mut self) -> Result<&mut console_kernel::hibernation::Stack, Never> {
     Ok(&mut self.stack.0)
+  }
+
+  #[cfg(feature = "native-task-scheduling")]
+  fn inherit(&mut self, supervisor: &Table) -> Result<(), PagingError> {
+    self.root.0 = supervisor.0;
+    self.map_user_pages()
   }
 
   fn map_user_pages(&mut self) -> Result<(), PagingError> {
@@ -632,4 +671,18 @@ fn configure_nx() -> Result<(), PagingError> {
   }
 
   Ok(())
+}
+
+#[cfg(feature = "consoleos")]
+impl AddressSpace {
+  #[doc = "Borrow the trapped task’s display buffer and incoming edit on its private stack."]
+  pub(super) fn fields(&mut self) -> Result<&mut [[u8; 64]; 2], PagingError> {
+    self
+      .stack
+      .0
+      .as_chunks_mut::<64>()
+      .0
+      .first_chunk_mut()
+      .ok_or(PagingError::ProgramTooLarge)
+  }
 }

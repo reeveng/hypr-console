@@ -106,7 +106,10 @@ fn read_entry(
     Some(name_2) => {
       let Ok(location) = located(&at, &name_2, kinds, files);
 
-      Ok(Some(Entry { name: name_2, location }))
+      Ok(Some(Entry {
+        name: name_2,
+        location,
+      }))
     }
     None => Ok(None),
   }

@@ -1,6 +1,6 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::*;
 use crate::storage::BufferRegion;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use crate::explicit_answers::{Flag, ZeroWindowProbe};
 
@@ -38,16 +38,9 @@ impl Socket<'_> {
     cx: &mut Context,
   ) -> core::result::Result<crate::explicit_answers::SequenceTransmit, console_core_never::Never>
   {
-    match crate::explicit_answers::Flag::from(
-      self.pending_fast_retransmit
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.tx_buffer.is_empty();
-            explicit_value
-          },
-          crate::explicit_answers::Emptiness::Empty
-        ),
-    ) {
+    let Ok(flag) = self.seq_to_transmit_flag();
+
+    match flag {
       crate::explicit_answers::Flag::Set => {
         return Ok(crate::explicit_answers::SequenceTransmit::Pending);
       }
@@ -58,6 +51,70 @@ impl Socket<'_> {
       Some(pair) => pair.local,
       None => return Ok(crate::explicit_answers::SequenceTransmit::Idle),
     };
+    let Ok(effective_mss) = self.seq_to_transmit_effective_mss(cx, local);
+
+    let data_in_flight = self.remote_last_seq != self.local_seq_no;
+
+    match (
+      crate::explicit_answers::Flag::from(matches!(
+        self.state,
+        State::SynSent | State::SynReceived
+      )),
+      crate::explicit_answers::Flag::from(!data_in_flight),
+    ) {
+      (crate::explicit_answers::Flag::Set, crate::explicit_answers::Flag::Set) => {
+        return Ok(crate::explicit_answers::SequenceTransmit::Pending);
+      }
+      (crate::explicit_answers::Flag::Clear, _) | (_, crate::explicit_answers::Flag::Clear) => {}
+    }
+
+    let Ok(queued) = self.tx_buffer.len();
+    let max_send_seq = self.local_seq_no + core::cmp::min(self.remote_win_len, queued);
+    let Ok(max_send) = self.seq_to_transmit_max_send(max_send_seq);
+    let want_fin = matches!(
+      self.state,
+      State::FinWait1 | State::Closing | State::LastAck
+    );
+
+    match (
+      self.nagle,
+      data_in_flight,
+      max_send < effective_mss,
+      want_fin,
+    ) {
+      (true, true, true, false) => return Ok(crate::explicit_answers::SequenceTransmit::Idle),
+      _ => {}
+    }
+
+    Ok(match (max_send, want_fin) {
+      (0, false) => crate::explicit_answers::SequenceTransmit::Idle,
+      (0, true) => crate::explicit_answers::SequenceTransmit::from(
+        self.remote_last_seq == self.local_seq_no + queued,
+      ),
+      _ => crate::explicit_answers::SequenceTransmit::Pending,
+    })
+  }
+
+  fn seq_to_transmit_flag(&self) -> core::result::Result<Flag, console_core_never::Never> {
+    Ok(
+      match crate::explicit_answers::Flag::from(self.pending_fast_retransmit) {
+        crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::from(!matches!(
+          {
+            let Ok(explicit_value) = self.tx_buffer.is_empty();
+            explicit_value
+          },
+          crate::explicit_answers::Emptiness::Empty
+        )),
+        crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+      },
+    )
+  }
+
+  fn seq_to_transmit_effective_mss(
+    &self,
+    cx: &mut Context,
+    local: crate::wire::internet_protocol::InternetEndpoint,
+  ) -> core::result::Result<u32, console_core_never::Never> {
     let ip_header_len = match local.addr {
       InternetAddress::InternetProtocolVersion4(_) => crate::wire::IPV4_HEADER_LEN,
       InternetAddress::InternetProtocolVersion6(_) => crate::wire::IPV6_HEADER_LEN,
@@ -72,25 +129,17 @@ impl Socket<'_> {
     let local_mss = internet_packet_size_limit
       .wrapping_sub(ip_header_len)
       .wrapping_sub(TCP_HEADER_LEN);
-    let effective_mss = local_mss.min(self.remote_mss).within_limits_subtract(options_len);
+    Ok(
+      local_mss
+        .min(self.remote_mss)
+        .within_limits_subtract(options_len),
+    )
+  }
 
-    let data_in_flight = self.remote_last_seq != self.local_seq_no;
-
-    match crate::explicit_answers::Flag::from(
-      matches!(self.state, State::SynSent | State::SynReceived) && !data_in_flight,
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        return Ok(crate::explicit_answers::SequenceTransmit::Pending);
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-
-    let max_send_seq = self.local_seq_no
-      + core::cmp::min(self.remote_win_len, {
-        let Ok(explicit_value) = self.tx_buffer.len();
-        explicit_value
-      });
-
+  fn seq_to_transmit_max_send(
+    &self,
+    max_send_seq: TransmissionControlProtocolSeqNumber,
+  ) -> core::result::Result<u32, console_core_never::Never> {
     let capped_send_seq =
       match crate::explicit_answers::Flag::from(max_send_seq >= self.remote_last_seq) {
         crate::explicit_answers::Flag::Set => max_send_seq - self.remote_last_seq,
@@ -98,45 +147,7 @@ impl Socket<'_> {
       };
 
     let Ok(cwnd_remaining) = self.cwnd_remaining();
-    let max_send = capped_send_seq.min(cwnd_remaining);
-
-    let mut can_send = max_send != 0;
-
-    let can_send_full = max_send >= effective_mss;
-
-    let want_fin = match self.state {
-      State::FinWait1 => true,
-      State::Closing => true,
-      State::LastAck => true,
-      State::Closed
-      | State::PassiveOpen
-      | State::SynSent
-      | State::SynReceived
-      | State::Established
-      | State::FinWait2
-      | State::CloseWait
-      | State::TimeWait => false,
-    };
-
-    match crate::explicit_answers::Flag::from(
-      self.nagle && data_in_flight && !can_send_full && !want_fin,
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        can_send = false;
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-
-    let can_fin = want_fin
-      && self.remote_last_seq
-        == self.local_seq_no + {
-          let Ok(explicit_value) = self.tx_buffer.len();
-          explicit_value
-        };
-
-    Ok(crate::explicit_answers::SequenceTransmit::from(
-      can_send || can_fin,
-    ))
+    Ok(capped_send_seq.min(cwnd_remaining))
   }
 
   fn delayed_ack_expired(
@@ -207,9 +218,9 @@ impl Socket<'_> {
 
           let Ok(last_scaled_window) = self.last_scaled_window();
 
-          match last_scaled_window {
-            Some(last_win) => new_win > 0 && u16::wrapping_div(new_win, 2) >= last_win,
-            None => false,
+          match (new_win, last_scaled_window) {
+            (1.., Some(last_win)) => u16::wrapping_div(new_win, 2) >= last_win,
+            _ => false,
           }
         }
         State::Closed
@@ -288,6 +299,10 @@ impl Socket<'_> {
       Retransmit::Due => {}
     }
 
+    self.prepare_flight_size(now)
+  }
+
+  fn prepare_flight_size(&mut self, now: Instant) -> Result<(), console_core_never::Never> {
     let Ok(in_flight) = self.flight_size();
     let Ok(controller_2) = self.congestion_controller.inner_mut();
 
@@ -435,13 +450,14 @@ impl Socket<'_> {
     let Ok(now) = cx.now();
     let Ok(()) = self.prepare_transmit(now);
 
-    match crate::explicit_answers::Flag::from(
-      matches!(self.state, State::SynReceived) && self.synack_paused,
+    match (
+      crate::explicit_answers::Flag::from(matches!(self.state, State::SynReceived)),
+      crate::explicit_answers::Flag::from(self.synack_paused),
     ) {
-      crate::explicit_answers::Flag::Set => {
+      (crate::explicit_answers::Flag::Set, crate::explicit_answers::Flag::Set) => {
         return Ok(());
       }
-      crate::explicit_answers::Flag::Clear => {}
+      (crate::explicit_answers::Flag::Clear, _) | (_, crate::explicit_answers::Flag::Clear) => {}
     }
 
     let Ok(pending) = self.transmission_pending(cx);
@@ -491,17 +507,7 @@ impl Socket<'_> {
           limited
         };
 
-        match crate::explicit_answers::Flag::from(self.state == State::SynSent) {
-          crate::explicit_answers::Flag::Set => {
-            repr.ack_number = None;
-            repr.window_scale = Some(self.remote_win_shift);
-            repr.sack_permitted = true;
-          }
-          crate::explicit_answers::Flag::Clear => {
-            repr.sack_permitted = self.remote_has_sack;
-            repr.window_scale = self.remote_win_scale.map(|_| self.remote_win_shift);
-          }
-        }
+        let Ok(()) = self.dispatch_syn_sent(&mut repr);
       }
 
       State::Established
@@ -531,8 +537,38 @@ impl Socket<'_> {
     let Ok(()) = ip_repr.set_payload_len(buffer_len);
     emit(cx, packet_meta, (ip_repr, repr))?;
 
+    let Ok(sent) = Self::dispatch_sent(repr, window_probe, is_keep_alive);
+    let Ok(cx_now) = cx.now();
+    let Ok(()) = self.finish_outgoing(cx_now, sent);
+    Ok(())
+  }
+
+  fn dispatch_syn_sent(
+    &mut self,
+    repr: &mut TransmissionControlProtocolRepresentation<'_>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    match crate::explicit_answers::Flag::from(self.state == State::SynSent) {
+      crate::explicit_answers::Flag::Set => {
+        repr.ack_number = None;
+        repr.window_scale = Some(self.remote_win_shift);
+        repr.sack_permitted = true;
+      }
+      crate::explicit_answers::Flag::Clear => {
+        repr.sack_permitted = self.remote_has_sack;
+        repr.window_scale = self.remote_win_scale.map(|_| self.remote_win_shift);
+      }
+    }
+
+    Ok(())
+  }
+
+  fn dispatch_sent(
+    repr: TransmissionControlProtocolRepresentation<'_>,
+    window_probe: ZeroWindowProbe,
+    is_keep_alive: Flag,
+  ) -> core::result::Result<Sent, console_core_never::Never> {
     let Ok(length) = repr.segment_len();
-    let sent = match (window_probe, is_keep_alive) {
+    Ok(match (window_probe, is_keep_alive) {
       (ZeroWindowProbe::Due, Flag::Set | Flag::Clear) => Sent::Probe,
       (ZeroWindowProbe::Waiting, Flag::Set) => Sent::KeepAlive,
       (ZeroWindowProbe::Waiting, Flag::Clear) => Sent::Segment {
@@ -541,10 +577,7 @@ impl Socket<'_> {
         ack: repr.ack_number,
         window: repr.window_len,
       },
-    };
-    let Ok(cx_now) = cx.now();
-    let Ok(()) = self.finish_outgoing(cx_now, sent);
-    Ok(())
+    })
   }
 
   fn apply_keep_alive(
@@ -554,16 +587,19 @@ impl Socket<'_> {
   ) -> Result<crate::explicit_answers::Flag, console_core_never::Never> {
     let Ok(cx_now) = cx.now();
     let Ok(should_keep_alive) = self.timer.should_keep_alive(cx_now);
-    let due = crate::explicit_answers::Flag::from(
-      matches!(should_keep_alive, crate::explicit_answers::KeepAlive::Due)
-        && matches!(
-          {
-            let Ok(explicit_value) = repr.is_empty();
-            explicit_value
-          },
-          crate::explicit_answers::Emptiness::Empty
-        ),
-    );
+    let due = match crate::explicit_answers::Flag::from(matches!(
+      should_keep_alive,
+      crate::explicit_answers::KeepAlive::Due
+    )) {
+      crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::from(matches!(
+        {
+          let Ok(explicit_value) = repr.is_empty();
+          explicit_value
+        },
+        crate::explicit_answers::Emptiness::Empty
+      )),
+      crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+    };
 
     match due {
       crate::explicit_answers::Flag::Set => {
@@ -581,6 +617,35 @@ impl Socket<'_> {
     is_keep_alive: crate::explicit_answers::Flag,
     repr: &TransmissionControlProtocolRepresentation<'_>,
   ) -> Result<(), console_core_never::Never> {
+    let Ok(()) = self.trace_outgoing_is_keep_alive(is_keep_alive, repr);
+
+    match crate::explicit_answers::Flag::from(!matches!(
+      (repr.control, repr.payload.len()),
+      (TransmissionControlProtocolControl::None, 1..)
+    )) {
+      crate::explicit_answers::Flag::Set => {
+        let flags = match (repr.control, repr.ack_number) {
+          (TransmissionControlProtocolControl::Syn, None) => "SYN",
+          (TransmissionControlProtocolControl::Syn, Some(_)) => "SYN|ACK",
+          (TransmissionControlProtocolControl::Fin, Some(_)) => "FIN|ACK",
+          (TransmissionControlProtocolControl::Rst, Some(_)) => "RST|ACK",
+          (TransmissionControlProtocolControl::Psh, Some(_)) => "PSH|ACK",
+          (TransmissionControlProtocolControl::None, Some(_)) => "ACK",
+          _ => "<unreachable>",
+        };
+        net_trace!("sending {}", flags);
+      }
+      crate::explicit_answers::Flag::Clear => {}
+    }
+
+    Ok(())
+  }
+
+  fn trace_outgoing_is_keep_alive(
+    &self,
+    is_keep_alive: crate::explicit_answers::Flag,
+    repr: &TransmissionControlProtocolRepresentation<'_>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     match is_keep_alive {
       crate::explicit_answers::Flag::Set => {
         net_trace!("sending a keep-alive");
@@ -604,24 +669,6 @@ impl Socket<'_> {
           crate::explicit_answers::Flag::Clear => {}
         }
       }
-    }
-
-    match crate::explicit_answers::Flag::from(
-      repr.control != TransmissionControlProtocolControl::None || repr.payload.is_empty(),
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        let flags = match (repr.control, repr.ack_number) {
-          (TransmissionControlProtocolControl::Syn, None) => "SYN",
-          (TransmissionControlProtocolControl::Syn, Some(_)) => "SYN|ACK",
-          (TransmissionControlProtocolControl::Fin, Some(_)) => "FIN|ACK",
-          (TransmissionControlProtocolControl::Rst, Some(_)) => "RST|ACK",
-          (TransmissionControlProtocolControl::Psh, Some(_)) => "PSH|ACK",
-          (TransmissionControlProtocolControl::None, Some(_)) => "ACK",
-          _ => "<unreachable>",
-        };
-        net_trace!("sending {}", flags);
-      }
-      crate::explicit_answers::Flag::Clear => {}
     }
 
     Ok(())
@@ -672,6 +719,14 @@ impl Socket<'_> {
 
     self.ack_delay_timer = AckDelayTimer::Idle;
 
+    self.finish_sent(cx_now, sent)
+  }
+
+  fn finish_sent(
+    &mut self,
+    cx_now: Instant,
+    sent: Sent,
+  ) -> Result<(), console_core_never::Never> {
     match sent {
       Sent::Probe => self.timer.rewind_zero_window_probe(cx_now),
       Sent::KeepAlive => Ok(()),
@@ -703,15 +758,7 @@ impl Socket<'_> {
         let Ok(()) = self.rtte.on_send(now, end);
         let Ok(controller) = self.congestion_controller.inner_mut();
         let Ok(()) = controller.post_transmit(now, length);
-        let Ok(timer) = self.timer.is_retransmit();
-
-        match timer {
-          crate::explicit_answers::RetransmitTimer::Retransmit => {}
-          crate::explicit_answers::RetransmitTimer::Other => {
-            let Ok(timeout) = self.rtte.retransmission_timeout();
-            let Ok(()) = self.timer.set_for_retransmit(now, timeout);
-          }
-        }
+        let Ok(()) = self.record_is_retransmit(now);
       }
     }
 
@@ -727,6 +774,23 @@ impl Socket<'_> {
       | State::Closing
       | State::LastAck
       | State::TimeWait => {}
+    }
+
+    Ok(())
+  }
+
+  fn record_is_retransmit(
+    &mut self,
+    now: Instant,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let Ok(timer) = self.timer.is_retransmit();
+
+    match timer {
+      crate::explicit_answers::RetransmitTimer::Retransmit => {}
+      crate::explicit_answers::RetransmitTimer::Other => {
+        let Ok(timeout) = self.rtte.retransmission_timeout();
+        let Ok(()) = self.timer.set_for_retransmit(now, timeout);
+      }
     }
 
     Ok(())

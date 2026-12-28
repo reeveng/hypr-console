@@ -1,10 +1,13 @@
-use console_core_arithmetic::WithinLimitsMultiply;
 use super::*;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Size;
 use console_core_number_conversion::fixed_index;
 use console_core_places::{LocalPlaces, Locations};
+use console_operating_system::wall_clock::measurements;
 use console_operating_system::wayland::client::protocol::wl_output;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::protocols::ext::idle_notify::v1::client::{
   ext_idle_notification_v1, ext_idle_notifier_v1,
 };
@@ -21,14 +24,15 @@ use console_operating_system::wayland::protocols::ext::session_lock::v1::client:
 use console_operating_system::wayland::protocols::wp::idle_inhibit::zv1::client::{
   zwp_idle_inhibit_manager_v1, zwp_idle_inhibitor_v1,
 };
-use console_operating_system::wayland::protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use console_operating_system::wayland::protocols::wp::viewporter::client::{
+  wp_viewport, wp_viewporter,
+};
 use console_operating_system::wayland::protocols_wlr::layer_shell::v1::client::{
   zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
 use console_operating_system::wayland::protocols_wlr::screencopy::v1::client::{
   zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
 };
-use console_operating_system::wall_clock::measurements;
 use std::os::unix::fs::FileExt;
 
 #[derive(Default)]
@@ -668,14 +672,7 @@ fn capture_with_cursor(
   client.events.desktop_shell.capture = Capture::Waiting;
   let frame =
     copy.capture_output_region(overlay_cursor, output, x, y, width, height, &handle, ());
-  client.roundtrip()?;
-  let offered = match client.events.desktop_shell.capture {
-    Capture::Offered(dimensions) => dimensions,
-    Capture::Waiting | Capture::Ready | Capture::Failed => {
-      return Err(Failure::from("capture did not advertise a buffer"));
-    }
-  };
-  let pixel_width = i32::try_from(offered.0)?;
+  let (offered, pixel_width) = capture_with_cursor_offered(client)?;
   let pixel_height = i32::try_from(offered.1)?;
   let (result, destination) = pixels(
     client,
@@ -693,6 +690,18 @@ fn capture_with_cursor(
   Ok((result, offered))
 }
 
+fn capture_with_cursor_offered(client: &mut Client) -> Result<((u32, u32, u32), i32)> {
+  client.roundtrip()?;
+  let offered = match client.events.desktop_shell.capture {
+    Capture::Offered(dimensions) => dimensions,
+    Capture::Waiting | Capture::Ready | Capture::Failed => {
+      return Err(Failure::from("capture did not advertise a buffer"));
+    }
+  };
+  let pixel_width = i32::try_from(offered.0)?;
+  Ok((offered, pixel_width))
+}
+
 fn await_capture(client: &mut Client) -> Result<()> {
   benchmark::wait_for_event(
     client,
@@ -704,6 +713,10 @@ fn await_capture(client: &mut Client) -> Result<()> {
     },
   )?;
 
+  await_capture_client(client)
+}
+
+fn await_capture_client(client: &mut Client) -> Result<()> {
   match client.events.desktop_shell.capture {
     Capture::Ready => Ok(()),
     Capture::Failed => Err(Failure::from("compositor rejected the capture buffer")),
@@ -757,7 +770,7 @@ fn a_mapped_panel_reflows_tiles_and_appears_in_regional_captures() -> Result<()>
           .configurations
           .last()
           .is_some_and(|configuration| {
-            !configuration.fullscreen && configuration.size == (800, 435)
+            (configuration.fullscreen, configuration.size) == (false, (800, 435))
           }),
       )
     },
@@ -795,6 +808,10 @@ fn map_panel(shell: &mut Client, surface: &wl_surface::WlSurface) -> Result<()> 
 
 fn verify_panel_capture(server: &Server, shell: &mut Client) -> Result<()> {
   let layers = server.layers()?;
+  verify_panel_capture_with_layers(shell, layers)
+}
+
+fn verify_panel_capture_with_layers(shell: &mut Client, layers: Vec<ControlLayer>) -> Result<()> {
   let expected = [ControlLayer {
     namespace: Box::<str>::from("test-panel"),
     x: 0,
@@ -803,18 +820,32 @@ fn verify_panel_capture(server: &Server, shell: &mut Client) -> Result<()> {
     height: 40,
   }];
   let bytes = capture_panel_edge(shell)?;
-  let [background, panel, _] = bytes;
+  let Ok(equality) = prepare_equality(&layers, &expected, bytes);
 
-  match Equality::from(
-    layers == expected
-      && background == [0x12, 0x0b, 0x11, 0xff, 0x12, 0x0b, 0x11, 0xff]
-      && panel == [40, 90, 130, 255, 40, 90, 130, 255],
-  ) {
+  match equality {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(Failure::from(format!(
       "unexpected panel layout {layers:?} or capture {bytes:?}"
     ))),
   }
+}
+
+fn prepare_equality(
+  layers: &[ControlLayer],
+  expected: &[ControlLayer; 1],
+  bytes: [[u8; 8]; 3],
+) -> core::result::Result<Equality, console_core_never::Never> {
+  let [background, panel, _] = bytes;
+
+  Ok(match Equality::from(layers == expected) {
+    Equality::Equal => {
+      match Equality::from(background == [0x12, 0x0b, 0x11, 0xff, 0x12, 0x0b, 0x11, 0xff]) {
+        Equality::Equal => Equality::from(panel == [40, 90, 130, 255, 40, 90, 130, 255]),
+        Equality::Unequal => Equality::Unequal,
+      }
+    }
+    Equality::Unequal => Equality::Unequal,
+  })
 }
 
 fn capture_panel_edge(shell: &mut Client) -> Result<[[u8; 8]; 3]> {
@@ -885,7 +916,8 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
     expect_protection(expected)?;
     let observed =
       console_compositor::native::LocalDatagrams::run(native::stop_when_unlocked(&control))?;
-    assert_eq!(observed, expected);
+    let Ok(decision) = expected.guarded_stop();
+    assert_eq!(observed, decision);
 
     Ok(())
   })?;
@@ -953,8 +985,10 @@ fn expect_focus_after_unlock(
   observer.wait_for(
     |client| {
       Ok(
-        client.events.keyboard_focus.as_ref() == Some(window)
-          && client.events.output.scale == Some(2),
+        (
+          client.events.keyboard_focus.as_ref(),
+          client.events.output.scale,
+        ) == (Some(window), Some(2)),
       )
     },
     "unlock did not restore normal focus and apply the pending scale",
@@ -1020,6 +1054,32 @@ fn acquire_nested_lock(
   let lock = manager.lock(&handle, ());
   let Ok(surface) = locker.surface();
   let lock_surface = lock.get_lock_surface(&surface, &output, &handle, ());
+  acquire_nested_lock_roundtrip(locker)?;
+
+  expect_protection(Protection::Securing)?;
+  host.send(host::Event::Present)?;
+  locker.wait_for(
+    |observed| {
+      Ok(matches!(
+        (
+          observed.events.desktop_shell.lock,
+          &observed.events.desktop_shell.lock_size
+        ),
+        (LockObservation::Locked, Some((800, 480)))
+      ))
+    },
+    "compositor did not confirm the lock and configure its surface",
+  )?;
+  expect_protection(Protection::Locked)?;
+  Ok(LockResources {
+    manager,
+    lock,
+    surface,
+    lock_surface,
+  })
+}
+
+fn acquire_nested_lock_roundtrip(locker: &mut Client) -> Result<()> {
   locker.roundtrip()?;
 
   match locker.events.desktop_shell.lock {
@@ -1032,24 +1092,7 @@ fn acquire_nested_lock(
     }
   }
 
-  expect_protection(Protection::Securing)?;
-  host.send(host::Event::Present)?;
-  locker.wait_for(
-    |observed| {
-      Ok(
-        observed.events.desktop_shell.lock == LockObservation::Locked
-          && observed.events.desktop_shell.lock_size == Some((800, 480)),
-      )
-    },
-    "compositor did not confirm the lock and configure its surface",
-  )?;
-  expect_protection(Protection::Locked)?;
-  Ok(LockResources {
-    manager,
-    lock,
-    surface,
-    lock_surface,
-  })
+  Ok(())
 }
 
 fn exercise_lock_surface(
@@ -1077,12 +1120,22 @@ fn exercise_lock_surface(
   )?;
 
   host.send(host::Event::Enter { x: 60.0, y: 41.0 })?;
+  exercise_lock_surface_send(locker, host, surface)
+}
+
+fn exercise_lock_surface_send(
+  locker: &mut Client,
+  host: &host::Host,
+  surface: &wl_surface::WlSurface,
+) -> Result<()> {
   host.send(host::Event::Key)?;
   locker.wait_for(
     |observed| {
       Ok(
-        observed.events.keyboard_focus.as_ref() == Some(surface)
-          && observed.events.keys.len() == 2,
+        (
+          observed.events.keyboard_focus.as_ref(),
+          observed.events.keys.len(),
+        ) == (Some(surface), 2),
       )
     },
     "host sent no input to the lock surface",
@@ -1092,10 +1145,7 @@ fn exercise_lock_surface(
 
 #[test]
 fn idle_timers_track_activity_and_only_visible_inhibitors() -> Result<()> {
-  let directory = LocalTemporaryDirectories::run(private("nested-idle"))?;
-  let socket = directory.join("host");
-  let host = host::Host::start(&socket)?;
-  let mut server = Server::launch(Some(&socket))?;
+  let (host, mut server) = check_directory()?;
   let (mut client, window) = Client::with_window(&server, "inhibitor")?;
   let handle = client.queue.handle();
   let inhibitor: zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1 =
@@ -1110,6 +1160,24 @@ fn idle_timers_track_activity_and_only_visible_inhibitors() -> Result<()> {
   )?;
   assert!(!client.events.desktop_shell.idle.contains(&(false, true)));
 
+  check_client(&host, &mut server, &mut client)
+}
+
+#[cfg(test)]
+fn check_directory() -> Result<(crate::host::Host, Server)> {
+  let directory = LocalTemporaryDirectories::run(private("nested-idle"))?;
+  let socket = directory.join("host");
+  let host = host::Host::start(&socket)?;
+  let server = Server::launch(Some(&socket))?;
+  Ok((host, server))
+}
+
+#[cfg(test)]
+fn check_client(
+  host: &crate::host::Host,
+  server: &mut Server,
+  client: &mut Client,
+) -> Result<()> {
   host.send(host::Event::Enter { x: 60.0, y: 41.0 })?;
   host.send(host::Event::Key)?;
   client.wait_for(
@@ -1118,7 +1186,7 @@ fn idle_timers_track_activity_and_only_visible_inhibitors() -> Result<()> {
   )?;
 
   applied(
-    &server,
+    server,
     json!({ "action": "switch_workspace", "workspace": 2 }),
   )?;
   client.wait_for(
@@ -1189,13 +1257,7 @@ fn a_cursor_free_capture_waits_for_scene_damage_after_the_pointer_moves() -> Res
 
 #[test]
 fn an_image_capture_session_waits_for_updated_output_pixels() -> Result<()> {
-  let directory = LocalTemporaryDirectories::run(private("scaled-image-capture"))?;
-  let config = directory.join("console/compositor.json");
-  write_configuration(
-    &config,
-    &json!({"version": 1, "tiling": super::BORDERLESS_TILES, "output_scale_percent": 125}),
-  )?;
-  let mut server = Server::launch_at(directory, None, None)?;
+  let mut server = check_write_configuration()?;
   let mut client = Client::connect(&server)?;
   let handle = client.queue.handle();
   let output: wl_output::WlOutput = client.globals.bind(&handle, 1..=4, ())?;
@@ -1243,15 +1305,35 @@ fn an_image_capture_session_waits_for_updated_output_pixels() -> Result<()> {
     "image capture did not resume after the output updated",
   )?;
   let second_copied = measurements::monotonic()?;
-  assert!(matches!(
-    client.events.desktop_shell.image_times.as_slice(),
-    [initial, updated] if started <= *initial && *initial <= first_copied
-      && first_copied <= *updated && *updated <= second_copied
-  ));
+
+  match client.events.desktop_shell.image_times.as_slice() {
+    [initial, updated] => {
+      assert!((started..=first_copied).contains(initial));
+      assert!((first_copied..=second_copied).contains(updated));
+    }
+    times => {
+      return Err(Failure::from(format!(
+        "expected two image timestamps, got {times:?}"
+      )));
+    }
+  }
+
   file.read_exact_at(&mut pixel, 0)?;
   assert_eq!(pixel, [0x33, 0x66, 0xaa, 0xff]);
   next.destroy();
   server.stop()
+}
+
+#[cfg(test)]
+fn check_write_configuration() -> Result<Server> {
+  let directory = LocalTemporaryDirectories::run(private("scaled-image-capture"))?;
+  let config = directory.join("console/compositor.json");
+  write_configuration(
+    &config,
+    &json!({"version": 1, "tiling": super::BORDERLESS_TILES, "output_scale_percent": 125}),
+  )?;
+  let server = Server::launch_at(directory, None, None)?;
+  Ok(server)
 }
 
 fn expect_copied_images(client: &mut Client, count: u64, description: &str) -> Result<()> {
@@ -1356,6 +1438,10 @@ fn expect_secondary_output_image(
   let mut pixel = [0; 4];
   file.read_exact_at(&mut pixel, 0)?;
 
+  finish_pixel(color, pixel)
+}
+
+fn finish_pixel(color: [u8; 4], pixel: [u8; 4]) -> Result<()> {
   match Equality::from(pixel == color) {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(Failure::from(format!(
@@ -1386,6 +1472,15 @@ fn expect_output_specific_lock(
   right.roundtrip()?;
   let outcome = right.events.desktop_shell.capture;
   lock.unlock_and_destroy();
+  finish_secondary_size(right, primary_size, secondary_size, outcome)
+}
+
+fn finish_secondary_size(
+  right: &mut Client,
+  primary_size: Option<(u32, u32)>,
+  secondary_size: Option<(u32, u32)>,
+  outcome: Capture,
+) -> Result<()> {
   right.roundtrip()?;
 
   match (primary_size, secondary_size, outcome) {

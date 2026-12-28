@@ -4,7 +4,7 @@ use std::os::unix::net::UnixDatagram;
 use console_compositor::{LocalCompositor, socket::Connection};
 use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
-use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_draw_surface::{LocalSurfaces, SurfaceProvider};
 use console_onscreen::focus::{Layer, LocalFocus};
 use console_operating_system::Effect;
 use console_operating_system_palette::LocalPalette;
@@ -52,7 +52,7 @@ impl Default for LocalHost {
       surfaces: LocalSurfaces,
       compositor: LocalCompositor::default(),
       programs: LocalInternalPrograms,
-      threads: LocalThreads,
+      threads: LocalThreads::default(),
       focus: LocalFocus::default(),
       notices: capture::Local::default(),
     }

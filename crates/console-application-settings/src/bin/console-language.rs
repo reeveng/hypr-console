@@ -34,11 +34,17 @@ enum Asked {
   Get,
   #[words(word = "list", about = "every locale this machine can use")]
   List,
-  #[words(word = "set", about = "use LOCALE, making it first if it has not been made")]
+  #[words(
+    word = "set",
+    about = "use LOCALE, making it first if it has not been made"
+  )]
   Set,
   #[words(word = "layouts", about = "the keyboards installed")]
   Layouts,
-  #[words(word = "layout", about = "type with KEY, installing it when it is not installed")]
+  #[words(
+    word = "layout",
+    about = "type with KEY, installing it when it is not installed"
+  )]
   Layout,
   #[words(word = "dictation", about = "the dictation language, or set KEY")]
   Dictation,
@@ -157,11 +163,31 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
 }
 
 const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
-  (Asked::Get, |line| line.exactly([]).map(|[]| Request::Locale(LocaleRequest::Get))),
-  (Asked::List, |line| line.exactly([]).map(|[]| Request::Locale(LocaleRequest::List))),
-  (Asked::Set, |line| line.exactly(["LOCALE"]).map(|[name]| Request::Locale(LocaleRequest::Set(name.clone())))),
-  (Asked::Layouts, |line| line.exactly([]).map(|[]| Request::Keyboard(KeyboardRequest::Layouts))),
-  (Asked::Layout, |line| line.exactly(["KEY"]).map(|[name]| Request::Keyboard(KeyboardRequest::Layout(name.clone())))),
+  (Asked::Get, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Locale(LocaleRequest::Get))
+  }),
+  (Asked::List, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Locale(LocaleRequest::List))
+  }),
+  (Asked::Set, |line| {
+    line
+      .exactly(["LOCALE"])
+      .map(|[name]| Request::Locale(LocaleRequest::Set(name.clone())))
+  }),
+  (Asked::Layouts, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Keyboard(KeyboardRequest::Layouts))
+  }),
+  (Asked::Layout, |line| {
+    line
+      .exactly(["KEY"])
+      .map(|[name]| Request::Keyboard(KeyboardRequest::Layout(name.clone())))
+  }),
   (Asked::Dictation, |line| {
     let Ok(operands) = line.operands();
     line.validate(dictation_request(operands))
@@ -434,7 +460,9 @@ mod tests {
       | Request::Keyboard(KeyboardRequest::Layouts)
       | Request::Keyboard(KeyboardRequest::Layout(_))
       | Request::Dictation(DictationRequest::Dictation)
-      | Request::Dictation(DictationRequest::DictationSet(_)) => assert_eq!("set", "another request"),
+      | Request::Dictation(DictationRequest::DictationSet(_)) => {
+        assert_eq!("set", "another request")
+      }
     }
 
     let dictation = request(&["dictation".to_string()])?;

@@ -20,8 +20,8 @@
 //! from the start and from a seek, since it is the reader that decides which
 //! earlier frames a frame needs.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::io::Cursor;
 
@@ -170,26 +170,9 @@ fn drain(reader: &mut MpaReader) -> Result<Decoded, Failure> {
     None => return refused("the stream has no track"),
   };
 
-  let decoder = MpaDecoder::try_new(&parameters, &DecoderOptions::default());
-  let decoder_2 = decoder?;
+  let ended = drain_try_new(reader, &parameters)?;
 
-  let ended = iterate(
-    (&mut *reader, decoder_2, Drained::default()),
-    |(reader_2, mut decoder_3, mut drained)| {
-      Ok(match reader_2.next_packet() {
-        Err(_ended) => Step::Halt(Ok(drained)),
-        Ok(packet) => match take(&mut decoder_3, &packet, &mut drained) {
-          Ok(Outcome::Decoded | Outcome::Rejected) => Step::Again((reader_2, decoder_3, drained)),
-          Err(fault) => Step::Halt(Err(fault)),
-        },
-      })
-    },
-  );
-
-  let drained = match ended {
-    Ok(ended_2) => ended_2?,
-    Err(endless) => return Err(Box::new(endless)),
-  };
+  let drained = drain_drained(ended)?;
 
   let Ok(crc) = crc32::of(&drained.bytes);
   let Ok(bytes) = fitted::<_, u64>(drained.bytes.len());
@@ -204,6 +187,36 @@ fn drain(reader: &mut MpaReader) -> Result<Decoded, Failure> {
     refused: drained.refused,
     bytes,
     crc,
+  })
+}
+
+fn drain_try_new(
+  reader: &mut MpaReader,
+  parameters: &console_core_audio_decoding_interfaces::codecs::CodecParameters,
+) -> Result<Result<Result<Drained, Box<dyn Error>>, console_core_iteration::Endless>, Failure> {
+  let decoder = MpaDecoder::try_new(parameters, &DecoderOptions::default());
+  let decoder_2 = decoder?;
+
+  Ok(iterate(
+    (&mut *reader, decoder_2, Drained::default()),
+    |(reader_2, mut decoder_3, mut drained)| {
+      Ok(match reader_2.next_packet() {
+        Err(_ended) => Step::Halt(Ok(drained)),
+        Ok(packet) => match take(&mut decoder_3, &packet, &mut drained) {
+          Ok(Outcome::Decoded | Outcome::Rejected) => Step::Again((reader_2, decoder_3, drained)),
+          Err(fault) => Step::Halt(Err(fault)),
+        },
+      })
+    },
+  ))
+}
+
+fn drain_drained(
+  ended: Result<Result<Drained, Box<dyn Error>>, console_core_iteration::Endless>,
+) -> Result<Drained, Failure> {
+  Ok(match ended {
+    Ok(ended_2) => ended_2?,
+    Err(endless) => return Err(Box::new(endless)),
   })
 }
 
@@ -228,8 +241,7 @@ fn seek(file: &[u8], mode: SeekMode, ts: u64) -> Result<String, Failure> {
 }
 
 fn lines(name: &str, file: &[u8], ts: u64) -> Result<Vec<String>, Failure> {
-  let mut whole = reader(file, GaplessPlayback::Enabled)?;
-  let gapless = drain(&mut whole)?;
+  let gapless = lines_gapless(file)?;
 
   let mut untrimmed = reader(file, GaplessPlayback::Disabled)?;
   let raw = drain(&mut untrimmed)?;
@@ -243,6 +255,12 @@ fn lines(name: &str, file: &[u8], ts: u64) -> Result<Vec<String>, Failure> {
     format!("{name} accurate {accurate}"),
     format!("{name} coarse {coarse}"),
   ])
+}
+
+fn lines_gapless(file: &[u8]) -> Result<Decoded, Failure> {
+  let mut whole = reader(file, GaplessPlayback::Enabled)?;
+  let gapless = drain(&mut whole)?;
+  Ok(gapless)
 }
 
 fn expected(name: &str) -> Result<Vec<&'static str>, Failure> {
@@ -444,10 +462,7 @@ fn a_layer_one_mono_stream_decodes_every_frame_as_one_channel() -> Result<(), Fa
 fn the_constructed_layer_one_mono_stream_matches_an_independent_decoder() -> Result<(), Failure> {
   let file = include_bytes!("fixtures/l1_mono.mp1");
   let reference = include_bytes!("goldens/layer1-mono.f32le");
-  let mut whole = reader(file, GaplessPlayback::Disabled)?;
-  let Ok(tracks) = whole.tracks();
-  let track = tracks.first().ok_or("the stream has no track")?;
-  let mut decoder = MpaDecoder::try_new(&track.codec_params, &DecoderOptions::default())?;
+  let (mut whole, mut decoder) = prepare_whole(file)?;
   let mut drained = Drained::default();
   let Ok(limit) = fitted::<_, u64>(file.len());
 
@@ -494,4 +509,13 @@ fn the_constructed_layer_one_mono_stream_matches_an_independent_decoder() -> Res
   );
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_whole(file: &[u8; 6240]) -> Result<(MpaReader, MpaDecoder), Failure> {
+  let whole = reader(file, GaplessPlayback::Disabled)?;
+  let Ok(tracks) = whole.tracks();
+  let track = tracks.first().ok_or("the stream has no track")?;
+  let decoder = MpaDecoder::try_new(&track.codec_params, &DecoderOptions::default())?;
+  Ok((whole, decoder))
 }

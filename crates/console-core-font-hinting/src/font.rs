@@ -43,9 +43,10 @@ impl<'a> FontProgram<'a> {
       Err(ReadError::TableIsMissing(_tag)) => 0,
       Err(fault) => return Err(fault),
     };
-    let instructions = crate::InstructionPresence::from(
-      !(limits.max_instructions == 0 && fpgm.is_empty() && prep.is_empty()),
-    );
+    let instructions = crate::InstructionPresence::from(!matches!(
+      (limits.max_instructions, fpgm.len(), prep.len()),
+      (0, 0, 0)
+    ));
     Ok(Self {
       font: font.clone(),
       fpgm,

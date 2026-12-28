@@ -1,5 +1,5 @@
-use console_core_time::DurationArithmetic;
 use super::*;
+use console_core_time::DurationArithmetic;
 
 use console_core_time::Duration;
 use std::collections::VecDeque;
@@ -12,14 +12,14 @@ use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_effect::async_effect::TestClock;
 use console_core_effect::{Fiber, StopReason};
 use console_core_tracing::{Descriptor, Observation, Phase, SpanId};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_waiting::until_some_handed_result;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 use crate::Unserved;
 use crate::ipc::Trace;
 use crate::serving;
-use console_events_transport::FRAME_TIME;
 use crate::sources::{Origin, Subscribed, Workers};
+use console_events_transport::FRAME_TIME;
 use console_operating_system::{latch, unix_stream};
 
 const LIMIT: Duration = Duration::from_secs(2);
@@ -74,7 +74,10 @@ fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
         Ok(stream) => Ok(Some(stream)),
         Err(fault) => {
           let kind = fault.kind();
-          let retry = kind == io::ErrorKind::NotFound || kind == io::ErrorKind::ConnectionRefused;
+          let retry = matches!(
+            kind,
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+          );
 
           retry.then_some(None).ok_or(fault)
         }
@@ -140,7 +143,12 @@ fn stopping_the_relay_joins_a_connected_silent_compositor() -> Result<(), Failur
   )]
   let end = peer.read(&mut [0]).map(|bytes| bytes == 0)?;
   assert!(end);
-  assert_socket_removed(&socket)?;
+  check_traced(&socket, &traced)
+}
+
+#[cfg(test)]
+fn check_traced(socket: &PathBuf, traced: &Receiver<Observation>) -> Result<(), Failure> {
+  assert_socket_removed(socket)?;
   let finished = traced.recv_timeout(LIMIT)?;
   assert_eq!(
     finished.phase,
@@ -242,8 +250,8 @@ fn assert_readable(fd: impl AsFd) -> Result<(), Failure> {
 }
 
 fn send_bytes(peer: &UnixStream, bytes: &[u8]) -> io::Result<()> {
-  let Ok(written) =
-    console_operating_system_descriptors::write_available(peer, bytes).map(console_core_number_conversion::fixed_index)?;
+  let Ok(written) = console_operating_system_descriptors::write_available(peer, bytes)
+    .map(console_core_number_conversion::fixed_index)?;
   let Ok(expected) = console_core_number_conversion::fixed_index(bytes.len());
   assert_eq!(written, expected);
 
@@ -252,8 +260,8 @@ fn send_bytes(peer: &UnixStream, bytes: &[u8]) -> io::Result<()> {
 
 fn assert_peer_closed(peer: &UnixStream) -> Result<(), Failure> {
   assert_readable(peer)?;
-  let Ok(read) =
-    console_operating_system_descriptors::read_available(peer, &mut [0]).map(console_core_number_conversion::fixed_index)?;
+  let Ok(read) = console_operating_system_descriptors::read_available(peer, &mut [0])
+    .map(console_core_number_conversion::fixed_index)?;
   assert_eq!(read, 0);
   Ok(())
 }
@@ -313,6 +321,11 @@ fn stopping_the_relay_interrupts_connection_setup() -> Result<(), Failure> {
   let workers = start_test(&clock, open, publisher, &readiness, report)?;
   entered.recv_timeout(LIMIT)?;
   let Ok(()) = assert_interrupted(workers);
+  check_released(&released)
+}
+
+#[cfg(test)]
+fn check_released(released: &Receiver<()>) -> Result<(), Failure> {
   released.recv_timeout(LIMIT)?;
   Ok(())
 }

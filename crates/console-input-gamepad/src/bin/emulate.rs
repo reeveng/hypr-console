@@ -95,10 +95,7 @@ impl From<GamepadError> for Unemulated {
 }
 
 fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
-  let root = match &asked.root {
-    Some(root) => root.clone(),
-    None => console_repository::LocalFiles::run(console_repository::root())?,
-  };
+  let root = run_root(&asked)?;
 
   match &asked.effect {
     Action::Describe(buttons) => {
@@ -116,13 +113,7 @@ fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
     Action::Interactive | Action::ButtonPress(_) | Action::Run(_) => (),
   }
 
-  let descriptors = load_capture().map_err(Unemulated::NoDevices)?;
-  let sink = Uinput::of(&descriptors).map_err(Unemulated::NoUinput)?;
-  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
-  let Ok(devices) = Devices::new(descriptors, sink);
-
-  let Ok(clock) = LiveClock::started();
-  let mut go = LegionGo::new(profiles, devices, clock, &asked.profile)?;
+  let mut go = run_go(&asked, &root)?;
 
   match &asked.effect {
     Action::ButtonPress(buttons) => {
@@ -145,6 +136,24 @@ fn run(asked: Arguments) -> Result<ExitCode, Unemulated> {
   let Ok(()) = go.close();
 
   Ok(ExitCode::SUCCESS)
+}
+
+fn run_root(asked: &Arguments) -> Result<PathBuf, Unemulated> {
+  Ok(match &asked.root {
+    Some(root) => root.clone(),
+    None => console_repository::LocalFiles::run(console_repository::root())?,
+  })
+}
+
+fn run_go(asked: &Arguments, root: &PathBuf) -> Result<LegionGo<Uinput, LiveClock>, Unemulated> {
+  let descriptors = load_capture().map_err(Unemulated::NoDevices)?;
+  let sink = Uinput::of(&descriptors).map_err(Unemulated::NoUinput)?;
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(root))?;
+  let Ok(devices) = Devices::new(descriptors, sink);
+
+  let Ok(clock) = LiveClock::started();
+  let go = LegionGo::new(profiles, devices, clock, &asked.profile)?;
+  Ok(go)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
@@ -215,15 +224,19 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
     }
   };
 
-  let profile_2 = match profile {
-    Some(named) => named,
-    None => console_input_gamepad::router::NAME,
-  };
+  let Ok(profile_2) = asked_profile(profile);
 
   Ok(Arguments {
     effect,
     profile: profile_2.to_string(),
     root: root.map(PathBuf::from),
+  })
+}
+
+fn asked_profile(profile: Option<&str>) -> Result<&str, Never> {
+  Ok(match profile {
+    Some(named) => named,
+    None => console_input_gamepad::router::NAME,
   })
 }
 
@@ -247,20 +260,29 @@ fn interactive<S: console_input_gamepad::devices::Sink>(
       "help" | "?" => println!("{VERBS}"),
       "quit" | "exit" => break,
       said => {
-        let read = script::Step::read(said);
-
-        let done = match read {
-          Ok(Some(step)) => step.run(go),
-          Ok(None) => Ok(()),
-          Err(fault) => Err(fault),
-        };
-
-        match done {
-          Ok(()) => {}
-          Err(fault) => eprintln!("{fault}"),
-        }
+        let Ok(()) = interactive_for_line(go, said);
       }
     }
+  }
+
+  Ok(())
+}
+
+fn interactive_for_line<S: console_input_gamepad::devices::Sink>(
+  go: &mut LegionGo<S, LiveClock>,
+  said: &str,
+) -> Result<(), Never> {
+  let read = script::Step::read(said);
+
+  let done = match read {
+    Ok(Some(step)) => step.run(go),
+    Ok(None) => Ok(()),
+    Err(fault) => Err(fault),
+  };
+
+  match done {
+    Ok(()) => {}
+    Err(fault) => eprintln!("{fault}"),
   }
 
   Ok(())
@@ -284,10 +306,7 @@ fn what(
 
       match mappings.len() {
         0 => {
-          let does = match profile.mappings.len() {
-            0 => "passed through untouched",
-            1.. => "nothing",
-          };
+          let Ok(does) = what_for_profile(profile);
           println!("  {name:<9} {does}");
           continue 'over_profiles;
         }
@@ -295,17 +314,14 @@ fn what(
       }
 
       for mapping in mappings {
-        let said = mapping.does()?;
+        let Ok(said) = mapping.does();
 
-        let does = match said {
-          "" => "nothing yet",
-          said_2 => said_2,
-        };
+        let Ok(does) = what_for_mapping(said);
 
         let mut reaches = String::new();
 
         for target in &mapping.targets {
-          let kind = target.kind.said()?;
+          let Ok(kind) = target.kind.said();
 
           reaches.push_str(&format!("[{kind} {}]", target.name));
         }
@@ -318,6 +334,20 @@ fn what(
   }
 
   Ok(())
+}
+
+fn what_for_profile(profile: &Profile) -> Result<&str, Never> {
+  Ok(match profile.mappings.len() {
+    0 => "passed through untouched",
+    1.. => "nothing",
+  })
+}
+
+fn what_for_mapping(said: &str) -> Result<&str, Never> {
+  Ok(match said {
+    "" => "nothing yet",
+    said_2 => said_2,
+  })
 }
 
 fn devices() -> Result<(), Never> {

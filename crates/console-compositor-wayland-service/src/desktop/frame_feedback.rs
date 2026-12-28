@@ -1,9 +1,9 @@
 //! Associate presentation promises with a surface commit and its submitted frame.
 
-use console_core_iteration::reject::*;
 use super::{Desktop, Presence, output::Announcements};
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::output::OutputId;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
@@ -12,7 +12,9 @@ use console_operating_system::wayland::protocols::wp::presentation_time::server:
   wp_presentation_feedback::{self, WpPresentationFeedback},
 };
 use console_operating_system::wayland::server::backend::ObjectId;
-use console_operating_system::wayland::server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource};
+use console_operating_system::wayland::server::{
+  Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
+};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -114,17 +116,28 @@ impl Feedbacks {
     }
 
     for output in order {
-      let Ok(shown) = outputs.visible_surfaces(output);
-
-      for surface in shown {
-        match self.0.get_mut(surface) {
-          Some(state) => submitted.extend(state.applied.drain(..).map(|wire| (output, wire))),
-          None => {}
-        }
-      }
+      let Ok(()) = self.submit_for_order(outputs, &mut submitted, output);
     }
 
     Ok(Submitted(submitted))
+  }
+
+  fn submit_for_order(
+    &mut self,
+    outputs: &Announcements,
+    submitted: &mut Vec<(OutputId, WpPresentationFeedback)>,
+    output: OutputId,
+  ) -> Result<(), Never> {
+    let Ok(shown) = outputs.visible_surfaces(output);
+
+    for surface in shown {
+      match self.0.get_mut(surface) {
+        Some(state) => submitted.extend(state.applied.drain(..).map(|wire| (output, wire))),
+        None => {}
+      }
+    }
+
+    Ok(())
   }
 
   #[cfg(feature = "kms")]
@@ -144,7 +157,7 @@ impl Feedbacks {
         Presence::Present => true,
         Presence::Absent => {
           let Ok(()) = discard(state.applied.drain(..));
-          !state.requested.is_empty() || state.cached.is_some()
+          !matches!((state.requested.len(), &state.cached), (0, None))
         }
       },
     );
@@ -155,7 +168,7 @@ impl Feedbacks {
     self.0.retain(|_, state| {
       let Ok(()) = discard(state.applied.drain(..));
 
-      !state.requested.is_empty() || state.cached.is_some()
+      !matches!((state.requested.len(), &state.cached), (0, None))
     });
 
     Ok(())

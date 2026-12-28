@@ -161,6 +161,7 @@ console-core-state-machine = { workspace = true, optional = true }
 console-core-synchronization = { workspace = true, optional = true }
 
 [dev-dependencies]
+console-core-failures.workspace = true
 console-events-service.workspace = true
 console-core-processes.workspace = true
 console-core-portable-network-graphics-files.workspace = true

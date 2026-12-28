@@ -5,8 +5,8 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_number_conversion::index;
 
-use crate::identity::Grant;
 use crate::Never;
+use crate::identity::Grant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Name(pub u64);
@@ -56,7 +56,10 @@ impl<const N: usize> Default for Stack<N> {
 
 impl<const N: usize> Stack<N> {
   pub fn new() -> Result<Self, Never> {
-    Ok(Self { layers: [None; N], len: 0 })
+    Ok(Self {
+      layers: [None; N],
+      len: 0,
+    })
   }
 
   pub fn register(&mut self, name: Name, grant: Grant) -> Result<Grant, Fault> {
@@ -65,7 +68,11 @@ impl<const N: usize> Stack<N> {
     match self.layers.get_mut(at) {
       None => Err(Fault::Full),
       Some(slot) => {
-        *slot = Some(Layer { name, grant, door: Door::Open });
+        *slot = Some(Layer {
+          name,
+          grant,
+          door: Door::Open,
+        });
         self.len = self.len.within_limits_add(1);
         Ok(grant)
       }
@@ -100,7 +107,10 @@ impl<const N: usize> Stack<N> {
   }
 }
 
-fn sight_at<const N: usize>(layers: &[Option<Layer>; N], found: Option<u32>) -> Result<Sight, Never> {
+fn sight_at<const N: usize>(
+  layers: &[Option<Layer>; N],
+  found: Option<u32>,
+) -> Result<Sight, Never> {
   Ok(match found {
     None => Sight::None,
     Some(place) => {
@@ -129,7 +139,11 @@ impl From<bool> for Fit {
   }
 }
 
-fn open_layer<const N: usize>(layers: &[Option<Layer>; N], len: u32, name: Name) -> Result<Option<u32>, Never> {
+fn open_layer<const N: usize>(
+  layers: &[Option<Layer>; N],
+  len: u32,
+  name: Name,
+) -> Result<Option<u32>, Never> {
   let mut found = None;
 
   for place in 0..len {
@@ -161,7 +175,10 @@ mod tests {
     assert_eq!(stack.effective(Name(7)), Ok(Sight::Grant(second)));
     assert_eq!(second, Grant(2));
     assert_eq!(local, Grant(9));
-    assert_eq!(stack.close(Name(7)), Ok(Close::Revealed(Sight::Grant(first))));
+    assert_eq!(
+      stack.close(Name(7)),
+      Ok(Close::Revealed(Sight::Grant(first)))
+    );
     assert_eq!(stack.close(Name(7)), Ok(Close::Revealed(Sight::None)));
     assert_eq!(stack.close(Name(7)), Ok(Close::Absent));
     let kept = stack.register(Name(8), Grant(3))?;

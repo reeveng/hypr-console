@@ -57,11 +57,13 @@ impl Checkpoint {
       .iter()
       .map(|(id, renderer, address)| (*id, *renderer, address.as_str()));
 
-    Ok(Change::from(
-      self.default_engine != window.default_engine
-        || self.active != window.active.id
-        || !prior.eq(current),
-    ))
+    let selection = (&self.default_engine, &self.active);
+    let active = (&window.default_engine, &window.active.id);
+
+    Ok(match Change::from(selection != active) {
+      Change::Different => Change::Different,
+      Change::Same => Change::from(!prior.eq(current)),
+    })
   }
 
   fn encode(&self) -> Result<Restore, Never> {
@@ -427,7 +429,7 @@ mod tests {
         next: NextWrite::Fail,
         written,
       },
-      &mut console_concurrency::HostWorkers,
+      &mut console_concurrency::HostWorkers::default(),
     )?;
     let checkpoint = Checkpoint {
       default_engine: Renderer::Chromium,

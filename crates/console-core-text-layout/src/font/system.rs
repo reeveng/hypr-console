@@ -1,15 +1,15 @@
 //! Platform fonts and their caches. `with_prepared_platform_fonts` gives a
 //! drawing thread the same discovered faces and prepared matches.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::{Attrs, Font, FontMatchAttrs, HashMap, ShapeBuffer};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_database::{FaceInfo, Pitch, Query, Style};
+use console_core_iteration::reject::*;
 pub use console_core_localization::Effect;
 use console_core_localization::{LocalLocale, locale};
 use core::fmt;
@@ -44,11 +44,7 @@ impl LocalFontEnvironment {
 
   #[must_use = "acquire the local provider when the program runs"]
   pub fn acquire<Error>() -> impl Effect<Self, Error, ()> {
-    |_: &mut ()| {
-      Ok(Self(
-        console_core_font_database::LocalFontSources::default(),
-      ))
-    }
+    |_: &mut ()| Ok(Self(console_core_font_database::LocalFontSources::default()))
   }
 }
 
@@ -89,11 +85,10 @@ impl FontMatchKey {
       let not_emoji = !face.post_script_name.contains("Emoji");
       let font_weight_diff = attrs.weight.0.abs_diff(face.weight.0);
 
-      let variable_weight_match = font_weight_diff != 0
-        && face
-          .variable_weight
-          .as_ref()
-          .is_some_and(|axis| axis.contains(&f32::from(attrs.weight.0)));
+      let variable_weight_match = match (font_weight_diff, &face.variable_weight) {
+        (0, _) | (_, None) => false,
+        (_, Some(axis)) => axis.contains(&f32::from(attrs.weight.0)),
+      };
       let font_weight = face.weight.0;
       let font_stretch_diff = ({
         let Ok(adapted) = attrs.stretch.to_number();
@@ -416,9 +411,8 @@ impl FontSystem {
         let Ok(adapted) = db.faces();
         adapted
       })
-      .reject(|face_info| {
-        face_info.pitch != Pitch::Fixed || face_info.post_script_name.contains("Emoji")
-      })
+      .reject(|face_info| face_info.pitch != Pitch::Fixed)
+      .reject(|face_info| face_info.post_script_name.contains("Emoji"))
       .map(|face_info| face_info.id)
       .collect::<Vec<_>>();
       monospace_font_ids.sort();

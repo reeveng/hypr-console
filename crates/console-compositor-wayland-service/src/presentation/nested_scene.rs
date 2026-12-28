@@ -1,12 +1,12 @@
 //! Reuse an upright scene and repaint the area affected by a change.
 
-use console_core_iteration::reject::*;
 use super::cursor_background::{CursorBackground, cursor_area};
 use super::{FrameLayout, INVALID_SCANOUT, PIXEL_BYTES, paint_cursor, paint_scene_clipped};
 use crate::desktop::{Desktop, Paint, SceneDamage, SceneRevision};
 use console_compositor_core::output::OutputGeometry;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_operating_system::wayland::surface::retained::{Area, Retained};
 use console_operating_system::wayland::surface::standing::{AnimationFrame, OpaqueUpload};
@@ -59,10 +59,7 @@ impl Scene {
     configuration: (Size<u32>, Scale),
     paint: Paint,
   ) -> Result<Visible, SurfaceError> {
-    let unchanged = match &self.drawn {
-      Some(before) => Equality::from(before.configuration == configuration),
-      None => Equality::Unequal,
-    };
+    let Ok(unchanged) = self.draw_unchanged(configuration);
 
     let Ok(frame) = surface.animation_frame();
 
@@ -83,6 +80,13 @@ impl Scene {
     self.submitted = submitted;
 
     Ok(submitted)
+  }
+
+  fn draw_unchanged(&mut self, configuration: (Size<u32>, Scale)) -> Result<Equality, Never> {
+    Ok(match &self.drawn {
+      Some(before) => Equality::from(before.configuration == configuration),
+      None => Equality::Unequal,
+    })
   }
 
   fn repaint(
@@ -117,26 +121,13 @@ impl Scene {
 
     let Ok(pending) = desktop.pending_full_frame(device);
     let Ok(()) = desktop.resolve_buffers();
-    let Ok(direct) = match pending {
-      Some(size) => direct_pixels(desktop, size),
-      None => Ok(None),
-    };
+    let Ok(direct) = Self::repaint_direct(desktop, pending);
 
     match direct {
       Some(pixels) => {
         let visible = surface.perform(Surface::draw_packed_paced(device, pixels))?;
 
-        match visible {
-          Visible::Yes => {
-            self.drawn = Some(Rendered {
-              configuration,
-              revision: None,
-            })
-          }
-          Visible::NotYet => {}
-        }
-
-        Ok(visible)
+        self.repaint_for_pixels(configuration, visible)
       }
       None => {
         let draw = Surface::draw_retained_paced_with(|retained, extent, scene: &mut Self| {
@@ -146,6 +137,34 @@ impl Scene {
         draw.run(&mut (surface, &mut *self))
       }
     }
+  }
+
+  fn repaint_direct(
+    desktop: &mut Desktop,
+    pending: Option<Size<u32>>,
+  ) -> Result<Option<&[u8]>, Never> {
+    match pending {
+      Some(size) => direct_pixels(desktop, size),
+      None => Ok(None),
+    }
+  }
+
+  fn repaint_for_pixels(
+    &mut self,
+    configuration: (Size<u32>, Scale),
+    visible: Visible,
+  ) -> Result<Visible, SurfaceError> {
+    match visible {
+      Visible::Yes => {
+        self.drawn = Some(Rendered {
+          configuration,
+          revision: None,
+        })
+      }
+      Visible::NotYet => {}
+    }
+
+    Ok(visible)
   }
 
   fn update(
@@ -163,10 +182,7 @@ impl Scene {
       .drawn
       .as_ref()
       .and_then(|frame| frame.revision.as_ref());
-    let Ok(change) = match (previous, unchanged) {
-      (Some(before), Equality::Equal) => revision.changes(before, extent),
-      (_, Equality::Unequal) | (None, Equality::Equal) => Ok(SceneDamage::Full),
-    };
+    let Ok(change) = Self::update_change(unchanged, extent, &revision, previous);
     let logical = display.geometry.logical;
     let pitch = extent
       .width
@@ -235,6 +251,18 @@ impl Scene {
     });
 
     Ok(())
+  }
+
+  fn update_change(
+    unchanged: Equality,
+    extent: Size<u32>,
+    revision: &SceneRevision,
+    previous: Option<&SceneRevision>,
+  ) -> Result<SceneDamage, Never> {
+    match (previous, unchanged) {
+      (Some(before), Equality::Equal) => revision.changes(before, extent),
+      (_, Equality::Unequal) | (None, Equality::Equal) => Ok(SceneDamage::Full),
+    }
   }
 }
 

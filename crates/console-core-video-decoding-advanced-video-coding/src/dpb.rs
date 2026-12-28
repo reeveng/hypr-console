@@ -1,6 +1,5 @@
 //! Decoded picture buffer: reference marking (8.2.5), reference lists (8.2.4) and output (C.4).
 
-use console_core_iteration::reject::*;
 use crate::error::{Error, Result, ensure};
 use crate::params::SyntaxField;
 use crate::picture::{FrameRef, RefPic, ReferenceLifetime, retain_frame};
@@ -9,6 +8,7 @@ use crate::slice::{
 };
 use crate::{ColorInfo, DecodeQuality};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use core::cmp::{Ordering, Reverse};
@@ -104,9 +104,12 @@ impl Dpb {
   }
 
   fn prune(&mut self) -> core::result::Result<(), Never> {
-    self
-      .entries
-      .retain(|entry| entry.output == PictureOutput::Waiting || entry.mark != RefMark::Unused);
+    self.entries.retain(|entry| {
+      !matches!(
+        (entry.output, entry.mark),
+        (PictureOutput::Emitted | PictureOutput::Gap, RefMark::Unused)
+      )
+    });
     Ok(())
   }
 
@@ -251,6 +254,14 @@ impl Dpb {
       },
       fallback: self.entries.last(),
     };
+    Self::build_references(header, poc, &references)
+  }
+
+  fn build_references(
+    header: &SliceHeader,
+    poc: i32,
+    references: &ReferencePictures<'_>,
+  ) -> Result<[Vec<RefPic>; 2]> {
     let Ok([forward, backward]) = references.initial_lists(header.slice_type, poc);
     let [forward_mods, backward_mods] = &header.ref_pic_list_mod;
     let [forward_count, backward_count] = header.num_ref_idx_active;
@@ -287,13 +298,7 @@ impl Dpb {
       match command.op {
         1 | 3 => {
           let Ok(target) = numbers.short_pic_num(command.difference_of_pic_nums_minus1);
-          let mark = match command.op {
-            3 => {
-              let Ok(()) = self.remove_long(command.long_term_frame_idx);
-              RefMark::Long(command.long_term_frame_idx)
-            }
-            _ => RefMark::Unused,
-          };
+          let Ok(mark) = self.apply_command(command);
 
           let Ok(()) = self.mark_short_reference(numbers, target, mark);
         }
@@ -324,15 +329,28 @@ impl Dpb {
     Ok((current_mark, reset))
   }
 
+  fn apply_command(&mut self, command: &Mmco) -> core::result::Result<RefMark, Never> {
+    Ok(match command.op {
+      3 => {
+        let Ok(()) = self.remove_long(command.long_term_frame_idx);
+        RefMark::Long(command.long_term_frame_idx)
+      }
+      _ => RefMark::Unused,
+    })
+  }
+
   fn mark_short_reference(
     &mut self,
     numbers: FrameNumbers,
     target: i32,
     mark: RefMark,
   ) -> core::result::Result<(), Never> {
-    for entry in self.entries.iter_mut().reject(|entry| {
-      entry.mark != RefMark::Short || numbers.wrapped(entry.frame_num) != Ok(target)
-    }) {
+    for entry in self
+      .entries
+      .iter_mut()
+      .reject(|entry| entry.mark != RefMark::Short)
+      .reject(|entry| numbers.wrapped(entry.frame_num) != Ok(target))
+    {
       entry.mark = mark;
     }
 
@@ -377,6 +395,14 @@ impl Dpb {
       (_, PictureRefresh::NonIdr) => {}
     }
 
+    self.mark_current_numbers(header, &limits)
+  }
+
+  fn mark_current_numbers(
+    &mut self,
+    header: &SliceHeader,
+    limits: &ReferenceLimits,
+  ) -> core::result::Result<(RefMark, ReferenceReset), Never> {
     let numbers = FrameNumbers {
       current: header.frame_num,
       modulus: limits.modulus,
@@ -405,13 +431,7 @@ impl Dpb {
     out: &mut Vec<Output>,
   ) -> core::result::Result<(), Never> {
     let Ok((mark, reset)) = self.mark_current(header, limits);
-    let frame_num = match reset {
-      ReferenceReset::Reset => {
-        let Ok(()) = self.flush(out);
-        0
-      }
-      ReferenceReset::Retain => header.frame_num,
-    };
+    let Ok(frame_num) = self.store_picture_frame_num(header, out, reset);
     let Ok(entry_count) = fixed_index(self.entries.len());
 
     for _ in 0..=entry_count {
@@ -459,6 +479,29 @@ impl Dpb {
       meta: output.meta,
     });
 
+    self.store_picture_with_entry_count(out, entry_count)
+  }
+
+  fn store_picture_frame_num(
+    &mut self,
+    header: &SliceHeader,
+    out: &mut Vec<Output>,
+    reset: ReferenceReset,
+  ) -> core::result::Result<u32, Never> {
+    Ok(match reset {
+      ReferenceReset::Reset => {
+        let Ok(()) = self.flush(out);
+        0
+      }
+      ReferenceReset::Retain => header.frame_num,
+    })
+  }
+
+  fn store_picture_with_entry_count(
+    &mut self,
+    out: &mut Vec<Output>,
+    entry_count: u64,
+  ) -> core::result::Result<(), Never> {
     for _ in 0..=entry_count {
       let waiting = self
         .entries
@@ -539,13 +582,15 @@ impl<'a> ReferencePictures<'a> {
         let forward: Vec<_> = before.iter().chain(&after).chain(&long).copied().collect();
         let mut backward: Vec<_> = after.iter().chain(&before).chain(&long).copied().collect();
 
-        let same_order = Equality::from(
-          forward.len() == backward.len()
-            && forward
+        let same_order = match Equality::from(forward.len() == backward.len()) {
+          Equality::Equal => Equality::from(
+            forward
               .iter()
               .zip(&backward)
               .all(|(a, b)| core::ptr::eq(*a, *b)),
-        );
+          ),
+          Equality::Unequal => Equality::Unequal,
+        };
 
         match (same_order, backward.as_mut_slice()) {
           (Equality::Equal, [first, second, ..]) => core::mem::swap(first, second),
@@ -638,23 +683,32 @@ impl<'a> ReferencePictures<'a> {
       })?;
       *first = Some(target);
 
-      let kept: Vec<_> = remainder
-        .iter()
-        .copied()
-        .reject(|entry| !match (target.mark, entry) {
-          (_, None) => true,
-          (RefMark::Long(index), Some(candidate)) => candidate.mark != RefMark::Long(index),
-          (RefMark::Short | RefMark::Unused, Some(candidate)) => {
-            candidate.mark != RefMark::Short || !core::ptr::eq(*candidate, target)
-          }
-        })
-        .collect();
-
-      for (slot, entry) in remainder.iter_mut().zip(kept) {
-        *slot = entry;
-      }
+      let Ok(()) = Self::modify_list_for_command(target, remainder);
 
       list.truncate(limit);
+    }
+
+    Ok(())
+  }
+
+  fn modify_list_for_command(
+    target: &DpbEntry,
+    remainder: &mut [Option<&DpbEntry>],
+  ) -> core::result::Result<(), Never> {
+    let kept: Vec<_> = remainder
+      .iter()
+      .copied()
+      .reject(|entry| !match (target.mark, entry) {
+        (_, None) => true,
+        (RefMark::Long(index), Some(candidate)) => candidate.mark != RefMark::Long(index),
+        (RefMark::Short | RefMark::Unused, Some(candidate)) => {
+          (candidate.mark, core::ptr::eq(*candidate, target)) != (RefMark::Short, true)
+        }
+      })
+      .collect();
+
+    for (slot, entry) in remainder.iter_mut().zip(kept) {
+      *slot = entry;
     }
 
     Ok(())

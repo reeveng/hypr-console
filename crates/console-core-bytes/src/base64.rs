@@ -4,8 +4,8 @@
 //! trailing bits. Unpadded decoding requires only alphabet characters.
 //! Display streams standard padded Base64 directly to the formatter.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use core::fmt;
@@ -278,16 +278,7 @@ impl fmt::Display for Encoded<'_> {
     let (output, _) = buffer.as_chunks_mut::<4>();
 
     for block in groups.chunks(256) {
-      for (&group, slot) in block.iter().zip(output.iter_mut()) {
-        let Ok(encoded) = quartet(group, Padding::None);
-        *slot = encoded;
-      }
-
-      let Ok(group_count) = fixed_index(block.len());
-      let Ok(written) = index(group_count.within_limits_multiply(4));
-      let portion = output.as_flattened().get(..written).ok_or(fmt::Error)?;
-
-      write_ascii(to, portion)?;
+      Self::fmt_for_block(to, output, block)?;
     }
 
     let Ok(last) = match tail {
@@ -297,6 +288,26 @@ impl fmt::Display for Encoded<'_> {
     };
 
     write_ascii(to, &last)
+  }
+}
+
+impl Encoded<'_> {
+  fn fmt_for_block(
+    to: &mut fmt::Formatter<'_>,
+    output: &mut [[u8; 4]],
+    block: &[[u8; 3]],
+  ) -> fmt::Result {
+    for (&group, slot) in block.iter().zip(output.iter_mut()) {
+      let Ok(encoded) = quartet(group, Padding::None);
+      *slot = encoded;
+    }
+
+    let Ok(group_count) = fixed_index(block.len());
+    let Ok(written) = index(group_count.within_limits_multiply(4));
+    let portion = output.as_flattened().get(..written).ok_or(fmt::Error)?;
+
+    write_ascii(to, portion)?;
+    Ok(())
   }
 }
 

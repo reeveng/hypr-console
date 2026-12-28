@@ -99,13 +99,15 @@ pub struct LocalUinputInstaller;
 
 impl UinputInstaller for LocalUinputInstaller {
   fn invoker(&mut self) -> Result<Option<OsString>, InstallError> {
-    use console_operating_system::files::{Privilege, real_privilege, effective_privilege};
+    use console_operating_system::files::{Privilege, effective_privilege, real_privilege};
     let Ok(real) = real_privilege();
     let Ok(effective) = effective_privilege();
 
     match (real, effective) {
       (Privilege::Root, Privilege::Root) => {}
-      (Privilege::Ordinary, _) | (Privilege::Root, Privilege::Ordinary) => return Err(InstallError::NeedsRoot),
+      (Privilege::Ordinary, _) | (Privilege::Root, Privilege::Ordinary) => {
+        return Err(InstallError::NeedsRoot);
+      }
     }
 
     let Ok(uid) = LocalPlaces::run(sudo_invoker());
@@ -153,6 +155,10 @@ fn caller(sudo_uid: Option<&OsStr>) -> Result<Option<NonZeroU32>, InstallError> 
     .parse::<u32>()
     .map_err(|_invalid| InstallError::InvalidCaller)?;
 
+  caller_with_uid(uid)
+}
+
+fn caller_with_uid(uid: u32) -> Result<Option<NonZeroU32>, InstallError> {
   match uid {
     u32::MAX => Err(InstallError::InvalidCaller),
     _ => Ok(NonZeroU32::new(uid)),
@@ -249,6 +255,14 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
   )
   .map_err(|fault| InstallError::Wait(program, fault))?;
 
+  system_command_with_finished(program, &mut child, finished)
+}
+
+fn system_command_with_finished(
+  program: Program,
+  child: &mut console_operating_system::program_lifetime::BoundToParent,
+  finished: Option<ExitStatus>,
+) -> Result<(), InstallError> {
   match finished {
     Some(status) => status
       .success()

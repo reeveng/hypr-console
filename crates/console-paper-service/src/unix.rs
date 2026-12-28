@@ -8,12 +8,14 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 use console_operating_system::unix_datagram;
 use console_operating_system::{Effect, run_shared};
-use console_paper_client::{LocalWallpaper, PACKET_BYTES, Request, WallpaperServices, address, complete};
+use console_paper_client::{
+  LocalWallpaper, PACKET_BYTES, Request, WallpaperServices, address, complete,
+};
 use console_program_lifetime::{Cause, Exit, acquire_release};
 
 pub trait Listener: WallpaperServices {

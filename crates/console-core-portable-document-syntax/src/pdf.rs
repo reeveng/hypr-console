@@ -53,7 +53,19 @@ impl Pdf {
       Some(version) => version,
       None => PdfVersion::Pdf10,
     };
-    let xref = match root_xref(data_2.clone(), password_2) {
+    let xref = Self::prepare_xref(&data_2, password_2)?;
+    let Ok(cached_pages) = CachedPages::new(xref);
+    let pages = cached_pages.ok_or(LoadPdfError::Invalid)?;
+
+    Ok(Self {
+      header_version: version,
+      pages,
+      data: data_2,
+    })
+  }
+
+  fn prepare_xref(data_2: &PdfData, password_2: Password<'_>) -> Result<XRef, LoadPdfError> {
+    Ok(match root_xref(data_2.clone(), password_2) {
       Ok(x) => x,
       Err(e) => match e {
         XRefError::Unknown => ({
@@ -63,14 +75,6 @@ impl Pdf {
         .ok_or(LoadPdfError::Invalid)?,
         XRefError::Encryption(e_2) => return Err(LoadPdfError::Decryption(e_2)),
       },
-    };
-    let Ok(cached_pages) = CachedPages::new(xref);
-    let pages = cached_pages.ok_or(LoadPdfError::Invalid)?;
-
-    Ok(Self {
-      header_version: version,
-      pages,
-      data: data_2,
     })
   }
 
@@ -132,6 +136,10 @@ fn find_version(data: &[u8]) -> Result<Option<PdfVersion>, Never> {
     None => return Ok(None),
   };
   let Ok(offset) = find_needle(prefix, HEADER);
+  find_offset(prefix, offset)
+}
+
+fn find_offset(prefix: &[u8], offset: Option<u64>) -> Result<Option<PdfVersion>, Never> {
   let found = match offset {
     Some(found) => found,
     None => return Ok(None),

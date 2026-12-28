@@ -96,15 +96,27 @@ fn read_classes(
 
   for _ in 0..classifications {
     let low_bits = bs.bits_u8(3)?;
-    let flagged = bs.read_flag()?;
-    let high_bits = match flagged {
-      Bit::One => bs.bits_u8(5)?,
-      Bit::Zero => 0,
-    };
+    let high_bits = read_high_bits(bs)?;
 
     used.push(high_bits.wrapping_shl(3) | low_bits);
   }
 
+  read_bs(bs, codebooks, used)
+}
+
+fn read_high_bits(bs: &mut BitReaderRtl<'_>) -> Result<u8, Error> {
+  let flagged = bs.read_flag()?;
+  Ok(match flagged {
+    Bit::One => bs.bits_u8(5)?,
+    Bit::Zero => 0,
+  })
+}
+
+fn read_bs(
+  bs: &mut BitReaderRtl<'_>,
+  codebooks: u16,
+  used: Vec<u8>,
+) -> Result<(Vec<Class>, u8), Error> {
   let mut classes = Vec::new();
   let mut last_pass = 0u8;
 
@@ -220,9 +232,7 @@ fn read_format1(
 
 impl Residue {
   pub(crate) fn read(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Residue, Error> {
-    let residue_type = bs.bits_u16(16)?;
-    let format = format_of(residue_type)?;
-    let begin = bs.read_bits_leq32(24)?;
+    let (format, begin) = Self::read_format(bs)?;
     let end = bs.read_bits_leq32(24)?;
     let partition_size_raw = bs.read_bits_leq32(24)?;
     let partition_size = partition_size_raw.within_limits_add(1);
@@ -249,6 +259,13 @@ impl Residue {
       part_classes: Vec::new(),
       joined: Vec::new(),
     })
+  }
+
+  fn read_format(bs: &mut BitReaderRtl<'_>) -> Result<(Format, u32), Error> {
+    let residue_type = bs.bits_u16(16)?;
+    let format = format_of(residue_type)?;
+    let begin = bs.read_bits_leq32(24)?;
+    Ok((format, begin))
   }
 
   pub(crate) fn read_residue(
@@ -283,7 +300,10 @@ impl Residue {
 
     let begin = self.begin.min(full_length);
     let end = self.end.min(full_length);
-    let parts = match end.within_limits_subtract(begin).checked_div(self.partition_size) {
+    let parts = match end
+      .within_limits_subtract(begin)
+      .checked_div(self.partition_size)
+    {
       Some(parts) => parts,
       None => return decode_error("vorbis: residue partitions have no size"),
     };
@@ -352,7 +372,9 @@ impl Residue {
   ) -> Result<(), Error> {
     let class_book = book(codebooks, u16::from(self.classbook))?;
     let Ok(count) = fitted::<_, u32>(members.len());
-    let full_length = half.min(MAX_HALF_BLOCK_SAMPLES).within_limits_multiply(count);
+    let full_length = half
+      .min(MAX_HALF_BLOCK_SAMPLES)
+      .within_limits_multiply(count);
     let plan = self.plan(class_book, full_length)?;
 
     self.part_classes = vec![(0..plan.parts).map(|_| 0).collect()];
@@ -368,6 +390,16 @@ impl Residue {
       Decoding::Needed => {}
     }
 
+    self.read_class_book(bs, codebooks, class_book, plan)
+  }
+
+  fn read_class_book(
+    &mut self,
+    bs: &mut BitReaderRtl<'_>,
+    codebooks: &[VorbisCodebook],
+    class_book: &VorbisCodebook,
+    plan: Plan,
+  ) -> Result<(), Error> {
     for number in 0..=self.last_pass {
       let Ok(step) = index(u32::from(plan.per_word));
 
@@ -397,23 +429,35 @@ impl Residue {
       let class = self.class_of(Place { channel: 0, part })?;
       let found = self.book_for(codebooks, class, pass)?;
 
-      match found {
-        Some(vq_book) => {
-          let start = plan
-            .begin
-            .within_limits_add(self.partition_size.within_limits_multiply(part));
-          let out = span_mut(
-            &mut self.joined,
-            Stretch {
-              start,
-              length: self.partition_size,
-            },
-          )?;
+      self.read_part(bs, plan, part, found)?;
+    }
 
-          read_format1(bs, vq_book, out)?;
-        }
-        None => {}
+    Ok(())
+  }
+
+  fn read_part(
+    &mut self,
+    bs: &mut BitReaderRtl<'_>,
+    plan: Plan,
+    part: u32,
+    found: Option<&VorbisCodebook>,
+  ) -> Result<(), Error> {
+    match found {
+      Some(vq_book) => {
+        let start = plan
+          .begin
+          .within_limits_add(self.partition_size.within_limits_multiply(part));
+        let out = span_mut(
+          &mut self.joined,
+          Stretch {
+            start,
+            length: self.partition_size,
+          },
+        )?;
+
+        read_format1(bs, vq_book, out)?;
       }
+      None => {}
     }
 
     Ok(())
@@ -537,12 +581,21 @@ impl Residue {
           length: self.partition_size,
         })?;
 
-        match self.format {
-          Format::Interleaved => read_format0(bs, vq_book, out),
-          Format::Contiguous | Format::Joined => read_format1(bs, vq_book, out),
-        }
+        self.read_vq_book(bs, vq_book, out)
       }
       None => Ok(()),
+    }
+  }
+
+  fn read_vq_book(
+    &self,
+    bs: &mut BitReaderRtl<'_>,
+    vq_book: &VorbisCodebook,
+    out: &mut [f32],
+  ) -> Result<(), Error> {
+    match self.format {
+      Format::Interleaved => read_format0(bs, vq_book, out),
+      Format::Contiguous | Format::Joined => read_format1(bs, vq_book, out),
     }
   }
 

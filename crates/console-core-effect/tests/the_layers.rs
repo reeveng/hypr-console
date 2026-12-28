@@ -264,13 +264,17 @@ fn scoped_handles_share_the_owner_and_preserve_both_failures() {
   };
   let program = using(
     open,
-    |handle| move |owner: &mut Vec<u8>| {
-      owner.push(handle);
-      Err::<(), _>(Fault::Full)
+    |handle| {
+      move |owner: &mut Vec<u8>| {
+        owner.push(handle);
+        Err::<(), _>(Fault::Full)
+      }
     },
-    |handle| move |owner: &mut Vec<u8>| {
-      owner.push(handle);
-      Err(Fault::Unavailable)
+    |handle| {
+      move |owner: &mut Vec<u8>| {
+        owner.push(handle);
+        Err(Fault::Unavailable)
+      }
     },
   );
 
@@ -288,17 +292,24 @@ fn a_failed_open_skips_both_use_and_release() {
 
   let program = using(
     |_: &mut u8| Err::<(), _>(Fault::Unavailable),
-    |()| |owner: &mut u8| {
-      *owner = 1;
-      Ok::<_, Fault>(())
+    |()| {
+      |owner: &mut u8| {
+        *owner = 1;
+        Ok::<_, Fault>(())
+      }
     },
-    |()| |owner: &mut u8| {
-      *owner = 2;
-      Ok(())
+    |()| {
+      |owner: &mut u8| {
+        *owner = 2;
+        Ok(())
+      }
     },
   );
   let mut owner = 0;
-  assert_eq!(program.run(&mut owner), Err(ScopeError::Acquire(Fault::Unavailable)));
+  assert_eq!(
+    program.run(&mut owner),
+    Err(ScopeError::Acquire(Fault::Unavailable))
+  );
   assert_eq!(owner, 0);
 }
 
@@ -330,20 +341,27 @@ fn nested_scopes_close_in_reverse_order_and_keep_the_inner_fault() {
           Ok(2)
         },
         |_| from_result(Err::<(), _>("interrupted")),
-        |id| move |trace: &mut Vec<u8>| {
-          trace.push(id);
-          Err(Fault::Full)
+        |id| {
+          move |trace: &mut Vec<u8>| {
+            trace.push(id);
+            Err(Fault::Full)
+          }
         },
       )
     },
-    |id| move |trace: &mut Vec<u8>| {
-      trace.push(id);
-      Err(Fault::Unavailable)
+    |id| {
+      move |trace: &mut Vec<u8>| {
+        trace.push(id);
+        Err(Fault::Unavailable)
+      }
     },
   );
 
   let mut trace = Vec::new();
   let inner = ScopeError::UseAndRelease("interrupted", Fault::Full);
-  assert_eq!(outer.run(&mut trace), Err(ScopeError::UseAndRelease(inner, Fault::Unavailable)));
+  assert_eq!(
+    outer.run(&mut trace),
+    Err(ScopeError::UseAndRelease(inner, Fault::Unavailable))
+  );
   assert_eq!(trace, [1, 2, 2, 1]);
 }

@@ -33,16 +33,7 @@ impl Gpos<'_> {
     languages: &IntSet<Tag>,
     features: &IntSet<Tag>,
   ) -> Result<IntSet<u16>, ReadError> {
-    let Ok(script_list_offset) = self.script_list_offset();
-    let Ok(script_list_nullness) = script_list_offset.nullness();
-    let feature_tables = match script_list_nullness {
-      console_core_font_types::Nullness::Null => console_core_font_types::Nullness::Null,
-      console_core_font_types::Nullness::NonNull => {
-        let Ok(feature_list_offset) = self.feature_list_offset();
-        let Ok(feature_list_nullness) = feature_list_offset.nullness();
-        feature_list_nullness
-      }
-    };
+    let Ok(feature_tables) = self.collect_features_feature_tables();
 
     match feature_tables {
       console_core_font_types::Nullness::Null => {
@@ -60,6 +51,21 @@ impl Gpos<'_> {
     script_list.collect_features(head_ptr, &feature_list, scripts, languages, features)
   }
 
+  fn collect_features_feature_tables(
+    &self,
+  ) -> Result<console_core_font_types::Nullness, console_core_never::Never> {
+    let Ok(script_list_offset) = self.script_list_offset();
+    let Ok(script_list_nullness) = script_list_offset.nullness();
+    Ok(match script_list_nullness {
+      console_core_font_types::Nullness::Null => console_core_font_types::Nullness::Null,
+      console_core_font_types::Nullness::NonNull => {
+        let Ok(feature_list_offset) = self.feature_list_offset();
+        let Ok(feature_list_nullness) = feature_list_offset.nullness();
+        feature_list_nullness
+      }
+    })
+  }
+
   pub fn collect_lookups(&self, feature_indices: &IntSet<u16>) -> Result<IntSet<u16>, ReadError> {
     let Ok(feature_list_offset) = self.feature_list_offset();
     let Ok(feature_list_nullness) = feature_list_offset.nullness();
@@ -74,6 +80,16 @@ impl Gpos<'_> {
     }
 
     let feature_list = self.feature_list()?;
+    let lookup_indices = self.collect_lookups_lookup_indices(feature_indices, &feature_list)?;
+
+    Ok(lookup_indices)
+  }
+
+  fn collect_lookups_lookup_indices(
+    &self,
+    feature_indices: &IntSet<u16>,
+    feature_list: &crate::tables::layout::FeatureList<'_>,
+  ) -> Result<IntSet<u16>, ReadError> {
     let mut lookup_indices = feature_list.collect_lookups(feature_indices)?;
 
     let own_feature_variations = self.feature_variations()?;
@@ -473,13 +489,13 @@ impl Intersect for PairPosFormat2<'_> {
 
     let coverage = self.coverage()?;
 
-    Ok(
-      coverage.intersects(glyph_set) && {
-        let class_def2 = self.class_def2()?;
+    match Overlap::from(coverage.intersects(glyph_set)) {
+      Overlap::Disjoint => return Ok(false),
+      Overlap::Intersecting => {}
+    }
 
-        class_def2.intersects(glyph_set)?
-      },
-    )
+    let class_def2 = self.class_def2()?;
+    class_def2.intersects(glyph_set)
   }
 }
 
@@ -513,7 +529,13 @@ impl Intersect for MarkBasePosFormat1<'_> {
 
     let mark_coverage = self.mark_coverage()?;
 
-    Ok(mark_coverage.intersects(glyph_set) && { self.base_coverage()? }.intersects(glyph_set))
+    match Overlap::from(mark_coverage.intersects(glyph_set)) {
+      Overlap::Disjoint => return Ok(false),
+      Overlap::Intersecting => {}
+    }
+
+    let base_coverage = self.base_coverage()?;
+    Ok(base_coverage.intersects(glyph_set))
   }
 }
 
@@ -529,7 +551,13 @@ impl Intersect for MarkLigPosFormat1<'_> {
 
     let mark_coverage = self.mark_coverage()?;
 
-    Ok(mark_coverage.intersects(glyph_set) && { self.ligature_coverage()? }.intersects(glyph_set))
+    match Overlap::from(mark_coverage.intersects(glyph_set)) {
+      Overlap::Disjoint => return Ok(false),
+      Overlap::Intersecting => {}
+    }
+
+    let ligature_coverage = self.ligature_coverage()?;
+    Ok(ligature_coverage.intersects(glyph_set))
   }
 }
 
@@ -545,6 +573,12 @@ impl Intersect for MarkMarkPosFormat1<'_> {
 
     let mark1_coverage = self.mark1_coverage()?;
 
-    Ok(mark1_coverage.intersects(glyph_set) && { self.mark2_coverage()? }.intersects(glyph_set))
+    match Overlap::from(mark1_coverage.intersects(glyph_set)) {
+      Overlap::Disjoint => return Ok(false),
+      Overlap::Intersecting => {}
+    }
+
+    let mark2_coverage = self.mark2_coverage()?;
+    Ok(mark2_coverage.intersects(glyph_set))
   }
 }

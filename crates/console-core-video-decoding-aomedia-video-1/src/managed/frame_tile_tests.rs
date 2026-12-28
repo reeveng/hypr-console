@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_checksums::{Checksum, md5::Md5};
 
 #[cfg(feature = "c-ffi")]
@@ -58,8 +58,9 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
       match self.joined.take() {
         None => Err(io::Error::from(io::ErrorKind::WouldBlock)),
         Some(joined) => {
-          let started = console_concurrency::HostWorkers.start(name, work)?;
-          let Ok(handle) = Worker::new(move || {
+          let started = console_concurrency::HostWorkers::default().start(name, work)?;
+          let Ok(id) = started.id();
+          let Ok(handle) = Worker::new(id, move || {
             started.join()?;
             joined.try_send(()).map_err(|_receiver_unavailable| Failed)
           });
@@ -102,7 +103,7 @@ fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Erro
     }
 
     fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-      console_concurrency::HostWorkers.start(name, work)
+      console_concurrency::HostWorkers::default().start(name, work)
     }
 
     fn join(&self, worker: Worker) -> Result<(), Failed> {
@@ -133,7 +134,7 @@ const STREAM_MD5: [u8; 16] = [
 ];
 
 fn open_fixture(settings: Settings) -> Result<Decoder, Error> {
-  Decoder::with_workers(settings, &console_concurrency::HostWorkers)
+  Decoder::with_workers(settings, &console_concurrency::HostWorkers::default())
     .map_err(|fault| fault.decompose().0)
 }
 
@@ -240,29 +241,47 @@ fn picture_policy_is_local_and_survives_decoder_lifetimes() -> Result<(), Error>
     let mut decoders = decoded_workers?;
 
     for _ in 0..2 {
-      for (decoder, threads) in decoders.iter_mut().zip(order) {
-        let frame = decode_fixture(decoder)?;
-        assert_picture_policy(&frame, threads)?;
-        let digest = hash(&frame)?;
-        assert_eq!(digest, STREAM_MD5);
-        retained.push((frame, threads));
-      }
+      check_threads(&mut retained, order, &mut decoders)?;
     }
 
     drop(decoders);
 
-    for (frame, threads) in &retained {
-      assert_picture_policy(frame, *threads)?;
-      let mut copy = Rav1dPicture::default();
-      crate::src::picture::rav1d_picture_alloc_copy(
-        &None,
-        &mut copy,
-        frame.inner.p.w,
-        &frame.inner,
-      )
-      .map_err(Error::from)?;
-      assert_picture_policy(&Frame { inner: copy }, *threads)?;
-    }
+    check_order(&retained)?;
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_threads(
+  retained: &mut Vec<(Frame, u32)>,
+  order: [u32; 2],
+  decoders: &mut Vec<Decoder>,
+) -> Result<(), Error> {
+  for (decoder, threads) in decoders.iter_mut().zip(order) {
+    let frame = decode_fixture(decoder)?;
+    assert_picture_policy(&frame, threads)?;
+    let digest = hash(&frame)?;
+    assert_eq!(digest, STREAM_MD5);
+    retained.push((frame, threads));
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_order(retained: &[(Frame, u32)]) -> Result<(), Error> {
+  for (frame, threads) in retained {
+    assert_picture_policy(frame, *threads)?;
+    let mut copy = Rav1dPicture::default();
+    crate::src::picture::rav1d_picture_alloc_copy(
+      &None,
+      &mut copy,
+      frame.inner.p.w,
+      &frame.inner,
+    )
+    .map_err(Error::from)?;
+    assert_picture_policy(&Frame { inner: copy }, *threads)?;
   }
 
   Ok(())
@@ -338,17 +357,25 @@ fn retained_allocator_allocates_after_decoder_drop() -> Result<(), Error> {
     }
 
     let frame = Frame { inner: picture };
-    let planes = frame.planes()?;
+    check_planes(&frame)?;
+  }
 
-    match planes {
-      Planes::Depth8(planes_2) => {
-        let Ok(y) = planes_2.y();
-        let Ok(mut rows) = y.rows();
-        let first_row = rows.next().ok_or(Error::InvalidData)?;
-        assert_eq!(first_row.len(), 16);
-      }
-      Planes::Depth16(_) => return Err(Error::InvalidData),
+  Ok(())
+}
+
+#[cfg(feature = "c-ffi")]
+#[cfg(test)]
+fn check_planes(frame: &Frame) -> Result<(), Error> {
+  let planes = frame.planes()?;
+
+  match planes {
+    Planes::Depth8(planes_2) => {
+      let Ok(y) = planes_2.y();
+      let Ok(mut rows) = y.rows();
+      let first_row = rows.next().ok_or(Error::InvalidData)?;
+      assert_eq!(first_row.len(), 16);
     }
+    Planes::Depth16(_) => return Err(Error::InvalidData),
   }
 
   Ok(())
@@ -375,7 +402,7 @@ fn serial_and_threaded_decoders_run_concurrently_with_local_policies() -> Result
         max_frame_delay: 1,
         ..Default::default()
       };
-      let mut decoder = Decoder::with_workers(settings, &console_concurrency::HostWorkers)
+      let mut decoder = Decoder::with_workers(settings, &console_concurrency::HostWorkers::default())
         .map_err(|fault| fault.decompose().0)?;
 
       handles.push(scope.spawn(move || {
@@ -424,7 +451,12 @@ fn serial_and_threaded_decoders_run_concurrently_with_local_policies() -> Result
     .collect();
   assert_eq!(retained.len(), 16);
 
-  for (frame, threads) in &retained {
+  check_retained(&retained)
+}
+
+#[cfg(test)]
+fn check_retained(retained: &[(Frame, u32)]) -> Result<(), Error> {
+  for (frame, threads) in retained {
     assert_picture_policy(frame, *threads)?;
   }
 
@@ -500,21 +532,7 @@ fn submit_fixture_packet(decoder: &mut Decoder, output: &mut Vec<Frame>) -> Resu
 
 #[test]
 fn parallel_frame_tile_contexts_preserve_frames() -> Result<(), Error> {
-  let mut serial = Decoder::new().map_err(|fault| fault.decompose().0)?;
-  let reference = decode_fixture(&mut serial)?;
-  let frame_header = reference
-    .inner
-    .frame_hdr
-    .as_ref()
-    .ok_or(Error::InvalidData)?;
-  let header = &frame_header.tiling;
-  let Ok(cols) = console_core_number_conversion::wrapped_index(header.cols);
-  let Ok(rows) = console_core_number_conversion::wrapped_index(header.rows);
-  assert!(
-    cols.wrapping_mul(rows) > 1,
-    "fixture must have multiple tiles"
-  );
-  let reference_digest = hash(&reference)?;
+  let reference_digest = prepare_reference_digest()?;
   let delimiter = STREAM.get(..2).ok_or(Error::InvalidData)?;
   assert_eq!(
     delimiter,
@@ -549,18 +567,49 @@ fn parallel_frame_tile_contexts_preserve_frames() -> Result<(), Error> {
     );
     let mut output = Vec::new();
 
-    for _ in 0..12 {
-      submit_fixture_packet(&mut decoder, &mut output)?;
-    }
+    check_max_frame_delay(reference_digest, max_frame_delay, &mut decoder, &mut output)?;
+  }
 
-    let remaining = decoder.flush().map_err(|fault| fault.decompose().0)?;
-    output.extend(remaining);
-    assert_eq!(output.len(), 12, "frame contexts={max_frame_delay}");
+  Ok(())
+}
 
-    for frame in &output {
-      let digest = hash(frame)?;
-      assert_eq!(digest, reference_digest, "frame contexts={max_frame_delay}");
-    }
+#[cfg(test)]
+fn prepare_reference_digest() -> Result<[u8; 16], Error> {
+  let mut serial = Decoder::new().map_err(|fault| fault.decompose().0)?;
+  let reference = decode_fixture(&mut serial)?;
+  let frame_header = reference
+    .inner
+    .frame_hdr
+    .as_ref()
+    .ok_or(Error::InvalidData)?;
+  let header = &frame_header.tiling;
+  let Ok(cols) = console_core_number_conversion::wrapped_index(header.cols);
+  let Ok(rows) = console_core_number_conversion::wrapped_index(header.rows);
+  assert!(
+    cols.wrapping_mul(rows) > 1,
+    "fixture must have multiple tiles"
+  );
+  hash(&reference)
+}
+
+#[cfg(test)]
+fn check_max_frame_delay(
+  reference_digest: [u8; 16],
+  max_frame_delay: u32,
+  decoder: &mut Decoder,
+  output: &mut Vec<Frame>,
+) -> Result<(), Error> {
+  for _ in 0..12 {
+    submit_fixture_packet(decoder, output)?;
+  }
+
+  let remaining = decoder.flush().map_err(|fault| fault.decompose().0)?;
+  output.extend(remaining);
+  assert_eq!(output.len(), 12, "frame contexts={max_frame_delay}");
+
+  for frame in output {
+    let digest = hash(frame)?;
+    assert_eq!(digest, reference_digest, "frame contexts={max_frame_delay}");
   }
 
   Ok(())

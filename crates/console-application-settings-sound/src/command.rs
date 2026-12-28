@@ -43,13 +43,19 @@ pub enum Asked {
   Outputs,
   #[words(word = "output", about = "play through NAME")]
   Output,
-  #[words(word = "microphone", about = "the default microphone, or put it at PERCENT")]
+  #[words(
+    word = "microphone",
+    about = "the default microphone, or put it at PERCENT"
+  )]
   Microphone,
   #[words(word = "apps", about = "each application that is playing")]
   Apps,
   #[words(word = "app", about = "one application, or put it at PERCENT")]
   App,
-  #[words(word = "equalizer", about = "bass, midrange and treble, or set BAND DB")]
+  #[words(
+    word = "equalizer",
+    about = "bass, midrange and treble, or set BAND DB"
+  )]
   Equalizer,
   #[words(word = "leveling", about = "automatic leveling, or turn it on or off")]
   Leveling,
@@ -131,23 +137,57 @@ pub fn request(words: &[String]) -> Result<Request, ValidationError> {
 }
 
 const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
-  (Asked::Up, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Up))),
-  (Asked::Down, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Down))),
-  (Asked::Mute, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::Mute))),
-  (Asked::MicMute, |line| line.exactly([]).map(|[]| Request::Rocker(rocker::ButtonPress::MicMute))),
-  (Asked::Get, |line| line.exactly([]).map(|[]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Get)))),
+  (Asked::Up, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Rocker(rocker::ButtonPress::Up))
+  }),
+  (Asked::Down, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Rocker(rocker::ButtonPress::Down))
+  }),
+  (Asked::Mute, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Rocker(rocker::ButtonPress::Mute))
+  }),
+  (Asked::MicMute, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Rocker(rocker::ButtonPress::MicMute))
+  }),
+  (Asked::Get, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Get)))
+  }),
   (Asked::Set, |line| {
     let [value] = line.exactly(["PERCENT"])?;
 
-      line.validate(parsed_percent(value)).map(|value| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Set(value))))
-    }),
-  (Asked::Outputs, |line| line.exactly([]).map(|[]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Outputs)))),
-  (Asked::Output, |line| line.exactly(["NAME"]).map(|[name]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Output(name.clone()))))),
+    line
+      .validate(parsed_percent(value))
+      .map(|value| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Set(value))))
+  }),
+  (Asked::Outputs, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Outputs)))
+  }),
+  (Asked::Output, |line| {
+    line
+      .exactly(["NAME"])
+      .map(|[name]| Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Output(name.clone()))))
+  }),
   (Asked::Microphone, |line| {
     let Ok(operands) = line.operands();
     line.validate(microphone_request(operands))
   }),
-  (Asked::Apps, |line| line.exactly([]).map(|[]| Request::Mixer(MixerRequest::Application(ApplicationRequest::Apps)))),
+  (Asked::Apps, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Mixer(MixerRequest::Application(ApplicationRequest::Apps)))
+  }),
   (Asked::App, |line| {
     let Ok(operands) = line.operands();
     line.validate(app_request(operands))
@@ -193,8 +233,14 @@ fn each_command_has_one_parser() {
 
 fn microphone_request(operands: &[String]) -> Result<Request, Reason> {
   match operands {
-    [] => Ok(Request::Mixer(MixerRequest::Microphone(MicrophoneRequest::Microphone))),
-    [percent] => parsed_percent(percent).map(|value| Request::Mixer(MixerRequest::Microphone(MicrophoneRequest::MicrophoneSet(value)))),
+    [] => Ok(Request::Mixer(MixerRequest::Microphone(
+      MicrophoneRequest::Microphone,
+    ))),
+    [percent] => parsed_percent(percent).map(|value| {
+      Request::Mixer(MixerRequest::Microphone(MicrophoneRequest::MicrophoneSet(
+        value,
+      )))
+    }),
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
@@ -206,10 +252,12 @@ fn app_request(operands: &[String]) -> Result<Request, Reason> {
     ))),
     [name, percent] => {
       let volume = parsed_percent(percent)?;
-      Ok(Request::Mixer(MixerRequest::Application(ApplicationRequest::AppSet {
-        name: name.clone(),
-        percent: volume,
-      })))
+      Ok(Request::Mixer(MixerRequest::Application(
+        ApplicationRequest::AppSet {
+          name: name.clone(),
+          percent: volume,
+        },
+      )))
     }
     [] => Err(Reason::MissingOperands(vec!["NAME"])),
     [_, _, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
@@ -250,7 +298,9 @@ fn switch(
 fn effects(operands: &[String]) -> Result<Request, Reason> {
   match operands {
     [] => Ok(Request::Processing(ProcessingRequest::Effects)),
-    [word] => parsed_effects(word).map(|value| Request::Processing(ProcessingRequest::EffectsSet(value))),
+    [word] => {
+      parsed_effects(word).map(|value| Request::Processing(ProcessingRequest::EffectsSet(value)))
+    }
     [_, extra, ..] => Err(Reason::ExtraArgument(extra.clone())),
   }
 }
@@ -453,7 +503,7 @@ fn choose_output(name: &str) -> io::Result<Vec<String>> {
   let found = available.into_iter().find(|sink| {
     let Ok(label) = sink.output_name();
 
-    sink.name == name || label == name
+    [sink.name.as_str(), label.as_str()].contains(&name)
   });
   let sink = found.ok_or_else(|| io::Error::other(format!("no output called {name}")))?;
   let chosen = sink.name.clone();
@@ -760,11 +810,7 @@ mod tests {
       set,
       Request::Mixer(MixerRequest::Speaker(SpeakerRequest::Set(level)))
     );
-    let equalizer = request(&[
-      "equalizer".to_string(),
-      "bass".to_string(),
-      "2".to_string(),
-    ])?;
+    let equalizer = request(&["equalizer".to_string(), "bass".to_string(), "2".to_string()])?;
     assert_eq!(
       equalizer,
       Request::Processing(ProcessingRequest::EqualizerSet {

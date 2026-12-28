@@ -1,10 +1,10 @@
 //! Pointer constraint lifetime and movement through the intersection of input regions.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::super::Axis;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Bounds, Containment, LineSegment, Point, Rectangle};
+use console_core_iteration::reject::*;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -234,16 +234,13 @@ impl Area<'_> {
     {
       let Ok(area) = operation.area();
       let Ok(edges) = area.bounds();
-      let (span, boundaries) = match axis {
-        Axis::Horizontal => (edges.y0..edges.y1, [edges.x0, edges.x1]),
-        Axis::Vertical => (edges.x0..edges.x1, [edges.y0, edges.y1]),
-      };
+      let Ok((span, boundaries)) = Self::slide_for_flat_map(axis, edges);
 
       'boundary: for boundary in boundaries.into_iter().reject(|_| !span.contains(&across)) {
         let edge = boundary.within_limits_subtract(adjust);
         let crossing = match direction {
-          Ordering::Greater => (start < edge && edge <= limit).then_some(edge),
-          Ordering::Less => (limit <= edge && edge < start).then_some(edge),
+          Ordering::Greater => ((start < edge, edge <= limit) == (true, true)).then_some(edge),
+          Ordering::Less => ((limit..start).contains(&edge)).then_some(edge),
           Ordering::Equal => None,
         };
         let candidate = match (axis, crossing) {
@@ -253,14 +250,35 @@ impl Area<'_> {
         };
         let Ok(containment) = self.contains(candidate);
 
-        match (direction, containment) {
-          (Ordering::Greater, Containment::Outside) => limit = edge.within_limits_subtract(1),
-          (Ordering::Less, Containment::Outside) => limit = edge.within_limits_add(1),
-          (Ordering::Equal, Containment::Outside) | (_, Containment::Inside) => {}
-        }
+        let Ok(()) = Self::slide_for_boundary(direction, &mut limit, edge, containment);
       }
     }
 
     Ok(limit)
+  }
+
+  fn slide_for_flat_map(
+    axis: Axis,
+    edges: Bounds<i32>,
+  ) -> Result<(core::ops::Range<i32>, [i32; 2]), Never> {
+    Ok(match axis {
+      Axis::Horizontal => (edges.y0..edges.y1, [edges.x0, edges.x1]),
+      Axis::Vertical => (edges.x0..edges.x1, [edges.y0, edges.y1]),
+    })
+  }
+
+  fn slide_for_boundary(
+    direction: Ordering,
+    limit: &mut i32,
+    edge: i32,
+    containment: Containment,
+  ) -> Result<(), Never> {
+    match (direction, containment) {
+      (Ordering::Greater, Containment::Outside) => *limit = edge.within_limits_subtract(1),
+      (Ordering::Less, Containment::Outside) => *limit = edge.within_limits_add(1),
+      (Ordering::Equal, Containment::Outside) | (_, Containment::Inside) => {}
+    }
+
+    Ok(())
   }
 }

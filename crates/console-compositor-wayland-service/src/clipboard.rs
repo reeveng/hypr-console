@@ -1,16 +1,14 @@
 //! Wayland clipboard selection and drag-and-drop. Payloads travel directly between
 //! clients over a file descriptor, while the seat controls access.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::desktop::session_lock::LockStatus;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use crate::{desktop::Desktop, seat::SelectionAccess};
 use console_compositor_core::transfer::Actions;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_state_machine::{
-  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
-};
+use console_core_state_machine::{EffectDependencies, Service, distinct::Distinct};
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
 use console_operating_system::wayland::server::protocol::{
   wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
@@ -49,12 +47,12 @@ impl Source {
   fn add_format(&mut self, mime_type: String) -> Result<(), Never> {
     match self.phase {
       SourcePhase::Offered | SourcePhase::DragActions(_) => {
-        self.formats.extend(
-          (self.formats.len() < 64
-            && mime_type.len() <= 256
-            && !self.formats.contains(&mime_type))
-          .then_some(mime_type),
-        );
+        match (self.formats.len(), mime_type.len()) {
+          (..64, ..=256) => self
+            .formats
+            .extend((!self.formats.contains(&mime_type)).then_some(mime_type)),
+          _ => {}
+        }
       }
       SourcePhase::Selection | SourcePhase::DragUsed => {}
     }
@@ -99,18 +97,6 @@ impl Source {
   }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-enum Delivery<Client> {
-  #[default]
-  Pending,
-  Current(Client),
-}
-
-enum DeliveryRequest<Client> {
-  Modified,
-  Refresh(Option<Client>),
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct SendSelection<Client>(Client);
 
@@ -120,45 +106,19 @@ impl<Client> EffectDependencies for SendSelection<Client> {
   }
 }
 
-impl<Client: Clone + Eq> SingleEffectMachine for Delivery<Client> {
-  type Input = ();
-  type State = Self;
-  type Request = DeliveryRequest<Client>;
-  type Effect = SendSelection<Client>;
-
-  fn initialize(
-    _: &(),
-    previous: Option<Self>,
-  ) -> Result<SingleTransition<Self, Self::Effect>, Never> {
-    Ok(SingleTransition {
-      state: match previous {
-        Some(state) => state,
-        None => Self::Pending,
-      },
-      effect: None,
-    })
-  }
-
-  fn handle(
-    state: Self,
-    request: Self::Request,
-  ) -> Result<SingleTransition<Self, Self::Effect>, Never> {
-    let (next, effect) = match request {
-      DeliveryRequest::Modified | DeliveryRequest::Refresh(None) => (Self::Pending, None),
-      DeliveryRequest::Refresh(Some(client)) => {
-        let changed = match state {
-          Self::Current(previous) => previous != client,
-          Self::Pending => true,
-        };
-        let effect = changed.then(|| SendSelection(client.clone()));
-        (Self::Current(client), effect)
-      }
-    };
-
-    Ok(SingleTransition {
-      state: next,
-      effect,
-    })
+fn delivery<Client: Eq>(
+  last: &mut Distinct<Client>,
+  focus: Option<Client>,
+) -> Result<Option<SendSelection<&Client>>, Never> {
+  match focus {
+    Some(client) => {
+      let Ok(changed) = last.changed(client);
+      Ok(changed.map(SendSelection))
+    }
+    None => {
+      let Ok(()) = last.invalidate();
+      Ok(None)
+    }
   }
 }
 
@@ -174,7 +134,7 @@ pub struct Clipboard {
   sources: HashMap<ObjectId, Source>,
   selected: Option<Selection>,
   watchers: Vec<control::Watcher>,
-  delivery: Delivery<ClientId>,
+  delivery: Distinct<ClientId>,
   dragging: Option<drag::Active>,
   drops: HashMap<ObjectId, drag::Dropped>,
 }
@@ -186,17 +146,8 @@ impl Clipboard {
     Ok(primary.within_limits_add(clipboard))
   }
 
-  fn advance(
-    &mut self,
-    request: DeliveryRequest<ClientId>,
-  ) -> Result<Option<SendSelection<ClientId>>, Never> {
-    Delivery::apply_to(&mut self.delivery, request)
-  }
-
   fn changed(&mut self) -> Result<(), Never> {
-    let Ok(_no_delivery_until_refresh) = self.advance(DeliveryRequest::Modified);
-
-    Ok(())
+    self.delivery.invalidate()
   }
 
   pub fn refresh(
@@ -205,7 +156,7 @@ impl Clipboard {
     focus: Option<ClientId>,
   ) -> Result<(), Never> {
     let Ok(()) = self.primary.refresh(display, focus.as_ref(), &self.sources);
-    let Ok(delivery) = self.advance(DeliveryRequest::Refresh(focus));
+    let Ok(delivery) = delivery(&mut self.delivery, focus);
     let focused = match delivery {
       Some(SendSelection(focused)) => focused,
       None => return Ok(()),
@@ -222,7 +173,7 @@ impl Clipboard {
     for (device, client) in self.devices.iter().flat_map(|device| {
       device
         .client()
-        .reject(|client| client.id() != focused)
+        .reject(|client| &client.id() != focused)
         .map(|client| (device, client))
     }) {
       match selected {
@@ -405,12 +356,7 @@ impl HandleRequest<wl_data_source::WlDataSource, ()> for Desktop {
           dnd_actions: WEnum::Value(mask),
         },
       ) => {
-        let Ok(actions) = drag::actions(mask);
-
-        match source.configure_drag(actions) {
-          Ok(()) => {}
-          Err(fault) => resource.post_error(fault, "data source was already configured"),
-        }
+        let Ok(()) = Self::request_for_set_actions(resource, source, mask);
       }
       (
         REQ_SET_ACTIONS_SINCE..,
@@ -453,6 +399,23 @@ impl HandleRequest<wl_data_source::WlDataSource, ()> for Desktop {
         let Ok(()) = state.clipboard.changed();
       }
       None => {}
+    }
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_for_set_actions(
+    resource: &wl_data_source::WlDataSource,
+    source: &mut Source,
+    mask: console_operating_system::wayland::server::protocol::wl_data_device_manager::DndAction,
+  ) -> Result<(), Never> {
+    let Ok(actions) = drag::actions(mask);
+
+    match source.configure_drag(actions) {
+      Ok(()) => {}
+      Err(fault) => resource.post_error(fault, "data source was already configured"),
     }
 
     Ok(())
@@ -557,15 +520,18 @@ impl HandleRequest<wl_data_offer::WlDataOffer, Offer> for Desktop {
       (REQ_RECEIVE_SINCE.., Request::Receive { mime_type, fd }) => {
         let Ok(focused) = state.clipboard_client();
         let clipboard = &state.clipboard;
-        let receiving = clipboard.selected.as_ref().reject(|source| {
-          let Ok(source_id) = source.id();
-          focused != Some(client.id())
-            || *source != source_offered
-            || !clipboard
+        let receiving = clipboard
+          .selected
+          .as_ref()
+          .reject(|_| focused != Some(client.id()))
+          .reject(|source| *source != source_offered)
+          .reject(|source| {
+            let Ok(source_id) = source.id();
+            !clipboard
               .sources
               .get(&source_id)
               .is_some_and(|contents| contents.formats.contains(&mime_type))
-        });
+          });
 
         match receiving {
           Some(source) => {
@@ -614,23 +580,14 @@ mod tests {
 
   #[test]
   fn selection_changes_coalesce_until_the_next_focused_delivery() {
-    let Ok(initial) = Delivery::<u32>::initialize(&(), None);
-    let Ok(first) = Delivery::handle(initial.state, DeliveryRequest::Refresh(Some(1)));
-    assert_eq!(first.effect, Some(SendSelection(1)));
-
-    let Ok(changed) = Delivery::handle(first.state, DeliveryRequest::Modified);
-    assert_eq!(changed.effect, None);
-    let Ok(changed_again) = Delivery::handle(changed.state, DeliveryRequest::Modified);
-    assert_eq!(changed_again.effect, None);
-    let Ok(sent) = Delivery::handle(changed_again.state, DeliveryRequest::Refresh(Some(1)));
-    assert_eq!(sent.effect, Some(SendSelection(1)));
-    let Ok(current) = Delivery::handle(sent.state, DeliveryRequest::Refresh(Some(1)));
-    assert_eq!(current.effect, None);
-
-    let Ok(last_change) = Delivery::handle(current.state, DeliveryRequest::Modified);
-    let Ok(unfocused) = Delivery::handle(last_change.state, DeliveryRequest::Refresh(None));
-    assert_eq!(unfocused.effect, None);
-    let Ok(next_client) = Delivery::handle(unfocused.state, DeliveryRequest::Refresh(Some(2)));
-    assert_eq!(next_client.effect, Some(SendSelection(2)));
+    let mut last = Distinct::Unknown;
+    assert_eq!(delivery(&mut last, Some(1)), Ok(Some(SendSelection(&1))));
+    let Ok(()) = last.invalidate();
+    let Ok(()) = last.invalidate();
+    assert_eq!(delivery(&mut last, Some(1)), Ok(Some(SendSelection(&1))));
+    assert_eq!(delivery(&mut last, Some(1)), Ok(None));
+    assert_eq!(delivery(&mut last, None), Ok(None));
+    assert_eq!(delivery(&mut last, Some(1)), Ok(Some(SendSelection(&1))));
+    assert_eq!(delivery(&mut last, Some(2)), Ok(Some(SendSelection(&2))));
   }
 }

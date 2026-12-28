@@ -2,7 +2,6 @@
 //! every connected output has presented the same lock. Adapters supply their
 //! own callback, lock identity and presentation feedback types.
 
-use console_core_iteration::reject::*;
 use crate::output::OutputId;
 #[cfg(test)]
 use alloc::vec;
@@ -10,6 +9,7 @@ use alloc::{
   collections::{BTreeMap, BTreeSet},
   vec::Vec,
 };
+use console_core_iteration::reject::*;
 use console_core_number_conversion::fixed_index;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -203,6 +203,15 @@ impl<Callback, Lock: Eq + Clone, Feedback> Schedule<Callback, Lock, Feedback> {
       Some(delivery) => delivery,
       None => return Ok(None),
     };
+    self.complete_with_delivery(id, count, &mut delivery)
+  }
+
+  fn complete_with_delivery(
+    &mut self,
+    id: OutputId,
+    count: u64,
+    delivery: &mut Delivery<Callback, Lock, Feedback>,
+  ) -> Result<Option<Frame<Callback, Lock, Feedback>>, Never> {
     let Ok(mut completed) = delivery.request(Request::Presented);
 
     match completed.as_mut() {
@@ -210,9 +219,13 @@ impl<Callback, Lock: Eq + Clone, Feedback> Schedule<Callback, Lock, Feedback> {
         Some(lock) => {
           let _previous = self.secured.insert(id, lock.clone());
           let Ok(secured_count) = fixed_index(self.secured.len());
-          frame.lock = frame.lock.take().reject(|active| {
-            secured_count != count || !self.secured.values().all(|other| other == active)
-          });
+          frame.lock = frame
+            .lock
+            .take()
+            .reject(|active| match secured_count.cmp(&count) {
+              core::cmp::Ordering::Equal => !self.secured.values().all(|other| other == active),
+              core::cmp::Ordering::Less | core::cmp::Ordering::Greater => true,
+            });
         }
         None => {
           let _previous = self.secured.remove(&id);

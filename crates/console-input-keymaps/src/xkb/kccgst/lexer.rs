@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code_slice::CodeSlice;
 use crate::xkb::diagnostic::DiagnosticKind;
@@ -12,6 +11,7 @@ use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
 use crate::xkb::whitespace::Newline;
 use crate::xkb::whitespace::consume_whitespace;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
@@ -394,7 +394,9 @@ fn measure_number(at: &At<'_, '_>) -> Result<Measured, Never> {
           let Ok(fraction_digits) = run_length(fraction, u8::is_ascii_digit);
           Ok(Measured {
             shape: NumberShape::Float,
-            length: whole.within_limits_add(1).within_limits_add(fraction_digits),
+            length: whole
+              .within_limits_add(1)
+              .within_limits_add(fraction_digits),
           })
         }
         [..] => Ok(Measured {

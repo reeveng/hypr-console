@@ -155,8 +155,7 @@ struct MemPoolBuf {
 
 impl Rav1dPictureParameters {
   pub(crate) fn pic_len(&self, [y_stride, uv_stride]: [i64; 2]) -> Rav1dResult<[u64; 2]> {
-    let height = u32::try_from(self.h).map_err(|_| ENOMEM)?;
-    let padded_height = height.checked_add(127).ok_or(ENOMEM)?;
+    let padded_height = self.pic_len_padded_height()?;
     let aligned_height = u64::from(padded_height & !127);
     let chroma_height = match self.layout {
       Rav1dPixelLayout::I420 => ::core::primitive::u64::wrapping_shr(aligned_height, 1_u32),
@@ -173,18 +172,17 @@ impl Rav1dPictureParameters {
     Ok([luma_bytes, chroma_bytes])
   }
 
+  fn pic_len_padded_height(&self) -> Rav1dResult<u32> {
+    let height = u32::try_from(self.h).map_err(|_| ENOMEM)?;
+    height.checked_add(127).ok_or(ENOMEM)
+  }
+
   pub(crate) fn default_strides(&self) -> Rav1dResult<[i64; 2]> {
     let width = u32::try_from(self.w).map_err(|_| ENOMEM)?;
     let padded_width = width.checked_add(127).ok_or(ENOMEM)?;
     let aligned_width = u64::from(padded_width & !127);
     let luma_bytes = ::core::primitive::u64::wrapping_shl(aligned_width, u32::from(self.bpc > 8));
-    let chroma_bytes = match self.layout {
-      Rav1dPixelLayout::I400 => None,
-      Rav1dPixelLayout::I444 => Some(luma_bytes),
-      Rav1dPixelLayout::I420 | Rav1dPixelLayout::I422 => {
-        Some(::core::primitive::u64::wrapping_shr(luma_bytes, 1_u32))
-      }
-    };
+    let Ok(chroma_bytes) = self.default_strides_chroma_bytes(luma_bytes);
     let padded_stride = |row_bytes: u64| -> Rav1dResult<i64> {
       let length = match row_bytes & 1023 {
         0 => {
@@ -202,6 +200,16 @@ impl Rav1dPictureParameters {
       None => 0,
     };
     Ok([luma, chroma])
+  }
+
+  fn default_strides_chroma_bytes(&self, luma_bytes: u64) -> Result<Option<u64>, Never> {
+    Ok(match self.layout {
+      Rav1dPixelLayout::I400 => None,
+      Rav1dPixelLayout::I444 => Some(luma_bytes),
+      Rav1dPixelLayout::I420 | Rav1dPixelLayout::I422 => {
+        Some(::core::primitive::u64::wrapping_shr(luma_bytes, 1_u32))
+      }
+    })
   }
 }
 
@@ -364,11 +372,16 @@ impl Rav1dPicAllocator {
     ) -> Dav1dResult = dav1d_default_picture_alloc;
     let default_release: unsafe extern "C" fn(*mut Dav1dPicture, Option<Dav1dOpaquePointer>) =
       dav1d_default_picture_release;
-    Ok(AllocationKind::from(
-      self.default_pool.is_some()
-        || (fn_addr_eq(self.alloc_picture_callback, default_alloc)
-          && fn_addr_eq(self.release_picture_callback, default_release)),
-    ))
+    Ok(
+      match (
+        &self.default_pool,
+        fn_addr_eq(self.alloc_picture_callback, default_alloc),
+        fn_addr_eq(self.release_picture_callback, default_release),
+      ) {
+        (Some(_), ..) | (None, true, true) => AllocationKind::Default,
+        _ => AllocationKind::Custom,
+      },
+    )
   }
 }
 

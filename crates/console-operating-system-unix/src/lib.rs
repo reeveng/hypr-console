@@ -52,10 +52,7 @@ mod tests {
     let directory = LocalTemporaryDirectories::run(fresh("nonblocking-files"))?;
     let target = directory.join("file");
     let link = directory.join("link");
-    LocalFiles::run(console_core_atomic_writes::whole(&target, b"content"))?;
-    LocalFiles::run(filesystem::symbolic_link(&target, &link))?;
-
-    let file = LocalFileDescriptors::run(open_nonblocking_read(&link, LinkResolution::Follow))?;
+    let file = prepare_file(&target, &link)?;
     let metadata = run_shared(filesystem::file_metadata(), &file)?;
     assert_eq!(metadata.len(), 7);
 
@@ -71,4 +68,20 @@ mod tests {
 
     Ok(())
   }
+
+  #[cfg(test)]
+  fn prepare_file(
+    target: &std::path::PathBuf,
+    link: &std::path::PathBuf,
+  ) -> Result<File, Box<dyn std::error::Error>> {
+    LocalFiles::run(console_core_atomic_writes::whole(target, b"content"))?;
+    LocalFiles::run(filesystem::symbolic_link(target, link))?;
+
+    let file = LocalFileDescriptors::run(open_nonblocking_read(link, LinkResolution::Follow))?;
+    Ok(file)
+  }
+}
+
+pub mod files {
+  pub use console_operating_system_unix_files::*;
 }

@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -132,24 +132,26 @@ pub(crate) fn round_f32(
 pub(crate) fn pow2i(exp: i32) -> core::result::Result<f32, console_core_never::Never> {
   Ok(match ::core::cmp::PartialOrd::partial_cmp(&(exp), &(0)) {
     Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-      match console_core_number_conversion::narrow_f32(f64::from(u32::wrapping_shl(
-        1_u32,
-        match console_core_number_conversion::wrapped::<_, u32>(exp) {
-          Ok(shift_bits) => shift_bits,
-        },
-      ))) {
-        Ok(converted) => converted,
-      }
+      let Ok(converted) =
+        console_core_number_conversion::narrow_f32(f64::from(u32::wrapping_shl(
+          1_u32,
+          match console_core_number_conversion::wrapped::<_, u32>(exp) {
+            Ok(shift_bits) => shift_bits,
+          },
+        )));
+      converted
     }
     Some(::core::cmp::Ordering::Less) | None => {
       1.0
-        / (match console_core_number_conversion::narrow_f32(f64::from(u32::wrapping_shl(
-          1_u32,
-          match console_core_number_conversion::wrapped::<_, u32>(i32::wrapping_neg(exp)) {
-            Ok(shift_bits) => shift_bits,
-          },
-        ))) {
-          Ok(converted) => converted,
+        / ({
+          let Ok(converted) =
+            console_core_number_conversion::narrow_f32(f64::from(u32::wrapping_shl(
+              1_u32,
+              match console_core_number_conversion::wrapped::<_, u32>(i32::wrapping_neg(exp)) {
+                Ok(shift_bits) => shift_bits,
+              },
+            )));
+          converted
         })
     }
   })
@@ -322,14 +324,7 @@ pub(crate) fn color(
     let (prefix, _) = channel.as_chunks_mut::<SIMD_WIDTH>();
     prefix.as_flattened_mut()
   });
-  let Ok(backend) = simd();
-  let written = match backend {
-    Some(cpu) => {
-      let Ok(prefix) = cpu.color(transform, [red, green, blue]);
-      prefix
-    }
-    None => 0,
-  };
+  let Ok(written) = color_backend(transform, red, green, blue);
   let Ok(skip) = index(written);
   let pixels = red.iter_mut().zip(green).zip(blue).skip(skip);
 
@@ -369,6 +364,22 @@ pub(crate) fn color(
   }
 
   Ok(())
+}
+
+fn color_backend(
+  transform: console_core_single_instruction_multiple_data::ComponentTransform,
+  red: &mut [f32],
+  green: &mut [f32],
+  blue: &mut [f32],
+) -> Result<u64, Never> {
+  let Ok(backend) = simd();
+  Ok(match backend {
+    Some(cpu) => {
+      let Ok(prefix) = cpu.color(transform, [red, green, blue]);
+      prefix
+    }
+    None => 0,
+  })
 }
 
 fn clip_color(mut channels: [f32; 3], maximum: Option<f32>) -> Result<[f32; 3], Never> {

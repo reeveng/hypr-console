@@ -39,22 +39,31 @@ struct Repeat {
 
 pub(crate) fn read(bits: &mut Bits<'_>, alphabet: u32) -> Result<Code, WebpError> {
   let mut lengths = crate::filled(u64::from(alphabet), 0u8)?;
-  let kind = bits.take(1)?;
-
-  match kind {
-    1 => simple(bits, &mut lengths)?,
-    _ => normal(bits, (&mut lengths, alphabet))?,
-  }
+  read_kind(bits, alphabet, &mut lengths)?;
 
   let code = Code::complete(&lengths)?;
 
   Ok(code)
 }
 
+fn read_kind(
+  bits: &mut Bits<'_>,
+  alphabet: u32,
+  lengths: &mut std::vec::Vec<u8>,
+) -> Result<(), WebpError> {
+  let kind = bits.take(1)?;
+
+  match kind {
+    1 => simple(bits, lengths)?,
+    _ => normal(bits, (lengths, alphabet))?,
+  }
+
+  Ok(())
+}
+
 fn simple(bits: &mut Bits<'_>, lengths: &mut [u8]) -> Result<(), WebpError> {
   let two = bits.take(1)?;
-  let eight_bits = bits.take(1)?;
-  let first = bits.take(eight_bits.within_limits_multiply(7).within_limits_add(1))?;
+  let first = simple_eight_bits(bits)?;
   let Ok(()) = marked(lengths, first);
 
   match two {
@@ -66,6 +75,12 @@ fn simple(bits: &mut Bits<'_>, lengths: &mut [u8]) -> Result<(), WebpError> {
   }
 
   Ok(())
+}
+
+fn simple_eight_bits(bits: &mut Bits<'_>) -> Result<u32, WebpError> {
+  let eight_bits = bits.take(1)?;
+  let first = bits.take(eight_bits.within_limits_multiply(7).within_limits_add(1))?;
+  Ok(first)
 }
 
 fn marked(lengths: &mut [u8], symbol: u32) -> Result<(), Never> {
@@ -81,41 +96,7 @@ fn marked(lengths: &mut [u8], symbol: u32) -> Result<(), Never> {
 
 fn normal(bits: &mut Bits<'_>, lengths: (&mut [u8], u32)) -> Result<(), WebpError> {
   let (lengths_2, alphabet) = lengths;
-  let sent = bits.take(4)?;
-  let Ok(sent_2) = index(sent.within_limits_add(4));
-  let mut short = [0u8; 19];
-
-  for at in ORDER.iter().take(sent_2) {
-    let length = bits.take(3)?;
-    let Ok(at_2) = index(*at);
-
-    match short.get_mut(at_2) {
-      Some(slot) => {
-        let Ok(length_2) = fitted::<u32, u8>(length);
-
-        *slot = length_2;
-      }
-      None => return Err(WebpError::Corrupt),
-    }
-  }
-
-  let short_2 = Code::complete(&short)?;
-  let limited = bits.take(1)?;
-
-  let most = match limited {
-    1 => {
-      let long = bits.take(3)?;
-      let most = bits.take(long.within_limits_multiply(2).within_limits_add(2))?;
-
-      most.within_limits_add(2)
-    }
-    _ => alphabet,
-  };
-
-  match most.cmp(&alphabet) {
-    Ordering::Less | Ordering::Equal => {}
-    Ordering::Greater => return Err(WebpError::Corrupt),
-  }
+  let (short_2, most) = normal_for_short(bits, alphabet)?;
 
   let mut previous = FIRST_LENGTH;
   let mut filled = 0u32;
@@ -144,14 +125,69 @@ fn normal(bits: &mut Bits<'_>, lengths: (&mut [u8], u32)) -> Result<(), WebpErro
       None => return Err(WebpError::Corrupt),
     }
 
-    previous = match (symbol, repeat.length) {
-      (0..=15, 1..) => repeat.length,
-      (_, _) => previous,
-    };
+    let Ok(()) = normal_for_sent(&mut previous, symbol, repeat);
 
     filled = past;
   }
 
+  Ok(())
+}
+
+fn normal_for_short(bits: &mut Bits<'_>, alphabet: u32) -> Result<(Code, u32), WebpError> {
+  let short = normal_short(bits)?;
+
+  let short_2 = Code::complete(&short)?;
+  let most = normal_most(bits, alphabet)?;
+
+  match most.cmp(&alphabet) {
+    Ordering::Less | Ordering::Equal => {}
+    Ordering::Greater => return Err(WebpError::Corrupt),
+  }
+
+  Ok((short_2, most))
+}
+
+fn normal_short(bits: &mut Bits<'_>) -> Result<[u8; 19], WebpError> {
+  let sent = bits.take(4)?;
+  let Ok(sent_2) = index(sent.within_limits_add(4));
+  let mut short = [0u8; 19];
+
+  for at in ORDER.iter().take(sent_2) {
+    let length = bits.take(3)?;
+    let Ok(at_2) = index(*at);
+
+    match short.get_mut(at_2) {
+      Some(slot) => {
+        let Ok(length_2) = fitted::<u32, u8>(length);
+
+        *slot = length_2;
+      }
+      None => return Err(WebpError::Corrupt),
+    }
+  }
+
+  Ok(short)
+}
+
+fn normal_most(bits: &mut Bits<'_>, alphabet: u32) -> Result<u32, WebpError> {
+  let limited = bits.take(1)?;
+
+  Ok(match limited {
+    1 => {
+      let long = bits.take(3)?;
+      let most = bits.take(long.within_limits_multiply(2).within_limits_add(2))?;
+
+      most.within_limits_add(2)
+    }
+    _ => alphabet,
+  })
+}
+
+fn normal_for_sent(previous: &mut u8, symbol: u16, repeat: Repeat) -> Result<(), Never> {
+  *previous = match (symbol, repeat.length) {
+    (0..=15, 1..) => repeat.length,
+    (_, _) => *previous,
+  };
   Ok(())
 }
 

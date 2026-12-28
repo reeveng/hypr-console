@@ -3,9 +3,9 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use console_core_time::DurationArithmetic;
 use console_core_never::Never;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system_wall_clock::{UnixTime, WallClock};
 use rustix::time::{ClockId, Timespec, clock_gettime};
 

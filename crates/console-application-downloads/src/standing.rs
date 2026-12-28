@@ -15,8 +15,8 @@
 //! folder is a note and not a fetch: the check is cheap, and a second copy
 //! arriving under a different name is the fault it prevents.
 
-use console_core_iteration::reject::*;
 use console_core_internal_programs::InternalProgram;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
 use console_program_contract::background_job::{Action, Media, Pausable, Work};
@@ -255,43 +255,7 @@ fn turning(
       }
     }
 
-    DownloadsEvent::LookFor { tab, kind } => {
-      let Ok(held) = state.at(*tab);
-      let word = held.typed.trim();
-      let sequence = match (word, held.sequence.checked_add(1)) {
-        ("", _) | (_, None) => return Transition::without_effects(state.clone()),
-        (_, Some(sequence)) => sequence,
-      };
-      let query = Search {
-        id: SearchId(sequence),
-        word: word.to_string(),
-      };
-      let cancel = held.asking.as_ref().map(|prior| {
-        Effect::Custom(DownloadsEffect::Cancel {
-          tab: *tab,
-          id: prior.id,
-        })
-      });
-      let Ok(with) = state.with(
-        *tab,
-        Tab {
-          asking: Some(query.clone()),
-          sequence,
-          ..held
-        },
-      );
-      Transition::new(
-        with,
-        std::iter::once(Effect::Custom(DownloadsEffect::Refresh))
-          .chain(cancel)
-          .chain([Effect::Custom(DownloadsEffect::Search {
-            tab: *tab,
-            kind: *kind,
-            query,
-          })])
-          .collect(),
-      )
-    }
+    DownloadsEvent::LookFor { tab, kind } => turning_with_kind(state, tab, kind),
 
     DownloadsEvent::Landed { tab, id, result } => {
       let Ok(held) = state.at(*tab);
@@ -305,20 +269,7 @@ fn turning(
         }
       };
 
-      let (looked, keep) = match result {
-        Ok(looked) => (
-          looked.clone(),
-          Some(Effect::Custom(DownloadsEffect::Retain(looked.clone()))),
-        ),
-        Err(fault) => (
-          Looked {
-            asked: query.word.clone(),
-            fault: fault.to_string(),
-            found: Vec::new(),
-          },
-          None,
-        ),
-      };
+      let Ok((looked, keep)) = turning_for_landed(result, query);
       let Ok(with) = state.with(
         *tab,
         Tab {
@@ -383,6 +334,68 @@ fn turning(
   }
 }
 
+fn turning_with_kind(
+  state: &Standing,
+  tab: &u32,
+  kind: &Kind,
+) -> Result<Transition<Standing, Effect<DownloadsEffect>>, Never> {
+  let Ok(held) = state.at(*tab);
+  let word = held.typed.trim();
+  let sequence = match (word, held.sequence.checked_add(1)) {
+    ("", _) | (_, None) => return Transition::without_effects(state.clone()),
+    (_, Some(sequence)) => sequence,
+  };
+  let query = Search {
+    id: SearchId(sequence),
+    word: word.to_string(),
+  };
+  let cancel = held.asking.as_ref().map(|prior| {
+    Effect::Custom(DownloadsEffect::Cancel {
+      tab: *tab,
+      id: prior.id,
+    })
+  });
+  let Ok(with) = state.with(
+    *tab,
+    Tab {
+      asking: Some(query.clone()),
+      sequence,
+      ..held
+    },
+  );
+  Transition::new(
+    with,
+    std::iter::once(Effect::Custom(DownloadsEffect::Refresh))
+      .chain(cancel)
+      .chain([Effect::Custom(DownloadsEffect::Search {
+        tab: *tab,
+        kind: *kind,
+        query,
+      })])
+      .collect(),
+  )
+}
+
+fn turning_for_landed(
+  result: &core::result::Result<Looked, SearchFailure>,
+  query: &Search,
+) -> Result<(Looked, Option<Effect<DownloadsEffect>>), Never> {
+  Ok(match result {
+    Ok(looked) => (
+      looked.clone(),
+      Some(Effect::Custom(DownloadsEffect::Retain(looked.clone()))),
+    ),
+    Err(fault) => (
+      Looked {
+        asked: query.word.clone(),
+        fault: fault.to_string(),
+        found: Vec::new(),
+      },
+      None,
+    ),
+  })
+}
+
 pub fn media(kind: Kind) -> Result<Media, Never> {
   Ok(match kind {
     Kind::Sound => Media::Audio,
@@ -398,11 +411,13 @@ fn fetching(
   into: &str,
 ) -> Result<Vec<Effect<DownloadsEffect>>, Never> {
   let Ok(media) = media(kind);
-  let getting = Action::Pausable(Pausable::Schedule(Work::Download(console_program_contract::background_job::DownloadJob::Media {
-    media,
-    url: found.url.clone(),
-    title: found.title.clone(),
-  })));
+  let getting = Action::Pausable(Pausable::Schedule(Work::Download(
+    console_program_contract::background_job::DownloadJob::Media {
+      media,
+      url: found.url.clone(),
+      title: found.title.clone(),
+    },
+  )));
 
   Ok(match (kind, have) {
     (Kind::Book, Have::It) => vec![
@@ -594,11 +609,13 @@ mod tests {
       have: Have::It,
       into: "Books".to_string(),
     }]);
-    let get = Action::Pausable(Pausable::Schedule(Work::Download(console_program_contract::background_job::DownloadJob::Media {
-      media: Media::Book,
-      url: "https://example.invalid/abc".to_string(),
-      title: "A Song".to_string(),
-    })));
+    let get = Action::Pausable(Pausable::Schedule(Work::Download(
+      console_program_contract::background_job::DownloadJob::Media {
+        media: Media::Book,
+        url: "https://example.invalid/abc".to_string(),
+        title: "A Song".to_string(),
+      },
+    )));
 
     assert_eq!(
       after.effects(),
@@ -621,11 +638,13 @@ mod tests {
       have: Have::Not,
       into: "Music".to_string(),
     }]);
-    let get = Action::Pausable(Pausable::Schedule(Work::Download(console_program_contract::background_job::DownloadJob::Media {
-      media: Media::Audio,
-      url: "https://example.invalid/abc".to_string(),
-      title: "A Song".to_string(),
-    })));
+    let get = Action::Pausable(Pausable::Schedule(Work::Download(
+      console_program_contract::background_job::DownloadJob::Media {
+        media: Media::Audio,
+        url: "https://example.invalid/abc".to_string(),
+        title: "A Song".to_string(),
+      },
+    )));
 
     assert_eq!(
       after.effects(),

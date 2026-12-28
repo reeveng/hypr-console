@@ -5,8 +5,12 @@
 use console_kernel::handles::{
   Boot, Budget, ByteCount, ChannelHandle, CreatedProcess, HandleValue, Kernel, ProcessId,
 };
-use console_kernel::interprocess_communication::supervised::{Failure, Route, Ticket};
-use console_kernel::interprocess_communication::{Outcome, Packet, Receipt, RequestIdentifier};
+use console_operating_system_consoleos::interprocess_communication::supervised::{
+  Failure, Route, Ticket,
+};
+use console_operating_system_consoleos::interprocess_communication::{
+  Outcome, Packet, Receipt, RequestIdentifier,
+};
 
 const FIRST: Packet = Packet {
   identifier: RequestIdentifier(1),
@@ -258,7 +262,8 @@ fn verify_clients_retired(
   withdrawn.peer.stop(&mut boot)?;
   let after = boot.kernel.budget(boot.root, boot.root_job)?;
   let remaining = boot.kernel.object_count()?;
-  (extra.is_none() && budget == after && objects == remaining)
+  let () = extra.is_none().then_some(()).ok_or(Failure::Busy)?;
+  ((budget, objects) == (after, remaining))
     .then_some(())
     .ok_or(Failure::Busy)
 }

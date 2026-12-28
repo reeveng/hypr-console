@@ -144,7 +144,7 @@ impl Locations for LocalPlaces {
   }
 
   fn user_id(&mut self) -> Result<u32, Never> {
-    console_operating_system_files::transactions::real_user_id()
+    console_operating_system_files_local::transactions::real_user_id()
   }
 
   fn user_directories(&mut self, at: &Path) -> Result<Stored, Never> {

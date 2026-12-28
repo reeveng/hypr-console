@@ -194,10 +194,7 @@ impl<'a> Invocation<'a> {
     let Ok(native) = index(at);
 
     Ok(match &self.storage {
-      Storage::Whole(words) => match words.get(native) {
-        Some(word) => *word,
-        None => 0,
-      },
+      Storage::Whole(words) => words.get(native).map_or(0, |word| *word),
       Storage::Partitioned { words, access } => {
         match words.before.get(native) {
           Some(word) => return Ok(*word),
@@ -207,21 +204,29 @@ impl<'a> Invocation<'a> {
         match at.checked_sub(words.end) {
           Some(relative) => {
             let Ok(after) = index(relative);
-            return Ok(match words.after.get(after) {
-              Some(word) => *word,
-              None => 0,
-            });
+            return Ok(words.after.get(after).map_or(0, |word| *word));
           }
           None => {}
         }
 
-        match at.cmp(&words.position) {
-          Ordering::Equal => *words.slot,
-          Ordering::Less | Ordering::Greater => {
-            access.set(PartitionAccess::Violated);
-            0
-          }
+        {
+          let Ok(selected) = Self::word_for_partitioned(at, words, access);
+          selected
         }
+      }
+    })
+  }
+
+  fn word_for_partitioned(
+    at: u32,
+    words: &PartitionWords<'_>,
+    access: &Cell<PartitionAccess>,
+  ) -> Result<u32, Never> {
+    Ok(match at.cmp(&words.position) {
+      Ordering::Equal => *words.slot,
+      Ordering::Less | Ordering::Greater => {
+        access.set(PartitionAccess::Violated);
+        0
       }
     })
   }

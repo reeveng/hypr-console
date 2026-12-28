@@ -51,23 +51,44 @@ fn to_button_press(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
       KeyCode::KEY_DOWN | KeyCode::BTN_DPAD_DOWN => Some(ButtonPress::Down),
       KeyCode::KEY_LEFT | KeyCode::BTN_DPAD_LEFT => Some(ButtonPress::Left),
       KeyCode::KEY_RIGHT | KeyCode::BTN_DPAD_RIGHT => Some(ButtonPress::Right),
-      KeyCode::KEY_ENTER | KeyCode::BTN_SOUTH => match event.value {
-        PRESSED => Some(ButtonPress::Choose),
-        _ => None,
-      },
-      KeyCode::KEY_BACKSPACE | KeyCode::KEY_ESC | KeyCode::BTN_EAST => match event.value {
-        PRESSED => Some(ButtonPress::Back),
-        _ => None,
-      },
+      KeyCode::KEY_ENTER | KeyCode::BTN_SOUTH => {
+        let Ok(selected) = to_button_press_choose(event);
+        selected
+      }
+      KeyCode::KEY_BACKSPACE | KeyCode::KEY_ESC | KeyCode::BTN_EAST => {
+        let Ok(selected) = to_button_press_on_code(event);
+        selected
+      }
       _ => None,
     },
-    (EventType::ABSOLUTE, code, value) => match (AbsoluteAxisCode(code), value) {
-      (AbsoluteAxisCode::ABS_HAT0Y, -1) => Some(ButtonPress::Up),
-      (AbsoluteAxisCode::ABS_HAT0Y, 1) => Some(ButtonPress::Down),
-      (AbsoluteAxisCode::ABS_HAT0X, -1) => Some(ButtonPress::Left),
-      (AbsoluteAxisCode::ABS_HAT0X, 1) => Some(ButtonPress::Right),
-      _ => None,
-    },
+    (EventType::ABSOLUTE, code, value) => {
+      let Ok(selected) = to_button_press_for_code(code, value);
+      selected
+    }
+    _ => None,
+  })
+}
+
+fn to_button_press_choose(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
+  Ok(match event.value {
+    PRESSED => Some(ButtonPress::Choose),
+    _ => None,
+  })
+}
+
+fn to_button_press_on_code(event: &InputEvent) -> Result<Option<ButtonPress>, Never> {
+  Ok(match event.value {
+    PRESSED => Some(ButtonPress::Back),
+    _ => None,
+  })
+}
+
+fn to_button_press_for_code(code: u16, value: i32) -> Result<Option<ButtonPress>, Never> {
+  Ok(match (AbsoluteAxisCode(code), value) {
+    (AbsoluteAxisCode::ABS_HAT0Y, -1) => Some(ButtonPress::Up),
+    (AbsoluteAxisCode::ABS_HAT0Y, 1) => Some(ButtonPress::Down),
+    (AbsoluteAxisCode::ABS_HAT0X, -1) => Some(ButtonPress::Left),
+    (AbsoluteAxisCode::ABS_HAT0X, 1) => Some(ButtonPress::Right),
     _ => None,
   })
 }

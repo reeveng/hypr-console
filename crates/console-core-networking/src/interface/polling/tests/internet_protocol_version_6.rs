@@ -16,27 +16,32 @@ fn parse_ipv6(data: &[u8]) -> crate::wire::Result<Packet<'_>> {
     InternetProtocol::InternetSecAh => Err(crate::wire::Error),
     InternetProtocol::InternetControlMessageProtocolVersion6 => {
       let Ok(payload) = ipv6_header.payload();
-      let packet_header = InternetControlMessageProtocolVersion6Packet::new_checked(payload)?;
-      let internet_control_message_protocol =
-        InternetControlMessageProtocolVersion6Representation::parse(
-          &internet_protocol_version_6.src_addr,
-          &internet_protocol_version_6.dst_addr,
-          &packet_header,
-          &Default::default(),
-        )?;
-      let Ok(packet) = Packet::new_ipv6(
-        internet_protocol_version_6,
-        InternetPayload::InternetControlMessageProtocolVersion6(
-          internet_control_message_protocol,
-        ),
-      );
-
-      Ok(packet)
+      parse_payload(internet_protocol_version_6, payload)
     }
     InternetProtocol::InternetProtocolVersion6NoNxt => Err(crate::wire::Error),
     InternetProtocol::InternetProtocolVersion6Opts => Err(crate::wire::Error),
     InternetProtocol::Unknown(_) => Err(crate::wire::Error),
   }
+}
+
+fn parse_payload(
+  internet_protocol_version_6: InternetProtocolVersion6Representation,
+  payload: &[u8],
+) -> crate::wire::Result<Packet<'_>> {
+  let packet_header = InternetControlMessageProtocolVersion6Packet::new_checked(payload)?;
+  let internet_control_message_protocol =
+    InternetControlMessageProtocolVersion6Representation::parse(
+      &internet_protocol_version_6.src_addr,
+      &internet_protocol_version_6.dst_addr,
+      &packet_header,
+      &Default::default(),
+    )?;
+  let Ok(packet) = Packet::new_ipv6(
+    internet_protocol_version_6,
+    InternetPayload::InternetControlMessageProtocolVersion6(internet_control_message_protocol),
+  );
+
+  Ok(packet)
 }
 
 #[test]

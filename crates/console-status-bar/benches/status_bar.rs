@@ -1,6 +1,6 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::error::Error;
 use std::hint::black_box;
 
@@ -12,11 +12,12 @@ use console_core_number_conversion::{fitted, fixed_index, index};
 use console_draw_painting::{Frame, onto};
 use console_draw_surface::memory::{LocalSharedMemory, Shared};
 use console_draw_surface::retained::{BufferRevision, Retained};
+use console_panel_user_interface::settings::SettingsTab;
+use console_status_bar::arrangement::Widget;
 use console_status_bar::measuring::{compact, sized};
 use console_status_bar::preferences::{Placement, Preferences};
 use console_status_bar::reading::{Reading, StatusItem, Tone};
 use console_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles, pixels};
-use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::showing::{self, BarAction, Filling, Fitting, Layout, Rendered, Wearing};
 use console_status_bar::state::BarState;
 use criterion::measurement::WallTime;
@@ -144,7 +145,11 @@ fn sound_button(drawn: &Rendered) -> Result<Point<i32>, Box<dyn Error>> {
 
 fn frame(scenario: &Scenario, points: Size<u32>) -> Result<Frame, Never> {
   let (numerator, denominator) = scenario.scale;
-  let scaled = |length: u32| length.within_limits_multiply(numerator).div_ceil(denominator);
+  let scaled = |length: u32| {
+    length
+      .within_limits_multiply(numerator)
+      .div_ceil(denominator)
+  };
 
   Ok(Frame {
     points,
@@ -169,7 +174,111 @@ fn register(criterion: &mut Criterion) -> Result<(), Box<dyn Error>> {
   }
 
   register_volume(&mut group, &state, wearing)?;
+  let Ok(()) = register_applets(&mut group, &state, wearing);
   group.finish();
+
+  Ok(())
+}
+
+#[doc = "Independent actions and IDs, like the installed OBS indicator."]
+fn prepared_applets(
+  count: u64,
+  preferences: &Preferences,
+  room: Size<u32>,
+) -> Result<console_status_bar::retained::AppletSlots, Never> {
+  use console_status_bar::retained::AppletSlots;
+
+  let all = (0..count)
+    .map(|id| {
+      let slot = showing::Slot {
+        spans: vec![showing::Span {
+          text: "●".to_owned(),
+          face: showing::Face::Reading,
+        }],
+        tone: Tone::Plain,
+        lit: showing::Lit::No,
+        action: Some(BarAction::Applet(id)),
+      };
+      (Widget::Applet(format!("test-{id:06}")), slot)
+    })
+    .collect();
+  let Ok(mut slots) = AppletSlots::new(all, preferences);
+  let Ok(_first) = slots.for_room(room);
+  Ok(slots)
+}
+
+fn register_applets(
+  group: &mut BenchmarkGroup<'_, WallTime>,
+  held: &BarState,
+  wearing: Wearing,
+) -> Result<(), Never> {
+  use console_status_bar::retained::visible_state;
+
+  let Ok(fitting) = Fitting::of_em();
+  let Ok(side) = fitting.sidebar_width();
+
+  for (name, placement, width) in [
+    ("top", Placement::Top, HANDHELD.width),
+    ("left", Placement::Left, side),
+  ] {
+    let mut preferences = Preferences::default();
+    preferences.placement = placement;
+    let room = Size { width, ..HANDHELD };
+    let scene = Scene {
+      held,
+      preferences: &preferences,
+      slots: &[],
+      wearing,
+      room,
+      fitting,
+      filling: Filling::None,
+      focus: None,
+    };
+
+    for count in [64_u64, 1_000_000] {
+      let mut applets = None;
+      let _registered = group.bench_function(
+        BenchmarkId::new(format!("applet_scene_{name}"), count),
+        move |bench| {
+          let prepared = applets.get_or_insert_with(|| {
+            let Ok(slots) = prepared_applets(count, scene.preferences, room);
+            slots
+          });
+          bench.iter(move || {
+            let Ok(slots) = prepared.for_room(black_box(room));
+            Scene { slots, ..scene }.render()
+          });
+        },
+      );
+      let workspaces = std::cell::OnceCell::new();
+      let _registered = group.bench_function(
+        BenchmarkId::new(format!("workspace_scene_{name}"), count),
+        |bench| {
+          let state = workspaces.get_or_init(|| {
+            let Ok(last) = fitted::<_, i64>(count);
+            let mut state = held.clone();
+            state.workspaces = (1..=last)
+              .map(|id| Workspace {
+                id,
+                named: id.to_string(),
+                windows: Some(1),
+              })
+              .collect();
+            state.front = Some(last);
+            state
+          });
+          bench.iter(|| {
+            let Ok(visible) = visible_state(black_box(state), placement, fitting, room);
+            Scene {
+              held: &visible,
+              ..scene
+            }
+            .render()
+          });
+        },
+      );
+    }
+  }
 
   Ok(())
 }
@@ -183,10 +292,7 @@ fn register_hover(
   let mut preferences = Preferences::default();
   preferences.placement = scenario.placement;
   let Ok(fitting) = Fitting::of_em();
-  let Ok(width) = match scenario.placement {
-    Placement::Top | Placement::Bottom => Ok(scenario.screen.width),
-    Placement::Left | Placement::Right => fitting.sidebar_width(),
-  };
+  let Ok(width) = register_hover_width(scenario, fitting);
   let scene = Scene {
     held,
     preferences: &preferences,
@@ -253,6 +359,13 @@ fn register_hover(
   });
 
   Ok(())
+}
+
+fn register_hover_width(scenario: &Scenario, fitting: Fitting) -> Result<u32, Never> {
+  match scenario.placement {
+    Placement::Top | Placement::Bottom => Ok(scenario.screen.width),
+    Placement::Left | Placement::Right => fitting.sidebar_width(),
+  }
 }
 
 fn warm_hover(

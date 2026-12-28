@@ -6,8 +6,8 @@
 //! including the notification integration check's freedesktop tools. The
 //! stock session helper and Console's installed binary share a basename.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 mod responsibilities;
 mod tiers;
 mod wayland;
@@ -123,8 +123,10 @@ impl<'a> CommandWords<'a> {
       Equality::Unequal => &self.basenames,
     };
     let basename = wanted.name.rsplit('/').next();
-    let found =
-      self.exact.contains(wanted.name) || basename.is_some_and(|word| words.contains(word));
+    let found = match Spelled::from(self.exact.contains(wanted.name)) {
+      Spelled::Yes => true,
+      Spelled::No => basename.is_some_and(|word| words.contains(word)),
+    };
 
     Ok(Spelled::from(found))
   }
@@ -190,9 +192,14 @@ fn note_source(
   )?;
   let Ok(live) = live_text(walk.without_tests, relative, &text);
   let checked = walk.references.iter().reject(|owned| {
-    package == owned.owner
-      || (relative == Path::new(NOTIFICATION_CHECK)
-        && matches!(owned.program, Program::NotifySend | Program::Gdbus))
+    matches!(
+      (
+        package == owned.owner,
+        relative == Path::new(NOTIFICATION_CHECK),
+        &owned.program
+      ),
+      (true, _, _) | (_, true, Program::NotifySend | Program::Gdbus)
+    )
   });
   let Ok(found) = program_violations(relative, live, checked);
   walk.violations.extend(found);
@@ -205,9 +212,12 @@ fn live_text<'a>(
   relative: &Path,
   text: &'a str,
 ) -> Result<&'a str, Never> {
-  Ok(without_tests.get(relative)
-    .and_then(|_| text.split_once("\nmod tests {"))
-    .map_or(text, |(code, _)| code))
+  Ok(
+    without_tests
+      .get(relative)
+      .and_then(|_| text.split_once("\nmod tests {"))
+      .map_or(text, |(code, _)| code),
+  )
 }
 
 fn program_violations<'a>(
@@ -495,7 +505,7 @@ fn note_programs(
 ) -> Result<(), Failure> {
   let Ok(words) = CommandWords::from_words(
     command
-      .split(|ch: char| !ch.is_ascii_alphanumeric() && !"/_-".contains(ch))
+      .split(|ch: char| !matches!(ch, 'a'..='z' | 'A'..='Z' | '0'..='9' | '/' | '_' | '-'))
       .map(|word| word.trim_start_matches('-')),
   );
 
@@ -570,7 +580,7 @@ fn vm_fixture_command(
 ) -> Result<Option<&'static str>, Never> {
   match Equality::from(at == Path::new("nix/test-checks.nix")) {
     Equality::Equal => Ok(VM_COMMANDS.iter().find_map(|&(expected, backend, _)| {
-      (command == expected && program == backend).then_some(expected)
+      ((&command, &program) == (&expected, &backend)).then_some(expected)
     })),
     Equality::Unequal => Ok(None),
   }
@@ -683,12 +693,16 @@ fn nix_command<'a>(text: &'a str, references: &[OwnedProgram]) -> Result<Option<
 fn directive_command(text: &str) -> Result<Option<&str>, Never> {
   Ok(text.split_once('=').and_then(|(key, value)| {
     let named = key.trim();
-    (named == "TryExec"
-      || named.starts_with("Exec")
-      || named.starts_with("exec")
-      || named.starts_with("on-")
-      || named.ends_with("_cmd"))
-      .then_some(value)
+    (match named {
+      "TryExec" => true,
+      _ => match named.strip_suffix("_cmd") {
+        Some(_prefix) => true,
+        None => ["Exec", "exec", "on-"]
+          .into_iter()
+          .any(|prefix| named.starts_with(prefix)),
+      },
+    })
+    .then_some(value)
   }))
 }
 

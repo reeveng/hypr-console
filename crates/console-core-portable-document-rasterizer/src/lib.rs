@@ -33,10 +33,10 @@ This crate has one optional feature:
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsMultiply;
 use crate::renderer::Renderer;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_u16};
 use console_core_portable_document_interpreter::Device;
@@ -235,6 +235,23 @@ fn viewport(page: Size<f32>, settings: &RenderSettings) -> Result<Size<u16>, Ren
       derived
     }
   };
+  let height = viewport_height(page, settings, width)?;
+
+  let area = u64::from(width).within_limits_multiply(u64::from(height));
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(area), &(MAX_VIEWPORT_PIXELS)) {
+    Some(::core::cmp::Ordering::Greater) => Err(RenderError::TooLarge),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
+      Ok(Size { width, height })
+    }
+  }
+}
+
+fn viewport_height(
+  page: Size<f32>,
+  settings: &RenderSettings,
+  width: u16,
+) -> Result<u16, RenderError> {
   let height = match settings.height {
     Some(height) => height,
     None => {
@@ -249,14 +266,7 @@ fn viewport(page: Size<f32>, settings: &RenderSettings) -> Result<Size<u16>, Ren
     _ => {}
   }
 
-  let area = u64::from(width).within_limits_multiply(u64::from(height));
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(area), &(MAX_VIEWPORT_PIXELS)) {
-    Some(::core::cmp::Ordering::Greater) => Err(RenderError::TooLarge),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-      Ok(Size { width, height })
-    }
-  }
+  Ok(height)
 }
 
 #[doc(hidden)]

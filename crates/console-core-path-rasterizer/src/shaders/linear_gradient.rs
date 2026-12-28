@@ -44,10 +44,7 @@ impl LinearGradient {
 
     match length.is_nearly_zero_within_tolerance(DEGENERATE_THRESHOLD) {
       ScalarProximity::WithinTolerance => {
-        let Ok(color) = match mode {
-          SpreadMode::Pad => Ok(Some(last.color)),
-          SpreadMode::Reflect | SpreadMode::Repeat => average_gradient_color(&stops),
-        };
+        let Ok(color) = Self::from_within_tolerance(&stops, mode, last);
 
         return Ok(color.map(Shader::SolidColor));
       }
@@ -90,6 +87,17 @@ impl LinearGradient {
     Ok(gradient.map(|base| Shader::LinearGradient(Self { base })))
   }
 
+  fn from_within_tolerance(
+    stops: &[GradientStop],
+    mode: SpreadMode,
+    last: &GradientStop,
+  ) -> Result<Option<Color>, Never> {
+    match mode {
+      SpreadMode::Pad => Ok(Some(last.color)),
+      SpreadMode::Reflect | SpreadMode::Repeat => average_gradient_color(stops),
+    }
+  }
+
   pub(crate) fn is_opaque(&self) -> Result<crate::IsOpaqueAnswer, Never> {
     Ok(self.base.opacity)
   }
@@ -118,6 +126,14 @@ fn average_gradient_color(points: &[GradientStop]) -> Result<Option<Color>, Neve
     [stop] => return Ok(Some(stop.color)),
     [start, .., end] => (start, end),
   };
+  average_gradient_color_from_rgba(points, first, last)
+}
+
+fn average_gradient_color_from_rgba(
+  points: &[GradientStop],
+  first: &GradientStop,
+  last: &GradientStop,
+) -> Result<Option<Color>, Never> {
   let Ok(mut blend) = GradientLanes::splat(0.0);
   let Ok(half) = GradientLanes::splat(0.5);
 

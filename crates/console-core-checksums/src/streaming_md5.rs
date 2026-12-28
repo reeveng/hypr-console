@@ -124,6 +124,12 @@ impl Md5 {
       0..=55 => {}
     }
 
+    let Ok(hash) = self.md5_hash(&mut block, &mut state);
+
+    Ok(hash)
+  }
+
+  fn md5_hash(&self, block: &mut [u8; 64], state: &mut [u32; 4]) -> Result<[u8; 16], Never> {
     for (slot, byte) in block
       .iter_mut()
       .skip(56)
@@ -132,7 +138,7 @@ impl Md5 {
       *slot = byte;
     }
 
-    let Ok(()) = transform(&mut state, &block);
+    let Ok(()) = transform(state, block);
     let mut hash = [0u8; 16];
 
     for (number, output) in state.iter().zip(hash.as_chunks_mut::<4>().0) {

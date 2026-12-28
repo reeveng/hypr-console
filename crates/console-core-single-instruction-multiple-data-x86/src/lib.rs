@@ -142,11 +142,17 @@ impl Avx2 {
 
 impl Avx512 {
   pub fn detect() -> Result<Option<Self>, Infallible> {
+    let required = [
+      std::is_x86_feature_detected!("avx2"),
+      std::is_x86_feature_detected!("avx512f"),
+      std::is_x86_feature_detected!("avx512bw"),
+    ];
+
     Ok(
-      (std::is_x86_feature_detected!("avx2")
-        && std::is_x86_feature_detected!("avx512f")
-        && std::is_x86_feature_detected!("avx512bw"))
-      .then_some(Self(())),
+      required
+        .into_iter()
+        .all(core::convert::identity)
+        .then_some(Self(())),
     )
   }
 
@@ -253,7 +259,7 @@ impl Avx512 {
   ) -> Result<u64, Infallible> {
     // SAFETY: Only runtime detection can construct this token.
     unsafe {
-      match RowBlendKernel::from(SHIFT == 12 && output.len() < 32) {
+      match RowBlendKernel::from(matches!((SHIFT, output.len()), (12, ..32))) {
         RowBlendKernel::Avx2 => rows_avx2::<SHIFT>(top, bottom, weight, output),
         RowBlendKernel::Avx512 => rows_avx512::<SHIFT>(top, bottom, weight, output),
       }

@@ -3,9 +3,9 @@
 //! Window capture must succeed before a requested exit. Display and music
 //! captures have their own results and can leave their previous state in place.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{LocalFiles, Writer};
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use std::collections::BTreeSet;
@@ -22,8 +22,8 @@ use console_notifications_client::{
   saying::{Delivery, LiveNotification},
 };
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_operating_system_wall_clock::{UnixTime, WallClock};
 use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
+use console_operating_system_wall_clock::{UnixTime, WallClock};
 use console_program_lifetime::LocalChildren;
 use console_waiting::{
   Outcome, Ready, Schedule,

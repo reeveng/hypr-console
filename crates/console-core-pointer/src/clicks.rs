@@ -53,7 +53,17 @@ impl ClickRecognizer {
 
   pub fn pressed(&mut self, at: (i32, i32), when: Duration) -> Result<Click, Never> {
     let press = Press { at, when };
-    let repeated = match self.phase {
+    let Ok(repeated) = self.pressed_repeated(at, when);
+    self.phase = match repeated {
+      Click::Single => Phase::Pressed(press),
+      Click::Double => Phase::Dragging,
+    };
+
+    Ok(repeated)
+  }
+
+  fn pressed_repeated(&mut self, at: (i32, i32), when: Duration) -> Result<Click, Never> {
+    Ok(match self.phase {
       Phase::Released {
         previous: Some(previous),
       }
@@ -74,13 +84,7 @@ impl ClickRecognizer {
         }
       }
       Phase::Released { previous: None } | Phase::Dragging => Click::Single,
-    };
-    self.phase = match repeated {
-      Click::Single => Phase::Pressed(press),
-      Click::Double => Phase::Dragging,
-    };
-
-    Ok(repeated)
+    })
   }
 
   pub fn moved(&mut self, at: (i32, i32)) -> Result<ClickMotion, Never> {

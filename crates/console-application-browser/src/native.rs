@@ -422,12 +422,10 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
 
   let address = typed.trim();
 
-  match NavigationAddress::from(address == BLANK || address.starts_with("data:")) {
-    NavigationAddress::SelfContained => return Ok(Some(address.to_owned())),
-    NavigationAddress::Resolve => {}
+  match (address, address.starts_with("data:")) {
+    (BLANK, _) | (_, true) => Ok(Some(address.to_owned())),
+    (_, false) => resolve_external(address),
   }
-
-  resolve_external(address)
 }
 
 fn resolve_external(address: &str) -> Result<Option<String>, Never> {
@@ -457,7 +455,9 @@ fn resolve_web(address: &str) -> Result<Option<String>, Never> {
 
   let web = destination.reject(|url| {
     !url.split_once("://").is_some_and(|(scheme, _)| {
-      scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+      ["http", "https"]
+        .iter()
+        .any(|name| scheme.eq_ignore_ascii_case(name))
     })
   });
   web.map(privacy::clean_web_address).transpose()
@@ -1517,11 +1517,9 @@ impl Browser {
   }
 
   fn choose_engine(&mut self, renderer: Renderer) -> Result<(), Never> {
-    match WorkerAvailability::from(
-      self.active.renderer == renderer && self.active.worker.is_some(),
-    ) {
-      WorkerAvailability::Ready => Ok(()),
-      WorkerAvailability::Absent => {
+    match (self.active.renderer == renderer, &self.active.worker) {
+      (true, Some(_)) => Ok(()),
+      (false, _) | (true, None) => {
         let result = self.switch(renderer);
         self.report_result(result)
       }
@@ -1674,12 +1672,11 @@ impl Browser {
     );
     let Ok(visible) = self.download_view.visibility();
 
-    match CatalogRefresh::from(
-      trashed
-        || (changed == WatchChange::Pending && visible == download_view::Visibility::Visible),
-    ) {
-      CatalogRefresh::Needed => self.refresh_downloads(),
-      CatalogRefresh::Current => Ok(()),
+    match (trashed, changed, visible) {
+      (true, _, _) | (_, WatchChange::Pending, download_view::Visibility::Visible) => {
+        self.refresh_downloads()
+      }
+      _ => Ok(()),
     }
   }
 
@@ -1857,8 +1854,7 @@ impl Browser {
       path.reject(|candidate| !candidate.is_absolute())
     });
     let usable = path.and_then(|candidate| {
-      let checked =
-        console_operating_system::files::access::selected(&candidate).run(&mut ());
+      let checked = console_operating_system::files::access::selected(&candidate).run(&mut ());
 
       match checked {
         Ok(_file) => Some(candidate),
@@ -2522,10 +2518,8 @@ impl Browser {
         toolbar: frame,
       },
       layers,
-      toolbar: Redraw::from(
-        self.bar.redraw == Redraw::Requested || geometry == Redraw::Requested,
-      ),
-      page: Redraw::from(page == Redraw::Requested || geometry == Redraw::Requested),
+      toolbar: Redraw::from([&self.bar.redraw, &geometry].contains(&&Redraw::Requested)),
+      page: Redraw::from([&page, &geometry].contains(&&Redraw::Requested)),
     })
   }
 
@@ -2753,7 +2747,7 @@ impl PageFrame {
     size: Size<u32>,
     descriptor: &std::os::fd::OwnedFd,
   ) -> io::Result<FrameLayout> {
-    let () = (size.width <= MAX_SIDE && size.height <= MAX_SIDE)
+    let () = (size.width.max(size.height) <= MAX_SIDE)
       .then_some(())
       .ok_or_else(|| invalid("oversized viewport frame"))?;
     let layout =
@@ -3093,18 +3087,13 @@ impl Browser {
   }
 
   fn toolbar_text_input(&mut self) -> Result<(), Never> {
-    let obstructed = self.file_picker.is_some()
-      || matches!(
-        self.download_view.visibility(),
-        Ok(download_view::Visibility::Visible)
-      )
-      || matches!(
-        self.toolbar.settings_visibility(),
-        Ok(settings::Visibility::Visible)
-      );
-    let Ok(state) = match AddressInput::from(obstructed) {
-      AddressInput::Obstructed => Ok(None),
-      AddressInput::Available => self.toolbar.text_input_state(),
+    let Ok(downloads) = self.download_view.visibility();
+    let Ok(settings) = self.toolbar.settings_visibility();
+    let Ok(state) = match (&self.file_picker, downloads, settings) {
+      (None, download_view::Visibility::Hidden, settings::Visibility::Hidden) => {
+        self.toolbar.text_input_state()
+      }
+      _ => Ok(None),
     };
     self.surface.set_text_input(state)
   }
@@ -3213,8 +3202,8 @@ impl BrowserRun {
   }
 
   fn session(programs: &RendererPrograms) -> Result<Option<SessionWriter>, Never> {
-    let started =
-      SessionWriter::start(programs, LocalSessions).run(&mut console_concurrency::HostWorkers);
+    let started = SessionWriter::start(programs, LocalSessions)
+      .run(&mut console_concurrency::HostWorkers::default());
 
     Ok(match started {
       Ok(writer) => Some(writer),
@@ -3466,8 +3455,9 @@ impl WorkerDirectory {
         let Ok(installed) = available_worker(PathBuf::from(browser.get_program()), locations);
         installed.map(|_| path)
       }
-      (Self::System(path), Renderer::Servo | Renderer::WebKit)
-      | (Self::Packaged(path), _) => Some(path),
+      (Self::System(path), Renderer::Servo | Renderer::WebKit) | (Self::Packaged(path), _) => {
+        Some(path)
+      }
     };
     Ok(directory.and_then(|path| {
       let Ok(found) = available_worker(path.join(WorkerFile(renderer)), locations);
@@ -3902,20 +3892,6 @@ impl From<bool> for LocalAddress {
   }
 }
 
-enum NavigationAddress {
-  SelfContained,
-  Resolve,
-}
-
-impl From<bool> for NavigationAddress {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::SelfContained,
-      false => Self::Resolve,
-    }
-  }
-}
-
 enum TabKind {
   Popup,
   Tab,
@@ -3986,20 +3962,6 @@ impl From<bool> for RendererFailure {
   }
 }
 
-enum CatalogRefresh {
-  Needed,
-  Current,
-}
-
-impl From<bool> for CatalogRefresh {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Needed,
-      false => Self::Current,
-    }
-  }
-}
-
 enum ClickRegion {
   Toolbar,
   Page,
@@ -4010,20 +3972,6 @@ impl From<bool> for ClickRegion {
     match value {
       true => Self::Toolbar,
       false => Self::Page,
-    }
-  }
-}
-
-enum AddressInput {
-  Obstructed,
-  Available,
-}
-
-impl From<bool> for AddressInput {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Obstructed,
-      false => Self::Available,
     }
   }
 }
@@ -4311,7 +4259,10 @@ mod tests {
       WorkerPaths::Restored,
     )
     .run(&mut installation)?;
-    assert_eq!(programs.available(), Ok(vec![Renderer::WebKit, Renderer::Servo]));
+    assert_eq!(
+      programs.available(),
+      Ok(vec![Renderer::WebKit, Renderer::Servo])
+    );
     assert!(matches!(programs.preferred(), Ok(Renderer::Servo)));
     Ok(())
   }

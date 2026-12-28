@@ -26,13 +26,15 @@
 mod scope;
 
 pub use crate::{Cause, Defect, Exit, Resource, acquire_release};
-pub use scope::{Fiber, Scope, ScopeStatus, join_scoped};
+pub use scope::{Fiber, FiberId, Scope, ScopeStatus, join_scoped};
 
 use console_core_never::Never;
 use std::io;
 use std::thread::{Builder, JoinHandle};
 
 pub trait ThreadService {
+  fn fiber_id(&self) -> io::Result<FiberId>;
+
   fn spawn<Value: Send + 'static>(
     &mut self,
     builder: Builder,
@@ -40,17 +42,14 @@ pub trait ThreadService {
   ) -> io::Result<JoinHandle<Value>>;
 }
 
-pub struct LocalThreads;
-
-impl LocalThreads {
-  pub fn run<Value, Failure>(
-    effect: impl crate::Effect<Value, Failure, Self>,
-  ) -> Result<Value, Failure> {
-    crate::Effect::run(effect.provide_service(Self), &mut ())
-  }
-}
+pub type LocalThreads = console_concurrency::HostWorkers;
 
 impl ThreadService for LocalThreads {
+  fn fiber_id(&self) -> io::Result<FiberId> {
+    let Ok(registry) = self.identifiers();
+    registry.identifier()
+  }
+
   fn spawn<Value: Send + 'static>(
     &mut self,
     builder: Builder,

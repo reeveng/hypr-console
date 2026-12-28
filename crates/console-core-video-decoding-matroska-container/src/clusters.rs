@@ -18,9 +18,9 @@
 //! from every timestamp (RFC 9559 §5.1.4.1.25), rounded to ticks once so the
 //! tick timestamps stay on the block grid.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{vec, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use alloc::collections::BTreeMap;
 
@@ -125,6 +125,15 @@ fn parse_block<S: ByteSource + ?Sized>(
     Some(at) => *at,
     None => return Ok(None),
   };
+  parse_track(window, body, header, track)
+}
+
+fn parse_track<S: ByteSource + ?Sized>(
+  window: &mut Window<'_, S>,
+  body: Span,
+  header: BlockHeader,
+  track: u64,
+) -> Result<Option<Parsed>, Error> {
   let frames_at = body.start.within_limits_add(u64::from(header.header_len));
   let Ok(lacing) = Lacing::from_flags(header.flags);
 
@@ -477,32 +486,10 @@ fn add_block(track: &mut Track, block: &Block, scale: u64, cluster: u32) -> Resu
   let keyframe = matches!(block.kind, FrameKind::Keyframe);
 
   for (frame, lace) in block.frames.iter().zip(0u16..) {
-    let (start, end) = match total {
-      Some(total_2) => {
-        let Ok(start) = share(total_2, lace, count);
-        let Ok(end) = share(total_2, lace.within_limits_add(1), count);
-
-        (start, Some(end))
-      }
-      None => (0, None),
-    };
+    let Ok((start, end)) = add_block_on_lace(count, total, lace);
     let Ok(at) = to_ticks(base.wrapping_add(start), scale);
     let Ok(start_ticks) = to_ticks(start, scale);
-    let duration = match end {
-      Some(end_2) => {
-        let Ok(end_ticks) = to_ticks(end_2, scale);
-        let Ok(duration) = wrapped::<i64, u64>(end_ticks.wrapping_sub(start_ticks).max(0));
-
-        duration
-      }
-      None => 0,
-    };
-    let Ok(position) = fitted::<_, u32>(track.samples.len());
-
-    match block.kind {
-      FrameKind::Keyframe => track.sync.push(position),
-      FrameKind::Delta => {}
-    }
+    let Ok(duration) = add_lace(track, block, scale, end, start_ticks);
 
     track.samples.push(Sample {
       offset: frame.offset,
@@ -517,6 +504,48 @@ fn add_block(track: &mut Track, block: &Block, scale: u64, cluster: u32) -> Resu
   }
 
   Ok(())
+}
+
+fn add_block_on_lace(
+  count: u64,
+  total: Option<u128>,
+  lace: u16,
+) -> Result<(i128, Option<i128>), Never> {
+  Ok(match total {
+    Some(total_2) => {
+      let Ok(start) = share(total_2, lace, count);
+      let Ok(end) = share(total_2, lace.within_limits_add(1), count);
+
+      (start, Some(end))
+    }
+    None => (0, None),
+  })
+}
+
+fn add_lace(
+  track: &mut Track,
+  block: &Block,
+  scale: u64,
+  end: Option<i128>,
+  start_ticks: i64,
+) -> Result<u64, Never> {
+  let duration = match end {
+    Some(end_2) => {
+      let Ok(end_ticks) = to_ticks(end_2, scale);
+      let Ok(duration) = wrapped::<i64, u64>(end_ticks.wrapping_sub(start_ticks).max(0));
+
+      duration
+    }
+    None => 0,
+  };
+  let Ok(position) = fitted::<_, u32>(track.samples.len());
+
+  match block.kind {
+    FrameKind::Keyframe => track.sync.push(position),
+    FrameKind::Delta => {}
+  }
+
+  Ok(duration)
 }
 
 pub(crate) fn add_blocks(

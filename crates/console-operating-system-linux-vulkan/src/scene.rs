@@ -41,6 +41,10 @@ impl Image<'_> {
     valid
       .then_some(())
       .ok_or_else(|| io::Error::other("invalid Vulkan image bounds or samples"))?;
+    self.sampled_bounds_pixel_on_storage()
+  }
+
+  fn sampled_bounds_pixel_on_storage(&self) -> io::Result<Bounds<u32>> {
     let (near_x, far_x) = extrema(self.columns)?;
     let (near_y, far_y) = extrema(self.rows)?;
     let Ok(first) = self.transform.pixel_on_storage(
@@ -116,6 +120,42 @@ impl Scene {
     let Ok(rows) = fixed_index(image.rows.len());
     let additional = u32::try_from(uploaded.within_limits_add(columns).within_limits_add(rows))
       .map_err(io::Error::other)?;
+    let (start, horizontal) = self.image_horizontal(&image, storage, extent, additional)?;
+    self.data.extend_from_slice(image.columns);
+    let vertical = u32::try_from(self.data.len()).map_err(io::Error::other)?;
+    self.data.extend_from_slice(image.rows);
+    let Ok(rotation) = image.transform.rotation.number();
+    let turn = u32::try_from(rotation).map_err(io::Error::other)?;
+    let Ok((reflected, operation)) = Self::image_reflected(&image);
+    let Bounds { x0, y0, x1, y1 } = image.bounds;
+    self.layers.push([
+      x0,
+      y0,
+      x1,
+      y1,
+      operation,
+      start,
+      image.size.width,
+      image.size.height,
+      horizontal,
+      vertical,
+      turn,
+      reflected,
+      storage.x0,
+      storage.y0,
+      extent.width,
+    ]);
+
+    Ok(())
+  }
+
+  fn image_horizontal(
+    &mut self,
+    image: &Image<'_>,
+    storage: Bounds<u32>,
+    extent: Size<u32>,
+    additional: u32,
+  ) -> io::Result<(u32, u32)> {
     self.reserve(additional)?;
     let start = u32::try_from(self.data.len()).map_err(io::Error::other)?;
     let Ok(source_stride) = index(image.size.width);
@@ -139,11 +179,10 @@ impl Scene {
     }
 
     let horizontal = u32::try_from(self.data.len()).map_err(io::Error::other)?;
-    self.data.extend_from_slice(image.columns);
-    let vertical = u32::try_from(self.data.len()).map_err(io::Error::other)?;
-    self.data.extend_from_slice(image.rows);
-    let Ok(rotation) = image.transform.rotation.number();
-    let turn = u32::try_from(rotation).map_err(io::Error::other)?;
+    Ok((start, horizontal))
+  }
+
+  fn image_reflected(image: &Image<'_>) -> core::result::Result<(u32, u32), Never> {
     let reflected = match image.transform.reflection {
       Reflection::None => 0,
       Reflection::AcrossVerticalAxis => 1,
@@ -152,26 +191,7 @@ impl Scene {
       Alpha::Opaque => 1,
       Alpha::Premultiplied => 2,
     };
-    let Bounds { x0, y0, x1, y1 } = image.bounds;
-    self.layers.push([
-      x0,
-      y0,
-      x1,
-      y1,
-      operation,
-      start,
-      image.size.width,
-      image.size.height,
-      horizontal,
-      vertical,
-      turn,
-      reflected,
-      storage.x0,
-      storage.y0,
-      extent.width,
-    ]);
-
-    Ok(())
+    Ok((reflected, operation))
   }
 
   fn reserve(&mut self, additional: u32) -> io::Result<()> {
@@ -248,6 +268,10 @@ impl Scene {
 
     output.extend_from_slice(&self.data);
 
+    self.write_layers(output, layers)
+  }
+
+  fn write_layers(&self, output: &mut Vec<u32>, layers: u32) -> io::Result<[u32; 5]> {
     match output.as_slice() {
       [] => {
         output.try_reserve(1).map_err(io::Error::other)?;

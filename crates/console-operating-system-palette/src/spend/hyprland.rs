@@ -31,9 +31,9 @@ pub fn spend(palette: &Palette) -> Result<String, Short> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   #[test]

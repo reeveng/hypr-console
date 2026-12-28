@@ -197,11 +197,7 @@ impl Mvar<'_> {
           lo = i.wrapping_add(1);
         }
         Ordering::Equal => {
-          let item_variation_store = self.item_variation_store()?;
-          let ivs = item_variation_store.ok_or(ReadError::NullOffset)?;
-          let Ok(outer) = record.delta_set_outer_index();
-          let Ok(inner) = record.delta_set_inner_index();
-          let compute_delta = ivs.compute_delta(DeltaSetIndex { outer, inner }, coords)?;
+          let compute_delta = self.metric_delta_compute_delta(coords, record)?;
           let Ok(value_1) = Fixed::from_i32(compute_delta);
 
           return Ok(value_1);
@@ -210,5 +206,17 @@ impl Mvar<'_> {
     }
 
     Err(ReadError::MetricIsMissing(tag))
+  }
+
+  fn metric_delta_compute_delta(
+    &self,
+    coords: &[F2Dot14],
+    record: &crate::tables::mvar::ValueRecord,
+  ) -> Result<i32, ReadError> {
+    let item_variation_store = self.item_variation_store()?;
+    let ivs = item_variation_store.ok_or(ReadError::NullOffset)?;
+    let Ok(outer) = record.delta_set_outer_index();
+    let Ok(inner) = record.delta_set_inner_index();
+    ivs.compute_delta(DeltaSetIndex { outer, inner }, coords)
   }
 }

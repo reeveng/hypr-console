@@ -171,10 +171,7 @@ impl Fixed {
     let pb = reader.read_u8()?;
     let mb = reader.read_u8()?;
     let kb = reader.read_u8()?;
-    let num_channels = reader.read_u8()?;
-    let _max_run = reader.read_be_u16()?;
-    let _max_frame_bytes = reader.read_be_u32()?;
-    let _avg_bit_rate = reader.read_be_u32()?;
+    let num_channels = Self::read_num_channels(reader)?;
     let sample_rate = reader.read_be_u32()?;
 
     Ok(Fixed {
@@ -188,6 +185,14 @@ impl Fixed {
       sample_rate,
     })
   }
+
+  fn read_num_channels<B: ReadBytes>(reader: &mut B) -> Result<u8, DecodeError> {
+    let num_channels = reader.read_u8()?;
+    let _max_run = reader.read_be_u16()?;
+    let _max_frame_bytes = reader.read_be_u32()?;
+    let _avg_bit_rate = reader.read_be_u32()?;
+    Ok(num_channels)
+  }
 }
 
 fn explicit_layout<B: ReadBytes>(
@@ -196,6 +201,25 @@ fn explicit_layout<B: ReadBytes>(
 ) -> Result<ChannelLayout, DecodeError> {
   let size = reader.read_be_u32()?;
 
+  explicit_layout_read_quad_bytes(reader, size)?;
+
+  let layout = explicit_layout_read_be_u(reader)?;
+  let Ok(implied) = layout.channels();
+
+  let Ok(value_1) = implied.count();
+
+  match u32::from(num_channels).cmp(&value_1) {
+    Ordering::Equal => {}
+    Ordering::Less | Ordering::Greater => return Err(DecodeError::LayoutChannels),
+  }
+
+  explicit_layout_for_read_be_u(reader, layout)
+}
+
+fn explicit_layout_read_quad_bytes<B: ReadBytes>(
+  reader: &mut B,
+  size: u32,
+) -> Result<(), DecodeError> {
   match size {
     LAYOUT_INFO_SIZE => {}
     _ => return Err(DecodeError::LayoutSize),
@@ -208,6 +232,10 @@ fn explicit_layout<B: ReadBytes>(
     _unexpected_id => return Err(DecodeError::LayoutId),
   }
 
+  Ok(())
+}
+
+fn explicit_layout_read_be_u<B: ReadBytes>(reader: &mut B) -> Result<ChannelLayout, DecodeError> {
   let version = reader.read_be_u32()?;
 
   match version {
@@ -216,16 +244,13 @@ fn explicit_layout<B: ReadBytes>(
   }
 
   let tag = reader.read_be_u32()?;
-  let layout = ChannelLayout::named(tag)?;
-  let Ok(implied) = layout.channels();
+  ChannelLayout::named(tag)
+}
 
-  let Ok(value_1) = implied.count();
-
-  match u32::from(num_channels).cmp(&value_1) {
-    Ordering::Equal => {}
-    Ordering::Less | Ordering::Greater => return Err(DecodeError::LayoutChannels),
-  }
-
+fn explicit_layout_for_read_be_u<B: ReadBytes>(
+  reader: &mut B,
+  layout: ChannelLayout,
+) -> Result<ChannelLayout, DecodeError> {
   let first_reserved = reader.read_be_u32()?;
   let second_reserved = reader.read_be_u32()?;
 
@@ -246,6 +271,24 @@ impl MagicCookie {
       _ => return Err(DecodeError::CookieSize),
     }
 
+    let fixed = Self::try_fixed(reader)?;
+
+    let named = Self::try_named(reader, length, &fixed)?;
+    let channel_layout = named?;
+
+    Ok(MagicCookie {
+      frame_length: fixed.frame_length,
+      bit_depth: fixed.bit_depth,
+      pb: fixed.pb,
+      mb: fixed.mb,
+      kb: fixed.kb,
+      num_channels: fixed.num_channels,
+      sample_rate: fixed.sample_rate,
+      channel_layout,
+    })
+  }
+
+  fn try_fixed<B: ReadBytes + FiniteStream>(reader: &mut B) -> Result<Fixed, DecodeError> {
     let fixed = Fixed::read(reader)?;
 
     match fixed.version {
@@ -258,6 +301,14 @@ impl MagicCookie {
       _ => return Err(DecodeError::BitDepth),
     }
 
+    Ok(fixed)
+  }
+
+  fn try_named<B: ReadBytes + FiniteStream>(
+    reader: &mut B,
+    length: u64,
+    fixed: &Fixed,
+  ) -> Result<Result<ChannelLayout, DecodeError>, DecodeError> {
     match fixed.frame_length {
       0..=MAX_FRAME_LENGTH => {}
       _ => return Err(DecodeError::FrameLength),
@@ -265,21 +316,9 @@ impl MagicCookie {
 
     let implied = ChannelLayout::implied(fixed.num_channels)?;
 
-    let named = match length {
+    Ok(match length {
       LONG => explicit_layout(reader, fixed.num_channels),
       _ => Ok(implied),
-    };
-    let channel_layout = named?;
-
-    Ok(MagicCookie {
-      frame_length: fixed.frame_length,
-      bit_depth: fixed.bit_depth,
-      pb: fixed.pb,
-      mb: fixed.mb,
-      kb: fixed.kb,
-      num_channels: fixed.num_channels,
-      sample_rate: fixed.sample_rate,
-      channel_layout,
     })
   }
 }

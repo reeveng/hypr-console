@@ -224,49 +224,27 @@ impl Type1Font {
         crate::Presence::Present => {}
       },
       Token::Name(b"ItalicAngle") => {
-        let Ok(num_as_int) = parser.read_num_as_int();
-
-        self.italic_angle = match num_as_int {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => 0,
-        }
+        let Ok(angle) = parser.read_integer_or_zero();
+        self.italic_angle = angle;
       }
       Token::Name(b"IsFixedPitch") => {
         let Ok(next) = parser.next();
 
-        self.pitch = match next {
-          Some(Token::Raw(b"true")) => Pitch::Fixed,
-          Some(_) | None => Pitch::Proportional,
+        self.pitch = {
+          let Ok(selected) = Self::read_pitch(next);
+          selected
         }
       }
       Token::Name(b"UnderlinePosition") => {
-        let Ok(num_as_int) = parser.read_num_as_int();
-        self.underline_position = match num_as_int {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => 0,
-        };
+        let Ok(position) = parser.read_integer_or_zero();
+        self.underline_position = position;
       }
       Token::Name(b"UnderlineThickness") => {
-        let Ok(num_as_int) = parser.read_num_as_int();
-        self.underline_thickness = match num_as_int {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => 0,
-        };
+        let Ok(thickness) = parser.read_integer_or_zero();
+        self.underline_thickness = thickness;
       }
       Token::Name(b"FontBBox") => {
-        let Ok(font_bbox) = parser.read_font_bbox();
-
-        match font_bbox {
-          Some([x_min, y_min, x_max, y_max]) => {
-            self.bbox = BoundingBox {
-              x_min,
-              y_min,
-              x_max,
-              y_max,
-            };
-          }
-          ::core::option::Option::None => {}
-        }
+        let Ok(()) = self.read_font_bounds(parser);
       }
       Token::Name(b"FontMatrix") => {
         let Ok(parser_font_matrix) = parser.read_font_matrix();
@@ -278,14 +256,7 @@ impl Type1Font {
 
       Token::Name(b"Encoding") => *encoding_offset = Some(parser.pos),
       Token::Name(b"WeightVector") => {
-        let Ok(weight_vector) = parser.read_weight_vector();
-
-        match weight_vector {
-          Some(weights) => {
-            self.weight_vector = weights;
-          }
-          None => {}
-        }
+        let Ok(()) = self.read_design_weights(parser);
       }
       Token::Raw(_)
       | Token::Int(_)
@@ -294,6 +265,44 @@ impl Type1Font {
       | Token::Proc(_)
       | Token::Binary(_)
       | Token::Name(_) => {}
+    }
+
+    Ok(())
+  }
+
+  fn read_pitch(next: Option<Token<'_>>) -> core::result::Result<Pitch, Never> {
+    Ok(match next {
+      Some(Token::Raw(b"true")) => Pitch::Fixed,
+      Some(_) | None => Pitch::Proportional,
+    })
+  }
+
+  fn read_font_bounds(&mut self, parser: &mut Parser<'_>) -> core::result::Result<(), Never> {
+    let Ok(font_bbox) = parser.read_font_bbox();
+
+    match font_bbox {
+      Some([x_min, y_min, x_max, y_max]) => {
+        self.bbox = BoundingBox {
+          x_min,
+          y_min,
+          x_max,
+          y_max,
+        };
+      }
+      ::core::option::Option::None => {}
+    }
+
+    Ok(())
+  }
+
+  fn read_design_weights(&mut self, parser: &mut Parser<'_>) -> core::result::Result<(), Never> {
+    let Ok(weight_vector) = parser.read_weight_vector();
+
+    match weight_vector {
+      Some(weights) => {
+        self.weight_vector = weights;
+      }
+      None => {}
     }
 
     Ok(())
@@ -792,34 +801,38 @@ impl<'a> RawDicts<'a> {
           Some(explicit_value) => explicit_value,
           None => return Ok(None),
         };
-        let encoding = PrivateDataEncoding::from(
-          raw_private_dict
-            .first_chunk::<4>()
-            .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_hexdigit)),
-        );
-        let private_dict = match encoding {
-          PrivateDataEncoding::Hexadecimal => {
-            let Ok(hex) = decode_hex(raw_private_dict);
-
-            ({
-              let Ok(explicit_value) = decrypt(hex, EEXEC_SEED);
-              explicit_value
-            })
-            .skip(4)
-            .collect::<Vec<_>>()
-          }
-          PrivateDataEncoding::Binary => ({
-            let Ok(explicit_value) = decrypt(raw_private_dict.iter().copied(), EEXEC_SEED);
-            explicit_value
-          })
-          .skip(4)
-          .collect::<Vec<_>>(),
-        };
+        let Ok(private_dict) = Self::prepare_private_dict(raw_private_dict);
         Some(Self {
           base: base_dict,
           private: private_dict,
         })
       }
+    })
+  }
+
+  fn prepare_private_dict(raw_private_dict: &[u8]) -> core::result::Result<Vec<u8>, Never> {
+    let encoding = PrivateDataEncoding::from(
+      raw_private_dict
+        .first_chunk::<4>()
+        .is_some_and(|prefix| prefix.iter().all(u8::is_ascii_hexdigit)),
+    );
+    Ok(match encoding {
+      PrivateDataEncoding::Hexadecimal => {
+        let Ok(hex) = decode_hex(raw_private_dict);
+
+        ({
+          let Ok(explicit_value) = decrypt(hex, EEXEC_SEED);
+          explicit_value
+        })
+        .skip(4)
+        .collect::<Vec<_>>()
+      }
+      PrivateDataEncoding::Binary => ({
+        let Ok(explicit_value) = decrypt(raw_private_dict.iter().copied(), EEXEC_SEED);
+        explicit_value
+      })
+      .skip(4)
+      .collect::<Vec<_>>(),
     })
   }
 }
@@ -841,7 +854,9 @@ impl From<bool> for HeaderValidity {
 #[must_use]
 fn verify_header(data: &[u8]) -> Result<HeaderValidity, Never> {
   Ok(HeaderValidity::from(
-    data.starts_with(b"%!PS-AdobeFont") || data.starts_with(b"%!FontType"),
+    [b"%!PS-AdobeFont".as_slice(), b"%!FontType"]
+      .into_iter()
+      .any(|prefix| data.starts_with(prefix)),
   ))
 }
 
@@ -859,29 +874,21 @@ fn decode_pfb_tag(
   data: &[u8],
   start: u64,
 ) -> core::result::Result<Option<(PfbSegment, u32)>, console_core_never::Never> {
-  let end = match start.checked_add(6) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let Ok(range) = console_core_number_conversion::indices(start..end);
-  let bytes = match data.get(range) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let header = match bytes.first_chunk::<6>() {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let [kind, marker, length @ ..] = *header;
-  let tag = u16::from_be_bytes([kind, marker]);
+  Ok(start.checked_add(6).and_then(|end| {
+    let Ok(range) = console_core_number_conversion::indices(start..end);
+    let bytes = data.get(range)?;
+    let header = bytes.first_chunk::<6>()?;
+    let [kind, marker, length @ ..] = *header;
+    let tag = u16::from_be_bytes([kind, marker]);
 
-  let segment = match tag {
-    PFB_TEXT_SEGMENT_TAG => PfbSegment::Text,
-    PFB_BINARY_SEGMENT_TAG => PfbSegment::Binary,
-    _ => return Ok(None),
-  };
+    let segment = match tag {
+      PFB_TEXT_SEGMENT_TAG => PfbSegment::Text,
+      PFB_BINARY_SEGMENT_TAG => PfbSegment::Binary,
+      _ => return None,
+    };
 
-  Ok(Some((segment, u32::from_le_bytes(length))))
+    Some((segment, u32::from_le_bytes(length)))
+  }))
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
@@ -889,12 +896,10 @@ fn decode_pfb_binary_segments(data: &[u8]) -> Result<impl Iterator<Item = &[u8]>
   let ::core::result::Result::Ok(max_segments) =
     ::console_core_number_conversion::fixed_index(data.len().wrapping_div(6));
   Ok(
-    core::iter::repeat_n(
-      (),
-      match ::console_core_number_conversion::index(max_segments) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    )
+    core::iter::repeat_n((), {
+      let Ok(native_position) = ::console_core_number_conversion::index(max_segments);
+      native_position
+    })
     .scan(0u64, move |position, ()| {
       let Ok(pfb_tag) = decode_pfb_tag(data, *position);
       let (segment, length) = pfb_tag?;
@@ -1128,32 +1133,26 @@ impl Subrs {
       SubroutineLayout::Sparse => {
         let ::core::result::Result::Ok(binary_search_by_key) =
           ::console_core_number_conversion::fixed_index(
-            match match self.index.binary_search_by_key(&index, |e| e.0) {
-              ::core::result::Result::Ok(value___) => ::core::option::Option::Some(value___),
-              ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
-            } {
-              Some(explicit_value) => explicit_value,
-              None => return Ok(None),
+            match self.index.binary_search_by_key(&index, |e| e.0) {
+              ::core::result::Result::Ok(value___) => value___,
+              ::core::result::Result::Err(_insertion_position) => return Ok(None),
             },
           );
-        let Ok(value_41) = console_core_number_conversion::fitted::<_, u64>(
-          match ::console_core_number_conversion::index(binary_search_by_key) {
-            ::core::result::Result::Ok(native_position) => native_position,
-          },
-        );
+        let Ok(value_41) = console_core_number_conversion::fitted::<_, u64>({
+          let Ok(native_position) = ::console_core_number_conversion::index(binary_search_by_key);
+          native_position
+        });
 
         value_41
       }
     };
     let Ok(value_68) = console_core_number_conversion::index(entry_idx);
 
-    let own_index = match self.index.get(value_68) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(value_77) = console_core_number_conversion::indices(own_index.1.clone());
+    Ok(self.index.get(value_68).and_then(|own_index| {
+      let Ok(value_77) = console_core_number_conversion::indices(own_index.1.clone());
 
-    Ok(self.data.get(value_77))
+      self.data.get(value_77)
+    }))
   }
 }
 
@@ -1203,21 +1202,16 @@ impl Charstrings {
       migrated_value
     });
 
-    let own_index = match self.index.get(value_43) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(value_76) = console_core_number_conversion::indices(own_index.name.clone());
+    Ok(self.index.get(value_43).and_then(|own_index| {
+      let Ok(value_76) = console_core_number_conversion::indices(own_index.name.clone());
 
-    let name = match self.names.get(value_76) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+      let name = self.names.get(value_76)?;
 
-    Ok(match core::str::from_utf8(name) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
-    })
+      match core::str::from_utf8(name) {
+        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
+        ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
+      }
+    }))
   }
 
   #[must_use]
@@ -1419,16 +1413,7 @@ impl<'a> Parser<'a> {
     let Ok(boundary) = token_boundary(byte);
 
     match boundary {
-      TokenBoundary::Separator => {
-        let Ok(delimiter) = token_delimiter(byte);
-
-        match delimiter {
-          TokenDelimiter::Ordinary => self.pos = self.pos.wrapping_add(1),
-          TokenDelimiter::Delimiter => {}
-        }
-
-        Ok(Some(Token::Name(&[])))
-      }
+      TokenBoundary::Separator => self.read_separator(byte),
       TokenBoundary::Content => {
         let Ok(count) = self.skip_token_content();
         let Ok(range) = indices(start.wrapping_add(1)..start.wrapping_add(count));
@@ -1436,6 +1421,17 @@ impl<'a> Parser<'a> {
         Ok(self.data.get(range).map(Token::Name))
       }
     }
+  }
+
+  fn read_separator(&mut self, byte: u8) -> Result<Option<Token<'a>>, Never> {
+    let Ok(delimiter) = token_delimiter(byte);
+
+    match delimiter {
+      TokenDelimiter::Ordinary => self.pos = self.pos.wrapping_add(1),
+      TokenDelimiter::Delimiter => {}
+    }
+
+    Ok(Some(Token::Name(&[])))
   }
 
   fn read_word(&mut self, start: u64, first: u8) -> Result<Option<Token<'a>>, Never> {
@@ -1639,12 +1635,19 @@ impl<'a> Parser<'a> {
       Some(Lexeme::Token(Token::Int(integer))) => {
         let Ok(token) = self.read_integer_or_data(integer);
 
-        match token {
-          Some(_integer_or_data) => ProcedureItem::Content,
-          None => ProcedureItem::Truncated,
+        {
+          let Ok(procedure_item) = Self::read_token(token);
+          procedure_item
         }
       }
       Some(Lexeme::Token(_content)) => ProcedureItem::Content,
+      None => ProcedureItem::Truncated,
+    })
+  }
+
+  fn read_token(token: Option<Token<'_>>) -> Result<ProcedureItem, Never> {
+    Ok(match token {
+      Some(_integer_or_data) => ProcedureItem::Content,
       None => ProcedureItem::Truncated,
     })
   }
@@ -1708,12 +1711,7 @@ impl<'a> Parser<'a> {
         ..::core::primitive::u64::wrapping_sub(end, 1),
     );
 
-    let data = match self.data.get(value_58) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    Ok(Some(Token::LitString(data)))
+    Ok(self.data.get(value_58).map(|data| Token::LitString(data)))
   }
 
   fn read_hex_string(
@@ -1741,6 +1739,13 @@ impl<'a> Parser<'a> {
       }
     }
 
+    self.read_wrapping_sub(start)
+  }
+
+  fn read_wrapping_sub(
+    &mut self,
+    start: u64,
+  ) -> core::result::Result<Option<Token<'a>>, console_core_never::Never> {
     let end = self.pos;
     let Ok(value_59) =
       console_core_number_conversion::index(::core::primitive::u64::wrapping_sub(end, 1));
@@ -1760,12 +1765,7 @@ impl<'a> Parser<'a> {
         ..::core::primitive::u64::wrapping_sub(end, 1),
     );
 
-    let data = match self.data.get(value_60) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    Ok(Some(Token::HexString(data)))
+    Ok(self.data.get(value_60).map(|data| Token::HexString(data)))
   }
 
   fn read_int(&mut self) -> core::result::Result<Option<i64>, console_core_never::Never> {
@@ -1780,6 +1780,15 @@ impl<'a> Parser<'a> {
       | Token::Name(_)
       | Token::Raw(_) => None,
     }))
+  }
+
+  fn read_integer_or_zero(&mut self) -> Result<i32, Never> {
+    let Ok(integer) = self.read_num_as_int();
+
+    Ok(match integer {
+      Some(value) => value,
+      None => 0,
+    })
   }
 
   fn read_num_as_int(&mut self) -> core::result::Result<Option<i32>, console_core_never::Never> {
@@ -1826,11 +1835,9 @@ impl<'a> Parser<'a> {
     };
 
     Ok(
-      match core::str::from_utf8(bytes) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
-      }
-      .map(|s| s.to_owned()),
+      core::str::from_utf8(bytes)
+        .map_or_else(|_invalid_utf8| None, Some)
+        .map(|s| s.to_owned()),
     )
   }
 }
@@ -1892,8 +1899,9 @@ impl Parser<'_> {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     });
-    let Ok(temp_scale) = (*match &components {
-      [_, _, _, element_2, ..] => element_2,
+    let Ok(temp_scale) = (*{
+      let [_, _, _, element_2, ..] = &components;
+      element_2
     })
     .abs();
 
@@ -1907,6 +1915,15 @@ impl Parser<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
+    let Ok(upem) = Self::read_upem(&mut components, temp_scale);
+
+    Self::read_font_matrix_with_upem(&mut components, upem)
+  }
+
+  fn read_upem(
+    components: &mut [Fixed; 6],
+    temp_scale: Fixed,
+  ) -> core::result::Result<i32, Never> {
     let mut upem = 1000;
 
     match ::core::cmp::Ord::cmp(
@@ -1919,7 +1936,7 @@ impl Parser<'_> {
         let Ok(value_22) = (value_8 / temp_scale).to_bits();
 
         upem = value_22;
-        let [xx, xy, yx, yy, dx, dy] = &mut components;
+        let [xx, xy, yx, yy, dx, dy] = components;
 
         for component in [xx, xy, yx, dx, dy] {
           *component /= temp_scale;
@@ -1933,6 +1950,13 @@ impl Parser<'_> {
       ::core::cmp::Ordering::Equal => {}
     }
 
+    Ok(upem)
+  }
+
+  fn read_font_matrix_with_upem(
+    components: &mut [Fixed; 6],
+    upem: i32,
+  ) -> core::result::Result<Option<ScaledFontMatrix>, console_core_never::Never> {
     for offset in components.iter_mut().skip(4) {
       let Ok(value_14) = offset.to_bits();
 
@@ -1941,7 +1965,7 @@ impl Parser<'_> {
       *offset = value_23;
     }
 
-    let Ok(matrix) = FontMatrix::from_elements(components);
+    let Ok(matrix) = FontMatrix::from_elements(*components);
 
     match transform::matrix_condition(&matrix) {
       Ok(transform::MatrixCondition::Degenerate) => return Ok(None),
@@ -1978,12 +2002,9 @@ impl Parser<'_> {
 
         return Ok(Some(subrs));
       }
-      Token::Int(n) => match match n.try_into() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      Token::Int(n) => match n.try_into() {
+        ::core::result::Result::Ok(value__) => value__,
+        ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
       },
       Token::Raw(_)
       | Token::LitString(_)
@@ -2047,12 +2068,9 @@ impl Parser<'_> {
       let Ok(_consumed_token) = self.next();
 
       let Ok(_optional_put) = self.accept(Token::Raw(b"put"));
-      let subr_num: u32 = match match n.try_into() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      let subr_num: u32 = match n.try_into() {
+        ::core::result::Result::Ok(value__) => value__,
+        ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
       };
       let Ok(value_62) = console_core_number_conversion::fitted::<_, u64>(subrs.index.len());
 
@@ -2127,12 +2145,9 @@ impl Parser<'_> {
       None => return Ok(None),
     };
     let _: u64 = match next {
-      Token::Int(n) => match match n.try_into() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      Token::Int(n) => match n.try_into() {
+        ::core::result::Result::Ok(value__) => value__,
+        ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
       },
       Token::LitString(_)
       | Token::HexString(_)
@@ -2406,13 +2421,23 @@ impl Parser<'_> {
         None => continue,
       };
 
-      match charstrings.index_for_name(glyph_name) {
-        Ok(Some(glyph_id)) => *slot = GlyphId::from(glyph_id),
-        Ok(None) => {}
-      }
+      let Ok(()) = Self::read_glyph_name(charstrings, glyph_name, slot);
     }
 
     Ok(Some(RawEncoding::Custom(map)))
+  }
+
+  fn read_glyph_name(
+    charstrings: &Charstrings,
+    glyph_name: &str,
+    slot: &mut GlyphId,
+  ) -> Result<(), Never> {
+    match charstrings.index_for_name(glyph_name) {
+      Ok(Some(glyph_id)) => *slot = GlyphId::from(glyph_id),
+      Ok(None) => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -2549,10 +2574,7 @@ fn decode_int(bytes: &[u8]) -> Result<Option<i64>, Never> {
     }
     None => source.parse::<i64>(),
   };
-  Ok(match parsed {
-    Ok(number) => Some(number),
-    Err(_invalid_integer) => None,
-  })
+  Ok(parsed.map_or_else(|_invalid_integer| None, Some))
 }
 
 #[must_use]
@@ -2562,40 +2584,31 @@ fn decode_int_prefix(
 ) -> core::result::Result<Option<(i64, u64)>, console_core_never::Never> {
   let Ok(value_72) = console_core_number_conversion::indices_from(start..);
 
-  let tail = match bytes.get(value_72) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let ::core::result::Result::Ok(end_index) = ::console_core_number_conversion::fixed_index(
-    match tail.iter().position(|c| *c != b'-' && !c.is_ascii_digit()) {
-      Some(delimiter) => delimiter,
-      None => tail.len(),
-    },
-  );
-  let Ok(end) = console_core_number_conversion::fitted::<_, u64>(
-    match ::console_core_number_conversion::index(end_index) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    },
-  );
-  let Ok(value_89) = console_core_number_conversion::indices_to(..end);
+  Ok(bytes.get(value_72).and_then(|tail| {
+    let ::core::result::Result::Ok(end_index) = ::console_core_number_conversion::fixed_index(
+      match tail.iter().position(|c| !matches!(c, b'-' | b'0'..=b'9')) {
+        Some(delimiter) => delimiter,
+        None => tail.len(),
+      },
+    );
+    let Ok(end) = console_core_number_conversion::fitted::<_, u64>({
+      let Ok(native_position) = ::console_core_number_conversion::index(end_index);
+      native_position
+    });
+    let Ok(value_89) = console_core_number_conversion::indices_to(..end);
 
-  let checked_value = match tail.get(value_89) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let int = {
-    let Ok(explicit_value) = decode_int(checked_value);
+    let checked_value = tail.get(value_89)?;
+    let int = {
+      let Ok(explicit_value) = decode_int(checked_value);
 
-    match explicit_value {
-      Some(explicit_value_2) => explicit_value_2,
-      None => return Ok(None),
-    }
-  };
+      match explicit_value {
+        Some(explicit_value_2) => explicit_value_2,
+        None => return None,
+      }
+    };
 
-  Ok(Some((
-    int,
-    ::core::primitive::u64::wrapping_add(start, end),
-  )))
+    Some((int, ::core::primitive::u64::wrapping_add(start, end)))
+  }))
 }
 
 enum FixedExponent {
@@ -2618,6 +2631,10 @@ fn decode_fixed_exponent(
   }
 
   let Ok(parsed) = decode_int_prefix(bytes, at.wrapping_add(1));
+  decode_parsed(parsed)
+}
+
+fn decode_parsed(parsed: Option<(i64, u64)>) -> Result<FixedExponent, console_core_never::Never> {
   let (exponent, _end) = match parsed {
     Some(value) => value,
     None => return Ok(FixedExponent::Invalid),
@@ -2747,10 +2764,7 @@ fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, N
     ::core::cmp::Ordering::Equal => {}
   }
 
-  let whole = match integral {
-    0 => WholePart::Zero,
-    _nonzero => WholePart::Nonzero,
-  };
+  let Ok(whole) = decode_whole(integral);
   let Ok(FixedFraction {
     mut decimal,
     mut divider,
@@ -2866,6 +2880,13 @@ fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, N
   let Ok(value_20) = Fixed::from_bits(::core::primitive::i32::wrapping_mul(integral, sign));
 
   Ok(Some(value_20))
+}
+
+fn decode_whole(integral: i32) -> Result<WholePart, Never> {
+  Ok(match integral {
+    0 => WholePart::Zero,
+    _nonzero => WholePart::Nonzero,
+  })
 }
 
 #[cfg(test)]
@@ -3481,6 +3502,14 @@ mod tests {
     assert_eq!(parsed_subrs.index.len(), expected_subrs.len());
     assert_eq!(parsed_subrs.layout, SubroutineLayout::Dense);
 
+    parse_expected_subrs(&mut parsed_subrs, expected_subrs)
+  }
+
+  #[cfg(test)]
+  fn parse_expected_subrs(
+    parsed_subrs: &mut Subrs,
+    expected_subrs: [&[u8]; 5],
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     for layout in [SubroutineLayout::Dense, SubroutineLayout::Sparse] {
       parsed_subrs.layout = layout;
 
@@ -3617,6 +3646,14 @@ mod tests {
       "f_i.liga",
       "H.c2sc",
     ];
+    parse_expected_names(&parsed_charstrings, expected_names)
+  }
+
+  #[cfg(test)]
+  fn parse_expected_names(
+    parsed_charstrings: &Charstrings,
+    expected_names: [&str; 9],
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let Ok(charstrings_num_glyphs) = parsed_charstrings.num_glyphs();
     let names = (0..charstrings_num_glyphs)
       .map(|idx| {
@@ -3943,15 +3980,7 @@ mod tests {
   #[test]
   fn parse_custom_dense_encoding() -> Result<(), crate::test_support::Failure> {
     let mut map = [".notdef"; 256];
-    let Ok(mut parser) = Parser::new(b"[/.notdef /A /b /.notdef /comma /at]");
-    let Ok(entries) = parser.dense_encoding();
-
-    for (code, name) in entries {
-      let index = u64::try_from(code).map_err(|_| crate::ReadError::OutOfBounds)?;
-      let Ok(position) = console_core_number_conversion::index(index);
-      let slot = crate::test_support::fixture_value(map.get_mut(position), "encoding code")?;
-      *slot = name;
-    }
+    parse_parser(&mut map)?;
 
     for (ch, entry) in map.iter().enumerate() {
       let expected = match ch {
@@ -3962,6 +3991,21 @@ mod tests {
         _ => ".notdef",
       };
       assert_eq!(*entry, expected);
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn parse_parser(map: &mut [&str; 256]) -> Result<(), crate::test_support::Failure> {
+    let Ok(mut parser) = Parser::new(b"[/.notdef /A /b /.notdef /comma /at]");
+    let Ok(entries) = parser.dense_encoding();
+
+    for (code, name) in entries {
+      let index = u64::try_from(code).map_err(|_| crate::ReadError::OutOfBounds)?;
+      let Ok(position) = console_core_number_conversion::index(index);
+      let slot = crate::test_support::fixture_value(map.get_mut(position), "encoding code")?;
+      *slot = name;
     }
 
     Ok(())
@@ -4114,6 +4158,14 @@ mod tests {
     assert_eq!(x_data, expected_x);
     let i_id = crate::test_support::fixture_value(name_to_gid("i"), "Type 1 i glyph")?;
     let Ok(i_charstring) = font.charstrings.get(i_id);
+    csctx_seac_components_with_i_charstring(i_data, i_charstring)
+  }
+
+  #[cfg(test)]
+  fn csctx_seac_components_with_i_charstring(
+    i_data: &[u8],
+    i_charstring: Option<&[u8]>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let expected_i = crate::test_support::fixture_value(i_charstring, "Type 1 i charstring")?;
     assert_eq!(i_data, expected_i);
     ::core::result::Result::Ok(())

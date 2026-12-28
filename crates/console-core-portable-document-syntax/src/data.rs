@@ -135,36 +135,34 @@ impl Data {
     id: ObjectIdentifier,
     stream: &Stream<'_>,
   ) -> Result<Option<&[u8]>, Never> {
-    let slot = {
-      let Ok(acquired) = self.map.get();
-      let mut map = match acquired {
-        Some(map) => map,
-        None => return Ok(None),
-      };
-
-      match map.get(&id).copied() {
-        Some(index) => StreamSlot::Existing(index),
-        None => {
-          let Ok(index) = fixed_index(map.len());
-          map.insert(id, index);
-          StreamSlot::New(index)
-        }
-      }
-    };
-
-    match slot {
-      StreamSlot::Existing(index) => {
-        let Ok(decoded) = self.decoded.get(index);
-        Ok(decoded.and_then(Option::as_deref))
-      }
-      StreamSlot::New(index) => {
-        let Ok(decoded) = self.decoded.get_or_init(index, || match stream.decoded() {
+    let Ok(slot) = self.stream_slot(id);
+    let Ok(decoded) = match slot {
+      None => return Ok(None),
+      Some(StreamSlot::Existing(index)) => self.decoded.get(index),
+      Some(StreamSlot::New(index)) => {
+        self.decoded.get_or_init(index, || match stream.decoded() {
           Ok(bytes) => Some(Cow::into_owned(bytes)),
           Err(_invalid_stream_encoding) => None,
-        });
-        Ok(decoded.and_then(Option::as_deref))
+        })
       }
-    }
+    };
+    Ok(decoded.and_then(Option::as_deref))
+  }
+
+  fn stream_slot(&self, id: ObjectIdentifier) -> Result<Option<StreamSlot>, Never> {
+    let Ok(acquired) = self.map.get();
+    let mut map = match acquired {
+      Some(map) => map,
+      None => return Ok(None),
+    };
+    Ok(Some(match map.get(&id).copied() {
+      Some(index) => StreamSlot::Existing(index),
+      None => {
+        let Ok(index) = fixed_index(map.len());
+        map.insert(id, index);
+        StreamSlot::New(index)
+      }
+    }))
   }
 }
 

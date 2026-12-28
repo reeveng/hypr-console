@@ -104,11 +104,14 @@ fn draw_catalogue(
   let Ok(search) = search(shop);
   let Ok(introduction) = introduction(shop, page, &rows);
   let Ok(problem) = search_notice(shop, page);
-  let advisory =
-    (shop.page == Page::Browse && shop.nix_available == Installed::No).then_some(Message {
-      title: "Nixpkgs search is unavailable",
-      detail: Some("Install Nix to enable the Nixpkgs catalogue alongside your other sources."),
-    });
+  let advisory = (matches!(
+    (shop.page, shop.nix_available),
+    (Page::Browse, Installed::No)
+  ))
+  .then_some(Message {
+    title: "Nixpkgs search is unavailable",
+    detail: Some("Install Nix to enable the Nixpkgs catalogue alongside your other sources."),
+  });
   let Ok(selected) = shop.page.index();
   let Ok(scroll) = shop.scroll_position();
   let view = Catalogue {
@@ -194,6 +197,10 @@ fn search_subtitle(shop: &Shop, rows: &[Package]) -> Result<String, Infallible> 
     (None, _) => {}
   }
 
+  search_subtitle_match_count(shop, rows)
+}
+
+fn search_subtitle_match_count(shop: &Shop, rows: &[Package]) -> Result<String, Infallible> {
   let Ok(visible) = fitted::<_, u32>(rows.len());
   let Ok(total) = shop.match_count();
   Ok(match total.cmp(&visible) {
@@ -398,6 +405,13 @@ fn package_actions<'a>(
     None => {}
   }
 
+  package_actions_change_feedback(shop, item)
+}
+
+fn package_actions_change_feedback<'a>(
+  shop: &'a Shop,
+  item: &Package,
+) -> Result<(DetailActions<'a, Action>, Option<Message<'a>>), Infallible> {
   let feedback = shop
     .change_feedback
     .as_ref()

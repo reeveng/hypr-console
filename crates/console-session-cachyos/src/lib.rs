@@ -227,6 +227,10 @@ fn settle(services: &mut impl SwitchServices) -> io::Result<()> {
     &mut clock,
   )?;
 
+  settle_with_exited(exited)
+}
+
+fn settle_with_exited(exited: Option<Steam>) -> io::Result<()> {
   match exited {
     Some(Steam::Gone | Steam::Running) => {}
     None => {

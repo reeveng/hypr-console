@@ -1,7 +1,7 @@
 //! `cargo kani -p console-core-highlight --lib --harness actions`.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Size;
 
 fn point() -> Point<i32> {

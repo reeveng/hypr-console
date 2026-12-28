@@ -20,10 +20,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   Percent, Portion, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 extern crate alloc;
 
 use alloc::collections::VecDeque;
@@ -85,15 +85,7 @@ pub struct Bitmap {
 impl Code {
   pub fn render(&self, scale: u32) -> Result<Bitmap, BitmapTooLarge> {
     let scale_2 = scale.max(1);
-    let side = self
-      .size
-      .within_limits_add(QUIET.within_limits_multiply(2))
-      .within_limits_multiply(scale_2);
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(side), &(MAX_BITMAP_SIDE)) {
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
-      Some(::core::cmp::Ordering::Greater) | None => return Err(BitmapTooLarge),
-    }
+    let side = self.render_side(scale_2)?;
 
     let mut rgb = Vec::new();
 
@@ -114,16 +106,34 @@ impl Code {
           }
           (None, _) | (_, None) => Module::Light,
         };
-        let shade = match module {
-          Module::Dark => 0,
-          Module::Light => u8::MAX,
-        };
+        let Ok(shade) = Self::render_across(module);
 
         rgb.extend_from_slice(&[shade; 3]);
       }
     }
 
     Ok(Bitmap { side, rgb })
+  }
+
+  fn render_side(&self, scale_2: u32) -> Result<u32, BitmapTooLarge> {
+    let side = self
+      .size
+      .within_limits_add(QUIET.within_limits_multiply(2))
+      .within_limits_multiply(scale_2);
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(side), &(MAX_BITMAP_SIDE)) {
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+      Some(::core::cmp::Ordering::Greater) | None => return Err(BitmapTooLarge),
+    }
+
+    Ok(side)
+  }
+
+  fn render_across(module: Module) -> core::result::Result<u8, Never> {
+    Ok(match module {
+      Module::Dark => 0,
+      Module::Light => u8::MAX,
+    })
   }
 }
 
@@ -312,10 +322,7 @@ fn codewords(bytes: &[u8], size: &Size, version: u32) -> Result<Vec<u8>, Never> 
   let padding = room_bits.within_limits_subtract(used).wrapping_div(8);
 
   for slot in 0..padding {
-    let pad = match slot & 1 {
-      0 => 0xEC,
-      _odd => 0x11,
-    };
+    let Ok(pad) = codewords_for_slot(slot);
     let Ok(()) = bits.push(Field {
       value: pad,
       width: 8,
@@ -333,6 +340,13 @@ fn codewords(bytes: &[u8], size: &Size, version: u32) -> Result<Vec<u8>, Never> 
       })
       .collect(),
   )
+}
+
+fn codewords_for_slot(slot: u32) -> Result<u32, Never> {
+  Ok(match slot & 1 {
+    0 => 0xEC,
+    _odd => 0x11,
+  })
 }
 
 fn times([one, other]: [u8; 2]) -> Result<u8, Never> {
@@ -435,12 +449,7 @@ fn add_error_correction(data: &[u8], size: &Size) -> Result<Vec<u8>, Never> {
         .within_limits_add(longer),
     );
     let mut made: Vec<u8> = from.by_ref().take(taking).copied().collect();
-    let Ok(correcting) = remainder(&made, &divisor);
-
-    match longer {
-      0 => made.push(0),
-      _longer => {}
-    }
+    let Ok(correcting) = add_block(&divisor, longer, &mut made);
 
     made.extend(correcting);
     blocks.push(made);
@@ -454,7 +463,7 @@ fn add_error_correction(data: &[u8], size: &Size) -> Result<Vec<u8>, Never> {
     let Ok(place) = index(at);
 
     for (which, block) in (0_u32..).zip(&blocks) {
-      match (at == skipped && which < short, block.get(place)) {
+      match ((at, which < short) == (skipped, true), block.get(place)) {
         (false, Some(byte)) => made.push(*byte),
         (true, _) | (false, None) => {}
       }
@@ -462,6 +471,17 @@ fn add_error_correction(data: &[u8], size: &Size) -> Result<Vec<u8>, Never> {
   }
 
   Ok(made)
+}
+
+fn add_block(divisor: &[u8], longer: u32, made: &mut Vec<u8>) -> Result<Vec<u8>, Never> {
+  let Ok(correcting) = remainder(made, divisor);
+
+  match longer {
+    0 => made.push(0),
+    _longer => {}
+  }
+
+  Ok(correcting)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,6 +514,27 @@ impl Grid {
       role: vec![vec![Role::Data; many]; many],
     };
 
+    let Ok(last) = Self::check_far(aligned, side, &mut grid);
+
+    for (one, across) in (0_u32..).zip(aligned) {
+      for (other, down) in (0_u32..).zip(aligned) {
+        let corner = [(0, 0), (0, last), (last, 0)].contains(&(one, other));
+        let center = (!corner).then_some(Point {
+          x: *across,
+          y: *down,
+        });
+
+        let Ok(()) = Self::check_down(&mut grid, center);
+      }
+    }
+
+    let Ok(()) = grid.formatted(Mask(0));
+    let Ok(()) = grid.place_version(version);
+
+    Ok(grid)
+  }
+
+  fn check_far(aligned: &[u32], side: u32, grid: &mut Grid) -> Result<u32, Never> {
     for at in 0..side {
       let module = match at.checked_rem(2) {
         Some(0) => Module::Dark,
@@ -509,30 +550,18 @@ impl Grid {
       let Ok(()) = grid.finder(Point { x: across, y: down });
     }
 
-    let Ok(last) = fitted::<_, u32>(aligned.len().within_limits_subtract(1));
+    fitted::<_, u32>(aligned.len().within_limits_subtract(1))
+  }
 
-    for (one, across) in (0_u32..).zip(aligned) {
-      for (other, down) in (0_u32..).zip(aligned) {
-        let corner =
-          (one == 0 && other == 0) || (one == 0 && other == last) || (one == last && other == 0);
-        let center = (!corner).then_some(Point {
-          x: *across,
-          y: *down,
-        });
-
-        match center {
-          Some(point) => {
-            let Ok(()) = grid.alignment(point);
-          }
-          None => {}
-        }
+  fn check_down(grid: &mut Grid, center: Option<Point<u32>>) -> Result<(), Never> {
+    match center {
+      Some(point) => {
+        let Ok(()) = grid.alignment(point);
       }
+      None => {}
     }
 
-    let Ok(()) = grid.formatted(Mask(0));
-    let Ok(()) = grid.place_version(version);
-
-    Ok(grid)
+    Ok(())
   }
 
   fn fix(&mut self, at: Point<u32>, module: Module) -> Result<(), Never> {
@@ -545,10 +574,7 @@ impl Grid {
     for down in -1_i32..=7 {
       'columns: for across in -1_i32..=7 {
         let far = across.abs_diff(3).max(down.abs_diff(3));
-        let module = match far {
-          2 | 4 => Module::Light,
-          _ => Module::Dark,
-        };
+        let Ok(module) = Self::finder_on_across(far);
         let x = i64::from(corner.x).within_limits_add(i64::from(across));
         let y = i64::from(corner.y).within_limits_add(i64::from(down));
 
@@ -560,13 +586,30 @@ impl Grid {
           (Err(_off_the_grid), _) | (_, Err(_off_the_grid)) => continue 'columns,
         };
 
-        match (position.x < self.side && position.y < self.side).then_some(position) {
-          Some(inside) => {
-            let Ok(()) = self.fix(inside, module);
-          }
-          None => {}
-        }
+        let Ok(()) = self.finder_for_across(module, position);
       }
+    }
+
+    Ok(())
+  }
+
+  fn finder_on_across(far: u32) -> Result<Module, Never> {
+    Ok(match far {
+      2 | 4 => Module::Light,
+      _ => Module::Dark,
+    })
+  }
+
+  fn finder_for_across(&mut self, module: Module, position: Point<u32>) -> Result<(), Never> {
+    match [position.x, position.y]
+      .into_iter()
+      .all(|component| component < self.side)
+      .then_some(position)
+    {
+      Some(inside) => {
+        let Ok(()) = self.fix(inside, module);
+      }
+      None => {}
     }
 
     Ok(())
@@ -656,6 +699,10 @@ impl Grid {
     }
 
     let bits = version.wrapping_shl(12) | left;
+    self.place_version_with_bits(bits)
+  }
+
+  fn place_version_with_bits(&mut self, bits: u32) -> Result<(), Never> {
     let far = self.side.within_limits_subtract(11);
 
     for at in 0..18_u32 {
@@ -695,7 +742,10 @@ impl Grid {
 
       for vertical in 0..self.side {
         let down = match direction {
-          0 => self.side.within_limits_subtract(1).within_limits_subtract(vertical),
+          0 => self
+            .side
+            .within_limits_subtract(1)
+            .within_limits_subtract(vertical),
           1.. => vertical,
         };
 
@@ -729,14 +779,7 @@ impl Grid {
 
         match (role, flips) {
           (Role::Data, Flip::Yes) => {
-            let Ok(was) = self.module(at);
-            let Ok(()) = made.set(
-              at,
-              match was {
-                Module::Dark => Module::Light,
-                Module::Light => Module::Dark,
-              },
-            );
+            let Ok(()) = self.masked_by_for_across(&mut made, at);
           }
           (Role::Data, Flip::No) | (Role::Fixed, _) => {}
         }
@@ -746,6 +789,17 @@ impl Grid {
     let Ok(()) = made.formatted(mask);
 
     Ok(made)
+  }
+
+  fn masked_by_for_across(&self, made: &mut Grid, at: Point<u32>) -> Result<(), Never> {
+    let Ok(was) = self.module(at);
+    made.set(
+      at,
+      match was {
+        Module::Dark => Module::Light,
+        Module::Light => Module::Dark,
+      },
+    )
   }
 
   fn module(&self, at: Point<u32>) -> Result<Module, Never> {
@@ -835,6 +889,10 @@ fn flips(Mask(mask): Mask, Point { x, y }: Point<u32>) -> Result<Flip, Never> {
       .wrapping_rem(2),
   };
 
+  flips_with_even(even)
+}
+
+fn flips_with_even(even: u32) -> Result<Flip, Never> {
   Ok(match even {
     0 => Flip::Yes,
     _ => Flip::No,
@@ -842,6 +900,15 @@ fn flips(Mask(mask): Mask, Point { x, y }: Point<u32>) -> Result<Flip, Never> {
 }
 
 fn masked(grid: &Grid) -> Result<Grid, Never> {
+  let Ok(best) = masked_best(grid);
+
+  Ok(match best {
+    Some((_, grid_2)) => grid_2,
+    None => grid.clone(),
+  })
+}
+
+fn masked_best(grid: &Grid) -> Result<Option<(u32, Grid)>, Never> {
   let mut best: Option<(u32, Grid)> = None;
 
   for mask in (0..8).map(Mask) {
@@ -859,10 +926,7 @@ fn masked(grid: &Grid) -> Result<Grid, Never> {
     };
   }
 
-  Ok(match best {
-    Some((_, grid_2)) => grid_2,
-    None => grid.clone(),
-  })
+  Ok(best)
 }
 
 fn penalty(grid: &Grid) -> Result<u32, Never> {
@@ -879,7 +943,9 @@ fn penalty(grid: &Grid) -> Result<u32, Never> {
       let Ok(scored) = run(&mut across_run, this_way, other);
       let Ok(scored_too) = run(&mut down_run, that_way, other);
 
-      score = score.within_limits_add(scored).within_limits_add(scored_too);
+      score = score
+        .within_limits_add(scored)
+        .within_limits_add(scored_too);
 
       match this_way {
         Module::Dark => dark = dark.within_limits_add(1),
@@ -935,7 +1001,7 @@ fn square_at(grid: &Grid, Point { x: across, y: down }: Point<u32>) -> Result<u3
       let Ok(two) = grid.module(Point { x: column, y: down });
       let Ok(three) = grid.module(Point { x: across, y: row });
       let Ok(four) = grid.module(Point { x: column, y: row });
-      let uniform = u32::from(one == two && two == three && three == four);
+      let uniform = u32::from((&one, &two, &three) == (&two, &three, &four));
 
       Ok(uniform.within_limits_multiply(3))
     }
@@ -985,10 +1051,10 @@ pub fn wifi(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use alloc::boxed::Box;
   use alloc::string::ToString;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
   #[test]
   fn a_drawn_code_has_its_quiet_border_and_each_square_is_the_scale_wide()
@@ -1007,10 +1073,18 @@ mod tests {
     };
     let corner = QUIET.within_limits_multiply(2);
 
-    assert_eq!(drawn.side, code.size.within_limits_add(8).within_limits_multiply(2));
+    assert_eq!(
+      drawn.side,
+      code.size.within_limits_add(8).within_limits_multiply(2)
+    );
     assert_eq!(
       fitted::<_, u32>(drawn.rgb.len()),
-      Ok(drawn.side.within_limits_multiply(drawn.side).within_limits_multiply(3))
+      Ok(
+        drawn
+          .side
+          .within_limits_multiply(drawn.side)
+          .within_limits_multiply(3)
+      )
     );
     assert_eq!(shade(0, 0), Some(u8::MAX), "the quiet border is not light");
     assert_eq!(

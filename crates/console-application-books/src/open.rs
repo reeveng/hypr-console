@@ -18,26 +18,16 @@ use console_core_zip_files::{Entry, ZipError};
 
 use crate::publication::{CONTAINER, Publication, PublicationError};
 
-#[derive(Debug)]
-pub enum BookError {
-  Reading(PathBuf, std::io::Error),
-  Zip(ZipError),
-  Publication(PublicationError),
-  NotFound(String),
-  NoPictures,
-  Document(PathBuf, crate::portable_document::DocumentError),
-}
-
-impl std::fmt::Display for BookError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      BookError::Reading(at, fault) => write!(to, "{}: {fault}", at.display()),
-      BookError::Zip(fault) => write!(to, "{fault}"),
-      BookError::Publication(fault) => write!(to, "{fault}"),
-      BookError::NotFound(name) => write!(to, "this book has no {name} in it"),
-      BookError::NoPictures => write!(to, "this comic has no pictures in it"),
-      BookError::Document(at, fault) => write!(to, "{}: {fault}", at.display()),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum BookError {
+    Reading(at: PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    Zip(fault: ZipError) => "{fault}",
+    Publication(fault: PublicationError) => "{fault}",
+    NotFound(name: String) => "this book has no {name} in it",
+    NoPictures => "this comic has no pictures in it",
+    Document(at: PathBuf, fault: crate::portable_document::DocumentError) =>
+      ("{}: {fault}", at.display()),
   }
 }
 
@@ -147,6 +137,17 @@ pub struct Comic {
 
 pub fn comic(at: &Path) -> Result<Comic, BookError> {
   let archive = Archive::read(at)?;
+  let Ok(mut pages) = comic_pages(&archive);
+
+  pages.sort_by_key(|name| name.to_lowercase());
+
+  match pages.len() {
+    0 => Err(BookError::NoPictures),
+    1.. => Ok(Comic { archive, pages }),
+  }
+}
+
+fn comic_pages(archive: &Archive) -> Result<Vec<String>, Never> {
   let mut pages: Vec<String> = Vec::new();
 
   for entry in &archive.entries {
@@ -158,12 +159,7 @@ pub fn comic(at: &Path) -> Result<Comic, BookError> {
     }
   }
 
-  pages.sort_by_key(|name| name.to_lowercase());
-
-  match pages.len() {
-    0 => Err(BookError::NoPictures),
-    1.. => Ok(Comic { archive, pages }),
-  }
+  Ok(pages)
 }
 
 pub fn extension(name: &str) -> Result<String, Never> {

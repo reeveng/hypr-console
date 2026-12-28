@@ -12,12 +12,12 @@ use console_lock_screen::idle::policy::{Input, Request, Session, Timer};
 use console_lock_screen::idle::service::{self, Host, Work};
 use console_lock_screen::idle::{self, Action, Profile};
 use console_lock_screen::{LocalPreferences, LockScreen, Preferences};
-use console_operating_system_battery::{Battery, power_source};
 use console_operating_system::battery::LocalBattery;
+use console_operating_system::wayland::LocalWayland;
 use console_operating_system::{Effect, run_shared, unix_datagram};
+use console_operating_system_battery::{Battery, power_source};
 use console_program_contract::EventGroup;
 use console_readiness::LocalServiceManager;
-use console_operating_system::wayland::LocalWayland;
 
 mod actions;
 mod bus;
@@ -57,14 +57,9 @@ pub(super) trait Services {
 pub(super) struct LocalServices {
   wayland: LocalWayland,
   bus: LocalBus,
-  power: (
-    unix_datagram::LocalDatagrams,
-    subscription::LocalSubscriptions,
-    HostWorkers,
-  ),
+  workers: HostWorkers,
   battery: LocalBattery,
   preferences: LocalPreferences,
-  actions: (HostWorkers, LocalCommands),
   manager: LocalServiceManager,
 }
 
@@ -73,14 +68,9 @@ impl Default for LocalServices {
     Self {
       wayland: LocalWayland,
       bus: LocalBus,
-      power: (
-        unix_datagram::LocalDatagrams,
-        subscription::LocalSubscriptions,
-        HostWorkers,
-      ),
+      workers: HostWorkers::default(),
       battery: LocalBattery,
       preferences: LocalPreferences::default(),
-      actions: (HostWorkers, LocalCommands),
       manager: LocalServiceManager,
     }
   }
@@ -106,7 +96,11 @@ impl Services for LocalServices {
   }
 
   fn power_watch(&mut self) -> io::Result<PowerWatch> {
-    PowerWatch::start().run(&mut self.power)
+    PowerWatch::start().run(&mut (
+      unix_datagram::LocalDatagrams,
+      subscription::LocalSubscriptions,
+      &self.workers,
+    ))
   }
 
   fn battery(&mut self) -> &mut Self::Battery {
@@ -118,7 +112,7 @@ impl Services for LocalServices {
   }
 
   fn actions(&mut self) -> io::Result<Actions> {
-    Actions::start().run(&mut self.actions)
+    Actions::start().run(&mut (&self.workers, LocalCommands))
   }
 
   fn delay_sleep(&mut self) -> io::Result<Self::Delay> {

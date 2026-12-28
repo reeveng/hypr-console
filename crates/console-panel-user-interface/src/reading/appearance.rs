@@ -27,6 +27,7 @@
 //! written on the same page, and a second spelling of a margin is a margin
 //! that drifts.
 
+use crate::ui::painting::Run;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
@@ -37,7 +38,6 @@ use console_core_fonts::{Font, Weight};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_defaults::LocalDefaults;
-use crate::ui::painting::Run;
 
 use super::Style;
 use console_core_number_conversion::{Float, whole_u32};
@@ -208,7 +208,10 @@ pub fn column(room: Size<u32>) -> Result<Column, Never> {
     .width
     .within_limits_subtract(READING_EDGE.within_limits_multiply(2))
     .min(READING_WIDE);
-  let left = room.width.within_limits_subtract(wide).within_limits_divide(2);
+  let left = room
+    .width
+    .within_limits_subtract(wide)
+    .within_limits_divide(2);
 
   Ok(Column { left, width: wide })
 }
@@ -270,7 +273,12 @@ impl Appearance {
       &font,
     );
 
-    Ok(measured.height.within_limits_multiply(5).within_limits_divide(4))
+    Ok(
+      measured
+        .height
+        .within_limits_multiply(5)
+        .within_limits_divide(4),
+    )
   }
 
   #[must_use]
@@ -411,8 +419,8 @@ pub fn grid() -> Result<Vec<Vec<Oklch>>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn nothing_chosen_is_the_page_as_it_always_was() {

@@ -271,7 +271,8 @@ impl Inside {
       let Ok(monitors) = self.monitors();
 
       let took = monitors.iter().any(|monitor| {
-        monitor.named == HEADLESS && monitor.size == Some((i64::from(wide), i64::from(tall)))
+        (monitor.named.as_str(), monitor.size)
+          == (HEADLESS, Some((i64::from(wide), i64::from(tall))))
       });
 
       Ok(Ready::from(took))

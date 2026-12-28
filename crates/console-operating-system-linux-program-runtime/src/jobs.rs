@@ -128,7 +128,7 @@ fn refused(called: &str, fork: &Fork, fault: &io::Error) -> Result<Answer, Never
 }
 
 fn joined(worker: Worker) -> Result<(), Never> {
-  match console_concurrency::Workers::join(&HostWorkers, worker) {
+  match console_concurrency::Workers::join(&HostWorkers::default(), worker) {
     Ok(()) => {}
     Err(_panicked) => console_core_logging::error!("the process worker stopped unexpectedly"),
   }

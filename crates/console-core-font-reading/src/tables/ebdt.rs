@@ -54,26 +54,18 @@ mod tests {
     let Ok(bitmap_sizes) = eblc.bitmap_sizes();
     let size = crate::test_support::fixture_value(bitmap_sizes.first(), "first bitmap strike")?;
 
-    assert!(
-      size.hori.ascender() == Ok(6)
-        && size.hori.descender() == Ok(2)
-        && size.hori.width_max() == Ok(4)
-        && size.hori.max_before_bl() == Ok(6)
-        && size.hori.min_after_bl() == Ok(-2)
-        && size.vert.ascender() == Ok(6)
-        && size.vert.descender() == Ok(2)
-        && size.start_glyph_index() == {
-          let Ok(value) = GlyphId16::new(1);
-          Ok(value)
-        }
-        && size.end_glyph_index() == {
-          let Ok(value) = GlyphId16::new(2);
-          Ok(value)
-        }
-        && size.ppem_x() == Ok(7)
-        && size.ppem_y() == Ok(7)
-        && size.bit_depth() == Ok(1)
-    );
+    assert_eq!(size.hori.ascender(), Ok(6));
+    assert_eq!(size.hori.descender(), Ok(2));
+    assert_eq!(size.hori.width_max(), Ok(4));
+    assert_eq!(size.hori.max_before_bl(), Ok(6));
+    assert_eq!(size.hori.min_after_bl(), Ok(-2));
+    assert_eq!(size.vert.ascender(), Ok(6));
+    assert_eq!(size.vert.descender(), Ok(2));
+    assert_eq!(size.start_glyph_index(), GlyphId16::new(1));
+    assert_eq!(size.end_glyph_index(), GlyphId16::new(2));
+    assert_eq!(size.ppem_x(), Ok(7));
+    assert_eq!(size.ppem_y(), Ok(7));
+    assert_eq!(size.bit_depth(), Ok(1));
 
     let expected: &[(GlyphId, &[u8], SmallGlyphMetrics)] = &[
       (
@@ -128,26 +120,18 @@ mod tests {
     let Ok(bitmap_sizes) = eblc.bitmap_sizes();
     let size = crate::test_support::fixture_value(bitmap_sizes.get(1), "second bitmap strike")?;
 
-    assert!(
-      size.hori.ascender() == Ok(12)
-        && size.hori.descender() == Ok(5)
-        && size.hori.width_max() == Ok(9)
-        && size.hori.max_before_bl() == Ok(12)
-        && size.hori.min_after_bl() == Ok(-5)
-        && size.vert.ascender() == Ok(12)
-        && size.vert.descender() == Ok(5)
-        && size.start_glyph_index() == {
-          let Ok(value) = GlyphId16::new(3);
-          Ok(value)
-        }
-        && size.end_glyph_index() == {
-          let Ok(value) = GlyphId16::new(3);
-          Ok(value)
-        }
-        && size.ppem_x() == Ok(15)
-        && size.ppem_y() == Ok(15)
-        && size.bit_depth() == Ok(1)
-    );
+    assert_eq!(size.hori.ascender(), Ok(12));
+    assert_eq!(size.hori.descender(), Ok(5));
+    assert_eq!(size.hori.width_max(), Ok(9));
+    assert_eq!(size.hori.max_before_bl(), Ok(12));
+    assert_eq!(size.hori.min_after_bl(), Ok(-5));
+    assert_eq!(size.vert.ascender(), Ok(12));
+    assert_eq!(size.vert.descender(), Ok(5));
+    assert_eq!(size.start_glyph_index(), GlyphId16::new(3));
+    assert_eq!(size.end_glyph_index(), GlyphId16::new(3));
+    assert_eq!(size.ppem_x(), Ok(15));
+    assert_eq!(size.ppem_y(), Ok(15));
+    assert_eq!(size.bit_depth(), Ok(1));
 
     let expected: &[(GlyphId, &[u8])] = &[(
       ({

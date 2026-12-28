@@ -394,15 +394,21 @@ impl Decoder {
         store_parameter(&mut self.ppss, pps.id, ParameterSnapshot::new(pps))?;
       }
       nal_type::EOS | nal_type::EOB => {
-        let Ok(()) = self.submit_pending();
-
-        match self.sequence {
-          Sequence::FirstPicture => {}
-          Sequence::Decoding | Sequence::AfterEnd => self.sequence = Sequence::AfterEnd,
-        }
+        let Ok(()) = self.handle_submit_pending();
       }
       0..=9 | 16..=21 => self.handle_slice(payload, hdr, pts)?,
       _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn handle_submit_pending(&mut self) -> core::result::Result<(), Never> {
+    let Ok(()) = self.submit_pending();
+
+    match self.sequence {
+      Sequence::FirstPicture => {}
+      Sequence::Decoding | Sequence::AfterEnd => self.sequence = Sequence::AfterEnd,
     }
 
     Ok(())
@@ -414,7 +420,10 @@ impl Decoder {
     sps: &ParameterSnapshot<Sps>,
   ) -> Result<(ParameterSnapshot<Layout>, Option<ScalingMatrices>)> {
     match self.layout_cache.iter().find(|entry| {
-      ParameterSnapshot::ptr_eq(&entry.pps, pps) && ParameterSnapshot::ptr_eq(&entry.sps, sps)
+      (
+        ParameterSnapshot::ptr_eq(&entry.pps, pps),
+        ParameterSnapshot::ptr_eq(&entry.sps, sps),
+      ) == (true, true)
     }) {
       Some(cached) => {
         return Ok((
@@ -429,12 +438,7 @@ impl Decoder {
     let layout_2 = ParameterSnapshot::new(layout);
     let Ok(scaling) = scaling_matrices(pps, sps);
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(self.layout_cache.len()), &(8)) {
-      Some(::core::cmp::Ordering::Greater) => {
-        self.layout_cache.pop_front();
-      }
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-    }
+    let Ok(()) = self.layout_for_partial_cmp();
 
     self.layout_cache.push_back(CachedLayout {
       pps: ParameterSnapshot::clone(pps),
@@ -446,6 +450,17 @@ impl Decoder {
     Ok((layout_2, scaling))
   }
 
+  fn layout_for_partial_cmp(&mut self) -> core::result::Result<(), Never> {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.layout_cache.len()), &(8)) {
+      Some(::core::cmp::Ordering::Greater) => {
+        self.layout_cache.pop_front();
+      }
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+    }
+
+    Ok(())
+  }
+
   fn parameters(&self, pps_id: u32) -> Result<(ParameterSnapshot<Pps>, ParameterSnapshot<Sps>)> {
     let pps = parameter(&self.ppss, pps_id, "PPS")?;
     let sps = parameter(&self.spss, pps.sps_id, "SPS")?;
@@ -454,19 +469,7 @@ impl Decoder {
 
   fn handle_slice(&mut self, payload: &[u8], hdr: NalHeader, pts: i64) -> Result<()> {
     let Ok(rbsp) = unescape_rbsp(payload);
-    let boundary = rbsp
-      .first()
-      .map_or(PictureBoundary::Continuation, |byte| match byte & 0x80 {
-        0 => PictureBoundary::Continuation,
-        _ => PictureBoundary::FirstSegment,
-      });
-
-    match boundary {
-      PictureBoundary::FirstSegment => {
-        let Ok(()) = self.submit_pending();
-      }
-      PictureBoundary::Continuation => {}
-    }
+    let Ok(boundary) = self.handle_boundary(&rbsp);
 
     match (hdr.kind(), self.rasl, &self.sequence) {
       (NalKind::Rasl, RaslPolicy::Skip, _) | (NalKind::Rasl, _, Sequence::FirstPicture) => {
@@ -500,14 +503,7 @@ impl Decoder {
       Some(pending) => pending,
       None => return invalid("slice segment without the first slice of its picture"),
     };
-    let refs = build_ref_lists(&header, &pending.rps)?;
-
-    let Ok(segment) = header.segment_kind();
-
-    match segment {
-      SliceSegment::Dependent => {}
-      SliceSegment::Independent => pending.last_header = header.clone(),
-    }
+    let refs = Self::handle_refs(&header, pending)?;
 
     let Ok(mut stats) = progress_lock(&self.progress.stats);
     let Ok(()) = stats.count_slice(&header);
@@ -522,6 +518,40 @@ impl Decoder {
     Ok(())
   }
 
+  fn handle_boundary(&mut self, rbsp: &[u8]) -> core::result::Result<PictureBoundary, Never> {
+    let boundary = rbsp
+      .first()
+      .map_or(PictureBoundary::Continuation, |byte| match byte & 0x80 {
+        0 => PictureBoundary::Continuation,
+        _ => PictureBoundary::FirstSegment,
+      });
+
+    match boundary {
+      PictureBoundary::FirstSegment => {
+        let Ok(()) = self.submit_pending();
+      }
+      PictureBoundary::Continuation => {}
+    }
+
+    Ok(boundary)
+  }
+
+  fn handle_refs(
+    header: &SliceHeader,
+    pending: &mut PendingPicture,
+  ) -> Result<[Vec<crate::picture::RefPic>; 2]> {
+    let refs = build_ref_lists(header, &pending.rps)?;
+
+    let Ok(segment) = header.segment_kind();
+
+    match segment {
+      SliceSegment::Dependent => {}
+      SliceSegment::Independent => pending.last_header = header.clone(),
+    }
+
+    Ok(refs)
+  }
+
   fn start_picture(
     &mut self,
     sh: &SliceHeader,
@@ -529,10 +559,7 @@ impl Decoder {
     pps: &ParameterSnapshot<Pps>,
     pts: i64,
   ) -> Result<()> {
-    ensure(
-      sh.first_slice_segment_in_pic && !sh.dependent,
-      || "invalid first slice segment",
-    )?;
+    Self::start_picture_ensure(sh)?;
 
     let format = Format::from(sps.as_ref());
     let Ok((poc, rps)) = self.picture_references(sh, sps, format);
@@ -541,14 +568,24 @@ impl Decoder {
     self.next_id = id.wrapping_add(1);
     let Ok(frame) = Frame::new(Identity { id, poc }, format);
     let kind = sh.nal.kind();
-    let output = OutputSelection::from(
-      sh.pic_output && !(matches!(kind, NalKind::Rasl) && self.rasl == RaslPolicy::Skip),
-    );
-    let quality = DecodeQuality::from(
-      self.draft == DecodeQuality::Draft
-        && matches!(sh.nal.sublayer_reference(), SublayerReference::NonReference)
-        && u32::from(sh.nal.temporal_id) >= sps.max_sub_layers_minus1,
-    );
+    let output = match OutputSelection::from(sh.pic_output) {
+      OutputSelection::Queue => {
+        OutputSelection::from(!(matches!((kind, self.rasl), (NalKind::Rasl, RaslPolicy::Skip))))
+      }
+      OutputSelection::Suppress => OutputSelection::Suppress,
+    };
+    let quality = match DecodeQuality::from(self.draft == DecodeQuality::Draft) {
+      DecodeQuality::Draft => match DecodeQuality::from(matches!(
+        sh.nal.sublayer_reference(),
+        SublayerReference::NonReference
+      )) {
+        DecodeQuality::Draft => {
+          DecodeQuality::from(u32::from(sh.nal.temporal_id) >= sps.max_sub_layers_minus1)
+        }
+        DecodeQuality::Full => DecodeQuality::Full,
+      },
+      DecodeQuality::Full => DecodeQuality::Full,
+    };
     let Ok(meta) = output_meta(sps, pts, kind, quality);
     self.pending = Some(PendingPicture {
       job: PictureJob {
@@ -572,6 +609,14 @@ impl Decoder {
     Ok(())
   }
 
+  fn start_picture_ensure(sh: &SliceHeader) -> Result<()> {
+    ensure(
+      (sh.first_slice_segment_in_pic, sh.dependent) == (true, false),
+      || "invalid first slice segment",
+    )?;
+    Ok(())
+  }
+
   fn picture_references(
     &mut self,
     sh: &SliceHeader,
@@ -580,11 +625,19 @@ impl Decoder {
   ) -> core::result::Result<(i32, RefPicSet), Never> {
     let mut outs = Vec::new();
     let changed = self.active_sps.as_ref().is_some_and(|previous| {
-      previous.width != sps.width
-        || previous.height != sps.height
-        || previous.bit_depth_luma != sps.bit_depth_luma
-        || previous.bit_depth_chroma != sps.bit_depth_chroma
-        || previous.log2_ctb != sps.log2_ctb
+      (
+        &previous.width,
+        &previous.height,
+        &previous.bit_depth_luma,
+        &previous.bit_depth_chroma,
+        &previous.log2_ctb,
+      ) != (
+        &sps.width,
+        &sps.height,
+        &sps.bit_depth_luma,
+        &sps.bit_depth_chroma,
+        &sps.log2_ctb,
+      )
     });
 
     match FormatChange::from(changed) {
@@ -619,6 +672,20 @@ impl Decoder {
       stats.missing_refs = stats.missing_refs.wrapping_add(missing.made);
     }
 
+    let Ok(()) = self.picture_references_sh(sh, &mut outs, kind, rasl);
+
+    self.out_queue.extend(outs);
+
+    Ok((order.value, rps))
+  }
+
+  fn picture_references_sh(
+    &mut self,
+    sh: &SliceHeader,
+    outs: &mut Vec<Output>,
+    kind: NalKind,
+    rasl: RaslPolicy,
+  ) -> core::result::Result<(), Never> {
     match (rasl, &self.sequence) {
       (RaslPolicy::Skip, Sequence::Decoding | Sequence::AfterEnd) => {
         match (sh.no_output_of_prior_pics, kind) {
@@ -626,18 +693,16 @@ impl Decoder {
             let Ok(()) = self.dpb.clear();
           }
           _ => {
-            let Ok(()) = self.dpb.flush(&mut outs);
+            let Ok(()) = self.dpb.flush(outs);
           }
         }
       }
       (RaslPolicy::Decode, _) | (RaslPolicy::Skip, Sequence::FirstPicture) => {
-        let Ok(()) = self.dpb.bump_before_decode(&mut outs);
+        let Ok(()) = self.dpb.bump_before_decode(outs);
       }
     }
 
-    self.out_queue.extend(outs);
-
-    Ok((order.value, rps))
+    Ok(())
   }
 
   fn random_access(&mut self, kind: NalKind) -> core::result::Result<RaslPolicy, Never> {
@@ -823,9 +888,9 @@ impl DecodeStats {
     self.tmvp_slices = self
       .tmvp_slices
       .wrapping_add(u64::from(header.temporal_mvp));
-    self.sao_slices = self
-      .sao_slices
-      .wrapping_add(u64::from(header.sao_luma || header.sao_chroma));
+    self.sao_slices = self.sao_slices.wrapping_add(u64::from(
+      (header.sao_luma, header.sao_chroma) != (false, false),
+    ));
     self.deblock_disabled_slices = self
       .deblock_disabled_slices
       .wrapping_add(u64::from(header.deblocking_disabled));

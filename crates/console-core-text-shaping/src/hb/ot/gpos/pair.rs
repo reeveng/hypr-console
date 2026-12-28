@@ -32,10 +32,9 @@ impl Apply for PairPosFormat1<'_> {
       SubtableExternalCache::PairPosFormat1Cache(cache) => {
         let Ok(explicit_value) = coverage_index_cached(
           |gid| {
-            let coverage = match self.coverage() {
-              Ok(value__) => Some(value__),
-              Err(_unreadable_font_data) => None,
-            }?;
+            let coverage = self
+              .coverage()
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             coverage.get(gid)
           },
           first_glyph,
@@ -128,15 +127,11 @@ impl Apply for PairPosFormat1<'_> {
         None => return Ok(None),
       }
     };
-    let Ok(pair_count) = console_core_number_conversion::wrapped::<_, u64>(
-      match match set_data.read_at::<u16>(0) {
-        Ok(value__) => Some(value__),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      },
-    );
+    let Ok(pair_count) =
+      console_core_number_conversion::wrapped::<_, u64>(match set_data.read_at::<u16>(0) {
+        Ok(value__) => value__,
+        Err(_unreadable_font_data) => return Ok(None),
+      });
     let mut hi = pair_count;
     let mut lo = 0;
 
@@ -152,15 +147,11 @@ impl Apply for PairPosFormat1<'_> {
         .0
         .wrapping_div(2);
       let record_offset = mid.wrapping_mul(record_size).wrapping_add(2);
-      let glyph_id = match match set_data
-        .read_at::<console_core_font_reading::types::GlyphId16>(record_offset)
-      {
-        Ok(value) => Some(value),
-        Err(_invalid_pair_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      };
+      let glyph_id =
+        match set_data.read_at::<console_core_font_reading::types::GlyphId16>(record_offset) {
+          Ok(value) => value,
+          Err(_invalid_pair_data) => return Ok(None),
+        };
 
       match crate::explicit_answers::LowerBound::from(glyph_id < second_glyph) {
         crate::explicit_answers::LowerBound::Below => {
@@ -249,10 +240,9 @@ impl Apply for PairPosFormat2<'_> {
       SubtableExternalCache::PairPosFormat2Cache(cache) => {
         let Ok(explicit_value) = coverage_index_cached(
           |gid| {
-            let coverage = match self.coverage() {
-              Ok(value__) => Some(value__),
-              Err(_unreadable_font_data) => None,
-            }?;
+            let coverage = self
+              .coverage()
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             coverage.get(gid)
           },
           first_glyph,
@@ -532,8 +522,7 @@ fn apply_pair_values(
       change
     }
   };
-  let changed =
-    first == Some(super::Adjustment::Modified) || second == Some(super::Adjustment::Modified);
+  let changed = [&first, &second].contains(&&Some(super::Adjustment::Modified));
   let Ok(()) = finish_pair(
     ctx,
     position,

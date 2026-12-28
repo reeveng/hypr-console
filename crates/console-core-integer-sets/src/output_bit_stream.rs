@@ -5,8 +5,8 @@
 //! when the next place would not fit in a byte, so the overflow that would have
 //! been a fault is the signal to start the next one.
 
-use console_core_arithmetic::WithinLimitsMultiply;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_never::Never;
 
 use super::sparse_bit_set::{BranchFactor, EncodingError};
@@ -26,12 +26,7 @@ enum Packing {
 
 impl OutputBitStream {
   pub(crate) fn new(branch_factor: BranchFactor, height: u8) -> Result<Self, EncodingError> {
-    let id = match branch_factor {
-      BranchFactor::Two => 0,
-      BranchFactor::Four => 1,
-      BranchFactor::Eight => 2,
-      BranchFactor::ThirtyTwo => 3,
-    };
+    let Ok(id) = Self::from_branch_factor(branch_factor);
     let header = match height {
       0..=31 => height.within_limits_multiply(4) | id,
       _too_tall => return Err(EncodingError::HeightTooLarge(height)),
@@ -46,6 +41,15 @@ impl OutputBitStream {
     })
   }
 
+  fn from_branch_factor(branch_factor: BranchFactor) -> core::result::Result<u8, Never> {
+    Ok(match branch_factor {
+      BranchFactor::Two => 0,
+      BranchFactor::Four => 1,
+      BranchFactor::Eight => 2,
+      BranchFactor::ThirtyTwo => 3,
+    })
+  }
+
   pub fn into_bytes(mut self) -> Result<Vec<u8>, Never> {
     match self.place {
       1 => {}
@@ -56,18 +60,7 @@ impl OutputBitStream {
   }
 
   pub fn write_node(&mut self, bits: u32) -> Result<(), Never> {
-    let packing = match self.branch_factor {
-      BranchFactor::Two => Packing::Packed {
-        mask: 0b11,
-        span: 4,
-      },
-      BranchFactor::Four => Packing::Packed {
-        mask: 0b1111,
-        span: 16,
-      },
-      BranchFactor::Eight => Packing::Byte,
-      BranchFactor::ThirtyTwo => Packing::Word,
-    };
+    let Ok(packing) = self.write_packing();
 
     match packing {
       Packing::Packed { mask, span } => {
@@ -93,6 +86,21 @@ impl OutputBitStream {
     }
 
     Ok(())
+  }
+
+  fn write_packing(&mut self) -> Result<Packing, Never> {
+    Ok(match self.branch_factor {
+      BranchFactor::Two => Packing::Packed {
+        mask: 0b11,
+        span: 4,
+      },
+      BranchFactor::Four => Packing::Packed {
+        mask: 0b1111,
+        span: 16,
+      },
+      BranchFactor::Eight => Packing::Byte,
+      BranchFactor::ThirtyTwo => Packing::Word,
+    })
   }
 }
 

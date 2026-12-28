@@ -1,11 +1,11 @@
 //! A connection names a transport, not a trusted peer. Authentication binds
 //! that connection to a device before the directory can offer services.
 
-use core::num::NonZeroU32;
-use console_core_computer_concepts::ByteCount;
-use console_core_effect::portable::{Effect, ScopeError, using};
 use super::connectivity::{Connection, Network};
 use super::identity::{Device, Grant};
+use console_core_computer_concepts::ByteCount;
+use console_core_effect::portable::{Effect, ScopeError, using};
+use core::num::NonZeroU32;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Interface(pub u64);
@@ -28,7 +28,8 @@ pub struct Profile {
 pub trait Links {
   type Error;
 
-  fn available(&mut self, interface: Interface, index: u32) -> Result<Option<Grant>, Self::Error>;
+  fn available(&mut self, interface: Interface, index: u32)
+  -> Result<Option<Grant>, Self::Error>;
 
   fn join(&mut self, profile: Profile) -> Result<Status, Self::Error>;
 
@@ -38,7 +39,10 @@ pub trait Links {
 }
 
 #[must_use = "enumerate networks visible on the selected interface"]
-pub fn available<P: Links>(interface: Interface, index: u32) -> impl Effect<Option<Grant>, P::Error, P> {
+pub fn available<P: Links>(
+  interface: Interface,
+  index: u32,
+) -> impl Effect<Option<Grant>, P::Error, P> {
   move |provider: &mut P| provider.available(interface, index)
 }
 
@@ -69,22 +73,36 @@ pub struct Session {
 pub trait Transport: Network {
   fn resolve(&mut self, name: &str, index: u32) -> Result<Option<Self::Endpoint>, Self::Error>;
 
-  fn listen(&mut self, endpoint: Self::Endpoint, limit: NonZeroU32) -> Result<Listener, Self::Error>;
+  fn listen(
+    &mut self,
+    endpoint: Self::Endpoint,
+    limit: NonZeroU32,
+  ) -> Result<Listener, Self::Error>;
 
   fn accept(&mut self, listener: Listener) -> Result<Option<Connection>, Self::Error>;
 
   fn close(&mut self, listener: Listener) -> Result<(), Self::Error>;
 
-  fn authenticate(&mut self, connection: Connection, identity: Grant) -> Result<Session, Self::Error>;
+  fn authenticate(
+    &mut self,
+    connection: Connection,
+    identity: Grant,
+  ) -> Result<Session, Self::Error>;
 }
 
 #[must_use = "resolve one authorized address"]
-pub fn resolve<P: Transport>(name: &str, index: u32) -> impl Effect<Option<P::Endpoint>, P::Error, P> {
+pub fn resolve<P: Transport>(
+  name: &str,
+  index: u32,
+) -> impl Effect<Option<P::Endpoint>, P::Error, P> {
   move |provider: &mut P| provider.resolve(name, index)
 }
 
 #[must_use = "bound pending connections on this endpoint"]
-pub fn listen<P: Transport>(endpoint: P::Endpoint, limit: NonZeroU32) -> impl Effect<Listener, P::Error, P> {
+pub fn listen<P: Transport>(
+  endpoint: P::Endpoint,
+  limit: NonZeroU32,
+) -> impl Effect<Listener, P::Error, P> {
   move |provider: &mut P| provider.listen(endpoint, limit)
 }
 
@@ -112,7 +130,10 @@ pub fn close<P: Transport>(listener: Listener) -> impl Effect<(), P::Error, P> {
 }
 
 #[must_use = "establish a protected session and report the authenticated peer"]
-pub fn authenticate<P: Transport>(connection: Connection, identity: Grant) -> impl Effect<Session, P::Error, P> {
+pub fn authenticate<P: Transport>(
+  connection: Connection,
+  identity: Grant,
+) -> impl Effect<Session, P::Error, P> {
   move |provider: &mut P| provider.authenticate(connection, identity)
 }
 
@@ -129,11 +150,16 @@ pub trait Datagrams: Network {
 }
 
 #[must_use = "send a complete datagram"]
-pub fn send_to<P: Datagrams>(destination: P::Endpoint, packet: &[u8]) -> impl Effect<(), P::Error, P> {
+pub fn send_to<P: Datagrams>(
+  destination: P::Endpoint,
+  packet: &[u8],
+) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.send_to(destination, packet)
 }
 
 #[must_use = "receive one complete datagram or report a short buffer"]
-pub fn receive_from<P: Datagrams>(buffer: &mut [u8]) -> impl Effect<Datagram<P::Endpoint>, P::Error, P> {
+pub fn receive_from<P: Datagrams>(
+  buffer: &mut [u8],
+) -> impl Effect<Datagram<P::Endpoint>, P::Error, P> {
   move |provider: &mut P| provider.receive_from(buffer)
 }

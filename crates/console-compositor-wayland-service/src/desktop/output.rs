@@ -1,22 +1,23 @@
 //! Publish logical geometry, display modes, and surface scale to Wayland clients.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
-};
-use console_core_time::DurationArithmetic;
 use super::{Arrangement, Desktop, OutputMode, Role, SceneChange, session_lock::LockStatus};
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::output::{
   DisplayScale, OutputGeometry, OutputId, Placement, PositionConflict, place_outputs,
 };
 use console_compositor_layout::workspaces::WorkspaceId;
+use console_core_arithmetic::{
+  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_screen_orientation::Transform;
+use console_core_state_machine::batch::Batch;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system::wayland::protocols::wp::fractional_scale::v1::server::{
   wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
@@ -25,7 +26,9 @@ use console_operating_system::wayland::protocols::xdg::xdg_output::zv1::server::
 };
 use console_operating_system::wayland::server::backend::{ClientId, GlobalId, ObjectId};
 use console_operating_system::wayland::server::protocol::{wl_output, wl_surface};
-use console_operating_system::wayland::server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource};
+use console_operating_system::wayland::server::{
+  Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
+};
 use serde::Serialize;
 #[cfg(any(feature = "kms", test))]
 use std::collections::BTreeMap;
@@ -168,17 +171,26 @@ impl Display {
     installed: Option<Display>,
     lock: LockStatus,
   ) -> Result<Announcement, Never> {
-    let surviving = installed.reject(|current| {
-      self.connector != current.connector
-        || !(lock == LockStatus::Unlocked || self.geometry.logical == current.geometry.logical)
-    });
+    let surviving = installed
+      .reject(|current| self.connector != current.connector)
+      .reject(|current| {
+        matches!(
+          (lock, self.geometry.logical == current.geometry.logical),
+          (LockStatus::Locked, false)
+        )
+      });
     let current = match surviving {
       Some(output) => output,
       None => return Ok(Announcement::Retire),
     };
-    let same_mode =
-      Equality::from(self.panel_size == current.panel_size && self.refresh == current.refresh);
+    let same_mode = Equality::from(
+      (&self.panel_size, &self.refresh) == (&current.panel_size, &current.refresh),
+    );
 
+    Self::announcement_with_same_mode(same_mode)
+  }
+
+  fn announcement_with_same_mode(same_mode: Equality) -> Result<Announcement, Never> {
     Ok(match same_mode {
       Equality::Equal => Announcement::Unchanged,
       Equality::Unequal => Announcement::NewMode,
@@ -224,11 +236,17 @@ impl Display {
       origin: Point {
         x: area.origin.x.clamp(
           bounds.origin.x,
-          end.x.within_limits_subtract(size.width).max(bounds.origin.x),
+          end
+            .x
+            .within_limits_subtract(size.width)
+            .max(bounds.origin.x),
         ),
         y: area.origin.y.clamp(
           bounds.origin.y,
-          end.y.within_limits_subtract(size.height).max(bounds.origin.y),
+          end
+            .y
+            .within_limits_subtract(size.height)
+            .max(bounds.origin.y),
         ),
       },
       size,
@@ -340,8 +358,9 @@ impl Desktop {
       .into_iter()
       .flatten();
 
-    for screen in
-      bindings.reject(|screen| !screen.is_alive() || !client.same_client_as(&screen.id()))
+    for screen in bindings
+      .reject(|screen| !screen.is_alive())
+      .reject(|screen| !client.same_client_as(&screen.id()))
     {
       feedback.sync_output(screen);
     }
@@ -420,6 +439,16 @@ impl Desktop {
 
     let Ok(next) = display_index(&desired);
 
+    let previous = self.replace_outputs_display_index(&desired, &next)?;
+
+    self.replace_outputs_with_desired(desired, &next, &previous)
+  }
+
+  fn replace_outputs_display_index(
+    &mut self,
+    desired: &[Display],
+    next: &HashMap<OutputId, Display>,
+  ) -> io::Result<HashMap<OutputId, Display>> {
     match next.len().cmp(&desired.len()) {
       std::cmp::Ordering::Equal => {}
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
@@ -443,6 +472,15 @@ impl Desktop {
         .map_err(|fault| io::Error::other(format!("could not detach output: {fault:?}")))?;
     }
 
+    Ok(previous)
+  }
+
+  fn replace_outputs_with_desired(
+    &mut self,
+    desired: Vec<Display>,
+    next: &HashMap<OutputId, Display>,
+    previous: &HashMap<OutputId, Display>,
+  ) -> io::Result<Option<Vec<Display>>> {
     for output in desired
       .iter()
       .reject(|output| previous.contains_key(&output.id))
@@ -458,7 +496,7 @@ impl Desktop {
       let Ok(display) = self.display_at(at);
       (at, display)
     });
-    let Ok(()) = self.relocate_floating_origins(&next);
+    let Ok(()) = self.relocate_floating_origins(next);
     let old = core::mem::replace(&mut self.outputs, desired);
     let Ok(()) = self.cancel_touch(crate::seat::Cancel::All);
 
@@ -475,7 +513,7 @@ impl Desktop {
     let Ok(()) = self.clipboard.cancel_drag();
     let Ok(()) = self.change_visibility(None);
     self.arrangement = Arrangement::Pending;
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     Ok(Some(old))
   }
@@ -491,6 +529,15 @@ impl Desktop {
       Some(outputs) => outputs,
       None => return Ok(()),
     };
+    self.reconcile_outputs_with_lock(wayland, lock, previous)
+  }
+
+  fn reconcile_outputs_with_lock(
+    &mut self,
+    wayland: &DisplayHandle,
+    lock: LockStatus,
+    previous: Vec<Display>,
+  ) -> io::Result<()> {
     let Ok(current) = display_index(&self.outputs);
 
     for output in previous {
@@ -701,26 +748,47 @@ impl Desktop {
     let current = output.ok_or(OutputChangeError::UnknownOutput)?;
     let Ok(name) = current.name();
 
+    let active = self.configure_output_active(&change, current, &name)?;
+
+    let mut settings = self.requested_output_settings.clone();
+    let preference = settings.per_output.entry(name).or_default();
+    let Ok(()) = preference.apply_change(current.origin, active, &change);
+    self.configure_output_with_settings(&change, settings)
+  }
+
+  fn configure_output_active(
+    &mut self,
+    change: &OutputChange<'_>,
+    current: Display,
+    name: &str,
+  ) -> Result<AvailableMode, OutputChangeError> {
     match Equality::from(name == change.connector) {
       Equality::Equal => {}
       Equality::Unequal => return Err(OutputChangeError::UnknownOutput),
     }
 
     let Ok(active) = current.active_mode();
-    let supported = active == change.mode
-      || self
+    let supported = match Equality::from(active == change.mode) {
+      Equality::Equal => true,
+      Equality::Unequal => self
         .available_output_modes
         .get(&change.output)
-        .is_some_and(|modes| modes.contains(&change.mode));
+        .is_some_and(|modes| modes.contains(&change.mode)),
+    };
 
     match Equality::from(supported) {
       Equality::Equal => {}
       Equality::Unequal => return Err(OutputChangeError::UnavailableMode),
     }
 
-    let mut settings = self.requested_output_settings.clone();
-    let preference = settings.per_output.entry(name).or_default();
-    let Ok(()) = preference.apply_change(current.origin, active, &change);
+    Ok(active)
+  }
+
+  fn configure_output_with_settings(
+    &mut self,
+    change: &OutputChange<'_>,
+    settings: OutputSettings,
+  ) -> Result<(), OutputChangeError> {
     let Ok(size) = change.mode.size();
 
     let specs = self.outputs.iter().map(|display| {
@@ -753,9 +821,13 @@ impl Desktop {
       let Ok(local) = display.local(at);
 
       match (u32::try_from(local.x), u32::try_from(local.y)) {
-        (Ok(x), Ok(y)) => (x < display.geometry.logical.width
-          && y < display.geometry.logical.height)
-          .then_some(local),
+        (Ok(x), Ok(y)) => [
+          (x, display.geometry.logical.width),
+          (y, display.geometry.logical.height),
+        ]
+        .into_iter()
+        .all(|(lower, upper)| lower < upper)
+        .then_some(local),
         (Err(_left_of_display), _) => None,
         (Ok(_x), Err(_above_display)) => None,
       }
@@ -853,7 +925,7 @@ impl Desktop {
     }
 
     self.arrangement = Arrangement::Pending;
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
     let Ok(outputs) = self.displays();
 
     self.output_events.reconfigured(outputs)
@@ -927,10 +999,10 @@ impl Desktop {
 
   pub fn refresh_output_surfaces(&mut self) -> Result<(), Never> {
     match self.change {
-      SceneChange::Current | SceneChange::Pixels => return Ok(()),
-      SceneChange::Visibility => {
+      Batch::Empty | Batch::Pending(SceneChange::Pixels) => return Ok(()),
+      Batch::Pending(SceneChange::Visibility) => {
         self.focus_refresh = super::FocusRefresh::Pending;
-        self.change = SceneChange::Pixels;
+        self.change = Batch::Pending(SceneChange::Pixels);
       }
     }
 
@@ -961,6 +1033,10 @@ impl Desktop {
       let Ok(()) = self.output_events.update_visibility(display.id, visible);
     }
 
+    self.finish_fractional()
+  }
+
+  fn finish_fractional(&mut self) -> Result<(), Never> {
     match self.output_events.fractional.len() {
       0 => Ok(()),
       1.. => {
@@ -1153,7 +1229,11 @@ impl Announcements {
       self
         .retired
         .iter()
-        .flat_map(|entry| entry.deadline.map(|deadline| deadline.within_limits_subtract(now)))
+        .flat_map(|entry| {
+          entry
+            .deadline
+            .map(|deadline| deadline.within_limits_subtract(now))
+        })
         .min(),
     )
   }
@@ -1183,9 +1263,12 @@ impl Announcements {
     }
 
     match self.logical.get_mut(&id) {
-      Some(resources) => {
-        resources.retain(|logical| logical.output != *output || logical.wire.version() < 3)
-      }
+      Some(resources) => resources.retain(|logical| {
+        !matches!(
+          (logical.output == *output, logical.wire.version()),
+          (true, 3..)
+        )
+      }),
       None => {}
     }
 
@@ -1373,7 +1456,9 @@ fn legacy_scale(scale: DisplayScale) -> Result<i32, Never> {
 
 fn fractional_scale(scale: DisplayScale) -> Result<u32, Never> {
   let Ok(percent) = scale.percent();
-  let value = u32::from(percent).within_limits_multiply(120).within_limits_add(50);
+  let value = u32::from(percent)
+    .within_limits_multiply(120)
+    .within_limits_add(50);
 
   Ok(value.within_limits_divide(100))
 }
@@ -1469,6 +1554,25 @@ impl HandleRequest<ZxdgOutputManagerV1, ()> for Desktop {
       None => return Ok(()),
     };
 
+    let Ok(()) = Self::request_version(&wire, display);
+
+    let logical = LogicalOutput { wire, output };
+    let Ok(()) = logical.publish(display);
+    let Ok(()) = Self::request_done_via(&logical);
+
+    desktop
+      .output_events
+      .logical
+      .entry(binding.id)
+      .or_default()
+      .push(logical);
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_version(wire: &ZxdgOutputV1, display: Display) -> Result<(), Never> {
     match wire.version() {
       2.. => {
         let Ok(name) = display.name();
@@ -1478,21 +1582,16 @@ impl HandleRequest<ZxdgOutputManagerV1, ()> for Desktop {
       ..=1 => {}
     }
 
-    let logical = LogicalOutput { wire, output };
-    let Ok(()) = logical.publish(display);
+    Ok(())
+  }
+
+  fn request_done_via(logical: &LogicalOutput) -> Result<(), Never> {
     let Ok(completion) = logical.done_via();
 
     match completion {
       DoneVia::Output => logical.output.done(),
       DoneVia::LogicalOutput => {}
     }
-
-    desktop
-      .output_events
-      .logical
-      .entry(binding.id)
-      .or_default()
-      .push(logical);
 
     Ok(())
   }
@@ -1553,19 +1652,7 @@ impl HandleRequest<WpFractionalScaleManagerV1, ()> for Desktop {
       }
     };
     let surface_id = surface.id();
-    let Ok(displays) = desktop.displays();
-    let Ok(visible) = preferred_display(&desktop.output_events.visible, displays, &surface_id);
-    let Ok(target) = match visible {
-      Some(available) => Ok(available),
-      None => {
-        let Ok(assigned) = desktop.assigned_surface_output(&surface_id);
-
-        match assigned {
-          Some(available) => Ok(available),
-          None => desktop.selected_display(),
-        }
-      }
-    };
+    let Ok(target) = Self::request_preferred_display(desktop, &surface_id);
     let Ok(preferred) = fractional_scale(target.scale);
 
     match desktop.output_events.fractional.entry(surface_id.clone()) {
@@ -1585,6 +1672,28 @@ impl HandleRequest<WpFractionalScaleManagerV1, ()> for Desktop {
     }
 
     Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_preferred_display(
+    desktop: &mut Self,
+    surface_id: &ObjectId,
+  ) -> Result<Display, Never> {
+    let Ok(displays) = desktop.displays();
+    let Ok(visible) = preferred_display(&desktop.output_events.visible, displays, surface_id);
+
+    match visible {
+      Some(available) => Ok(available),
+      None => {
+        let Ok(assigned) = desktop.assigned_surface_output(surface_id);
+
+        match assigned {
+          Some(available) => Ok(available),
+          None => desktop.selected_display(),
+        }
+      }
+    }
   }
 }
 

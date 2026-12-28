@@ -23,6 +23,7 @@ harness = false
 
 [dependencies]
 console-core-arithmetic.workspace = true
+console-core-failures.workspace = true
 console-operating-system-file-watching.workspace = true
 console-battery-alert-settings.workspace = true
 console-operating-system-battery.workspace = true

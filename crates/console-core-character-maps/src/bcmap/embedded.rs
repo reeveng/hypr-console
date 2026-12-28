@@ -138,10 +138,25 @@ fn load() -> Result<Bundle, ParseError> {
   let decompressed = decompressed_bundle()?;
   let Ok(mut head) = Reader::new(&decompressed);
   let (tables, tables_length) = read_tables(&mut head)?;
+  let files = load_files(&decompressed, &mut head, tables_length)?;
+
+  Ok(Bundle {
+    data: decompressed,
+    tables,
+    files,
+  })
+}
+
+#[cfg(feature = "embed-cmaps")]
+fn load_files(
+  decompressed: &[u8],
+  head: &mut Reader<'_>,
+  tables_length: u32,
+) -> Result<Vec<(u32, u32)>, ParseError> {
   let mut offset = tables_length.checked_add(4).ok_or(ParseError::BadBundle)?;
   let mut files = Vec::new();
 
-  for _file in &decompressed {
+  for _file in decompressed {
     let Ok(remaining) = head.remaining();
 
     match remaining {
@@ -149,26 +164,27 @@ fn load() -> Result<Bundle, ParseError> {
       Remaining::Present => {}
     }
 
-    head.take(6)?;
-
-    let length = head.u32()?;
-    let body = length
-      .checked_sub(FILE_HEADER)
-      .ok_or(ParseError::BadBundle)?;
-
-    head.take(body)?;
-
-    let end = offset.checked_add(length).ok_or(ParseError::BadBundle)?;
+    let end = load_file(head, offset)?;
 
     files.push((offset, end));
     offset = end;
   }
 
-  Ok(Bundle {
-    data: decompressed,
-    tables,
-    files,
-  })
+  Ok(files)
+}
+
+#[cfg(feature = "embed-cmaps")]
+fn load_file(head: &mut Reader<'_>, offset: u32) -> Result<u32, ParseError> {
+  head.take(6)?;
+
+  let length = head.u32()?;
+  let body = length
+    .checked_sub(FILE_HEADER)
+    .ok_or(ParseError::BadBundle)?;
+
+  head.take(body)?;
+
+  offset.checked_add(length).ok_or(ParseError::BadBundle)
 }
 
 #[cfg(feature = "embed-cmaps")]
@@ -224,9 +240,9 @@ pub fn load_embedded(name: CMapName<'_>) -> Result<Option<&'static [u8]>, Never>
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::{CMap, CidFamily};
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_number_conversion::index;
 
   #[test]

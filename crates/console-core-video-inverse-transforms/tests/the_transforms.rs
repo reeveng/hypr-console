@@ -77,7 +77,11 @@ fn an_invalid_lane_leaves_the_buffer_unmodified() {
     inverse_walsh_hadamard4(input)
   };
   assert_eq!(
-    transform_strided(&mut samples, NonZeroUsize::MIN.within_limits_add(1), transform),
+    transform_strided(
+      &mut samples,
+      NonZeroUsize::MIN.within_limits_add(1),
+      transform
+    ),
     Err(StrideError::BufferTooShort),
   );
   assert_eq!(

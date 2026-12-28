@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use console_core_effect::async_effect::TestClock;
 use console_core_effect::{Cause, Effect, Exit, Runtime};
 use console_kernel::compute::{BLOCK_BYTES, checksum_sum};
-use console_operating_system_kernel_compute::{Checksummed, Output, checksums_effect};
 use console_operating_system::program_runtime::compute::Backend;
 use console_operating_system::program_runtime::compute::effect::{Compute, ComputeError};
+use console_operating_system_kernel_compute::{Checksummed, Output, checksums_effect};
 
 const LIMIT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(1);
@@ -78,15 +78,25 @@ fn interrupted_checksums_discard_a_late_reply_and_remove_queued_work() -> io::Re
     began.recv_timeout(LIMIT),
     Ok((u64::from(first_input), Backend::Vulkan))
   );
-  clock.wait_for_sleepers(1, LIMIT)?;
-  clock.adjust(TICK);
-  assert_eq!(observed.recv_timeout(LIMIT), Ok(()));
-  resume.try_send(()).map_err(io::Error::other)?;
+  check_wait_for_sleepers(&resume, &observed, &clock)?;
   assert!(matches!(running.wait(), Exit::Success(Checksummed::Sum(sum)) if sum == expected));
   assert_eq!(
     began.try_iter().collect::<Vec<_>>(),
     [(u64::from(final_input), Backend::Vulkan)]
   );
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_wait_for_sleepers(
+  resume: &std::sync::mpsc::SyncSender<()>,
+  observed: &std::sync::mpsc::Receiver<()>,
+  clock: &TestClock,
+) -> io::Result<()> {
+  clock.wait_for_sleepers(1, LIMIT)?;
+  clock.adjust(TICK);
+  assert_eq!(observed.recv_timeout(LIMIT), Ok(()));
+  resume.try_send(()).map_err(io::Error::other)?;
   Ok(())
 }
 

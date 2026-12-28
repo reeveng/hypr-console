@@ -50,42 +50,21 @@ impl From<MissingReference> for Error {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Invalid {
-  FrameMarker,
-  ReservedProfileBit,
-  SyncCode,
-  SubsampledInProfile { profile: u8 },
-  ReservedColorBit,
-  RgbInProfile { profile: u8 },
-  EmptyCompressedHeader,
-  TooLarge { width: u32, height: u32 },
-  CompressedHeaderBeyondData,
-  ReferenceFormat,
-  TileBeyondData { size: u64 },
-  TileDataExhausted,
-}
-
-impl fmt::Display for Invalid {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::FrameMarker => write!(to, "invalid frame marker"),
-      Self::ReservedProfileBit => write!(to, "reserved bit set after profile"),
-      Self::SyncCode => write!(to, "invalid frame sync code"),
-      Self::SubsampledInProfile { profile } => {
-        write!(to, "4:2:0 subsampling in profile {profile}")
-      }
-      Self::ReservedColorBit => write!(to, "reserved bit set in color config"),
-      Self::RgbInProfile { profile } => write!(to, "RGB color space in profile {profile}"),
-      Self::EmptyCompressedHeader => write!(to, "empty compressed header"),
-      Self::TooLarge { width, height } => write!(to, "frame size {width}x{height} too large"),
-      Self::CompressedHeaderBeyondData => write!(to, "compressed header exceeds frame data"),
-      Self::ReferenceFormat => {
-        write!(to, "reference frame format differs from the current frame")
-      }
-      Self::TileBeyondData { size } => write!(to, "tile size {size} beyond frame data"),
-      Self::TileDataExhausted => write!(to, "tile data exhausted"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Invalid {
+    FrameMarker => "invalid frame marker",
+    ReservedProfileBit => "reserved bit set after profile",
+    SyncCode => "invalid frame sync code",
+    SubsampledInProfile { profile: u8 } => "4:2:0 subsampling in profile {profile}",
+    ReservedColorBit => "reserved bit set in color config",
+    RgbInProfile { profile: u8 } => "RGB color space in profile {profile}",
+    EmptyCompressedHeader => "empty compressed header",
+    TooLarge { width: u32, height: u32 } => "frame size {width}x{height} too large",
+    CompressedHeaderBeyondData => "compressed header exceeds frame data",
+    ReferenceFormat => "reference frame format differs from the current frame",
+    TileBeyondData { size: u64 } => "tile size {size} beyond frame data",
+    TileDataExhausted => "tile data exhausted",
   }
 }
 

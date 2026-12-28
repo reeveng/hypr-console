@@ -17,9 +17,9 @@
 //! the whole picture. Rows a caller takes as they come are coloured into a
 //! single row, handed on before the next is coloured.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -98,13 +98,14 @@ pub(crate) fn coloured(
   let chroma_wide = u64::from(chroma_width);
   let chroma_height = size.height.div_ceil(2);
 
-  let blue_row = crate::filled(chroma_wide, [0; 2])?;
-  let red_row = crate::filled(chroma_wide, [0; 2])?;
-  let mut mixing = Mixing { blue_row, red_row };
+  let mut mixing = coloured_mixing(chroma_wide)?;
 
   let luma_rows = luma.pixels.chunks_exact(luma_stride.max(1));
   let alpha_rows = alpha.chunks_exact(wide.max(1));
-  let no_alpha = core::iter::repeat_n(None, luma_rows.len().within_limits_subtract(alpha_rows.len()));
+  let no_alpha = core::iter::repeat_n(
+    None,
+    luma_rows.len().within_limits_subtract(alpha_rows.len()),
+  );
   let alphas = alpha_rows.map(Some).chain(no_alpha);
   let sources = (first..).zip(luma_rows.zip(alphas).map(|(luma_2, alpha_2)| Row {
     luma: luma_2,
@@ -143,6 +144,12 @@ pub(crate) fn coloured(
   }
 
   Ok(())
+}
+
+fn coloured_mixing(chroma_wide: u64) -> Result<Mixing, WebpError> {
+  let blue_row = crate::filled(chroma_wide, [0; 2])?;
+  let red_row = crate::filled(chroma_wide, [0; 2])?;
+  Ok(Mixing { blue_row, red_row })
 }
 
 fn row_coloured(

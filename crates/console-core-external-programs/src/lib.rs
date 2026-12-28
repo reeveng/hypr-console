@@ -98,7 +98,7 @@ impl Programs for LocalPrograms {
   }
 
   fn metadata(&mut self, at: &Path) -> std::io::Result<std::fs::Metadata> {
-    console_operating_system_files::path_metadata(at)
+    console_operating_system_files_local::path_metadata(at)
   }
 
   fn absolute(&mut self, at: &Path) -> std::io::Result<std::path::PathBuf> {
@@ -111,7 +111,7 @@ impl Programs for LocalPrograms {
 }
 
 #[cfg(feature = "std")]
-pub use console_core_processes::replace_process;
+pub use console_core_processes::{PrivateLine, replace_process};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Origin {

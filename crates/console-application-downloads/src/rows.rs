@@ -59,7 +59,7 @@ pub fn rows(
 
   let can_search = match asking {
     Some(out) => word != out,
-    None => word != looked.asked || !looked.fault.is_empty(),
+    None => (word, looked.fault.is_empty()) != (looked.asked.as_str(), true),
   };
 
   match (can_search, word.as_bytes()) {
@@ -172,8 +172,8 @@ pub fn as_well(other: Kind) -> Result<Option<&'static str>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_panel_user_interface::page::{Action, Heading};
 
   type Failure = Box<dyn std::error::Error>;

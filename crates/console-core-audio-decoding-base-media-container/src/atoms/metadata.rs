@@ -87,10 +87,7 @@ fn parse_tag_value(
 ) -> std::result::Result<Option<Value>, Never> {
   Ok(match (data_type, data) {
     (DataType::NoType, _) => {
-      let text = match data.split(|byte| *byte == 0).next() {
-        Some(text) => text,
-        None => data,
-      };
+      let Ok(text) = parse_no_type(data);
 
       let Ok(decoded) = metadata_utf8(text);
       Some(Value::from(decoded))
@@ -135,6 +132,13 @@ fn parse_tag_value(
   })
 }
 
+fn parse_no_type(data: &[u8]) -> core::result::Result<&[u8], Never> {
+  Ok(match data.split(|byte| *byte == 0).next() {
+    Some(text) => text,
+    None => data,
+  })
+}
+
 struct MetaTagDataAtom {
   data: Box<[u8]>,
   data_type: DataType,
@@ -142,6 +146,21 @@ struct MetaTagDataAtom {
 
 impl Atom for MetaTagDataAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
+    let full_box = Self::read_for_full_box(reader)?;
+    let parsed_data_len = header.payload_after_full_box()?;
+    let data_len = parsed_data_len.checked_sub(4).ok_or(OVERFLOW)?;
+    let data = reader.read_boxed_slice_exact(data_len)?;
+    Ok(MetaTagDataAtom {
+      data,
+      data_type: DataType::from(full_box.flags),
+    })
+  }
+}
+
+impl MetaTagDataAtom {
+  fn read_for_full_box<B: ReadBytes>(
+    reader: &mut B,
+  ) -> Result<console_core_base_media_boxes::FullBoxHeader> {
     let full_box = AtomHeader::read_full_box(reader)?;
 
     match full_box.version {
@@ -150,13 +169,7 @@ impl Atom for MetaTagDataAtom {
     }
 
     reader.ignore_bytes(4)?;
-    let parsed_data_len = header.payload_after_full_box()?;
-    let data_len = parsed_data_len.checked_sub(4).ok_or(OVERFLOW)?;
-    let data = reader.read_boxed_slice_exact(data_len)?;
-    Ok(MetaTagDataAtom {
-      data,
-      data_type: DataType::from(full_box.flags),
-    })
+    Ok(full_box)
   }
 }
 
@@ -192,14 +205,21 @@ impl MetaTagAtom {
           Some(found_mean) => found_mean.value.as_str(),
           None => "",
         };
-        let name = match name_atom {
-          Some(found_name) => found_name.value.as_str(),
-          None => "",
-        };
-
-        Ok(format!("{mean}:{name}"))
+        Self::full_name_for_name_atom(name_atom, mean)
       }
     }
+  }
+
+  fn full_name_for_name_atom(
+    name_atom: &Option<MetaTagNamespaceAtom>,
+    mean: &str,
+  ) -> std::result::Result<String, Never> {
+    let name = match name_atom {
+      Some(found_name) => found_name.value.as_str(),
+      None => "",
+    };
+
+    Ok(format!("{mean}:{name}"))
   }
 }
 
@@ -429,20 +449,7 @@ fn add_tag<B: ReadBytes>(
   match handling {
     Handling::Skip => return Ok(()),
     Handling::Text(key) => {
-      let tag = iter.read_atom::<MetaTagAtom>()?;
-
-      for value in &tag.values {
-        let Ok(parsed) = parse_tag_value(value.data_type, &value.data);
-
-        match parsed {
-          Some(value_2) => {
-            let Ok(value_4) = Tag::new(Some(key), "", value_2);
-
-            let Ok(_configured_add_tag) = builder.add_tag(value_4);
-          }
-          None => {}
-        }
-      }
+      add_text(iter, builder, key)?;
     }
     Handling::UnsignedNumber(key) => {
       let tag = iter.read_atom::<MetaTagAtom>()?;
@@ -455,16 +462,7 @@ fn add_tag<B: ReadBytes>(
       let Ok(()) = add_variable(&tag, builder, key, DataType::SignedIntVariable);
     }
     Handling::Flag(key) => {
-      let tag = iter.read_atom::<MetaTagAtom>()?;
-
-      match tag.values.first().map(|value| &*value.data) {
-        Some([1, ..]) => {
-          let Ok(value_5) = Tag::new(Some(key), "", Value::Flag);
-
-          let Ok(_configured_add_tag) = builder.add_tag(value_5);
-        }
-        Some(_) | None => {}
-      }
+      add_flag(iter, builder, key)?;
     }
     Handling::OfTotal { number, total } => {
       let tag = iter.read_atom::<MetaTagAtom>()?;
@@ -480,36 +478,96 @@ fn add_tag<B: ReadBytes>(
       add_genre(&tag, builder)?;
     }
     Handling::MediaType => {
-      let tag = iter.read_atom::<MetaTagAtom>()?;
-
-      match tag.values.first().and_then(|value| value.data.first()) {
-        Some(code) => {
-          let Ok(name) = media_type_name(*code);
-
-          let Ok(value_6) = Tag::new(Some(StandardTagKey::MediaFormat), "", Value::from(name));
-
-          let Ok(_configured_add_tag) = builder.add_tag(value_6);
-        }
-        None => {}
-      }
+      add_media_type(iter, builder)?;
     }
     Handling::FreeForm => {
-      let tag = iter.read_atom::<MetaTagAtom>()?;
-      let Ok(full_name) = tag.full_name();
-      let Ok(std_key) = itunes::std_key_from_tag(&full_name);
+      add_free_form(iter, builder)?;
+    }
+  }
 
-      for value in &tag.values {
-        let Ok(parsed) = parse_tag_value(value.data_type, &value.data);
+  Ok(())
+}
 
-        match parsed {
-          Some(value_3) => {
-            let Ok(value_7) = Tag::new(std_key, &full_name, value_3);
+fn add_text<B: ReadBytes>(
+  iter: &mut AtomIterator<B>,
+  builder: &mut MetadataBuilder,
+  key: StandardTagKey,
+) -> Result<()> {
+  let tag = iter.read_atom::<MetaTagAtom>()?;
 
-            let Ok(_configured_add_tag) = builder.add_tag(value_7);
-          }
-          None => {}
-        }
+  for value in &tag.values {
+    let Ok(parsed) = parse_tag_value(value.data_type, &value.data);
+
+    match parsed {
+      Some(value_2) => {
+        let Ok(value_4) = Tag::new(Some(key), "", value_2);
+
+        let Ok(_configured_add_tag) = builder.add_tag(value_4);
       }
+      None => {}
+    }
+  }
+
+  Ok(())
+}
+
+fn add_flag<B: ReadBytes>(
+  iter: &mut AtomIterator<B>,
+  builder: &mut MetadataBuilder,
+  key: StandardTagKey,
+) -> Result<()> {
+  let tag = iter.read_atom::<MetaTagAtom>()?;
+
+  match tag.values.first().map(|value| &*value.data) {
+    Some([1, ..]) => {
+      let Ok(value_5) = Tag::new(Some(key), "", Value::Flag);
+
+      let Ok(_configured_add_tag) = builder.add_tag(value_5);
+    }
+    Some(_) | None => {}
+  }
+
+  Ok(())
+}
+
+fn add_media_type<B: ReadBytes>(
+  iter: &mut AtomIterator<B>,
+  builder: &mut MetadataBuilder,
+) -> Result<()> {
+  let tag = iter.read_atom::<MetaTagAtom>()?;
+
+  match tag.values.first().and_then(|value| value.data.first()) {
+    Some(code) => {
+      let Ok(name) = media_type_name(*code);
+
+      let Ok(value_6) = Tag::new(Some(StandardTagKey::MediaFormat), "", Value::from(name));
+
+      let Ok(_configured_add_tag) = builder.add_tag(value_6);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn add_free_form<B: ReadBytes>(
+  iter: &mut AtomIterator<B>,
+  builder: &mut MetadataBuilder,
+) -> Result<()> {
+  let tag = iter.read_atom::<MetaTagAtom>()?;
+  let Ok(full_name) = tag.full_name();
+  let Ok(std_key) = itunes::std_key_from_tag(&full_name);
+
+  for value in &tag.values {
+    let Ok(parsed) = parse_tag_value(value.data_type, &value.data);
+
+    match parsed {
+      Some(value_3) => {
+        let Ok(value_7) = Tag::new(std_key, &full_name, value_3);
+
+        let Ok(_configured_add_tag) = builder.add_tag(value_7);
+      }
+      None => {}
     }
   }
 

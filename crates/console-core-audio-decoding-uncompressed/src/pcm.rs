@@ -175,13 +175,7 @@ impl<S: Sample> Lane<S> {
     let Ok(spec) = self.buffer.spec();
     let Ok(channels) = spec.channels.count();
     let frame_bytes = u64::from(channels).within_limits_multiply(u64::from(width.0));
-    let available = reader.bytes_available();
-    let whole = available
-      .checked_div(frame_bytes)
-      .ok_or(Error::DecodeError("pcm: frame width is zero"))?;
-    let remainder = available
-      .checked_rem(frame_bytes)
-      .ok_or(Error::DecodeError("pcm: frame width is zero"))?;
+    let (whole, remainder) = Self::fill_from_whole(reader, frame_bytes)?;
     let Ok(frames) = fitted::<_, u32>(whole.within_limits_add(u64::from(remainder != 0)));
     let Ok(()) = self.buffer.clear();
 
@@ -201,6 +195,17 @@ impl<S: Sample> Lane<S> {
 
       Ok(())
     })
+  }
+
+  fn fill_from_whole(reader: &mut BufReader<'_>, frame_bytes: u64) -> Result<(u64, u64)> {
+    let available = reader.bytes_available();
+    let whole = available
+      .checked_div(frame_bytes)
+      .ok_or(Error::DecodeError("pcm: frame width is zero"))?;
+    let remainder = available
+      .checked_rem(frame_bytes)
+      .ok_or(Error::DecodeError("pcm: frame width is zero"))?;
+    Ok((whole, remainder))
   }
 }
 

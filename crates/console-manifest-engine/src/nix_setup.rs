@@ -115,26 +115,27 @@ enum Protection {
   Other,
 }
 
-impl From<bool> for Protection {
-  fn from(protected: bool) -> Self {
-    match protected {
-      true => Self::Root,
-      false => Self::Other,
-    }
-  }
-}
-
 fn protection(metadata: &Metadata, kind: StatePath) -> Result<Protection, Never> {
   let mode = metadata.mode();
-  let valid = match kind {
-    StatePath::Directory => metadata.is_dir() && mode & 0o022 == 0,
-    StatePath::DatabaseFile => metadata.is_file() && mode & 0o022 == 0,
-    StatePath::Store => {
-      metadata.is_dir() && mode & 0o002 == 0 && (mode & 0o020 == 0 || mode & 0o1000 != 0)
-    }
-  };
+  let writable = mode & 0o022;
+  let sticky = mode & 0o1000;
+  let file_type = metadata.file_type();
 
-  Ok(Protection::from(metadata.uid() == 0 && valid))
+  Ok(
+    match (
+      metadata.uid(),
+      kind,
+      file_type.is_dir(),
+      file_type.is_file(),
+      writable,
+      sticky,
+    ) {
+      (0, StatePath::Directory | StatePath::Store, true, _, 0, _)
+      | (0, StatePath::DatabaseFile, _, true, 0, _)
+      | (0, StatePath::Store, true, _, 0o020, 0o1000) => Protection::Root,
+      _ => Protection::Other,
+    },
+  )
 }
 
 fn configure_features(at: &Path, files: &mut (impl Reader + Writer)) -> Result<(), Unapplied> {

@@ -7,12 +7,12 @@ use console_core_places::{LocalPlaces, Locations};
 use console_core_time::MonotonicClock;
 use console_lock_screen::{LocalPreferences, Preferences};
 use console_login_greeter::bar::{GreeterBar, LocalBar};
+use console_operating_system::wayland::{Connections, LocalWayland};
 use console_operating_system_palette::LocalPalette;
 use console_palette::Sources;
 use console_readiness::{LocalServiceManager, ServiceManager};
 use console_status_bar::clock::{ClockServices, LocalClock};
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system::wayland::{Connections, LocalWayland};
 
 use super::preparation::{Credentials, LocalCredentials};
 

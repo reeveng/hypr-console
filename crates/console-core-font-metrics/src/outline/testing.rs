@@ -38,11 +38,19 @@ impl OutlinePen for Path {
     self.last_end = Some([x1, y1]);
   }
 
-  fn curve_to(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32) {
+  console_core_font_reading::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    Point { x: x0, y: y0 }: Point<f32>,
+    Point { x: x1, y: y1 }: Point<f32>,
+    Point { x: x2, y: y2 }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self
       .elements
       .push(PathElement::Curve([x0, y0, x1, y1, x2, y2]));
     self.last_end = Some([x2, y2]);
+    Ok(())
   }
 
   fn close(&mut self) {
@@ -137,20 +145,7 @@ pub fn parse_glyph_outlines(source: &str) -> Result<Vec<GlyphOutline>, ReadError
     match command {
       "-" => outlines.push(core::mem::take(&mut current)),
       "glyph" => {
-        let id = values
-          .next()
-          .ok_or(ReadError::MalformedData("missing glyph identifier"))?;
-        let size = values
-          .next()
-          .ok_or(ReadError::MalformedData("missing glyph size"))?;
-        let identifier = number::<u32>(id)?;
-        let Ok(glyph_id) = GlyphId::new(identifier);
-        let size_2 = number(size)?;
-        current = GlyphOutline {
-          glyph_id,
-          size: crate::instance::PixelsPerEm(size_2),
-          ..GlyphOutline::default()
-        };
+        parse_line(&mut current, &mut values)?;
       }
       "coords" => {
         for value in values {
@@ -166,13 +161,7 @@ pub fn parse_glyph_outlines(source: &str) -> Result<Vec<GlyphOutline>, ReadError
         }
       }
       "points" => {
-        let shift = match current.size.0.classify() {
-          core::num::FpCategory::Zero => 6,
-          core::num::FpCategory::Normal | core::num::FpCategory::Subnormal => 0,
-          core::num::FpCategory::Nan | core::num::FpCategory::Infinite => {
-            return Err(ReadError::MalformedData("non-finite glyph size"));
-          }
-        };
+        let shift = parse_shift(&current)?;
 
         for value in values {
           let [x, y] = point::<i32>(value)?;
@@ -198,6 +187,37 @@ pub fn parse_glyph_outlines(source: &str) -> Result<Vec<GlyphOutline>, ReadError
   }
 
   Ok(outlines)
+}
+
+fn parse_line(
+  current: &mut GlyphOutline,
+  values: &mut std::str::SplitWhitespace<'_>,
+) -> Result<(), ReadError> {
+  let id = values
+    .next()
+    .ok_or(ReadError::MalformedData("missing glyph identifier"))?;
+  let size = values
+    .next()
+    .ok_or(ReadError::MalformedData("missing glyph size"))?;
+  let identifier = number::<u32>(id)?;
+  let Ok(glyph_id) = GlyphId::new(identifier);
+  let size_2 = number(size)?;
+  *current = GlyphOutline {
+    glyph_id,
+    size: crate::instance::PixelsPerEm(size_2),
+    ..GlyphOutline::default()
+  };
+  Ok(())
+}
+
+fn parse_shift(current: &GlyphOutline) -> Result<u32, ReadError> {
+  Ok(match current.size.0.classify() {
+    core::num::FpCategory::Zero => 6,
+    core::num::FpCategory::Normal | core::num::FpCategory::Subnormal => 0,
+    core::num::FpCategory::Nan | core::num::FpCategory::Infinite => {
+      return Err(ReadError::MalformedData("non-finite glyph size"));
+    }
+  })
 }
 
 #[test]

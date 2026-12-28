@@ -16,6 +16,10 @@
 
 extern crate alloc;
 
+pub mod identifiers {
+  pub use console_core_universally_unique_identifiers::*;
+}
+
 pub mod amd_vi_tables;
 pub mod compute;
 pub mod document_store;
@@ -144,8 +148,8 @@ pub fn run_with_frame(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn every_step_holds_and_says_so_in_order() -> Result<(), Never> {
@@ -170,13 +174,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the test compares a fixed run using the slice API and the expected array length"
-    )
-  )]
   fn the_walkthrough_displays_the_decoded_text() -> Result<(), Never> {
     let frames = core::cell::Cell::new(0_u32);
     let Ok(exit) = run_with_frame(
@@ -195,7 +192,7 @@ mod tests {
         let ink = [0, 0, 0, 255];
         assert_eq!(pixels.first(), Some(&paper));
 
-        let start = 10_256_usize;
+        let Ok(start) = console_core_number_conversion::index(10_256_u16);
         let scanline = [
           paper, paper, paper, paper, ink, ink, ink, ink, ink, ink, ink, ink,
         ];

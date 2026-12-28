@@ -91,23 +91,7 @@ fn main() -> ExitCode {
 fn find(kind: Kind, asked: &str, report: Option<&Path>) -> std::io::Result<()> {
   let Ok(cache) = store::cache();
 
-  match (&cache, &report) {
-    (None, None) => {
-      return Err(std::io::Error::other(
-        "no HOME, so there is nowhere to write what was found",
-      ));
-    }
-    (Some(_), _) | (None, Some(_)) => {}
-  }
-
-  let Ok(looked) = look(kind, asked);
-
-  match &cache {
-    Some(cache_2) => {
-      let Ok(()) = fill_covers(cache_2, report, &looked.found);
-    }
-    None => {}
-  }
+  let looked = find_looked(kind, asked, report, &cache)?;
 
   match (report, cache) {
     (Some(_), _) => {
@@ -119,6 +103,33 @@ fn find(kind: Kind, asked: &str, report: Option<&Path>) -> std::io::Result<()> {
     (None, Some(cache_3)) => store::keep(&cache_3, kind, &looked),
     (None, None) => Err(std::io::Error::other("no search cache")),
   }
+}
+
+fn find_looked(
+  kind: Kind,
+  asked: &str,
+  report: Option<&Path>,
+  cache: &Option<PathBuf>,
+) -> std::io::Result<Looked> {
+  match (cache, &report) {
+    (None, None) => {
+      return Err(std::io::Error::other(
+        "no HOME, so there is nowhere to write what was found",
+      ));
+    }
+    (Some(_), _) | (None, Some(_)) => {}
+  }
+
+  let Ok(looked) = look(kind, asked);
+
+  match cache {
+    Some(cache_2) => {
+      let Ok(()) = fill_covers(cache_2, report, &looked.found);
+    }
+    None => {}
+  }
+
+  Ok(looked)
 }
 
 fn look(kind: Kind, asked: &str) -> Result<Looked, Never> {
@@ -232,10 +243,7 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
       },
     },
     Some(_) | None => {
-      let Ok(fault) = match std::str::from_utf8(&done.stderr) {
-        Ok(text) => looking::complaint(text),
-        Err(fault) => Ok(format!("Search error output is not UTF-8: {fault}")),
-      };
+      let Ok(fault) = ran_fault(&done);
 
       Looked {
         asked: asked_2,
@@ -244,6 +252,13 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
       }
     }
   })
+}
+
+fn ran_fault(done: &std::process::Output) -> Result<String, Never> {
+  match std::str::from_utf8(&done.stderr) {
+    Ok(text) => looking::complaint(text),
+    Err(fault) => Ok(format!("Search error output is not UTF-8: {fault}")),
+  }
 }
 
 fn fill_covers(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(), Never> {
@@ -260,6 +275,10 @@ fn fill_covers(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(
     }
   }
 
+  fill_covers_report(cache, report, found)
+}
+
+fn fill_covers_report(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(), Never> {
   match report {
     Some(scratch) => stage_covers(cache, scratch, found),
     None => match store::Scratch::make("download-pictures") {
@@ -321,14 +340,18 @@ fn picture(cache: &Path, scratch: &Path, found: &Found) -> Result<(), Never> {
   let part = scratch.join(child);
   let Ok(fetched) = covers::LocalCovers::run(covers::fetched(&found.picture, &part));
 
+  picture_with_fetched(&at, &part, fetched)
+}
+
+fn picture_with_fetched(at: &PathBuf, part: &PathBuf, fetched: Fetched) -> Result<(), Never> {
   match fetched {
     Fetched::Arrived => {
-      let Ok(()) = drawn_out(&part, &at);
+      let Ok(()) = drawn_out(part, at);
     }
     Fetched::Failed => {}
   }
 
-  match store::remove_if_present(&part) {
+  match store::remove_if_present(part) {
     Ok(()) => {}
     Err(fault) => eprintln!("downloads-find: clearing {}: {fault}", part.display()),
   }

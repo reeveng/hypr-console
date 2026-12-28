@@ -1,7 +1,7 @@
 //! The [cmap](https://docs.microsoft.com/en-us/typography/opentype/spec/cmap) table
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 include!("../../../../generated/console-core-font-reading/generated_cmap.rs");
 
 #[cfg(feature = "std")]
@@ -179,7 +179,7 @@ impl<'a> Cmap<'a> {
       reason = "the published `Cmap::closure_glyphs` method is called through its existing unit-returning signature"
     )
   )]
-  pub fn closure_glyphs(&self, unicodes: &IntSet<u32>, glyph_set: &mut IntSet<GlyphId>) {
+  pub fn closure_glyphs(&self, code_points: &IntSet<u32>, glyph_set: &mut IntSet<GlyphId>) {
     let Ok(encoding_records) = self.encoding_records();
 
     for record in encoding_records {
@@ -188,7 +188,7 @@ impl<'a> Cmap<'a> {
       match record.subtable(value_3) {
         Ok(subtable) => match subtable {
           CmapSubtable::Format14(format14) => {
-            format14.closure_glyphs(unicodes, glyph_set);
+            format14.closure_glyphs(code_points, glyph_set);
             return;
           }
           CmapSubtable::Format0(_)
@@ -584,23 +584,22 @@ impl<'a> Cmap4<'a> {
     let Ok(value_38) = console_core_number_conversion::index(offset);
 
     let Ok(own_glyph_id_array) = self.glyph_id_array();
-    let glyph_id_array = match own_glyph_id_array.get(value_38) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(gid) = glyph_id_array.get();
+    Ok(own_glyph_id_array.get(value_38).and_then(|glyph_id_array| {
+      let Ok(gid) = glyph_id_array.get();
 
-    Ok((gid != 0).then_some(GlyphId::from({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u16>(::core::primitive::i32::wrapping_add(
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(gid);
-            migrated_value
-          },
-          delta,
-        ));
-      migrated_value
-    })))
+      (gid != 0).then_some(GlyphId::from({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
+          ::core::primitive::i32::wrapping_add(
+            {
+              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(gid);
+              migrated_value
+            },
+            delta,
+          ),
+        );
+        migrated_value
+      }))
+    }))
   }
 
   #[must_use]
@@ -1087,58 +1086,56 @@ fn cmap1213_iter_group<T: AnyMapGroup>(
 ) -> core::result::Result<Option<Cmap1213IterGroup>, console_core_never::Never> {
   let Ok(value_45) = console_core_number_conversion::index(index);
 
-  let group = match groups.get(value_45) {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let start_code = group.start_char_code();
+  Ok(groups.get(value_45).map(|group| {
+    let start_code = group.start_char_code();
 
-  let end_code = ::core::primitive::u64::wrapping_add(
-    {
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u64>(group.end_char_code());
-      migrated_value
-    },
-    1,
-  );
-  let start_glyph_id = group.ref_glyph_id();
-  let end_code_2 = match limits {
-    Some(limits_2) => match T::MAPPING {
-      GroupPattern::Constant => end_code.min({
+    let end_code = ::core::primitive::u64::wrapping_add(
+      {
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(limits_2.max_char);
+          console_core_number_conversion::wrapped::<_, u64>(group.end_char_code());
         migrated_value
-      }),
-      GroupPattern::Sequential => ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(limits_2.glyph_count);
-        migrated_value
-      })
-      .within_limits_subtract({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(start_glyph_id);
-        migrated_value
-      })
-      .within_limits_add({
+      },
+      1,
+    );
+    let start_glyph_id = group.ref_glyph_id();
+    let end_code_2 = match limits {
+      Some(limits_2) => match T::MAPPING {
+        GroupPattern::Constant => end_code.min({
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(limits_2.max_char);
+          migrated_value
+        }),
+        GroupPattern::Sequential => ({
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(limits_2.glyph_count);
+          migrated_value
+        })
+        .within_limits_subtract({
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(start_glyph_id);
+          migrated_value
+        })
+        .within_limits_add({
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(start_code);
+          migrated_value
+        })
+        .min(end_code.min({
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(limits_2.max_char);
+          migrated_value
+        })),
+      },
+      None => end_code,
+    };
+
+    Cmap1213IterGroup {
+      range: ({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(start_code);
         migrated_value
-      })
-      .min(end_code.min({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(limits_2.max_char);
-        migrated_value
-      })),
-    },
-    None => end_code,
-  };
-
-  Ok(Some(Cmap1213IterGroup {
-    range: ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(start_code);
-      migrated_value
-    })..end_code_2,
-    start_code,
-    ref_glyph_id: start_glyph_id,
+      })..end_code_2,
+      start_code,
+      ref_glyph_id: start_glyph_id,
+    }
   }))
 }
 
@@ -1211,15 +1208,7 @@ where
             explicit_value
           })?;
 
-          match ::core::cmp::Ord::cmp(
-            &::core::convert::identity(next_group.range.start),
-            &::core::convert::identity(group.range.end),
-          ) {
-            ::core::cmp::Ordering::Less => {
-              next_group.range = group.range.end..next_group.range.end;
-            }
-            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-          }
+          let Ok(()) = Self::next_for_group(group, &mut next_group);
 
           self.cur_group = Some(next_group);
         }
@@ -1227,6 +1216,28 @@ where
     }
 
     None
+  }
+}
+
+impl<T> Cmap1213Iter<'_, T>
+where
+  T: AnyMapGroup,
+{
+  fn next_for_group(
+    group: &mut Cmap1213IterGroup,
+    next_group: &mut Cmap1213IterGroup,
+  ) -> core::result::Result<(), Never> {
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(next_group.range.start),
+      &::core::convert::identity(group.range.end),
+    ) {
+      ::core::cmp::Ordering::Less => {
+        next_group.range = group.range.end..next_group.range.end;
+      }
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -1416,28 +1427,20 @@ impl<'a> Cmap14<'a> {
     let selector_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(selector);
     let Ok(selector_records) = self.var_selector();
 
-    let selector_record = match selector_records.binary_search_by(|rec| {
-      let Ok(var_selector) = rec.var_selector();
-      let rec_selector: u32 = <::core::primitive::u32 as ::core::convert::From<
-        ::console_core_font_types::Uint24,
-      >>::from(var_selector);
-      rec_selector.cmp(&selector_2)
-    }) {
-      ::core::result::Result::Ok(value____) => ::core::option::Option::Some(value____),
-      ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
-    }
-    .and_then(|idx| selector_records.get(idx))?;
+    let selector_record = selector_records
+      .binary_search_by(|rec| {
+        let Ok(var_selector) = rec.var_selector();
+        let rec_selector: u32 = <::core::primitive::u32 as ::core::convert::From<
+          ::console_core_font_types::Uint24,
+        >>::from(var_selector);
+        rec_selector.cmp(&selector_2)
+      })
+      .map_or_else(|_insertion_position| None, Some)
+      .and_then(|idx| selector_records.get(idx))?;
 
     let Ok(value_16) = self.offset_data();
 
-    let default = match selector_record.default_uvs(value_16) {
-      Ok(Some(default_table)) => {
-        let Ok(contains) = default_range_contains(&default_table, codepoint_2);
-        contains
-      }
-      Ok(None) => crate::Presence::Absent,
-      Err(_unreadable_default_variants) => crate::Presence::Absent,
-    };
+    let Ok(default) = Self::map_variant_default_uvs(codepoint_2, selector_record, value_16);
 
     match default {
       crate::Presence::Present => return Some(MapVariant::UseDefault),
@@ -1450,16 +1453,43 @@ impl<'a> Cmap14<'a> {
       Err(_unreadable_non_default_variants) => return None,
     };
     let Ok(mapping) = non_default_uvs.uvs_mapping();
-    let record = match mapping.binary_search_by(|map| {
-      let Ok(unicode_value) = map.unicode_value();
-      u32::from(unicode_value).cmp(&codepoint_2)
-    }) {
-      Ok(position) => mapping.get(position),
-      Err(_insertion_position) => None,
+    let record = {
+      let Ok(selected_binary_search_by) = Self::map_variant_mapping(codepoint_2, mapping);
+      selected_binary_search_by
     }?;
     let Ok(glyph_id) = record.glyph_id();
 
     Some(MapVariant::Variant(GlyphId::from(glyph_id)))
+  }
+
+  fn map_variant_mapping(
+    codepoint_2: u32,
+    mapping: &[UvsMapping],
+  ) -> core::result::Result<Option<&UvsMapping>, Never> {
+    Ok(
+      match mapping.binary_search_by(|map| {
+        let Ok(unicode_value) = map.unicode_value();
+        u32::from(unicode_value).cmp(&codepoint_2)
+      }) {
+        Ok(position) => mapping.get(position),
+        Err(_insertion_position) => None,
+      },
+    )
+  }
+
+  fn map_variant_default_uvs(
+    codepoint_2: u32,
+    selector_record: &VariationSelector,
+    value_16: FontData<'_>,
+  ) -> core::result::Result<Presence, Never> {
+    Ok(match selector_record.default_uvs(value_16) {
+      Ok(Some(default_table)) => {
+        let Ok(contains) = default_range_contains(&default_table, codepoint_2);
+        contains
+      }
+      Ok(None) => crate::Presence::Absent,
+      Err(_unreadable_default_variants) => crate::Presence::Absent,
+    })
   }
 
   #[must_use]
@@ -1515,14 +1545,14 @@ impl<'a> Cmap14<'a> {
       reason = "the published `Cmap14::closure_glyphs` method is called through its existing unit-returning signature"
     )
   )]
-  pub fn closure_glyphs(&self, unicodes: &IntSet<u32>, glyph_set: &mut IntSet<GlyphId>) {
+  pub fn closure_glyphs(&self, code_points: &IntSet<u32>, glyph_set: &mut IntSet<GlyphId>) {
     let Ok(var_selector) = self.var_selector();
 
     for selector in var_selector {
       let Ok(selector_var_selector) = selector.var_selector();
       let Ok(value_20) = selector_var_selector.to_u32();
 
-      let Ok(value_24) = unicodes.contains(value_20);
+      let Ok(value_24) = code_points.contains(value_20);
 
       match value_24 {
         console_core_integer_sets::Presence::Absent => {
@@ -1533,37 +1563,49 @@ impl<'a> Cmap14<'a> {
 
       let Ok(value_21) = self.offset_data();
 
-      match (match selector.non_default_uvs(value_21) {
-        Ok(value) => Some(value),
-        Err(_unreadable_variant_mapping) => None,
-      })
-      .flatten()
-      {
-        Some(non_default_uvs) => {
-          let Ok(uvs_mapping) = non_default_uvs.uvs_mapping();
-          glyph_set.extend(
-            uvs_mapping
-              .iter()
-              .reject(|m| {
-                let Ok(unicode_value) = m.unicode_value();
-                let Ok(value_22) = unicode_value.to_u32();
-
-                let Ok(value_25) = unicodes.contains(value_22);
-
-                value_25 != console_core_integer_sets::Presence::Present
-              })
-              .map(|m| {
-                let Ok(glyph_id) = m.glyph_id();
-
-                <::console_core_font_types::GlyphId as ::core::convert::From<
-                  ::core::primitive::u16,
-                >>::from(glyph_id)
-              }),
-          );
-        }
-        None => {}
-      }
+      let Ok(()) = Self::closure_glyphs_for_selector(code_points, glyph_set, selector, value_21);
     }
+  }
+
+  #[cfg(feature = "std")]
+  fn closure_glyphs_for_selector(
+    code_points: &IntSet<u32>,
+    glyph_set: &mut IntSet<GlyphId>,
+    selector: &VariationSelector,
+    value_21: FontData<'_>,
+  ) -> core::result::Result<(), Never> {
+    match (match selector.non_default_uvs(value_21) {
+      Ok(value) => Some(value),
+      Err(_unreadable_variant_mapping) => None,
+    })
+    .flatten()
+    {
+      Some(non_default_uvs) => {
+        let Ok(uvs_mapping) = non_default_uvs.uvs_mapping();
+        glyph_set.extend(
+          uvs_mapping
+            .iter()
+            .reject(|m| {
+              let Ok(unicode_value) = m.unicode_value();
+              let Ok(value_22) = unicode_value.to_u32();
+
+              let Ok(value_25) = code_points.contains(value_22);
+
+              value_25 != console_core_integer_sets::Presence::Present
+            })
+            .map(|m| {
+              let Ok(glyph_id) = m.glyph_id();
+
+              <::console_core_font_types::GlyphId as ::core::convert::From<
+                ::core::primitive::u16,
+              >>::from(glyph_id)
+            }),
+        );
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -1785,6 +1827,11 @@ mod tests {
         [10u16, 15, 7, 20, 4]
     };
     let Ok(format6_data) = FontData::new(&cmap6_data);
+    map_codepoints_with_format6_data(format6_data)
+  }
+
+  #[cfg(test)]
+  fn map_codepoints_with_format6_data(format6_data: FontData<'_>) -> Result<(), ReadError> {
     let format6 = Cmap::read(format6_data)?;
     let Ok(()) = verify_mappings(
       &format6,
@@ -1853,16 +1900,16 @@ mod tests {
   fn cmap14_closure_glyphs() -> ::core::result::Result<(), crate::read::ReadError> {
     let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1)?;
     let cmap = font.cmap()?;
-    let Ok(mut unicodes) = IntSet::empty();
-    let Ok(_previous_presence) = (unicodes).insert(0x4e08_u32);
-    let Ok(_previous_presence) = (unicodes).insert(0xe0100_u32);
+    let Ok(mut code_points) = IntSet::empty();
+    let Ok(_previous_presence) = (code_points).insert(0x4e08_u32);
+    let Ok(_previous_presence) = (code_points).insert(0xe0100_u32);
 
     let Ok(mut glyph_set) = IntSet::empty();
     let Ok(_previous_presence) = glyph_set.insert({
       let Ok(value) = GlyphId::new(18);
       value
     });
-    cmap.closure_glyphs(&unicodes, &mut glyph_set);
+    cmap.closure_glyphs(&code_points, &mut glyph_set);
 
     let Ok(value_54) = (glyph_set).len();
 
@@ -1904,6 +1951,13 @@ mod tests {
       count = ::core::primitive::i32::wrapping_add(count, 1);
     }
 
+    cmap4_iter_simple_glyf(count)
+  }
+
+  #[cfg(test)]
+  fn cmap4_iter_simple_glyf(
+    count: i32,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     assert_eq!(count, 4);
     let font_2 = FontRef::new(console_core_font_fixtures::SIMPLE_GLYF)?;
     let cmap4_2 = crate::test_support::fixture_value(

@@ -7,10 +7,10 @@ use crate::Error;
 const SPACES: [char; 5] = [' ', '\t', '\n', '\r', '\x0C'];
 
 pub(crate) const NAME_START: fn(char) -> bool =
-  |c| matches!(c, '_' | 'a'..='z' | 'A'..='Z') || u32::from(c) > 237;
+  |c| matches!(c, '_' | 'a'..='z' | 'A'..='Z' | '\u{ee}'..);
 
 pub(crate) const NAME: fn(char) -> bool =
-  |c| matches!(c, '_' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '-') || u32::from(c) > 237;
+  |c| matches!(c, '_' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '\u{ee}'..);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Consumption {
@@ -141,20 +141,30 @@ impl<'a> Stream<'a> {
   }
 
   pub(crate) fn skip_spaces_and_comments(&mut self) -> Result<(), Error> {
-    self.skip_spaces()?;
-
-    let bound = self.budget()?;
+    let bound = self.prepare_bound()?;
 
     for _comment in 0..=bound {
       match self.rest.get(..2) {
         Some("/*") => {
-          self.skip_comment()?;
-          self.skip_spaces()?;
+          self.prepare_comment()?;
         }
         Some(_) | None => return Ok(()),
       }
     }
 
+    Ok(())
+  }
+
+  fn prepare_bound(&mut self) -> Result<u32, Error> {
+    self.skip_spaces()?;
+
+    let bound = self.budget()?;
+    Ok(bound)
+  }
+
+  fn prepare_comment(&mut self) -> Result<(), Error> {
+    self.skip_comment()?;
+    self.skip_spaces()?;
     Ok(())
   }
 
@@ -184,12 +194,12 @@ impl<'a> Stream<'a> {
 
   pub(crate) fn consume_ident(&mut self) -> Result<&'a str, Error> {
     let start = *self;
-    let dash = self.try_consume("-")?;
+    let Ok(dash) = self.try_consume("-");
 
     match self.rest.chars().next() {
       Some(first) => match IdentifierStart::from(NAME_START(first)) {
         IdentifierStart::Valid => {
-          self.bump()?;
+          let Ok(()) = self.bump();
         }
         IdentifierStart::Invalid => return Err(Error::InvalidIdent),
       },
@@ -199,7 +209,7 @@ impl<'a> Stream<'a> {
       },
     }
 
-    self.skip_while(NAME)?;
+    let Ok(()) = self.skip_while(NAME);
 
     self.since(start)
   }
@@ -211,6 +221,10 @@ impl<'a> Stream<'a> {
       None => return Err(Error::UnexpectedEnd),
     };
 
+    self.consume_string_with_quote(quote)
+  }
+
+  fn consume_string_with_quote(&mut self, quote: char) -> Result<&'a str, Error> {
     self.bump()?;
 
     let body = *self;
@@ -218,7 +232,7 @@ impl<'a> Stream<'a> {
     let mut previous = quote;
 
     let closing = chars.by_ref().find(move |c| {
-      let closes = *c == quote && previous != '\\';
+      let closes = (*c, previous != '\\') == (quote, true);
 
       previous = *c;
 

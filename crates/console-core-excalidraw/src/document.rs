@@ -2,11 +2,11 @@
 //! local path coordinates adapt excalidraw-document 0.2.0, src/model.rs, under
 //! the MIT license in LICENSE-excalidraw-document.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::gesture::{Draft, Pointer};
 use crate::outline::{Kind, Path, rounded};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Containment, Point};
+use console_core_iteration::reject::*;
 use console_core_number_conversion::{fitted, index, whole_u32};
 use console_core_state_machine::Never;
 use serde::{Deserialize, Serialize};
@@ -281,35 +281,14 @@ impl Document {
   pub(crate) fn open(scene: &str) -> Result<Self, Error> {
     let Ok(length) = fitted::<_, u32>(scene.len());
 
-    match length {
-      0..=MAX_SCENE_BYTES => {}
-      _ => return Err(serde::de::Error::custom("scene exceeds 16 MiB")),
-    }
-
-    let mut fields = object(scene)?;
-    let Format::Excalidraw = required(&fields, "type")?;
-    let list = fields
-      .remove("elements")
-      .ok_or_else(|| <Error as serde::de::Error>::missing_field("elements"))?;
-    let input: Vec<Box<RawValue>> = serde_json::from_str(list.get())?;
+    let mut fields = Self::open_fields(scene, length)?;
+    let input = Self::open_from_str(&mut fields)?;
     let mut elements = Vec::new();
     let mut imported = BTreeSet::new();
 
     for raw in input {
       let data = object(raw.get())?;
-      let id = optional::<Option<String>>(&data, "id")?;
-
-      match id {
-        Some(name) => {
-          let _ = imported.insert(name);
-        }
-        None => {}
-      }
-
-      let (drawing, links) = match (Drawing::read(&data), Links::read(&data)) {
-        (Ok(drawing), Ok(links)) => (drawing, links),
-        _ => (Drawing::Unsupported, Links::default()),
-      };
+      let (drawing, links) = Self::open_drawing(&mut imported, &data)?;
       imported.extend(links.groups.iter().cloned());
       elements.push(Record {
         raw,
@@ -323,6 +302,46 @@ impl Document {
       elements,
       imported,
       serial: 0,
+    })
+  }
+
+  fn open_fields(scene: &str, length: u32) -> Result<BTreeMap<String, Box<RawValue>>, Error> {
+    match length {
+      0..=MAX_SCENE_BYTES => {}
+      _ => return Err(serde::de::Error::custom("scene exceeds 16 MiB")),
+    }
+
+    let fields = object(scene)?;
+    let Format::Excalidraw = required(&fields, "type")?;
+    Ok(fields)
+  }
+
+  fn open_from_str(
+    fields: &mut BTreeMap<String, Box<RawValue>>,
+  ) -> Result<Vec<Box<RawValue>>, Error> {
+    let list = fields
+      .remove("elements")
+      .ok_or_else(|| <Error as serde::de::Error>::missing_field("elements"))?;
+    let input: Vec<Box<RawValue>> = serde_json::from_str(list.get())?;
+    Ok(input)
+  }
+
+  fn open_drawing(
+    imported: &mut BTreeSet<String>,
+    data: &BTreeMap<String, Box<RawValue>>,
+  ) -> Result<(Drawing, Links), Error> {
+    let id = optional::<Option<String>>(data, "id")?;
+
+    match id {
+      Some(name) => {
+        let _ = imported.insert(name);
+      }
+      None => {}
+    }
+
+    Ok(match (Drawing::read(data), Links::read(data)) {
+      (Ok(drawing), Ok(links)) => (drawing, links),
+      _ => (Drawing::Unsupported, Links::default()),
     })
   }
 
@@ -465,8 +484,17 @@ impl Document {
     let serial = self.fresh()?;
     let raw = authored(serial, kind, ends, &path)?;
     let mut fields = object(raw.get())?;
+    self.append_fields(kind, ends, &mut fields)
+  }
+
+  fn append_fields(
+    &mut self,
+    kind: Kind,
+    ends: [Point<i32>; 2],
+    fields: &mut BTreeMap<String, Box<RawValue>>,
+  ) -> Result<Change, Error> {
     let edits = match kind {
-      Kind::Arrow => self.attach(&mut fields, ends)?,
+      Kind::Arrow => self.attach(fields, ends)?,
       Kind::Line
       | Kind::Rectangle
       | Kind::Text
@@ -476,18 +504,13 @@ impl Document {
       | Kind::Ellipse
       | Kind::Freedraw => Vec::new(),
     };
-    let encoded = to_raw_value(&fields)?;
-    let record = Record::read(encoded, &fields)?;
+    let encoded = to_raw_value(fields)?;
+    let record = Record::read(encoded, fields)?;
     Ok(Change::Append(vec![record], edits))
   }
 
   fn label(&self, slot: u32, path: Path) -> Result<Change, Error> {
-    let Ok(position) = index(slot);
-    let record = self
-      .elements
-      .get(position)
-      .ok_or_else(|| <Error as serde::ser::Error>::custom("element missing"))?;
-    let mut fields = object(record.raw.get())?;
+    let mut fields = self.label_fields(slot)?;
     let text = path
       .text
       .as_deref()
@@ -506,6 +529,15 @@ impl Document {
 
     let revised = Record::revised(fields)?;
     Ok(Change::Replace(vec![(slot, revised)]))
+  }
+
+  fn label_fields(&self, slot: u32) -> Result<BTreeMap<String, Box<RawValue>>, Error> {
+    let Ok(position) = index(slot);
+    let record = self
+      .elements
+      .get(position)
+      .ok_or_else(|| <Error as serde::ser::Error>::custom("element missing"))?;
+    object(record.raw.get())
   }
 
   pub(crate) fn apply(&mut self, change: Change) -> Result<Change, Never> {
@@ -590,7 +622,12 @@ fn authored(
       let points: Vec<_> = path
         .points
         .iter()
-        .map(|p| [p.x.within_limits_subtract(a.x), p.y.within_limits_subtract(a.y)])
+        .map(|p| {
+          [
+            p.x.within_limits_subtract(a.x),
+            p.y.within_limits_subtract(a.y),
+          ]
+        })
         .collect();
       (
         a,

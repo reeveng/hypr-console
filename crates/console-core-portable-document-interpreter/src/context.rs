@@ -16,7 +16,6 @@
 //! The budget lives on the thread because the paints a device makes on the interpreter's behalf
 //! come back through a fresh context and nothing else is shared between them.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::cache::{Cache, CacheKey};
 use crate::color::ColorSpace;
 use crate::convert::convert_transform;
@@ -25,6 +24,7 @@ use crate::interpret::state::{ClipType, State, TextStateFont};
 use crate::ocg::OcgState;
 use crate::util::{Nearly, Nearness, fast_bounding_box};
 use crate::{ClipPath, Device, FillRule, InterpreterSettings, Nesting, PaintBudget, StrokeProps};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_portable_document_syntax::content::ops::Transform;
@@ -471,6 +471,13 @@ pub(crate) fn path_as_rect(path: &BezPath) -> Result<Option<Rect>, Never> {
     _ => return Ok(None),
   }
 
+  path_as_rect_with_elements(path, elements)
+}
+
+fn path_as_rect_with_elements(
+  path: &BezPath,
+  elements: &[PathEl],
+) -> Result<Option<Rect>, Never> {
   let mut points = Vec::with_capacity(4);
 
   for (position, element) in elements.iter().enumerate() {
@@ -484,10 +491,14 @@ pub(crate) fn path_as_rect(path: &BezPath) -> Result<Option<Rect>, Never> {
   }
 
   let Ok(bbox) = fast_bounding_box(path);
-  let Ok(low_low) = touched(&points, Point::new(bbox.min_x(), bbox.min_y()));
-  let Ok(low_high) = touched(&points, Point::new(bbox.min_x(), bbox.max_y()));
-  let Ok(high_low) = touched(&points, Point::new(bbox.max_x(), bbox.min_y()));
-  let Ok(high_high) = touched(&points, Point::new(bbox.max_x(), bbox.max_y()));
+  path_as_rect_with_bbox(&points, bbox)
+}
+
+fn path_as_rect_with_bbox(points: &[Point], bbox: Rect) -> Result<Option<Rect>, Never> {
+  let Ok(low_low) = touched(points, Point::new(bbox.min_x(), bbox.min_y()));
+  let Ok(low_high) = touched(points, Point::new(bbox.min_x(), bbox.max_y()));
+  let Ok(high_low) = touched(points, Point::new(bbox.max_x(), bbox.min_y()));
+  let Ok(high_high) = touched(points, Point::new(bbox.max_x(), bbox.max_y()));
 
   Ok(match (low_low, low_high, high_low, high_high) {
     (Reached::Yes, Reached::Yes, Reached::Yes, Reached::Yes) => Some(bbox),

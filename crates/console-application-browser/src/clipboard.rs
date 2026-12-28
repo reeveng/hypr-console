@@ -80,9 +80,10 @@ fn exchange_on_socket(encoded: &[u8]) -> io::Result<Vec<u8>> {
   let directory = runtime.ok_or_else(|| io::Error::other("no clipboard runtime directory"))?;
   let path = directory.join("console-clipboard/history.sock");
   let connection = connect(&path).run(&mut LocalSocket)?;
-  let mut timed = console_operating_system::unix_stream::SystemMonotonicClock::run(
-    Within::new(&connection, DEADLINE),
-  )?;
+  let mut timed = console_operating_system::unix_stream::SystemMonotonicClock::run(Within::new(
+    &connection,
+    DEADLINE,
+  ))?;
   timed.write_all(encoded)?;
   connection.shutdown(Shutdown::Write)?;
   console_core_bounded_reads::run(timed, console_core_bounded_reads::bytes(MAX_REPLY_BYTES))

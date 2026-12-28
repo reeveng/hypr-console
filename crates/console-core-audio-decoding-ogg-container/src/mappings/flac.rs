@@ -39,6 +39,13 @@ pub fn detect(buf: &[u8]) -> Result<Option<FlacMapper>> {
 
   reader.read_buf_exact(&mut identification)?;
 
+  detect_with_identification(&mut reader, identification)
+}
+
+fn detect_with_identification(
+  reader: &mut BufReader<'_>,
+  identification: [u8; 13],
+) -> Result<Option<FlacMapper>> {
   match identification {
     [
       0x7f,
@@ -58,7 +65,7 @@ pub fn detect(buf: &[u8]) -> Result<Option<FlacMapper>> {
     _other => return Ok(None),
   }
 
-  let header = MetadataBlockHeader::read(&mut reader)?;
+  let header = MetadataBlockHeader::read(reader)?;
 
   match header.block_type {
     MetadataBlockType::StreamInfo => {}
@@ -71,6 +78,13 @@ pub fn detect(buf: &[u8]) -> Result<Option<FlacMapper>> {
     | MetadataBlockType::Unknown(_) => return Ok(None),
   }
 
+  detect_with_header(reader, &header)
+}
+
+fn detect_with_header(
+  reader: &mut BufReader<'_>,
+  header: &MetadataBlockHeader,
+) -> Result<Option<FlacMapper>> {
   match u64::from(header.block_len) {
     StreamInfo::BLOCK_SIZE => {}
     _ => return Ok(None),
@@ -179,15 +193,7 @@ fn metadata(packet: &[u8]) -> Result<MapResult> {
 
       Ok(MapResult::Metadata(value_1))
     }
-    MetadataBlockType::Picture => {
-      let Ok(mut builder) = MetadataBuilder::new();
-
-      read_picture_block(&mut reader, &mut builder)?;
-
-      let Ok(value_2) = builder.metadata();
-
-      Ok(MapResult::Metadata(value_2))
-    }
+    MetadataBlockType::Picture => metadata_for_picture(&mut reader),
     MetadataBlockType::StreamInfo
     | MetadataBlockType::Padding
     | MetadataBlockType::Application
@@ -195,6 +201,16 @@ fn metadata(packet: &[u8]) -> Result<MapResult> {
     | MetadataBlockType::Cuesheet
     | MetadataBlockType::Unknown(_) => Ok(MapResult::Skipped),
   }
+}
+
+fn metadata_for_picture(reader: &mut BufReader<'_>) -> Result<MapResult> {
+  let Ok(mut builder) = MetadataBuilder::new();
+
+  read_picture_block(reader, &mut builder)?;
+
+  let Ok(value_2) = builder.metadata();
+
+  Ok(MapResult::Metadata(value_2))
 }
 
 impl FlacMapper {

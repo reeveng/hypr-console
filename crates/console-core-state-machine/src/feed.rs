@@ -116,8 +116,16 @@ struct Queue<T, const LAG: usize> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot<T, const LAG: usize> {
   Empty,
-  Durable { after: Sequence, dirty: Flag },
-  Live { after: Sequence, queue: Queue<T, LAG>, phase: Phase, dirty: Flag },
+  Durable {
+    after: Sequence,
+    dirty: Flag,
+  },
+  Live {
+    after: Sequence,
+    queue: Queue<T, LAG>,
+    phase: Phase,
+    dirty: Flag,
+  },
   Retired,
 }
 
@@ -163,7 +171,12 @@ pub struct Feed<T, const LOG: usize, const FOLLOWERS: usize, const LAG: usize> {
 
 impl<T: Copy, const LAG: usize> Queue<T, LAG> {
   fn open(limit: u32) -> Result<Self, Never> {
-    Ok(Self { slots: [None; LAG], start: 0, len: 0, limit })
+    Ok(Self {
+      slots: [None; LAG],
+      start: 0,
+      len: 0,
+      limit,
+    })
   }
 }
 
@@ -177,7 +190,9 @@ impl<T: Copy, const LOG: usize, const FOLLOWERS: usize, const LAG: usize> Defaul
   }
 }
 
-impl<T: Copy, const LOG: usize, const FOLLOWERS: usize, const LAG: usize> Feed<T, LOG, FOLLOWERS, LAG> {
+impl<T: Copy, const LOG: usize, const FOLLOWERS: usize, const LAG: usize>
+  Feed<T, LOG, FOLLOWERS, LAG>
+{
   pub fn new() -> Result<Self, Never> {
     Ok(Self {
       head: Sequence(0),
@@ -211,7 +226,10 @@ impl<T: Copy, const LOG: usize, const FOLLOWERS: usize, const LAG: usize> Feed<T
     let Ok(offered) = self.record(notice);
     let Ok(followers) = offer_all(&mut self.slots, offered);
 
-    Ok(Report { head: self.head, followers })
+    Ok(Report {
+      head: self.head,
+      followers,
+    })
   }
 
   pub fn pull(&mut self, follower: Follower) -> Result<Read<T>, Never> {
@@ -276,8 +294,14 @@ impl<T: Copy, const LOG: usize, const FOLLOWERS: usize, const LAG: usize> Feed<T
       Notice::Fragment(body) => Offered::Fragment(body),
       Notice::Durable(body) => {
         self.head = Sequence(self.head.0.within_limits_add(1));
-        let entry = Entry { sequence: self.head, body };
-        let mut cursor = LogCursor { origin: self.origin, stored: self.stored };
+        let entry = Entry {
+          sequence: self.head,
+          body,
+        };
+        let mut cursor = LogCursor {
+          origin: self.origin,
+          stored: self.stored,
+        };
         let Ok(()) = store(&mut self.log, &mut cursor, &mut self.oldest, entry);
         self.origin = cursor.origin;
         self.stored = cursor.stored;
@@ -296,7 +320,10 @@ impl<T: Copy, const LOG: usize, const FOLLOWERS: usize, const LAG: usize> Feed<T
     let Ok(kept) = retention(after, self.oldest, self.stored, self.head);
     let Ok(entry) = next_entry(
       &self.log,
-      LogWindow { origin: self.origin, stored: self.stored },
+      LogWindow {
+        origin: self.origin,
+        stored: self.stored,
+      },
       after,
     );
     let Ok(page) = page_kept(kept, entry, self.oldest);
@@ -342,7 +369,11 @@ fn accept_lag<const LAG: usize>(watch: &Watch) -> Result<(), Fault> {
   }
 }
 
-fn restart_mark(stored: u32, head: Sequence, oldest: Sequence) -> Result<(Sequence, Flag), Never> {
+fn restart_mark(
+  stored: u32,
+  head: Sequence,
+  oldest: Sequence,
+) -> Result<(Sequence, Flag), Never> {
   Ok(match stored {
     0 => (head, Flag::Clear),
     _ => (Sequence(oldest.0.within_limits_subtract(1)), Flag::Pending),
@@ -387,7 +418,11 @@ fn followed_after<T: Copy, const LAG: usize, const FOLLOWERS: usize>(
   })
 }
 
-fn page_kept<T: Copy>(kept: Retention, entry: Option<Entry<T>>, oldest: Sequence) -> Result<Page<T>, Never> {
+fn page_kept<T: Copy>(
+  kept: Retention,
+  entry: Option<Entry<T>>,
+  oldest: Sequence,
+) -> Result<Page<T>, Never> {
   Ok(match kept {
     Retention::Gap => Page::Gap { retained: oldest },
     Retention::Empty => Page::CaughtUp,
@@ -430,7 +465,10 @@ fn seat<T: Copy, const LAG: usize, const FOLLOWERS: usize>(
     None => Ok(()),
     Some(slot) => {
       *slot = match watch {
-        Watch::Durable { after } => Slot::Durable { after, dirty: Flag::Clear },
+        Watch::Durable { after } => Slot::Durable {
+          after,
+          dirty: Flag::Clear,
+        },
         Watch::Live { after, limit } => {
           let Ok(queue) = Queue::open(limit);
 
@@ -573,12 +611,20 @@ fn offer_at<T: Copy, const LAG: usize, const FOLLOWERS: usize>(
   Ok(())
 }
 
-fn offer_one<T: Copy, const LAG: usize>(slot: &mut Slot<T, LAG>, offered: Offered<T>) -> Result<ReportFor, Never> {
+fn offer_one<T: Copy, const LAG: usize>(
+  slot: &mut Slot<T, LAG>,
+  offered: Offered<T>,
+) -> Result<ReportFor, Never> {
   match slot {
     Slot::Empty => Ok(ReportFor::Absent),
     Slot::Retired => Ok(ReportFor::Retired),
     Slot::Durable { dirty, .. } => mark_durable(dirty, offered),
-    Slot::Live { queue, phase, dirty, .. } => offer_queued(queue, phase, dirty, offered),
+    Slot::Live {
+      queue,
+      phase,
+      dirty,
+      ..
+    } => offer_queued(queue, phase, dirty, offered),
   }
 }
 
@@ -641,7 +687,10 @@ fn offer_open<T: Copy, const LAG: usize>(
   }
 }
 
-fn push<T: Copy, const LAG: usize>(queue: &mut Queue<T, LAG>, item: Item<T>) -> Result<Room, Never> {
+fn push<T: Copy, const LAG: usize>(
+  queue: &mut Queue<T, LAG>,
+  item: Item<T>,
+) -> Result<Room, Never> {
   match queue.len.cmp(&queue.limit) {
     Ordering::Equal | Ordering::Greater => Ok(Room::Full),
     Ordering::Less => {
@@ -727,15 +776,24 @@ fn pull_live<T: Copy, const LAG: usize>(
   })
 }
 
-fn apply_page<T: Copy, const LAG: usize>(slot: &mut Slot<T, LAG>, page: Option<Page<T>>) -> Result<Read<T>, Never> {
+fn apply_page<T: Copy, const LAG: usize>(
+  slot: &mut Slot<T, LAG>,
+  page: Option<Page<T>>,
+) -> Result<Read<T>, Never> {
   match slot {
     Slot::Empty => Ok(Read::Unknown),
     Slot::Retired => Ok(Read::Closed),
-    Slot::Durable { after, dirty } | Slot::Live { after, dirty, .. } => apply_kept(after, dirty, page),
+    Slot::Durable { after, dirty } | Slot::Live { after, dirty, .. } => {
+      apply_kept(after, dirty, page)
+    }
   }
 }
 
-fn apply_kept<T: Copy>(after: &mut Sequence, dirty: &mut Flag, page: Option<Page<T>>) -> Result<Read<T>, Never> {
+fn apply_kept<T: Copy>(
+  after: &mut Sequence,
+  dirty: &mut Flag,
+  page: Option<Page<T>>,
+) -> Result<Read<T>, Never> {
   Ok(match page {
     None => Read::Unknown,
     Some(Page::Gap { retained }) => Read::Gap { retained },
@@ -752,7 +810,12 @@ fn apply_kept<T: Copy>(after: &mut Sequence, dirty: &mut Flag, page: Option<Page
   })
 }
 
-fn retention(after: Sequence, oldest: Sequence, stored: u32, head: Sequence) -> Result<Retention, Never> {
+fn retention(
+  after: Sequence,
+  oldest: Sequence,
+  stored: u32,
+  head: Sequence,
+) -> Result<Retention, Never> {
   match stored {
     0 => caught_up(head, after),
     _ => held_back(oldest, after),
@@ -832,7 +895,10 @@ mod tests {
   fn a_fragment_does_not_advance_the_cursor_or_appear_in_replay() -> Result<(), Fault> {
     let Ok(mut feed) = Feed::<u8, 4, 2, 4>::new();
     let reader = feed.subscribe(Watch::Durable { after: Sequence(0) })?;
-    let live = feed.subscribe(Watch::Live { after: Sequence(0), limit: 4 })?;
+    let live = feed.subscribe(Watch::Live {
+      after: Sequence(0),
+      limit: 4,
+    })?;
     let Ok(fragment) = feed.publish(Notice::Fragment(9));
     assert_eq!(feed.head(), Ok(Sequence(0)));
     assert_eq!(follower_report(&fragment, 0), Ok(ReportFor::Unchanged));
@@ -843,21 +909,45 @@ mod tests {
     let Ok(pulled) = feed.pull(live);
     assert_eq!(pulled, Read::Fragment(9));
     let Ok(again) = feed.pull(live);
-    assert_eq!(again, Read::Durable(Entry { sequence: Sequence(1), body: 3 }));
+    assert_eq!(
+      again,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 3
+      })
+    );
     let Ok(replayed) = feed.replay(reader);
-    assert_eq!(replayed, Read::Durable(Entry { sequence: Sequence(1), body: 3 }));
+    assert_eq!(
+      replayed,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 3
+      })
+    );
     let Ok(done) = feed.replay(reader);
     assert_eq!(done, Read::CaughtUp);
     let Ok(still) = feed.replay(live);
-    assert_eq!(still, Read::Durable(Entry { sequence: Sequence(1), body: 3 }));
+    assert_eq!(
+      still,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 3
+      })
+    );
     Ok(())
   }
 
   #[test]
   fn a_full_follower_retires_alone_and_the_log_keeps_the_record() -> Result<(), Fault> {
     let Ok(mut feed) = Feed::<u8, 4, 3, 2>::new();
-    let slow = feed.subscribe(Watch::Live { after: Sequence(0), limit: 1 })?;
-    let fast = feed.subscribe(Watch::Live { after: Sequence(0), limit: 2 })?;
+    let slow = feed.subscribe(Watch::Live {
+      after: Sequence(0),
+      limit: 1,
+    })?;
+    let fast = feed.subscribe(Watch::Live {
+      after: Sequence(0),
+      limit: 2,
+    })?;
     let reader = feed.subscribe(Watch::Durable { after: Sequence(0) })?;
     let Ok(first) = feed.publish(Notice::Durable(1));
     assert_eq!(follower_report(&first, 0), Ok(ReportFor::Queued));
@@ -867,17 +957,47 @@ mod tests {
     assert_eq!(follower_report(&second, 1), Ok(ReportFor::Queued));
     assert_eq!(follower_report(&second, 2), Ok(ReportFor::Coalesced));
     let Ok(kept) = feed.pull(slow);
-    assert_eq!(kept, Read::Durable(Entry { sequence: Sequence(1), body: 1 }));
+    assert_eq!(
+      kept,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 1
+      })
+    );
     let Ok(closed) = feed.pull(slow);
     assert_eq!(closed, Read::Closed);
     let Ok(fast_first) = feed.pull(fast);
     let Ok(fast_second) = feed.pull(fast);
-    assert_eq!(fast_first, Read::Durable(Entry { sequence: Sequence(1), body: 1 }));
-    assert_eq!(fast_second, Read::Durable(Entry { sequence: Sequence(2), body: 2 }));
+    assert_eq!(
+      fast_first,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 1
+      })
+    );
+    assert_eq!(
+      fast_second,
+      Read::Durable(Entry {
+        sequence: Sequence(2),
+        body: 2
+      })
+    );
     let Ok(one) = feed.replay(reader);
     let Ok(two) = feed.replay(reader);
-    assert_eq!(one, Read::Durable(Entry { sequence: Sequence(1), body: 1 }));
-    assert_eq!(two, Read::Durable(Entry { sequence: Sequence(2), body: 2 }));
+    assert_eq!(
+      one,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 1
+      })
+    );
+    assert_eq!(
+      two,
+      Read::Durable(Entry {
+        sequence: Sequence(2),
+        body: 2
+      })
+    );
     Ok(())
   }
 
@@ -889,11 +1009,23 @@ mod tests {
     let Ok(first) = feed.publish(Notice::Durable(7));
     assert_eq!(follower_report(&first, 0), Ok(ReportFor::Coalesced));
     let Ok(seen) = feed.replay(reader);
-    assert_eq!(seen, Read::Durable(Entry { sequence: Sequence(1), body: 7 }));
+    assert_eq!(
+      seen,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 7
+      })
+    );
     let Ok(second) = feed.publish(Notice::Durable(8));
     assert_eq!(follower_report(&second, 0), Ok(ReportFor::Coalesced));
     let Ok(next) = feed.replay(reader);
-    assert_eq!(next, Read::Durable(Entry { sequence: Sequence(2), body: 8 }));
+    assert_eq!(
+      next,
+      Read::Durable(Entry {
+        sequence: Sequence(2),
+        body: 8
+      })
+    );
     Ok(())
   }
 
@@ -905,10 +1037,22 @@ mod tests {
     let Ok(_) = feed.publish(Notice::Durable(2));
     assert_eq!(feed.interest(reader), Ok(Interest::Pending));
     let Ok(first) = feed.replay(reader);
-    assert_eq!(first, Read::Durable(Entry { sequence: Sequence(1), body: 1 }));
+    assert_eq!(
+      first,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 1
+      })
+    );
     assert_eq!(feed.interest(reader), Ok(Interest::Pending));
     let Ok(second) = feed.replay(reader);
-    assert_eq!(second, Read::Durable(Entry { sequence: Sequence(2), body: 2 }));
+    assert_eq!(
+      second,
+      Read::Durable(Entry {
+        sequence: Sequence(2),
+        body: 2
+      })
+    );
     let Ok(done) = feed.replay(reader);
     assert_eq!(done, Read::CaughtUp);
     assert_eq!(feed.interest(reader), Ok(Interest::Clear));
@@ -922,18 +1066,35 @@ mod tests {
     let Ok(_) = feed.publish(Notice::Durable(1));
     let Ok(_) = feed.publish(Notice::Durable(2));
     let Ok(missed) = feed.replay(early);
-    assert_eq!(missed, Read::Gap { retained: Sequence(2) });
+    assert_eq!(
+      missed,
+      Read::Gap {
+        retained: Sequence(2)
+      }
+    );
     let restart = feed.rescan(early)?;
     assert_eq!(restart, Sequence(1));
     let Ok(retained) = feed.replay(early);
-    assert_eq!(retained, Read::Durable(Entry { sequence: Sequence(2), body: 2 }));
+    assert_eq!(
+      retained,
+      Read::Durable(Entry {
+        sequence: Sequence(2),
+        body: 2
+      })
+    );
     let Ok(head) = feed.head();
     let late = feed.subscribe(Watch::Durable { after: head })?;
     let Ok(caught) = feed.replay(late);
     assert_eq!(caught, Read::CaughtUp);
     let Ok(_) = feed.publish(Notice::Durable(3));
     let Ok(onward) = feed.replay(late);
-    assert_eq!(onward, Read::Durable(Entry { sequence: Sequence(3), body: 3 }));
+    assert_eq!(
+      onward,
+      Read::Durable(Entry {
+        sequence: Sequence(3),
+        body: 3
+      })
+    );
     Ok(())
   }
 
@@ -947,7 +1108,13 @@ mod tests {
     let Ok(closed) = feed.replay(reader);
     assert_eq!(closed, Read::Closed);
     let Ok(kept) = feed.replay(other);
-    assert_eq!(kept, Read::Durable(Entry { sequence: Sequence(1), body: 4 }));
+    assert_eq!(
+      kept,
+      Read::Durable(Entry {
+        sequence: Sequence(1),
+        body: 4
+      })
+    );
     assert_eq!(feed.close(reader), Ok(()));
     Ok(())
   }

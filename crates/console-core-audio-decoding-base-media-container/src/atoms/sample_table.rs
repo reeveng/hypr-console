@@ -87,11 +87,7 @@ impl SttsAtom {
       match reached.cmp(&ts) {
         std::cmp::Ordering::Greater => {
           let into_entry = ts.checked_sub(ts_accum).ok_or(OVERFLOW)?;
-          let samples = into_entry
-            .checked_div(u64::from(entry.sample_delta))
-            .ok_or(NO_SAMPLE)?;
-          let entry_samples = u32::try_from(samples).map_err(|_too_many| OVERFLOW)?;
-          let parsed_value = sample_num.checked_add(entry_samples).ok_or(OVERFLOW)?;
+          let parsed_value = Self::find_entries(sample_num, entry, into_entry)?;
           return Ok(Some(parsed_value));
         }
         std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
@@ -104,12 +100,26 @@ impl SttsAtom {
 
     Ok(None)
   }
+
+  fn find_entries(sample_num: u32, entry: &SampleDuration, into_entry: u64) -> Result<u32> {
+    let samples = into_entry
+      .checked_div(u64::from(entry.sample_delta))
+      .ok_or(NO_SAMPLE)?;
+    let entry_samples = u32::try_from(samples).map_err(|_too_many| OVERFLOW)?;
+    sample_num.checked_add(entry_samples).ok_or(OVERFLOW)
+  }
 }
 
 impl Atom for SttsAtom {
   fn read<B: ReadBytes>(reader: &mut B, _header: AtomHeader) -> Result<Self> {
     AtomHeader::read_full_box(reader)?;
     let entry_count = reader.read_be_u32()?;
+    Self::read_entry_count(reader, entry_count)
+  }
+}
+
+impl SttsAtom {
+  fn read_entry_count<B: ReadBytes>(reader: &mut B, entry_count: u32) -> Result<Self> {
     let mut total_duration: u64 = 0;
     let mut entries = Vec::new();
 
@@ -178,19 +188,12 @@ impl StscAtom {
 
 impl Atom for StscAtom {
   fn read<B: ReadBytes>(reader: &mut B, _header: AtomHeader) -> Result<Self> {
-    AtomHeader::read_full_box(reader)?;
-    let entry_count = reader.read_be_u32()?;
+    let entry_count = Self::read_for_entry_count(reader)?;
     let mut entries: Vec<StscEntry> = Vec::new();
 
     for _ in 0..entry_count {
-      let parsed_first_chunk = reader.read_be_u32()?;
-      let first_chunk = parsed_first_chunk.checked_sub(1).ok_or(FIRST_CHUNK_ZERO)?;
-      let samples_per_chunk = reader.read_be_u32()?;
-      reader.ignore_bytes(4)?;
-      let first_sample = match entries.last() {
-        Some(previous) => next_first_sample(previous, first_chunk)?,
-        None => 0,
-      };
+      let (first_chunk, samples_per_chunk) = Self::read_first_chunk(reader)?;
+      let first_sample = Self::read_first_sample(reader, &entries, first_chunk)?;
       entries.push(StscEntry {
         first_chunk,
         first_sample,
@@ -208,6 +211,33 @@ impl Atom for StscAtom {
   }
 }
 
+impl StscAtom {
+  fn read_for_entry_count<B: ReadBytes>(reader: &mut B) -> Result<u32> {
+    AtomHeader::read_full_box(reader)?;
+    let entry_count = reader.read_be_u32()?;
+    Ok(entry_count)
+  }
+
+  fn read_first_chunk<B: ReadBytes>(reader: &mut B) -> Result<(u32, u32)> {
+    let parsed_first_chunk = reader.read_be_u32()?;
+    let first_chunk = parsed_first_chunk.checked_sub(1).ok_or(FIRST_CHUNK_ZERO)?;
+    let samples_per_chunk = reader.read_be_u32()?;
+    Ok((first_chunk, samples_per_chunk))
+  }
+
+  fn read_first_sample<B: ReadBytes>(
+    reader: &mut B,
+    entries: &[StscEntry],
+    first_chunk: u32,
+  ) -> Result<u32> {
+    reader.ignore_bytes(4)?;
+    Ok(match entries.last() {
+      Some(previous) => next_first_sample(previous, first_chunk)?,
+      None => 0,
+    })
+  }
+}
+
 pub enum SampleSize {
   Constant(u32),
   Variable(Vec<u32>),
@@ -222,6 +252,12 @@ impl Atom for StszAtom {
   fn read<B: ReadBytes>(reader: &mut B, _header: AtomHeader) -> Result<Self> {
     AtomHeader::read_full_box(reader)?;
     let sample_size = reader.read_be_u32()?;
+    Self::read_sample_size(reader, sample_size)
+  }
+}
+
+impl StszAtom {
+  fn read_sample_size<B: ReadBytes>(reader: &mut B, sample_size: u32) -> Result<Self> {
     let sample_count = reader.read_be_u32()?;
     let sample_sizes = match sample_size {
       0 => {

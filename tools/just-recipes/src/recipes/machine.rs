@@ -285,11 +285,17 @@ fn check_session(esp: &Path, fixture: &Path, disk: File) -> io::Result<()> {
   verify_document(&disk, [[0; 512], [0x55; 512]])?;
   boot(Recovery::SessionPublished)?;
   let published = document_sectors(&disk)?;
+  let [body, _selector] = published;
+  (body.get(16..24) == Some(b"draft-01".as_slice()))
+    .then_some(()).ok_or_else(|| io::Error::other("unexpected saved document bytes"))?;
+  boot(Recovery::ReadRevoked)?;
+  verify_document(&disk, published)?;
   boot(Recovery::ReadDenied)?;
   verify_document(&disk, published)?;
   boot(Recovery::ReadOnlyFolder)?;
   verify_document(&disk, published)?;
   boot(Recovery::SessionReopened)?;
+  verify_document(&disk, published)?;
   check_corrupt_session(&disk, boot)
 }
 
@@ -378,6 +384,7 @@ enum Recovery {
   SessionPublished,
   SessionReopened,
   ReadOnlyFolder,
+  ReadRevoked,
   ReadDenied,
   WriteDenied,
   Interactive,
@@ -481,6 +488,7 @@ fn storage_device(guest: &mut Command, fixture: &Path, media: &str) -> Result<()
   Ok(())
 }
 
+const QUEUED: &[u8] = b"console-kernel: editor requests queued read [c continue, x revoke]";
 const READ: &[u8] = b"console-kernel: editor requests Documents/report.txt read [r once, R until exit, D read Documents until exit, n deny]";
 const WRITE: &[u8] = b"console-kernel: editor requests Documents/report.txt write [w once, W until exit, E write Documents until exit, n deny]";
 
@@ -489,10 +497,11 @@ type Answers = &'static [(&'static [u8], u8)];
 fn answers(check: Check<'_>) -> Result<Answers, Never> {
   Ok(match check {
     Check::StorageRecovery(_, Recovery::WriteDenied) => &[(WRITE, b'n')],
+    Check::StorageRecovery(_, Recovery::ReadRevoked) => &[(READ, b'r'), (QUEUED, b'x')],
     Check::StorageRecovery(_, Recovery::ReadDenied) => &[(READ, b'n')],
-    Check::StorageRecovery(_, Recovery::ReadOnlyFolder) => &[(READ, b'D'), (WRITE, b'n')],
-    Check::StorageRecovery(_, Recovery::SessionPublished) => &[(WRITE, b'w'), (WRITE, b'W')],
-    Check::StorageRecovery(_, Recovery::SessionReopened) => &[(READ, b'r'), (WRITE, b'E')],
+    Check::StorageRecovery(_, Recovery::ReadOnlyFolder) => &[(READ, b'D'), (QUEUED, b'c'), (WRITE, b'n')],
+    Check::StorageRecovery(_, Recovery::SessionPublished) => &[(WRITE, b'w'), (WRITE, b'w'), (WRITE, b'w'), (WRITE, b'w')],
+    Check::StorageRecovery(_, Recovery::SessionReopened) => &[(READ, b'r'), (QUEUED, b'c'), (WRITE, b'E')],
     _other => &[],
   })
 }
@@ -528,6 +537,7 @@ enum Mark {
   Displayed,
   ReadStorage,
   OpenedDocument,
+  Revoked,
   Scheduled,
   Benchmark,
   Network,
@@ -539,6 +549,7 @@ const MESSAGES: &[(&[u8], Mark)] = &[
     b"console-kernel: request 1 opened the document through the storage grant",
     Mark::OpenedDocument,
   ),
+  (b"console-kernel: request 1 queued read revoked once", Mark::Revoked),
   (b"console-kernel: editor Read denied, channel settled", Mark::Recovery(Recovery::ReadDenied)),
   (b"console-kernel: editor Write denied, channel settled", Mark::Recovery(Recovery::WriteDenied)),
   (
@@ -654,6 +665,10 @@ impl Milestones {
 
   fn verify_recovery(&self, status: Option<i32>, wanted: Recovery) -> io::Result<()> {
     let expected = match wanted {
+      Recovery::ReadRevoked => {
+        self.require(status, &[Mark::Revoked])?;
+        return self.verify_recovery(status, Recovery::ReadDenied);
+      }
       Recovery::ReadOnlyFolder => {
         self.require(status, &[Mark::Finished, Mark::OpenedDocument])?;
         return (self.recovery == Some(Recovery::WriteDenied))
@@ -736,6 +751,7 @@ impl Milestones {
       | Mark::Benchmark
       | Mark::Scheduled
       | Mark::OpenedDocument
+      | Mark::Revoked
       | Mark::ReadStorage => {
         self.seen.insert(mark);
       }

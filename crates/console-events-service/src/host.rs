@@ -13,8 +13,8 @@ use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
 use console_operating_system::latch::{LocalWakeups, Wakeups};
 use console_operating_system::unix_stream::{Connector, Listeners, LocalSocket};
 use console_operating_system::{Effect, files, run_shared};
-use console_waiting::clock::SystemMonotonicClock;
 use console_operating_system_descriptors::WatchSource;
+use console_waiting::clock::SystemMonotonicClock;
 
 pub trait Host: Polling {
   type Sockets: Connector + Listeners;

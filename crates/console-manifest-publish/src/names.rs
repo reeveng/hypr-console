@@ -2,8 +2,8 @@
 //! machine or supplied in a private file. Match raw bytes in both paths and
 //! contents so a binary file with an embedded home path can be checked too.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 mod identity;
@@ -73,7 +73,7 @@ fn says(text: &[u8], name: Name<'_>) -> Result<Spelling, Never> {
         ![before, after]
           .into_iter()
           .flatten()
-          .any(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+          .any(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'))
       }),
   };
 

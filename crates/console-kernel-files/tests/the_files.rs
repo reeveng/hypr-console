@@ -56,12 +56,7 @@ fn a_rename_keeps_the_identity_and_its_history() -> Result<(), FilesError> {
   let Ok(files) = empty();
   let Ok(made) = create(ONE, "notes", b"first");
   let files_2 = files.apply(&[made])?;
-  let from = files_2.head(ONE)?;
-  let files_3 = files_2.apply(&[Operation::Modify {
-    file: ONE,
-    from,
-    bytes: b"second".to_vec(),
-  }])?;
+  let files_3 = prepare_files(&files_2)?;
   let before = files_3.head(ONE)?;
   let Ok(to) = at("letters/notes");
   let files_4 = files_3.apply(&[Operation::Rename {
@@ -73,6 +68,21 @@ fn a_rename_keeps_the_identity_and_its_history() -> Result<(), FilesError> {
   assert_eq!(path, &to);
   let head = files_4.head(ONE)?;
   assert_eq!(head, before);
+  check_read_one(&files_4)
+}
+
+#[cfg(test)]
+fn prepare_files(files_2: &Files<Fnv>) -> Result<Files<Fnv>, FilesError> {
+  let from = files_2.head(ONE)?;
+  files_2.apply(&[Operation::Modify {
+    file: ONE,
+    from,
+    bytes: b"second".to_vec(),
+  }])
+}
+
+#[cfg(test)]
+fn check_read_one(files_4: &Files<Fnv>) -> Result<(), FilesError> {
   let read_one = files_4.read(ONE)?;
   assert_eq!(read_one, b"second");
   let history = files_4.history(ONE)?;
@@ -200,6 +210,11 @@ fn history_walks_parents_back_to_the_first_version_and_outlives_a_delete()
     files = changed;
   }
 
+  check_files(&files)
+}
+
+#[cfg(test)]
+fn check_files(files: &Files<Fnv>) -> Result<(), FilesError> {
   let removed = files.apply(&[Operation::Delete { file: ONE }])?;
   let history = removed.history(ONE)?;
   let mut read = Vec::new();

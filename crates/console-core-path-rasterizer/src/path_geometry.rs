@@ -5,15 +5,15 @@ use core::cmp::Ordering;
 use core::num::FpCategory;
 
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_number_conversion::{fixed_index, index, nearest_f32_from_f64};
 use console_core_paths::path_geometry::valid_unit_divide;
 use console_core_paths::{NormalizedF32, NormalizedF32Exclusive, Point, StrictNum};
 
 use crate::line_clipper::{Column, Row};
 use crate::path64::{
+  axis::{AxisIntercept, SearchAxis},
   cubic64::Cubic64,
   line_cubic_intersections,
-  point64::{AxisIntercept, Point64, SearchAxis},
 };
 
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
@@ -171,10 +171,7 @@ fn chop_cubic_at(
   let (first, subsequent) = match parameters.split_first() {
     Some(split) => split,
     None => {
-      match remaining.first_chunk_mut::<4>() {
-        Some(cubic) => *cubic = *source,
-        None => {}
-      }
+      let Ok(()) = chop_cubic_at_first_chunk_mut(source, remaining);
 
       return Ok(());
     }
@@ -216,18 +213,36 @@ fn chop_cubic_at(
         piece = [cross, first_handle, second_handle, end];
       }
       None => {
-        match tail {
-          [_, _, _, _, rest_first, rest_second, rest_end, ..] => {
-            *rest_first = end;
-            *rest_second = end;
-            *rest_end = end;
-          }
-          _ => {}
-        }
+        let Ok(()) = chop_cubic_at_for_parameter(end, tail);
 
         return Ok(());
       }
     }
+  }
+
+  Ok(())
+}
+
+fn chop_cubic_at_first_chunk_mut(
+  source: &[Point; 4],
+  remaining: &mut [Point],
+) -> Result<(), Never> {
+  match remaining.first_chunk_mut::<4>() {
+    Some(cubic) => *cubic = *source,
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn chop_cubic_at_for_parameter(end: Point, tail: &mut [Point]) -> Result<(), Never> {
+  match tail {
+    [_, _, _, _, rest_first, rest_second, rest_end, ..] => {
+      *rest_first = end;
+      *rest_second = end;
+      *rest_end = end;
+    }
+    _ => {}
   }
 
   Ok(())
@@ -238,6 +253,22 @@ pub fn chop_cubic_at_max_curvature(src: &[Point; 4], dst: &mut [Point; 13]) -> R
   let Ok(candidates) = find_cubic_max_curvature(src, &mut roots);
   let mut parameters = [NormalizedF32Exclusive::ANY; 3];
   let mut available = parameters.iter_mut();
+  let Ok(count) = prepare_root(candidates, &mut available);
+
+  let Ok(length) = index(count);
+  let parts = match parameters.get(..length) {
+    Some(occupied) => occupied,
+    None => &[],
+  };
+  let Ok(()) = chop_cubic_at(src, parts, dst);
+
+  Ok(count.within_limits_add(1))
+}
+
+fn prepare_root(
+  candidates: &[NormalizedF32],
+  available: &mut core::slice::IterMut<'_, NormalizedF32Exclusive>,
+) -> Result<u8, Never> {
   let mut count = 0u8;
 
   for root in candidates {
@@ -259,14 +290,7 @@ pub fn chop_cubic_at_max_curvature(src: &[Point; 4], dst: &mut [Point; 13]) -> R
     }
   }
 
-  let Ok(length) = index(count);
-  let parts = match parameters.get(..length) {
-    Some(occupied) => occupied,
-    None => &[],
-  };
-  let Ok(()) = chop_cubic_at(src, parts, dst);
-
-  Ok(count.within_limits_add(1))
+  Ok(count)
 }
 
 pub fn chop_mono_cubic(
@@ -275,7 +299,7 @@ pub fn chop_mono_cubic(
   dst: &mut [Point; 7],
 ) -> Result<crate::CubicDchopAtInterceptAnswer, Never> {
   let coordinates = src.map(|point| {
-    let Ok(converted) = Point64::from_point(point);
+    let Ok(converted) = console_core_geometry::Point::from(point).map(f64::from);
 
     converted
   });
@@ -298,8 +322,9 @@ pub fn chop_mono_cubic(
   let Ok(pair) = cubic.chop_at(parameter);
 
   for (output, point) in dst.iter_mut().zip(pair) {
-    let Ok(converted) = point.to_point();
-    *output = converted;
+    let Ok(x) = nearest_f32_from_f64(point.x);
+    let Ok(y) = nearest_f32_from_f64(point.y);
+    *output = Point { x, y };
   }
 
   Ok(crate::CubicDchopAtInterceptAnswer::Yes)
@@ -308,6 +333,37 @@ pub fn chop_mono_cubic(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn clipping_a_cubic_on_either_axis_preserves_both_coordinates() {
+    let src = [
+      Point { x: 0.0, y: -4.0 },
+      Point { x: 2.0, y: 0.0 },
+      Point { x: 4.0, y: 4.0 },
+      Point { x: 6.0, y: 8.0 },
+    ];
+    let expected = [
+      Point { x: 0.0, y: -4.0 },
+      Point { x: 1.0, y: -2.0 },
+      Point { x: 2.0, y: 0.0 },
+      Point { x: 3.0, y: 2.0 },
+      Point { x: 4.0, y: 4.0 },
+      Point { x: 5.0, y: 6.0 },
+      Point { x: 6.0, y: 8.0 },
+    ];
+
+    for boundary in [
+      Boundary::Vertical(Column(3.0)),
+      Boundary::Horizontal(Row(2.0)),
+    ] {
+      let mut split = [Point::default(); 7];
+      assert_eq!(
+        chop_mono_cubic(&src, boundary, &mut split),
+        Ok(crate::CubicDchopAtInterceptAnswer::Yes)
+      );
+      assert_eq!(split, expected);
+    }
+  }
 
   #[test]
   fn chop_cubic_at_y_extrema_1() {

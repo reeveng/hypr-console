@@ -177,25 +177,36 @@ fn describe(
       let Ok(()) = apply_info(params, &tag, header, options);
     }
     (None, Some(tag)) => {
-      let Ok(_configured_with_n_frames) =
-        params.with_n_frames(u64::from(tag.num_mpeg_frames).within_limits_multiply(header.duration));
+      let Ok(_configured_with_n_frames) = params
+        .with_n_frames(u64::from(tag.num_mpeg_frames).within_limits_multiply(header.duration));
     }
     (None, None) => {
-      let Ok(()) =
-        source.seek_buffered_rev(u64::from(MPEG_HEADER_LEN.within_limits_add(header.frame_size)));
+      let Ok(()) = describe_seek_buffered_rev(source, params, header);
+    }
+  }
 
-      match source.seeking() {
-        Seeking::Anywhere => {
-          let Ok(estimate) = estimate_num_mpeg_frames(source);
+  Ok(())
+}
 
-          for frames in estimate.into_iter() {
-            let Ok(_configured_with_n_frames) =
-              params.with_n_frames(frames.within_limits_multiply(header.duration));
-          }
-        }
-        Seeking::ForwardOnly => {}
+fn describe_seek_buffered_rev(
+  source: &mut MediaSourceStream,
+  params: &mut CodecParameters,
+  header: &FrameHeader,
+) -> core::result::Result<(), console_core_never::Never> {
+  let Ok(()) = source.seek_buffered_rev(u64::from(
+    MPEG_HEADER_LEN.within_limits_add(header.frame_size),
+  ));
+
+  match source.seeking() {
+    Seeking::Anywhere => {
+      let Ok(estimate) = estimate_num_mpeg_frames(source);
+
+      for frames in estimate.into_iter() {
+        let Ok(_configured_with_n_frames) =
+          params.with_n_frames(frames.within_limits_multiply(header.duration));
       }
     }
+    Seeking::ForwardOnly => {}
   }
 
   Ok(())
@@ -400,9 +411,20 @@ impl MpaReader {
 
     let (header, _) = read_mpeg_frame_strict(&mut self.reader)?;
 
-    let seeked = self.reader.pos().within_limits_subtract(self.first_packet_pos);
+    let seeked = self
+      .reader
+      .pos()
+      .within_limits_subtract(self.first_packet_pos);
     let Ok(estimated) = scaled([seeked, duration], audio_byte_len);
 
+    self.preseek_coarse_with_estimated(&header, estimated)
+  }
+
+  fn preseek_coarse_with_estimated(
+    &mut self,
+    header: &FrameHeader,
+    estimated: Option<u64>,
+  ) -> Result<()> {
     let ts = match estimated {
       Some(ts) => ts,
       None => return seek_error(SeekErrorKind::Unseekable),
@@ -436,7 +458,10 @@ impl MpaReader {
   fn scan_frame(&mut self, required_ts: u64, scan: &mut Scan) -> Result<Scanned> {
     let word = sync_frame(&mut self.reader)?;
     let header = parse_frame_header(word)?;
-    let pos = self.reader.pos().within_limits_subtract(u64::from(MPEG_HEADER_LEN));
+    let pos = self
+      .reader
+      .pos()
+      .within_limits_subtract(u64::from(MPEG_HEADER_LEN));
     let Ok(slot) = index(scan.parsed & MAX_REF_FRAMES.within_limits_subtract(1));
 
     for entry in scan.ring.get_mut(slot).into_iter() {

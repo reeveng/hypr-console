@@ -74,7 +74,7 @@ impl Route {
   ) -> Result<ChannelHandle, Failure> {
     self.authorize(instance)?;
     let (client, server) = grant(context)?;
-    (client.process == self.owner && server.process == instance)
+    ((&client.process, &server.process) == (&self.owner, &instance))
       .then_some(())
       .ok_or(Failure::Stale)?;
     self.binding = Binding::Connected(Link { client, server });

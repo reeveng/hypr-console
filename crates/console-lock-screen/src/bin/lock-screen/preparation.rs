@@ -14,7 +14,7 @@ use console_core_state_machine::{
 use console_login_window::fingerprint::Verifier;
 use console_login_window::password::{self, Check, CheckError, Password};
 use console_login_window::{Availability, LocalAuthenticationFiles};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
 struct Preparation;
 
@@ -110,7 +110,7 @@ impl Credentials for LocalCredentials {
   }
 
   fn password_status(&mut self, pattern: Availability) -> Result<Availability, Never> {
-    check_password(pattern, &HostWorkers)
+    check_password(pattern, &HostWorkers::default())
   }
 
   fn wait_for_enrollment(&mut self, verifier: &mut Verifier) -> Result<(), Never> {

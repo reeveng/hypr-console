@@ -242,7 +242,7 @@ mod mixed_parity_tests {
                 relative
                     .checked_div(cell.stride)
                     .zip(relative.checked_rem(cell.stride))
-                    .is_some_and(|(row, column)| row < extent.height && column < extent.width)
+                    .is_some_and(|(row, column)| matches!((row < extent.height, column < extent.width), (true, true)))
             });
 
             match PixelMembership::from(inside) {
@@ -364,7 +364,7 @@ mod mixed_parity_tests {
             }
         });
         assert!(report.permutations_run >= 2);
-        assert!(avx2.is_none() || live_cells.get() > 0, "SIMD dispatch was never exercised");
+        assert!(!matches!((avx2, live_cells.get()), (Some(_), 0)), "SIMD dispatch was never exercised");
         assert!(declined_cells.get() > 0, "disabled dispatch was never exercised");
 
         match error.get() {

@@ -4,14 +4,14 @@
 //! grid. This is the final step before applying the edge adjustments to
 //! the original outline points.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, Flag, HintDirection, LowerBound, Maximum, Membership, Minimum, Presence,
-  Requirements, UpperBound,
+  UpperBound,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::super::{
@@ -58,27 +58,11 @@ pub(crate) fn hint_edges(
     );
     explicit_value
   };
-  let edges = axis.edges.as_mut_slice();
+  let Ok(()) = hint_edges_by_axis(axis, group);
 
-  match Requirements::from(
-    axis.dim == Dimension::Horizontal
-      && ({
-        let Ok(length) = console_core_number_conversion::fixed_index(edges.len());
-        length
-      } == 6
-        || {
-          let Ok(length) = console_core_number_conversion::fixed_index(edges.len());
-          length
-        } == 12),
-  ) {
-    Requirements::Met => {
-      let Ok(()) = hint_lowercase_m(edges, group);
-    }
-    Requirements::Unmet => {}
-  }
-
-  match Alternatives::from(serif_count > 0 || anchor_ix_2.is_none()) {
-    Alternatives::Any => {
+  match (serif_count, anchor_ix_2) {
+    (0, Some(_)) => {}
+    _ => {
       let Ok(()) = align_remaining_edges(
         axis,
         group,
@@ -88,7 +72,19 @@ pub(crate) fn hint_edges(
         recorder,
       );
     }
-    Alternatives::None => {}
+  }
+
+  Ok(())
+}
+
+fn hint_edges_by_axis(axis: &mut Axis, group: ScriptGroup) -> Result<(), Never> {
+  let edges = axis.edges.as_mut_slice();
+
+  match (axis.dim, edges.len()) {
+    (Dimension::Horizontal, 6 | 12) => {
+      let Ok(()) = hint_lowercase_m(edges, group);
+    }
+    _ => {}
   }
 
   Ok(())
@@ -106,9 +102,9 @@ fn align_edges_to_blues(
 ) -> Result<Option<u64>, Never> {
   let mut anchor_ix = None;
 
-  match Requirements::from(group == ScriptGroup::Default && axis.dim != Dimension::Vertical) {
-    Requirements::Met => return Ok(anchor_ix),
-    Requirements::Unmet => {}
+  match (group, axis.dim) {
+    (ScriptGroup::Default, Dimension::Horizontal) => return Ok(anchor_ix),
+    _ => {}
   }
 
   let Ok(fixed_index) = console_core_number_conversion::fixed_index(axis.edges.len());
@@ -296,7 +292,7 @@ fn align_stem_edges(
   mut recorder: Option<&mut HintsRecorder>,
 ) -> Result<(u64, Option<u64>), Never> {
   let mut serif_count = 0;
-  let mut last_stem_pos = None;
+  let mut last_stem_pos: Option<i32> = None;
   let mut delta = 0;
 
   let Ok(fixed_index) = console_core_number_conversion::fixed_index(axis.edges.len());
@@ -312,12 +308,9 @@ fn align_stem_edges(
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix);
         migrated_value
       });
-      let (edge2_pos, edge2_has_blue) = match link_ix.and_then(|ix| {
-        let Ok(position) = console_core_number_conversion::index(ix);
-        edges.get(position)
-      }) {
-        Some(linked) => (linked.pos, linked.blue_edge.is_some()),
-        None => (0, false),
+      let (edge2_pos, edge2_has_blue) = {
+        let Ok(i32bool) = align_stem_edges_link_ix(edges, link_ix);
+        i32bool
       };
       (edge.flags, link_ix, edge.pos, edge2_pos, edge2_has_blue)
     };
@@ -337,21 +330,19 @@ fn align_stem_edges(
       }
     };
 
-    match Equality::from(group == ScriptGroup::Default) {
-      Equality::Unequal => match last_stem_pos {
-        Some(last_pos) => match Alternatives::from(
-          edge_pos < i32::wrapping_add(last_pos, 64)
-            || edge2_pos_for_cjk < i32::wrapping_add(last_pos, 64),
-        ) {
-          Alternatives::Any => {
-            serif_count = u64::wrapping_add(serif_count, 1);
+    match (group, last_stem_pos) {
+      (ScriptGroup::Cjk | ScriptGroup::Indic, Some(last_pos)) => {
+        let start = edge_pos.min(edge2_pos_for_cjk);
+
+        match LowerBound::from(start < last_pos.wrapping_add(64)) {
+          LowerBound::Below => {
+            serif_count = serif_count.wrapping_add(1);
             continue;
           }
-          Alternatives::None => {}
-        },
-        None => {}
-      },
-      Equality::Equal => {}
+          LowerBound::NotBelow => {}
+        }
+      }
+      _ => {}
     }
 
     match Flag::from(edge2_has_blue) {
@@ -442,10 +433,7 @@ fn align_stem_edges(
           delta,
         );
 
-        match Requirements::from(axis.dim != Dimension::Vertical && anchor_ix.is_none()) {
-          Requirements::Met => delta = adjustment,
-          Requirements::Unmet => {}
-        }
+        let Ok(()) = align_stem_edges_for_edge_ix(axis, anchor_ix, &mut delta, adjustment);
 
         anchor_ix = Some(edge_ix);
         match axis.edges.font_record_mut(edge_ix) {
@@ -466,14 +454,40 @@ fn align_stem_edges(
   Ok((serif_count, anchor_ix))
 }
 
+fn align_stem_edges_link_ix(edges: &[Edge], link_ix: Option<u64>) -> Result<(i32, bool), Never> {
+  Ok(
+    match link_ix.and_then(|ix| {
+      let Ok(position) = console_core_number_conversion::index(ix);
+      edges.get(position)
+    }) {
+      Some(linked) => (linked.pos, linked.blue_edge.is_some()),
+      None => (0, false),
+    },
+  )
+}
+
+fn align_stem_edges_for_edge_ix(
+  axis: &mut Axis,
+  anchor_ix: Option<u64>,
+  delta: &mut i32,
+  adjustment: i32,
+) -> Result<(), Never> {
+  match (axis.dim, anchor_ix) {
+    (Dimension::Horizontal, None) => *delta = adjustment,
+    _ => {}
+  }
+
+  Ok(())
+}
+
 #[doc = " Make sure that lowercase m's maintain symmetry."]
 #[doc = ""]
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L3365>"]
 fn hint_lowercase_m(edges: &mut [Edge], group: ScriptGroup) -> Result<(), Never> {
   let Ok(fixed_index) = console_core_number_conversion::fixed_index(edges.len());
-  let (edge1_ix, edge2_ix, edge3_ix) = match Equality::from(fixed_index == 6) {
-    Equality::Equal => (0, 2, 4),
-    Equality::Unequal => (1, 5, 9),
+  let (edge1_ix, edge2_ix, edge3_ix) = {
+    let Ok(u64u64u) = select_vertical_stems(fixed_index);
+    u64u64u
   };
   let edge1 = match edges.font_record(edge1_ix) {
     Ok(element) => element,
@@ -552,6 +566,17 @@ fn hint_lowercase_m(edges: &mut [Edge], group: ScriptGroup) -> Result<(), Never>
     Equality::Equal => {}
   }
 
+  hint_lowercase_m_with_delta(edges, delta)
+}
+
+fn select_vertical_stems(fixed_index: u64) -> Result<(u64, u64, u64), Never> {
+  Ok(match Equality::from(fixed_index == 6) {
+    Equality::Equal => (0, 2, 4),
+    Equality::Unequal => (1, 5, 9),
+  })
+}
+
+fn hint_lowercase_m_with_delta(edges: &mut [Edge], delta: i32) -> Result<(), Never> {
   {
     let explicit_numeric_amount_27782 = delta;
     let explicit_numeric_target_27782 = &mut (match edges.get_mut(8) {
@@ -687,28 +712,38 @@ fn adjust_link(
       }
       .pos = new_pos;
 
-      match recorder.as_mut() {
-        Some(recorder_2) => {
-          let Ok(()) = recorder_2.record_edge(
-            dim,
-            EdgeAction::Bound,
-            crate::outline::autohint::recorder::EdgeIndices {
-              edge_ix,
-              edge2_ix: None,
-              edge3_ix: None,
-              lower_bound_ix: None,
-              upper_bound_ix: None,
-            },
-            None,
-          );
-        }
-        None => {}
-      }
+      let Ok(()) = adjust_link_recorder(dim, edge_ix, &mut recorder);
     }
     UpperBound::NotAbove => {}
   }
 
   Ok(Some(()))
+}
+
+fn adjust_link_recorder(
+  dim: Dimension,
+  edge_ix: u64,
+  recorder: &mut Option<&mut HintsRecorder>,
+) -> Result<(), Never> {
+  match recorder.as_mut() {
+    Some(recorder_2) => {
+      let Ok(()) = recorder_2.record_edge(
+        dim,
+        EdgeAction::Bound,
+        crate::outline::autohint::recorder::EdgeIndices {
+          edge_ix,
+          edge2_ix: None,
+          edge3_ix: None,
+          lower_bound_ix: None,
+          upper_bound_ix: None,
+        },
+        None,
+      );
+    }
+    None => {}
+  }
+
+  Ok(())
 }
 
 #[must_use]
@@ -768,17 +803,7 @@ fn find_bounding_completed_edges(edges: &[Edge], ix: u64) -> Result<[Option<u64>
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2697>"]
 #[must_use]
 fn snap_width(widths: &[ScaledWidth], width: i32) -> Result<i32, Never> {
-  let (_, ref_width) = widths.iter().fold(
-    (i32::wrapping_add(i32::wrapping_add(64, 32), 2), width),
-    |(best_dist, ref_width), candidate| {
-      let dist = i32::wrapping_sub(width, candidate.scaled).abs();
-
-      match LowerBound::from(dist < best_dist) {
-        LowerBound::Below => (dist, candidate.scaled),
-        LowerBound::NotBelow => (best_dist, ref_width),
-      }
-    },
-  );
+  let Ok(ref_width) = snap_width_ref_width(widths, width);
   let Ok(scaled) = pix_round(ref_width);
 
   Ok(match Minimum::from(width >= ref_width) {
@@ -791,6 +816,21 @@ fn snap_width(widths: &[ScaledWidth], width: i32) -> Result<i32, Never> {
       UpperBound::NotAbove => width,
     },
   })
+}
+
+fn snap_width_ref_width(widths: &[ScaledWidth], width: i32) -> Result<i32, Never> {
+  let (_, ref_width) = widths.iter().fold(
+    (i32::wrapping_add(i32::wrapping_add(64, 32), 2), width),
+    |(best_dist, ref_width), candidate| {
+      let dist = i32::wrapping_sub(width, candidate.scaled).abs();
+
+      match LowerBound::from(dist < best_dist) {
+        LowerBound::Below => (dist, candidate.scaled),
+        LowerBound::NotBelow => (best_dist, ref_width),
+      }
+    },
+  );
+  Ok(ref_width)
 }
 
 #[doc = " Compute the snapped width of a given stem."]
@@ -807,43 +847,20 @@ fn stem_width(
 ) -> Result<i32, Never> {
   let Ok(contains) = scale.flags.contains(ScaleFlags::STEM_ADJUST);
 
-  match Alternatives::from(
-    !matches!(contains, Membership::Included)
-      || (group == ScriptGroup::Default && metrics.width_metrics.is_extra_light),
-  ) {
-    Alternatives::Any => return Ok(width),
-    Alternatives::None => {}
+  match (contains, group, metrics.width_metrics.is_extra_light) {
+    (Membership::Excluded, ..) | (_, ScriptGroup::Default, true) => return Ok(width),
+    _ => {}
   }
 
   let is_vertical = metrics.dim == Dimension::Vertical;
-  let sign = match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(width),
-    &::core::convert::identity(0),
-  ) {
-    ::core::cmp::Ordering::Less => -1,
-    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 1,
-  };
+  let Ok(sign) = stem_width_sign(width);
   let mut dist = width.abs();
 
-  match Alternatives::from(
-    (is_vertical
-      && !matches!(
-        {
-          let Ok(explicit_value) = scale.flags.contains(ScaleFlags::VERTICAL_SNAP);
-          explicit_value
-        },
-        Membership::Included
-      ))
-      || (!is_vertical
-        && !matches!(
-          {
-            let Ok(explicit_value) = scale.flags.contains(ScaleFlags::HORIZONTAL_SNAP);
-            explicit_value
-          },
-          Membership::Included
-        )),
-  ) {
-    Alternatives::Any => {
+  let Ok(snap) = stem_width_snap(metrics);
+  let Ok(snapping) = scale.flags.contains(snap);
+
+  match snapping {
+    Membership::Excluded => {
       return unsnapped_stem_width(
         metrics,
         group,
@@ -853,7 +870,7 @@ fn stem_width(
         stem_flags,
       );
     }
-    Alternatives::None => {
+    Membership::Included => {
       let Ok(snapped) = snapped_stem_distance(
         metrics,
         group,
@@ -866,6 +883,25 @@ fn stem_width(
   }
 
   Ok(i32::wrapping_mul(dist, sign))
+}
+
+fn stem_width_sign(width: i32) -> Result<i32, Never> {
+  Ok(
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(width),
+      &::core::convert::identity(0),
+    ) {
+      ::core::cmp::Ordering::Less => -1,
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 1,
+    },
+  )
+}
+
+fn stem_width_snap(metrics: &ScaledAxisMetrics) -> Result<ScaleFlags, Never> {
+  Ok(match metrics.dim {
+    Dimension::Vertical => ScaleFlags::VERTICAL_SNAP,
+    Dimension::Horizontal => ScaleFlags::HORIZONTAL_SNAP,
+  })
 }
 
 struct StemWidthArguments {
@@ -1025,7 +1061,7 @@ fn hint_normal_stem_cjk(
   let mut d_off2 = cur_pos2 & 63;
   let mut delta = 0;
 
-  match Alternatives::from(d_off1 == 0 || d_off2 == 0) {
+  match Alternatives::from([&d_off1, &d_off2].contains(&&0)) {
     Alternatives::Any => return finish(axis, delta),
     Alternatives::None => {}
   }
@@ -1050,21 +1086,17 @@ fn hint_normal_stem_cjk(
     Maximum::Outside => {}
   }
 
-  match Requirements::from(
-    threshold < 64
-      && (d_off1 >= threshold
-        || u_off1 >= threshold
-        || d_off2 >= threshold
-        || u_off2 >= threshold),
-  ) {
-    Requirements::Met => return finish(axis, delta),
-    Requirements::Unmet => {}
+  let largest_offset = d_off1.max(u_off1).max(d_off2).max(u_off2);
+
+  match (threshold, largest_offset >= threshold) {
+    (..64, true) => return finish(axis, delta),
+    _ => {}
   }
 
   let mut offset = cur_len & 63;
 
   match LowerBound::from(offset < 32) {
-    LowerBound::Below => match Alternatives::from(u_off1 <= offset || d_off2 <= offset) {
+    LowerBound::Below => match Alternatives::from(u_off1.min(d_off2) <= offset) {
       Alternatives::Any => return finish(axis, delta),
       Alternatives::None => {}
     },
@@ -1122,18 +1154,11 @@ fn stem_threshold(axis: &Axis, edge: &Edge, edge2: &Edge, adjust: Flag) -> Resul
 
       let Ok(edge_contains) = edge.flags.contains(TopoFlags::ROUND);
 
-      match Requirements::from(
-        matches!(edge_contains, Membership::Included)
-          && matches!(
-            {
-              let Ok(explicit_value) = edge2.flags.contains(TopoFlags::ROUND);
-              explicit_value
-            },
-            Membership::Included
-          ),
-      ) {
-        Requirements::Met => delta,
-        Requirements::Unmet => i32::wrapping_div(delta, 3),
+      let Ok(second_round) = edge2.flags.contains(TopoFlags::ROUND);
+
+      match (edge_contains, second_round) {
+        (Membership::Included, Membership::Included) => delta,
+        _ => i32::wrapping_div(delta, 3),
       }
     }
   };
@@ -1198,9 +1223,9 @@ fn align_anchored_stem(
     Membership::Excluded => match LowerBound::from(cur_len < 96) {
       LowerBound::Below => {
         let Ok(cur_pos1) = pix_round(original_center);
-        let (u_off, d_off) = match Maximum::from(cur_len <= 64) {
-          Maximum::Within => (32, 32),
-          Maximum::Outside => (38, 26),
+        let (u_off, d_off) = {
+          let Ok(i32i) = align_anchored_stem_cur_len(cur_len);
+          i32i
         };
         let delta1 = i32::wrapping_sub(original_center, i32::wrapping_sub(cur_pos1, u_off)).abs();
         let delta2 = i32::wrapping_sub(original_center, i32::wrapping_add(cur_pos1, d_off)).abs();
@@ -1298,6 +1323,13 @@ fn align_anchored_stem(
   Ok(())
 }
 
+fn align_anchored_stem_cur_len(cur_len: i32) -> Result<(i32, i32), Never> {
+  Ok(match Maximum::from(cur_len <= 64) {
+    Maximum::Within => (32, 32),
+    Maximum::Outside => (38, 26),
+  })
+}
+
 fn align_first_stem(
   axis: &mut Axis,
   metrics: &ScaledAxisMetrics,
@@ -1322,10 +1354,7 @@ fn align_first_stem(
     edge2.flags,
   );
 
-  let (u_off, d_off) = match Maximum::from(cur_len <= 64) {
-    Maximum::Within => (32, 32),
-    Maximum::Outside => (38, 26),
-  };
+  let Ok((u_off, d_off)) = align_first_stem_u_off(cur_len);
 
   match LowerBound::from(cur_len < 96) {
     LowerBound::Below => {
@@ -1394,6 +1423,13 @@ fn align_first_stem(
   Ok(())
 }
 
+fn align_first_stem_u_off(cur_len: i32) -> Result<(i32, i32), Never> {
+  Ok(match Maximum::from(cur_len <= 64) {
+    Maximum::Within => (32, 32),
+    Maximum::Outside => (38, 26),
+  })
+}
+
 fn position_between_edges(
   axis: &mut Axis,
   AnchoredEdge {
@@ -1411,17 +1447,7 @@ fn position_between_edges(
     Some((before_ix_2, after_ix_2)) => {
       let before = edges.font_record(before_ix_2)?;
       let after = edges.font_record(after_ix_2)?;
-      let new_pos = match Equality::from(after.opos == before.opos) {
-        Equality::Equal => before.pos,
-        Equality::Unequal => i32::wrapping_add(before.pos, {
-          let Ok(explicit_value) = fixed_mul_div(crate::arguments::FixedScale {
-            value: i32::wrapping_sub(edge_opos, before.opos),
-            multiplier: i32::wrapping_sub(after.pos, before.pos),
-            divisor: i32::wrapping_sub(after.opos, before.opos),
-          });
-          explicit_value
-        }),
-      };
+      let Ok(new_pos) = position_between_edges_for_after_ix(edge_opos, before, after);
       let first_edge_target = edges.font_record_mut(edge_ix)?;
       first_edge_target.pos = new_pos;
 
@@ -1479,6 +1505,24 @@ fn position_between_edges(
   Ok(())
 }
 
+fn position_between_edges_for_after_ix(
+  edge_opos: i32,
+  before: &Edge,
+  after: &Edge,
+) -> Result<i32, Never> {
+  Ok(match Equality::from(after.opos == before.opos) {
+    Equality::Equal => before.pos,
+    Equality::Unequal => i32::wrapping_add(before.pos, {
+      let Ok(explicit_value) = fixed_mul_div(crate::arguments::FixedScale {
+        value: i32::wrapping_sub(edge_opos, before.opos),
+        multiplier: i32::wrapping_sub(after.pos, before.pos),
+        divisor: i32::wrapping_sub(after.opos, before.opos),
+      });
+      explicit_value
+    }),
+  })
+}
+
 struct AnchoredEdge {
   edge_ix: u64,
   anchor_ix: u64,
@@ -1500,10 +1544,7 @@ fn align_remaining_latin_edges(
         Err(_out_of_bounds) => return Ok(()),
       };
       let Ok(edge_serif) = edge.serif(edges);
-      let delta = match edge_serif.map(|serif| i32::wrapping_sub(serif.opos, edge.opos).abs()) {
-        Some(present) => present,
-        None => 1000,
-      };
+      let Ok(delta) = prepare_edge_ix(edge, edge_serif);
       (edge.flags, edge.opos, edge.serif_ix, delta)
     };
 
@@ -1627,6 +1668,15 @@ fn align_remaining_latin_edges(
   Ok(())
 }
 
+fn prepare_edge_ix(edge: &Edge, edge_serif: Option<&Edge>) -> Result<i32, Never> {
+  Ok(
+    match edge_serif.map(|serif| i32::wrapping_sub(serif.opos, edge.opos).abs()) {
+      Some(present) => present,
+      None => 1000,
+    },
+  )
+}
+
 fn align_remaining_cjk_edges(axis: &mut Axis, mut serif_count: u64) -> Result<(), Never> {
   let Ok(fixed_index) = console_core_number_conversion::fixed_index(axis.edges.len());
 
@@ -1715,17 +1765,7 @@ fn align_remaining_cjk_edges(axis: &mut Axis, mut serif_count: u64) -> Result<()
           Err(_out_of_bounds) => return Ok(()),
         };
 
-        let pos = match Equality::from(after.fpos == before.fpos) {
-          Equality::Equal => before.pos,
-          Equality::Unequal => {
-            let Ok(offset) = fixed_mul_div(crate::arguments::FixedScale {
-              value: i32::from(edge.fpos).wrapping_sub(i32::from(before.fpos)),
-              multiplier: after.pos.wrapping_sub(before.pos),
-              divisor: i32::from(after.fpos).wrapping_sub(i32::from(before.fpos)),
-            });
-            before.pos.wrapping_add(offset)
-          }
-        };
+        let Ok(pos) = prepare_after_ix(edge, before, after);
 
         match edges.font_record_mut(edge_ix) {
           Ok(element) => element.pos = pos,
@@ -1739,6 +1779,20 @@ fn align_remaining_cjk_edges(axis: &mut Axis, mut serif_count: u64) -> Result<()
   Ok(())
 }
 
+fn prepare_after_ix(edge: &Edge, before: Edge, after: Edge) -> Result<i32, Never> {
+  Ok(match Equality::from(after.fpos == before.fpos) {
+    Equality::Equal => before.pos,
+    Equality::Unequal => {
+      let Ok(offset) = fixed_mul_div(crate::arguments::FixedScale {
+        value: i32::from(edge.fpos).wrapping_sub(i32::from(before.fpos)),
+        multiplier: after.pos.wrapping_sub(before.pos),
+        divisor: i32::from(after.fpos).wrapping_sub(i32::from(before.fpos)),
+      });
+      before.pos.wrapping_add(offset)
+    }
+  })
+}
+
 fn latin_stem_distance(
   scale: &Scale,
   StemWidthArguments { width, base_delta }: StemWidthArguments,
@@ -1746,19 +1800,15 @@ fn latin_stem_distance(
 ) -> Result<i32, Never> {
   match LowerBound::from(dist < 192) {
     LowerBound::Below => {
-      return Ok(match dist & 63 {
-        10..32 => (dist & -64).wrapping_add(10),
-        32..54 => (dist & -64).wrapping_add(54),
-        _ => dist,
-      });
+      return latin_stem_distance_dist(dist);
     }
     LowerBound::NotBelow => {}
   }
 
   let mut new_base_delta = 0;
 
-  match Alternatives::from((width > 0 && base_delta > 0) || (width < 0 && base_delta < 0)) {
-    Alternatives::Any => match LowerBound::from(scale.size.0 < 10.0) {
+  match (width.signum(), base_delta.signum()) {
+    (1, 1) | (-1, -1) => match LowerBound::from(scale.size.0 < 10.0) {
       LowerBound::Below => {
         new_base_delta = base_delta;
       }
@@ -1772,11 +1822,19 @@ fn latin_stem_distance(
         LowerBound::NotBelow => {}
       },
     },
-    Alternatives::None => {}
+    _ => {}
   }
 
   dist = i32::wrapping_add(i32::wrapping_sub(dist, new_base_delta.abs()), 32) & !63;
   Ok(dist)
+}
+
+fn latin_stem_distance_dist(dist: i32) -> Result<i32, Never> {
+  Ok(match dist & 63 {
+    10..32 => (dist & -64).wrapping_add(10),
+    32..54 => (dist & -64).wrapping_add(54),
+    _ => dist,
+  })
 }
 
 fn snapped_stem_distance(
@@ -1790,10 +1848,7 @@ fn snapped_stem_distance(
 
   match orientation {
     crate::explicit_answers::Orientation::Vertical => {
-      return Ok(match dist {
-        ..64 => 64,
-        _ => dist.wrapping_add(16) & !63,
-      });
+      return round_vertical_stem(dist);
     }
     crate::explicit_answers::Orientation::Horizontal => {}
   }
@@ -1802,10 +1857,7 @@ fn snapped_stem_distance(
 
   match mono {
     Membership::Included => {
-      return Ok(match dist {
-        ..64 => 64,
-        _ => dist.wrapping_add(32) & !63,
-      });
+      return round_monochrome_stem(dist);
     }
     Membership::Excluded => {}
   }
@@ -1819,13 +1871,31 @@ fn snapped_stem_distance(
   let rounded = dist.wrapping_add(22) & !63;
   let delta = rounded.wrapping_sub(original_dist).abs();
 
-  match Requirements::from(group == ScriptGroup::Default && delta >= 16) {
-    Requirements::Met => Ok(match original_dist {
-      ..48 => original_dist.wrapping_add(64).wrapping_shr(1),
-      _ => original_dist,
-    }),
-    Requirements::Unmet => Ok(rounded),
+  match (group, delta) {
+    (ScriptGroup::Default, 16..) => preserve_stem_width(original_dist),
+    _ => Ok(rounded),
   }
+}
+
+fn round_vertical_stem(dist: i32) -> Result<i32, Never> {
+  Ok(match dist {
+    ..64 => 64,
+    _ => dist.wrapping_add(16) & !63,
+  })
+}
+
+fn round_monochrome_stem(dist: i32) -> Result<i32, Never> {
+  Ok(match dist {
+    ..64 => 64,
+    _ => dist.wrapping_add(32) & !63,
+  })
+}
+
+fn preserve_stem_width(original_dist: i32) -> Result<i32, Never> {
+  Ok(match original_dist {
+    ..48 => original_dist.wrapping_add(64).wrapping_shr(1),
+    _ => original_dist,
+  })
 }
 
 fn unsnapped_stem_width(
@@ -1837,31 +1907,20 @@ fn unsnapped_stem_width(
   stem_flags: TopoFlags,
 ) -> Result<i32, Never> {
   let is_vertical = metrics.dim == Dimension::Vertical;
-  let sign = match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(width),
-    &::core::convert::identity(0),
-  ) {
-    ::core::cmp::Ordering::Less => -1,
-    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 1,
-  };
+  let Ok(sign) = stem_width_sign(width);
   let mut dist = width.abs();
 
   match Equality::from(group == ScriptGroup::Default) {
     Equality::Equal => {
       let Ok(serif) = stem_flags.contains(TopoFlags::SERIF);
 
-      match Requirements::from(matches!(serif, Membership::Included) && is_vertical && dist < 192)
-      {
-        Requirements::Met => return Ok(dist.wrapping_mul(sign)),
-        Requirements::Unmet => {}
+      match (serif, is_vertical, dist) {
+        (Membership::Included, true, ..192) => return Ok(dist.wrapping_mul(sign)),
+        _ => {}
       }
 
       let Ok(round) = base_flags.contains(TopoFlags::ROUND);
-      dist = match (round, dist) {
-        (Membership::Included, ..80) => 64,
-        (Membership::Excluded, ..56) => 56,
-        _ => dist,
-      };
+      let Ok(()) = unsnapped_stem_width_dist(&mut dist, round);
     }
     Equality::Unequal => {}
   }
@@ -1893,17 +1952,33 @@ fn unsnapped_stem_width(
     Equality::Unequal => {
       dist = match dist {
         ..54 => dist.wrapping_add(54_i32.wrapping_sub(dist).wrapping_div(2)),
-        54..192 => match dist & 63 {
-          10..22 => (dist & -64).wrapping_add(10),
-          42..54 => (dist & -64).wrapping_add(54),
-          _ => dist,
-        },
+        54..192 => {
+          let Ok(selected_dist) = unsnapped_stem_width_wrapping_add(dist);
+          selected_dist
+        }
         _ => dist,
       };
     }
   }
 
   Ok(i32::wrapping_mul(dist, sign))
+}
+
+fn unsnapped_stem_width_dist(dist: &mut i32, round: Membership) -> Result<(), Never> {
+  *dist = match (round, *dist) {
+    (Membership::Included, ..80) => 64,
+    (Membership::Excluded, ..56) => 56,
+    _ => *dist,
+  };
+  Ok(())
+}
+
+fn unsnapped_stem_width_wrapping_add(dist: i32) -> Result<i32, Never> {
+  Ok(match dist & 63 {
+    10..22 => (dist & -64).wrapping_add(10),
+    42..54 => (dist & -64).wrapping_add(54),
+    _ => dist,
+  })
 }
 
 fn finish_cjk_stem(
@@ -2070,13 +2145,7 @@ mod tests {
         super::super::link_outline_segments(&mut outline, axis, scaled, unscaled, group);
       let Ok(()) = topo::compute_edges(axis, across, direction, up.scale, group);
 
-      match Equality::from(axis.dim == Dimension::Vertical) {
-        Equality::Equal => {
-          let Ok(()) =
-            topo::compute_blue_edges(axis, &scale, &unscaled.blues, &scaled.blues, group);
-        }
-        Equality::Unequal => {}
-      }
+      let Ok(()) = check_unscaled(scale, group, axis, scaled, unscaled);
 
       let Ok(()) = hint_edges(axis, scaled, group, &scale, direction, None);
     }
@@ -2094,6 +2163,24 @@ mod tests {
       .collect::<Vec<_>>();
     assert_eq!(h_edges, expected_h_edges);
     assert_eq!(v_edges, expected_v_edges);
+
+    Ok(())
+  }
+
+  fn check_unscaled(
+    scale: Scale,
+    group: ScriptGroup,
+    axis: &mut Axis,
+    scaled: &ScaledAxisMetrics,
+    unscaled: &crate::outline::autohint::metrics::UnscaledAxisMetrics,
+  ) -> Result<(), Never> {
+    match Equality::from(axis.dim == Dimension::Vertical) {
+      Equality::Equal => {
+        let Ok(()) =
+          topo::compute_blue_edges(axis, &scale, &unscaled.blues, &scaled.blues, group);
+      }
+      Equality::Unequal => {}
+    }
 
     Ok(())
   }

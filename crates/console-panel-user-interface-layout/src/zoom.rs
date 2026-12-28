@@ -242,7 +242,12 @@ mod tests {
       };
       let Ok(seen) = zoom.place(PHOTOGRAPH, ROOM);
 
-      assert!(seen.from.x >= 0.0 && seen.from.y >= 0.0, "{seen:?}");
+      assert!(
+        [seen.from.x, seen.from.y]
+          .into_iter()
+          .all(|component| component >= 0.0),
+        "{seen:?}"
+      );
       assert!(seen.from.x + seen.seen.width <= 4000.0, "{seen:?}");
       assert!(seen.from.y + seen.seen.height <= 2000.0, "{seen:?}");
     }

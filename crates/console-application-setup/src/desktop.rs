@@ -22,7 +22,7 @@ fn merge(settings: &mut Settings, source: &str) -> Result<()> {
   for row in source
     .lines()
     .map(str::trim)
-    .reject(|row| row.is_empty() || row.starts_with(['#', ';']))
+    .reject(|row| matches!(row.as_bytes(), [] | [b'#' | b';', ..]))
   {
     let Ok(heading) = console_core_initialization_files::heading(row);
 
@@ -201,7 +201,9 @@ fn shortcuts(old: &str, mut settings: String) -> Result<String> {
   let bindings = old
     .lines()
     .reject(|line| {
-      !line.starts_with("{ key = \"Insert\"") && !line.starts_with("{ key = \"Return\"")
+      ["{ key = \"Insert\"", "{ key = \"Return\""]
+        .into_iter()
+        .all(|prefix| !line.starts_with(prefix))
     })
     .collect::<Vec<_>>()
     .join("\n");
@@ -287,7 +289,6 @@ fn old_services(user: &Account, plan: &mut Plan) -> Result<()> {
   }
 
   old_equalizer(user, plan)
-
 }
 
 fn old_equalizer(user: &Account, plan: &mut Plan) -> Result<()> {
@@ -427,7 +428,6 @@ fn backup_entry(path: &Path, folder: &Path, name: &str) -> Result<(Entry, Value)
   let value = current(path)?;
   let info = record(folder, name, &value)?;
   Ok((value, info))
-
 }
 
 fn backup(user: &Account, folder: &Path, todo: &Plan) -> Result<Plan> {
@@ -478,7 +478,6 @@ fn install(user: &Account, todo: &Plan, previous: &Plan, folder: &Path) -> Resul
   }
 
   finish(user, previous, done, folder)
-
 }
 
 fn finish(user: &Account, previous: &Plan, done: Vec<&String>, folder: &Path) -> Result<()> {
@@ -583,17 +582,24 @@ fn available(path: &Path) -> Result<Presence> {
     .ok_or("Invalid backup name")?;
   let Ok(done) = file(&path.join("done"));
   let Ok(undone) = file(&path.join("undone"));
-  Ok(Presence::from(
-    (name.starts_with("desktop-") || name.starts_with("console-desktop-"))
-      && done == Presence::Present
-      && undone == Presence::Absent,
-  ))
+  Ok(
+    match Presence::from(
+      ["desktop-", "console-desktop-"]
+        .into_iter()
+        .any(|prefix| name.starts_with(prefix)),
+    ) {
+      Presence::Present => match Presence::from(done == Presence::Present) {
+        Presence::Present => Presence::from(undone == Presence::Absent),
+        Presence::Absent => Presence::Absent,
+      },
+      Presence::Absent => Presence::Absent,
+    },
+  )
 }
 
 fn modified(path: &Path) -> Result<std::time::SystemTime> {
   let meta = LocalFiles::run(filesystem::metadata(path))?;
   meta.modified().map_err(From::from)
-
 }
 
 fn undo_batch(path: PathBuf) -> Result<Option<(std::time::SystemTime, PathBuf)>> {

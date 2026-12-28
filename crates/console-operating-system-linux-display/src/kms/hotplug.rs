@@ -100,19 +100,21 @@ fn datagram_change(
   );
 
   match (sender, data) {
-    (Some(0), Some(received)) => {
-      for card in cards {
-        match display_change(received, card) {
-          Ok(DisplayChange::Modified) => return Ok(DisplayChange::Modified),
-          Ok(DisplayChange::Current) => {}
-        }
-      }
-
-      Ok(DisplayChange::Current)
-    }
+    (Some(0), Some(received)) => datagram_change_card(cards, received),
     (Some(0), None) => Ok(DisplayChange::Modified),
     (Some(_) | None, _) => Ok(DisplayChange::Current),
   }
+}
+
+fn datagram_change_card(cards: &[Vec<u8>], received: &[u8]) -> Result<DisplayChange, Never> {
+  for card in cards {
+    match display_change(received, card) {
+      Ok(DisplayChange::Modified) => return Ok(DisplayChange::Modified),
+      Ok(DisplayChange::Current) => {}
+    }
+  }
+
+  Ok(DisplayChange::Current)
 }
 
 enum Subsystem {
@@ -140,6 +142,15 @@ fn display_change(data: &[u8], card: &[u8]) -> Result<DisplayChange, Never> {
     }
   }
 
+  display_change_with_device(card, subsystem, event, device)
+}
+
+fn display_change_with_device(
+  card: &[u8],
+  subsystem: Subsystem,
+  event: Event,
+  device: Option<&[u8]>,
+) -> Result<DisplayChange, Never> {
   Ok(match (subsystem, event, device) {
     (Subsystem::Drm, Event::Hotplug, Some(path)) => path
       .split(|byte| *byte == b'/')

@@ -48,7 +48,7 @@ fn alternate_samples(
   poll: &mut Trial,
   irq: &mut Trial,
 ) -> Result<(), Error> {
-  Ok(match index.rem_euclid(2) {
+  match index.rem_euclid(2) {
     0 => {
       let polling_sample = sample(function, base, Completion::Polling)?;
       let interrupt_sample = sample(function, base, Completion::Interrupt)?;
@@ -60,7 +60,9 @@ fn alternate_samples(
       *irq = interrupt_sample;
       *poll = polling_sample;
     }
-  })
+  }
+
+  Ok(())
 }
 
 fn interrupt_first(function: Function, base: u64) -> Result<(Trial, Trial), Error> {
@@ -80,16 +82,11 @@ fn finish_sample(
   mut wake: Wake,
   mut pending: super::Pending,
 ) -> Result<Trial, Error> {
-  let (during_wait, wait_calls) = match mode {
-    Completion::Polling => {
-      let polls = pending.finish_polling()?;
-      (0, u64::from(polls))
-    }
-    Completion::Interrupt => {
-      let waiting = pending.finish_parked(&mut wake, &mut (), |_, ()| Ok(()))?;
-      waiting
-    }
+  let completion = match mode {
+    Completion::Polling => pending.finish_polling().map(|polls| (0, u64::from(polls))),
+    Completion::Interrupt => pending.finish_parked(&mut wake, &mut (), |_, ()| Ok(())),
   };
+  let (during_wait, wait_calls) = completion?;
   let Ok(ended) = timestamp();
   let elapsed = ended.wrapping_sub(pending.submitted);
   let () = pending.device.close()?;

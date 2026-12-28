@@ -169,7 +169,7 @@ impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 impl ByteSource for std::fs::File {
   fn len(&self) -> Result<u64, SourceError> {
-    console_operating_system_files::metadata(self)
+    console_operating_system_files_local::metadata(self)
       .map(|details| details.len())
       .map_err(SourceError::from)
   }
@@ -183,7 +183,8 @@ impl ByteSource for std::fs::File {
       into,
     )?;
 
-    console_operating_system_files::read_exact_at(self, offset, into).map_err(SourceError::from)
+    console_operating_system_files_local::read_exact_at(self, offset, into)
+      .map_err(SourceError::from)
   }
 }
 
@@ -275,14 +276,7 @@ impl<R: Read + Seek> ByteSource for ReadSeekSource<R> {
       .map_err(|_in_use| SourceError::from(SourceErrorKind::WouldBlock))?;
     let (reader, position) = &mut *held;
 
-    match ReadPosition::from(*position == Some(offset)) {
-      ReadPosition::AtOffset => {}
-      ReadPosition::NeedsSeek => {
-        *position = None;
-
-        reader.seek(SeekFrom::Start(offset))?;
-      }
-    }
+    Self::read_offset(offset, reader, position)?;
 
     *position = None;
 
@@ -298,6 +292,26 @@ impl<R: Read + Seek> ByteSource for ReadSeekSource<R> {
     read?;
 
     *position = Some(end);
+
+    Ok(())
+  }
+}
+
+#[cfg(feature = "std")]
+impl<R: Read + Seek> ReadSeekSource<R> {
+  fn read_offset(
+    offset: u64,
+    reader: &mut R,
+    position: &mut Option<u64>,
+  ) -> Result<(), SourceError> {
+    match ReadPosition::from(*position == Some(offset)) {
+      ReadPosition::AtOffset => {}
+      ReadPosition::NeedsSeek => {
+        *position = None;
+
+        reader.seek(SeekFrom::Start(offset))?;
+      }
+    }
 
     Ok(())
   }

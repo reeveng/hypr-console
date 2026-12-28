@@ -171,7 +171,12 @@ pub struct Set {
   pub pictures: Vec<Picture>,
 }
 
-fn keep_best<T>(standing: &mut Vec<T>, best: &mut u32, picture: T, score: u32) -> Result<(), Never> {
+fn keep_best<T>(
+  standing: &mut Vec<T>,
+  best: &mut u32,
+  picture: T,
+  score: u32,
+) -> Result<(), Never> {
   match score.cmp(best) {
     std::cmp::Ordering::Greater => {
       standing.clear();

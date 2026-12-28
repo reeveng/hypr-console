@@ -1,7 +1,7 @@
 //! Read a file's loudness before starting its audio stream.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -751,15 +751,17 @@ fn pipe_fault<State, Wanted, Take, Pipes>(
   walk: PipeWalk<'_, State, Wanted, Take, Pipes>,
   fault: io::Error,
 ) -> Result<Step<PipeWalk<'_, State, Wanted, Take, Pipes>, io::Result<State>>, Never> {
-  Ok(match (!matches!(
-    fault.kind(),
-    ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
-  ))
-  .then_some(fault)
-  {
-    Some(failure) => Step::Halt(Err(failure)),
-    None => Step::Again(walk),
-  })
+  Ok(
+    match (!matches!(
+      fault.kind(),
+      ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
+    ))
+    .then_some(fault)
+    {
+      Some(failure) => Step::Halt(Err(failure)),
+      None => Step::Again(walk),
+    },
+  )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

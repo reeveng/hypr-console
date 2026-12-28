@@ -26,8 +26,8 @@
 //! there; standing still does not swap at every scan. The margin between two
 //! networks at the same strength is the same argument, one step earlier.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::SignedValue;
+use console_core_iteration::reject::*;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -246,20 +246,30 @@ pub fn better(
   link: Receiving,
   left: &Left,
 ) -> Result<Option<Move>, Never> {
-  let here = match networks.iter().find(|network| network.association == Association::Connected) {
+  let here = match networks
+    .iter()
+    .find(|network| network.association == Association::Connected)
+  {
     Some(here) => here,
     None => return Ok(None),
   };
   let Ok(plan) = roaming::Plan::for_link(here, link);
   let Ok(saved_2) = SavedNetworks::index(saved);
 
-  let best = networks.iter().flat_map(|other| {
-    let Ok(known) = saved_2.knows(other);
-    let Ok(decision) = plan.candidate(other, known, left.get(&other.name).copied());
-    decision.map(|why| (other, why))
-  }).max_by_key(|(other, _)| other.signal);
+  let best = networks
+    .iter()
+    .flat_map(|other| {
+      let Ok(known) = saved_2.knows(other);
+      let Ok(decision) = plan.candidate(other, known, left.get(&other.name).copied());
+      decision.map(|why| (other, why))
+    })
+    .max_by_key(|(other, _)| other.signal);
 
-  Ok(best.map(|(to, why)| Move { from: here.clone(), to: to.clone(), why }))
+  Ok(best.map(|(to, why)| Move {
+    from: here.clone(),
+    to: to.clone(),
+    why,
+  }))
 }
 
 pub(crate) struct SavedNetworks<'a>(BTreeSet<&'a str>);
@@ -332,13 +342,10 @@ pub fn joining(name: &str, known: Known) -> Result<Command, Never> {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Password<'a>(pub &'a str);
-
-pub fn joining_with(name: &str, password: Password<'_>) -> Result<Command, Never> {
+pub fn joining_with_password(name: &str) -> Result<Command, Never> {
   Command::external(
     Program::Nmcli,
-    &["device", "wifi", "connect", name, "password", password.0],
+    &["--ask", "device", "wifi", "connect", name],
   )
 }
 
@@ -356,7 +363,7 @@ pub fn joined(name: &str, answer: &Answer) -> Result<Notification, Never> {
       let Ok(returned) = failed_note(name, answer);
 
       returned
-    },
+    }
   })
 }
 
@@ -389,7 +396,6 @@ fn noted(body: &str) -> Result<Option<String>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
 
   type Failure = Box<dyn std::error::Error>;
@@ -750,13 +756,13 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
   fn a_saved_network_is_brought_up_by_name_and_a_new_one_is_connected_to() {
     let Ok(saved) = joining("Home", Known::Yes);
     let Ok(new) = joining("Home", Known::No);
-    let Ok(locked) = joining_with("Home", Password("hunter2"));
+    let Ok(locked) = joining_with_password("Home");
 
     assert_eq!(saved.arguments, ["connection", "up", "id", "Home"]);
     assert_eq!(new.arguments, ["device", "wifi", "connect", "Home"]);
     assert_eq!(
       locked.arguments,
-      ["device", "wifi", "connect", "Home", "password", "hunter2"]
+      ["--ask", "device", "wifi", "connect", "Home"]
     );
   }
 

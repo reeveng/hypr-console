@@ -1,8 +1,8 @@
 //! At most one outstanding buffer per direction. A ring belongs to just one
 //! device instance. The 16-bit index may wrap within that instance.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 pub(super) const SIZE: u16 = 256;

@@ -29,7 +29,6 @@ use alloc::vec::Vec;
 mod selector;
 mod stream;
 
-use core::fmt;
 
 use console_core_logging::{debug, warn};
 use console_core_never::Never;
@@ -38,38 +37,21 @@ use console_core_number_conversion::fitted;
 pub use selector::{AttributeOperator, Element, Matching, PseudoClass, Selector};
 use stream::{Consumption, Stream};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Error {
-  UnexpectedEnd,
-  InvalidIdent,
-  InvalidComment,
-  InvalidValue,
-  InvalidByte,
-  Misaligned,
-  SelectorMissing,
-  UnexpectedSelector,
-  UnexpectedCombinator,
-  InvalidAttributeSelector,
-  InvalidLanguagePseudoClass,
-  UnsupportedPseudoClass,
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Error::UnexpectedEnd => write!(to, "unexpected end of stream"),
-      Error::InvalidIdent => write!(to, "invalid ident"),
-      Error::InvalidComment => write!(to, "unclosed comment"),
-      Error::InvalidValue => write!(to, "invalid value"),
-      Error::InvalidByte => write!(to, "an unexpected byte"),
-      Error::Misaligned => write!(to, "a span that does not belong to the text"),
-      Error::SelectorMissing => write!(to, "selector missing"),
-      Error::UnexpectedSelector => write!(to, "unexpected selector"),
-      Error::UnexpectedCombinator => write!(to, "unexpected combinator"),
-      Error::InvalidAttributeSelector => write!(to, "invalid or unsupported attribute selector"),
-      Error::InvalidLanguagePseudoClass => write!(to, "invalid language pseudo-class"),
-      Error::UnsupportedPseudoClass => write!(to, "a pseudo-class that is not supported"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub(crate) enum Error {
+    UnexpectedEnd => "unexpected end of stream",
+    InvalidIdent => "invalid ident",
+    InvalidComment => "unclosed comment",
+    InvalidValue => "invalid value",
+    InvalidByte => "an unexpected byte",
+    Misaligned => "a span that does not belong to the text",
+    SelectorMissing => "selector missing",
+    UnexpectedSelector => "unexpected selector",
+    UnexpectedCombinator => "unexpected combinator",
+    InvalidAttributeSelector => "invalid or unsupported attribute selector",
+    InvalidLanguagePseudoClass => "invalid language pseudo-class",
+    UnsupportedPseudoClass => "a pseudo-class that is not supported",
   }
 }
 
@@ -135,12 +117,7 @@ impl<'a> StyleSheet<'a> {
       }
     }
 
-    let Ok(left) = s.budget();
-
-    match left {
-      0 => {}
-      bytes => warn!("{} bytes were left.", bytes),
-    }
+    let Ok(()) = Self::parse_budget(s);
 
     self.rules.retain(|rule| !rule.declarations.is_empty());
     self.rules.sort_by_cached_key(|rule| {
@@ -148,6 +125,17 @@ impl<'a> StyleSheet<'a> {
 
       specificity
     });
+
+    Ok(())
+  }
+
+  fn parse_budget(s: Stream<'_>) -> Result<(), Never> {
+    let Ok(left) = s.budget();
+
+    match left {
+      0 => {}
+      bytes => warn!("{} bytes were left.", bytes),
+    }
 
     Ok(())
   }
@@ -166,22 +154,14 @@ fn consume_statement<'a>(s: &mut Stream<'a>, rules: &mut Vec<Rule<'a>>) -> Resul
 }
 
 fn consume_at_rule(s: &mut Stream<'_>) -> Result<(), Error> {
-  let ident = s.consume_ident()?;
-
-  warn!("The @{} rule is not supported. Skipped.", ident);
-
-  s.skip_while(|c| c != ';' && c != '{')?;
-
-  let Ok(first) = s.first();
-  let byte = first.ok_or(Error::UnexpectedEnd)?;
+  let byte = consume_at_rule_byte(s)?;
 
   match byte {
     b';' => {
-      s.bump()?;
+      let Ok(()) = s.bump();
     }
     b'{' => {
-      s.bump()?;
-      s.skip_block()?;
+      consume_at_rule_skip_block(s)?;
     }
     _other => {}
   }
@@ -189,9 +169,26 @@ fn consume_at_rule(s: &mut Stream<'_>) -> Result<(), Error> {
   Ok(())
 }
 
+fn consume_at_rule_skip_block(s: &mut Stream<'_>) -> Result<(), Error> {
+  s.bump()?;
+  s.skip_block()?;
+  Ok(())
+}
+
+fn consume_at_rule_byte(s: &mut Stream<'_>) -> Result<u8, Error> {
+  let ident = s.consume_ident()?;
+
+  warn!("The @{} rule is not supported. Skipped.", ident);
+
+  s.skip_while(|c| !matches!(c, ';' | '{'))?;
+
+  let Ok(first) = s.first();
+  first.ok_or(Error::UnexpectedEnd)
+}
+
 fn consume_rule_set<'a>(s: &mut Stream<'a>, rules: &mut Vec<Rule<'a>>) -> Result<(), Error> {
   let mut selectors = Vec::new();
-  let bound = s.budget()?;
+  let Ok(bound) = s.budget();
 
   for _selector in 0..=bound {
     let Ok(first) = s.first();
@@ -209,7 +206,7 @@ fn consume_rule_set<'a>(s: &mut Stream<'a>, rules: &mut Vec<Rule<'a>>) -> Result
       Err(fault) => warn!("Selector parsing failed cause {}.", fault),
     }
 
-    s.skip_spaces()?;
+    let Ok(()) = s.skip_spaces();
 
     let Ok(next) = s.first();
     let delimiter = next.ok_or(Error::UnexpectedEnd)?;
@@ -218,7 +215,7 @@ fn consume_rule_set<'a>(s: &mut Stream<'a>, rules: &mut Vec<Rule<'a>>) -> Result
       b'{' => break,
       b',' => {}
       _other => {
-        s.skip_while(|c| c != '{')?;
+        let Ok(()) = s.skip_while(|c| c != '{');
         break;
       }
     }
@@ -240,7 +237,7 @@ fn consume_rule_set<'a>(s: &mut Stream<'a>, rules: &mut Vec<Rule<'a>>) -> Result
 
 fn consume_declarations<'a>(s: &mut Stream<'a>) -> Result<Vec<Declaration<'a>>, Error> {
   let mut declarations = Vec::new();
-  let bound = s.budget()?;
+  let Ok(bound) = s.budget();
 
   for _declaration in 0..=bound {
     let Ok(first) = s.first();
@@ -253,7 +250,7 @@ fn consume_declarations<'a>(s: &mut Stream<'a>) -> Result<Vec<Declaration<'a>>, 
     match consume_declaration(s) {
       Ok(declaration) => declarations.push(declaration),
       Err(_invalid) => {
-        s.skip_block()?;
+        let Ok(()) = s.skip_block();
         break;
       }
     }
@@ -311,7 +308,7 @@ fn consume_declaration<'a>(s: &mut Stream<'a>) -> Result<Declaration<'a>, Error>
 
   let start = *s;
   let mut end = *s;
-  let bound = s.budget()?;
+  let Ok(bound) = s.budget();
 
   for _term in 0..=bound {
     match consume_term(s) {
@@ -346,7 +343,7 @@ fn consume_declaration<'a>(s: &mut Stream<'a>) -> Result<Declaration<'a>, Error>
 
   s.skip_spaces_and_comments()?;
 
-  let semicolons = s.budget()?;
+  let Ok(semicolons) = s.budget();
 
   for _semicolon in 0..=semicolons {
     let Ok(semicolon) = s.try_consume(";");
@@ -377,41 +374,65 @@ fn consume_term(s: &mut Stream<'_>) -> Result<(), Error> {
 
   match byte {
     b'#' => {
-      s.bump()?;
-
-      match s.consume_ident() {
-        Ok(_name) => {}
-        Err(_not_a_name) => {
-          s.skip_while(|c| c.is_ascii_hexdigit())?;
-        }
-      }
+      consume_term_bump(s)?;
     }
     b'+' | b'-' | b'0'..=b'9' | b'.' => return consume_number(s),
     b'\'' | b'"' => {
       s.consume_string()?;
     }
     b',' => {
-      s.bump()?;
+      let Ok(()) = s.bump();
     }
     _other => {
-      s.consume_ident()?;
-
-      let Ok(parenthesis) = s.try_consume("(");
-
-      match parenthesis {
-        Consumption::Yes => {
-          s.skip_while(|c| c != ')')?;
-          s.consume(")")?;
-        }
-        Consumption::No => {}
-      }
+      consume_function_name(s)?;
     }
   }
 
   Ok(())
 }
 
+fn consume_term_bump(s: &mut Stream<'_>) -> Result<(), Error> {
+  s.bump()?;
+
+  match s.consume_ident() {
+    Ok(_name) => {}
+    Err(_not_a_name) => {
+      s.skip_while(|c| c.is_ascii_hexdigit())?;
+    }
+  }
+
+  Ok(())
+}
+
+fn consume_function_name(s: &mut Stream<'_>) -> Result<(), Error> {
+  s.consume_ident()?;
+
+  let Ok(parenthesis) = s.try_consume("(");
+
+  match parenthesis {
+    Consumption::Yes => {
+      s.skip_while(|c| c != ')')?;
+      s.consume(")")?;
+    }
+    Consumption::No => {}
+  }
+
+  Ok(())
+}
+
 fn consume_number(s: &mut Stream<'_>) -> Result<(), Error> {
+  let percent = consume_number_percent(s)?;
+
+  match percent {
+    Consumption::Yes => Ok(()),
+    Consumption::No => match s.consume_ident() {
+      Ok(_suffix) => Ok(()),
+      Err(_no_optional_unit) => Ok(()),
+    },
+  }
+}
+
+fn consume_number_percent(s: &mut Stream<'_>) -> Result<Consumption, Error> {
   s.bump()?;
   s.skip_while(|c| c.is_ascii_digit())?;
 
@@ -425,12 +446,5 @@ fn consume_number(s: &mut Stream<'_>) -> Result<(), Error> {
   }
 
   let Ok(percent) = s.try_consume("%");
-
-  match percent {
-    Consumption::Yes => Ok(()),
-    Consumption::No => match s.consume_ident() {
-      Ok(_suffix) => Ok(()),
-      Err(_no_optional_unit) => Ok(()),
-    },
-  }
+  Ok(percent)
 }

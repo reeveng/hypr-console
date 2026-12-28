@@ -17,7 +17,7 @@ use super::super::{
   style::{ScriptGroup, StyleClass},
   topo::Dimension,
 };
-use crate::explicit_answers::{Alternatives, LowerBound, Membership, Requirements};
+use crate::explicit_answers::{LowerBound, Membership, SubTopClass};
 use crate::{FontRef, MetadataProvider, instance::NormalizedCoord, prelude::Size};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::types::F2Dot14;
@@ -107,7 +107,7 @@ pub(crate) fn compute_unscaled_style_metrics(
     },
     coords,
   );
-  let mut digit_advance = None;
+  let mut digit_advance: Option<f32> = None;
   let mut digits_have_same_width = true;
 
   for ch in '0'..='9' {
@@ -119,17 +119,14 @@ pub(crate) fn compute_unscaled_style_metrics(
       let Ok(explicit_value) = glyph_metrics.advance_width(gid);
       explicit_value
     }) {
-      Some(advance) => {
-        match Requirements::from(digit_advance.is_some() && digit_advance != Some(advance)) {
-          Requirements::Met => {
-            digits_have_same_width = false;
-            break;
-          }
-          Requirements::Unmet => {}
+      Some(advance) => match digit_advance.map(|previous| previous.partial_cmp(&advance)) {
+        None => digit_advance = Some(advance),
+        Some(Some(core::cmp::Ordering::Equal)) => {}
+        Some(Some(core::cmp::Ordering::Less | core::cmp::Ordering::Greater) | None) => {
+          digits_have_same_width = false;
+          break;
         }
-
-        digit_advance = Some(advance);
-      }
+      },
       None => {}
     }
   }
@@ -234,8 +231,8 @@ fn scale_default_axis_metrics(
       let Ok(scaled) = fixed_mul(axis.scale, unscaled_blue.overshoot);
       let fitted = i32::wrapping_add(scaled, 40) & !63;
 
-      match Requirements::from(scaled != fitted && dim == Dimension::Vertical) {
-        Requirements::Met => {
+      match (dim, scaled != fitted) {
+        (Dimension::Vertical, true) => {
           let adjustment = crate::arguments::FixedScale {
             value: axis.scale,
             multiplier: fitted,
@@ -243,7 +240,7 @@ fn scale_default_axis_metrics(
           };
           let Ok(()) = adjust_axis_scale(&mut axis, scale, blues, adjustment);
         }
-        Requirements::Unmet => {}
+        _ => {}
       }
     }
     None => {}
@@ -251,15 +248,15 @@ fn scale_default_axis_metrics(
 
   axis.width_metrics = width_metrics;
 
-  match Requirements::from(widths.is_empty() && quirks == QuirksMode::Aot) {
-    Requirements::Met => {
+  match (widths.is_empty(), quirks) {
+    (true, QuirksMode::Aot) => {
       let Ok(scaled) = fixed_mul(axis.scale, axis.width_metrics.standard_width);
       axis.widths.push(ScaledWidth {
         scaled,
         fitted: scaled,
       });
     }
-    Requirements::Unmet => {
+    _ => {
       for unscaled_width in widths {
         let Ok(scaled) = fixed_mul(axis.scale, *unscaled_width);
         axis.widths.push(ScaledWidth {
@@ -463,11 +460,7 @@ fn scale_vertical_blues(
 
     match dist {
       -48..=48 => {
-        let mut delta: i32 = match dist.abs() {
-          ..32 => 0,
-          32..48 => 32,
-          _ => 64,
-        };
+        let Ok(mut delta) = scale_vertical_blues_for_unscaled_blue(dist);
 
         match LowerBound::from(dist < 0) {
           LowerBound::Below => {
@@ -490,6 +483,15 @@ fn scale_vertical_blues(
   Ok(())
 }
 
+fn scale_vertical_blues_for_unscaled_blue(dist: i32) -> Result<i32, Never> {
+  let delta: i32 = match dist.abs() {
+    ..32 => 0,
+    32..48 => 32,
+    _ => 64,
+  };
+  Ok(delta)
+}
+
 fn deactivate_overlapping_blues(axis: &mut ScaledAxisMetrics) -> Result<(), Never> {
   let Ok(fixed_index) = console_core_number_conversion::fixed_index(axis.blues.len());
 
@@ -502,31 +504,24 @@ fn deactivate_overlapping_blues(axis: &mut ScaledAxisMetrics) -> Result<(), Neve
 
     let Ok(is_sub_top) = blue.zones.is_sub_top();
 
-    match Alternatives::from(
-      !matches!(is_sub_top, crate::explicit_answers::SubTopClass::SubTop) || !blue.is_active,
-    ) {
-      Alternatives::Any => continue,
-      Alternatives::None => {}
+    match (is_sub_top, blue.is_active) {
+      (SubTopClass::SubTop, true) => {}
+      _ => continue,
     }
 
     'over_blue2_2: for blue2 in &axis.blues {
       let Ok(blue2_is_sub_top) = blue2.zones.is_sub_top();
 
-      match Alternatives::from(
-        matches!(
-          blue2_is_sub_top,
-          crate::explicit_answers::SubTopClass::SubTop
-        ) || !blue2.is_active,
-      ) {
-        Alternatives::Any => continue 'over_blue2_2,
-        Alternatives::None => {}
+      match (blue2_is_sub_top, blue2.is_active) {
+        (SubTopClass::Other, true) => {}
+        _ => continue 'over_blue2_2,
       }
 
-      match Requirements::from(
-        blue2.position.fitted <= blue.overshoot.fitted
-          && blue2.overshoot.fitted >= blue.position.fitted,
+      match (
+        blue2.position.fitted <= blue.overshoot.fitted,
+        blue2.overshoot.fitted >= blue.position.fitted,
       ) {
-        Requirements::Met => {
+        (true, true) => {
           match axis.blues.get_mut(position) {
             Some(item) => item.is_active = false,
             None => break 'over_blue2_2,
@@ -534,7 +529,7 @@ fn deactivate_overlapping_blues(axis: &mut ScaledAxisMetrics) -> Result<(), Neve
 
           break 'over_blue2_2;
         }
-        Requirements::Unmet => {}
+        _ => {}
       }
     }
   }

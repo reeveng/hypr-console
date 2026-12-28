@@ -187,13 +187,7 @@ fn a_background_launch_is_reaped_without_another_launch() -> Result<(), Failure>
     console_core_temporary_directories::fresh("command-reaping"),
   )?;
   let pid_file = directory.join("pid");
-  let pid_path = pid_file.to_str().ok_or("the fixture path is not UTF-8")?;
-  let Ok(invocation) = shell("printf '%s' $$ > \"$1\"", &[pid_path.to_string()]);
-  let Ok(mut platform) = Linux::new(Timing::Background);
-
-  commands::spawn_invocation(&invocation, Streams::QUIET, Launch::Background)
-    .run(&mut platform)?;
-  let schedule = Schedule::of(Duration::from_secs(5))?;
+  let schedule = prepare_schedule(&pid_file)?;
   let gone = console_waiting::clock::LiveClock::run(until(schedule, || {
     let pid = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(&pid_file),
@@ -225,6 +219,18 @@ fn a_background_launch_is_reaped_without_another_launch() -> Result<(), Failure>
   )?;
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_schedule(pid_file: &PathBuf) -> Result<Schedule, Failure> {
+  let pid_path = pid_file.to_str().ok_or("the fixture path is not UTF-8")?;
+  let Ok(invocation) = shell("printf '%s' $$ > \"$1\"", &[pid_path.to_string()]);
+  let Ok(mut platform) = Linux::new(Timing::Background);
+
+  commands::spawn_invocation(&invocation, Streams::QUIET, Launch::Background)
+    .run(&mut platform)?;
+  let schedule = Schedule::of(Duration::from_secs(5))?;
+  Ok(schedule)
 }
 
 #[test]

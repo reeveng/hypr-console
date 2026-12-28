@@ -112,14 +112,25 @@ pub struct Collision {
   pub claimed_by: Vec<FileId>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FilesError {
-  AlreadyExists(FileId),
-  NotFound(FileId),
-  Deleted(FileId),
-  StaleVersion(FileId),
-  MissingVersion(VersionId),
-  MissingContent(ContentHash),
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum FilesError {
+    AlreadyExists(_file_id: FileId) => "a file with that identity already exists",
+    NotFound(_file_id: FileId) => "there is no file with that identity",
+    Deleted(_file_id: FileId) => "the file was deleted",
+    StaleVersion(_file_id: FileId) =>
+      "the file has changed since the version the change was made against",
+    MissingVersion(_version_id: VersionId) => "a version the history names is not stored",
+    MissingContent(_content_hash: ContentHash) =>
+      "the content a version names is not stored",
+  }
+  fn format_file_error;
+}
+
+impl fmt::Display for FilesError {
+  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    format_file_error(self, output)
+  }
 }
 
 #[derive(Clone)]
@@ -239,12 +250,7 @@ impl<D: Digest + Clone> Files<D> {
         let _named = self.names.insert(*file, at.clone());
       }
       Operation::Modify { file, from, bytes } => {
-        let head = self.live(*file)?;
-
-        match head.cmp(from) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => return Err(FilesError::StaleVersion(*file)),
-        }
+        let head = self.perform_modify(file, from)?;
 
         let Ok(version) = self.record(*file, Some(head), bytes);
         let _replaced = self.heads.insert(*file, version);
@@ -262,6 +268,17 @@ impl<D: Digest + Clone> Files<D> {
     }
 
     Ok(())
+  }
+
+  fn perform_modify(&mut self, file: &FileId, from: &VersionId) -> Result<VersionId, FilesError> {
+    let head = self.live(*file)?;
+
+    match head.cmp(from) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Err(FilesError::StaleVersion(*file)),
+    }
+
+    Ok(head)
   }
 
   fn record(
@@ -307,20 +324,5 @@ impl<D: Digest + Clone> Files<D> {
       Some(version) => Ok(*version),
       None => Err(FilesError::MissingVersion(id)),
     }
-  }
-}
-
-impl fmt::Display for FilesError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    to.write_str(match self {
-      FilesError::AlreadyExists(_) => "a file with that identity already exists",
-      FilesError::NotFound(_) => "there is no file with that identity",
-      FilesError::Deleted(_) => "the file was deleted",
-      FilesError::StaleVersion(_) => {
-        "the file has changed since the version the change was made against"
-      }
-      FilesError::MissingVersion(_) => "a version the history names is not stored",
-      FilesError::MissingContent(_) => "the content a version names is not stored",
-    })
   }
 }

@@ -59,13 +59,18 @@ fn at_least_one(many: u32) -> Result<NonZeroU32, Never> {
 }
 
 pub fn layout(room: Size<u32>) -> Result<Grid, Never> {
-  let usable = room.width.within_limits_subtract(MARGIN.within_limits_multiply(2));
+  let usable = room
+    .width
+    .within_limits_subtract(MARGIN.within_limits_multiply(2));
   let Ok(columns) = at_least_one(usable.within_limits_add(GAP) / ACROSS);
   let gaps = GAP.within_limits_multiply(columns.get().within_limits_subtract(1));
   let wide = usable.within_limits_subtract(gaps) / columns;
   let tall = wide.within_limits_multiply(3).within_limits_divide(2);
   let Ok(row) = at_least_one(tall.within_limits_add(GAP));
-  let under = room.height.within_limits_subtract(HEADER).within_limits_subtract(MARGIN);
+  let under = room
+    .height
+    .within_limits_subtract(HEADER)
+    .within_limits_subtract(MARGIN);
   let Ok(rows_seen) = at_least_one(under / row);
 
   Ok(Grid {
@@ -89,7 +94,8 @@ pub fn position(grid: Grid, at: u32, scroll_offset: ScrollOffset) -> Result<Poin
   let across = grid
     .left
     .within_limits_add(column.within_limits_multiply(grid.cover.width.within_limits_add(GAP)));
-  let down = HEADER.within_limits_add(row.within_limits_multiply(grid.cover.height.within_limits_add(GAP)));
+  let down = HEADER
+    .within_limits_add(row.within_limits_multiply(grid.cover.height.within_limits_add(GAP)));
   let Ok(across_2) = fitted::<u32, i32>(across);
   let Ok(down_2) = fitted::<u32, i32>(down);
 
@@ -146,8 +152,8 @@ pub fn scroll_offset(grid: Grid, at: u32, was: ScrollOffset) -> Result<ScrollOff
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 
   const DEVICE: Size<u32> = Size {
     width: 1280,
@@ -165,7 +171,11 @@ mod tests {
     );
     assert_eq!(
       grid.cover.height,
-      grid.cover.width.within_limits_multiply(3).within_limits_divide(2)
+      grid
+        .cover
+        .width
+        .within_limits_multiply(3)
+        .within_limits_divide(2)
     );
     assert_eq!(grid.rows_seen.get(), 2);
   }

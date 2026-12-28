@@ -95,3 +95,63 @@ fn only_the_linux_vulkan_adapter_declares_ash() -> Result<(), Failure> {
 
   Ok(())
 }
+
+#[test]
+fn portable_files_depend_only_on_target_independent_core_crates() -> Result<(), Failure> {
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let workspace = MetadataCommand::new().current_dir(root).no_deps().exec()?;
+  let files = workspace
+    .workspace_packages()
+    .into_iter()
+    .find(|package| package.name.as_str() == "console-operating-system-files")
+    .ok_or("missing portable files crate")?;
+
+  for dependency in &files.dependencies {
+    assert_eq!(dependency.target, None, "{}", dependency.name);
+    assert!(
+      dependency.name.starts_with("console-core-"),
+      "{}",
+      dependency.name
+    );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn the_hosted_file_selector_picks_only_the_matching_providers() -> Result<(), Failure> {
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let workspace = MetadataCommand::new().current_dir(root).no_deps().exec()?;
+  let selector = workspace
+    .workspace_packages()
+    .into_iter()
+    .find(|package| package.name.as_str() == "console-operating-system-files-local")
+    .ok_or("missing hosted file selector")?;
+  let providers: BTreeSet<_> = selector
+    .dependencies
+    .iter()
+    .flat_map(|dependency| {
+      let name = dependency.name.as_str();
+      let service = name.strip_prefix("console-operating-system-")?;
+      let platform = service.strip_suffix("-files")?;
+      Some((
+        platform,
+        dependency.target.as_ref().map(ToString::to_string),
+      ))
+    })
+    .collect();
+
+  assert_eq!(
+    providers,
+    BTreeSet::from([
+      ("linux", Some(String::from("cfg(target_os = \"linux\")"))),
+      (
+        "macos",
+        Some(String::from("cfg(target_vendor = \"apple\")"))
+      ),
+      ("unix", Some(String::from("cfg(unix)"))),
+      ("windows", Some(String::from("cfg(windows)"))),
+    ])
+  );
+  Ok(())
+}

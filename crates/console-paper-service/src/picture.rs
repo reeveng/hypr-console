@@ -1,7 +1,7 @@
 //! Bounded file loading and a single decoded canvas for all outputs.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::fs::{File, Metadata};
 use std::io;

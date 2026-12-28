@@ -1,6 +1,7 @@
 //! A heap pressed through the bytes its callers keep, rather than its links.
 
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_number_conversion::{checked_index, index};
 use std::alloc::Layout;
 use std::error::Error;
 use std::io;
@@ -10,13 +11,6 @@ use std::ptr::NonNull;
 use console_kernel::heap::{ByteCount, Heap, HeapError, Ownership};
 
 #[repr(align(4096))]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "a const array length has the machine width required by Rust's array type"
-  )
-)]
 struct Arena<const N: usize>([MaybeUninit<u8>; N]);
 
 struct Live {
@@ -97,17 +91,11 @@ impl Live {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the workload is counted in u64; only Layout sizes, alignments and slice indices are held at the native width required by those APIs"
-  )
-)]
 fn random_layout(random: u64) -> Result<Layout, Box<dyn Error + 'static>> {
-  let size = usize::try_from(random.rotate_right(9).rem_euclid(2048).within_limits_add(1))?;
+  let size = checked_index(random.rotate_right(9).rem_euclid(2048).within_limits_add(1))?;
   let shift = u32::try_from(random.rotate_right(23).rem_euclid(10))?;
-  let alignment = 1_usize.checked_shl(shift).ok_or("alignment overflowed")?;
+  let bytes = 1_u64.checked_shl(shift).ok_or("alignment overflowed")?;
+  let alignment = checked_index(bytes)?;
   let layout = Layout::from_size_align(size, alignment)?;
   Ok(layout)
 }
@@ -122,13 +110,6 @@ fn random_layout(random: u64) -> Result<Layout, Box<dyn Error + 'static>> {
 )]
 fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(), Box<dyn Error>>
 {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The workload uses u64. The checked slot number must be usize for slice::get_mut."
-    )
-  )]
   fn exercise_allocations(
     heap: &mut Heap<'_>,
     live: &mut [Option<Live>; 64],
@@ -138,7 +119,7 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
     for step in 0_u64..4096 {
       random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
 
-      let slot = usize::try_from(random.rem_euclid(64))?;
+      let slot = checked_index(random.rem_euclid(64))?;
       let entry = live.get_mut(slot).ok_or("no allocation slot")?;
 
       update_entry(heap, (random, step), entry)?;
@@ -154,7 +135,7 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
     (random, step): (u64, u64),
     entry: &mut Option<Live>,
   ) -> Result<(), Box<dyn Error + 'static>> {
-    Ok(match entry.take() {
+    match entry.take() {
       Some(held) => {
         held.check()?;
 
@@ -164,7 +145,9 @@ fn mixed_sizes_alignments_and_free_orders_preserve_every_live_byte() -> Result<(
       None => {
         allocate_entry(heap, (random, step), entry)?;
       }
-    })
+    }
+
+    Ok(())
   }
 
   let mut arena = Arena([MaybeUninit::uninit(); 65536]);
@@ -338,13 +321,6 @@ fn alignment_keeps_the_prefix_available() -> Result<(), Box<dyn Error>> {
     reason = "each tested free order is a permutation of the three live allocations of the same layout"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the free-order index becomes the native width only when indexing the test's fixed array through get"
-  )
-)]
 fn all_free_orders_restore_the_whole_region() -> Result<(), Box<dyn Error>> {
   fn check_coalescence(
     order: [u8; 3],
@@ -373,8 +349,9 @@ fn all_free_orders_restore_the_whole_region() -> Result<(), Box<dyn Error>> {
     let pointers = [first, middle, last];
 
     for which in order {
+      let Ok(position) = index(which);
       let pointer = pointers
-        .get(usize::from(which))
+        .get(position)
         .ok_or("the free order names no allocation")?;
       let at = *pointer;
 

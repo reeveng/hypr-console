@@ -26,10 +26,7 @@ fn assert_spans(list: &AttrsList, expected: &[u32]) -> Result<(), console_core_n
 
     for [(left, left_attrs), (right, right_attrs)] in spans.array_windows::<2>() {
       assert!(left.end <= right.start);
-      let separated = left.end != right.start;
-      let distinct_attrs = left_attrs != right_attrs;
-
-      assert!(separated || distinct_attrs);
+      assert_ne!((left.end, left_attrs), (right.start, right_attrs));
     }
 
     Ok(())

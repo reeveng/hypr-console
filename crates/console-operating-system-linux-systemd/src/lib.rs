@@ -24,7 +24,6 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::process::{Command, ExitStatus};
 
-
 use console_core_effect::portable::Effect;
 use console_core_processes::commands::command_status;
 
@@ -139,6 +138,14 @@ fn application_scopes(
   }
 
   let Ok(answer) = check(service);
+  application_scopes_verified(service, manager, answer)
+}
+
+fn application_scopes_verified(
+  service: &mut LocalSystemd,
+  manager: Option<ManagerSocket>,
+  answer: Scopes,
+) -> Result<Scopes, Never> {
   service.verified = match answer {
     Scopes::Available => manager,
     Scopes::Unavailable => None,
@@ -164,7 +171,10 @@ fn stop_path<S: Service>(process: std::num::NonZeroI32, service: &mut S) -> io::
     )
   })?;
   let invocation = service.invocation()?;
-  let valid = invocation.len() == 32 && invocation.bytes().all(|digit| digit.is_ascii_hexdigit());
+  let valid = invocation
+    .as_bytes()
+    .as_array::<32>()
+    .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit));
 
   let identifier = valid.then_some(invocation).ok_or_else(|| {
     io::Error::new(

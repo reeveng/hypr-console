@@ -1,11 +1,11 @@
 //! Sample one focused, visible window and account for elapsed time between samples.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
@@ -20,8 +20,8 @@ use console_core_atomic_writes::{open_lock_file, whole};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_operating_system::unix_datagram::LocalDatagrams;
-use console_operating_system::{Effect, run_shared};
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system::{Effect, run_shared};
 use console_waiting::clock::SystemMonotonicClock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -171,57 +171,50 @@ fn window(
     (Some(false) | None, _) | (Some(true), Some(true) | None) => return Ok(None),
   }
 
-  let class = match reply
-    .initial_class
-    .as_deref()
-    .reject(|class| class.trim().is_empty())
-    .or(reply.class.as_deref())
-  {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let class_name = class.trim();
-  let title = match reply.title.as_deref() {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => "",
-  };
+  Ok(
+    reply
+      .initial_class
+      .as_deref()
+      .reject(|class| class.trim().is_empty())
+      .or(reply.class.as_deref())
+      .and_then(|class| {
+        let class_name = class.trim();
+        let title = match reply.title.as_deref() {
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => "",
+        };
 
-  let excluded = [APP_ID, "habits", "console-lock-screen"]
-    .iter()
-    .any(|app| class_name.eq_ignore_ascii_case(app));
+        let excluded = [APP_ID, "habits", "console-lock-screen"]
+          .iter()
+          .any(|app| class_name.eq_ignore_ascii_case(app));
 
-  match (
-    class_name,
-    Equality::from(excluded),
-    title.strip_prefix("Habits \u{b7} Foreground activity"),
-  ) {
-    ("", _, _) | (_, Equality::Equal, _) | (_, _, Some(_)) => return Ok(None),
-    (_, Equality::Unequal, None) => {}
-  }
+        match (
+          class_name,
+          Equality::from(excluded),
+          title.strip_prefix("Habits \u{b7} Foreground activity"),
+        ) {
+          ("", _, _) | (_, Equality::Equal, _) | (_, _, Some(_)) => return None,
+          (_, Equality::Unequal, None) => {}
+        }
 
-  let pid = reply.pid.and_then(|pid| match u32::try_from(pid) {
-    Ok(pid_2) => Some(pid_2),
-    Err(_outside_integer_range) => None,
-  });
-  let address = match reply.address.as_ref() {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let monitor = match reply.monitor {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
+        let pid = reply
+          .pid
+          .and_then(|pid| u32::try_from(pid).map_or_else(|_outside_integer_range| None, Some));
+        let address = reply.address.as_ref()?;
+        let monitor = reply.monitor?;
 
-  Ok(Some(Window {
-    address: address.clone(),
-    pid,
-    class: class_name
-      .chars()
-      .reject(|character| character.is_control())
-      .take(128)
-      .collect(),
-    monitor,
-  }))
+        Some(Window {
+          address: address.clone(),
+          pid,
+          class: class_name
+            .chars()
+            .reject(|character| character.is_control())
+            .take(128)
+            .collect(),
+          monitor,
+        })
+      }),
+  )
 }
 
 #[must_use]
@@ -253,21 +246,32 @@ fn app_names() -> core::result::Result<BTreeMap<String, String>, console_core_ne
 
     let id = path.file_stem().and_then(|stem| stem.to_str());
 
-    for class in [
-      entry.startup_wm_class,
-      id,
-      id.and_then(|id_2| id_2.strip_prefix("console-")),
-    ]
-    .into_iter()
-    .flatten()
-    {
-      names
-        .entry(class.to_lowercase())
-        .or_insert_with(|| name_2.to_owned());
-    }
+    let Ok(()) = app_names_for_path(&mut names, entry, name_2, id);
   }
 
   Ok(names)
+}
+
+fn app_names_for_path(
+  names: &mut BTreeMap<String, String>,
+  entry: DesktopEntry<'_>,
+  name_2: &str,
+  id: Option<&str>,
+) -> core::result::Result<(), Never> {
+  for class in [
+    entry.startup_wm_class,
+    id,
+    id.and_then(|id_2| id_2.strip_prefix("console-")),
+  ]
+  .into_iter()
+  .flatten()
+  {
+    names
+      .entry(class.to_lowercase())
+      .or_insert_with(|| name_2.to_owned());
+  }
+
+  Ok(())
 }
 
 fn observe(
@@ -310,7 +314,7 @@ fn observe(
     .collect::<Result<Vec<_>>>()?;
   let on_screen = monitors
     .iter()
-    .any(|monitor| monitor.id == Some(window.monitor) && monitor.enabled == Some(true));
+    .any(|monitor| (&monitor.id, &monitor.enabled) == (&Some(window.monitor), &Some(true)));
 
   match DisplayPower::from(on_screen) {
     DisplayPower::On => {}
@@ -393,7 +397,7 @@ fn append(
     let previous = spans.last_mut().reject(|last| {
       let adjacent = last.end == span.start;
 
-      !adjacent || last.activity != span.activity
+      (adjacent, &last.activity) != (true, &span.activity)
     });
 
     match previous {
@@ -435,12 +439,11 @@ impl History {
 
     for day in days.into_iter().flatten() {
       let start = span.start.max(day.within_limits_multiply(DAY));
-      let end = span.end.min(day.within_limits_add(1).within_limits_multiply(DAY));
+      let end = span
+        .end
+        .min(day.within_limits_add(1).within_limits_multiply(DAY));
       let values = self.days.entry(day).or_default();
-      let from = match values.last() {
-        Some(last) => start.max(last.end),
-        None => start,
-      };
+      let Ok(from) = Self::keep_for_day(start, values);
 
       match ::core::cmp::PartialOrd::partial_cmp(&(from), &(end)) {
         Some(::core::cmp::Ordering::Less) => {
@@ -470,6 +473,13 @@ impl History {
       .days
       .retain(|day, _| *day >= earliest.within_limits_subtract(HISTORY_DAYS));
     Ok(())
+  }
+
+  fn keep_for_day(start: u64, values: &mut Vec<Span>) -> core::result::Result<u64, Never> {
+    Ok(match values.last() {
+      Some(last) => start.max(last.end),
+      None => start,
+    })
   }
 }
 

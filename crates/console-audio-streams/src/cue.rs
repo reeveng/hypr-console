@@ -1,6 +1,5 @@
 //! Submit desktop cues and wait for volume previews to finish playing.
 
-use std::fmt;
 use std::fs::File;
 use std::io::{self, Write};
 
@@ -18,26 +17,15 @@ pub struct VolumePreview<'a> {
   pub lock: File,
 }
 
-#[derive(Debug)]
-pub enum CueError {
-  Start(io::Error),
-  Write(io::Error),
-  Drain(io::Error),
-  Exit(std::process::ExitStatus),
-  MissingInput,
-  Incomplete,
-}
-
-impl fmt::Display for CueError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Start(fault) => write!(to, "could not start cue playback: {fault}"),
-      Self::Write(fault) => write!(to, "could not write cue samples: {fault}"),
-      Self::Drain(fault) => write!(to, "could not wait for the cue to finish: {fault}"),
-      Self::Exit(status) => write!(to, "cue playback exited with {status}"),
-      Self::MissingInput => to.write_str("cue playback has no input"),
-      Self::Incomplete => to.write_str("cue playback did not finish setup"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum CueError {
+    Start(fault: io::Error) => "could not start cue playback: {fault}",
+    Write(fault: io::Error) => "could not write cue samples: {fault}",
+    Drain(fault: io::Error) => "could not wait for the cue to finish: {fault}",
+    Exit(status: std::process::ExitStatus) => "cue playback exited with {status}",
+    MissingInput => "cue playback has no input",
+    Incomplete => "cue playback did not finish setup",
   }
 }
 

@@ -16,8 +16,8 @@
 //! every pixel's red, green and blue are the same. A screenshot of a page is
 //! often both, and is a third of the bytes before anything is deflated.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
 
 use console_core_geometry::Size;
@@ -58,7 +58,7 @@ pub(crate) fn fewest(rgba: &[u8]) -> Result<Stored, Never> {
   let (pixels, _) = rgba.as_chunks::<4>();
   let grey = pixels
     .iter()
-    .all(|[red, green, blue, _]| red == green && green == blue);
+    .all(|[red, green, blue, _]| (&red, &green) == (&green, &blue));
   let opaque = pixels.iter().all(|[.., alpha]| *alpha == OPAQUE);
 
   Ok(match (grey, opaque) {
@@ -97,7 +97,8 @@ pub(crate) fn painted(
 
   for pass in passes {
     let Ok(length) = filters::row_length(&read.header, pass.size.width);
-    let Ok(taken) = index(u64::from(pass.size.height).within_limits_multiply(length.within_limits_add(1)));
+    let Ok(taken) =
+      index(u64::from(pass.size.height).within_limits_multiply(length.within_limits_add(1)));
 
     let (rows, after) = match core::mem::take(&mut rest).split_at_mut_checked(taken) {
       Some(split) => split,
@@ -138,16 +139,7 @@ fn drawn(
     width: line,
     height,
   };
-  let output_stride = i64::try_from(line.within_limits_multiply(u64::from(pass.step.height)))
-    .map_err(|_| PngError::Corrupt)?;
-  let layout = match RowLayout::new(
-    output_size,
-    line.within_limits_multiply(u64::from(pass.from.y)),
-    output_stride,
-  ) {
-    Ok(layout) => layout,
-    Err(_) => return Err(PngError::Corrupt),
-  };
+  let layout = drawn_layout(pass, line, output_size)?;
   let output = layout.rows_mut(rgba).map_err(|_| PngError::Corrupt)?;
 
   let Ok(left) = index(pass.from.x);
@@ -164,6 +156,21 @@ fn drawn(
   }
 
   Ok(())
+}
+
+fn drawn_layout(pass: Pass, line: u64, output_size: Size<u64>) -> Result<RowLayout, PngError> {
+  let output_stride = i64::try_from(line.within_limits_multiply(u64::from(pass.step.height)))
+    .map_err(|_| PngError::Corrupt)?;
+  Ok(
+    match RowLayout::new(
+      output_size,
+      line.within_limits_multiply(u64::from(pass.from.y)),
+      output_stride,
+    ) {
+      Ok(layout) => layout,
+      Err(_) => return Err(PngError::Corrupt),
+    },
+  )
 }
 
 fn row<'p>(
@@ -285,17 +292,7 @@ fn colored(read: &Read, channels: [u16; 4], reduction: Reduction) -> Result<[u8;
   let Ok(grey) = convert(first);
 
   match read.header.color {
-    Color::Grey => {
-      let alpha = match read.key {
-        Some(Key::Grey(clear)) => match Equality::from(clear == first) {
-          Equality::Equal => CLEAR,
-          Equality::Unequal => OPAQUE,
-        },
-        Some(Key::Rgb(_)) | None => OPAQUE,
-      };
-
-      Ok([grey, grey, grey, alpha])
-    }
+    Color::Grey => colored_for_grey(read, first, grey),
     Color::Rgb => {
       let alpha = match read.key {
         Some(Key::Rgb(clear)) => match Equality::from(clear == [first, second, third]) {
@@ -310,14 +307,7 @@ fn colored(read: &Read, channels: [u16; 4], reduction: Reduction) -> Result<[u8;
 
       Ok([grey, green, blue, alpha])
     }
-    Color::Indexed => {
-      let Ok(at) = index(first);
-
-      match read.palette.get(at) {
-        Some(entry) => Ok(*entry),
-        None => Err(PngError::Corrupt),
-      }
-    }
+    Color::Indexed => colored_for_indexed(read, first),
     Color::GreyAlpha => {
       let Ok(alpha) = convert(second);
 
@@ -330,6 +320,27 @@ fn colored(read: &Read, channels: [u16; 4], reduction: Reduction) -> Result<[u8;
 
       Ok([grey, green, blue, alpha])
     }
+  }
+}
+
+fn colored_for_grey(read: &Read, first: u16, grey: u8) -> Result<[u8; 4], PngError> {
+  let alpha = match read.key {
+    Some(Key::Grey(clear)) => match Equality::from(clear == first) {
+      Equality::Equal => CLEAR,
+      Equality::Unequal => OPAQUE,
+    },
+    Some(Key::Rgb(_)) | None => OPAQUE,
+  };
+
+  Ok([grey, grey, grey, alpha])
+}
+
+fn colored_for_indexed(read: &Read, first: u16) -> Result<[u8; 4], PngError> {
+  let Ok(at) = index(first);
+
+  match read.palette.get(at) {
+    Some(entry) => Ok(*entry),
+    None => Err(PngError::Corrupt),
   }
 }
 

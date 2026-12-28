@@ -205,6 +205,15 @@ pub(crate) fn added(
     Ok(Differences::Varied(differences)) => differences,
   };
 
+  added_with_differences(work, at, differences)
+}
+
+#[inline(always)]
+fn added_with_differences(
+  work: &mut [u8],
+  at: (u32, u32),
+  differences: [[i32; 4]; 4],
+) -> Result<(), Never> {
   let (column, row) = at;
   let Ok(left) = index(column);
   let Ok(top) = index(row);

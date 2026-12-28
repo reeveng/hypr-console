@@ -1,11 +1,12 @@
+use super::network::{FIRST, SECOND};
 use console_core_effect::portable::Effect;
-use console_program_contract::services::identity::{Generation, Grant, Operation};
-use console_program_contract::services::work::{
-  self, Assignment, Attempt, Dispatch, Failure, Outcome, Publication, Publisher, Publishing, Receipt, Reply,
-};
 use console_core_state_machine::sequence::{Completion, Sequence, State};
 use console_core_state_machine::{Never, SingleEffectMachine};
-use super::network::{FIRST, SECOND};
+use console_program_contract::services::identity::{Generation, Grant, Operation};
+use console_program_contract::services::work::{
+  self, Assignment, Attempt, Dispatch, Failure, Outcome, Publication, Publisher, Publishing,
+  Receipt, Reply,
+};
 
 const JOB: Operation = Operation(66);
 const INITIAL: Attempt = Attempt {
@@ -33,7 +34,11 @@ struct Queue {
 impl Dispatch for Queue {
   fn assign(&mut self, operation: Operation) -> Result<Assignment, Failure> {
     (operation == JOB).then_some(()).ok_or(Failure::Denied)?;
-    Ok(Assignment { attempt: INITIAL, publication: RESULT.operation, destination: RESULT.destination })
+    Ok(Assignment {
+      attempt: INITIAL,
+      publication: RESULT.operation,
+      destination: RESULT.destination,
+    })
   }
 
   fn execute(&mut self, _: Operation, attempt: Attempt) -> Result<Reply, Never> {
@@ -52,17 +57,22 @@ impl Publisher for Queue {
   }
 
   fn receipt(&mut self, publication: Publication) -> Result<Receipt, Never> {
-    Ok(match (self.published.last(), self.published.contains(&publication)) {
-      (Some(_), true) => Receipt::Confirmed,
-      (Some(_), false) => Receipt::Unknown,
-      (None, _) => Receipt::NotApplied,
-    })
+    Ok(
+      match (self.published.last(), self.published.contains(&publication)) {
+        (Some(_), true) => Receipt::Confirmed,
+        (Some(_), false) => Receipt::Unknown,
+        (None, _) => Receipt::NotApplied,
+      },
+    )
   }
 }
 
 #[test]
-fn losing_a_worker_and_a_publication_reply_still_publishes_only_the_replacement_result() -> Result<(), Failure> {
-  let mut queue = Queue { published: Vec::new() };
+fn losing_a_worker_and_a_publication_reply_still_publishes_only_the_replacement_result()
+-> Result<(), Failure> {
+  let mut queue = Queue {
+    published: Vec::new(),
+  };
   let request = work::assign(JOB).run(&mut queue)?;
   let Ok(first) = Sequence::initialize(&request, None);
   let Ok(lost) = work::execute(request).run(&mut queue);
@@ -70,14 +80,19 @@ fn losing_a_worker_and_a_publication_reply_still_publishes_only_the_replacement_
   let next = reassigned.effect.ok_or(Failure::Unavailable)?;
   assert_eq!(next.stage.attempt, REPLACEMENT);
 
-  let late = Completion { request, reply: Reply::Verified(Grant(16)) };
+  let late = Completion {
+    request,
+    reply: Reply::Verified(Grant(16)),
+  };
   let Ok(ignored) = Sequence::handle(reassigned.state, late);
   assert_eq!(ignored.state, State::Pending(next));
   assert_eq!(ignored.effect, None);
   let Ok(done) = work::dispatch(request, Some(ignored.state), 1).run(&mut queue);
   let publication = match done {
     State::Finished(JOB, Outcome::Publish(publication)) => publication,
-    State::Finished(..) | State::Pending(_) | State::MismatchedOperation => return Err(Failure::InvalidOutput),
+    State::Finished(..) | State::Pending(_) | State::MismatchedOperation => {
+      return Err(Failure::InvalidOutput);
+    }
   };
 
   let Ok(pending) = work::publish(publication, None, 1).run(&mut queue);

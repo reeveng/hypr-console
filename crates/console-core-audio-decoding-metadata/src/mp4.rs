@@ -36,26 +36,12 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
       _has_header => {}
     }
 
-    let mut header = source.exact(8)?;
-    let Ok(required) = match BoxHeader::required_len(&header) {
-      Ok(width) => fitted::<_, u64>(width),
-      Err(_invalid_header) => return Err(ParseError::Parse(Malformed::Atom)),
-    };
-    let rest = source.exact(required.within_limits_subtract(8))?;
-
-    header.extend(rest);
-
-    let header_2 = BoxHeader::parse(&header).map_err(|_invalid| Malformed::Atom)?;
+    let header_2 = read_on_box(&mut source)?;
     let end = match header_2.size {
       Some(size) => start.checked_add(size).ok_or(Malformed::Atom),
       None => Ok(length),
     };
-    let end_2 = end?;
-
-    match end_2.cmp(&length) {
-      Ordering::Greater => return Err(ParseError::Parse(Malformed::Atom)),
-      Ordering::Less | Ordering::Equal => {}
-    }
+    let end_2 = read_box(length, end)?;
 
     match header_2.kind.0 {
       [b'm', b'o', b'o', b'v'] => {
@@ -82,10 +68,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
     None => {
       let value_5 = child(&movie_2, *b"udta")?;
 
-      match value_5 {
-        Some(user_data) => child(user_data, *b"meta"),
-        None => Ok(None),
-      }
+      read_child(value_5)
     }
   };
   let metadata_2 = metadata?;
@@ -114,6 +97,38 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   }
 
   Ok(Contents { duration, tags })
+}
+
+fn read_on_box<R: Read + Seek>(source: &mut Source<'_, R>) -> Result<BoxHeader, ParseError> {
+  let mut header = source.exact(8)?;
+  let Ok(required) = match BoxHeader::required_len(&header) {
+    Ok(width) => fitted::<_, u64>(width),
+    Err(_invalid_header) => return Err(ParseError::Parse(Malformed::Atom)),
+  };
+  let rest = source.exact(required.within_limits_subtract(8))?;
+
+  header.extend(rest);
+
+  let header_2 = BoxHeader::parse(&header).map_err(|_invalid| Malformed::Atom)?;
+  Ok(header_2)
+}
+
+fn read_box(length: u64, end: Result<u64, Malformed>) -> Result<u64, ParseError> {
+  let end_2 = end?;
+
+  match end_2.cmp(&length) {
+    Ordering::Greater => return Err(ParseError::Parse(Malformed::Atom)),
+    Ordering::Less | Ordering::Equal => {}
+  }
+
+  Ok(end_2)
+}
+
+fn read_child(value_5: Option<&[u8]>) -> Result<Option<&[u8]>, Malformed> {
+  match value_5 {
+    Some(user_data) => child(user_data, *b"meta"),
+    None => Ok(None),
+  }
 }
 
 fn child(bytes: &[u8], kind: [u8; 4]) -> Result<Option<&[u8]>, Malformed> {
@@ -165,29 +180,7 @@ fn audio_duration(movie: &[u8]) -> Result<Duration, Malformed> {
       _not_audio => continue,
     }
 
-    let value_12 = child(media, *b"mdhd")?;
-
-    let header = value_12.ok_or(Malformed::Properties)?;
-    let Ok(mut fields_2) = Cursor::new(header);
-    let [version, _a, _b, _c] = fields_2.array::<4>()?;
-    let (rate, ticks) = match version {
-      1 => {
-        fields_2.skip(16)?;
-
-        let rate = fields_2.u32_be()?;
-        let ticks = fields_2.array::<8>()?;
-
-        (u64::from(rate), u64::from_be_bytes(ticks))
-      }
-      _version => {
-        fields_2.skip(8)?;
-
-        let rate = fields_2.u32_be()?;
-        let ticks = fields_2.u32_be()?;
-
-        (u64::from(rate), u64::from(ticks))
-      }
-    };
+    let (rate, ticks) = audio_duration_rate(media)?;
 
     return match rate {
       0 => Ok(Duration::ZERO),
@@ -201,12 +194,57 @@ fn audio_duration(movie: &[u8]) -> Result<Duration, Malformed> {
   Err(Malformed::NoAudio)
 }
 
+fn audio_duration_rate(media: &[u8]) -> Result<(u64, u64), Malformed> {
+  let (mut fields_2, version) = audio_duration_for_track(media)?;
+  Ok(match version {
+    1 => {
+      let (rate, ticks) = audio_duration_on_track(&mut fields_2)?;
+
+      (u64::from(rate), u64::from_be_bytes(ticks))
+    }
+    _version => {
+      let (rate, ticks) = audio_duration_for_version(&mut fields_2)?;
+
+      (u64::from(rate), u64::from(ticks))
+    }
+  })
+}
+
+fn audio_duration_for_track(media: &[u8]) -> Result<(Cursor<'_>, u8), Malformed> {
+  let value_12 = child(media, *b"mdhd")?;
+
+  let header = value_12.ok_or(Malformed::Properties)?;
+  let Ok(mut fields_2) = Cursor::new(header);
+  let [version, _a, _b, _c] = fields_2.array::<4>()?;
+  Ok((fields_2, version))
+}
+
+fn audio_duration_on_track(fields_2: &mut Cursor<'_>) -> Result<(u32, [u8; 8]), Malformed> {
+  fields_2.skip(16)?;
+
+  let rate = fields_2.u32_be()?;
+  let ticks = fields_2.array::<8>()?;
+  Ok((rate, ticks))
+}
+
+fn audio_duration_for_version(fields_2: &mut Cursor<'_>) -> Result<(u32, u32), Malformed> {
+  fields_2.skip(8)?;
+
+  let rate = fields_2.u32_be()?;
+  let ticks = fields_2.u32_be()?;
+  Ok((rate, ticks))
+}
+
 fn freeform_name(content: &[u8]) -> Result<String, Malformed> {
   let value_13 = child(content, *b"mean")?;
 
   let mean = value_13.ok_or(Malformed::Item)?;
   let value_14 = child(content, *b"name")?;
 
+  freeform_name_with_mean(mean, value_14)
+}
+
+fn freeform_name_with_mean(mean: &[u8], value_14: Option<&[u8]>) -> Result<String, Malformed> {
   let name = value_14.ok_or(Malformed::Item)?;
   let Ok(mut domain) = Cursor::new(mean);
   let Ok(mut name_2) = Cursor::new(name);
@@ -249,11 +287,7 @@ fn item_list(bytes: &[u8]) -> Result<Tag, Malformed> {
 
   'items: for item in items {
     let item_2 = item.map_err(|_invalid| Malformed::Atom)?;
-    let Ok(name) = crate::text::latin1(&item_2.kind.0);
-    let name_2 = match name.as_str() {
-      "----" => freeform_name(item_2.payload),
-      _ordinary => Ok(name),
-    };
+    let Ok(name_2) = item_list_for_items(item_2);
     let name_3 = name_2?;
     let Ok(key) = crate::keys::named(crate::keys::ILST, &name_3);
     let Ok(values) = Children::new(item_2.payload);
@@ -314,4 +348,14 @@ fn item_list(bytes: &[u8]) -> Result<Tag, Malformed> {
   }
 
   Ok(tag)
+}
+
+fn item_list_for_items(
+  item_2: console_core_base_media_boxes::BoxView<'_>,
+) -> Result<Result<String, Malformed>, Never> {
+  let Ok(name) = crate::text::latin1(&item_2.kind.0);
+  Ok(match name.as_str() {
+    "----" => freeform_name(item_2.payload),
+    _ordinary => Ok(name),
+  })
 }

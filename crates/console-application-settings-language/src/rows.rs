@@ -1,7 +1,7 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::languages::{Language, Locale, Made, Names, generation_state};
 use console_application_settings_controls::rows::{Chosen, leading, running, the_language};
 use console_application_settings_controls::words::Word;
+use console_core_arithmetic::WithinLimitsAdd;
 
 use console_core_computer_concepts::Equality;
 
@@ -134,10 +134,7 @@ pub fn place_rows_with<P: crate::LanguageSettings>(
   let Ok(where_) = LocalLocale::run(text(&Word::Region));
   let Ok(mut rows) = leading(&where_, leaving);
 
-  let here = match standing.map(|locale| locale.name.clone()) {
-    Some(here) => here,
-    None => String::new(),
-  };
+  let Ok(here) = place_rows_with_standing(standing);
 
   for locale in &language.locales {
     let mark = match Equality::from(locale.name == here) {
@@ -152,14 +149,7 @@ pub fn place_rows_with<P: crate::LanguageSettings>(
 
     let Ok(made) = generation_state(generated, locale);
 
-    let note = match made {
-      Made::Yes => None,
-      Made::No => {
-        let Ok(making) = LocalLocale::run(text(&Word::PreparingLanguage));
-
-        Some(making)
-      }
-    };
+    let Ok(note) = place_rows_with_for_locale(made);
 
     let Ok(choosing) = P::set_locale(locale);
     let Ok(chooses) = running(choosing, note, back.clone());
@@ -169,4 +159,22 @@ pub fn place_rows_with<P: crate::LanguageSettings>(
   }
 
   Ok(rows)
+}
+
+fn place_rows_with_standing(standing: Option<&Locale>) -> Result<String, Never> {
+  Ok(match standing.map(|locale| locale.name.clone()) {
+    Some(here) => here,
+    None => String::new(),
+  })
+}
+
+fn place_rows_with_for_locale(made: Made) -> Result<Option<String>, Never> {
+  Ok(match made {
+    Made::Yes => None,
+    Made::No => {
+      let Ok(making) = LocalLocale::run(text(&Word::PreparingLanguage));
+
+      Some(making)
+    }
+  })
 }

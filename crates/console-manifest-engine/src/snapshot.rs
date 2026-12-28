@@ -119,10 +119,10 @@ pub fn root(taken: &[Snapshot]) -> Result<Option<SnapshotNumber>, Never> {
       configuration,
       number,
     } => match configuration.as_str() {
-      ROOT => match number.parse::<u32>() {
-        Ok(number_2) => Some(SnapshotNumber(number_2)),
-        Err(_not_a_number) => None,
-      },
+      ROOT => number.parse::<u32>().map_or_else(
+        |_not_a_number| None,
+        |number_2| Some(SnapshotNumber(number_2)),
+      ),
       _ => None,
     },
     Snapshot::Not { .. } => None,

@@ -2,16 +2,37 @@ use console_core_computer_concepts::ByteCount;
 use console_core_effect::portable::Effect;
 use console_program_contract::services::identity::{Generation, Grant, Operation, Session, User};
 use console_program_contract::services::startup::{
-  self, Bootstrap, Desktop, Destination, Discovery, Disk, Drive, Fallback, Fault, Firmware, Image,
-  Installation, Installer, Inventory, Loader, Login, Root, Selection, Source, System, Target, Volume,
+  self, Bootstrap, Desktop, Destination, Discovery, Disk, Drive, Fallback, Fault, Firmware,
+  Image, Installation, Installer, Inventory, Loader, Login, Root, Selection, Source, System,
+  Target, Volume,
 };
 
-pub const ROOT: Root = Root { volume: Volume(1), generation: Generation(2) };
-pub const PREVIOUS: Root = Root { volume: Volume(1), generation: Generation(1) };
-pub const LOGIN: Login = Login { user: User(1), session: Session(2), access: Grant(3) };
-pub const IMAGE: Image = Image { source: Grant(4), generation: ROOT.generation };
-pub const DISK: Destination = Destination::Provision { disk: Disk(5), approval: Grant(6) };
-const DRIVE: Drive = Drive { disk: Disk(5), capacity: ByteCount(1_000_000), installed: None };
+pub const ROOT: Root = Root {
+  volume: Volume(1),
+  generation: Generation(2),
+};
+pub const PREVIOUS: Root = Root {
+  volume: Volume(1),
+  generation: Generation(1),
+};
+pub const LOGIN: Login = Login {
+  user: User(1),
+  session: Session(2),
+  access: Grant(3),
+};
+pub const IMAGE: Image = Image {
+  source: Grant(4),
+  generation: ROOT.generation,
+};
+pub const DISK: Destination = Destination::Provision {
+  disk: Disk(5),
+  approval: Grant(6),
+};
+const DRIVE: Drive = Drive {
+  disk: Disk(5),
+  capacity: ByteCount(1_000_000),
+  installed: None,
+};
 const MEDIA: Source = Source::Removable(IMAGE.source);
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -41,7 +62,9 @@ pub const BLANK: Computer = Computer {
 };
 
 fn check<T: Eq>(actual: T, expected: T) -> Result<(), Fault> {
-  (actual == expected).then_some(()).ok_or(Fault::InvalidReply)
+  (actual == expected)
+    .then_some(())
+    .ok_or(Fault::InvalidReply)
 }
 
 impl Computer {
@@ -51,16 +74,25 @@ impl Computer {
         (destination == DISK).then_some(()).ok_or(Fault::Denied)?;
         Status::Blank
       }
-      Destination::Update { volume, installed } => Status::Installed(Root { volume, generation: installed }),
+      Destination::Update { volume, installed } => Status::Installed(Root {
+        volume,
+        generation: installed,
+      }),
     };
 
-    (self.status == expected).then_some(()).ok_or(Fault::DiskChanged)
+    (self.status == expected)
+      .then_some(())
+      .ok_or(Fault::DiskChanged)
   }
 }
 
 impl Bootstrap for Computer {
   fn firmware(&mut self) -> Result<Inventory, Fault> {
-    Ok(Inventory { firmware: self.firmware, hardware: Grant(1), memory: Grant(2) })
+    Ok(Inventory {
+      firmware: self.firmware,
+      hardware: Grant(1),
+      memory: Grant(2),
+    })
   }
 
   fn source(&mut self, _: Inventory, index: u32) -> Result<Option<Source>, Fault> {
@@ -110,7 +142,12 @@ impl Installer for Computer {
     self.verification
   }
 
-  fn prepare(&mut self, _: Operation, plan: Installation, verified: Grant) -> Result<Volume, Fault> {
+  fn prepare(
+    &mut self,
+    _: Operation,
+    plan: Installation,
+    verified: Grant,
+  ) -> Result<Volume, Fault> {
     check(self.verification, Ok(verified))?;
     self.validate_destination(plan.destination)?;
     self.status = Status::Prepared;
@@ -126,17 +163,31 @@ impl Installer for Computer {
   ) -> Result<(), Fault> {
     check(self.status, Status::Prepared)?;
     check(self.verification, Ok(verified))?;
-    check(Root { volume, generation: plan.image.generation }, ROOT)?;
+    check(
+      Root {
+        volume,
+        generation: plan.image.generation,
+      },
+      ROOT,
+    )?;
     self.status = Status::Staged;
     Ok(())
   }
 
-  fn activate(&mut self, _: Operation, root: Root, destination: Destination) -> Result<Selection, Fault> {
+  fn activate(
+    &mut self,
+    _: Operation,
+    root: Root,
+    destination: Destination,
+  ) -> Result<Selection, Fault> {
     check(self.status, Status::Staged)?;
     self.status = Status::Trial;
     let fallback = match destination {
       Destination::Provision { .. } => Fallback::RecoveryMedia,
-      Destination::Update { volume, installed } => Fallback::Previous(Root { volume, generation: installed }),
+      Destination::Update { volume, installed } => Fallback::Previous(Root {
+        volume,
+        generation: installed,
+      }),
     };
 
     Ok(Selection { root, fallback })
@@ -147,7 +198,10 @@ impl Loader for Computer {
   fn select(&mut self, _: Operation, inventory: Inventory) -> Result<Selection, Fault> {
     check(inventory.firmware, self.firmware)?;
     check(self.status, Status::Installed(ROOT))?;
-    Ok(Selection { root: ROOT, fallback: Fallback::Host })
+    Ok(Selection {
+      root: ROOT,
+      fallback: Fallback::Host,
+    })
   }
 
   fn enter(&mut self, _: Operation, selection: Selection) -> Result<Grant, Fault> {

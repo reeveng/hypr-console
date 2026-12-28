@@ -21,8 +21,8 @@ use console_bus::properties::ObjectPath;
 use console_core_never::Never;
 
 use crate::agent::{self, Went};
-use console_bluetooth_client::command::Once;
 use crate::errors::{Error, Reason};
+use console_bluetooth_client::command::Once;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Calls {
@@ -115,18 +115,33 @@ pub fn answered(
   name: &str,
   reply: Result<(), console_bluetooth_client::errors::Error>,
 ) -> Result<Result<(), Error>, Never> {
-  let Ok(went) = match once {
-    Once::Power(_) => plainly(reply),
-    Once::Connect(_) => agent::connected(reply),
-    Once::Disconnect(_) => agent::disconnected(reply),
-    Once::Forget(_) => agent::forgotten(reply),
-  };
+  let Ok(went) = answered_went(once, reply);
 
   let reason = match went {
     Went::Succeeded => return Ok(Ok(())),
     Went::Failed(reason) => reason,
   };
 
+  answered_with_reason(once, name, reason)
+}
+
+fn answered_went(
+  once: &Once,
+  reply: Result<(), console_bluetooth_client::errors::Error>,
+) -> Result<Went, Never> {
+  match once {
+    Once::Power(_) => plainly(reply),
+    Once::Connect(_) => agent::connected(reply),
+    Once::Disconnect(_) => agent::disconnected(reply),
+    Once::Forget(_) => agent::forgotten(reply),
+  }
+}
+
+fn answered_with_reason(
+  once: &Once,
+  name: &str,
+  reason: Reason,
+) -> Result<Result<(), Error>, Never> {
   let named = name.to_string();
 
   Ok(Err(match once {

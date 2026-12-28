@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_paths::StrictNum;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU16;
@@ -382,15 +382,7 @@ pub(crate) fn layout_text(
     let Ok(count) = console_core_number_conversion::fixed_index(chunk.text.chars().count());
     char_offset = char_offset.wrapping_add(count);
 
-    match text_node.writing_mode {
-      WritingMode::TopToBottom => match chunk.text_flow {
-        TextFlow::Linear => {
-          std::mem::swap(&mut curr_pos.x, &mut curr_pos.y);
-        }
-        TextFlow::Path(_) => {}
-      },
-      WritingMode::LeftToRight => {}
-    }
+    let Ok(()) = layout_text_for_chunk(text_node, chunk, &mut curr_pos);
 
     last_x = x + curr_pos.x;
     last_y = y + curr_pos.y;
@@ -399,6 +391,24 @@ pub(crate) fn layout_text(
   let Ok(bounds) = bbox.to_non_zero_rect();
 
   Ok(bounds.map(|rect| (spans, rect)))
+}
+
+fn layout_text_for_chunk(
+  text_node: &Text,
+  chunk: &TextChunk,
+  curr_pos: &mut Point,
+) -> Result<(), Never> {
+  match text_node.writing_mode {
+    WritingMode::TopToBottom => match chunk.text_flow {
+      TextFlow::Linear => {
+        std::mem::swap(&mut curr_pos.x, &mut curr_pos.y);
+      }
+      TextFlow::Path(_) => {}
+    },
+    WritingMode::LeftToRight => {}
+  }
+
+  Ok(())
 }
 
 #[cfg_attr(
@@ -451,15 +461,7 @@ impl SpanLayout<'_> {
   ) -> Result<Option<Span>, Never> {
     let Ok(metrics) = font.metrics(span.font_size);
     let Ok(segments) = collect_decoration_spans(span, self.clusters);
-    let transform = match self.flow {
-      TextFlow::Linear => {
-        let Ok(shift) = resolve_baseline(span, &metrics, self.mode);
-        let Ok(translated) = self.origin.pre_translate_by(Point { x: 0.0, y: shift.0 });
-
-        translated
-      }
-      TextFlow::Path(_) => self.origin,
-    };
+    let Ok(transform) = self.span_transform(span, &metrics);
     let (underline_offset, overline_offset, line_through_offset) = match self.mode {
       WritingMode::LeftToRight => (
         -metrics.underline_position.0,
@@ -526,6 +528,18 @@ impl SpanLayout<'_> {
       overline,
       line_through,
     }))
+  }
+
+  fn span_transform(&self, span: &TextSpan, metrics: &FontMetrics) -> Result<Transform, Never> {
+    Ok(match self.flow {
+      TextFlow::Linear => {
+        let Ok(shift) = resolve_baseline(span, metrics, self.mode);
+        let Ok(translated) = self.origin.pre_translate_by(Point { x: 0.0, y: shift.0 });
+
+        translated
+      }
+      TextFlow::Path(_) => self.origin,
+    })
   }
 }
 
@@ -626,23 +640,15 @@ fn convert_span(
   }
 
   let Ok(outline) = bboxes_builder.finish();
-  let bboxes = match outline {
-    Some(outline_2) => outline_2,
-    None => return Ok(None),
-  };
-  let Ok(transformed) = bboxes.transform(text_ts);
-  let bounding_path = match transformed {
-    Some(bounds) => bounds,
-    None => return Ok(None),
-  };
-  let Ok(tight_bounds) = bounding_path.compute_tight_bounds();
-  let tight = match tight_bounds {
-    Some(bounds) => bounds,
-    None => return Ok(None),
-  };
-  let Ok(nonzero) = tight.to_non_zero_rect();
+  Ok(outline.and_then(|bboxes| {
+    let Ok(transformed) = bboxes.transform(text_ts);
+    let bounding_path = transformed?;
+    let Ok(tight_bounds) = bounding_path.compute_tight_bounds();
+    let tight = tight_bounds?;
+    let Ok(nonzero) = tight.to_non_zero_rect();
 
-  Ok(nonzero.map(|bounds| (span_clusters, bounds)))
+    nonzero.map(|bounds| (span_clusters, bounds))
+  }))
 }
 
 fn collect_decoration_spans(
@@ -823,22 +829,31 @@ fn resolve_clusters_positions_horizontal(
     let Ok(translation) = cluster.transform.pre_translate_by(Point { x, y });
     cluster.transform = translation;
 
-    match adjustments.rotation {
-      Some(angle) => match angle.zero_proximity(4) {
-        crate::ZeroProximity::Nonzero => {
-          let Ok(rotation) = cluster.transform.pre_rotate(angle);
-          cluster.transform = rotation;
-          cluster.placement = ClusterPlacement::Shifted;
-        }
-        crate::ZeroProximity::NearZero => {}
-      },
-      None => {}
-    }
+    let Ok(()) = resolve_cluster(cluster, &adjustments);
 
     x += cluster.advance.0;
   }
 
   Ok(Point { x, y })
+}
+
+fn resolve_cluster(
+  cluster: &mut GlyphCluster,
+  adjustments: &CharacterAdjustments,
+) -> Result<(), Never> {
+  match adjustments.rotation {
+    Some(angle) => match angle.zero_proximity(4) {
+      crate::ZeroProximity::Nonzero => {
+        let Ok(rotation) = cluster.transform.pre_rotate(angle);
+        cluster.transform = rotation;
+        cluster.placement = ClusterPlacement::Shifted;
+      }
+      crate::ZeroProximity::NearZero => {}
+    },
+    None => {}
+  }
+
+  Ok(())
 }
 
 struct CharacterAdjustments {
@@ -884,22 +899,7 @@ fn resolve_baseline(
 
   match writing_mode {
     WritingMode::LeftToRight => {
-      let alignment = match span.alignment_baseline {
-        AlignmentBaseline::Auto | AlignmentBaseline::Baseline => {
-          let Ok(alignment) = alignment_for_dominant_baseline(span.dominant_baseline);
-          alignment
-        }
-        alignment @ (AlignmentBaseline::BeforeEdge
-        | AlignmentBaseline::TextBeforeEdge
-        | AlignmentBaseline::Middle
-        | AlignmentBaseline::Central
-        | AlignmentBaseline::AfterEdge
-        | AlignmentBaseline::TextAfterEdge
-        | AlignmentBaseline::Ideographic
-        | AlignmentBaseline::Alphabetic
-        | AlignmentBaseline::Hanging
-        | AlignmentBaseline::Mathematical) => alignment,
-      };
+      let Ok(alignment) = resolve_left_to_right(span);
       let Ok(offset) = metrics.baseline(alignment);
       positioned_shift += offset.0;
     }
@@ -907,6 +907,25 @@ fn resolve_baseline(
   }
 
   Ok(UserLength(positioned_shift))
+}
+
+fn resolve_left_to_right(span: &TextSpan) -> Result<AlignmentBaseline, Never> {
+  Ok(match span.alignment_baseline {
+    AlignmentBaseline::Auto | AlignmentBaseline::Baseline => {
+      let Ok(alignment) = alignment_for_dominant_baseline(span.dominant_baseline);
+      alignment
+    }
+    alignment @ (AlignmentBaseline::BeforeEdge
+    | AlignmentBaseline::TextBeforeEdge
+    | AlignmentBaseline::Middle
+    | AlignmentBaseline::Central
+    | AlignmentBaseline::AfterEdge
+    | AlignmentBaseline::TextAfterEdge
+    | AlignmentBaseline::Ideographic
+    | AlignmentBaseline::Alphabetic
+    | AlignmentBaseline::Hanging
+    | AlignmentBaseline::Mathematical) => alignment,
+  })
 }
 
 fn resolve_clusters_positions_path(
@@ -993,11 +1012,13 @@ fn resolve_clusters_positions_path(
           cluster
             .transform
             .pre_translate_by(::console_core_paths::Point {
-              x: match ::console_core_number_conversion::nearest_f32_from_f64(shift.x) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
+              x: {
+                let Ok(value) = ::console_core_number_conversion::nearest_f32_from_f64(shift.x);
+                value
               },
-              y: match ::console_core_number_conversion::nearest_f32_from_f64(shift.y) {
-                ::core::result::Result::Ok(_converted_number) => _converted_number,
+              y: {
+                let Ok(value) = ::console_core_number_conversion::nearest_f32_from_f64(shift.y);
+                value
               },
             });
         cluster.transform = cluster_pre_translate;
@@ -1059,40 +1080,8 @@ fn collect_normals(
   char_offset: u64,
   offset: UserLength,
 ) -> Result<Vec<Option<PathNormal>>, Never> {
-  let mut offsets = Vec::with_capacity(clusters.len());
-  let mut normals = Vec::with_capacity(clusters.len());
-
-  {
-    let mut advance = offset.0;
-
-    for cluster in clusters {
-      let half_width = cluster.width.0 / 2.0;
-
-      let Ok(adjustments) =
-        character_adjustments(text, &chunk.text, char_offset, cluster.byte_idx);
-      advance += match adjustments.dx {
-        Some(dx) => dx,
-        None => 0.0,
-      };
-
-      let offset_2 = advance + half_width;
-
-      match ::core::cmp::PartialOrd::partial_cmp(
-        &::core::convert::identity(offset_2),
-        &::core::convert::identity(0.0),
-      ) {
-        ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
-          normals.push(None);
-        }
-        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
-        | ::core::option::Option::None => {}
-      }
-
-      offsets.push(<f64 as ::core::convert::From<::core::primitive::f32>>::from(offset_2));
-      advance += cluster.advance.0;
-    }
-  }
+  let Ok((offsets, mut normals)) =
+    collect_normals_offsets(text, chunk, clusters, char_offset, offset);
 
   let mut length = 0.0;
   let Ok(curves) = super::transform::PathCubics::new(path);
@@ -1134,6 +1123,51 @@ fn collect_normals(
   normals.resize_with(offsets.len(), || None);
 
   Ok(normals)
+}
+
+fn collect_normals_offsets(
+  text: &Text,
+  chunk: &TextChunk,
+  clusters: &[GlyphCluster],
+  char_offset: u64,
+  offset: UserLength,
+) -> Result<(Vec<f64>, Vec<Option<PathNormal>>), Never> {
+  let mut offsets = Vec::with_capacity(clusters.len());
+  let mut normals = Vec::with_capacity(clusters.len());
+
+  {
+    let mut advance = offset.0;
+
+    for cluster in clusters {
+      let half_width = cluster.width.0 / 2.0;
+
+      let Ok(adjustments) =
+        character_adjustments(text, &chunk.text, char_offset, cluster.byte_idx);
+      advance += match adjustments.dx {
+        Some(dx) => dx,
+        None => 0.0,
+      };
+
+      let offset_2 = advance + half_width;
+
+      match ::core::cmp::PartialOrd::partial_cmp(
+        &::core::convert::identity(offset_2),
+        &::core::convert::identity(0.0),
+      ) {
+        ::core::option::Option::Some(::core::cmp::Ordering::Less) => {
+          normals.push(None);
+        }
+        ::core::option::Option::Some(::core::cmp::Ordering::Equal)
+        | ::core::option::Option::Some(::core::cmp::Ordering::Greater)
+        | ::core::option::Option::None => {}
+      }
+
+      offsets.push(<f64 as ::core::convert::From<::core::primitive::f32>>::from(offset_2));
+      advance += cluster.advance.0;
+    }
+  }
+
+  Ok((offsets, normals))
 }
 
 #[cfg_attr(
@@ -1275,7 +1309,8 @@ fn replace_glyph_cluster(
       GlyphReplacement::Resized
     }
     Ordering::Greater => {
-      let Ok(count) = console_core_number_conversion::index(old_cluster.within_limits_subtract(1));
+      let Ok(count) =
+        console_core_number_conversion::index(old_cluster.within_limits_subtract(1));
 
       glyphs.splice(range_start..range_start, remaining.by_ref().take(count));
 
@@ -1333,6 +1368,12 @@ fn process_chunk(
     let Ok(()) = merge_span_glyphs(&mut glyphs, span, tmp_glyphs);
   }
 
+  let Ok(clusters) = process_clusters(chunk, &glyphs);
+
+  ::core::result::Result::Ok(clusters)
+}
+
+fn process_clusters(chunk: &TextChunk, glyphs: &[Glyph]) -> Result<Vec<GlyphCluster>, Never> {
   let mut clusters = Vec::new();
 
   for cluster in glyphs.chunk_by(|left, right| left.byte_idx == right.byte_idx) {
@@ -1349,7 +1390,7 @@ fn process_chunk(
     clusters.push(glyph_cluster);
   }
 
-  ::core::result::Result::Ok(clusters)
+  Ok(clusters)
 }
 
 fn apply_length_adjust(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Result<(), Never> {
@@ -1360,6 +1401,14 @@ fn apply_length_adjust(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Resu
     by_byte.entry(cluster.byte_idx).or_insert(ordinal);
   }
 
+  apply_by_byte(chunk, clusters, &by_byte)
+}
+
+fn apply_by_byte(
+  chunk: &TextChunk,
+  clusters: &mut [GlyphCluster],
+  by_byte: &BTreeMap<ByteIndex, u64>,
+) -> Result<(), Never> {
   for span in &chunk.spans {
     let target = match span.text_length {
       Some(width) => width,
@@ -1450,23 +1499,34 @@ fn adjust_clusters(
       None => continue,
     };
 
-    match scaling {
-      Some(scale) => {
-        let Ok(transform) = cluster
-          .transform
-          .pre_scale_by(ScaleFactors { x: scale, y: 1.0 });
-        cluster.transform = transform;
+    let Ok(()) = adjust_clusters_for_ordinal(flow, spacing, scaling, cluster);
+  }
 
-        match flow {
-          TextFlow::Path(_) => {
-            cluster.advance.0 *= scale;
-            cluster.width.0 *= scale;
-          }
-          TextFlow::Linear => {}
+  Ok(())
+}
+
+fn adjust_clusters_for_ordinal(
+  flow: &TextFlow,
+  spacing: UserLength,
+  scaling: Option<f32>,
+  cluster: &mut GlyphCluster,
+) -> Result<(), Never> {
+  match scaling {
+    Some(scale) => {
+      let Ok(transform) = cluster
+        .transform
+        .pre_scale_by(ScaleFactors { x: scale, y: 1.0 });
+      cluster.transform = transform;
+
+      match flow {
+        TextFlow::Path(_) => {
+          cluster.advance.0 *= scale;
+          cluster.width.0 *= scale;
         }
+        TextFlow::Linear => {}
       }
-      None => cluster.advance.0 = cluster.width.0 + spacing.0,
     }
+    None => cluster.advance.0 = cluster.width.0 + spacing.0,
   }
 
   Ok(())
@@ -1540,6 +1600,10 @@ fn space_letter(
     LetterPosition::Last => {}
   }
 
+  space_letter_length_validity(cluster)
+}
+
+fn space_letter_length_validity(cluster: &mut GlyphCluster) -> Result<(), Never> {
   match cluster.advance.0.length_validity() {
     crate::LengthValidity::Invalid => {
       cluster.width.0 = 0.0;
@@ -1593,15 +1657,21 @@ fn apply_word_spacing(chunk: &TextChunk, clusters: &mut [GlyphCluster]) -> Resul
   for cluster in clusters {
     match word_boundary(cluster.codepoint) {
       Ok(WordBoundary::Separator) => {
-        let Ok(span) = chunk_span_at(chunk, cluster.byte_idx);
-
-        match span {
-          Some(author) => cluster.advance.0 += author.word_spacing.0,
-          None => {}
-        }
+        let Ok(()) = apply_separator(chunk, cluster);
       }
       Ok(WordBoundary::NonSeparator) => {}
     }
+  }
+
+  Ok(())
+}
+
+fn apply_separator(chunk: &TextChunk, cluster: &mut GlyphCluster) -> Result<(), Never> {
+  let Ok(span) = chunk_span_at(chunk, cluster.byte_idx);
+
+  match span {
+    Some(author) => cluster.advance.0 += author.word_spacing.0,
+    None => {}
   }
 
   Ok(())
@@ -1622,23 +1692,10 @@ fn form_glyph_cluster(
   for glyph in core::iter::once(first).chain(remaining) {
     let sx = font_size.get() / f32::from(glyph.font.units_per_em.get());
 
-    let Ok(ts) = Transform::from_translation(::console_core_paths::Point {
-      x: x
-        + match ::console_core_number_conversion::nearest_f32_from_i64(
-          <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-            glyph.dx,
-          ),
-        ) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-      y: match ::console_core_number_conversion::nearest_f32_from_i64(
-        <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-          ::core::primitive::i32::wrapping_neg(glyph.dy),
-        ),
-      ) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
-      },
-    });
+    let Ok(dx) = console_core_number_conversion::nearest_f32_from_i64(i64::from(glyph.dx));
+    let Ok(dy) =
+      console_core_number_conversion::nearest_f32_from_i64(i64::from(glyph.dy.wrapping_neg()));
+    let Ok(ts) = Transform::from_translation(console_core_paths::Point { x: x + dx, y: dy });
 
     positioned_glyphs.push(PositionedGlyph {
       glyph_ts: ts,
@@ -1653,34 +1710,12 @@ fn form_glyph_cluster(
       id: glyph.id,
     });
 
-    x += match ::console_core_number_conversion::nearest_f32_from_i64(
-      <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-        glyph.width,
-      ),
-    ) {
-      ::core::result::Result::Ok(_converted_number) => _converted_number,
-    };
-
-    let glyph_width = (match ::console_core_number_conversion::nearest_f32_from_i64(
-      <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-        glyph.width,
-      ),
-    ) {
-      ::core::result::Result::Ok(_converted_number) => _converted_number,
-    }) * sx;
+    let Ok(unscaled) =
+      console_core_number_conversion::nearest_f32_from_i64(i64::from(glyph.width));
+    x += unscaled;
+    let glyph_width = unscaled * sx;
     advance += glyph_width;
-
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &::core::convert::identity(glyph_width),
-      &::core::convert::identity(width),
-    ) {
-      ::core::option::Option::Some(::core::cmp::Ordering::Greater) => {
-        width = glyph_width;
-      }
-      ::core::option::Option::Some(::core::cmp::Ordering::Less)
-      | ::core::option::Option::Some(::core::cmp::Ordering::Equal)
-      | ::core::option::Option::None => {}
-    }
+    width = f32::max(width, glyph_width);
   }
 
   let Ok(metrics) = first.font.metrics(font_size);
@@ -1805,16 +1840,21 @@ fn resolve_font_metrics(
     },
     _ => return Ok(None),
   };
-  let Ok(x_height) = match metrics.x_height.reject(|x| !(*x > 0.0)) {
+  let Ok(x_height) = match metrics
+    .x_height
+    .reject(|x| x.partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater))
+  {
     Some(height) => positive_font_metric(FontMeasure(height)),
     None => Ok(None),
   };
   let x_height_2 = match x_height {
     Some(height) => height,
-    None => match positive_font_metric(FontMeasure((metrics.ascent.0 - metrics.descent.0) * 0.45)) {
-      Ok(Some(height)) => height,
-      Ok(None) => return Ok(None),
-    },
+    None => {
+      match positive_font_metric(FontMeasure((metrics.ascent.0 - metrics.descent.0) * 0.45)) {
+        Ok(Some(height)) => height,
+        Ok(None) => return Ok(None),
+      }
+    }
   };
   let Ok(ascent) = rounded_font_metric(FontMeasure(metrics.ascent.0));
   let Ok(descent) = rounded_font_metric(FontMeasure(metrics.descent.0));
@@ -1823,30 +1863,28 @@ fn resolve_font_metrics(
     None => Ok(x_height_2.get().cast_signed().wrapping_div(2)),
   };
   let Ok(underline) = underline_metrics(&metrics, units_per_em);
-  let (underline_position, underline_thickness) = match underline {
-    Some(underline_2) => underline_2,
-    None => return Ok(None),
-  };
-  let Ok((subscript_offset, superscript_offset)) = script_offsets(
-    font,
-    {
-      let Ok(explicit_value) = location.coords();
-      explicit_value
-    },
-    units_per_em,
-  );
+  Ok(underline.map(|(underline_position, underline_thickness)| {
+    let Ok((subscript_offset, superscript_offset)) = script_offsets(
+      font,
+      {
+        let Ok(explicit_value) = location.coords();
+        explicit_value
+      },
+      units_per_em,
+    );
 
-  Ok(Some(ResolvedFont {
-    id,
-    units_per_em,
-    ascent,
-    descent,
-    x_height: x_height_2,
-    underline_position,
-    underline_thickness,
-    line_through_position,
-    subscript_offset,
-    superscript_offset,
+    ResolvedFont {
+      id,
+      units_per_em,
+      ascent,
+      descent,
+      x_height: x_height_2,
+      underline_position,
+      underline_thickness,
+      line_through_position,
+      subscript_offset,
+      superscript_offset,
+    }
   }))
 }
 
@@ -1864,13 +1902,7 @@ fn underline_metrics(
       let Ok(position) = rounded_font_metric(FontMeasure(underline.offset.0));
       let Ok(thickness) = positive_font_metric(FontMeasure(underline.thickness.0));
 
-      Ok(Some((
-        position,
-        match thickness {
-          Some(thickness_2) => thickness_2,
-          None => fallback_thickness,
-        },
-      )))
+      underline_metrics_with_thickness(fallback_thickness, position, thickness)
     }
     None => {
       let position = units_per_em
@@ -1884,27 +1916,27 @@ fn underline_metrics(
   }
 }
 
+fn underline_metrics_with_thickness(
+  fallback_thickness: std::num::NonZero<u16>,
+  position: i16,
+  thickness: Option<std::num::NonZero<u16>>,
+) -> Result<Option<(i16, NonZeroU16)>, Never> {
+  Ok(Some((
+    position,
+    match thickness {
+      Some(thickness_2) => thickness_2,
+      None => fallback_thickness,
+    },
+  )))
+}
+
 fn script_offsets(
   font: &console_core_font_metrics::FontRef<'_>,
   coordinates: &[console_core_font_metrics::instance::NormalizedCoord],
   units_per_em: NonZeroU16,
 ) -> Result<(i16, i16), Never> {
   let Ok(mut subscript) = rounded_font_metric(FontMeasure(f32::from(units_per_em.get()) / 0.2));
-  let Ok(mut superscript) = rounded_font_metric(FontMeasure(f32::from(units_per_em.get()) / 0.4));
-
-  match font.os2() {
-    Ok(os2) => {
-      let Ok(authored_subscript) = os2.y_subscript_y_offset();
-      let Ok(authored_superscript) = os2.y_superscript_y_offset();
-      subscript = authored_subscript;
-      superscript = authored_superscript;
-    }
-    Err(problem) => {
-      console_core_logging::debug!(
-        "Using default SVG script offsets without an OS/2 table: {problem}"
-      );
-    }
-  }
+  let Ok(mut superscript) = script_offsets_superscript(font, units_per_em, &mut subscript);
 
   match coordinates {
     [] => {}
@@ -1942,6 +1974,30 @@ fn script_offsets(
   Ok((subscript, superscript))
 }
 
+fn script_offsets_superscript(
+  font: &console_core_font_metrics::FontRef<'_>,
+  units_per_em: NonZeroU16,
+  subscript: &mut i16,
+) -> Result<i16, Never> {
+  let Ok(mut superscript) = rounded_font_metric(FontMeasure(f32::from(units_per_em.get()) / 0.4));
+
+  match font.os2() {
+    Ok(os2) => {
+      let Ok(authored_subscript) = os2.y_subscript_y_offset();
+      let Ok(authored_superscript) = os2.y_superscript_y_offset();
+      *subscript = authored_subscript;
+      superscript = authored_superscript;
+    }
+    Err(problem) => {
+      console_core_logging::debug!(
+        "Using default SVG script offsets without an OS/2 table: {problem}"
+      );
+    }
+  }
+
+  Ok(superscript)
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -1957,10 +2013,7 @@ fn shape_text(
   font_database: &mut Arc<Database>,
 ) -> Result<Vec<Glyph>, Never> {
   let Ok(initial) = shape_text_with_font(text, font, span, font_database);
-  let mut glyphs = match initial {
-    Some(glyphs) => glyphs,
-    None => Vec::new(),
-  };
+  let Ok(mut glyphs) = shape_text_glyphs(initial);
   let mut used_fonts = vec![font.id];
   let mut attempted = HashSet::from([font.id]);
 
@@ -2010,6 +2063,17 @@ fn shape_text(
     }
   }
 
+  shape_text_with_glyphs(glyphs)
+}
+
+fn shape_text_glyphs(initial: Option<Vec<Glyph>>) -> Result<Vec<Glyph>, Never> {
+  Ok(match initial {
+    Some(glyphs) => glyphs,
+    None => Vec::new(),
+  })
+}
+
+fn shape_text_with_glyphs(glyphs: Vec<Glyph>) -> Result<Vec<Glyph>, Never> {
   for glyph in &glyphs {
     match glyph.availability() {
       Ok(GlyphAvailability::Present) => {}
@@ -2029,12 +2093,12 @@ fn shape_text(
 fn first_missing(glyphs: &[Glyph]) -> Result<Option<char>, Never> {
   let mut missing = None;
 
-    for glyph in glyphs {
-      match (missing, glyph.availability()) {
-        (None, Ok(GlyphAvailability::Absent)) => missing = Some(glyph.codepoint),
-        (None, Ok(GlyphAvailability::Present)) | (Some(_), _) => {}
-      }
+  for glyph in glyphs {
+    match (missing, glyph.availability()) {
+      (None, Ok(GlyphAvailability::Absent)) => missing = Some(glyph.codepoint),
+      (None, Ok(GlyphAvailability::Present)) | (Some(_), _) => {}
     }
+  }
 
   Ok(missing)
 }
@@ -2056,13 +2120,11 @@ fn shape_text_with_font(
   span: &TextSpan,
   console_core_font_database: &Database,
 ) -> Result<Option<Vec<Glyph>>, Never> {
-  let Ok(with_face_data) = console_core_font_database.with_face_data(
-    font.id,
-    |font_data, face_index| {
+  let Ok(with_face_data) =
+    console_core_font_database.with_face_data(font.id, |font_data, face_index| {
       let Ok(shaped) = shaped_glyphs_from_face(text, font, span, font_data, face_index);
       shaped
-    },
-  );
+    });
 
   Ok(with_face_data.flatten())
 }
@@ -2074,9 +2136,7 @@ fn shaped_glyphs_from_face(
   font_data: &[u8],
   face_index: u32,
 ) -> Result<Option<Vec<Glyph>>, Never> {
-  use console_core_text_shaping::{
-    Feature, ShaperData, ShaperInstance, Tag, Variation,
-  };
+  use console_core_text_shaping::{Feature, ShaperData, ShaperInstance, Tag, Variation};
 
   use crate::text::OPSZ;
 
@@ -2103,14 +2163,16 @@ fn shaped_glyphs_from_face(
     Equality::Equal => {
       let has_explicit_opsz = variations_2.iter().any(|v| v.tag == *b"opsz");
 
-      let inferred = crate::Presence::from(
-        !has_explicit_opsz
-          && ({
+      let inferred = match crate::Presence::from(!has_explicit_opsz) {
+        crate::Presence::Present => crate::Presence::from(
+          ({
             let Ok(explicit_value) = hr_font.axes().get_by_tag(OPSZ);
             explicit_value
           })
           .is_some(),
-      );
+        ),
+        crate::Presence::Absent => crate::Presence::Absent,
+      };
 
       match inferred {
         crate::Presence::Present => {
@@ -2174,22 +2236,12 @@ fn shaped_glyphs_from_face(
   let (levels, runs) = match bidi_info.visual_runs(paragraph, line) {
     Ok(visual_runs) => visual_runs,
     Err(problem) => {
-      console_core_logging::debug!(
-        "Unable to resolve SVG bidirectional text runs: {problem:?}"
-      );
+      console_core_logging::debug!("Unable to resolve SVG bidirectional text runs: {problem:?}");
       return Ok(None);
     }
   };
 
-  let Ok(()) = append_visual_runs(
-    &shaper,
-    text,
-    font,
-    &features,
-    &levels,
-    &runs,
-    &mut glyphs,
-  );
+  let Ok(()) = append_visual_runs(&shaper, text, font, &features, &levels, &runs, &mut glyphs);
 
   Ok(Some(glyphs))
 }
@@ -2233,8 +2285,7 @@ fn append_visual_runs(
     let Ok(shape_options) = ShapeOptions::new();
     let Ok(featured_options) = shape_options.features(features);
     let Ok(output) = shaper.shape(buffer, featured_options);
-    let Ok(()) =
-      append_run_glyphs(&output, sub_text, run.start, font, direction, glyphs);
+    let Ok(()) = append_run_glyphs(&output, sub_text, run.start, font, direction, glyphs);
   }
 
   Ok(())
@@ -2259,10 +2310,7 @@ fn append_run_glyphs(
   let Ok(text_end) = console_core_number_conversion::fixed_index(text.len());
 
   for ((position, info), ordinal) in positions.iter().zip(infos).zip(0u64..) {
-    let neighbor = match direction {
-      console_core_text_direction::Direction::LeftToRight => ordinal.checked_add(1),
-      console_core_text_direction::Direction::RightToLeft => ordinal.checked_sub(1),
-    };
+    let Ok(neighbor) = append_ordinal(direction, ordinal);
     let following = neighbor.and_then(|index| {
       let Ok(slot) = console_core_number_conversion::index(index);
       infos.get(slot)
@@ -2310,6 +2358,16 @@ fn append_run_glyphs(
   }
 
   Ok(())
+}
+
+fn append_ordinal(
+  direction: console_core_text_direction::Direction,
+  ordinal: u64,
+) -> Result<Option<u64>, Never> {
+  Ok(match direction {
+    console_core_text_direction::Direction::LeftToRight => ordinal.checked_add(1),
+    console_core_text_direction::Direction::RightToLeft => ordinal.checked_sub(1),
+  })
 }
 
 enum LetterSpacing {

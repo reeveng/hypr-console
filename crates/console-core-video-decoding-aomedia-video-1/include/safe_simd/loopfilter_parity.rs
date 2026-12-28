@@ -83,10 +83,7 @@ mod mask_parity_tests {
 
     fn sample(self, position: Point<i64>, rng: &mut u64) -> Result<u8, Never> {
       let Point { x: tap, y: lane } = position;
-      let side = match tap {
-        ..=-1 => 64_u8,
-        0.. => 68,
-      };
+      let Ok(side) = Self::sample_side(tap);
       let plateau = match self {
         Self::PlateauFirst => lane == 0,
         Self::PlateauOdd => lane & 1 == 1,
@@ -99,25 +96,69 @@ mod mask_parity_tests {
       };
 
       match pattern {
-        Self::Alternating | Self::PlateauFirst | Self::PlateauOdd => {
-          Ok(match tap & 1 { 0 => 0, _odd => 255 })
-        }
+        Self::Alternating | Self::PlateauFirst | Self::PlateauOdd => Self::sample_with_tap(tap),
         Self::Plateau => Ok(side),
-        Self::OuterStep => Ok(match tap {
-          -4..=3 => side,
-          _outer => side.wrapping_add(12),
-        }),
-        Self::InnerStep => Ok(match tap {
-          -3 | 2 => side.wrapping_add(4),
-          _other => side,
-        }),
+        Self::OuterStep => Self::sample_for_outer_step(tap, side),
+        Self::InnerStep => Self::sample_for_inner_step(tap, side),
         Self::Gradient => wrapped(tap.wrapping_mul(37).wrapping_add(lane.wrapping_mul(53))),
-        Self::NearBlack => Ok(match tap { ..=-1 => 0, 0.. => 4 }),
-        Self::NearWhite => Ok(match tap { ..=-1 => 251, 0.. => 255 }),
+        Self::NearBlack => Self::sample_for_near_black(tap),
+        Self::NearWhite => Self::sample_for_near_white(tap),
         Self::Noise => next(rng),
-        Self::PositiveRounding => Ok(match tap { ..=0 => 0, 1.. => 8 }),
-        Self::NegativeRounding => Ok(match tap { ..=-2 => 247, -1.. => 255 }),
+        Self::PositiveRounding => Self::sample_for_positive_rounding(tap),
+        Self::NegativeRounding => Ok(match tap {
+          ..=-2 => 247,
+          -1.. => 255,
+        }),
       }
+    }
+
+    fn sample_for_outer_step(tap: i64, side: u8) -> Result<u8, Never> {
+      Ok(match tap {
+        -4..=3 => side,
+        _outer => side.wrapping_add(12),
+      })
+    }
+
+    fn sample_for_inner_step(tap: i64, side: u8) -> Result<u8, Never> {
+      Ok(match tap {
+        -3 | 2 => side.wrapping_add(4),
+        _other => side,
+      })
+    }
+
+    fn sample_for_near_black(tap: i64) -> Result<u8, Never> {
+      Ok(match tap {
+        ..=-1 => 0,
+        0.. => 4,
+      })
+    }
+
+    fn sample_for_near_white(tap: i64) -> Result<u8, Never> {
+      Ok(match tap {
+        ..=-1 => 251,
+        0.. => 255,
+      })
+    }
+
+    fn sample_for_positive_rounding(tap: i64) -> Result<u8, Never> {
+      Ok(match tap {
+        ..=0 => 0,
+        1.. => 8,
+      })
+    }
+
+    fn sample_side(tap: i64) -> Result<u8, Never> {
+      Ok(match tap {
+        ..=-1 => 64_u8,
+        0.. => 68,
+      })
+    }
+
+    fn sample_with_tap(tap: i64) -> Result<u8, Never> {
+      Ok(match tap & 1 {
+        0 => 0,
+        _odd => 255,
+      })
     }
   }
 
@@ -139,16 +180,17 @@ mod mask_parity_tests {
     let stride = case.stride;
     let pitch = stride.unsigned_abs();
     let lanes = u64::from(case.lanes);
-    let anchor_rows = match (case.direction, stride) {
-      (HV::H, ..=-1) => lanes.wrapping_add(8),
-      _forward => 16,
+    let Ok(anchor_rows) = input_anchor_rows(case, stride, lanes);
+    let base = pitch
+      .wrapping_mul(anchor_rows)
+      .wrapping_add(8)
+      .wrapping_add(case.offset);
+    let Ok((along, across)) = input_along(case, stride);
+    let window = FilterWindow {
+      base,
+      along,
+      tap_stride: across,
     };
-    let base = pitch.wrapping_mul(anchor_rows).wrapping_add(8).wrapping_add(case.offset);
-    let (along, across) = match case.direction {
-      HV::H => (stride, 1),
-      HV::V => (1, stride),
-    };
-    let window = FilterWindow { base, along, tap_stride: across };
     let mut rng = 0x0dec_afba_df00_d123;
     let count = pitch.wrapping_mul(lanes.wrapping_add(32)).wrapping_add(64);
     let mut samples = Vec::new();
@@ -171,6 +213,20 @@ mod mask_parity_tests {
     }
 
     Ok(Pixels { samples, window })
+  }
+
+  fn input_anchor_rows(case: Input, stride: i64, lanes: u64) -> core::result::Result<u64, Never> {
+    Ok(match (case.direction, stride) {
+      (HV::H, ..=-1) => lanes.wrapping_add(8),
+      _forward => 16,
+    })
+  }
+
+  fn input_along(case: Input, stride: i64) -> core::result::Result<(i64, i64), Never> {
+    Ok(match case.direction {
+      HV::H => (stride, 1),
+      HV::V => (1, stride),
+    })
   }
 
   #[derive(Clone, Copy)]
@@ -197,6 +253,15 @@ mod mask_parity_tests {
       case.ordinal, case.width, case.input.lanes, case.input.stride, case.input.offset, case.input.pattern,
     );
 
+    compare_masks_with_samples(case, levels, samples, actual)
+  }
+
+  fn compare_masks_with_samples(
+    case: MaskFixture,
+    levels: [u8; 3],
+    samples: Vec<u8>,
+    actual: Vec<u8>,
+  ) -> Rav1dResult {
     match (case.input.pattern, levels) {
       (Pattern::Alternating, _) => assert_eq!(actual, samples),
       (Pattern::Plateau | Pattern::PlateauFirst | Pattern::PlateauOdd
@@ -274,7 +339,14 @@ mod mask_parity_tests {
       7 => (0, 1_u32.wrapping_shl(31)),
       _invalid => return Err(Rav1dError::EINVAL),
     };
-    let weak = match fixture.case { 2 => 0b10, _otherwise => 0 };
+    group_mask_weak(fixture, fused, mask)
+  }
+
+  fn group_mask_weak(fixture: Grouping, fused: u64, mask: u32) -> Rav1dResult<([u32; 3], u64)> {
+    let weak = match fixture.case {
+      2 => 0b10,
+      _otherwise => 0,
+    };
 
     Ok((match fixture.fixture {
       PackedFixture::Chroma => [weak, mask, 0],
@@ -305,10 +377,7 @@ mod mask_parity_tests {
   }
 
   fn group_levels(case: Grouping) -> Rav1dResult<CachedLevels> {
-    let (step, lookback) = match case.direction {
-      HV::H => (LEVEL_PITCH, 1),
-      HV::V => (1, LEVEL_PITCH),
-    };
+    let Ok((step, lookback)) = group_levels_lookback(case);
     let mut raw = [32_u8; _];
     let Ok(first) = level_sample(self::LevelSampleArguments { block: LEVEL_BASE, component: case.component });
     let Ok(second) = level_sample(self::LevelSampleArguments { block: LEVEL_BASE.wrapping_add(step), component: case.component });
@@ -325,6 +394,13 @@ mod mask_parity_tests {
     }
 
     Ok(CachedLevels { raw, step, lookback })
+  }
+
+  fn group_levels_lookback(case: Grouping) -> core::result::Result<(u64, u64), Never> {
+    Ok(match case.direction {
+      HV::H => (LEVEL_PITCH, 1),
+      HV::V => (1, LEVEL_PITCH),
+    })
   }
 
   fn cached_level(cache: &CachedLevels, ordinal: u32, component: u64) -> Rav1dResult<u8> {
@@ -408,7 +484,7 @@ mod mask_parity_tests {
     let Pixels { samples, window } = input(shape)?;
     let mut actual = samples.clone();
     let mut expected = samples;
-    let plane = match case.fixture { PackedFixture::Chroma => YUV::UV, PackedFixture::Luma => YUV::Y };
+    let Ok(plane) = compare_grouping_plane(case);
     let tile = FilterTile {
       pixel_base: window.base, pixel_stride: case.pitch, levels: &levels,
       level_base: LEVEL_BASE, level_stride: LEVEL_PITCH.cast_signed(), level_component: case.component,
@@ -425,6 +501,13 @@ mod mask_parity_tests {
     );
 
     Ok(())
+  }
+
+  fn compare_grouping_plane(case: Grouping) -> core::result::Result<YUV, Never> {
+    Ok(match case.fixture {
+      PackedFixture::Chroma => YUV::UV,
+      PackedFixture::Luma => YUV::Y,
+    })
   }
 
   fn sweep_grouping(token: Desktop64, fixture: PackedFixture) -> Rav1dResult<u32> {
@@ -490,8 +573,25 @@ mod mask_parity_tests {
 
   fn compare_exact_span(token: Desktop64, shape: Input) -> Rav1dResult {
     let Pixels { samples, window } = input(shape)?;
-    let other = window.base.checked_add_signed(7_i64.wrapping_mul(shape.stride)).ok_or(Rav1dError::EINVAL)?;
-    let start = window.base.min(other).checked_sub(7).ok_or(Rav1dError::EINVAL)?;
+    let other = window
+      .base
+      .checked_add_signed(7_i64.wrapping_mul(shape.stride))
+      .ok_or(Rav1dError::EINVAL)?;
+    compare_exact_span_with_window(token, shape, samples, window, other)
+  }
+
+  fn compare_exact_span_with_window(
+    token: Desktop64,
+    shape: Input,
+    samples: Vec<u8>,
+    window: FilterWindow,
+    other: u64,
+  ) -> Rav1dResult {
+    let start = window
+      .base
+      .min(other)
+      .checked_sub(7)
+      .ok_or(Rav1dError::EINVAL)?;
     let end = window.base.max(other).wrapping_add(7);
     let Ok(full) = indices(start..end);
     let Ok(truncated) = indices(start..end.wrapping_sub(1));

@@ -22,8 +22,8 @@
 //! changed, rather than saying the signal itself: a service usually has
 //! something to do about a write before anybody should hear about it.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 
 use console_core_never::Never;
@@ -198,6 +198,10 @@ fn get(message: &Message, properties: &Properties) -> Result<Response, Never> {
 
   let Ok(may) = readable(property.declared.access);
 
+  get_with_may(message, property, may)
+}
+
+fn get_with_may(message: &Message, property: &Property, may: May) -> Result<Response, Never> {
   match may {
     May::Yes => {}
     May::No => {

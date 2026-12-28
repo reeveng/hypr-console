@@ -305,6 +305,14 @@ mod tests {
   -> ::core::result::Result<(), crate::test_support::Failure> {
     let Ok(data) = FontData::new(console_core_font_fixtures::gpos::PAIRPOSFORMAT2);
     let table = crate::test_support::fixture_value(PairPosFormat2::read(data), "fixture value")?;
+    check_table(data, table)
+  }
+
+  #[cfg(test)]
+  fn check_table(
+    data: FontData<'_>,
+    table: PairPosFormat2<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let Ok(class1_count) = table.class1_count();
     let Ok(class2_count) = table.class2_count();
     let Ok(records) = table.class1_records();
@@ -321,16 +329,7 @@ mod tests {
       let Ok(class2_records) = class1_record.class2_records();
 
       for class2 in 0..class2_count {
-        let record = crate::test_support::fixture_value(
-          class2_records.get({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(class2);
-            migrated_value
-          }),
-          "fixture value",
-        )?;
-        let first = record.value_record1.value(data, &context)?;
-        let second = record.value_record2.value(data, &context)?;
-        let value_records = [first, second];
+        let value_records = check_class(data, &context, class2_records, class2)?;
         let values = crate::test_support::fixture_value(
           table.values(class1, class2, &context),
           "fixture value",
@@ -340,6 +339,26 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_class(
+    data: FontData<'_>,
+    context: &ValueContext<'_>,
+    class2_records: &ComputedArray<'_, crate::tables::gpos::Class2Record>,
+    class2: u16,
+  ) -> ::core::result::Result<[Value; 2], crate::test_support::Failure> {
+    let record = crate::test_support::fixture_value(
+      class2_records.get({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(class2);
+        migrated_value
+      }),
+      "fixture value",
+    )?;
+    let first = record.value_record1.value(data, context)?;
+    let second = record.value_record2.value(data, context)?;
+    let value_records = [first, second];
+    Ok(value_records)
   }
 
   #[test]
@@ -368,6 +387,13 @@ mod tests {
       Err(_unreadable_extension_subtable) => Default::default(),
     };
 
+    default_for_generics_with_extension(extension)
+  }
+
+  #[cfg(test)]
+  fn default_for_generics_with_extension(
+    extension: SinglePos<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     match extension {
       SinglePos::Format1(_) => Ok(()),
       SinglePos::Format2(_) => Err(crate::test_support::Failure::from(

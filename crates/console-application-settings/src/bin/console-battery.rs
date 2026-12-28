@@ -25,11 +25,11 @@ use console_battery::{Action, charge_limit};
 use console_core_arguments::{Operands, Subcommand};
 use console_core_never::Never;
 use console_notifications_client::reading::DoNotDisturb;
-use console_notifications_client::saying::{Content, StatePath, journal, raise_kept};
 use console_notifications_client::requests::load_inbox;
+use console_notifications_client::saying::{Content, StatePath, journal, raise_kept};
+use console_operating_system::battery::LocalBattery;
 use console_operating_system_battery::charge;
 use console_operating_system_battery::charge_limit::set;
-use console_operating_system::battery::LocalBattery;
 use console_sound_effects::catalogue::Sound;
 use console_sound_effects::{Degree, SoundEffects};
 use console_waiting::{Schedule, until_some};
@@ -101,22 +101,18 @@ fn run_words(words: &[String]) -> Result<ExitCode, Never> {
 
   match early {
     Some(status) => Ok(status),
-    None => console_application_settings::command::run_action(&COMMAND, words, |BatteryAction(action)| {
-      act(action)
-    }),
+    None => console_application_settings::command::run_action(
+      &COMMAND,
+      words,
+      |BatteryAction(action)| act(action),
+    ),
   }
 }
 
 fn early_command(words: &[String]) -> Result<Option<ExitCode>, Never> {
   match words {
     [word] => one_word(word),
-    [word, step, percent] => three_words(
-      word,
-      AlertWords {
-        step,
-        percent,
-      },
-    ),
+    [word, step, percent] => three_words(word, AlertWords { step, percent }),
     [] | [_, _] | [_, _, _, _, ..] => Ok(None),
   }
 }
@@ -192,7 +188,10 @@ fn set_alert(alert: AlertWords<'_>) -> Result<ExitCode, Never> {
   let chosen = match found {
     Some(chosen) => chosen,
     None => {
-      eprintln!("console-battery: {} is not low, lower or protect", alert.step);
+      eprintln!(
+        "console-battery: {} is not low, lower or protect",
+        alert.step
+      );
 
       return Ok(ExitCode::FAILURE);
     }
@@ -254,7 +253,10 @@ fn apply_charge_limit(battery: &str, percent: Option<u8>) -> Result<ExitCode, Ne
   Ok(match LocalBattery::run(set(battery, percent_3)) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
-      eprintln!("Could not set {battery} to {percent}%: {fault}", percent = percent_3);
+      eprintln!(
+        "Could not set {battery} to {percent}%: {fault}",
+        percent = percent_3
+      );
       ExitCode::FAILURE
     }
   })
@@ -390,7 +392,11 @@ fn power_change(mode: Safeguard) -> Result<Option<Protection>, Never> {
   })
 }
 
-fn try_stop(percent: i32, doing: Stop, arguments: &[String]) -> Result<Option<Protection>, Never> {
+fn try_stop(
+  percent: i32,
+  doing: Stop,
+  arguments: &[String],
+) -> Result<Option<Protection>, Never> {
   let (program, rest) = match arguments.split_first() {
     Some((program, rest)) => (program, rest),
     None => {
@@ -412,10 +418,8 @@ fn finished_stop(
   arguments: &[String],
   command: &mut std::process::Command,
 ) -> Result<Option<Protection>, Never> {
-  match console_program_lifetime::Effect::run(
-    console_program_lifetime::wait_for_exit(),
-    command,
-  ) {
+  match console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)
+  {
     Ok(how) => stop_code(percent, doing, arguments, how),
     Err(fault) => {
       eprintln!("no {program} to run: {fault}");
@@ -459,7 +463,8 @@ fn failed_stop(percent: i32) -> Result<Protection, Never> {
   let Ok(()) = console_notifications_client::LocalNotifications::run(journal(&format!(
     "battery at {percent}%: nothing would stop the machine"
   )));
-  let Ok(()) = console_notifications_client::LocalNotifications::run(raise_kept(notification_3, &kept));
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(raise_kept(notification_3, &kept));
 
   Ok(Protection::Finished(ExitCode::FAILURE))
 }

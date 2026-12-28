@@ -6,18 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
-host-services = ["FileSystem", "Process", "System"]
-
-[features]
-transactions = ["dep:rustix"]
+portable = true
 
 [dependencies]
 console-core-iteration.workspace = true
-console-core-arithmetic.workspace = true
 console-core-never.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, optional = true }
+console-core-number-conversion.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [lints]
 workspace = true

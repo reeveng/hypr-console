@@ -11,9 +11,9 @@ use console_core_never::Never;
 use console_core_parallel_execution::Workers;
 use console_lock_screen::idle::policy::Display;
 use console_operating_system::Effect;
-use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
 const ACTION_BUDGET: CaptureBudget = CaptureBudget {
   time: Duration::from_secs(30),
@@ -170,6 +170,10 @@ fn show(next: Display) -> io::Result<()> {
       return Ok(());
     }
   };
+  show_treatment(treatment)
+}
+
+fn show_treatment(treatment: &str) -> io::Result<()> {
   let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Brightness.command());
   command.arg(treatment);
   run(command)?;
@@ -327,7 +331,7 @@ mod tests {
   fn queued_actions_reach_the_supplied_command_services() -> io::Result<()> {
     let Ok(capacity) = index(WORKERS);
     let (sent, received) = sync_channel(capacity);
-    let mut actions = Actions::start().run(&mut (HostWorkers, Recording(sent)))?;
+    let mut actions = Actions::start().run(&mut (HostWorkers::default(), Recording(sent)))?;
     actions.display(Display::Dim)?;
     actions.lock()?;
     actions.suspend()?;

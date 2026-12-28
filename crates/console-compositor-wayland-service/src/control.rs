@@ -1,7 +1,6 @@
 //! The scripting boundary is a versioned JSON request/reply API over a Unix
 //! datagram socket. A sender binds its own address to receive its reply.
 
-use console_core_iteration::reject::*;
 use crate::binding_spec::parsed_bindings;
 use crate::configuration::Configuration;
 use crate::desktop::output::{
@@ -14,11 +13,12 @@ use crate::desktop::{
 use crate::host::BoundPath;
 use console_compositor_core::WindowMode;
 use console_compositor_core::output::{DisplayScale, InvalidScale, OutputId, Power};
-use console_compositor_core::session::Protection;
+use console_compositor_core::session::GuardedStop;
 use console_compositor_layout::workspaces::{Direction, Visit};
 use console_core_atomic_writes::{Reader, filesystem::FileSystem};
 use console_core_finite_numbers::FiniteF32;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_screen_orientation::{ParseError, Transform};
@@ -41,26 +41,9 @@ pub fn path(display: &Path) -> Result<PathBuf, Never> {
 }
 
 use console_compositor_commands::{
-  Envelope, OutputConfiguration, REQUEST_BYTES, RequestedMode, Shortcut, VERSION,
+  Envelope, OutputConfiguration, ProtectionSnapshot, REQUEST_BYTES, RequestedMode, Shortcut,
+  VERSION,
 };
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-enum ProtectionSnapshot {
-  Unlocked,
-  Securing,
-  Locked,
-}
-
-impl From<Protection> for ProtectionSnapshot {
-  fn from(state: Protection) -> Self {
-    match state {
-      Protection::Unlocked => Self::Unlocked,
-      Protection::Securing => Self::Securing,
-      Protection::Locked => Self::Locked,
-    }
-  }
-}
 
 #[derive(Serialize)]
 struct EnvelopeReply<'desktop> {
@@ -198,7 +181,9 @@ impl<Files: FileSystem + Reader> Control<Files> {
       }
     };
     let Ok(end) = index(length);
-    let request = packet.get(..end).reject(|bytes| bytes.len() >= packet.len());
+    let request = packet
+      .get(..end)
+      .reject(|bytes| bytes.len() >= packet.len());
     let (reply, command) = match request {
       Some(bytes) => {
         let Ok(answered) = answer(
@@ -310,10 +295,7 @@ fn answer<'desktop, Backend>(
       Some(513..) | None => (Reply::InvalidRequest, Command::Continue),
     },
     console_compositor_commands::Command::PasteInto { id } => {
-      let result = match desktop.paste_into(id) {
-        Ok(()) => Reply::Applied,
-        Err(()) => Reply::NoFocusedWindow,
-      };
+      let Ok(result) = answer_for_paste_into(desktop, id);
       (result, Command::Continue)
     }
     console_compositor_commands::Command::SetLayouts { layouts } => {
@@ -377,9 +359,7 @@ fn answer<'desktop, Backend>(
       let Ok(state) = desktop.session_protection();
       (
         Reply::SessionProtection {
-          state: <crate::control::ProtectionSnapshot as ::core::convert::From<
-            ::console_compositor_core::session::Protection,
-          >>::from(state),
+          state: ProtectionSnapshot::from(state),
         },
         Command::Continue,
       )
@@ -428,10 +408,7 @@ fn answer<'desktop, Backend>(
         Ok(destination) => destination,
         Err(_offset) => return Ok((Reply::InvalidWorkspaceOffset, Command::Continue)),
       };
-      let target = match id {
-        Some(window) => Target::Window(window),
-        None => Target::Focused,
-      };
+      let Ok(target) = answer_for_move_window_to_workspace(id);
 
       {
         let Ok(explicit_value) = command(
@@ -600,14 +577,7 @@ fn answer<'desktop, Backend>(
     console_compositor_commands::Command::RunScript { name } => {
       let Ok(scripts) = configuration.scripts();
       let Ok(script) = scripts.named(&name);
-      let reply = match script {
-        Some(found) => {
-          let Ok(()) = desktop.queue_script(found);
-
-          Reply::Applied
-        }
-        None => Reply::UnknownScript,
-      };
+      let Ok(reply) = answer_for_run_script(desktop, script);
 
       (reply, Command::Continue)
     }
@@ -629,22 +599,7 @@ fn answer<'desktop, Backend>(
         RequestedMode::Tiled => WindowMode::Tiled,
         RequestedMode::Fullscreen => WindowMode::Fullscreen,
       };
-      let reply = match desktop.window_mode(id, requested) {
-        Ok(()) => Reply::Applied,
-        Err(Rejected::UnknownWindow) => Reply::UnknownWindow,
-        Err(
-          fault @ (Rejected::SurfaceLimit
-          | Rejected::UnknownSurface
-          | Rejected::Role
-          | Rejected::Constructed
-          | Rejected::Parent
-          | Rejected::Sibling
-          | Rejected::CallbackLimit),
-        ) => {
-          console_core_logging::debug!("compositor: could not set window mode: {fault:?}");
-          Reply::UnknownWindow
-        }
-      };
+      let Ok(reply) = answer_for_set_window_mode(desktop, id, requested);
 
       (reply, Command::Continue)
     }
@@ -652,15 +607,71 @@ fn answer<'desktop, Backend>(
     console_compositor_commands::Command::StopWhenUnlocked => {
       let Ok(state) = desktop.session_protection();
 
-      match state {
-        Protection::Unlocked => (Reply::Applied, Command::Stop),
-        Protection::Securing | Protection::Locked => (
+      let Ok(decision) = state.guarded_stop();
+
+      match decision {
+        GuardedStop::Accepted => (Reply::Applied, Command::Stop),
+        GuardedStop::RefusedWhileSecuring | GuardedStop::RefusedWhileLocked => (
           Reply::SessionProtection {
             state: ProtectionSnapshot::from(state),
           },
           Command::Continue,
         ),
       }
+    }
+  })
+}
+
+fn answer_for_paste_into<'desktop>(
+  desktop: &'desktop mut Desktop,
+  id: u64,
+) -> Result<Reply<'desktop>, Never> {
+  Ok(match desktop.paste_into(id) {
+    Ok(()) => Reply::Applied,
+    Err(()) => Reply::NoFocusedWindow,
+  })
+}
+
+fn answer_for_move_window_to_workspace(id: Option<u64>) -> Result<Target, Never> {
+  Ok(match id {
+    Some(window) => Target::Window(window),
+    None => Target::Focused,
+  })
+}
+
+fn answer_for_run_script<'desktop>(
+  desktop: &'desktop mut Desktop,
+  script: Option<crate::configuration::ScriptId>,
+) -> Result<Reply<'desktop>, Never> {
+  Ok(match script {
+    Some(found) => {
+      let Ok(()) = desktop.queue_script(found);
+
+      Reply::Applied
+    }
+    None => Reply::UnknownScript,
+  })
+}
+
+fn answer_for_set_window_mode<'desktop>(
+  desktop: &'desktop mut Desktop,
+  id: u64,
+  requested: WindowMode,
+) -> Result<Reply<'desktop>, Never> {
+  Ok(match desktop.window_mode(id, requested) {
+    Ok(()) => Reply::Applied,
+    Err(Rejected::UnknownWindow) => Reply::UnknownWindow,
+    Err(
+      fault @ (Rejected::SurfaceLimit
+      | Rejected::UnknownSurface
+      | Rejected::Role
+      | Rejected::Constructed
+      | Rejected::Parent
+      | Rejected::Sibling
+      | Rejected::CallbackLimit),
+    ) => {
+      console_core_logging::debug!("compositor: could not set window mode: {fault:?}");
+      Reply::UnknownWindow
     }
   })
 }
@@ -678,10 +689,7 @@ fn change_keyboard_layout(
     (LockStatus::Unlocked, Some(seat)) => seat,
     (LockStatus::Locked, _) | (LockStatus::Unlocked, None) => return Ok(Reply::InvalidRequest),
   };
-  let layouts = match replacement {
-    Some(layouts) => layouts,
-    None => seat.layouts.clone(),
-  };
+  let Ok(layouts) = change_layouts(replacement, seat);
 
   Ok(
     match seat.change_layout(layouts, u64::from(selected), serial) {
@@ -692,6 +700,16 @@ fn change_keyboard_layout(
       }
     },
   )
+}
+
+fn change_layouts(
+  replacement: Option<Vec<String>>,
+  seat: &mut crate::seat::Seat,
+) -> Result<Vec<String>, Never> {
+  Ok(match replacement {
+    Some(layouts) => layouts,
+    None => seat.layouts.clone(),
+  })
 }
 
 fn configure_output<'desktop>(
@@ -728,6 +746,13 @@ fn configure_output<'desktop>(
     transform,
   };
 
+  configure_output_with_change(desktop, change)
+}
+
+fn configure_output_with_change<'desktop>(
+  desktop: &mut Desktop,
+  change: OutputChange<'_>,
+) -> Result<Reply<'desktop>, Never> {
   let message = match desktop.configure_output(change) {
     Ok(()) => return Ok(Reply::Applied),
     Err(OutputChangeError::UnknownOutput) => return Ok(Reply::UnknownOutput),
@@ -796,6 +821,13 @@ impl<Files: FileSystem> Control<Files> {
       }
     }
 
+    Self::deliver_shortcuts_with_lost(desktop, lost)
+  }
+
+  fn deliver_shortcuts_with_lost(
+    desktop: &mut Desktop,
+    lost: Option<Controller>,
+  ) -> Result<(), Never> {
     match lost {
       Some(replacement) => {
         desktop.controller = replacement;

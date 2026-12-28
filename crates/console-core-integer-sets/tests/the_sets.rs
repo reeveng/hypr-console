@@ -2,8 +2,8 @@
 //!
 //! The sparse-encoding digest was recorded with unmodified `read-fonts` 0.41.0 before the rewrite.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::collections::hash_map::DefaultHasher;
@@ -353,10 +353,7 @@ fn check_u16_whole(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), Check
     None => Membership::Exclusive,
   };
 
-  compare((&set.len(), &count_of(model)))?;
-  compare((&set.is_empty(), &emptiness_of(model)))?;
-  compare((&set.first(), &Ok(model.first().copied())))?;
-  compare((&set.last(), &Ok(model.last().copied())))?;
+  check_compare(set, model)?;
   check((values.eq(model.iter().copied())).then_some(()))?;
   check((backwards.rev().eq(model.iter().rev().copied())).then_some(()))?;
   compare((&Ok(ranges.collect::<Vec<_>>()), &u16_ranges(model)))?;
@@ -370,9 +367,21 @@ fn check_u16_whole(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), Check
 
   let rebuilt: IntSet<u16> = model.iter().copied().collect();
 
-  compare((set, &rebuilt))?;
-  compare((&hashed(set), &hashed(&rebuilt)))?;
-  compare((&set.cmp(&rebuilt), &Ordering::Equal))?;
+  check_rebuilt(set, &rebuilt)
+}
+
+fn check_compare(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), CheckFailed> {
+  compare((&set.len(), &count_of(model)))?;
+  compare((&set.is_empty(), &emptiness_of(model)))?;
+  compare((&set.first(), &Ok(model.first().copied())))?;
+  compare((&set.last(), &Ok(model.last().copied())))?;
+  Ok(())
+}
+
+fn check_rebuilt(set: &IntSet<u16>, rebuilt: &IntSet<u16>) -> Result<(), CheckFailed> {
+  compare((set, rebuilt))?;
+  compare((&hashed(set), &hashed(rebuilt)))?;
+  compare((&set.cmp(rebuilt), &Ordering::Equal))?;
 
   Ok(())
 }
@@ -487,13 +496,7 @@ impl U16Walk {
   fn combined(&mut self) -> Result<(), CheckFailed> {
     let Ok((other, other_model)) = random_u16_set(&mut self.seeded);
     let Ok(theirs) = other.membership();
-    let Ok(kind) = self.seeded.below(3);
-
-    compare((
-      &self.set.intersects_set(&other),
-      &overlap_of(&self.model, &other_model),
-    ))?;
-    compare((&self.set.cmp(&other), &self.model.cmp(&other_model)))?;
+    let kind = self.combined_kind(&other, &other_model)?;
     compare((&(self.set == other), &(self.model == other_model)))?;
 
     let combination = match kind {
@@ -524,6 +527,21 @@ impl U16Walk {
     self.membership = membership;
 
     Ok(())
+  }
+
+  fn combined_kind(
+    &mut self,
+    other: &IntSet<u16>,
+    other_model: &BTreeSet<u16>,
+  ) -> Result<u64, CheckFailed> {
+    let Ok(kind) = self.seeded.below(3);
+
+    compare((
+      &self.set.intersects_set(other),
+      &overlap_of(&self.model, other_model),
+    ))?;
+    compare((&self.set.cmp(other), &self.model.cmp(other_model)))?;
+    Ok(kind)
   }
 
   fn step(&mut self) -> Result<(), CheckFailed> {
@@ -622,6 +640,14 @@ fn check_u32(
     &ranges_of(model.iter().copied()),
   ))?;
 
+  check_sample(set, model, seeded)
+}
+
+fn check_sample(
+  set: &U32Set,
+  model: &BTreeSet<u32>,
+  seeded: &mut Seeded,
+) -> Result<(), CheckFailed> {
   for _sample in 0..64 {
     let Ok(value) = seeded.u32();
 
@@ -631,6 +657,14 @@ fn check_u32(
     )?;
   }
 
+  check_u32_for_rebuilt(set, model, seeded)
+}
+
+fn check_u32_for_rebuilt(
+  set: &U32Set,
+  model: &BTreeSet<u32>,
+  seeded: &mut Seeded,
+) -> Result<(), CheckFailed> {
   for _start in 0..8 {
     let Ok(from) = seeded.u32();
     let Ok(tail) = set.iter_from(from);
@@ -652,23 +686,7 @@ fn random_u32_set(seeded: &mut Seeded) -> Result<(U32Set, BTreeSet<u32>), CheckF
   let mut model = BTreeSet::new();
   let Ok(ranges) = seeded.below(5);
 
-  for _range in 0..ranges {
-    let Ok(start) = seeded.u32();
-    let Ok(width) = seeded.u32_below(1400);
-    let end = start.within_limits_add(width);
-    let Ok(()) = set.insert_range(start..=end);
-
-    model.extend(start..=end);
-  }
-
-  let Ok(count) = seeded.below(60);
-  let mut values = Vec::new();
-
-  for _value in 0..count {
-    let Ok(value) = seeded.u32();
-
-    values.push(value);
-  }
+  let Ok(values) = random_u32_set_values(seeded, &mut set, &mut model, ranges);
 
   let Ok(kind) = seeded.below(3);
 
@@ -696,6 +714,33 @@ fn random_u32_set(seeded: &mut Seeded) -> Result<(U32Set, BTreeSet<u32>), CheckF
   }
 
   Ok((set, model))
+}
+
+fn random_u32_set_values(
+  seeded: &mut Seeded,
+  set: &mut U32Set,
+  model: &mut BTreeSet<u32>,
+  ranges: u64,
+) -> Result<Vec<u32>, Never> {
+  for _range in 0..ranges {
+    let Ok(start) = seeded.u32();
+    let Ok(width) = seeded.u32_below(1400);
+    let end = start.within_limits_add(width);
+    let Ok(()) = set.insert_range(start..=end);
+
+    model.extend(start..=end);
+  }
+
+  let Ok(count) = seeded.below(60);
+  let mut values = Vec::new();
+
+  for _value in 0..count {
+    let Ok(value) = seeded.u32();
+
+    values.push(value);
+  }
+
+  Ok(values)
 }
 
 struct U32Walk {
@@ -741,24 +786,33 @@ impl U32Walk {
     compare((&self.set.cmp(&other), &self.model.cmp(&other_model)))?;
     compare((&(self.set == other), &(self.model == other_model)))?;
 
+    self.combined_with_kind(&other, &other_model, kind)
+  }
+
+  fn combined_with_kind(
+    &mut self,
+    other: &U32Set,
+    other_model: &BTreeSet<u32>,
+    kind: u64,
+  ) -> Result<(), CheckFailed> {
     match kind {
       0 => {
-        let Ok(()) = self.set.union(&other);
+        let Ok(()) = self.set.union(other);
 
-        self.model = self.model.union(&other_model).copied().collect();
+        self.model = self.model.union(other_model).copied().collect();
       }
       1 => {
-        let Ok(()) = self.set.intersect(&other);
+        let Ok(()) = self.set.intersect(other);
 
-        self.model = self.model.intersection(&other_model).copied().collect();
+        self.model = self.model.intersection(other_model).copied().collect();
       }
       2 => {
-        let Ok(()) = self.set.subtract(&other);
+        let Ok(()) = self.set.subtract(other);
 
-        self.model = self.model.difference(&other_model).copied().collect();
+        self.model = self.model.difference(other_model).copied().collect();
       }
       _reversed => {
-        let Ok(()) = self.set.reversed_subtract(&other);
+        let Ok(()) = self.set.reversed_subtract(other);
 
         self.model = other_model.difference(&self.model).copied().collect();
       }
@@ -830,6 +884,20 @@ fn a_u32_set_answers_what_a_btree_answers() -> Result<(), CheckFailed> {
 
 fn excluded_ranges(exceptions: &BTreeSet<u32>) -> Result<Vec<RangeInclusive<u32>>, Never> {
   let mut out = Vec::new();
+  let Ok(next) = excluded_ranges_exceptions(exceptions, &mut out);
+
+  match next {
+    Some(start) => out.push(start..=u32::MAX),
+    None => {}
+  }
+
+  Ok(out)
+}
+
+fn excluded_ranges_exceptions(
+  exceptions: &BTreeSet<u32>,
+  out: &mut Vec<RangeInclusive<u32>>,
+) -> Result<Option<u32>, Never> {
   let mut next: Option<u32> = Some(0);
 
   for value in exceptions {
@@ -844,12 +912,7 @@ fn excluded_ranges(exceptions: &BTreeSet<u32>) -> Result<Vec<RangeInclusive<u32>
     next = value.checked_add(1);
   }
 
-  match next {
-    Some(start) => out.push(start..=u32::MAX),
-    None => {}
-  }
-
-  Ok(out)
+  Ok(next)
 }
 
 fn opposite(presence: Presence) -> Result<Presence, Never> {
@@ -963,6 +1026,19 @@ impl Exceptions {
   fn check(&mut self) -> Result<(), CheckFailed> {
     self.check_whole()?;
 
+    let mut flipped = self.check_flipped()?;
+    let Ok(()) = flipped.invert();
+    let Ok(mut inclusive) = IntSet::<u32>::empty();
+
+    inclusive.extend(self.excepted.iter().copied());
+
+    compare((&flipped, &inclusive))?;
+    compare((&hashed(&flipped), &hashed(&inclusive)))?;
+
+    Ok(())
+  }
+
+  fn check_flipped(&mut self) -> Result<IntSet<u32>, CheckFailed> {
     for _sample in 0..32 {
       let Ok(value) = self.seeded.u32();
       let Ok(excepted) = presence_in(&self.excepted, &value);
@@ -977,16 +1053,7 @@ impl Exceptions {
       self.check_ranges()?;
     }
 
-    let mut flipped = self.set.clone();
-    let Ok(()) = flipped.invert();
-    let Ok(mut inclusive) = IntSet::<u32>::empty();
-
-    inclusive.extend(self.excepted.iter().copied());
-
-    compare((&flipped, &inclusive))?;
-    compare((&hashed(&flipped), &hashed(&inclusive)))?;
-
-    Ok(())
+    Ok(self.set.clone())
   }
 }
 
@@ -1017,9 +1084,10 @@ impl Domain for Even {
   }
 
   fn contains(value: u32) -> Result<Presence, Never> {
-    Ok(Presence::from(
-      value.is_multiple_of(2) && value <= u32::from(u16::MAX),
-    ))
+    Ok(match Presence::from(value.is_multiple_of(2)) {
+      Presence::Present => Presence::from(value <= u32::from(u16::MAX)),
+      Presence::Absent => Presence::Absent,
+    })
   }
 
   fn from_u32(member: InDomain) -> Result<Even, Never> {
@@ -1187,6 +1255,13 @@ impl EvenWalk {
     compare((&Ok(ranges.collect::<Vec<_>>()), &even_ranges(&self.model)))?;
     compare((&Ok(excluded.collect::<Vec<_>>()), &even_ranges(&gaps)))?;
 
+    let rebuilt = self.check_for_rebuilt()?;
+    compare((&hashed(&self.set), &hashed(&rebuilt)))?;
+
+    Ok(())
+  }
+
+  fn check_for_rebuilt(&mut self) -> Result<IntSet<Even>, CheckFailed> {
     for _range in 0..6 {
       self.check_ranges()?;
     }
@@ -1194,9 +1269,7 @@ impl EvenWalk {
     let rebuilt: IntSet<Even> = self.model.iter().map(|value| Even(*value)).collect();
 
     compare((&self.set, &rebuilt))?;
-    compare((&hashed(&self.set), &hashed(&rebuilt)))?;
-
-    Ok(())
+    Ok(rebuilt)
   }
 }
 
@@ -1279,11 +1352,7 @@ fn a_set_written_as_a_sparse_bit_set_reads_back_and_writes_the_bytes_it_always_w
     let mut seeded = Seeded(seed);
     let Ok((set, model)) = random_encoded_set(&mut seeded);
     let chosen = set.to_sparse_bit_set()?;
-    let binary = to_sparse_bit_set_with_bf::<2>(&set)?;
-    let quaternary = to_sparse_bit_set_with_bf::<4>(&set)?;
-    let octal = to_sparse_bit_set_with_bf::<8>(&set)?;
-    let wide = to_sparse_bit_set_with_bf::<32>(&set)?;
-    let encodings = [binary, quaternary, octal, wide];
+    let encodings = check_seed(&set)?;
     let shortest = encodings.iter().fold(u64::MAX, |least, bytes| {
       let Ok(length) = fitted::<_, u64>(bytes.len());
 
@@ -1322,4 +1391,14 @@ fn a_set_written_as_a_sparse_bit_set_reads_back_and_writes_the_bytes_it_always_w
   assert_eq!(written, 6_203_232_447_417_118_335);
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_seed(set: &IntSet<u32>) -> Result<[Vec<u8>; 4], Box<dyn std::error::Error>> {
+  let binary = to_sparse_bit_set_with_bf::<2>(set)?;
+  let quaternary = to_sparse_bit_set_with_bf::<4>(set)?;
+  let octal = to_sparse_bit_set_with_bf::<8>(set)?;
+  let wide = to_sparse_bit_set_with_bf::<32>(set)?;
+  let encodings = [binary, quaternary, octal, wide];
+  Ok(encodings)
 }

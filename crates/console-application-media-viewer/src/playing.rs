@@ -105,7 +105,7 @@ impl Along {
   }
 
   pub fn ended_now(self) -> Result<Ended, Never> {
-    Ok(Ended::from(self.whole > 0 && self.at >= self.whole))
+    Ok(Ended::from((1..=self.at).contains(&self.whole)))
   }
 }
 
@@ -227,8 +227,8 @@ impl From<bool> for Ended {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
 
   const FILM: Along = Along { at: 0, whole: 7325 };
 

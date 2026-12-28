@@ -1,14 +1,14 @@
 //! A move or erase is a single transaction over the related records. Keep
 //! the original fields of each record until every replacement is ready.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
   Document, Drawing, Error, Fields, RawValue, Record, object, optional, required, to_raw_value,
 };
 use crate::Path;
 use crate::resize::Resize;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::Never;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -40,25 +40,30 @@ impl Links {
     let groups = members.into_iter().flatten().collect();
     let container = optional(fields, "containerId")?;
     let frame = optional(fields, "frameId")?;
-    let start = endpoint(fields, "startBinding")?;
-    let end = endpoint(fields, "endBinding")?;
-    let related = optional::<Option<Vec<Fields>>>(fields, "boundElements")?;
-    let mut bound = Vec::new();
-
-    for reference in related.into_iter().flatten() {
-      let name = required(&reference, "id")?;
-      bound.push(name);
-    }
-
-    Ok(Self {
+    let links = Self {
       id,
       groups,
       container,
       frame,
-      start,
-      end,
-      bound,
-    })
+      ..Self::default()
+    };
+
+    links.with_bindings(fields)
+  }
+
+  fn with_bindings(mut self, fields: &Fields) -> Result<Self, Error> {
+    let start = endpoint(fields, "startBinding")?;
+    let end = endpoint(fields, "endBinding")?;
+    self.start = start;
+    self.end = end;
+    let related = optional::<Option<Vec<Fields>>>(fields, "boundElements")?;
+
+    for reference in related.into_iter().flatten() {
+      let name = required(&reference, "id")?;
+      self.bound.push(name);
+    }
+
+    Ok(self)
   }
 
   fn touches(&self, names: &BTreeSet<&str>) -> Result<Option<()>, Never> {
@@ -139,11 +144,7 @@ impl Document {
       };
       let binding = serde_json::json!({"elementId":target,"focus":0,"gap":1});
       set(arrow, key, &binding)?;
-      let prior = optional::<Option<Vec<Box<RawValue>>>>(&fields, "boundElements")?;
-      let mut refs = match prior {
-        Some(items) => items,
-        None => Vec::new(),
-      };
+      let mut refs = Self::attach_for_anchor(&fields)?;
       let link = to_raw_value(&serde_json::json!({"type":"arrow","id":id}))?;
       refs.push(link);
       set(&mut fields, "boundElements", &refs)?;
@@ -152,6 +153,14 @@ impl Document {
     }
 
     Ok(edits)
+  }
+
+  fn attach_for_anchor(fields: &Fields) -> Result<Vec<Box<RawValue>>, Error> {
+    let prior = optional::<Option<Vec<Box<RawValue>>>>(fields, "boundElements")?;
+    Ok(match prior {
+      Some(items) => items,
+      None => Vec::new(),
+    })
   }
 
   pub(crate) fn selection(
@@ -253,22 +262,7 @@ impl Document {
     slots: BTreeSet<u32>,
     operation: Operation,
   ) -> Result<Vec<(u32, Record)>, Error> {
-    let mut names = BTreeSet::new();
-
-    for slot in &slots {
-      let Ok(position) = index(*slot);
-
-      match self
-        .elements
-        .get(position)
-        .and_then(|record| record.links.id.as_deref())
-      {
-        Some(name) => {
-          let _ = names.insert(name);
-        }
-        None => {}
-      }
-    }
+    let Ok(names) = self.related_names(&slots);
 
     let mut edits = Vec::new();
 
@@ -305,9 +299,30 @@ impl Document {
 
     Ok(edits)
   }
+
+  fn related_names(&self, slots: &BTreeSet<u32>) -> Result<BTreeSet<&str>, Never> {
+    let mut names = BTreeSet::new();
+
+    for slot in slots {
+      let Ok(position) = index(*slot);
+
+      match self
+        .elements
+        .get(position)
+        .and_then(|record| record.links.id.as_deref())
+      {
+        Some(name) => {
+          let _ = names.insert(name);
+        }
+        None => {}
+      }
+    }
+
+    Ok(names)
+  }
 }
 
-pub(super) fn set<T: serde::Serialize>(
+pub(super) fn set<T: serde::Serialize + ?Sized>(
   fields: &mut Fields,
   key: &str,
   value: &T,
@@ -318,18 +333,7 @@ pub(super) fn set<T: serde::Serialize>(
 }
 
 fn detach(fields: &mut Fields, links: &Links, names: &BTreeSet<&str>) -> Result<(), Error> {
-  for (key, id) in [
-    ("containerId", &links.container),
-    ("frameId", &links.frame),
-    ("startBinding", &links.start),
-    ("endBinding", &links.end),
-  ] {
-    for _name in id.iter().reject(|name| !names.contains(name.as_str())) {
-      set(fields, key, &())?;
-    }
-  }
-
-  let references = optional::<Option<Vec<Box<RawValue>>>>(fields, "boundElements")?;
+  let references = detach_references(fields, links, names)?;
   let remaining: Vec<_> = references
     .into_iter()
     .flatten()
@@ -347,6 +351,25 @@ fn detach(fields: &mut Fields, links: &Links, names: &BTreeSet<&str>) -> Result<
   Ok(())
 }
 
+fn detach_references(
+  fields: &mut Fields,
+  links: &Links,
+  names: &BTreeSet<&str>,
+) -> Result<Option<Vec<Box<RawValue>>>, Error> {
+  for (key, id) in [
+    ("containerId", &links.container),
+    ("frameId", &links.frame),
+    ("startBinding", &links.start),
+    ("endBinding", &links.end),
+  ] {
+    for _name in id.iter().reject(|name| !names.contains(name.as_str())) {
+      set(fields, key, &())?;
+    }
+  }
+
+  optional::<Option<Vec<Box<RawValue>>>>(fields, "boundElements")
+}
+
 pub(super) fn translate(fields: &mut Fields, [a, b]: [Point<i32>; 2]) -> Result<(), Error> {
   for (key, delta) in [
     ("x", b.x.within_limits_subtract(a.x)),
@@ -360,11 +383,7 @@ pub(super) fn translate(fields: &mut Fields, [a, b]: [Point<i32>; 2]) -> Result<
 }
 
 fn resize(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
-  let x = required(fields, "x")?;
-  let y = required(fields, "y")?;
-  let Ok(at) = scale.place(Point { x, y });
-  set(fields, "x", &at.x)?;
-  set(fields, "y", &at.y)?;
+  resize_fields(fields, scale)?;
   let ratio = f64::from(scale.percent) / 100.0;
 
   for key in ["width", "height", "fontSize"] {
@@ -393,9 +412,24 @@ fn resize(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
   Ok(())
 }
 
+fn resize_fields(fields: &mut Fields, scale: Resize) -> Result<(), Error> {
+  let x = required(fields, "x")?;
+  let y = required(fields, "y")?;
+  let Ok(at) = scale.place(Point { x, y });
+  set(fields, "x", &at.x)?;
+  set(fields, "y", &at.y)?;
+  Ok(())
+}
+
 enum Attachment {
   Unchanged,
   Moved,
+}
+
+#[derive(Clone, Copy)]
+enum AttachedEnd {
+  Start,
+  End,
 }
 
 fn stretch(
@@ -408,74 +442,118 @@ fn stretch(
   let end = links.end.as_deref().is_some_and(|id| names.contains(id));
 
   match (start, end, operation) {
-    (false, false, _) | (_, _, Operation::Erase) => return Ok(Attachment::Unchanged),
-    (true, true, Operation::Move(ends)) => {
-      translate(fields, ends)?;
-      return Ok(Attachment::Moved);
-    }
-    (true, true, Operation::Resize(scale)) => {
-      resize(fields, scale)?;
-      return Ok(Attachment::Moved);
-    }
-    _ => {}
+    (false, false, _) | (_, _, Operation::Erase) => Ok(Attachment::Unchanged),
+    (true, true, Operation::Move(ends)) => translate(fields, ends).map(|()| Attachment::Moved),
+    (true, true, Operation::Resize(scale)) => resize(fields, scale).map(|()| Attachment::Moved),
+    (true, false, _) => move_endpoint(fields, AttachedEnd::Start, operation),
+    (false, true, _) => move_endpoint(fields, AttachedEnd::End, operation),
   }
+}
 
-  let mut points = required::<Vec<[f64; 2]>>(fields, "points")?;
-  let left = required::<f64>(fields, "x")?;
-  let top = required::<f64>(fields, "y")?;
-  let origin = Point { x: left, y: top };
-  let endpoint = match (start, points.as_slice()) {
-    (true, [first, ..]) | (false, [.., first]) => first,
+fn move_endpoint(
+  fields: &mut Fields,
+  end: AttachedEnd,
+  operation: Operation,
+) -> Result<Attachment, Error> {
+  let (mut points, origin) = connector_points(fields)?;
+  let endpoint = match (end, points.as_slice()) {
+    (AttachedEnd::Start, [first, ..]) | (AttachedEnd::End, [.., first]) => *first,
     (_, []) => return Ok(Attachment::Unchanged),
   };
-  let [px, py] = *endpoint;
-  let (dx, dy) = match operation {
-    Operation::Move([a, b]) => (
+  let Ok(shift) = endpoint_shift(operation, origin, endpoint);
+
+  match shift {
+    Some(delta) => shift_endpoint(fields, end, origin, &mut points, delta),
+    None => Ok(Attachment::Unchanged),
+  }
+}
+
+fn endpoint_shift(
+  operation: Operation,
+  origin: Point<f64>,
+  [px, py]: [f64; 2],
+) -> Result<Option<[f64; 2]>, Never> {
+  Ok(match operation {
+    Operation::Move([a, b]) => Some([
       f64::from(b.x.within_limits_subtract(a.x)),
       f64::from(b.y.within_limits_subtract(a.y)),
-    ),
+    ]),
     Operation::Resize(scale) => {
       let at = Point {
         x: origin.x + px,
         y: origin.y + py,
       };
       let Ok(next) = scale.place(at);
-      (next.x - at.x, next.y - at.y)
-    }
-    Operation::Erase => return Ok(Attachment::Unchanged),
-  };
 
-  match (start, points.as_mut_slice()) {
-    (true, [_, rest @ ..]) => {
-      set(fields, "x", &(origin.x + dx))?;
-      set(fields, "y", &(origin.y + dy))?;
-
-      for [x, y] in rest {
-        *x -= dx;
-        *y -= dy;
-      }
+      Some([next.x - at.x, next.y - at.y])
     }
-    (false, [.., [x, y]]) => {
+    Operation::Erase => None,
+  })
+}
+
+fn shift_endpoint(
+  fields: &mut Fields,
+  end: AttachedEnd,
+  origin: Point<f64>,
+  points: &mut [[f64; 2]],
+  delta: [f64; 2],
+) -> Result<Attachment, Error> {
+  match (end, &mut *points) {
+    (AttachedEnd::Start, [_, rest @ ..]) => shift_origin(fields, origin, rest, delta)?,
+    (AttachedEnd::End, [.., [x, y]]) => {
+      let [dx, dy] = delta;
       *x += dx;
       *y += dy;
     }
     (_, []) => return Ok(Attachment::Unchanged),
   }
 
+  update_connector_bounds(fields, points)
+}
+
+fn shift_origin(
+  fields: &mut Fields,
+  origin: Point<f64>,
+  rest: &mut [[f64; 2]],
+  [dx, dy]: [f64; 2],
+) -> Result<(), Error> {
+  set(fields, "x", &(origin.x + dx))?;
+  set(fields, "y", &(origin.y + dy))?;
+
+  for [x, y] in rest {
+    *x -= dx;
+    *y -= dy;
+  }
+
+  Ok(())
+}
+
+fn connector_points(fields: &Fields) -> Result<(Vec<[f64; 2]>, Point<f64>), Error> {
+  let points = required::<Vec<[f64; 2]>>(fields, "points")?;
+  let left = required::<f64>(fields, "x")?;
+  let top = required::<f64>(fields, "y")?;
+  let origin = Point { x: left, y: top };
+  Ok((points, origin))
+}
+
+fn update_connector_bounds(
+  fields: &mut Fields,
+  points: &[[f64; 2]],
+) -> Result<Attachment, Error> {
   let mut low = Point {
     x: 0.0_f64,
     y: 0.0_f64,
   };
   let mut high = low;
 
-  for [x, y] in &points {
+  for [x, y] in points {
     low.x = low.x.min(*x);
     low.y = low.y.min(*y);
     high.x = high.x.max(*x);
     high.y = high.y.max(*y);
   }
 
-  set(fields, "points", &points)?;
+  set(fields, "points", points)?;
   set(fields, "width", &(high.x - low.x))?;
   set(fields, "height", &(high.y - low.y))?;
   Ok(Attachment::Moved)

@@ -199,16 +199,22 @@ fn file_operation<'a, S: Storage<'a>>(
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn job<'a, S: Storage<'a>>(work: Work<&'a str>) -> impl Effect<Work<S::Text>, S::Error, S> {
-  move |store: &mut S| {
-    match work {
-      Work::BuiltIn(task) => Ok(Work::BuiltIn(task)),
-      Work::Download(task) => store_download(store, task).map(Work::Download),
-      Work::Artwork { album, lookup } => store_pair(store, (album, lookup))
-        .map(|(stored, key)| Work::Artwork { album: stored, lookup: key }),
-      Work::Install { package, title } => store_pair(store, (package, title))
-        .map(|(stored, label)| Work::Install { package: stored, title: label }),
-      Work::File { path, operation } => store_file(store, path, operation),
+  move |store: &mut S| match work {
+    Work::BuiltIn(task) => Ok(Work::BuiltIn(task)),
+    Work::Download(task) => store_download(store, task).map(Work::Download),
+    Work::Artwork { album, lookup } => {
+      store_pair(store, (album, lookup)).map(|(stored, key)| Work::Artwork {
+        album: stored,
+        lookup: key,
+      })
     }
+    Work::Install { package, title } => {
+      store_pair(store, (package, title)).map(|(stored, label)| Work::Install {
+        package: stored,
+        title: label,
+      })
+    }
+    Work::File { path, operation } => store_file(store, path, operation),
   }
 }
 

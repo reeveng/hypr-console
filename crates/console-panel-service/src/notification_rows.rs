@@ -198,8 +198,8 @@ fn earlier_aside(notification: &Notification) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
   use console_notifications_client::reading::Urgency;
   use console_panel_user_interface::page::Action;
 
@@ -366,7 +366,7 @@ mod tests {
     assert!(
       !rows
         .iter()
-        .any(|row| row.says.is_empty() && row.aside.is_empty())
+        .any(|row| matches!((row.says.len(), row.aside.len()), (0, 0)))
     );
     assert_eq!(rows.len(), 3);
   }

@@ -1,8 +1,8 @@
 //! Horizontal metrics retain compressed advances and optional trailing bearings.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_font_types::{BigEndian, FixedSize, GlyphId, Tag};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -292,13 +292,17 @@ mod tests {
   fn read_font(bytes: &[u8]) -> Result<Hmtx<'_>, ReadError> {
     let font = FontRef::new(bytes)?;
     let header = font.table_data(Hhea::TAG)?;
-    let header_2 = header.ok_or(ReadError::TableIsMissing(Hhea::TAG))?;
-    let header_3 = Hhea::read(header_2)?;
+    let header_3 = read_header(header)?;
     let Ok(count) = header_3.number_of_h_metrics();
     let data = font.table_data(Hmtx::TAG)?;
     let data_2 = data.ok_or(ReadError::TableIsMissing(Hmtx::TAG))?;
 
     Hmtx::read(data_2, count)
+  }
+
+  fn read_header(header: Option<FontData<'_>>) -> Result<Hhea<'_>, ReadError> {
+    let header_2 = header.ok_or(ReadError::TableIsMissing(Hhea::TAG))?;
+    Hhea::read(header_2)
   }
 
   #[test]

@@ -193,27 +193,36 @@ fn read_lame(reader: &mut Monitored<'_>, header: &FrameHeader) -> Result<Option<
       let trim = reader.read_be_u24()?;
 
       let encoder_kind = Encoder::from(encoder);
-      let (enc_delay, enc_padding) = match encoder_kind {
-        Encoder::Lame | Encoder::Lavf | Encoder::Lavc => (
-          529u32.within_limits_add(trim.wrapping_shr(12)),
-          (trim & 0xfff).within_limits_subtract(529),
-        ),
-        Encoder::Other => (0, 0),
-      };
-
-      let expected = tag_crc(reader, header, encoder_kind)?;
-      let Ok(monitor) = reader.monitor();
-      let Ok(actual) = monitor.crc();
-
-      Ok(match expected.map(|checksum| checksum.cmp(&actual)) {
-        Some(Ordering::Equal) | None => Some(LameTag {
-          enc_delay,
-          enc_padding,
-        }),
-        Some(Ordering::Less | Ordering::Greater) => None,
-      })
+      read_encoder_kind(reader, header, trim, encoder_kind)
     }
   }
+}
+
+fn read_encoder_kind(
+  reader: &mut Monitored<'_>,
+  header: &FrameHeader,
+  trim: u32,
+  encoder_kind: Encoder,
+) -> Result<Option<LameTag>> {
+  let (enc_delay, enc_padding) = match encoder_kind {
+    Encoder::Lame | Encoder::Lavf | Encoder::Lavc => (
+      529u32.within_limits_add(trim.wrapping_shr(12)),
+      (trim & 0xfff).within_limits_subtract(529),
+    ),
+    Encoder::Other => (0, 0),
+  };
+
+  let expected = tag_crc(reader, header, encoder_kind)?;
+  let Ok(monitor) = reader.monitor();
+  let Ok(actual) = monitor.crc();
+
+  Ok(match expected.map(|checksum| checksum.cmp(&actual)) {
+    Some(Ordering::Equal) | None => Some(LameTag {
+      enc_delay,
+      enc_padding,
+    }),
+    Some(Ordering::Less | Ordering::Greater) => None,
+  })
 }
 
 fn parse_info_tag(head: &[u8], body: &[u8], header: &FrameHeader) -> Result<XingInfoTag> {
@@ -230,11 +239,7 @@ fn parse_info_tag(head: &[u8], body: &[u8], header: &FrameHeader) -> Result<Xing
   let flags = reader.read_be_u32()?;
 
   let num_frames = optional(&mut reader, flags & 0x1, |reader_2| reader_2.read_be_u32())?;
-  let num_bytes = optional(&mut reader, flags & 0x2, |reader_3| reader_3.read_be_u32())?;
-  let _toc = optional(&mut reader, flags & 0x4, |reader_4| {
-    reader_4.read_boxed_slice_exact(100)
-  })?;
-  let _quality = optional(&mut reader, flags & 0x8, |reader_5| reader_5.read_be_u32())?;
+  let num_bytes = parse_num_bytes(&mut reader, flags)?;
 
   let lame = read_lame(&mut reader, header)?;
 
@@ -243,6 +248,18 @@ fn parse_info_tag(head: &[u8], body: &[u8], header: &FrameHeader) -> Result<Xing
     num_bytes,
     lame,
   })
+}
+
+fn parse_num_bytes(
+  reader: &mut MonitorStream<BufReader<'_>, Crc16AnsiLe>,
+  flags: u32,
+) -> Result<Option<u32>> {
+  let num_bytes = optional(reader, flags & 0x2, |reader_3| reader_3.read_be_u32())?;
+  let _toc = optional(reader, flags & 0x4, |reader_4| {
+    reader_4.read_boxed_slice_exact(100)
+  })?;
+  let _quality = optional(reader, flags & 0x8, |reader_5| reader_5.read_be_u32())?;
+  Ok(num_bytes)
 }
 
 pub fn read_info_tag(buf: &[u8], header: &FrameHeader) -> Infallible<Option<XingInfoTag>> {
@@ -261,19 +278,21 @@ fn parse_vbri_tag(body: &[u8]) -> Result<Option<VbriTag>> {
   let version = reader.read_be_u16()?;
 
   match (id, version) {
-    (VBRI_TAG_ID, 1) => {
-      let _delay = reader.read_be_u16()?;
-      let _quality = reader.read_be_u16()?;
-      let num_bytes = reader.read_be_u32()?;
-      let num_mpeg_frames = reader.read_be_u32()?;
-
-      Ok(Some(VbriTag {
-        num_mpeg_frames,
-        num_bytes,
-      }))
-    }
+    (VBRI_TAG_ID, 1) => parse_vbri_tag_id(&mut reader),
     (_, _) => Ok(None),
   }
+}
+
+fn parse_vbri_tag_id(reader: &mut BufReader<'_>) -> Result<Option<VbriTag>> {
+  let _delay = reader.read_be_u16()?;
+  let _quality = reader.read_be_u16()?;
+  let num_bytes = reader.read_be_u32()?;
+  let num_mpeg_frames = reader.read_be_u32()?;
+
+  Ok(Some(VbriTag {
+    num_mpeg_frames,
+    num_bytes,
+  }))
 }
 
 pub fn read_vbri_tag(buf: &[u8], _header: &FrameHeader) -> Infallible<Option<VbriTag>> {

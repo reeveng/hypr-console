@@ -82,53 +82,26 @@ impl std::fmt::Display for InvalidGrade {
   }
 }
 
-#[derive(Debug)]
-enum Unrendered {
-  NoOnes,
-  Read(PathBuf, std::io::Error),
-  Painting(Unpainted),
-  Theme(console_core_color::palette::WearingError),
-  Undeclared(console_screen::Undeclared),
-  Grade(InvalidGrade),
-  Holding(PathBuf, std::io::Error),
-  Unwritten(console_core_atomic_writes::Unwritten),
-  Untabled(toml::de::Error),
-  NoCache,
-  BadName(String),
-  NotTheOne(String, String),
-  SomeLeft(Vec<String>),
-}
-
-impl std::fmt::Display for Unrendered {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unrendered::NoOnes => write!(to, "this machine will not say whose it is"),
-      Unrendered::Read(at, fault) => {
-        write!(to, "{} could not be read: {fault}", at.display())
-      }
-      Unrendered::Painting(fault) => write!(to, "{fault}"),
-      Unrendered::Theme(fault) => write!(to, "{fault}"),
-      Unrendered::Undeclared(reason) => write!(to, "{reason}"),
-      Unrendered::Grade(fault) => write!(to, "{fault}"),
-      Unrendered::Holding(at, reason) => {
-        write!(to, "{} could not be made: {reason}", at.display())
-      }
-      Unrendered::Unwritten(reason) => write!(to, "{reason}"),
-      Unrendered::Untabled(reason) => write!(to, "the table does not parse: {reason}"),
-      Unrendered::BadName(named) => write!(to, "{named:?} is not a single wallpaper file name"),
-      Unrendered::NoCache => write!(
-        to,
-        "nothing says where a cache is, so there is nowhere to keep what is fetched"
-      ),
-      Unrendered::NotTheOne(wanted, found) => write!(
-        to,
-        "the source is not the one written down.\n    wanted {wanted}\n    found  {found}\n\
-               Look at it, and if it is right put the new sum in theme/sky.toml."
-      ),
-      Unrendered::SomeLeft(left) => {
-        write!(to, "what could not be rendered:\n{}", left.join("\n"))
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Unrendered {
+    NoOnes => "this machine will not say whose it is",
+    Read(at: PathBuf, fault: std::io::Error) =>
+      ("{} could not be read: {fault}", at.display()),
+    Painting(fault: Unpainted) => "{fault}",
+    Theme(fault: console_core_color::palette::WearingError) => "{fault}",
+    Undeclared(reason: console_screen::Undeclared) => "{reason}",
+    Grade(fault: InvalidGrade) => "{fault}",
+    Holding(at: PathBuf, reason: std::io::Error) =>
+      ("{} could not be made: {reason}", at.display()),
+    Unwritten(reason: console_core_atomic_writes::Unwritten) => "{reason}",
+    Untabled(reason: toml::de::Error) => "the table does not parse: {reason}",
+    NoCache => "nothing says where a cache is, so there is nowhere to keep what is fetched",
+    BadName(named: String) => "{named:?} is not a single wallpaper file name",
+    NotTheOne(wanted: String, found: String) =>
+      "the source is not the one written down.\n    wanted {wanted}\n    found  {found}\n\
+               Look at it, and if it is right put the new sum in theme/sky.toml.",
+    SomeLeft(left: Vec<String>) => ("what could not be rendered:\n{}", left.join("\n")),
   }
 }
 
@@ -189,10 +162,7 @@ fn asked(words: &[String]) -> Result<(Action, Option<PathBuf>), ValidationError>
   Ok((effect, into.map(PathBuf::from)))
 }
 
-fn action_for(
-  line: &CommandLine<NoSubcommand>,
-  chosen: Flag,
-) -> Result<Action, ValidationError> {
+fn action_for(line: &CommandLine<NoSubcommand>, chosen: Flag) -> Result<Action, ValidationError> {
   match chosen {
     AGAIN => bare(line, Action::Set { again: Again::Yes }),
     WALLPAPER_DROPPED => bare(line, Action::Dropped),

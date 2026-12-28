@@ -93,7 +93,14 @@ fn painting(
 
   group.bench_function("borrowed_drag_repaint", |b| {
     b.iter_batched_ref(
-      || vec![0; 2560_usize.within_limits_multiply(1600).within_limits_multiply(4)],
+      || {
+        vec![
+          0;
+          2560_usize
+            .within_limits_multiply(1600)
+            .within_limits_multiply(4)
+        ]
+      },
       |pixels| {
         let Ok(plan) = compose(black_box(dragging), &cached);
         plan.paint(pixels, HANDHELD, Point::default())
@@ -105,7 +112,14 @@ fn painting(
   for (name, scene) in [("preview_frame", pictured), ("full_drag_repaint", dragging)] {
     group.bench_function(name, |b| {
       b.iter_batched_ref(
-        || vec![0; 2560_usize.within_limits_multiply(1600).within_limits_multiply(4)],
+        || {
+          vec![
+            0;
+            2560_usize
+              .within_limits_multiply(1600)
+              .within_limits_multiply(4)
+          ]
+        },
         |pixels| {
           let Ok(shapes) = render(black_box(scene), &TextMetrics);
           onto(black_box(pixels), HANDHELD, &shapes)
@@ -128,7 +142,12 @@ fn previews(open: &[Window]) -> Result<BTreeMap<String, Pixels>, Never> {
             width: 427,
             height: 800,
           },
-          vec![255; 427_usize.within_limits_multiply(800).within_limits_multiply(4)],
+          vec![
+            255;
+            427_usize
+              .within_limits_multiply(800)
+              .within_limits_multiply(4)
+          ],
         );
         (window.address.clone(), pixels)
       })

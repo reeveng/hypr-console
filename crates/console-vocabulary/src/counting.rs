@@ -191,7 +191,10 @@ impl From<bool> for Walk {
 
 fn walk_decision(at: &Path) -> Result<Walk, Never> {
   Ok(match at.file_name().and_then(OsStr::to_str) {
-    Some(named) => Walk::from(named == TARGET || named.starts_with('.')),
+    Some(named) => match Walk::from(named == TARGET) {
+      Walk::Past => Walk::Past,
+      Walk::Into => Walk::from(named.starts_with('.')),
+    },
     None => Walk::Past,
   })
 }
@@ -275,10 +278,7 @@ pub fn words_of_prose(said: &str) -> Result<Vec<String>, Never> {
   for line in said.lines() {
     match PrefixMatch::from(line.trim_start().starts_with(FENCE)) {
       PrefixMatch::Found => {
-        fenced = match fenced {
-          Fenced::No => Fenced::Yes,
-          Fenced::Yes => Fenced::No,
-        };
+        let Ok(()) = words_of_prose_for_line(&mut fenced);
       }
 
       PrefixMatch::NotFound => match fenced {
@@ -293,6 +293,14 @@ pub fn words_of_prose(said: &str) -> Result<Vec<String>, Never> {
   }
 
   Ok(found)
+}
+
+fn words_of_prose_for_line(fenced: &mut Fenced) -> Result<(), Never> {
+  *fenced = match *fenced {
+    Fenced::No => Fenced::Yes,
+    Fenced::Yes => Fenced::No,
+  };
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -319,7 +327,8 @@ pub fn words_of_a_sentence(line: &str) -> Result<Vec<String>, Never> {
 
 pub fn identifiers(said: &str) -> Result<Vec<String>, Never> {
   let mut found = Vec::new();
-  let runs = said.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != UNDER);
+  let runs =
+    said.split(|letter: char| !matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | UNDER));
 
   for run in runs {
     let Ok(words) = split(run);
@@ -382,9 +391,12 @@ impl From<bool> for Countability {
 
 fn countable_word(word: &str) -> Result<Option<String>, Never> {
   let Ok(long) = fitted::<_, u32>(word.len());
-  let countable = Countability::from(
-    long >= SHORTEST && word.chars().all(|letter| letter.is_ascii_alphabetic()),
-  );
+  let countable = match Countability::from(long >= SHORTEST) {
+    Countability::Counted => {
+      Countability::from(word.chars().all(|letter| letter.is_ascii_alphabetic()))
+    }
+    Countability::Skipped => Countability::Skipped,
+  };
 
   Ok(match countable {
     Countability::Counted => Some(word.to_string()),

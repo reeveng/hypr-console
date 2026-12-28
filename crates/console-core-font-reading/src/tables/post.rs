@@ -90,10 +90,9 @@ impl<'a> Post<'a> {
         let idx_2 = ::core::primitive::u64::wrapping_sub(idx, value_9);
         let Ok(string_data) = self.string_data();
         let string_data_2 = string_data?;
-        let name = match string_data_2.get(idx_2) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let name = string_data_2
+          .get(idx_2)
+          .map_or_else(|_unreadable_font_data| None, Some)?;
 
         name.map(|s| s.0)
       }

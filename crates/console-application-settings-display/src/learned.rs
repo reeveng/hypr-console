@@ -33,10 +33,10 @@
 //! it can get into that a person cannot correct in the way they were already
 //! going to, and correcting it is how it stops being wrong.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
@@ -88,7 +88,13 @@ fn interpolate(under: (u32, i64), over: (u32, i64), which: u32) -> Result<i64, N
   let along = which_2.within_limits_subtract(low_2);
   let climb = at_high.within_limits_subtract(at_low);
 
-  Ok(at_low.within_limits_add(climb.within_limits_multiply(along).within_limits_divide(across)))
+  Ok(
+    at_low.within_limits_add(
+      climb
+        .within_limits_multiply(along)
+        .within_limits_divide(across),
+    ),
+  )
 }
 
 impl Levels {

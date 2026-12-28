@@ -109,16 +109,26 @@ impl<'a> Reconciliation<'a> {
       1.. => {}
     }
 
+    Self::remove_covers_with_removed(previous, songs, &removed)
+  }
+
+  fn remove_covers_with_removed(
+    previous: &[Song],
+    songs: &[Song],
+    removed: &BTreeSet<&Path>,
+  ) -> io::Result<()> {
     let Ok(current) = albums::groups(songs);
     let retained: BTreeSet<_> = current.into_iter().map(|album| album.key).collect();
     let Ok(old) = albums::groups(previous);
 
     for album in old {
-      let gone = !retained.contains(&album.key)
-        && album
+      let gone = match retained.get(&album.key) {
+        Some(_retained) => false,
+        None => album
           .tracks
           .iter()
-          .all(|song| removed.contains(song.path.as_path()));
+          .all(|song| removed.contains(song.path.as_path())),
+      };
 
       match gone.then_some(album.key) {
         Some(key) => {

@@ -1,19 +1,20 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::bit_reader::{BitChunk, BitChunks, BitReader, BitWriter, bit_mask};
 use crate::byte_reader::Advance;
 use crate::object::Dict;
 use crate::object::dict::keys::{BITS_PER_COMPONENT, COLORS, COLUMNS, EARLY_CHANGE, PREDICTOR};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
 const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 
 pub(crate) mod flate {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
+  #[cfg(feature = "unsafe")]
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[cfg(feature = "unsafe")]
   #[cfg_attr(
@@ -130,7 +131,10 @@ pub(crate) mod flate {
       let input = match data {
         [cmf, flags, body @ ..] => {
           let header = u16::from_be_bytes([*cmf, *flags]);
-          let zlib = cmf & 0x0f == 8 && header.is_multiple_of(31) && flags & 0x20 == 0;
+          let zlib = matches!(
+            (cmf & 0x0f, header.is_multiple_of(31), flags & 0x20),
+            (8, true, 0)
+          );
 
           match Framing::from(zlib) {
             Framing::Zlib => body,
@@ -204,13 +208,15 @@ pub(crate) mod flate {
       fn room_for(&mut self, bytes: u64) -> Result<OutputRoom, Never> {
         let Ok(length) = fixed_index(self.output.len());
 
-        Ok(match bytes.cmp(&MAX_DECODED_BYTES.within_limits_subtract(length)) {
-          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => OutputRoom::Available,
-          core::cmp::Ordering::Greater => {
-            self.status = FlateStatus::OutputLimitExceeded;
-            OutputRoom::LimitExceeded
-          }
-        })
+        Ok(
+          match bytes.cmp(&MAX_DECODED_BYTES.within_limits_subtract(length)) {
+            core::cmp::Ordering::Less | core::cmp::Ordering::Equal => OutputRoom::Available,
+            core::cmp::Ordering::Greater => {
+              self.status = FlateStatus::OutputLimitExceeded;
+              OutputRoom::LimitExceeded
+            }
+          },
+        )
       }
 
       fn get_byte(&mut self) -> Result<Option<u8>, Never> {
@@ -312,6 +318,10 @@ pub(crate) mod flate {
           _last_block => self.status = FlateStatus::Finished,
         }
 
+        self.read_bits(bits)
+      }
+
+      fn read_bits(&mut self, bits: u32) -> Result<(), Never> {
         match bits.wrapping_shr(1) {
           0 => self.read_uncompressed_block(),
           1 => self.read_compressed_block(HuffmanTables::Fixed),
@@ -345,6 +355,10 @@ pub(crate) mod flate {
           (_, _, _) => warn!("bad uncompressed block length in flate stream"),
         }
 
+        self.read_block_len(block_len)
+      }
+
+      fn read_block_len(&mut self, block_len: u16) -> Result<(), Never> {
         let Ok(block) = self.get_bytes(u64::from(block_len));
         let Ok(read) = fixed_index(block.len());
         let Ok(room) = self.room_for(read);
@@ -429,11 +443,7 @@ pub(crate) mod flate {
         symbol: u16,
         distances: &HuffmanTable,
       ) -> Result<ReferenceCopy, Never> {
-        let Ok(length_slot) = index(symbol.wrapping_sub(257));
-        let length_code = match LENGTH_DECODE.get(length_slot) {
-          Some(code) => *code,
-          None => 0,
-        };
+        let Ok(length_code) = Self::copy_length_code(symbol);
         let Ok(extent) = self.read_extent(length_code);
         let length = match extent {
           Some(length) => length,
@@ -482,6 +492,14 @@ pub(crate) mod flate {
         Ok(ReferenceCopy::Continues)
       }
 
+      fn copy_length_code(symbol: u16) -> Result<u32, Never> {
+        let Ok(length_slot) = index(symbol.wrapping_sub(257));
+        Ok(match LENGTH_DECODE.get(length_slot) {
+          Some(code) => *code,
+          None => 0,
+        })
+      }
+
       fn read_extent(&mut self, descriptor: u32) -> Result<Option<u32>, Never> {
         let Ok(width) =
           console_core_number_conversion::wrapped::<_, u8>(descriptor.wrapping_shr(16));
@@ -522,20 +540,14 @@ pub(crate) mod flate {
         let Ok(length_table) = generate_huffman_table(&code_length_code_lengths);
         let Ok(parsed) =
           self.read_code_lengths(&length_table, literals.within_limits_add(distances));
-        let lengths = match parsed {
-          Some(lengths) => lengths,
-          None => return Ok(None),
-        };
-        let Ok(first_table_size) = index(literals);
-        let (literal_lengths, distance_lengths) = match lengths.split_at_checked(first_table_size)
-        {
-          Some(tables) => tables,
-          None => return Ok(None),
-        };
-        let Ok(literal_table) = generate_huffman_table(literal_lengths);
-        let Ok(distance_table) = generate_huffman_table(distance_lengths);
+        Ok(parsed.and_then(|lengths| {
+          let Ok(first_table_size) = index(literals);
+          let (literal_lengths, distance_lengths) = lengths.split_at_checked(first_table_size)?;
+          let Ok(literal_table) = generate_huffman_table(literal_lengths);
+          let Ok(distance_table) = generate_huffman_table(distance_lengths);
 
-        Ok(Some((literal_table, distance_table)))
+          Some((literal_table, distance_table))
+        }))
       }
 
       fn read_dynamic_counts(&mut self) -> Result<Option<(u32, u32, u32)>, Never> {
@@ -583,11 +595,7 @@ pub(crate) mod flate {
             Some(code_2) => code_2,
             None => return Ok(None),
           };
-          let previous = match lengths.last() {
-            Some(length) => *length,
-            None => 0,
-          };
-          let Ok(repetition) = self.read_length_run(code_3, previous);
+          let Ok(repetition) = self.read_repetition(&lengths, code_3);
           let (width, repeat) = match repetition {
             Some(run) => run,
             None => return Ok(None),
@@ -598,6 +606,18 @@ pub(crate) mod flate {
         }
 
         Ok(Some(lengths))
+      }
+
+      fn read_repetition(
+        &mut self,
+        lengths: &[u8],
+        code_3: u16,
+      ) -> Result<Option<(u8, u32)>, Never> {
+        let previous = match lengths.last() {
+          Some(length) => *length,
+          None => 0,
+        };
+        self.read_length_run(code_3, previous)
       }
 
       fn read_length_run(&mut self, code: u16, previous: u8) -> Result<Option<(u8, u32)>, Never> {
@@ -638,6 +658,16 @@ pub(crate) mod flate {
         }
       };
       let size = 1_u32.wrapping_shl(u32::from(max_len));
+      let Ok(codes) = generate_huffman_table_codes(lengths, max_len, size);
+
+      Ok(HuffmanTable { codes, max_len })
+    }
+
+    fn generate_huffman_table_codes(
+      lengths: &[u8],
+      max_len: u8,
+      size: u32,
+    ) -> Result<Vec<u32>, Never> {
       let mut codes = (0..size).map(|_| 0_u32).collect::<Vec<_>>();
       let mut code = 0_u32;
 
@@ -666,7 +696,7 @@ pub(crate) mod flate {
         code = code.wrapping_shl(1);
       }
 
-      Ok(HuffmanTable { codes, max_len })
+      Ok(codes)
     }
 
     struct SymbolCode {
@@ -796,8 +826,8 @@ pub(crate) mod flate {
 }
 
 pub(crate) mod lzw {
-  use console_core_arithmetic::WithinLimitsAdd;
   use alloc::vec::Vec;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_lempel_ziv_welch::{BitOrder, End, Parameters};
   use console_core_never::Never;
 
@@ -881,26 +911,47 @@ impl PredictorParams {
     let Ok(early_change) = dict.get::<u8>(EARLY_CHANGE);
 
     Ok(Self {
-      predictor: match predictor {
-        Some(value) => value,
-        None => defaults.predictor,
+      predictor: {
+        let Ok(selected_predictor) = Self::from_predictor(&defaults, predictor);
+        selected_predictor
       },
-      colors: match colors {
-        Some(value) => value,
-        None => defaults.colors,
+      colors: {
+        let Ok(selected_colors) = Self::from_colors(&defaults, colors);
+        selected_colors
       },
       bits_per_component: match bits {
         Some(value) => value,
         None => defaults.bits_per_component,
       },
-      columns: match columns {
-        Some(value) => value,
-        None => defaults.columns,
+      columns: {
+        let Ok(selected_columns) = Self::from_columns(&defaults, columns);
+        selected_columns
       },
       width_growth: match early_change {
         Some(0) => console_core_lempel_ziv_welch::WidthGrowth::AtCapacity,
         Some(_) | None => defaults.width_growth,
       },
+    })
+  }
+
+  fn from_predictor(defaults: &PredictorParams, predictor: Option<u8>) -> Result<u8, Never> {
+    Ok(match predictor {
+      Some(value) => value,
+      None => defaults.predictor,
+    })
+  }
+
+  fn from_colors(defaults: &PredictorParams, colors: Option<u8>) -> Result<u8, Never> {
+    Ok(match colors {
+      Some(value) => value,
+      None => defaults.colors,
+    })
+  }
+
+  fn from_columns(defaults: &PredictorParams, columns: Option<u64>) -> Result<u64, Never> {
+    Ok(match columns {
+      Some(value) => value,
+      None => defaults.columns,
     })
   }
 }
@@ -925,7 +976,8 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
     10..=u8::MAX => PredictorKind::Png,
     _unsupported => PredictorKind::Unrecognized,
   };
-  let pixel_bits = u16::from(params.colors).within_limits_multiply(u16::from(params.bits_per_component));
+  let pixel_bits =
+    u16::from(params.colors).within_limits_multiply(u16::from(params.bits_per_component));
   let stride = params
     .columns
     .within_limits_multiply(u64::from(pixel_bits))
@@ -934,10 +986,7 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
     Some(bytes) => bytes.get(),
     None => return Ok(None),
   };
-  let input_row_len = match kind {
-    PredictorKind::Png => row_len.within_limits_add(1),
-    PredictorKind::Tiff | PredictorKind::Unrecognized => row_len,
-  };
+  let Ok(input_row_len) = apply_input_row_len(kind, row_len);
   let Ok(input_len) = fixed_index(data.len());
   let rows = match input_len.checked_div(input_row_len) {
     Some(rows) => rows,
@@ -982,6 +1031,13 @@ fn apply_predictor(data: Vec<u8>, params: &PredictorParams) -> Result<Option<Vec
       rows,
     },
   )
+}
+
+fn apply_input_row_len(kind: PredictorKind, row_len: u64) -> Result<u64, Never> {
+  Ok(match kind {
+    PredictorKind::Png => row_len.within_limits_add(1),
+    PredictorKind::Tiff | PredictorKind::Unrecognized => row_len,
+  })
 }
 
 struct RowLengths {
@@ -1075,6 +1131,10 @@ fn decode_prediction_row<'a>(
   };
   let Ok(result) = filter_row(filter, layout, row, previous, zero, writer);
 
+  decode_kind(kind, result)
+}
+
+fn decode_kind(kind: PredictorKind, result: Option<()>) -> Result<Option<()>, Never> {
   Ok(match kind {
     PredictorKind::Tiff => Some(()),
     PredictorKind::Png | PredictorKind::Unrecognized => result,
@@ -1095,9 +1155,7 @@ fn filter_row<'a>(
   let Ok(mask) = bit_mask(layout.bits);
 
   for (current, above) in input.zip(previous) {
-    let Ok(position) = fixed_index(match writer.cur_pos() {
-      Ok(position) => position,
-    });
+    let Ok(console_core_computer_concepts::BitPosition(position)) = writer.bit_position();
     let Ok(current_values) = current.iter();
     let Ok(above_values) = above.iter();
     let Ok(left_values) = left.iter();
@@ -1182,7 +1240,9 @@ fn paeth_neighbor(sample: &PredictionSample) -> Result<u16, Never> {
 
   Ok(
     match (
-      left_distance <= above_distance && left_distance <= corner_distance,
+      [above_distance, corner_distance]
+        .into_iter()
+        .all(|operand| left_distance <= operand),
       above_distance <= corner_distance,
     ) {
       (true, _) => sample.left,

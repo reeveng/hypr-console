@@ -149,7 +149,10 @@ fn collect_crates(
 
 pub fn spells(said: &str, word: Word<'_>) -> Result<Spelled, Never> {
   let Word(word_2) = word;
-  let is_a_name_letter = |letter: char| letter.is_alphanumeric() || letter == '_';
+  let is_a_name_letter = |letter: char| match letter {
+    '_' => true,
+    _ => letter.is_alphanumeric(),
+  };
 
   let found = said.match_indices(word_2).any(|(at, _)| {
     let before = said
@@ -159,7 +162,7 @@ pub fn spells(said: &str, word: Word<'_>) -> Result<Spelled, Never> {
       .get(at.within_limits_add(word_2.len())..)
       .and_then(|rest| rest.chars().next());
 
-    !before.is_some_and(is_a_name_letter) && !after.is_some_and(is_a_name_letter)
+    ![before, after].into_iter().flatten().any(is_a_name_letter)
   });
 
   Ok(Spelled::from(found))

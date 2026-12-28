@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "suite": "chromium",
+  "secure": true,
+  "permissions": {
+    "geolocation": "denied",
+    "camera": "denied",
+    "microphone": "denied",
+    "notifications": "denied"
+  },
+  "externalScripts": [true, true, true, true, true, true, true, true, false],
+  "sameOriginScript": true,
+  "externalRequests": 8
+}

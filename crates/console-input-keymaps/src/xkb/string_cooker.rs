@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code::display_text;
 use crate::xkb::code_map::CodeMap;
@@ -11,6 +10,7 @@ use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
 use console_core_number_conversion::fitted;

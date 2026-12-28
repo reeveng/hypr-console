@@ -103,21 +103,7 @@ impl<'a> Plan<'a> {
     let program = self.programs.get(shader_index).ok_or(InvalidSize)?;
     let Ok(workgroup) = program.kernel.workgroup();
 
-    match workgroup {
-      [0, _, _] | [_, 0, _] | [_, _, 0] => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidInput,
-          "invalid map workgroup",
-        ));
-      }
-      _ => {}
-    }
-
-    let output_words = count(partition.dimensions)?;
-    let end = partition
-      .output_at
-      .checked_add(output_words)
-      .ok_or(InvalidSize)?;
+    let end = Self::append_output_at(partition, workgroup)?;
     let input_words = input.end.checked_sub(input.start).ok_or(InvalidSize)?;
     let [x, y, z] = partition.dimensions;
     let [tile_x, tile_y, tile_z] = workgroup;
@@ -139,6 +125,25 @@ impl<'a> Plan<'a> {
     self.partitions.push(partition);
 
     Ok(partition.output_at..end)
+  }
+
+  fn append_output_at(partition: Partition, workgroup: [u32; 3]) -> io::Result<u32> {
+    match workgroup {
+      [0, _, _] | [_, 0, _] | [_, _, 0] => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidInput,
+          "invalid map workgroup",
+        ));
+      }
+      _ => {}
+    }
+
+    let output_words = count(partition.dimensions)?;
+    let end = partition
+      .output_at
+      .checked_add(output_words)
+      .ok_or(InvalidSize)?;
+    Ok(end)
   }
 
   pub(super) fn reduce(
@@ -188,6 +193,10 @@ impl<'a> Plan<'a> {
 
     let words = self.run(target, input, arena_words, output)?;
 
+    Self::reduce_with_words(&words)
+  }
+
+  fn reduce_with_words(words: &Vec<u32>) -> io::Result<u32> {
     match words.as_slice() {
       [word] => Ok(*word),
       [] | [_, _, ..] => Err(io::Error::other(

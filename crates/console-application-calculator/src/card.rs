@@ -193,27 +193,8 @@ fn rows_for(held: &Keypad, sum: Sum, format: Format) -> Result<Vec<Row>, Never> 
     for (label, key) in keys {
       let pressing = held.clone();
       let key_2 = *key;
-      let now = match (key_2, lit) {
-        (Key::Operator(operator), Some(waiting)) => Active::from(operator == waiting),
-        (Key::Operator(_), None)
-        | (
-          Key::Digit(_)
-          | Key::Point
-          | Key::Equals
-          | Key::Clear
-          | Key::Sign
-          | Key::Percent
-          | Key::Backspace,
-          _,
-        ) => Active::No,
-      };
-      let style = match key_2 {
-        Key::Operator(_) => ButtonStyle::Tinted,
-        Key::Equals => ButtonStyle::Filled,
-        Key::Digit(_) | Key::Point | Key::Clear | Key::Sign | Key::Percent | Key::Backspace => {
-          ButtonStyle::Gray
-        }
-      };
+      let Ok(now) = rows_for_on_key(lit, key_2);
+      let Ok(style) = style_key(key_2);
       let does = move |showing: &dyn Showing| {
         let Ok(()) = press(&pressing, key_2, showing);
       };
@@ -232,6 +213,33 @@ fn rows_for(held: &Keypad, sum: Sum, format: Format) -> Result<Vec<Row>, Never> 
   }
 
   Ok(rows)
+}
+
+fn rows_for_on_key(lit: Option<Operator>, key_2: Key) -> Result<Active, Never> {
+  Ok(match (key_2, lit) {
+    (Key::Operator(operator), Some(waiting)) => Active::from(operator == waiting),
+    (Key::Operator(_), None)
+    | (
+      Key::Digit(_)
+      | Key::Point
+      | Key::Equals
+      | Key::Clear
+      | Key::Sign
+      | Key::Percent
+      | Key::Backspace,
+      _,
+    ) => Active::No,
+  })
+}
+
+fn style_key(key_2: Key) -> Result<ButtonStyle, Never> {
+  Ok(match key_2 {
+    Key::Operator(_) => ButtonStyle::Tinted,
+    Key::Equals => ButtonStyle::Filled,
+    Key::Digit(_) | Key::Point | Key::Clear | Key::Sign | Key::Percent | Key::Backspace => {
+      ButtonStyle::Gray
+    }
+  })
 }
 
 #[cfg(test)]

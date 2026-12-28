@@ -12,4 +12,5 @@ portable = true
 workspace = true
 
 [dependencies]
+console-core-application-programming-interface-compatibility.workspace = true
 console-core-arithmetic.workspace = true

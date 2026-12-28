@@ -174,19 +174,27 @@ fn utf_16(after: &[u8], order: ByteOrder) -> Result<Decoded<'_>, Never> {
     (Some(_) | None, [_unpaired, ..]) => LeftOver::AByteOfItsOwn,
   };
 
+  let Ok(encoding) = utf_16_encoding(order, &mut text, left);
+
+  Ok(Decoded {
+    text: Cow::Owned(text),
+    encoding,
+  })
+}
+
+fn utf_16_encoding(
+  order: ByteOrder,
+  text: &mut String,
+  left: LeftOver,
+) -> Result<Encoding, Never> {
   match left {
     LeftOver::None | LeftOver::TheRestOfTheLastLetter => {}
     LeftOver::AByteOfItsOwn => text.push(char::REPLACEMENT_CHARACTER),
   }
 
-  let encoding = match order {
+  Ok(match order {
     ByteOrder::Little => Encoding::Utf16LittleEndian,
     ByteOrder::Big => Encoding::Utf16BigEndian,
-  };
-
-  Ok(Decoded {
-    text: Cow::Owned(text),
-    encoding,
   })
 }
 

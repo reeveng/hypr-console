@@ -195,7 +195,12 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
   let serving = at.clone();
   let relay = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
     let served = serving::LocalRelay::run(serving::serve(&serving, |event_group, say| {
-      console_events_service::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
+      console_events_service::sources::handed_to(
+        Some(&handing),
+        &EventGroup::Sound,
+        event_group,
+        say,
+      )
     }));
 
     match served {
@@ -215,10 +220,8 @@ fn hears_the_pool(where_: &Path) -> Result<(), Box<dyn Error>> {
 
   let rocker = LocalThreads::run(spawn(std::thread::Builder::new(), move || {
     let mut carrying = Keeping(Vec::new());
-    let Ok(code) = console_operating_system::Effect::run(
-      run::<Rocker, Keeping>("rocker", &()),
-      &mut carrying,
-    );
+    let Ok(code) =
+      console_operating_system::Effect::run(run::<Rocker, Keeping>("rocker", &()), &mut carrying);
 
     match done.send((code, carrying.0)) {
       Ok(()) => {}

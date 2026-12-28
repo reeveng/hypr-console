@@ -2,8 +2,8 @@
 
 #![cfg(target_os = "linux")]
 
-use console_core_arithmetic::WithinLimitsMultiply;
 use ash::vk;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Bounds;
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fixed_index};
@@ -20,6 +20,7 @@ mod dma;
 mod pipeline;
 mod scene;
 mod submission;
+mod viewport;
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,7 @@ pub use dma::LinearLayout;
 use pipeline::Pipeline;
 pub use scene::{Alpha, Image, Scene};
 use submission::Completion;
+pub use viewport::ResidentScene;
 
 #[derive(Clone, Copy)]
 pub enum DeviceSelection {
@@ -40,7 +42,7 @@ pub enum DeviceSelection {
 
 impl DeviceSelection {
   pub fn display(card: impl std::os::fd::AsFd) -> io::Result<Self> {
-    let node = console_operating_system_files::transactions::descriptor_metadata(&card)?;
+    let node = console_operating_system_files_local::transactions::descriptor_metadata(&card)?;
 
     Ok(Self::Display {
       major: rustix::fs::major(node.st_rdev),
@@ -105,7 +107,7 @@ impl Vulkan {
 
   pub fn check_import(&self, descriptor: BorrowedFd<'_>, layout: LinearLayout) -> io::Result<()> {
     let resources = active_resources(self.resources.as_ref())?;
-    let plan = layout.validate()?;
+    let plan = dma::CopyPlan::try_from(layout)?;
     let _fence = dma::read_fence(descriptor).run(&mut dma::LocalFenceSource)?;
     let _imported = dma::import(&resources.device, descriptor, plan)?;
 
@@ -122,8 +124,7 @@ impl Vulkan {
     resources.render(
       scene,
       &mut self.words,
-      count.within_limits_multiply(4),
-      pixels,
+      (count.within_limits_multiply(4), pixels),
       Buffer::read,
     )
   }
@@ -133,7 +134,7 @@ impl Vulkan {
     let resources = active_resources(self.resources.as_mut())?;
     let Ok(bytes) = fixed_index(pixels.len());
 
-    resources.render(scene, &mut self.words, bytes, pixels, Buffer::read_bytes)
+    resources.render(scene, &mut self.words, (bytes, pixels), Buffer::read_bytes)
   }
 
   pub fn snapshot(
@@ -152,47 +153,67 @@ impl QueueResources {
     &mut self,
     scene: &Scene,
     words: &mut Vec<u32>,
-    supplied: u64,
-    pixels: &mut [Pixel],
+    (supplied, pixels): (u64, &mut [Pixel]),
     read: impl FnOnce(&mut Buffer, &mut [Pixel]) -> io::Result<()>,
   ) -> io::Result<()> {
-    self.commands.ready()?;
-    let target = scene.write(words)?;
-    let [width, height, _, _, _] = target;
-    let required = u64::from(width).within_limits_multiply(u64::from(height));
-    (required.within_limits_multiply(4) == supplied)
-      .then_some(())
-      .ok_or_else(|| io::Error::other("Vulkan output slice does not match the damage region"))?;
+    let dispatch = self.prepare(scene, words, supplied)?;
 
-    match required {
+    match dispatch.bytes {
       0 => return Ok(()),
       1.. => {}
     }
 
-    let [columns, rows, _] = self.device.limits.max_compute_work_group_count;
-    (width.div_ceil(8) <= columns && height.div_ceil(8) <= rows)
-      .then_some(())
-      .ok_or_else(|| io::Error::other("damage region exceeds Vulkan dispatch limits"))?;
+    self.upload_scene(words)?;
+    self.draw(dispatch, pixels, read)
+  }
+
+  fn prepare(
+    &mut self,
+    scene: &Scene,
+    words: &mut Vec<u32>,
+    supplied: u64,
+  ) -> io::Result<viewport::Dispatch> {
+    self.commands.ready()?;
+    let target = scene.write(words)?;
+    let dispatch = self.dispatch(target)?;
+    dispatch.check_length(supplied)?;
+
+    Ok(dispatch)
+  }
+
+  fn upload_scene(&mut self, words: &[u32]) -> io::Result<()> {
     let Ok(word_count) = fixed_index(words.len());
-    let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
     let input = buffer(
       &self.device,
       &mut self.upload,
       word_count.within_limits_multiply(4),
-      usage,
+      vk::BufferUsageFlags::STORAGE_BUFFER,
     )?;
+
+    input.write(words)
+  }
+
+  fn draw<Pixel>(
+    &mut self,
+    dispatch: viewport::Dispatch,
+    pixels: &mut [Pixel],
+    read: impl FnOnce(&mut Buffer, &mut [Pixel]) -> io::Result<()>,
+  ) -> io::Result<()> {
+    let input = self
+      .upload
+      .as_ref()
+      .ok_or_else(|| io::Error::other("missing Vulkan scene"))?;
     let output = buffer(
       &self.device,
       &mut self.download,
-      required.within_limits_multiply(4),
-      usage | vk::BufferUsageFlags::TRANSFER_DST,
+      dispatch.bytes,
+      vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
     )?;
-    input.write(words)?;
     let pipeline = &self.pipeline;
     self
       .commands
       .submit(self.device.queue, Completion::Bounded, |command| {
-        let Ok(()) = pipeline.record(command, input, output, target);
+        let Ok(()) = pipeline.record(command, input, output, dispatch.target);
       })?;
 
     read(output, pixels)
@@ -210,7 +231,7 @@ impl QueueResources {
     descriptor: BorrowedFd<'_>,
     layout: LinearLayout,
   ) -> io::Result<Vec<u8>> {
-    let plan = layout.validate()?;
+    let plan = dma::CopyPlan::try_from(layout)?;
     self.commands.ready()?;
     let fence = dma::read_fence(descriptor).run(&mut dma::LocalFenceSource)?;
     dma::wait_for_fence(fence).run(&mut LocalPolling)?;

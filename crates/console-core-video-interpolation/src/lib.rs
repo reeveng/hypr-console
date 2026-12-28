@@ -34,29 +34,14 @@ pub fn filter_8tap_u16_row<const SHIFT: i32>(
   }
 
   let Ok(width) = fixed_index(output.len());
-  let span = taps
-    .step
-    .checked_mul(7)
-    .and_then(|reach| reach.checked_add(width))
-    .ok_or(TapSpanOutsideSource)?;
-  let end = checked_index(span).map_err(|_| TapSpanOutsideSource)?;
-  let readable = source.get(..end).ok_or(TapSpanOutsideSource)?;
+  let readable = filter_8tap_u16_row_readable(source, taps, width)?;
   let Ok(written) = simd.filter_8tap_u16::<SHIFT>(readable, coefficients, taps, output);
   let Ok(start) = index(written);
   let Ok(shift) = fitted::<_, u32>(SHIFT);
 
   for (column, sample) in output.iter_mut().enumerate().skip(start) {
     let Ok(x) = fixed_index(column);
-    let mut sum = 0_i32;
-
-    for (tap, &weight) in (0u64..).zip(coefficients) {
-      let Ok(position) = index(x.wrapping_add(tap.wrapping_mul(taps.step)));
-      let pixel = readable
-        .get(position)
-        .copied()
-        .ok_or(TapSpanOutsideSource)?;
-      sum = sum.wrapping_add(i32::from(weight).wrapping_mul(i32::from(pixel)));
-    }
+    let sum = filter_8tap_u16_row_for_sample(coefficients, taps, readable, x)?;
 
     let clipped = sum
       .wrapping_add(i32::from(taps.bias))
@@ -67,6 +52,42 @@ pub fn filter_8tap_u16_row<const SHIFT: i32>(
   }
 
   Ok(())
+}
+
+#[inline]
+fn filter_8tap_u16_row_readable(
+  source: &[u16],
+  taps: FilterTaps,
+  width: u64,
+) -> Result<&[u16], TapSpanOutsideSource> {
+  let span = taps
+    .step
+    .checked_mul(7)
+    .and_then(|reach| reach.checked_add(width))
+    .ok_or(TapSpanOutsideSource)?;
+  let end = checked_index(span).map_err(|_| TapSpanOutsideSource)?;
+  source.get(..end).ok_or(TapSpanOutsideSource)
+}
+
+#[inline]
+fn filter_8tap_u16_row_for_sample(
+  coefficients: &[i16; 8],
+  taps: FilterTaps,
+  readable: &[u16],
+  x: u64,
+) -> Result<i32, TapSpanOutsideSource> {
+  let mut sum = 0_i32;
+
+  for (tap, &weight) in (0u64..).zip(coefficients) {
+    let Ok(position) = index(x.wrapping_add(tap.wrapping_mul(taps.step)));
+    let pixel = readable
+      .get(position)
+      .copied()
+      .ok_or(TapSpanOutsideSource)?;
+    sum = sum.wrapping_add(i32::from(weight).wrapping_mul(i32::from(pixel)));
+  }
+
+  Ok(sum)
 }
 
 #[cfg_attr(

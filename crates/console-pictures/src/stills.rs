@@ -59,6 +59,10 @@ pub(crate) fn measured(
   };
   let printed = stdout.trim();
 
+  measured_with_printed(at, printed)
+}
+
+fn measured_with_printed(at: &Path, printed: &str) -> Result<Option<Size<u32>>, PictureError> {
   let (wide, tall) = match (printed.split_once(','), printed.is_empty()) {
     (Some((wide, tall)), _) => (wide.trim(), tall.trim()),
     (None, true) => return Ok(None),
@@ -101,6 +105,14 @@ pub(crate) fn fitted(
   } = made;
   let drawn = drawn(at, &format!("scale={wide}:{tall}"), sources)?;
 
+  fitted_with_drawn(at, made, drawn)
+}
+
+fn fitted_with_drawn(
+  at: &Path,
+  made: Size<u32>,
+  drawn: Option<Vec<u8>>,
+) -> Result<Option<Pixels>, PictureError> {
   match drawn {
     Some(bytes) => pixels(at, (made, bytes)),
     None => Ok(None),
@@ -120,8 +132,14 @@ pub(crate) fn squared(
   };
 
   let side = had.width.min(had.height);
-  let left = had.width.within_limits_subtract(side).within_limits_divide(2);
-  let top = had.height.within_limits_subtract(side).within_limits_divide(2);
+  let left = had
+    .width
+    .within_limits_subtract(side)
+    .within_limits_divide(2);
+  let top = had
+    .height
+    .within_limits_subtract(side)
+    .within_limits_divide(2);
   let Size {
     width: wide,
     height: tall,
@@ -132,6 +150,14 @@ pub(crate) fn squared(
     sources,
   )?;
 
+  squared_with_drawn(at, size, drawn)
+}
+
+fn squared_with_drawn(
+  at: &Path,
+  size: Size<u32>,
+  drawn: Option<Vec<u8>>,
+) -> Result<Option<Pixels>, PictureError> {
   match drawn {
     Some(bytes) => pixels(at, (size, bytes)),
     None => Ok(None),

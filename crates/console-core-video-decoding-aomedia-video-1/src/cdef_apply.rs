@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use crate::src::intra_edge::EdgeAvailability;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::ulog2;
@@ -16,6 +15,7 @@ use crate::src::error::{Rav1dError::EINVAL, Rav1dResult};
 use crate::src::internal::Rav1dContext;
 use crate::src::internal::Rav1dFrameData;
 use crate::src::internal::Rav1dTaskContext;
+use crate::src::intra_edge::EdgeAvailability;
 use crate::src::pic_or_buf::PicOrBuf;
 use crate::src::strided::Strided;
 use crate::src::strided::WithStride;
@@ -454,6 +454,19 @@ fn filter_cdef_block<BD: BitDepth>(
       found
     }
   };
+  filter_cdef_block_primary(dsp, &block, luma, variance, direction)?;
+
+  filter_cdef_block_with_direction(dsp, block, direction)
+}
+
+#[inline(always)]
+fn filter_cdef_block_primary<BD: BitDepth>(
+  dsp: &Rav1dCdefDSPContext,
+  block: &CdefBlock<'_, '_, BD>,
+  luma: WithOffset<&crate::include::dav1d::picture::Rav1dPictureDataComponent>,
+  variance: u32,
+  direction: i32,
+) -> Rav1dResult {
   let (luma_strength, luma_direction) = match block.luma.primary {
     0 => (0, 0),
     primary @ 1.. => {
@@ -497,6 +510,15 @@ fn filter_cdef_block<BD: BitDepth>(
     }
   }
 
+  Ok(())
+}
+
+#[inline(always)]
+fn filter_cdef_block_with_direction<BD: BitDepth>(
+  dsp: &Rav1dCdefDSPContext,
+  block: CdefBlock<'_, '_, BD>,
+  direction: i32,
+) -> Rav1dResult {
   let chroma = match block.chroma {
     Some(strength) => strength,
     None => return Ok(()),
@@ -531,14 +553,34 @@ fn filter_cdef_chroma<BD: BitDepth>(
     ),
     Rav1dPixelLayout::I400 => return Err(EINVAL),
   };
-  let chroma_direction = match strength.primary {
+  let chroma_direction = filter_cdef_chroma_chroma_direction(strength, direction, remap)?;
+  filter_cdef_chroma_with_chroma_direction(&block, strength, shape, filter, chroma_direction)
+}
+
+#[inline(always)]
+fn filter_cdef_chroma_chroma_direction(
+  strength: FilterStrength,
+  direction: i32,
+  remap: &[u8; 8],
+) -> Result<i32, crate::src::error::Rav1dError> {
+  Ok(match strength.primary {
     0 => 0,
     1.. => {
       let Ok(direction_index) = wrapped_index(direction);
       let mapped = remap.get(direction_index).ok_or(EINVAL)?;
       i32::from(*mapped)
     }
-  };
+  })
+}
+
+#[inline(always)]
+fn filter_cdef_chroma_with_chroma_direction<BD: BitDepth>(
+  block: &CdefBlock<'_, '_, BD>,
+  strength: FilterStrength,
+  shape: CdefBlockShape,
+  filter: &crate::src::cdef::cdef::Fn,
+  chroma_direction: i32,
+) -> Rav1dResult {
   let offsets = block
     .lines
     .saved_offsets
@@ -603,19 +645,23 @@ fn cdef_block_presets(
     (1.., 1..) => BackupPlanes::Both,
   };
   let Ok(luma) = filter_strength(y, depth_shift);
-  let chroma = match uv {
-    0 => None,
-    1.. => {
-      let Ok(chroma_strength) = filter_strength(uv, depth_shift);
-      Some(chroma_strength)
-    }
-  };
+  let Ok(chroma) = cdef_block_presets_chroma(depth_shift, uv);
 
   Ok(Some(CdefBlockPresets {
     luma,
     chroma,
     planes,
   }))
+}
+
+fn cdef_block_presets_chroma(depth_shift: u32, uv: u8) -> Result<Option<FilterStrength>, Never> {
+  Ok(match uv {
+    0 => None,
+    1.. => {
+      let Ok(chroma_strength) = filter_strength(uv, depth_shift);
+      Some(chroma_strength)
+    }
+  })
 }
 
 #[inline(always)]
@@ -835,16 +881,15 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
       _current => (second, first),
     };
     let after_row = by.wrapping_add(2);
-    let previous =
-      (threaded && bounds.span == CdefRowSpan::AboveBoundary && by == bounds.rows.start)
-        .then_some(());
-    let following =
-      (threaded && bounds.span == CdefRowSpan::Body && after_row >= bounds.rows.end)
-        .then_some(());
-    let boundary = match (previous, following) {
-      (Some(()), _) => CdefBoundary::PreviousSuperblock,
-      (None, Some(())) => CdefBoundary::FollowingSuperblock,
-      (None, None) => CdefBoundary::PictureRows,
+    let boundary = match (
+      threaded,
+      &bounds.span,
+      by == bounds.rows.start,
+      after_row >= bounds.rows.end,
+    ) {
+      (true, CdefRowSpan::AboveBoundary, true, _) => CdefBoundary::PreviousSuperblock,
+      (true, CdefRowSpan::Body, _, true) => CdefBoundary::FollowingSuperblock,
+      _ => CdefBoundary::PictureRows,
     };
     let Ok(lines) = sources.saved_rows(
       &f.lf.cdef_line_buf,
@@ -862,8 +907,10 @@ pub(crate) fn rav1d_cdef_brow<BD: BitDepth>(
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    let keep_rows = !threaded || bounds.span == CdefRowSpan::AboveBoundary || after_row < bounds.rows.end;
-    let backup = (keep_rows && edges.contains(CdefEdgeFlags::HAVE_BOTTOM)).then_some(future_offsets);
+    let backup = match (boundary, edges.contains(CdefEdgeFlags::HAVE_BOTTOM)) {
+      (CdefBoundary::FollowingSuperblock, _) | (_, false) => None,
+      (_, true) => Some(future_offsets),
+    };
 
     match backup {
       Some(next) => {

@@ -1,11 +1,11 @@
 //! The walkthrough's local text renderer. It paints into the lent frame and
 //! clips to the visible viewport. The address arrives through a bounded channel.
 
-use console_core_iteration::reject::*;
+use alloc::vec::Vec;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 
 use console_core_geometry::Size;
 use console_core_uniform_resource_locators::DataUrl;
@@ -23,20 +23,6 @@ const MARGIN: u64 = CELL;
 const PAPER: [u8; 4] = [255; 4];
 const INK: [u8; 4] = [0, 0, 0, 255];
 
-enum CharsetSupport {
-  Supported,
-  Unsupported,
-}
-
-impl From<bool> for CharsetSupport {
-  fn from(supported: bool) -> Self {
-    match supported {
-      true => Self::Supported,
-      false => Self::Unsupported,
-    }
-  }
-}
-
 enum Character {
   Control,
   Printable,
@@ -52,7 +38,7 @@ impl From<bool> for Character {
 }
 
 pub(super) fn frame_bytes(size: Size<u32>) -> Result<ByteCount, HandleError> {
-  (!(size.width == 0 || size.height == 0))
+  matches!((size.width, size.height), (1.., 1..))
     .then_some(())
     .ok_or(HandleError::BadState)?;
 
@@ -66,7 +52,7 @@ pub(super) fn decode(address: &str) -> Result<Vec<u8>, HandleError> {
   let Ok(mime) = url.mime_type();
   let Ok((media_type, subtype)) = mime.essence();
   let Ok(charset) = mime.get_parameter("charset");
-  (media_type == "text" && subtype == "plain")
+  (matches!((media_type, subtype), ("text", "plain")))
     .then_some(())
     .ok_or(HandleError::BadState)?;
   let (body, _fragment) = url.decode_to_vec().map_err(|_| HandleError::BadState)?;
@@ -81,12 +67,13 @@ fn decode_charset(charset: Option<&str>, body: Vec<u8>) -> Result<Vec<u8>, Handl
 }
 
 fn decode_named(name: &str, body: Vec<u8>) -> Result<Vec<u8>, HandleError> {
-  match CharsetSupport::from(
-    name.eq_ignore_ascii_case("utf-8")
-      || (name.eq_ignore_ascii_case("us-ascii") && body.is_ascii()),
+  match (
+    name.eq_ignore_ascii_case("utf-8"),
+    name.eq_ignore_ascii_case("us-ascii"),
   ) {
-    CharsetSupport::Supported => Ok(body),
-    CharsetSupport::Unsupported => Err(HandleError::BadState),
+    (true, _) => Ok(body),
+    (false, true) => body.is_ascii().then_some(body).ok_or(HandleError::BadState),
+    (false, false) => Err(HandleError::BadState),
   }
 }
 
@@ -241,17 +228,13 @@ fn paint_glyph(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the frame's fixed-width pixel offset is converted at the slice lookup"
-  )
-)]
 fn ink(pixels: &mut [[u8; 4]], start: u64) -> Result<(), HandleError> {
-  let first = usize::try_from(start).map_err(|_wide| HandleError::NoResources)?;
-  let end = first.within_limits_add(2);
-  let run = pixels.get_mut(first..end).ok_or(HandleError::BadState)?;
+  let first = console_core_number_conversion::checked_index(start)
+    .map_err(|_wide| HandleError::NoResources)?;
+  let run = pixels
+    .get_mut(first..)
+    .and_then(|tail| tail.first_chunk_mut::<2>())
+    .ok_or(HandleError::BadState)?;
   run.fill(INK);
 
   Ok(())

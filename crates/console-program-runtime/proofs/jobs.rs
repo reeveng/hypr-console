@@ -30,14 +30,17 @@ fn a_live_invocation_requires_the_exact_identity_and_reply_key() {
   let Ok(accepted) = live.matches_reply(incoming, replied);
   assert_eq!(
     accepted == ReplyStatus::Accepted,
-    live.sequence == incoming.sequence
-      && live.job.owner == incoming.job.owner
-      && live.job.id == incoming.job.id
-      && replied == Some(live.job)
+    (&live.sequence, &live.job.owner, &live.job.id, &replied)
+      == (
+        &incoming.sequence,
+        &incoming.job.owner,
+        &incoming.job.id,
+        &Some(live.job)
+      )
   );
   kani::cover!(accepted == ReplyStatus::Accepted);
   kani::cover!(
-    accepted == ReplyStatus::Stale && live.job == incoming.job && replied == Some(live.job)
+    (&accepted, &live.job, &replied) == (&ReplyStatus::Stale, &incoming.job, &Some(live.job))
   );
 }
 

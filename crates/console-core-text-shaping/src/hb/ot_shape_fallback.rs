@@ -1,9 +1,9 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{Flag, Flow, MarkClass, MarkOffsets, Orientation, Requirements};
 use crate::hb::buffer::GlyphSlice;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
+use console_core_iteration::reject::*;
 
 use console_core_font_reading::types::GlyphId;
 
@@ -259,7 +259,9 @@ fn position_mark(
         .x_offset
         .within_limits_add(base_extents.x_bearing)
         .within_limits_add(i32::wrapping_div(
-          base_extents.width.within_limits_subtract(mark_extents.width),
+          base_extents
+            .width
+            .within_limits_subtract(mark_extents.width),
           2,
         ))
         .within_limits_subtract(mark_extents.x_bearing);
@@ -318,9 +320,11 @@ fn position_mark(
         Flag::Set => {}
       }
 
-      pos.y_offset = base_extents
-        .y_bearing
-        .within_limits_subtract(mark_extents.y_bearing.within_limits_add(mark_extents.height));
+      pos.y_offset = base_extents.y_bearing.within_limits_subtract(
+        mark_extents
+          .y_bearing
+          .within_limits_add(mark_extents.height),
+      );
 
       match Equality::from((y_gap > 0) == (pos.y_offset > 0)) {
         Equality::Unequal => {
@@ -332,7 +336,9 @@ fn position_mark(
         Equality::Equal => {}
       }
 
-      base_extents.y_bearing = base_extents.y_bearing.within_limits_subtract(mark_extents.height);
+      base_extents.y_bearing = base_extents
+        .y_bearing
+        .within_limits_subtract(mark_extents.height);
       base_extents.height = base_extents.height.within_limits_add(mark_extents.height);
     }
 
@@ -615,54 +621,18 @@ pub fn position_marks<'a, 'x>(
   let len = ctx.buffer.len;
 
   for i in 1..len {
-    let Ok(is_unicode_mark) = (*match ctx.buffer.info.font_record(i) {
+    let glyph = match ctx.buffer.info.font_record(i) {
       Ok(element) => element,
-      Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
-    })
-    .is_unicode_mark();
+      Err(_out_of_bounds) => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+    let Ok(continuation) = continues_cluster(glyph);
 
-    match Requirements::from(
-      !matches!(is_unicode_mark, MarkClass::Mark)
-        && !matches!(
-          {
-            let Ok(explicit_value) =
-              match ctx
-                .buffer
-                .info
-                .get(match console_core_number_conversion::index(i) {
-                  Ok(position) => position,
-                }) {
-                Some(part) => part,
-                None => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
-              }
-              .is_hidden();
-            explicit_value
-          },
-          crate::explicit_answers::Visibility::Hidden
-        )
-        && !matches!(
-          {
-            let Ok(explicit_value) =
-              match ctx
-                .buffer
-                .info
-                .get(match console_core_number_conversion::index(i) {
-                  Ok(position) => position,
-                }) {
-                Some(part) => part,
-                None => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
-              }
-              .is_default_ignorable();
-            explicit_value
-          },
-          crate::explicit_answers::DefaultHandling::Ignorable
-        ),
-    ) {
-      Requirements::Met => {
+    match continuation {
+      Requirements::Met => {}
+      Requirements::Unmet => {
         let Ok(()) = position_cluster(&mut ctx, self::PositionClusterArguments { start, end: i });
         start = i;
       }
-      Requirements::Unmet => {}
     }
   }
 
@@ -723,22 +693,15 @@ fn hb_ot_shape_fallback_spaces_checked<'a, 'x>(
     .ok_or(crate::BufferLimit::GlyphIndex)?;
 
   for (info, pos) in glyphs.iter().zip(positions_2) {
-    let Ok(is_unicode_space) = info.is_unicode_space();
+    let Ok(space) = info.is_unicode_space();
+    let Ok(ligation) = info.ligated();
 
-    match Requirements::from(
-      matches!(
-        is_unicode_space,
-        crate::explicit_answers::UnicodeSpaceClass::UnicodeSpace
-      ) && !matches!(
-        {
-          let Ok(explicit_value) = info.ligated();
-          explicit_value
-        },
-        crate::explicit_answers::Ligation::Ligated
-      ),
-    ) {
-      Requirements::Unmet => continue,
-      Requirements::Met => {}
+    match (space, ligation) {
+      (
+        crate::explicit_answers::UnicodeSpaceClass::UnicodeSpace,
+        crate::explicit_answers::Ligation::Separate,
+      ) => {}
+      _ => continue,
     }
 
     let Ok(space_type) = info.unicode_space_fallback_type();
@@ -867,14 +830,14 @@ fn continues_cluster(info: &crate::GlyphInfo) -> Result<Requirements, console_co
   let Ok(hidden) = info.is_hidden();
   let Ok(ignorable) = info.is_default_ignorable();
   let Ok(mark) = info.is_unicode_mark();
-  Ok(Requirements::from(
-    matches!(hidden, crate::explicit_answers::Visibility::Hidden)
-      || matches!(
-        ignorable,
-        crate::explicit_answers::DefaultHandling::Ignorable
-      )
-      || matches!(mark, MarkClass::Mark),
-  ))
+  Ok(match (hidden, ignorable, mark) {
+    (
+      crate::explicit_answers::Visibility::Visible,
+      crate::explicit_answers::DefaultHandling::Retained,
+      MarkClass::Other,
+    ) => Requirements::Unmet,
+    _ => Requirements::Met,
+  })
 }
 
 fn use_digit_advance(
@@ -929,13 +892,13 @@ fn ligature_component(
     1,
   );
 
-  match crate::explicit_answers::Alternatives::from(
-    lig_id == 0 || lig_id != this_lig_id || this_lig_component >= num_lig_components,
+  match (
+    lig_id,
+    lig_id == this_lig_id,
+    this_lig_component < num_lig_components,
   ) {
-    crate::explicit_answers::Alternatives::Any => {
-      this_lig_component = i32::wrapping_sub(num_lig_components, 1);
-    }
-    crate::explicit_answers::Alternatives::None => {}
+    (1.., true, true) => {}
+    _ => this_lig_component = num_lig_components.wrapping_sub(1),
   }
 
   Ok(Some(this_lig_component))

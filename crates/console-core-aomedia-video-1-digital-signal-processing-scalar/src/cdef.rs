@@ -150,6 +150,15 @@ mod tests {
 
   #[test]
   fn packed_and_scalar_lines_agree_for_every_direction() -> Result<(), DirectionBounds> {
+    let mut variance = prepare_variance()?;
+    let direction = DirectionSums::default().finish([0; 8], &mut variance)?;
+    assert_eq!(direction, 0);
+    assert_eq!(variance, 0);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_variance() -> Result<u32, DirectionBounds> {
     for direction in 0..8_u8 {
       let mut sums = [[0; 15]; 8];
       let mut packed = DirectionSums::default();
@@ -188,10 +197,7 @@ mod tests {
       assert_eq!(variance, packed_variance);
     }
 
-    let mut variance = u32::MAX;
-    let direction = DirectionSums::default().finish([0; 8], &mut variance)?;
-    assert_eq!(direction, 0);
-    assert_eq!(variance, 0);
-    Ok(())
+    let variance = u32::MAX;
+    Ok(variance)
   }
 }

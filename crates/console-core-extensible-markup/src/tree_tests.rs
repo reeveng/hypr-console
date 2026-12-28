@@ -1,6 +1,6 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::{Document, IdOverflow, NodeId, NodeType};
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 
 #[test]
 fn every_document_has_a_root_and_keeps_node_order() -> Result<(), crate::test_support::Failure> {

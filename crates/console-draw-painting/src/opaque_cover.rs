@@ -247,6 +247,28 @@ pub(crate) fn visible_spans_bounded<const IN_CAP: usize, const OUT_CAP: usize>(
 
   let Ok(in_cap) = fitted::<_, u32>(IN_CAP);
   let mut clipped = [empty; IN_CAP];
+  let Ok(clipped_count) =
+    visible_spans_bounded_clipped_count(range, covered, in_cap, &mut clipped);
+
+  let Ok(clipped_len) = index(clipped_count);
+
+  match clipped.get_mut(..clipped_len) {
+    Some(active) => {
+      let Ok(()) = sort_spans(active);
+      let Ok(()) = sweep_visible(range, active, &mut result);
+    }
+    None => {}
+  }
+
+  Ok(result)
+}
+
+fn visible_spans_bounded_clipped_count<const IN_CAP: usize>(
+  range: Span,
+  covered: &[Span],
+  in_cap: u32,
+  clipped: &mut [Span; IN_CAP],
+) -> Result<u32, Never> {
   let mut clipped_count: u32 = 0;
 
   for span in covered {
@@ -269,17 +291,7 @@ pub(crate) fn visible_spans_bounded<const IN_CAP: usize, const OUT_CAP: usize>(
     }
   }
 
-  let Ok(clipped_len) = index(clipped_count);
-
-  match clipped.get_mut(..clipped_len) {
-    Some(active) => {
-      let Ok(()) = sort_spans(active);
-      let Ok(()) = sweep_visible(range, active, &mut result);
-    }
-    None => {}
-  }
-
-  Ok(result)
+  Ok(clipped_count)
 }
 
 fn sweep_visible<const OUT_CAP: usize>(
@@ -359,6 +371,10 @@ fn insert_span_sorted(spans: &mut [Span], step: u32) -> Result<(), Never> {
     }
   }
 
+  insert_span_sorted_with_pos(spans, key, pos)
+}
+
+fn insert_span_sorted_with_pos(spans: &mut [Span], key: Span, pos: u32) -> Result<(), Never> {
   let Ok(final_slot) = index(pos);
 
   match spans.get_mut(final_slot) {
@@ -424,16 +440,7 @@ pub(crate) fn y_breakpoints(band: Span, covered: &[ClipBounds]) -> Result<YBreak
   let Ok(()) = push_y(&mut result, band.end);
 
   for rect in covered {
-    let top = rect.top.max(band.start).min(band.end);
-    let bottom = rect.bottom.max(band.start).min(band.end);
-
-    match top.cmp(&bottom) {
-      Ordering::Less => {
-        let Ok(()) = push_y(&mut result, top);
-        let Ok(()) = push_y(&mut result, bottom);
-      }
-      Ordering::Equal | Ordering::Greater => {}
-    }
+    let Ok(()) = y_breakpoints_for_rect(band, &mut result, rect);
   }
 
   let Ok(len) = index(result.count);
@@ -448,6 +455,25 @@ pub(crate) fn y_breakpoints(band: Span, covered: &[ClipBounds]) -> Result<YBreak
   }
 
   Ok(result)
+}
+
+fn y_breakpoints_for_rect(
+  band: Span,
+  result: &mut YBreakpoints,
+  rect: &ClipBounds,
+) -> Result<(), Never> {
+  let top = rect.top.max(band.start).min(band.end);
+  let bottom = rect.bottom.max(band.start).min(band.end);
+
+  match top.cmp(&bottom) {
+    Ordering::Less => {
+      let Ok(()) = push_y(result, top);
+      let Ok(()) = push_y(result, bottom);
+    }
+    Ordering::Equal | Ordering::Greater => {}
+  }
+
+  Ok(())
 }
 
 fn push_y(list: &mut YBreakpoints, y: u32) -> Result<(), Never> {

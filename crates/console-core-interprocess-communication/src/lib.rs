@@ -47,11 +47,7 @@ impl<'line> Frame<'line> {
     let mut words = line.splitn(5, ' ');
     let named = words.next().ok_or(InvalidFrame::Protocol)?;
 
-    (named == protocol.0)
-      .then_some(())
-      .ok_or(InvalidFrame::Protocol)?;
-
-    let version = number(words.next())?;
+    let version = Self::read_version(protocol, &mut words, named)?;
     let code = number(words.next())?;
     let serial = number(words.next())?;
     let payload = words.next().ok_or(InvalidFrame::MissingField)?;
@@ -63,6 +59,18 @@ impl<'line> Frame<'line> {
       serial,
       payload,
     })
+  }
+
+  fn read_version(
+    protocol: Protocol<'_>,
+    words: &mut core::str::SplitN<'_, char>,
+    named: &str,
+  ) -> Result<u16, InvalidFrame> {
+    (named == protocol.0)
+      .then_some(())
+      .ok_or(InvalidFrame::Protocol)?;
+
+    number(words.next())
   }
 }
 

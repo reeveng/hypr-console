@@ -62,14 +62,7 @@ fn cue_command(format: Pcm, target: Option<&str>, lock: Option<File>) -> Result<
 }
 
 fn playback(format: Pcm, output: Output<'_>) -> Result<Command, Never> {
-  let Ok(mut command) = Program::PwCat.command();
-
-  match output.target {
-    Some(target) => {
-      command.args(["--target", target]);
-    }
-    None => {}
-  }
+  let Ok(mut command) = playback_command(&output);
 
   match output.properties {
     Some(properties) => {
@@ -93,6 +86,19 @@ fn playback(format: Pcm, output: Output<'_>) -> Result<Command, Never> {
     .stdin(Stdio::piped())
     .stdout(Stdio::null())
     .stderr(Stdio::null());
+
+  Ok(command)
+}
+
+fn playback_command(output: &Output<'_>) -> Result<Command, Never> {
+  let Ok(mut command) = Program::PwCat.command();
+
+  match output.target {
+    Some(target) => {
+      command.args(["--target", target]);
+    }
+    None => {}
+  }
 
   Ok(command)
 }

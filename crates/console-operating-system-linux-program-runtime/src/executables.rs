@@ -1,9 +1,9 @@
 //! Each Linux process adapter retains successful executable lookups for one minute.
 
 use console_core_iteration::reject::*;
+use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use console_operating_system_linux_files::require_effective_executable;
-use console_core_time::Duration;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};

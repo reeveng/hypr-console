@@ -134,7 +134,11 @@ impl Adjustment {
   pub fn restore(self) -> Result<Option<(Adjustment, Arguments)>, Never> {
     Ok(match self {
       Adjustment::Running { started, at } => {
-        let Ok(step) = Change { from: at, to: started }.step();
+        let Ok(step) = Change {
+          from: at,
+          to: started,
+        }
+        .step();
 
         Some((
           Adjustment::Kept { at: started },
@@ -173,8 +177,8 @@ impl Change {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   fn ten() -> Result<Range, Never> {
     Range::through(NonZeroU32::MIN.within_limits_add(9))

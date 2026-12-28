@@ -36,17 +36,20 @@
 //! The framebuffer constructor borrows an aligned, writable region the caller
 //! keeps mapped and exclusively owned for the screen's lifetime.
 
+use alloc::boxed::Box;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use core::cmp::Ordering;
 use core::fmt;
-use core::num::NonZeroUsize;
+use core::num::NonZero;
 use core::ops::Range;
 use core::ptr;
 
 use console_core_bitmap_font::legacy::BASIC_LEGACY;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
+use console_core_number_conversion::checked_index;
 use console_core_screen_orientation::Mounted;
 
 pub const LIT: u32 = 0x00ff_ffff;
@@ -122,6 +125,8 @@ pub struct FramebufferRegion {
 #[derive(Debug)]
 pub struct Screen<'a> {
   pixels: PixelMemory<'a>,
+  mirror: Option<Mirror>,
+  display_shift: u32,
   pixel_count: u64,
   panel: Panel,
   orientation: Orientation,
@@ -139,17 +144,8 @@ enum PixelMemory<'a> {
 }
 
 impl Screen<'static> {
-  #[allow(
-    clippy::missing_safety_doc,
-    reason = "the module head states the framebuffer ownership and mapping contract"
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the last framebuffer byte must fit in the Rust pointer address range"
-    )
-  )]
+  #[doc = "# Safety"]
+  #[doc = "Keep the entire framebuffer mapped, aligned, writable and exclusively available to this screen for its lifetime."]
   pub unsafe fn from_framebuffer(
     region: FramebufferRegion,
     panel: Panel,
@@ -159,7 +155,7 @@ impl Screen<'static> {
       pixels: Pixels(count),
     } = region;
 
-    (!(base == 0 || !base.is_multiple_of(PIXEL_BYTES)))
+    matches!((base, base.is_multiple_of(PIXEL_BYTES)), (1.., true))
       .then_some(())
       .ok_or(ScreenError::InvalidFramebuffer)?;
 
@@ -167,7 +163,7 @@ impl Screen<'static> {
       .checked_mul(PIXEL_BYTES)
       .and_then(|bytes| base.checked_add(bytes))
       .ok_or(ScreenError::Overflow)?;
-    let _representable = usize::try_from(covered).map_err(|_wide| ScreenError::Overflow)?;
+    let _representable = checked_index(covered).map_err(|_wide| ScreenError::Overflow)?;
 
     Self::open(PixelMemory::Framebuffer(base), count, panel)
   }
@@ -223,6 +219,8 @@ impl<'a> Screen<'a> {
       (false, false, false) => {
         let mut screen = Screen {
           pixels,
+          mirror: None,
+          display_shift: 0,
           pixel_count: needed,
           panel,
           orientation,
@@ -291,27 +289,17 @@ impl<'a> Screen<'a> {
     self.visible_frame_rows(size, pixels)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "validated frame dimensions are converted at the Rust slice boundary"
-    )
-  )]
   fn visible_frame_rows(
     &mut self,
     size: Size<u32>,
     pixels: &[[u8; 4]],
   ) -> Result<Presentation, Never> {
-    let raw_width = match usize::try_from(size.width) {
-      Ok(width) => width,
+    let lines = match checked_index(size.width).map(NonZero::new) {
+      Ok(Some(width)) => pixels.chunks_exact(width.get()),
+      Ok(None) => return Ok(Presentation::Skipped),
       Err(_wide) => return Ok(Presentation::Skipped),
     };
-    let width = match NonZeroUsize::new(raw_width) {
-      Some(width) => width,
-      None => return Ok(Presentation::Skipped),
-    };
-    let rows = pixels.chunks_exact(width.get()).map(|row| {
+    let rows = lines.map(|row| {
       row
         .iter()
         .map(|[grey, _, _, _]| u32::from_le_bytes([*grey, *grey, *grey, 0]))
@@ -489,6 +477,23 @@ impl<'a> Screen<'a> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
+    match &mut self.mirror {
+      Some(mirror) => {
+        let Ok(()) = paint_buffer(&mut mirror.live, index, colour);
+      }
+      None => {}
+    }
+
+    self.store_pixel(index, colour)
+  }
+
+  fn store_pixel(&mut self, index: u64, original: u32) -> Result<(), Never> {
+    let mask = match self.display_shift {
+      0 => u32::MAX,
+      _ => 0x007f_7f7f,
+    };
+    let colour = original.wrapping_shr(self.display_shift) & mask;
+
     match &mut self.pixels {
       PixelMemory::Buffer(pixels) => {
         let Ok(()) = paint_buffer(pixels, index, colour);
@@ -608,13 +613,6 @@ fn cell_size(across: u64) -> Result<(u64, u64), ScreenError> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the pixel coordinate is converted only at the Rust slice lookup"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit063_fault_has_recovery",
   expect(
     explicit063_fault_has_recovery,
@@ -622,7 +620,7 @@ fn cell_size(across: u64) -> Result<(u64, u64), ScreenError> {
   )
 )]
 fn paint_buffer(pixels: &mut [u32], index: u64, colour: u32) -> Result<(), Never> {
-  match usize::try_from(index) {
+  match checked_index(index) {
     Ok(at) => match pixels.get_mut(at) {
       Some(pixel) => *pixel = colour,
       None => {}
@@ -633,13 +631,6 @@ fn paint_buffer(pixels: &mut [u32], index: u64, colour: u32) -> Result<(), Never
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the mapped address must match pointer width at the volatile store"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -655,7 +646,7 @@ fn paint_buffer(pixels: &mut [u32], index: u64, colour: u32) -> Result<(), Never
   )
 )]
 fn paint_framebuffer(address: u64, colour: u32) -> Result<(), Never> {
-  match usize::try_from(address) {
+  match checked_index(address) {
     Ok(at) => {
       // SAFETY: the constructor checked range and alignment, and write_pixel only supplies an in-range address in the exclusively held region.
       unsafe { ptr::with_exposed_provenance_mut::<u32>(at).write_volatile(colour) };
@@ -667,16 +658,12 @@ fn paint_framebuffer(address: u64, colour: u32) -> Result<(), Never> {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the byte key becomes a Rust font-table index"
-  )
-)]
 pub(crate) fn glyph(character: char) -> Result<[u8; 8], Never> {
   let found = match u8::try_from(character) {
-    Ok(code) => BASIC_LEGACY.get(usize::from(code)),
+    Ok(code) => {
+      let Ok(slot) = console_core_number_conversion::index(code);
+      BASIC_LEGACY.get(slot)
+    }
     Err(_past_one_byte) => None,
   };
 
@@ -731,26 +718,15 @@ mod tests {
 
   use super::*;
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the hosted fixture turns its validated stride into a row size for slice iteration"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit056_no_hidden_panic_api",
-    expect(
-      explicit056_no_hidden_panic_api,
-      reason = "only the fixture row strides set by the panel helper reach chunks_exact"
-    )
-  )]
   fn drawn(pixels: &[u32], panel: Panel) -> Result<Vec<String>, ScreenError> {
-    let width = usize::try_from(panel.scan_line.0).map_err(|_too_wide| ScreenError::Overflow)?;
+    let stride = checked_index(panel.scan_line.0).map_err(|_too_wide| ScreenError::Overflow)?;
+    let lines = match NonZero::new(stride) {
+      Some(width) => pixels.chunks_exact(width.get()),
+      None => return Err(ScreenError::InvalidFramebuffer),
+    };
 
     Ok(
-      pixels
-        .chunks_exact(width)
+      lines
         .map(|line| {
           line
             .iter()
@@ -991,6 +967,232 @@ mod tests {
       Err(ScreenError::LentTooFewPixels(panel))
     );
 
+    Ok(())
+  }
+}
+
+#[doc = "The device mapping may be write-only. Only pixels drawn through this screen can become part of a snapshot."]
+#[derive(Debug)]
+struct Mirror {
+  live: Box<[u32]>,
+  saved: Box<[u32]>,
+  snapshot: Snapshot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Snapshot {
+  Empty,
+  Saved,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Capture {
+  Save,
+  Show,
+  Forget,
+}
+
+impl Screen<'_> {
+  #[doc = "Include scan-line padding so the host can reserve both surfaces before locking for installation."]
+  pub fn capture_pixels(&self) -> Result<Pixels, Never> {
+    Ok(Pixels(self.pixel_count))
+  }
+
+  #[doc = "The host supplies both fixed-size surfaces at startup. Drawing, saving and restoring require no allocation."]
+  pub fn prepare_capture(
+    &mut self,
+    provision: impl FnMut(u64) -> Result<Option<Box<[u32]>>, Never>,
+  ) -> Result<Presentation, Never> {
+    let Ok(storage) = Mirror::prepare(self.pixel_count, provision);
+    self.mirror = storage;
+    let Ok(()) = self.reset();
+
+    Ok(match &self.mirror {
+      None => Presentation::Skipped,
+      Some(_storage) => Presentation::Presented,
+    })
+  }
+
+  pub fn capture(&mut self, action: Capture) -> Result<Presentation, Never> {
+    let mut mirror = match self.mirror.take() {
+      Some(mirror) => mirror,
+      None => return Ok(Presentation::Skipped),
+    };
+    let Ok(result) = mirror.apply(action, self);
+    self.mirror = Some(mirror);
+    Ok(result)
+  }
+}
+
+impl Mirror {
+  fn prepare(
+    count: u64,
+    mut provision: impl FnMut(u64) -> Result<Option<Box<[u32]>>, Never>,
+  ) -> Result<Option<Self>, Never> {
+    let Ok(first) = provision(count);
+    let mut live = match first {
+      Some(pixels) => pixels,
+      None => return Ok(None),
+    };
+    let Ok(second) = provision(count);
+    let Ok(length) = console_core_number_conversion::fixed_index(live.len());
+
+    Ok(
+      second
+        .reject(|saved| (&length, &saved.len()) != (&count, &live.len()))
+        .map(|mut saved| {
+          live.fill(DARK);
+          saved.fill(DARK);
+          Self {
+            live,
+            saved,
+            snapshot: Snapshot::Empty,
+          }
+        }),
+    )
+  }
+
+  fn apply(&mut self, action: Capture, screen: &mut Screen<'_>) -> Result<Presentation, Never> {
+    match (action, self.snapshot) {
+      (Capture::Forget, _) => {
+        self.saved.fill(DARK);
+        self.snapshot = Snapshot::Empty;
+      }
+      (Capture::Save, _) => {
+        let Ok(()) = self.save();
+      }
+      (Capture::Show, Snapshot::Empty) => return Ok(Presentation::Skipped),
+      (Capture::Show, Snapshot::Saved) => {
+        let Ok(()) = self.restore(screen);
+      }
+    }
+
+    Ok(Presentation::Presented)
+  }
+
+  fn save(&mut self) -> Result<(), Never> {
+    for (saved, live) in self.saved.iter_mut().zip(&self.live) {
+      *saved = *live;
+    }
+
+    self.snapshot = Snapshot::Saved;
+    Ok(())
+  }
+
+  fn restore(&mut self, screen: &mut Screen<'_>) -> Result<(), Never> {
+    for (position, (live, saved)) in (0_u64..).zip(self.live.iter_mut().zip(&self.saved)) {
+      *live = *saved;
+      let Ok(()) = screen.write_pixel(position, *saved);
+    }
+
+    Ok(())
+  }
+}
+
+impl Screen<'_> {
+  pub fn panel_size(&self) -> Result<Size<u64>, Never> {
+    self.panel.size()
+  }
+
+  #[doc = "Four equal regions in the top twentieth of the picture."]
+  #[doc = "Leave the cursor at the first row underneath for the focused control or field."]
+  pub fn headings(&mut self, labels: [&str; 4]) -> Result<(), Never> {
+    let width = self.columns.div_euclid(4);
+    let height = self.rows.div_euclid(20);
+
+    match (width, height) {
+      (12.., 2..) => {}
+      _ => return Ok(()),
+    }
+
+    for (column, label) in (0u64..).zip(labels) {
+      let Ok(size) = console_core_number_conversion::fixed_index(label.len());
+      let offset = width.within_limits_subtract(size).div_euclid(2);
+      self.next = Cell {
+        column: column
+          .within_limits_multiply(width)
+          .within_limits_add(offset),
+        row: height.div_euclid(2),
+      };
+      let Ok(()) = self.print(label);
+    }
+
+    self.next = Cell {
+      column: 0,
+      row: height,
+    };
+    Ok(())
+  }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Appearance([u8; 2]);
+
+impl Appearance {
+  pub const DEFAULT: Self = Self([1, 100]);
+}
+
+impl TryFrom<[u8; 2]> for Appearance {
+  type Error = ScreenError;
+
+  fn try_from(bytes: [u8; 2]) -> Result<Self, Self::Error> {
+    match bytes {
+      [1 | 2, 50 | 100] => Ok(Self(bytes)),
+      _ => Err(ScreenError::Overflow),
+    }
+  }
+}
+
+impl From<Appearance> for [u8; 2] {
+  fn from(value: Appearance) -> Self {
+    value.0
+  }
+}
+
+impl Screen<'_> {
+  #[doc = "Keep the mirror at original intensity so a saved frame is attenuated exactly once."]
+  pub fn appearance(
+    &mut self,
+    Appearance([magnification, intensity]): Appearance,
+  ) -> Result<(), ScreenError> {
+    let (base, _) = cell_size(self.picture.width)?;
+    let scale = base.within_limits_multiply(u64::from(magnification));
+    let cell = GLYPH.within_limits_multiply(scale);
+    let columns = self.picture.width.div_euclid(cell);
+    let rows = self.picture.height.div_euclid(cell);
+
+    matches!((columns, rows), (12.., 4..))
+      .then_some(())
+      .ok_or(ScreenError::TooSmall(self.panel))?;
+    self.display_shift = u32::from(intensity == 50);
+    self.scale = scale;
+    self.columns = columns;
+    self.rows = rows;
+    let Ok(()) = self.reset();
+    Ok(())
+  }
+}
+
+impl Screen<'_> {
+  #[doc = "Center the keys in the input surface's eight columns and four rows."]
+  #[doc = "Leave the top row for typing feedback."]
+  pub fn keypad(&mut self, labels: [[&str; 8]; 4]) -> Result<(), Never> {
+    for (row, keys) in [1, 3, 5, 7].into_iter().zip(labels) {
+      for (column, label) in [1, 3, 5, 7, 9, 11, 13, 15].into_iter().zip(keys) {
+        let Ok(length) = console_core_number_conversion::fixed_index(label.len());
+        self.next = Cell {
+          row: self.rows.within_limits_multiply(row).div_euclid(8),
+          column: self
+            .columns
+            .within_limits_multiply(column)
+            .div_euclid(16)
+            .within_limits_subtract(length.div_euclid(2)),
+        };
+        let Ok(()) = self.print(label);
+      }
+    }
+
+    self.next = Cell { row: 0, column: 0 };
     Ok(())
   }
 }

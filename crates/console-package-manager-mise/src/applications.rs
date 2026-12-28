@@ -57,7 +57,8 @@ pub fn installed_versions<Tools: ToolService>()
           let version = columns.next()?;
           Some((name, version))
         })
-        .reject(|(_, version)| *version == "system" || version.starts_with("path:"))
+        .reject(|(_, version)| *version == "system")
+        .reject(|(_, version)| version.starts_with("path:"))
         .map(|(name, version)| (name.to_owned(), version.to_owned()))
         .collect(),
     )

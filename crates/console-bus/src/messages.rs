@@ -44,7 +44,6 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use std::fmt;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -373,36 +372,19 @@ impl Value {
   }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Error {
-  Short,
-  MessageTooLarge,
-  ArrayTooLarge,
-  Shape(char),
-  Order(u8),
-  Version(u8),
-  Kind(u8),
-  Unterminated,
-  NotUtf8,
-  Mismatched(char),
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Error::Short => write!(to, "the message stops in the middle of a value"),
-      Error::MessageTooLarge => write!(to, "the message exceeds the D-Bus size limit"),
-      Error::ArrayTooLarge => write!(to, "an array exceeds the D-Bus size limit"),
-      Error::Shape(head) => write!(to, "a signature this reads nothing for: {head}"),
-      Error::Order(value) => write!(to, "a byte order that is neither l nor B: {value}"),
-      Error::Version(value) => write!(to, "a protocol this does not speak: {value}"),
-      Error::Kind(value) => write!(to, "a kind of message with no name here: {value}"),
-      Error::Unterminated => write!(to, "a string with no nul after it"),
-      Error::NotUtf8 => write!(to, "a string that is not utf-8"),
-      Error::Mismatched(head) => {
-        write!(to, "a value that is not the {head} its signature promised")
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Clone, Debug, Eq, PartialEq)]
+  pub enum Error {
+    Short => "the message stops in the middle of a value",
+    MessageTooLarge => "the message exceeds the D-Bus size limit",
+    ArrayTooLarge => "an array exceeds the D-Bus size limit",
+    Shape(head: char) => "a signature this reads nothing for: {head}",
+    Order(value: u8) => "a byte order that is neither l nor B: {value}",
+    Version(value: u8) => "a protocol this does not speak: {value}",
+    Kind(value: u8) => "a kind of message with no name here: {value}",
+    Unterminated => "a string with no nul after it",
+    NotUtf8 => "a string that is not utf-8",
+    Mismatched(head: char) => "a value that is not the {head} its signature promised",
   }
 }
 
@@ -477,14 +459,7 @@ fn past(shape: &mut Walk, open: &mut Vec<Opening>) -> Result<Finished, Error> {
     '{' => open.push(Opening::Group('}')),
 
     other => {
-      match Equality::from(open.last() == Some(&Opening::Group(other))) {
-        Equality::Equal => {
-          let _ = open.pop();
-        }
-        Equality::Unequal => {
-          let _ = edge(other)?;
-        }
-      }
+      past_open(open, other)?;
 
       open.truncate(
         open.len().within_limits_subtract(
@@ -504,6 +479,19 @@ fn past(shape: &mut Walk, open: &mut Vec<Opening>) -> Result<Finished, Error> {
   }
 
   Ok(Finished::Part)
+}
+
+fn past_open(open: &mut Vec<Opening>, other: char) -> Result<(), Error> {
+  match Equality::from(open.last() == Some(&Opening::Group(other))) {
+    Equality::Equal => {
+      let _ = open.pop();
+    }
+    Equality::Unequal => {
+      let _ = edge(other)?;
+    }
+  }
+
+  Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -632,6 +620,10 @@ impl<'a> Reading<'a> {
 
     let nul = self.byte()?;
 
+    Self::text_with_nul(text, nul)
+  }
+
+  fn text_with_nul(text: String, nul: u8) -> Result<String, Error> {
     match Equality::from(nul == NUL) {
       Equality::Equal => Ok(text),
       Equality::Unequal => Err(Error::Unterminated),
@@ -661,10 +653,7 @@ impl<'a> Reading<'a> {
   }
 
   fn advanced(&mut self, open: &mut Vec<Reads>) -> Result<Option<Vec<Value>>, Error> {
-    let top = match open.last_mut() {
-      Some(top) => top,
-      None => return Err(Error::Short),
-    };
+    let top = open.last_mut().ok_or(Error::Short)?;
 
     let step = self.step(top)?;
 
@@ -719,38 +708,17 @@ impl<'a> Reading<'a> {
 
         Ok(ReadStep::Read(Value::Byte(value)))
       }
-      'b' => {
-        let value = self.unsigned32()?;
-
-        Ok(ReadStep::Read(Value::Truth(match value {
-          0 => Truth::No,
-          _ => Truth::Yes,
-        })))
-      }
-      'n' => {
-        let taken = self.two()?;
-
-        Ok(ReadStep::Read(Value::Signed16(match self.order {
-          Order::Little => i16::from_le_bytes(taken),
-          Order::Big => i16::from_be_bytes(taken),
-        })))
-      }
+      'b' => self.check_unsigned(),
+      'n' => self.check_taken(),
       'q' => {
         let taken = self.two()?;
 
-        Ok(ReadStep::Read(Value::Unsigned16(match self.order {
-          Order::Little => u16::from_le_bytes(taken),
-          Order::Big => u16::from_be_bytes(taken),
-        })))
+        Ok(ReadStep::Read({
+          let Ok(unsigned) = self.one_for_unsigned(taken);
+          unsigned
+        }))
       }
-      'i' => {
-        let taken = self.four()?;
-
-        Ok(ReadStep::Read(Value::Signed32(match self.order {
-          Order::Little => i32::from_le_bytes(taken),
-          Order::Big => i32::from_be_bytes(taken),
-        })))
-      }
+      'i' => self.one_for_taken(),
       'u' | 'h' => {
         let value = self.unsigned32()?;
 
@@ -759,26 +727,23 @@ impl<'a> Reading<'a> {
       'x' => {
         let taken = self.eight()?;
 
-        Ok(ReadStep::Read(Value::Signed64(match self.order {
-          Order::Little => i64::from_le_bytes(taken),
-          Order::Big => i64::from_be_bytes(taken),
+        Ok(ReadStep::Read(Value::Signed64({
+          let Ok(selected_order) = self.one_for_order(taken);
+          selected_order
         })))
       }
       't' => {
         let taken = self.eight()?;
 
-        Ok(ReadStep::Read(Value::Unsigned64(match self.order {
-          Order::Little => u64::from_le_bytes(taken),
-          Order::Big => u64::from_be_bytes(taken),
+        Ok(ReadStep::Read(Value::Unsigned64({
+          let Ok(selected_order) = self.check_order(taken);
+          selected_order
         })))
       }
       'd' => {
         let taken = self.eight()?;
 
-        Ok(ReadStep::Read(Value::Fraction(match self.order {
-          Order::Little => f64::from_le_bytes(taken),
-          Order::Big => f64::from_be_bytes(taken),
-        })))
+        self.one_with_taken(taken)
       }
       's' => {
         let value = self.word()?;
@@ -812,6 +777,61 @@ impl<'a> Reading<'a> {
     }
   }
 
+  fn one_for_unsigned(&mut self, taken: [u8; 2]) -> core::result::Result<Value, Never> {
+    Ok(Value::Unsigned16(match self.order {
+      Order::Little => u16::from_le_bytes(taken),
+      Order::Big => u16::from_be_bytes(taken),
+    }))
+  }
+
+  fn one_for_order(&mut self, taken: [u8; 8]) -> core::result::Result<i64, Never> {
+    Ok(match self.order {
+      Order::Little => i64::from_le_bytes(taken),
+      Order::Big => i64::from_be_bytes(taken),
+    })
+  }
+
+  fn check_order(&mut self, taken: [u8; 8]) -> core::result::Result<u64, Never> {
+    Ok(match self.order {
+      Order::Little => u64::from_le_bytes(taken),
+      Order::Big => u64::from_be_bytes(taken),
+    })
+  }
+
+  fn check_unsigned(&mut self) -> Result<ReadStep, Error> {
+    let value = self.unsigned32()?;
+
+    Ok(ReadStep::Read(Value::Truth(match value {
+      0 => Truth::No,
+      _ => Truth::Yes,
+    })))
+  }
+
+  fn check_taken(&mut self) -> Result<ReadStep, Error> {
+    let taken = self.two()?;
+
+    Ok(ReadStep::Read(Value::Signed16(match self.order {
+      Order::Little => i16::from_le_bytes(taken),
+      Order::Big => i16::from_be_bytes(taken),
+    })))
+  }
+
+  fn one_for_taken(&mut self) -> Result<ReadStep, Error> {
+    let taken = self.four()?;
+
+    Ok(ReadStep::Read(Value::Signed32(match self.order {
+      Order::Little => i32::from_le_bytes(taken),
+      Order::Big => i32::from_be_bytes(taken),
+    })))
+  }
+
+  fn one_with_taken(&mut self, taken: [u8; 8]) -> Result<ReadStep, Error> {
+    Ok(ReadStep::Read(Value::Fraction(match self.order {
+      Order::Little => f64::from_le_bytes(taken),
+      Order::Big => f64::from_be_bytes(taken),
+    })))
+  }
+
   fn list(&mut self, shape: &mut Walk) -> Result<ReadStep, Error> {
     let many = self.unsigned32()?;
 
@@ -820,6 +840,10 @@ impl<'a> Reading<'a> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
+    self.list_with_many(shape, many)
+  }
+
+  fn list_with_many(&mut self, shape: &mut Walk, many: u32) -> Result<ReadStep, Error> {
     let element = shape.clone();
 
     onward(shape)?;
@@ -829,10 +853,7 @@ impl<'a> Reading<'a> {
 
     self.onto(edge)?;
 
-    let end = match self.at.checked_add(many) {
-      Some(end) => end,
-      None => return Err(Error::Short),
-    };
+    let end = self.at.checked_add(many).ok_or(Error::Short)?;
 
     Ok(ReadStep::Opened(Reads {
       frame: ReadFrame::List { element, end },
@@ -853,10 +874,7 @@ impl<'a> Reading<'a> {
 }
 
 fn closed(open: &mut Vec<Reads>) -> Result<Option<Vec<Value>>, Error> {
-  let done = match open.pop() {
-    Some(done) => done,
-    None => return Err(Error::Short),
-  };
+  let done = open.pop().ok_or(Error::Short)?;
 
   let mut held = done.held;
 
@@ -876,10 +894,15 @@ fn closed(open: &mut Vec<Reads>) -> Result<Option<Vec<Value>>, Error> {
     },
   };
 
-  let parent = match open.last_mut() {
-    Some(parent) => parent,
-    None => return Err(Error::Short),
-  };
+  closed_with_walked(open, value, walked)
+}
+
+fn closed_with_walked(
+  open: &mut Vec<Reads>,
+  value: Value,
+  walked: Option<Walk>,
+) -> Result<Option<Vec<Value>>, Error> {
+  let parent = open.last_mut().ok_or(Error::Short)?;
 
   match walked {
     Some(walked_2) => parent.walking = walked_2,
@@ -975,10 +998,7 @@ impl Writing {
   }
 
   fn advanced(&mut self, open: &mut Vec<Writes<'_>>) -> Result<Finished, Error> {
-    let top = match open.last_mut() {
-      Some(top) => top,
-      None => return Err(Error::Short),
-    };
+    let top = open.last_mut().ok_or(Error::Short)?;
 
     let step = self.step(top)?;
 
@@ -1034,10 +1054,7 @@ impl Writing {
   }
 
   fn closed(&mut self, open: &mut Vec<Writes<'_>>) -> Result<Finished, Error> {
-    let done = match open.pop() {
-      Some(done) => done,
-      None => return Err(Error::Short),
-    };
+    let done = open.pop().ok_or(Error::Short)?;
 
     match done.frame {
       WriteFrame::Body => return Ok(Finished::Whole),
@@ -1064,14 +1081,7 @@ impl Writing {
 
         Ok(WriteStep::Wrote)
       }
-      ('b', Value::Truth(value_3)) => {
-        self.unsigned32(match value_3 {
-          Truth::Yes => 1,
-          Truth::No => 0,
-        })?;
-
-        Ok(WriteStep::Wrote)
-      }
+      ('b', Value::Truth(value_3)) => self.check_truth(value_3),
       ('n', Value::Signed16(value_4)) => self.write_aligned(Edge::Two, &value_4.to_le_bytes()),
       ('q', Value::Unsigned16(value_5)) => self.write_aligned(Edge::Two, &value_5.to_le_bytes()),
       ('i', Value::Signed32(value_6)) => self.write_aligned(Edge::Four, &value_6.to_le_bytes()),
@@ -1117,6 +1127,15 @@ impl Writing {
       }
       (head_2, _value) => Err(Error::Mismatched(head_2)),
     }
+  }
+
+  fn check_truth<'v>(&mut self, value_3: &Truth) -> Result<WriteStep<'v>, Error> {
+    self.unsigned32(match value_3 {
+      Truth::Yes => 1,
+      Truth::No => 0,
+    })?;
+
+    Ok(WriteStep::Wrote)
   }
 
   fn write_aligned<'v>(&mut self, edge: Edge, bytes: &[u8]) -> Result<WriteStep<'v>, Error> {
@@ -1450,22 +1469,8 @@ impl Message {
 }
 
 pub fn length(bytes: &[u8]) -> Result<u32, Error> {
-  let order = order(bytes)?;
-  let mut reading = Reading {
-    bytes,
-    at: 4,
-    order,
-  };
-  let body = reading.unsigned32()?;
-  let _serial = reading.unsigned32()?;
-  let fields = reading.unsigned32()?;
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(fields), &(MAX_ARRAY_BYTES)) {
-    Some(::core::cmp::Ordering::Greater) => return Err(Error::ArrayTooLarge),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-  }
-
-  let to = HEAD.checked_add(fields).ok_or(Error::MessageTooLarge)?;
+  let (mut reading, body) = length_reading(bytes)?;
+  let to = length_to(&mut reading)?;
   let aligned = to
     .checked_next_multiple_of(8)
     .ok_or(Error::MessageTooLarge)?;
@@ -1474,6 +1479,29 @@ pub fn length(bytes: &[u8]) -> Result<u32, Error> {
     Some(whole @ 0..=MAX_MESSAGE_BYTES) => Ok(whole),
     Some(_) | None => Err(Error::MessageTooLarge),
   }
+}
+
+fn length_reading(bytes: &[u8]) -> Result<(Reading<'_>, u32), Error> {
+  let order = order(bytes)?;
+  let mut reading = Reading {
+    bytes,
+    at: 4,
+    order,
+  };
+  let body = reading.unsigned32()?;
+  Ok((reading, body))
+}
+
+fn length_to(reading: &mut Reading<'_>) -> Result<u32, Error> {
+  let _serial = reading.unsigned32()?;
+  let fields = reading.unsigned32()?;
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(fields), &(MAX_ARRAY_BYTES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(Error::ArrayTooLarge),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  HEAD.checked_add(fields).ok_or(Error::MessageTooLarge)
 }
 
 fn order(bytes: &[u8]) -> Result<Order, Error> {
@@ -1622,25 +1650,30 @@ fn apply_header_field(message: &mut Message, one: &Value) -> Result<(), Never> {
     }
 
     Field::ReplyTo => {
-      let Ok(counted) = value.counted();
-
-      message.reply_to = match counted {
-        Some(counted_2) => match u32::try_from(counted_2) {
-          Ok(serial) => Some(serial),
-          Err(_too_large) => None,
-        },
-        None => None,
-      };
+      let Ok(()) = apply_reply_to(message, value);
     }
   }
 
   Ok(())
 }
 
+fn apply_reply_to(message: &mut Message, value: &Value) -> Result<(), Never> {
+  let Ok(counted) = value.counted();
+
+  message.reply_to = match counted {
+    Some(counted_2) => match u32::try_from(counted_2) {
+      Ok(serial) => Some(serial),
+      Err(_too_large) => None,
+    },
+    None => None,
+  };
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -1872,6 +1905,11 @@ mod tests {
   fn the_same_message_read_the_other_way_round_is_the_same_message() -> Result<(), Failure> {
     let Ok(message) = notifying();
     let little = message.bytes(11)?;
+    check_little(&little)
+  }
+
+  #[cfg(test)]
+  fn check_little(little: &[u8]) -> Result<(), Failure> {
     let (start, mut rest) = little.split_first_chunk::<4>().ok_or("a head")?;
     let (_little, kept) = start.split_first().ok_or("a byte order")?;
     let mut big = vec![BIG];

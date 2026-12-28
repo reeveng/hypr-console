@@ -1,8 +1,8 @@
 //! Wayland offers, history, and pending pipe transfers belong to one event queue.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
 use console_core_time::ElapsedTime;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_operating_system::wayland::client::{
   EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch,
 };
@@ -25,13 +25,13 @@ use console_core_state_machine::Machine;
 use console_core_time::Duration;
 use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wake};
 use console_operating_system::wayland::{client, protocols, registry};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 use protocols::ext::data_control::v1::client::{
   ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
   ext_data_control_manager_v1::ExtDataControlManagerV1,
   ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
   ext_data_control_source_v1::{self, ExtDataControlSourceV1},
 };
-use console_operating_system_descriptors::{WatchSource, Conditions};
 
 use crate::copying::{self, Copying};
 use crate::history::{Capture, Contents, Format, History, OWN_OFFER, PNG, format};
@@ -169,7 +169,14 @@ fn receive_mime(
 fn progress(result: io::Result<u32>) -> Result<transfer::Request, Never> {
   Ok(match result {
     Ok(count) => transfer::Request::Progress(count),
-    Err(fault) if matches!(fault.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => transfer::Request::Blocked,
+    Err(fault)
+      if matches!(
+        fault.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+      ) =>
+    {
+      transfer::Request::Blocked
+    }
     Err(fault) => {
       console_core_logging::debug!("clipboard transfer stopped: {fault}");
       transfer::Request::Failed
@@ -223,6 +230,15 @@ impl Outgoing {
       Some(transfer::Work::Write(count)) => count,
       Some(transfer::Work::Read) | None => return Ok(Sent::Finished),
     };
+    self.write_offset(contents, pipes, written)
+  }
+
+  fn write_offset(
+    &mut self,
+    contents: &Contents,
+    pipes: &mut dyn PipeService,
+    written: u32,
+  ) -> Result<Sent, Never> {
     let Ok(offset) = index(written);
     let remaining = match contents.bytes.get(offset..) {
       Some(bytes) => bytes,
@@ -649,14 +665,26 @@ fn read_connected(
   let connection = console_operating_system::wayland::connect().run(services)?;
   let (globals, mut queue) = registry::queue::<Clipboard>(&connection)?;
   let hand = queue.handle();
-  let manager: ExtDataControlManagerV1 = globals.bind(&hand, 1..=1, ())?;
-  let seat = registry::seat(&globals, &hand, 1..=1)?;
-  let _device = manager.get_data_device(&seat, &hand, ());
-  let Ok(history) = History::new(Capture::Paused, 0);
+  let history = read_history(&globals, &hand)?;
   let Ok(mut clipboard) = Clipboard::new(history, clock(), services.transfer_pipes());
   queue.roundtrip(&mut clipboard)?;
   let paste = clipboard.paste(&connection, &clock, services)?;
 
+  read_paste(paste)
+}
+
+fn read_history(
+  globals: &console_operating_system::wayland::client::globals::GlobalList,
+  hand: &QueueHandle<Clipboard>,
+) -> Result<History, WatchError> {
+  let manager: ExtDataControlManagerV1 = globals.bind(hand, 1..=1, ())?;
+  let seat = registry::seat(globals, hand, 1..=1)?;
+  let _device = manager.get_data_device(&seat, hand, ());
+  let Ok(history) = History::new(Capture::Paused, 0);
+  Ok(history)
+}
+
+fn read_paste(paste: Reply) -> Result<Option<String>, WatchError> {
   Ok(match paste {
     Reply::Text(text) => Some(text),
     Reply::Finished | Reply::Unavailable | Reply::List { .. } => None,
@@ -691,7 +719,9 @@ pub trait WatchServices: ipc::ClipboardServices + SelectionServices {
 
 impl console_operating_system::wayland::Connections for LocalClipboard {
   fn connect(&mut self) -> Result<Connection, client::ConnectError> {
-    console_operating_system::wayland::LocalWayland::run(console_operating_system::wayland::connect())
+    console_operating_system::wayland::LocalWayland::run(
+      console_operating_system::wayland::connect(),
+    )
   }
 }
 
@@ -855,10 +885,7 @@ impl Service<'_> {
     match turn_2.effect {
       None | Some(session::Work::Transfer | session::Work::Destroy) => return Ok(()),
       Some(session::Work::HandlePeers) => {
-        match ready.wayland {
-          Readiness::Ready => clipboard.ingest()?,
-          Readiness::Waiting => {}
-        }
+        Self::tick_for_handle_peers(clipboard, &ready)?;
 
         let Ok(()) = self.advance_peer(
           ready.peer,
@@ -870,6 +897,18 @@ impl Service<'_> {
         );
         let Ok(()) = self.accept_peer(ready.listener, peers, clipboard.now, services);
       }
+    }
+
+    Ok(())
+  }
+
+  fn tick_for_handle_peers(
+    clipboard: &mut Clipboard,
+    ready: &ReadyFds,
+  ) -> Result<(), WatchError> {
+    match ready.wayland {
+      Readiness::Ready => clipboard.ingest()?,
+      Readiness::Waiting => {}
     }
 
     Ok(())
@@ -997,7 +1036,7 @@ fn readiness(
     fds.push(WatchSource::from((&outgoing.fd, Conditions::WRITABLE)));
   }
 
-  let transfer = (clipboard.incoming.is_some() || !clipboard.outgoing.is_empty())
+  let transfer = (!matches!((&clipboard.incoming, clipboard.outgoing.len()), (None, 0)))
     .then_some(Duration::from_secs(1));
   let deadline = peers
     .iter()
@@ -1044,10 +1083,12 @@ fn ready_fds(fds: &[WatchSource<'_>], peers: u64) -> io::Result<ReadyFds> {
 
       Ok(ReadyFds {
         wayland: Readiness::from(
-          wayland
-            .observed & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED) != Conditions::EMPTY,
+          wayland.observed & (Conditions::READABLE | Conditions::CLOSED | Conditions::FAILED)
+            != Conditions::EMPTY,
         ),
-        listener: Readiness::from(listener.observed & Conditions::READABLE == Conditions::READABLE),
+        listener: Readiness::from(
+          listener.observed & Conditions::READABLE == Conditions::READABLE,
+        ),
         peer,
       })
     }
@@ -1118,13 +1159,7 @@ impl HandleEvent<ExtDataControlDeviceV1, ()> for Clipboard {
         let Ok(()) = clipboard.retire_offer(previous);
       }
       ext_data_control_device_v1::Event::Finished => {
-        let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Finished);
-        clipboard.session = turn.state;
-
-        match turn.effect {
-          Some(session::Work::Destroy) => device.destroy(),
-          None | Some(session::Work::Transfer | session::Work::HandlePeers) => {}
-        }
+        let Ok(()) = Self::event_for_finished(clipboard, device);
       }
       ext_data_control_device_v1::Event::DataOffer { .. } => {}
       _newer_protocol_event => {}
@@ -1136,6 +1171,23 @@ impl HandleEvent<ExtDataControlDeviceV1, ()> for Clipboard {
   event_created_child!(Clipboard, ExtDataControlDeviceV1, [
     ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
   ]);
+}
+
+impl Clipboard {
+  fn event_for_finished(
+    clipboard: &mut Self,
+    device: &ExtDataControlDeviceV1,
+  ) -> core::result::Result<(), Never> {
+    let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Finished);
+    clipboard.session = turn.state;
+
+    match turn.effect {
+      Some(session::Work::Destroy) => device.destroy(),
+      None | Some(session::Work::Transfer | session::Work::HandlePeers) => {}
+    }
+
+    Ok(())
+  }
 }
 
 delegate_dispatch!(Clipboard: [ExtDataControlSourceV1: ()] => QueueEvents);

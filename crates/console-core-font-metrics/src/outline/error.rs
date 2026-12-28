@@ -1,7 +1,6 @@
 //! Error types associated with outlines.
 
 use console_core_font_reading::types::GlyphId;
-use core::fmt;
 
 pub use console_core_font_reading::ReadError;
 use console_core_font_reading::ps;
@@ -9,31 +8,36 @@ use console_core_font_reading::ps;
 pub use super::glyf::HintError;
 pub use super::path::ToPathError;
 
-#[doc = " Errors that may occur when drawing glyphs."]
-#[derive(Clone, Debug)]
-pub enum DrawError {
-  #[doc = " No viable sources were available."]
-  NoSources,
-  #[doc = " The requested glyph was not present in the font."]
-  GlyphNotFound(GlyphId),
-  #[doc = " Exceeded memory limits when loading a glyph."]
-  InsufficientMemory,
-  #[doc = " Exceeded a recursion limit when loading a glyph."]
-  RecursionLimitExceeded(GlyphId),
-  #[doc = " Glyph outline contains too many points."]
-  TooManyPoints(GlyphId),
-  #[doc = " Error occurred during hinting."]
-  HintingFailed(HintError),
-  #[doc = " An anchor point had invalid indices."]
-  InvalidAnchorPoint(GlyphId, u16),
-  #[doc = " Error occurred while loading a PostScript (CFF/CFF2) glyph."]
-  PostScript(ps::error::Error),
-  #[doc = " Conversion from outline to path failed."]
-  ToPath(ToPathError),
-  #[doc = " Error occurred when reading font data."]
-  Read(ReadError),
-  #[doc = " HarfBuzz style drawing with hints is not supported"]
-  HarfBuzzHintingUnsupported,
+console_core_failures::failure! {
+  #[doc = " Errors that may occur when drawing glyphs."]
+  #[derive(Clone, Debug)]
+  pub enum DrawError {
+    #[doc = " No viable sources were available."]
+    NoSources => "No glyph sources are available for the given font",
+    #[doc = " The requested glyph was not present in the font."]
+    GlyphNotFound(gid: GlyphId) => "Glyph {gid} was not found in the given font",
+    #[doc = " Exceeded memory limits when loading a glyph."]
+    InsufficientMemory => "exceeded memory limits",
+    #[doc = " Exceeded a recursion limit when loading a glyph."]
+    RecursionLimitExceeded(gid: GlyphId) =>
+      ("Recursion limit ({}) exceeded when loading composite component {gid}", super::GLYF_COMPOSITE_RECURSION_LIMIT),
+    #[doc = " Glyph outline contains too many points."]
+    TooManyPoints(gid: GlyphId) => "Glyph {gid} contains more than 64k points",
+    #[doc = " Error occurred during hinting."]
+    HintingFailed(e: HintError) => "{e}",
+    #[doc = " An anchor point had invalid indices."]
+    InvalidAnchorPoint(gid: GlyphId, index: u16) =>
+      "Invalid anchor point index ({index}) for composite glyph {gid}",
+    #[doc = " Error occurred while loading a PostScript (CFF/CFF2) glyph."]
+    PostScript(e: ps::error::Error) => "{e}",
+    #[doc = " Conversion from outline to path failed."]
+    ToPath(e: ToPathError) => "{e}",
+    #[doc = " Error occurred when reading font data."]
+    Read(e: ReadError) => "{e}",
+    #[doc = " HarfBuzz style drawing with hints is not supported"]
+    HarfBuzzHintingUnsupported =>
+      "HarfBuzz style paths with hinting is not (yet?) supported",
+  }
 }
 
 impl From<HintError> for DrawError {
@@ -57,34 +61,6 @@ impl From<ReadError> for DrawError {
 impl From<ps::error::Error> for DrawError {
   fn from(value: ps::error::Error) -> Self {
     Self::PostScript(value)
-  }
-}
-
-impl fmt::Display for DrawError {
-  fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-    match self {
-      Self::NoSources => write!(f, "No glyph sources are available for the given font"),
-      Self::GlyphNotFound(gid) => write!(f, "Glyph {gid} was not found in the given font"),
-      Self::InsufficientMemory => write!(f, "exceeded memory limits"),
-      Self::RecursionLimitExceeded(gid) => write!(
-        f,
-        "Recursion limit ({}) exceeded when loading composite component {gid}",
-        super::GLYF_COMPOSITE_RECURSION_LIMIT,
-      ),
-      Self::TooManyPoints(gid) => write!(f, "Glyph {gid} contains more than 64k points"),
-      Self::HintingFailed(e) => write!(f, "{e}"),
-      Self::InvalidAnchorPoint(gid, index) => write!(
-        f,
-        "Invalid anchor point index ({index}) for composite glyph {gid}",
-      ),
-      Self::PostScript(e) => write!(f, "{e}"),
-      Self::ToPath(e) => write!(f, "{e}"),
-      Self::Read(e) => write!(f, "{e}"),
-      Self::HarfBuzzHintingUnsupported => write!(
-        f,
-        "HarfBuzz style paths with hinting is not (yet?) supported"
-      ),
-    }
   }
 }
 

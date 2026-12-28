@@ -1,5 +1,5 @@
-use console_core_time::DurationArithmetic;
 use super::*;
+use console_core_time::DurationArithmetic;
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -10,7 +10,7 @@ use console_compositor::workspace_snapshot::Snapshot;
 use console_core_effect::async_effect::TestClock;
 use console_core_reconnect::{FIRST, LONGEST};
 use console_operating_system::latch;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
 const LIMIT: Duration = Duration::from_secs(2);
 type Failure = Box<dyn std::error::Error>;
@@ -292,11 +292,16 @@ fn interruption_during_acquisition_releases_the_late_socket() -> Result<(), Fail
 #[test]
 fn the_handshake_deadline_also_covers_a_blocked_write() -> Result<(), Failure> {
   let (socket, peer) = pair()?;
-  let filled = (0_u32..1024).find_map(|_| match console_operating_system_descriptors::write_available(&socket, &[0; 4096]) {
-    Ok(_) => None,
-    Err(fault) => Some(fault),
+  let filled = (0_u32..1024).find_map(|_| {
+    match console_operating_system_descriptors::write_available(&socket, &[0; 4096]) {
+      Ok(_) => None,
+      Err(fault) => Some(fault),
+    }
   });
-  assert_eq!(filled.map(|fault| fault.kind()), Some(io::ErrorKind::WouldBlock));
+  assert_eq!(
+    filled.map(|fault| fault.kind()),
+    Some(io::ErrorKind::WouldBlock)
+  );
 
   let wake = latch::LocalWakeups::run(latch::pipe())?;
   let clock = TestClock::default();

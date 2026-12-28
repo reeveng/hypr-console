@@ -56,7 +56,7 @@ use std::num::NonZeroU16;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
-use console_concurrency::Workers;
+use console_concurrency::{WorkerId, Workers};
 pub use console_concurrency::{Effect, HostWorkers};
 use console_core_atomic_writes::Writer;
 use console_core_atomic_writes::filesystem::FileSystem;
@@ -138,18 +138,24 @@ enum Envelope<M: Machine> {
 }
 
 pub struct Actor<M: Machine> {
+  worker: WorkerId,
   mailbox: SyncSender<Envelope<M>>,
 }
 
 impl<M: Machine> Clone for Actor<M> {
   fn clone(&self) -> Self {
     Actor {
+      worker: self.worker,
       mailbox: self.mailbox.clone(),
     }
   }
 }
 
 impl<M: Machine> Actor<M> {
+  pub fn worker_id(&self) -> Result<WorkerId, Never> {
+    Ok(self.worker)
+  }
+
   pub fn send(&self, request: M::Request) -> Result<Vec<M::Effect>, SendError<M::Effect>> {
     let (reply, replied) = sync_channel(1);
 
@@ -351,8 +357,9 @@ where
     Ok(())
   });
 
+  let Ok(id) = worker.id();
   Ok(Booted {
-    actor: Actor { mailbox },
+    actor: Actor { mailbox, worker: id },
     scope: Scope { end, worker },
     effects,
   })
@@ -386,13 +393,7 @@ fn serve<M: Machine, K: Keeper<M>>(
         next
       }
       Arrival::Read(read) => {
-        match catch_unwind(AssertUnwindSafe(|| read(&state))) {
-          Ok(()) => {}
-          Err(_defect) => console_core_logging::warn!(
-            "{}: the reader fell; the actor keeps its state",
-            type_name::<M>()
-          ),
-        }
+        let Ok(()) = read_state::<M>(&state, read);
 
         state
       }
@@ -400,6 +401,18 @@ fn serve<M: Machine, K: Keeper<M>>(
   }
 
   serving.keeper.idle(&state)
+}
+
+fn read_state<M: Machine>(state: &M::State, read: Read<M::State>) -> Result<(), Never> {
+  match catch_unwind(AssertUnwindSafe(|| read(state))) {
+    Ok(()) => {}
+    Err(_defect) => console_core_logging::warn!(
+      "{}: the reader fell; the actor keeps its state",
+      type_name::<M>()
+    ),
+  }
+
+  Ok(())
 }
 
 fn handled<M: Machine, K: Keeper<M>>(
@@ -443,6 +456,12 @@ fn handled<M: Machine, K: Keeper<M>>(
     }
   };
 
+  let Ok(()) = deliver::<M>(reply, answer);
+
+  Ok(next)
+}
+
+fn deliver<M: Machine>(reply: ReplyTo<M::Effect>, answer: Reply<M::Effect>) -> Result<(), Never> {
   match reply {
     ReplyTo::Waiting(waiting) => match waiting.send(answer) {
       Ok(()) => {}
@@ -456,7 +475,7 @@ fn handled<M: Machine, K: Keeper<M>>(
     }
   }
 
-  Ok(next)
+  Ok(())
 }
 
 enum Since {
@@ -475,11 +494,9 @@ struct Arrivals<M: Machine> {
   since: Since,
 }
 
-impl<M: Machine> Iterator for Arrivals<M> {
-  type Item = Arrival<M>;
-
-  fn next(&mut self) -> Option<Arrival<M>> {
-    let waited = match self.since {
+impl<M: Machine> Arrivals<M> {
+  fn receive(&self) -> Result<Envelope<M>, TryRecvError> {
+    match self.since {
       Since::Handled => self.received.try_recv(),
       Since::Retained => {
         #[cfg_attr(
@@ -493,9 +510,15 @@ impl<M: Machine> Iterator for Arrivals<M> {
 
         arrival.map_err(|_ended| TryRecvError::Disconnected)
       }
-    };
+    }
+  }
+}
 
-    match waited {
+impl<M: Machine> Iterator for Arrivals<M> {
+  type Item = Arrival<M>;
+
+  fn next(&mut self) -> Option<Arrival<M>> {
+    match self.receive() {
       Ok(Envelope::Send(request, reply)) => {
         self.since = Since::Handled;
 

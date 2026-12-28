@@ -23,8 +23,8 @@
 //! Anisotropic Diffusion," SIAM J. on Numerical Analysis, vol. 31, no. 2,
 //! pp. 590-605, 1994.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{BlurDeviation, Error, ImageAxis, ImageRefMut};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, toward_zero_u8};
@@ -126,6 +126,16 @@ fn gaussian_channel(
 
   let Ok(()) = filter_axis(ImageAxis::Rows, horizontal, size, buffer);
   let Ok(()) = filter_axis(ImageAxis::Columns, vertical, size, buffer);
+  gaussian_channel_horizontal(data, channel, horizontal, vertical, buffer)
+}
+
+fn gaussian_channel_horizontal(
+  data: &mut [Rgba8],
+  channel: Channel,
+  horizontal: IirPass,
+  vertical: IirPass,
+  buffer: &mut [f64],
+) -> Result<(), Never> {
   let (lambda_x, feedback_x) = match horizontal {
     IirPass::Unchanged => (1.0, 1.0),
     IirPass::Gaussian { lambda, feedback } => (lambda, feedback),
@@ -201,7 +211,11 @@ struct FilterLine<'a> {
 
 impl FilterLine<'_> {
   fn sample(&mut self, offset: u64) -> Result<Option<&mut f64>, Never> {
-    let Ok(location) = index(self.origin.within_limits_add(offset.within_limits_multiply(self.step)));
+    let Ok(location) = index(
+      self
+        .origin
+        .within_limits_add(offset.within_limits_multiply(self.step)),
+    );
 
     Ok(self.buffer.get_mut(location))
   }

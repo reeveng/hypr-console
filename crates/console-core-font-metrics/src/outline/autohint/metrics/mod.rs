@@ -1,7 +1,7 @@
 //! Autohinting specific metrics.
 
-use crate::explicit_answers::{Alternatives, Flag};
 use console_core_computer_concepts::Equality;
+use console_core_font_hinting::{LinearMetrics, SmoothMode};
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
 
@@ -459,84 +459,24 @@ impl Scale {
       value
     } / fixed_value)
       .to_bits();
-    let mut flags = ScaleFlags::default();
-    let is_italic = font_style != Style::Normal;
-    let is_mono = target == Target::Mono;
-    let light_target = matches!(
-      target,
-      console_core_font_hinting::Target::Smooth {
-        mode: console_core_font_hinting::SmoothMode::Light,
+    let Ok(mut flags) = Self::prepare_flags(target);
+
+    match target {
+      Target::Mono
+      | Target::Smooth {
+        mode: SmoothMode::Normal | SmoothMode::VerticalLcd,
+        linear_metrics: LinearMetrics::Hint,
         ..
-      }
-    );
-    let preserve_linear_metrics = matches!(
-      target,
-      console_core_font_hinting::Target::Smooth {
-        linear_metrics: console_core_font_hinting::LinearMetrics::Preserve,
-        ..
-      }
-    );
-    let is_lcd = matches!(
-      target,
-      console_core_font_hinting::Target::Smooth {
-        mode: console_core_font_hinting::SmoothMode::Lcd,
-        ..
-      }
-    );
-    let is_vertical_lcd = matches!(
-      target,
-      console_core_font_hinting::Target::Smooth {
-        mode: console_core_font_hinting::SmoothMode::VerticalLcd,
-        ..
-      }
-    );
-    let is_light = light_target || preserve_linear_metrics;
-
-    match Alternatives::from(is_mono || is_lcd) {
-      Alternatives::Any => {
-        flags |= ScaleFlags::HORIZONTAL_SNAP;
-      }
-      Alternatives::None => {}
+      } => flags |= ScaleFlags::STEM_ADJUST,
+      Target::Smooth { .. } => {}
     }
 
-    match Alternatives::from(is_mono || is_vertical_lcd) {
-      Alternatives::Any => {
-        flags |= ScaleFlags::VERTICAL_SNAP;
-      }
-      Alternatives::None => {}
-    }
+    let Ok(adjust) = flags.contains(ScaleFlags::STEM_ADJUST);
 
-    match Flag::from(is_lcd || is_light) {
-      Flag::Clear => {
-        flags |= ScaleFlags::STEM_ADJUST;
-      }
-      Flag::Set => {}
-    }
-
-    match Flag::from(is_mono) {
-      Flag::Set => {
-        flags |= ScaleFlags::MONO;
-      }
-      Flag::Clear => {}
-    }
-
-    match Equality::from(group == ScriptGroup::Default) {
-      Equality::Equal => match Alternatives::from(is_lcd || is_light || is_italic) {
-        Alternatives::Any => {
-          flags |= ScaleFlags::NO_HORIZONTAL;
-        }
-        Alternatives::None => {}
-      },
-      Equality::Unequal => {
-        flags |= ScaleFlags::NO_ADVANCE;
-      }
-    }
-
-    match Equality::from(group == ScriptGroup::Default) {
-      Equality::Unequal => {
-        flags |= ScaleFlags::NO_ADVANCE;
-      }
-      Equality::Equal => {}
+    match (group, adjust, font_style) {
+      (ScriptGroup::Default, crate::explicit_answers::Membership::Included, Style::Normal) => {}
+      (ScriptGroup::Default, ..) => flags |= ScaleFlags::NO_HORIZONTAL,
+      (ScriptGroup::Cjk | ScriptGroup::Indic, ..) => flags |= ScaleFlags::NO_ADVANCE,
     }
 
     let Ok(scale_2) = scale;
@@ -552,6 +492,30 @@ impl Scale {
       units_per_em,
       flags,
     })
+  }
+
+  fn prepare_flags(target: Target) -> Result<ScaleFlags, Never> {
+    let mut flags = ScaleFlags::default();
+
+    match target {
+      Target::Mono => {
+        flags |= ScaleFlags::MONO | ScaleFlags::HORIZONTAL_SNAP | ScaleFlags::VERTICAL_SNAP;
+      }
+      Target::Smooth {
+        mode: SmoothMode::Lcd,
+        ..
+      } => flags |= ScaleFlags::HORIZONTAL_SNAP,
+      Target::Smooth {
+        mode: SmoothMode::VerticalLcd,
+        ..
+      } => flags |= ScaleFlags::VERTICAL_SNAP,
+      Target::Smooth {
+        mode: SmoothMode::Normal | SmoothMode::Light,
+        ..
+      } => {}
+    }
+
+    Ok(flags)
   }
 }
 
@@ -580,37 +544,18 @@ pub(crate) fn sort_and_quantize_widths(
   .wrapping_sub(1);
 
   for mut ix in 1..=last_ix {
-    match Alternatives::from(
-      i32::wrapping_sub(
-        *match table.font_record(ix) {
-          Ok(element) => element,
-          Err(_out_of_bounds) => return Ok(()),
-        },
-        cur_val,
-      ) > threshold
-        || ix == last_ix,
-    ) {
-      Alternatives::None => continue,
-      Alternatives::Any => {}
+    let value = match table.font_record(ix) {
+      Ok(element) => *element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
+
+    match (value.wrapping_sub(cur_val) <= threshold, ix == last_ix) {
+      (true, false) => continue,
+      (true, true) => ix = ix.wrapping_add(1),
+      (false, _) => {}
     }
 
     let mut sum = 0;
-
-    match crate::explicit_answers::Requirements::from(
-      (i32::wrapping_sub(
-        *match table.font_record(ix) {
-          Ok(element) => element,
-          Err(_out_of_bounds) => return Ok(()),
-        },
-        cur_val,
-      ) <= threshold)
-        && ix == last_ix,
-    ) {
-      crate::explicit_answers::Requirements::Met => {
-        ix = u64::wrapping_add(ix, 1);
-      }
-      crate::explicit_answers::Requirements::Unmet => {}
-    }
 
     let Ok(indices) = console_core_number_conversion::indices(cur_ix..ix);
 
@@ -629,11 +574,9 @@ pub(crate) fn sort_and_quantize_widths(
     *match table.font_record_mut(cur_ix) {
       Ok(element) => element,
       Err(_out_of_bounds) => return Ok(()),
-    } = match match i32::try_from(ix) {
-      Ok(value__) => Some(value__),
-      Err(_outside_integer_range) => None,
-    }
-    .and_then(|count| sum.checked_div(count))
+    } = match i32::try_from(ix)
+      .map_or_else(|_outside_integer_range| None, Some)
+      .and_then(|count| sum.checked_div(count))
     {
       Some(mean) => mean,
       None => return Ok(()),
@@ -776,6 +719,66 @@ mod tests {
   use console_core_font_reading::TableProvider;
 
   #[test]
+  fn target_and_script_select_independent_snap_and_advance_flags() {
+    use crate::instance::PixelsPerEm;
+    use console_core_font_hinting::SymmetricRendering;
+    let mono = ScaleFlags::MONO
+      | ScaleFlags::HORIZONTAL_SNAP
+      | ScaleFlags::VERTICAL_SNAP
+      | ScaleFlags::STEM_ADJUST;
+    let lcd = Target::from(SmoothMode::Lcd);
+    let vertical = Target::from(SmoothMode::VerticalLcd);
+    let preserve = Target::Smooth {
+      mode: SmoothMode::VerticalLcd,
+      symmetric_rendering: SymmetricRendering::Enabled,
+      linear_metrics: LinearMetrics::Preserve,
+    };
+
+    for (target, style, group, expected) in [
+      (Target::Mono, Style::Normal, ScriptGroup::Default, mono),
+      (
+        Target::Mono,
+        Style::Italic,
+        ScriptGroup::Default,
+        mono | ScaleFlags::NO_HORIZONTAL,
+      ),
+      (
+        Target::from(SmoothMode::Light),
+        Style::Normal,
+        ScriptGroup::Default,
+        ScaleFlags::NO_HORIZONTAL,
+      ),
+      (
+        lcd,
+        Style::Normal,
+        ScriptGroup::Default,
+        ScaleFlags::HORIZONTAL_SNAP | ScaleFlags::NO_HORIZONTAL,
+      ),
+      (
+        vertical,
+        Style::Normal,
+        ScriptGroup::Default,
+        ScaleFlags::VERTICAL_SNAP | ScaleFlags::STEM_ADJUST,
+      ),
+      (
+        preserve,
+        Style::Normal,
+        ScriptGroup::Default,
+        ScaleFlags::VERTICAL_SNAP | ScaleFlags::NO_HORIZONTAL,
+      ),
+      (
+        preserve,
+        Style::Italic,
+        ScriptGroup::Cjk,
+        ScaleFlags::VERTICAL_SNAP | ScaleFlags::NO_ADVANCE,
+      ),
+    ] {
+      let Ok(scale) = Scale::new(PixelsPerEm(16.0), 1000, style, target, group);
+      assert_eq!(scale.flags, expected, "{target:?} {style:?} {group:?}");
+    }
+  }
+
+  #[test]
   fn sort_widths() {
     assert_eq!(
       ({
@@ -844,6 +847,18 @@ mod tests {
       }
     };
 
+    let class = precomputed_style_set_class(set)?;
+
+    assert_eq!(class.name, "CJKV ideographs");
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(set.len());
+    assert_eq!(fixed_index, 3);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn precomputed_style_set_class(
+    set: &[UnscaledStyleMetrics],
+  ) -> Result<&StyleClass, console_core_font_reading::ReadError> {
     let Ok(class_ix) = console_core_number_conversion::index({
       let checked_value = set
         .first()
@@ -872,18 +887,19 @@ mod tests {
       .get(2)
       .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
     let Ok(class) = third.style_class();
-
-    assert_eq!(class.name, "CJKV ideographs");
-    let Ok(fixed_index) = console_core_number_conversion::fixed_index(set.len());
-    assert_eq!(fixed_index, 3);
-    Ok(())
+    Ok(class)
   }
 
   #[test]
   fn lazy_style_set() -> Result<(), StyleSetError> {
     let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)
       .map_err(|_unreadable| StyleSetError::InvalidFixture)?;
-    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    lazy_style_set_with_font(&font)
+  }
+
+  #[cfg(test)]
+  fn lazy_style_set_with_font(font: &FontRef<'_>) -> Result<(), StyleSetError> {
+    let Ok(shaper) = Shaper::new(font, ShaperMode::Nominal);
     let maxp = font
       .maxp()
       .map_err(|_missing| StyleSetError::InvalidFixture)?;
@@ -899,7 +915,7 @@ mod tests {
       (15, "Latin", [true; 3]),
     ] {
       let Ok(glyph) = GlyphId::new(id);
-      let Ok(found) = style_set.get(&font, &[], ShaperMode::Nominal, &style_map, glyph);
+      let Ok(found) = style_set.get(font, &[], ShaperMode::Nominal, &style_map, glyph);
       let metrics = found.ok_or(StyleSetError::MissingMetrics)?;
       let Ok(class) = console_core_number_conversion::index(metrics.class_ix);
       assert_eq!(STYLE_CLASSES.get(class).map(|style| style.name), Some(name));

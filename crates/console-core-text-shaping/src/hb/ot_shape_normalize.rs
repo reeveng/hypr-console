@@ -1,7 +1,7 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, DecompositionPreference, Flag, LowerBound, Requirements,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -291,6 +291,14 @@ fn decompose_current_character_checked(
   let current_3 = ctx.buffer.cur(0)?;
   let Ok(is_unicode_space) = (current_3).is_unicode_space();
 
+  finish_is_unicode_space(ctx, u, is_unicode_space)
+}
+
+fn finish_is_unicode_space(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  u: u32,
+  is_unicode_space: crate::explicit_answers::UnicodeSpaceClass,
+) -> Result<(), crate::BufferLimit> {
   match is_unicode_space {
     crate::explicit_answers::UnicodeSpaceClass::UnicodeSpace => {
       let space_type = u.space_fallback();
@@ -305,6 +313,13 @@ fn decompose_current_character_checked(
     crate::explicit_answers::UnicodeSpaceClass::Other => {}
   }
 
+  finish_next_char(ctx, u)
+}
+
+fn finish_next_char(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  u: u32,
+) -> Result<(), crate::BufferLimit> {
   match u {
     0x2011 => {
       let Ok(explicit_value) = ctx.nominal_glyph(0x2010);
@@ -343,47 +358,65 @@ fn handle_variation_selector_cluster_checked(
   let glyph_steps = ctx.buffer.idx..end.within_limits_subtract(1);
 
   for _glyph_step in glyph_steps {
-    match Requirements::from(
-      ctx.buffer.idx < end.wrapping_sub(1)
-        && ({
+    let idx_requirements = match Requirements::from(ctx.buffer.idx < end.wrapping_sub(1)) {
+      Requirements::Met => Requirements::from(
+        ({
           let Ok(explicit_value) = ctx.buffer.state();
           explicit_value
         }) == BufferState::Ready,
-    ) {
+      ),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match idx_requirements {
       Requirements::Met => {}
       Requirements::Unmet => break,
     }
 
-    match Flag::from(
-      ({
-        let current = ctx.buffer.cur(1)?;
-        let Ok(explicit_value) = (current).as_codepoint();
-        explicit_value
-      })
-      .is_variation_selector()
-        == crate::explicit_answers::VariationRole::Selector,
-    ) {
-      Flag::Set => {
-        map_variation_cluster(ctx, end)?;
-      }
-      Flag::Clear => {
-        let Ok(()) = ctx.set_current_glyph();
-        let Ok(()) = ctx.buffer.next_glyph();
-      }
+    handle_glyph_step(ctx, end)?;
+  }
+
+  handle_ctx(ctx, end)
+}
+
+fn handle_glyph_step(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<(), crate::BufferLimit> {
+  match Flag::from(
+    ({
+      let current = ctx.buffer.cur(1)?;
+      let Ok(explicit_value) = (current).as_codepoint();
+      explicit_value
+    })
+    .is_variation_selector()
+      == crate::explicit_answers::VariationRole::Selector,
+  ) {
+    Flag::Set => {
+      map_variation_cluster(ctx, end)?;
+    }
+    Flag::Clear => {
+      let Ok(()) = ctx.set_current_glyph();
+      let Ok(()) = ctx.buffer.next_glyph();
     }
   }
 
-  {
-    match LowerBound::from(ctx.buffer.idx < end) {
-      LowerBound::Below => {
-        let Ok(()) = ctx.set_current_glyph();
-        let Ok(()) = ctx.buffer.next_glyph();
-      }
-      LowerBound::NotBelow => {}
-    };
+  Ok(())
+}
 
-    Ok(())
-  }
+fn handle_ctx(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<(), crate::BufferLimit> {
+  match LowerBound::from(ctx.buffer.idx < end) {
+    LowerBound::Below => {
+      let Ok(()) = ctx.set_current_glyph();
+      let Ok(()) = ctx.buffer.next_glyph();
+    }
+    LowerBound::NotBelow => {}
+  };
+
+  Ok(())
 }
 
 fn decompose_multi_char_cluster(
@@ -437,13 +470,17 @@ fn decompose_multi_char_cluster(
   let idx_steps = ctx.buffer.idx..end;
 
   for _idx_step in idx_steps {
-    match Requirements::from(
-      ctx.buffer.idx < end
-        && ({
+    let requirements = match Requirements::from(ctx.buffer.idx < end) {
+      Requirements::Met => Requirements::from(
+        ({
           let Ok(explicit_value) = ctx.buffer.state();
           explicit_value
         }) == BufferState::Ready,
-    ) {
+      ),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match requirements {
       Requirements::Met => {}
       Requirements::Unmet => break,
     }
@@ -505,6 +542,15 @@ fn hb_ot_shape_normalize_checked<'a, 'x>(
     Equality::Unequal => {}
   }
 
+  finish_prepare_marks(plan, buffer, font_funcs, mode)
+}
+
+fn finish_prepare_marks<'a, 'x>(
+  plan: &'a ShapePlan,
+  buffer: &'x mut hb_buffer_t,
+  font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
+  mode: i32,
+) -> Result<(), crate::BufferLimit> {
   let mut ctx = hb_ot_shape_normalize_context_t {
     plan,
     buffer,
@@ -525,29 +571,62 @@ fn hb_ot_shape_normalize_checked<'a, 'x>(
     },
   };
 
-  let marks = decompose_clusters(&mut ctx, mode)?;
+  let marks = prepare_marks(mode, &mut ctx)?;
+
+  finish_marks(mode, &mut ctx, marks)
+}
+
+fn prepare_marks(
+  mode: i32,
+  ctx: &mut hb_ot_shape_normalize_context_t<'_, '_, '_>,
+) -> Result<Flag, crate::BufferLimit> {
+  let marks = decompose_clusters(ctx, mode)?;
 
   match marks {
-    Flag::Set => order_marks(&mut ctx)?,
+    Flag::Set => order_marks(ctx)?,
     Flag::Clear => {}
   }
 
+  Ok(marks)
+}
+
+fn finish_marks(
+  mode: i32,
+  ctx: &mut hb_ot_shape_normalize_context_t<'_, '_, '_>,
+  marks: Flag,
+) -> Result<(), crate::BufferLimit> {
   update_joiners(ctx.buffer)?;
 
-  match Requirements::from(
-    matches!(marks, Flag::Set)
-      && ({
+  let finish_marks_requirements = match Requirements::from(matches!(marks, Flag::Set)) {
+    Requirements::Met => match Requirements::from(
+      ({
         let Ok(explicit_value) = ctx.buffer.state();
         explicit_value
-      }) == BufferState::Ready
-      && (mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS
-        || mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT),
-  ) {
+      }) == BufferState::Ready,
+    ) {
+      Requirements::Met => Requirements::from(matches!(
+        mode,
+        HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS
+          | HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT
+      )),
+      Requirements::Unmet => Requirements::Unmet,
+    },
+    Requirements::Unmet => Requirements::Unmet,
+  };
+
+  finish_recompose_clusters(ctx, finish_marks_requirements)
+}
+
+fn finish_recompose_clusters(
+  ctx: &mut hb_ot_shape_normalize_context_t<'_, '_, '_>,
+  finish_marks_requirements: Requirements,
+) -> Result<(), crate::BufferLimit> {
+  match finish_marks_requirements {
     Requirements::Unmet => return Ok(()),
     Requirements::Met => {}
   }
 
-  recompose_clusters(&mut ctx)
+  recompose_clusters(ctx)
 }
 
 fn map_space(
@@ -597,23 +676,30 @@ fn output_variation(
 
       ctx.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK;
 
-      let current_6 = ctx.buffer.cur_mut(0)?;
-      let Ok(()) =
-        (current_6).set_variation_selector(crate::explicit_answers::VariationMapping::Custom);
-
-      match crate::explicit_answers::Presence::from(
-        ctx.buffer.not_found_variation_selector.is_some(),
-      ) {
-        crate::explicit_answers::Presence::Present => {
-          let current_7 = ctx.buffer.cur_mut(0)?;
-          let Ok(()) = (current_7).clear_default_ignorable();
-        }
-        crate::explicit_answers::Presence::Absent => {}
-      }
+      output_variation_cur_mut(ctx)?;
 
       let Ok(()) = ctx.set_current_glyph();
       let Ok(()) = ctx.buffer.next_glyph();
     }
+  }
+
+  Ok(())
+}
+
+fn output_variation_cur_mut(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+) -> Result<(), crate::BufferLimit> {
+  let current_6 = ctx.buffer.cur_mut(0)?;
+  let Ok(()) =
+    (current_6).set_variation_selector(crate::explicit_answers::VariationMapping::Custom);
+
+  match crate::explicit_answers::Presence::from(ctx.buffer.not_found_variation_selector.is_some())
+  {
+    crate::explicit_answers::Presence::Present => {
+      let current_7 = ctx.buffer.cur_mut(0)?;
+      let Ok(()) = (current_7).clear_default_ignorable();
+    }
+    crate::explicit_answers::Presence::Absent => {}
   }
 
   Ok(())
@@ -665,9 +751,11 @@ fn decompose_clusters(
   mode: hb_ot_shape_normalization_mode_t,
 ) -> Result<Flag, crate::BufferLimit> {
   let always_short_circuit = mode == HB_OT_SHAPE_NORMALIZATION_MODE_NONE;
-  let might_short_circuit = always_short_circuit
-    || (mode != HB_OT_SHAPE_NORMALIZATION_MODE_DECOMPOSED
-      && mode != HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT);
+  let might_short_circuit = !matches!(
+    mode,
+    HB_OT_SHAPE_NORMALIZATION_MODE_DECOMPOSED
+      | HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT
+  );
   let single = DecompositionPreference::from(might_short_circuit);
   let cluster = DecompositionPreference::from(always_short_circuit);
   let mut marks = Flag::Clear;
@@ -679,28 +767,20 @@ fn decompose_clusters(
   for _step in 0..=count {
     let mut end = scan_marks(ctx.buffer, crate::explicit_answers::MarkClass::Other)?;
 
-    match LowerBound::from(end < count) {
-      LowerBound::Below => {
-        end = end.wrapping_sub(1);
-      }
-      LowerBound::NotBelow => {}
-    }
-
-    match single {
-      DecompositionPreference::Shortest => copy_simple_glyphs(ctx, end)?,
-      DecompositionPreference::Full => {}
-    }
-
-    let idx_steps = ctx.buffer.idx..end;
+    let idx_steps = decompose_clusters_idx_steps(ctx, single, count, &mut end)?;
 
     'over__idx_step_2: for _idx_step in idx_steps {
-      match Requirements::from(
-        ctx.buffer.idx < end
-          && ({
+      let decompose_clusters_requirements = match Requirements::from(ctx.buffer.idx < end) {
+        Requirements::Met => Requirements::from(
+          ({
             let Ok(explicit_value) = ctx.buffer.state();
             explicit_value
           }) == BufferState::Ready,
-      ) {
+        ),
+        Requirements::Unmet => Requirements::Unmet,
+      };
+
+      match decompose_clusters_requirements {
         Requirements::Met => {}
         Requirements::Unmet => break 'over__idx_step_2,
       }
@@ -708,13 +788,17 @@ fn decompose_clusters(
       let Ok(()) = decompose_current_character(ctx, single);
     }
 
-    match Alternatives::from(
-      ctx.buffer.idx == count
-        || ({
+    let idx_alternatives = match Alternatives::from(ctx.buffer.idx == count) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(
+        ({
           let Ok(explicit_value) = ctx.buffer.state();
           explicit_value
         }) != BufferState::Ready,
-    ) {
+      ),
+    };
+
+    match idx_alternatives {
       Alternatives::Any => break,
       Alternatives::None => {}
     }
@@ -725,13 +809,17 @@ fn decompose_clusters(
     end = checked_value;
     let Ok(()) = decompose_multi_char_cluster(ctx, end, cluster);
 
-    match Alternatives::from(
-      ctx.buffer.idx >= count
-        || ({
+    let alternatives = match Alternatives::from(ctx.buffer.idx >= count) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(
+        ({
           let Ok(explicit_value) = ctx.buffer.state();
           explicit_value
         }) != BufferState::Ready,
-    ) {
+      ),
+    };
+
+    match alternatives {
       Alternatives::Any => break,
       Alternatives::None => {}
     }
@@ -740,6 +828,28 @@ fn decompose_clusters(
   let Ok(()) = ctx.buffer.sync();
 
   Ok(marks)
+}
+
+fn decompose_clusters_idx_steps(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  single: DecompositionPreference,
+  count: u64,
+  end: &mut u64,
+) -> Result<std::ops::Range<u64>, crate::BufferLimit> {
+  match LowerBound::from(*end < count) {
+    LowerBound::Below => {
+      *end = end.wrapping_sub(1);
+    }
+    LowerBound::NotBelow => {}
+  }
+
+  match single {
+    DecompositionPreference::Shortest => copy_simple_glyphs(ctx, *end)?,
+    DecompositionPreference::Full => {}
+  }
+
+  let idx_steps = ctx.buffer.idx..*end;
+  Ok(idx_steps)
 }
 
 fn order_marks(ctx: &mut hb_ot_shape_normalize_context_t) -> Result<(), crate::BufferLimit> {
@@ -824,13 +934,17 @@ fn recompose_clusters(
   let idx_steps = ctx.buffer.idx..count;
 
   for _idx_step in idx_steps {
-    match Requirements::from(
-      ctx.buffer.idx < count
-        && ({
+    let recompose_clusters_requirements = match Requirements::from(ctx.buffer.idx < count) {
+      Requirements::Met => Requirements::from(
+        ({
           let Ok(explicit_value) = ctx.buffer.state();
           explicit_value
         }) == BufferState::Ready,
-    ) {
+      ),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match recompose_clusters_requirements {
       Requirements::Met => {}
       Requirements::Unmet => break,
     }
@@ -839,18 +953,29 @@ fn recompose_clusters(
 
     let Ok(is_unicode_mark) = cur.is_unicode_mark();
 
-    match Requirements::from(
-      matches!(is_unicode_mark, crate::explicit_answers::MarkClass::Mark)
-        && (starter == ctx.buffer.out_len.wrapping_sub(1)
-          || ({
-            let previous = ctx.buffer.prev()?;
-            let Ok(explicit_value) = (previous).modified_combining_class();
-            explicit_value
-          }) < ({
-            let Ok(explicit_value) = cur.modified_combining_class();
-            explicit_value
-          })),
-    ) {
+    let combined_requirements = match Requirements::from(matches!(
+      is_unicode_mark,
+      crate::explicit_answers::MarkClass::Mark
+    )) {
+      Requirements::Met => {
+        match Requirements::from(starter == ctx.buffer.out_len.wrapping_sub(1)) {
+          Requirements::Met => Requirements::Met,
+          Requirements::Unmet => Requirements::from(
+            ({
+              let previous = ctx.buffer.prev()?;
+              let Ok(explicit_value) = (previous).modified_combining_class();
+              explicit_value
+            }) < ({
+              let Ok(explicit_value) = cur.modified_combining_class();
+              explicit_value
+            }),
+          ),
+        }
+      }
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    match combined_requirements {
       Requirements::Met => {
         let Ok(buffer_out_info) = ctx.buffer.out_info();
         let Ok(starter_index) = console_core_number_conversion::index(starter);
@@ -876,21 +1001,30 @@ fn recompose_clusters(
 
     let Ok(()) = ctx.buffer.next_glyph();
 
-    match Equality::from(
-      ({
-        let previous_2 = ctx.buffer.prev()?;
-        let Ok(explicit_value) = (previous_2).modified_combining_class();
-        explicit_value
-      }) == 0,
-    ) {
-      Equality::Equal => {
-        starter = ctx.buffer.out_len.wrapping_sub(1);
-      }
-      Equality::Unequal => {}
-    }
+    recompose_clusters_for_idx_step(ctx, &mut starter)?;
   }
 
   let Ok(()) = ctx.buffer.sync();
+
+  Ok(())
+}
+
+fn recompose_clusters_for_idx_step(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  starter: &mut u64,
+) -> Result<(), crate::BufferLimit> {
+  match Equality::from(
+    ({
+      let previous_2 = ctx.buffer.prev()?;
+      let Ok(explicit_value) = (previous_2).modified_combining_class();
+      explicit_value
+    }) == 0,
+  ) {
+    Equality::Equal => {
+      *starter = ctx.buffer.out_len.wrapping_sub(1);
+    }
+    Equality::Unequal => {}
+  }
 
   Ok(())
 }
@@ -941,6 +1075,45 @@ fn map_variation_cluster(
   ctx: &mut hb_ot_shape_normalize_context_t,
   end: u64,
 ) -> Result<(), crate::BufferLimit> {
+  let idx_steps = map_variation_cluster_idx_steps(ctx, end)?;
+
+  'over__idx_step_2: for _idx_step in idx_steps {
+    let map_variation_cluster_requirements = map_variation_cluster_for_idx_step(ctx, end)?;
+
+    match map_variation_cluster_requirements {
+      Requirements::Met => {}
+      Requirements::Unmet => break 'over__idx_step_2,
+    }
+
+    let Ok(()) = ctx.set_current_glyph();
+    let Ok(()) = ctx.buffer.next_glyph();
+  }
+
+  Ok(())
+}
+
+fn map_variation_cluster_for_idx_step(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<Requirements, crate::BufferLimit> {
+  Ok(match Requirements::from(ctx.buffer.idx < end) {
+    Requirements::Met => Requirements::from(
+      ({
+        let current_8 = ctx.buffer.cur(0)?;
+        let Ok(explicit_value) = (current_8).as_codepoint();
+        explicit_value
+      })
+      .is_variation_selector()
+        == crate::explicit_answers::VariationRole::Selector,
+    ),
+    Requirements::Unmet => Requirements::Unmet,
+  })
+}
+
+fn map_variation_cluster_idx_steps(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<std::ops::Range<u64>, crate::BufferLimit> {
   let current_2 = ctx.buffer.cur(0)?;
   let Ok(base) = (current_2).as_codepoint();
   let current_3 = ctx.buffer.cur(1)?;
@@ -956,27 +1129,7 @@ fn map_variation_cluster(
   }
 
   let idx_steps = ctx.buffer.idx..end;
-
-  'over__idx_step_2: for _idx_step in idx_steps {
-    match Requirements::from(
-      ctx.buffer.idx < end
-        && ({
-          let current_8 = ctx.buffer.cur(0)?;
-          let Ok(explicit_value) = (current_8).as_codepoint();
-          explicit_value
-        })
-        .is_variation_selector()
-          == crate::explicit_answers::VariationRole::Selector,
-    ) {
-      Requirements::Met => {}
-      Requirements::Unmet => break 'over__idx_step_2,
-    }
-
-    let Ok(()) = ctx.set_current_glyph();
-    let Ok(()) = ctx.buffer.next_glyph();
-  }
-
-  Ok(())
+  Ok(idx_steps)
 }
 
 fn update_joiners(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferLimit> {
@@ -986,25 +1139,47 @@ fn update_joiners(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferLimit> {
   }
 
   for i in 1..buffer.len.within_limits_subtract(1) {
-    let glyph_i_2 = buffer.info.glyph_record(i)?;
+    update_joiners_for_glyph_record(buffer, i)?;
+  }
 
-    match Equality::from(glyph_i_2.glyph_id == 0x034F) {
-      Equality::Equal => {
-        let glyph = buffer.info.glyph_record(i.wrapping_sub(1))?;
-        let Ok(last) = (*glyph).modified_combining_class();
-        let glyph_2 = buffer.info.glyph_record(i.wrapping_add(1))?;
-        let Ok(next) = (*glyph_2).modified_combining_class();
+  Ok(())
+}
 
-        match Alternatives::from(next == 0 || last <= next) {
-          Alternatives::Any => {
-            let glyph_i_3 = buffer.info.glyph_record_mut(i)?;
-            let Ok(()) = (*glyph_i_3).unhide();
-          }
-          Alternatives::None => {}
-        }
-      }
-      Equality::Unequal => {}
+fn update_joiners_for_glyph_record(
+  buffer: &mut hb_buffer_t,
+  i: u64,
+) -> Result<(), crate::BufferLimit> {
+  let glyph_i_2 = buffer.info.glyph_record(i)?;
+
+  match Equality::from(glyph_i_2.glyph_id == 0x034F) {
+    Equality::Equal => {
+      let glyph = buffer.info.glyph_record(i.wrapping_sub(1))?;
+      let Ok(last) = (*glyph).modified_combining_class();
+      update_glyph_record(buffer, i, last)?;
     }
+    Equality::Unequal => {}
+  }
+
+  Ok(())
+}
+
+fn update_glyph_record(
+  buffer: &mut hb_buffer_t,
+  i: u64,
+  last: u8,
+) -> Result<(), crate::BufferLimit> {
+  let glyph_2 = buffer.info.glyph_record(i.wrapping_add(1))?;
+  let Ok(next) = (*glyph_2).modified_combining_class();
+
+  match (
+    Alternatives::from(next == 0),
+    Alternatives::from(last <= next),
+  ) {
+    (Alternatives::Any, _) | (_, Alternatives::Any) => {
+      let glyph_i_3 = buffer.info.glyph_record_mut(i)?;
+      let Ok(()) = (*glyph_i_3).unhide();
+    }
+    (Alternatives::None, Alternatives::None) => {}
   }
 
   Ok(())

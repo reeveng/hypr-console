@@ -158,7 +158,7 @@ impl Machine for BootRecord {
         let Ok(()) = effects.offer(Effect::Remember(generation));
 
         Ok(State::Remembering(OneShot::Leave))
-      },
+      }
       (State::Clearing(_), Report::Selected(Err(fault))) => Ok(State::Finished(Err(fault))),
       split_rest => handle_continued(split_rest.0, split_rest.1, effects),
     }
@@ -301,20 +301,24 @@ pub fn completed(kept: &[Generation]) -> Result<Decided, Never> {
     Boot::Good => Ok(NOTHING),
     Boot::Pending => {
       let Ok(rollback) = armed(kept, newest_3.tries);
-      let one_shot = match rollback {
-        OneShot::Snapshot(_) => OneShot::Clear,
-        OneShot::Clear | OneShot::Leave => OneShot::Leave,
-      };
-
-      Ok(Decided {
-        generation: Some(Generation {
-          boot: Boot::Good,
-          ..newest_3.clone()
-        }),
-        one_shot,
-      })
+      completed_for_pending(newest_3, rollback)
     }
   }
+}
+
+fn completed_for_pending(newest_3: &Generation, rollback: OneShot) -> Result<Decided, Never> {
+  let one_shot = match rollback {
+    OneShot::Snapshot(_) => OneShot::Clear,
+    OneShot::Clear | OneShot::Leave => OneShot::Leave,
+  };
+
+  Ok(Decided {
+    generation: Some(Generation {
+      boot: Boot::Good,
+      ..newest_3.clone()
+    }),
+    one_shot,
+  })
 }
 
 pub fn failed(kept: &[Generation]) -> Result<Decided, Never> {
@@ -525,12 +529,21 @@ mod tests {
     let cut = checkpoint.parse()?;
     let Ok(event_value) = places.variable_text("CONSOLE_BOOT_RECORDING_EVENT");
     let requested = event_value.ok_or("missing or invalid boot recording event")?;
+    check_requested(&folder, cut, requested)
+  }
+
+  #[cfg(test)]
+  fn check_requested(
+    folder: &std::ffi::OsString,
+    cut: u8,
+    requested: std::string::String,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let event = match requested.as_str() {
       "start" => Event::Started,
       "complete" => Event::Complete,
       _ => return Err(Box::from("unknown boot recording event")),
     };
-    recorded_with(Path::new(&folder), event, Failure::KillAfter(cut))?;
+    recorded_with(Path::new(folder), event, Failure::KillAfter(cut))?;
 
     Err(Box::from("boot recording was not interrupted"))
   }
@@ -598,6 +611,11 @@ mod tests {
           console_core_atomic_writes::read_bytes(&one_shot),
         )?;
 
+        let entry = match interrupted.as_slice() {
+          [entry] => entry,
+          _ => return Err(Box::from("expected a single interrupted generation")),
+        };
+
         match event {
           Event::Started => {
             assert_eq!(
@@ -607,13 +625,9 @@ mod tests {
                 _ => ARMED,
               }
             );
-            let expected_tries = match cut_after {
-              0 => tries,
-              _ => TRIES,
-            };
-            assert!(matches!(interrupted.as_slice(), [entry] if
-              entry.boot == Boot::Pending && entry.tries == expected_tries
-            ));
+            let Ok(expected_tries) = check_started(tries, cut_after);
+            assert_eq!(entry.boot, Boot::Pending);
+            assert_eq!(entry.tries, expected_tries);
           }
           Event::Complete => {
             assert_eq!(
@@ -623,13 +637,8 @@ mod tests {
                 _ => CLEARED,
               }
             );
-            let expected_boot = match cut_after {
-              2 => Boot::Good,
-              _ => Boot::Pending,
-            };
-            assert!(matches!(interrupted.as_slice(), [entry] if
-              entry.boot == expected_boot
-            ));
+            let Ok(expected_boot) = check_complete(cut_after);
+            assert_eq!(entry.boot, expected_boot);
           }
           Event::Failed => return Err(Box::from("unexpected event in boot replay")),
         }
@@ -639,17 +648,24 @@ mod tests {
         let selected = console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::read_bytes(&one_shot),
         )?;
-        assert!(match event {
-          Event::Started =>
-            selected == ARMED
-              && matches!(final_ledger.as_slice(), [entry] if
-                entry.boot == Boot::Pending && entry.tries >= TRIES
-              ),
-          Event::Complete =>
-            selected.is_empty()
-              && matches!(final_ledger.as_slice(), [entry] if entry.boot == Boot::Good),
-          Event::Failed => false,
-        });
+        let finished = match final_ledger.as_slice() {
+          [completed_generation] => completed_generation,
+          _ => return Err(Box::from("expected a single completed generation")),
+        };
+
+        match event {
+          Event::Started => {
+            assert_eq!(selected, ARMED);
+            assert_eq!(finished.boot, Boot::Pending);
+            assert!(finished.tries >= TRIES);
+          }
+          Event::Complete => {
+            assert!(selected.is_empty());
+            assert_eq!(finished.boot, Boot::Good);
+          }
+          Event::Failed => return Err(Box::from("unexpected event in boot replay")),
+        }
+
         console_core_atomic_writes::LocalFiles::run(
           console_core_atomic_writes::filesystem::remove_folder_tree(folder),
         )?;
@@ -657,6 +673,22 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_started(tries: u32, cut_after: i32) -> core::result::Result<u32, Never> {
+    Ok(match cut_after {
+      0 => tries,
+      _ => TRIES,
+    })
+  }
+
+  #[cfg(test)]
+  fn check_complete(cut_after: i32) -> core::result::Result<Boot, Never> {
+    Ok(match cut_after {
+      2 => Boot::Good,
+      _ => Boot::Pending,
+    })
   }
 
   fn tried(kept: &[Generation], times: u32) -> Result<(Vec<Generation>, Vec<OneShot>), Never> {

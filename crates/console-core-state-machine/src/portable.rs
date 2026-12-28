@@ -256,8 +256,8 @@ where
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[derive(Debug, PartialEq, Eq)]
   struct Rejected;

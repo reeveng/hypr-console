@@ -175,15 +175,7 @@ fn parse_arguments(arguments: &[String]) -> Result<Wanted, ValidationError> {
       }
     }
   };
-  let margin_3 = match margin {
-    None => Margin::default(),
-    Some(margin_2) => Margin {
-      top: margin_2,
-      right: margin_2,
-      bottom: margin_2,
-      left: margin_2,
-    },
-  };
+  let Ok(margin_3) = parse_margin(margin);
 
   Ok(Wanted {
     namespace: NAMESPACE.to_string(),
@@ -193,6 +185,20 @@ fn parse_arguments(arguments: &[String]) -> Result<Wanted, ValidationError> {
     keyboard: Keyboard::Declines,
     room: Room::Over,
     under: Under::None,
+  })
+}
+
+fn parse_margin(
+  margin: Option<i32>,
+) -> core::result::Result<console_core_geometry::Insets<i32>, Never> {
+  Ok(match margin {
+    None => Margin::default(),
+    Some(margin_2) => Margin {
+      top: margin_2,
+      right: margin_2,
+      bottom: margin_2,
+      left: margin_2,
+    },
   })
 }
 
@@ -325,12 +331,13 @@ fn ink(at: At) -> Result<Color, Never> {
     width: wide,
     height: tall,
   } = at;
-  let region = PixelRegion::from(
-    across == 0
-      || down == 0
-      || across.within_limits_add(1) == wide
-      || down.within_limits_add(1) == tall,
-  );
+  let region = match PixelRegion::from([&across, &down].contains(&&0)) {
+    PixelRegion::Edge => PixelRegion::Edge,
+    PixelRegion::Interior => match PixelRegion::from(across.within_limits_add(1) == wide) {
+      PixelRegion::Edge => PixelRegion::Edge,
+      PixelRegion::Interior => PixelRegion::from(down.within_limits_add(1) == tall),
+    },
+  };
 
   Ok(match region {
     PixelRegion::Edge => Color::Edge,

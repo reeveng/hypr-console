@@ -152,39 +152,9 @@ pub struct Profile {
 #[cfg(feature = "read")]
 impl Profile {
   pub fn read(path: &Path, yaml: &str) -> Result<Self, GamepadError> {
-    let Ok(bytes) = fixed_index(yaml.len());
+    let raw = Self::read_from_str(path, yaml)?;
 
-    match bytes.cmp(&u64::from(MAX_PROFILE_BYTES)) {
-      std::cmp::Ordering::Greater => {
-        let fault = ReadError::TooLong {
-          limit: MAX_PROFILE_BYTES,
-        };
-        return Err(GamepadError::Read(
-          path.to_path_buf(),
-          std::io::Error::from(fault),
-        ));
-      }
-      std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
-    }
-
-    let raw: Raw = serde_yaml_ng::from_str(yaml)
-      .map_err(|fault| GamepadError::Parse(path.to_path_buf(), fault))?;
-
-    let mut mappings = Vec::new();
-
-    let told = match raw.mapping {
-      Some(ref told) => told.0.as_slice(),
-      None => &[],
-    };
-
-    for raw_2 in told {
-      let Ok(mapping) = read_mapping(raw_2);
-
-      match mapping {
-        Some(mapping_2) => mappings.push(mapping_2),
-        None => {}
-      }
-    }
+    let Ok(mappings) = Self::read_mappings(&raw);
 
     Ok(Profile {
       path: path.to_path_buf(),
@@ -202,6 +172,47 @@ impl Profile {
       },
       mappings,
     })
+  }
+
+  fn read_from_str(path: &Path, yaml: &str) -> Result<Raw, GamepadError> {
+    let Ok(bytes) = fixed_index(yaml.len());
+
+    match bytes.cmp(&u64::from(MAX_PROFILE_BYTES)) {
+      std::cmp::Ordering::Greater => {
+        let fault = ReadError::TooLong {
+          limit: MAX_PROFILE_BYTES,
+        };
+        return Err(GamepadError::Read(
+          path.to_path_buf(),
+          std::io::Error::from(fault),
+        ));
+      }
+      std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
+    }
+
+    let raw: Raw = serde_yaml_ng::from_str(yaml)
+      .map_err(|fault| GamepadError::Parse(path.to_path_buf(), fault))?;
+    Ok(raw)
+  }
+
+  fn read_mappings(raw: &Raw) -> core::result::Result<Vec<Mapping>, Never> {
+    let mut mappings = Vec::new();
+
+    let told = match raw.mapping {
+      Some(ref told) => told.0.as_slice(),
+      None => &[],
+    };
+
+    for raw_2 in told {
+      let Ok(mapping) = read_mapping(raw_2);
+
+      match mapping {
+        Some(mapping_2) => mappings.push(mapping_2),
+        None => {}
+      }
+    }
+
+    Ok(mappings)
   }
 }
 
@@ -434,6 +445,11 @@ fn read_mapping(raw: &RawMapping) -> Result<Option<Mapping>, Never> {
     None => return Ok(None),
   };
 
+  read_gamepad(raw, gamepad)
+}
+
+#[cfg(feature = "read")]
+fn read_gamepad(raw: &RawMapping, gamepad: &RawGamepad) -> Result<Option<Mapping>, Never> {
   let source = match (&gamepad.button, &gamepad.axis, &gamepad.trigger) {
     (Some(button), _, _) => Source::Button(button.0.clone()),
     (_, Some(axis), _) => Source::Axis {
@@ -450,11 +466,32 @@ fn read_mapping(raw: &RawMapping) -> Result<Option<Mapping>, Never> {
 
   let mut targets = Vec::new();
 
-  let told = match raw.target_events.as_ref() {
+  let Ok(told) = read_told(raw);
+
+  read_mapping_for_told(&mut targets, told)?;
+
+  let Ok(label) = read_label(raw);
+
+  Ok(Some(Mapping {
+    label,
+    source,
+    targets,
+  }))
+}
+
+#[cfg(feature = "read")]
+fn read_told(raw: &RawMapping) -> Result<&[RawTargetEvent], Never> {
+  Ok(match raw.target_events.as_ref() {
     Some(told) => told.0.as_slice(),
     None => &[],
-  };
+  })
+}
 
+#[cfg(feature = "read")]
+fn read_mapping_for_told(
+  targets: &mut Vec<Target>,
+  told: &[RawTargetEvent],
+) -> Result<(), Never> {
   for raw_2 in told {
     let target = read_target(raw_2)?;
 
@@ -464,16 +501,15 @@ fn read_mapping(raw: &RawMapping) -> Result<Option<Mapping>, Never> {
     }
   }
 
-  let label = match raw.name.as_ref() {
+  Ok(())
+}
+
+#[cfg(feature = "read")]
+fn read_label(raw: &RawMapping) -> Result<String, Never> {
+  Ok(match raw.name.as_ref() {
     Some(label) => label.0.clone(),
     None => String::new(),
-  };
-
-  Ok(Some(Mapping {
-    label,
-    source,
-    targets,
-  }))
+  })
 }
 
 #[cfg(feature = "read")]

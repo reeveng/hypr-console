@@ -219,9 +219,9 @@ impl ReferenceNeighbors {
     let context = match (self.above, self.left) {
       (Single(a), Single(b)) => {
         match (
-          a == high && b == high,
+          [a, b] == [high, high],
           a == b,
-          (a == references.fixed && b == low) || (b == references.fixed && a == low),
+          [[references.fixed, low], [low, references.fixed]].contains(&[a, b]),
         ) {
           (true, _, _) => 0,
           (false, _, true) => 4,
@@ -278,7 +278,7 @@ impl ReferenceNeighbors {
         2u64.wrapping_mul(u64::from(a == LAST).wrapping_add(u64::from(b == LAST)))
       }
       (Compound(a), Compound(b)) => {
-        1u64.wrapping_add(u64::from(a.contains(&LAST) || b.contains(&LAST)))
+        1u64.wrapping_add(u64::from([a, b].iter().any(|pair| pair.contains(&LAST))))
       }
       (Single(single), Compound(pair)) | (Compound(pair), Single(single)) => 3u64
         .wrapping_mul(u64::from(single == LAST))
@@ -605,7 +605,7 @@ impl<'a> TileDecoder<'a> {
       s.refs
         .iter()
         .flatten()
-        .any(|r| r.x_scale != 16384 || r.y_scale != 16384),
+        .any(|r| (r.x_scale, r.y_scale) != (16384, 16384)),
     ) {
       ReferenceScale::Scaled => vec![0; 21504],
       ReferenceScale::Unscaled => vec![0; 4544],

@@ -17,9 +17,9 @@
 //! The folder command works on the selected directory. Music Library walks
 //! album subfolders as well and converts regular audio files.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -121,13 +121,7 @@ fn main() -> ExitCode {
     _ => {}
   }
 
-  let folder = match native.as_slice() {
-    [path] => {
-      (path.to_str().is_none() && !path.as_encoded_bytes().starts_with(b"--")).then_some(path)
-    }
-    [end, path] => (end == "--" && path.to_str().is_none()).then_some(path),
-    _ => None,
-  };
+  let Ok(folder) = main_folder(&native);
 
   match folder {
     Some(path) => {
@@ -182,18 +176,20 @@ fn main() -> ExitCode {
   ExitCode::SUCCESS
 }
 
-fn format(folder: Option<&Path>) -> Result<Converted, Never> {
-  let where_: Vec<PathBuf> = match folder {
-    Some(chosen) => vec![chosen.to_path_buf()],
-    None => Kind::BOTH
-      .iter()
-      .map(|kind| {
-        let Ok(into) = getting::into(*kind).run(&mut (LocalPlaces, LocalFiles));
+fn main_folder(native: &Vec<OsString>) -> Result<Option<&OsString>, Never> {
+  Ok(match native.as_slice() {
+    [path] => (matches!(
+      (path.to_str(), path.as_encoded_bytes().starts_with(b"--")),
+      (None, false)
+    ))
+    .then_some(path),
+    [end, path] => (matches!((end == "--", path.to_str()), (true, None))).then_some(path),
+    _ => None,
+  })
+}
 
-        into
-      })
-      .collect(),
-  };
+fn format(folder: Option<&Path>) -> Result<Converted, Never> {
+  let Ok(where_) = format_where(folder);
   let mut converted = Converted::default();
 
   for folder_2 in &where_ {
@@ -216,6 +212,21 @@ fn format(folder: Option<&Path>) -> Result<Converted, Never> {
 
   let Ok(()) = notify(converted, &where_);
   Ok(converted)
+}
+
+fn format_where(folder: Option<&Path>) -> Result<Vec<PathBuf>, Never> {
+  let where_: Vec<PathBuf> = match folder {
+    Some(chosen) => vec![chosen.to_path_buf()],
+    None => Kind::BOTH
+      .iter()
+      .map(|kind| {
+        let Ok(into) = getting::into(*kind).run(&mut (LocalPlaces, LocalFiles));
+
+        into
+      })
+      .collect(),
+  };
+  Ok(where_)
 }
 
 fn refresh_music_catalog() -> Result<(), Never> {
@@ -254,6 +265,14 @@ fn music_candidate(path: &Path) -> std::io::Result<Option<Kind>> {
     console_core_atomic_writes::filesystem::link_metadata(path),
   )?;
 
+  music_candidate_with_metadata(path, wanted, &metadata)
+}
+
+fn music_candidate_with_metadata(
+  path: &Path,
+  wanted: Wants,
+  metadata: &std::fs::Metadata,
+) -> std::io::Result<Option<Kind>> {
   match SourceFile::from(metadata.is_file()) {
     SourceFile::Regular => {}
     SourceFile::Other => return Ok(None),
@@ -288,7 +307,11 @@ fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
       };
       let Ok(wanted) = same::wants_at(&path);
 
-      (metadata.is_file() && !matches!(wanted, Wants::None | Wants::Leave)).then_some(path)
+      (matches!(
+        (metadata.is_file(), wanted),
+        (true, Wants::Ask | Wants::Made(_))
+      ))
+      .then_some(path)
     })
     .collect();
   found.sort();
@@ -326,10 +349,16 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
     },
   }
 
-  let parent = match path
-    .parent()
-    .reject(|parent| parent.as_os_str().is_empty())
-  {
+  made_one_with_to(path, conversion, purpose, &to)
+}
+
+fn made_one_with_to(
+  path: &Path,
+  conversion: Kind,
+  purpose: Purpose,
+  to: &PathBuf,
+) -> Result<Made, Never> {
+  let parent = match path.parent().reject(|parent| parent.as_os_str().is_empty()) {
     Some(parent) => parent,
     None => Path::new("."),
   };
@@ -345,7 +374,7 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
     }
   };
   let Ok(folder) = work.path();
-  let result = made_in(folder, path, &to, conversion, purpose);
+  let result = made_in(folder, path, to, conversion, purpose);
   let Ok(()) = LocalFiles::run(work.cleanup());
 
   result
@@ -368,6 +397,15 @@ fn made_in(
     prepared: &part,
     destination: to,
   };
+  made_in_with_files(path, conversion, purpose, &files)
+}
+
+fn made_in_with_files(
+  path: &Path,
+  conversion: Kind,
+  purpose: Purpose,
+  files: &Conversion<'_>,
+) -> Result<Made, Never> {
   let original = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::link_metadata(path),
   ) {
@@ -385,14 +423,23 @@ fn made_in(
       return Ok(Made::None);
     }
   };
+  made_in_with_original(conversion, purpose, files, original)
+}
+
+fn made_in_with_original(
+  conversion: Kind,
+  purpose: Purpose,
+  files: &Conversion<'_>,
+  original: FileRevision,
+) -> Result<Made, Never> {
   let threads = match purpose {
     Purpose::Folder => Threads::Automatic,
     Purpose::MusicLibrary => Threads::One,
   };
-  let Ok(converted) = convert(&files, conversion, threads);
+  let Ok(converted) = convert(files, conversion, threads);
 
   match converted {
-    Ran::Fine => put_in_place(&files, original, purpose),
+    Ran::Fine => put_in_place(files, original, purpose),
     Ran::Badly => Ok(Made::None),
   }
 }
@@ -476,6 +523,14 @@ fn put_in_place(
     }
   };
 
+  put_editable(files, purpose, editable)
+}
+
+fn put_editable(
+  files: &Conversion<'_>,
+  purpose: Purpose,
+  editable: SourceRevision,
+) -> Result<Made, Never> {
   match editable {
     SourceRevision::Unchanged => {}
     SourceRevision::Modified => {
@@ -499,6 +554,10 @@ fn put_in_place(
     }
   }
 
+  put_to(files, purpose, to)
+}
+
+fn put_to(files: &Conversion<'_>, purpose: Purpose, to: &Path) -> Result<Made, Never> {
   match replace_original(files, purpose) {
     Err(fault) => {
       console_core_logging::warn!("replacing {}: {fault}", files.original.display());
@@ -540,7 +599,11 @@ fn cover(files: &Conversion<'_>, threads: Threads) -> Result<Option<String>, Nev
     Ran::Fine => {}
   }
 
-  let held = match LocalFiles::run(console_core_atomic_writes::read_bytes(&jpg)) {
+  cover_with_jpg(&jpg)
+}
+
+fn cover_with_jpg(jpg: &PathBuf) -> Result<Option<String>, Never> {
+  let held = match LocalFiles::run(console_core_atomic_writes::read_bytes(jpg)) {
     Ok(held) => held,
     Err(fault) => {
       eprintln!("reading back the cover ffmpeg wrote: {fault}");
@@ -619,16 +682,7 @@ impl Converted {
 
 fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
   let Converted { made, left } = converted;
-  let folders: Vec<String> = where_
-    .iter()
-    .map(|at| match at.file_name() {
-      Some(name) => match name.to_str() {
-        Some(text) => text.to_string(),
-        None => format!("{name:?}"),
-      },
-      None => THERE.to_string(),
-    })
-    .collect();
+  let Ok(folders) = notify_folders(where_);
   let said = match (made, left) {
     (0, 0) => "Already converted".to_string(),
     (0, left_2) => format!("Couldn't convert {left} files", left = left_2),
@@ -657,18 +711,33 @@ fn notify(converted: Converted, where_: &[PathBuf]) -> Result<(), Never> {
 
   match (left, made) {
     (1.., 0) => {
-      let Ok(()) =
-        console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::saying::report(
           console_notifications_client::Application("Downloads"),
           KIND,
           Content {
             summary: &format!("Couldn't convert {}", folders.join(" and ")),
             body: &said,
           },
-        ));
+        ),
+      );
     }
     (0, _) | (1.., 1..) => {}
   }
 
   Ok(())
+}
+
+fn notify_folders(where_: &[PathBuf]) -> Result<Vec<String>, Never> {
+  let folders: Vec<String> = where_
+    .iter()
+    .map(|at| match at.file_name() {
+      Some(name) => match name.to_str() {
+        Some(text) => text.to_string(),
+        None => format!("{name:?}"),
+      },
+      None => THERE.to_string(),
+    })
+    .collect();
+  Ok(folders)
 }

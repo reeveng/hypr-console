@@ -15,8 +15,8 @@
 //! read the pad is not told about the lid switch. A reader follows the
 //! descriptor’s mode. Polling callers set `nonblocking` before reading.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
@@ -119,6 +119,10 @@ impl Device {
       Ok(granted) => granted,
       Err(_no_input_devices) => return Ok(Vec::new()),
     };
+    Self::enumerate_with_directory(&directory)
+  }
+
+  fn enumerate_with_directory(directory: &InputDirectory) -> Result<Vec<Device>, Never> {
     let mut names = match directory.nodes() {
       Ok(names) => names,
       Err(_cannot_list_devices) => return Ok(Vec::new()),
@@ -244,6 +248,10 @@ fn text(file: &File, field: Description) -> Result<Option<String>, Never> {
     Some(said) => said,
   };
 
+  text_from_utf(said)
+}
+
+fn text_from_utf(said: &[u8]) -> Result<Option<String>, Never> {
   Ok(match std::str::from_utf8(said) {
     Ok(text) => Some(text.to_owned()),
     Err(_description_is_not_utf8) => None,

@@ -276,6 +276,14 @@ impl IsoMp4Reader {
     let Ok(first_segment) = index(state.cur_seg);
     let segments = self.segs.get(first_segment..).ok_or(NO_SEGMENT)?;
 
+    Self::next_sample_for_track_with_segments(state, time_base, segments)
+  }
+
+  fn next_sample_for_track_with_segments(
+    state: &TrackState,
+    time_base: console_core_audio_decoding_interfaces::units::TimeBase,
+    segments: &[Segment],
+  ) -> Result<Option<NextSampleInfo>> {
     for (delta, segment) in segments.iter().enumerate() {
       let candidate_timing = segment.sample_timing(state.track_num, state.next_sample)?;
 
@@ -449,11 +457,7 @@ impl IsoMp4Reader {
     let location = self.seek_location(track_num, ts)?;
     let Ok(segment_position) = index(location.segment);
     let segment = self.segs.get(segment_position).ok_or(NO_SEGMENT)?;
-    let data = segment.sample_data(track_num, location.sample, &Offset::Wanted)?;
-    let found_timing = segment.sample_timing(track_num, location.sample)?;
-    let timing = found_timing.ok_or(NO_SAMPLE)?;
-    let offset = data.offset.ok_or(NO_SAMPLE)?;
-    let position = data.base_pos.checked_add(offset).ok_or(OVERFLOW)?;
+    let (timing, position) = Self::seek_track_by_ts_timing(track_num, &location, segment)?;
     let Ok(track_position) = index(track_num.0);
     let track = self.track_states.get_mut(track_position).ok_or(NO_TRACK)?;
 
@@ -466,6 +470,19 @@ impl IsoMp4Reader {
       required_ts: ts,
       actual_ts: timing.ts,
     })
+  }
+
+  fn seek_track_by_ts_timing(
+    track_num: TrackNumber,
+    location: &SeekLocation,
+    segment: &Segment,
+  ) -> Result<(crate::segments::SampleTiming, u64)> {
+    let data = segment.sample_data(track_num, location.sample, &Offset::Wanted)?;
+    let found_timing = segment.sample_timing(track_num, location.sample)?;
+    let timing = found_timing.ok_or(NO_SAMPLE)?;
+    let offset = data.offset.ok_or(NO_SAMPLE)?;
+    let position = data.base_pos.checked_add(offset).ok_or(OVERFLOW)?;
+    Ok((timing, position))
   }
 
   fn seek_other_tracks(&mut self, selected: TrackNumber, time: Time) -> Result<()> {
@@ -592,30 +609,8 @@ impl FormatReader for IsoMp4Reader {
     }
 
     match to {
-      SeekTo::TimeStamp { ts, track_id } => {
-        let Ok(position) = index(track_id);
-        let track = self
-          .tracks
-          .get(position)
-          .ok_or(Error::SeekError(SeekErrorKind::Unseekable))?;
-        let time_base = track.codec_params.time_base.ok_or(NO_TRACK)?;
-        let time = time_base.calc_time(ts);
-        let selected = TrackNumber(track_id);
-
-        let Ok(value_5) = time;
-
-        self.seek_other_tracks(selected, value_5)?;
-        self.seek_track_by_ts(selected, ts)
-      }
-      SeekTo::Time { time, track_id } => {
-        let selected = TrackNumber(match track_id {
-          Some(number) => number,
-          None => 0,
-        });
-
-        self.seek_other_tracks(selected, time)?;
-        self.seek_track_by_time(selected, time)
-      }
+      SeekTo::TimeStamp { ts, track_id } => self.seek_for_time_stamp(ts, track_id),
+      SeekTo::Time { time, track_id } => self.seek_for_time(time, track_id),
     }
   }
 
@@ -624,5 +619,33 @@ impl FormatReader for IsoMp4Reader {
   ) -> std::result::Result<MediaSourceStream, console_core_never::Never> {
     let Ok(stream) = self.iter.into_inner();
     Ok(stream)
+  }
+}
+
+impl IsoMp4Reader {
+  fn seek_for_time_stamp(&mut self, ts: u64, track_id: u32) -> Result<SeekedTo> {
+    let Ok(position) = index(track_id);
+    let track = self
+      .tracks
+      .get(position)
+      .ok_or(Error::SeekError(SeekErrorKind::Unseekable))?;
+    let time_base = track.codec_params.time_base.ok_or(NO_TRACK)?;
+    let time = time_base.calc_time(ts);
+    let selected = TrackNumber(track_id);
+
+    let Ok(value_5) = time;
+
+    self.seek_other_tracks(selected, value_5)?;
+    self.seek_track_by_ts(selected, ts)
+  }
+
+  fn seek_for_time(&mut self, time: Time, track_id: Option<u32>) -> Result<SeekedTo> {
+    let selected = TrackNumber(match track_id {
+      Some(number) => number,
+      None => 0,
+    });
+
+    self.seek_other_tracks(selected, time)?;
+    self.seek_track_by_time(selected, time)
   }
 }

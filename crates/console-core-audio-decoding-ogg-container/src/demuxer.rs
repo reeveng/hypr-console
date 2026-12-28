@@ -158,11 +158,15 @@ fn landing_step(landing: Landing<'_>) -> Stepped<Landing<'_>, u64> {
         }
       }
     }
-    None => Ok(match landing.demuxer.read_page() {
-      Ok(()) => Step::Again(landing),
-      Err(fault) => Step::Halt(Err(fault)),
-    }),
+    None => landing_step_read_page(landing),
   }
+}
+
+fn landing_step_read_page(landing: Landing<'_>) -> Stepped<Landing<'_>, u64> {
+  Ok(match landing.demuxer.read_page() {
+    Ok(()) => Step::Again(landing),
+    Err(fault) => Step::Halt(Err(fault)),
+  })
 }
 
 fn identification_step(mut state: Identification<'_>) -> Stepped<Identification<'_>, Identified> {
@@ -227,6 +231,10 @@ fn headers_step(mut state: Headers<'_>) -> Stepped<Headers<'_>, Identified> {
 
   state.byte_range_start = state.reader.pos();
 
+  headers_step_try_next_page(state)
+}
+
+fn headers_step_try_next_page(state: Headers<'_>) -> Stepped<Headers<'_>, Identified> {
   Ok(match state.pages.try_next_page(state.reader) {
     Ok(()) => Step::Again(state),
     Err(fault) => Step::Halt(Err(fault)),
@@ -239,6 +247,10 @@ fn within_stream(params: &CodecParameters, ts: u64) -> Result<()> {
     Ordering::Equal | Ordering::Greater => {}
   }
 
+  within_stream_n_frames(params, ts)
+}
+
+fn within_stream_n_frames(params: &CodecParameters, ts: u64) -> Result<()> {
   match params.n_frames {
     Some(dur) => match ts.cmp(&dur.within_limits_add(params.start_ts)) {
       Ordering::Greater => seek_error(SeekErrorKind::OutOfRange),
@@ -323,6 +335,10 @@ impl OggReader {
       search_step,
     )?;
 
+    self.seek_to_page(serial, converged)
+  }
+
+  fn seek_to_page(&mut self, serial: u32, converged: ByteRange) -> Result<()> {
     match converged.start.cmp(&converged.end) {
       Ordering::Equal => {}
       Ordering::Less | Ordering::Greater => {
@@ -335,6 +351,10 @@ impl OggReader {
       }
     }
 
+    self.reset_streams_at_page(serial)
+  }
+
+  fn reset_streams_at_page(&mut self, serial: u32) -> Result<()> {
     for (&stream_serial, stream) in self.streams.iter_mut() {
       let Ok(()) = stream.reset();
 

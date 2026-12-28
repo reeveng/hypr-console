@@ -80,10 +80,12 @@ impl Connections {
         *connection = Connection::Open(BTreeSet::from([path]));
 
         Ok(match Duration::try_from_secs_f64(elapsed) {
-          Ok(gone) => Some(Effect::Input(crate::effect::InputNotice::Reconnected(Reconnected {
-            device: which,
-            gone,
-          }))),
+          Ok(gone) => Some(Effect::Input(crate::effect::InputNotice::Reconnected(
+            Reconnected {
+              device: which,
+              gone,
+            },
+          ))),
           Err(_invalid_interval) => None,
         })
       }
@@ -91,13 +93,14 @@ impl Connections {
   }
 
   fn closed(&mut self, which: From, path: &str, now: Seconds) -> Result<(), Never> {
-    let ::core::result::Result::Ok(remaining) = ::console_core_number_conversion::fixed_index(match self.0.get_mut(&which) {
-      Some(Connection::Open(paths)) => {
-        let _removed = paths.remove(path);
-        paths.len()
-      }
-      Some(Connection::Disconnected(_)) | None => return Ok(()),
-    });
+    let ::core::result::Result::Ok(remaining) =
+      ::console_core_number_conversion::fixed_index(match self.0.get_mut(&which) {
+        Some(Connection::Open(paths)) => {
+          let _removed = paths.remove(path);
+          paths.len()
+        }
+        Some(Connection::Disconnected(_)) | None => return Ok(()),
+      });
 
     let Ok(wants) = which.wants();
 
@@ -172,10 +175,12 @@ mod tests {
     assert_eq!(devices.apply(disconnect(3.0)), Ok(None));
     assert_eq!(
       devices.apply(connect(5.0)),
-      Ok(Some(Effect::Input(crate::effect::InputNotice::Reconnected(Reconnected {
-        device: which,
-        gone: Duration::from_secs(3),
-      }))))
+      Ok(Some(Effect::Input(
+        crate::effect::InputNotice::Reconnected(Reconnected {
+          device: which,
+          gone: Duration::from_secs(3),
+        })
+      )))
     );
     assert_eq!(devices.apply(connect(6.0)), Ok(None));
   }

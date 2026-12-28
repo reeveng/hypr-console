@@ -31,7 +31,7 @@ fn a_damaged_package_is_reported_as_corruption() -> Result<(), Box<dyn std::erro
   let mut bytes = include_bytes!("a-short-book.epub").to_vec();
   let checksum = match bytes
     .windows(PACKAGE.len().within_limits_add(46))
-    .position(|entry| entry.starts_with(HEADER) && entry.ends_with(PACKAGE))
+    .position(|entry| (entry.starts_with(HEADER), entry.ends_with(PACKAGE)) == (true, true))
   {
     Some(header) => bytes.get_mut(header.within_limits_add(16)),
     None => None,

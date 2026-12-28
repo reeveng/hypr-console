@@ -1,27 +1,33 @@
 //! A lowest-layer, input-transparent surface for each active Wayland output.
 
 use console_core_time::Duration;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::BorrowedFd;
 
 use console_core_geometry::{CropMinimum, Rectangle, Size};
 use console_core_never::Never;
-use console_paper_client::NAMESPACE;
 use console_operating_system::wayland::buffer::ShmBuffer;
 use console_operating_system::wayland::client::globals::{GlobalList, GlobalListContents};
 use console_operating_system::wayland::client::protocol::{
   wl_buffer, wl_callback, wl_compositor, wl_output, wl_region, wl_registry, wl_shm, wl_shm_pool,
   wl_surface,
 };
-use console_operating_system::wayland::client::{Connection, EventQueue, Proxy, QueueHandle, delegate_noop};
+use console_operating_system::wayland::client::{
+  Connection, EventQueue, Proxy, QueueHandle, delegate_noop,
+};
 use console_operating_system::wayland::memory::SharedMemory;
-use console_operating_system::wayland::protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use console_operating_system::wayland::protocols::wp::viewporter::client::{
+  wp_viewport, wp_viewporter,
+};
 use console_operating_system::wayland::protocols_wlr::layer_shell::v1::client::{
   zwlr_layer_shell_v1, zwlr_layer_surface_v1,
 };
 use console_operating_system::wayland::{Connections, Effect, waiting};
+use console_paper_client::NAMESPACE;
 
 use crate::picture::Drawing;
 use crate::play::Display;
@@ -107,8 +113,8 @@ impl Wall {
   }
 
   fn connected(connection: Connection) -> io::Result<Self> {
-    let (globals, queue) =
-      console_operating_system::wayland::registry::queue(&connection).map_err(io::Error::other)?;
+    let (globals, queue) = console_operating_system::wayland::registry::queue(&connection)
+      .map_err(io::Error::other)?;
     let hand = queue.handle();
     let mut outputs = Outputs::new(&globals, &hand)?;
     let registry = globals.registry();
@@ -199,10 +205,10 @@ struct OutputGlobal {
 
 impl Outputs {
   fn new(globals: &GlobalList, hand: &QueueHandle<Self>) -> io::Result<Self> {
-    let compositor =
-      console_operating_system::wayland::registry::compositor(globals, hand).map_err(io::Error::other)?;
-    let shm =
-      console_operating_system::wayland::registry::shared_memory(globals, hand).map_err(io::Error::other)?;
+    let compositor = console_operating_system::wayland::registry::compositor(globals, hand)
+      .map_err(io::Error::other)?;
+    let shm = console_operating_system::wayland::registry::shared_memory(globals, hand)
+      .map_err(io::Error::other)?;
     let shell = globals.bind(hand, 1..=4, ()).map_err(io::Error::other)?;
     let viewporter = globals.bind(hand, 1..=1, ()).map_err(io::Error::other)?;
     Ok(Self {

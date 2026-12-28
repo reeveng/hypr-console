@@ -34,9 +34,7 @@ fn stable_wrap() -> Result<(), Box<dyn std::error::Error>> {
   check_cases(&mut font_system, cases, &attrs)
 }
 
-fn load_fixture_font(
-  font_system: &mut FontSystem,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn load_fixture_font(font_system: &mut FontSystem) -> Result<(), Box<dyn std::error::Error>> {
   let font = fixture_bytes("fonts/FiraMono-Medium.ttf")?;
   let Ok(db_mut) = font_system.db_mut();
   let Ok(()) = db_mut.load_font_data(font);
@@ -45,9 +43,9 @@ fn load_fixture_font(
 }
 
 fn fixture_bytes(path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(path),
-  ) {
+  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    path,
+  )) {
     Ok(value) => Ok(value),
     Err(error) => Err(Box::new(error)),
   }

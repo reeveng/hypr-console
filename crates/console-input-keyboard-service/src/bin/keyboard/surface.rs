@@ -56,24 +56,28 @@
 //! keyboard is the only way to type. It is the ordinary answer to a question
 //! asked slightly too late, and the loop goes round again.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_operating_system::wayland::buffer::{PaintScratch, PaintStart, PreparedFrame, ShmBuffer};
+use console_operating_system::wayland::buffer::{
+  PaintScratch, PaintStart, PreparedFrame, ShmBuffer,
+};
 use console_operating_system::wayland::client::{
   EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch,
 };
 use console_operating_system::wayland::protocols::wp::fractional_scale::v1::client::{
   wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
 };
-use console_operating_system::wayland::protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use console_operating_system::wayland::protocols::wp::viewporter::client::{
+  wp_viewport, wp_viewporter,
+};
 use console_operating_system::wayland::scale::Scale;
 use std::os::fd::{AsFd, BorrowedFd};
 
-use console_operating_system_descriptors::{WatchSource, Conditions, Readiness, wait_sources};
+use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
 
 use client::backend::WaylandError;
 use client::globals::GlobalListContents;
@@ -82,7 +86,9 @@ use client::protocol::{
   wl_touch,
 };
 use client::{Connection, DispatchError, EventQueue, QueueHandle, delegate_noop};
-use console_operating_system::wayland::{Connections, Effect, client, protocols_misc, protocols_wlr, registry};
+use console_operating_system::wayland::{
+  Connections, Effect, client, protocols_misc, protocols_wlr, registry,
+};
 use protocols_misc::zwp_virtual_keyboard_v1::client::{
   zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
 };
@@ -309,7 +315,11 @@ impl Screen {
     self.board.scale = self.board.fractional.as_ref().map_or_else(
       || {
         let Ok(steps) = scale.hundred_twentieths();
-        let Ok(integer) = Scale::of(steps.div_ceil(Scale::WHOLE).within_limits_multiply(Scale::WHOLE));
+        let Ok(integer) = Scale::of(
+          steps
+            .div_ceil(Scale::WHOLE)
+            .within_limits_multiply(Scale::WHOLE),
+        );
 
         integer
       },
@@ -768,7 +778,9 @@ fn same_size(size: Size<u32>, prepared: &PreparedFrame) -> Result<Equality, Neve
   Ok(Equality::from(size == prepared_size))
 }
 
-fn deadline(until: Option<console_core_time::Duration>) -> Result<Option<console_core_time::Duration>, Never> {
+fn deadline(
+  until: Option<console_core_time::Duration>,
+) -> Result<Option<console_core_time::Duration>, Never> {
   match until {
     None => Ok(None),
     Some(duration) => {
@@ -791,11 +803,7 @@ fn heard_flags(watch: &[WatchSource<'_>]) -> Result<SocketHeard, Never> {
 
   Ok(SocketHeard::Present(
     answer.observed,
-    watch
-      .iter()
-      .skip(1)
-      .map(|polled| polled.observed)
-      .collect(),
+    watch.iter().skip(1).map(|polled| polled.observed).collect(),
   ))
 }
 
@@ -956,7 +964,9 @@ impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for Board {
         layer.ack_configure(serial);
         up.configured = Some((width, height));
       }
-      console_operating_system::wayland::heard::LayerSurface::Closed => return board.close_layer(),
+      console_operating_system::wayland::heard::LayerSurface::Closed => {
+        return board.close_layer();
+      }
       console_operating_system::wayland::heard::LayerSurface::Other => {}
     }
 
@@ -1130,10 +1140,12 @@ impl HandleEvent<wl_touch::WlTouch, ()> for Board {
       console_operating_system::wayland::heard::Touch::Motion { x, y, .. } => {
         board.pointer_events.push(PointerEvent::Moved { x, y })
       }
-      console_operating_system::wayland::heard::Touch::Up { .. } | console_operating_system::wayland::heard::Touch::Cancel => {
+      console_operating_system::wayland::heard::Touch::Up { .. }
+      | console_operating_system::wayland::heard::Touch::Cancel => {
         board.pointer_events.push(PointerEvent::Up)
       }
-      console_operating_system::wayland::heard::Touch::Frame | console_operating_system::wayland::heard::Touch::Other => {}
+      console_operating_system::wayland::heard::Touch::Frame
+      | console_operating_system::wayland::heard::Touch::Other => {}
     }
 
     Ok(())
@@ -1175,8 +1187,11 @@ impl HandleEvent<wl_pointer::WlPointer, ()> for Board {
 
         return board.button_changed(button);
       }
-      console_operating_system::wayland::heard::Pointer::Leave { .. } => return board.leave_pointer(),
-      console_operating_system::wayland::heard::Pointer::Axis { .. } | console_operating_system::wayland::heard::Pointer::Other => {}
+      console_operating_system::wayland::heard::Pointer::Leave { .. } => {
+        return board.leave_pointer();
+      }
+      console_operating_system::wayland::heard::Pointer::Axis { .. }
+      | console_operating_system::wayland::heard::Pointer::Other => {}
     }
 
     Ok(())

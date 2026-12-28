@@ -99,48 +99,47 @@ impl SingleEffectMachine for ReleaseSwitch {
     state: State,
     report: Report,
   ) -> Result<SingleTransition<State, SwitchEffect>, Never> {
-match (state, report) {
+    match (state, report) {
       (State::Finished(result), _) => {
         let (next, effect) = (State::Finished(result), None);
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (_, Report::Failed(fault)) => {
         let (next, effect) = (State::Finished(Err(fault)), None);
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::Activating, Report::Activated(Ok(()))) => {
         let (next, effect) = (
-        State::Verifying(Verification::Activation),
-        Some(SwitchEffect::Verify),
-      );
+          State::Verifying(Verification::Activation),
+          Some(SwitchEffect::Verify),
+        );
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::Verifying(Verification::Activation), Report::Verified(Ok(()))) => {
         let (next, effect) = (
-        State::Finalizing(None),
-        Some(SwitchEffect::Finalize(Finalize::Activated)),
-      );
+          State::Finalizing(None),
+          Some(SwitchEffect::Finalize(Finalize::Activated)),
+        );
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       split_rest => Self::handle_continued(split_rest.0, split_rest.1),
     }
   }
 }
 
 impl ReleaseSwitch {
-
   fn handle_continued(
     state: State,
     report: Report,
@@ -149,44 +148,44 @@ impl ReleaseSwitch {
       (State::Activating, Report::Activated(Err(fault)))
       | (State::Verifying(Verification::Activation), Report::Verified(Err(fault))) => {
         let (next, effect) = (
-        State::CheckingFailure(fault),
-        Some(SwitchEffect::ReadLiveRevision),
-      );
+          State::CheckingFailure(fault),
+          Some(SwitchEffect::ReadLiveRevision),
+        );
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::CheckingFailure(fault), Report::Observed(LiveRevision::Requested)) => {
         let (next, effect) = (
-        State::RecordingRestore(fault),
-        Some(SwitchEffect::RecordRestore),
-      );
+          State::RecordingRestore(fault),
+          Some(SwitchEffect::RecordRestore),
+        );
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::CheckingFailure(fault), Report::Observed(LiveRevision::Other)) => {
         let (next, effect) = (
-        State::Finalizing(Some(fault)),
-        Some(SwitchEffect::Finalize(Finalize::FailedActivation)),
-      );
+          State::Finalizing(Some(fault)),
+          Some(SwitchEffect::Finalize(Finalize::FailedActivation)),
+        );
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::CheckingFailure(fault), Report::Observed(LiveRevision::FirstRelease)) => {
         let (next, effect) = {
-        let detail = format!("{fault}. Run sudo console-update to resume the first release.");
-        (State::Finished(Err(UpdateError::from(detail))), None)
-      };
+          let detail = format!("{fault}. Run sudo console-update to resume the first release.");
+          (State::Finished(Err(UpdateError::from(detail))), None)
+        };
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       split_rest => Self::handle_continued_2(split_rest.0, split_rest.1),
     }
   }
@@ -197,49 +196,45 @@ impl ReleaseSwitch {
   ) -> Result<SingleTransition<State, SwitchEffect>, Never> {
     match (state, report) {
       (State::RecordingRestore(fault), Report::RestoreRecorded) => {
-        let (next, effect) = {
-        (State::Restoring(Some(fault)), Some(SwitchEffect::Restore))
-      };
+        let (next, effect) = { (State::Restoring(Some(fault)), Some(SwitchEffect::Restore)) };
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::Restoring(original), Report::Restored) => {
         let (next, effect) = (
-        State::Verifying(Verification::Restoration(original)),
-        Some(SwitchEffect::Verify),
-      );
+          State::Verifying(Verification::Restoration(original)),
+          Some(SwitchEffect::Verify),
+        );
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::Verifying(Verification::Restoration(_)), Report::Verified(Err(fault))) => {
-        let (next, effect) = {
-        (State::Finished(Err(fault)), None)
-      };
+        let (next, effect) = { (State::Finished(Err(fault)), None) };
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       (State::Verifying(Verification::Restoration(original)), Report::Verified(Ok(()))) => {
         let (next, effect) = {
-        let finalize = original
-          .as_ref()
-          .map_or(Finalize::Restored, |_| Finalize::FailedActivation);
+          let finalize = original
+            .as_ref()
+            .map_or(Finalize::Restored, |_| Finalize::FailedActivation);
 
-        (
-          State::Finalizing(original),
-          Some(SwitchEffect::Finalize(finalize)),
-        )
-      };
+          (
+            State::Finalizing(original),
+            Some(SwitchEffect::Finalize(finalize)),
+          )
+        };
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       split_rest => Self::handle_continued_3(split_rest.0, split_rest.1),
     }
   }
@@ -251,17 +246,17 @@ impl ReleaseSwitch {
     match (state, report) {
       (State::Finalizing(original), Report::Finalized) => {
         let (next, effect) = {
-        let result = match original {
-          Some(fault) => Err(fault),
-          None => Ok(()),
+          let result = match original {
+            Some(fault) => Err(fault),
+            None => Ok(()),
+          };
+          (State::Finished(result), None)
         };
-        (State::Finished(result), None)
-      };
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
       split_rest => Self::handle_continued_4(split_rest.0, split_rest.1),
     }
   }
@@ -274,14 +269,13 @@ impl ReleaseSwitch {
       (unchanged, _) => {
         let (next, effect) = (unchanged, None);
         Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-      },
+          state: next,
+          effect,
+        })
+      }
     }
   }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -339,15 +333,7 @@ mod tests {
       after: "b".repeat(40),
       direction: Direction::Apply,
     };
-    change.record(&releases)?;
-    let other = slot_path(&releases, &change.slot)?;
-    let report = switch_effect(
-      &releases.join("live"),
-      &releases,
-      &other,
-      &mut change,
-      SwitchEffect::RecordRestore,
-    )?;
+    let report = prepare_report(&releases, &mut change)?;
     assert!(matches!(report, Report::RestoreRecorded));
 
     let raw = console_core_atomic_writes::LocalFiles::run(
@@ -373,6 +359,23 @@ mod tests {
     )?;
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_report(
+    releases: &std::path::PathBuf,
+    change: &mut Switch,
+  ) -> Result<Report, UpdateError> {
+    change.record(releases)?;
+    let other = slot_path(releases, &change.slot)?;
+    let report = switch_effect(
+      &releases.join("live"),
+      releases,
+      &other,
+      change,
+      SwitchEffect::RecordRestore,
+    )?;
+    Ok(report)
   }
 
   #[test]

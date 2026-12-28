@@ -1,11 +1,11 @@
 //! Supervise a recovery child until it claims the abandoned lock or is reaped.
 
-use console_core_time::DurationArithmetic;
 use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 
 const CLAIM_PATIENCE: Duration = Duration::from_secs(5);

@@ -11,11 +11,11 @@
 //! reordered, alias reduced, transformed and run through the polyphase
 //! filterbank, which is [`crate::synthesis`].
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::audio::{AudioBuffer, Signal};
 use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error};
 use console_core_byte_streams::{BitReaderLtr, BufReader, ReadBitsLtr, ReadBytes};
+use console_core_iteration::reject::*;
 use console_core_number_conversion::{fitted, index};
 use core::cmp::Ordering;
 
@@ -61,7 +61,9 @@ impl BitReservoir {
     let Ok(to) = index(self.len);
     let Ok(count) = index(kept);
 
-    self.buf.copy_within(to.within_limits_subtract(count)..to, 0);
+    self
+      .buf
+      .copy_within(to.within_limits_subtract(count)..to, 0);
 
     for (slot, byte) in self.buf.iter_mut().skip(count).zip(data) {
       *slot = *byte;
@@ -281,10 +283,7 @@ fn read_channel(
     spectrum,
   );
 
-  let rzero = match huffman {
-    Ok(rzero) => Ok(rzero),
-    Err(fault) => huffman_overrun(fault),
-  };
+  let Ok(rzero) = read_rzero(huffman);
 
   let rzero_2 = rzero?;
 
@@ -293,6 +292,15 @@ fn read_channel(
   *begin = begin.within_limits_add(part2_3_length);
 
   Ok(())
+}
+
+fn read_rzero(
+  huffman: core::result::Result<u32, Error>,
+) -> core::result::Result<core::result::Result<u32, Error>, console_core_never::Never> {
+  Ok(match huffman {
+    Ok(rzero) => Ok(rzero),
+    Err(fault) => huffman_overrun(fault),
+  })
 }
 
 fn huffman_overrun(fault: Error) -> Result<u32> {
@@ -495,12 +503,7 @@ fn render_granule(
     let Ok(()) = requantize::requantize(scale_bands, channel, spectrum);
   }
 
-  let joined = match header.channel_mode {
-    ChannelMode::Mono => Ok(()),
-    ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. } => {
-      stereo::stereo(header, scale_bands, granule, samples, computed)
-    }
-  };
+  let Ok(joined) = render_joined(header, scale_bands, granule, samples, computed);
 
   joined?;
 
@@ -527,4 +530,19 @@ fn render_granule(
   }
 
   Ok(())
+}
+
+fn render_joined(
+  header: &FrameHeader,
+  scale_bands: &Bands,
+  granule: &mut Granule,
+  samples: &mut [Spectrum; 2],
+  computed: &mut &Computed,
+) -> core::result::Result<core::result::Result<(), Error>, console_core_never::Never> {
+  Ok(match header.channel_mode {
+    ChannelMode::Mono => Ok(()),
+    ChannelMode::DualMono | ChannelMode::Stereo | ChannelMode::JointStereo { .. } => {
+      stereo::stereo(header, scale_bands, granule, samples, computed)
+    }
+  })
 }

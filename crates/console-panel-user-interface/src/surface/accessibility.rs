@@ -3,8 +3,8 @@
 //! its current view. A full lifecycle mailbox requests a full tree because the
 //! adapter may have transitioned while the panel was drawing.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsDivide};
+use console_core_iteration::reject::*;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, RandomState};
@@ -72,10 +72,11 @@ impl ActionHandler for Requests {
         | Action::ScrollUp
     );
 
-    let allowed = match (request.target_tree == TreeId::ROOT && supported).then_some(request) {
-      Some(supported_request) => supported_request,
-      None => return,
-    };
+    let allowed =
+      match ((request.target_tree, supported) == (TreeId::ROOT, true)).then_some(request) {
+        Some(supported_request) => supported_request,
+        None => return,
+      };
 
     match self.0.try_send(allowed) {
       Ok(()) | Err(TrySendError::Full(_)) => {
@@ -303,7 +304,8 @@ impl Snapshot {
     let Ok(count) = console_core_number_conversion::fitted::<_, u64>(self.nodes.len());
     let available = (0..count.within_limits_add(2))
       .map(|offset| NodeId(first.wrapping_add(offset)))
-      .find(|id| *id != ROOT && !self.nodes.contains_key(id));
+      .reject(|id| *id == ROOT)
+      .find(|id| !self.nodes.contains_key(id));
 
     match available {
       Some(id) => {
@@ -327,7 +329,10 @@ impl Snapshot {
     let mut rows = BTreeMap::new();
     let Ok(mut window) = named(Role::Window, name);
 
-    let scroll = state.asking.is_none() && state.sure.is_none() && !state.rows.is_empty();
+    let scroll = matches!(
+      (&state.asking, &state.sure, state.rows.as_slice()),
+      (None, None, [_, ..])
+    );
     let scrolling = scroll.then_some([Action::ScrollDown, Action::ScrollUp]);
 
     for action in scrolling.into_iter().flatten() {
@@ -363,10 +368,7 @@ impl Snapshot {
   fn prompt_node(&mut self, ids: &RandomState, state: &State) -> Result<Option<NodeId>, Never> {
     match (state.asking.as_ref(), state.sure.as_ref()) {
       (Some(prompt), _) => {
-        let role = match prompt.secret {
-          Secret::No => Role::TextInput,
-          Secret::Hidden | Secret::Shown => Role::PasswordInput,
-        };
+        let Ok(role) = Self::prompt_node_role(prompt);
         let Ok(mut node) = named(role, &prompt.question);
 
         match prompt.secret {
@@ -392,6 +394,13 @@ impl Snapshot {
     }
   }
 
+  fn prompt_node_role(prompt: &crate::surface::Prompt) -> Result<Role, Never> {
+    Ok(match prompt.secret {
+      Secret::No => Role::TextInput,
+      Secret::Hidden | Secret::Shown => Role::PasswordInput,
+    })
+  }
+
   fn focus_node(&mut self, id: Option<NodeId>) -> Result<(), Never> {
     match id {
       Some(node) => self.focus = node,
@@ -410,13 +419,7 @@ impl Snapshot {
     children: &mut Vec<NodeId>,
   ) -> Result<(), Never> {
     let Ok((_, owner)) = hit.lands.label_and_owner();
-    let row = match owner {
-      Owner::Row(index) => {
-        let Ok(found) = nth(&state.rows, index);
-        found.map(|selected| (index, selected))
-      }
-      Owner::Card => None,
-    };
+    let Ok(row) = Self::record_row(state, owner);
     let Ok(hit_node) = hit_node(state, hit.lands, row.map(|(_, selected)| selected));
     let mut node = match hit_node {
       Some(accessible) => accessible,
@@ -460,6 +463,30 @@ impl Snapshot {
     };
     let _prior_target = self.targets.insert(id, Target::Region(hit));
 
+    let Ok(()) = Self::record_hit_for_row(hit, rows, children, row, id);
+
+    let Ok(focus) = focused(state, hit.lands);
+
+    self.record_focus(id, focus)
+  }
+
+  fn record_row(state: &State, owner: Owner) -> Result<Option<(u32, &Row)>, Never> {
+    Ok(match owner {
+      Owner::Row(index) => {
+        let Ok(found) = nth(&state.rows, index);
+        found.map(|selected| (index, selected))
+      }
+      Owner::Card => None,
+    })
+  }
+
+  fn record_hit_for_row(
+    hit: HitRegion,
+    rows: &mut BTreeMap<u32, RowNodes>,
+    children: &mut Vec<NodeId>,
+    row: Option<(u32, &Row)>,
+    id: NodeId,
+  ) -> Result<(), Never> {
     match row {
       Some((index, _)) => {
         let entry = rows.entry(index).or_default();
@@ -472,8 +499,10 @@ impl Snapshot {
       None => children.push(id),
     }
 
-    let Ok(focus) = focused(state, hit.lands);
+    Ok(())
+  }
 
+  fn record_focus(&mut self, id: NodeId, focus: KeyboardFocus) -> Result<(), Never> {
     match focus {
       KeyboardFocus::Here => self.focus = id,
       KeyboardFocus::Elsewhere => {}
@@ -502,26 +531,7 @@ impl Snapshot {
 
     for (index, value) in choices.said.iter().enumerate() {
       let Ok(which) = console_core_number_conversion::fitted::<_, u32>(index);
-      let Ok(mut choice) = named(Role::RadioButton, value);
-      choice.set_toggled(
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(which),
-          &::core::convert::identity(choices.chosen),
-        ) {
-          ::core::cmp::Ordering::Equal => Toggled::True,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Toggled::False,
-        },
-      );
-
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(which),
-        &::core::convert::identity(choices.chosen),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          choice.add_action(Action::Click);
-        }
-        ::core::cmp::Ordering::Equal => {}
-      }
+      let Ok(choice) = Self::picker_choices_set_toggled(choices, value, which);
 
       let Ok(inserted) = self.insert(ids, ("choice", tab, &key, which, value), choice);
 
@@ -537,13 +547,45 @@ impl Snapshot {
     Ok(children)
   }
 
+  fn picker_choices_set_toggled(
+    choices: &crate::page::Choices,
+    value: &str,
+    which: u32,
+  ) -> Result<Node, Never> {
+    let Ok(mut choice) = named(Role::RadioButton, value);
+    choice.set_toggled(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(which),
+        &::core::convert::identity(choices.chosen),
+      ) {
+        ::core::cmp::Ordering::Equal => Toggled::True,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Toggled::False,
+      },
+    );
+
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(which),
+      &::core::convert::identity(choices.chosen),
+    ) {
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+        choice.add_action(Action::Click);
+      }
+      ::core::cmp::Ordering::Equal => {}
+    }
+
+    Ok(choice)
+  }
+
   #[must_use]
   pub(super) fn changes(&self, previous: &Self, change: TreeChange) -> Result<TreeUpdate, Never> {
-    let initial = change == TreeChange::InitialTree || previous.nodes.is_empty();
+    let initial = match change {
+      TreeChange::InitialTree => true,
+      TreeChange::ChangedNodes => previous.nodes.is_empty(),
+    };
     let nodes = self
       .nodes
       .iter()
-      .reject(|(id, node)| !initial && previous.nodes.get(id) == Some(*node))
+      .reject(|(id, node)| (initial, previous.nodes.get(id)) == (false, Some(*node)))
       .map(|(id, node)| (*id, node.clone()))
       .collect();
 
@@ -561,41 +603,33 @@ impl Snapshot {
     request: ActionRequest,
     view: &Panelled,
   ) -> Result<Option<Requested>, Never> {
-    let node = match self.nodes.get(&request.target_node) {
-      Some(target) => target,
-      None => return Ok(None),
-    };
+    Ok(self.nodes.get(&request.target_node).and_then(|node| {
+      (request.target_tree == TreeId::ROOT).then_some(())?;
+      let allowed = node.supports_action(request.action).then_some(request)?;
 
-    let allowed = match (request.target_tree == TreeId::ROOT
-      && node.supports_action(request.action))
-    .then_some(request)
-    {
-      Some(supported) => supported,
-      None => return Ok(None),
-    };
-
-    match allowed.target_node {
-      ROOT => {
-        return Ok(Some(Requested {
-          action: allowed.action,
-          target: None,
-          data: allowed.data,
-        }));
+      match allowed.target_node {
+        ROOT => {
+          return Some(Requested {
+            action: allowed.action,
+            target: None,
+            data: allowed.data,
+          });
+        }
+        _ => {}
       }
-      _ => {}
-    }
 
-    let hit = self.targets.get(&allowed.target_node).reject(|target| {
-      let hit = match target {
-        Target::Region(hit) | Target::Choice { picker: hit, .. } => hit,
-      };
-      !view.touching.contains(hit)
-    });
+      let hit = self.targets.get(&allowed.target_node).reject(|target| {
+        let hit = match target {
+          Target::Region(hit) | Target::Choice { picker: hit, .. } => hit,
+        };
+        !view.touching.contains(hit)
+      });
 
-    Ok(hit.map(|target| Requested {
-      action: allowed.action,
-      target: Some(*target),
-      data: allowed.data,
+      hit.map(|target| Requested {
+        action: allowed.action,
+        target: Some(*target),
+        data: allowed.data,
+      })
     }))
   }
 }
@@ -710,15 +744,7 @@ fn hit_node(state: &State, lands: Lands, row: Option<&Row>) -> Result<Option<Nod
         Secret::No => return Ok(None),
       }
     }
-    Lands::More(step) => button(
-      match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(step),
-        &::core::convert::identity(0),
-      ) {
-        ::core::cmp::Ordering::Less => "Previous tabs",
-        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => "Next tabs",
-      },
-    ),
+    Lands::More(step) => hit_node_button(step),
     Lands::Seek { .. } => return Ok(None),
     Lands::Row(_)
     | Lands::Else(_)
@@ -735,6 +761,18 @@ fn hit_node(state: &State, lands: Lands, row: Option<&Row>) -> Result<Option<Nod
   };
 
   Ok(Some(node))
+}
+
+fn hit_node_button(step: i32) -> core::result::Result<Node, Never> {
+  button(
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(step),
+      &::core::convert::identity(0),
+    ) {
+      ::core::cmp::Ordering::Less => "Previous tabs",
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => "Next tabs",
+    },
+  )
 }
 
 fn hit_row_node(state: &State, lands: Lands, row: &Row) -> Result<Option<Node>, Never> {
@@ -848,7 +886,7 @@ fn row_node(row: &Row, selected: &[String]) -> Result<Node, Never> {
     page::Action::None => {}
   }
 
-  match (row.does.is_some() || row.buttons.is_some()).then_some(Action::Click) {
+  match (!matches!((&row.does, &row.buttons), (None, None))).then_some(Action::Click) {
     Some(action) => node.add_action(action),
     None => {}
   }
@@ -864,12 +902,11 @@ fn focused(state: &State, lands: Lands) -> Result<KeyboardFocus, Never> {
     (_, Lands::Search) => false,
     (_, Lands::Row(row)) => {
       let Ok(focus) = super::selectable_row(&state.rows, row);
-      focus.is_some()
-        && state.at == focus
-        && state.beside == Beside::No
-        && state.pressing.is_none()
+      focus.is_some_and(|target| {
+        (state.at, state.beside, state.pressing) == (Some(target), Beside::No, None)
+      })
     }
-    (_, Lands::Else(row)) => state.at == Some(row) && state.beside == Beside::Yes,
+    (_, Lands::Else(row)) => (&state.at, &state.beside) == (&Some(row), &Beside::Yes),
     (_, Lands::ButtonPress { row, which }) => state.pressing == Some((row, which)),
     (_, Lands::Answer(index)) => state.sure.as_ref().is_some_and(|sure| sure.at == index),
     (
@@ -972,13 +1009,7 @@ pub(super) fn perform(
         ..
       })),
     ) => {
-      let step = match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(action),
-        &::core::convert::identity(Action::Increment),
-      ) {
-        ::core::cmp::Ordering::Equal => 1,
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => -1,
-      };
+      let Ok(step) = perform_region(action);
       state.at = Some(row);
       state.beside = Beside::No;
       let Ok(outcome) = super::nudge_level(&state.rows, row, step, &mut state.model.adjustment);
@@ -998,19 +1029,37 @@ pub(super) fn perform(
     }
     (Action::ScrollUp | Action::ScrollDown, None) => {
       let page = room.max(crate::fitting::ROW);
-      let offset = match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(action),
-        &::core::convert::identity(Action::ScrollUp),
-      ) {
-        ::core::cmp::Ordering::Equal => page.within_limits_reverse_sign(),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => page,
-      };
+      let Ok(offset) = perform_offset(action, page);
       let y = state.scroll.within_limits_add(offset);
       let Ok(_dirty) = super::scrolled_to(state, Viewport { room, y });
       ActionOutcome::Stay
     }
     _ => ActionOutcome::Stay,
   })
+}
+
+fn perform_region(action: Action) -> Result<i32, Never> {
+  Ok(
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(action),
+      &::core::convert::identity(Action::Increment),
+    ) {
+      ::core::cmp::Ordering::Equal => 1,
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => -1,
+    },
+  )
+}
+
+fn perform_offset(action: Action, page: i32) -> Result<i32, Never> {
+  Ok(
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(action),
+      &::core::convert::identity(Action::ScrollUp),
+    ) {
+      ::core::cmp::Ordering::Equal => page.within_limits_reverse_sign(),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => page,
+    },
+  )
 }
 
 fn set_level(

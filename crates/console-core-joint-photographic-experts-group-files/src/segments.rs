@@ -99,6 +99,14 @@ pub(crate) fn read<'a>(
     Some(_) | None => return Err(JpegError::NotAJpeg),
   }
 
+  read_tables(bytes, purpose, spread)
+}
+
+fn read_tables<'a>(
+  bytes: &'a [u8],
+  purpose: Purpose,
+  spread: Spread<'a>,
+) -> Result<Reading<'a>, JpegError> {
   let tables = Tables {
     quantization: [None; 4],
     dc: [const { None }; 4],
@@ -144,6 +152,10 @@ pub(crate) fn marker(
     None => return Ok(None),
   };
 
+  marker_find_map(from, restarts, rest)
+}
+
+fn marker_find_map(from: u32, restarts: Restarts, rest: &[u8]) -> Result<Option<Found>, Never> {
   Ok(
     (from..)
       .zip(rest.windows(2))
@@ -194,12 +206,14 @@ fn segment(reading: Reading<'_>) -> Result<Next<'_>, JpegError> {
       at: found_3.at.within_limits_add(2),
       ..reading
     })),
-    _ => {
-      let segment = segment_at(reading.bytes, found_3)?;
-
-      read_segment(reading, segment)
-    }
+    _ => read_segment_at_offset(reading, found_3),
   }
+}
+
+fn read_segment_at_offset(reading: Reading<'_>, found_3: Found) -> Result<Next<'_>, JpegError> {
+  let segment = segment_at(reading.bytes, found_3)?;
+
+  read_segment(reading, segment)
 }
 
 fn read_segment<'a>(reading: Reading<'a>, segment: Segment<'a>) -> Result<Next<'a>, JpegError> {
@@ -230,10 +244,7 @@ fn read_segment<'a>(reading: Reading<'a>, segment: Segment<'a>) -> Result<Next<'
       reading_2.orientation = orientation;
     }
     0xEE => {
-      reading_2.adobe = match segment.payload.first_chunk::<5>() {
-        Some(b"Adobe") => segment.payload.get(11).copied(),
-        Some(_) | None => reading_2.adobe,
-      };
+      let Ok(()) = read_adobe(segment, &mut reading_2);
     }
     _ => {}
   }
@@ -244,17 +255,20 @@ fn read_segment<'a>(reading: Reading<'a>, segment: Segment<'a>) -> Result<Next<'
   }))
 }
 
+fn read_adobe<'a>(segment: Segment<'a>, reading_2: &mut Reading<'_>) -> Result<(), Never> {
+  reading_2.adobe = match segment.payload.first_chunk::<5>() {
+    Some(b"Adobe") => segment.payload.get(11).copied(),
+    Some(_) | None => reading_2.adobe,
+  };
+  Ok(())
+}
+
 fn framed<'a>(
   reading: Reading<'a>,
   segment: Segment<'a>,
   process: Process,
 ) -> Result<Next<'a>, JpegError> {
-  match reading.stage {
-    Stage::Opening => {}
-    Stage::Framed(_) | Stage::Drawing(_) => return Err(JpegError::Corrupt),
-  }
-
-  let frame = frame::frame(process, segment.payload)?;
+  let frame = framed_frame(&reading, segment, process)?;
 
   let count = u8::try_from(frame.components.len()).map_err(|_| JpegError::Corrupt)?;
 
@@ -265,6 +279,28 @@ fn framed<'a>(
     _ => {}
   }
 
+  framed_with_frame(reading, segment, frame, count)
+}
+
+fn framed_frame<'a>(
+  reading: &Reading<'a>,
+  segment: Segment<'a>,
+  process: Process,
+) -> Result<Frame, JpegError> {
+  match reading.stage {
+    Stage::Opening => {}
+    Stage::Framed(_) | Stage::Drawing(_) => return Err(JpegError::Corrupt),
+  }
+
+  frame::frame(process, segment.payload)
+}
+
+fn framed_with_frame<'a>(
+  reading: Reading<'a>,
+  segment: Segment<'a>,
+  frame: Frame,
+  count: u8,
+) -> Result<Next<'a>, JpegError> {
   let (covering, orientation, packing) = match reading.purpose {
     Purpose::Measuring => {
       return Ok(Next::Ended(Reading {
@@ -297,12 +333,7 @@ fn framed<'a>(
 }
 
 fn scanned<'a>(reading: Reading<'a>, segment: Segment<'a>) -> Result<Next<'a>, JpegError> {
-  let mut reading_2 = reading;
-
-  match reading_2.huffman_source {
-    HuffmanSource::File => {}
-    HuffmanSource::AviFrame => avi_tables(&mut reading_2.tables)?,
-  }
+  let mut reading_2 = scanned_reading(reading)?;
 
   let image = match &mut reading_2.stage {
     Stage::Drawing(image) => image,
@@ -326,6 +357,17 @@ fn scanned<'a>(reading: Reading<'a>, segment: Segment<'a>) -> Result<Next<'a>, J
     at: after,
     ..reading_2
   }))
+}
+
+fn scanned_reading<'a>(reading: Reading<'a>) -> Result<Reading<'a>, JpegError> {
+  let mut reading_2 = reading;
+
+  match reading_2.huffman_source {
+    HuffmanSource::File => {}
+    HuffmanSource::AviFrame => avi_tables(&mut reading_2.tables)?,
+  }
+
+  Ok(reading_2)
 }
 
 type OneTable = for<'a> fn(&mut Tables, u8, &'a [u8]) -> Result<&'a [u8], JpegError>;
@@ -396,27 +438,17 @@ fn avi_tables(tables: &mut Tables) -> Result<(), JpegError> {
 }
 
 fn one_huffman<'a>(tables: &mut Tables, kind: u8, rest: &'a [u8]) -> Result<&'a [u8], JpegError> {
-  let (counts, rest_2) = match rest.split_first_chunk::<16>() {
-    Some(split) => split,
-    None => return Err(JpegError::Truncated),
-  };
+  let (counts, rest_2) = rest.split_first_chunk::<16>().ok_or(JpegError::Truncated)?;
 
   let listed: u32 = counts.iter().map(|count| u32::from(*count)).sum();
   let Ok(listed_2) = index(listed);
 
-  let (symbols, rest_3) = match rest_2.split_at_checked(listed_2) {
-    Some(split) => split,
-    None => return Err(JpegError::Truncated),
-  };
+  let (symbols, rest_3) = rest_2
+    .split_at_checked(listed_2)
+    .ok_or(JpegError::Truncated)?;
 
   let table = huffman(counts, symbols)?;
-  let Ok(slot) = index(kind & 0x0F);
-
-  let held = match kind.wrapping_shr(4) {
-    0 => tables.dc.get_mut(slot),
-    1 => tables.ac.get_mut(slot),
-    _ => None,
-  };
+  let Ok(held) = check_slot(tables, kind);
 
   match held {
     Some(held_2) => *held_2 = Some(table),
@@ -424,6 +456,16 @@ fn one_huffman<'a>(tables: &mut Tables, kind: u8, rest: &'a [u8]) -> Result<&'a 
   }
 
   Ok(rest_3)
+}
+
+fn check_slot(tables: &mut Tables, kind: u8) -> Result<Option<&mut Option<Huffman>>, Never> {
+  let Ok(slot) = index(kind & 0x0F);
+
+  Ok(match kind.wrapping_shr(4) {
+    0 => tables.dc.get_mut(slot),
+    1 => tables.ac.get_mut(slot),
+    _ => None,
+  })
 }
 
 fn one_quantization<'a>(

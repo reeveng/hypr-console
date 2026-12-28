@@ -125,6 +125,10 @@ impl Imdct {
 
     self.fft.fft(&self.fft_in, &mut self.fft_out)?;
 
+    self.imdct_split_at_mut(out)
+  }
+
+  fn imdct_split_at_mut(&mut self, out: &mut [f32]) -> Result<(), TransformError> {
     let (vec0, rest) = out.split_at_mut(self.fft_in.len());
     let (vec1, rest_2) = rest.split_at_mut(self.fft_in.len());
     let (vec2, vec3) = rest_2.split_at_mut(self.fft_in.len());

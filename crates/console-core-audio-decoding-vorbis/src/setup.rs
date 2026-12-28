@@ -127,10 +127,15 @@ pub(crate) fn read_ident_header<B: ReadBytes>(reader: &mut B) -> Result<IdentHea
     _ => {}
   }
 
-  let _bitrate_max = reader.read_u32()?;
-  let _bitrate_nom = reader.read_u32()?;
-  let _bitrate_min = reader.read_u32()?;
-  let block_sizes = reader.read_u8()?;
+  read_sample_rate(reader, n_channels, sample_rate)
+}
+
+fn read_sample_rate<B: ReadBytes>(
+  reader: &mut B,
+  n_channels: u8,
+  sample_rate: u32,
+) -> Result<IdentHeader, Error> {
+  let block_sizes = read_block_sizes(reader)?;
   let blocks = Blocks {
     short: block_sizes & 0x0f,
     long: block_sizes.wrapping_shr(4),
@@ -146,6 +151,23 @@ pub(crate) fn read_ident_header<B: ReadBytes>(reader: &mut B) -> Result<IdentHea
     _outside => return decode_error("vorbis: blocksize_1 out-of-bounds"),
   }
 
+  read_blocks(reader, n_channels, sample_rate, blocks)
+}
+
+fn read_block_sizes<B: ReadBytes>(reader: &mut B) -> Result<u8, Error> {
+  let _bitrate_max = reader.read_u32()?;
+  let _bitrate_nom = reader.read_u32()?;
+  let _bitrate_min = reader.read_u32()?;
+  let block_sizes = reader.read_u8()?;
+  Ok(block_sizes)
+}
+
+fn read_blocks<B: ReadBytes>(
+  reader: &mut B,
+  n_channels: u8,
+  sample_rate: u32,
+  blocks: Blocks,
+) -> Result<IdentHeader, Error> {
   match blocks.short.cmp(&blocks.long) {
     Ordering::Greater => return decode_error("vorbis: blocksize_0 exceeds blocksize_1"),
     Ordering::Less | Ordering::Equal => {}
@@ -227,6 +249,14 @@ fn read_residues(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Vec<Residu
 
 fn read_mappings(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Vec<Mapping>, Error> {
   let count_raw = bs.read_bits_leq32(6)?;
+  read_count_raw(bs, limits, count_raw)
+}
+
+fn read_count_raw(
+  bs: &mut BitReaderRtl<'_>,
+  limits: Limits,
+  count_raw: u32,
+) -> Result<Vec<Mapping>, Error> {
   let count = count_raw.within_limits_add(1);
   let mut mappings = Vec::new();
 
@@ -285,10 +315,7 @@ fn read_multiplex(
   let mut multiplex = Vec::new();
 
   for _ in 0..limits.channels {
-    let mux = match submaps {
-      0 | 1 => 0,
-      _several => bs.bits_u8(4)?,
-    };
+    let mux = read_mux(bs, submaps)?;
 
     match mux.cmp(&submaps) {
       Ordering::Equal | Ordering::Greater => {
@@ -301,12 +328,15 @@ fn read_multiplex(
   Ok(multiplex)
 }
 
+fn read_mux(bs: &mut BitReaderRtl<'_>, submaps: u8) -> Result<u8, Error> {
+  Ok(match submaps {
+    0 | 1 => 0,
+    _several => bs.bits_u8(4)?,
+  })
+}
+
 fn read_mapping(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Mapping, Error> {
-  let submap_count = bs.read_flag()?;
-  let listed = match submap_count {
-    Bit::One => bs.bits_u8(4)?,
-    Bit::Zero => 0,
-  };
+  let listed = read_listed(bs)?;
   let num_submaps = listed.within_limits_add(1);
   let couplings = read_couplings(bs, limits.channels)?;
   let reserved = bs.read_bits_leq32(2)?;
@@ -349,6 +379,14 @@ fn read_mapping(bs: &mut BitReaderRtl<'_>, limits: Limits) -> Result<Mapping, Er
   })
 }
 
+fn read_listed(bs: &mut BitReaderRtl<'_>) -> Result<u8, Error> {
+  let submap_count = bs.read_flag()?;
+  Ok(match submap_count {
+    Bit::One => bs.bits_u8(4)?,
+    Bit::Zero => 0,
+  })
+}
+
 fn read_modes(bs: &mut BitReaderRtl<'_>, mappings: u8) -> Result<Vec<Mode>, Error> {
   let count_raw = bs.read_bits_leq32(6)?;
   let count = count_raw.within_limits_add(1);
@@ -356,10 +394,7 @@ fn read_modes(bs: &mut BitReaderRtl<'_>, mappings: u8) -> Result<Vec<Mode>, Erro
 
   for _ in 0..count {
     let long_block_flag = bs.read_flag()?;
-    let block = match long_block_flag {
-      Bit::One => Block::Long,
-      Bit::Zero => Block::Short,
-    };
+    let Ok(block) = read_block(long_block_flag);
     let window_type = bs.bits_u16(16)?;
     let transform_type = bs.bits_u16(16)?;
     let mapping = bs.bits_u8(8)?;
@@ -383,6 +418,13 @@ fn read_modes(bs: &mut BitReaderRtl<'_>, mappings: u8) -> Result<Vec<Mode>, Erro
   }
 
   Ok(modes)
+}
+
+fn read_block(long_block_flag: Bit) -> Result<Block, console_core_never::Never> {
+  Ok(match long_block_flag {
+    Bit::One => Block::Long,
+    Bit::Zero => Block::Short,
+  })
 }
 
 pub(crate) fn read_setup(
@@ -409,11 +451,7 @@ pub(crate) fn read_setup(
   let Ok(mut bs) = BitReaderRtl::new(available);
   let codebooks = read_codebooks(&mut bs)?;
 
-  read_time_domain_transforms(&mut bs)?;
-
-  let Ok(books) = fitted::<_, u16>(codebooks.len());
-  let floors = read_floors(&mut bs, ident.blocks, books)?;
-  let residues = read_residues(&mut bs, books)?;
+  let (floors, residues) = read_setup_for_floors(ident, &mut bs, &codebooks)?;
   let Ok(floor_count) = fitted::<_, u8>(floors.len());
   let Ok(residue_count) = fitted::<_, u8>(residues.len());
   let limits = Limits {
@@ -431,10 +469,7 @@ pub(crate) fn read_setup(
     Bit::Zero => return decode_error("vorbis: setup header framing flag unset"),
   }
 
-  match bs.bits_left() {
-    0 => {}
-    _ => debug!("vorbis: leftover bits in setup head extra data"),
-  }
+  let Ok(()) = read_bits_left(&bs);
 
   Ok(Setup {
     codebooks,
@@ -443,4 +478,26 @@ pub(crate) fn read_setup(
     mappings,
     modes,
   })
+}
+
+fn read_setup_for_floors(
+  ident: &IdentHeader,
+  bs: &mut BitReaderRtl<'_>,
+  codebooks: &[VorbisCodebook],
+) -> Result<(Vec<Floor>, Vec<Residue>), Error> {
+  read_time_domain_transforms(bs)?;
+
+  let Ok(books) = fitted::<_, u16>(codebooks.len());
+  let floors = read_floors(bs, ident.blocks, books)?;
+  let residues = read_residues(bs, books)?;
+  Ok((floors, residues))
+}
+
+fn read_bits_left(bs: &BitReaderRtl<'_>) -> Result<(), console_core_never::Never> {
+  match bs.bits_left() {
+    0 => {}
+    _ => debug!("vorbis: leftover bits in setup head extra data"),
+  }
+
+  Ok(())
 }

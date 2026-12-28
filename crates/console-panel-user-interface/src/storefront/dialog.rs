@@ -277,14 +277,7 @@ impl<A: Copy + PartialEq> Components<A> {
           },
         };
 
-        match primary {
-          Some(link) => {
-            let Ok(()) = self.button(button, *link, Button::Primary);
-          }
-          None => {
-            let Ok(()) = self.text(button, status, 15, Face::Medium, self.colors.pink, Lines(1));
-          }
-        }
+        let Ok(()) = self.detail_actions_for_primary_or_status(primary, status, button);
 
         match secondary {
           Some(link) => {
@@ -314,5 +307,23 @@ impl<A: Copy + PartialEq> Components<A> {
         self.text(room, message, 14, Face::Body, self.colors.soft, Lines(2))
       }
     }
+  }
+
+  fn detail_actions_for_primary_or_status(
+    &mut self,
+    primary: &Option<Link<'_, A>>,
+    status: &&str,
+    button: console_core_geometry::Rectangle<i32>,
+  ) -> Result<(), Never> {
+    match primary {
+      Some(link) => {
+        let Ok(()) = self.button(button, *link, Button::Primary);
+      }
+      None => {
+        let Ok(()) = self.text(button, status, 15, Face::Medium, self.colors.pink, Lines(1));
+      }
+    }
+
+    Ok(())
   }
 }

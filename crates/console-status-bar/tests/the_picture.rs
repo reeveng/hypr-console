@@ -12,12 +12,12 @@
 //! land where the numbers said. `CONSOLE_BAR_PICTURE` names a file to write the
 //! frame into when someone wants to look at one.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_atomic_writes::LocalFiles;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -29,6 +29,7 @@ use console_core_number_conversion::{fitted, index};
 use console_core_shapes::Shape;
 use console_draw_painting::{Frame, Run, measure_text, onto};
 use console_operating_system_resource_usage::{Percent, Usage};
+use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::arrangement::{Movement, Section, Widget};
 use console_status_bar::lock_screen::{LockScreenBar, Menu};
 use console_status_bar::measuring;
@@ -37,7 +38,6 @@ use console_status_bar::preferences::{
   BatteryDisplay, Item, Placement, Preferences, Resource, Thickness,
 };
 use console_status_bar::reading::{Reading, StatusItem, Tone};
-use console_panel_user_interface::settings::SettingsTab;
 use console_status_bar::showing::{
   self, Bar, BarAction, Face, Filling, Fitting, Lit, Measured, Slot, Span, Wearing,
 };
@@ -161,8 +161,16 @@ fn bottom_bar_keeps_the_horizontal_layout_with_progress_on_the_inner_edge()
     let Ok(width) = fitted::<_, i32>(below.panel.size.width);
     let Ok(height) = fitted::<_, i32>(below.panel.size.height);
     let center = Point {
-      x: below.panel.at.x.within_limits_add(width.within_limits_divide(2)),
-      y: below.panel.at.y.within_limits_add(height.within_limits_divide(2)),
+      x: below
+        .panel
+        .at
+        .x
+        .within_limits_add(width.within_limits_divide(2)),
+      y: below
+        .panel
+        .at
+        .y
+        .within_limits_add(height.within_limits_divide(2)),
     };
     assert_eq!(bottom.on(center), Ok(Some(below.action)));
   }
@@ -174,8 +182,7 @@ fn bottom_bar_keeps_the_horizontal_layout_with_progress_on_the_inner_edge()
       .any(|shape| matches!(shape, Shape::Text(text) if text.said == state.clock))
   );
   assert!(matches!(bottom.shapes.last(), Some(Shape::Panel(panel))
-    if panel.at == (Point { x: 0, y: 0 }) && panel.size.height == fitting.thin
-    && panel.fill == wearing.fill));
+    if (panel.at, panel.size.height, panel.fill) == (Point { x: 0, y: 0 }, fitting.thin, wearing.fill)));
 
   Ok(())
 }
@@ -194,14 +201,7 @@ fn configured_scene_places_readings_and_battery_percentage_on_a_compact_sidebar(
   });
   held.resources = resources;
 
-  for (item, reading) in &mut held.readings {
-    match item {
-      StatusItem::Battery => reading.beside = Some("100%".to_owned()),
-      StatusItem::Sound | StatusItem::Bluetooth | StatusItem::Network => {}
-    }
-  }
-
-  let Ok(preferences) = compact_sidebar_preferences();
+  let Ok(preferences) = prepare_preferences(&mut held);
   let Ok(fitting) = Fitting::for_thickness(preferences.thickness);
   let Ok(width) = fitting.sidebar_width();
   let Ok(standard) = Fitting::of_em();
@@ -257,6 +257,18 @@ fn configured_scene_places_readings_and_battery_percentage_on_a_compact_sidebar(
   assert!(battery.panel.at.y > launcher.panel.at.y);
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_preferences(held: &mut BarState) -> Result<Preferences, Never> {
+  for (item, reading) in &mut held.readings {
+    match item {
+      StatusItem::Battery => reading.beside = Some("100%".to_owned()),
+      StatusItem::Sound | StatusItem::Bluetooth | StatusItem::Network => {}
+    }
+  }
+
+  compact_sidebar_preferences()
 }
 
 fn compact_sidebar_preferences() -> Result<Preferences, Never> {
@@ -339,10 +351,7 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
       }
     };
 
-    let inner_edge = match Equality::from(placement == Placement::Left) {
-      Equality::Equal => room.width.within_limits_subtract(fitting.thin),
-      Equality::Unequal => 0,
-    };
+    let Ok(inner_edge) = check_placement(fitting, room, placement);
     let Ok(progress_x) = fitted::<_, u32>(progress.at.x);
     assert_eq!(progress_x, inner_edge);
     assert_eq!(
@@ -355,6 +364,18 @@ fn sidebar_items_fit_and_use_their_drawn_hit_regions_on_both_edges() -> Result<(
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_placement(
+  fitting: Fitting,
+  room: Size<u32>,
+  placement: Placement,
+) -> Result<u32, Never> {
+  Ok(match Equality::from(placement == Placement::Left) {
+    Equality::Equal => room.width.within_limits_subtract(fitting.thin),
+    Equality::Unequal => 0,
+  })
 }
 
 fn sample_palette() -> Result<Wearing, PaletteError> {
@@ -472,8 +493,16 @@ fn hit_regions_agree(drawn: &showing::Rendered) -> Result<(), Never> {
     assert!(hit.panel.at.y >= previous_bottom);
     previous_bottom = hit.panel.at.y.within_limits_add(height);
     let center = Point {
-      x: hit.panel.at.x.within_limits_add(width.within_limits_divide(2)),
-      y: hit.panel.at.y.within_limits_add(height.within_limits_divide(2)),
+      x: hit
+        .panel
+        .at
+        .x
+        .within_limits_add(width.within_limits_divide(2)),
+      y: hit
+        .panel
+        .at
+        .y
+        .within_limits_add(height.within_limits_divide(2)),
     };
     assert_eq!(drawn.on(center), Ok(Some(hit.action)));
   }
@@ -562,7 +591,10 @@ fn slab() -> Result<(Vec<u8>, Size<u32>), Never> {
     width: SCREEN.width,
     height: tall,
   };
-  let long = device.width.within_limits_multiply(device.height).within_limits_multiply(4);
+  let long = device
+    .width
+    .within_limits_multiply(device.height)
+    .within_limits_multiply(4);
   let Ok(long_2) = index(long);
 
   Ok((vec![0; long_2.min(4_194_304)], device))
@@ -587,7 +619,11 @@ fn painted(filling: Filling) -> Result<(Vec<u8>, Size<u32>), Box<dyn Error>> {
 }
 
 fn at(pixels: &[u8], device: Size<u32>, on: Point<u32>) -> Result<[u8; 3], Never> {
-  let Ok(position) = index(on.y.within_limits_multiply(device.width).within_limits_add(on.x));
+  let Ok(position) = index(
+    on.y
+      .within_limits_multiply(device.width)
+      .within_limits_add(on.x),
+  );
 
   Ok(match pixels.as_chunks::<4>().0.get(position) {
     Some([blue, green, red, _alpha]) => [*red, *green, *blue],
@@ -913,4 +949,96 @@ fn tile_bytes_at(
   }
 
   Ok(pixels)
+}
+
+fn varied_applets() -> Result<Vec<(Widget, Slot)>, Never> {
+  let all: Vec<_> = (0_u64..100)
+    .rev()
+    .map(|id| {
+      let text = match id.wrapping_rem(3) {
+        0 => "long indicator",
+        1 => "i",
+        _ => "medium",
+      };
+      (
+        Widget::Applet(format!("test-{id:02}")),
+        Slot {
+          spans: vec![Span {
+            text: text.to_owned(),
+            face: Face::Reading,
+          }],
+          tone: Tone::Plain,
+          lit: Lit::No,
+          action: Some(BarAction::Applet(id)),
+        },
+      )
+    })
+    .collect();
+  Ok(all)
+}
+
+#[test]
+fn bounded_snapshots_preserve_shapes_and_targets_after_resize() -> Result<(), Box<dyn Error>> {
+  use console_status_bar::retained::{AppletSlots, Scene, visible_state};
+
+  let Ok(mut state) = sample_state();
+  state.workspaces = (1..=80)
+    .map(|id| Workspace {
+      id,
+      named: id.to_string(),
+      windows: Some(1),
+    })
+    .collect();
+  state.front = Some(79);
+  let Ok(all) = varied_applets();
+  let wearing = sample_palette()?;
+  let Ok(fitting) = Fitting::of_em();
+  let Ok(side) = fitting.sidebar_width();
+
+  for placement in [Placement::Top, Placement::Left] {
+    let mut preferences = Preferences::default();
+    preferences.placement = placement;
+    let last = Widget::Applet("test-99".to_owned());
+    let Ok(()) = preferences.move_widget(
+      &last,
+      Movement::To(Section::Start),
+      &std::collections::BTreeSet::from([last.clone()]),
+    );
+    let Ok(mut candidates) = AppletSlots::new(all.clone(), &preferences);
+
+    for extent in [1024, 1920, 640] {
+      let room = match placement {
+        Placement::Top | Placement::Bottom => Size {
+          width: extent,
+          ..SCREEN
+        },
+        Placement::Left | Placement::Right => Size {
+          width: side,
+          height: extent,
+        },
+      };
+      let full = Scene {
+        held: &state,
+        preferences: &preferences,
+        slots: &all,
+        wearing,
+        room,
+        fitting,
+        filling: Filling::None,
+        focus: Some(BarAction::Workspace(79)),
+      };
+      let Ok(visible) = visible_state(&state, placement, fitting, room);
+      let Ok(slots) = candidates.for_room(room);
+      assert!(visible.workspaces.len() < state.workspaces.len());
+      assert!(slots.len() < all.len());
+      let bounded = Scene {
+        held: &visible,
+        slots,
+        ..full
+      };
+      assert_eq!(bounded.render(), full.render());
+    }
+  }
+
+  Ok(())
 }

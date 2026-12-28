@@ -8,10 +8,10 @@
 //! together from the deepest up. A level is strictly inside the one above it, so the levels end
 //! where the file's nesting does.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec::Vec};
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 
 use core::cmp::Reverse;
 
@@ -217,10 +217,7 @@ fn nested<'a, T>(
       size
     })
     .max();
-  let max_levels = match largest_root {
-    Some(bytes) => bytes.within_limits_add(1),
-    None => 0,
-  };
+  let Ok(max_levels) = nested_max_levels(largest_root);
   let mut level: Depth<'a, T> = roots
     .into_iter()
     .map(|data| {
@@ -277,6 +274,13 @@ fn nested<'a, T>(
   Ok(below.into_iter().map(|(_, node)| node).collect())
 }
 
+fn nested_max_levels(largest_root: Option<u64>) -> Result<u64, Never> {
+  Ok(match largest_root {
+    Some(bytes) => bytes.within_limits_add(1),
+    None => 0,
+  })
+}
+
 fn sixteen(data: &[u8]) -> Result<Option<[u8; 16]>, Never> {
   Ok(match <[u8; 16]>::try_from(data) {
     Ok(uuid) => Some(uuid),
@@ -303,17 +307,12 @@ pub(crate) fn parse_info(data: &[u8]) -> Result<SegmentInfo, Never> {
   for child in Children::from(data) {
     match child.id {
       TIMESTAMP_SCALE => {
-        let Ok(scale) = uint(child.data);
-
-        match scale {
-          0 => {}
-          _scaled => info.timestamp_scale = scale,
-        }
+        let Ok(()) = parse_timestamp_scale(&mut info, child);
       }
       DURATION => {
         let Ok(duration) = float(child.data);
 
-        info.duration = Some(duration).reject(|ticks| !ticks.is_finite() || !(*ticks >= 0.0));
+        info.duration = Some(duration).reject(|ticks| !(0.0..f64::INFINITY).contains(ticks));
       }
       TITLE => {
         let Ok(title) = string(child.data);
@@ -345,6 +344,20 @@ pub(crate) fn parse_info(data: &[u8]) -> Result<SegmentInfo, Never> {
   }
 
   Ok(info)
+}
+
+fn parse_timestamp_scale(
+  info: &mut SegmentInfo,
+  child: console_core_extensible_binary_meta_language::Elem<'_>,
+) -> Result<(), Never> {
+  let Ok(scale) = uint(child.data);
+
+  match scale {
+    0 => {}
+    _scaled => info.timestamp_scale = scale,
+  }
+
+  Ok(())
 }
 
 pub(crate) fn parse_seekhead(data: &[u8]) -> Result<Vec<SeekEntry>, Never> {
@@ -384,6 +397,18 @@ fn parse_cue_position(data: &[u8]) -> Result<Option<CuePosition>, Never> {
 
 fn parse_cue_point(data: &[u8]) -> Result<Option<CuePoint>, Never> {
   let mut time = None;
+  let Ok(positions) = parse_positions(data, &mut time);
+
+  Ok(match (time, positions.is_empty()) {
+    (Some(time_2), false) => Some(CuePoint {
+      time: time_2,
+      positions,
+    }),
+    (Some(_) | None, true) | (None, false) => None,
+  })
+}
+
+fn parse_positions(data: &[u8], time: &mut Option<u64>) -> Result<Vec<CuePosition>, Never> {
   let mut positions = Vec::new();
 
   for child in Children::from(data) {
@@ -391,7 +416,7 @@ fn parse_cue_point(data: &[u8]) -> Result<Option<CuePoint>, Never> {
       CUE_TIME => {
         let Ok(said) = uint(child.data);
 
-        time = Some(said);
+        *time = Some(said);
       }
       CUE_TRACK_POSITIONS => {
         let Ok(position) = parse_cue_position(child.data);
@@ -402,13 +427,7 @@ fn parse_cue_point(data: &[u8]) -> Result<Option<CuePoint>, Never> {
     }
   }
 
-  Ok(match (time, positions.is_empty()) {
-    (Some(time_2), false) => Some(CuePoint {
-      time: time_2,
-      positions,
-    }),
-    (Some(_) | None, true) | (None, false) => None,
-  })
+  Ok(positions)
 }
 
 pub(crate) fn parse_cues(data: &[u8], out: &mut Vec<CuePoint>) -> Result<(), Never> {
@@ -425,15 +444,7 @@ fn parse_display(data: &[u8]) -> Result<ChapterDisplay, Never> {
   let mut display = ChapterDisplay::default();
 
   for child in Children::from(data) {
-    let Ok(said) = string(child.data);
-
-    match child.id {
-      CHAP_STRING => display.string = said,
-      CHAP_LANGUAGE => display.languages.push(said),
-      CHAP_LANGUAGE_BCP47 => display.languages_bcp47.push(said),
-      CHAP_COUNTRY => display.countries.push(said),
-      _ => {}
-    }
+    let Ok(()) = parse_child(&mut display, child);
   }
 
   match display.languages.len() {
@@ -442,6 +453,23 @@ fn parse_display(data: &[u8]) -> Result<ChapterDisplay, Never> {
   }
 
   Ok(display)
+}
+
+fn parse_child(
+  display: &mut ChapterDisplay,
+  child: console_core_extensible_binary_meta_language::Elem<'_>,
+) -> Result<(), Never> {
+  let Ok(said) = string(child.data);
+
+  match child.id {
+    CHAP_STRING => display.string = said,
+    CHAP_LANGUAGE => display.languages.push(said),
+    CHAP_LANGUAGE_BCP47 => display.languages_bcp47.push(said),
+    CHAP_COUNTRY => display.countries.push(said),
+    _ => {}
+  }
+
+  Ok(())
 }
 
 fn parse_chapter(data: &[u8]) -> Result<(Chapter, Vec<&[u8]>), Never> {
@@ -681,22 +709,31 @@ fn parse_projection(data: &[u8]) -> Result<Projection, Never> {
   let mut projection = Projection::default();
 
   for child in Children::from(data) {
-    let Ok(angle) = float(child.data);
-
-    match child.id {
-      PROJECTION_TYPE => {
-        let Ok(kind) = uint(child.data);
-
-        projection.projection_type = kind;
-      }
-      PROJECTION_POSE_YAW => projection.yaw = Degrees(angle),
-      PROJECTION_POSE_PITCH => projection.pitch = Degrees(angle),
-      PROJECTION_POSE_ROLL => projection.roll = Degrees(angle),
-      _ => {}
-    }
+    let Ok(()) = parse_projection_on_child(&mut projection, child);
   }
 
   Ok(projection)
+}
+
+fn parse_projection_on_child(
+  projection: &mut Projection,
+  child: console_core_extensible_binary_meta_language::Elem<'_>,
+) -> Result<(), Never> {
+  let Ok(angle) = float(child.data);
+
+  match child.id {
+    PROJECTION_TYPE => {
+      let Ok(kind) = uint(child.data);
+
+      projection.projection_type = kind;
+    }
+    PROJECTION_POSE_YAW => projection.yaw = Degrees(angle),
+    PROJECTION_POSE_PITCH => projection.pitch = Degrees(angle),
+    PROJECTION_POSE_ROLL => projection.roll = Degrees(angle),
+    _ => {}
+  }
+
+  Ok(())
 }
 
 fn parse_video(data: &[u8]) -> Result<VideoInfo, Never> {
@@ -896,6 +933,22 @@ fn read_track_child(track: &mut Track, id: u32, data: &[u8]) -> Result<(), Never
 }
 
 fn restore_private(track: &mut Track) -> Result<(), Never> {
+  let Ok(stripped) = restore_private_stripped(track);
+
+  match stripped.len() {
+    0 => {}
+    1.. => {
+      let mut restored = stripped;
+
+      restored.extend_from_slice(&track.codec_private);
+      track.codec_private = restored;
+    }
+  }
+
+  Ok(())
+}
+
+fn restore_private_stripped(track: &mut Track) -> Result<Vec<u8>, Never> {
   let stripped: Vec<u8> = track
     .encodings
     .iter()
@@ -910,18 +963,7 @@ fn restore_private(track: &mut Track) -> Result<(), Never> {
     .flatten()
     .copied()
     .collect();
-
-  match stripped.len() {
-    0 => {}
-    1.. => {
-      let mut restored = stripped;
-
-      restored.extend_from_slice(&track.codec_private);
-      track.codec_private = restored;
-    }
-  }
-
-  Ok(())
+  Ok(stripped)
 }
 
 fn parse_track(data: &[u8], timebase: (u64, u64)) -> Result<Option<Track>, Never> {

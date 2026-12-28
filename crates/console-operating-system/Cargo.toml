@@ -23,6 +23,8 @@ wayland-virtual-keyboard = ["wayland", "console-operating-system-linux/wayland-v
 wayland-server = ["wayland", "console-operating-system-linux/wayland-server"]
 
 [dependencies]
+console-core-randomness = { workspace = true, features = ["host"] }
+console-core-universally-unique-identifiers.workspace = true
 console-operating-system-calendar-local.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
@@ -33,6 +35,7 @@ console-operating-system-linux.workspace = true
 console-operating-system-macos.workspace = true
 
 [target.'cfg(any(unix, windows))'.dependencies]
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 console-operating-system-processor-budget-local.workspace = true
 console-operating-system-wall-clock-local.workspace = true
 

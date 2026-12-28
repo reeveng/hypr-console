@@ -79,18 +79,20 @@ fn iso_latin1_name(code: u8) -> Result<&'static str, console_core_never::Never> 
 }
 
 fn encoding_name_from_sid(sid: Option<u16>) -> Result<&'static str, console_core_never::Never> {
-  Ok(match sid.and_then(|id| {
-    STANDARD_STRINGS
-      .get(
-        match ::console_core_number_conversion::index::<::core::primitive::u16>(id) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        },
-      )
-      .copied()
-  }) {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => "",
-  })
+  Ok(
+    match sid.and_then(|id| {
+      STANDARD_STRINGS
+        .get(
+          match ::console_core_number_conversion::index::<::core::primitive::u16>(id) {
+            ::core::result::Result::Ok(converted_position) => converted_position,
+          },
+        )
+        .copied()
+    }) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => "",
+    },
+  )
 }
 
 #[rustfmt::skip]

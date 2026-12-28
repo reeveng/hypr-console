@@ -105,9 +105,9 @@ fn decode_field<'de, T: Deserialize<'de>, M: MapAccess<'de>>(
     }
 
     (true, Some(_)) => Err(M::Error::duplicate_field(name)),
-    (false, _) => {
-      fields.next_value::<IgnoredAny>().map(|_extension| Read::More)
-    }
+    (false, _) => fields
+      .next_value::<IgnoredAny>()
+      .map(|_extension| Read::More),
   }
 }
 
@@ -163,12 +163,18 @@ fn toggle_script(touchpads: &BTreeSet<String>, devices: &Devices) -> Result<Stri
     .mice
     .iter()
     .reject(|mouse| {
-      !touchpads.contains(&mouse.name)
-        && !mouse.name.rsplit_once('-').is_some_and(|(name, suffix)| {
-          !suffix.is_empty()
-            && suffix.bytes().all(|byte| byte.is_ascii_digit())
-            && touchpads.contains(name)
-        })
+      let numbered =
+        mouse
+          .name
+          .rsplit_once('-')
+          .and_then(|(name, suffix)| match suffix.as_bytes() {
+            [] => None,
+            digits => digits.iter().all(u8::is_ascii_digit).then_some(name),
+          });
+
+      std::iter::once(mouse.name.as_str())
+        .chain(numbered)
+        .all(|candidate| !touchpads.contains(candidate))
     })
     .map(|mouse| {
       let Ok(quoted) = quote(&mouse.name);

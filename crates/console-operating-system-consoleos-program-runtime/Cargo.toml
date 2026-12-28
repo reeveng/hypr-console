@@ -1,0 +1,17 @@
+[package]
+name = "console-operating-system-consoleos-program-runtime"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-operating-system-consoleos-login = { path = "../console-operating-system-consoleos-login" }
+console-kernel = { path = "../console-kernel", features = ["native-session"] }
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-never.workspace = true
+console-core-checksums.workspace = true
+console-operating-system-consoleos-process-supervision = { path = "../console-operating-system-consoleos-process-supervision" }
+
+[lints]
+workspace = true

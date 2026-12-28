@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 use core::ops::Range;
 
@@ -78,11 +78,7 @@ pub(super) fn fill_path_impl(
     let Ok(contains) = clip_rect.contains(&bounds);
     contains
   });
-  let clip = match comparison {
-    Some(ContainsAnswer::Yes) => None,
-    Some(ContainsAnswer::No) | None => Some(&shifted_clip),
-  };
-  let Ok(built) = BasicEdgeBuilder::build_edges(path, clip, scan.shift);
+  let Ok(built) = fill_path_impl_built(path, &scan, shifted_clip, comparison);
   let edges = match built {
     Some(edges) => edges,
     None => return Ok(()),
@@ -114,6 +110,29 @@ pub(super) fn fill_path_impl(
     (_, Err(_negative_stop)) => return Ok(()),
   };
 
+  fill_path_impl_with_row_range(fill_rule, blitter, &mut edges_2, shifted_rect, row_range)
+}
+
+fn fill_path_impl_built(
+  path: &Path,
+  scan: &Scan,
+  shifted_clip: ShiftedIntRect,
+  comparison: Option<ContainsAnswer>,
+) -> Result<Option<Vec<Edge>>, Never> {
+  let clip = match comparison {
+    Some(ContainsAnswer::Yes) => None,
+    Some(ContainsAnswer::No) | None => Some(&shifted_clip),
+  };
+  BasicEdgeBuilder::build_edges(path, clip, scan.shift)
+}
+
+fn fill_path_impl_with_row_range(
+  fill_rule: FillRule,
+  blitter: &mut dyn SpanBlitter,
+  edges_2: &mut ScanEdges,
+  shifted_rect: &ScreenIntRect,
+  row_range: Range<u32>,
+) -> Result<(), Never> {
   let Ok(right_side) = shifted_rect.right();
 
   for row in row_range {
@@ -260,9 +279,9 @@ impl ScanEdges {
     let mut winding = Winding {
       start: 0,
       count: 0,
-      mask: match fill.fill_rule {
-        FillRule::EvenOdd => 1,
-        FillRule::Winding => -1,
+      mask: {
+        let Ok(selected_fill_rule) = Self::draw_fill_rule(&fill);
+        selected_fill_rule
       },
     };
     let Ok(row) = fitted::<u32, i32>(fill.row);
@@ -302,6 +321,23 @@ impl ScanEdges {
       }
     }
 
+    let Ok(()) = Self::draw_mask(&fill, blitter, &winding);
+
+    Ok(current)
+  }
+
+  fn draw_fill_rule(fill: &RowFill) -> Result<i32, Never> {
+    Ok(match fill.fill_rule {
+      FillRule::EvenOdd => 1,
+      FillRule::Winding => -1,
+    })
+  }
+
+  fn draw_mask(
+    fill: &RowFill,
+    blitter: &mut dyn SpanBlitter,
+    winding: &Winding,
+  ) -> Result<(), Never> {
     match winding.count & winding.mask {
       0 => {}
       _ => {
@@ -309,7 +345,7 @@ impl ScanEdges {
       }
     }
 
-    Ok(current)
+    Ok(())
   }
 
   fn detach(&mut self, id: EdgeId) -> Result<(), Never> {
@@ -498,25 +534,27 @@ fn advanced(edge: &mut Edge, row: i32) -> Result<Advance, Never> {
       Ok(Advance::At(edge.x))
     }
     Ordering::Less => Ok(Advance::Finished),
-    Ordering::Equal => {
-      let (updated, x) = match edge {
-        Edge::Line(_) => return Ok(Advance::Finished),
-        Edge::Quadratic(quad) => {
-          let Ok(updated) = quad.update();
-
-          (updated, quad.line.x)
-        }
-        Edge::Cubic(cubic) => {
-          let Ok(updated) = cubic.update();
-
-          (updated, cubic.line.x)
-        }
-      };
-
-      Ok(match updated {
-        UpdateAnswer::Yes => Advance::At(x),
-        UpdateAnswer::No => Advance::Finished,
-      })
-    }
+    Ordering::Equal => advanced_edge(edge),
   }
+}
+
+fn advanced_edge(edge: &mut Edge) -> Result<Advance, Never> {
+  let (updated, x) = match edge {
+    Edge::Line(_) => return Ok(Advance::Finished),
+    Edge::Quadratic(quad) => {
+      let Ok(updated) = quad.update();
+
+      (updated, quad.line.x)
+    }
+    Edge::Cubic(cubic) => {
+      let Ok(updated) = cubic.update();
+
+      (updated, cubic.line.x)
+    }
+  };
+
+  Ok(match updated {
+    UpdateAnswer::Yes => Advance::At(x),
+    UpdateAnswer::No => Advance::Finished,
+  })
 }

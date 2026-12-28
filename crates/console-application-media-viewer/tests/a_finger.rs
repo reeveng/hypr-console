@@ -42,8 +42,8 @@
 //! second of them puts the film one folder further in than the one the panel is
 //! handed, and asks for it by name.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -131,11 +131,7 @@ enum Found {
 #[test]
 #[ignore = "run just test e2e-panels in a disposable NixOS VM"]
 fn the_card_a_hand_is_given() -> Result<(), Box<dyn Error>> {
-  let at = a_picture("hand")?;
-  let path = argument(&at)?;
-  let every = describe(&[path])?;
-
-  holds(&every, every_offer_answered)?;
+  let every = prepare_every()?;
   holds(&every, every_mark_reachable)?;
   holds_somewhere(&every, one_mark_for_one_subject)?;
   holds_somewhere(&every, a_way_out_is_drawn)?;
@@ -143,15 +139,20 @@ fn the_card_a_hand_is_given() -> Result<(), Box<dyn Error>> {
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_every() -> Result<Vec<Description>, Box<dyn Error>> {
+  let at = a_picture("hand")?;
+  let path = argument(&at)?;
+  let every = describe(&[path])?;
+
+  holds(&every, every_offer_answered)?;
+  Ok(every)
+}
+
 #[test]
 #[ignore = "run just test e2e-panels in a disposable NixOS VM"]
 fn a_picture_opened_over_the_whole_screen_can_still_be_left() -> Result<(), Box<dyn Error>> {
-  let at = a_picture("whole-screen")?;
-  let path = argument(&at)?;
-  let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
-
-  panel.key(WAKE)?;
-  panel.key("space")?;
+  let mut panel = prepare_panel()?;
 
   let every = panel.descriptions()?;
 
@@ -173,6 +174,17 @@ fn a_picture_opened_over_the_whole_screen_can_still_be_left() -> Result<(), Box<
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_panel() -> Result<Panel, Box<dyn Error>> {
+  let at = a_picture("whole-screen")?;
+  let path = argument(&at)?;
+  let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
+
+  panel.key(WAKE)?;
+  panel.key("space")?;
+  Ok(panel)
+}
+
 #[test]
 #[ignore = "run just test e2e-panels in a disposable NixOS VM"]
 fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
@@ -185,6 +197,11 @@ fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
   panel.key(WAKE)?;
   panel.key("Page_Down")?;
 
+  check_panel(&mut panel)
+}
+
+#[cfg(test)]
+fn check_panel(panel: &mut Panel) -> Result<(), Box<dyn Error>> {
   let every = panel.descriptions()?;
 
   let media: Vec<&Description> = every.iter().reject(|card| card.tab != "Media").collect();
@@ -196,13 +213,14 @@ fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
   );
 
   let offered = media.iter().any(|card| {
-    let mut stood = card
-      .lines
-      .iter()
-      .reject(|line| line.heading != Heading::No)
-      .peekable();
+    let mut stood = card.lines.iter().reject(|line| line.heading != Heading::No);
 
-    stood.peek().is_some() && stood.all(|line| line.offers == Offers::Yes)
+    match stood.next() {
+      Some(first) => std::iter::once(first)
+        .chain(stood)
+        .all(|line| line.offers == Offers::Yes),
+      None => false,
+    }
   });
 
   assert!(
@@ -222,13 +240,7 @@ fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
 #[test]
 #[ignore = "run just test e2e-panels in a disposable NixOS VM"]
 fn right_off_a_row_stands_on_what_else_it_offers() -> Result<(), Box<dyn Error>> {
-  let at = a_picture("right-off")?;
-  let folder = at.parent().ok_or("the picture was made in no folder")?;
-  let path = argument(folder)?;
-  let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
-
-  panel.key(WAKE)?;
-  panel.key("Page_Down")?;
+  let mut panel = check_a_picture()?;
 
   for key in ["Down", "Right"] {
     panel.key(key)?;
@@ -248,6 +260,18 @@ fn right_off_a_row_stands_on_what_else_it_offers() -> Result<(), Box<dyn Error>>
   );
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_a_picture() -> Result<Panel, Box<dyn Error>> {
+  let at = a_picture("right-off")?;
+  let folder = at.parent().ok_or("the picture was made in no folder")?;
+  let path = argument(folder)?;
+  let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
+
+  panel.key(WAKE)?;
+  panel.key("Page_Down")?;
+  Ok(panel)
 }
 
 #[test]

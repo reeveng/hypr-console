@@ -138,8 +138,8 @@ pub fn role(name: &str) -> Result<Option<&'static str>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   #[test]
   fn every_name_breeze_reads_has_a_color_decided_for_it() {

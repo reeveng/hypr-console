@@ -6,9 +6,9 @@
 //! carry no `CodecPrivate`, so their `AudioSpecificConfig` is written here from the Audio element,
 //! with the SBR extension signalled explicitly where the ID asks for it.
 
-use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{format, string::String, vec, vec::Vec};
+use console_core_arithmetic::WithinLimitsAdd;
 
 use console_core_matroska_blocks::{Lacing, parse_lacing};
 use console_core_never::Never;
@@ -84,10 +84,10 @@ impl Codec {
       Codec::Apv { .. } => String::from("apv"),
       Codec::ProRes { .. } => String::from("prores"),
       Codec::Mjpeg => String::from("mjpeg"),
-      Codec::VfwFourcc { fourcc, .. } => match core::str::from_utf8(fourcc) {
-        Ok(label) => label.trim().to_ascii_lowercase(),
-        Err(_invalid_text) => format!("0x{:08x}", u32::from_be_bytes(*fourcc)),
-      },
+      Codec::VfwFourcc { fourcc, .. } => {
+        let Ok(from_utf) = Self::name_from_utf(fourcc);
+        from_utf
+      }
       Codec::Aac { .. } => String::from("aac"),
       Codec::Opus { .. } => String::from("opus"),
       Codec::Vorbis { .. } => String::from("vorbis"),
@@ -118,6 +118,13 @@ impl Codec {
       Codec::Ass { ssa: true, .. } => String::from("ssa"),
       Codec::Ass { ssa: false, .. } => String::from("ass"),
       Codec::Other(id) => id.clone(),
+    })
+  }
+
+  fn name_from_utf(fourcc: &[u8; 4]) -> Result<String, Never> {
+    Ok(match core::str::from_utf8(fourcc) {
+      Ok(label) => label.trim().to_ascii_lowercase(),
+      Err(_invalid_text) => format!("0x{:08x}", u32::from_be_bytes(*fourcc)),
     })
   }
 }
@@ -221,10 +228,7 @@ fn pcm_bits(audio: Option<&AudioInfo>, otherwise: u16) -> Result<u16, Never> {
 
 fn video_for_windows(private: &[u8]) -> Result<Codec, Never> {
   let Ok(found) = four(private.get(16..20));
-  let fourcc = match found {
-    Some(fourcc) => fourcc,
-    None => NO_FOURCC,
-  };
+  let Ok(fourcc) = video_for_windows_fourcc(found);
 
   Ok(match &fourcc {
     b"MJPG" | b"mjpg" | b"AVRn" | b"AVDJ" => Codec::Mjpeg,
@@ -237,6 +241,13 @@ fn video_for_windows(private: &[u8]) -> Result<Codec, Never> {
       fourcc,
       bitmap_info_header: private.to_vec(),
     },
+  })
+}
+
+fn video_for_windows_fourcc(found: Option<[u8; 4]>) -> Result<[u8; 4], Never> {
+  Ok(match found {
+    Some(fourcc) => fourcc,
+    None => NO_FOURCC,
   })
 }
 
@@ -258,23 +269,35 @@ fn legacy_aac(profile: &str, private: &[u8], audio: Option<&AudioInfo>) -> Resul
     ),
     None => (LEGACY_RATE, None, LEGACY_CHANNELS),
   };
-  let ending = match profile.rsplit_once('/') {
+  let Ok(ending) = legacy_aac_ending(profile);
+  let Ok(object_type) = legacy_aac_object_type(ending);
+  let Ok(extension) = legacy_aac_extension(ending);
+  let Ok(asc) = synth_asc(object_type, rate, out_rate, channels, extension);
+
+  Ok(Codec::Aac { asc })
+}
+
+fn legacy_aac_ending(profile: &str) -> Result<&str, Never> {
+  Ok(match profile.rsplit_once('/') {
     Some((_, last)) => last,
     None => profile,
-  };
-  let object_type = match ending {
+  })
+}
+
+fn legacy_aac_object_type(ending: &str) -> Result<u8, Never> {
+  Ok(match ending {
     "MAIN" => 1,
     "SSR" => 3,
     "LTP" => 4,
     _ => 2,
-  };
-  let extension = match ending {
+  })
+}
+
+fn legacy_aac_extension(ending: &str) -> Result<SpectralExtension, Never> {
+  Ok(match ending {
     "SBR" => SpectralExtension::Replicated,
     _ => SpectralExtension::Disabled,
-  };
-  let Ok(asc) = synth_asc(object_type, rate, out_rate, channels, extension);
-
-  Ok(Codec::Aac { asc })
+  })
 }
 
 fn unlisted(id: &str, private: &[u8], audio: Option<&AudioInfo>) -> Result<Codec, Never> {

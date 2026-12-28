@@ -81,6 +81,12 @@ impl OcgState {
       }
     };
 
+    Self::from_oc_properties(&oc_properties)
+  }
+
+  fn from_oc_properties(
+    oc_properties: &Dict<'_>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(oc_property) = oc_properties.get::<Dict<'_>>(D);
     let config = match oc_property {
       Some(config) => config,

@@ -16,7 +16,7 @@ use console_core_places::{LocalPlaces, Locations};
 use console_core_shapes::{Font, Pixels};
 use console_core_time::MonotonicClock;
 use console_draw_painting::Run;
-use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_draw_surface::{LocalSurfaces, SurfaceProvider};
 use console_events_client::subscription::{CallbackService, LocalSubscriptions};
 use console_operating_system::descriptor_wait::{LocalPolling, Polling};
 use console_operating_system::latch::{LocalWakeups, Wakeups};
@@ -97,7 +97,7 @@ impl Default for LocalHost {
       events: LocalSubscriptions,
       wakeups: LocalWakeups,
       polling: LocalPolling,
-      workers: HostWorkers,
+      workers: HostWorkers::default(),
       discovery: LocalDiscovery::default(),
       clock: SystemMonotonicClock,
     }

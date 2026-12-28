@@ -39,10 +39,8 @@ fn dispatch(session: &mut Option<Editor>, input: &[u8]) -> Result<Vec<u8>, Error
     }
     Command::Diagram(source) => {
       #[cfg(feature = "mermaid")]
-      return match crate::mermaid::convert(&source) {
-        Ok(scene) => serde_json::to_vec(&scene),
-        Err(fault) => serde_json::to_vec(&json!({"error":fault.to_string()})),
-      };
+      return dispatch_diagram(&source);
+
       #[cfg(not(feature = "mermaid"))]
       {
         let _ = source;
@@ -58,6 +56,20 @@ fn dispatch(session: &mut Option<Editor>, input: &[u8]) -> Result<Vec<u8>, Error
       None => return serde_json::to_vec(&json!({"error":"no open scene"})),
     },
   };
+  dispatch_effect(session, effect)
+}
+
+fn dispatch_diagram(source: &str) -> Result<Vec<u8>, Error> {
+  match crate::mermaid::convert(source) {
+    Ok(scene) => serde_json::to_vec(&scene),
+    Err(fault) => serde_json::to_vec(&json!({"error":fault.to_string()})),
+  }
+}
+
+fn dispatch_effect(
+  session: &mut Option<Editor>,
+  effect: Option<Effect>,
+) -> Result<Vec<u8>, Error> {
   let editor = match session {
     Some(editor) => editor,
     None => return serde_json::to_vec(&json!({"error":"no open scene"})),

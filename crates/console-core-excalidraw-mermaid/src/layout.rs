@@ -1,9 +1,9 @@
-use console_core_iteration::reject::*;
 use crate::{
   Error,
   scene::{Caption, Kind, Scene},
 };
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_state_machine::Never;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -175,9 +175,10 @@ fn edge_refs(edges: &[Edge]) -> Result<BTreeMap<&str, Vec<Value>>, Never> {
 
   for edge in edges {
     for id in [&edge.from, &edge.to] {
-      refs.entry(id.as_str()).or_default().push(
-        json!({"type":"arrow","id":format!("edge-{}",edge.id)}),
-      );
+      refs
+        .entry(id.as_str())
+        .or_default()
+        .push(json!({"type":"arrow","id":format!("edge-{}",edge.id)}));
     }
   }
 
@@ -271,6 +272,14 @@ fn flowchart(scene: &mut Scene, data: &Value, layout: &Value) -> Result<(), Erro
     .collect();
   draw_edges(scene, &graph.edges, &mut links)?;
 
+  flowchart_with_links(&refs, &shapes, &links)
+}
+
+fn flowchart_with_links(
+  refs: &BTreeMap<&str, Vec<Value>>,
+  shapes: &BTreeMap<String, Shape>,
+  links: &BTreeMap<String, Link>,
+) -> Result<(), Error> {
   match (shapes.len(), links.len(), refs.len()) {
     (0, 0, 0) => Ok(()),
     _ => Err(Error::Incomplete),
@@ -401,12 +410,7 @@ fn store_points(
 }
 
 impl Edge {
-  fn caption_edge(
-    &self,
-    scene: &mut Scene,
-    id: &str,
-    label: Option<&str>,
-  ) -> Result<(), Error> {
+  fn caption_edge(&self, scene: &mut Scene, id: &str, label: Option<&str>) -> Result<(), Error> {
     match label {
       Some(text) => {
         let center = self.label.as_ref().ok_or(Error::Incomplete)?;

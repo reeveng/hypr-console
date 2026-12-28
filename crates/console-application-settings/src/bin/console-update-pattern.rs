@@ -1,11 +1,11 @@
 //! Approve Console updates with the lock screen’s credential controls.
 
-use console_core_iteration::reject::*;
 use console_core_color::palette::Wearing;
 use console_core_external_programs::Program;
 use console_core_internal_programs::{
   InternalProgram, SYSTEM_UPGRADE_ARGUMENT, SYSTEM_UPGRADE_HELPER, SYSTEM_UPGRADE_REQUEST,
 };
+use console_core_iteration::reject::*;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_lock_screen::Method;
@@ -451,7 +451,11 @@ fn waited(
   Ok(result)
 }
 
-fn write_proof(pipe: &mut impl std::io::Write, plan: &Launch<'_>, text: &str) -> std::io::Result<()> {
+fn write_proof(
+  pipe: &mut impl std::io::Write,
+  plan: &Launch<'_>,
+  text: &str,
+) -> std::io::Result<()> {
   match plan.key {
     Some(method_key) => writeln!(pipe, "{}\n{method_key}\n{text}", plan.target),
     None => writeln!(pipe, "{}\n{text}", plan.target),

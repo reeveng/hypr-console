@@ -18,8 +18,8 @@
 //! are functions of what was counted; raising it is the only part that needs a
 //! daemon, and nothing below it can be asked without one.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -483,7 +483,8 @@ impl StatePath {
   fn below(parent: &Path, name: &str) -> Result<Self, Never> {
     let file = Path::new(name)
       .file_name()
-      .reject(|file| *file != std::ffi::OsStr::new(name) || name.contains('\0'));
+      .reject(|file| *file != std::ffi::OsStr::new(name))
+      .reject(|_| name.contains('\0'));
 
     Ok(match file {
       Some(checked) => Self(Some(parent.join(StateName(Path::new(checked))))),
@@ -708,8 +709,8 @@ pub fn journal<DeliveryService: Delivery>(said: &str) -> impl Effect<(), Never, 
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use console_waiting::clock::SystemMonotonicClock;
 
   #[test]
@@ -749,9 +750,15 @@ mod tests {
   #[test]
   fn the_first_few_are_shown_and_the_rest_are_the_journals() {
     assert_eq!(visibility(1), Ok(Visibility::Shown));
-    assert_eq!(visibility(LOUD.within_limits_subtract(1)), Ok(Visibility::Shown));
+    assert_eq!(
+      visibility(LOUD.within_limits_subtract(1)),
+      Ok(Visibility::Shown)
+    );
     assert_eq!(visibility(LOUD), Ok(Visibility::Last));
-    assert_eq!(visibility(LOUD.within_limits_add(1)), Ok(Visibility::Hidden));
+    assert_eq!(
+      visibility(LOUD.within_limits_add(1)),
+      Ok(Visibility::Hidden)
+    );
     assert_eq!(visibility(200), Ok(Visibility::Hidden));
   }
 

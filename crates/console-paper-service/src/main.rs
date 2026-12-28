@@ -21,13 +21,13 @@ use console_core_never::Never;
 use console_core_state_machine::Machine;
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system::files::LocalFileDescriptors;
-use console_operating_system::{Effect, run_shared};
-use console_paper_client::{LocalWallpaper, Motion, Request};
-use unix::{Listener, LocalListener, Socket};
-use console_readiness::{LocalServiceManager, ServiceManager};
-use console_waiting::clock::SystemMonotonicClock;
 use console_operating_system::wayland::memory::{LocalSharedMemory, SharedMemory};
 use console_operating_system::wayland::{Connections, LocalWayland};
+use console_operating_system::{Effect, run_shared};
+use console_paper_client::{LocalWallpaper, Motion, Request};
+use console_readiness::{LocalServiceManager, ServiceManager};
+use console_waiting::clock::SystemMonotonicClock;
+use unix::{Listener, LocalListener, Socket};
 
 use decoder::Decoder;
 use display::Wall;
@@ -126,7 +126,7 @@ fn run(command: Command) -> io::Result<()> {
     Command::Serve(color) => {
       let host = RenderHost {
         wayland: LocalWayland,
-        workers: HostWorkers,
+        workers: HostWorkers::default(),
         manager: LocalServiceManager,
         memory: LocalSharedMemory,
         clock: SystemMonotonicClock,

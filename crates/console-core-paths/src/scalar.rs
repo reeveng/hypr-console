@@ -88,10 +88,12 @@ impl Scalar for f32 {
     let Ok(a_bits) = float_bits_in_value_order(self.to_bits());
     let Ok(b_bits) = float_bits_in_value_order(other.to_bits());
 
-    ScalarProximity::from(
-      a_bits < i32::wrapping_add(b_bits, ULPS_EPSILON)
-        && b_bits < i32::wrapping_add(a_bits, ULPS_EPSILON),
-    )
+    match ScalarProximity::from(a_bits < i32::wrapping_add(b_bits, ULPS_EPSILON)) {
+      ScalarProximity::WithinTolerance => {
+        ScalarProximity::from(b_bits < i32::wrapping_add(a_bits, ULPS_EPSILON))
+      }
+      ScalarProximity::OutsideTolerance => ScalarProximity::OutsideTolerance,
+    }
   }
 }
 

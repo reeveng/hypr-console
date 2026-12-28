@@ -177,7 +177,7 @@ impl Journal {
       file: live.file.clone(),
       lock: live.lock.clone(),
     };
-    let worker = console_concurrency::HostWorkers::run(Latest::start(
+    let worker = crate::background_work::PROCESS_JOBS.run(Latest::start(
       "panel journal".to_owned(),
       move || {
         let Ok(mut storage) = LocalNotes::new();

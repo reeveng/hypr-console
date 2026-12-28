@@ -3,6 +3,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 use core::fmt;
@@ -258,14 +259,7 @@ impl<T, const N: usize> Iterator for IntoIter<T, N> {
     inner.next()
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator::size_hint requires native element counts in both result fields"
-    )
-  )]
-  fn size_hint(&self) -> (usize, Option<usize>) {
+  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
     self
       .inner
       .as_ref()

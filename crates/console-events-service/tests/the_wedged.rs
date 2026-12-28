@@ -24,9 +24,9 @@ use std::sync::mpsc::{Receiver, TrySendError, sync_channel};
 
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_events_service::serving::Publisher;
 use console_events_client::subscription::{Received, connect_at};
 use console_events_client::wire::{self, Message};
+use console_events_service::serving::Publisher;
 use console_program_contract::{Change, EventGroup};
 use console_waiting::{Outcome, Ready, Schedule, until_handed};
 use pool::{BEFORE_LONG, Failure, change, heard_before, serve_at, socket};
@@ -128,6 +128,10 @@ fn publish(sender: &Publisher, event: Change) -> std::io::Result<()> {
       })
     }));
 
+  publish_with_attempted(pending, attempted)
+}
+
+fn publish_with_attempted(pending: Offer, attempted: Outcome) -> std::io::Result<()> {
   match (attempted, pending) {
     (Outcome::Happened, Offer::Accepted) => Ok(()),
     (Outcome::Happened, Offer::Closed | Offer::Pending(_)) => {
@@ -151,8 +155,10 @@ fn a_program_that_stopped_reading_does_not_stop_the_words_reaching_anyone_else()
   let handed = serve_at(&at)?;
   let mut wedged = deaf(&at)?;
 
-  let Ok(subscriber) =
-    console_events_client::subscription::LocalSubscriptions::run(connect_at(&at, &[EventGroup::Sound]));
+  let Ok(subscriber) = console_events_client::subscription::LocalSubscriptions::run(connect_at(
+    &at,
+    &[EventGroup::Sound],
+  ));
   let Ok(heard) = subscriber.received();
   let saying = handed
     .recv_timeout(BEFORE_LONG)

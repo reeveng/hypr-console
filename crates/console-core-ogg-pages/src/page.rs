@@ -45,21 +45,7 @@ impl PageHeader {
 
     fill(data, &mut pattern)?;
 
-    match pattern {
-      CAPTURE_PATTERN => {}
-      _other => return Err(PageError::MissingCapturePattern),
-    }
-
-    let mut version = [0u8; 1];
-
-    fill(data, &mut version)?;
-
-    match version {
-      [VERSION] => {}
-      [_other] => return Err(PageError::UnknownVersion),
-    }
-
-    let mut fields = [0u8; 22];
+    let mut fields = Self::read_fields(data, pattern)?;
 
     fill(data, &mut fields)?;
 
@@ -88,12 +74,7 @@ impl PageHeader {
       count,
     ] = fields;
 
-    match count {
-      0 => return Err(PageError::NoSegments),
-      _listed => {}
-    }
-
-    let segments = read_content(data, u64::from(count))?;
+    let segments = Self::read_segments(data, count)?;
 
     Ok(PageHeader {
       start,
@@ -104,6 +85,34 @@ impl PageHeader {
       segments,
       checksum: u32::from_le_bytes([c0, c1, c2, c3]),
     })
+  }
+
+  fn read_fields<R: Read + Seek>(data: &mut R, pattern: [u8; 4]) -> Result<[u8; 22], PageError> {
+    match pattern {
+      CAPTURE_PATTERN => {}
+      _other => return Err(PageError::MissingCapturePattern),
+    }
+
+    let mut version = [0u8; 1];
+
+    fill(data, &mut version)?;
+
+    match version {
+      [VERSION] => {}
+      [_other] => return Err(PageError::UnknownVersion),
+    }
+
+    let fields = [0u8; 22];
+    Ok(fields)
+  }
+
+  fn read_segments<R: Read + Seek>(data: &mut R, count: u8) -> Result<Vec<u8>, PageError> {
+    match count {
+      0 => return Err(PageError::NoSegments),
+      _listed => {}
+    }
+
+    read_content(data, u64::from(count))
   }
 
   pub(crate) fn content_size(&self) -> Result<u64, Never> {

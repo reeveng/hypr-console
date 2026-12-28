@@ -5599,26 +5599,28 @@ pub fn rav1d_cdf_thread_copy(src: &CdfThreadContext) -> Rav1dResult<CdfContext> 
       let ready = shared.cdf.try_read().ok_or(EINVAL)?;
       Ok(ready.clone())
     }
-    CdfThreadContext::QCat(category) => {
-      let [first, second, third, fourth] = &default_cdf.coef;
-      let coefficients = match category & 3 {
-        0 => first,
-        1 => second,
-        2 => third,
-        _ => fourth,
-      };
-      Ok(CdfContext {
-        coef: coefficients.clone(),
-        m: default_cdf.m.clone(),
-        mi: default_cdf.mi.clone(),
-        mv: CdfMvContext {
-          comp: [default_cdf.mv.comp.clone(), default_cdf.mv.comp.clone()],
-          joint: default_cdf.mv.joint,
-        },
-        kfym: default_cdf.kfym,
-      })
-    }
+    CdfThreadContext::QCat(category) => rav1d_cdf_thread_copy_for_qcat(category),
   }
+}
+
+fn rav1d_cdf_thread_copy_for_qcat(category: &u32) -> Rav1dResult<CdfContext> {
+  let [first, second, third, fourth] = &default_cdf.coef;
+  let coefficients = match category & 3 {
+    0 => first,
+    1 => second,
+    2 => third,
+    _ => fourth,
+  };
+  Ok(CdfContext {
+    coef: coefficients.clone(),
+    m: default_cdf.m.clone(),
+    mi: default_cdf.mi.clone(),
+    mv: CdfMvContext {
+      comp: [default_cdf.mv.comp.clone(), default_cdf.mv.comp.clone()],
+      joint: default_cdf.mv.joint,
+    },
+    kfym: default_cdf.kfym,
+  })
 }
 
 pub enum CdfThreading {

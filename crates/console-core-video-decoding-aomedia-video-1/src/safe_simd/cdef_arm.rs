@@ -581,12 +581,12 @@ pub fn cdef_dir_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
   use crate::src::cdef::CdefEdgeFlags;
   use crate::src::tables::dav1d_cdef_directions;
   use archmage::SimdToken;
+  use console_core_arithmetic::WithinLimitsSubtract;
+  use console_core_iteration::reject::*;
 
   #[derive(Clone, Copy)]
   struct TestCdefRow {

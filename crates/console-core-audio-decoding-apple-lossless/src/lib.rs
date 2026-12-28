@@ -67,6 +67,18 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<Step, DecodeError> {
   let _tag = bs.read_bits_leq32(4)?;
   let align = bs.read_flag()?;
   let first = bs.read_bits_leq32(8)?;
+  let count = skip_data_stream_align(bs, align, first)?;
+
+  bs.ignore_bits(count.wrapping_mul(8))?;
+
+  Ok(Step::Next)
+}
+
+fn skip_data_stream_align<B: ReadBitsLtr>(
+  bs: &mut B,
+  align: Bit,
+  first: u32,
+) -> Result<u32, DecodeError> {
   let count = match first {
     255 => {
       let extra = bs.read_bits_leq32(8)?;
@@ -83,9 +95,7 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<Step, DecodeError> {
     Bit::Zero => {}
   }
 
-  bs.ignore_bits(count.wrapping_mul(8))?;
-
-  Ok(Step::Next)
+  Ok(count)
 }
 
 fn skip_fill<B: ReadBitsLtr>(bs: &mut B) -> Result<Step, DecodeError> {
@@ -138,6 +148,20 @@ impl AlacDecoder {
       Ordering::Less | Ordering::Equal => {}
     }
 
+    let frames = self.element_frames(bs, progress, coupling)?;
+
+    progress.next_channel = wanted;
+    progress.frames = frames;
+
+    Ok(Step::Next)
+  }
+
+  fn element_frames<B: ReadBitsLtr>(
+    &mut self,
+    bs: &mut B,
+    progress: &mut Progress,
+    coupling: Coupling,
+  ) -> Result<u32, DecodeError> {
     let frames = self.scratch.decode(bs, &self.config, coupling)?;
     let Ok(map) = self.config.channel_layout.channel_map();
     let Ok(next) = index(progress.next_channel);
@@ -154,10 +178,7 @@ impl AlacDecoder {
       Coupling::Pair => self.copy_out(map.get(after), second.as_deref())?,
     }
 
-    progress.next_channel = wanted;
-    progress.frames = frames;
-
-    Ok(Step::Next)
+    Ok(frames)
   }
 
   fn step<B: ReadBitsLtr>(
@@ -175,6 +196,14 @@ impl AlacDecoder {
       TAG_COUPLING_CHANNEL | TAG_PROGRAM_CONFIG => Err(DecodeError::Element),
       _ => Err(DecodeError::Element),
     };
+    self.step_progress(progress, outcome)
+  }
+
+  fn step_progress(
+    &mut self,
+    progress: &mut Progress,
+    outcome: Result<Step, DecodeError>,
+  ) -> Result<Step, DecodeError> {
     let step = outcome?;
 
     match step {
@@ -230,14 +259,7 @@ impl Decoder for AlacDecoder {
       _unsupported => return Err(Error::from(DecodeError::CodecType)),
     }
 
-    let cookie = match &params.extra_data {
-      Some(extra_data) => {
-        let Ok(mut cookie_reader) = BufReader::new(extra_data);
-
-        MagicCookie::try_read(&mut cookie_reader)
-      }
-      None => Err(DecodeError::MissingExtraData),
-    };
+    let Ok(cookie) = Self::try_cookie(params);
     let config = cookie?;
     let Ok(channels) = config.channel_layout.channels();
     let Ok(spec) = SignalSpec::new(config.sample_rate, channels);
@@ -292,5 +314,18 @@ impl Decoder for AlacDecoder {
     let Ok(value_4) = self.buf.as_audio_buffer_ref();
 
     Ok(value_4)
+  }
+}
+
+impl AlacDecoder {
+  fn try_cookie(params: &CodecParameters) -> Result<Result<MagicCookie, DecodeError>, Never> {
+    Ok(match &params.extra_data {
+      Some(extra_data) => {
+        let Ok(mut cookie_reader) = BufReader::new(extra_data);
+
+        MagicCookie::try_read(&mut cookie_reader)
+      }
+      None => Err(DecodeError::MissingExtraData),
+    })
   }
 }

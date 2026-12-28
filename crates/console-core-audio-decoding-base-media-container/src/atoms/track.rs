@@ -28,23 +28,39 @@ impl Atom for MdhdAtom {
     let full_box = AtomHeader::read_full_box(reader)?;
     let (timescale, duration) = match full_box.version {
       0 => {
-        reader.ignore_bytes(8)?;
-        let timescale = reader.read_be_u32()?;
-        let parsed_duration = reader.read_be_u32()?;
-        let duration = match parsed_duration {
-          u32::MAX => u64::MAX,
-          duration => u64::from(duration),
-        };
+        let (timescale, duration) = Self::read_timescale(reader)?;
         (timescale, duration)
       }
       1 => {
-        reader.ignore_bytes(16)?;
-        let timescale = reader.read_be_u32()?;
-        let duration = reader.read_be_u64()?;
+        let (timescale, duration) = Self::read_for_timescale(reader)?;
         (timescale, duration)
       }
       _ => return decode_error("isomp4: invalid mdhd version"),
     };
+    Self::read_duration(reader, timescale, duration)
+  }
+}
+
+impl MdhdAtom {
+  fn read_timescale<B: ReadBytes>(reader: &mut B) -> Result<(u32, u64)> {
+    reader.ignore_bytes(8)?;
+    let timescale = reader.read_be_u32()?;
+    let parsed_duration = reader.read_be_u32()?;
+    let duration = match parsed_duration {
+      u32::MAX => u64::MAX,
+      duration => u64::from(duration),
+    };
+    Ok((timescale, duration))
+  }
+
+  fn read_for_timescale<B: ReadBytes>(reader: &mut B) -> Result<(u32, u64)> {
+    reader.ignore_bytes(16)?;
+    let timescale = reader.read_be_u32()?;
+    let duration = reader.read_be_u64()?;
+    Ok((timescale, duration))
+  }
+
+  fn read_duration<B: ReadBytes>(reader: &mut B, timescale: u32, duration: u64) -> Result<Self> {
     reader.ignore_bytes(4)?;
     Ok(MdhdAtom {
       timescale,

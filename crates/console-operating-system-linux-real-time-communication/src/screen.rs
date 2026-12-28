@@ -1,9 +1,9 @@
 //! Wayland screen selection and bounded video pipes. Starting capture
 //! always asks the portal for a new selection. The parent owns both ends.
 
+use crate::Linux;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::WithinLimitsAdd;
-use crate::Linux;
 use console_core_effect::portable::Effect;
 use console_core_external_programs::Program;
 use console_core_never::Never;
@@ -167,11 +167,7 @@ impl<Host: ScreenPortal> Effect<Capture, io::Error, Host> for ChooseScreen {
 impl Capture {
   pub fn next_frame(&mut self) -> io::Result<Option<Vec<u8>>> {
     for _step in 0..3 {
-      let size = match self.state {
-        Read::Stream => 32,
-        Read::Header => 12,
-        Read::Picture(size) => size,
-      };
+      let Ok(size) = self.next_frame_size();
       let data = self.reader.next(size)?;
 
       let part = match data {
@@ -210,6 +206,14 @@ impl Capture {
     }
 
     Ok(None)
+  }
+
+  fn next_frame_size(&mut self) -> Result<u32, Never> {
+    Ok(match self.state {
+      Read::Stream => 32,
+      Read::Header => 12,
+      Read::Picture(size) => size,
+    })
   }
 }
 
@@ -256,31 +260,19 @@ impl Effect<Viewer, io::Error, Linux> for Decode {
 impl Viewer {
   pub fn feed(&mut self, frame: &[u8]) -> io::Result<()> {
     let Ok(size) = fixed_index(frame.len());
-    let length = u32::try_from(size).map_err(io::Error::other)?;
-    let Ok(backlog) = fixed_index(self.queued.len());
+    let length = self.feed_size(size)?;
 
-    (length <= MAX_FRAME && backlog <= u64::from(MAX_FRAME))
-      .then_some(())
-      .ok_or(io::ErrorKind::InvalidData)?;
+    self.feed_extend_from_slice(frame, length)
+  }
 
+  fn feed_extend_from_slice(&mut self, frame: &[u8], length: u32) -> io::Result<()> {
     match (self.codec, self.count) {
       (Decode::H264, _) => {}
       (codec, number) => {
         match number {
           0 => {
             self.queued.extend_from_slice(b"DKIF\x00\x00\x20\x00");
-            let encoding = match codec {
-              Decode::Vp8 => b"VP80",
-              Decode::Vp9 => b"VP90",
-              Decode::H264 => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-            };
-            self.queued.extend_from_slice(encoding);
-            self.queued.extend_from_slice(&1280_u16.to_le_bytes());
-            self.queued.extend_from_slice(&720_u16.to_le_bytes());
-
-            for word in [10_u32, 1, 0, 0] {
-              self.queued.extend_from_slice(&word.to_le_bytes());
-            }
+            self.feed_for_codec(codec)?;
           }
           _ => {}
         }
@@ -293,6 +285,33 @@ impl Viewer {
     self.count = self.count.within_limits_add(1);
     self.queued.extend_from_slice(frame);
     self.flush()
+  }
+
+  fn feed_size(&mut self, size: u64) -> io::Result<u32> {
+    let length = u32::try_from(size).map_err(io::Error::other)?;
+    let Ok(backlog) = fixed_index(self.queued.len());
+
+    (length <= MAX_FRAME && backlog <= u64::from(MAX_FRAME))
+      .then_some(())
+      .ok_or(io::ErrorKind::InvalidData)?;
+    Ok(length)
+  }
+
+  fn feed_for_codec(&mut self, codec: Decode) -> io::Result<()> {
+    let encoding = match codec {
+      Decode::Vp8 => b"VP80",
+      Decode::Vp9 => b"VP90",
+      Decode::H264 => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    };
+    self.queued.extend_from_slice(encoding);
+    self.queued.extend_from_slice(&1280_u16.to_le_bytes());
+    self.queued.extend_from_slice(&720_u16.to_le_bytes());
+
+    for word in [10_u32, 1, 0, 0] {
+      self.queued.extend_from_slice(&word.to_le_bytes());
+    }
+
+    Ok(())
   }
 
   fn flush(&mut self) -> io::Result<()> {

@@ -9,9 +9,9 @@
 //! order while borrowed and are restored when the borrow ends. Both paths
 //! keep the caller's bytes borrowed safely without a second frame buffer.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32};
 use console_core_path_rasterizer::{
@@ -73,45 +73,28 @@ enum BoundsRelation {
   Partial,
 }
 
-enum Containment {
-  Inside,
-  Outside,
-}
-
-impl From<bool> for Containment {
-  fn from(inside: bool) -> Self {
-    match inside {
-      true => Self::Inside,
-      false => Self::Outside,
-    }
-  }
-}
-
 impl BoundsRelation {
-  fn classify(
-    outside: Containment,
-    opaque: Option<FloatRectangle>,
-    span: [Point; 2],
-  ) -> Result<Self, Never> {
-    Ok(match outside {
-      Containment::Inside => Self::Outside,
-      Containment::Outside => match opaque {
-        Some(inner) => {
-          let [near, far] = span;
-          let Ok(x) = inner.left();
-          let Ok(y) = inner.top();
-          let Ok(end_x) = inner.right();
-          let Ok(end_y) = inner.bottom();
+  fn within_clip(opaque: Option<FloatRectangle>, [near, far]: [Point; 2]) -> Result<Self, Never> {
+    let inner = match opaque {
+      Some(rectangle) => rectangle,
+      None => return Ok(Self::Partial),
+    };
+    let Ok(left) = inner.left();
+    let Ok(top) = inner.top();
+    let Ok(right) = inner.right();
+    let Ok(bottom) = inner.bottom();
 
-          match Containment::from(near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y)
-          {
-            Containment::Inside => Self::WithinOpaque,
-            Containment::Outside => Self::Partial,
-          }
-        }
-        None => Self::Partial,
+    Ok(
+      match (
+        near.x >= left,
+        near.y >= top,
+        far.x <= right,
+        far.y <= bottom,
+      ) {
+        (true, true, true, true) => Self::WithinOpaque,
+        _ => Self::Partial,
       },
-    })
+    )
   }
 }
 
@@ -168,6 +151,10 @@ impl ClipMask {
       None => {}
     }
 
+    Self::load_clip_rect(key)
+  }
+
+  fn load_clip_rect(key: ClipKey) -> Result<Self, Cannot> {
     let Ok(bounds) = clip_rect(key);
     let regions = match bounds {
       Some(rect) => {
@@ -258,12 +245,16 @@ impl ClipMask {
           Err(_borrow) => CacheSave::Skipped,
         });
 
-        Ok(match saved {
-          Ok(outcome) => outcome,
-          Err(_thread_local_unavailable) => CacheSave::Skipped,
-        })
+        Self::save_saved(saved)
       }
     }
+  }
+
+  fn save_saved(saved: Result<CacheSave, std::thread::AccessError>) -> Result<CacheSave, Never> {
+    Ok(match saved {
+      Ok(outcome) => outcome,
+      Err(_thread_local_unavailable) => CacheSave::Skipped,
+    })
   }
 
   #[must_use]
@@ -309,28 +300,37 @@ impl ClipMask {
     let Ok(()) = transform.map_point(&mut near);
     let Ok(()) = transform.map_point(&mut far);
 
-    let relation = match (self.outer, self.opaque) {
-      (Some(outer), opaque) => {
-        let Ok(outer_left) = outer.left();
-        let Ok(outer_top) = outer.top();
-        let Ok(outer_right) = outer.right();
-        let Ok(outer_bottom) = outer.bottom();
-        let outside = Containment::from(
-          far.x <= outer_left
-            || near.x >= outer_right
-            || far.y <= outer_top
-            || near.y >= outer_bottom,
-        );
-        let Ok(classified) = BoundsRelation::classify(outside, opaque, [near, far]);
-        classified
-      }
-      (None, _) => BoundsRelation::Outside,
-    };
+    let Ok(relation) = self.coverage_for_relation(near, far);
 
     Ok(match relation {
       BoundsRelation::Outside => ClipCoverage::Outside,
       BoundsRelation::WithinOpaque => ClipCoverage::WithinOpaque,
       BoundsRelation::Partial => ClipCoverage::NeedsMask,
+    })
+  }
+
+  fn coverage_for_relation(&self, near: Point, far: Point) -> Result<BoundsRelation, Never> {
+    Ok(match (self.outer, self.opaque) {
+      (Some(outer), opaque) => {
+        let Ok(outer_left) = outer.left();
+        let Ok(outer_top) = outer.top();
+        let Ok(outer_right) = outer.right();
+        let Ok(outer_bottom) = outer.bottom();
+
+        match (
+          far.x <= outer_left,
+          near.x >= outer_right,
+          far.y <= outer_top,
+          near.y >= outer_bottom,
+        ) {
+          (false, false, false, false) => {
+            let Ok(relation) = BoundsRelation::within_clip(opaque, [near, far]);
+            relation
+          }
+          _ => BoundsRelation::Outside,
+        }
+      }
+      (None, _) => BoundsRelation::Outside,
     })
   }
 }
@@ -350,16 +350,12 @@ impl<'a> Canvas<'a> {
     device: Size<u32>,
     transform: Transform,
   ) -> Result<Self, Cannot> {
-    (({
-      let Ok(explicit_value) = transform.is_finite();
-      explicit_value == console_core_paths::IsFiniteAnswer::Yes
-    }) && ({
-      let Ok(explicit_value) = transform.is_valid();
-      explicit_value == console_core_paths::IsValidAnswer::Yes
-    }) && transform.sx > 0.0
-      && transform.sy > 0.0)
-      .then_some(())
-      .ok_or(Cannot::Transform)?;
+    let Ok(valid) = transform.is_valid();
+
+    match (valid, transform.sx > 0.0, transform.sy > 0.0) {
+      (console_core_paths::IsValidAnswer::Yes, true, true) => {}
+      _ => return Err(Cannot::Transform),
+    }
 
     let Ok(available) = fitted::<_, u64>(bytes.len());
     let required = u64::from(device.width)
@@ -437,10 +433,7 @@ impl<'a> Canvas<'a> {
           size,
         };
 
-        let reuse = match self.clip.as_ref() {
-          Some(active) => ClipReuse::from(active.key == key),
-          None => ClipReuse::Different,
-        };
+        let Ok(reuse) = self.set_to(key);
 
         match reuse {
           ClipReuse::Same => return Ok(()),
@@ -451,6 +444,17 @@ impl<'a> Canvas<'a> {
         Some(mask)
       }
     };
+    self.set_replace(next)
+  }
+
+  fn set_to(&mut self, key: ClipKey) -> Result<ClipReuse, Never> {
+    Ok(match self.clip.as_ref() {
+      Some(active) => ClipReuse::from(active.key == key),
+      None => ClipReuse::Different,
+    })
+  }
+
+  fn set_replace(&mut self, next: Option<ClipMask>) -> Result<(), Cannot> {
     let previous = std::mem::replace(&mut self.clip, next);
 
     match previous {
@@ -658,33 +662,37 @@ pub fn rounded(rect: FloatRectangle, radius: f32) -> Result<Option<Path>, Never>
   const SINGLE_CUBIC_CORNER_TOLERANCE: f64 = 0.001;
 
   for element in rounded.path_elements(radius_pixels * SINGLE_CUBIC_CORNER_TOLERANCE) {
-    let Ok(()) = match element {
-      PathEl::MoveTo(end) => {
-        let Ok(point) = path_point(end);
-        path.move_to_pt(point)
-      }
-      PathEl::LineTo(end) => {
-        let Ok(point) = path_point(end);
-        path.line_to_pt(point)
-      }
-      PathEl::QuadTo(control, end) => {
-        let Ok(handle) = path_point(control);
-        let Ok(destination) = path_point(end);
-        path.quad_to_pt(handle, destination)
-      }
-      PathEl::CurveTo(first, second, end) => {
-        let Ok(handle_in) = path_point(first);
-        let Ok(handle_out) = path_point(second);
-        let Ok(destination) = path_point(end);
-        path.cubic_to_pt(handle_in, handle_out, destination)
-      }
-      PathEl::ClosePath => path.close(),
-    };
+    let Ok(()) = rounded_for_path_elements(&mut path, element);
   }
 
   let Ok(finish) = path.finish();
 
   Ok(finish)
+}
+
+fn rounded_for_path_elements(path: &mut PathBuilder, element: PathEl) -> Result<(), Never> {
+  match element {
+    PathEl::MoveTo(end) => {
+      let Ok(point) = path_point(end);
+      path.move_to_pt(point)
+    }
+    PathEl::LineTo(end) => {
+      let Ok(point) = path_point(end);
+      path.line_to_pt(point)
+    }
+    PathEl::QuadTo(control, end) => {
+      let Ok(handle) = path_point(control);
+      let Ok(destination) = path_point(end);
+      path.quad_to_pt(handle, destination)
+    }
+    PathEl::CurveTo(first, second, end) => {
+      let Ok(handle_in) = path_point(first);
+      let Ok(handle_out) = path_point(second);
+      let Ok(destination) = path_point(end);
+      path.cubic_to_pt(handle_in, handle_out, destination)
+    }
+    PathEl::ClosePath => path.close(),
+  }
 }
 
 fn path_point(point: kurbo::Point) -> Result<Point, Never> {
@@ -695,9 +703,9 @@ fn path_point(point: kurbo::Point) -> Result<Point, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::{Cannot, ClipKey, ClipMask, FloatRectangle, LAST_CLIP, Size, Transform, rounded};
   use console_core_geometry::Point;
+  use console_core_iteration::reject::*;
   use console_core_paths::{PathSegment, ScaleFactors};
 
   #[test]

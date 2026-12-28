@@ -1,9 +1,7 @@
 //! Scan out an extended desktop through one DRM card and one session lease.
 
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use console_core_iteration::reject::*;
-use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply,
-};
 mod hdr;
 mod signal;
 pub use signal::{AdaptiveSync, DynamicRange, Signal};
@@ -18,7 +16,8 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_time::{Duration, DurationArithmetic};
-use console_operating_system_files::transactions::descriptor_metadata;
+use console_operating_system_files_local::transactions::descriptor_metadata;
+use console_operating_system_linux_descriptor_polling::{Conditions, WatchSource};
 use console_operating_system_linux_descriptor_polling::{
   LocalPolling, Polling, Readiness, Wake, wait,
 };
@@ -28,7 +27,6 @@ use drm::control::{
   self, Device, Event, ModeFlags, ModeTypeFlags, PageFlipFlags, ResourceHandles, connector, crtc,
   dumbbuffer, encoder, framebuffer,
 };
-use console_operating_system_linux_descriptor_polling::{WatchSource, Conditions};
 use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
@@ -312,7 +310,19 @@ impl Scanout {
   fn open_card(session: &Session, path: &Path) -> io::Result<Card> {
     let lease = session.lease(path)?;
     let descriptor = lease.descriptor()?;
-    let stat = descriptor_metadata(&descriptor)?;
+    let stat = Self::open_stat(&descriptor)?;
+
+    let flags = fcntl_getfl(&descriptor)?;
+    fcntl_setfl(&descriptor, flags | OFlags::NONBLOCK)?;
+    Ok(Card {
+      node: rustix::fs::minor(stat.st_rdev),
+      descriptor,
+      _lease: lease,
+    })
+  }
+
+  fn open_stat(descriptor: &OwnedFd) -> io::Result<rustix::fs::Stat> {
+    let stat = descriptor_metadata(descriptor)?;
 
     match (
       FileType::from_raw_mode(stat.st_mode),
@@ -328,13 +338,7 @@ impl Scanout {
       }
     }
 
-    let flags = fcntl_getfl(&descriptor)?;
-    fcntl_setfl(&descriptor, flags | OFlags::NONBLOCK)?;
-    Ok(Card {
-      node: rustix::fs::minor(stat.st_rdev),
-      descriptor,
-      _lease: lease,
-    })
+    Ok(stat)
   }
 
   #[doc = "The kernel device number identifies the same hardware through any symlink, so another path cannot acquire a second lease."]
@@ -393,7 +397,7 @@ impl Scanout {
     let head = self
       .outputs
       .iter_mut()
-      .find(|head| head.output.connector == connector && head.power == Power::On)
+      .find(|head| (&head.output.connector, &head.power) == (&connector, &Power::On))
       .ok_or_else(|| io::Error::other("inactive DRM connector"))?;
     let slot = match self.flips.writable(head.controller) {
       Ok(Some(slot)) => slot,
@@ -485,7 +489,7 @@ impl Scanout {
     let active = self
       .outputs
       .iter()
-      .find(|head| head.output.connector == connector && head.power == Power::On)
+      .find(|head| (&head.output.connector, &head.power) == (&connector, &Power::On))
       .ok_or_else(|| io::Error::other("the shared buffer output is disabled or disconnected"))?;
 
     match (&active.signal.color, source.range) {
@@ -657,24 +661,7 @@ impl Scanout {
     for event in events {
       match event {
         Event::PageFlip(flip) => {
-          let head = match self.head_by_controller.get(&flip.crtc) {
-            Some(offset) => {
-              let Ok(position) = index(*offset);
-
-              self.outputs.get_mut(position)
-            }
-            None => None,
-          };
-
-          match head {
-            Some(output) => {
-              let Ok(retired) = output.shared.completed();
-              let Ok(()) = retired.release(&self.card);
-            }
-            None => {}
-          }
-
-          let Ok(()) = self.flips.complete(flip.crtc, flip.duration, flip.frame);
+          let Ok(()) = self.collect_events_for_page_flip(&flip);
         }
         Event::Vblank(_) | Event::Unknown(_) => {}
       }
@@ -708,6 +695,30 @@ impl Scanout {
         clock: self.clock,
       })
     }))
+  }
+
+  fn collect_events_for_page_flip(
+    &mut self,
+    flip: &drm::control::PageFlipEvent,
+  ) -> core::result::Result<(), Never> {
+    let head = match self.head_by_controller.get(&flip.crtc) {
+      Some(offset) => {
+        let Ok(position) = index(*offset);
+
+        self.outputs.get_mut(position)
+      }
+      None => None,
+    };
+
+    match head {
+      Some(output) => {
+        let Ok(retired) = output.shared.completed();
+        let Ok(()) = retired.release(&self.card);
+      }
+      None => {}
+    }
+
+    self.flips.complete(flip.crtc, flip.duration, flip.frame)
   }
 
   #[doc = "Wait for a submitted batch and return its timestamp to the presentation owner."]
@@ -767,16 +778,20 @@ impl Scanout {
           Readiness::Readable => {}
         }
 
-        let completed = self.presented()?;
-
-        Ok(match completed {
-          Some(timestamp) => Step::Halt(Some(timestamp)),
-          None => Step::Again(()),
-        })
+        self.finish_completed()
       }
       Wake::TimedOut => Err(io::Error::from(io::ErrorKind::TimedOut)),
       Wake::Interrupted => Ok(Step::Again(())),
     }
+  }
+
+  fn finish_completed(&mut self) -> io::Result<Step<(), Option<Presented>>> {
+    let completed = self.presented()?;
+
+    Ok(match completed {
+      Some(timestamp) => Step::Halt(Some(timestamp)),
+      None => Step::Again(()),
+    })
   }
 }
 
@@ -866,17 +881,7 @@ impl Head {
   fn set_power(&mut self, card: &Card, power: Power, slot: Slot) -> io::Result<()> {
     match power {
       Power::On => {
-        let buffer = match slot {
-          Slot::First => self.first.framebuffer,
-          Slot::Second => self.second.framebuffer,
-        };
-        card.set_crtc(
-          self.controller,
-          Some(buffer),
-          (0, 0),
-          &[self.output.connector.0],
-          Some(self.output.timing),
-        )?;
+        self.apply_display_power(card, slot)?;
       }
       Power::Off => card.set_crtc(self.controller, None, (0, 0), &[], None)?,
     }
@@ -884,6 +889,21 @@ impl Head {
     self.power = power;
     let Ok(()) = self.shared.clear(card);
 
+    Ok(())
+  }
+
+  fn apply_display_power(&mut self, card: &Card, slot: Slot) -> io::Result<()> {
+    let buffer = match slot {
+      Slot::First => self.first.framebuffer,
+      Slot::Second => self.second.framebuffer,
+    };
+    card.set_crtc(
+      self.controller,
+      Some(buffer),
+      (0, 0),
+      &[self.output.connector.0],
+      Some(self.output.timing),
+    )?;
     Ok(())
   }
 }
@@ -1056,7 +1076,8 @@ fn output_routes(
          timing,
        }| {
         original
-          .reject(|_| connector.state() == connector::State::Disconnected || timing.is_some())
+          .reject(|_| connector.state() == connector::State::Disconnected)
+          .reject(|_| timing.is_some())
       },
     )
     .collect();
@@ -1075,7 +1096,10 @@ fn output_routes(
     let mut controllers = Vec::new();
     let mut seen = HashSet::new();
 
-    match original.reject(|id| !previous.contains_key(id) || protected.contains(id)) {
+    match original
+      .reject(|id| !previous.contains_key(id))
+      .reject(|id| protected.contains(id))
+    {
       Some(preferred) => {
         let _first = seen.insert(preferred);
         controllers.push(preferred);
@@ -1266,10 +1290,7 @@ fn refresh_millihertz(timing: RefreshTiming) -> Result<u32, Never> {
     ModeFlags::INTERLACE => 2,
     _progressive => 1,
   };
-  let scans = match flags & ModeFlags::DBLSCAN {
-    ModeFlags::DBLSCAN => 2,
-    _single_scan => 1,
-  };
+  let Ok(scans) = refresh_millihertz_scans(flags);
   let numerator = u64::from(clock_khz)
     .within_limits_multiply(1_000_000)
     .within_limits_multiply(fields);
@@ -1282,6 +1303,13 @@ fn refresh_millihertz(timing: RefreshTiming) -> Result<u32, Never> {
     .within_limits_divide(divisor);
 
   fitted(rounded)
+}
+
+fn refresh_millihertz_scans(flags: ModeFlags) -> Result<u64, Never> {
+  Ok(match flags & ModeFlags::DBLSCAN {
+    ModeFlags::DBLSCAN => 2,
+    _single_scan => 1,
+  })
 }
 
 fn attached_controller(

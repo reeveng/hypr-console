@@ -155,6 +155,10 @@ pub fn build(at: &Path) -> Result<PathBuf, Box<dyn Error>> {
     checked(generated)?;
   }
 
+  build_binary(at, source, binary)
+}
+
+fn build_binary(at: &Path, source: PathBuf, binary: PathBuf) -> Result<PathBuf, Box<dyn Error>> {
   let Ok(mut pkg_config) = console_core_external_programs::Program::PkgConfig.command();
   let pkg = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
@@ -202,6 +206,10 @@ pub fn sample(
   )?;
   let bytes = checked(measured)?;
   let output = String::from_utf8(bytes)?;
+  sample_split_whitespace(&output)
+}
+
+fn sample_split_whitespace(output: &str) -> Result<(Duration, Vec<Duration>), Box<dyn Error>> {
   let mut words = output.split_whitespace();
   let first = words.next().ok_or("Hyprwire sample had no time")?;
   let nanos = first.parse()?;

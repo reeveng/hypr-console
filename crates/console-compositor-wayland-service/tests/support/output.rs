@@ -1,6 +1,5 @@
 //! Observe the same output through application, screenshot, and input clients.
 
-use console_core_iteration::reject::*;
 use super::{
   Client, ControlStatus, Failure, Result, Server, Window, WorkspacePresentation, applied,
   desktop_shell, host, write_configuration,
@@ -8,11 +7,13 @@ use super::{
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_temporary_directories::{LocalTemporaryDirectories, private};
-use console_waiting::clock::SystemMonotonicClock;
 use console_operating_system::wayland::client::protocol::{wl_output, wl_surface};
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::client::{QueueHandle, WEnum, delegate_noop};
 use console_operating_system::wayland::protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1;
 use console_operating_system::wayland::protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1;
@@ -26,6 +27,7 @@ use console_operating_system::wayland::protocols::xdg::xdg_output::zv1::client::
 use console_operating_system::wayland::protocols_wlr::screencopy::v1::client::{
   zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, zwlr_screencopy_manager_v1,
 };
+use console_waiting::clock::SystemMonotonicClock;
 use serde_json::json;
 use std::collections::HashSet;
 use std::os::unix::fs::FileExt;
@@ -278,24 +280,35 @@ fn a_hidden_window_retains_its_display_scale_until_it_moves() -> Result<()> {
   let manager: wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1 =
     client.globals.bind(&queue, 1..=1, ())?;
   let _preference = manager.get_fractional_scale(&window.surface, &queue, ());
+  check_roundtrip(&server, &mut client)?;
+  assert_eq!(client.events.output.preferred, Some(150));
+
+  write_configuration(&config, &settings(150))?;
+  check_client(&mut server, &mut client)
+}
+
+#[cfg(test)]
+fn check_roundtrip(server: &Server, client: &mut Client) -> Result<()> {
   client.roundtrip()?;
   assert_eq!(client.events.output.preferred, Some(150));
 
   applied(
-    &server,
+    server,
     json!({"action": "switch_workspace", "workspace": 3}),
   )?;
-  applied(&server, json!({"action": "focus_output", "output": 2}))?;
+  applied(server, json!({"action": "focus_output", "output": 2}))?;
   client.roundtrip()?;
-  assert_eq!(client.events.output.preferred, Some(150));
+  Ok(())
+}
 
-  write_configuration(&config, &settings(150))?;
-  applied(&server, json!({"action": "reload_configuration"}))?;
+#[cfg(test)]
+fn check_client(server: &mut Server, client: &mut Client) -> Result<()> {
+  applied(server, json!({"action": "reload_configuration"}))?;
   client.roundtrip()?;
   assert_eq!(client.events.output.preferred, Some(180));
 
   applied(
-    &server,
+    server,
     json!({"action": "switch_workspace", "workspace": 1}),
   )?;
   client.roundtrip()?;
@@ -309,16 +322,7 @@ fn panel_and_lock_surfaces_receive_the_target_scale_before_the_first_buffer() ->
   use console_operating_system::wayland::protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1;
   use console_operating_system::wayland::protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1;
 
-  let directory = LocalTemporaryDirectories::run(private("assigned-scale"))?;
-  write_configuration(
-    &directory.join("console/compositor.json"),
-    &json!({
-      "version": 1,
-      "outputs": {"CONSOLE-2": {"scale_percent": 175}},
-      "virtual_outputs": [{"width": 320, "height": 200}]
-    }),
-  )?;
-  let mut server = Server::launch_at(directory, None, None)?;
+  let mut server = prepare_server()?;
   let mut client = Client::connect(&server)?;
   let (_, secondary) = bind_both_outputs(&mut client)?;
   let queue = client.queue.handle();
@@ -365,6 +369,21 @@ fn panel_and_lock_surfaces_receive_the_target_scale_before_the_first_buffer() ->
   server.stop()
 }
 
+#[cfg(test)]
+fn prepare_server() -> Result<Server> {
+  let directory = LocalTemporaryDirectories::run(private("assigned-scale"))?;
+  write_configuration(
+    &directory.join("console/compositor.json"),
+    &json!({
+      "version": 1,
+      "outputs": {"CONSOLE-2": {"scale_percent": 175}},
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
+  )?;
+  let server = Server::launch_at(directory, None, None)?;
+  Ok(server)
+}
+
 #[test]
 fn placed_outputs_keep_window_offsets_and_clients_across_position_and_mode_changes() -> Result<()>
 {
@@ -380,19 +399,32 @@ fn placed_outputs_keep_window_offsets_and_clients_across_position_and_mode_chang
   };
   write_configuration(&config, &layout(-320, 20, 320, 200))?;
   let mut server = Server::launch_at(directory, None, None)?;
-  applied(&server, json!({ "action": "focus_output", "output": 2 }))?;
-  let (mut client, window) = Client::with_window(&server, "placed")?;
-  server.tiles(&[("placed", -320, 20, 320, 200)])?;
+  let (mut client, window) = prepare_client(&server)?;
   let (_, secondary) = bind_both_outputs(&mut client)?;
   let queue = client.queue.handle();
   let names: zxdg_output_manager_v1::ZxdgOutputManagerV1 =
     client.globals.bind(&queue, 3..=3, ())?;
   let _name = names.get_xdg_output(&secondary, &queue, ());
+  let color = prepare_color(&server, &mut client, &window)?;
+  write_configuration(&config, &layout(0, -240, 400, 240))?;
+  check_color(&mut server, &mut client, &secondary, color)
+}
+
+#[cfg(test)]
+fn prepare_client(server: &Server) -> Result<(Client, Window)> {
+  applied(server, json!({ "action": "focus_output", "output": 2 }))?;
+  let (client, window) = Client::with_window(server, "placed")?;
+  server.tiles(&[("placed", -320, 20, 320, 200)])?;
+  Ok((client, window))
+}
+
+#[cfg(test)]
+fn prepare_color(server: &Server, client: &mut Client, window: &Window) -> Result<[u8; 4]> {
   client.roundtrip()?;
   assert_eq!(client.events.output.position, Some((-320, 20)));
 
   applied(
-    &server,
+    server,
     json!({
       "action": "set_floating_geometry", "x": -280, "y": 60, "width": 120, "height": 90
     }),
@@ -401,15 +433,23 @@ fn placed_outputs_keep_window_offsets_and_clients_across_position_and_mode_chang
   let color = [0x33, 0x66, 0xaa, 0xff];
   client.draw_color(&window.surface, 12, color)?;
   client.roundtrip()?;
-  write_configuration(&config, &layout(0, -240, 400, 240))?;
-  applied(&server, json!({"action": "reload_configuration"}))?;
+  Ok(color)
+}
+
+#[cfg(test)]
+fn check_color(
+  server: &mut Server,
+  client: &mut Client,
+  secondary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+  color: [u8; 4],
+) -> Result<()> {
+  applied(server, json!({"action": "reload_configuration"}))?;
   server.tiles(&[("placed", 40, -200, 120, 90)])?;
   client.roundtrip()?;
   assert_eq!(client.events.output.position, Some((0, -240)));
   assert_eq!(client.events.output.logical, Some((400, 240)));
   assert_eq!(client.events.output.mode, Some((400, 240)));
-  let (file, extent) =
-    desktop_shell::capture_output_region(&mut client, &secondary, [40, 40, 1, 1])?;
+  let (file, extent) = desktop_shell::capture_output_region(client, secondary, [40, 40, 1, 1])?;
   let mut pixel = [0; 4];
   file.read_exact_at(&mut pixel, 0)?;
   assert_eq!(extent, (1, 1, 4));
@@ -433,10 +473,7 @@ fn a_rotated_output_reports_panel_mode_and_captures_the_upright_picture() -> Res
   write_configuration(&path, &layout(1, 125))?;
   let mut server = Server::launch_at(directory, None, None)?;
   applied(&server, json!({"action": "focus_output", "output": 2}))?;
-  let (mut client, window) = Client::with_window(&server, "rotated")?;
-  client.draw_color(&window.surface, 12, SECONDARY_COLOR)?;
-  client.roundtrip()?;
-  server.tiles(&[("rotated", 800, 0, 160, 256)])?;
+  let (mut client, window) = prepare_window(&server)?;
   let (primary, secondary) = bind_both_outputs(&mut client)?;
   let queue = client.queue.handle();
   let output: zxdg_output_manager_v1::ZxdgOutputManagerV1 =
@@ -445,23 +482,10 @@ fn a_rotated_output_reports_panel_mode_and_captures_the_upright_picture() -> Res
   let scale: wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1 =
     client.globals.bind(&queue, 1..=1, ())?;
   let _preferred = scale.get_fractional_scale(&window.surface, &queue, ());
-  client.roundtrip()?;
-  assert_eq!(client.events.output.mode, Some((320, 200)));
-  assert_eq!(
-    client.events.output.transform,
-    Some(WEnum::Value(wl_output::Transform::_90))
-  );
-  assert_eq!(client.events.output.logical, Some((160, 256)));
-  assert_eq!(client.events.output.position, Some((800, 0)));
-  assert_eq!(client.events.output.preferred, Some(150));
-  assert_eq!(client.events.output.scale, Some(2));
-  expect_capture(&mut client, &secondary, (200, 320, 800), SECONDARY_COLOR)?;
-  let stale = offer_capture(&mut client, &secondary, (200, 320, 800))?;
+  let stale = prepare_stale(&mut client, &secondary)?;
 
   write_configuration(&path, &layout(0, 150))?;
-  applied(&server, json!({"action": "reload_configuration"}))?;
-  server.tiles(&[("rotated", 800, 0, 213, 133)])?;
-  client.roundtrip()?;
+  check_applied(&server, &mut client)?;
   assert_eq!(client.events.output.mode, Some((320, 200)));
   assert_eq!(
     client.events.output.transform,
@@ -490,33 +514,49 @@ fn a_rotated_output_reports_panel_mode_and_captures_the_upright_picture() -> Res
   server.stop()
 }
 
+#[cfg(test)]
+fn prepare_window(server: &Server) -> Result<(Client, Window)> {
+  let (mut client, window) = Client::with_window(server, "rotated")?;
+  client.draw_color(&window.surface, 12, SECONDARY_COLOR)?;
+  client.roundtrip()?;
+  server.tiles(&[("rotated", 800, 0, 160, 256)])?;
+  Ok((client, window))
+}
+
+#[cfg(test)]
+fn prepare_stale(
+  client: &mut Client,
+  secondary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+) -> Result<ZwlrScreencopyFrameV1> {
+  client.roundtrip()?;
+  assert_eq!(client.events.output.mode, Some((320, 200)));
+  assert_eq!(
+    client.events.output.transform,
+    Some(WEnum::Value(wl_output::Transform::_90))
+  );
+  assert_eq!(client.events.output.logical, Some((160, 256)));
+  assert_eq!(client.events.output.position, Some((800, 0)));
+  assert_eq!(client.events.output.preferred, Some(150));
+  assert_eq!(client.events.output.scale, Some(2));
+  expect_capture(client, secondary, (200, 320, 800), SECONDARY_COLOR)?;
+  let stale = offer_capture(client, secondary, (200, 320, 800))?;
+  Ok(stale)
+}
+
+#[cfg(test)]
+fn check_applied(server: &Server, client: &mut Client) -> Result<()> {
+  applied(server, json!({"action": "reload_configuration"}))?;
+  server.tiles(&[("rotated", 800, 0, 213, 133)])?;
+  client.roundtrip()?;
+  Ok(())
+}
+
 #[test]
 fn virtual_outputs_show_independent_workspaces_and_capture_the_named_output() -> Result<()> {
-  let directory = LocalTemporaryDirectories::run(private("virtual-outputs"))?;
-  let config = directory.join("console/compositor.json");
-  write_configuration(
-    &config,
-    &json!({
-      "version": 1,
-      "tiling": super::BORDERLESS_TILES,
-      "virtual_outputs": [{"width": 320, "height": 200}]
-    }),
-  )?;
-  let mut server = Server::launch_at(directory, None, None)?;
+  let (config, mut server) = prepare_config()?;
   let (mut left, first) = Client::with_window(&server, "left")?;
-  let red = [0x11, 0x22, 0xbb, 0xff];
-  left.draw_color(&first.surface, 12, red)?;
-  left.roundtrip()?;
-
-  applied(&server, json!({"action": "focus_output", "output": 2}))?;
-  let attached = server.outputs()?;
-  assert!(
-    matches!(attached.as_slice(), [primary, secondary] if !primary.focused && secondary.focused),
-    "{attached:?}"
-  );
-  let (mut right, second) = Client::with_window(&server, "right")?;
-  right.draw_color(&second.surface, 13, SECONDARY_COLOR)?;
-  server.tiles(&[("left", 0, 0, 800, 480), ("right", 800, 0, 320, 200)])?;
+  let red = paint_primary_and_focus_secondary(&server, &mut left, &first)?;
+  let (mut right, second) = open_secondary_window(&server)?;
   let (primary, secondary) = bind_both_outputs(&mut right)?;
   let handle = right.queue.handle();
   let names: zxdg_output_manager_v1::ZxdgOutputManagerV1 =
@@ -548,6 +588,52 @@ fn virtual_outputs_show_independent_workspaces_and_capture_the_named_output() ->
   server.stop()
 }
 
+#[cfg(test)]
+fn prepare_config() -> Result<(std::path::PathBuf, Server)> {
+  let directory = LocalTemporaryDirectories::run(private("virtual-outputs"))?;
+  let config = directory.join("console/compositor.json");
+  write_configuration(
+    &config,
+    &json!({
+      "version": 1,
+      "tiling": super::BORDERLESS_TILES,
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
+  )?;
+  let server = Server::launch_at(directory, None, None)?;
+  Ok((config, server))
+}
+
+#[cfg(test)]
+fn paint_primary_and_focus_secondary(
+  server: &Server,
+  left: &mut Client,
+  first: &Window,
+) -> Result<[u8; 4]> {
+  let red = [0x11, 0x22, 0xbb, 0xff];
+  left.draw_color(&first.surface, 12, red)?;
+  left.roundtrip()?;
+
+  applied(server, json!({"action": "focus_output", "output": 2}))?;
+  Ok(red)
+}
+
+#[cfg(test)]
+fn open_secondary_window(server: &Server) -> Result<(Client, Window)> {
+  let attached = server.outputs()?;
+  assert!(
+    attached
+      .iter()
+      .map(|output| output.focused)
+      .eq([false, true]),
+    "{attached:?}"
+  );
+  let (right, second) = Client::with_window(server, "right")?;
+  right.draw_color(&second.surface, 13, SECONDARY_COLOR)?;
+  server.tiles(&[("left", 0, 0, 800, 480), ("right", 800, 0, 320, 200)])?;
+  Ok((right, second))
+}
+
 fn move_between_workspaces(
   server: &Server,
   client: &mut Client,
@@ -568,6 +654,35 @@ fn move_between_workspaces(
     [] | [_] => return Err(Failure::from("expected both output workspaces")),
   }
 
+  finish_prepare_applied(server, client, primary, secondary, window)
+}
+
+fn finish_prepare_applied(
+  server: &Server,
+  client: &mut Client,
+  primary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+  secondary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+  window: &Window,
+) -> Result<u64> {
+  prepare_applied(server, client, primary)?;
+  let id = prepare_expect_capture(server, client, secondary)?;
+  client.wait_for(
+    |observed| {
+      let membership = &observed.events.output.membership;
+      let on_primary = membership.contains(&(window.surface.clone(), primary.clone()));
+      let on_secondary = membership.contains(&(window.surface.clone(), secondary.clone()));
+      Ok((on_primary, on_secondary) == (true, false))
+    },
+    "window output membership did not follow its workspace move",
+  )?;
+  finish_secondary(server, client, primary, secondary, id)
+}
+
+fn prepare_applied(
+  server: &Server,
+  client: &mut Client,
+  primary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+) -> Result<()> {
   applied(
     server,
     json!({"action": "switch_workspace", "workspace": 1}),
@@ -577,6 +692,14 @@ fn move_between_workspaces(
     json!({"action": "switch_workspace", "workspace": 3}),
   )?;
   expect_capture(client, primary, (800, 480, 3200), WALLPAPER)?;
+  Ok(())
+}
+
+fn prepare_expect_capture(
+  server: &Server,
+  client: &mut Client,
+  secondary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+) -> Result<u64> {
   expect_capture(client, secondary, (320, 200, 1280), SECONDARY_COLOR)?;
 
   let windows = server.windows()?;
@@ -590,23 +713,16 @@ fn move_between_workspaces(
     json!({"action": "move_window_to_workspace", "id": id, "workspace": 3}),
   )?;
   server.tiles(&[("left", 0, 0, 800, 480), ("right", 0, 0, 800, 480)])?;
-  client.wait_for(
-    |observed| {
-      Ok(
-        observed
-          .events
-          .output
-          .membership
-          .contains(&(window.surface.clone(), primary.clone()))
-          && !observed
-            .events
-            .output
-            .membership
-            .contains(&(window.surface.clone(), secondary.clone())),
-      )
-    },
-    "window output membership did not follow its workspace move",
-  )?;
+  Ok(id)
+}
+
+fn finish_secondary(
+  server: &Server,
+  client: &mut Client,
+  primary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+  secondary: &console_operating_system::wayland::client::protocol::wl_output::WlOutput,
+  id: u64,
+) -> Result<u64> {
   expect_capture(client, primary, (800, 480, 3200), SECONDARY_COLOR)?;
   expect_capture(client, secondary, (320, 200, 1280), WALLPAPER)?;
 
@@ -1008,6 +1124,15 @@ fn expect_scale_reload(server: &Server, client: &mut Client, config: &Path) -> R
     Equality::Unequal => return Err(Failure::from("invalid scale changed the preferred scale")),
   }
 
+  expect_scale_reload_with_rejected(server, client, config, rejected)
+}
+
+fn expect_scale_reload_with_rejected(
+  server: &Server,
+  client: &mut Client,
+  config: &Path,
+  rejected: ControlStatus,
+) -> Result<()> {
   match rejected {
     ControlStatus::ConfigurationFailed { .. } => {}
     unexpected @ (ControlStatus::Applied
@@ -1027,11 +1152,14 @@ fn expect_scale_reload(server: &Server, client: &mut Client, config: &Path) -> R
   applied(server, json!({"action": "reload_configuration"}))?;
   client.wait_for(
     |observed| {
-      Ok(
-        observed.events.output.preferred == Some(240)
-          && observed.events.output.logical == Some((400, 240))
-          && observed.events.output.mode == Some((800, 480)),
-      )
+      Ok(matches!(
+        (
+          &observed.events.output.preferred,
+          &observed.events.output.logical,
+          &observed.events.output.mode
+        ),
+        (Some(240), Some((400, 240)), Some((800, 480)))
+      ))
     },
     "scale and logical geometry did not update with the original panel mode",
   )?;
@@ -1048,11 +1176,7 @@ fn benchmark_output_recovery() -> Result<()> {
   let detached = json!({"version": 1, "virtual_outputs": []});
   write_configuration(&config, &attached)?;
   let mut server = Server::launch_at(directory, None, Some(&config))?;
-  applied(&server, json!({"action": "focus_output", "output": 2}))?;
-  let (mut client, window) = Client::with_window(&server, "recovery")?;
-  let blue = [0xcc, 0x22, 0x11, 0xff];
-  client.draw_color(&window.surface, 12, blue)?;
-  client.roundtrip()?;
+  let (mut client, _window, blue) = open_recovery_window(&server)?;
 
   let mut samples = Vec::new();
 
@@ -1079,4 +1203,14 @@ fn benchmark_output_recovery() -> Result<()> {
     &mut samples,
   )?;
   server.stop()
+}
+
+#[cfg(test)]
+fn open_recovery_window(server: &Server) -> Result<(Client, Window, [u8; 4])> {
+  applied(server, json!({"action": "focus_output", "output": 2}))?;
+  let (mut client, window) = Client::with_window(server, "recovery")?;
+  let blue = [0xcc, 0x22, 0x11, 0xff];
+  client.draw_color(&window.surface, 12, blue)?;
+  client.roundtrip()?;
+  Ok((client, window, blue))
 }

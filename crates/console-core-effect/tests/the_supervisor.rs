@@ -1,7 +1,7 @@
 #![cfg(feature = "host")]
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::cell::Cell;
 
 use console_core_effect::{
@@ -59,8 +59,14 @@ impl From<WorkerEvent<'_, SupervisorError>> for Observed {
         next_restart,
       } => Self::Retrying(*fault, delay, next_restart),
       WorkerEvent::Retrying { .. } => Self::UnexpectedRetry,
-      WorkerEvent::Recovered { restarts, at, outage } => Self::Recovered(restarts, at, outage),
-      WorkerEvent::Stopped { reason, restarts, .. } => Self::Stopped(reason, restarts),
+      WorkerEvent::Recovered {
+        restarts,
+        at,
+        outage,
+      } => Self::Recovered(restarts, at, outage),
+      WorkerEvent::Stopped {
+        reason, restarts, ..
+      } => Self::Stopped(reason, restarts),
     }
   }
 }
@@ -119,7 +125,11 @@ fn run(
   };
   let clock = Cell::new(Duration::ZERO);
   let events = Cell::new(Vec::new());
-  let mut script = Script { attempts: attempts.iter(), clock: &clock, interruption };
+  let mut script = Script {
+    attempts: attempts.iter(),
+    clock: &clock,
+    interruption,
+  };
   let ended = supervisor.run(
     &mut script,
     || Ok(clock.get()),
@@ -175,7 +185,11 @@ fn a_connection_that_keeps_falling_over_spends_its_budget() {
     [
       Observed::Retrying(SupervisorError::Disconnected, FIRST, 1),
       Observed::Recovered(1, FIRST, FIRST),
-      Observed::Retrying(SupervisorError::Disconnected, FIRST.within_limits_multiply(2), 2),
+      Observed::Retrying(
+        SupervisorError::Disconnected,
+        FIRST.within_limits_multiply(2),
+        2
+      ),
       Observed::Stopped(StopReason::BudgetExhausted, 2),
     ]
   );

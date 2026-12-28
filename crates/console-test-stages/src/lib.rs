@@ -42,7 +42,6 @@
 
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -62,181 +61,78 @@ pub mod putting_back;
 pub mod stopping;
 pub mod watching;
 
-#[derive(Debug)]
-pub enum Error {
-  Machine(std::io::Error),
-  RemoteCommand {
-    host: String,
-    command: String,
-    status: std::process::ExitStatus,
-    stderr: String,
-  },
-  Scratch(console_core_temporary_directories::Unmade),
-  Unwritten(console_core_atomic_writes::Unwritten),
-  NoPointer(PathBuf),
-  AlreadyTaken(&'static str),
-  NoBus(PathBuf),
-  TookNoPicture(String),
-  NestedPictureGone,
-  NoScreenSaid(PathBuf, std::io::Error),
-  NoScreenAtAll(PathBuf),
-  NoSize(PathBuf, String),
-  NoWindowsSaid(PathBuf, std::io::Error),
-  Query(console_compositor::HyprctlError),
-  Pressing(console_input_gamepad::GamepadError),
-  Layers(serde_json::Error),
-  Read(PathBuf, std::io::Error),
-  NotAPicture(
-    PathBuf,
-    console_core_portable_network_graphics_files::PngError,
-  ),
-  OffTheEdge(Point<i64>, Size<u32>),
-  Hostless,
-  Unnamed(console_device_name::Unnamed),
-  DeviceWroteNoPicture,
-  DevicePictureGone,
-  Undeclared(console_screen::Undeclared),
-  NotInside(Point<i32>, String),
-  UnnamedKey,
-  NotBuilt(PathBuf),
-  Stale(PathBuf),
-  SaidNothingDrawn(String, std::io::Error, String),
-  NotNested(String, String),
-  RenderError(console_panel_user_interface::description::RenderError),
-  DrewNothing(String),
-  OfferUnanswered(String, Vec<String>),
-  MarkWithoutOffer(String),
-  TooManyMarks(String, u32),
-  OutOfReach(String, (i32, i32), Vec<String>),
-  NoWayOut(String, String),
-  Hidden(String, Vec<String>),
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Error::Machine(fault) => write!(to, "{fault}"),
-      Error::RemoteCommand {
-        host,
-        command,
-        status,
-        stderr,
-      } => write!(to, "{host}: {command}: {status}: {stderr}"),
-      Error::Scratch(fault) => write!(to, "{fault}"),
-      Error::Unwritten(fault) => write!(to, "{fault}"),
-      Error::NoPointer(at) => write!(
-        to,
-        "{} is not there, so nothing would be pressed: cargo build -p console-input-pointer",
-        at.display()
-      ),
-      Error::AlreadyTaken(what) => {
-        write!(
-          to,
-          "the picture has already been taken; {what} before looking"
-        )
-      }
-      Error::NoBus(at) => write!(
-        to,
-        "a bus of this check's own never listened on {}",
-        at.display()
-      ),
-      Error::TookNoPicture(last) => write!(to, "the nested desktop took no picture: {last}"),
-      Error::NestedPictureGone => {
-        write!(to, "the nested desktop took a picture and then had none")
-      }
-      Error::NoScreenSaid(at, reported) => write!(
-        to,
-        "{}: the nested desktop said nothing about its screen: {reported}",
-        at.display()
-      ),
-      Error::NoScreenAtAll(at) => write!(
-        to,
-        "{}: the nested desktop had no screen at all",
-        at.display()
-      ),
-      Error::NoSize(at, named) => {
-        write!(to, "{} says nothing about how big {named} is", at.display())
-      }
-      Error::NoWindowsSaid(at, reported) => write!(
-        to,
-        "{}: the nested desktop said no windows: {reported}",
-        at.display()
-      ),
-      Error::Query(reported) => write!(to, "{reported}"),
-      Error::Pressing(reported) => write!(to, "{reported}"),
-      Error::Layers(reported) => write!(to, "layers: {reported}"),
-      Error::Read(at, reported) => write!(to, "{}: {reported}", at.display()),
-      Error::NotAPicture(at, reported) => {
-        write!(to, "{} is not a picture: {reported}", at.display())
-      }
-      Error::OffTheEdge(spot, room) => write!(
-        to,
-        "{},{} is off the edge of a {}x{} picture",
-        spot.x, spot.y, room.width, room.height
-      ),
-      Error::Hostless => write!(
-        to,
-        "CONSOLE_HOST is not set, so there is no device to talk to. \
-                Set it to the device, as in CONSOLE_HOST=root@handheld."
-      ),
-      Error::Unnamed(reported) => write!(to, "{reported}"),
-      Error::DeviceWroteNoPicture => write!(to, "the device never wrote a picture to /tmp"),
-      Error::DevicePictureGone => write!(to, "the device took a picture and then had none"),
-      Error::Undeclared(reported) => write!(to, "{reported}"),
-      Error::NotInside(spot, panel) => {
-        write!(to, "({}, {}) is not a place inside {panel}", spot.x, spot.y)
-      }
-      Error::UnnamedKey => write!(to, "a key with no name"),
-      Error::NotBuilt(at) => write!(
-        to,
-        "{} is not in target/debug, so there would be nothing to open: \
-               cargo build --workspace",
-        at.display()
-      ),
-      Error::Stale(at) => write!(
-        to,
-        "{} was built before console-panel was last edited, so this would hold \
-               today's rules against yesterday's panel: cargo build --workspace",
-        at.display()
-      ),
-      Error::SaidNothingDrawn(program, reported, why) => {
-        write!(
-          to,
-          "{program} said nothing about what it drew ({reported}):\n{why}"
-        )
-      }
-      Error::NotNested(program, why) => write!(
-        to,
-        "the desktop {program} was opened in did not come up as it was asked to:\n{why}"
-      ),
-      Error::RenderError(reported) => write!(to, "{reported}"),
-      Error::DrewNothing(program) => write!(to, "{program} drew nothing at all"),
-      Error::OfferUnanswered(panel, missing) => write!(
-        to,
-        "{panel} offers something behind Y that no finger can reach: {}",
-        missing.join(", ")
-      ),
-      Error::MarkWithoutOffer(panel) => {
-        write!(to, "{panel} draws a mark for an offer it does not make")
-      }
-      Error::TooManyMarks(panel, marks) => write!(
-        to,
-        "{panel} draws {marks} marks for Y where a card with one subject wants one"
-      ),
-      Error::OutOfReach(panel, room, off) => write!(
-        to,
-        "{panel} draws these where a hand cannot land, in a room of {room:?}: {}",
-        off.join(", ")
-      ),
-      Error::NoWayOut(panel, tab) => write!(to, "{panel} draws no way out, on the {tab} tab"),
-      Error::Hidden(panel, missing) => {
-        write!(
-          to,
-          "{panel} carries what it never drew: {}",
-          missing.join("; ")
-        )
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    Machine(fault: std::io::Error) => "{fault}",
+    RemoteCommand {
+      host: String,
+      command: String,
+      status: std::process::ExitStatus,
+      stderr: String,
+    } =>
+      "{host}: {command}: {status}: {stderr}",
+    Scratch(fault: console_core_temporary_directories::Unmade) => "{fault}",
+    Unwritten(fault: console_core_atomic_writes::Unwritten) => "{fault}",
+    NoPointer(at: PathBuf) =>
+      ("{} is not there, so nothing would be pressed: cargo build -p console-input-pointer", at.display()),
+    AlreadyTaken(what: &'static str) =>
+      "the picture has already been taken; {what} before looking",
+    NoBus(at: PathBuf) => ("a bus of this check's own never listened on {}", at.display()),
+    TookNoPicture(last: String) => "the nested desktop took no picture: {last}",
+    NestedPictureGone => "the nested desktop took a picture and then had none",
+    NoScreenSaid(at: PathBuf, reported: std::io::Error) =>
+      ("{}: the nested desktop said nothing about its screen: {reported}", at.display()),
+    NoScreenAtAll(at: PathBuf) =>
+      ("{}: the nested desktop had no screen at all", at.display()),
+    NoSize(at: PathBuf, named: String) =>
+      ("{} says nothing about how big {named} is", at.display()),
+    NoWindowsSaid(at: PathBuf, reported: std::io::Error) =>
+      ("{}: the nested desktop said no windows: {reported}", at.display()),
+    Query(reported: console_compositor::HyprctlError) => "{reported}",
+    Pressing(reported: console_input_gamepad::GamepadError) => "{reported}",
+    Layers(reported: serde_json::Error) => "layers: {reported}",
+    Read(at: PathBuf, reported: std::io::Error) => ("{}: {reported}", at.display()),
+    NotAPicture(
+      at: PathBuf,
+      reported: console_core_portable_network_graphics_files::PngError,
+    ) =>
+      ("{} is not a picture: {reported}", at.display()),
+    OffTheEdge(spot: Point<i64>, room: Size<u32>) =>
+      ("{},{} is off the edge of a {}x{} picture", spot.x, spot.y, room.width, room.height),
+    Hostless =>
+      "CONSOLE_HOST is not set, so there is no device to talk to. \
+                Set it to the device, as in CONSOLE_HOST=root@handheld.",
+    Unnamed(reported: console_device_name::Unnamed) => "{reported}",
+    DeviceWroteNoPicture => "the device never wrote a picture to /tmp",
+    DevicePictureGone => "the device took a picture and then had none",
+    Undeclared(reported: console_screen::Undeclared) => "{reported}",
+    NotInside(spot: Point<i32>, panel: String) =>
+      ("({}, {}) is not a place inside {panel}", spot.x, spot.y),
+    UnnamedKey => "a key with no name",
+    NotBuilt(at: PathBuf) =>
+      ("{} is not in target/debug, so there would be nothing to open: \
+               cargo build --workspace", at.display()),
+    Stale(at: PathBuf) =>
+      ("{} was built before console-panel was last edited, so this would hold \
+               today's rules against yesterday's panel: cargo build --workspace", at.display()),
+    SaidNothingDrawn(program: String, reported: std::io::Error, why: String) =>
+      "{program} said nothing about what it drew ({reported}):\n{why}",
+    NotNested(program: String, why: String) =>
+      "the desktop {program} was opened in did not come up as it was asked to:\n{why}",
+    RenderError(reported: console_panel_user_interface::description::RenderError) =>
+      "{reported}",
+    DrewNothing(program: String) => "{program} drew nothing at all",
+    OfferUnanswered(panel: String, missing: Vec<String>) =>
+      ("{panel} offers something behind Y that no finger can reach: {}", missing.join(", ")),
+    MarkWithoutOffer(panel: String) => "{panel} draws a mark for an offer it does not make",
+    TooManyMarks(panel: String, marks: u32) =>
+      "{panel} draws {marks} marks for Y where a card with one subject wants one",
+    OutOfReach(panel: String, room: (i32, i32), off: Vec<String>) =>
+      ("{panel} draws these where a hand cannot land, in a room of {room:?}: {}", off.join(", ")),
+    NoWayOut(panel: String, tab: String) => "{panel} draws no way out, on the {tab} tab",
+    Hidden(panel: String, missing: Vec<String>) =>
+      ("{panel} carries what it never drew: {}", missing.join("; ")),
   }
 }
 

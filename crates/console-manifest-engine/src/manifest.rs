@@ -97,11 +97,13 @@ impl<'a> LiveFile<'a> {
       None => return Err(Unapplied::InvalidFilePath(live.to_string())),
     };
 
-    (path
+    let invalid = || Unapplied::InvalidFilePath(live.to_string());
+    (!path.contains('\0')).then_some(()).ok_or_else(invalid)?;
+    path
       .split('/')
-      .all(|name| !matches!(name, "" | "." | "..") && !name.contains('\0')))
-    .then_some(Self(path))
-    .ok_or_else(|| Unapplied::InvalidFilePath(live.to_string()))
+      .all(|name| !matches!(name, "" | "." | ".."))
+      .then_some(Self(path))
+      .ok_or_else(invalid)
   }
 }
 
@@ -116,9 +118,12 @@ pub struct BuildName<'a>(&'a str);
 
 impl<'a> BuildName<'a> {
   pub fn parse(name: &'a str) -> Result<Self, Unapplied> {
-    (!matches!(name, "" | "." | "..") && !name.starts_with('-') && !name.contains(['/', '\0']))
-      .then_some(Self(name))
-      .ok_or_else(|| Unapplied::InvalidBuildName(name.to_string()))
+    match (name, name.starts_with('-'), name.contains(['/', '\0'])) {
+      ("" | "." | "..", _, _) | (_, true, _) | (_, _, true) => {
+        Err(Unapplied::InvalidBuildName(name.to_string()))
+      }
+      (_, false, false) => Ok(Self(name)),
+    }
   }
 
   pub fn as_str(self) -> Result<&'a str, Never> {
@@ -170,18 +175,7 @@ impl Manifest {
       let Ok(coming) = added.of(section);
       let already: BTreeSet<&String> = held.iter().collect();
       let twice = coming.iter().find(|entry| already.contains(entry));
-      let Ok(under) = section.name();
-
-      match twice {
-        Some(entry) => {
-          return Err(Unapplied::TwiceSaid(
-            file.to_string(),
-            entry.to_string(),
-            under.to_string(),
-          ));
-        }
-        None => {}
-      }
+      Self::and_as_for_section(file, section, twice)?;
     }
 
     let mut held = self;
@@ -200,6 +194,27 @@ impl Manifest {
     }
 
     Ok(held)
+  }
+
+  fn and_as_for_section(
+    file: &str,
+    section: Section,
+    twice: Option<&String>,
+  ) -> Result<(), Unapplied> {
+    let Ok(under) = section.name();
+
+    match twice {
+      Some(entry) => {
+        return Err(Unapplied::TwiceSaid(
+          file.to_string(),
+          entry.to_string(),
+          under.to_string(),
+        ));
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   fn folding(
@@ -312,10 +327,7 @@ fn said_in(
 
   let mut words = entry.split_whitespace();
 
-  let name = match words.next() {
-    Some(name) => name.to_string(),
-    None => String::new(),
-  };
+  let Ok(name) = said_in_words(&mut words);
 
   match section {
     Section::Files | Section::Elsewhere => {
@@ -353,6 +365,15 @@ fn said_in(
         under.to_string(),
       ));
     }
+  })
+}
+
+fn said_in_words(
+  words: &mut std::str::SplitWhitespace<'_>,
+) -> core::result::Result<String, Never> {
+  Ok(match words.next() {
+    Some(name) => name.to_string(),
+    None => String::new(),
   })
 }
 

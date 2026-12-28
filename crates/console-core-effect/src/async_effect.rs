@@ -8,11 +8,11 @@ mod deferred;
 mod layer;
 mod scope;
 mod supervision;
-mod tracing;
 mod testing;
+mod tracing;
 
-pub use tracing::TraceContext;
 pub use testing::{DriveError, TestDriver};
+pub use tracing::TraceContext;
 
 use console_core_time::{Duration, DurationArithmetic};
 use core::future::{Future, poll_fn};
@@ -70,7 +70,11 @@ enum ScheduledRun {
 }
 
 impl ScheduledRun {
-  fn next(self, driver: &mut Driver, elapsed: impl FnOnce() -> Elapsed) -> Result<Decision, Never> {
+  fn next(
+    self,
+    driver: &mut Driver,
+    elapsed: impl FnOnce() -> Elapsed,
+  ) -> Result<Decision, Never> {
     match self {
       Self::Continue => driver.next(elapsed()),
       Self::Finish => Ok(Decision::Finished),

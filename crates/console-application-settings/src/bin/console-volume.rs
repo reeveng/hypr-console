@@ -45,7 +45,8 @@ fn show_volume(sink: &str) -> io::Result<()> {
   let Ok(()) = rocker::LocalPreview::run(rocker::preview(sink, report, value));
 
   let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("volume"));
-  let Ok(()) = console_notifications_client::LocalNotifications::run(raise_kept(notification_2, &kept));
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(raise_kept(notification_2, &kept));
 
   Ok(())
 }
@@ -60,7 +61,8 @@ fn show_microphone(source: &str) -> io::Result<()> {
   let Ok(notification) = Notification::new(Content { summary, body: "" });
   let Ok(notification_2) = notification.lasting(1500);
   let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("microphone"));
-  let Ok(()) = console_notifications_client::LocalNotifications::run(raise_kept(notification_2, &kept));
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(raise_kept(notification_2, &kept));
 
   Ok(())
 }
@@ -171,8 +173,12 @@ fn run(request: Request) -> io::Result<Vec<String>> {
 }
 
 fn main() -> std::process::ExitCode {
-  let Ok(code) =
-    console_application_settings::command::run_lines(std::env::args(), &command::COMMAND, command::request, run);
+  let Ok(code) = console_application_settings::command::run_lines(
+    std::env::args(),
+    &command::COMMAND,
+    command::request,
+    run,
+  );
 
   code
 }

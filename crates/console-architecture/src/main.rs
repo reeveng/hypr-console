@@ -6,8 +6,8 @@
 //! file, because a crate the check did not reach is a crate the map would say
 //! does nothing -- the one answer that looks exactly like a right one.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -152,8 +152,9 @@ impl FactFileName {
   fn for_target(target: &Built) -> Result<Self, MapError> {
     let name = format!("{}.{}.jsonl", target.package, target.target);
 
-    name.find(['/', '\\', '\0'])
-      .map_or(Ok(()), |_| Err(MapError::Input(InputError::FactFileName(name.clone()))))?;
+    name.find(['/', '\\', '\0']).map_or(Ok(()), |_| {
+      Err(MapError::Input(InputError::FactFileName(name.clone())))
+    })?;
     Ok(Self(name))
   }
 }
@@ -368,10 +369,13 @@ fn verify_build(known: &[facts::Fact], built: &Built) -> Result<(), MapError> {
   known
     .iter()
     .find(|fact| {
-      fact.kind == facts::Kind::Builds
-        && fact.package == built.package
-        && fact.target == built.target
-        && fact.what == built.crate_name
+      (&fact.kind, &fact.package, &fact.target, &fact.what)
+        == (
+          &facts::Kind::Builds,
+          &built.package,
+          &built.target,
+          &built.crate_name,
+        )
     })
     .map(|_| ())
     .ok_or_else(|| MapError::Input(InputError::WrongFacts(built.package.clone())))

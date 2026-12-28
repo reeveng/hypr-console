@@ -449,13 +449,44 @@ impl<'a> CffFontRef<'a> {
   pub fn transform(&self, subfont: &Subfont, ppem: Option<f32>) -> Transform {
     let mut scale = ppem.map(|ppem_2| Transform::compute_scale(ppem_2, self.upem));
 
-    let scaled_matrix = match self.top_dict.matrix {
+    let Ok(scaled_matrix) = self.transform_scaled_matrix(subfont);
+
+    match scaled_matrix.as_ref() {
+      Some(matrix) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(matrix.scale),
+        &::core::convert::identity(self.upem),
+      ) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          let Ok(original_scale) = Self::transform_for_matrix(scale);
+          let Ok(value_17) = Fixed::from_bits(self.upem);
+          let Ok(value_18) = Fixed::from_bits(matrix.scale);
+
+          let Ok(value_4) = original_scale.mul_div(value_17, value_18);
+
+          scale = Some(value_4);
+        }
+        ::core::cmp::Ordering::Equal => {}
+      },
+      None => {}
+    }
+
+    Transform {
+      matrix: {
+        let Ok(selected_scaled_matrix) = Self::transform_for_scaled_matrix(scaled_matrix);
+        selected_scaled_matrix
+      },
+      scale,
+    }
+  }
+
+  fn transform_scaled_matrix(
+    &self,
+    subfont: &Subfont,
+  ) -> core::result::Result<Option<ScaledFontMatrix>, console_core_never::Never> {
+    Ok(match self.top_dict.matrix {
       Some(top_matrix) => match subfont.matrix {
         Some(sub_matrix) => {
-          let scaling = match (top_matrix.scale, sub_matrix.scale) {
-            (top @ 2.., sub @ 2..) => top.min(sub),
-            _ => 1,
-          };
+          let Ok(scaling) = Self::transform_for_sub_matrix(top_matrix, sub_matrix);
 
           let matrix = transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);
           let Ok(value_2) = Fixed::from_bits(sub_matrix.scale);
@@ -478,39 +509,37 @@ impl<'a> CffFontRef<'a> {
         None => Some(top_matrix),
       },
       None => subfont.matrix.map(|matrix| matrix.normalize()),
-    };
+    })
+  }
 
-    match scaled_matrix.as_ref() {
-      Some(matrix) => match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(matrix.scale),
-        &::core::convert::identity(self.upem),
-      ) {
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          let Ok(value_3) = Fixed::from_i32(64);
+  fn transform_for_scaled_matrix(
+    scaled_matrix: Option<ScaledFontMatrix>,
+  ) -> core::result::Result<console_core_font_types::Matrix<Fixed>, console_core_never::Never> {
+    Ok(match scaled_matrix {
+      Some(scaled) => scaled.matrix,
+      None => Default::default(),
+    })
+  }
 
-          let original_scale = match scale {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => value_3,
-          };
-          let Ok(value_17) = Fixed::from_bits(self.upem);
-          let Ok(value_18) = Fixed::from_bits(matrix.scale);
+  fn transform_for_sub_matrix(
+    top_matrix: ScaledFontMatrix,
+    sub_matrix: ScaledFontMatrix,
+  ) -> core::result::Result<i32, console_core_never::Never> {
+    Ok(match (top_matrix.scale, sub_matrix.scale) {
+      (top @ 2.., sub @ 2..) => top.min(sub),
+      _ => 1,
+    })
+  }
 
-          let Ok(value_4) = original_scale.mul_div(value_17, value_18);
+  fn transform_for_matrix(
+    scale: Option<Fixed>,
+  ) -> core::result::Result<Fixed, console_core_never::Never> {
+    let Ok(value_3) = Fixed::from_i32(64);
 
-          scale = Some(value_4);
-        }
-        ::core::cmp::Ordering::Equal => {}
-      },
-      None => {}
-    }
-
-    Transform {
-      matrix: match scaled_matrix {
-        Some(scaled) => scaled.matrix,
-        None => Default::default(),
-      },
-      scale,
-    }
+    Ok(match scale {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => value_3,
+    })
   }
 
   pub fn evaluate_charstring(
@@ -522,21 +551,7 @@ impl<'a> CffFontRef<'a> {
   ) -> Result<Option<Fixed>, Error> {
     let charstrings = self.top_dict.charstrings.clone();
     let Ok(blend) = self.blend_state(subfont.vs_index, coords);
-    let subrs = match subfont.subrs_offset {
-      0 => Index::Empty,
-      _ => {
-        let Ok(value_19) = console_core_number_conversion::indices_from(
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u64>(subfont.subrs_offset);
-            migrated_value
-          })..,
-        );
-
-        let data = self.data.get(value_19).ok_or(ReadError::OutOfBounds)?;
-        Index::new(data, self.version)?
-      }
-    };
+    let subrs = self.evaluate_subrs(subfont)?;
     let Ok(value_5) = gid.to_u32();
 
     let charstring_data = charstrings.get({
@@ -551,6 +566,24 @@ impl<'a> CffFontRef<'a> {
       Some(width) => Ok(Some(width + subfont.nominal_width)),
       None => Ok(subfont.default_width),
     }
+  }
+
+  fn evaluate_subrs(&self, subfont: &Subfont) -> Result<Index<'_>, Error> {
+    Ok(match subfont.subrs_offset {
+      0 => Index::Empty,
+      _ => {
+        let Ok(value_19) = console_core_number_conversion::indices_from(
+          ({
+            let Ok(migrated_value) =
+              console_core_number_conversion::wrapped::<_, u64>(subfont.subrs_offset);
+            migrated_value
+          })..,
+        );
+
+        let data = self.data.get(value_19).ok_or(ReadError::OutOfBounds)?;
+        Index::new(data, self.version)?
+      }
+    })
   }
 
   pub fn draw(
@@ -681,10 +714,9 @@ impl Subfont {
 
     let data_2 = data.get(value_20).ok_or(ReadError::OutOfBounds)?;
 
-    for entry in dict::entries(data_2, blend).flat_map(|e| match e {
-      Ok(value) => Some(value),
-      Err(_unreadable_cff_dict_entry) => None,
-    }) {
+    for entry in dict::entries(data_2, blend)
+      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    {
       match entry {
         dict::Entry::SubrsOffset(offset) => {
           subfont.subrs_offset = {
@@ -780,10 +812,9 @@ impl Subfont {
 
     let data_2 = data.get(value_21).ok_or(ReadError::OutOfBounds)?;
 
-    for entry in dict::entries(data_2, blend).flat_map(|e| match e {
-      Ok(value) => Some(value),
-      Err(_unreadable_cff_dict_entry) => None,
-    }) {
+    for entry in dict::entries(data_2, blend)
+      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    {
       match entry {
         dict::Entry::SubrsOffset(offset) => {
           subfont.subrs_offset = {
@@ -962,12 +993,9 @@ impl<'a> TopDict<'a> {
   ) -> Result<Self, Error> {
     let mut ros = crate::Presence::Absent;
     let mut charstrings = None;
-    let [mut charset_offset, mut encoding_offset] = match version {
-      CffVersion::Cff2 => [MaybeOffset::default(); 2],
-      CffVersion::Cff1 => {
-        let Ok(offset) = MaybeOffset::new(0);
-        [offset; 2]
-      }
+    let [mut charset_offset, mut encoding_offset] = {
+      let Ok(maybe_offset) = Self::from_version(version);
+      maybe_offset
     };
     let mut fd_array = None;
     let mut fd_select = None;
@@ -975,21 +1003,17 @@ impl<'a> TopDict<'a> {
     let mut matrix = None;
     let mut var_store = None;
 
-    for entry in dict::entries(top_dict_data, None).flat_map(|e| match e {
-      Ok(value) => Some(value),
-      Err(_unreadable_cff_dict_entry) => None,
-    }) {
+    for entry in dict::entries(top_dict_data, None)
+      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    {
       match entry {
         dict::Entry::Ros { .. } => ros = crate::Presence::Present,
         dict::Entry::CharstringsOffset(offset) => {
           let Ok(value_25) = console_core_number_conversion::indices_from(offset..);
 
-          charstrings = cff_data
-            .get(value_25)
-            .and_then(|data| match Index::new(data, version) {
-              Ok(value) => Some(value),
-              Err(_malformed_subroutine_index) => None,
-            });
+          charstrings = cff_data.get(value_25).and_then(|data| {
+            Index::new(data, version).map_or_else(|_malformed_subroutine_index| None, Some)
+          });
         }
         dict::Entry::Charset(offset) => {
           let Ok(decoded) = MaybeOffset::new(offset);
@@ -1002,24 +1026,18 @@ impl<'a> TopDict<'a> {
         dict::Entry::FdArrayOffset(offset) => {
           let Ok(value_26) = console_core_number_conversion::indices_from(offset..);
 
-          fd_array = cff_data
-            .get(value_26)
-            .and_then(|data| match Index::new(data, version) {
-              Ok(value) => Some(value),
-              Err(_malformed_subroutine_index) => None,
-            });
+          fd_array = cff_data.get(value_26).and_then(|data| {
+            Index::new(data, version).map_or_else(|_malformed_subroutine_index| None, Some)
+          });
         }
         dict::Entry::FdSelectOffset(offset) => {
           let Ok(value_27) = console_core_number_conversion::indices_from(offset..);
 
           fd_select = cff_data.get(value_27).and_then(|data| {
-            match FdSelect::read(<crate::font_data::FontData<'_> as ::core::convert::From<
+            FdSelect::read(<crate::font_data::FontData<'_> as ::core::convert::From<
               &[::core::primitive::u8],
             >>::from(data))
-            {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }
+            .map_or_else(|_unreadable_font_data| None, Some)
           });
         }
         dict::Entry::PrivateDictRange(range) => {
@@ -1034,16 +1052,7 @@ impl<'a> TopDict<'a> {
         dict::Entry::VariationStoreOffset(offset) => match version {
           CffVersion::Cff2 => {
             let offset_2 = offset.checked_add(2).ok_or(ReadError::OutOfBounds)?;
-            let Ok(value_29) = console_core_number_conversion::indices_from(offset_2..);
-
-            let read = ItemVariationStore::read(
-              <crate::font_data::FontData<'_> as ::core::convert::From<
-                &[::core::primitive::u8],
-              >>::from(match cff_data.get(value_29) {
-                ::core::option::Option::Some(option_value) => option_value,
-                ::core::option::Option::None => &[],
-              }),
-            )?;
+            let read = Self::from_cff(cff_data, offset_2)?;
             var_store = Some(read);
           }
           CffVersion::Cff1 => {}
@@ -1139,6 +1148,31 @@ impl<'a> TopDict<'a> {
       var_store,
     })
   }
+
+  fn from_version(
+    version: CffVersion,
+  ) -> core::result::Result<[MaybeOffset; 2], console_core_never::Never> {
+    Ok(match version {
+      CffVersion::Cff2 => [MaybeOffset::default(); 2],
+      CffVersion::Cff1 => {
+        let Ok(offset) = MaybeOffset::new(0);
+        [offset; 2]
+      }
+    })
+  }
+
+  fn from_cff(cff_data: &'a [u8], offset_2: u64) -> Result<ItemVariationStore<'a>, Error> {
+    let Ok(value_29) = console_core_number_conversion::indices_from(offset_2..);
+
+    let read =
+      ItemVariationStore::read(<crate::font_data::FontData<'_> as ::core::convert::From<
+        &[::core::primitive::u8],
+      >>::from(match cff_data.get(value_29) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => &[],
+      }))?;
+    Ok(read)
+  }
 }
 
 struct FontDict {
@@ -1151,16 +1185,31 @@ impl FontDict {
     let mut range = None;
     let mut matrix = None;
 
+    Self::from_entries(dict_data, &mut range, &mut matrix)?;
+
+    let private_dict_range = range.ok_or(Error::MissingPrivateDict)?;
+
+    Ok(Self {
+      private_dict_range,
+      matrix,
+    })
+  }
+
+  fn from_entries(
+    dict_data: &[u8],
+    range: &mut Option<Range<u64>>,
+    matrix: &mut Option<ScaledFontMatrix>,
+  ) -> Result<(), Error> {
     for entry in dict::entries(dict_data, None) {
       {
         let match_value = { entry? };
 
         match match_value {
           dict::Entry::PrivateDictRange(dict_range) => {
-            range = Some(dict_range);
+            *range = Some(dict_range);
           }
           dict::Entry::FontMatrix(font_matrix) => {
-            matrix = Some(font_matrix);
+            *matrix = Some(font_matrix);
           }
           dict::Entry::Version(_)
           | dict::Entry::Notice(_)
@@ -1218,12 +1267,7 @@ impl FontDict {
       }
     }
 
-    let private_dict_range = range.ok_or(Error::MissingPrivateDict)?;
-
-    Ok(Self {
-      private_dict_range,
-      matrix,
-    })
+    Ok(())
   }
 }
 
@@ -1248,39 +1292,29 @@ impl<'a> Metadata<'a> {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(value_11) = FontData::new(data);
 
-    let cff = match match cff::Cff::read(value_11) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let cff = match cff::Cff::read(value_11) {
+      ::core::result::Result::Ok(value__) => value__,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     };
     let strings = cff.strings();
     let get_str = |sid: Sid| {
       let bytes = match sid.resolve_standard() {
         Ok(bytes) => bytes,
         Err(idx) => {
-          (match strings.get(idx) {
-            Ok(value) => Some(value),
-            Err(_invalid_string_index) => None,
-          })?
+          (strings
+            .get(idx)
+            .map_or_else(|_invalid_string_index| None, Some))?
         }
       };
 
-      match core::str::from_utf8(bytes) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
-      }
+      core::str::from_utf8(bytes).map_or_else(|_invalid_utf8| None, Some)
     };
-    let top_dict_data = match match cff.top_dicts().get({
+    let top_dict_data = match cff.top_dicts().get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(top_dict_index);
       migrated_value
     }) {
-      Ok(value) => Some(value),
-      Err(_invalid_top_dictionary_index) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value) => value,
+      Err(_invalid_top_dictionary_index) => return Ok(None),
     };
     let name = cff
       .name({
@@ -1288,19 +1322,15 @@ impl<'a> Metadata<'a> {
           console_core_number_conversion::wrapped::<_, u64>(top_dict_index);
         migrated_value
       })
-      .and_then(|bytes| match core::str::from_utf8(bytes) {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
-      });
+      .and_then(|bytes| core::str::from_utf8(bytes).map_or_else(|_invalid_utf8| None, Some));
     let mut meta = Metadata {
       name,
       ..Default::default()
     };
 
-    for entry in dict::entries(top_dict_data, None).flat_map(|e| match e {
-      Ok(value) => Some(value),
-      Err(_unreadable_cff_dict_entry) => None,
-    }) {
+    for entry in dict::entries(top_dict_data, None)
+      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    {
       match entry {
         dict::Entry::FullName(sid) => meta.full_name = get_str(sid),
         dict::Entry::FamilyName(sid) => meta.family_name = get_str(sid),
@@ -1779,6 +1809,13 @@ mod tests {
       "fixture value",
     )?;
 
+    empty_private_dict_with_cff(&cff)
+  }
+
+  #[cfg(test)]
+  fn empty_private_dict_with_cff(
+    cff: &CffFontRef<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let private_dict = match &cff.top_dict.kind {
       CffFontKind::Sid {
         private_dict: matched_private_dict,
@@ -2097,6 +2134,16 @@ mod tests {
       ),
       "fixture value",
     )?;
+    let sink = count_charstring_commands(&cff)?;
+
+    assert_eq!(sink.0, 18);
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn count_charstring_commands(
+    cff: &CffFontRef<'_>,
+  ) -> ::core::result::Result<CharstringCommandCounter, crate::test_support::Failure> {
     let mut sink = CharstringCommandCounter::default();
     let subfont = crate::test_support::fixture_value(cff.subfont(0, &[]), "fixture value")?;
     crate::test_support::fixture_value(
@@ -2111,9 +2158,7 @@ mod tests {
       ),
       "fixture value",
     )?;
-
-    assert_eq!(sink.0, 18);
-    ::core::result::Result::Ok(())
+    Ok(sink)
   }
 
   #[test]
@@ -2136,20 +2181,7 @@ mod tests {
       ),
       "fixture value",
     )?;
-    let mut sink = CharstringCommandCounter::default();
-    let subfont = crate::test_support::fixture_value(cff.subfont(0, &[]), "fixture value")?;
-    crate::test_support::fixture_value(
-      cff.evaluate_charstring(
-        &subfont,
-        {
-          let Ok(explicit_value) = GlyphId::new(2);
-          explicit_value
-        },
-        &[],
-        &mut sink,
-      ),
-      "fixture value",
-    )?;
+    let sink = count_charstring_commands(&cff)?;
 
     assert_eq!(sink.0, 11);
     ::core::result::Result::Ok(())

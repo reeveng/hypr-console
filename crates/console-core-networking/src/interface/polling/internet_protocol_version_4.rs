@@ -64,17 +64,21 @@ impl Context {
     &self,
     address: InternetProtocolVersion4Address,
   ) -> core::result::Result<crate::explicit_answers::Unicast, console_core_never::Never> {
-    Ok(crate::explicit_answers::Unicast::from({
-      let Ok(unicast) = address.x_is_unicast();
-      matches!(unicast, crate::explicit_answers::Unicast::Unicast)
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.is_broadcast_v4(address);
-            explicit_value
-          },
-          crate::explicit_answers::Broadcast::Broadcast
-        )
-    }))
+    use crate::explicit_answers::{Broadcast, Unicast};
+
+    let Ok(unicast) = address.x_is_unicast();
+
+    match unicast {
+      Unicast::Other => Ok(Unicast::Other),
+      Unicast::Unicast => {
+        let Ok(broadcast) = self.is_broadcast_v4(address);
+
+        Ok(match broadcast {
+          Broadcast::Broadcast => Unicast::Other,
+          Broadcast::Other => Unicast::Unicast,
+        })
+      }
+    }
   }
 
   pub fn version_4_address(
@@ -107,10 +111,15 @@ impl Context {
       let match_value = {
         let Ok(is_unicast_v4) = self.is_unicast_v4(ipv4_repr.src_addr);
 
-        crate::explicit_answers::Flag::from(
-          !matches!(is_unicast_v4, crate::explicit_answers::Unicast::Unicast)
-            && !ipv4_repr.src_addr.is_unspecified(),
-        )
+        match crate::explicit_answers::Flag::from(!matches!(
+          is_unicast_v4,
+          crate::explicit_answers::Unicast::Unicast
+        )) {
+          crate::explicit_answers::Flag::Set => {
+            crate::explicit_answers::Flag::from(!ipv4_repr.src_addr.is_unspecified())
+          }
+          crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+        }
       };
 
       match match_value {
@@ -132,24 +141,30 @@ impl Context {
       let match_value = {
         let Ok(has_internet_address) = self.has_internet_address(ipv4_repr.dst_addr);
 
-        crate::explicit_answers::Flag::from(
-          !matches!(
-            has_internet_address,
-            crate::explicit_answers::Presence::Present
-          ) && !matches!(
-            {
-              let Ok(explicit_value) = self.has_multicast_group(ipv4_repr.dst_addr);
-              explicit_value
-            },
-            crate::explicit_answers::Presence::Present
-          ) && !matches!(
-            {
-              let Ok(explicit_value) = self.is_broadcast_v4(ipv4_repr.dst_addr);
-              explicit_value
-            },
-            crate::explicit_answers::Broadcast::Broadcast
-          ),
-        )
+        match crate::explicit_answers::Flag::from(!matches!(
+          has_internet_address,
+          crate::explicit_answers::Presence::Present
+        )) {
+          crate::explicit_answers::Flag::Set => match crate::explicit_answers::Flag::from(
+            !matches!(
+              {
+                let Ok(explicit_value) = self.has_multicast_group(ipv4_repr.dst_addr);
+                explicit_value
+              },
+              crate::explicit_answers::Presence::Present
+            ),
+          ) {
+            crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::from(!matches!(
+              {
+                let Ok(explicit_value) = self.is_broadcast_v4(ipv4_repr.dst_addr);
+                explicit_value
+              },
+              crate::explicit_answers::Broadcast::Broadcast
+            )),
+            crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+          },
+          crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::Clear,
+        }
       };
 
       match match_value {
@@ -307,18 +322,21 @@ impl Context {
           | AddressResolutionProtocolOperation::Reply => {}
         }
 
-        match crate::explicit_answers::Flag::from(
-          {
-            let Ok(unicast) = source_protocol_addr.x_is_unicast();
-            !matches!(unicast, crate::explicit_answers::Unicast::Unicast)
-          } || !matches!(
+        let flag = match crate::explicit_answers::Flag::from({
+          let Ok(unicast) = source_protocol_addr.x_is_unicast();
+          !matches!(unicast, crate::explicit_answers::Unicast::Unicast)
+        }) {
+          crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::Set,
+          crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::from(!matches!(
             {
               let Ok(explicit_value) = source_hardware_addr.is_unicast();
               explicit_value
             },
             crate::explicit_answers::Unicast::Unicast
-          ),
-        ) {
+          )),
+        };
+
+        match flag {
           crate::explicit_answers::Flag::Set => {
             net_debug!("address_resolution_protocol: non-unicast source address");
             return Ok(None);

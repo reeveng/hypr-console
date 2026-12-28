@@ -5,9 +5,9 @@
 
 use console_core_time::Duration;
 
-use console_core_effect::portable::{Effect, ScopeError, using};
-use crate::replication::Operation;
 pub use crate::configuration;
+use crate::replication::Operation;
+use console_core_effect::portable::{Effect, ScopeError, using};
 pub use console_core_state_machine::identity::{self, Grant};
 pub use console_core_state_machine::{admission, feed, registration};
 pub use console_core_time::{MonotonicClock, monotonic_time};
@@ -38,11 +38,16 @@ pub enum Delivery<T> {
   CaughtUp,
 }
 
-pub fn deliver<T>(read: feed::Read<T>) -> Result<Option<Delivery<T>>, console_core_state_machine::Never> {
+pub fn deliver<T>(
+  read: feed::Read<T>,
+) -> Result<Option<Delivery<T>>, console_core_state_machine::Never> {
   Ok(match read {
     feed::Read::Durable(entry) => Some(Delivery::Changed(entry.body)),
     feed::Read::Fragment(body) => Some(Delivery::Fragment(body)),
-    feed::Read::Gap { retained: _ } | feed::Read::Closed | feed::Read::CaughtUp | feed::Read::Unknown => {
+    feed::Read::Gap { retained: _ }
+    | feed::Read::Closed
+    | feed::Read::CaughtUp
+    | feed::Read::Unknown => {
       let Ok(delivery) = quiet(read);
 
       delivery
@@ -50,7 +55,9 @@ pub fn deliver<T>(read: feed::Read<T>) -> Result<Option<Delivery<T>>, console_co
   })
 }
 
-fn quiet<T>(read: feed::Read<T>) -> Result<Option<Delivery<T>>, console_core_state_machine::Never> {
+fn quiet<T>(
+  read: feed::Read<T>,
+) -> Result<Option<Delivery<T>>, console_core_state_machine::Never> {
   Ok(match read {
     feed::Read::Gap { retained: _ } => Some(Delivery::Gap),
     feed::Read::Closed => Some(Delivery::Closed),
@@ -132,7 +139,10 @@ pub trait Events {
     watch: feed::Watch,
   ) -> Result<Subscription, Self::Error>;
 
-  fn receive(&mut self, subscription: Subscription) -> Result<Delivery<Self::Change>, Self::Error>;
+  fn receive(
+    &mut self,
+    subscription: Subscription,
+  ) -> Result<Delivery<Self::Change>, Self::Error>;
 
   fn rescan(&mut self, subscription: Subscription) -> Result<feed::Sequence, Self::Error>;
 
@@ -170,9 +180,7 @@ pub fn receive<P: Events>(
 }
 
 #[must_use = "run the effect to rescan after a gap"]
-pub fn rescan<P: Events>(
-  subscription: Subscription,
-) -> impl Effect<feed::Sequence, P::Error, P> {
+pub fn rescan<P: Events>(subscription: Subscription) -> impl Effect<feed::Sequence, P::Error, P> {
   move |provider: &mut P| provider.rescan(subscription)
 }
 

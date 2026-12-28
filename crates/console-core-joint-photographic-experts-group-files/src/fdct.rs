@@ -72,7 +72,9 @@ pub(crate) fn steps(table: &[u8; 64], quality: Quality) -> Result<[u8; 64], Neve
 
   let scale = match percent_2.cmp(&AS_PRINTED) {
     Ordering::Less => 5000u32.div_euclid(percent_2),
-    Ordering::Equal | Ordering::Greater => 200u32.within_limits_subtract(percent_2.within_limits_multiply(2)),
+    Ordering::Equal | Ordering::Greater => {
+      200u32.within_limits_subtract(percent_2.within_limits_multiply(2))
+    }
   };
 
   let mut steps = [1u8; 64];

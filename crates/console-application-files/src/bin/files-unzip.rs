@@ -117,7 +117,10 @@ fn worker(words: &[String]) -> Result<Worker, Never> {
 
   Ok(match (words.first().map(String::as_str), words) {
     (Some(WORKER), [_, source, destination]) => {
-      let Ok(job) = job_paths(JobPaths { source, destination });
+      let Ok(job) = job_paths(JobPaths {
+        source,
+        destination,
+      });
 
       job
     }
@@ -134,13 +137,19 @@ fn job_paths(paths: JobPaths<'_>) -> Result<Worker, Never> {
   let source = Path::new(paths.source);
   let destination = Path::new(paths.destination);
 
-  Ok(match (source.parent(), destination.parent(), destination.file_name()) {
-    (Some(parent), Some(other), Some(_)) => match parent.cmp(other) {
-      std::cmp::Ordering::Equal => Worker::Job(source.to_owned(), destination.to_owned()),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Worker::Refused,
+  Ok(
+    match (
+      source.parent(),
+      destination.parent(),
+      destination.file_name(),
+    ) {
+      (Some(parent), Some(other), Some(_)) => match parent.cmp(other) {
+        std::cmp::Ordering::Equal => Worker::Job(source.to_owned(), destination.to_owned()),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Worker::Refused,
+      },
+      (_, _, _) => Worker::Refused,
     },
-    (_, _, _) => Worker::Refused,
-  })
+  )
 }
 
 fn parsed(words: &[String]) -> Result<Start, Never> {
@@ -161,7 +170,11 @@ fn parsed(words: &[String]) -> Result<Start, Never> {
 fn held(archive: PathBuf, fixed: Option<PathBuf>) -> Result<Start, Never> {
   Ok(match archive.parent().map(Path::to_path_buf) {
     Some(folder) => {
-      let Ok(started) = named(Held { archive, fixed, folder });
+      let Ok(started) = named(Held {
+        archive,
+        fixed,
+        folder,
+      });
 
       started
     }
@@ -180,22 +193,24 @@ struct Held {
 }
 
 fn named(held: Held) -> Result<Start, Never> {
-  Ok(match held.archive.file_name().and_then(std::ffi::OsStr::to_str) {
-    Some(name) => Start::Ready(Request {
-      name: name.to_string(),
-      archive: held.archive,
-      fixed: held.fixed,
-      folder: held.folder,
-    }),
-    None => {
-      eprintln!(
-        "files-unzip: {}: this names no archive",
-        held.archive.display()
-      );
+  Ok(
+    match held.archive.file_name().and_then(std::ffi::OsStr::to_str) {
+      Some(name) => Start::Ready(Request {
+        name: name.to_string(),
+        archive: held.archive,
+        fixed: held.fixed,
+        folder: held.folder,
+      }),
+      None => {
+        eprintln!(
+          "files-unzip: {}: this names no archive",
+          held.archive.display()
+        );
 
-      Start::Stop(ExitCode::FAILURE)
-    }
-  })
+        Start::Stop(ExitCode::FAILURE)
+      }
+    },
+  )
 }
 
 fn run(request: Request) -> Result<ExitCode, Never> {
@@ -337,8 +352,10 @@ fn run_extract<E: std::fmt::Display>(
 ) -> Result<(), Failure> {
   let contents = staging.join(extraction::CONTENTS);
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(&contents))
-    .map_err(|fault| Failure::Detail(fault.to_string()))?;
+  LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
+    &contents,
+  ))
+  .map_err(|fault| Failure::Detail(fault.to_string()))?;
 
   extract(archive.archive, &contents).map_err(|fault| Failure::Detail(fault.to_string()))
 }
@@ -353,7 +370,9 @@ fn publish_name(
     None => destination,
   };
 
-  match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(source, target)) {
+  match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
+    source, target,
+  )) {
     Ok(()) => Ok(Renamed::Published),
     Err(fault) => rename_fault(archive, destination, fault),
   }
@@ -378,16 +397,16 @@ fn rename_fault(
 fn told(archive: &Source<'_>, failure: Failure) -> Result<(), Never> {
   match failure {
     Failure::Detail(why) => notify_failure(archive.name, Why(&why)),
-    Failure::Full => {
-      console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+    Failure::Full => console_notifications_client::LocalNotifications::run(
+      console_notifications_client::saying::report(
         console_notifications_client::Application("Files"),
         KIND,
         Content {
           summary: archive.name,
           body: FULL,
         },
-      ))
-    }
+      ),
+    ),
   }
 }
 
@@ -471,14 +490,16 @@ fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
 struct Why<'a>(&'a str);
 
 fn notify_failure(named: &str, why: Why<'_>) -> Result<(), Never> {
-  console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
-    console_notifications_client::Application("Files"),
-    KIND,
-    Content {
-      summary: &format!("Couldn't unzip {named}"),
-      body: why.0,
-    },
-  ))
+  console_notifications_client::LocalNotifications::run(
+    console_notifications_client::saying::report(
+      console_notifications_client::Application("Files"),
+      KIND,
+      Content {
+        summary: &format!("Couldn't unzip {named}"),
+        body: why.0,
+      },
+    ),
+  )
 }
 
 #[cfg(test)]

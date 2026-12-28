@@ -198,23 +198,30 @@ impl<'a> ShapePlanKey<'a> {
     &self,
     plan: &ShapePlan,
   ) -> core::result::Result<crate::explicit_answers::GlyphMatch, console_core_never::Never> {
-    Ok(crate::explicit_answers::GlyphMatch::from(
-      self.script == plan.script
-        && self.direction == plan.direction
-        && self.language == plan.language.as_ref()
-        && self.feature_variations
-          == *({
-            let Ok(explicit_value) = plan.ot_map.feature_variations();
-            explicit_value
-          })
-        && matches!(
-          {
-            let Ok(explicit_value) = features_equivalent(self.features, &plan.user_features);
-            explicit_value
-          },
-          crate::explicit_answers::FeatureComparison::Equivalent
-        ),
-    ))
+    use crate::explicit_answers::{FeatureComparison, GlyphMatch};
+    let Ok(variations) = plan.ot_map.feature_variations();
+    let requested = (
+      self.script,
+      self.direction,
+      self.language,
+      &self.feature_variations,
+    );
+    let planned = (
+      plan.script,
+      plan.direction,
+      plan.language.as_ref(),
+      variations,
+    );
+
+    match console_core_computer_concepts::Equality::from(requested == planned) {
+      console_core_computer_concepts::Equality::Unequal => Ok(GlyphMatch::Mismatched),
+      console_core_computer_concepts::Equality::Equal => {
+        let Ok(comparison) = features_equivalent(self.features, &plan.user_features);
+        Ok(GlyphMatch::from(
+          comparison == FeatureComparison::Equivalent,
+        ))
+      }
+    }
   }
 }
 
@@ -238,12 +245,24 @@ fn features_equivalent(
   }
 
   for (a, b) in features_a.iter().zip(features_b) {
-    match crate::explicit_answers::Alternatives::from(
-      a.tag != b.tag
-        || a.value != b.value
-        || (a.start == HB_FEATURE_GLOBAL_START && a.end == HB_FEATURE_GLOBAL_END)
-          != (b.start == HB_FEATURE_GLOBAL_START && b.end == HB_FEATURE_GLOBAL_END),
-    ) {
+    let alternatives =
+      match crate::explicit_answers::Alternatives::from((&a.tag, &a.value) != (&b.tag, &b.value))
+      {
+        crate::explicit_answers::Alternatives::Any => crate::explicit_answers::Alternatives::Any,
+        crate::explicit_answers::Alternatives::None => {
+          crate::explicit_answers::Alternatives::from(
+            (matches!(
+              (a.start, a.end),
+              (HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END)
+            )) != (matches!(
+              (b.start, b.end),
+              (HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END)
+            )),
+          )
+        }
+      };
+
+    match alternatives {
       crate::explicit_answers::Alternatives::Any => {
         return Ok(crate::explicit_answers::FeatureComparison::from(false));
       }

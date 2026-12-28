@@ -97,7 +97,16 @@ impl MpaDecoder {
       Equality::Unequal => return decode_error("mpa: invalid packet length"),
     }
 
-    let Ok(frame_spec) = spec(&header);
+    self.decode_header(packet, &mut reader, &header)
+  }
+
+  fn decode_header(
+    &mut self,
+    packet: &Packet,
+    reader: &mut BufReader<'_>,
+    header: &FrameHeader,
+  ) -> Result<()> {
+    let Ok(frame_spec) = spec(header);
     let Ok(current_spec) = self.buf.spec();
     let Ok(capacity) = self.buf.capacity();
     let same = current_spec == &frame_spec;
@@ -114,7 +123,7 @@ impl MpaDecoder {
 
     let Ok(()) = self.buf.clear();
 
-    hand_over(&mut self.layers, &mut reader, &header, &mut self.buf)?;
+    hand_over(&mut self.layers, reader, header, &mut self.buf)?;
 
     let Ok(value_1) = packet.trim_start();
     let Ok(value_2) = packet.trim_end();

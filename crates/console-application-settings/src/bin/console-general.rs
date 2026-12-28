@@ -13,8 +13,8 @@ use std::process::{Command, ExitCode, ExitStatus};
 
 use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
-use console_application_settings_general::defaults::{self, Kind};
 use console_application_settings_general::General;
+use console_application_settings_general::defaults::{self, Kind};
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
@@ -138,10 +138,16 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
 
 const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
   (Asked::Zone, |line| {
-      let Ok(operands) = line.operands();
-      line.validate(optional_word(operands, Request::Time(TimeRequest::Zone), |value| Request::Time(TimeRequest::ZoneSet(value))))
-    }),
-  (Asked::Zones, |line| line.exactly([]).map(|[]| Request::Time(TimeRequest::Zones))),
+    let Ok(operands) = line.operands();
+    line.validate(optional_word(
+      operands,
+      Request::Time(TimeRequest::Zone),
+      |value| Request::Time(TimeRequest::ZoneSet(value)),
+    ))
+  }),
+  (Asked::Zones, |line| {
+    line.exactly([]).map(|[]| Request::Time(TimeRequest::Zones))
+  }),
   (Asked::Name, |line| {
     let Ok(operands) = line.operands();
     line.validate(optional_word(
@@ -155,10 +161,18 @@ const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
     line.validate(clock_request(operands))
   }),
   (Asked::Engine, |line| {
-      let Ok(operands) = line.operands();
-      line.validate(optional_word(operands, Request::Defaults(DefaultsRequest::Engine), |value| Request::Defaults(DefaultsRequest::EngineSet(value))))
-    }),
-  (Asked::Defaults, |line| line.exactly([]).map(|[]| Request::Defaults(DefaultsRequest::Defaults))),
+    let Ok(operands) = line.operands();
+    line.validate(optional_word(
+      operands,
+      Request::Defaults(DefaultsRequest::Engine),
+      |value| Request::Defaults(DefaultsRequest::EngineSet(value)),
+    ))
+  }),
+  (Asked::Defaults, |line| {
+    line
+      .exactly([])
+      .map(|[]| Request::Defaults(DefaultsRequest::Defaults))
+  }),
   (Asked::Open, |line| {
     let Ok(operands) = line.operands();
     line.validate(open_request(operands))

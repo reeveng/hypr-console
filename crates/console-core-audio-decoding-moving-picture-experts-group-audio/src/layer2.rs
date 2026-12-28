@@ -13,10 +13,10 @@
 //! quantizer and one set of samples for both channels, scaled by each one's
 //! own factors, as layer one does.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error};
 use console_core_byte_streams::BitReaderLtr;
+use console_core_iteration::reject::*;
 use console_core_number_conversion::index;
 
 use crate::bits::Fields;
@@ -388,24 +388,30 @@ fn read_codes(bs: &mut BitReaderLtr<'_>, selection: u32) -> Result<[u32; 3]> {
   let first: u32 = bs.field(6)?;
 
   match selection {
-    0 => {
-      let second: u32 = bs.field(6)?;
-      let third: u32 = bs.field(6)?;
-
-      Ok([first, second, third])
-    }
-    1 => {
-      let third: u32 = bs.field(6)?;
-
-      Ok([first, first, third])
-    }
+    0 => read_field(bs, first),
+    1 => read_codes_for_field(bs, first),
     2 => Ok([first; 3]),
-    3.. => {
-      let second: u32 = bs.field(6)?;
-
-      Ok([first, second, second])
-    }
+    3.. => read_bs(bs, first),
   }
+}
+
+fn read_codes_for_field(bs: &mut BitReaderLtr<'_>, first: u32) -> Result<[u32; 3]> {
+  let third: u32 = bs.field(6)?;
+
+  Ok([first, first, third])
+}
+
+fn read_bs(bs: &mut BitReaderLtr<'_>, first: u32) -> Result<[u32; 3]> {
+  let second: u32 = bs.field(6)?;
+
+  Ok([first, second, second])
+}
+
+fn read_field(bs: &mut BitReaderLtr<'_>, first: u32) -> Result<[u32; 3]> {
+  let second: u32 = bs.field(6)?;
+  let third: u32 = bs.field(6)?;
+
+  Ok([first, second, third])
 }
 
 fn read_scale_factors(
@@ -427,35 +433,37 @@ fn read_scale_factors(
       .take(channels)
       .reject(|((class, _), _)| class.is_none())
     {
-      let [first, second, third] = read_codes(bs, selection)?;
-      let first_2 = layer12::scale_factor(first)?;
-      let second_2 = layer12::scale_factor(second)?;
-      let third_2 = layer12::scale_factor(third)?;
-
-      *scale = [first_2, second_2, third_2];
+      decode_scale_factor_codes(bs, selection, scale)?;
     }
   }
 
   Ok(())
 }
 
+fn decode_scale_factor_codes(
+  bs: &mut BitReaderLtr<'_>,
+  selection: u32,
+  scale: &mut [f32; 3],
+) -> Result<()> {
+  let [first, second, third] = read_codes(bs, selection)?;
+  let first_2 = layer12::scale_factor(first)?;
+  let second_2 = layer12::scale_factor(second)?;
+  let third_2 = layer12::scale_factor(third)?;
+
+  *scale = [first_2, second_2, third_2];
+  Ok(())
+}
+
 fn triplet(bs: &mut BitReaderLtr<'_>, class: &QuantClass) -> Result<[f32; 3]> {
   let (raw, bits) = match class.packing {
     Packing::Grouped => {
-      let mut code: u32 = bs.field(class.bits)?;
-      let mut raw = [0u32; 3];
-
-      for item in &mut raw {
-        *item = code.rem_euclid(class.nlevels);
-        code = code.div_euclid(class.nlevels);
-      }
+      let raw = decode_grouped_samples(bs, class)?;
 
       (raw, class.nlevels.next_power_of_two().trailing_zeros())
     }
     Packing::Single => {
       let first: u32 = bs.field(class.bits)?;
-      let second: u32 = bs.field(class.bits)?;
-      let third: u32 = bs.field(class.bits)?;
+      let (second, third) = read_remaining_samples(bs, class)?;
 
       ([first, second, third], class.bits)
     }
@@ -470,6 +478,24 @@ fn triplet(bs: &mut BitReaderLtr<'_>, class: &QuantClass) -> Result<[f32; 3]> {
   }))
 }
 
+fn decode_grouped_samples(bs: &mut BitReaderLtr<'_>, class: &QuantClass) -> Result<[u32; 3]> {
+  let mut code: u32 = bs.field(class.bits)?;
+  let mut raw = [0u32; 3];
+
+  for item in &mut raw {
+    *item = code.rem_euclid(class.nlevels);
+    code = code.div_euclid(class.nlevels);
+  }
+
+  Ok(raw)
+}
+
+fn read_remaining_samples(bs: &mut BitReaderLtr<'_>, class: &QuantClass) -> Result<(u32, u32)> {
+  let second: u32 = bs.field(class.bits)?;
+  let third: u32 = bs.field(class.bits)?;
+  Ok((second, third))
+}
+
 fn part_scale(scale: [f32; 3], group: u32) -> Infallible<f32> {
   let Ok(part) = index(group.div_euclid(4));
 
@@ -481,7 +507,11 @@ fn part_scale(scale: [f32; 3], group: u32) -> Infallible<f32> {
 
 fn put_triplet(row: &mut [f32], group: u32, values: [f32; 3]) -> Infallible<()> {
   for (offset, value) in (0u32..).zip(values) {
-    let Ok(()) = layer12::put(row, group.within_limits_multiply(3).within_limits_add(offset), value);
+    let Ok(()) = layer12::put(
+      row,
+      group.within_limits_multiply(3).within_limits_add(offset),
+      value,
+    );
   }
 
   Ok(())

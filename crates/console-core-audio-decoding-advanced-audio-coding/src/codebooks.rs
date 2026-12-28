@@ -684,6 +684,10 @@ impl Codebooks {
       .iter()
       .map(quads_book)
       .collect::<Result<Vec<_>>>()?;
+    Self::from_quads(quads)
+  }
+
+  fn from_quads(quads: Vec<QuadsCodebook>) -> Result<Self> {
     let pair_tables = SPECTRUM_TABLES.between(4..10)?;
     let pairs = pair_tables
       .iter()

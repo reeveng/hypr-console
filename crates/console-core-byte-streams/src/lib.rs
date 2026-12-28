@@ -69,14 +69,14 @@ pub trait MediaSource: io::Read + io::Seek + Send + Sync {
 
 impl MediaSource for std::fs::File {
   fn seeking(&self) -> Seeking {
-    match console_operating_system_files::metadata(self) {
+    match console_operating_system_files_local::metadata(self) {
       Ok(metadata) => Seeking::from(metadata.is_file()),
       Err(_unknown) => Seeking::ForwardOnly,
     }
   }
 
   fn byte_len(&self) -> Option<u64> {
-    match console_operating_system_files::metadata(self) {
+    match console_operating_system_files_local::metadata(self) {
       Ok(metadata) => Some(metadata.len()),
       Err(_unknown) => None,
     }

@@ -103,7 +103,10 @@ fn fixed_adds_and_subtracts_by_the_policy_its_name_says() {
   assert_eq!(Fixed::MAX.checked_add(Fixed::EPSILON), Ok(None));
   assert_eq!(Fixed::ONE.checked_add(Fixed::ONE), Ok(Some(two)));
   assert_eq!(Fixed::MIN.wrapping_sub(Fixed::EPSILON), Ok(Fixed::MAX));
-  assert_eq!(Fixed::MIN.within_limits_subtract(Fixed::EPSILON), Ok(Fixed::MIN));
+  assert_eq!(
+    Fixed::MIN.within_limits_subtract(Fixed::EPSILON),
+    Ok(Fixed::MIN)
+  );
   assert_eq!(Fixed::MAX + Fixed::EPSILON, Fixed::MIN);
   assert_eq!(Fixed::MIN - Fixed::EPSILON, Fixed::MAX);
   assert_eq!(-Fixed::MIN, Fixed::MIN);

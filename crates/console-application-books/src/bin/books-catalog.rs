@@ -250,6 +250,10 @@ fn from_portable_document(
       });
     }
   };
+  from_png(book, png)
+}
+
+fn from_png(book: &library::Book, png: PathBuf) -> Result<CatalogEntry, open::BookError> {
   let document =
     console_core_atomic_writes::LocalFiles::run(portable_document::opened(&book.path))
       .map_err(|fault| open::BookError::Document(book.path.clone(), fault))?;

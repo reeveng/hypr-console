@@ -34,76 +34,113 @@ pub(super) fn run(arguments: &[String]) -> io::Result<()> {
   let guest = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(GUEST),
   )?;
-  let (name, archive, source, selection_file) = match arguments {
-    [name, archive, source] => (name, Path::new(archive), Path::new(source), None),
-    [name, archive, source, selection] => (
-      name,
-      Path::new(archive),
-      Path::new(source),
-      Some(Path::new(selection)),
-    ),
-    _ => {
-      return Err(io::Error::other(
-        "guest-test requires the suite, archive and source",
-      ));
-    }
-  };
-  let Ok(selected) = Suite::from_word(name);
-  let suite = selected
-    .reject(|_| name != guest.trim_end())
-    .ok_or_else(|| io::Error::other("the requested suite is not configured in this VM"))?;
-  let reported = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(archive.join("workspace-path")),
-  )?;
-  let workspace = Path::new(reported.trim_end());
-  let _ = workspace
-    .strip_prefix("/build")
-    .map_err(|_| io::Error::other("the archived workspace must be under /build"))?;
-
+  let request = GuestRequest::parse(arguments, &guest)?;
+  let workspace = request.workspace()?;
   prepare(GuestFiles {
-    workspace,
-    archive,
-    source,
+    workspace: &workspace,
+    archive: request.archive,
+    source: request.source,
   })?;
+  request.execute(&workspace)
+}
 
-  match suite {
-    Suite::Unit => nextest(workspace, UNIT, &[]),
-    Suite::Integration => nextest(
-      workspace,
-      &format!("all() - ({UNIT} | {DESKTOP} | {PANELS} | {LIVE})"),
-      &[],
-    ),
-    Suite::Architecture => nextest(workspace, ARCHITECTURE, &["--run-ignored", "all"]),
-    Suite::Vocabulary => nextest(workspace, VOCABULARY, &["--success-output", "final"]),
-    Suite::Desktop => {
-      desktop(workspace)?;
+struct GuestRequest<'a> {
+  suite: Suite,
+  archive: &'a Path,
+  source: &'a Path,
+  selection: Option<&'a Path>,
+}
 
-      nextest(workspace, DESKTOP, &["--run-ignored", "all"])
+impl<'a> GuestRequest<'a> {
+  fn parse(arguments: &'a [String], guest: &str) -> io::Result<Self> {
+    let (name, archive, source, selection) = match arguments {
+      [name, archive, source] => (name, archive, source, None),
+      [name, archive, source, selection] => (name, archive, source, Some(Path::new(selection))),
+      _ => {
+        return Err(io::Error::other(
+          "guest-test requires the suite, archive and source",
+        ));
+      }
+    };
+    let Ok(selected) = Suite::from_word(name);
+    let suite = selected
+      .reject(|_| name != guest.trim_end())
+      .ok_or_else(|| io::Error::other("the requested suite is not configured in this VM"))?;
+    Ok(Self {
+      suite,
+      archive: Path::new(archive),
+      source: Path::new(source),
+      selection,
+    })
+  }
+
+  fn workspace(&self) -> io::Result<PathBuf> {
+    let reported = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(self.archive.join("workspace-path")),
+    )?;
+    let workspace = Path::new(reported.trim_end());
+    let _ = workspace
+      .strip_prefix("/build")
+      .map_err(|_| io::Error::other("the archived workspace must be under /build"))?;
+    Ok(workspace.to_path_buf())
+  }
+
+  fn execute(&self, workspace: &Path) -> io::Result<()> {
+    match self.suite {
+      Suite::Integration => nextest(
+        workspace,
+        &format!("all() - ({UNIT} | {DESKTOP} | {PANELS} | {LIVE})"),
+        &[],
+      ),
+      Suite::Desktop => desktop_suite(workspace),
+      Suite::Panels => panels(workspace, self.selection),
+      Suite::Unit
+      | Suite::Architecture
+      | Suite::Vocabulary
+      | Suite::Live
+      | Suite::Wayland
+      | Suite::Media => archived_suite(workspace, self.suite),
+      Suite::Chromium
+      | Suite::Browser
+      | Suite::Servo
+      | Suite::Rasterizer
+      | Suite::NightLight
+      | Suite::KernelGpuChecksums
+      | Suite::SystemGpuCompute => {
+        Err(io::Error::other("this suite has its own guest executable"))
+      }
     }
-    Suite::Panels => panels(workspace, selection_file),
-    Suite::Live => nextest(
-      workspace,
+  }
+}
+
+fn archived_suite(workspace: &Path, suite: Suite) -> io::Result<()> {
+  const IGNORED: &[&str] = &["--run-ignored", "ignored-only", "--test-threads", "1"];
+  const SUITES: &[(Suite, &str, &[&str])] = &[
+    (Suite::Unit, UNIT, &[]),
+    (Suite::Architecture, ARCHITECTURE, &["--run-ignored", "all"]),
+    (
+      Suite::Vocabulary,
+      VOCABULARY,
+      &["--success-output", "final"],
+    ),
+    (
+      Suite::Live,
       LIVE,
       &["--run-ignored", "all", "--test-threads", "1"],
     ),
-    Suite::Wayland => nextest(
-      workspace,
-      WAYLAND,
-      &["--run-ignored", "ignored-only", "--test-threads", "1"],
-    ),
-    Suite::Media => nextest(
-      workspace,
-      MEDIA,
-      &["--run-ignored", "ignored-only", "--test-threads", "1"],
-    ),
-    Suite::Chromium
-    | Suite::Browser
-    | Suite::Servo
-    | Suite::Rasterizer
-    | Suite::NightLight
-    | Suite::KernelGpuChecksums
-    | Suite::SystemGpuCompute => Err(io::Error::other("this suite has its own guest executable")),
-  }
+    (Suite::Wayland, WAYLAND, IGNORED),
+    (Suite::Media, MEDIA, IGNORED),
+  ];
+  let (_, selection, options) = SUITES
+    .iter()
+    .find(|(kind, _, _)| *kind == suite)
+    .ok_or_else(|| io::Error::other("unknown archived suite"))?;
+  nextest(workspace, selection, options)
+}
+
+fn desktop_suite(workspace: &Path) -> io::Result<()> {
+  desktop(workspace)?;
+  nextest(workspace, DESKTOP, &["--run-ignored", "all"])
 }
 
 fn panels(workspace: &Path, selection_file: Option<&Path>) -> io::Result<()> {
@@ -118,7 +155,12 @@ fn panels(workspace: &Path, selection_file: Option<&Path>) -> io::Result<()> {
       Some(name)
     }
   };
-  options.extend(selection.as_deref().into_iter().flat_map(|name| ["--", name]));
+  options.extend(
+    selection
+      .as_deref()
+      .into_iter()
+      .flat_map(|name| ["--", name]),
+  );
 
   nextest(workspace, PANELS, &options)
 }
@@ -232,8 +274,12 @@ fn desktop(workspace: &Path) -> io::Result<()> {
   )?;
   io::stdout().lock().write_all(&said.stdout)?;
   io::stderr().lock().write_all(&said.stderr)?;
-  let report = str::from_utf8(&said.stdout)
-    .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
+  check_desktop_report(&said.stdout, said.status.code())
+}
+
+fn check_desktop_report(output: &[u8], code: Option<i32>) -> io::Result<()> {
+  let report =
+    str::from_utf8(output).map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
 
   let passed = report
     .lines()
@@ -243,7 +289,7 @@ fn desktop(workspace: &Path) -> io::Result<()> {
       Err(_not_a_nonzero_count) => None,
     });
 
-  match (said.status.code(), passed) {
+  match (code, passed) {
     (Some(0), Some(_)) => Ok(()),
     (Some(_), _) | (None, _) => Err(io::Error::other(
       "desktop checks failed or no desktop scenario ran",
@@ -279,5 +325,51 @@ pub(super) fn checked(command: &mut Command) -> io::Result<()> {
       "{} exited with {status}",
       name.display()
     ))),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn rejected<T>(result: io::Result<T>, kind: io::ErrorKind) -> io::Result<()> {
+    match result {
+      Ok(_) => Err(io::Error::other("unexpected success")),
+      Err(error) => {
+        assert_eq!(error.kind(), kind);
+        Ok(())
+      }
+    }
+  }
+
+  #[test]
+  fn guest_requires_the_configured_suite_and_optional_selection() -> io::Result<()> {
+    let args = ["e2e-panels", "archive", "source", "selection"].map(String::from);
+    let request = GuestRequest::parse(&args, "e2e-panels\n")?;
+    assert_eq!(request.selection, Some(Path::new("selection")));
+    assert_eq!(request.suite, Suite::Panels);
+    rejected(GuestRequest::parse(&args, "unit"), io::ErrorKind::Other)?;
+    rejected(GuestRequest::parse(&[], "unit"), io::ErrorKind::Other)?;
+    Ok(())
+  }
+
+  #[test]
+  fn desktop_requires_both_success_and_a_nonzero_pass_count() -> io::Result<()> {
+    let passed = b"desktop\n2 ok, 0 failed, 0 ignored\n";
+    check_desktop_report(passed, Some(0))?;
+
+    for (report, code) in [
+      (passed.as_slice(), Some(1)),
+      (passed, None),
+      (b"0 ok, 0 failed,", Some(0)),
+      (b"2 ok, 1 failed,", Some(0)),
+    ] {
+      rejected(check_desktop_report(report, code), io::ErrorKind::Other)?;
+    }
+
+    rejected(
+      check_desktop_report(&[255], Some(0)),
+      io::ErrorKind::InvalidData,
+    )
   }
 }

@@ -121,17 +121,15 @@ impl Machine for Plan {
         Effect::Custom(Logged::Received),
         Effect::Interrupt(FIRST_JOB),
       ],
-      Event::Tick(_, _) => match state.deadline {
-        Deadline::Enforced => vec![Effect::Interrupt(FIRST_JOB)],
-        Deadline::Watched | Deadline::TwoJobs | Deadline::None => {
-          vec![Effect::Custom(Logged::Ticked)]
-        }
-      },
+      Event::Tick(_, _) => {
+        let Ok(selected_deadline) = Self::handle_deadline(&state);
+        selected_deadline
+      }
       Event::Replied(answer) => match state.deadline {
-        Deadline::TwoJobs => match answer.job {
-          Some(job) => vec![Effect::Custom(Logged::JobReply(job, answer.status))],
-          None => Vec::new(),
-        },
+        Deadline::TwoJobs => {
+          let Ok(selected_job) = Self::job_reply(&answer);
+          selected_job
+        }
         Deadline::Enforced | Deadline::Watched | Deadline::None => {
           let Ok(listening) = listening(state.deadline);
           let stop_listening = match listening {
@@ -154,6 +152,24 @@ impl Machine for Plan {
     let Ok(()) = effects.offer_all(decided);
 
     Ok(state)
+  }
+}
+
+impl Plan {
+  fn handle_deadline(state: &Plan) -> Result<Vec<Effect<Logged>>, Never> {
+    Ok(match state.deadline {
+      Deadline::Enforced => vec![Effect::Interrupt(FIRST_JOB)],
+      Deadline::Watched | Deadline::TwoJobs | Deadline::None => {
+        vec![Effect::Custom(Logged::Ticked)]
+      }
+    })
+  }
+
+  fn job_reply(answer: &console_program_contract::Answer) -> Result<Vec<Effect<Logged>>, Never> {
+    Ok(match answer.job {
+      Some(job) => vec![Effect::Custom(Logged::JobReply(job, answer.status))],
+      None => Vec::new(),
+    })
   }
 }
 

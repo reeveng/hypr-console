@@ -141,10 +141,12 @@ impl Row {
   }
 
   pub fn short(&self) -> Result<Clears, Never> {
-    Ok(Clears::from(
-      self.got < self.asked
-        || self.got_lightness_contrast.0.abs() < self.asked_lightness_contrast.0,
-    ))
+    Ok(match Clears::from(self.got < self.asked) {
+      Clears::Short => Clears::Short,
+      Clears::Enough => {
+        Clears::from(self.got_lightness_contrast.0.abs() < self.asked_lightness_contrast.0)
+      }
+    })
   }
 
   pub fn grade(&self) -> Result<&'static str, Never> {

@@ -130,8 +130,8 @@ impl LatestOperation {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::{InsertError, LatestOperation, OperationSlot, ReplyStatus, SlotEntry};
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   #[test]
   fn cancellation_replacement_and_delivery_revoke_a_reply() -> Result<(), InsertError> {
@@ -161,7 +161,10 @@ mod tests {
     let Ok(mut slot) = OperationSlot::vacant((), u64::MAX.within_limits_subtract(1));
     assert_eq!(slot.insert_with(|_| 42), Ok(u64::MAX));
     assert_eq!(slot.insert_with(|_| 0), Err(InsertError::Occupied));
-    assert_eq!(slot.remove(u64::MAX.within_limits_subtract(1), ()), Ok(None));
+    assert_eq!(
+      slot.remove(u64::MAX.within_limits_subtract(1), ()),
+      Ok(None)
+    );
     assert_eq!(slot.remove(u64::MAX, ()), Ok(Some(42)));
     assert_eq!(slot.insert_with(|_| 0), Err(InsertError::Exhausted));
     assert_eq!(slot.entry(), Ok(SlotEntry::Vacant(&())));

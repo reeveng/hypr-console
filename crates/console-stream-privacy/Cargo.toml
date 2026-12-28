@@ -29,7 +29,6 @@ console-core-places.workspace = true
 console-core-state-machine.workspace = true
 console-default-applications.workspace = true
 console-notifications-client.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
 console-operating-system.workspace = true
 console-program-contract.workspace = true
 

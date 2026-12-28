@@ -376,7 +376,11 @@ fn by_hand(said: &str) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  let Ok(held) = opened(&at_3);
+  by_hand_opened(said, &at_3)
+}
+
+fn by_hand_opened(said: &str, at_3: &PathBuf) -> Result<(), Never> {
+  let Ok(held) = opened(at_3);
 
   let mut store = match held {
     Some(store) => store,
@@ -408,8 +412,8 @@ mod tests {
   const FIXTURE_BYTES: u32 = 128;
 
   fn joined(writer: Worker) -> io::Result<()> {
-    HostWorkers
-      .join(writer)
+    writer
+      .join()
       .map_err(|_writer_panicked| io::Error::other("the journal writer panicked"))
   }
 
@@ -484,19 +488,33 @@ mod tests {
     say
       .send(Message::Flush(told))
       .map_err(|_| "the queue had no room in it")?;
-    back
-      .recv_timeout(WAIT_FOR_WRITER)
-      .map_err(|_| "the thread never said it had caught up")?;
-
-    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(&at, FIXTURE_BYTES))?;
+    let written = check_recv_timeout(&at, &back)?;
 
     assert_eq!(written, b"one\n");
 
     drop(say);
 
+    check_worker(&at, worker)
+  }
+
+  #[cfg(test)]
+  fn check_recv_timeout(
+    at: &PathBuf,
+    back: &Receiver<()>,
+  ) -> Result<std::vec::Vec<u8>, Box<dyn Error>> {
+    back
+      .recv_timeout(WAIT_FOR_WRITER)
+      .map_err(|_| "the thread never said it had caught up")?;
+
+    let written = LocalFiles::run(console_core_atomic_writes::read_prefix(at, FIXTURE_BYTES))?;
+    Ok(written)
+  }
+
+  #[cfg(test)]
+  fn check_worker(at: &PathBuf, worker: Worker) -> Result<(), Box<dyn Error>> {
     joined(worker)?;
     console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+      console_core_atomic_writes::filesystem::remove_file(at),
     )?;
 
     Ok(())

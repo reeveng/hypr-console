@@ -36,7 +36,9 @@ impl<B: ReadBytes> ScopedStream<B> {
   }
 
   pub fn ignore(&mut self) -> io::Result<()> {
-    self.inner.ignore_bytes(self.len.within_limits_subtract(self.read))
+    self
+      .inner
+      .ignore_bytes(self.len.within_limits_subtract(self.read))
   }
 
   pub fn into_inner(self) -> Result<B, Never> {
@@ -152,9 +154,11 @@ impl<B: ReadBytes + SeekBuffered> SeekBuffered for ScopedStream<B> {
 
   #[inline(always)]
   fn seek_buffered(&mut self, pos: u64) -> u64 {
-    self
-      .inner
-      .seek_buffered(pos.max(self.start).min(self.start.within_limits_add(self.len)))
+    self.inner.seek_buffered(
+      pos
+        .max(self.start)
+        .min(self.start.within_limits_add(self.len)),
+    )
   }
 
   #[inline(always)]

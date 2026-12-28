@@ -9,13 +9,14 @@ license.workspace = true
 host-services = ["Configuration", "FileSystem", "Process", "System"]
 
 [dependencies]
+console-core-application-programming-interface-compatibility.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 rustix.workspace = true
 
 [dev-dependencies]

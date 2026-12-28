@@ -80,9 +80,9 @@
 //! of `Instant`s and a line handed to a queue at the end of something that
 //! already drew a window.
 
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_iteration::reject::*;
 use console_core_time::ElapsedTime;
-use console_core_arithmetic::WithinLimitsAdd;
 pub mod frames;
 pub mod line;
 pub mod measuring;
@@ -104,8 +104,8 @@ use console_core_places::Locations;
 use console_core_time::MonotonicClock;
 use console_operating_system_wall_clock::wall_time;
 use console_operating_system_wall_clock_local::SystemWallClock;
-use console_waiting::clock::SystemMonotonicClock;
 use console_operating_system_wall_clock_local::measurements;
+use console_waiting::clock::SystemMonotonicClock;
 
 const NOT_SAID: f64 = 0.0;
 
@@ -523,6 +523,10 @@ fn uptime_with(services: &mut impl TimingSources) -> Result<Option<Duration>, Ne
     None => return Ok(None),
   };
 
+  uptime_with_try_from_secs_f(first)
+}
+
+fn uptime_with_try_from_secs_f(first: &str) -> Result<Option<Duration>, Never> {
   let seconds: f64 = match first.parse() {
     Ok(seconds) => seconds,
     Err(_not_a_number) => return Ok(None),
@@ -617,12 +621,7 @@ fn since_exec_with(services: &mut impl TimingSources) -> Result<Option<Duration>
 
   let Ok(boot) = services.since_boot();
 
-  let up = match boot {
-    Some(up) => up,
-    None => return Ok(None),
-  };
-
-  Ok(up.checked_sub(began))
+  Ok(boot.and_then(|up| up.checked_sub(began)))
 }
 
 fn since_boot() -> Result<Option<Duration>, Never> {

@@ -74,6 +74,20 @@ fn read_info(
   len: u32,
 ) -> console_core_audio_decoding_interfaces::errors::Result<MetadataRevision> {
   let Ok(mut chunks) = Chunks::new(len, ByteOrder::Little);
+  let builder = read_builder(source, len, &mut chunks)?;
+
+  chunks.finish(source)?;
+
+  let Ok(value_1) = builder.metadata();
+
+  Ok(value_1)
+}
+
+fn read_builder(
+  source: &mut MediaSourceStream,
+  len: u32,
+  chunks: &mut Chunks,
+) -> console_core_audio_decoding_interfaces::errors::Result<MetadataBuilder> {
   let Ok(mut builder) = MetadataBuilder::new();
 
   for _ in 0..=len {
@@ -93,11 +107,7 @@ fn read_info(
     }
   }
 
-  chunks.finish(source)?;
-
-  let Ok(value_1) = builder.metadata();
-
-  Ok(value_1)
+  Ok(builder)
 }
 
 struct Header {
@@ -150,6 +160,14 @@ impl Header {
     let body_len = len
       .checked_sub(4)
       .ok_or(Error::DecodeError("wav: malformed list chunk"))?;
+    self.read_body_len(source, body_len)
+  }
+
+  fn read_body_len(
+    &mut self,
+    source: &mut MediaSourceStream,
+    body_len: u32,
+  ) -> console_core_audio_decoding_interfaces::errors::Result<()> {
     let form = source.read_quad_bytes()?;
 
     match &form {

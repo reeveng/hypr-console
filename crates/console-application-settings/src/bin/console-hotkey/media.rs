@@ -75,7 +75,9 @@ fn ranked(name: &str) -> Result<Option<(Status, &str)>, Never> {
   Ok(match playback_status(name) {
     Ok(status) => Some((status, name)),
     Err(fault) => {
-      console_core_logging::debug!("console-hotkey: reading playback status from {name}: {fault}");
+      console_core_logging::debug!(
+        "console-hotkey: reading playback status from {name}: {fault}"
+      );
 
       None
     }

@@ -43,24 +43,25 @@ impl ApplicationLauncher for LocalPrograms {
   }
 
   fn start_flatpak(&mut self, mut command: Command, title: String) -> io::Result<()> {
-    let worker = HostWorkers.start("open Flatpak from the store".to_owned(), move || {
-      let response = console_program_lifetime::Effect::run(
-        console_program_lifetime::capture_output(),
-        &mut command,
-      );
+    let worker =
+      HostWorkers::default().start("open Flatpak from the store".to_owned(), move || {
+        let response = console_program_lifetime::Effect::run(
+          console_program_lifetime::capture_output(),
+          &mut command,
+        );
 
-      match response.and_then(check_output) {
-        Ok(()) => {}
-        Err(fault) => {
-          let summary = format!("{title} could not be opened.");
-          let Ok(()) = crate::notify(
-            &mut crate::StoreNotifications::default(),
-            &summary,
-            Some(&fault.to_string()),
-          );
+        match response.and_then(check_output) {
+          Ok(()) => {}
+          Err(fault) => {
+            let summary = format!("{title} could not be opened.");
+            let Ok(()) = crate::notify(
+              &mut crate::StoreNotifications::default(),
+              &summary,
+              Some(&fault.to_string()),
+            );
+          }
         }
-      }
-    })?;
+      })?;
     drop(worker);
 
     Ok(())
@@ -302,10 +303,12 @@ fn desktop(
       Err(_entry_unreadable) => continue,
     };
     let Ok(values) = desktop_fields(&entry);
-    let visible = values.get("Type") == Some(&"Application")
-      && !["Hidden", "NoDisplay", "Terminal"]
+    let visible = match values.get("Type") {
+      Some(&"Application") => ["Hidden", "NoDisplay", "Terminal"]
         .iter()
-        .any(|key| values.get(key) == Some(&"true"));
+        .all(|key| values.get(key) != Some(&"true")),
+      Some(_) | None => false,
+    };
 
     launchers.extend(visible.then_some(path));
   }
@@ -315,7 +318,12 @@ fn desktop(
       Some(present) => present,
       None => "",
     };
-    name != attribute && name != "libreoffice-startcenter" && name != "com.obsproject.Studio"
+    ![
+      &attribute,
+      &"libreoffice-startcenter",
+      &"com.obsproject.Studio",
+    ]
+    .contains(&&name)
   });
   Ok(launchers.into_iter().next())
 }
@@ -335,7 +343,10 @@ fn binary(
       Err(_file_unavailable) => continue,
     };
 
-    let executable = metadata.is_file() && metadata.permissions().mode() & 0o111 != 0;
+    let executable = matches!(
+      (metadata.is_file(), metadata.permissions().mode() & 0o111),
+      (true, 1..)
+    );
     executables.extend(executable.then_some(path));
   }
 
@@ -400,27 +411,38 @@ pub fn problem(
   let error = fault.to_string();
   let kind = fault.kind();
   let access_denied = |diagnostic: &str| {
-    diagnostic.contains("Permission denied") || diagnostic.contains("Operation not permitted")
+    ["Permission denied", "Operation not permitted"]
+      .iter()
+      .any(|message| diagnostic.contains(message))
   };
-  let denied = kind == io::ErrorKind::PermissionDenied || access_denied(&error);
-  let daemon = error
-    .lines()
-    .find(|line| line.contains("connect to socket") && line.contains("daemon-socket/socket"));
+  let daemon = error.lines().find(|line| {
+    ["connect to socket", "daemon-socket/socket"]
+      .iter()
+      .all(|part| line.contains(part))
+  });
   let daemon_denied = daemon.is_some_and(access_denied);
   let daemon_missing = daemon.is_some_and(|line| line.contains("No such file or directory"));
-  let download = error.contains("unable to download") || error.contains("failed to download");
-  let read_only =
-    kind == io::ErrorKind::ReadOnlyFilesystem || error.contains("Read-only file system");
-  let full = kind == io::ErrorKind::StorageFull || error.contains("No space left on device");
+  let download = ["unable to download", "failed to download"]
+    .iter()
+    .any(|message| error.contains(message));
+  let denied = kind == io::ErrorKind::PermissionDenied;
+  let read_only = kind == io::ErrorKind::ReadOnlyFilesystem;
+  let full = kind == io::ErrorKind::StorageFull;
+  let space_message = "The filesystem is out of space.";
+  let read_only_message = "The filesystem the store needs is read-only.";
+  let denied_message = "The store was denied access.";
 
   let known = [
     (daemon_denied, "Access to the Nix daemon socket was denied."),
     (daemon_missing, "The Nix daemon socket is missing."),
     (daemon.is_some(), "Could not connect to the Nix daemon."),
-    (full, "The filesystem is out of space."),
-    (read_only, "The filesystem the store needs is read-only."),
+    (full, space_message),
+    (error.contains("No space left on device"), space_message),
+    (read_only, read_only_message),
+    (error.contains("Read-only file system"), read_only_message),
     (download, "Nix could not download the required files."),
-    (denied, "The store was denied access."),
+    (denied, denied_message),
+    (access_denied(&error), denied_message),
     (
       kind == io::ErrorKind::NotFound,
       "A required program or file is missing.",

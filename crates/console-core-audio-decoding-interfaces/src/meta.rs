@@ -291,13 +291,7 @@ impl From<Cow<'_, str>> for Value {
 impl fmt::Display for Value {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
-      Value::Binary(buf) => {
-        for byte in buf {
-          write!(f, "\\0x{byte:02x}")?;
-        }
-
-        Ok(())
-      }
+      Value::Binary(buf) => Self::fmt_for_binary(f, buf),
       Value::Boolean(boolean) => fmt::Display::fmt(boolean, f),
       Value::Flag => write!(f, "<flag>"),
       Value::Float(float) => fmt::Display::fmt(float, f),
@@ -305,6 +299,16 @@ impl fmt::Display for Value {
       Value::String(string) => fmt::Display::fmt(string, f),
       Value::UnsignedInt(uint) => fmt::Display::fmt(uint, f),
     }
+  }
+}
+
+impl Value {
+  fn fmt_for_binary(f: &mut fmt::Formatter<'_>, buf: &Box<[u8]>) -> fmt::Result {
+    for byte in buf {
+      write!(f, "\\0x{byte:02x}")?;
+    }
+
+    Ok(())
   }
 }
 

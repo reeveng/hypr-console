@@ -117,6 +117,10 @@ pub fn read(line: &str) -> Result<CompositorEvent, Never> {
     None => {}
   }
 
+  read_line(line_2)
+}
+
+fn read_line(line_2: &str) -> Result<CompositorEvent, Never> {
   match line_2.strip_prefix(RENAMED_WITH_TITLE) {
     Some(said) => return address_of(said).map(CompositorEvent::WindowRenamed),
     None => {}

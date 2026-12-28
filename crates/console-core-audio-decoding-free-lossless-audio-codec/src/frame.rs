@@ -114,28 +114,34 @@ fn block_sequence<B: ReadBytes>(
         None => return decode_error("flac: frame sequence number is not valid"),
       };
 
-      match frame {
-        0..=0x7fff_ffff => {
-          let Ok(held) = fitted::<u64, u32>(frame);
-
-          Ok(BlockSequence::ByFrame(held))
-        }
-        _outside => decode_error("flac: frame sequence number exceeds 31-bits"),
-      }
+      block_sequence_for_fixed(frame)
     }
-    BlockingStrategy::Variable => {
-      let decoded = read_coded_number(reader)?;
+    BlockingStrategy::Variable => block_sequence_for_variable(reader),
+  }
+}
 
-      let sample = match decoded {
-        Some(sample) => sample,
-        None => return decode_error("flac: sample sequence number is not valid"),
-      };
+fn block_sequence_for_fixed(frame: u64) -> Result<BlockSequence> {
+  match frame {
+    0..=0x7fff_ffff => {
+      let Ok(held) = fitted::<u64, u32>(frame);
 
-      match sample {
-        0..=0x000f_ffff_ffff => Ok(BlockSequence::BySample(sample)),
-        _outside => decode_error("flac: sample sequence number exceeds 36-bits"),
-      }
+      Ok(BlockSequence::ByFrame(held))
     }
+    _outside => decode_error("flac: frame sequence number exceeds 31-bits"),
+  }
+}
+
+fn block_sequence_for_variable<B: ReadBytes>(reader: &mut B) -> Result<BlockSequence> {
+  let decoded = read_coded_number(reader)?;
+
+  let sample = match decoded {
+    Some(sample) => sample,
+    None => return decode_error("flac: sample sequence number is not valid"),
+  };
+
+  match sample {
+    0..=0x000f_ffff_ffff => Ok(BlockSequence::BySample(sample)),
+    _outside => decode_error("flac: sample sequence number exceeds 36-bits"),
   }
 }
 
@@ -205,10 +211,7 @@ pub fn read_frame_header<B: ReadBytes>(reader: &mut B, sync: u16) -> Result<Fram
 
   let Ok(mut reader_crc8) = MonitorStream::new(reader, crc8);
 
-  let strategy = match sync & 0x1 {
-    0 => BlockingStrategy::Fixed,
-    _ => BlockingStrategy::Variable,
-  };
+  let Ok(strategy) = read_strategy(sync);
 
   let desc = reader_crc8.read_be_u16()?;
 
@@ -245,20 +248,48 @@ pub fn read_frame_header<B: ReadBytes>(reader: &mut B, sync: u16) -> Result<Fram
   }
 }
 
+fn read_strategy(sync: u16) -> core::result::Result<BlockingStrategy, Never> {
+  Ok(match sync & 0x1 {
+    0 => BlockingStrategy::Fixed,
+    _ => BlockingStrategy::Variable,
+  })
+}
+
 pub fn looks_like_frame_header(buf: &[u8]) -> std::result::Result<Plausible, Never> {
-  let (first, second, size, assignment) = match buf.first_chunk::<6>() {
-    Some(&[first, second, size, assignment, ..]) => (first, second, size, assignment),
+  let [first, second, size, assignment, ..] = match buf.first_chunk::<6>() {
+    Some(bytes) => *bytes,
     None => return Ok(Plausible::Noise),
   };
+  let sync = u16::from_be_bytes([first, second]) & SYNC_MASK;
+  let block_size = size.wrapping_shr(4);
+  let rate = size & 0x0f;
+  let channels = assignment.wrapping_shr(4);
+  let depth_and_reserved = assignment & 0x0f;
 
-  let plausible = first == 0xff
-    && second & 0xfc == 0xf8
-    && size & 0xf0 != 0x00
-    && size & 0x0f != 0x0f
-    && assignment & 0xf0 < 0xb0
-    && assignment & 0x0e != 0x06
-    && assignment & 0x0e != 0x0e
-    && assignment & 0x01 == 0;
+  Ok(
+    match (sync, block_size, rate, channels, depth_and_reserved) {
+      (SYNC_CODE, 1.., 0..=14, 0..=10, 0 | 2 | 4 | 8 | 10 | 12) => Plausible::Header,
+      _ => Plausible::Noise,
+    },
+  )
+}
 
-  Ok(Plausible::from(plausible))
+#[test]
+fn frame_candidate_requires_six_bytes_and_defined_codes() {
+  for (bytes, expected) in [
+    ([0xff, 0xf8, 0x10, 0x00, 0, 0], Plausible::Header),
+    ([0xff, 0xfb, 0xfe, 0xac, 0, 0], Plausible::Header),
+    ([0xff, 0xf8, 0x00, 0x00, 0, 0], Plausible::Noise),
+    ([0xff, 0xf8, 0x1f, 0x00, 0, 0], Plausible::Noise),
+    ([0xff, 0xf8, 0x10, 0xb0, 0, 0], Plausible::Noise),
+    ([0xff, 0xf8, 0x10, 0x06, 0, 0], Plausible::Noise),
+    ([0xff, 0xf8, 0x10, 0x0e, 0, 0], Plausible::Noise),
+    ([0xff, 0xf8, 0x10, 0x01, 0, 0], Plausible::Noise),
+  ] {
+    let Ok(result) = looks_like_frame_header(&bytes);
+    assert_eq!(result, expected);
+  }
+
+  let Ok(short) = looks_like_frame_header(&[0xff, 0xf8, 0x10, 0x00, 0]);
+  assert_eq!(short, Plausible::Noise);
 }

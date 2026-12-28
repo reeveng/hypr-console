@@ -35,38 +35,18 @@ const FOLDER: &str = "wifi code";
 
 const CREDENTIAL_FIELD: &str = "802-11-wireless-security.psk";
 
-#[derive(Debug)]
-pub enum Unshared {
-  Placeless,
-  Query(std::io::Error),
-  InvalidPasswordText(std::str::Utf8Error),
-  Unsaved(String),
-  TooLong(String),
-  Bitmap(console_core_quick_response_codes::BitmapTooLarge),
-  Making(PathBuf, std::io::Error),
-  Unwritten(console_core_atomic_writes::Unwritten),
-}
-
-impl std::fmt::Display for Unshared {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unshared::Placeless => write!(to, "There is nowhere to draw the code."),
-      Unshared::Query(fault) => write!(to, "NetworkManager did not answer: {fault}"),
-      Unshared::InvalidPasswordText(fault) => write!(
-        to,
-        "NetworkManager did not return a UTF-8 password: {fault}"
-      ),
-      Unshared::Unsaved(name) => {
-        write!(to, "The password for {name} is not saved on this device.")
-      }
-      Unshared::TooLong(name) => write!(
-        to,
-        "The name and password of {name} are too long for a code."
-      ),
-      Unshared::Bitmap(inner) => write!(to, "{inner}"),
-      Unshared::Making(at, inner) => write!(to, "{}: {inner}", at.display()),
-      Unshared::Unwritten(inner) => write!(to, "{inner}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unshared {
+    Placeless => "There is nowhere to draw the code.",
+    Query(fault: std::io::Error) => "NetworkManager did not answer: {fault}",
+    InvalidPasswordText(fault: std::str::Utf8Error) =>
+      "NetworkManager did not return a UTF-8 password: {fault}",
+    Unsaved(name: String) => "The password for {name} is not saved on this device.",
+    TooLong(name: String) => "The name and password of {name} are too long for a code.",
+    Bitmap(inner: console_core_quick_response_codes::BitmapTooLarge) => "{inner}",
+    Making(at: PathBuf, inner: std::io::Error) => ("{}: {inner}", at.display()),
+    Unwritten(inner: console_core_atomic_writes::Unwritten) => "{inner}",
   }
 }
 

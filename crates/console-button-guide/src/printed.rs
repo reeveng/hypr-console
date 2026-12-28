@@ -6,9 +6,9 @@
 //! here. It halves whatever it is applied to, and half of a color chosen to
 //! clear 7:1 is a color that does not.
 
-use console_core_iteration::reject::*;
 use crate::guide::Section;
 use console_core_arguments::{Command, Flag, Operands, Takes};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 

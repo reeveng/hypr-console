@@ -1,7 +1,7 @@
 //! Packs the Adobe Glyph List into the trie read by `ps::agl`.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io;
@@ -58,26 +58,31 @@ impl Trie {
     let mut current = NodeIndex::ROOT;
 
     for &letter in name {
-      let parent = self.node(current)?;
-      current = match parent.children.get(&letter) {
-        Some(&child) => child,
-        None => {
-          let position = u32::try_from(self.nodes.len())?;
-          let child = NodeIndex(position);
-          self.nodes.push(Node {
-            letters: vec![letter],
-            ..Node::default()
-          });
-          let parent_node = self.node_mut(current)?;
-          let _ = parent_node.children.insert(letter, child);
-          child
-        }
-      };
+      self.insert_for_letter(&mut current, letter)?;
     }
 
     let terminal = self.node_mut(current)?;
     terminal.value = Some(value);
 
+    Ok(())
+  }
+
+  fn insert_for_letter(&mut self, current: &mut NodeIndex, letter: u8) -> Result<(), Failure> {
+    let parent = self.node(*current)?;
+    *current = match parent.children.get(&letter) {
+      Some(&child) => child,
+      None => {
+        let position = u32::try_from(self.nodes.len())?;
+        let child = NodeIndex(position);
+        self.nodes.push(Node {
+          letters: vec![letter],
+          ..Node::default()
+        });
+        let parent_node = self.node_mut(*current)?;
+        let _ = parent_node.children.insert(letter, child);
+        child
+      }
+    };
     Ok(())
   }
 
@@ -87,24 +92,33 @@ impl Trie {
     for position in (1..count).rev() {
       let parent_key = NodeIndex(position);
       let parent = self.node(parent_key)?;
-      let child_key = parent
-        .children
-        .first_key_value()
-        .reject(|_| parent.value.is_some() || parent.children.len() != 1);
+      let Ok(child_key) = Self::compress_child_key(parent);
 
       match child_key {
         Some((_, &key)) => {
-          let child_node = self.node_mut(key)?;
-          let child = std::mem::take(child_node);
-          let parent_node = self.node_mut(parent_key)?;
-          parent_node.letters.extend(child.letters);
-          parent_node.value = child.value;
-          parent_node.children = child.children;
+          self.compress_for_key(parent_key, key)?;
         }
         None => {}
       }
     }
 
+    Ok(())
+  }
+
+  fn compress_child_key(parent: &Node) -> Result<Option<(&u8, &NodeIndex)>, Never> {
+    Ok(match (&parent.value, parent.children.len()) {
+      (None, 1) => parent.children.first_key_value(),
+      _ => None,
+    })
+  }
+
+  fn compress_for_key(&mut self, parent_key: NodeIndex, key: NodeIndex) -> Result<(), Failure> {
+    let child_node = self.node_mut(key)?;
+    let child = std::mem::take(child_node);
+    let parent_node = self.node_mut(parent_key)?;
+    parent_node.letters.extend(child.letters);
+    parent_node.value = child.value;
+    parent_node.children = child.children;
     Ok(())
   }
 
@@ -120,14 +134,8 @@ impl Trie {
         None => break,
       };
       let node = self.node_mut(next)?;
-      let encoded_offset = u16::try_from(offset)?;
-      node.offset = encoded_offset;
-      let letters = u32::try_from(node.letters.len())?;
-      let children = u32::try_from(node.children.len())?;
-      let value = match Presence::from(node.value.is_some()) {
-        Presence::Present => 2,
-        Presence::Absent => 0,
-      };
+      let (letters, children) = Self::locate_letters(offset, node)?;
+      let Ok(value) = Self::locate_node(node);
       offset = offset
         .within_limits_add(letters.max(1))
         .within_limits_add(1)
@@ -141,6 +149,21 @@ impl Trie {
     Ok(seen)
   }
 
+  fn locate_letters(offset: u32, node: &mut Node) -> Result<(u32, u32), Failure> {
+    let encoded_offset = u16::try_from(offset)?;
+    node.offset = encoded_offset;
+    let letters = u32::try_from(node.letters.len())?;
+    let children = u32::try_from(node.children.len())?;
+    Ok((letters, children))
+  }
+
+  fn locate_node(node: &mut Node) -> Result<u32, Never> {
+    Ok(match Presence::from(node.value.is_some()) {
+      Presence::Present => 2,
+      Presence::Absent => 0,
+    })
+  }
+
   fn emit(&self, ordered: &[NodeIndex]) -> Result<Vec<u8>, Failure> {
     let mut out = Vec::new();
 
@@ -148,41 +171,52 @@ impl Trie {
       let node = self.node(key)?;
       let position = u32::try_from(out.len())?;
 
-      match position.cmp(&u32::from(node.offset)) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          return Err(Failure::from(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "glyph trie offset mismatch",
-          )));
-        }
-      }
+      let count = Self::emit_key(&mut out, node, position)?;
 
-      match node.letters.split_last() {
-        Some((&last, prefix)) => {
-          out.extend(prefix.iter().map(|letter| letter | 0x80));
-          out.push(last);
-        }
-        None => out.push(0),
-      }
-
-      let count = u8::try_from(node.children.len())?;
-
-      match node.value {
-        Some(value) => {
-          out.push(count | 0x80);
-          out.extend(value.to_be_bytes());
-        }
-        None => out.push(count),
-      }
-
-      for &child_key in node.children.values() {
-        let child = self.node(child_key)?;
-        out.extend(child.offset.to_be_bytes());
-      }
+      self.emit_on_key(&mut out, node, count)?;
     }
 
     Ok(out)
+  }
+
+  fn emit_key(out: &mut Vec<u8>, node: &Node, position: u32) -> Result<u8, Failure> {
+    match position.cmp(&u32::from(node.offset)) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        return Err(Failure::from(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "glyph trie offset mismatch",
+        )));
+      }
+    }
+
+    match node.letters.split_last() {
+      Some((&last, prefix)) => {
+        out.extend(prefix.iter().map(|letter| letter | 0x80));
+        out.push(last);
+      }
+      None => out.push(0),
+    }
+
+    let count = u8::try_from(node.children.len())?;
+    Ok(count)
+  }
+
+  fn emit_on_key(&self, out: &mut Vec<u8>, node: &Node, count: u8) -> Result<(), Failure> {
+    match node.value {
+      Some(value) => {
+        out.push(count | 0x80);
+        out.extend(value.to_be_bytes());
+      }
+      None => out.push(count),
+    }
+
+    for &child_key in node.children.values() {
+      let child = self.node(child_key)?;
+      out.extend(child.offset.to_be_bytes());
+    }
+
+    Ok(())
   }
 }
 
@@ -193,11 +227,14 @@ fn generate(glyphs: &str) -> Result<String, Failure> {
 
   for line in glyphs
     .lines()
-    .reject(|line| line.is_empty() || line.starts_with('#'))
+    .reject(|line| matches!(line.as_bytes(), [] | [b'#', ..]))
   {
     let (name, points) = line.split_once(';').ok_or("missing glyph-list separator")?;
 
-    (!(name.is_empty() || !name.bytes().all(|letter| letter.is_ascii_graphic())))
+    name
+      .bytes()
+      .next()
+      .is_some_and(|_| name.bytes().all(|letter| letter.is_ascii_graphic()))
       .then_some(())
       .ok_or_else(|| Failure::from(format!("invalid glyph name {name:?}")))?;
 
@@ -275,7 +312,11 @@ fn main() -> Result<(), Failure> {
     )?,
     None => include_str!("../data/glyphlist.txt").to_string(),
   };
-  let packed = generate(&glyphs)?;
+  main_with_glyphs(&glyphs)
+}
+
+fn main_with_glyphs(glyphs: &str) -> Result<(), Failure> {
+  let packed = generate(glyphs)?;
   io::Write::write_all(&mut io::stdout().lock(), packed.as_bytes())?;
   Ok(())
 }

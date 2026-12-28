@@ -7,8 +7,8 @@
 //! required before it can bus master or the window can be reused. Revocation
 //! clears the translations before invalidation, as in AMD IOMMU §2.4.1.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::alloc::alloc_zeroed;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use core::alloc::Layout;
 use core::arch::x86_64::_rdtsc;
 use core::fmt;

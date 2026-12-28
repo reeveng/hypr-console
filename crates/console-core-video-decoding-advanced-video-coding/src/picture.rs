@@ -151,8 +151,11 @@ impl MbState {
       .all(|(references, vectors)| {
         let [first_ref, other_refs @ ..] = references;
         let [first_vector, other_vectors @ ..] = vectors;
-        other_refs.iter().all(|code| code == first_ref)
-          && other_vectors.iter().all(|vector| vector == first_vector)
+
+        (
+          other_refs.iter().all(|code| code == first_ref),
+          other_vectors.iter().all(|vector| vector == first_vector),
+        ) == (true, true)
       });
     Ok(MotionLayout::from(uniform))
   }
@@ -353,10 +356,7 @@ impl Frame {
             mv.extend(vectors);
             reference_index.extend(codes);
 
-            reference_id.extend(codes.map(|code| match code {
-              0.. => ref_ids(state, list, code),
-              ..=-1 => None,
-            }));
+            let Ok(()) = Self::make_codes(ref_ids, state, list, reference_id, codes);
           }
         }
       }
@@ -371,6 +371,20 @@ impl Frame {
       ref_id: references.map(Vec::into_boxed_slice),
       intra: intra.into_boxed_slice(),
     })
+  }
+
+  fn make_codes(
+    ref_ids: &dyn Fn(&MbState, u8, i8) -> Option<u32>,
+    state: &MbState,
+    list: u8,
+    reference_id: &mut Vec<Option<u32>>,
+    codes: [i8; 4],
+  ) -> Result<(), Never> {
+    reference_id.extend(codes.map(|code| match code {
+      0.. => ref_ids(state, list, code),
+      ..=-1 => None,
+    }));
+    Ok(())
   }
 
   pub fn from_planes(
@@ -661,4 +675,20 @@ impl RefPic {
   pub fn id(&self) -> core::result::Result<u32, console_core_never::Never> {
     Ok(self.frame.id)
   }
+}
+
+#[test]
+fn motion_layout_checks_all_sixteen_vectors_in_each_list() {
+  let mut block = MbState::default();
+  assert!(matches!(block.motion_layout(), Ok(MotionLayout::Uniform)));
+
+  for list in &mut block.mv {
+    let [.., last] = list;
+    *last = [1, 0];
+  }
+
+  assert!(matches!(
+    block.motion_layout(),
+    Ok(MotionLayout::Partitioned)
+  ));
 }

@@ -4,14 +4,14 @@
 //! Enter resumes on the other side of a reboot with the same operation.
 
 use console_core_computer_concepts::ByteCount;
-use console_core_state_machine::{Never, RestorableMachine};
+use console_core_effect::portable::Effect;
 use console_core_state_machine::identity::{Grant, Operation};
 use console_core_state_machine::sequence::{Completion, Issued, Sequence, State};
 pub use console_core_state_machine::startup::{
-  Boot, Destination, Disk, Fallback, Fault, Firmware, Image, Installation, Inventory,
-  Login, Observation, Outcome, Root, Selection, Setup, Startup, System, Target, Volume,
+  Boot, Destination, Disk, Fallback, Fault, Firmware, Image, Installation, Inventory, Login,
+  Observation, Outcome, Root, Selection, Setup, Startup, System, Target, Volume,
 };
-use console_core_effect::portable::Effect;
+use console_core_state_machine::{Never, RestorableMachine};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Source {
@@ -46,7 +46,10 @@ pub fn firmware<P: Bootstrap>() -> impl Effect<Inventory, Fault, P> {
 }
 
 #[must_use = "enumerate boot sources visible to this firmware"]
-pub fn source<P: Bootstrap>(inventory: Inventory, index: u32) -> impl Effect<Option<Source>, Fault, P> {
+pub fn source<P: Bootstrap>(
+  inventory: Inventory,
+  index: u32,
+) -> impl Effect<Option<Source>, Fault, P> {
   move |provider: &mut P| provider.source(inventory, index)
 }
 
@@ -56,7 +59,10 @@ pub fn load<P: Bootstrap>(source: Source) -> impl Effect<Image, Fault, P> {
 }
 
 #[must_use = "inspect a drive before requesting installation"]
-pub fn drive<P: Bootstrap>(inventory: Inventory, index: u32) -> impl Effect<Option<Drive>, Fault, P> {
+pub fn drive<P: Bootstrap>(
+  inventory: Inventory,
+  index: u32,
+) -> impl Effect<Option<Drive>, Fault, P> {
   move |provider: &mut P| provider.drive(inventory, index)
 }
 
@@ -64,7 +70,13 @@ pub fn drive<P: Bootstrap>(inventory: Inventory, index: u32) -> impl Effect<Opti
 pub fn provision<P: Bootstrap>(drive: Drive, image: Image) -> impl Effect<Target, Fault, P> {
   move |provider: &mut P| {
     let approval = provider.approve(drive, image)?;
-    Ok(Target::Install(image, Destination::Provision { disk: drive.disk, approval }))
+    Ok(Target::Install(
+      image,
+      Destination::Provision {
+        disk: drive.disk,
+        approval,
+      },
+    ))
   }
 }
 
@@ -75,7 +87,12 @@ pub trait Discovery {
 pub trait Installer {
   fn verify(&mut self, operation: Operation, plan: Installation) -> Result<Grant, Fault>;
 
-  fn prepare(&mut self, operation: Operation, plan: Installation, verified: Grant) -> Result<Volume, Fault>;
+  fn prepare(
+    &mut self,
+    operation: Operation,
+    plan: Installation,
+    verified: Grant,
+  ) -> Result<Volume, Fault>;
 
   fn stage(
     &mut self,
@@ -100,7 +117,12 @@ pub trait Loader {
 
   fn mount(&mut self, operation: Operation, root: Root, kernel: Grant) -> Result<Grant, Fault>;
 
-  fn start_services(&mut self, operation: Operation, root: Root, store: Grant) -> Result<Grant, Fault>;
+  fn start_services(
+    &mut self,
+    operation: Operation,
+    root: Root,
+    store: Grant,
+  ) -> Result<Grant, Fault>;
 
   fn confirm(&mut self, operation: Operation, system: System) -> Result<(), Fault>;
 
@@ -123,7 +145,10 @@ pub fn start<P: Discovery + Installer + Loader + Desktop>(
   previous: Option<Progress>,
   limit: u32,
 ) -> impl Effect<Progress, Never, P> {
-  let initial = Issued { operation, stage: Startup::Discover(target) };
+  let initial = Issued {
+    operation,
+    stage: Startup::Discover(target),
+  };
   Sequence::checkpoint(initial, previous, limit, perform)
 }
 
@@ -134,12 +159,15 @@ pub fn perform<P: Discovery + Installer + Loader + Desktop>(
   move |provider: &mut P| {
     let operation = request.operation;
     let reply = match request.stage {
-      Startup::Discover(target) => provider.discover(operation, target).map(Observation::Discovered),
+      Startup::Discover(target) => provider
+        .discover(operation, target)
+        .map(Observation::Discovered),
       Startup::Setup(setup) => install(operation, setup).run(provider),
       Startup::Boot(boot) => boot_system(operation, boot).run(provider),
-      Startup::Select(_) | Startup::Recover(..) | Startup::Authenticate(_) | Startup::StartDesktop(_) => {
-        session(request, provider)
-      }
+      Startup::Select(_)
+      | Startup::Recover(..)
+      | Startup::Authenticate(_)
+      | Startup::StartDesktop(_) => session(request, provider),
     };
 
     Ok(Completion { request, reply })
@@ -147,39 +175,64 @@ pub fn perform<P: Discovery + Installer + Loader + Desktop>(
 }
 
 #[must_use = "run with the installer for the selected disk"]
-pub fn install<P: Installer>(operation: Operation, setup: Setup) -> impl Effect<Observation, Fault, P> {
+pub fn install<P: Installer>(
+  operation: Operation,
+  setup: Setup,
+) -> impl Effect<Observation, Fault, P> {
   move |provider: &mut P| match setup {
     Setup::Verify(plan) => provider.verify(operation, plan).map(Observation::Verified),
-    Setup::Prepare(plan, image) => provider.prepare(operation, plan, image).map(Observation::Prepared),
-    Setup::Stage(plan, image, volume) => {
-      provider.stage(operation, plan, image, volume).map(|()| Observation::Staged)
-    }
-    Setup::Activate(root, destination) => {
-      provider.activate(operation, root, destination).map(Observation::Selected)
-    }
+    Setup::Prepare(plan, image) => provider
+      .prepare(operation, plan, image)
+      .map(Observation::Prepared),
+    Setup::Stage(plan, image, volume) => provider
+      .stage(operation, plan, image, volume)
+      .map(|()| Observation::Staged),
+    Setup::Activate(root, destination) => provider
+      .activate(operation, root, destination)
+      .map(Observation::Selected),
   }
 }
 
 #[must_use = "run with the loader that owns the selected generation"]
-pub fn boot_system<P: Loader>(operation: Operation, boot: Boot) -> impl Effect<Observation, Fault, P> {
+pub fn boot_system<P: Loader>(
+  operation: Operation,
+  boot: Boot,
+) -> impl Effect<Observation, Fault, P> {
   move |provider: &mut P| match boot {
-    Boot::Enter(selection) => provider.enter(operation, selection).map(Observation::Entered),
-    Boot::Mount(selection, kernel) => provider.mount(operation, selection.root, kernel).map(Observation::Mounted),
-    Boot::StartServices(selection, store) => {
-      provider.start_services(operation, selection.root, store).map(Observation::Started)
-    }
-    Boot::Confirm(_, system) => provider.confirm(operation, system).map(|()| Observation::Confirmed),
+    Boot::Enter(selection) => provider
+      .enter(operation, selection)
+      .map(Observation::Entered),
+    Boot::Mount(selection, kernel) => provider
+      .mount(operation, selection.root, kernel)
+      .map(Observation::Mounted),
+    Boot::StartServices(selection, store) => provider
+      .start_services(operation, selection.root, store)
+      .map(Observation::Started),
+    Boot::Confirm(_, system) => provider
+      .confirm(operation, system)
+      .map(|()| Observation::Confirmed),
   }
 }
 
-fn session<P: Loader + Desktop>(request: Issued<Startup>, provider: &mut P) -> Result<Observation, Fault> {
+fn session<P: Loader + Desktop>(
+  request: Issued<Startup>,
+  provider: &mut P,
+) -> Result<Observation, Fault> {
   let operation = request.operation;
 
   match request.stage {
-    Startup::Select(inventory) => provider.select(operation, inventory).map(Observation::Selected),
-    Startup::Recover(fallback, _) => provider.recover(operation, fallback).map(|()| Observation::Recovered),
-    Startup::Authenticate(system) => provider.authenticate(operation, system).map(Observation::Authenticated),
-    Startup::StartDesktop(login) => provider.start_desktop(operation, login).map(|()| Observation::Presented),
+    Startup::Select(inventory) => provider
+      .select(operation, inventory)
+      .map(Observation::Selected),
+    Startup::Recover(fallback, _) => provider
+      .recover(operation, fallback)
+      .map(|()| Observation::Recovered),
+    Startup::Authenticate(system) => provider
+      .authenticate(operation, system)
+      .map(Observation::Authenticated),
+    Startup::StartDesktop(login) => provider
+      .start_desktop(operation, login)
+      .map(|()| Observation::Presented),
     Startup::Discover(_) | Startup::Setup(_) | Startup::Boot(_) => Err(Fault::InvalidReply),
   }
 }

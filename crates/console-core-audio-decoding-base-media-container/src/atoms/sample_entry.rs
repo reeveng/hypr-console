@@ -91,6 +91,12 @@ impl Atom for StsdAtom {
       _ => return unsupported_error("isomp4: more than 1 sample entry"),
     }
 
+    Self::read_stsd_atom(reader)
+  }
+}
+
+impl StsdAtom {
+  fn read_stsd_atom<B: ReadBytes>(reader: &mut B) -> Result<Self> {
     let entry_header = AtomHeader::read(reader)?;
     let sample_entry = match entry_header.kind {
       MP4_AUDIO | APPLE_LOSSLESS | FLAC | OPUS | MP3 | LINEAR_PCM | QUICKTIME_WAVE | A_LAW
@@ -230,6 +236,10 @@ fn lpcm_channels(num_channels: u32) -> Result<Channels> {
   let unused = 32u32.checked_sub(num_channels).ok_or(OVERFLOW)?;
   let mask = u32::MAX.checked_shr(unused).ok_or(OVERFLOW)?;
 
+  lpcm_channels_with_mask(mask)
+}
+
+fn lpcm_channels_with_mask(mask: u32) -> Result<Channels> {
   match Channels::from_bits(mask) {
     Ok(Some(channels)) => Ok(channels),
     Ok(None) => unsupported_error("isomp4: unsupported number of channels"),
@@ -343,15 +353,24 @@ fn read_codec_configuration<B: ReadBytes>(
       *codec_specific = Some(AudioCodecSpecific::Opus(parsed_codec_specific_4));
     }
     QUICKTIME_WAVE => {
-      let wave = iter.read_atom::<WaveAtom>()?;
-
-      match (wave.esds, codec_specific.is_some()) {
-        (Some(_), true) => return Err(INVALID_ENTRY),
-        (Some(esds), false) => *codec_specific = Some(AudioCodecSpecific::Esds(esds)),
-        (None, _) => {}
-      }
+      read_quicktime_wave(iter, codec_specific)?;
     }
     _ => {}
+  }
+
+  Ok(())
+}
+
+fn read_quicktime_wave<B: ReadBytes>(
+  iter: &mut AtomIterator<B>,
+  codec_specific: &mut Option<AudioCodecSpecific>,
+) -> Result<()> {
+  let wave = iter.read_atom::<WaveAtom>()?;
+
+  match (wave.esds, codec_specific.is_some()) {
+    (Some(_), true) => return Err(INVALID_ENTRY),
+    (Some(esds), false) => *codec_specific = Some(AudioCodecSpecific::Esds(esds)),
+    (None, _) => {}
   }
 
   Ok(())
@@ -362,16 +381,10 @@ fn read_audio_sample_entry<B: ReadBytes>(
   header: AtomHeader,
 ) -> Result<AudioSampleEntry> {
   let data_start_pos = reader.pos();
-  reader.ignore_bytes(6)?;
-  reader.ignore_bytes(2)?;
-  let version = reader.read_be_u16()?;
-  reader.ignore_bytes(6)?;
+  let version = read_version(reader)?;
   let parsed_num_channels = reader.read_be_u16()?;
   let mut num_channels = u32::from(parsed_num_channels);
-  let parsed_sample_size = reader.read_be_u16()?;
-  let sample_size = u32::from(parsed_sample_size);
-  reader.ignore_bytes(4)?;
-  let parsed_sample_rate = reader.read_be_u32()?;
+  let (sample_size, parsed_sample_rate) = read_sample_size(reader)?;
   let mut sample_rate = f64::from(parsed_sample_rate) / 65536.0;
   let Ok(format) = encoding(header.kind);
   let mut codec_specific = match (version, format) {
@@ -379,9 +392,7 @@ fn read_audio_sample_entry<B: ReadBytes>(
     (0, Encoding::Linear) => return Err(NOT_PCM),
     (0, Encoding::Other) => None,
     (1, packet_encoding) => {
-      reader.ignore_bytes(4)?;
-      let bytes_per_audio_sample = reader.read_be_u32()?;
-      reader.ignore_bytes(8)?;
+      let bytes_per_audio_sample = read_packet_encoding(reader)?;
 
       match packet_encoding {
         Encoding::Fixed(pcm) => {
@@ -406,9 +417,7 @@ fn read_audio_sample_entry<B: ReadBytes>(
         }
       }
 
-      let bits_per_sample = reader.read_be_u32()?;
-      let lpcm_flags = reader.read_be_u32()?;
-      reader.ignore_bytes(4)?;
+      let (bits_per_sample, lpcm_flags) = read_bits_per_sample(reader)?;
       let lpcm_frames_per_packet = reader.read_be_u32()?;
       let Ok(linear_codec_type) = lpcm_codec_type(bits_per_sample, LinearSampleFlags(lpcm_flags));
 
@@ -430,18 +439,7 @@ fn read_audio_sample_entry<B: ReadBytes>(
   let consumed = reader.pos().checked_sub(data_start_pos).ok_or(OVERFLOW)?;
   let data_len = header.data_len.checked_sub(consumed).ok_or(OVERFLOW)?;
   let Ok(mut iter) = AtomIterator::new(reader, AtomHeader { data_len, ..header });
-  let Ok(limit) = iter.atoms_at_most();
-
-  for _ in 0..limit {
-    let next = iter.next()?;
-
-    match next {
-      Some(child) => {
-        read_codec_configuration(&mut iter, header.kind, child, &mut codec_specific)?
-      }
-      None => break,
-    }
-  }
+  read_atoms_at_most(header, &mut codec_specific, &mut iter)?;
 
   let decoded = match (header.kind, codec_specific) {
     (MP3, Some(_)) => return Err(INVALID_ENTRY),
@@ -455,4 +453,53 @@ fn read_audio_sample_entry<B: ReadBytes>(
     sample_rate: SampleRateHertz(hertz),
     codec_specific: decoded,
   })
+}
+
+fn read_version<B: ReadBytes>(reader: &mut B) -> Result<u16> {
+  reader.ignore_bytes(6)?;
+  reader.ignore_bytes(2)?;
+  let version = reader.read_be_u16()?;
+  reader.ignore_bytes(6)?;
+  Ok(version)
+}
+
+fn read_sample_size<B: ReadBytes>(reader: &mut B) -> Result<(u32, u32)> {
+  let parsed_sample_size = reader.read_be_u16()?;
+  let sample_size = u32::from(parsed_sample_size);
+  reader.ignore_bytes(4)?;
+  let parsed_sample_rate = reader.read_be_u32()?;
+  Ok((sample_size, parsed_sample_rate))
+}
+
+fn read_packet_encoding<B: ReadBytes>(reader: &mut B) -> Result<u32> {
+  reader.ignore_bytes(4)?;
+  let bytes_per_audio_sample = reader.read_be_u32()?;
+  reader.ignore_bytes(8)?;
+  Ok(bytes_per_audio_sample)
+}
+
+fn read_bits_per_sample<B: ReadBytes>(reader: &mut B) -> Result<(u32, u32)> {
+  let bits_per_sample = reader.read_be_u32()?;
+  let lpcm_flags = reader.read_be_u32()?;
+  reader.ignore_bytes(4)?;
+  Ok((bits_per_sample, lpcm_flags))
+}
+
+fn read_atoms_at_most<B: ReadBytes>(
+  header: AtomHeader,
+  codec_specific: &mut Option<AudioCodecSpecific>,
+  iter: &mut AtomIterator<&mut B>,
+) -> Result<()> {
+  let Ok(limit) = iter.atoms_at_most();
+
+  for _ in 0..limit {
+    let next = iter.next()?;
+
+    match next {
+      Some(child) => read_codec_configuration(iter, header.kind, child, codec_specific)?,
+      None => break,
+    }
+  }
+
+  Ok(())
 }

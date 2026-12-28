@@ -105,6 +105,16 @@ impl Integers {
     let delta = Integer::new()?;
     let within = Integer::new()?;
     let identifier = Identifier::new(code_length)?;
+    Self::from_identifier(strip, first, delta, within, identifier)
+  }
+
+  fn from_identifier(
+    strip: Integer,
+    first: Integer,
+    delta: Integer,
+    within: Integer,
+    identifier: Identifier,
+  ) -> Result<Integers, DecodeError> {
     let flag = Integer::new()?;
     let width = Integer::new()?;
     let height = Integer::new()?;
@@ -234,35 +244,45 @@ impl Source<'_, '_> {
 
   fn offsets(&mut self) -> Result<Offsets, DecodeError> {
     match self {
-      Source::Huffman { reader, tables, .. } => {
-        let width = tables.width.decode_in_band(reader)?;
-        let height = tables.height.decode_in_band(reader)?;
-        let x = tables.x.decode_in_band(reader)?;
-        let y = tables.y.decode_in_band(reader)?;
-
-        Ok(Offsets {
-          width,
-          height,
-          x,
-          y,
-        })
-      }
+      Source::Huffman { reader, tables, .. } => Self::offsets_for_huffman(reader, tables),
       Source::Decoder {
         decoder, integers, ..
-      } => {
-        let width = in_band(integers.width.decode(decoder))?;
-        let height = in_band(integers.height.decode(decoder))?;
-        let x = in_band(integers.x.decode(decoder))?;
-        let y = in_band(integers.y.decode(decoder))?;
-
-        Ok(Offsets {
-          width,
-          height,
-          x,
-          y,
-        })
-      }
+      } => Self::offsets_for_decoder(decoder, integers),
     }
+  }
+
+  fn offsets_for_huffman(
+    reader: &mut &mut Reader<'_>,
+    tables: &mut Tables,
+  ) -> Result<Offsets, DecodeError> {
+    let width = tables.width.decode_in_band(reader)?;
+    let height = tables.height.decode_in_band(reader)?;
+    let x = tables.x.decode_in_band(reader)?;
+    let y = tables.y.decode_in_band(reader)?;
+
+    Ok(Offsets {
+      width,
+      height,
+      x,
+      y,
+    })
+  }
+
+  fn offsets_for_decoder(
+    decoder: &mut &mut Decoder<'_>,
+    integers: &mut &mut Integers,
+  ) -> Result<Offsets, DecodeError> {
+    let width = in_band(integers.width.decode(decoder))?;
+    let height = in_band(integers.height.decode(decoder))?;
+    let x = in_band(integers.x.decode(decoder))?;
+    let y = in_band(integers.y.decode(decoder))?;
+
+    Ok(Offsets {
+      width,
+      height,
+      x,
+      y,
+    })
   }
 
   pub(crate) fn refine(
@@ -313,11 +333,21 @@ impl Selections {
     let first_s = pick(self.first_s, &mut next)?;
     let delta_s = pick(self.delta_s, &mut next)?;
     let delta_t = pick(self.delta_t, &mut next)?;
-    let width = pick(self.width, &mut next)?;
-    let height = pick(self.height, &mut next)?;
-    let y = pick(self.y, &mut next)?;
-    let x = pick(self.x, &mut next)?;
-    let size = pick(self.size, &mut next)?;
+    self.resolve_delta_t(&mut next, first_s, delta_s, delta_t)
+  }
+
+  fn resolve_delta_t(
+    &self,
+    next: &mut core::slice::Iter<'_, &HuffmanTable>,
+    first_s: HuffmanTable,
+    delta_s: HuffmanTable,
+    delta_t: HuffmanTable,
+  ) -> Result<Tables, DecodeError> {
+    let width = pick(self.width, next)?;
+    let height = pick(self.height, next)?;
+    let y = pick(self.y, next)?;
+    let x = pick(self.x, next)?;
+    let size = pick(self.size, next)?;
 
     Ok(Tables {
       first_s,
@@ -382,10 +412,17 @@ impl Selections {
       height,
       y,
       x,
-      size: match word.wrapping_shr(14) & 1 {
-        0 => Selection::Standard(Standard::B1),
-        _ => Selection::Custom,
+      size: {
+        let Ok(selected_wrapping_shr) = Self::parse_wrapping_shr(word);
+        selected_wrapping_shr
       },
+    })
+  }
+
+  fn parse_wrapping_shr(word: u16) -> Result<Selection, Never> {
+    Ok(match word.wrapping_shr(14) & 1 {
+      0 => Selection::Standard(Standard::B1),
+      _ => Selection::Custom,
     })
   }
 }
@@ -417,43 +454,68 @@ fn instance<'a>(
   let Ok(at) = index(id);
   let found = symbols.get(at).ok_or(DecodeError::SymbolOutOfRange)?;
   let reference = *found;
-  let refined = match settings.refining {
-    Refining::Allowed => source.refinement_flag()?,
-    Refining::Forbidden => 0,
-  };
+  let refined = instance_refined(source, settings)?;
 
   match refined {
     0 => Ok(Instance::Shared(reference)),
     _ => {
-      let offsets = source.offsets()?;
-      let width = resized(reference.size.width, offsets.width)?;
-      let height = resized(reference.size.height, offsets.height)?;
-      let shift_x = offsets
-        .width
-        .div_euclid(2)
-        .checked_add(offsets.x)
-        .ok_or(DecodeError::Overflow)?;
-      let shift_y = offsets
-        .height
-        .div_euclid(2)
-        .checked_add(offsets.y)
-        .ok_or(DecodeError::Overflow)?;
-      let size = Size { width, height };
-      let shift = Point {
-        x: shift_x,
-        y: shift_y,
-      };
-      let mut bitmap = Bitmap::white(size)?;
-      let against = Reference {
-        bitmap: reference,
-        shift,
-      };
-
-      source.refine(&mut bitmap, &against, &settings.refinement)?;
-
-      Ok(Instance::Refined(bitmap))
+      let (offsets, width) = instance_offsets(source, reference)?;
+      instance_with_width(source, settings, reference, offsets, width)
     }
   }
+}
+
+fn instance_refined(
+  source: &mut Source<'_, '_>,
+  settings: &Settings,
+) -> Result<u32, DecodeError> {
+  Ok(match settings.refining {
+    Refining::Allowed => source.refinement_flag()?,
+    Refining::Forbidden => 0,
+  })
+}
+
+fn instance_offsets(
+  source: &mut Source<'_, '_>,
+  reference: &Bitmap,
+) -> Result<(Offsets, u32), DecodeError> {
+  let offsets = source.offsets()?;
+  let width = resized(reference.size.width, offsets.width)?;
+  Ok((offsets, width))
+}
+
+fn instance_with_width<'a>(
+  source: &mut Source<'_, '_>,
+  settings: &Settings,
+  reference: &Bitmap,
+  offsets: Offsets,
+  width: u32,
+) -> Result<Instance<'a>, DecodeError> {
+  let height = resized(reference.size.height, offsets.height)?;
+  let shift_x = offsets
+    .width
+    .div_euclid(2)
+    .checked_add(offsets.x)
+    .ok_or(DecodeError::Overflow)?;
+  let shift_y = offsets
+    .height
+    .div_euclid(2)
+    .checked_add(offsets.y)
+    .ok_or(DecodeError::Overflow)?;
+  let size = Size { width, height };
+  let shift = Point {
+    x: shift_x,
+    y: shift_y,
+  };
+  let mut bitmap = Bitmap::white(size)?;
+  let against = Reference {
+    bitmap: reference,
+    shift,
+  };
+
+  source.refine(&mut bitmap, &against, &settings.refinement)?;
+
+  Ok(Instance::Refined(bitmap))
 }
 
 fn corners(settings: &Settings, size: Size<i32>) -> Result<(i32, i32), Never> {
@@ -477,10 +539,7 @@ fn placed(
 ) -> Result<Point<i32>, Never> {
   let wide = size.width.within_limits_subtract(1);
   let tall = size.height.within_limits_subtract(1);
-  let (along, across) = match settings.orientation {
-    Orientation::Upright => (along_strip.x, along_strip.y),
-    Orientation::Transposed => (along_strip.y, along_strip.x),
-  };
+  let Ok((along, across)) = placed_along(settings, along_strip);
 
   Ok(match (settings.orientation, settings.corner) {
     (_, CornerPosition::TopLeft) => Point {
@@ -502,6 +561,13 @@ fn placed(
   })
 }
 
+fn placed_along(settings: &Settings, along_strip: Point<i32>) -> Result<(i32, i32), Never> {
+  Ok(match settings.orientation {
+    Orientation::Upright => (along_strip.x, along_strip.y),
+    Orientation::Transposed => (along_strip.y, along_strip.x),
+  })
+}
+
 fn place(
   source: &mut Source<'_, '_>,
   symbols: &[&Bitmap],
@@ -510,14 +576,32 @@ fn place(
   at: (i32, &mut i32),
 ) -> Result<(), DecodeError> {
   let (strip_t, current_s) = at;
-  let within = source.symbol_t(settings.log_strip_size)?;
-  let symbol_t = strip_t.checked_add(within).ok_or(DecodeError::Overflow)?;
+  let symbol_t = place_symbol_t(source, settings, strip_t)?;
   let id = source.symbol_id()?;
   let chosen = instance(source, symbols, settings, id)?;
   let bitmap = match &chosen {
     Instance::Shared(shared) => shared,
     Instance::Refined(refined) => refined,
   };
+  place_with_bitmap(settings, region, current_s, symbol_t, bitmap)
+}
+
+fn place_symbol_t(
+  source: &mut Source<'_, '_>,
+  settings: &Settings,
+  strip_t: i32,
+) -> Result<i32, DecodeError> {
+  let within = source.symbol_t(settings.log_strip_size)?;
+  strip_t.checked_add(within).ok_or(DecodeError::Overflow)
+}
+
+fn place_with_bitmap(
+  settings: &Settings,
+  region: &mut Bitmap,
+  current_s: &mut i32,
+  symbol_t: i32,
+  bitmap: &Bitmap,
+) -> Result<(), DecodeError> {
   let width = i32::try_from(bitmap.size.width).map_err(|_| DecodeError::Overflow)?;
   let height = i32::try_from(bitmap.size.height).map_err(|_| DecodeError::Overflow)?;
   let size = Size { width, height };
@@ -613,16 +697,7 @@ pub(crate) fn decode_with(
   settings: &Settings,
   region: &mut Bitmap,
 ) -> Result<(), DecodeError> {
-  match ::core::cmp::PartialOrd::partial_cmp(&(settings.instances), &(MAX_INSTANCES)) {
-    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::TooManyInstances),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-  }
-
-  let size = 1i32
-    .checked_shl(u32::from(settings.log_strip_size))
-    .ok_or(DecodeError::Overflow)?;
-  let first = source.strip_delta(size)?;
-  let top = first.checked_neg().ok_or(DecodeError::Overflow)?;
+  let (size, top) = decode_size(&mut source, settings)?;
   let mut state = Band { t: top, first_s: 0 };
   let mut count = 0u32;
 
@@ -644,6 +719,23 @@ pub(crate) fn decode_with(
   }
 
   Ok(())
+}
+
+fn decode_size(
+  source: &mut Source<'_, '_>,
+  settings: &Settings,
+) -> Result<(i32, i32), DecodeError> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(settings.instances), &(MAX_INSTANCES)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::TooManyInstances),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  let size = 1i32
+    .checked_shl(u32::from(settings.log_strip_size))
+    .ok_or(DecodeError::Overflow)?;
+  let first = source.strip_delta(size)?;
+  let top = first.checked_neg().ok_or(DecodeError::Overflow)?;
+  Ok((size, top))
 }
 
 #[derive(Debug, Clone)]
@@ -684,6 +776,20 @@ fn offset_of(bits: u16) -> Result<i8, Never> {
 
 fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, Entropy), DecodeError> {
   let word = reader.u16()?;
+  let Ok((entropy, refining)) = parse_entropy(word);
+  let log_strip_size =
+    u8::try_from(word.wrapping_shr(2) & 0x03).map_err(|_| DecodeError::Overflow)?;
+  let Ok(corner) = corner_of(word.wrapping_shr(4));
+  let orientation = match word & 0x0040 {
+    0 => Orientation::Upright,
+    _ => Orientation::Transposed,
+  };
+  let settings = parse_settings(word, refining, log_strip_size, corner, orientation)?;
+
+  Ok((settings, entropy))
+}
+
+fn parse_entropy(word: u16) -> Result<(Entropy, Refining), Never> {
   let entropy = match word & 0x0001 {
     0 => Entropy::Decoder,
     _ => Entropy::Huffman,
@@ -692,13 +798,16 @@ fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, Entropy), DecodeErr
     0 => Refining::Forbidden,
     _ => Refining::Allowed,
   };
-  let log_strip_size =
-    u8::try_from(word.wrapping_shr(2) & 0x03).map_err(|_| DecodeError::Overflow)?;
-  let Ok(corner) = corner_of(word.wrapping_shr(4));
-  let orientation = match word & 0x0040 {
-    0 => Orientation::Upright,
-    _ => Orientation::Transposed,
-  };
+  Ok((entropy, refining))
+}
+
+fn parse_settings(
+  word: u16,
+  refining: Refining,
+  log_strip_size: u8,
+  corner: CornerPosition,
+  orientation: Orientation,
+) -> Result<Settings, DecodeError> {
   let operator_bits =
     u8::try_from(word.wrapping_shr(7) & 0x03).map_err(|_| DecodeError::Overflow)?;
   let operator = Operator::from_bits(operator_bits)?;
@@ -714,7 +823,7 @@ fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, Entropy), DecodeErr
     adaptive: [Point { x: 0, y: 0 }; 2],
     prediction: crate::generic::Prediction::Plain,
   };
-  let settings = Settings {
+  Ok(Settings {
     refining,
     log_strip_size,
     corner,
@@ -724,9 +833,7 @@ fn parse_flags(reader: &mut Reader<'_>) -> Result<(Settings, Entropy), DecodeErr
     delta_s_offset,
     refinement,
     instances: 0,
-  };
-
-  Ok((settings, entropy))
+  })
 }
 
 pub(crate) fn parse<'a>(
@@ -735,15 +842,33 @@ pub(crate) fn parse<'a>(
 ) -> Result<Header<'a>, DecodeError> {
   let info = RegionInfo::parse(reader)?;
   let (mut settings, entropy) = parse_flags(reader)?;
-  let selections = match entropy {
+  let selections = parse_for_selections(reader, entropy)?;
+
+  let instances = parse_instances(reader, &mut settings)?;
+
+  settings.instances = instances;
+
+  parse_selections(reader, symbols, info, settings, selections)
+}
+
+fn parse_for_selections<'a>(
+  reader: &mut Reader<'a>,
+  entropy: Entropy,
+) -> Result<Option<Selections>, DecodeError> {
+  Ok(match entropy {
     Entropy::Huffman => {
       let parsed = Selections::parse(reader)?;
 
       Some(parsed)
     }
     Entropy::Decoder => None,
-  };
+  })
+}
 
+fn parse_instances<'a>(
+  reader: &mut Reader<'a>,
+  settings: &mut Settings,
+) -> Result<u32, DecodeError> {
   match (settings.refining, settings.refinement.template) {
     (Refining::Allowed, refinement::Template::Zero) => {
       let adaptive = refinement::parse_adaptive(reader)?;
@@ -753,10 +878,16 @@ pub(crate) fn parse<'a>(
     (Refining::Allowed, refinement::Template::One) | (Refining::Forbidden, _) => {}
   }
 
-  let instances = reader.u32()?;
+  reader.u32()
+}
 
-  settings.instances = instances;
-
+fn parse_selections<'a>(
+  reader: &mut Reader<'a>,
+  symbols: u32,
+  info: RegionInfo,
+  settings: Settings,
+  selections: Option<Selections>,
+) -> Result<Header<'a>, DecodeError> {
   let coding = match selections {
     Some(selections_2) => {
       let codes = symbol_table(reader, symbols)?;

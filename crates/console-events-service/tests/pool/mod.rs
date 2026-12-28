@@ -13,8 +13,8 @@ use std::thread::Builder;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_events_service::serving;
 use console_events_client::subscription::Received;
+use console_events_service::serving;
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads;
 use console_waiting::{Outcome, Ready, Schedule};
@@ -40,7 +40,12 @@ pub fn serve_at(at: &Path) -> Result<Receiver<serving::Publisher>, Failure> {
   let relay = threads::LocalThreads::run(threads::spawn(Builder::new(), move || {
     let _the_test_reads_whether_it_came_up =
       serving::LocalRelay::run(serving::serve(&serving, |event_group, say| {
-        console_events_service::sources::handed_to(Some(&handing), &EventGroup::Sound, event_group, say)
+        console_events_service::sources::handed_to(
+          Some(&handing),
+          &EventGroup::Sound,
+          event_group,
+          say,
+        )
       }));
   }))?;
   let Ok(()) = threads::let_go(relay);
@@ -114,6 +119,10 @@ pub fn heard_before<T>(
     })
   });
 
+  heard_before_with_waited(waited)
+}
+
+fn heard_before_with_waited<T>(waited: Result<Option<T>, Endless>) -> Result<Option<T>, Never> {
   Ok(match waited {
     Ok(accepted) => accepted,
     Err(Endless) => None,

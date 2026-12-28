@@ -37,13 +37,13 @@
 //! keeps the row in its view keeps the badge too, and it is never narrower than
 //! it is tall, so one digit is a disc and four are a pill.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_color::Oklch;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::{Answer, Heading, Press, under};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_shapes::{Edge, Panel, Round};
@@ -166,7 +166,9 @@ impl TileRow {
 
     let aside = match highlight {
       Some(standing) => match at.cmp(&standing) {
-        core::cmp::Ordering::Greater => u64::from(lifted.width.within_limits_subtract(self.tile.width)),
+        core::cmp::Ordering::Greater => {
+          u64::from(lifted.width.within_limits_subtract(self.tile.width))
+        }
         core::cmp::Ordering::Less | core::cmp::Ordering::Equal => 0,
       },
       None => 0,
@@ -204,12 +206,18 @@ impl TileRow {
     let Ok(size) = self.sized(at);
     let Ok(offset) = fitted::<u64, i64>(left_in_row.within_limits_subtract(scrolled));
     let Ok(behind) = fitted::<u64, i64>(scrolled.within_limits_subtract(left_in_row));
-    let left = view.left.within_limits_add(offset).within_limits_subtract(behind);
+    let left = view
+      .left
+      .within_limits_add(offset)
+      .within_limits_subtract(behind);
     let right = left.within_limits_add(i64::from(size.width));
 
     Ok(
-      match Visibility::from(right > view.left && left < view.right) {
-        Visibility::Visible => {
+      match (
+        Visibility::from(right > view.left),
+        Visibility::from(left < view.right),
+      ) {
+        (Visibility::Visible, Visibility::Visible) => {
           let Ok(across) = fitted::<i64, i32>(left);
           let Ok(width) = fitted::<u32, i32>(size.width);
           let Ok(height) = fitted::<u32, i32>(size.height);
@@ -225,7 +233,7 @@ impl TileRow {
             },
           })
         }
-        Visibility::Outside => None,
+        (Visibility::Outside, _) | (_, Visibility::Outside) => None,
       },
     )
   }
@@ -286,6 +294,10 @@ impl TileRow {
       (None, _) | (_, None) => None,
     };
 
+    Self::landed_with_tile(standing, tile)
+  }
+
+  fn landed_with_tile(standing: Option<u32>, tile: Option<u32>) -> Result<Answer<u32>, Never> {
     Ok(match tile {
       Some(landed_on) => match Highlight::from(Some(landed_on) == standing) {
         Highlight::Selected => Answer::Same,
@@ -312,13 +324,18 @@ impl TileRow {
 pub fn badge(on: Rectangle<i32>, said: Size<u32>, fill: Oklch) -> Result<Badge, Never> {
   let pad = said.height.within_limits_divide(4);
   let tall = said.height.within_limits_add(pad.within_limits_multiply(2));
-  let wide = said.width.within_limits_add(tall.within_limits_divide(2)).max(tall);
+  let wide = said
+    .width
+    .within_limits_add(tall.within_limits_divide(2))
+    .max(tall);
   let Ok(inset) = fitted::<u32, i32>(tall.within_limits_divide(4));
   let Ok(across) = fitted::<u32, i32>(wide);
   let Ok(pad_down) = fitted::<u32, i32>(pad);
   let Ok(said_across) = fitted::<u32, i32>(said.width);
   let right = on.origin.x.within_limits_add(on.size.width.max(0));
-  let left = right.within_limits_subtract(inset).within_limits_subtract(across);
+  let left = right
+    .within_limits_subtract(inset)
+    .within_limits_subtract(across);
   let top = on.origin.y.within_limits_add(inset);
 
   Ok(Badge {
@@ -333,7 +350,11 @@ pub fn badge(on: Rectangle<i32>, said: Size<u32>, fill: Oklch) -> Result<Badge, 
       edge: Edge::None,
     },
     words: Point {
-      x: left.within_limits_add(across.within_limits_subtract(said_across).within_limits_divide(2)),
+      x: left.within_limits_add(
+        across
+          .within_limits_subtract(said_across)
+          .within_limits_divide(2),
+      ),
       y: top.within_limits_add(pad_down),
     },
   })
@@ -341,8 +362,8 @@ pub fn badge(on: Rectangle<i32>, said: Size<u32>, fill: Oklch) -> Result<Badge, 
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   const VIEW: Rectangle<i32> = Rectangle {
     origin: Point { x: 50, y: 100 },

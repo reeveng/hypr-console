@@ -347,27 +347,50 @@ mod tests {
     )?;
     let staged = root.join("staged");
     let destination = folder.join("ready");
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &destination,
-      b"old",
-    ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &staged, b"new",
-    ))?;
-    let stop = crate::latch::LocalWakeups::run(crate::latch::pipe())?;
+    let stop = prepare_stop(&staged, &destination)?;
     let listening = Watcher::open()?;
     let mut watched = BTreeMap::new();
     let registered = added(&listening, &folder, &mut watched, stop.waiting.as_fd())?;
     assert!(matches!(registered, Transfer::Complete(())));
 
+    check_watched(staged, &destination, &stop, &listening, &mut watched)
+  }
+
+  #[cfg(test)]
+  fn prepare_stop(
+    staged: &PathBuf,
+    destination: &PathBuf,
+  ) -> Result<
+    console_operating_system_linux_interprocess_communication::latch::Latch,
+    Box<dyn std::error::Error>,
+  > {
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      destination,
+      b"old",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      staged, b"new",
+    ))?;
+    let stop = crate::latch::LocalWakeups::run(crate::latch::pipe())?;
+    Ok(stop)
+  }
+
+  #[cfg(test)]
+  fn check_watched(
+    staged: PathBuf,
+    destination: &PathBuf,
+    stop: &console_operating_system_linux_interprocess_communication::latch::Latch,
+    listening: &Watcher,
+    watched: &mut BTreeMap<i32, PathBuf>,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::rename(
       staged,
-      &destination,
+      destination,
     ))?;
     let mut room = [MaybeUninit::uninit(); 16 << 10];
     let Ok(mut reader) = listening.reader(&mut room);
     let notice = next(&mut reader)?;
-    let transfer = request(notice, &listening, &mut watched, stop.waiting.as_fd())?;
+    let transfer = request(notice, listening, watched, stop.waiting.as_fd())?;
     let at_destination = match transfer {
       Transfer::Complete(changed) => changed,
       Transfer::Interrupted => {
@@ -375,7 +398,7 @@ mod tests {
       }
     };
     let Ok(turn) = Tree::handle(TreeState::Watching, at_destination);
-    let Ok(expected) = file_paths::encode(&destination);
+    let Ok(expected) = file_paths::encode(destination);
     assert!(matches!(
       turn.effect,
       Some(TreeEffect::Publish(FileInvalidation::Modified(path))) if path == expected

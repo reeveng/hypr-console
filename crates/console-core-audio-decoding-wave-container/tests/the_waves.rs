@@ -126,7 +126,11 @@ fn format_body(fmt: &Fmt<'_>) -> Result<Vec<u8>, Never> {
   body.extend(fmt.format.to_le_bytes());
   body.extend(fmt.channels.to_le_bytes());
   body.extend(RATE.to_le_bytes());
-  body.extend(RATE.within_limits_multiply(u32::from(fmt.align)).to_le_bytes());
+  body.extend(
+    RATE
+      .within_limits_multiply(u32::from(fmt.align))
+      .to_le_bytes(),
+  );
   body.extend(fmt.align.to_le_bytes());
   body.extend(fmt.bits.to_le_bytes());
   body.extend(fmt.extra);
@@ -200,13 +204,7 @@ fn piece_bytes(piece: &Piece) -> Result<Vec<u8>, TryFromIntError> {
 fn file_bytes(case: &Case) -> Result<Vec<u8>, TryFromIntError> {
   let mut body = Vec::new();
 
-  for piece in case.pieces {
-    let bytes = piece_bytes(piece)?;
-
-    body.extend(bytes);
-  }
-
-  let body_len = length(&body)?;
+  let body_len = file_bytes_body_len(case, &mut body)?;
   let declared = body_len.within_limits_add(4);
   let mut file = b"RIFF".to_vec();
 
@@ -224,6 +222,16 @@ fn file_bytes(case: &Case) -> Result<Vec<u8>, TryFromIntError> {
   }
 
   Ok(file)
+}
+
+fn file_bytes_body_len(case: &Case, body: &mut Vec<u8>) -> Result<u32, TryFromIntError> {
+  for piece in case.pieces {
+    let bytes = piece_bytes(piece)?;
+
+    body.extend(bytes);
+  }
+
+  length(body)
 }
 
 mod fixtures {

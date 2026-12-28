@@ -28,7 +28,7 @@ pub struct Stream<'a> {
 
 impl PartialEq for Stream<'_> {
   fn eq(&self, other: &Self) -> bool {
-    self.dict == other.dict && self.data == other.data
+    (&self.dict, &self.data) == (&other.dict, &other.data)
   }
 }
 
@@ -177,6 +177,12 @@ impl<'a> Stream<'a> {
     let Ok(obj_id) = self.obj_id();
     let Ok(decrypted) = xref.decrypt(obj_id, self.data, DecryptionTarget::Stream);
 
+    Self::raw_data_with_decrypted(decrypted)
+  }
+
+  fn raw_data_with_decrypted(
+    decrypted: Option<Vec<u8>>,
+  ) -> core::result::Result<Cow<'a, [u8]>, console_core_never::Never> {
     Ok(Cow::Owned(match decrypted {
       Some(bytes) => bytes,
       None => Vec::new(),
@@ -382,6 +388,14 @@ fn parse_proper<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stream
     Advance::Incomplete => return Ok(None),
   }
 
+  parse_read_bytes(r, dict, length)
+}
+
+fn parse_read_bytes<'a>(
+  r: &mut Reader<'a>,
+  dict: &Dict<'a>,
+  length: u32,
+) -> Result<Option<Stream<'a>>, Never> {
   let Ok(position) = index(length);
   let Ok(body) = r.read_bytes(position);
   let data = match body {

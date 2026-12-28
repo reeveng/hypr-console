@@ -170,7 +170,9 @@ impl<'a> Decoder<'a> {
       Err(_beyond_counter) => u64::MAX,
     };
 
-    Ok(Exhaustion::from(self.next_byte > length.within_limits_add(16)))
+    Ok(Exhaustion::from(
+      self.next_byte > length.within_limits_add(16),
+    ))
   }
 
   #[inline(always)]

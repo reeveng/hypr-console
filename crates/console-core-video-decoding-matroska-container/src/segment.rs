@@ -13,10 +13,10 @@
 //! skipped with a warning. Attachments are the exception: they are listed,
 //! and their payload is located rather than read.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 use alloc::collections::BTreeSet;
 
@@ -169,24 +169,30 @@ fn read_attached<S: ByteSource + ?Sized>(
     (_, false) => {}
     (_, true) => {
       let value = window.peek(body)?;
-      let Ok(said) = string(value);
-      let Ok(number) = uint(value);
-
-      match child.id {
-        FILE_NAME => attachment.name = said,
-        FILE_MEDIA_TYPE => attachment.media_type = said,
-        FILE_DESCRIPTION => attachment.description = Some(said),
-        FILE_UID => attachment.uid = number,
-        _ => {}
-      }
+      let Ok(()) = read_string(child, &mut attachment, value);
     }
   }
 
   Ok(attachment)
 }
 
+fn read_string(child: Header, attachment: &mut Attachment, value: &[u8]) -> Result<(), Never> {
+  let Ok(said) = string(value);
+  let Ok(number) = uint(value);
+
+  match child.id {
+    FILE_NAME => attachment.name = said,
+    FILE_MEDIA_TYPE => attachment.media_type = said,
+    FILE_DESCRIPTION => attachment.description = Some(said),
+    FILE_UID => attachment.uid = number,
+    _ => {}
+  }
+
+  Ok(())
+}
+
 impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
-  pub(crate) fn step(mut self) -> Result<Step<Self, Self>, Error> {
+  pub(crate) fn step(self) -> Result<Step<Self, Self>, Error> {
     let segment_end = self.file.segment_end;
 
     match ::core::cmp::PartialOrd::partial_cmp(&(self.at), &(segment_end)) {
@@ -205,6 +211,14 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       None => return self.past_damage(),
     };
 
+    self.step_with_header(segment_end, header)
+  }
+
+  fn step_with_header(
+    mut self,
+    segment_end: u64,
+    header: Header,
+  ) -> Result<Step<Self, Self>, Error> {
     match header.id {
       CLUSTER => self.cluster(&header),
       SEEK_HEAD | INFO | TRACKS | CUES | CHAPTERS | TAGS | ATTACHMENTS => {
@@ -258,6 +272,14 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       }
     }
 
+    self.cluster_with_segment_end(header, segment_end)
+  }
+
+  fn cluster_with_segment_end(
+    mut self,
+    header: &Header,
+    segment_end: u64,
+  ) -> Result<Step<Self, Self>, Error> {
     let Ok(numbers) = numbers(&self.file.tracks);
     let (info, blocks) = scan_cluster(
       self.window,
@@ -313,21 +335,29 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
           end: segment_end,
         })?;
 
-        Ok(match found {
-          Some(to) => {
-            self.file.warnings.push(Warning::OversizedElement {
-              id: header.id,
-              at: header.at,
-              to,
-            });
-            self.at = to;
-
-            Step::Again(self)
-          }
-          None => Step::Halt(self),
-        })
+        self.unlisted_for_overrun(header, found)
       }
     }
+  }
+
+  fn unlisted_for_overrun(
+    mut self,
+    header: &Header,
+    found: Option<u64>,
+  ) -> Result<Step<Self, Self>, Error> {
+    Ok(match found {
+      Some(to) => {
+        self.file.warnings.push(Warning::OversizedElement {
+          id: header.id,
+          at: header.at,
+          to,
+        });
+        self.at = to;
+
+        Step::Again(self)
+      }
+      None => Step::Halt(self),
+    })
   }
 
   pub(crate) fn follow_seek_head(&mut self, pass: Pass) -> Result<(), Error> {
@@ -344,7 +374,12 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
         (Follow::Read, None) | (Follow::Skip, _) => continue,
       };
 
-      match Follow::from(!self.parsed.contains(&at) && at < segment_end) {
+      let follow = match Follow::from(!self.parsed.contains(&at)) {
+        Follow::Read => Follow::from(at < segment_end),
+        Follow::Skip => Follow::Skip,
+      };
+
+      match follow {
         Follow::Skip => continue,
         Follow::Read => {}
       }
@@ -369,24 +404,10 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
   }
 
   fn level1(&mut self, header: &Header, limit: u64) -> Result<u64, Error> {
-    let Ok(start) = header.data_start();
-    let end = match header.size {
-      Size::Unknown => self.window.unknown_end(Span { start, end: limit })?,
-      Size::Known(_) => {
-        let Ok(end) = header.end(limit);
-
-        end
-      }
-    };
+    let (start, end) = self.level1_data_start(header, limit)?;
     let Ok(bounds) = header.overruns(limit);
 
-    match bounds {
-      ElementBounds::Overrun => self.file.warnings.push(Warning::TruncatedElement {
-        id: header.id,
-        at: header.at,
-      }),
-      ElementBounds::Within => {}
-    }
+    let Ok(()) = self.level1_bounds(header, bounds);
 
     match Follow::from(self.parsed.insert(header.at)) {
       Follow::Read => {}
@@ -405,18 +426,49 @@ impl<'w, 'a, S: ByteSource + ?Sized> Walking<'w, 'a, S> {
       (_, false) => {
         let data = self.window.read_vec(Span { start, end })?;
 
-        match Checksum::from(self.options.verify_crc) {
-          Checksum::Verify => {
-            let Ok(()) = check_crc(self.file, header.at, &data);
-          }
-          Checksum::Skip => {}
-        }
+        let Ok(()) = self.level1_verify_crc(header, &data);
 
         let Ok(()) = read_level1(self.file, header.id, &data);
       }
     }
 
     Ok(end)
+  }
+
+  fn level1_data_start(&mut self, header: &Header, limit: u64) -> Result<(u64, u64), Error> {
+    let Ok(start) = header.data_start();
+    let end = match header.size {
+      Size::Unknown => self.window.unknown_end(Span { start, end: limit })?,
+      Size::Known(_) => {
+        let Ok(end) = header.end(limit);
+
+        end
+      }
+    };
+    Ok((start, end))
+  }
+
+  fn level1_bounds(&mut self, header: &Header, bounds: ElementBounds) -> Result<(), Never> {
+    match bounds {
+      ElementBounds::Overrun => self.file.warnings.push(Warning::TruncatedElement {
+        id: header.id,
+        at: header.at,
+      }),
+      ElementBounds::Within => {}
+    }
+
+    Ok(())
+  }
+
+  fn level1_verify_crc(&mut self, header: &Header, data: &[u8]) -> Result<(), Never> {
+    match Checksum::from(self.options.verify_crc) {
+      Checksum::Verify => {
+        let Ok(()) = check_crc(self.file, header.at, data);
+      }
+      Checksum::Skip => {}
+    }
+
+    Ok(())
   }
 
   fn attachments(&mut self, span: Span) -> Result<(), Error> {

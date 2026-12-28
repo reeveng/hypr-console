@@ -1,4 +1,3 @@
-use console_core_arithmetic::WithinLimitsMultiply;
 use crate::bit_reader::BitWriter;
 use crate::byte_reader::Advance;
 use crate::filter::FilterResult;
@@ -6,6 +5,7 @@ use crate::math::round_f32;
 use crate::object::stream::{ImageColorSpace, ImageData, ImageDecodeParams};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_joint_photographic_experts_group_2000_files::{
   AlphaChannel, ColorSpace, DecodeSettings, PaletteMode, ValidationMode,
 };
@@ -47,10 +47,7 @@ pub(crate) fn decode(
   let Ok(width) = image.width();
   let Ok(height) = image.height();
   let Ok(original_bit_depth) = image.original_bit_depth();
-  let bpc = match params.bpc {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => original_bit_depth,
-  };
+  let Ok(bpc) = decode_bpc(params, original_bit_depth);
   let Ok(color_space) = image.color_space();
   let cs = match color_space {
     ColorSpace::Gray => ImageColorSpace::Gray,
@@ -101,7 +98,7 @@ pub(crate) fn decode(
     8 => {}
     _ => {
       let Ok(cs_num_components) = cs.num_components();
-      data_2 = match match scale(
+      data_2 = match scale(
         &data_2,
         self::ScaleArguments {
           bit_per_component: bpc,
@@ -110,10 +107,8 @@ pub(crate) fn decode(
           height,
         },
       ) {
-        Ok(explicit_value) => explicit_value,
-      } {
-        Some(value) => value,
-        None => return Ok(None),
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
       };
       alpha = alpha.and_then(|alpha_2| {
         let Ok(explicit_value) = scale(
@@ -143,6 +138,13 @@ pub(crate) fn decode(
       height: (height),
     }),
   }))
+}
+
+fn decode_bpc(params: &ImageDecodeParams, original_bit_depth: u8) -> Result<u8, Never> {
+  Ok(match params.bpc {
+    ::core::option::Option::Some(present) => present,
+    ::core::option::Option::None => original_bit_depth,
+  })
 }
 
 fn scale(
@@ -179,41 +181,46 @@ fn scale(
     .div_ceil(8);
   let maximum_output = row_bytes.within_limits_multiply(u64::from(height));
 
-  let cursor_bits = row_bytes.within_limits_multiply(row_count).within_limits_multiply(8);
+  let cursor_bits = row_bytes
+    .within_limits_multiply(row_count)
+    .within_limits_multiply(8);
   let buffer_length = maximum_output.min(cursor_bits);
+  scale_with_buffer_length(data, bit_per_component, rows, buffer_length)
+}
+
+fn scale_with_buffer_length(
+  data: &[u8],
+  bit_per_component: u8,
+  rows: std::slice::ChunksExact<'_, u8>,
+  buffer_length: u64,
+) -> Result<Option<Vec<u8>>, Never> {
   let Ok(reserve) = allocate_scaled(data, buffer_length);
-  let mut output = match reserve {
-    Some(buffer) => buffer,
-    None => return Ok(None),
-  };
+  Ok(reserve.and_then(|mut output| {
+    let Ok(bit_writer) = BitWriter::new(&mut output, bit_per_component);
+    let mut writer = bit_writer?;
+    let Ok(maximum_sample) = console_core_number_conversion::nearest_f32_from_u64(u64::from(
+      1_u32
+        .wrapping_shl(u32::from(bit_per_component))
+        .wrapping_sub(1),
+    ));
 
-  let Ok(bit_writer) = BitWriter::new(&mut output, bit_per_component);
-  let mut writer = match bit_writer {
-    Some(writer) => writer,
-    None => return Ok(None),
-  };
-  let Ok(maximum_sample) = console_core_number_conversion::nearest_f32_from_u64(u64::from(
-    1_u32
-      .wrapping_shl(u32::from(bit_per_component))
-      .wrapping_sub(1),
-  ));
+    for row in rows {
+      for byte in row {
+        let Ok(rounded) = round_f32((f32::from(*byte) / 255.0) * maximum_sample);
+        let Ok(scaled) = console_core_number_conversion::toward_zero_u32(f64::from(rounded));
+        let Ok(written) = writer.write(scaled);
 
-  for row in rows {
-    for byte in row {
-      let Ok(rounded) = round_f32((f32::from(*byte) / 255.0) * maximum_sample);
-      let Ok(scaled) = console_core_number_conversion::toward_zero_u32(f64::from(rounded));
-      let Ok(written) = writer.write(scaled);
-
-      match Advance::from(written) {
-        Advance::Complete => {}
-        Advance::Incomplete => return Ok(None),
+        match Advance::from(written) {
+          Advance::Complete => {}
+          Advance::Incomplete => return None,
+        }
       }
+
+      let Ok(()) = writer.align();
     }
 
-    let Ok(()) = writer.align();
-  }
-
-  Ok(Some(output))
+    Some(output)
+  }))
 }
 
 #[expect(
@@ -224,16 +231,18 @@ fn allocate_scaled(data: &[u8], byte_count: u64) -> Result<Option<Vec<u8>>, Neve
   let mut output = Vec::new();
 
   match checked_index(byte_count) {
-    Ok(length) => match output.try_reserve_exact(length.min(data.len().within_limits_multiply(32))) {
-      Ok(()) => {
-        output.resize(length.min(data.len().within_limits_multiply(32)), 0);
-        Ok(Some(output))
+    Ok(length) => {
+      match output.try_reserve_exact(length.min(data.len().within_limits_multiply(32))) {
+        Ok(()) => {
+          output.resize(length.min(data.len().within_limits_multiply(32)), 0);
+          Ok(Some(output))
+        }
+        Err(error) => {
+          warn!("couldn't allocate scaled JPEG 2000 samples {:?}", error);
+          Ok(None)
+        }
       }
-      Err(error) => {
-        warn!("couldn't allocate scaled JPEG 2000 samples {:?}", error);
-        Ok(None)
-      }
-    },
+    }
     Err(_output_too_large) => Ok(None),
   }
 }

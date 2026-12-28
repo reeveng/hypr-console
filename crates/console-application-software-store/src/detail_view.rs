@@ -72,6 +72,15 @@ impl DetailView {
       KeyboardFocus::Elsewhere => self.navigation = Navigation::Ready,
     }
 
+    self.events_text_input_changes(surface, shop, theme)
+  }
+
+  fn events_text_input_changes(
+    &mut self,
+    surface: &mut Surface,
+    shop: &mut Shop,
+    theme: &Theme,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let _discarded = surface.text_input_changes()?;
     let events = surface.pointer_events()?;
 
@@ -145,21 +154,32 @@ impl DetailView {
     );
     self.navigation = turn.state;
 
+    self.key_with_turn(turn)
+  }
+
+  fn key_with_turn(
+    &mut self,
+    turn: console_core_state_machine::SingleTransition<Navigation, NavigationEffect>,
+  ) -> Result<Option<Action>, Infallible> {
     match turn.effect {
       Some(NavigationEffect::Apply(Meaning::Close | Meaning::Abandon)) => Ok(Some(Action::Back)),
       Some(NavigationEffect::Apply(Meaning::Choose)) => Ok(self.focus),
       Some(NavigationEffect::Apply(Meaning::Step(step) | Meaning::Nudge(step))) => {
-        let direction = match step.cmp(&0) {
-          Ordering::Less => FocusDirection::Previous,
-          Ordering::Equal | Ordering::Greater => FocusDirection::Next,
-        };
-        let Ok(()) = self.walk(direction);
-        Ok(None)
+        self.key_for_apply(step)
       }
       Some(NavigationEffect::Apply(Meaning::More | Meaning::None | Meaning::Tab(_)))
       | Some(NavigationEffect::Tab(_))
       | None => Ok(None),
     }
+  }
+
+  fn key_for_apply(&mut self, step: i32) -> Result<Option<Action>, Infallible> {
+    let direction = match step.cmp(&0) {
+      Ordering::Less => FocusDirection::Previous,
+      Ordering::Equal | Ordering::Greater => FocusDirection::Next,
+    };
+    let Ok(()) = self.walk(direction);
+    Ok(None)
   }
 
   fn walk(&mut self, direction: FocusDirection) -> Result<(), Infallible> {

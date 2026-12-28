@@ -101,13 +101,7 @@ fn upload_report(
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
   let (response, written) = transport.exchange(&mut command, &authorization)?;
-  let status = match std::str::from_utf8(&response.stdout) {
-    Ok(code) => match code.parse::<u16>() {
-      Ok(status) => Some(status),
-      Err(_not_status) => None,
-    },
-    Err(_invalid_status_bytes) => None,
-  };
+  let Ok(status) = upload_report_from_utf(&response);
 
   match (status, response.status.success()) {
     (Some(200..=299), true) => written,
@@ -116,4 +110,14 @@ fn upload_report(
       "Orbit upload returned HTTP {code}"
     ))),
   }
+}
+
+fn upload_report_from_utf(response: &Output) -> Result<Option<u16>, console_core_never::Never> {
+  Ok(match std::str::from_utf8(&response.stdout) {
+    Ok(code) => match code.parse::<u16>() {
+      Ok(status) => Some(status),
+      Err(_not_status) => None,
+    },
+    Err(_invalid_status_bytes) => None,
+  })
 }

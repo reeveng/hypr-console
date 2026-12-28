@@ -5,8 +5,8 @@
 //! timing line or an old frame cannot satisfy them. Closing follows directly
 //! after Drawn, and Gone confirms the host finished releasing the panel.
 
-use console_core_iteration::reject::*;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
 
@@ -175,7 +175,7 @@ fn put_away_at_once(stage: &mut Desktop) -> CheckResult {
   let about = |what: &str| {
     timings
       .iter()
-      .reject(|entry| entry.who != HOSTED || entry.what != what)
+      .reject(|entry| (entry.who.as_str(), entry.what.as_str()) != (HOSTED, what))
       .collect::<Vec<_>>()
   };
   let closings = about("closing");

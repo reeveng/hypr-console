@@ -1,6 +1,6 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::StrictNum;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 use core::num::FpCategory;
 
@@ -62,7 +62,10 @@ impl StrokeDash {
   pub fn new(dash_array: Vec<f32>, dash_offset: f32) -> Result<Option<Self>, Never> {
     let validated = || {
       let finite_offset = FiniteF32::new(dash_offset)?;
-      let valid_count = !dash_array.is_empty() && dash_array.len().is_multiple_of(2);
+      let valid_count = matches!(
+        (dash_array.len(), dash_array.len().is_multiple_of(2)),
+        (1.., true)
+      );
       valid_count.then_some(())?;
       let has_negative = dash_array.iter().any(|length| *length < 0.0);
       (!has_negative).then_some(())?;
@@ -71,12 +74,16 @@ impl StrokeDash {
       let Ok(located) = find_first_interval(&dash_array, offset);
       let first = located?;
 
-      ((0.0..interval_len.get()).contains(&offset.0) && first.length.0 >= 0.0).then_some(Self {
-        array: dash_array,
-        offset,
-        interval_len,
-        first,
-      })
+      ((
+        (0.0..interval_len.get()).contains(&offset.0),
+        first.length.0 >= 0.0,
+      ) == (true, true))
+        .then_some(Self {
+          array: dash_array,
+          offset,
+          interval_len,
+          first,
+        })
     };
 
     Ok(validated())
@@ -315,11 +322,7 @@ fn dash_contour(
   path: &mut PathBuilder,
   fuel: u32,
 ) -> Result<Option<u32>, Never> {
-  let mut first_dash = match contour.closure {
-    MeasuredClosure::Closed => FirstDash::Deferred,
-    MeasuredClosure::Open => FirstDash::Draw,
-  };
-  let mut segment_start = SegmentStart::MoveTo;
+  let Ok((mut first_dash, mut segment_start)) = dash_contour_segment_start(contour);
   let mut distance = 0.0;
   let mut interval = dash.first;
   let mut spent = 0u32;
@@ -373,6 +376,27 @@ fn dash_contour(
     | ::core::option::Option::None => {}
   }
 
+  dash_contour_with_spent(contour, dash, path, segment_start, spent)
+}
+
+fn dash_contour_segment_start(
+  contour: &ContourMeasure,
+) -> Result<(FirstDash, SegmentStart), Never> {
+  let first_dash = match contour.closure {
+    MeasuredClosure::Closed => FirstDash::Deferred,
+    MeasuredClosure::Open => FirstDash::Draw,
+  };
+  let segment_start = SegmentStart::MoveTo;
+  Ok((first_dash, segment_start))
+}
+
+fn dash_contour_with_spent(
+  contour: &ContourMeasure,
+  dash: &StrokeDash,
+  path: &mut PathBuilder,
+  segment_start: SegmentStart,
+  spent: u32,
+) -> Result<Option<u32>, Never> {
   match (&contour.closure, dash.first.index & 1) {
     (MeasuredClosure::Closed, 0) => {
       let Ok(()) = contour.push_segment(
@@ -463,7 +487,11 @@ impl Iterator for ContourMeasureIter<'_> {
       MeasuredClosure::Open => {}
     }
 
-    (contour.length.0.is_finite() && !contour.points.is_empty()).then_some(contour)
+    (matches!(
+      (contour.length.0.is_finite(), contour.points.is_empty()),
+      (true, false)
+    ))
+    .then_some(contour)
   }
 }
 
@@ -591,6 +619,18 @@ impl ContourMeasure {
       Curve::Quad(_) | Curve::Cubic(_) => {}
     }
 
+    let Ok(()) = self.measure_work(curve, tolerance, point_index, kind);
+
+    self.measure_partial_cmp(curve, previous)
+  }
+
+  fn measure_work(
+    &mut self,
+    curve: Curve,
+    tolerance: Distance,
+    point_index: u64,
+    kind: SegmentType,
+  ) -> Result<(), Never> {
     let mut work = Vec::new();
     work.push(Sample {
       curve,
@@ -632,6 +672,10 @@ impl ContourMeasure {
       }
     }
 
+    Ok(())
+  }
+
+  fn measure_partial_cmp(&mut self, curve: Curve, previous: Distance) -> Result<(), Never> {
     match ::core::cmp::PartialOrd::partial_cmp(
       &::core::convert::identity(self.length.0),
       &::core::convert::identity(previous.0),
@@ -704,6 +748,16 @@ impl ContourMeasure {
       | ::core::option::Option::None => return Ok(()),
     }
 
+    self.push_to(start, path, &from_3, &to_3)
+  }
+
+  fn push_to(
+    &self,
+    start: SegmentStart,
+    path: &mut PathBuilder,
+    from_3: &Location,
+    to_3: &Location,
+  ) -> Result<(), Never> {
     let Ok(first) = index(from_3.index);
     let Ok(last) = index(to_3.index);
     let samples = match self.segments.get(first..=last) {
@@ -751,7 +805,19 @@ impl ContourMeasure {
         Some(curve_2) => curve_2,
         None => return Ok(()),
       };
-      let role = match (
+      let Ok(role) = Self::emit_sample(&emission, sample);
+
+      let Ok(()) = Self::emit_curves_on_sample(&emission, path, sample, curve_3, &role);
+
+      let Ok(()) = curve_3.append(role, path);
+    }
+
+    Ok(())
+  }
+
+  fn emit_sample(emission: &CurveEmission<'_>, sample: &Segment) -> Result<Parameters, Never> {
+    Ok(
+      match (
         sample.point_index == emission.begin,
         sample.point_index == emission.end,
       ) {
@@ -771,17 +837,23 @@ impl ContourMeasure {
           start: NormalizedF32::ZERO,
           end: NormalizedF32::ONE,
         },
-      };
+      },
+    )
+  }
 
-      match (&emission.start, sample.point_index == emission.begin) {
-        (SegmentStart::MoveTo, true) => {
-          let Ok(point) = curve_3.position(role.start);
-          let Ok(()) = path.move_to_pt(point);
-        }
-        (SegmentStart::MoveTo, false) | (SegmentStart::ContinueContour, _) => {}
+  fn emit_curves_on_sample(
+    emission: &CurveEmission<'_>,
+    path: &mut PathBuilder,
+    sample: &Segment,
+    curve_3: Curve,
+    role: &Parameters,
+  ) -> Result<(), Never> {
+    match (&emission.start, sample.point_index == emission.begin) {
+      (SegmentStart::MoveTo, true) => {
+        let Ok(point) = curve_3.position(role.start);
+        let Ok(()) = path.move_to_pt(point);
       }
-
-      let Ok(()) = curve_3.append(role, path);
+      (SegmentStart::MoveTo, false) | (SegmentStart::ContinueContour, _) => {}
     }
 
     Ok(())
@@ -801,19 +873,18 @@ impl ContourMeasure {
         .segments
         .partition_point(|sample| sample.distance.0 < distance.0),
     );
-    let sample =
-      match self
-        .segments
-        .get(match ::console_core_number_conversion::index(position) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        }) {
-        Some(sample) => sample,
-        None => return Ok(None),
-      };
+    let sample = match self.segments.get({
+      let Ok(native_position) = ::console_core_number_conversion::index(position);
+      native_position
+    }) {
+      Some(sample) => sample,
+      None => return Ok(None),
+    };
     let mut start_t = 0.0;
     let mut start_d = 0.0;
-    let Ok(ordinal) = fixed_index(match ::console_core_number_conversion::index(position) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    let Ok(ordinal) = fixed_index({
+      let Ok(native_position) = ::console_core_number_conversion::index(position);
+      native_position
     });
 
     match ordinal {
@@ -914,33 +985,53 @@ impl Curve {
     Ok(match self {
       Self::Line(_) => None,
       Self::Quad(points) => {
-        let Ok(curvy) = quadratic_curvature(points, tolerance);
-
-        match curvy {
-          Curvature::Flat => None,
-          Curvature::Subdivide => {
-            let Ok(halves) = split_quad(points, NormalizedF32Exclusive::HALF);
-
-            Some(Halves {
-              left: Self::Quad(halves.left),
-              right: Self::Quad(halves.right),
-            })
-          }
-        }
+        let Ok(selected_curvy) = Self::subdivide_for_curvy(tolerance, points);
+        selected_curvy
       }
       Self::Cubic(points) => {
-        let Ok(curvy) = cubic_curvature(points, tolerance);
+        let Ok(selected_curvy) = Self::subdivide_curvy(tolerance, points);
+        selected_curvy
+      }
+    })
+  }
 
-        match curvy {
-          Curvature::Flat => None,
-          Curvature::Subdivide => {
-            let Ok(halves) = split_cubic(points, NormalizedF32Exclusive::HALF);
+  fn subdivide_for_curvy(
+    tolerance: Distance,
+    points: [Point; 3],
+  ) -> Result<Option<Halves<Curve>>, Never> {
+    Ok({
+      let Ok(curvy) = quadratic_curvature(points, tolerance);
 
-            Some(Halves {
-              left: Self::Cubic(halves.left),
-              right: Self::Cubic(halves.right),
-            })
-          }
+      match curvy {
+        Curvature::Flat => None,
+        Curvature::Subdivide => {
+          let Ok(halves) = split_quad(points, NormalizedF32Exclusive::HALF);
+
+          Some(Halves {
+            left: Self::Quad(halves.left),
+            right: Self::Quad(halves.right),
+          })
+        }
+      }
+    })
+  }
+
+  fn subdivide_curvy(
+    tolerance: Distance,
+    points: [Point; 4],
+  ) -> Result<Option<Halves<Curve>>, Never> {
+    Ok({
+      let Ok(curvy) = cubic_curvature(points, tolerance);
+
+      match curvy {
+        Curvature::Flat => None,
+        Curvature::Subdivide => {
+          let Ok(halves) = split_cubic(points, NormalizedF32Exclusive::HALF);
+
+          Some(Halves {
+            left: Self::Cubic(halves.left),
+            right: Self::Cubic(halves.right),
+          })
         }
       }
     })
@@ -968,6 +1059,10 @@ impl Curve {
       Some(core::cmp::Ordering::Greater) | None => return Ok(()),
     }
 
+    self.append_range(range, path)
+  }
+
+  fn append_range(self, range: Parameters, path: &mut PathBuilder) -> Result<(), Never> {
     match self {
       Self::Line(points) => {
         let end = match ::core::cmp::Ord::cmp(
@@ -1026,21 +1121,25 @@ fn trimmed<T>(
   ) {
     ::core::cmp::Ordering::Equal => Ok(working),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-      let upper = match ::core::cmp::Ord::cmp(
-        &::core::convert::identity(range.start),
-        &::core::convert::identity(NormalizedF32::ZERO),
-      ) {
-        ::core::cmp::Ordering::Equal => range.end.get(),
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          (range.end.get() - range.start.get()) / (1.0 - range.start.get())
-        }
-      };
-      let Ok(stop) = NormalizedF32Exclusive::new_bounded(upper);
+      let Ok(stop) = trimmed_stop(&range);
       let Ok(halves) = split(working, stop);
 
       Ok(halves.left)
     }
   }
+}
+
+fn trimmed_stop(range: &Parameters) -> Result<NormalizedF32Exclusive, Never> {
+  let upper = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(range.start),
+    &::core::convert::identity(NormalizedF32::ZERO),
+  ) {
+    ::core::cmp::Ordering::Equal => range.end.get(),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+      (range.end.get() - range.start.get()) / (1.0 - range.start.get())
+    }
+  };
+  NormalizedF32Exclusive::new_bounded(upper)
 }
 
 fn split_quad(
@@ -1120,7 +1219,9 @@ fn cubic_curvature(points: [Point; 4], tolerance: Distance) -> Result<Curvature,
     .max((near_second.y - second.y).abs());
 
   Ok(Curvature::from(
-    deviation_first > tolerance.0 || deviation_second > tolerance.0,
+    [deviation_first, deviation_second]
+      .into_iter()
+      .any(|component| component > tolerance.0),
   ))
 }
 

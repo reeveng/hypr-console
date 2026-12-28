@@ -1,12 +1,12 @@
 //! Exercise the installed playback graph against a private, virtual output.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_time::DurationArithmetic;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::command_for;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_program_lifetime::{Detached, LocalChildren, let_go};
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -219,6 +219,10 @@ impl Session {
       Err(_link_query_unavailable) => return Ok(Ready::NotYet),
     };
 
+    Self::linked_from_utf(name, &output)
+  }
+
+  fn linked_from_utf(name: &str, output: &Output) -> Result<Ready, Never> {
     match std::str::from_utf8(&output.stdout) {
       Ok(list) => Ok(match (output.status.code(), list.find(name)) {
         (Some(0), Some(0..)) => Ready::Yes,
@@ -325,18 +329,7 @@ fn noise() -> Result<Vec<f64>, Never> {
 }
 
 fn fixture(levels: &[f64], variant: Playback<'_>) -> Result<Vec<u8>, Never> {
-  let samples = match variant.signal {
-    Signal::Noise => {
-      let Ok(samples) = noise();
-      samples
-    }
-    Signal::BassTone => (0..SEGMENT)
-      .map(|frame| (BASS_RADIANS_PER_SECOND * f64::from(frame) / f64::from(RATE)).sin())
-      .collect(),
-    Signal::MusicAndVoice => (0..SEGMENT)
-      .map(|frame| (VOICE_RADIANS_PER_SECOND * f64::from(frame) / f64::from(RATE)).sin())
-      .collect(),
-  };
+  let Ok(samples) = fixture_samples(variant);
   let power = samples.iter().map(|sample| sample * sample).sum::<f64>();
   let rms = (power / f64::from(SEGMENT)).sqrt();
   let impulses: BTreeSet<_> = variant.transients.iter().cloned().flatten().collect();
@@ -372,14 +365,45 @@ fn fixture(levels: &[f64], variant: Playback<'_>) -> Result<Vec<u8>, Never> {
   Ok(playback)
 }
 
+fn fixture_samples(variant: Playback<'_>) -> Result<Vec<f64>, Never> {
+  Ok(match variant.signal {
+    Signal::Noise => {
+      let Ok(samples) = noise();
+      samples
+    }
+    Signal::BassTone => (0..SEGMENT)
+      .map(|frame| (BASS_RADIANS_PER_SECOND * f64::from(frame) / f64::from(RATE)).sin())
+      .collect(),
+    Signal::MusicAndVoice => (0..SEGMENT)
+      .map(|frame| (VOICE_RADIANS_PER_SECOND * f64::from(frame) / f64::from(RATE)).sin())
+      .collect(),
+  })
+}
+
 fn prepare(session: &mut Session, leveling: Leveling) -> io::Result<()> {
   let Ok(mut installer) = session.command(env!("CARGO_BIN_EXE_console-sound-effect"));
+  prepare_for_command_succeeded(&mut installer)?;
+  let Ok(mut graphs_installer) = session.command(env!("CARGO_BIN_EXE_console-sound-effect"));
+  let socket = prepare_socket(session, &mut graphs_installer)?;
+  let created = prepare_created(session, &socket)?;
+  command_succeeded(created)?;
+  wait_for("balanced filter linked to the test output", || {
+    session.linked("console.balance.")
+  })?;
+
+  prepare_command_succeeded(session, leveling)
+}
+
+fn prepare_for_command_succeeded(installer: &mut Command) -> io::Result<()> {
   let installed = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     installer.arg("--prepare-gain-meter"),
   )?;
   command_succeeded(installed)?;
-  let Ok(mut graphs_installer) = session.command(env!("CARGO_BIN_EXE_console-sound-effect"));
+  Ok(())
+}
+
+fn prepare_socket(session: &mut Session, graphs_installer: &mut Command) -> io::Result<PathBuf> {
   let graphs_installed = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     graphs_installer.arg("--prepare-playback-graphs"),
@@ -387,11 +411,14 @@ fn prepare(session: &mut Session, leveling: Leveling) -> io::Result<()> {
   command_succeeded(graphs_installed)?;
   let Ok(pipewire) = session.command("pipewire");
   session.start(Log::Pipewire, pipewire)?;
-  let socket = session.path.join("pipewire-0");
+  Ok(session.path.join("pipewire-0"))
+}
+
+fn prepare_created(session: &mut Session, socket: &PathBuf) -> io::Result<Output> {
   wait_for("private PipeWire socket", || {
     Ok(
       match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&socket),
+        console_core_atomic_writes::filesystem::metadata(socket),
       ) {
         Ok(_) => Ready::Yes,
         Err(_not_listening_yet) => Ready::NotYet,
@@ -402,17 +429,15 @@ fn prepare(session: &mut Session, leveling: Leveling) -> io::Result<()> {
   session.start(Log::Wireplumber, wireplumber)?;
 
   let Ok(mut cli) = session.command("pw-cli");
-  let created = console_program_lifetime::Effect::run(
-    console_program_lifetime::capture_output(),
-    cli.args([
-        "create-node", "adapter", "{ factory.name = support.null-audio-sink node.name = test-output media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }",
-      ]),
-  )?;
-  command_succeeded(created)?;
-  wait_for("balanced filter linked to the test output", || {
-    session.linked("console.balance.")
-  })?;
+  console_program_lifetime::Effect::run(
+      console_program_lifetime::capture_output(),
+      cli.args([
+          "create-node", "adapter", "{ factory.name = support.null-audio-sink node.name = test-output media.class = Audio/Sink object.linger = true audio.position = [ FL FR ] }",
+        ]),
+    )
+}
 
+fn prepare_command_succeeded(session: &mut Session, leveling: Leveling) -> io::Result<()> {
   let (setting, value) = match leveling {
     Leveling::Enabled => return Ok(()),
     Leveling::Disabled => ("console.balanced-playback.automatic-leveling", "false"),
@@ -434,7 +459,18 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
   LocalFiles::run(console_core_atomic_writes::whole(&source, &fixture))
     .map_err(io::Error::other)?;
   let Ok(segments) = fitted::<_, u32>(levels.len());
-  let record_frames = segments.within_limits_multiply(SEGMENT).within_limits_add(RATE);
+  let record_frames = segments
+    .within_limits_multiply(SEGMENT)
+    .within_limits_add(RATE);
+  record_fresh_stream(session, playback, source, record_frames)
+}
+
+fn record_fresh_stream(
+  session: &mut Session,
+  playback: Playback<'_>,
+  source: PathBuf,
+  record_frames: u32,
+) -> io::Result<Vec<u8>> {
   let captured = session.path.join("captured.f32");
   let Ok(mut monitor) = session.command("pw-cat");
   let recording = fresh_stream(&captured)?;
@@ -452,11 +488,21 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
     ])
     .stdout(recording);
   session.start(Log::Monitor, monitor)?;
+  let mut player = record_player(session, playback)?;
+  let input = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::open_read_only(source),
+  )?;
+  player.stdin(input).stdout(Stdio::null());
+  session.start(Log::Player, player)?;
+  record_captured(record_frames, captured)
+}
+
+fn record_player(session: &mut Session, playback: Playback<'_>) -> io::Result<Command> {
   wait_for("monitor linked to the test output", || {
     session.linked("test-monitor")
   })?;
 
-  let mut player = match playback.player {
+  Ok(match playback.player {
     Player::Native => {
       let Ok(mut player) = session.command("pw-cat");
       player.arg("--playback").args(AUDIO).args([
@@ -473,12 +519,10 @@ fn record(session: &mut Session, levels: &[f64], playback: Playback<'_>) -> io::
       player.arg("--volume=65536");
       player
     }
-  };
-  let input = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(source),
-  )?;
-  player.stdin(input).stdout(Stdio::null());
-  session.start(Log::Player, player)?;
+  })
+}
+
+fn record_captured(record_frames: u32, captured: PathBuf) -> io::Result<Vec<u8>> {
   let bytes = u64::from(record_frames).within_limits_multiply(u64::from(FRAME_BYTES));
   let duration = Duration::from_secs(u64::from(record_frames.wrapping_div(RATE)))
     .within_limits_add(Duration::from_secs(15));
@@ -770,6 +814,15 @@ fn a_quiet_passage_after_silence_keeps_the_stream_gain() -> io::Result<()> {
     &samples,
     SEGMENT.within_limits_multiply(21)..SEGMENT.within_limits_multiply(22),
   )?;
+  check_pause(before, pause, after)
+}
+
+#[cfg(test)]
+fn check_pause(
+  before: &[(f64, f64)],
+  pause: &[(f64, f64)],
+  after: &[(f64, f64)],
+) -> io::Result<()> {
   let before_rms = settled_rms(before)?;
   let original_gain = before_rms / NORMAL;
   let after_rms = settled_rms(after)?;
@@ -813,9 +866,14 @@ fn pulse_playback_bounds_loud_passages_after_learning_quiet_audio() -> io::Resul
     "quiet playback reached {learned} after ten seconds"
   );
 
+  check_samples(&samples)
+}
+
+#[cfg(test)]
+fn check_samples(samples: &[(f64, f64)]) -> io::Result<()> {
   for segment in [21, 24] {
     let start = SEGMENT.within_limits_multiply(segment);
-    let passage = frame_range(&samples, start..start.within_limits_add(SEGMENT))?;
+    let passage = frame_range(samples, start..start.within_limits_add(SEGMENT))?;
     let settled = settled_rms(passage)?;
     let peak = passage
       .iter()
@@ -876,7 +934,8 @@ fn independent_streams_learn_their_own_level() -> io::Result<()> {
     )?;
     let last = frame_range(
       &samples,
-      SEGMENT.within_limits_multiply(segments.within_limits_subtract(1))..SEGMENT.within_limits_multiply(segments),
+      SEGMENT.within_limits_multiply(segments.within_limits_subtract(1))
+        ..SEGMENT.within_limits_multiply(segments),
     )?;
     let actual = settled_rms(last)?;
     assert!(
@@ -933,6 +992,15 @@ fn the_music_bed_keeps_its_level_when_speech_enters_and_leaves() -> io::Result<(
     &samples,
     SEGMENT.within_limits_multiply(20)..SEGMENT.within_limits_multiply(21),
   )?;
+  check_with_voice(before, with_voice, after)
+}
+
+#[cfg(test)]
+fn check_with_voice(
+  before: &[(f64, f64)],
+  with_voice: &[(f64, f64)],
+  after: &[(f64, f64)],
+) -> io::Result<()> {
   let baseline = music_amplitude(before)?;
   assert!(
     baseline > 0.08,
@@ -974,6 +1042,11 @@ fn a_lower_app_volume_stays_lower_after_leveling() -> io::Result<()> {
   )?;
   let normal_tail = frame_range(&normal, SEGMENT..SEGMENT.within_limits_multiply(2))?;
   let reduced_tail = frame_range(&reduced, SEGMENT..SEGMENT.within_limits_multiply(2))?;
+  check_reduced_tail(normal_tail, reduced_tail)
+}
+
+#[cfg(test)]
+fn check_reduced_tail(normal_tail: &[(f64, f64)], reduced_tail: &[(f64, f64)]) -> io::Result<()> {
   let normal_level = settled_rms(normal_tail)?;
   let reduced_level = settled_rms(reduced_tail)?;
   let ratio = reduced_level / normal_level;
@@ -1046,7 +1119,10 @@ fn mixed_output_keeps_short_dynamics_and_limits_sustained_overlap() -> io::Resul
     overlap..overlap.within_limits_add(RATE.wrapping_div(20)),
   )?;
   let steady_start = SEGMENT.within_limits_multiply(4);
-  let steady = frame_range(&samples, steady_start..steady_start.within_limits_add(SEGMENT))?;
+  let steady = frame_range(
+    &samples,
+    steady_start..steady_start.within_limits_add(SEGMENT),
+  )?;
   let early_rms = (early.iter().map(|(left, _)| left * left).sum::<f64>()
     / f64::from(RATE.wrapping_div(20)))
   .sqrt();
@@ -1119,16 +1195,7 @@ fn pulse_player(session: &mut Session) -> io::Result<Command> {
   let bytes = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read(installed),
   )?;
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-    &config, &bytes,
-  ))
-  .map_err(io::Error::other)?;
-  let Ok(mut pulse) = session.command("pipewire-pulse");
-  let socket = session.path.join("pulse/native");
-  pulse
-    .env_remove("PIPEWIRE_CONFIG_DIR")
-    .env("PULSE_RUNTIME_PATH", session.path.join("pulse"));
-  session.start(Log::Pulse, pulse)?;
+  let socket = pulse_player_socket(session, &config, &bytes)?;
   wait_for("private Pulse socket", || {
     Ok(
       match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&socket)) {
@@ -1152,6 +1219,24 @@ fn pulse_player(session: &mut Session) -> io::Result<Command> {
   Ok(player)
 }
 
+fn pulse_player_socket(
+  session: &mut Session,
+  config: &PathBuf,
+  bytes: &[u8],
+) -> io::Result<PathBuf> {
+  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    config, bytes,
+  ))
+  .map_err(io::Error::other)?;
+  let Ok(mut pulse) = session.command("pipewire-pulse");
+  let socket = session.path.join("pulse/native");
+  pulse
+    .env_remove("PIPEWIRE_CONFIG_DIR")
+    .env("PULSE_RUNTIME_PATH", session.path.join("pulse"));
+  session.start(Log::Pulse, pulse)?;
+  Ok(socket)
+}
+
 fn exercise_gain_meter(session: &mut Session, client: Player) -> io::Result<()> {
   let binary = env!("CARGO_BIN_EXE_console-sound-effect");
   prepare(session, Leveling::Enabled)?;
@@ -1163,36 +1248,11 @@ fn exercise_gain_meter(session: &mut Session, client: Player) -> io::Result<()> 
   session.start(Log::Gain, watcher)?;
 
   let samples = session.path.join("gain-fixture.f32");
-  let level = match client {
-    Player::Native => 0.4,
-    Player::Pulse => QUIET,
-  };
-  let Ok(fixture) = fixture(
-    &[level, level, level, level, level],
-    Playback {
-      signal: Signal::BassTone,
-      ..Playback::DEFAULT
-    },
-  );
+  let Ok(fixture) = exercise_gain_meter_fixture(client);
   LocalFiles::run(console_core_atomic_writes::whole(&samples, &fixture))
     .map_err(io::Error::other)?;
 
-  let mut player = match client {
-    Player::Native => {
-      let Ok(mut player) = session.command("pw-cat");
-      player.arg("--playback").args(AUDIO).args([
-        "--target", "test-output", "--properties",
-        "{ node.name = metered-player console.balance.meter-capable = true state.default-volume = 0.125 }",
-        "-",
-      ]);
-      player
-    }
-    Player::Pulse => {
-      let mut player = pulse_player(session)?;
-      player.arg("--volume=32768");
-      player
-    }
-  };
+  let mut player = exercise_gain_meter_player(session, client)?;
   let input = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::open_read_only(samples),
   )?;
@@ -1230,6 +1290,39 @@ fn exercise_gain_meter(session: &mut Session, client: Player) -> io::Result<()> 
       (GainObservation::Received, 2) => Ready::Yes,
       (GainObservation::Pending, _) | (_, 0 | 1 | 3..) => Ready::NotYet,
     })
+  })
+}
+
+fn exercise_gain_meter_fixture(client: Player) -> Result<Vec<u8>, Never> {
+  let level = match client {
+    Player::Native => 0.4,
+    Player::Pulse => QUIET,
+  };
+  fixture(
+    &[level, level, level, level, level],
+    Playback {
+      signal: Signal::BassTone,
+      ..Playback::DEFAULT
+    },
+  )
+}
+
+fn exercise_gain_meter_player(session: &mut Session, client: Player) -> io::Result<Command> {
+  Ok(match client {
+    Player::Native => {
+      let Ok(mut player) = session.command("pw-cat");
+      player.arg("--playback").args(AUDIO).args([
+          "--target", "test-output", "--properties",
+          "{ node.name = metered-player console.balance.meter-capable = true state.default-volume = 0.125 }",
+          "-",
+        ]);
+      player
+    }
+    Player::Pulse => {
+      let mut player = pulse_player(session)?;
+      player.arg("--volume=32768");
+      player
+    }
   })
 }
 

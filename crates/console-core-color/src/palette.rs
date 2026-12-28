@@ -16,14 +16,16 @@ pub fn read(said: &str) -> Result<BTreeMap<String, String>, Never> {
     said
       .lines()
       .flat_map(|line| line.trim_end().split_once('='))
-      .reject(|(name, _)| {
-        name.is_empty()
-          || !name
-            .chars()
-            .all(|letter| letter.is_alphanumeric() || letter == '_')
+      .reject(|(name, _)| match *name {
+        "" => true,
+        _ => !name.chars().all(|letter| match letter {
+          '_' => true,
+          _ => letter.is_alphanumeric(),
+        }),
       })
-      .reject(|(_, color)| {
-        color.len() != 6 || !color.chars().all(|letter| letter.is_ascii_hexdigit())
+      .reject(|(_, color)| match color.len() {
+        6 => !color.bytes().all(|letter| letter.is_ascii_hexdigit()),
+        _ => true,
       })
       .map(|(name, color)| (name.to_string(), color.to_lowercase()))
       .collect(),

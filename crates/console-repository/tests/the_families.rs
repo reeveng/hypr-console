@@ -176,31 +176,13 @@ fn depends_on(said: &str) -> Result<Vec<(DependencyKind, String)>, Never> {
       .and_then(|header| header.strip_suffix(']'))
     {
       Some(header) => {
-        let (table, package) = match header.split_once('.') {
-          Some((table, package)) => (table, Some(package)),
-          None => (header, None),
-        };
-        let kind = match table {
-          "dependencies" => Some(DependencyKind::Library),
-          "dev-dependencies" => Some(DependencyKind::Test),
-          _ => None,
-        };
+        let Ok((package, kind)) = depends_on_for_header(header);
 
-        section = match (kind, package) {
-          (Some(kind_of_dependency), Some(name)) => {
-            found.push((kind_of_dependency, name.to_owned()));
-            None
-          }
-          (scope, None) => scope,
-          (None, Some(_)) => None,
-        };
+        let Ok(()) = depends_on_on_header(&mut found, &mut section, package, kind);
       }
       None => match (section, line.split_once('=')) {
         (Some(category), Some((key, _))) => {
-          let name = match key.split_once('.') {
-            Some((name, _)) => name,
-            None => key.trim(),
-          };
+          let Ok(name) = depends_on_for_key(key);
 
           found.push((category, name.to_owned()));
         }
@@ -211,6 +193,43 @@ fn depends_on(said: &str) -> Result<Vec<(DependencyKind, String)>, Never> {
 
   found.retain(|(_, name)| name.starts_with("console-"));
   Ok(found)
+}
+
+fn depends_on_for_header(header: &str) -> Result<(Option<&str>, Option<DependencyKind>), Never> {
+  let (table, package) = match header.split_once('.') {
+    Some((table, package)) => (table, Some(package)),
+    None => (header, None),
+  };
+  let kind = match table {
+    "dependencies" => Some(DependencyKind::Library),
+    "dev-dependencies" => Some(DependencyKind::Test),
+    _ => None,
+  };
+  Ok((package, kind))
+}
+
+fn depends_on_on_header(
+  found: &mut Vec<(DependencyKind, String)>,
+  section: &mut Option<DependencyKind>,
+  package: Option<&str>,
+  kind: Option<DependencyKind>,
+) -> Result<(), Never> {
+  *section = match (kind, package) {
+    (Some(kind_of_dependency), Some(name)) => {
+      found.push((kind_of_dependency, name.to_owned()));
+      None
+    }
+    (scope, None) => scope,
+    (None, Some(_)) => None,
+  };
+  Ok(())
+}
+
+fn depends_on_for_key(key: &str) -> Result<&str, Never> {
+  Ok(match key.split_once('.') {
+    Some((name, _)) => name,
+    None => key.trim(),
+  })
 }
 
 #[test]
@@ -240,30 +259,26 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
 
       on.into_iter()
         .reject(move |(kind, dependency)| {
-          let file_transactions = matches!(
-            named.as_str(),
-            "console-core-directory-listing" | "console-core-places"
-          ) && *kind == DependencyKind::Library
-            && dependency == "console-operating-system-files"
-            && said.contains("console-operating-system-files = { workspace = true, features = [\"transactions\"] }");
+          let file_transactions = match (named.as_str(), kind, dependency.as_str()) {
+ ("console-core-directory-listing" | "console-core-places", DependencyKind::Library, "console-operating-system-files") => said.contains("console-operating-system-files = { workspace = true, features = [\"transactions\"] }"),
+ _ => false,
+};
           let Ok(compute) = hosted_compute(named);
-          let hosted = dependency == "console-operating-system" && compute.is_some_and(|(feature, edge)| said.contains(feature) && said.contains(edge));
-          let media_types = dependency == "console-content-types"
-            && matches!(named.as_str(), "console-core-audio-decoding-metadata"
-              | "console-core-electronic-publication-files"
-              | "console-core-uniform-resource-locators")
-            && (said.lines().any(|line| line.starts_with("console-content-types = ") && line.contains("default-features = false"))
-              || said.contains("[dependencies.console-content-types]\npath = \"../console-content-types\"\ndefault-features = false"));
-          let test_provider = *kind == DependencyKind::Test
-            && TEST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()));
+          let hosted = match (dependency.as_str(), compute) {
+ ("console-operating-system", Some((feature,edge))) => [feature,edge].into_iter().all(|needle| said.contains(needle)),
+ _ => false,
+};
+          let media_types = match (dependency.as_str(), named.as_str()) {
+ ("console-content-types", "console-core-audio-decoding-metadata" | "console-core-electronic-publication-files" | "console-core-uniform-resource-locators") => {
+   let inline = said.lines().flat_map(|line| line.strip_prefix("console-content-types = ")).any(|line| line.contains("default-features = false"));
+   let table = said.contains("[dependencies.console-content-types]\npath = \"../console-content-types\"\ndefault-features = false");
+   (inline,table) != (false,false)
+ }
+ _ => false,
+};
+          let test_provider = matches!((kind, TEST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))), (DependencyKind::Test,true));
 
-          dependency.starts_with(FAMILY)
-            || test_provider
-            || file_transactions
-            || hosted
-            || media_types
-
-            || HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))
+          [dependency.starts_with(FAMILY), test_provider, file_transactions, hosted, media_types, HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))].into_iter().any(core::convert::identity)
         })
         .map(move |(_, target)| format!("{named} -> {target}"))
     })
@@ -350,7 +365,7 @@ fn named_with(denied: &[&str]) -> Result<Vec<String>, Box<dyn Error>> {
       named
         .split('-')
         .reject(|word| !denied_2.contains(*word))
-        .reject(|word| *word == "service" && named.ends_with("-service"))
+        .reject(|word| (*word, named.ends_with("-service")) == ("service", true))
         .reject(|word| {
           matches!(
             (named.as_str(), *word),
@@ -567,7 +582,7 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
         })
         .all(|said| MACHINE.iter().all(|reach| !said.contains(reach)));
 
-      !gone && !quiet
+      (gone, quiet) == (false, false)
     })
     .map(|(named, why)| format!("{named}, {why}"))
     .collect();

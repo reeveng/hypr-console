@@ -65,15 +65,16 @@ fn update<P: crate::Themes>(
         let Ok(()) = wear_saved::<P>(showing, restart, note);
       }
       Err(fault) => {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::saying::report(
             console_notifications_client::Application("Settings"),
             "color-theme",
             console_notifications_client::saying::Content {
               summary: "Couldn't change the theme",
               body: &fault.to_string(),
             },
-          ));
+          ),
+        );
       }
     }
   };
@@ -141,11 +142,13 @@ fn entered_color<P: crate::Themes>(
       explicit_value
     }
     Err(_invalid_color) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        "Enter six hex digits or leave blank to reset",
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          "Enter six hex digits or leave blank to reset",
+          None,
+        ),
+      );
     }
   })
 }

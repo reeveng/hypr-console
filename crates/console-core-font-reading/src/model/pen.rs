@@ -1,5 +1,9 @@
 //! Types for collecting the output when drawing a glyph outline.
+//!
+//! [`OutlinePen::curve_to_points`] takes two control points and an endpoint.
+//! Its default forwards to [`OutlinePen::curve_to`] for existing pens.
 
+use crate::types::Point;
 use alloc::{string::String, vec::Vec};
 use console_core_font_types::BoundingBox;
 use core::fmt::{self, Write};
@@ -40,6 +44,16 @@ pub trait OutlinePen {
     )
   )]
   fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32);
+
+  fn curve_to_points(
+    &mut self,
+    first: Point<f32>,
+    second: Point<f32>,
+    end: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    self.curve_to(first.x, first.y, second.x, second.y, end.x, end.y);
+    Ok(())
+  }
 
   fn close(&mut self);
 }
@@ -84,7 +98,14 @@ impl OutlinePen for Vec<PathElement> {
     self.push(PathElement::QuadTo { cx0, cy0, x, y })
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+  crate::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<f32>,
+    Point { x: cx1, y: cy1 }: Point<f32>,
+    Point { x, y }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.push(PathElement::CurveTo {
       cx0,
       cy0,
@@ -92,7 +113,8 @@ impl OutlinePen for Vec<PathElement> {
       cy1,
       x,
       y,
-    })
+    });
+    Ok(())
   }
 
   fn close(&mut self) {
@@ -109,7 +131,16 @@ impl OutlinePen for NullPen {
 
   fn quad_to(&mut self, _cx0: f32, _cy0: f32, _x: f32, _y: f32) {}
 
-  fn curve_to(&mut self, _cx0: f32, _cy0: f32, _cx1: f32, _cy1: f32, _x: f32, _y: f32) {}
+  crate::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    _: Point<f32>,
+    _: Point<f32>,
+    _: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    Ok(())
+  }
 
   fn close(&mut self) {}
 }
@@ -213,7 +244,14 @@ impl OutlinePen for SvgPen {
     };
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+  crate::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<f32>,
+    Point { x: cx1, y: cy1 }: Point<f32>,
+    Point { x, y }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(()) = self.maybe_push_space();
     let _primitive_text_written = match self.1 {
       Some(prec) => {
@@ -228,6 +266,7 @@ impl OutlinePen for SvgPen {
         write!(self.0, "C{cx0},{cy0} {cx1},{cy1} {x},{y}")
       }
     };
+    Ok(())
   }
 
   fn close(&mut self) {
@@ -327,10 +366,17 @@ impl OutlinePen for ControlBoundsPen {
     let Ok(()) = self.update_bounds(crate::types::Point { x, y });
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-    let Ok(()) = self.update_bounds(crate::types::Point { x: cx0, y: cy0 });
-    let Ok(()) = self.update_bounds(crate::types::Point { x: cx1, y: cy1 });
-    let Ok(()) = self.update_bounds(crate::types::Point { x, y });
+  crate::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    first: Point<f32>,
+    second: Point<f32>,
+    end: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let Ok(()) = self.update_bounds(first);
+    let Ok(()) = self.update_bounds(second);
+    self.update_bounds(end)
   }
 
   fn close(&mut self) {}

@@ -63,7 +63,13 @@ fn reference<'a>(stream: &mut Stream<'a>) -> Result<Paint<'a>, Error> {
     .map_err(|_invalid_reference| Error::InvalidValue)?;
   let Ok(()) = stream.skip_spaces();
   let Ok(fallback) = stream.slice_tail();
-  let alternative = match fallback {
+  let alternative = reference_alternative(fallback)?;
+
+  Ok(Paint::FuncIRI(link, alternative))
+}
+
+fn reference_alternative(fallback: &str) -> Result<Option<PaintFallback>, Error> {
+  Ok(match fallback {
     "" => None,
     "none" => Some(PaintFallback::None),
     "currentColor" => Some(PaintFallback::CurrentColor),
@@ -72,60 +78,70 @@ fn reference<'a>(stream: &mut Stream<'a>) -> Result<Paint<'a>, Error> {
 
       Some(PaintFallback::Color(color))
     }
-  };
-
-  Ok(Paint::FuncIRI(link, alternative))
+  })
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloc::string::ToString;
+  use super::*;
+  use alloc::string::ToString;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(Paint::from_str($text), Ok($result));
-            }
-        )
-    }
+  parse_case!(parse_1, Paint::from_str("none"), Ok(Paint::None));
+  parse_case!(parse_2, Paint::from_str("  none   "), Ok(Paint::None));
+  parse_case!(parse_3, Paint::from_str(" inherit "), Ok(Paint::Inherit));
+  parse_case!(
+    parse_4,
+    Paint::from_str(" currentColor "),
+    Ok(Paint::CurrentColor)
+  );
+  parse_case!(
+    parse_5,
+    Paint::from_str(" red "),
+    Ok(Paint::Color(Color {
+      red: 255,
+      green: 0,
+      blue: 0,
+      alpha: 255
+    }))
+  );
+  parse_case!(
+    parse_6,
+    Paint::from_str(" url(#qwe) "),
+    Ok(Paint::FuncIRI("qwe", None))
+  );
+  parse_case!(
+    parse_7,
+    Paint::from_str(" url(#qwe) none "),
+    Ok(Paint::FuncIRI("qwe", Some(PaintFallback::None)))
+  );
+  parse_case!(
+    parse_8,
+    Paint::from_str(" url(#qwe) currentColor "),
+    Ok(Paint::FuncIRI("qwe", Some(PaintFallback::CurrentColor)))
+  );
+  parse_case!(
+    parse_9,
+    Paint::from_str(" url(#qwe) red "),
+    Ok(Paint::FuncIRI(
+      "qwe",
+      Some(PaintFallback::Color(Color {
+        red: 255,
+        green: 0,
+        blue: 0,
+        alpha: 255
+      }))
+    ))
+  );
 
-    test!(parse_1, "none", Paint::None);
-    test!(parse_2, "  none   ", Paint::None);
-    test!(parse_3, " inherit ", Paint::Inherit);
-    test!(parse_4, " currentColor ", Paint::CurrentColor);
-    test!(parse_5, " red ", Paint::Color(Color { red: 255, green: 0, blue: 0, alpha: 255 }));
-    test!(parse_6, " url(#qwe) ", Paint::FuncIRI("qwe", None));
-    test!(parse_7, " url(#qwe) none ", Paint::FuncIRI("qwe", Some(PaintFallback::None)));
-    test!(parse_8, " url(#qwe) currentColor ", Paint::FuncIRI("qwe", Some(PaintFallback::CurrentColor)));
-    test!(parse_9, " url(#qwe) red ", Paint::FuncIRI("qwe", Some(PaintFallback::Color(Color { red: 255, green: 0, blue: 0, alpha: 255 }))));
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_err {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(Paint::from_str($text).map_err(|fault| fault.to_string()), Err($result.to_string()));
-            }
-        )
-    }
-
-    test_err!(parse_err_1, "qwe", "invalid value");
-    test_err!(parse_err_2, "red icc-color(acmecmyk, 0.11, 0.48, 0.83, 0.00)", "invalid value");
-
+  parse_case!(
+    parse_err_1,
+    Paint::from_str("qwe").map_err(|fault| fault.to_string()),
+    Err("invalid value".to_string())
+  );
+  parse_case!(
+    parse_err_2,
+    Paint::from_str("red icc-color(acmecmyk, 0.11, 0.48, 0.83, 0.00)")
+      .map_err(|fault| fault.to_string()),
+    Err("invalid value".to_string())
+  );
 }

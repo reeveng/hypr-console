@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::slice::Iter;
 
 use console_core_never::Never;
@@ -287,7 +287,7 @@ impl PathSegmentsIter<'_> {
         PathSegment::MoveTo(_) | PathSegment::Close => return Ok(No),
         PathSegment::LineTo(_) => continue,
         PathSegment::QuadTo(control, end) => control != end,
-        PathSegment::CubicTo(first, second, end) => first != end || second != end,
+        PathSegment::CubicTo(first, second, end) => (&first, &second) != (&end, &end),
       };
 
       match crate::HasValidTangentAnswer::from(usable) {

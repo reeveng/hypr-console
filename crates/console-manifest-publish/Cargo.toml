@@ -17,6 +17,7 @@ name = "console-manifest-publish"
 path = "src/main.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-program-lifetime.workspace = true

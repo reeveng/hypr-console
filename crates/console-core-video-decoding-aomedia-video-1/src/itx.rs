@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::iclip;
@@ -38,6 +37,7 @@ use crate::src::levels::V_FLIPADST;
 use crate::src::levels::WHT_WHT;
 use crate::src::owned_recon::ReconDst;
 use crate::src::strided::Strided;
+use console_core_arithmetic::WithinLimitsAdd;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -176,15 +176,17 @@ fn inv_txfm_add_body<BD: BitDepth>(
   let bitdepth_max = bd.bitdepth_max().as_::<i32>();
   let col_stride = NonZeroU32::new(width).ok_or(Rav1dError::EINVAL)?;
   let shift = u32::from(plan.shift);
-  let scaling =
-    RectangularScale::from(width.wrapping_mul(2) == height || height.wrapping_mul(2) == width);
+  let scaling = RectangularScale::from(matches!(
+    (
+      width.wrapping_mul(2) == height,
+      height.wrapping_mul(2) == width
+    ),
+    (true, _) | (_, true)
+  ));
   let rnd = 1_i32.wrapping_shl(shift).wrapping_shr(1);
   let Ok(w) = console_core_number_conversion::index(width);
   let Ok(h) = console_core_number_conversion::index(height);
-  let Ok(pxstride) =
-    console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-      Ok(stride) => stride,
-    });
+  let Ok(pxstride) = dst.fixed_pixel_stride::<BD>();
 
   let dc_threshold = match plan.dc_shortcut {
     DcShortcut::Available => 1_i32,
@@ -208,11 +210,10 @@ fn inv_txfm_add_body<BD: BitDepth>(
 
       for y in 0..h {
         let Ok(row_offset) = console_core_number_conversion::wrapped_offset(y);
-        let Ok(mut row) = dst.at(row_offset.wrapping_mul(
-          match ::console_core_number_conversion::wrapped_offset(pxstride) {
-            ::core::result::Result::Ok(native_position_) => native_position_,
-          },
-        ));
+        let Ok(mut row) = dst.at(row_offset.wrapping_mul({
+          let Ok(native_position_) = ::console_core_number_conversion::wrapped_offset(pxstride);
+          native_position_
+        }));
         let mut pixels = row.slice_mut::<BD>(w)?;
 
         for pixel in pixels.iter_mut() {
@@ -582,7 +583,7 @@ fn check_transform<BD: BitDepth>(
     S64x64 => kind == DCT_DCT,
   };
 
-  (supported && eob >= 0)
+  matches!((supported, eob), (true, 0..))
     .then_some(())
     .ok_or_else(|| Rav1dError::EINVAL)?;
 
@@ -690,18 +691,14 @@ fn inv_txfm_add_wht_wht_4x4_rust<BD: BitDepth>(
     rav1d_inv_wht4_1d_c(column, stride)?;
   }
 
-  let Ok(pxstride) =
-    ::console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-      ::core::result::Result::Ok(pxstride) => pxstride,
-    });
+  let Ok(pxstride) = dst.fixed_pixel_stride::<BD>();
 
   for (y, source) in tmp.as_chunks::<4>().0.iter().enumerate() {
     let Ok(row_offset) = console_core_number_conversion::wrapped_offset(y);
-    let Ok(mut row) = dst.at(row_offset.wrapping_mul(
-      match ::console_core_number_conversion::wrapped_offset(pxstride) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    ));
+    let Ok(mut row) = dst.at(row_offset.wrapping_mul({
+      let Ok(native_position) = ::console_core_number_conversion::wrapped_offset(pxstride);
+      native_position
+    }));
     let mut pixels = row.slice_mut::<BD>(side)?;
 
     for (pixel, &residual) in pixels.iter_mut().zip(source) {

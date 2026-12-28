@@ -612,7 +612,7 @@ pub(crate) fn inv_txfm_add_8x8_8bpc_neon(
 ) {
   match {
     ::core::primitive::bool::then_some(
-      matches!(row_tx, TxType8::Dct) && matches!(col_tx, TxType8::Dct) && eob == 0,
+      matches!((row_tx, col_tx, eob), (TxType8::Dct, TxType8::Dct, 0)),
       (),
     )
   } {

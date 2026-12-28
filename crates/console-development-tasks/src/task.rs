@@ -15,7 +15,10 @@ use console_core_words::Words;
 pub enum Task {
   #[words(word = "help", about = "what this can do")]
   Help,
-  #[words(word = "solutions", about = "list, search or show tested architecture examples")]
+  #[words(
+    word = "solutions",
+    about = "list, search or show tested architecture examples"
+  )]
   Solutions,
   #[words(
     word = "test",

@@ -579,6 +579,14 @@ fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
     }
   }
 
+  included_with_glyph(infos, i, glyph)
+}
+
+fn included_with_glyph(
+  infos: &[Cell<GlyphInfo>],
+  i: u64,
+  glyph: GlyphInfo,
+) -> Result<Membership, Never> {
   match Equality::from(glyph.shaper_category == category::ZWNJ) {
     Equality::Equal => {
       return following_mark(infos, i);
@@ -592,16 +600,16 @@ fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
 fn following_mark(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
   let Ok(indices_from) = console_core_number_conversion::indices_from(i.wrapping_add(1)..);
 
-      for glyph2 in match infos.get(indices_from) {
-        Some(element) => element,
-        None => return Ok(Membership::Excluded),
-      } {
-        let Ok(explicit_value) = not_ccs_default_ignorable(&glyph2.get());
+  for glyph2 in match infos.get(indices_from) {
+    Some(element) => element,
+    None => return Ok(Membership::Excluded),
+  } {
+    let Ok(explicit_value) = not_ccs_default_ignorable(&glyph2.get());
 
-        match explicit_value {
-          Ignorability::Ignorable => continue,
-          Ignorability::Retained => {}
-        }
+    match explicit_value {
+      Ignorability::Ignorable => continue,
+      Ignorability::Retained => {}
+    }
 
     return before_mark(glyph2.get());
   }

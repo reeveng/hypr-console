@@ -194,10 +194,7 @@ impl<'a> Fvar<'a> {
       *coord_2dot14 = value_3;
     }
 
-    let usable_store = match var_store {
-      Ok(store) => store,
-      Err(_unreadable_variation_store) => None,
-    };
+    let Ok(usable_store) = Self::user_to_normalized_usable_store(var_store);
     let varstore = match usable_store {
       Some(store) => store,
       None => {
@@ -231,6 +228,16 @@ impl<'a> Fvar<'a> {
     }
 
     let Ok(()) = to_normalized_coords(fixed_coords, normalized);
+  }
+
+  fn user_to_normalized_usable_store(
+    var_store: Result<Option<crate::tables::variations::ItemVariationStore<'_>>, ReadError>,
+  ) -> Result<Option<crate::tables::variations::ItemVariationStore<'_>>, console_core_never::Never>
+  {
+    Ok(match var_store {
+      Ok(store) => store,
+      Err(_unreadable_variation_store) => None,
+    })
   }
 }
 
@@ -441,10 +448,9 @@ mod tests {
       "fixture value",
     )?;
     let fvar = crate::test_support::fixture_value(font.fvar(), "fixture value")?;
-    let avar = match font.avar() {
-      Ok(value) => Some(value),
-      Err(_unavailable_axis_variations) => None,
-    };
+    let avar = font
+      .avar()
+      .map_or_else(|_unavailable_axis_variations| None, Some);
     let wght = {
       let Ok(value) = Tag::new(b"wght");
       value

@@ -143,6 +143,11 @@ fn exact_and_relative_changes_use_hyprlands_ratio_and_limits() -> Result<(), Fix
   let Ok(split) = Split::equal(SplitAxis::LeftRight);
   let Ok(relative_amount) = FiniteF32::of(-0.2);
   let delta = relative_amount.ok_or(FixtureError::Ratio)?;
+  check_delta(split, delta)
+}
+
+#[cfg(test)]
+fn check_delta(split: Split, delta: FiniteF32) -> Result<(), FixtureError> {
   let Ok(requested_ratio) = FiniteF32::of(1.6);
   let exact_ratio = requested_ratio.ok_or(FixtureError::Ratio)?;
   let Ok(large_change) = FiniteF32::of(2.0);

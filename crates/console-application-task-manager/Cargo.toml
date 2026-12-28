@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 console-core-iteration.workspace = true
 console-notifications-client.workspace = true
+console-operating-system.workspace = true
 console-actor.workspace = true
 console-applications.workspace = true
 console-compositor.workspace = true

@@ -1,8 +1,8 @@
 #![cfg(feature = "host")]
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::future::pending;
 use std::io;
 use std::num::NonZeroU32;
@@ -328,7 +328,12 @@ impl ResourceRun {
     let program = resource.and_then(|_| Effect::sleep(TICK));
     let running = Runtime::with_test_clock(clock.clone()).start(program, ())?;
     clock.wait_for_sleepers(1, LIMIT)?;
-    Ok(Self { clock, releases, resume, running })
+    Ok(Self {
+      clock,
+      releases,
+      resume,
+      running,
+    })
   }
 
   fn acquire(&self) -> io::Result<()> {
@@ -342,7 +347,10 @@ fn interruption_during_acquisition_does_not_release_an_unowned_resource() -> io:
   let run = ResourceRun::start()?;
   run.running.interrupt();
   run.resume.complete(());
-  assert!(matches!(run.running.wait(), Exit::Failure(Cause::Interrupt)));
+  assert!(matches!(
+    run.running.wait(),
+    Exit::Failure(Cause::Interrupt)
+  ));
   assert_eq!(run.releases.try_recv(), Err(TryRecvError::Disconnected));
   Ok(())
 }
@@ -373,7 +381,10 @@ fn interruption_during_release_does_not_replace_the_release_failure() -> io::Res
   assert_eq!(run.releases.recv_timeout(LIMIT), Ok(42));
   run.running.interrupt();
   run.resume.complete(());
-  assert!(matches!(run.running.wait(), Exit::Failure(Cause::Fail("release failed"))));
+  assert!(matches!(
+    run.running.wait(),
+    Exit::Failure(Cause::Fail("release failed"))
+  ));
   assert_eq!(run.releases.try_recv(), Err(TryRecvError::Disconnected));
   Ok(())
 }

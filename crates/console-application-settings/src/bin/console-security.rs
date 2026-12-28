@@ -1,6 +1,7 @@
 //! The lock, how it is opened, and the prompts that change a secret.
 //!
 //!     console-security run read|edit /absolute/folder /absolute/program [args...]
+//!     console-security disposable offline|online [--wayland] /absolute/program [args...]
 //!     console-security permissions [application|folder]
 //!     console-security get
 //!     console-security lock on|off
@@ -15,10 +16,10 @@
 
 use console_operating_system::{
   Effect,
-  files::access::{self, Admission, Permission},
+  files::access::{self, Admission, Network, Permission},
   processes::sandbox::Isolation,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 
 use console_application_settings_controls::Linux;
@@ -52,6 +53,11 @@ enum AccessCommand {
     about = "run read|edit FOLDER PROGRAM [args...] offline in /work"
   )]
   Run,
+  #[words(
+    word = "disposable",
+    about = "run offline|online [--wayland] PROGRAM [args...] with a temporary home"
+  )]
+  Disposable,
   #[words(
     word = "permissions",
     about = "list restricted permissions by application or folder"
@@ -116,6 +122,12 @@ impl Subcommand for Asked {
 }
 
 enum Request {
+  Disposable {
+    network: Network,
+    display: DisplayAccess,
+    program: String,
+    arguments: Vec<String>,
+  },
   Run {
     permission: Permission,
     folder: String,
@@ -126,6 +138,12 @@ enum Request {
   Get,
   Configure(Change),
   Enroll(Enrollment),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DisplayAccess {
+  None,
+  Wayland,
 }
 
 enum Change {
@@ -163,7 +181,7 @@ enum SecurityFault {
 impl std::fmt::Display for SecurityFault {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::Access(fault) => write!(to, "folder permissions: {fault}"),
+      Self::Access(fault) => write!(to, "application permissions: {fault}"),
       Self::Wait(fault) => write!(to, "{fault}"),
       Self::Exited { name, status } => write!(to, "{name} exited with {status}"),
     }
@@ -191,7 +209,7 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
 
 fn command_for(words: &[String]) -> Result<console_core_arguments::Command, Never> {
   Ok(match words.first().map(String::as_str) {
-    Some("run") => console_core_arguments::Command {
+    Some("run" | "disposable") => console_core_arguments::Command {
       operands: Operands::Verbatim("VALUE"),
       ..COMMAND
     },
@@ -206,6 +224,7 @@ fn access_request(command: AccessCommand, line: &Line) -> Result<Request, Valida
 
   match command {
     AccessCommand::Run => line.validate(restricted(operands)),
+    AccessCommand::Disposable => line.validate(disposable(operands)),
     AccessCommand::Permissions => line.validate(permission_order(operands)),
     AccessCommand::Get => line.exactly([]).map(|[]| Request::Get),
   }
@@ -257,12 +276,48 @@ fn permission_order(operands: &[String]) -> Result<Request, Reason> {
   }
 }
 
+fn disposable(operands: &[String]) -> Result<Request, Reason> {
+  let missing = || Reason::MissingOperands(vec!["offline|online [--wayland] PROGRAM [args...]"]);
+  let (mode, rest) = operands.split_first().ok_or_else(missing)?;
+  let network = match mode.as_str() {
+    "offline" => Network::Offline,
+    "online" => Network::Online,
+    _ => return Operand("offline or online").invalid(mode),
+  };
+  let Ok((display, command)) = display_option(rest);
+  let (program, arguments) = command.split_first().ok_or_else(missing)?;
+
+  Path::new(program)
+    .is_absolute()
+    .then(|| Request::Disposable {
+      network,
+      display,
+      program: program.clone(),
+      arguments: arguments.to_vec(),
+    })
+    .map_or_else(|| Operand("absolute program path").invalid(program), Ok)
+}
+
+fn display_option(words: &[String]) -> Result<(DisplayAccess, &[String]), Never> {
+  Ok(
+    match words
+      .split_first()
+      .map(|(flag, rest)| (flag.as_str(), rest))
+    {
+      Some(("--wayland", rest)) => (DisplayAccess::Wayland, rest),
+      Some((_, _)) | None => (DisplayAccess::None, words),
+    },
+  )
+}
+
 fn restricted(operands: &[String]) -> Result<Request, Reason> {
   match operands {
     [mode, folder, program, arguments @ ..] => {
       let permission = permission_word(mode)?;
 
-      (Path::new(folder).is_absolute() && Path::new(program).is_absolute())
+      [folder, program]
+        .into_iter()
+        .all(|path| Path::new(path).is_absolute())
         .then(|| Request::Run {
           permission,
           folder: folder.clone(),
@@ -306,17 +361,32 @@ fn pattern_off(word: &str) -> Result<Enrollment, Reason> {
 fn carry(request: Request) -> Result<Vec<String>, SecurityFault> {
   match request {
     Request::Get => show(),
+    Request::Disposable {
+      network,
+      display,
+      program,
+      arguments,
+    } => {
+      let admission = access::disposable(Path::new(&program), network)
+        .run(&mut ())
+        .map_err(SecurityFault::Access)?;
+      let Err(fault) = launch(admission, display, &arguments, "Network access requested");
+      Err(SecurityFault::Access(fault))
+    }
     Request::Run {
       permission,
       folder,
       program,
       arguments,
     } => {
+      let admission = access::request(Path::new(&program), Path::new(&folder), permission)
+        .run(&mut ())
+        .map_err(SecurityFault::Access)?;
       let Err(fault) = launch(
-        permission,
-        Path::new(&folder),
-        Path::new(&program),
+        admission,
+        DisplayAccess::None,
         &arguments,
+        "Folder access requested",
       );
       Err(SecurityFault::Access(fault))
     }
@@ -343,26 +413,72 @@ fn enroll(credential: Enrollment) -> Result<Vec<String>, SecurityFault> {
 }
 
 fn launch(
-  permission: Permission,
-  folder: &Path,
-  program: &Path,
+  admitted: Admission,
+  display: DisplayAccess,
   arguments: &[String],
+  notice: &str,
 ) -> std::io::Result<Never> {
-  let admitted = access::request(program, folder, permission).run(&mut ())?;
   let launch = match admitted {
     Admission::Approved(launch) => launch,
     Admission::Denied => return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-    Admission::Review => return review_access(),
+    Admission::Review => return review_access(notice),
   };
+  launch_replace_process(display, arguments, &launch)
+}
+
+fn launch_replace_process(
+  display: DisplayAccess,
+  arguments: &[String],
+  launch: &console_operating_system::files::access::Launch,
+) -> std::io::Result<Never> {
   let Ok(mut command) = Isolation::Offline.command();
+  let _socket = match display {
+    DisplayAccess::None => None,
+    DisplayAccess::Wayland => {
+      let socket = wayland_socket()?;
+      let pinned = launch.window(&mut command, &socket)?;
+      Some(pinned)
+    }
+  };
   launch.prepare(&mut command)?;
   command.args(arguments);
   console_core_external_programs::replace_process().run(&mut command)
 }
 
-fn review_access() -> std::io::Result<Never> {
+fn wayland_socket() -> std::io::Result<PathBuf> {
+  use console_core_places::{self, LocalPlaces};
+  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
+  let name = display.ok_or(std::io::ErrorKind::NotFound)?;
+  let Ok(directory) = LocalPlaces::run(console_core_places::runtime());
+  let runtime = directory.ok_or(std::io::ErrorKind::NotFound)?;
+  display_path(&runtime, Path::new(&name))
+}
+
+struct SocketName<'a>(&'a std::ffi::OsStr);
+
+impl AsRef<Path> for SocketName<'_> {
+  fn as_ref(&self) -> &Path {
+    Path::new(self.0)
+  }
+}
+
+fn display_path(runtime: &Path, display: &Path) -> std::io::Result<PathBuf> {
+  let relative = match display.strip_prefix(runtime) {
+    Ok(path) => path,
+    Err(_outside_runtime) => display,
+  };
+  let name = relative
+    .file_name()
+    .ok_or(std::io::ErrorKind::PermissionDenied)?;
+
+  (relative.as_os_str() == name)
+    .then(|| runtime.join(SocketName(name)))
+    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+}
+
+fn review_access(notice: &str) -> std::io::Result<Never> {
   let review_required =
-    || std::io::Error::other("review Restricted Commands in Settings → Security, then retry");
+    || std::io::Error::other("review application permissions in Settings → Security, then retry");
   let Ok(display) = console_core_places::LocalPlaces::run(console_core_places::wayland_display());
   let _display = display.ok_or_else(review_required)?;
   let Ok(mut settings) = LocalInternalPrograms::run(InternalProgram::SettingsPanel.command());
@@ -370,8 +486,8 @@ fn review_access() -> std::io::Result<Never> {
   let Ok(()) =
     console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
       console_notifications_client::Application("Security"),
-      "Folder access requested",
-      Some("Review Restricted Commands in Security, then repeat the command."),
+      notice,
+      Some("Review application permissions in Security, then repeat the command."),
     ));
   let child = console_program_lifetime::let_go().run(&mut settings)?;
   drop(child);
@@ -550,6 +666,71 @@ fn measuring_word(said: &str) -> Result<Measuring, Reason> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn disposable_needs_a_network_choice_and_keeps_program_arguments() -> Result<(), ValidationError>
+  {
+    let words = [
+      "disposable",
+      "offline",
+      "--wayland",
+      "/usr/bin/editor",
+      "--help",
+      "--",
+      "-",
+    ]
+    .map(String::from);
+    let parsed = request(&words)?;
+
+    assert!(matches!(parsed, Request::Disposable {
+      display: DisplayAccess::Wayland,
+      network: Network::Offline,
+      arguments, ..
+    } if arguments == ["--help", "--", "-"]));
+
+    for invalid in [
+      ["disposable", "unknown", "/usr/bin/editor"],
+      ["disposable", "online", "--wayland"],
+      ["disposable", "offline", "./relative"],
+    ] {
+      assert!(matches!(
+        request(&invalid.map(String::from)),
+        Err(ValidationError {
+          reason: Reason::InvalidValue { .. } | Reason::MissingOperands(_),
+          ..
+        })
+      ));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn display_must_name_a_socket_directly_in_the_runtime_directory() -> std::io::Result<()> {
+    let runtime = Path::new("/run/user/1000");
+    let expected = runtime.join("wayland-0");
+
+    for name in [Path::new("wayland-0"), expected.as_path()] {
+      let socket = display_path(runtime, name)?;
+      assert_eq!(socket, expected);
+    }
+
+    for name in [
+      "",
+      ".",
+      "..",
+      "../socket",
+      "nested/socket",
+      "/elsewhere/socket",
+    ] {
+      let result = display_path(runtime, Path::new(name));
+      assert!(
+        matches!(result, Err(fault) if fault.kind() == std::io::ErrorKind::PermissionDenied)
+      );
+    }
+
+    Ok(())
+  }
 
   #[test]
   fn permissions_accepts_only_one_known_order() {

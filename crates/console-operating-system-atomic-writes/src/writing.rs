@@ -35,6 +35,55 @@ pub trait Writer {
   fn remove(&mut self, at: &Path) -> Result<(), Ungone>;
 }
 
+enum Parents {
+  Existing,
+  Create,
+}
+
+impl WritePolicy {
+  fn parents(&self) -> Result<Parents, Never> {
+    Ok(match self {
+      Self::CreateWithFolders
+      | Self::ReplaceWithFolders
+      | Self::ReplaceWithFoldersAndPermissions(_) => Parents::Create,
+      Self::Replace
+      | Self::Publish
+      | Self::Create
+      | Self::ReplaceWithPermissions(_)
+      | Self::WriteAndSync => Parents::Existing,
+    })
+  }
+}
+
+impl Parents {
+  fn publish(self, at: &Path, bytes: &[u8], replacement: Replacement) -> Result<(), Unwritten> {
+    match self {
+      Self::Existing => crate::write_at(at, bytes, replacement),
+      Self::Create => crate::whole_in_folders(at, bytes, replacement),
+    }
+  }
+
+  fn with_permissions(
+    self,
+    at: &Path,
+    bytes: &[u8],
+    permissions: Permissions,
+  ) -> Result<(), Unwritten> {
+    match self {
+      Self::Existing => {
+        let target = crate::Location::new(at)
+          .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
+        let mode = crate::requested_mode(at, permissions)?;
+        crate::commit(&target, at, bytes, Replacement::WithMode(mode))
+      }
+      Self::Create => {
+        let mode = crate::requested_mode(at, permissions)?;
+        crate::whole_in_folders(at, bytes, Replacement::WithMode(mode))
+      }
+    }
+  }
+}
+
 impl Writer for LocalFiles {
   fn stage_name(&mut self, live: &Path) -> Result<PathBuf, Never> {
     crate::staging_path(live)
@@ -49,25 +98,23 @@ impl Writer for LocalFiles {
   }
 
   fn write(&mut self, at: &Path, bytes: &[u8], policy: WritePolicy) -> Result<(), Unwritten> {
+    let Ok(parents) = policy.parents();
+
     match policy {
-      WritePolicy::Replace => crate::replace_at(at, bytes),
-      WritePolicy::Publish => crate::publish_at(at, bytes),
-      WritePolicy::ReplaceWithPermissions(permissions) => {
-        crate::replace_with_permissions(at, bytes, permissions)
+      WritePolicy::WriteAndSync => crate::write_file_and_sync(at, bytes),
+      WritePolicy::ReplaceWithPermissions(permissions)
+      | WritePolicy::ReplaceWithFoldersAndPermissions(permissions) => {
+        parents.with_permissions(at, bytes, permissions)
       }
-      WritePolicy::Create => {
-        crate::create_file(at, bytes, rustix::fs::Mode::from_raw_mode(0o644))
+      WritePolicy::Replace | WritePolicy::ReplaceWithFolders => {
+        parents.publish(at, bytes, Replacement::Allowed)
       }
-      WritePolicy::ReplaceWithFolders => crate::whole_in_folders(at, bytes, Replacement::Allowed),
-      WritePolicy::ReplaceWithFoldersAndPermissions(permissions) => {
-        crate::replace_in_folders_with_permissions(at, bytes, permissions)
-      }
-      WritePolicy::CreateWithFolders => crate::whole_in_folders(
+      WritePolicy::Publish => parents.publish(at, bytes, Replacement::Published),
+      WritePolicy::Create | WritePolicy::CreateWithFolders => parents.publish(
         at,
         bytes,
         Replacement::Rejected(rustix::fs::Mode::from_raw_mode(0o644)),
       ),
-      WritePolicy::WriteAndSync => crate::write_file_and_sync(at, bytes),
     }
   }
 

@@ -3,12 +3,16 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_arithmetic::WithinLimitsAdd;
 use core::fmt::{self, Write};
+mod connection;
+use connection::{Connection, Event, Sample, Source};
 
 use console_core_never::Never;
-use console_kernel::events::{EventId, Input, InputEvent, InputQueue, KeyEdge};
-use console_kernel::usb_keyboard::{BootReport, character};
+use console_core_state_machine::portable::Effect;
+use console_operating_system_consoleos::events::{
+  Input, InputEvent, InputQueue, KeyEdge, Sequence,
+};
+use console_operating_system_consoleos::input::{BootReport, character};
 
 use crate::acpi::Root;
 use crate::display;
@@ -29,26 +33,7 @@ pub(super) fn run<S>(
   })
 }
 
-pub(super) fn listen<S>(
-  root: Option<Root>,
-  machine: Machine,
-  state: S,
-  key: impl Fn(&mut S, u16, KeyEdge, BootReport) -> Result<Action, Never>,
-  ready: impl FnOnce() -> Result<(), Never>,
-) -> Result<(), xhci::Error> {
-  drive(
-    root,
-    machine,
-    state,
-    |held, turn| match turn {
-      Turn::Key { code, edge, report } => key(held, code, edge, report),
-      Turn::Idle => Ok(Action::Continue),
-    },
-    ready,
-  )
-}
-
-fn drive<S>(
+pub(super) fn drive<S>(
   root: Option<Root>,
   machine: Machine,
   state: S,
@@ -79,10 +64,27 @@ fn drive_input<S>(
   }
 
   let Ok(()) = ready();
-  let input = read(&mut keyboard, &mut state, turn);
+  #[cfg(feature = "consoleos")]
+  let Ok(mut tablet) = open_tablet(&keyboard);
+
+  let input = read(
+    &mut keyboard,
+    &mut state,
+    turn,
+    #[cfg(feature = "consoleos")]
+    &mut tablet,
+  );
+  #[cfg(feature = "consoleos")]
+  let pointer = tablet.map(xhci::Tablet::close).transpose();
   let closed = xhci::LocalKeyboardController::run(keyboard.close());
   let () = closed?;
+  #[cfg(feature = "consoleos")]
+  let _released = pointer?;
+  let Ok(()) = report_close(mode);
+  input
+}
 
+fn report_close(mode: DmaMode) -> Result<(), Never> {
   match mode {
     DmaMode::AmdVi => {
       let Ok(()) = line(format_args!("AMD-Vi DMA window revoked"));
@@ -90,35 +92,139 @@ fn drive_input<S>(
     DmaMode::Direct => {}
   }
 
-  input
+  Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  expect(
-    explicit054_no_loop,
-    reason = "the preview stays at the input console until Escape or a controller error"
-  )
-)]
+#[cfg(feature = "consoleos")]
+fn open_tablet(keyboard: &Keyboard) -> Result<Option<xhci::Tablet>, Never> {
+  match xhci::Tablet::open(keyboard) {
+    Ok(Some(device)) => {
+      let Ok(()) = line(format_args!("USB tablet ready"));
+      Ok(Some(device))
+    }
+    Ok(None) => Ok(None),
+    Err(error) => {
+      let Ok(()) = line(format_args!("USB pointer unavailable: {error}"));
+      Ok(None)
+    }
+  }
+}
+
+#[cfg(feature = "consoleos")]
+fn touch<S>(
+  tablet: &mut Option<xhci::Tablet>,
+  state: &mut S,
+  turn: &impl Fn(&mut S, Turn) -> Result<Action, Never>,
+) -> Result<Action, xhci::Error> {
+  let sample = tablet.as_mut().map(xhci::Tablet::tap).transpose();
+
+  match sample {
+    Ok(Some(Some(tap))) => {
+      let Ok(action) = turn(state, Turn::Tap(tap));
+      Ok(action)
+    }
+    Ok(None | Some(None)) => Ok(Action::Continue),
+    Err(fault) => {
+      let Ok(()) = line(format_args!("USB tablet retired: {fault}"));
+      let _closed = tablet.take().map(xhci::Tablet::close).transpose()?;
+      Ok(Action::Continue)
+    }
+  }
+}
+
 fn read<S>(
   keyboard: &mut Keyboard,
   state: &mut S,
   turn: impl Fn(&mut S, Turn) -> Result<Action, Never>,
+  #[cfg(feature = "consoleos")] tablet: &mut Option<xhci::Tablet>,
 ) -> Result<(), xhci::Error> {
-  let mut keys = KeyboardInput {
-    sequence: 0,
-    queue: InputQueue::EMPTY,
-    previous: BootReport::EMPTY,
+  use console_core_iteration::{Step, iterate};
+
+  let mut input = Devices {
+    keyboard,
+    #[cfg(feature = "consoleos")]
+    tablet,
+    connection: Connection::default(),
+    keys: KeyboardInput {
+      sequence: 0,
+      queue: InputQueue::EMPTY,
+      previous: BootReport::EMPTY,
+    },
   };
+  iterate((&mut input, state), |(devices, session)| {
+    Ok(match devices.poll(session, &turn) {
+      Ok(Action::Continue) => Step::Again((devices, session)),
+      Ok(Action::Exit) => Step::Halt(Ok(())),
+      Err(error) => Step::Halt(Err(error)),
+    })
+  })
+  .map_err(|_endless| xhci::Error::InputQueue)
+  .flatten()
+}
 
-  loop {
-    let report = poll_report(keyboard)?;
-    let action = keys.process(report, state, &turn)?;
+struct Devices<'a> {
+  keyboard: &'a mut Keyboard,
+  #[cfg(feature = "consoleos")]
+  tablet: &'a mut Option<xhci::Tablet>,
+  connection: Connection,
+  keys: KeyboardInput,
+}
 
-    match action {
-      Action::Exit => return Ok(()),
-      Action::Continue => {}
+impl Devices<'_> {
+  fn poll<S>(
+    &mut self,
+    state: &mut S,
+    turn: &impl Fn(&mut S, Turn) -> Result<Action, Never>,
+  ) -> Result<Action, xhci::Error> {
+    #[cfg(feature = "consoleos")]
+    {
+      let pointer = touch(self.tablet, state, turn)?;
+
+      match pointer {
+        Action::Exit => return Ok(Action::Exit),
+        Action::Continue => {}
+      }
     }
+
+    let event = self.connection.poll().run(self.keyboard)?;
+    let Ok(report) = event.report();
+    self.keys.process(report, state, turn)
+  }
+}
+
+impl Event {
+  fn report(self) -> Result<Option<BootReport>, Never> {
+    match self {
+      Self::Retired => {
+        let Ok(()) = line(format_args!("USB keyboard retired"));
+        Ok(Some(BootReport::EMPTY))
+      }
+      Self::Restored => {
+        let Ok(()) = line(format_args!("USB keyboard reconnected"));
+        Ok(None)
+      }
+      Self::Report(report) => Ok(report),
+    }
+  }
+}
+
+impl Source for Keyboard {
+  type Failure = xhci::Error;
+
+  fn sample(&mut self) -> Result<Sample, Self::Failure> {
+    match poll_report(self) {
+      Ok(report) => Ok(Sample::Report(report)),
+      Err(xhci::Error::Disconnected) => Ok(Sample::Disconnected),
+      Err(error) => Err(error),
+    }
+  }
+
+  fn retire_ring(&mut self) -> Result<(), Self::Failure> {
+    Keyboard::retire().run(self)
+  }
+
+  fn reconnect_port(&mut self) -> Result<Option<()>, Self::Failure> {
+    Keyboard::reconnect().run(self)
   }
 }
 
@@ -199,9 +305,10 @@ fn admit_key(
   edges: impl Iterator<Item = (u8, KeyEdge)>,
 ) -> Result<(), xhci::Error> {
   for (usage, edge) in edges {
-    *sequence = sequence.within_limits_add(1);
+    let next_sequence = sequence.checked_add(1).ok_or(xhci::Error::InputQueue)?;
+    *sequence = next_sequence;
     let event = InputEvent {
-      id: EventId(*sequence),
+      id: Sequence(*sequence),
       input: Input::Key {
         code: u16::from(usage),
         edge,
@@ -228,14 +335,8 @@ fn poll_report(keyboard: &mut Keyboard) -> Result<Option<BootReport>, xhci::Erro
   Ok(decoded)
 }
 
-pub(super) enum Turn {
-  Key {
-    code: u16,
-    edge: KeyEdge,
-    report: BootReport,
-  },
-  Idle,
-}
+mod turn;
+pub(super) use turn::Turn;
 
 pub(super) enum Action {
   Continue,

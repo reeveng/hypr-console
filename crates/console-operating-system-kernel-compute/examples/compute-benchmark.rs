@@ -1,9 +1,9 @@
 //! Whole-calculation CPU and Vulkan timings. Run with `just compute-benchmark`.
 
 use console_core_arithmetic::WithinLimitsMultiply;
-use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::ffi::OsString;
 use std::fs::{File, Metadata};
 use std::io::{self, Write};
@@ -12,12 +12,12 @@ use std::path::Path;
 
 use console_core_never::Never;
 use console_kernel::compute::{Block, MAX_BLOCKS};
-use console_operating_system_files::metadata;
-use console_operating_system_kernel_compute::{CHECKSUM_KERNEL, Checksums, Output};
 use console_operating_system::compute_map;
 use console_operating_system::program_runtime::compute::{
   self, Backend, Map, MapProgram, Router, RoutingPolicy, Target, Vulkan, WRAPPING_SUM, Workload,
 };
+use console_operating_system_files_local::metadata;
+use console_operating_system_kernel_compute::{CHECKSUM_KERNEL, Checksums, Output};
 
 const REPETITIONS: u32 = 8;
 
@@ -236,16 +236,20 @@ const USAGE: &str = "usage: compute-benchmark --cpu | WORKER CHECKSUM.spv MANDEL
 fn parse_profile(arguments: &[OsString]) -> io::Result<Profile> {
   match arguments {
     [] => Ok(Profile::Standard),
-    [name] => match name.to_str() {
-      Some("standard") => Ok(Profile::Standard),
-      Some("large") => Ok(Profile::Large),
-      Some("arena") => Ok(Profile::Arena),
-      Some("interleave") => Ok(Profile::Interleave),
-      Some(_) | None => Err(io::Error::other(
-        "expected the standard, large, arena, or interleave benchmark profile",
-      )),
-    },
+    [name] => parse_standard(name),
     [_, _, ..] => Err(io::Error::other(
+      "expected the standard, large, arena, or interleave benchmark profile",
+    )),
+  }
+}
+
+fn parse_standard(name: &OsString) -> io::Result<Profile> {
+  match name.to_str() {
+    Some("standard") => Ok(Profile::Standard),
+    Some("large") => Ok(Profile::Large),
+    Some("arena") => Ok(Profile::Arena),
+    Some("interleave") => Ok(Profile::Interleave),
+    Some(_) | None => Err(io::Error::other(
       "expected the standard, large, arena, or interleave benchmark profile",
     )),
   }
@@ -258,30 +262,41 @@ fn main() -> io::Result<()> {
   match (mode, arguments.as_slice()) {
     (Some("--cpu"), [_]) => run_cpu(),
     (Some("--cpu"), _) => Err(io::Error::other(USAGE)),
-    (Some("--emit-shader"), [_, name]) => {
-      let kernel = match name.to_str() {
-        Some("checksum-bench") => &CHECKSUM_KERNEL,
-        Some("wrapping-sum") => &WRAPPING_SUM,
-        Some("mandelbrot") => &MANDELBROT,
-        Some(_) | None => return Err(io::Error::other("unknown benchmark kernel")),
-      };
-      let glsl = kernel.glsl()?;
-      io::stdout().lock().write_all(glsl.as_bytes())
-    }
+    (Some("--emit-shader"), [_, name]) => main_kernel(name),
     (Some("--emit-shader"), _) => Err(io::Error::other(USAGE)),
     (_, [worker, checksum, image, profile_arguments @ ..]) => {
-      let profile = parse_profile(profile_arguments)?;
-      run(
-        Programs {
-          worker: Path::new(worker),
-          checksum: Path::new(checksum),
-          image: Path::new(image),
-        },
-        profile,
-      )
+      main_with_profile_arguments(worker, checksum, image, profile_arguments)
     }
     (_, []) | (_, [_]) | (_, [_, _]) => Err(io::Error::other(USAGE)),
   }
+}
+
+fn main_with_profile_arguments(
+  worker: &OsString,
+  checksum: &OsString,
+  image: &OsString,
+  profile_arguments: &[OsString],
+) -> io::Result<()> {
+  let profile = parse_profile(profile_arguments)?;
+  run(
+    Programs {
+      worker: Path::new(worker),
+      checksum: Path::new(checksum),
+      image: Path::new(image),
+    },
+    profile,
+  )
+}
+
+fn main_kernel(name: &OsString) -> io::Result<()> {
+  let kernel = match name.to_str() {
+    Some("checksum-bench") => &CHECKSUM_KERNEL,
+    Some("wrapping-sum") => &WRAPPING_SUM,
+    Some("mandelbrot") => &MANDELBROT,
+    Some(_) | None => return Err(io::Error::other("unknown benchmark kernel")),
+  };
+  let glsl = kernel.glsl()?;
+  io::stdout().lock().write_all(glsl.as_bytes())
 }
 
 fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
@@ -301,6 +316,12 @@ fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
     "Workload", "Size", "Serial (ms)", "CPU auto (ms)", "GPU (ms)", "Route"
   );
 
+  run_programs(&programs, &mut router)?;
+
+  run_router(&programs, larger, &mut router)
+}
+
+fn run_programs(programs: &Programs<'_>, router: &mut Router<'_>) -> io::Result<()> {
   for count in [64, 4_096, MAX_BLOCKS] {
     let blocks: Vec<Block> = (0..count)
       .map(|index| {
@@ -311,11 +332,19 @@ fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
     let effect = Checksums::new(&blocks, Output::Sum)
       .map_err(|fault| io::Error::other(format!("{fault:?}")))?;
     let Ok(workload) = effect.workload();
-    measure(&mut router, workload, |target| {
+    measure(router, workload, |target| {
       effect.calculate(target, Some(programs.checksum))
     })?;
   }
 
+  Ok(())
+}
+
+fn run_router(
+  programs: &Programs<'_>,
+  larger: &[(u32, u32)],
+  router: &mut Router<'_>,
+) -> io::Result<()> {
   for (side, steps) in [(64, 512), (256, 512), (512, 512)]
     .into_iter()
     .chain(larger.iter().copied())
@@ -329,7 +358,7 @@ fn run(programs: Programs<'_>, profile: Profile) -> io::Result<()> {
     };
     let Ok(input) = fractal_input(side);
     let parameters = Fractal { side, steps };
-    measure(&mut router, work, |target| {
+    measure(router, work, |target| {
       fractal(target, parameters, &input, Some(programs.image))
     })?;
   }
@@ -421,6 +450,44 @@ fn run_interleave(programs: Programs<'_>) -> io::Result<()> {
     push: [0; 8],
   }];
   let seed = [0x1234_5678; 4];
+  run_initial(&device, shaders, passes, seed)?;
+
+  let export = || {
+    device.export(compute::Batch {
+      shaders: &shaders,
+      passes: &passes,
+      input: &seed,
+      arena_words: 8,
+      output: 2..6,
+    })
+  };
+  let exported = export()?;
+  let retained = File::from(exported);
+  let retained_metadata = metadata(&retained)?;
+  let Ok(started) = console_waiting::clock::SystemMonotonicClock::observe();
+
+  for _ in 0..REPETITIONS {
+    run_batch(&device, shaders, passes)?;
+
+    let new_export = export()?;
+    let next = File::from(new_export);
+    check_export(&retained_metadata, &next)?;
+  }
+
+  let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(started);
+  println!(
+    "Mean per readback/export pair over {REPETITIONS} checked pairs (ms) {:.3}",
+    elapsed.as_secs_f64() * 1_000.0 / f64::from(REPETITIONS),
+  );
+  Ok(())
+}
+
+fn run_initial(
+  device: &Vulkan,
+  shaders: [&Path; 1],
+  passes: [console_operating_system::program_runtime::compute::Pass; 1],
+  seed: [u32; 4],
+) -> io::Result<()> {
   let initial = device.dispatch(compute::Batch {
     shaders: &shaders,
     passes: &passes,
@@ -452,49 +519,32 @@ fn run_interleave(programs: Programs<'_>) -> io::Result<()> {
     }
   }
 
-  let export = || {
-    device.export(compute::Batch {
-      shaders: &shaders,
-      passes: &passes,
-      input: &seed,
-      arena_words: 8,
-      output: 2..6,
-    })
+  Ok(())
+}
+
+fn run_batch(
+  device: &Vulkan,
+  shaders: [&Path; 1],
+  passes: [console_operating_system::program_runtime::compute::Pass; 1],
+) -> io::Result<()> {
+  let batch = compute::Batch {
+    shaders: &shaders,
+    passes: &passes,
+    input: &[],
+    arena_words: 4,
+    output: 0..4,
   };
-  let exported = export()?;
-  let retained = File::from(exported);
-  let retained_metadata = metadata(&retained)?;
-  let Ok(started) = console_waiting::clock::SystemMonotonicClock::observe();
+  let reply = device.dispatch(batch)?;
 
-  for _ in 0..REPETITIONS {
-    let batch = compute::Batch {
-      shaders: &shaders,
-      passes: &passes,
-      input: &[],
-      arena_words: 4,
-      output: 0..4,
-    };
-    let reply = device.dispatch(batch)?;
-
-    match reply.as_slice() {
-      [0, 0, 0, 0] => {}
-      _ => {
-        return Err(io::Error::other(
-          "interleaved readback exposed uncleared arena contents",
-        ));
-      }
+  match reply.as_slice() {
+    [0, 0, 0, 0] => {}
+    _ => {
+      return Err(io::Error::other(
+        "interleaved readback exposed uncleared arena contents",
+      ));
     }
-
-    let new_export = export()?;
-    let next = File::from(new_export);
-    check_export(&retained_metadata, &next)?;
   }
 
-  let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(started);
-  println!(
-    "Mean per readback/export pair over {REPETITIONS} checked pairs (ms) {:.3}",
-    elapsed.as_secs_f64() * 1_000.0 / f64::from(REPETITIONS),
-  );
   Ok(())
 }
 

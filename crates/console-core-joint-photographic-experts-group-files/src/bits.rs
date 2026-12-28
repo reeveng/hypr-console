@@ -169,7 +169,11 @@ impl<'a> Bits<'a> {
         let bits = room.wrapping_shl(3);
         let extra = word.wrapping_shr(64u32.within_limits_subtract(bits));
 
-        self.held |= extra.wrapping_shl(64u32.within_limits_subtract(self.count).within_limits_subtract(bits));
+        self.held |= extra.wrapping_shl(
+          64u32
+            .within_limits_subtract(self.count)
+            .within_limits_subtract(bits),
+        );
         self.count = self.count.within_limits_add(bits);
         self.at = self.at.within_limits_add(room);
       }
@@ -188,7 +192,11 @@ impl<'a> Bits<'a> {
       Ordering::Equal | Ordering::Greater => {}
     }
 
-    fitted::<u64, u32>(self.held.wrapping_shr(64u32.within_limits_subtract(LOOKED_AHEAD)))
+    fitted::<u64, u32>(
+      self
+        .held
+        .wrapping_shr(64u32.within_limits_subtract(LOOKED_AHEAD)),
+    )
   }
 
   #[inline(always)]
@@ -213,7 +221,8 @@ impl<'a> Bits<'a> {
       Ordering::Equal | Ordering::Greater => {}
     }
 
-    let Ok(value) = fitted::<u64, u32>(self.held.wrapping_shr(64u32.within_limits_subtract(count)));
+    let Ok(value) =
+      fitted::<u64, u32>(self.held.wrapping_shr(64u32.within_limits_subtract(count)));
     let Ok(()) = self.skip(count);
 
     Ok(value)

@@ -14,29 +14,34 @@ use console_core_byte_sources::SourceError;
 
 use console_core_base_media_boxes::BoxError;
 
-#[derive(Debug)]
-pub enum Error {
-  Io(SourceError),
-  Truncated(&'static str),
-  Framing(BoxError),
-  Invalid(Invalid),
-  Unsupported(Unsupported),
-  TooLarge(&'static str),
-  NoMoov,
-  NoSuchSample(u32),
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    Io(fault: SourceError) => "I/O error: {fault}",
+    Truncated(part: &'static str) => "truncated data while reading {part}",
+    Framing(fault: BoxError) => "invalid data: {fault}",
+    Invalid(said: Invalid) => "invalid data: {said}",
+    Unsupported(what: Unsupported) => "unsupported: {what}",
+    TooLarge(what: &'static str) => "size limit exceeded: {what}",
+    NoMoov => "no moov box found",
+    NoSuchSample(sample: u32) => "sample index {sample} out of range",
+  }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Invalid {
-  TrackWithoutMedia,
-  ChunksOutOfOrder,
-  CompactSizeField(u32),
-  FragmentWithoutHeader,
-  Av1MarkerMissing,
-  ApvRecordVersion(u8),
-  ApvBoxVersion(u8),
-  EsdsTag(u8),
-  EsdsWithoutDecoderConfig,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Invalid {
+    TrackWithoutMedia => "trak without mdia",
+    ChunksOutOfOrder => "stsc first_chunk values are not increasing from 1",
+    CompactSizeField(field: u32) => "stz2 field size {field}",
+    FragmentWithoutHeader => "traf without tfhd",
+    Av1MarkerMissing => "av1C marker bit not set",
+    ApvRecordVersion(version: u8) =>
+      "unsupported APVDecoderConfigurationRecord version {version}",
+    ApvBoxVersion(version: u8) => "unsupported apvC FullBox version {version}",
+    EsdsTag(tag: u8) => "esds: expected ES_Descriptor, got tag {tag}",
+    EsdsWithoutDecoderConfig => "esds without DecoderConfigDescriptor",
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,46 +49,10 @@ pub enum Unsupported {
   CompressedMovieHeader,
 }
 
-impl fmt::Display for Invalid {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Invalid::TrackWithoutMedia => write!(to, "trak without mdia"),
-      Invalid::ChunksOutOfOrder => {
-        write!(to, "stsc first_chunk values are not increasing from 1")
-      }
-      Invalid::CompactSizeField(field) => write!(to, "stz2 field size {field}"),
-      Invalid::FragmentWithoutHeader => write!(to, "traf without tfhd"),
-      Invalid::Av1MarkerMissing => write!(to, "av1C marker bit not set"),
-      Invalid::ApvRecordVersion(version) => write!(
-        to,
-        "unsupported APVDecoderConfigurationRecord version {version}"
-      ),
-      Invalid::ApvBoxVersion(version) => write!(to, "unsupported apvC FullBox version {version}"),
-      Invalid::EsdsTag(tag) => write!(to, "esds: expected ES_Descriptor, got tag {tag}"),
-      Invalid::EsdsWithoutDecoderConfig => write!(to, "esds without DecoderConfigDescriptor"),
-    }
-  }
-}
-
 impl fmt::Display for Unsupported {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Unsupported::CompressedMovieHeader => write!(to, "compressed movie header (cmov)"),
-    }
-  }
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Error::Io(fault) => write!(to, "I/O error: {fault}"),
-      Error::Truncated(part) => write!(to, "truncated data while reading {part}"),
-      Error::Framing(fault) => write!(to, "invalid data: {fault}"),
-      Error::Invalid(said) => write!(to, "invalid data: {said}"),
-      Error::Unsupported(what) => write!(to, "unsupported: {what}"),
-      Error::TooLarge(what) => write!(to, "size limit exceeded: {what}"),
-      Error::NoMoov => write!(to, "no moov box found"),
-      Error::NoSuchSample(sample) => write!(to, "sample index {sample} out of range"),
     }
   }
 }

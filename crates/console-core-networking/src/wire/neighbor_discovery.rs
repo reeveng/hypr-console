@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::network_byte_order::NetworkEndian;
+use console_core_arithmetic::WithinLimitsAdd;
 
 use super::{Error, Result};
 use crate::time::Duration;
@@ -470,64 +470,25 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
 
   pub fn buffer_len(&self) -> core::result::Result<u32, console_core_never::Never> {
     Ok(match self {
-      &NeighborDiscoveryRepresentation::RouterSolicit { lladdr } => match lladdr {
-        Some(addr) => u32::wrapping_add(field::UNUSED.end, {
-          let Ok(buffer_len) =
-            NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(addr).buffer_len();
-
-          buffer_len
-        }),
-        None => field::UNUSED.end,
-      },
+      &NeighborDiscoveryRepresentation::RouterSolicit { lladdr } => {
+        let Ok(selected_lladdr) = Self::buffer_len_lladdr(lladdr);
+        selected_lladdr
+      }
       &NeighborDiscoveryRepresentation::RouterAdvert {
         lladdr,
         mtu,
         prefix_info,
         ..
       } => {
-        let mut offset = 0;
+        let Ok(mut offset) = Self::buffer_len_for_router_advert(lladdr, mtu);
 
-        match lladdr {
-          Some(lladdr_2) => {
-            let Ok(length) =
-              NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_2).buffer_len();
-            offset = u32::within_limits_add(offset, length);
-          }
-          None => {}
-        }
-
-        match mtu {
-          Some(mtu_2) => {
-            let Ok(length) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).buffer_len();
-            offset = u32::within_limits_add(offset, length);
-          }
-          None => {}
-        }
-
-        match prefix_info {
-          Some(prefix_info_2) => {
-            let Ok(length) =
-              NeighborDiscoveryOptionRepresentation::PrefixInformation(prefix_info_2)
-                .buffer_len();
-            offset = u32::wrapping_add(offset, length);
-          }
-          None => {}
-        }
+        let Ok(()) = Self::buffer_len_on_router_advert(prefix_info, &mut offset);
 
         u32::wrapping_add(field::RETRANS_TM.end, offset)
       }
       &NeighborDiscoveryRepresentation::NeighborSolicit { lladdr, .. }
       | &NeighborDiscoveryRepresentation::NeighborAdvert { lladdr, .. } => {
-        let mut offset = field::TARGET_ADDR.end;
-
-        match lladdr {
-          Some(lladdr_3) => {
-            let Ok(length) =
-              NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_3).buffer_len();
-            offset = u32::within_limits_add(offset, length);
-          }
-          None => {}
-        }
+        let Ok(offset) = Self::buffer_len_offset(lladdr);
 
         offset
       }
@@ -536,31 +497,113 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         redirected_hdr,
         ..
       } => {
-        let mut offset = field::DEST_ADDR.end;
-
-        match lladdr {
-          Some(lladdr_4) => {
-            let Ok(length) =
-              NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_4).buffer_len();
-            offset = u32::within_limits_add(offset, length);
-          }
-          None => {}
-        }
-
-        match redirected_hdr {
-          Some(NeighborDiscoveryRedirectedHeader { header, data }) => {
-            let Ok(length) = NeighborDiscoveryOptionRepresentation::RedirectedHeader(
-              NeighborDiscoveryRedirectedHeader { header, data },
-            )
-            .buffer_len();
-            offset = u32::wrapping_add(offset, length);
-          }
-          None => {}
-        }
+        let Ok(offset) = Self::buffer_len_for_redirect(lladdr, redirected_hdr);
 
         offset
       }
     })
+  }
+
+  fn buffer_len_lladdr(
+    lladdr: Option<RawHardwareAddress>,
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    Ok(match lladdr {
+      Some(addr) => u32::wrapping_add(field::UNUSED.end, {
+        let Ok(buffer_len) =
+          NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(addr).buffer_len();
+
+        buffer_len
+      }),
+      None => field::UNUSED.end,
+    })
+  }
+
+  fn buffer_len_for_router_advert(
+    lladdr: Option<RawHardwareAddress>,
+    mtu: Option<u32>,
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    let mut offset = 0;
+
+    match lladdr {
+      Some(lladdr_2) => {
+        let Ok(length) =
+          NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_2).buffer_len();
+        offset = u32::within_limits_add(offset, length);
+      }
+      None => {}
+    }
+
+    match mtu {
+      Some(mtu_2) => {
+        let Ok(length) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).buffer_len();
+        offset = u32::within_limits_add(offset, length);
+      }
+      None => {}
+    }
+
+    Ok(offset)
+  }
+
+  fn buffer_len_on_router_advert(
+    prefix_info: Option<NeighborDiscoveryPrefixInformation>,
+    offset: &mut u32,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    match prefix_info {
+      Some(prefix_info_2) => {
+        let Ok(length) =
+          NeighborDiscoveryOptionRepresentation::PrefixInformation(prefix_info_2).buffer_len();
+        *offset = u32::wrapping_add(*offset, length);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn buffer_len_offset(
+    lladdr: Option<RawHardwareAddress>,
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    let mut offset = field::TARGET_ADDR.end;
+
+    match lladdr {
+      Some(lladdr_3) => {
+        let Ok(length) =
+          NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_3).buffer_len();
+        offset = u32::within_limits_add(offset, length);
+      }
+      None => {}
+    }
+
+    Ok(offset)
+  }
+
+  fn buffer_len_for_redirect(
+    lladdr: Option<RawHardwareAddress>,
+    redirected_hdr: Option<NeighborDiscoveryRedirectedHeader<'_>>,
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    let mut offset = field::DEST_ADDR.end;
+
+    match lladdr {
+      Some(lladdr_4) => {
+        let Ok(length) =
+          NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_4).buffer_len();
+        offset = u32::within_limits_add(offset, length);
+      }
+      None => {}
+    }
+
+    match redirected_hdr {
+      Some(NeighborDiscoveryRedirectedHeader { header, data }) => {
+        let Ok(length) = NeighborDiscoveryOptionRepresentation::RedirectedHeader(
+          NeighborDiscoveryRedirectedHeader { header, data },
+        )
+        .buffer_len();
+        offset = u32::wrapping_add(offset, length);
+      }
+      None => {}
+    }
+
+    Ok(offset)
   }
 
   pub fn emit<T>(
@@ -577,15 +620,10 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         let Ok(()) = packet.set_msg_code(0);
         let Ok(()) = packet.clear_reserved();
 
-        match lladdr {
-          Some(lladdr_2) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
-            let Ok(()) = NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_2)
-              .emit(&mut opt_pkt);
-          }
-          None => {}
-        }
+        let Ok(()) = Self::emit_link_layer_address(
+          packet,
+          lladdr.map(NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr),
+        );
       }
 
       NeighborDiscoveryRepresentation::RouterAdvert {
@@ -606,49 +644,9 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         let Ok(()) = packet.set_router_lifetime(router_lifetime);
         let Ok(()) = packet.set_reachable_time(reachable_time);
         let Ok(()) = packet.set_retrans_time(retrans_time);
-        let mut offset = 0;
+        let Ok(offset) = Self::emit_router_advert(packet, lladdr, mtu);
 
-        match lladdr {
-          Some(lladdr_3) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
-            let opt = NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_3);
-            let Ok(()) = opt.emit(&mut opt_pkt);
-
-            let Ok(buffer_len) = opt.buffer_len();
-
-            offset = u32::wrapping_add(offset, buffer_len);
-          }
-          None => {}
-        }
-
-        match mtu {
-          Some(mtu_2) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(part) = crate::slice_storage::region_mut(payload_mut, offset..);
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(part);
-            let Ok(()) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).emit(&mut opt_pkt);
-
-            let Ok(buffer_len) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).buffer_len();
-
-            offset = u32::wrapping_add(offset, buffer_len);
-          }
-          None => {}
-        }
-
-        match prefix_info {
-          Some(prefix_info_2) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(part) = crate::slice_storage::region_mut(payload_mut, offset..);
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(part);
-            let Ok(emit) =
-              NeighborDiscoveryOptionRepresentation::PrefixInformation(prefix_info_2)
-                .emit(&mut opt_pkt);
-
-            emit
-          }
-          None => {}
-        }
+        let Ok(()) = Self::emit_on_router_advert(packet, prefix_info, offset);
       }
 
       NeighborDiscoveryRepresentation::NeighborSolicit {
@@ -661,15 +659,10 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         let Ok(()) = packet.clear_reserved();
         let Ok(()) = packet.set_target_addr(target_addr);
 
-        match lladdr {
-          Some(lladdr_4) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
-            let Ok(()) = NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_4)
-              .emit(&mut opt_pkt);
-          }
-          None => {}
-        }
+        let Ok(()) = Self::emit_link_layer_address(
+          packet,
+          lladdr.map(NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr),
+        );
       }
 
       NeighborDiscoveryRepresentation::NeighborAdvert {
@@ -684,15 +677,10 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         let Ok(()) = packet.set_neighbor_flags(flags);
         let Ok(()) = packet.set_target_addr(target_addr);
 
-        match lladdr {
-          Some(lladdr_5) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
-            let Ok(()) = NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_5)
-              .emit(&mut opt_pkt);
-          }
-          None => {}
-        }
+        let Ok(()) = Self::emit_link_layer_address(
+          packet,
+          lladdr.map(NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr),
+        );
       }
 
       NeighborDiscoveryRepresentation::Redirect {
@@ -706,29 +694,125 @@ impl<'a> NeighborDiscoveryRepresentation<'a> {
         let Ok(()) = packet.clear_reserved();
         let Ok(()) = packet.set_target_addr(target_addr);
         let Ok(()) = packet.set_dest_addr(dest_addr);
-        let offset = match lladdr {
-          Some(lladdr_6) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
-            let Ok(()) = NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_6)
-              .emit(&mut opt_pkt);
-            NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_6).buffer_len()?
-          }
-          None => 0,
-        };
-
-        match redirected_hdr {
-          Some(redirected_hdr_2) => {
-            let Ok(payload_mut) = packet.payload_mut();
-            let Ok(part) = crate::slice_storage::region_mut(payload_mut, offset..);
-            let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(part);
-            let Ok(()) =
-              NeighborDiscoveryOptionRepresentation::RedirectedHeader(redirected_hdr_2)
-                .emit(&mut opt_pkt);
-          }
-          None => {}
-        }
+        let Ok(()) = Self::emit_redirect(packet, lladdr, redirected_hdr);
       }
+    }
+
+    Ok(())
+  }
+
+  fn emit_on_router_advert<T>(
+    packet: &mut InternetControlMessageProtocolVersion6Packet<&mut T>,
+    prefix_info: Option<NeighborDiscoveryPrefixInformation>,
+    offset: u32,
+  ) -> core::result::Result<(), console_core_never::Never>
+  where
+    T: AsRef<[u8]> + AsMut<[u8]> + ?Sized,
+  {
+    match prefix_info {
+      Some(prefix_info_2) => {
+        let Ok(payload_mut) = packet.payload_mut();
+        let Ok(part) = crate::slice_storage::region_mut(payload_mut, offset..);
+        let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(part);
+        let Ok(emit) = NeighborDiscoveryOptionRepresentation::PrefixInformation(prefix_info_2)
+          .emit(&mut opt_pkt);
+
+        emit
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn emit_link_layer_address<T>(
+    packet: &mut InternetControlMessageProtocolVersion6Packet<&mut T>,
+    address: Option<NeighborDiscoveryOptionRepresentation<'_>>,
+  ) -> core::result::Result<(), console_core_never::Never>
+  where
+    T: AsRef<[u8]> + AsMut<[u8]> + ?Sized,
+  {
+    match address {
+      Some(option) => {
+        let Ok(payload) = packet.payload_mut();
+        let Ok(mut option_packet) = NeighborDiscoveryOption::new_unchecked(payload);
+        let Ok(()) = option.emit(&mut option_packet);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn emit_router_advert<T>(
+    packet: &mut InternetControlMessageProtocolVersion6Packet<&mut T>,
+    lladdr: Option<RawHardwareAddress>,
+    mtu: Option<u32>,
+  ) -> core::result::Result<u32, console_core_never::Never>
+  where
+    T: AsRef<[u8]> + AsMut<[u8]> + ?Sized,
+  {
+    let mut offset = 0;
+
+    match lladdr {
+      Some(lladdr_3) => {
+        let Ok(payload_mut) = packet.payload_mut();
+        let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
+        let opt = NeighborDiscoveryOptionRepresentation::SourceLinkLayerAddr(lladdr_3);
+        let Ok(()) = opt.emit(&mut opt_pkt);
+
+        let Ok(buffer_len) = opt.buffer_len();
+
+        offset = u32::wrapping_add(offset, buffer_len);
+      }
+      None => {}
+    }
+
+    match mtu {
+      Some(mtu_2) => {
+        let Ok(payload_mut) = packet.payload_mut();
+        let Ok(part) = crate::slice_storage::region_mut(payload_mut, offset..);
+        let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(part);
+        let Ok(()) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).emit(&mut opt_pkt);
+
+        let Ok(buffer_len) = NeighborDiscoveryOptionRepresentation::Mtu(mtu_2).buffer_len();
+
+        offset = u32::wrapping_add(offset, buffer_len);
+      }
+      None => {}
+    }
+
+    Ok(offset)
+  }
+
+  fn emit_redirect<T>(
+    packet: &mut InternetControlMessageProtocolVersion6Packet<&mut T>,
+    lladdr: Option<RawHardwareAddress>,
+    redirected_hdr: Option<NeighborDiscoveryRedirectedHeader<'_>>,
+  ) -> core::result::Result<(), console_core_never::Never>
+  where
+    T: AsRef<[u8]> + AsMut<[u8]> + ?Sized,
+  {
+    let offset = match lladdr {
+      Some(lladdr_6) => {
+        let Ok(payload_mut) = packet.payload_mut();
+        let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(payload_mut);
+        let Ok(()) =
+          NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_6).emit(&mut opt_pkt);
+        NeighborDiscoveryOptionRepresentation::TargetLinkLayerAddr(lladdr_6).buffer_len()?
+      }
+      None => 0,
+    };
+
+    match redirected_hdr {
+      Some(redirected_hdr_2) => {
+        let Ok(payload_mut) = packet.payload_mut();
+        let Ok(part) = crate::slice_storage::region_mut(payload_mut, offset..);
+        let Ok(mut opt_pkt) = NeighborDiscoveryOption::new_unchecked(part);
+        let Ok(()) = NeighborDiscoveryOptionRepresentation::RedirectedHeader(redirected_hdr_2)
+          .emit(&mut opt_pkt);
+      }
+      None => {}
     }
 
     Ok(())

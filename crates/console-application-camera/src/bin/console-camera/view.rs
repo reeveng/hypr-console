@@ -67,7 +67,9 @@ impl Layout {
     colors: &Wearing,
   ) -> Result<Self, Infallible> {
     let wide = points.width.within_limits_subtract(MARGIN.wrapping_mul(2));
-    let bottom = points.height.within_limits_subtract(MARGIN.wrapping_add(ROW));
+    let bottom = points
+      .height
+      .within_limits_subtract(MARGIN.wrapping_add(ROW));
     let top = strip::CONTENT_TOP.unsigned_abs();
     let status_top = bottom.within_limits_subtract(26);
     let Ok(preview) = bounds(
@@ -88,7 +90,11 @@ impl Layout {
         height: 24,
       },
     );
-    let main_width = 176.min(wide.within_limits_subtract(GAP.wrapping_mul(2)).wrapping_div(2));
+    let main_width = 176.min(
+      wide
+        .within_limits_subtract(GAP.wrapping_mul(2))
+        .wrapping_div(2),
+    );
     let main_left = MARGIN.wrapping_add(wide.within_limits_subtract(main_width).wrapping_div(2));
     let Ok(x) = coordinate(main_left);
     let Ok(y) = coordinate(bottom);
@@ -281,7 +287,7 @@ fn preview_picture(
 ) -> Result<Option<Picture<&Pixels>>, Infallible> {
   let picture = pixels.and_then(|frame| {
     let available = area.size;
-    (available.width > 0 && available.height > 0).then(|| {
+    matches!((available.width, available.height), (1.., 1..)).then(|| {
       let Ok(size) = console_pictures::fit_within(
         Size {
           width: frame.width,
@@ -298,8 +304,20 @@ fn preview_picture(
 }
 
 fn centered(area: Panel, size: Size<u32>) -> Result<Point<i32>, Infallible> {
-  let Ok(x) = coordinate(area.size.width.within_limits_subtract(size.width).wrapping_div(2));
-  let Ok(y) = coordinate(area.size.height.within_limits_subtract(size.height).wrapping_div(2));
+  let Ok(x) = coordinate(
+    area
+      .size
+      .width
+      .within_limits_subtract(size.width)
+      .wrapping_div(2),
+  );
+  let Ok(y) = coordinate(
+    area
+      .size
+      .height
+      .within_limits_subtract(size.height)
+      .wrapping_div(2),
+  );
   Ok(Point {
     x: area.at.x.within_limits_add(x),
     y: area.at.y.within_limits_add(y),

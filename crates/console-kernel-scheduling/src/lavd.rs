@@ -1,8 +1,6 @@
-use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply,
-};
-use console_core_time::DurationArithmetic;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 
 use console_core_never::Never;

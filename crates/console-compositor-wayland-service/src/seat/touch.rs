@@ -1,13 +1,13 @@
 //! Deliver touch sequences to the Wayland resources that saw each down.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{EventStamp, Seat};
 use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext};
 use console_compositor_core::input::TouchId;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_operating_system::wayland::server::Resource;
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
@@ -35,7 +35,7 @@ impl<Surface: Eq> Cancel<'_, Surface> {
     Ok(match self {
       Self::All => Equality::Equal,
       Self::Device(device) => Equality::from(id.device == *device),
-      Self::Surface(destroyed) => Equality::from(surface == *destroyed || root == *destroyed),
+      Self::Surface(destroyed) => Equality::from([&surface, &root].contains(&&(*destroyed))),
     })
   }
 }
@@ -65,7 +65,8 @@ impl Touches {
     let resources: Vec<_> = self
       .resources
       .iter()
-      .reject(|wire| !wire.is_alive() || !wire.id().same_client_as(&target))
+      .reject(|wire| !wire.is_alive())
+      .reject(|wire| !wire.id().same_client_as(&target))
       .cloned()
       .collect();
 

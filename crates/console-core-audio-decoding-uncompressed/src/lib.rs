@@ -57,6 +57,14 @@ fn tuned(wire: Encoding, params: &CodecParameters) -> Result<PcmDecoder> {
     None => return unsupported_error("pcm: maximum frames per packet is required"),
   };
 
+  tuned_with_frames(wire, params, frames)
+}
+
+fn tuned_with_frames(
+  wire: Encoding,
+  params: &CodecParameters,
+  frames: u64,
+) -> Result<PcmDecoder> {
   let rate = match params.sample_rate {
     Some(rate) => rate,
     None => return unsupported_error("pcm: sample rate is required"),

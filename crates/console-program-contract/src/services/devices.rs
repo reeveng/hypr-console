@@ -1,11 +1,11 @@
 //! A driver binding covers one hardware generation. Device memory stays
 //! charged until quiescence and translation invalidation have both completed.
 
-use console_core_state_machine::identity::{Grant, Operation, Program};
-use console_core_time::Duration;
-use console_core_effect::portable::{Effect, ScopeError, using};
 use super::kernel::{Fault, Region};
 use super::{Delivery, Subscription};
+use console_core_effect::portable::{Effect, ScopeError, using};
+use console_core_state_machine::identity::{Grant, Operation, Program};
+use console_core_time::Duration;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Kind {
@@ -43,13 +43,23 @@ pub enum Interrupt {
 }
 
 pub trait Drivers {
-  fn enumerate(&mut self, inventory: Grant, after: Option<Hardware>) -> Result<Option<Hardware>, Fault>;
+  fn enumerate(
+    &mut self,
+    inventory: Grant,
+    after: Option<Hardware>,
+  ) -> Result<Option<Hardware>, Fault>;
 
   fn bind(&mut self, device: Hardware, driver: Program) -> Result<Grant, Fault>;
 
-  fn map_device(&mut self, binding: Grant, range: Region, access: Direction) -> Result<Grant, Fault>;
+  fn map_device(
+    &mut self,
+    binding: Grant,
+    range: Region,
+    access: Direction,
+  ) -> Result<Grant, Fault>;
 
-  fn submit(&mut self, binding: Grant, mapping: Grant, operation: Operation) -> Result<(), Fault>;
+  fn submit(&mut self, binding: Grant, mapping: Grant, operation: Operation)
+  -> Result<(), Fault>;
 
   fn interrupt(&mut self, binding: Grant) -> Result<Interrupt, Fault>;
 
@@ -154,7 +164,9 @@ where
 }
 
 #[must_use = "receive the next timestamped sample"]
-pub fn sample<P: Capture>(stream: Subscription) -> impl Effect<Delivery<Sample<P::Value>>, Fault, P> {
+pub fn sample<P: Capture>(
+  stream: Subscription,
+) -> impl Effect<Delivery<Sample<P::Value>>, Fault, P> {
   move |provider: &mut P| provider.sample(stream)
 }
 

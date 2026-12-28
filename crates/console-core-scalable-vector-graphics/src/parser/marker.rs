@@ -43,9 +43,10 @@ pub(crate) fn is_valid(
   let Ok(mid) = node.find_attribute::<SvgNode>(AId::MarkerMid);
   let Ok(end) = node.find_attribute::<SvgNode>(AId::MarkerEnd);
 
-  Ok(crate::IsValidAnswer::from(
-    start.is_some() || mid.is_some() || end.is_some(),
-  ))
+  Ok(crate::IsValidAnswer::from(!matches!(
+    (&start, &mid, &end),
+    (None, None, None)
+  )))
 }
 
 #[cfg_attr(
@@ -147,7 +148,11 @@ fn follow_marker(
   cache: &mut converter::Cache,
   parent: &mut Group,
 ) -> core::result::Result<(), console_core_never::Never> {
-  match state.parent_markers.iter().find(|ancestor| **ancestor == call.marker_node) {
+  match state
+    .parent_markers
+    .iter()
+    .find(|ancestor| **ancestor == call.marker_node)
+  {
     Some(ancestor) => {
       let Ok(id) = ancestor.element_id();
       console_core_logging::warn!("Recursive SVG marker: {id}");
@@ -866,9 +871,10 @@ fn middle_vertex_tail(
 }
 
 fn choose_direction(vertex: Point, control: Point, fallback: Point) -> Result<Point, Never> {
-  let proximity = Equality::from(
-    vertex.x.approx_eq_ulps(&control.x, 4) && vertex.y.approx_eq_ulps(&control.y, 4),
-  );
+  let proximity = match Equality::from(vertex.x.approx_eq_ulps(&control.x, 4)) {
+    Equality::Equal => Equality::from(vertex.y.approx_eq_ulps(&control.y, 4)),
+    Equality::Unequal => Equality::Unequal,
+  };
 
   Ok(match proximity {
     Equality::Equal => fallback,
@@ -892,9 +898,10 @@ fn curve_join_angle(join: CurveJoin) -> Result<MarkerAngle, Never> {
     outgoing,
     next,
   } = join;
-  let proximity = Equality::from(
-    incoming.x.approx_eq_ulps(&point.x, 4) && incoming.y.approx_eq_ulps(&point.y, 4),
-  );
+  let proximity = match Equality::from(incoming.x.approx_eq_ulps(&point.x, 4)) {
+    Equality::Equal => Equality::from(incoming.y.approx_eq_ulps(&point.y, 4)),
+    Equality::Unequal => Equality::Unequal,
+  };
   let (start, end) = match proximity {
     Equality::Equal => (previous, outgoing),
     Equality::Unequal => {

@@ -69,7 +69,20 @@ impl From<bool> for Continues {
 pub fn continues(after: Option<char>) -> Result<Continues, Never> {
   Ok(match after {
     None => Continues::No,
-    Some(held) => Continues::from(held.is_alphanumeric() || held == '-' || held == '_'),
+    Some(held) => {
+      let Ok(selected_is_alphanumeric) = continues_is_alphanumeric(held);
+      selected_is_alphanumeric
+    }
+  })
+}
+
+fn continues_is_alphanumeric(held: char) -> Result<Continues, Never> {
+  Ok(match Continues::from(held.is_alphanumeric()) {
+    Continues::Yes => Continues::Yes,
+    Continues::No => match Continues::from(held == '-') {
+      Continues::Yes => Continues::Yes,
+      Continues::No => Continues::from(held == '_'),
+    },
   })
 }
 
@@ -80,33 +93,43 @@ pub struct Renaming<'a> {
 }
 
 pub fn swept(said: &str, renaming: Renaming<'_>) -> Result<String, Never> {
-  let Renaming { old, new } = renaming;
-  let written = console_core_iteration::iterate((String::new(), said), |(mut out, rest)| {
-    Ok(match rest.split_once(old) {
-      Some((before, after)) => {
-        let Ok(continues) = continues(after.chars().next());
-
-        out.push_str(before);
-
-        match continues {
-          Continues::Yes => out.push_str(old),
-          Continues::No => out.push_str(new),
-        }
-
-        Step::Again((out, after))
-      }
-      None => {
-        out.push_str(rest);
-
-        Step::Halt(out)
-      }
-    })
-  });
+  let Ok(written) = swept_renaming(said, renaming);
 
   Ok(match written {
     Ok(out) => out,
     Err(_endless) => said.to_string(),
   })
+}
+
+fn swept_renaming(
+  said: &str,
+  renaming: Renaming<'_>,
+) -> Result<core::result::Result<String, console_core_iteration::Endless>, Never> {
+  let Renaming { old, new } = renaming;
+  Ok(console_core_iteration::iterate(
+    (String::new(), said),
+    |(mut out, rest)| {
+      Ok(match rest.split_once(old) {
+        Some((before, after)) => {
+          let Ok(continues) = continues(after.chars().next());
+
+          out.push_str(before);
+
+          match continues {
+            Continues::Yes => out.push_str(old),
+            Continues::No => out.push_str(new),
+          }
+
+          Step::Again((out, after))
+        }
+        None => {
+          out.push_str(rest);
+
+          Step::Halt(out)
+        }
+      })
+    },
+  ))
 }
 
 pub fn spellings(renaming: Renaming<'_>) -> Result<Vec<(String, String)>, Never> {

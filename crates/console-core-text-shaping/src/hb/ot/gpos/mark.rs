@@ -91,12 +91,9 @@ impl Apply for MarkBasePosFormat1<'_> {
       }
     })
     .as_glyph();
-    let mark_index = match (match match self.mark_coverage() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let mark_index = match (match self.mark_coverage() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     })
     .get(mark_glyph)
     {
@@ -104,12 +101,9 @@ impl Apply for MarkBasePosFormat1<'_> {
       None => return Ok(None),
     };
 
-    let base_coverage = match match self.base_coverage() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let base_coverage = match self.base_coverage() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let Ok(idx_u32) = console_core_number_conversion::wrapped::<_, u32>(ctx.buffer.idx);
 
@@ -149,9 +143,19 @@ impl Apply for MarkBasePosFormat1<'_> {
           };
           let Ok(gid) = info.as_glyph();
 
-          match crate::explicit_answers::Requirements::from(
-            matches!(accepted, Acceptance::Rejected) && base_coverage.get(gid).is_none(),
-          ) {
+          let requirements = match crate::explicit_answers::Requirements::from(matches!(
+            accepted,
+            Acceptance::Rejected
+          )) {
+            crate::explicit_answers::Requirements::Met => {
+              crate::explicit_answers::Requirements::from(base_coverage.get(gid).is_none())
+            }
+            crate::explicit_answers::Requirements::Unmet => {
+              crate::explicit_answers::Requirements::Unmet
+            }
+          };
+
+          match requirements {
             crate::explicit_answers::Requirements::Met => _match = match_t::Skip,
             crate::explicit_answers::Requirements::Unmet => {}
           }
@@ -200,17 +204,27 @@ fn accept(buffer: &hb_buffer_t, idx: u64) -> Result<Acceptance, Never> {
   let Ok(multiplied) = current.multiplied();
   let Ok(component) = current.lig_comp();
 
-  match crate::explicit_answers::Alternatives::from(
-    !matches!(
-      multiplied,
-      crate::explicit_answers::Multiplication::Multiplied
-    ) || component == 0
-      || idx == 0,
-  ) {
+  match crate::explicit_answers::Alternatives::from(!matches!(
+    (multiplied, component, idx),
+    (
+      crate::explicit_answers::Multiplication::Multiplied,
+      1..,
+      1..
+    )
+  )) {
     crate::explicit_answers::Alternatives::Any => return Ok(Acceptance::Accepted),
     crate::explicit_answers::Alternatives::None => {}
   }
 
+  accept_component(buffer, idx, current, component)
+}
+
+fn accept_component(
+  buffer: &hb_buffer_t,
+  idx: u64,
+  current: &crate::hb::buffer::GlyphInfo,
+  component: u8,
+) -> Result<Acceptance, Never> {
   let previous = match buffer.info.font_record(idx.wrapping_sub(1)) {
     Ok(glyph) => glyph,
     Err(_out_of_bounds) => return Ok(Acceptance::Rejected),
@@ -220,15 +234,21 @@ fn accept(buffer: &hb_buffer_t, idx: u64) -> Result<Acceptance, Never> {
   let Ok(id) = current.lig_id();
   let Ok(prior_id) = previous.lig_id();
   let Ok(prior_component) = previous.lig_comp();
-  Ok(Acceptance::from(
-    matches!(mark, crate::explicit_answers::MarkClass::Mark)
-      || !matches!(
+  Ok(
+    match Acceptance::from(matches!(mark, crate::explicit_answers::MarkClass::Mark)) {
+      Acceptance::Accepted => Acceptance::Accepted,
+      Acceptance::Rejected => match Acceptance::from(!matches!(
         prior_multiplied,
         crate::explicit_answers::Multiplication::Multiplied
-      )
-      || id != prior_id
-      || component != prior_component.wrapping_add(1),
-  ))
+      )) {
+        Acceptance::Accepted => Acceptance::Accepted,
+        Acceptance::Rejected => match Acceptance::from(id != prior_id) {
+          Acceptance::Accepted => Acceptance::Accepted,
+          Acceptance::Rejected => Acceptance::from(component != prior_component.wrapping_add(1)),
+        },
+      },
+    },
+  )
 }
 
 impl Apply for MarkMarkPosFormat1<'_> {
@@ -245,12 +265,9 @@ impl Apply for MarkMarkPosFormat1<'_> {
       }
     })
     .as_glyph();
-    let mark1_index = match (match match self.mark1_coverage() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let mark1_index = match (match self.mark1_coverage() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     })
     .get(mark1_glyph)
     {
@@ -323,9 +340,11 @@ impl Apply for MarkMarkPosFormat1<'_> {
     })
     .lig_comp();
 
-    let matches = match Equality::from(id1 == id2) {
-      Equality::Equal => id1 == 0 || comp1 == comp2,
-      Equality::Unequal => (id1 > 0 && comp1 == 0) || (id2 > 0 && comp2 == 0),
+    let matches = match (id1 == id2, id1, comp1, id2, comp2) {
+      (true, 0, ..) => true,
+      (true, ..) => comp1 == comp2,
+      (false, 1.., 0, _, _) | (false, _, _, 1.., 0) => true,
+      (false, ..) => false,
     };
 
     match PatternMatch::from(matches) {
@@ -358,12 +377,9 @@ impl Apply for MarkLigPosFormat1<'_> {
     .as_glyph();
     let mark_index = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match (match match self.mark_coverage() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        match (match self.mark_coverage() {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
         })
         .get(mark_glyph)
         {
@@ -449,12 +465,9 @@ fn attach_to_base(
     Err(_out_of_bounds) => return Ok(None),
   }
   .as_glyph();
-  let base_index = match (match match table.base_coverage() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let base_index = match (match table.base_coverage() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   })
   .get(base_glyph)
   {
@@ -468,12 +481,9 @@ fn attach_to_base(
     }
   };
 
-  let mark_array = match match table.mark_array() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark_array = match table.mark_array() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(mark_records) = mark_array.mark_records();
   let mark_record = match mark_records.font_record(u64::from(mark_index)) {
@@ -481,42 +491,30 @@ fn attach_to_base(
     Err(_out_of_bounds) => return Ok(None),
   };
   let Ok(mark_array_offset_data) = mark_array.offset_data();
-  let mark_anchor = match match mark_record.mark_anchor(mark_array_offset_data) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark_anchor = match mark_record.mark_anchor(mark_array_offset_data) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
 
-  let base_array = match match table.base_array() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let base_array = match table.base_array() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(base_records) = base_array.base_records();
   let Ok(base_index_u64) = console_core_number_conversion::wrapped::<_, u64>(base_index);
-  let base_record = match match base_records.get(base_index_u64) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let base_record = match base_records.get(base_index_u64) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(base_array_offset_data) = base_array.offset_data();
   let Ok(base_anchors) = base_record.base_anchors(base_array_offset_data);
-  let base_anchor = match match match base_anchors.get({
+  let base_anchor = match match base_anchors.get({
     let Ok(mark_class) = mark_record.mark_class();
     let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(mark_class);
     migrated_value
   }) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   } {
     Some(explicit_value) => explicit_value,
     None => return Ok(None),
@@ -537,12 +535,9 @@ fn attach_to_mark(
     Err(_out_of_bounds) => return Ok(None),
   })
   .as_glyph();
-  let mark2_index = match (match match table.mark2_coverage() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark2_index = match (match table.mark2_coverage() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   })
   .get(mark2_glyph)
   {
@@ -550,12 +545,9 @@ fn attach_to_mark(
     None => return Ok(None),
   };
 
-  let mark1_array = match match table.mark1_array() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark1_array = match table.mark1_array() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(mark_records) = mark1_array.mark_records();
   let mark1_record = match mark_records.font_record(u64::from(mark1_index)) {
@@ -563,42 +555,30 @@ fn attach_to_mark(
     Err(_out_of_bounds) => return Ok(None),
   };
   let Ok(mark1_array_offset_data) = mark1_array.offset_data();
-  let mark1_anchor = match match mark1_record.mark_anchor(mark1_array_offset_data) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark1_anchor = match mark1_record.mark_anchor(mark1_array_offset_data) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
 
-  let base_array = match match table.mark2_array() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let base_array = match table.mark2_array() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(mark2_records) = base_array.mark2_records();
   let Ok(mark2_index_u64) = console_core_number_conversion::wrapped::<_, u64>(mark2_index);
-  let base_record = match match mark2_records.get(mark2_index_u64) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let base_record = match mark2_records.get(mark2_index_u64) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(base_array_offset_data) = base_array.offset_data();
   let Ok(mark2_anchors) = base_record.mark2_anchors(base_array_offset_data);
-  let base_anchor = match match match mark2_anchors.get({
+  let base_anchor = match match mark2_anchors.get({
     let Ok(mark_class) = mark1_record.mark_class();
     let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(mark_class);
     migrated_value
   }) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   } {
     Some(explicit_value) => explicit_value,
     None => return Ok(None),
@@ -617,12 +597,9 @@ fn attach_to_ligature(
     Err(_out_of_bounds) => return Ok(None),
   })
   .as_glyph();
-  let lig_index = match (match match table.ligature_coverage() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let lig_index = match (match table.ligature_coverage() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   })
   .get(lig_glyph)
   {
@@ -634,21 +611,15 @@ fn attach_to_ligature(
       return Ok(None);
     }
   };
-  let Ok(ligature_attaches) = (match match table.ligature_array() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let Ok(ligature_attaches) = (match table.ligature_array() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   })
   .ligature_attaches();
   let Ok(lig_index_u64) = console_core_number_conversion::wrapped::<_, u64>(lig_index);
-  let lig_attach = match match ligature_attaches.get(lig_index_u64) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let lig_attach = match ligature_attaches.get(lig_index_u64) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
 
   let Ok(comp_count) = lig_attach.component_count();
@@ -687,7 +658,7 @@ fn attach_to_ligature(
     .lig_comp();
     explicit_value
   });
-  let matches = lig_id != 0 && lig_id == mark_id && mark_comp > 0;
+  let matches = matches!((lig_id, lig_id == mark_id, mark_comp), (1.., true, 1..));
   let comp_index = u16::wrapping_sub(
     match PatternMatch::from(matches) {
       PatternMatch::Matched => mark_comp.min(comp_count),
@@ -696,12 +667,9 @@ fn attach_to_ligature(
     1,
   );
 
-  let mark_array = match match table.mark_array() {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark_array = match table.mark_array() {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(mark_records) = mark_array.mark_records();
   let mark_record = match mark_records.font_record(mark_index) {
@@ -709,35 +677,26 @@ fn attach_to_ligature(
     Err(_out_of_bounds) => return Ok(None),
   };
   let Ok(mark_array_offset_data) = mark_array.offset_data();
-  let mark_anchor = match match mark_record.mark_anchor(mark_array_offset_data) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let mark_anchor = match mark_record.mark_anchor(mark_array_offset_data) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
 
   let Ok(component_records) = lig_attach.component_records();
   let Ok(comp_index_u64) = console_core_number_conversion::wrapped::<_, u64>(comp_index);
-  let base_record = match match component_records.get(comp_index_u64) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let base_record = match component_records.get(comp_index_u64) {
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   };
   let Ok(lig_attach_offset_data) = lig_attach.offset_data();
   let Ok(ligature_anchors) = base_record.ligature_anchors(lig_attach_offset_data);
-  let base_anchor = match match match ligature_anchors.get({
+  let base_anchor = match match ligature_anchors.get({
     let Ok(mark_class) = mark_record.mark_class();
     let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(mark_class);
     migrated_value
   }) {
-    Ok(value_) => Some(value_),
-    Err(_unreadable_font_data) => None,
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+    Ok(value_) => value_,
+    Err(_unreadable_font_data) => return Ok(None),
   } {
     Some(explicit_value) => explicit_value,
     None => return Ok(None),

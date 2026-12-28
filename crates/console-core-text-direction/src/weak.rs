@@ -14,8 +14,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Resolving_Weak_Types>
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -92,10 +92,7 @@ impl Weak {
     processing: &mut [BidiClass],
   ) -> Result<(), Never> {
     let Ok(found) = at(processing, place.position);
-    let class = match found {
-      Some(class) => class,
-      None => BidiClass::BN,
-    };
+    let Ok(class) = Self::stepped_class(found);
     let Ok(before_w456) = self.marked(class);
     let Ok(()) = put(processing, place.position, before_w456);
 
@@ -163,6 +160,22 @@ impl Weak {
 
     let Ok(now) = at(processing, place.position);
 
+    self.stepped_with_now(processing, before_w456, now)
+  }
+
+  fn stepped_class(found: Option<BidiClass>) -> Result<BidiClass, Never> {
+    Ok(match found {
+      Some(class) => class,
+      None => BidiClass::BN,
+    })
+  }
+
+  fn stepped_with_now(
+    &mut self,
+    processing: &mut [BidiClass],
+    before_w456: BidiClass,
+    now: Option<BidiClass>,
+  ) -> Result<(), Never> {
     self.before_w5 = match now {
       Some(class_2) => class_2,
       None => before_w456,
@@ -207,13 +220,25 @@ impl Weak {
       (BidiClass::NSM, IsolateControl::Other) => self.before_w1,
       (unchanged, _) => unchanged,
     };
-    let after_w3 = match (after_w1, self.last_strong) {
+    let Ok(after_w3) = self.after_w(after_w1);
+
+    self.before_w1 = after_w1;
+    self.marked_with_after_w(after_w1, after_w3)
+  }
+
+  fn after_w(&mut self, after_w1: BidiClass) -> Result<BidiClass, Never> {
+    Ok(match (after_w1, self.last_strong) {
       (BidiClass::EN, LastStrong::Arabic) => BidiClass::AN,
       (BidiClass::AL, _) => BidiClass::R,
       (unchanged, _) => unchanged,
-    };
+    })
+  }
 
-    self.before_w1 = after_w1;
+  fn marked_with_after_w(
+    &mut self,
+    after_w1: BidiClass,
+    after_w3: BidiClass,
+  ) -> Result<BidiClass, Never> {
     self.last_strong = match (after_w1, self.last_strong) {
       (BidiClass::L, _) => LastStrong::Left,
       (BidiClass::R, _) => LastStrong::Right,
@@ -242,15 +267,7 @@ impl Weak {
           run: place.run,
         };
         let Ok(next_class) = next_retained(sequence, after, processing);
-        let next_class_2 = match (next_class, self.last_strong) {
-          (BidiClass::EN, LastStrong::Arabic) => BidiClass::AN,
-          (unchanged, _) => unchanged,
-        };
-        let resolved = match (self.before_w4, separator, next_class_2) {
-          (BidiClass::EN, BidiClass::ES | BidiClass::CS, BidiClass::EN) => BidiClass::EN,
-          (BidiClass::AN, BidiClass::CS, BidiClass::AN) => BidiClass::AN,
-          (_, _, _) => BidiClass::ON,
-        };
+        let Ok(resolved) = self.separated_for_character(separator, next_class);
         let Ok(()) = put(processing, place.position, resolved);
 
         match resolved {
@@ -285,14 +302,32 @@ impl Weak {
           | BidiClass::WS => Ok(()),
         }
       }
-      None => {
-        let Ok(previous) = at(processing, place.position.within_limits_subtract(1));
+      None => Self::separated_place(place, processing),
+    }
+  }
 
-        match previous {
-          Some(class) => put(processing, place.position, class),
-          None => Ok(()),
-        }
-      }
+  fn separated_for_character(
+    &mut self,
+    separator: BidiClass,
+    next_class: BidiClass,
+  ) -> Result<BidiClass, Never> {
+    let next_class_2 = match (next_class, self.last_strong) {
+      (BidiClass::EN, LastStrong::Arabic) => BidiClass::AN,
+      (unchanged, _) => unchanged,
+    };
+    Ok(match (self.before_w4, separator, next_class_2) {
+      (BidiClass::EN, BidiClass::ES | BidiClass::CS, BidiClass::EN) => BidiClass::EN,
+      (BidiClass::AN, BidiClass::CS, BidiClass::AN) => BidiClass::AN,
+      (_, _, _) => BidiClass::ON,
+    })
+  }
+
+  fn separated_place(place: Place, processing: &mut [BidiClass]) -> Result<(), Never> {
+    let Ok(previous) = at(processing, place.position.within_limits_subtract(1));
+
+    match previous {
+      Some(class) => put(processing, place.position, class),
+      None => Ok(()),
     }
   }
 }
@@ -345,7 +380,26 @@ fn every(
 }
 
 fn europeans_after_left(sequence: &Sequence, processing: &mut [BidiClass]) -> Result<(), Never> {
-  let mut last_strong = match sequence.start_class {
+  let Ok(mut last_strong) = europeans_after_left_last_strong(sequence);
+
+  for position in sequence.runs.iter().cloned().flatten() {
+    let Ok(found) = at(processing, position);
+
+    match (found, last_strong) {
+      (Some(BidiClass::EN), LastStrong::Left) => {
+        let Ok(()) = put(processing, position, BidiClass::L);
+      }
+      (Some(BidiClass::L), _) => last_strong = LastStrong::Left,
+      (Some(BidiClass::R | BidiClass::AL), _) => last_strong = LastStrong::Right,
+      (_, _) => {}
+    }
+  }
+
+  Ok(())
+}
+
+fn europeans_after_left_last_strong(sequence: &Sequence) -> Result<LastStrong, Never> {
+  Ok(match sequence.start_class {
     BidiClass::L => LastStrong::Left,
     BidiClass::AL
     | BidiClass::AN
@@ -369,20 +423,5 @@ fn europeans_after_left(sequence: &Sequence, processing: &mut [BidiClass]) -> Re
     | BidiClass::RLO
     | BidiClass::S
     | BidiClass::WS => LastStrong::Right,
-  };
-
-  for position in sequence.runs.iter().cloned().flatten() {
-    let Ok(found) = at(processing, position);
-
-    match (found, last_strong) {
-      (Some(BidiClass::EN), LastStrong::Left) => {
-        let Ok(()) = put(processing, position, BidiClass::L);
-      }
-      (Some(BidiClass::L), _) => last_strong = LastStrong::Left,
-      (Some(BidiClass::R | BidiClass::AL), _) => last_strong = LastStrong::Right,
-      (_, _) => {}
-    }
-  }
-
-  Ok(())
+  })
 }

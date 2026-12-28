@@ -1,8 +1,8 @@
 //! Panel callbacks record effects through `Showing`. The dispatcher owns the
 //! pending effects and applies them before it returns the callback's outcome.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use std::cell::Cell;
 
 use console_core_never::Never;

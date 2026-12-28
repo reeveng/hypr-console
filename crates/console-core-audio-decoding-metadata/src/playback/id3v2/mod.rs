@@ -7,8 +7,8 @@
 //! `ReadBytes` that panicked in the three places nothing called, and had to
 //! guess how much of the tag a decoded frame had used.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::id3v2_fields::{Unsynchronisation, Version, undo_unsynchronisation};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_decoding_interfaces::errors::Error;
 use console_core_audio_decoding_interfaces::meta::{
   MetadataBuilder, MetadataOptions, MetadataReader, MetadataRevision,
@@ -89,12 +89,7 @@ fn read_body(
   header: &Header,
   metadata: &mut MetadataBuilder,
 ) -> Result<(), Error> {
-  match header.extension {
-    Extension::Present => skip_extended_header(reader, header.version)?,
-    Extension::Absent => {}
-  }
-
-  let Ok(minimum_frame) = header.version.frame_header_bytes();
+  let minimum_frame = read_minimum_frame(reader, header)?;
   let frame_limit = reader.byte_len().wrapping_div(minimum_frame.max(1));
 
   for _ in 0..frame_limit.within_limits_add(1) {
@@ -114,6 +109,16 @@ fn read_body(
   }
 
   Ok(())
+}
+
+fn read_minimum_frame(reader: &mut BufReader<'_>, header: &Header) -> Result<u64, Error> {
+  match header.extension {
+    Extension::Present => skip_extended_header(reader, header.version)?,
+    Extension::Absent => {}
+  }
+
+  let Ok(minimum_frame) = header.version.frame_header_bytes();
+  Ok(minimum_frame)
 }
 
 fn read_id3v2<B: ReadBytes>(reader: &mut B, metadata: &mut MetadataBuilder) -> Result<(), Error> {

@@ -9,6 +9,7 @@ license.workspace = true
 console-core-arithmetic.workspace = true
 console-core-checksums.workspace = true
 console-core-deflate.workspace = true
+console-core-failures.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 

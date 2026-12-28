@@ -1,7 +1,7 @@
 //! Recorder status and Markdown reports understood by Console Notes.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
@@ -9,8 +9,8 @@ use std::ops::Range;
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_atomic_writes::whole;
-use console_operating_system::{Effect, run_shared};
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system::{Effect, run_shared};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{Span, read_history};
@@ -138,6 +138,10 @@ fn mermaid(spans: &[Span], range: Range<u64>) -> Result<String> {
 
   document.push_str("```\n");
 
+  mermaid_with_document(document)
+}
+
+fn mermaid_with_document(document: String) -> Result<String> {
   match ::core::cmp::PartialOrd::partial_cmp(&(document.len()), &(45_000)) {
     Some(::core::cmp::Ordering::Greater) => {
       return Err(Box::from(

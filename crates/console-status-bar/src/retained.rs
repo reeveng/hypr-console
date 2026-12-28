@@ -16,9 +16,12 @@ use crate::arrangement::Widget;
 use crate::measuring::{compact, sized};
 use crate::preferences::{Placement, Preferences};
 use crate::reading::{Reading, StatusItem, Tone};
-use console_panel_user_interface::settings::SettingsTab;
 use crate::showing::{self, BarAction, Filling, Fitting, HitRegion, Rendered, Slot, Wearing};
 use crate::state::BarState;
+use console_panel_user_interface::settings::SettingsTab;
+
+mod viewport;
+pub use viewport::{AppletSlots, visible_state};
 
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
@@ -206,7 +209,11 @@ impl Volume {
       ALL.iter().copied().find(|volume| {
         let Ok((icon, tone)) = volume.appearance();
 
-        reading.beside.is_none() && reading.icon == icon && reading.tone == tone
+        (
+          reading.beside.as_deref(),
+          reading.icon.as_str(),
+          reading.tone,
+        ) == (None, icon, tone)
       })
     }))
   }
@@ -267,12 +274,9 @@ impl VolumeTiles {
       None => return Ok(None),
     };
 
-    match Retention::from(
-      area.left >= bounds.left
-        && area.top >= bounds.top
-        && area.right <= bounds.right
-        && area.bottom <= bounds.bottom,
-    ) {
+    let Ok(combined) = bounds.union(area);
+
+    match Retention::from(combined == bounds) {
       Retention::Available => {}
       Retention::Fallback => return Ok(None),
     }
@@ -288,25 +292,36 @@ impl VolumeTiles {
     let mut patches = Vec::with_capacity(painted.len());
 
     for (volume, image) in painted {
-      let patch = image.crop(area)?;
-      let tile = match aligned {
-        Some(tile) => {
-          let packed = image.crop(tile.area)?;
-          Some(packed)
-        }
-        None => None,
-      };
-      patches.push(VolumePixels {
-        volume,
-        patch,
-        tile,
-      });
+      Self::prepare_image(area, aligned, &mut patches, volume, &image)?;
     }
 
     Ok(Some(Self {
       patches,
       placement: aligned.map(|tile| tile.part),
     }))
+  }
+
+  fn prepare_image(
+    area: Area,
+    aligned: Option<Tile>,
+    patches: &mut Vec<VolumePixels>,
+    volume: Volume,
+    image: &Patch,
+  ) -> io::Result<()> {
+    let patch = image.crop(area)?;
+    let tile = match aligned {
+      Some(tile) => {
+        let packed = image.crop(tile.area)?;
+        Some(packed)
+      }
+      None => None,
+    };
+    patches.push(VolumePixels {
+      volume,
+      patch,
+      tile,
+    });
+    Ok(())
   }
 
   pub fn update(&self, volume: Volume, retained: &mut Retained) -> io::Result<()> {
@@ -380,13 +395,7 @@ fn variants(
 
     paint_pixels(&drawn, device, &mut scratch)?;
     let Ok(changed) = Area::between(device, &baseline_pixels, &scratch);
-    damage = match (damage, changed) {
-      (Some(previous), Some(area)) => {
-        let Ok(combined) = previous.union(area);
-        Some(combined)
-      }
-      (previous, None) | (None, previous) => previous,
-    };
+    let Ok(()) = variants_for_volume(&mut damage, changed);
 
     match bounds {
       Some(area) => {
@@ -398,6 +407,17 @@ fn variants(
   }
 
   Ok(Some(Variants { painted, damage }))
+}
+
+fn variants_for_volume(damage: &mut Option<Area>, changed: Option<Area>) -> Result<(), Never> {
+  *damage = match (*damage, changed) {
+    (Some(previous), Some(area)) => {
+      let Ok(combined) = previous.union(area);
+      Some(combined)
+    }
+    (previous, None) | (None, previous) => previous,
+  };
+  Ok(())
 }
 
 fn sound_bounds(baseline: &Rendered, device: Size<u32>) -> Result<Option<Area>, Never> {

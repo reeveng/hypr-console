@@ -141,6 +141,16 @@ pub struct ImageRefMut<'a> {
 }
 
 impl<'a> ImageRefMut<'a> {
+  fn shared_size(&self, first: ImageRef<'_>, second: ImageRef<'_>) -> Result<Size<u32>, Error> {
+    let size = first.dimensions()?;
+    let alternate = second.dimensions()?;
+    let output = self.dimensions()?;
+
+    ((&size, &size) == (&alternate, &output))
+      .then_some(size)
+      .ok_or(Error::InvalidRegion)
+  }
+
   fn dimensions(&self) -> Result<Size<u32>, Error> {
     checked_dimensions(
       Size {
@@ -488,15 +498,17 @@ pub(super) fn apply(
   };
 
   match result {
-    Ok(()) => {}
-    Err(problem) => {
-      let Ok(()) = source.fill(console_core_path_rasterizer::Color::TRANSPARENT);
+    Ok(()) => Ok(()),
+    Err(problem) => clear_failed_filter(source, problem),
+  }
+}
 
-      match problem {
-        Error::InvalidRegion => console_core_logging::warn!("Filter has an invalid region."),
-        Error::NoResults => {}
-      }
-    }
+fn clear_failed_filter(source: &mut Pixmap, problem: Error) -> Result<(), Never> {
+  let Ok(()) = source.fill(console_core_path_rasterizer::Color::TRANSPARENT);
+
+  match problem {
+    Error::InvalidRegion => console_core_logging::warn!("Filter has an invalid region."),
+    Error::NoResults => {}
   }
 
   Ok(())
@@ -542,6 +554,10 @@ fn apply_inner(
     });
   }
 
+  apply_results(&mut results)
+}
+
+fn apply_results(results: &mut Vec<FilterResult>) -> Result<Image, Error> {
   match results.pop() {
     Some(result) => Ok(result.image),
     None => Err(Error::NoResults),
@@ -657,6 +673,15 @@ impl FilterStage<'_> {
       }
     }?;
 
+    self.run_image(subregion, clip_origin, image)
+  }
+
+  fn run_image(
+    &self,
+    subregion: IntRect,
+    clip_origin: ClipOrigin,
+    image: Image,
+  ) -> Result<Image, Error> {
     match Equality::from(self.region == subregion) {
       Equality::Equal => Ok(image),
       Equality::Unequal => clip_image(image, self.region, subregion, clip_origin),
@@ -834,7 +859,25 @@ fn apply_drop_shadow(
   let Ok(offset) = scale_coordinates(Point { x, y }, transform);
   let original = input.into_color_space(color_space)?;
   let original_2 = original.take()?;
-  let mut shadow_pixels = copy_pixmap(&original_2)?;
+  let mut shadow_pixels = apply_shadow_pixels(shadow, transform, &original_2)?;
+
+  let Ok(()) = tint_shadow(shadow, &mut shadow_pixels);
+  let Ok(()) = convert_color_space(&mut shadow_pixels, color_space);
+  let Ok(width) = original_2.width();
+  let Ok(height) = original_2.height();
+  let mut output = Pixmap::try_create(width, height)?;
+  let Ok(()) = draw_shifted(&mut output, &shadow_pixels, offset);
+  let Ok(()) = draw_shifted(&mut output, &original_2, Point::default());
+
+  Image::from_image(output, color_space)
+}
+
+fn apply_shadow_pixels(
+  shadow: &console_core_scalable_vector_graphics::filter::DropShadow,
+  transform: Transform,
+  original_2: &Pixmap,
+) -> Result<Pixmap, Error> {
+  let mut shadow_pixels = copy_pixmap(original_2)?;
   let Ok(horizontal) = shadow.std_dev_x();
   let Ok(vertical) = shadow.std_dev_y();
   let Ok(blur) = resolve_std_dev(
@@ -850,15 +893,7 @@ fn apply_drop_shadow(
     None => {}
   }
 
-  let Ok(()) = tint_shadow(shadow, &mut shadow_pixels);
-  let Ok(()) = convert_color_space(&mut shadow_pixels, color_space);
-  let Ok(width) = original_2.width();
-  let Ok(height) = original_2.height();
-  let mut output = Pixmap::try_create(width, height)?;
-  let Ok(()) = draw_shifted(&mut output, &shadow_pixels, offset);
-  let Ok(()) = draw_shifted(&mut output, &original_2, Point::default());
-
-  Image::from_image(output, color_space)
+  Ok(shadow_pixels)
 }
 
 fn tint_shadow(
@@ -1578,7 +1613,9 @@ fn resolve_std_dev(deviation: Point, transform: Transform) -> Result<Option<Blur
 
   const BOX_BLUR_THRESHOLD_IN_PIXELS: f32 = 2.0;
   let algorithm = BlurAlgorithm::from(
-    horizontal >= BOX_BLUR_THRESHOLD_IN_PIXELS || vertical >= BOX_BLUR_THRESHOLD_IN_PIXELS,
+    [horizontal, vertical]
+      .into_iter()
+      .any(|component| component >= BOX_BLUR_THRESHOLD_IN_PIXELS),
   );
 
   Ok(Some(Blur {

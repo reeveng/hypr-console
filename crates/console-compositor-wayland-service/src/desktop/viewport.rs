@@ -1,7 +1,9 @@
-use console_core_arithmetic::WithinLimitsDivide;
 use super::*;
 use crate::protocol::{HandleRequest, RequestContext};
-use console_operating_system::wayland::protocols::wp::viewporter::server::{wp_viewport, wp_viewporter};
+use console_core_arithmetic::WithinLimitsDivide;
+use console_operating_system::wayland::protocols::wp::viewporter::server::{
+  wp_viewport, wp_viewporter,
+};
 use console_operating_system::wayland::server::DisplayHandle;
 
 #[derive(Clone, Copy, Default)]
@@ -27,9 +29,10 @@ impl From<bool> for Coordinates {
 impl View {
   #[must_use]
   pub(super) fn is_identity(self) -> core::result::Result<Equality, console_core_never::Never> {
-    Ok(Equality::from(
-      self.source.is_none() && self.destination.is_none(),
-    ))
+    Ok(Equality::from(matches!(
+      (&self.source, &self.destination),
+      (None, None)
+    )))
   }
 
   #[must_use]
@@ -92,8 +95,13 @@ impl View {
       (Some(source), None) => {
         use core::num::FpCategory;
 
-        let whole = matches!(source.size.width.fract().classify(), FpCategory::Zero)
-          && matches!(source.size.height.fract().classify(), FpCategory::Zero);
+        let whole = matches!(
+          (
+            source.size.width.fract().classify(),
+            source.size.height.fract().classify()
+          ),
+          (FpCategory::Zero, FpCategory::Zero)
+        );
 
         match Coordinates::from(whole) {
           Coordinates::Valid => {}
@@ -105,11 +113,21 @@ impl View {
 
     let Ok(pixels) = self.pixels(scale);
 
+    Self::validate_pixels(buffer, pixels)
+  }
+
+  fn validate_pixels(
+    buffer: Option<Size<u32>>,
+    pixels: Option<Rectangle<f64>>,
+  ) -> Result<(), wp_viewport::Error> {
     match (pixels, buffer) {
       (Some(source), Some(buffer_2)) => {
         let Ok(end) = source.end();
 
-        let inside = !(end.x > f64::from(buffer_2.width) || end.y > f64::from(buffer_2.height));
+        let inside = (
+          end.x > f64::from(buffer_2.width),
+          end.y > f64::from(buffer_2.height),
+        ) == (false, false);
 
         match Coordinates::from(inside) {
           Coordinates::Valid => {}
@@ -143,7 +161,10 @@ impl HandleRequest<wp_viewporter::WpViewporter, ()> for Desktop {
   ) -> Result<(), Never> {
     let Ok(heard) = console_operating_system::wayland::heard_server::viewporter(request);
     let (id, surface) = match heard {
-      console_operating_system::wayland::heard_server::Viewporter::GetViewport { id, surface } => (id, surface),
+      console_operating_system::wayland::heard_server::Viewporter::GetViewport {
+        id,
+        surface,
+      } => (id, surface),
       console_operating_system::wayland::heard_server::Viewporter::Other => return Ok(()),
     };
 
@@ -207,17 +228,30 @@ impl HandleRequest<wp_viewport::WpViewport, ObjectId> for Desktop {
         y,
         width,
         height,
-      } => match Coordinates::from(x >= 0.0 && y >= 0.0 && width > 0.0 && height > 0.0) {
-        Coordinates::Valid => {
-          slot.pending_view.source = Some(Rectangle {
-            origin: Point { x, y },
-            size: Size { width, height },
-          });
+      } => {
+        let request_coordinates = match Coordinates::from(x >= 0.0) {
+          Coordinates::Valid => match Coordinates::from(y >= 0.0) {
+            Coordinates::Valid => match Coordinates::from(width > 0.0) {
+              Coordinates::Valid => Coordinates::from(height > 0.0),
+              Coordinates::Invalid => Coordinates::Invalid,
+            },
+            Coordinates::Invalid => Coordinates::Invalid,
+          },
+          Coordinates::Invalid => Coordinates::Invalid,
+        };
+
+        match request_coordinates {
+          Coordinates::Valid => {
+            slot.pending_view.source = Some(Rectangle {
+              origin: Point { x, y },
+              size: Size { width, height },
+            });
+          }
+          Coordinates::Invalid => {
+            wire.post_error(wp_viewport::Error::BadValue, "invalid viewport coordinates")
+          }
         }
-        Coordinates::Invalid => {
-          wire.post_error(wp_viewport::Error::BadValue, "invalid viewport coordinates")
-        }
-      },
+      }
       console_operating_system::wayland::heard_server::Viewport::SetDestination {
         width: -1,
         height: -1,

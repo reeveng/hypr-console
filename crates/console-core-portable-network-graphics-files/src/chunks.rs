@@ -13,8 +13,8 @@
 //! stay here. Nothing about colour is said, so a
 //! reader draws the bytes as they are, which is how they were read here too.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 
 use console_core_checksums::crc32;
@@ -106,22 +106,7 @@ pub(crate) fn header(bytes: &[u8]) -> Result<Header, PngError> {
 pub(crate) fn read(bytes: &[u8]) -> Result<Read, PngError> {
   signed(bytes)?;
 
-  let found = Found {
-    at: FIRST,
-    header: None,
-    palette: &[],
-    transparency: None,
-    packed: Vec::new(),
-  };
-
-  let walked = iterate(found, |found_2| {
-    Ok(match walked(bytes, found_2) {
-      Ok(Some(found_3)) => Step::Again(found_3),
-      Ok(None) => Step::Halt(Err(PngError::Corrupt)),
-      Err(Ended::Finished(found_4)) => Step::Halt(Ok(found_4)),
-      Err(Ended::Error(fault)) => Step::Halt(Err(fault)),
-    })
-  });
+  let Ok(walked) = read_walked(bytes);
 
   let found_6 = match walked {
     Ok(found_5) => found_5?,
@@ -131,16 +116,37 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Read, PngError> {
   finished(found_6)
 }
 
+fn read_walked(
+  bytes: &[u8],
+) -> core::result::Result<
+  core::result::Result<core::result::Result<Found<'_>, PngError>, Endless>,
+  Never,
+> {
+  let found = Found {
+    at: FIRST,
+    header: None,
+    palette: &[],
+    transparency: None,
+    packed: Vec::new(),
+  };
+
+  Ok(iterate(found, |found_2| {
+    Ok(match walked(bytes, found_2) {
+      Ok(Some(found_3)) => Step::Again(found_3),
+      Ok(None) => Step::Halt(Err(PngError::Corrupt)),
+      Err(Ended::Finished(found_4)) => Step::Halt(Ok(found_4)),
+      Err(Ended::Error(fault)) => Step::Halt(Err(fault)),
+    })
+  }))
+}
+
 enum Ended<'a> {
   Finished(Found<'a>),
   Error(PngError),
 }
 
 fn walked<'a>(bytes: &'a [u8], found: Found<'a>) -> Result<Option<Found<'a>>, Ended<'a>> {
-  let chunk = match chunk(bytes, found.at) {
-    Ok(chunk) => chunk,
-    Err(fault) => return Err(Ended::Error(fault)),
-  };
+  let chunk = chunk(bytes, found.at).map_err(Ended::Error)?;
 
   let Found {
     header,
@@ -240,17 +246,7 @@ fn chunk(bytes: &[u8], at: u32) -> Result<Chunk<'_>, PngError> {
     None => return Err(PngError::Truncated),
   };
 
-  let Ok(long) = index(length);
-
-  let (covered, rest_2) = match rest.split_at_checked(long.within_limits_add(4)) {
-    Some(split) => split,
-    None => return Err(PngError::Truncated),
-  };
-
-  let said = match rest_2.first_chunk::<4>() {
-    Some(said) => u32::from_be_bytes(*said),
-    None => return Err(PngError::Truncated),
-  };
+  let (covered, said) = chunk_covered(length, rest)?;
 
   let Ok(sum) = crc32::of(covered);
 
@@ -264,6 +260,20 @@ fn chunk(bytes: &[u8], at: u32) -> Result<Chunk<'_>, PngError> {
     data,
     next: at.within_limits_add(AROUND).within_limits_add(length),
   })
+}
+
+fn chunk_covered(length: u32, rest: &[u8]) -> Result<(&[u8], u32), PngError> {
+  let Ok(long) = index(length);
+
+  let (covered, rest_2) = rest
+    .split_at_checked(long.within_limits_add(4))
+    .ok_or(PngError::Truncated)?;
+
+  let said = match rest_2.first_chunk::<4>() {
+    Some(said) => u32::from_be_bytes(*said),
+    None => return Err(PngError::Truncated),
+  };
+  Ok((covered, said))
 }
 
 fn header_in(data: &[u8]) -> Result<Header, PngError> {
@@ -303,11 +313,7 @@ fn header_in(data: &[u8]) -> Result<Header, PngError> {
     (_, _) => return Err(PngError::Corrupt),
   };
 
-  let lacing_2 = match lacing {
-    0 => Lacing::Straight,
-    1 => Lacing::Adam7,
-    _ => return Err(PngError::Corrupt),
-  };
+  let lacing_2 = header_in_lacing(lacing)?;
 
   let fits = |side: u32| (1..LARGEST_SIDE).contains(&side);
 
@@ -324,6 +330,14 @@ fn header_in(data: &[u8]) -> Result<Header, PngError> {
     depth: u32::from(depth),
     color: color_2,
     lacing: lacing_2,
+  })
+}
+
+fn header_in_lacing(lacing: u8) -> Result<Lacing, PngError> {
+  Ok(match lacing {
+    0 => Lacing::Straight,
+    1 => Lacing::Adam7,
+    _ => return Err(PngError::Corrupt),
   })
 }
 
@@ -345,15 +359,20 @@ pub(crate) fn written(
   put(&mut bytes, (*b"IHDR", &described))?;
 
   for entry in text {
-    let data = text_data(entry)?;
-
-    put(&mut bytes, (*b"tEXt", &data))?;
+    written_for_text(&mut bytes, entry)?;
   }
 
   put(&mut bytes, (*b"IDAT", packed))?;
   put(&mut bytes, (*b"IEND", &[]))?;
 
   Ok(bytes)
+}
+
+fn written_for_text(bytes: &mut Vec<u8>, entry: &Text<'_>) -> Result<(), PngError> {
+  let data = text_data(entry)?;
+
+  put(bytes, (*b"tEXt", &data))?;
+  Ok(())
 }
 
 fn latin1(said: &str) -> Result<Vec<u8>, PngError> {
@@ -367,13 +386,23 @@ fn latin1(said: &str) -> Result<Vec<u8>, PngError> {
 
 fn text_data(text: &Text<'_>) -> Result<Vec<u8>, PngError> {
   let mut keyword = latin1(text.keyword)?;
+  let value = text_data_latin(text, &keyword)?;
+
+  keyword.push(0);
+  keyword.extend_from_slice(&value);
+
+  Ok(keyword)
+}
+
+fn text_data_latin(text: &Text<'_>, keyword: &[u8]) -> Result<Vec<u8>, PngError> {
   let value = latin1(text.value)?;
   let printable = keyword
     .iter()
     .all(|byte| matches!(byte, 32..=126 | 161..=255));
-  let spaced = keyword.starts_with(b" ")
-    || keyword.ends_with(b" ")
-    || keyword.windows(2).any(|pair| pair == b"  ");
+  let spaced = match keyword {
+    [b' ', ..] | [.., b' '] => true,
+    _ => keyword.windows(2).any(|pair| pair == b"  "),
+  };
 
   match (
     (1..=79).contains(&keyword.len()),
@@ -385,10 +414,7 @@ fn text_data(text: &Text<'_>) -> Result<Vec<u8>, PngError> {
     (_, _, _, _) => return Err(PngError::InvalidText),
   }
 
-  keyword.push(0);
-  keyword.extend_from_slice(&value);
-
-  Ok(keyword)
+  Ok(value)
 }
 
 fn color_type(color: Color) -> Result<u8, Never> {
@@ -504,10 +530,19 @@ mod tests {
       },
     ];
     let bytes = crate::encoded_with_text(&picture, &text)?;
-    let header = chunk(&bytes, FIRST)?;
-    let title = chunk(&bytes, header.next)?;
-    let author = chunk(&bytes, title.next)?;
-    let data = chunk(&bytes, author.next)?;
+    let decoded = prepare_decoded(&bytes)?;
+
+    assert_eq!(decoded, picture);
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_decoded(bytes: &[u8]) -> Result<console_core_pixel_buffers::PackedPixels, PngError> {
+    let header = chunk(bytes, FIRST)?;
+    let title = chunk(bytes, header.next)?;
+    let author = chunk(bytes, title.next)?;
+    let data = chunk(bytes, author.next)?;
 
     assert_eq!(header.kind, *b"IHDR");
     assert_eq!(title.kind, *b"tEXt");
@@ -516,11 +551,7 @@ mod tests {
     assert_eq!(author.data, b"Author\0");
     assert_eq!(data.kind, *b"IDAT");
 
-    let decoded = crate::decoded(&bytes)?;
-
-    assert_eq!(decoded, picture);
-
-    Ok(())
+    crate::decoded(bytes)
   }
 
   #[test]

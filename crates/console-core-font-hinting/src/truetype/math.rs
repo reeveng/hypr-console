@@ -226,6 +226,16 @@ pub fn normalize14(point: Point<i32>) -> Result<Point<i32>, Never> {
     }
   }
 
+  normalize14_with_uy(sx, sy, ux, uy, length)
+}
+
+fn normalize14_with_uy(
+  sx: Wrapping<i32>,
+  sy: Wrapping<i32>,
+  ux: Wrapping<u32>,
+  uy: Wrapping<u32>,
+  length: Wrapping<u32>,
+) -> Result<Point<i32>, Never> {
   let Ok(length_bits) = bits_i32(length.0);
   let mut correction = Wrapping(0x10000) - Wrapping(length_bits);
   let Ok(horizontal_bits) = bits_i32(ux.0);

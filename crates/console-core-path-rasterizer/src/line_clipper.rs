@@ -59,33 +59,27 @@ impl Extent {
   }
 
   fn relation(&self, inner: Self) -> Result<Relation, Never> {
-    let covers = self.low.x <= inner.low.x
-      && self.low.y <= inner.low.y
-      && self.high.x >= inner.high.x
-      && self.high.y >= inner.high.y;
-    let drawn_width = inner.high.x - inner.low.x;
-    let drawn_height = inner.high.y - inner.low.y;
-    let outside = inner.high.x < self.low.x
-      || self.high.x < inner.low.x
-      || inner.high.y < self.low.y
-      || self.high.y < inner.low.y;
-    let left_or_right_edge = inner.high.x.partial_cmp(&self.low.x) == Some(Ordering::Equal)
-      || self.high.x.partial_cmp(&inner.low.x) == Some(Ordering::Equal);
-    let top_or_bottom_edge = inner.high.y.partial_cmp(&self.low.y) == Some(Ordering::Equal)
-      || self.high.y.partial_cmp(&inner.low.y) == Some(Ordering::Equal);
+    let mut relation = Relation::Covered;
 
-    Ok(
-      match (
-        covers,
-        outside
-          || (left_or_right_edge && drawn_width > 0.0)
-          || (top_or_bottom_edge && drawn_height > 0.0),
-      ) {
-        (true, _) => Relation::Covered,
-        (false, true) => Relation::Outside,
-        (false, false) => Relation::Crosses,
-      },
-    )
+    for (low, high, start, end) in [
+      (self.low.x, self.high.x, inner.low.x, inner.high.x),
+      (self.low.y, self.high.y, inner.low.y, inner.high.y),
+    ] {
+      match (low <= start, end <= high) {
+        (true, true) => continue,
+        _ => relation = Relation::Crosses,
+      }
+
+      match (end.partial_cmp(&low), high.partial_cmp(&start), end > start) {
+        (Some(Ordering::Less), ..)
+        | (_, Some(Ordering::Less), _)
+        | (Some(Ordering::Equal), _, true)
+        | (_, Some(Ordering::Equal), true) => return Ok(Relation::Outside),
+        _ => {}
+      }
+    }
+
+    Ok(relation)
   }
 }
 
@@ -98,10 +92,7 @@ enum Relation {
 pub fn clip(src: &[Point; 2], clip: &FloatRectangle) -> Result<ClippedLine, Never> {
   let Ok(extent) = Extent::from_rect(clip);
   let [first, second] = *src;
-  let (upper, lower) = match first.y.partial_cmp(&second.y) {
-    Some(Ordering::Less) => (first, second),
-    Some(Ordering::Equal | Ordering::Greater) | None => (second, first),
-  };
+  let Ok((upper, lower)) = clip_upper(first, second);
 
   match (
     lower.y.partial_cmp(&extent.low.y),
@@ -115,13 +106,7 @@ pub fn clip(src: &[Point; 2], clip: &FloatRectangle) -> Result<ClippedLine, Neve
   }
 
   let Ok(trimmed) = between_rows(src, extent);
-  let [first_trimmed, second_trimmed] = trimmed;
-  let (left, right, order) = match first.x.partial_cmp(&second.x) {
-    Some(Ordering::Less) => (first_trimmed, second_trimmed, PointOrder::Forward),
-    Some(Ordering::Equal | Ordering::Greater) | None => {
-      (second_trimmed, first_trimmed, PointOrder::Reversed)
-    }
-  };
+  let Ok((left, right, order)) = ordered_endpoints(trimmed, first.x.partial_cmp(&second.x));
 
   match (right.x <= extent.low.x, left.x >= extent.high.x) {
     (true, _) => return projected(trimmed, Column(extent.low.x)),
@@ -129,29 +114,67 @@ pub fn clip(src: &[Point; 2], clip: &FloatRectangle) -> Result<ClippedLine, Neve
     (false, false) => {}
   }
 
-  let Ok((entry, left_tail)) =
-    match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(extent.low.x)) {
-      Some(::core::cmp::Ordering::Less) => limit_side(&trimmed, left, Column(extent.low.x)),
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-        Ok((left, None))
-      }
-    };
-  let Ok((exit, right_tail)) =
-    match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(extent.high.x)) {
-      Some(::core::cmp::Ordering::Greater) => limit_side(&trimmed, right, Column(extent.high.x)),
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-        Ok((right, None))
-      }
-    };
-  let mut clipped = match (left_tail, right_tail) {
+  let Ok((entry, left_tail)) = clip_left_endpoint(extent, trimmed, left);
+  let Ok((exit, right_tail)) = clip_right_endpoint(extent, trimmed, right);
+  let Ok(mut clipped) = clip_left_tail(entry, left_tail, exit, right_tail);
+  let Ok(()) = clipped.put_in_order(order);
+
+  Ok(clipped)
+}
+
+fn clip_upper(first: Point, second: Point) -> Result<(Point, Point), Never> {
+  Ok(match first.y.partial_cmp(&second.y) {
+    Some(Ordering::Less) => (first, second),
+    Some(Ordering::Equal | Ordering::Greater) | None => (second, first),
+  })
+}
+
+fn ordered_endpoints(
+  [first, second]: [Point; 2],
+  direction: Option<Ordering>,
+) -> Result<(Point, Point, PointOrder), Never> {
+  Ok(match direction {
+    Some(Ordering::Less) => (first, second, PointOrder::Forward),
+    Some(Ordering::Equal | Ordering::Greater) | None => (second, first, PointOrder::Reversed),
+  })
+}
+
+fn clip_left_endpoint(
+  extent: Extent,
+  trimmed: [Point; 2],
+  left: Point,
+) -> Result<(Point, Option<Point>), Never> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(extent.low.x)) {
+    Some(::core::cmp::Ordering::Less) => limit_side(&trimmed, left, Column(extent.low.x)),
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
+      Ok((left, None))
+    }
+  }
+}
+
+fn clip_right_endpoint(
+  extent: Extent,
+  trimmed: [Point; 2],
+  right: Point,
+) -> Result<(Point, Option<Point>), Never> {
+  match ::core::cmp::PartialOrd::partial_cmp(&(right.x), &(extent.high.x)) {
+    Some(::core::cmp::Ordering::Greater) => limit_side(&trimmed, right, Column(extent.high.x)),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok((right, None)),
+  }
+}
+
+fn clip_left_tail(
+  entry: Point,
+  left_tail: Option<Point>,
+  exit: Point,
+  right_tail: Option<Point>,
+) -> Result<ClippedLine, Never> {
+  Ok(match (left_tail, right_tail) {
     (None, None) => ClippedLine::Segment([entry, exit]),
     (Some(from), None) => ClippedLine::Bent([from, entry, exit]),
     (None, Some(to)) => ClippedLine::Bent([entry, exit, to]),
     (Some(from), Some(to)) => ClippedLine::Crossing([from, entry, exit, to]),
-  };
-  let Ok(()) = clipped.put_in_order(order);
-
-  Ok(clipped)
+  })
 }
 
 fn projected(points: [Point; 2], Column(x): Column) -> Result<ClippedLine, Never> {
@@ -209,21 +232,34 @@ pub fn intersect(
     None => {}
   }
 
-  let Ok([before, after]) = between_rows(src, extent);
-  let (left, right, order) = match before.x.partial_cmp(&after.x) {
-    Some(Ordering::Less) => (before, after, PointOrder::Forward),
-    Some(Ordering::Equal | Ordering::Greater) | None => (after, before, PointOrder::Reversed),
-  };
-  let projects_outside = right.x <= extent.low.x || left.x >= extent.high.x;
-  let on_edge = before.x.partial_cmp(&after.x) == Some(Ordering::Equal)
-    && before.x >= extent.low.x
-    && before.x <= extent.high.x;
+  let Ok(trimmed) = between_rows(src, extent);
+  let [before, after] = trimmed;
+  let direction = before.x.partial_cmp(&after.x);
+  let Ok((left, right, order)) = ordered_endpoints(trimmed, direction);
+  let on_edge = matches!(
+    (
+      direction,
+      (extent.low.x..=extent.high.x).contains(&before.x)
+    ),
+    (Some(Ordering::Equal), true)
+  );
 
-  match (projects_outside, on_edge) {
-    (true, false) => return Ok(IntersectAnswer::No),
-    (false, _) | (true, true) => {}
+  match (on_edge, right.x <= extent.low.x, left.x >= extent.high.x) {
+    (false, true, _) | (false, _, true) => return Ok(IntersectAnswer::No),
+    _ => {}
   }
 
+  let Ok((entry, exit)) = intersect_exit(src, extent, left, right);
+
+  intersect_with_exit(dst, order, entry, exit)
+}
+
+fn intersect_exit(
+  src: &[Point; 2],
+  extent: Extent,
+  left: Point,
+  right: Point,
+) -> Result<(Point, Point), Never> {
   let Ok(entry) = match ::core::cmp::PartialOrd::partial_cmp(&(left.x), &(extent.low.x)) {
     Some(::core::cmp::Ordering::Less) => cross_column(src, Column(extent.low.x)),
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(left),
@@ -232,7 +268,15 @@ pub fn intersect(
     Some(::core::cmp::Ordering::Greater) => cross_column(src, Column(extent.high.x)),
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(right),
   };
+  Ok((entry, exit))
+}
 
+fn intersect_with_exit(
+  dst: &mut [Point; 2],
+  order: PointOrder,
+  entry: Point,
+  exit: Point,
+) -> Result<IntersectAnswer, Never> {
   *dst = match order {
     PointOrder::Forward => [entry, exit],
     PointOrder::Reversed => [exit, entry],
@@ -251,6 +295,16 @@ fn between_rows(src: &[Point; 2], extent: Extent) -> Result<[Point; 2], Never> {
     Some(::core::cmp::Ordering::Less) => cross_row(src, Row(extent.low.y)),
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => Ok(upper),
   };
+  between_rows_with_upper(src, extent, lower, order, upper_2)
+}
+
+fn between_rows_with_upper(
+  src: &[Point; 2],
+  extent: Extent,
+  lower: Point,
+  order: PointOrder,
+  upper_2: Point,
+) -> Result<[Point; 2], Never> {
   let Ok(lower_2) = match ::core::cmp::PartialOrd::partial_cmp(&(lower.y), &(extent.high.y)) {
     Some(::core::cmp::Ordering::Greater) => cross_row(src, Row(extent.high.y)),
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Ok(lower),
@@ -337,4 +391,30 @@ fn pin<T: Copy + PartialOrd>(value: T, [first, second]: [T; 2]) -> Result<T, Nev
       ) => value,
     },
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{FloatRectangle, IntersectAnswer, Point, intersect};
+
+  #[test]
+  fn a_line_on_the_clip_edge_is_visible_but_a_span_that_only_touches_it_is_not()
+  -> Result<(), &'static str> {
+    let Ok(rectangle) = FloatRectangle::from_ltrb(0.0, 0.0, 8.0, 8.0);
+    let clip = rectangle.ok_or("invalid clip rectangle")?;
+
+    for (edge, outside) in [(0.0, -1.0), (8.0, 9.0)] {
+      let on_edge = [Point { x: edge, y: 1.0 }, Point { x: edge, y: 7.0 }];
+      let touching = [Point { x: outside, y: 1.0 }, Point { x: edge, y: 7.0 }];
+      let mut dst = touching;
+      let Ok(visible) = intersect(&on_edge, &clip, &mut dst);
+      assert_eq!(visible, IntersectAnswer::Yes);
+      assert_eq!(dst, on_edge);
+
+      let Ok(hidden) = intersect(&touching, &clip, &mut dst);
+      assert_eq!(hidden, IntersectAnswer::No);
+    }
+
+    Ok(())
+  }
 }

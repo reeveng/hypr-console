@@ -57,8 +57,8 @@ fn memory_sources_answer_the_same_reads() -> Result<(), Failure> {
 
 #[cfg(feature = "std")]
 mod hosted {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::{Failure, SourceErrorKind, boundaries};
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_byte_sources::{ByteSource, FileSource, ReadSeekSource};
   use console_core_never::Never;
   use std::io::{self, Cursor, ErrorKind, Read, Seek, SeekFrom};
@@ -143,14 +143,7 @@ mod hosted {
         reason = "the test reader delegates only to an in-memory Cursor, which cannot wait on an I/O device"
       )
     )]
-    #[cfg_attr(
-      dylint_lib = "explicit051_no_machine_width",
-      allow(
-        explicit051_no_machine_width,
-        reason = "std::io::Read requires a usize byte count; source offsets and lengths are held as u64"
-      )
-    )]
-    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize> {
       self.reads = self.reads.within_limits_add(1);
 
       let read_fault = match self.reads {

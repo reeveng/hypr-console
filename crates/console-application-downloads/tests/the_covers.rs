@@ -15,9 +15,7 @@ const PICTURE: &[u8] = b"\x89PNG\r\n\x1a\n a picture the server chose";
 type Serving = Fiber<File, (), io::Error>;
 
 fn answering(status: &'static str) -> io::Result<(String, Serving)> {
-  let listening = TcpListener::bind("127.0.0.1:0")?;
-  listening.set_nonblocking(true)?;
-  let local = listening.local_addr()?;
+  let (listening, local) = answering_listening()?;
   let port = local.port();
   let stop = LocalWakeups::run(latch::pipe())?;
   let serving = LocalThreads::run(Fiber::start(stop.saying, move || {
@@ -28,6 +26,13 @@ fn answering(status: &'static str) -> io::Result<(String, Serving)> {
   }))?;
 
   Ok((format!("http://127.0.0.1:{port}/cover.png"), serving))
+}
+
+fn answering_listening() -> io::Result<(TcpListener, std::net::SocketAddr)> {
+  let listening = TcpListener::bind("127.0.0.1:0")?;
+  listening.set_nonblocking(true)?;
+  let local = listening.local_addr()?;
+  Ok((listening, local))
 }
 
 fn answer(listening: &TcpListener, stop: BorrowedFd<'_>, status: &str) -> io::Result<()> {
@@ -41,6 +46,14 @@ fn answer(listening: &TcpListener, stop: BorrowedFd<'_>, status: &str) -> io::Re
     Ready::Stopped => return Ok(()),
     Ready::Elapsed => return Err(io::Error::from(io::ErrorKind::TimedOut)),
   };
+  answer_set_nonblocking(stop, status, &mut asked)
+}
+
+fn answer_set_nonblocking(
+  stop: BorrowedFd<'_>,
+  status: &str,
+  asked: &mut TcpStream,
+) -> io::Result<()> {
   asked.set_nonblocking(true)?;
   let ready = LocalWakeups::run(latch::wait(
     stop,
@@ -48,8 +61,12 @@ fn answer(listening: &TcpListener, stop: BorrowedFd<'_>, status: &str) -> io::Re
     Some(Duration::from_secs(2)),
   ))?;
 
+  answer_with_asked(status, asked, ready)
+}
+
+fn answer_with_asked(status: &str, asked: &mut TcpStream, ready: Ready) -> io::Result<()> {
   match ready {
-    Ready::Readable => requested(&mut asked)?,
+    Ready::Readable => requested(asked)?,
     Ready::Stopped => return Ok(()),
     Ready::Elapsed => return Err(io::Error::from(io::ErrorKind::TimedOut)),
   }

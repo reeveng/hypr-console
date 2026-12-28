@@ -453,21 +453,7 @@ where
     let mut continuing = 0_u64;
 
     for (lane, word) in ready.iter().zip(words) {
-      match &self.table {
-        Some(table) => {
-          let expected = table
-            .decision(lane.state)
-            .map_err(|Rejected| Error::InvalidReply)?;
-
-          match expected.cmp(&word) {
-            Ordering::Equal => {}
-            Ordering::Less | Ordering::Greater => return Err(Error::InvalidReply),
-          }
-        }
-        None => {}
-      }
-
-      let position = lane.position;
+      let position = self.authorize_wave_for_word(lane, word)?;
       let Ok(offset) = index(position);
       let slot = slots.get_mut(offset).ok_or(Error::InvalidReply)?;
       *slot = match (self.authorize)(lane.state, word) {
@@ -500,5 +486,23 @@ where
       ready: continuing,
       effects,
     })
+  }
+
+  fn authorize_wave_for_word(&self, lane: &ReadyLane, word: u32) -> Result<u64, Error> {
+    match &self.table {
+      Some(table) => {
+        let expected = table
+          .decision(lane.state)
+          .map_err(|Rejected| Error::InvalidReply)?;
+
+        match expected.cmp(&word) {
+          Ordering::Equal => {}
+          Ordering::Less | Ordering::Greater => return Err(Error::InvalidReply),
+        }
+      }
+      None => {}
+    }
+
+    Ok(lane.position)
   }
 }

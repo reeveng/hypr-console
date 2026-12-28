@@ -7,7 +7,6 @@
 //! at whatever depth is stopped with it rather than found weeks later.
 
 use console_core_iteration::reject::*;
-use console_core_computer_concepts::Equality;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
@@ -28,10 +27,10 @@ use console_development_tasks::ready::{
   Before, Checkout, Ready, ReadyEffect, ReadyEvent, Run, Step, Tree,
 };
 use console_development_tasks::task::{self, Suite, Task};
+use console_operating_system::program_lifetime::alongside;
 use console_operating_system::program_runtime::{self, Clock, Interpreter};
 use console_operating_system::systemd::LocalSystemd;
 use console_operating_system::systemd::{Scopes, nothing_left_in, scopes};
-use console_operating_system::program_lifetime::alongside;
 use console_program_contract::{Event, Exit};
 
 mod guest;
@@ -63,11 +62,15 @@ enum TaskError {
   Unstarted(String, io::Error),
   Failed(String),
   Unread(String),
+  Workspace(WorkspaceError),
+  Ready(String),
+  Test(String),
+}
+
+enum WorkspaceError {
   Metadata(String),
   NoRoot(String),
   Unwritten(String),
-  Ready(String),
-  Test(String),
   NoToolchain,
 }
 
@@ -77,13 +80,21 @@ impl fmt::Display for TaskError {
       TaskError::Unstarted(what, why) => write!(to, "could not start {what}: {why}"),
       TaskError::Failed(what) => write!(to, "{what} did not pass"),
       TaskError::Unread(what) => write!(to, "could not read what {what} answered"),
-      TaskError::Metadata(why) => {
+      TaskError::Ready(why) | TaskError::Test(why) => to.write_str(why),
+      TaskError::Workspace(fault) => fault.fmt(to),
+    }
+  }
+}
+
+impl fmt::Display for WorkspaceError {
+  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Metadata(why) => {
         write!(to, "cargo metadata said something this cannot read: {why}")
       }
-      TaskError::NoRoot(why) => write!(to, "not inside this tree: {why}"),
-      TaskError::Unwritten(why) => write!(to, "the pass could not be written down: {why}"),
-      TaskError::Ready(why) | TaskError::Test(why) => to.write_str(why),
-      TaskError::NoToolchain => write!(
+      Self::NoRoot(why) => write!(to, "not inside this tree: {why}"),
+      Self::Unwritten(why) => write!(to, "the pass could not be written down: {why}"),
+      Self::NoToolchain => write!(
         to,
         "rustup is not on PATH, and the lint suite asks it which toolchain it is"
       ),
@@ -116,86 +127,96 @@ fn main() -> ExitCode {
 fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
   let Ok(named) = line.subcommand();
   let Ok(rest) = line.operands();
-  let found = match named {
-    Some(task) => task,
-    None => Task::Help,
-  };
 
-  match found {
-    Task::Help => {
+  match named {
+    None | Some(Task::Help) => {
       let Ok(said) = task::help();
-
       println!("{said}");
-
       Ok(())
     }
-    Task::Solutions => {
-      let guide = console_development_tasks::solutions::lookup(rest)
-        .map_err(|fault| TaskError::Test(fault.to_string()))?;
-      println!("{guide}");
-      Ok(())
+    Some(Task::Solutions) => solutions(rest),
+    Some(Task::Test | Task::Ready | Task::Reached) => workspace_task(named, rest),
+    Some(Task::GuestTest) => guest::run(rest).map_err(|fault| TaskError::Test(fault.to_string())),
+    Some(Task::Map | Task::Rules | Task::Alone) => tool_task(named, rest),
+  }
+}
+
+fn solutions(rest: &[String]) -> Result<(), TaskError> {
+  let guide = console_development_tasks::solutions::lookup(rest)
+    .map_err(|fault| TaskError::Test(fault.to_string()))?;
+  println!("{guide}");
+  Ok(())
+}
+
+fn workspace_task(named: Option<Task>, rest: &[String]) -> Result<(), TaskError> {
+  let root = workspace_root()?;
+
+  match named {
+    Some(Task::Test) => test_run(rest).and_then(|run| ready(&root, &run)),
+    Some(Task::Ready) => ready(&root, &Run::Deploy),
+    Some(Task::Reached) => print_scope(&root, rest.first().cloned()),
+    None
+    | Some(
+      Task::Map | Task::Rules | Task::Alone | Task::Solutions | Task::Help | Task::GuestTest,
+    ) => Err(TaskError::Test(String::from("expected a workspace task"))),
+  }
+}
+
+fn print_scope(root: &Path, since: Option<String>) -> Result<(), TaskError> {
+  let scope = reached_since(root, since)?;
+  let Ok(flags) = scope.flags();
+  println!("{}", flags.join(" "));
+  Ok(())
+}
+
+fn tool_task(named: Option<Task>, rest: &[String]) -> Result<(), TaskError> {
+  match named {
+    Some(Task::Map) => map_scope(rest),
+    Some(Task::Rules) => run_rules(rest),
+    Some(Task::Alone) => alone(rest, &[]),
+    None
+    | Some(
+      Task::Test | Task::Ready | Task::Reached | Task::Solutions | Task::Help | Task::GuestTest,
+    ) => Err(TaskError::Test(String::from("expected a tool task"))),
+  }
+}
+
+fn run_rules(rest: &[String]) -> Result<(), TaskError> {
+  match rest {
+    [] => {
+      let Ok(flags) = Scope::Workspace.flags();
+      rules(&flags)
     }
-    Task::Test => {
-      let root = workspace_root()?;
-      let run = test_run(rest)?;
-
-      ready(&root, &run)
-    }
-    Task::GuestTest => guest::run(rest).map_err(|fault| TaskError::Test(fault.to_string())),
-    Task::Ready => {
-      let root = workspace_root()?;
-
-      ready(&root, &Run::Deploy)
-    }
-    Task::Reached => {
-      let root = workspace_root()?;
-      let since = rest.first().cloned();
-      let scope = reached_since(&root, since)?;
-      let Ok(flags) = scope.flags();
-
-      println!("{}", flags.join(" "));
-
-      Ok(())
-    }
-    Task::Map => map_scope(rest),
-    Task::Rules => match rest.len() {
-      0 => {
-        let Ok(flags) = Scope::Workspace.flags();
-
-        rules(&flags)
-      }
-      1.. => rules(rest),
-    },
-    Task::Alone => alone(rest, &[]),
+    [_, ..] => rules(rest),
   }
 }
 
 fn map_scope(rest: &[String]) -> Result<(), TaskError> {
   match rest {
-      [] => workspace_root().and_then(|root| map(&root)),
-      [scope] => match scope.as_str() {
-        "operating-system" => cargo(&[
-          "run",
-          "--quiet",
-          "--locked",
-          "--bin",
-          "console-architecture",
-          "--",
-          "--operating-system",
-        ]),
-        _ => Err(TaskError::Test(String::from(
-          "usage: just map [operating-system]",
-        ))),
-      },
-      [_, _, ..] => Err(TaskError::Test(String::from(
+    [] => workspace_root().and_then(|root| map(&root)),
+    [scope] => match scope.as_str() {
+      "operating-system" => cargo(&[
+        "run",
+        "--quiet",
+        "--locked",
+        "--bin",
+        "console-architecture",
+        "--",
+        "--operating-system",
+      ]),
+      _ => Err(TaskError::Test(String::from(
         "usage: just map [operating-system]",
       ))),
-    }
+    },
+    [_, _, ..] => Err(TaskError::Test(String::from(
+      "usage: just map [operating-system]",
+    ))),
+  }
 }
 
 fn workspace_root() -> Result<PathBuf, TaskError> {
   console_repository::LocalFiles::run(console_repository::root())
-    .map_err(|why| TaskError::NoRoot(why.to_string()))
+    .map_err(|why| TaskError::Workspace(WorkspaceError::NoRoot(why.to_string())))
 }
 
 fn alone(words: &[String], environment: &[(&str, &str)]) -> Result<(), TaskError> {
@@ -316,36 +337,41 @@ fn asked(program: Program, arguments: &[&str]) -> Result<Reply, TaskError> {
 }
 
 fn test_run(arguments: &[String]) -> Result<Run, TaskError> {
-  let suites = match arguments {
-    [] => task::QUICK.to_vec(),
+  match arguments {
+    [] => Ok(Run::Tests(task::QUICK.to_vec())),
     [suite, name] => {
-      let Ok(panel) = Suite::Panels.word();
-
-      return match Equality::from(suite == panel) {
-        Equality::Equal => match name.as_str() {
-          "" => Ok(Run::Tests(vec![Suite::Panels])),
-          _ => Ok(Run::PanelTest(name.clone())),
-        },
-        Equality::Unequal => invalid_test_selection(),
-      };
+      let Ok(selected) = Suite::from_word(suite);
+      panel_test(selected, name)
     }
-    [name] => match name.as_str() {
-      "quick" => task::QUICK.to_vec(),
-      "e2e" => task::E2E.to_vec(),
-      "all" => Suite::VARIANTS.to_vec(),
-      word => {
-        let Ok(selected) = Suite::from_word(word);
+    [name] => named_tests(name),
+    _ => invalid_test_selection(),
+  }
+}
 
-        match selected {
-          Some(suite) => vec![suite],
-          None => return invalid_test_selection(),
-        }
-      }
-    },
-    _ => return invalid_test_selection(),
-  };
+fn panel_test(suite: Option<Suite>, name: &str) -> Result<Run, TaskError> {
+  match (suite, name) {
+    (Some(Suite::Panels), "") => Ok(Run::Tests(vec![Suite::Panels])),
+    (Some(Suite::Panels), _) => Ok(Run::PanelTest(String::from(name))),
+    (Some(_) | None, _) => invalid_test_selection(),
+  }
+}
 
-  Ok(Run::Tests(suites))
+fn named_tests(name: &str) -> Result<Run, TaskError> {
+  match name {
+    "quick" => Ok(Run::Tests(task::QUICK.to_vec())),
+    "e2e" => Ok(Run::Tests(task::E2E.to_vec())),
+    "all" => Ok(Run::Tests(Suite::VARIANTS.to_vec())),
+    word => single_test(word),
+  }
+}
+
+fn single_test(word: &str) -> Result<Run, TaskError> {
+  let Ok(selected) = Suite::from_word(word);
+
+  match selected {
+    Some(suite) => Ok(Run::Tests(vec![suite])),
+    None => invalid_test_selection(),
+  }
 }
 
 fn invalid_test_selection<T>() -> Result<T, TaskError> {
@@ -431,15 +457,11 @@ impl ReadyInterpreter<'_> {
         result: ask(self.root, step).map_err(|fault| fault.to_string()),
       }),
       ReadyEffect::RecheckTree => tree_state().map(ReadyEvent::TreeRechecked),
-      ReadyEffect::RecordPass { path, tree_id } => {
-        LocalFiles::run(console_core_atomic_writes::whole(
-          path,
-          format!("{tree_id}\n").as_bytes(),
-        ))
-        .map_err(|why| TaskError::Unwritten(why.to_string()))?;
-
-        Ok(ReadyEvent::PassRecorded)
-      }
+      ReadyEffect::RecordPass { path, tree_id } => LocalFiles::run(
+        console_core_atomic_writes::whole(path, format!("{tree_id}\n").as_bytes()),
+      )
+      .map_err(|why| TaskError::Workspace(WorkspaceError::Unwritten(why.to_string())))
+      .map(|()| ReadyEvent::PassRecorded),
     }
   }
 }
@@ -542,37 +564,7 @@ fn manifest_history(root: &Path) -> Result<PathBuf, TaskError> {
   let mut stream = String::new();
 
   for line in commits.lines() {
-    let (revision, timestamp) = line
-      .split_once(' ')
-      .ok_or_else(|| TaskError::Unread(String::from("git log")))?;
-    let timestamp_seconds = timestamp
-      .parse::<u64>()
-      .map_err(|_| TaskError::Unread(String::from("manifest timestamp")))?;
-    let paths = answer(
-      Program::Git,
-      &[
-        "ls-tree",
-        "--name-only",
-        revision,
-        "--",
-        "desktop.conf",
-        "machines.conf",
-      ],
-    )?;
-
-    stream.push_str(&format!(
-      "commit refs/heads/manifests\ncommitter Test <test@example.invalid> {timestamp_seconds} +0000\ndata 0\n\ndeleteall\n"
-    ));
-
-    for name in paths.lines() {
-      let contents = answer(Program::Git, &["show", &format!("{revision}:{name}")])?;
-      stream.push_str(&format!(
-        "M 100644 inline {name}\ndata {}\n{contents}\n",
-        contents.len()
-      ));
-    }
-
-    stream.push('\n');
+    append_commit(&mut stream, line)?;
   }
 
   let fixture = root.join("target/console-test-manifests.import");
@@ -585,13 +577,48 @@ fn manifest_history(root: &Path) -> Result<PathBuf, TaskError> {
   Ok(fixture)
 }
 
+fn append_commit(stream: &mut String, line: &str) -> Result<(), TaskError> {
+  let (revision, timestamp) = line
+    .split_once(' ')
+    .ok_or_else(|| TaskError::Unread(String::from("git log")))?;
+  let timestamp_seconds = timestamp
+    .parse::<u64>()
+    .map_err(|_| TaskError::Unread(String::from("manifest timestamp")))?;
+  let paths = answer(
+    Program::Git,
+    &[
+      "ls-tree",
+      "--name-only",
+      revision,
+      "--",
+      "desktop.conf",
+      "machines.conf",
+    ],
+  )?;
+
+  stream.push_str(&format!(
+      "commit refs/heads/manifests\ncommitter Test <test@example.invalid> {timestamp_seconds} +0000\ndata 0\n\ndeleteall\n"
+    ));
+
+  for name in paths.lines() {
+    let contents = answer(Program::Git, &["show", &format!("{revision}:{name}")])?;
+    stream.push_str(&format!(
+      "M 100644 inline {name}\ndata {}\n{contents}\n",
+      contents.len()
+    ));
+  }
+
+  stream.push('\n');
+  Ok(())
+}
+
 fn toolchain() -> Result<(), TaskError> {
   let Ok(name) = Program::Rustup.name();
   let Ok(found) = LocalPrograms::run(installed(name));
 
   match found {
     Installed::Yes => Ok(()),
-    Installed::No => Err(TaskError::NoToolchain),
+    Installed::No => Err(TaskError::Workspace(WorkspaceError::NoToolchain)),
   }
 }
 
@@ -611,8 +638,11 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
       "tools/explicit-rust/Cargo.toml",
     ],
   )?;
-  let libraries = console_development_tasks::rules::libraries(&metadata)
-    .map_err(|why| TaskError::Metadata(format!("the lint workspace: {why:?}")))?;
+  let libraries = console_development_tasks::rules::libraries(&metadata).map_err(|why| {
+    TaskError::Workspace(WorkspaceError::Metadata(format!(
+      "the lint workspace: {why:?}"
+    )))
+  })?;
   let Ok(selection) = console_development_tasks::rules::selection(&libraries);
 
   println!(
@@ -647,6 +677,10 @@ fn rules(flags: &[String]) -> Result<(), TaskError> {
 
   alone(&words, &[])?;
 
+  firmware_rules(flags, selection)
+}
+
+fn firmware_rules(flags: &[String], selection: Vec<String>) -> Result<(), TaskError> {
   let firmware = flags
     .iter()
     .find(|flag| matches!(flag.as_str(), "--workspace" | KERNEL | UEFI_KERNEL));
@@ -698,6 +732,10 @@ fn map(root: &Path) -> Result<(), TaskError> {
     Err(_none_kept) => checked_from_nothing()?,
   }
 
+  draw_map(root)
+}
+
+fn draw_map(root: &Path) -> Result<(), TaskError> {
   let facts = root.join(FACTS).display().to_string();
   let Ok(dylint) = Program::Cargo.words(
     [
@@ -755,12 +793,9 @@ fn checked_from_nothing() -> Result<(), TaskError> {
   ) {
     Ok(entries) => entries
       .flatten()
-      .flat_map(|entry| match entry.file_type() {
-        Ok(kind) => match DirectoryKind::from(kind.is_dir()) {
-          DirectoryKind::Directory => Some(entry.path()),
-          DirectoryKind::Other => None,
-        },
-        Err(_unreadable) => None,
+      .flat_map(|entry| {
+        let Ok(found) = checked_directory(entry);
+        found
       })
       .collect(),
     Err(_absent) => Vec::new(),
@@ -775,6 +810,18 @@ fn checked_from_nothing() -> Result<(), TaskError> {
   Ok(())
 }
 
+fn checked_directory(
+  entry: console_core_atomic_writes::filesystem::DirectoryEntry,
+) -> Result<Option<PathBuf>, Never> {
+  Ok(match entry.file_type() {
+    Ok(kind) => match DirectoryKind::from(kind.is_dir()) {
+      DirectoryKind::Directory => Some(entry.path()),
+      DirectoryKind::Other => None,
+    },
+    Err(_unreadable) => None,
+  })
+}
+
 fn reached_since(root: &Path, since: Option<String>) -> Result<Scope, TaskError> {
   let revision = match since {
     Some(previous) => previous,
@@ -786,14 +833,16 @@ fn reached_since(root: &Path, since: Option<String>) -> Result<Scope, TaskError>
   )?;
 
   match held {
-    Reply::Yes => {}
-    Reply::No => return Ok(Scope::Workspace),
+    Reply::Yes => scope_for_revision(root, &revision),
+    Reply::No => Ok(Scope::Workspace),
   }
+}
 
+fn changed_paths(revision: &str) -> Result<Vec<String>, TaskError> {
   let checkout = tree_state()?;
   let between = answer(
     Program::Git,
-    &["diff", "--name-only", &revision, &checkout.tree_id],
+    &["diff", "--name-only", revision, &checkout.tree_id],
   )?;
   let uncommitted = answer(Program::Git, &["diff", "--name-only", "HEAD"])?;
   let untracked = answer(
@@ -806,8 +855,13 @@ fn reached_since(root: &Path, since: Option<String>) -> Result<Scope, TaskError>
     .chain(untracked.lines())
     .map(str::to_string)
     .collect();
+  Ok(changed)
+}
+
+fn scope_for_revision(root: &Path, revision: &str) -> Result<Scope, TaskError> {
+  let changed = changed_paths(revision)?;
   let packages = metadata(root)?;
-  let built_from = affected_by_what_every_crate_is_built_from(&revision, &changed, &packages)?;
+  let built_from = affected_by_what_every_crate_is_built_from(revision, &changed, &packages)?;
   let Ok(walking) = walking_out(root, &packages);
   let Ok(readers) = reached::readers(&packages, &walking);
   let Ok(scope) = reached::reached(&changed, &packages, &readers, &built_from);
@@ -831,7 +885,10 @@ fn changed_file(
 
   let before = from_history(&format!("{since}:{name}"))?;
   let after = on_disk(name)?;
-  let Ok(result) = affected(Change { before: &before, after: &after });
+  let Ok(result) = affected(Change {
+    before: &before,
+    after: &after,
+  });
 
   Ok(result)
 }
@@ -906,7 +963,7 @@ fn metadata(root: &Path) -> Result<Vec<Package>, TaskError> {
     &["metadata", "--format-version", "1", "--offline", "--locked"],
   )?;
   let read = console_development_tasks::rules::read_metadata(&said)
-    .map_err(|why| TaskError::Metadata(format!("{why:?}")))?;
+    .map_err(|why| TaskError::Workspace(WorkspaceError::Metadata(format!("{why:?}"))))?;
   let members: BTreeSet<_> = read.workspace_members.into_iter().collect();
 
   Ok(
@@ -932,18 +989,7 @@ fn package(
     Some(folder) => folder,
     None => return Ok(None),
   };
-  let directory = match folder.strip_prefix(root) {
-    Ok(relative) => match PackageDirectory::from(
-      !relative.as_os_str().is_empty()
-        && relative
-          .components()
-          .all(|component| matches!(component, Component::Normal(_))),
-    ) {
-      PackageDirectory::Nested => relative.to_str(),
-      PackageDirectory::Other => None,
-    },
-    Err(_outside_checkout) => None,
-  };
+  let Ok(directory) = package_directory(folder, root);
   let member = members.get(&read.id).map_or(Member::No, |_| Member::Yes);
 
   Ok(directory.map(|under_root| {
@@ -978,17 +1024,21 @@ enum DirectoryKind {
   Other,
 }
 
-enum PackageDirectory {
-  Nested,
-  Other,
-}
+fn package_directory<'a>(folder: &'a Path, root: &Path) -> Result<Option<&'a str>, Never> {
+  let relative = match folder.strip_prefix(root) {
+    Ok(path) => path,
+    Err(_outside_checkout) => return Ok(None),
+  };
+  let mut components = relative.components();
 
-impl From<bool> for PackageDirectory {
-  fn from(nested: bool) -> Self {
-    match nested {
-      true => Self::Nested,
-      false => Self::Other,
-    }
+  match components.next() {
+    Some(Component::Normal(_)) => Ok(
+      components
+        .all(|part| matches!(part, Component::Normal(_)))
+        .then_some(relative)
+        .and_then(Path::to_str),
+    ),
+    Some(_) | None => Ok(None),
   }
 }
 
@@ -997,6 +1047,44 @@ impl ::core::convert::From<bool> for DirectoryKind {
     match directory {
       true => Self::Directory,
       false => Self::Other,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_panel_tests_accept_a_second_argument() {
+    let pick = ["e2e-panels", "keyboard"].map(String::from);
+    assert!(matches!(test_run(&pick),Ok(Run::PanelTest(name)) if name=="keyboard"));
+    let whole = ["e2e-panels", ""].map(String::from);
+    assert!(matches!(test_run(&whole),Ok(Run::Tests(tests)) if tests==[Suite::Panels]));
+    assert!(matches!(
+      test_run(&["unit", "other"].map(String::from)),
+      Err(TaskError::Test(_))
+    ));
+    assert!(matches!(
+      test_run(&["unknown"].map(String::from)),
+      Err(TaskError::Test(_))
+    ));
+  }
+
+  #[test]
+  fn package_directories_must_be_nested_and_inside_the_checkout() {
+    let root = Path::new("/checkout");
+    let Ok(path) = package_directory(Path::new("/checkout/crates/example"), root);
+    assert_eq!(path, Some("crates/example"));
+
+    for rejected in [
+      "/checkout",
+      "/checkout/../elsewhere",
+      "/checkout/crates/../outside",
+      "/other",
+    ] {
+      let Ok(outside) = package_directory(Path::new(rejected), root);
+      assert_eq!(outside, None);
     }
   }
 }

@@ -1,13 +1,13 @@
 //! Selection belongs to the session. A mutation prepares one reversible change,
 //! including the dependent labels and both sides of each connection.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::relationships::{set, translate};
 use super::{
   Change, Document, Drawing, Error, Fields, Operation, Record, object, optional, required,
 };
 use crate::gesture::{Draft, Pointer};
 use crate::{Path, Selection, Style};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Point;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::Never;
@@ -26,6 +26,12 @@ fn corners([a, b]: [Point<i32>; 2]) -> Result<[Point<i32>; 2], Never> {
       y: a.y.max(b.y),
     },
   ])
+}
+
+#[derive(Default)]
+struct CopyIds {
+  elements: BTreeMap<String, String>,
+  groups: BTreeMap<String, String>,
 }
 
 impl Document {
@@ -59,6 +65,13 @@ impl Document {
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
     }
 
+    let Ok(slots) = self.enclosed_slots(a, b);
+
+    let Ok(expanded) = self.expand(slots, Operation::Move(ends));
+    Ok(expanded.into_keys().collect())
+  }
+
+  fn enclosed_slots(&self, a: Point<i32>, b: Point<i32>) -> Result<BTreeSet<u32>, Never> {
     let mut slots = BTreeSet::new();
 
     for (position, record) in self.elements.iter().enumerate() {
@@ -66,10 +79,11 @@ impl Document {
         Drawing::Editable(path) => path,
         Drawing::Fixed(_) | Drawing::Deleted | Drawing::Unsupported => continue,
       };
-      let inside = path
-        .points
-        .iter()
-        .all(|p| (a.x..=b.x).contains(&p.x) && (a.y..=b.y).contains(&p.y));
+      let inside = path.points.iter().all(|p| {
+        [(p.x, a.x..=b.x), (p.y, a.y..=b.y)]
+          .into_iter()
+          .all(|(coordinate, limits)| limits.contains(&coordinate))
+      });
 
       match inside.then_some(position) {
         Some(found) => {
@@ -80,8 +94,7 @@ impl Document {
       }
     }
 
-    let Ok(expanded) = self.expand(slots, Operation::Move(ends));
-    Ok(expanded.into_keys().collect())
+    Ok(slots)
   }
 
   pub(crate) fn bounds(
@@ -142,13 +155,21 @@ impl Document {
         }
       }
 
-      let mut fields = object(record.raw.get())?;
-      set(&mut fields, key, &head)?;
-      let revised = Record::revised(fields)?;
+      let revised = Self::marker_for_record(key, head, record)?;
       edits.push((slot, revised));
     }
 
     Ok((!edits.is_empty()).then_some(Change::Replace(edits)))
+  }
+
+  fn marker_for_record(
+    key: &str,
+    head: Option<crate::Arrowhead>,
+    record: &Record,
+  ) -> Result<Record, Error> {
+    let mut fields = object(record.raw.get())?;
+    set(&mut fields, key, &head)?;
+    Record::revised(fields)
   }
 
   pub(crate) fn edit(
@@ -231,41 +252,7 @@ impl Document {
 
     for (slot, record) in records {
       let mut fields = object(record.raw.get())?;
-      let mut changes = Fields::new();
-
-      match previous.stroke.cmp(&style.stroke) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => set(
-          &mut changes,
-          "strokeColor",
-          &format!("#{:06x}", style.stroke.min(0xffffff)),
-        )?,
-      }
-
-      match (previous.pattern, style.pattern) {
-        (crate::Stroke::Solid, crate::Stroke::Solid)
-        | (crate::Stroke::Dotted, crate::Stroke::Dotted)
-        | (crate::Stroke::Dashed, crate::Stroke::Dashed) => {}
-        _ => set(&mut changes, "strokeStyle", &style.pattern)?,
-      }
-
-      match previous.width.cmp(&style.width) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          set(&mut changes, "strokeWidth", &style.width.clamp(1, 32))?
-        }
-      }
-
-      match previous.fill.cmp(&style.fill) {
-        std::cmp::Ordering::Equal => {}
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-          let fill = match style.fill {
-            Some(rgb) => format!("#{:06x}", rgb.min(0xffffff)),
-            None => String::from("transparent"),
-          };
-          set(&mut changes, "backgroundColor", &fill)?;
-        }
-      }
+      let mut changes = Self::restyle_for_record(previous, style)?;
 
       changes.retain(|key, value| fields.get(key).map(|prior| prior.get()) != Some(value.get()));
 
@@ -281,9 +268,82 @@ impl Document {
     Ok((!edits.is_empty()).then_some(Change::Replace(edits)))
   }
 
+  fn restyle_for_record(
+    previous: Style,
+    style: Style,
+  ) -> Result<BTreeMap<String, std::boxed::Box<serde_json::value::RawValue>>, Error> {
+    let mut changes = Self::stroke_color_changes(previous, style)?;
+
+    Self::change_stroke_pattern(previous, style, &mut changes)?;
+
+    Self::change_stroke_width(previous, style, &mut changes)?;
+
+    Self::change_fill_color(previous, style, &mut changes)?;
+    Ok(changes)
+  }
+
+  fn stroke_color_changes(previous: Style, style: Style) -> Result<Fields, Error> {
+    let mut changes = Fields::new();
+
+    match previous.stroke.cmp(&style.stroke) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => set(
+        &mut changes,
+        "strokeColor",
+        &format!("#{:06x}", style.stroke.min(0xffffff)),
+      )?,
+    }
+
+    Ok(changes)
+  }
+
+  fn change_stroke_pattern(
+    previous: Style,
+    style: Style,
+    changes: &mut Fields,
+  ) -> Result<(), Error> {
+    match (previous.pattern, style.pattern) {
+      (crate::Stroke::Solid, crate::Stroke::Solid)
+      | (crate::Stroke::Dotted, crate::Stroke::Dotted)
+      | (crate::Stroke::Dashed, crate::Stroke::Dashed) => {}
+      _ => set(changes, "strokeStyle", &style.pattern)?,
+    }
+
+    Ok(())
+  }
+
+  fn change_stroke_width(
+    previous: Style,
+    style: Style,
+    changes: &mut Fields,
+  ) -> Result<(), Error> {
+    match previous.width.cmp(&style.width) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        set(changes, "strokeWidth", &style.width.clamp(1, 32))?
+      }
+    }
+
+    Ok(())
+  }
+
+  fn change_fill_color(previous: Style, style: Style, changes: &mut Fields) -> Result<(), Error> {
+    match previous.fill.cmp(&style.fill) {
+      std::cmp::Ordering::Equal => {}
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+        let fill = match style.fill {
+          Some(rgb) => format!("#{:06x}", rgb.min(0xffffff)),
+          None => String::from("transparent"),
+        };
+        set(changes, "backgroundColor", &fill)?;
+      }
+    }
+
+    Ok(())
+  }
+
   fn duplicate(&mut self, slots: &mut BTreeSet<u32>) -> Result<Option<Change>, Error> {
-    let mut ids = BTreeMap::new();
-    let mut groups = BTreeMap::<String, String>::new();
+    let mut ids = CopyIds::default();
     let mut batch = Vec::new();
 
     for slot in slots.iter() {
@@ -292,44 +352,76 @@ impl Document {
         Some(record) => object(record.raw.get())?,
         None => continue,
       };
-      let serial = self.fresh()?;
-      let id = format!("legion-{serial}");
-      let old = optional::<Option<String>>(&fields, "id")?;
 
-      match old {
-        Some(key) => {
-          let _ = ids.insert(key, id.clone());
-        }
-        None => {}
-      }
-
-      set(&mut fields, "id", &id)?;
-      let original = optional::<Option<Vec<String>>>(&fields, "groupIds")?;
-      let mut copied = Vec::new();
-
-      for name in original.into_iter().flatten() {
-        let next = match groups.entry(name) {
-          std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-          std::collections::btree_map::Entry::Vacant(entry) => {
-            let group = self.fresh()?;
-            entry.insert(format!("legion-{group}"))
-          }
-        };
-        copied.push(next.clone());
-      }
-
-      set(&mut fields, "groupIds", &copied)?;
-      set(&mut fields, "index", &())?;
-      translate(&mut fields, [ORIGIN, Point { x: 20, y: 20 }])?;
+      self.prepare_copy(&mut fields, &mut ids)?;
       batch.push(fields);
     }
 
+    self.duplicated_records(slots, &ids.elements, batch)
+  }
+
+  fn prepare_copy(&mut self, fields: &mut Fields, ids: &mut CopyIds) -> Result<(), Error> {
+    self.assign_copy_id(&mut ids.elements, fields)?;
+    let copied = self.copy_groups(&mut ids.groups, fields)?;
+    set(fields, "groupIds", &copied)?;
+    set(fields, "index", &())?;
+
+    translate(fields, [ORIGIN, Point { x: 20, y: 20 }])
+  }
+
+  fn assign_copy_id(
+    &mut self,
+    ids: &mut BTreeMap<String, String>,
+    fields: &mut Fields,
+  ) -> Result<(), Error> {
+    let serial = self.fresh()?;
+    let id = format!("legion-{serial}");
+    let old = optional::<Option<String>>(fields, "id")?;
+
+    match old {
+      Some(key) => {
+        let _ = ids.insert(key, id.clone());
+      }
+      None => {}
+    }
+
+    set(fields, "id", &id)
+  }
+
+  fn copy_groups(
+    &mut self,
+    groups: &mut BTreeMap<String, String>,
+    fields: &Fields,
+  ) -> Result<Vec<String>, Error> {
+    let original = optional::<Option<Vec<String>>>(fields, "groupIds")?;
+    let mut copied = Vec::new();
+
+    for name in original.into_iter().flatten() {
+      let next = match groups.entry(name) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+          let group = self.fresh()?;
+          entry.insert(format!("legion-{group}"))
+        }
+      };
+      copied.push(next.clone());
+    }
+
+    Ok(copied)
+  }
+
+  fn duplicated_records(
+    &self,
+    slots: &mut BTreeSet<u32>,
+    ids: &BTreeMap<String, String>,
+    batch: Vec<Fields>,
+  ) -> Result<Option<Change>, Error> {
     let mut copies = Vec::new();
     let mut picked = BTreeSet::new();
     let Ok(first) = fitted::<_, u32>(self.elements.len());
 
     for mut fields in batch {
-      remap(&mut fields, &ids)?;
+      remap(&mut fields, ids)?;
       let record = Record::revised(fields)?;
       let Ok(offset) = fitted::<_, u32>(copies.len());
       let _ = picked.insert(first.within_limits_add(offset));

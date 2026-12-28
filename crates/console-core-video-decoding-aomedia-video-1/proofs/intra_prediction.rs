@@ -91,8 +91,8 @@ fn intra_mode_equivalence() {
   let Ok(mode_after) = prepare_intra_mode(&config, mode, &mut angle_after);
   assert_eq!(mode_before, mode_after);
   assert_eq!(angle_before, angle_after);
-  kani::cover!(mode_before == Z1_PRED && mode == HOR_PRED && has_top);
-  kani::cover!(mode_before == Z3_PRED && mode == VERT_PRED && has_left);
+  kani::cover!(matches!((mode_before, mode), (Z1_PRED, HOR_PRED)) && has_top);
+  kani::cover!(matches!((mode_before, mode), (Z3_PRED, VERT_PRED)) && has_left);
 }
 
 fn reference_upsampled_sample([first, second, third, fourth]: [u8; 4]) -> u8 {

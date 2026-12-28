@@ -108,15 +108,22 @@ impl MethodTabs {
         TabInput::Continue
       }
       (_, TabFocus::Navigation, KeyPressKind::Initial) => {
-        let Ok(shortcut) = tab_shortcut(press);
+        let Ok(tab_input) = self.key_shortcut(press);
+        tab_input
+      }
+    })
+  }
 
-        match shortcut {
-          Some(motion) => {
-            self.shortcut_key = Some(press.code);
-            TabInput::Switch(motion)
-          }
-          None => TabInput::Continue,
+  fn key_shortcut(&mut self, press: PhysicalKeyPress) -> Result<TabInput, Never> {
+    Ok({
+      let Ok(shortcut) = tab_shortcut(press);
+
+      match shortcut {
+        Some(motion) => {
+          self.shortcut_key = Some(press.code);
+          TabInput::Switch(motion)
         }
+        None => TabInput::Continue,
       }
     })
   }
@@ -161,7 +168,8 @@ pub fn tabs(
     (Some(first), Some(second)) => [Some(first), Some(second)],
     (Some(_) | None, None) | (None, Some(_)) => [None, None],
   };
-  let positions = (0_i32..).map(|slot| 13_i32.within_limits_add(TAB_GAP.within_limits_multiply(slot)));
+  let positions =
+    (0_i32..).map(|slot| 13_i32.within_limits_add(TAB_GAP.within_limits_multiply(slot)));
   Ok(
     starting_tabs
       .into_iter()
@@ -276,10 +284,7 @@ pub fn panel(
     width: end.x.abs_diff(at.x),
     height: end.y.abs_diff(at.y),
   };
-  let Ok((fill, ink)) = match style {
-    Style::Highlighted => strip::Control::Focused.colors(wearing),
-    Style::Ordinary => Ok((wearing.panel, wearing.text)),
-  };
+  let Ok((fill, ink)) = panel_fill(wearing, style);
   let font = Font {
     family: FONT.to_owned(),
     height: ::core::primitive::u32::wrapping_div(size.height.within_limits_multiply(55), 100),
@@ -338,4 +343,14 @@ pub fn panel(
     }),
   ]);
   Ok(())
+}
+
+fn panel_fill(
+  wearing: &Wearing,
+  style: Style,
+) -> Result<(console_core_color::Oklch, console_core_color::Oklch), Never> {
+  match style {
+    Style::Highlighted => strip::Control::Focused.colors(wearing),
+    Style::Ordinary => Ok((wearing.panel, wearing.text)),
+  }
 }

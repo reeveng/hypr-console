@@ -52,7 +52,9 @@ impl<'a> Reader<'a> {
     let taken = self.peek(count)?;
     let Ok(width) = fitted::<_, u64>(count);
 
-    self.at = self.at.within_limits_add(width.within_limits_multiply(BYTE));
+    self.at = self
+      .at
+      .within_limits_add(width.within_limits_multiply(BYTE));
 
     Ok(taken)
   }

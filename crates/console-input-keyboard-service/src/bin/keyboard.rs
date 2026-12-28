@@ -60,6 +60,7 @@ use std::process::ExitCode;
 use console_core_time::{Effect, MonotonicClock};
 use console_input_alphabets::Orientation;
 use console_input_focus::{Received, Spans};
+use console_input_keyboard_client::remote::{self, Command};
 use console_input_keyboard_service::configuration::{self, Configuration};
 use console_input_keyboard_service::drawing::Surface;
 use console_input_keyboard_service::gamepad::{self, Change, Element, KeyboardCommand};
@@ -68,15 +69,12 @@ use console_input_keyboard_service::layout::{
   Drops, Kind, LayoutKind, find_layout, key, layout_keys, modifiers, of, toward, under,
 };
 use console_input_keyboard_service::paint;
-use console_input_keyboard_client::remote::{self, Command};
-use surface::{
-  Closed, PointerEvent, Retention, Screen, Showing, SurfaceError, Visibility,
-};
-use typing::{After, Typist};
+use console_operating_system::wayland::scale::Scale;
 use console_response_times::{Wait, Waiting};
 use console_screen::Shape;
-use console_operating_system::wayland::scale::Scale;
 use std::time::Instant;
+use surface::{Closed, PointerEvent, Retention, Screen, Showing, SurfaceError, Visibility};
+use typing::{After, Typist};
 
 use host::{Controller, LocalHost, Services};
 
@@ -787,7 +785,9 @@ impl<Dependency: Services> State<'_, Dependency> {
     self.act(want, &keys, services)
   }
 
-  fn ready_keys(&mut self) -> Result<Option<Vec<console_input_keyboard_service::layout::Placed>>, Never> {
+  fn ready_keys(
+    &mut self,
+  ) -> Result<Option<Vec<console_input_keyboard_service::layout::Placed>>, Never> {
     let Ok(showing_now) = self.screen.visibility();
 
     match showing_now {
@@ -1028,7 +1028,10 @@ impl<Dependency: Services> State<'_, Dependency> {
     self.press_placed(activation, at, key, services)
   }
 
-  fn key_at(&self, at: u32) -> Result<Option<console_input_keyboard_service::layout::Key>, Never> {
+  fn key_at(
+    &self,
+    at: u32,
+  ) -> Result<Option<console_input_keyboard_service::layout::Key>, Never> {
     let Ok(layout) = self.typist.layout();
     let Ok(place) = index(at);
 
@@ -1659,7 +1662,7 @@ fn keeps_its_own(showing: LayoutKind, services: &mut impl Services) -> Result<()
   let Ok(of) = of(showing);
   let named = console_input_alphabets::EVERY
     .iter()
-    .find(|alphabet| alphabet.width == of.name || alphabet.upright == of.name);
+    .find(|alphabet| [&alphabet.width, &alphabet.upright].contains(&&of.name));
 
   let alphabet = match named {
     Some(alphabet) => alphabet,

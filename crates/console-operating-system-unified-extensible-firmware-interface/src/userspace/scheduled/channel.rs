@@ -4,7 +4,7 @@ use console_core_computer_concepts::Equality;
 use console_core_state_machine::SingleEffectMachine;
 use console_kernel::document_store::OperationIdentifier;
 use console_kernel::handles::{ChannelHandle, DirectPacket, HandleError, Kernel, PacketRoute};
-use console_kernel::interprocess_communication::{
+use console_operating_system_consoleos::interprocess_communication::{
   Call, Effect, Event, Packet, QueueCleanup, Receipt, RequestIdentifier, Slot, State,
 };
 
@@ -40,7 +40,7 @@ impl Channel {
     &self,
     packet: Packet,
   ) -> Result<
-    console_kernel::interprocess_communication::storage::Submission,
+    console_operating_system_consoleos::interprocess_communication::storage::Submission,
     console_core_never::Never,
   > {
     self.state.storage_request(packet)
@@ -204,18 +204,15 @@ fn admit_submission(
   client: ChannelHandle,
   waiting: Option<ChannelHandle>,
 ) -> Result<DirectPacket, Error> {
-  let path = match waiting {
-    Some(server) => {
-      let admission = kernel.admit_direct_packet(PacketRoute {
+  match waiting {
+    Some(server) => kernel
+      .admit_direct_packet(PacketRoute {
         writer: client,
         reader: server,
-      })?;
-
-      admission
-    }
-    None => DirectPacket::QueueRequired,
-  };
-  Ok(path)
+      })
+      .map_err(Error::Handle),
+    None => Ok(DirectPacket::QueueRequired),
+  }
 }
 
 fn transfer_packet(

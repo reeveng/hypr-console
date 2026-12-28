@@ -39,6 +39,15 @@ impl Context {
       }
     }
 
+    self.process_ip_repr(handled_by_raw_socket, ip_repr, ip_payload)
+  }
+
+  fn process_ip_repr<'frame>(
+    &mut self,
+    handled_by_raw_socket: crate::explicit_answers::RawSocket,
+    ip_repr: InternetRepresentation,
+    ip_payload: &'frame [u8],
+  ) -> core::result::Result<Option<Packet<'frame>>, console_core_never::Never> {
     Ok(match ip_repr {
       InternetRepresentation::InternetProtocolVersion4(_)
         if matches!(

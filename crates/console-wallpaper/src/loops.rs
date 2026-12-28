@@ -232,7 +232,11 @@ pub fn changed(
 
   for row in 0..tall {
     for column in 0..wide {
-      let Ok(()) = note_pixel(&sample, self::NotePixelArguments { row, column }, &mut bounds);
+      let Ok(()) = note_pixel(
+        &sample,
+        self::NotePixelArguments { row, column },
+        &mut bounds,
+      );
     }
   }
 

@@ -34,5 +34,5 @@ fn reusing_memory_does_not_disclose_the_previous_owners_data() {
 
   assert_eq!(left, (0, public));
   assert_eq!(left, right);
-  kani::cover!(before != alternative && before != 0 && public != 0);
+  kani::cover!(![&alternative, &0].contains(&&before) && public != 0);
 }

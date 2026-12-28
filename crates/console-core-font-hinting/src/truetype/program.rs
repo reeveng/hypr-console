@@ -1,11 +1,11 @@
 //! TrueType program management.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
   call_stack::{CallRecord, CallStack},
   definition::Definition,
   error::HintErrorKind,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_reading::tables::glyf::bytecode::Decoder;
 use console_core_never::Never;
 
@@ -126,8 +126,8 @@ impl<'a> ProgramState<'a> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn accounting() -> Result<(), crate::TestFailure> {

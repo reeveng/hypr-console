@@ -51,7 +51,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use crate::answers::{self, Reply, Song, Status};
-use crate::bookmark::{self, Bookmark, QueueSaved};
+use crate::bookmark::{self, Bookmark};
 use crate::library;
 use crate::playlist::{Context, Moved, Order, Playlist, SavedQueue};
 use crate::queue;
@@ -174,7 +174,6 @@ pub struct PlayerState {
   pub playing: Song,
   pub folder: Option<PathBuf>,
   pub turn: u64,
-  saved_queue: Option<SavedQueue>,
   queue_revision: u64,
   album: Option<crate::loudness::AlbumGain>,
 }
@@ -220,7 +219,6 @@ impl PlayerState {
       playing: Song::default(),
       folder: absolute_folder,
       turn: 0,
-      saved_queue: None,
       queue_revision: seed.rotate_left(32),
       album: None,
     };
@@ -391,11 +389,10 @@ impl PlayerState {
     kept: &Bookmark,
     services: &mut impl PlayerServices,
   ) -> Result<Restored, Never> {
-    let Ok(checkpoint) = self.list.checkpoint();
+    let Ok(tracks) = self.list.tracks();
     let Ok(context) = self.list.context();
-    let Ok(album) = album_for(context, &checkpoint.songs, services);
+    let Ok(album) = album_for(context, tracks, services);
     self.album = album;
-    self.saved_queue = Some(checkpoint);
     let Ok(at) = restored_at(&path, kept);
     let wait = Waiting::here(Wait {
       who: "music-player",
@@ -464,16 +461,12 @@ impl PlayerState {
 
   fn remember(&mut self, services: &mut impl PlayerServices) -> Result<(), Never> {
     self.queue_revision = self.queue_revision.wrapping_add(1);
-    let Ok(queue) = self.list.checkpoint();
+    let Ok(pending) = self.list.pending_checkpoint();
 
-    match (self.saved_queue.as_ref() != Some(&queue)).then_some(queue) {
-      Some(updated) => {
-        let Ok(saved) = bookmark::write_queue(&updated).run(services);
-
-        match saved {
-          QueueSaved::Yes => self.saved_queue = Some(updated),
-          QueueSaved::No => {}
-        }
+    match pending {
+      Some(queue) => {
+        let Ok(saved) = bookmark::write_queue(queue).run(services);
+        let Ok(()) = self.list.recorded(saved);
       }
       None => {}
     }
@@ -912,8 +905,8 @@ fn player_says(held: &PlayerState, name: &str) -> Result<Option<Value>, Never> {
     "PlaybackStatus" => playback_status(held),
     "LoopStatus" => loop_status(held),
     "Shuffle" => shuffle_status(held),
-    "Metadata" | "Position" | "Rate" | "MinimumRate" | "MaximumRate" | "Volume"
-    | "CanGoNext" | "CanGoPrevious" | "CanPlay" | "CanPause" | "CanSeek" | "CanControl" => {
+    "Metadata" | "Position" | "Rate" | "MinimumRate" | "MaximumRate" | "Volume" | "CanGoNext"
+    | "CanGoPrevious" | "CanPlay" | "CanPause" | "CanSeek" | "CanControl" => {
       player_says_rest(held, name)
     }
     _unknown_to_this_player => Ok(None),
@@ -1077,7 +1070,7 @@ fn shuffling(value: &Value) -> Result<Order, Never> {
   Ok(Order::from(asked))
 }
 
-fn seed(randomness: &mut impl Randomness) -> Result<u64, Never> {
+fn seed(randomness: &mut impl Randomness<Error: std::fmt::Display>) -> Result<u64, Never> {
   let mut bytes = [0; size_of::<u64>()];
 
   Ok(match randomness.fill(&mut bytes) {
@@ -1273,7 +1266,6 @@ pub struct Turn {
 fn queue_reply(held: &PlayerState, message: &Message) -> Result<Turn, Never> {
   let Ok(upcoming) = held.list.upcoming();
   let tracks = upcoming
-    .into_iter()
     .map(|(position, path)| {
       let Ok(uri) = queue::uri(path);
 
@@ -1712,7 +1704,7 @@ mod tests {
     let mut services = TestPlayer {
       paths: (NoState, LocalFiles),
       timing: LocalTiming,
-      playback: LocalPlayback,
+      playback: LocalPlayback::default(),
       randomness: FixedSeed,
     };
     let Ok(sounding) = Sounding::new(|_| Ok(())).run(&mut services.playback);
@@ -1728,12 +1720,15 @@ mod tests {
 
     drop(handle_message::<TestPlayer>(&mut player, &checkpoint));
     assert_eq!(player.queue_revision, revision);
+    let Ok(pending) = player.list.pending_checkpoint();
+    assert!(pending.is_some());
 
     let Ok(turn) = handle_message(&mut player, &checkpoint).run(&mut services);
     let Ok(reply) = checkpoint.answering();
     assert_eq!(turn.say, Some(reply));
     assert_eq!(turn.changed, Modified::No);
     assert_eq!(player.queue_revision, revision.wrapping_add(1));
+    assert_eq!(player.list.pending_checkpoint(), Ok(None));
   }
 
   struct NoState;
@@ -1763,6 +1758,8 @@ mod tests {
   }
 
   impl Randomness for FixedSeed {
+    type Error = std::io::Error;
+
     fn fill(&mut self, bytes: &mut [u8]) -> io::Result<()> {
       match <&mut [u8; size_of::<u64>()]>::try_from(bytes) {
         Ok(seed) => {

@@ -128,10 +128,7 @@ impl Sink for Uinput {
       [_, ..] => {}
     }
 
-    match console_operating_system::Effect::run(
-      VirtualDevice::emit(&frame),
-      &mut made.device,
-    ) {
+    match console_operating_system::Effect::run(VirtualDevice::emit(&frame), &mut made.device) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("could not emit a frame for {role}: {fault}"),
     }

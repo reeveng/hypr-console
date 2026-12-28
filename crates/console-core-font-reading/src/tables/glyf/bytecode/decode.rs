@@ -56,30 +56,7 @@ impl<'a> Decoder<'a> {
 
   fn decode_inner(&mut self, opcode: Opcode) -> Result<Instruction<'a>, DecodeError> {
     let Ok(mut opcode_len) = opcode.len();
-    let mut count_len = 0;
-
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(opcode_len),
-      &::core::convert::identity(0),
-    ) {
-      ::core::cmp::Ordering::Less => {
-        let Ok(value_2) =
-          console_core_number_conversion::index(::core::primitive::u64::wrapping_add(self.pc, 1));
-
-        let inline_count =
-          ::core::result::Result::<&_, _>::copied(self.bytecode.get(value_2).ok_or(DecodeError))?;
-        opcode_len = ::core::primitive::i32::wrapping_add(
-          ::core::primitive::i32::wrapping_mul(opcode_len.abs(), {
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(inline_count);
-            migrated_value
-          }),
-          2,
-        );
-        count_len = 1;
-      }
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-    }
+    let count_len = self.decode_count_len(&mut opcode_len)?;
 
     let opcode_len_2 = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(opcode_len);
@@ -125,6 +102,35 @@ impl<'a> Decoder<'a> {
       pc,
     })
   }
+
+  fn decode_count_len(&mut self, opcode_len: &mut i32) -> Result<u64, DecodeError> {
+    let mut count_len = 0;
+
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(*opcode_len),
+      &::core::convert::identity(0),
+    ) {
+      ::core::cmp::Ordering::Less => {
+        let Ok(value_2) =
+          console_core_number_conversion::index(::core::primitive::u64::wrapping_add(self.pc, 1));
+
+        let inline_count =
+          ::core::result::Result::<&_, _>::copied(self.bytecode.get(value_2).ok_or(DecodeError))?;
+        *opcode_len = ::core::primitive::i32::wrapping_add(
+          ::core::primitive::i32::wrapping_mul(opcode_len.abs(), {
+            let Ok(migrated_value) =
+              console_core_number_conversion::wrapped::<_, i32>(inline_count);
+            migrated_value
+          }),
+          2,
+        );
+        count_len = 1;
+      }
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
+    }
+
+    Ok(count_len)
+  }
 }
 
 impl<'a> Iterator for Decoder<'a> {
@@ -152,8 +158,8 @@ pub fn decode_all(
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::{Opcode, OperandEncoding};
+  use console_core_iteration::reject::*;
 
   #[test]
   fn mixed_ops() -> Result<(), crate::test_support::Failure> {

@@ -20,21 +20,23 @@ pub enum FileParseError {
   Parse(FileType, Malformed),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Malformed {
-  Short,
-  Signature,
-  NoAudio,
-  Properties,
-  TagVersion,
-  TagSize,
-  Frame,
-  Encoding,
-  Text,
-  Timestamp,
-  Picture,
-  Item,
-  Atom,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Malformed {
+    Short => "a part of the file ends before the size it gives itself",
+    Signature => "the file does not begin the way its format says it must",
+    NoAudio => "the file holds no audio this format describes",
+    Properties => "the audio is described with values the format does not allow",
+    TagVersion => "the tag is written in a version nothing reads",
+    TagSize => "a size in the file does not fit the file",
+    Frame => "a frame of the tag cannot be read",
+    Encoding => "a frame names a text encoding there is not",
+    Text => "a text is not written in the encoding it names",
+    Timestamp => "a date in the tag is not a date",
+    Picture => "a picture is in a format the tag does not allow",
+    Item => "an item of the tag has a key or a kind the format does not allow",
+    Atom => "an atom of the file is not the size it says",
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,38 +108,6 @@ impl Error for FileParseError {
       FileParseError::Open(fault) => Some(fault),
       FileParseError::Read(_format, fault) => Some(fault),
       FileParseError::Parse(_format, malformed) => Some(malformed),
-    }
-  }
-}
-
-impl fmt::Display for Malformed {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Malformed::Short => write!(
-        to,
-        "a part of the file ends before the size it gives itself"
-      ),
-      Malformed::Signature => write!(
-        to,
-        "the file does not begin the way its format says it must"
-      ),
-      Malformed::NoAudio => write!(to, "the file holds no audio this format describes"),
-      Malformed::Properties => write!(
-        to,
-        "the audio is described with values the format does not allow"
-      ),
-      Malformed::TagVersion => write!(to, "the tag is written in a version nothing reads"),
-      Malformed::TagSize => write!(to, "a size in the file does not fit the file"),
-      Malformed::Frame => write!(to, "a frame of the tag cannot be read"),
-      Malformed::Encoding => write!(to, "a frame names a text encoding there is not"),
-      Malformed::Text => write!(to, "a text is not written in the encoding it names"),
-      Malformed::Timestamp => write!(to, "a date in the tag is not a date"),
-      Malformed::Picture => write!(to, "a picture is in a format the tag does not allow"),
-      Malformed::Item => write!(
-        to,
-        "an item of the tag has a key or a kind the format does not allow"
-      ),
-      Malformed::Atom => write!(to, "an atom of the file is not the size it says"),
     }
   }
 }

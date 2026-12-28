@@ -274,11 +274,11 @@ pub fn render(cue: &Cue, root: Degree) -> Result<Vec<u8>, RenderError> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
   use crate::Note;
   use crate::catalogue::Sound;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   fn levels(bytes: &[u8]) -> Result<Vec<i16>, Never> {
@@ -294,7 +294,7 @@ mod tests {
       levels
         .iter()
         .zip(levels.iter().skip(1))
-        .reject(|(before, after)| **before >= 0 || **after < 0)
+        .reject(|(before, after)| !matches!((**before, **after), (..0, 0..)))
         .count(),
     )
   }

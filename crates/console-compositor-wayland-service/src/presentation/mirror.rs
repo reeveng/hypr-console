@@ -3,8 +3,8 @@
 //! The canvas keeps the scanout pitch so a background fill cannot paint the
 //! black bars beside the scene.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::*;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_number_conversion::checked_index;
 
 fn fit(source: Size<u32>, sink: Size<u32>) -> io::Result<Rectangle<u32>> {
@@ -47,7 +47,10 @@ fn fit(source: Size<u32>, sink: Size<u32>) -> io::Result<Rectangle<u32>> {
   Ok(Rectangle {
     origin: Point {
       x: sink.width.within_limits_subtract(size.width).div_euclid(2),
-      y: sink.height.within_limits_subtract(size.height).div_euclid(2),
+      y: sink
+        .height
+        .within_limits_subtract(size.height)
+        .div_euclid(2),
     },
     size,
   })

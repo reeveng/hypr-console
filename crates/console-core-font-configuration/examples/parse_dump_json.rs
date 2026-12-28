@@ -36,6 +36,10 @@ mod dump {
 
     paths.sort();
 
+    regenerate_with_paths(paths)
+  }
+
+  fn regenerate_with_paths(paths: Vec<PathBuf>) -> Result<(), Failure> {
     for path in paths {
       let write = || -> Result<(), Failure> {
         let parts = parse(&path)?;
@@ -68,10 +72,7 @@ mod dump {
             PathBuf::from,
           );
 
-          match args.next() {
-            Some(_extra) => return Err(Box::<dyn std::error::Error>::from(usage)),
-            None => regenerate(&path)?,
-          }
+          run_directory(&mut args, usage, &path)?;
         }
         (_file, None) => {
           let path = Path::new(&first);
@@ -81,6 +82,19 @@ mod dump {
         (_file, Some(_extra)) => return Err(Box::<dyn std::error::Error>::from(usage)),
       },
       None => eprintln!("{usage}"),
+    }
+
+    Ok(())
+  }
+
+  fn run_directory(
+    args: &mut std::iter::Skip<std::env::ArgsOs>,
+    usage: &str,
+    path: &PathBuf,
+  ) -> Result<(), Failure> {
+    match args.next() {
+      Some(_extra) => return Err(Box::<dyn std::error::Error>::from(usage)),
+      None => regenerate(path)?,
     }
 
     Ok(())

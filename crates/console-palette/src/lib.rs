@@ -41,8 +41,49 @@ pub fn preferred<Dependency: Sources>()
 #[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Sources>() -> impl Effect<Wearing, PaletteError, Dependency> {
   |sources: &mut Dependency| {
-    let Ok(colors) = resolve(sources);
-    Wearing::out_of(&colors)
+    let palette = Snapshot::load().run(sources)?;
+    Ok(palette.colors)
+  }
+}
+
+#[doc = "Keep the configuration and the colors resolved from that exact read together."]
+#[doc = "An absent configuration follows the desktop, even when the explicit default"]
+#[doc = "would select the same theme name."]
+pub struct Snapshot {
+  configured: Option<ThemeSettings>,
+  pub colors: Wearing,
+}
+
+impl Snapshot {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn load<Dependency: Sources>() -> impl Effect<Self, PaletteError, Dependency> {
+    |sources: &mut Dependency| {
+      let Ok(configured) = sources.configured();
+      Self::from_settings(sources, configured)
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn changed<Dependency: Sources>(
+    &self,
+  ) -> impl Effect<Option<Self>, PaletteError, Dependency> {
+    move |sources: &mut Dependency| {
+      let Ok(configured) = sources.configured();
+
+      match (configured != self.configured).then_some(configured) {
+        Some(next) => Self::from_settings(sources, next).map(Some),
+        None => Ok(None),
+      }
+    }
+  }
+
+  fn from_settings(
+    sources: &mut impl Sources,
+    configured: Option<ThemeSettings>,
+  ) -> Result<Self, PaletteError> {
+    let Ok(resolved) = resolve_with(sources, configured.as_ref());
+    let colors = Wearing::out_of(&resolved)?;
+    Ok(Self { configured, colors })
   }
 }
 
@@ -106,7 +147,14 @@ pub fn worn<Dependency: Sources>() -> impl Effect<Wearing, WearingError, Depende
 
 fn resolve(sources: &mut impl Sources) -> Result<BTreeMap<String, String>, Never> {
   let Ok(configured) = sources.configured();
-  let Ok(installed) = installed::preferred(sources, configured.as_ref());
+  resolve_with(sources, configured.as_ref())
+}
+
+fn resolve_with(
+  sources: &mut impl Sources,
+  configured: Option<&ThemeSettings>,
+) -> Result<BTreeMap<String, String>, Never> {
+  let Ok(installed) = installed::preferred(sources, configured);
 
   match installed {
     Some(colors) => Ok(colors),
@@ -141,8 +189,8 @@ pub fn bundled() -> Result<Wearing, PaletteError> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_color::palette::{ColorScheme, Theme, ThemeSettings};
   use console_core_color::{Ansi, Clears, Floor, Ground, Rgba};
 
@@ -151,6 +199,7 @@ mod tests {
     installed: Option<String>,
     system: Option<String>,
     appearance: Appearance,
+    settings_reads: u32,
     desktop_reads: u32,
   }
 
@@ -163,6 +212,7 @@ mod tests {
     }
 
     fn configured(&mut self) -> Result<Option<ThemeSettings>, Never> {
+      self.settings_reads = self.settings_reads.within_limits_add(1);
       Ok(self.configured.clone())
     }
 
@@ -178,6 +228,39 @@ mod tests {
   }
 
   #[test]
+  fn a_snapshot_reads_once_and_distinguishes_an_explicit_default_from_the_desktop()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let mut sources = Desktop {
+      configured: None,
+      installed: None,
+      system: None,
+      appearance: Appearance::default(),
+      settings_reads: 0,
+      desktop_reads: 0,
+    };
+    let load = Snapshot::load();
+    assert_eq!(sources.settings_reads, 0);
+    let initial = load.run(&mut sources)?;
+    assert_eq!((sources.settings_reads, sources.desktop_reads), (1, 1));
+    let unchanged = initial.changed().run(&mut sources)?;
+    assert!(unchanged.is_none());
+    assert_eq!((sources.settings_reads, sources.desktop_reads), (2, 1));
+
+    sources.configured = Some(ThemeSettings::default());
+    let change = initial.changed().run(&mut sources)?;
+    let saved = change.ok_or("missing saved palette")?;
+    assert_eq!((sources.settings_reads, sources.desktop_reads), (3, 1));
+    sources.configured = None;
+    let desktop = saved.changed().run(&mut sources)?;
+    assert_eq!(
+      desktop.map(|restored| restored.colors),
+      Some(initial.colors)
+    );
+    assert_eq!((sources.settings_reads, sources.desktop_reads), (4, 2));
+    Ok(())
+  }
+
+  #[test]
   fn an_explicit_console_theme_takes_precedence() -> Result<(), Box<dyn std::error::Error>> {
     let mut settings = ThemeSettings::default();
     settings.base = Theme::Forest;
@@ -190,6 +273,7 @@ mod tests {
         scheme: ColorScheme::Light,
         accent: None,
       },
+      settings_reads: 0,
       desktop_reads: 0,
     };
 
@@ -207,18 +291,11 @@ mod tests {
       installed: Some(format!("{BUNDLED}\nmarker=123456\n")),
       system: Some(format!("{BUNDLED}\nmarker=654321\n")),
       appearance: Appearance::default(),
+      settings_reads: 0,
       desktop_reads: 0,
     };
 
-    let local = local_colors().run(&mut sources)?;
-    let active = current().run(&mut sources)?;
-    assert_eq!(local, Some(active));
-    let installed = preferred().run(&mut sources)?;
-    assert_eq!(installed.get("marker").map(String::as_str), Some("123456"));
-    assert_eq!(sources.desktop_reads, 0);
-
-    sources.installed = None;
-    let uninstalled = local_colors().run(&mut sources)?;
+    let uninstalled = prepare_uninstalled(&mut sources)?;
     assert!(uninstalled.is_none());
     assert_eq!(sources.desktop_reads, 0);
     let desktop = preferred().run(&mut sources)?;
@@ -233,6 +310,22 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(test)]
+  fn prepare_uninstalled(
+    sources: &mut Desktop,
+  ) -> Result<Option<Wearing>, Box<dyn std::error::Error>> {
+    let local = local_colors().run(sources)?;
+    let active = current().run(sources)?;
+    assert_eq!(local, Some(active));
+    let installed = preferred().run(sources)?;
+    assert_eq!(installed.get("marker").map(String::as_str), Some("123456"));
+    assert_eq!(sources.desktop_reads, 0);
+
+    sources.installed = None;
+    let uninstalled = local_colors().run(sources)?;
+    Ok(uninstalled)
+  }
+
   #[test]
   fn the_desktop_mode_and_accent_produce_readable_role_colors()
   -> Result<(), Box<dyn std::error::Error>> {
@@ -243,6 +336,7 @@ mod tests {
       installed: None,
       system: None,
       appearance: Appearance::default(),
+      settings_reads: 0,
       desktop_reads: 0,
     };
 
@@ -260,6 +354,11 @@ mod tests {
     assert_eq!(light.len(), original.len());
     assert_eq!(sources.desktop_reads, 3);
 
+    check_light(&light)
+  }
+
+  #[cfg(test)]
+  fn check_light(light: &BTreeMap<String, String>) -> Result<(), Box<dyn std::error::Error>> {
     for (ink, background, ratio, lightness_contrast) in [
       ("text", "panel", 10.0, 90.0),
       ("text", "fill", 7.0, 0.0),

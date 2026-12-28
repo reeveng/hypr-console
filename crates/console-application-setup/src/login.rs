@@ -54,10 +54,14 @@ fn service(body: &str) -> Result<String> {
   let cleaned: String = body
     .split_inclusive('\n')
     .reject(|line| {
-      line.starts_with('#')
-        || line.starts_with("Wants=console-boot-")
-        || line.starts_with("ExecStartPre=-/usr/bin/bootctl ")
-        || line.starts_with("ExecStartPre=-/usr/local/bin/console boot-failed-on-ordinary-root")
+      [
+        "#",
+        "Wants=console-boot-",
+        "ExecStartPre=-/usr/bin/bootctl ",
+        "ExecStartPre=-/usr/local/bin/console boot-failed-on-ordinary-root",
+      ]
+      .into_iter()
+      .any(|prefix| line.starts_with(prefix))
     })
     .collect();
   (!["bootctl", "console-boot-", "/console boot-"]
@@ -519,7 +523,8 @@ mod tests {
   fn check_unit(saved: &Path, vendor: &Path) -> Result<()> {
     let displayed = text(saved.join(DM))?;
     assert!(displayed.contains("login-window example"));
-    assert!(!displayed.contains("--autologin") && !displayed.contains("bootctl"));
+    assert!(!displayed.contains("--autologin"));
+    assert!(!displayed.contains("bootctl"));
     write(
       &saved.join("original-link"),
       vendor.as_os_str().as_encoded_bytes(),
@@ -548,7 +553,6 @@ mod tests {
     assert_eq!(contents, "unchanged");
 
     check_removed(etc)
-
   }
 
   fn check_removed(etc: &Path) -> Result<()> {

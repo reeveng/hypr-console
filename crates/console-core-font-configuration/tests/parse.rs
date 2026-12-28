@@ -44,10 +44,7 @@ impl From<serde_json::Error> for TestError {
 
 #[cfg(test)]
 fn read_as_written(path: &Path) -> Result<(), TestError> {
-  let name = match path.file_name() {
-    Some(name) => name,
-    None => return Err(TestError::Unnamed(path.to_path_buf())),
-  };
+  let name = read_file_name(path)?;
   let mut written = name.to_os_string();
   written.push(".json");
 
@@ -65,6 +62,14 @@ fn read_as_written(path: &Path) -> Result<(), TestError> {
   Ok(())
 }
 
+#[cfg(test)]
+fn read_file_name(path: &Path) -> Result<&std::ffi::OsStr, TestError> {
+  Ok(match path.file_name() {
+    Some(name) => name,
+    None => return Err(TestError::Unnamed(path.to_path_buf())),
+  })
+}
+
 #[test]
 fn the_whole_configuration_reads_as_it_was_written() -> Result<(), TestError> {
   read_as_written(Path::new("./test-conf/fonts.conf"))
@@ -80,13 +85,7 @@ fn every_included_file_reads_as_it_was_written() -> Result<(), TestError> {
 
   for entry in entries {
     let entry_2 = entry?;
-    let path = entry_2.path();
-
-    match path.extension().and_then(|end| end.to_str()) {
-      Some("conf") => confs.push(path),
-      Some(_other_extension) => {}
-      None => {}
-    }
+    let Ok(()) = check_entries(&mut confs, &entry_2);
   }
 
   confs.sort();
@@ -95,6 +94,22 @@ fn every_included_file_reads_as_it_was_written() -> Result<(), TestError> {
 
   for conf in &confs {
     read_as_written(conf)?;
+  }
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_entries(
+  confs: &mut Vec<PathBuf>,
+  entry_2: &console_core_atomic_writes::filesystem::DirectoryEntry,
+) -> Result<(), console_core_never::Never> {
+  let path = entry_2.path();
+
+  match path.extension().and_then(|end| end.to_str()) {
+    Some("conf") => confs.push(path),
+    Some(_other_extension) => {}
+    None => {}
   }
 
   Ok(())

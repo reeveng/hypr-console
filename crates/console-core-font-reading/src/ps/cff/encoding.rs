@@ -5,12 +5,12 @@
 //! See "Glyph Organization" at <https://adobe-type-tools.github.io/font-tech-notes/pdfs/5176.CFF.pdf#page=18>
 //! for an explanation of how charsets, encodings and glyphs are related.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::charset::Charset;
 use crate::{
   Cursor, FontData, GlyphId, Presence, ReadError,
   ps::{encoding::PredefinedEncoding, string::Sid},
 };
+use console_core_arithmetic::WithinLimitsAdd;
 
 pub type Range1 = super::v1::EncodingRange1;
 pub type Supplement = super::v1::EncodingSupplement;
@@ -70,10 +70,7 @@ impl<'a> CustomEncoding<'a> {
 
     let Ok(mut cursor) = value_1.cursor();
     let header = cursor.read::<u8>()?;
-    let supplement = match header & 0x80 {
-      0 => Presence::Absent,
-      _ => Presence::Present,
-    };
+    let Ok(supplement) = Self::prepare_supplement(header);
     let format = header & 0x7F;
 
     match format {
@@ -84,6 +81,13 @@ impl<'a> CustomEncoding<'a> {
         migrated_value
       })),
     }
+  }
+
+  fn prepare_supplement(header: u8) -> core::result::Result<Presence, console_core_never::Never> {
+    Ok(match header & 0x80 {
+      0 => Presence::Absent,
+      _ => Presence::Present,
+    })
   }
 
   fn read_format0(cursor: &mut Cursor<'a>, supplement: Presence) -> Result<Self, ReadError> {
@@ -126,10 +130,9 @@ impl<'a> CustomEncoding<'a> {
       sup.iter().find(|s| s.code == code).and_then(|s| {
         let Ok(value_2) = s.glyph.get();
 
-        match charset.glyph_id(Sid::new(value_2)) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }
+        charset
+          .glyph_id(Sid::new(value_2))
+          .map_or_else(|_unreadable_font_data| None, Some)
       })
     };
 

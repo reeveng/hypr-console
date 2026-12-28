@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use super::*;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::session::Protection;
@@ -248,12 +247,7 @@ impl Session {
   }
 
   fn end(self, request: End) -> Result<LockTurn, Never> {
-    let id = match &request {
-      End::Unlock(wire) | End::Destroy(wire) => wire.id(),
-      End::Disconnected(id) => id.clone(),
-    };
-    let Ok(owner) = self.owner();
-    let ownership = Equality::from(owner.is_some_and(|wire| wire.id() == id));
+    let Ok(ownership) = self.end_ownership(&request);
     let (state, effect) = match (self, request, ownership) {
       (Self::Locked(_), End::Unlock(_), Equality::Equal)
       | (Self::Blanking(_), End::Destroy(_), Equality::Equal) => {
@@ -275,6 +269,15 @@ impl Session {
     };
 
     Ok(LockTurn { state, effect })
+  }
+
+  fn end_ownership(&self, request: &End) -> Result<Equality, Never> {
+    let id = match request {
+      End::Unlock(wire) | End::Destroy(wire) => wire.id(),
+      End::Disconnected(id) => id.clone(),
+    };
+    let Ok(owner) = self.owner();
+    Ok(Equality::from(owner.is_some_and(|wire| wire.id() == id)))
   }
 
   #[must_use]
@@ -481,7 +484,7 @@ impl Desktop {
       Some(LockEffect::RefreshFocus) => return self.lock_focus_changed(),
       Some(LockEffect::Confirm(wire)) => {
         wire.locked();
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
       Some(LockEffect::Refuse(wire)) => wire.finished(),
       Some(LockEffect::InvalidUnlock(wire)) => wire.post_error(
@@ -518,7 +521,7 @@ impl Desktop {
         ::core::option::Option::None => {}
       }
 
-      self.change = SceneChange::Visibility;
+      let Ok(()) = self.request_repaint();
       self.arrangement = Arrangement::Pending;
       let Ok(()) = self.refresh_focus(0);
     };
@@ -664,7 +667,9 @@ impl Desktop {
       None => return Ok(()),
     };
     let output = lock.surfaces.iter().find_map(|(output, entry)| {
-      (entry.surface.id() == *id || entry.wire.id() == *id).then_some(*output)
+      [entry.surface.id(), entry.wire.id()]
+        .contains(id)
+        .then_some(*output)
     });
     let removed = match output {
       Some(output_id) => lock.surfaces.remove(&output_id),
@@ -697,7 +702,7 @@ impl Desktop {
           None => {}
         }
 
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
       None => {}
     }
@@ -734,35 +739,24 @@ impl Desktop {
       | Session::Abandoned(_)
       | Session::Recovering { .. } => return Ok(None),
     };
-    let lock = match active.surfaces.get(&output) {
-      Some(surface) => surface,
-      None => return Ok(None),
-    };
-    let Ok(surface_ref) = self.surface_ref(&lock.surface.id());
-    let slot = match surface_ref {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let frame = match slot.frame.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(display) = self.display(output);
-    let target = match display {
-      Some(target) => target,
-      None => return Ok(None),
-    };
-    let Ok(area) = target.area();
+    Ok(active.surfaces.get(&output).and_then(|lock| {
+      let Ok(surface_ref) = self.surface_ref(&lock.surface.id());
+      let slot = surface_ref?;
+      let frame = slot.frame.as_ref()?;
+      let Ok(display) = self.display(output);
+      let target = display?;
+      let Ok(area) = target.area();
 
-    Ok(Some(Picture {
-      area,
-      frame,
-      transform: slot.view.transform,
-      source: None,
-      border: None,
-      surface: &lock.surface,
-      revision: slot.revision,
-      root: PictureRoot::Surface(&lock.surface),
+      Some(Picture {
+        area,
+        frame,
+        transform: slot.view.transform,
+        source: None,
+        border: None,
+        surface: &lock.surface,
+        revision: slot.revision,
+        root: PictureRoot::Surface(&lock.surface),
+      })
     }))
   }
 }

@@ -79,7 +79,7 @@ impl NameRecord {
     let Ok(platform_id) = self.platform_id();
     let Ok(encoding_id) = self.encoding_id();
 
-    platform_id == 0 || (platform_id == 3 && [0, 1, 10].contains(&encoding_id))
+    matches!((platform_id, encoding_id), (0, _) | (3, 0 | 1 | 10))
   }
 }
 
@@ -221,6 +221,13 @@ impl CharIter<'_> {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
+    self.bump_u16_from_be_bytes(next)
+  }
+
+  fn bump_u16_from_be_bytes(
+    &mut self,
+    next: u64,
+  ) -> core::result::Result<Option<u16>, console_core_never::Never> {
     let Ok(range) = console_core_number_conversion::indices(self.pos..next);
     let bytes = match self.data.get(range) {
       Some(explicit_value) => explicit_value,
@@ -277,6 +284,13 @@ impl CharIter<'_> {
       Ok(Some(unit)) => unit,
       Ok(None) => return Ok(None),
     };
+    self.next_utf16_replacement(first)
+  }
+
+  fn next_utf16_replacement(
+    &mut self,
+    first: u16,
+  ) -> Result<Option<char>, console_core_never::Never> {
     let replacement = core::char::REPLACEMENT_CHARACTER;
     let codepoint = match first {
       0xD800..=0xDBFF => {
@@ -295,6 +309,13 @@ impl CharIter<'_> {
       }
       _single_unit => u32::from(first),
     };
+    Self::next_utf16_with_codepoint(replacement, codepoint)
+  }
+
+  fn next_utf16_with_codepoint(
+    replacement: char,
+    codepoint: u32,
+  ) -> Result<Option<char>, console_core_never::Never> {
     Ok(Some(match core::char::from_u32(codepoint) {
       Some(character) => character,
       None => replacement,
@@ -376,10 +397,9 @@ impl MacRomanMapping {
   )]
   pub fn encode(self, c: char) -> Option<u8> {
     let raw_c = <u32 as ::core::convert::From<::core::primitive::char>>::from(c);
-    let raw_c_2: u16 = match raw_c.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    }?;
+    let raw_c_2: u16 = raw_c
+      .try_into()
+      .map_or_else(|_outside_integer_range| None, Some)?;
 
     match ::core::cmp::PartialOrd::partial_cmp(
       &(raw_c_2),

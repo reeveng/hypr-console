@@ -136,7 +136,7 @@ impl<T: AsRef<[u8]>> TransmissionControlProtocolPacket<T> {
         let header_len = u32::from(own_header_len);
 
         match crate::explicit_answers::Flag::from(
-          len < header_len || header_len < field::URGENT.end,
+          !(field::URGENT.end..=len).contains(&header_len),
         ) {
           crate::explicit_answers::Flag::Set => Err(Error),
           crate::explicit_answers::Flag::Clear => Ok(()),
@@ -1660,11 +1660,10 @@ impl<'a> TransmissionControlProtocolRepresentation<'a> {
       );
       let Ok(()) = packet.set_window_len(self.window_len);
       let Ok(header_len) = self.header_len();
-      let Ok(()) = packet.set_header_len(
-        match console_core_number_conversion::wrapped::<_, u8>(header_len) {
-          Ok(converted_position) => converted_position,
-        },
-      );
+      let Ok(()) = packet.set_header_len({
+        let Ok(converted_position) = console_core_number_conversion::wrapped::<_, u8>(header_len);
+        converted_position
+      });
       let Ok(()) = packet.clear_flags();
 
       match self.control {
@@ -1723,7 +1722,9 @@ impl<'a> TransmissionControlProtocolRepresentation<'a> {
             options = emit;
           }
           crate::explicit_answers::Flag::Clear => match crate::explicit_answers::Flag::from(
-            self.ack_number.is_some() && self.sack_ranges.iter().any(|s| s.is_some()),
+            self
+              .ack_number
+              .is_some_and(|_| self.sack_ranges.iter().any(Option::is_some)),
           ) {
             crate::explicit_answers::Flag::Set => {
               let tmp = options;

@@ -272,6 +272,14 @@ mod tests {
     let cff = font.cff()?;
     let maybe_charset = cff.charset(0)?;
     let charset = crate::test_support::fixture_value(maybe_charset, "CFF charset")?;
+    test_charset(expected_names, cff, charset)
+  }
+
+  fn test_charset(
+    expected_names: &[&str],
+    cff: Cff<'_>,
+    charset: Charset<'_>,
+  ) -> Result<(), crate::test_support::Failure> {
     let name_for_sid = |sid| -> Result<&str, crate::test_support::Failure> {
       let bytes = crate::test_support::fixture_value(cff.string(sid), "CFF string ID")?;
       let name = core::str::from_utf8(bytes)?;

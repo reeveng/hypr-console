@@ -329,12 +329,7 @@ fn drawn<T: Sample>(
 
 #[doc = "Apply the stored picture's clockwise turn using the screen transform's inverse mapping."]
 fn turned(mut rgba: Vec<u8>, stored: Size<u32>, turn: Turn) -> Result<Vec<u8>, Never> {
-  let transform = match turn {
-    Turn::Upright => Transform::Normal,
-    Turn::Quarter => Transform::Degrees270,
-    Turn::Half => Transform::Degrees180,
-    Turn::ThreeQuarters => Transform::Degrees90,
-  };
+  let Ok(transform) = turned_transform(turn);
   let Ok(size) = transform.picture_size(stored);
   let stride = match size.width.checked_mul(BYTES_PER_PIXEL) {
     Some(stride) => stride,
@@ -361,6 +356,25 @@ fn turned(mut rgba: Vec<u8>, stored: Size<u32>, turn: Turn) -> Result<Vec<u8>, N
     Turn::Quarter | Turn::ThreeQuarters => {}
   }
 
+  turned_with_stride(&rgba, stored, transform, size, stride)
+}
+
+fn turned_transform(turn: Turn) -> Result<Transform, Never> {
+  Ok(match turn {
+    Turn::Upright => Transform::Normal,
+    Turn::Quarter => Transform::Degrees270,
+    Turn::Half => Transform::Degrees180,
+    Turn::ThreeQuarters => Transform::Degrees90,
+  })
+}
+
+fn turned_with_stride(
+  rgba: &[u8],
+  stored: Size<u32>,
+  transform: Transform,
+  size: Size<u32>,
+  stride: u32,
+) -> Result<Vec<u8>, Never> {
   let mut output = vec![0; rgba.len()];
   let target = PixelTarget {
     bytes: &mut output,
@@ -372,12 +386,10 @@ fn turned(mut rgba: Vec<u8>, stored: Size<u32>, turn: Turn) -> Result<Vec<u8>, N
     size: stored,
   };
 
-  Ok(
-    match copy_rotated_region(transform, &rgba, target, region) {
-      Ok(()) => output,
-      Err(_outside_pixels) => Vec::new(),
-    },
-  )
+  Ok(match copy_rotated_region(transform, rgba, target, region) {
+    Ok(()) => output,
+    Err(_outside_pixels) => Vec::new(),
+  })
 }
 
 impl Picture {
@@ -566,8 +578,8 @@ impl Picture {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn a_declared_frame_cannot_allocate_pixels_without_backing_samples() {
@@ -642,7 +654,7 @@ mod tests {
       let Ok([red, green, blue, _]) = pixel(&weights, sample);
 
       assert!(
-        red >= 250 && green <= 5 && blue <= 5,
+        matches!((red, green, blue), (250.., ..=5, ..=5)),
         "{matrix:?} drew {red}, {green}, {blue}"
       );
     }

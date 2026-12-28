@@ -2146,172 +2146,46 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
       let samples = u64::from(extent.width).wrapping_mul(u64::from(extent.height));
       let Ok(()) = crate::src::ablate::note(crate::src::ablate::Family::Itx, samples);
 
-      match {
-        ::core::primitive::bool::then_some(
-          BD::BPC == BPC::BPC16 && super::itx_arm_hbd::hbd_supported(w, h),
-          (),
-        )
-      } {
-        ::core::option::Option::Some(()) => {
-          use super::itx_arm_hbd::Kind;
-
-          let (second, first) =
-            match match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
-              tx_type,
-            ) {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            } {
-              levels::IDTX => (Kind::Identity, Kind::Identity),
-              levels::DCT_DCT => (Kind::Dct, Kind::Dct),
-              levels::ADST_DCT => (Kind::Adst, Kind::Dct),
-              levels::FLIPADST_DCT => (Kind::FlipAdst, Kind::Dct),
-              levels::H_DCT => (Kind::Identity, Kind::Dct),
-              levels::DCT_ADST => (Kind::Dct, Kind::Adst),
-              levels::ADST_ADST => (Kind::Adst, Kind::Adst),
-              levels::FLIPADST_ADST => (Kind::FlipAdst, Kind::Adst),
-              levels::DCT_FLIPADST => (Kind::Dct, Kind::FlipAdst),
-              levels::ADST_FLIPADST => (Kind::Adst, Kind::FlipAdst),
-              levels::FLIPADST_FLIPADST => (Kind::FlipAdst, Kind::FlipAdst),
-              levels::V_DCT => (Kind::Dct, Kind::Identity),
-              levels::H_ADST => (Kind::Identity, Kind::Adst),
-              levels::H_FLIPADST => (Kind::Identity, Kind::FlipAdst),
-              levels::V_ADST => (Kind::Adst, Kind::Identity),
-              levels::V_FLIPADST => (Kind::FlipAdst, Kind::Identity),
-
-              _ => return false,
-            };
-          let shift: u32 = match (w, h) {
-            (4, 4) | (4, 8) | (8, 4) => 0,
-            (4, 16) | (8, 8) | (8, 16) | (16, 4) | (16, 8) => 1,
-            (16, 16) => 2,
-            _ => return false,
+      let coeff_i16: &mut [i16] = match (
+        BD::BPC,
+        core::mem::size_of::<BD::Pixel>(),
+        core::mem::align_of::<BD::Pixel>(),
+      ) {
+        (BPC::BPC16, 2, 2..) => {
+          let transform = match u8::try_from(tx_type) {
+            Ok(code) => code,
+            Err(_wide) => return false,
           };
-          let has_dc_only =
-            (match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(tx_type)
-            {
-              ::core::result::Result::Ok(converted_position) => converted_position,
-            }) == levels::DCT_DCT;
-          let bd_c = bd.into_c();
-
-          match {
-            ::core::primitive::bool::then_some(
-              core::mem::size_of::<BD::Pixel>() != core::mem::size_of::<u16>()
-                || core::mem::align_of::<BD::Pixel>() < core::mem::align_of::<u16>(),
-              (),
-            )
-          } {
-            ::core::option::Option::Some(()) => {
-              return false;
-            }
-            ::core::option::Option::None => {}
-          }
-
-          let coeff_i32: &mut [i32] =
+          let samples: &mut [i32] =
             match zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes()) {
-              Ok(samples) => samples,
-              Err(problem) => {
-                console_core_logging::debug!(
-                  "AV1 NEON coefficient layout cannot be used: {problem:?}"
-                );
-                return false;
-              }
+              Ok(values) => values,
+              Err(_layout) => return false,
             };
-
-          let Ok(width) = console_core_number_conversion::fixed_index(w);
-          let Ok(height) = console_core_number_conversion::fixed_index(h);
-          let size = console_core_geometry::Size { width, height };
-
-          match { ::core::primitive::bool::then_some(eob < has_dc_only as i32, ()) } {
-            ::core::option::Option::Some(()) => {
-              let dc = super::itx_arm_hbd::hbd_dc_value(w, h, shift, coeff_i32);
-              let written = dst.for_rows_mut::<BD, _>(size, |_y, row| {
-                let px: &mut [u16] = match zerocopy::FromBytes::mut_from_bytes(row.as_mut_bytes())
-                {
-                  Ok(samples) => samples,
-                  Err(problem) => {
-                    console_core_logging::error!(
-                      "AV1 NEON row violates its verified pixel layout: {problem:?}"
-                    );
-                    return;
-                  }
-                };
-                super::itx_arm_hbd::add_row_dc_hbd_neon(token, px, w, dc, bd_c);
-              });
-              return match written {
-                Ok(()) => true,
-                Err(problem) => {
-                  console_core_logging::error!(
-                    "Invalid AV1 NEON transform destination: {problem:?}"
-                  );
-                  false
-                }
-              };
-            }
-            ::core::option::Option::None => {}
-          }
-
-          #[cfg_attr(
-            dylint_lib = "explicit080_macro_budget",
-            expect(
-              explicit080_macro_budget,
-              reason = "each supported transform uses its exact compile-time stack array size without duplicating the row publication"
-            )
-          )]
-          macro_rules! hbd_run {
-            ($n:expr) => {{
-              let mut tmp = [0i32; $n];
-              super::itx_arm_hbd::inv_txfm_hbd_neon(
-                token, w, h, first, second, shift, coeff_i32, bd_c, &mut tmp,
-              );
-              let written = dst.for_rows_mut::<BD, _>(size, |ordinal, row| {
-                let Ok(y) = console_core_number_conversion::index(ordinal);
-                let px: &mut [u16] = match zerocopy::FromBytes::mut_from_bytes(row.as_mut_bytes())
-                {
-                  Ok(samples) => samples,
-                  Err(problem) => {
-                    console_core_logging::error!(
-                      "AV1 NEON row violates its verified pixel layout: {problem:?}"
-                    );
-                    return;
-                  }
-                };
-                super::itx_arm_hbd::add_row_hbd_neon(token, px, &tmp[y * w..y * w + w], w, bd_c);
-              });
-              match written {
-                Ok(()) => {}
-                Err(problem) => {
-                  console_core_logging::error!(
-                    "Invalid AV1 NEON transform destination: {problem:?}"
-                  );
-                  return false;
-                }
-              }
-            }};
-          }
-
-          match w * h {
-            16 => hbd_run!(16),
-            32 => hbd_run!(32),
-            64 => hbd_run!(64),
-            128 => hbd_run!(128),
-            256 => hbd_run!(256),
-
-            n => unreachable!("itx_arm_hbd: no scratch arm for {w}x{h} (area {n})"),
-          }
-
-          return true;
+          let input = super::itx_arm_hbd::Block {
+            token,
+            dst,
+            coeff: samples,
+            transform,
+            eob,
+            bitdepth_max: bd.into_c(),
+          };
+          return matches!(super::itx_block::dispatch(txfm, input), Ok(Some(())));
         }
-        ::core::option::Option::None => {}
-      }
+        (BPC::BPC16, _, _) => return false,
+        (BPC::BPC8, _, _) => match zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes()) {
+          Ok(values) => values,
+          Err(_layout) => return false,
+        },
+      };
 
-      match { ::core::primitive::bool::then_some(w == 4 && h == 4 && BD::BPC == BPC::BPC8, ()) } {
+      match {
+        ::core::primitive::bool::then_some(matches!((w, h, BD::BPC), (4, 4, BPC::BPC8)), ())
+      } {
         ::core::option::Option::Some(()) => {
           let Ok(mut block) = dst.block_mut::<BD>(w, h);
           let Ok(byte_stride_i) = block.byte_stride();
           let Ok(base) = block.base();
           let Ok(dst_u8) = block.as_mut_bytes();
-          let coeff_i16: &mut [i16] = zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes())
-            .expect("coeff alignment/size mismatch for i16 reinterpretation");
 
           use super::itx_arm_neon_4x4::{Transform4, transform_4x4_neon};
           let tx_t = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
@@ -2361,7 +2235,9 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
         ::core::option::Option::None => {}
       }
 
-      match { ::core::primitive::bool::then_some(w == 8 && h == 8 && BD::BPC == BPC::BPC8, ()) } {
+      match {
+        ::core::primitive::bool::then_some(matches!((w, h, BD::BPC), (8, 8, BPC::BPC8)), ())
+      } {
         ::core::option::Option::Some(()) => {
           let bd_c = bd.into_c();
 
@@ -2369,8 +2245,6 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
           let Ok(byte_stride_i) = block.byte_stride();
           let Ok(base) = block.base();
           let Ok(dst_u8) = block.as_mut_bytes();
-          let coeff_i16: &mut [i16] = zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes())
-            .expect("coeff alignment/size mismatch for i16 reinterpretation");
 
           use super::itx_arm_neon_8x8::*;
           let tx_t = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
@@ -2532,8 +2406,9 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
         ::core::option::Option::None => {}
       }
 
-      match { ::core::primitive::bool::then_some(w == 16 && h == 16 && BD::BPC == BPC::BPC8, ()) }
-      {
+      match {
+        ::core::primitive::bool::then_some(matches!((w, h, BD::BPC), (16, 16, BPC::BPC8)), ())
+      } {
         ::core::option::Option::Some(()) => {
           let bd_c = bd.into_c();
 
@@ -2541,8 +2416,6 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
           let Ok(byte_stride_i) = block.byte_stride();
           let Ok(base) = block.base();
           let Ok(dst_u8) = block.as_mut_bytes();
-          let coeff_i16: &mut [i16] = zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes())
-            .expect("coeff alignment/size mismatch for i16 reinterpretation");
 
           use super::itx_arm_neon_16x16::*;
           let tx_t = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
@@ -2704,8 +2577,9 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
         ::core::option::Option::None => {}
       }
 
-      match { ::core::primitive::bool::then_some(w == 32 && h == 32 && BD::BPC == BPC::BPC8, ()) }
-      {
+      match {
+        ::core::primitive::bool::then_some(matches!((w, h, BD::BPC), (32, 32, BPC::BPC8)), ())
+      } {
         ::core::option::Option::Some(()) => {
           let bd_c = bd.into_c();
 
@@ -2713,8 +2587,6 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
           let Ok(byte_stride_i) = block.byte_stride();
           let Ok(base) = block.base();
           let Ok(dst_u8) = block.as_mut_bytes();
-          let coeff_i16: &mut [i16] = zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes())
-            .expect("coeff alignment/size mismatch for i16 reinterpretation");
 
           use super::itx_arm_neon_32::*;
           let tx_t = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
@@ -2782,10 +2654,6 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
             });
           let Ok(pixels) = block.as_mut_bytes();
 
-          let coefficients = match zerocopy::FromBytes::mut_from_bytes(coeff.as_mut_bytes()) {
-            Ok(samples) => samples,
-            Err(_layout) => return false,
-          };
           let transform_size = console_core_geometry::Size {
             width: u64::from(extent.width),
             height: u64::from(extent.height),
@@ -2801,7 +2669,7 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
               token,
               LargeNeonBlock {
                 output,
-                coefficients,
+                coefficients: coeff_i16,
                 eob
               }
             ),
@@ -2824,7 +2692,6 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod bench_autoversion_vs_neon {
-  use archmage::SimdToken;
   use console_waiting::clock::SystemMonotonicClock;
 
   #[must_use]
@@ -2877,9 +2744,8 @@ mod bench_autoversion_vs_neon {
          $coeff_count:expr) => {
       #[test]
       #[ignore]
-      fn $test_name() {
-        let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-        let token = archmage::Arm64::summon().expect("NEON required");
+      fn $test_name() -> Result<(), &'static str> {
+        let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
 
         let stride: isize = ($w + 16) as isize;
         let dst_size = ($h as usize) * (stride as usize) + $w;
@@ -2949,6 +2815,7 @@ mod bench_autoversion_vs_neon {
 
         let ratio = av_ns as f64 / neon_ns as f64;
         println!("  ratio: {ratio:.2}x (autoversioned / NEON, <1 = autoversioned faster)");
+        Ok(())
       }
     };
   }

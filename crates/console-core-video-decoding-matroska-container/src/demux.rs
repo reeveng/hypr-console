@@ -13,10 +13,10 @@
 //! to `forks/console-core-video-decoding-matroska-container-writer`, which is
 //! the only thing that read a file that way.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{string::String, vec, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_iteration::reject::*;
 
 use alloc::collections::BTreeSet;
 use console_core_byte_sources::{SourceError, SourceErrorKind};
@@ -122,26 +122,10 @@ pub fn open_with<S: ByteSource>(src: S, opts: &OpenOptions) -> Result<MkvFile, E
 fn read_ebml_header<S: ByteSource + ?Sized>(
   window: &mut Window<'_, S>,
 ) -> Result<EbmlHeader, Error> {
-  let first = window.peek(Span {
-    start: 0,
-    end: WINDOW,
-  })?;
-  let found = first
-    .windows(4)
-    .zip(0u64..)
-    .find(|(four, _)| *four == EBML_MAGIC);
-  let start = match found {
-    Some((_, at)) => at,
-    None => return Err(Error::NotMatroska(NotMatroska::NoHeader)),
-  };
+  let start = read_peek(window)?;
   let len = window.len;
   let read = window.header(Span { start, end: len })?;
-  let header = match read {
-    Some(header) => header,
-    None => return Err(Error::NotMatroska(NotMatroska::DamagedHeader)),
-  };
-  let Ok(body) = header.body(len);
-  let data = window.read_vec(body)?;
+  let (body, data) = read_header_payload(window, len, read)?;
   let mut said = EbmlHeader {
     doc_type: String::from("matroska"),
     version: 1,
@@ -170,6 +154,35 @@ fn read_ebml_header<S: ByteSource + ?Sized>(
     "matroska" | "webm" => Ok(said),
     _ => Err(Error::NotMatroska(NotMatroska::DocType(said.doc_type))),
   }
+}
+
+fn read_peek<S: ByteSource + ?Sized>(window: &mut Window<'_, S>) -> Result<u64, Error> {
+  let first = window.peek(Span {
+    start: 0,
+    end: WINDOW,
+  })?;
+  let found = first
+    .windows(4)
+    .zip(0u64..)
+    .find(|(four, _)| *four == EBML_MAGIC);
+  Ok(match found {
+    Some((_, at)) => at,
+    None => return Err(Error::NotMatroska(NotMatroska::NoHeader)),
+  })
+}
+
+fn read_header_payload<S: ByteSource + ?Sized>(
+  window: &mut Window<'_, S>,
+  len: u64,
+  read: Option<Header>,
+) -> Result<(Span, Vec<u8>), Error> {
+  let header = match read {
+    Some(header) => header,
+    None => return Err(Error::NotMatroska(NotMatroska::DamagedHeader)),
+  };
+  let Ok(body) = header.body(len);
+  let data = window.read_vec(body)?;
+  Ok((body, data))
 }
 
 fn find_segment<S: ByteSource + ?Sized>(
@@ -337,6 +350,14 @@ impl MkvFile {
       Some(stored) => stored,
       None => return Err(Error::NoSuchSample(sample)),
     };
+    Self::read_stored(src, held, stored)
+  }
+
+  fn read_stored<S: ByteSource + ?Sized>(
+    src: &S,
+    held: &Track,
+    stored: &crate::track::Sample,
+  ) -> Result<Vec<u8>, Error> {
     let Ok(access) = held.frames_readable();
 
     match access {
@@ -349,6 +370,16 @@ impl MkvFile {
     }
 
     let size = u64::from(stored.size);
+    Self::read_offset(src, stored, size)?;
+
+    Self::read_size(src, held, stored, size)
+  }
+
+  fn read_offset<S: ByteSource + ?Sized>(
+    src: &S,
+    stored: &crate::track::Sample,
+    size: u64,
+  ) -> Result<(), Error> {
     let end = stored
       .offset
       .checked_add(size)
@@ -362,6 +393,15 @@ impl MkvFile {
       }
     }
 
+    Ok(())
+  }
+
+  fn read_size<S: ByteSource + ?Sized>(
+    src: &S,
+    held: &Track,
+    stored: &crate::track::Sample,
+    size: u64,
+  ) -> Result<Vec<u8>, Error> {
     let Ok(mut data) = held.frame_prefix(size);
     let Ok(prefix) = width(&data);
     let Ok(from) = index(prefix);

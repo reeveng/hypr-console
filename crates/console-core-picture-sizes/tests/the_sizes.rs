@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_picture_sizes::{PictureFormat, SizeError, format, size};
 

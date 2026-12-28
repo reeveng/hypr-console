@@ -32,8 +32,8 @@
 //! screenshot taken seconds later still has the pointer standing on whatever
 //! this stood it on.
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::process::ExitCode;
 
 use console_compositor::LocalCompositor;
@@ -44,9 +44,9 @@ use console_input_pointer::{
   COMMAND, Measured, PointerAction, Request, Unsaid, Where, approach, from_the_corner,
   on_the_screen, request,
 };
+use console_operating_system::wayland::pointer::{self, Button};
 use console_waiting::clock::{Clock, LiveClock};
 use console_waiting::{Effect, Schedule, until_some};
-use console_operating_system::wayland::pointer::{self, Button};
 
 const LOGICAL_PIXELS_PER_NOTCH: u32 = 15;
 
@@ -80,39 +80,19 @@ fn main() -> ExitCode {
   }
 }
 
-#[derive(Debug)]
-enum Unpointed {
-  Unsaid(Unsaid),
-  Undeclared(console_screen::Undeclared),
-  Onscreen(console_onscreen::Error),
-  NotUp(String),
-  PastTheSurface(Point<u32>, Size<u32>, String),
-  OffTheScreen(Point<u32>, Size<u32>),
-  Wayland(pointer::Error),
-}
-
-impl std::fmt::Display for Unpointed {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unpointed::Unsaid(fault) => write!(to, "{fault}"),
-      Unpointed::Undeclared(fault) => write!(to, "{fault}"),
-      Unpointed::Onscreen(fault) => write!(to, "{fault}"),
-      Unpointed::NotUp(namespace) => write!(
-        to,
-        "nothing called {namespace} is on the screen, so there is no corner to measure from"
-      ),
-      Unpointed::PastTheSurface(at, room, namespace) => write!(
-        to,
-        "({}, {}) is past the {}x{} of {namespace}",
-        at.x, at.y, room.width, room.height
-      ),
-      Unpointed::OffTheScreen(at, room) => write!(
-        to,
-        "({}, {}) is not on a {}x{} screen",
-        at.x, at.y, room.width, room.height
-      ),
-      Unpointed::Wayland(fault) => write!(to, "{fault}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Unpointed {
+    Unsaid(fault: Unsaid) => "{fault}",
+    Undeclared(fault: console_screen::Undeclared) => "{fault}",
+    Onscreen(fault: console_onscreen::Error) => "{fault}",
+    NotUp(namespace: String) =>
+      "nothing called {namespace} is on the screen, so there is no corner to measure from",
+    PastTheSurface(at: Point<u32>, room: Size<u32>, namespace: String) =>
+      ("({}, {}) is past the {}x{} of {namespace}", at.x, at.y, room.width, room.height),
+    OffTheScreen(at: Point<u32>, room: Size<u32>) =>
+      ("({}, {}) is not on a {}x{} screen", at.x, at.y, room.width, room.height),
+    Wayland(fault: pointer::Error) => "{fault}",
   }
 }
 
@@ -209,10 +189,7 @@ fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpoint
     })
   }));
 
-  let screens = LocalCompositor::run(console_onscreen::screens())?;
-  let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
-
-  let standing = drawn.ok_or_else(|| Unpointed::NotUp(namespace.to_string()))?;
+  let standing = in_the_surface_standing(namespace)?;
 
   let Ok(wide) = fitted::<i64, u32>(standing.width);
   let Ok(tall) = fitted::<i64, u32>(standing.height);
@@ -248,6 +225,13 @@ fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpoint
   .map_err(Unpointed::Unsaid)
 }
 
+fn in_the_surface_standing(namespace: &str) -> Result<console_compositor::Frame, Unpointed> {
+  let screens = LocalCompositor::run(console_onscreen::screens())?;
+  let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
+
+  drawn.ok_or_else(|| Unpointed::NotUp(namespace.to_string()))
+}
+
 struct Pointer {
   device: pointer::Pointer,
   room: Size<u32>,
@@ -256,7 +240,8 @@ struct Pointer {
 
 impl Pointer {
   fn new(clock: &impl Clock) -> Result<Pointer, Unpointed> {
-    let device = console_operating_system::wayland::LocalWayland::run(pointer::Pointer::connect())?;
+    let device =
+      console_operating_system::wayland::LocalWayland::run(pointer::Pointer::connect())?;
     let Ok(logical_size) = device.logical_size();
     let room = match logical_size {
       Some(room) => room,

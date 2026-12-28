@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_arithmetic::WithinLimits;
 use crate::src::align::Align16;
 use crate::src::align::Align32;
 use crate::src::align::Align64;
@@ -9,6 +8,7 @@ use crate::src::const_fn::const_min;
 use crate::src::levels::BlockSize;
 use crate::src::levels::InterIntraPredMode;
 use aligned::Aligned;
+use console_core_arithmetic::WithinLimits;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use strum::EnumCount;

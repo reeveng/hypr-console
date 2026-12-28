@@ -7,9 +7,9 @@
 //! order, equality and hash depend only on members. A page's bitmap is also
 //! the representation retained for compatibility with the former serde shape.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::collections::{BTreeMap, btree_map::Entry};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use core::cmp::Ordering;
 use core::ops::RangeInclusive;
 
@@ -147,13 +147,16 @@ impl U32Set {
     self.pages.retain(|start, page| {
       let Ok(page_last) = start.last();
 
-      match Overlap::from(start.0 <= last && page_last >= first) {
-        Overlap::Intersecting => {
+      match (
+        Overlap::from(start.0 <= last),
+        Overlap::from(page_last >= first),
+      ) {
+        (Overlap::Intersecting, Overlap::Intersecting) => {
           let Ok(()) = page.mark_range(first.max(start.0)..=last.min(page_last), Mark::Clear);
 
           matches!(page.is_empty(), Ok(Emptiness::NonEmpty))
         }
-        Overlap::Disjoint => true,
+        (Overlap::Disjoint, _) | (_, Overlap::Disjoint) => true,
       }
     });
 
@@ -443,8 +446,8 @@ mod serialization;
 
 #[cfg(test)]
 mod test {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use std::collections::HashSet;
 
   #[test]
@@ -946,7 +949,10 @@ mod test {
     let Ok(()) = set.insert_range(32..=4000);
     let Ok(expected) = set_for_range(32..=4000);
     assert_eq!(set, expected);
-    assert_eq!(set.len(), Ok(4000u64.within_limits_subtract(32).within_limits_add(1)));
+    assert_eq!(
+      set.len(),
+      Ok(4000u64.within_limits_subtract(32).within_limits_add(1))
+    );
 
     Ok(())
   }

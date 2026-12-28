@@ -2,7 +2,9 @@
 
 use super::*;
 use console_operating_system::wayland::client::event_created_child;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::protocols::wp::primary_selection::zv1::client::{
   zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
   zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
@@ -170,6 +172,14 @@ fn check_transfer(
   device.set_selection(None, serial);
   received.receive("image/png".to_owned(), file.as_fd());
   reader.roundtrip()?;
+  check_roundtrip(app, reader, &file)?;
+  app.roundtrip()?;
+  let transfer = app.events.primary.writes.pop().ok_or("no transfer")?;
+  transfer?;
+  check_transferred_contents(&file)
+}
+
+fn check_roundtrip(app: &mut Client, reader: &mut Client, file: &File) -> Result<()> {
   app.roundtrip()?;
 
   match (
@@ -187,9 +197,10 @@ fn check_transfer(
   let current = reader.events.primary.current.as_ref().ok_or("lost offer")?;
   current.receive("text/plain".to_owned(), file.as_fd());
   reader.roundtrip()?;
-  app.roundtrip()?;
-  let transfer = app.events.primary.writes.pop().ok_or("no transfer")?;
-  transfer?;
+  Ok(())
+}
+
+fn check_transferred_contents(file: &File) -> Result<()> {
   let mut bytes = [0; 5];
   file.read_exact_at(&mut bytes, 0)?;
 

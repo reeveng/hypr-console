@@ -1,10 +1,10 @@
 //! Helpers for selecting a font size and location in variation space.
 
-use console_core_iteration::reject::*;
 use crate::explicit_answers::DefaultClass;
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_font_reading::types::Fixed;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 #[doc = " Type for a normalized variation coordinate."]
@@ -168,7 +168,7 @@ impl<'a> LocationRef<'a> {
   #[must_use]
   pub fn is_default(&self) -> Result<DefaultClass, Never> {
     Ok(DefaultClass::from(
-      self.0.is_empty() || self.0.iter().all(|coord| *coord == NormalizedCoord::ZERO),
+      self.0.iter().all(|coord| *coord == NormalizedCoord::ZERO),
     ))
   }
 

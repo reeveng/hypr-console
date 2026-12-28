@@ -17,7 +17,7 @@ console-core-iteration.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::io;
 use std::path::Path;
@@ -81,7 +81,10 @@ pub(super) fn script() -> Result<String, Never> {
   let Ok(configuration) = LocalPlaces::run(Base::Configuration.ours());
   let selected = account.as_deref().and_then(|directory| {
     let Ok(saved) = LocalFiles::run(wearing::physical_layout(directory));
-    saved.reject(|name| name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_lowercase()))
+    saved.reject(|name| match name.as_str() {
+      "" => true,
+      _ => !name.bytes().all(|byte| byte.is_ascii_lowercase()),
+    })
   });
   let layout = match selected.as_deref() {
     Some(saved) => saved,
@@ -134,9 +137,7 @@ fn read_preferences(directory: &Path) -> Result<Vec<String>, Never> {
   Ok(fields)
 }
 
-fn collected_preferences(
-  results: Vec<io::Result<Option<String>>>,
-) -> Result<Vec<String>, Never> {
+fn collected_preferences(results: Vec<io::Result<Option<String>>>) -> Result<Vec<String>, Never> {
   let mut fields = Vec::new();
 
   for (preference, result) in PREFERENCES.into_iter().zip(results) {

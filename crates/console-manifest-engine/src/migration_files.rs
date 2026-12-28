@@ -168,29 +168,34 @@ fn sweep_pattern(
   commands: &mut impl Commands,
 ) -> io::Result<()> {
   let parent = source
-      .parent()
-      .ok_or_else(|| io::Error::other("pattern has no parent"))?;
-    let name = source
-      .file_name()
-      .and_then(|name| name.to_str())
-      .ok_or_else(|| io::Error::other("pattern has no name"))?;
+    .parent()
+    .ok_or_else(|| io::Error::other("pattern has no parent"))?;
+  let name = source
+    .file_name()
+    .and_then(|name| name.to_str())
+    .ok_or_else(|| io::Error::other("pattern has no name"))?;
 
-    match name.split_once('*') {
-      Some((prefix, suffix)) => {
-        sweep_directory(parent, destination, NamePattern { prefix, suffix }, files, commands)
-      }
-      None => {
-        let relative = checked_relative(Path::new(name))?;
-        moved(
-          MovePaths {
-            from: source,
-            to: &destination.join(relative),
-          },
-          files,
-          commands,
-        ).map(|_outcome| ())
-      }
+  match name.split_once('*') {
+    Some((prefix, suffix)) => sweep_directory(
+      parent,
+      destination,
+      NamePattern { prefix, suffix },
+      files,
+      commands,
+    ),
+    None => {
+      let relative = checked_relative(Path::new(name))?;
+      moved(
+        MovePaths {
+          from: source,
+          to: &destination.join(relative),
+        },
+        files,
+        commands,
+      )
+      .map(|_outcome| ())
     }
+  }
 }
 
 fn sweep_directory(
@@ -335,6 +340,16 @@ mod tests {
       console_core_atomic_writes::filesystem::create_directory(&attic),
     )?;
     LocalFiles::run(whole(&source.join("legion-original.desktop"), b"original"))?;
+    check_sweep(&source, &attic)?;
+
+    check_attic(root, &source, &attic)
+  }
+
+  #[cfg(test)]
+  fn check_sweep(
+    source: &std::path::PathBuf,
+    attic: &std::path::PathBuf,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     LocalFiles::run(whole(&source.join("legion-Bob's notes.desktop"), b"move"))?;
     LocalFiles::run(whole(&source.join("legion-unrelated.txt"), b"leave"))?;
     LocalFiles::run(whole(
@@ -343,11 +358,19 @@ mod tests {
     ))?;
 
     sweep(
-      &attic,
+      attic,
       &[source.join("legion-*.desktop").display().to_string()],
     )
     .run(&mut (LocalFiles, LocalCommands))?;
+    Ok(())
+  }
 
+  #[cfg(test)]
+  fn check_attic(
+    root: std::path::PathBuf,
+    source: &std::path::PathBuf,
+    attic: &std::path::PathBuf,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let backup = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(attic.join("legion-original.desktop")),
     )?;

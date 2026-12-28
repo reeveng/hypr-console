@@ -10,12 +10,12 @@ host-services = ["Configuration"]
 
 [features]
 default = ["std"]
-std = ["dep:console-core-processes", "dep:console-operating-system-files"]
+std = ["dep:console-core-processes", "dep:console-operating-system-files-local"]
 
 [dependencies]
 console-core-iteration.workspace = true
 console-core-processes = { workspace = true, optional = true }
-console-operating-system-files = { workspace = true, optional = true }
+console-operating-system-files-local = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-shells.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }

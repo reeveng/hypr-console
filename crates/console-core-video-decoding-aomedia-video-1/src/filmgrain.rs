@@ -800,23 +800,7 @@ fn render_grain_application<BD: BitDepth>(
       let Ok(luma_origin) =
         grain_picture_offset::<BD>(input.luma, application.row, GrainSampling::Full);
       let Ok(luma) = GrainPicture::rows::<BD>(luma_origin);
-      let scaling = match (application.parameters.chroma_scaling_from_luma, input.plane) {
-        (true, _) => ChromaScaling::Luma,
-        (false, plane) => {
-          let data = application.parameters;
-          let [luma_gain, chroma_gain, offset] =
-            [data.uv_luma_mult, data.uv_mult, data.uv_offset].map(|[cb, cr]| match plane {
-              GrainChroma::Cb => cb,
-              GrainChroma::Cr => cr,
-            });
-          let shift = u32::from(application.bitdepth.bitdepth().wrapping_sub(8));
-          ChromaScaling::Mix {
-            luma: luma_gain,
-            chroma: chroma_gain,
-            offset: offset.wrapping_shl(shift),
-          }
-        }
-      };
+      let Ok(scaling) = render_scaling(&application, input);
       (
         sampling,
         Some(ChromaGrain {
@@ -833,16 +817,7 @@ fn render_grain_application<BD: BitDepth>(
     grain_picture_offset::<BD>(application.source, application.row, sampling.y);
   let Ok(source) = GrainPicture::rows::<BD>(source_origin);
   let Ok(destination) = GrainPicture::rows::<BD>(destination_origin);
-  let height = u8::try_from(application.size.height).map_err(|_height| EINVAL)?;
-  let Ok(bytes) = fixed_index(mem::size_of::<BD::Pixel>());
-  let alignment = bytes.cast_signed().wrapping_mul(32);
-  let Ok(pitch) = fixed_offset(application.destination.stride());
-  let remainder = pitch.checked_rem(alignment).ok_or(EINVAL)?;
-
-  match remainder {
-    0 => {}
-    _unaligned => return Err(EINVAL),
-  }
+  let height = render_height(&application)?;
 
   render_grain_row(GrainRow {
     source,
@@ -858,6 +833,46 @@ fn render_grain_application<BD: BitDepth>(
     chroma,
     kernel,
   })
+}
+
+fn render_scaling<BD: BitDepth>(
+  application: &GrainRowApplication<'_, BD>,
+  input: GrainChromaApplication<'_>,
+) -> core::result::Result<ChromaScaling, Never> {
+  Ok(
+    match (application.parameters.chroma_scaling_from_luma, input.plane) {
+      (true, _) => ChromaScaling::Luma,
+      (false, plane) => {
+        let data = application.parameters;
+        let [luma_gain, chroma_gain, offset] = [data.uv_luma_mult, data.uv_mult, data.uv_offset]
+          .map(|[cb, cr]| match plane {
+            GrainChroma::Cb => cb,
+            GrainChroma::Cr => cr,
+          });
+        let shift = u32::from(application.bitdepth.bitdepth().wrapping_sub(8));
+        ChromaScaling::Mix {
+          luma: luma_gain,
+          chroma: chroma_gain,
+          offset: offset.wrapping_shl(shift),
+        }
+      }
+    },
+  )
+}
+
+fn render_height<BD: BitDepth>(application: &GrainRowApplication<'_, BD>) -> Rav1dResult<u8> {
+  let height = u8::try_from(application.size.height).map_err(|_height| EINVAL)?;
+  let Ok(bytes) = fixed_index(mem::size_of::<BD::Pixel>());
+  let alignment = bytes.cast_signed().wrapping_mul(32);
+  let Ok(pitch) = fixed_offset(application.destination.stride());
+  let remainder = pitch.checked_rem(alignment).ok_or(EINVAL)?;
+
+  match remainder {
+    0 => {}
+    _unaligned => return Err(EINVAL),
+  }
+
+  Ok(height)
 }
 
 fn grain_output_range<BD: BitDepth>(row: &GrainRow<'_, BD>) -> Result<GrainLimits, Never> {
@@ -1273,11 +1288,11 @@ fn render_grain_row<BD: BitDepth>(row: GrainRow<'_, BD>) -> Rav1dResult {
     minimum: limit.wrapping_neg(),
     maximum: limit.wrapping_sub(1),
   };
-  let (blocks, block_width) = match row.sampling.x {
-    GrainSampling::Full => (row.width.div_ceil(32), 32),
-    GrainSampling::Halved => (row.width.div_ceil(16), 16),
-  };
-  let row_overlap = GrainOverlap::from(row.parameters.overlap_flag && row.row != 0);
+  let Ok((blocks, block_width)) = render_blocks(&row);
+  let row_overlap = GrainOverlap::from(matches!(
+    (row.parameters.overlap_flag, row.row),
+    (true, 1..)
+  ));
   let top = u8::from(matches!(row_overlap, GrainOverlap::Previous))
     .wrapping_mul(2_u8.wrapping_shr(u32::from(u8::from(row.sampling.y))))
     .min(row.height);
@@ -1289,7 +1304,7 @@ fn render_grain_row<BD: BitDepth>(row: GrainRow<'_, BD>) -> Rav1dResult {
   for block in 0..blocks {
     let start = block.wrapping_mul(block_width);
     let Ok(width) = wrapped::<_, u8>(row.width.wrapping_sub(start).min(block_width));
-    let left_active = row.parameters.overlap_flag && block != 0;
+    let left_active = matches!((row.parameters.overlap_flag, block), (true, 1..));
     let left = u8::from(left_active)
       .wrapping_mul(2_u8.wrapping_shr(u32::from(u8::from(row.sampling.x))))
       .min(width);
@@ -1326,6 +1341,15 @@ fn render_grain_row<BD: BitDepth>(row: GrainRow<'_, BD>) -> Rav1dResult {
   }
 
   Ok(())
+}
+
+fn render_blocks<BD: BitDepth>(
+  row: &GrainRow<'_, BD>,
+) -> core::result::Result<(u64, u64), Never> {
+  Ok(match row.sampling.x {
+    GrainSampling::Full => (row.width.div_ceil(32), 32),
+    GrainSampling::Halved => (row.width.div_ceil(16), 16),
+  })
 }
 
 impl Rav1dFilmGrainDSPContext {

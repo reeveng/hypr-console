@@ -50,13 +50,20 @@ impl History {
       }
       Self::Invalid => BrowserHistory::Message("Could not read browser history"),
       Self::Read { rankings, coverage } => BrowserHistory::Pages {
-        ranked: match scope {
-          Scope::Today => &rankings.today,
-          Scope::Week => &rankings.week,
-          Scope::Month => &rankings.month,
+        ranked: {
+          let Ok(visited_page) = Self::view_scope(scope, rankings);
+          visited_page
         },
         coverage: *coverage,
       },
+    })
+  }
+
+  fn view_scope(scope: Scope, rankings: &Rankings) -> Result<&[VisitedPage], Never> {
+    Ok(match scope {
+      Scope::Today => &rankings.today,
+      Scope::Week => &rankings.week,
+      Scope::Month => &rankings.month,
     })
   }
 }
@@ -139,6 +146,10 @@ impl Collection {
     };
     self.successful = self.successful.within_limits_add(1);
 
+    self.record_counts(counts)
+  }
+
+  fn record_counts(&mut self, counts: Vec<Count>) -> Result<(), Never> {
     for mut count in counts {
       let url = std::mem::take(&mut count.url);
       let parsed = match url::Url::parse(&url) {
@@ -246,24 +257,36 @@ fn read(
     Ok::<(), ScanPoisoned>(())
   });
 
-  match scanned {
-    Ok(_) => {}
-    Err(fault) => console_core_logging::warn!("Habits browser history scan: {fault}"),
-  }
+  let Ok(()) = read_scanned(scanned);
 
   match collected.into_inner() {
-    Ok(current) => match current.successful {
-      0 => Ok(History::Invalid),
-      count => match Equality::from(count == profile_count) {
-        Equality::Equal => current.snapshot(Coverage::Complete),
-        Equality::Unequal => current.snapshot(Coverage::Incomplete),
-      },
-    },
+    Ok(current) => read_profile_count(profile_count, &current),
     Err(_poisoned) => {
       console_core_logging::warn!("Habits browser history results were interrupted");
       Ok(History::Invalid)
     }
   }
+}
+
+fn read_profile_count(profile_count: u32, current: &Collection) -> Result<History, Never> {
+  match current.successful {
+    0 => Ok(History::Invalid),
+    count => match Equality::from(count == profile_count) {
+      Equality::Equal => current.snapshot(Coverage::Complete),
+      Equality::Unequal => current.snapshot(Coverage::Incomplete),
+    },
+  }
+}
+
+fn read_scanned(
+  scanned: Result<Vec<Result<(), ScanPoisoned>>, console_concurrency::Error>,
+) -> Result<(), Never> {
+  match scanned {
+    Ok(_) => {}
+    Err(fault) => console_core_logging::warn!("Habits browser history scan: {fault}"),
+  }
+
+  Ok(())
 }
 
 struct ScanPoisoned;

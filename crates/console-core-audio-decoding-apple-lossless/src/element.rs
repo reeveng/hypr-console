@@ -60,6 +60,23 @@ pub(crate) struct Scratch {
 
 impl Header {
   fn read<B: ReadBitsLtr>(bs: &mut B, config: &MagicCookie) -> Result<Header, DecodeError> {
+    let partial = Self::read_partial(bs)?;
+    let shift_code = bs.read_bits_leq32(2)?;
+    let coding_flag = bs.read_flag()?;
+    let coding = Coding::from(coding_flag);
+    let shift = shift_code.wrapping_mul(8);
+
+    let counted = Self::read_counted(bs, config, partial, shift)?;
+    let samples = counted?;
+
+    Ok(Header {
+      shift,
+      coding,
+      samples,
+    })
+  }
+
+  fn read_partial<B: ReadBitsLtr>(bs: &mut B) -> Result<Bit, DecodeError> {
     let _instance_tag = bs.read_bits_leq32(4)?;
     let unused = bs.read_bits_leq32(12)?;
 
@@ -69,27 +86,24 @@ impl Header {
     }
 
     let partial = bs.read_flag()?;
-    let shift_code = bs.read_bits_leq32(2)?;
-    let coding_flag = bs.read_flag()?;
-    let coding = Coding::from(coding_flag);
-    let shift = shift_code.wrapping_mul(8);
+    Ok(partial)
+  }
 
+  fn read_counted<B: ReadBitsLtr>(
+    bs: &mut B,
+    config: &MagicCookie,
+    partial: Bit,
+    shift: u32,
+  ) -> Result<Result<u32, DecodeError>, DecodeError> {
     match (shift, shift.cmp(&u32::from(config.bit_depth))) {
       (0..=23, Ordering::Less) => {}
       (24.., Ordering::Less | Ordering::Equal | Ordering::Greater)
       | (0..=23, Ordering::Equal | Ordering::Greater) => return Err(DecodeError::Shift),
     }
 
-    let counted = match partial {
+    Ok(match partial {
       Bit::One => bs.read_bits_leq32(32).map_err(DecodeError::from),
       Bit::Zero => Ok(config.frame_length),
-    };
-    let samples = counted?;
-
-    Ok(Header {
-      shift,
-      coding,
-      samples,
     })
   }
 }
@@ -172,6 +186,21 @@ fn compressed_single<B: ReadBitsLtr>(
   tails: &mut [u16],
 ) -> Result<(), DecodeError> {
   let pred_bits = u32::from(config.bit_depth).within_limits_subtract(header.shift);
+  let mut predictor = compressed_single_predictor(bs, config, pred_bits)?;
+
+  read_tails(bs, header.shift, tails)?;
+  predictor.read_residuals(bs, out)?;
+  predictor.predict(out)?;
+  let Ok(()) = append_tails_single(out, tails, header.shift);
+
+  Ok(())
+}
+
+fn compressed_single_predictor<B: ReadBitsLtr>(
+  bs: &mut B,
+  config: &MagicCookie,
+  pred_bits: u32,
+) -> Result<Predictor, DecodeError> {
   let mid_side_shift = bs.read_bits_leq32(8)?;
   let mid_side_weight = bs.read_bits_leq32_signed(8)?;
 
@@ -180,14 +209,7 @@ fn compressed_single<B: ReadBitsLtr>(
     _ => return Err(DecodeError::Mixing),
   }
 
-  let mut predictor = Predictor::read(bs, config, pred_bits)?;
-
-  read_tails(bs, header.shift, tails)?;
-  predictor.read_residuals(bs, out)?;
-  predictor.predict(out)?;
-  let Ok(()) = append_tails_single(out, tails, header.shift);
-
-  Ok(())
+  Predictor::read(bs, config, pred_bits)
 }
 
 fn compressed_pair<B: ReadBitsLtr>(
@@ -212,14 +234,25 @@ fn compressed_pair<B: ReadBitsLtr>(
   predictor1.read_residuals(bs, out1)?;
   predictor1.predict(out1)?;
 
+  let Ok(()) = compressed_pair_mid_side_weight(out0, out1, mid_side_shift, mid_side_weight);
+
+  let Ok(()) = append_tails_pair(out0, out1, tails, header.shift);
+
+  Ok(())
+}
+
+fn compressed_pair_mid_side_weight(
+  out0: &mut [i32],
+  out1: &mut [i32],
+  mid_side_shift: u32,
+  mid_side_weight: i32,
+) -> Result<(), Never> {
   match mid_side_weight {
     0 => {}
     _ => {
       let Ok(()) = decorrelate_mid_side(out0, out1, mid_side_weight, mid_side_shift);
     }
   }
-
-  let Ok(()) = append_tails_pair(out0, out1, tails, header.shift);
 
   Ok(())
 }

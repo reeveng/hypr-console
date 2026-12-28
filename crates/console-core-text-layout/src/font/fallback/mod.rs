@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -6,6 +5,7 @@ use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_database::Family;
+use console_core_iteration::reject::*;
 use console_core_writing_scripts::Script;
 use core::{mem, ops::Range};
 
@@ -389,7 +389,12 @@ impl<'a> FontFallbackIter<'a> {
         self
           .font_match_keys
           .iter()
-          .reject(|m_key| m_key.font_weight_diff != 0 && !m_key.variable_weight_match)
+          .reject(|key| {
+            matches!(
+              (key.font_weight_diff, key.variable_weight_match),
+              (1.., false)
+            )
+          })
           .find(|m_key| {
             let Ok(face_contains_family) =
               self.face_contains_family(m_key.id, default_family_name);
@@ -749,10 +754,12 @@ impl<'a> FontFallbackIter<'a> {
     &mut self,
     family: &str,
   ) -> Result<Option<<Self as Iterator>::Item>, console_core_never::Never> {
-    let candidates = self
-      .font_match_keys
-      .iter()
-      .reject(|key| key.font_weight_diff != 0 && !key.variable_weight_match);
+    let candidates = self.font_match_keys.iter().reject(|key| {
+      matches!(
+        (key.font_weight_diff, key.variable_weight_match),
+        (1.., false)
+      )
+    });
 
     for key in candidates {
       let Ok(candidate) = self.family_candidate(key, family);

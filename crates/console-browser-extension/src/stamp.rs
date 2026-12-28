@@ -9,8 +9,8 @@
 //! Neither of those is a thing to remember by hand. What was packed is written
 //! down beside what it was packed as, and the two together answer both.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,16 +73,20 @@ pub fn version_of(bytes: &[u8]) -> Result<Option<String>, Never> {
   };
 
   let said = match (parts.next(), parts.next()) {
-    (Some(spelled), Some(_after_quote)) => match std::str::from_utf8(spelled) {
-      Ok(version) => Some(version),
-      Err(_invalid_version) => None,
-    },
+    (Some(spelled), Some(_after_quote)) => {
+      std::str::from_utf8(spelled).map_or_else(|_invalid_version| None, Some)
+    }
     (Some(_) | None, Some(_) | None) => None,
   };
 
   Ok(
     said
-      .reject(|text| text.is_empty() || text.contains(char::REPLACEMENT_CHARACTER))
+      .reject(|text| {
+        text
+          .as_bytes()
+          .first()
+          .is_none_or(|_| text.contains(char::REPLACEMENT_CHARACTER))
+      })
       .map(str::to_owned),
   )
 }

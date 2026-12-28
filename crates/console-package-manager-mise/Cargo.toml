@@ -10,7 +10,7 @@ console-core-iteration.workspace = true
 console-core-external-programs.workspace = true
 console-core-never.workspace = true
 console-core-places.workspace = true
-console-operating-system-files.workspace = true
+console-operating-system-files-local.workspace = true
 
 [lints]
 workspace = true

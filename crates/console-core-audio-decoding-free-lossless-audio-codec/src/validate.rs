@@ -36,6 +36,10 @@ impl Validator {
       Some(width) => width,
       None => return Ok(()),
     };
+    self.update_width(buf, width)
+  }
+
+  fn update_width(&mut self, buf: &AudioBuffer<i32>, width: u32) -> Result<()> {
     let Ok(kept) = index(width);
 
     self.interleaved.clear();

@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_places::Locations;
 use console_core_time::Duration;
 use console_operating_system::{Effect, run_shared, unix_datagram};
@@ -406,16 +406,10 @@ fn turned(
     Ok(Closed::No) => {}
   }
 
-  let Ok(asked) = match activity {
-    Activity::Host => Ok(Command::None),
-    Activity::Descriptor(_) | Activity::General => heard(session.told.as_ref()),
-  };
+  let Ok(asked) = turned_asked(session, activity);
   let Ok(pointer) = surface.pointer_events();
   let Ok(keys) = surface.keyboard_events();
-  let shown = match (asked, &showing) {
-    (Command::Show, Showing::Edge { .. }) => Some(Next::Open(Keyboard::Takes)),
-    (Command::Show, Showing::Open { .. }) | (Command::None, _) => None,
-  };
+  let Ok(shown) = turned_shown(&showing, asked);
   let pressed = keys.into_iter().flat_map(|KeyboardEvent::Down { key }| {
     let Ok(pressed) = key_of(key);
 
@@ -460,6 +454,20 @@ fn turned(
   }
 
   Ok(Step::Again(showing))
+}
+
+fn turned_asked(session: &mut Session, activity: Activity) -> Result<Command, Never> {
+  match activity {
+    Activity::Host => Ok(Command::None),
+    Activity::Descriptor(_) | Activity::General => heard(session.told.as_ref()),
+  }
+}
+
+fn turned_shown(showing: &Showing, asked: Command) -> Result<Option<Next>, Never> {
+  Ok(match (asked, showing) {
+    (Command::Show, Showing::Edge { .. }) => Some(Next::Open(Keyboard::Takes)),
+    (Command::Show, Showing::Open { .. }) | (Command::None, _) => None,
+  })
 }
 
 impl Session {
@@ -536,6 +544,10 @@ fn step_key(showing: &mut Showing, key: Key) -> Result<Next, Never> {
 
   **choosing = after;
 
+  step_key_with_did(did)
+}
+
+fn step_key_with_did(did: Chose) -> Result<Next, Never> {
   Ok(match did {
     Chose::Stay => Next::Redraw,
     Chose::Ask(lua) => Next::Ask(lua),
@@ -640,19 +652,29 @@ fn refreshed(
     services.text(),
     &mut session.motion,
   )?;
-  let missing = match &showing_2 {
+  let Ok(()) = refreshed_showing(surface, session, &mut showing_2);
+
+  Ok(showing_2)
+}
+
+fn refreshed_showing(
+  surface: &mut Surface,
+  session: &mut Session,
+  showing_2: &mut Showing,
+) -> core::result::Result<(), Never> {
+  let missing = match showing_2 {
     Showing::Open { pictures, .. } => pictures.is_empty(),
     Showing::Edge { .. } => false,
   };
 
   match session.previews.as_mut().reject(|_| !missing) {
     Some(worker) => {
-      let Ok(()) = worker.opened(&mut showing_2, surface);
+      let Ok(()) = worker.opened(showing_2, surface);
     }
     None => {}
   }
 
-  Ok(showing_2)
+  Ok(())
 }
 
 fn step(showing: &mut Showing, event: PointerEvent) -> Result<Next, Never> {
@@ -673,13 +695,9 @@ fn step_edge(from: &mut Option<Point<f64>>, event: PointerEvent) -> Result<Next,
     (Some(start), PointerEvent::Moved { at }) => {
       let Ok(direction) = swipe((start.x, start.y), at, EDGE_SWIPE);
 
-      match direction {
-        Some(Swipe::Up) => {
-          *from = None;
-
-          Next::Open(Keyboard::OnDemand)
-        }
-        Some(Swipe::Down | Swipe::Left | Swipe::Right) | None => Next::Stay,
+      {
+        let Ok(selected_direction) = step_edge_direction(from, direction);
+        selected_direction
       }
     }
     (_, PointerEvent::Up | PointerEvent::Cancelled | PointerEvent::Left) => {
@@ -689,6 +707,20 @@ fn step_edge(from: &mut Option<Point<f64>>, event: PointerEvent) -> Result<Next,
     }
     (None, PointerEvent::Moved { .. })
     | (_, PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => Next::Stay,
+  })
+}
+
+fn step_edge_direction(
+  from: &mut Option<Point<f64>>,
+  direction: Option<Swipe>,
+) -> Result<Next, Never> {
+  Ok(match direction {
+    Some(Swipe::Up) => {
+      *from = None;
+
+      Next::Open(Keyboard::OnDemand)
+    }
+    Some(Swipe::Down | Swipe::Left | Swipe::Right) | None => Next::Stay,
   })
 }
 
@@ -799,10 +831,17 @@ fn pressed_moved(stroke: Stroke, on: Hit, at: Point<f64>) -> Result<(Touch, Next
       },
       Next::Redraw,
     ),
-    (Wandered::Yes, Hit::Card(_) | Hit::Close | Hit::None) => match swipe {
-      Some(Swipe::Down) => (Touch::Lifted, Next::PutAway),
-      Some(Swipe::Up | Swipe::Left | Swipe::Right) | None => (Touch::Lifted, Next::Stay),
-    },
+    (Wandered::Yes, Hit::Card(_) | Hit::Close | Hit::None) => {
+      let Ok(touch_next) = pressed_moved_swipe(swipe);
+      touch_next
+    }
+  })
+}
+
+fn pressed_moved_swipe(swipe: Option<Swipe>) -> Result<(Touch, Next), Never> {
+  Ok(match swipe {
+    Some(Swipe::Down) => (Touch::Lifted, Next::PutAway),
+    Some(Swipe::Up | Swipe::Left | Swipe::Right) | None => (Touch::Lifted, Next::Stay),
   })
 }
 
@@ -955,13 +994,7 @@ fn open(
     what: "opening",
   })
   .run(services.timing());
-  let cached = match &mut session.workspaces {
-    Some(watch) => {
-      let Ok(observed) = watch.take();
-      observed
-    }
-    None => None,
-  };
+  let Ok(cached) = open_cached(session);
   let Ok(wanted) = overlay(keyboard);
   surface.perform(Surface::request_replacement(&wanted))?;
 
@@ -1030,6 +1063,16 @@ fn open(
   };
 
   Ok(showing)
+}
+
+fn open_cached(session: &mut Session) -> core::result::Result<Option<Snapshot>, Never> {
+  Ok(match &mut session.workspaces {
+    Some(watch) => {
+      let Ok(observed) = watch.take();
+      observed
+    }
+    None => None,
+  })
 }
 
 fn draw(
@@ -1108,7 +1151,6 @@ fn paint(surface: &mut Surface, shapes: &Painting<'_>) -> Result<(), SurfaceErro
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
 
   #[test]

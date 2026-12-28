@@ -1,10 +1,12 @@
 //! A generation names a verified, closed set of immutable programs. Running
 //! contexts and recovery roots retain their generations through an update.
 
-use console_core_state_machine::identity::{Context, Generation, Grant, Operation, Program, Session};
-use console_core_effect::portable::Effect;
 use super::startup::Image;
 use super::storage::Opened;
+use console_core_effect::portable::Effect;
+use console_core_state_machine::identity::{
+  Context, Generation, Grant, Operation, Program, Session,
+};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Fault {
@@ -83,7 +85,11 @@ pub enum Exit {
 pub trait Applications {
   fn handler(&mut self, document: Opened) -> Result<Program, Fault>;
 
-  fn launch(&mut self, operation: Operation, application: Application<'_>) -> Result<Context, Fault>;
+  fn launch(
+    &mut self,
+    operation: Operation,
+    application: Application<'_>,
+  ) -> Result<Context, Fault>;
 
   fn stop(&mut self, context: Context) -> Result<(), Fault>;
 

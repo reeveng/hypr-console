@@ -12,8 +12,8 @@
 //! the one they write. A position past either end of a buffer reads as silence and a write
 //! past it is dropped.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 pub(crate) mod bands;
 pub(crate) mod energy;
 pub(crate) mod mdct;
@@ -220,13 +220,7 @@ impl CeltDecoder {
     mixing: Mixing,
     dec: Option<&mut RangeDecoder<'_>>,
   ) -> Result<u32, Error> {
-    let lm = match frame_size {
-      120 => 0,
-      240 => 1,
-      480 => 2,
-      960 => 3,
-      _other => return Err(Error::CeltFrameSize),
-    };
+    let lm = Self::decode_lm(frame_size)?;
 
     match data.reject(|data_2| data_2.len() <= 1) {
       None => {
@@ -236,12 +230,7 @@ impl CeltDecoder {
         );
       }
       Some(data_3) => {
-        let Ok(length) = fitted::<_, u32>(data_3.len());
-
-        match length.cmp(&LONGEST_FRAME) {
-          Ordering::Greater => return Err(Error::CeltFrameTooLong),
-          Ordering::Less | Ordering::Equal => {}
-        }
+        let length = Self::decode_fitted(data_3)?;
 
         let coded = Coded {
           lm,
@@ -264,40 +253,32 @@ impl CeltDecoder {
     Ok(frame_size)
   }
 
+  fn decode_fitted(data_3: &[u8]) -> Result<u32, Error> {
+    let Ok(length) = fitted::<_, u32>(data_3.len());
+
+    match length.cmp(&LONGEST_FRAME) {
+      Ordering::Greater => return Err(Error::CeltFrameTooLong),
+      Ordering::Less | Ordering::Equal => {}
+    }
+
+    Ok(length)
+  }
+
+  fn decode_lm(frame_size: u32) -> Result<u32, Error> {
+    Ok(match frame_size {
+      120 => 0,
+      240 => 1,
+      480 => 2,
+      960 => 3,
+      _other => return Err(Error::CeltFrameSize),
+    })
+  }
+
   fn header(&mut self, dec: &mut RangeDecoder<'_>, coded: &Coded) -> Result<Header, Never> {
     let total = coded.length.wrapping_mul(8).cast_signed();
-    let Ok(mut tell) = dec.tell();
+    let Ok((mut tell, silence)) = Self::header_tell(dec, total);
 
-    let silence = match (tell.cmp(&total), tell) {
-      (Ordering::Equal | Ordering::Greater, _) => Bit::One,
-      (Ordering::Less, 1) => {
-        let Ok(bit) = dec.bit_logp(15);
-
-        bit
-      }
-      (Ordering::Less, _) => Bit::Zero,
-    };
-
-    match silence {
-      Bit::One => {
-        let Ok(()) = dec.skip_to_end(total);
-
-        tell = total;
-      }
-      Bit::Zero => {}
-    }
-
-    let mut postfilter = QUIET;
-
-    match (self.start, tell.wrapping_add(16).cmp(&total)) {
-      (0, Ordering::Less | Ordering::Equal) => {
-        let Ok(()) = postfilter_header(dec, total, &mut postfilter);
-        let Ok(told) = dec.tell();
-
-        tell = told;
-      }
-      _skip => {}
-    }
+    let Ok(postfilter) = self.header_postfilter(dec, total, &mut tell);
 
     let transient = match (coded.lm, tell.wrapping_add(3).cmp(&total)) {
       (1.., Ordering::Less | Ordering::Equal) => {
@@ -325,6 +306,52 @@ impl CeltDecoder {
       transient,
       intra,
     })
+  }
+
+  fn header_tell(dec: &mut RangeDecoder<'_>, total: i32) -> Result<(i32, Bit), Never> {
+    let Ok(mut tell) = dec.tell();
+
+    let silence = match (tell.cmp(&total), tell) {
+      (Ordering::Equal | Ordering::Greater, _) => Bit::One,
+      (Ordering::Less, 1) => {
+        let Ok(bit) = dec.bit_logp(15);
+
+        bit
+      }
+      (Ordering::Less, _) => Bit::Zero,
+    };
+
+    match silence {
+      Bit::One => {
+        let Ok(()) = dec.skip_to_end(total);
+
+        tell = total;
+      }
+      Bit::Zero => {}
+    }
+
+    Ok((tell, silence))
+  }
+
+  fn header_postfilter(
+    &mut self,
+    dec: &mut RangeDecoder<'_>,
+    total: i32,
+    tell: &mut i32,
+  ) -> Result<Tap, Never> {
+    let mut postfilter = QUIET;
+
+    match (self.start, tell.wrapping_add(16).cmp(&total)) {
+      (0, Ordering::Less | Ordering::Equal) => {
+        let Ok(()) = postfilter_header(dec, total, &mut postfilter);
+        let Ok(told) = dec.tell();
+
+        *tell = told;
+      }
+      _skip => {}
+    }
+
+    Ok(postfilter)
   }
 
   fn layout(&self) -> Result<Layout, Never> {
@@ -386,33 +413,23 @@ impl CeltDecoder {
 
       let Ok(()) = set(&mut offsets, band, boost);
 
-      match boost.cmp(&0) {
-        Ordering::Greater => dynalloc_logp = dynalloc_logp.wrapping_sub(1).max(2),
-        Ordering::Less | Ordering::Equal => {}
-      }
+      let Ok(()) = Self::adjust_boost_probability(&mut dynalloc_logp, boost);
     }
 
     Ok(offsets)
   }
 
+  fn adjust_boost_probability(dynalloc_logp: &mut i32, boost: i32) -> Result<(), Never> {
+    match boost.cmp(&0) {
+      Ordering::Greater => *dynalloc_logp = dynalloc_logp.wrapping_sub(1).max(2),
+      Ordering::Less | Ordering::Equal => {}
+    }
+
+    Ok(())
+  }
+
   fn decode_frame(&mut self, dec: &mut RangeDecoder<'_>, coded: &Coded) -> Result<(), Never> {
-    match self.loss_count {
-      0 => self.skip_plc = Bit::Zero,
-      _lost => {}
-    }
-
-    match self.stream_channels {
-      1 => {
-        let (first, second) = self.old_band_e.split_at_mut(21);
-
-        for (mine, other) in first.iter_mut().zip(second.iter()) {
-          *mine = mine.max(*other);
-        }
-      }
-      _stereo => {}
-    }
-
-    let Ok(header) = self.header(dec, coded);
+    let Ok(header) = self.decode_header(dec, coded);
     let Ok(layout) = self.layout();
     let Ok(()) = unquant_coarse_energy(layout, &mut self.old_band_e, header.intra, dec, coded.lm);
     let mut tf_res = [0i32; 21];
@@ -488,6 +505,30 @@ impl CeltDecoder {
     Ok(())
   }
 
+  fn decode_header(
+    &mut self,
+    dec: &mut RangeDecoder<'_>,
+    coded: &Coded,
+  ) -> Result<Header, Never> {
+    match self.loss_count {
+      0 => self.skip_plc = Bit::Zero,
+      _lost => {}
+    }
+
+    match self.stream_channels {
+      1 => {
+        let (first, second) = self.old_band_e.split_at_mut(21);
+
+        for (mine, other) in first.iter_mut().zip(second.iter()) {
+          *mine = mine.max(*other);
+        }
+      }
+      _stereo => {}
+    }
+
+    self.header(dec, coded)
+  }
+
   fn slide_all(&mut self, by: u32) -> Result<(), Never> {
     let Ok(each) = index(MEMORY);
 
@@ -550,14 +591,7 @@ impl CeltDecoder {
       &mut self.rng,
     );
 
-    let anti_collapse_on = match anti_collapse_rsv.cmp(&0) {
-      Ordering::Greater => {
-        let Ok(bit) = dec.bits(1);
-
-        bit
-      }
-      Ordering::Less | Ordering::Equal => 0,
-    };
+    let Ok(anti_collapse_on) = Self::shapes_anti_collapse_on(dec, anti_collapse_rsv);
     let Ok(told) = dec.tell();
     let bits_left = packet_bits.wrapping_sub(told);
     let Ok(()) = unquant_energy_finalise(
@@ -587,6 +621,29 @@ impl CeltDecoder {
       }
     }
 
+    let Ok(synthesis) = self.shapes_synthesis(coded, header);
+    let Ok(()) = self.synthesis(&x, &synthesis);
+
+    self.x = x;
+
+    Ok(())
+  }
+
+  fn shapes_anti_collapse_on(
+    dec: &mut RangeDecoder<'_>,
+    anti_collapse_rsv: i32,
+  ) -> Result<u32, Never> {
+    Ok(match anti_collapse_rsv.cmp(&0) {
+      Ordering::Greater => {
+        let Ok(bit) = dec.bits(1);
+
+        bit
+      }
+      Ordering::Less | Ordering::Equal => 0,
+    })
+  }
+
+  fn shapes_synthesis(&mut self, coded: &Coded, header: &Header) -> Result<Synthesis, Never> {
     match header.silence {
       Bit::One => {
         let Ok(count) = index(self.stream_channels.wrapping_mul(BANDS));
@@ -598,7 +655,7 @@ impl CeltDecoder {
       Bit::Zero => {}
     }
 
-    let synthesis = Synthesis {
+    Ok(Synthesis {
       size: coded.size,
       start: self.start,
       end: self.end.min(BANDS),
@@ -606,12 +663,7 @@ impl CeltDecoder {
       transient: header.transient,
       lm: coded.lm,
       silence: header.silence,
-    };
-    let Ok(()) = self.synthesis(&x, &synthesis);
-
-    self.x = x;
-
-    Ok(())
+    })
   }
 
   fn postfilter(&mut self, coded: &Coded, wanted: Tap) -> Result<(), Never> {
@@ -663,16 +715,7 @@ impl CeltDecoder {
   }
 
   fn remember(&mut self, coded: &Coded, transient: Bit) -> Result<(), Never> {
-    match self.stream_channels {
-      1 => {
-        let (first, second) = self.old_band_e.split_at_mut(21);
-
-        for (other, mine) in second.iter_mut().zip(first.iter()) {
-          *other = *mine;
-        }
-      }
-      _stereo => {}
-    }
+    let Ok(()) = self.remember_stream_channels();
 
     match transient {
       Bit::Zero => {
@@ -692,6 +735,25 @@ impl CeltDecoder {
       }
     }
 
+    self.remember_channel()
+  }
+
+  fn remember_stream_channels(&mut self) -> Result<(), Never> {
+    match self.stream_channels {
+      1 => {
+        let (first, second) = self.old_band_e.split_at_mut(21);
+
+        for (other, mine) in second.iter_mut().zip(first.iter()) {
+          *other = *mine;
+        }
+      }
+      _stereo => {}
+    }
+
+    Ok(())
+  }
+
+  fn remember_channel(&mut self) -> Result<(), Never> {
     for channel in 0..2u32 {
       for band in (0..self.start).chain(self.end..BANDS) {
         let Ok(at) = index(channel.wrapping_mul(BANDS).wrapping_add(band));
@@ -977,13 +1039,9 @@ fn transform(
   asked: &Synthesis,
   scratch: &mut ImdctScratch,
 ) -> Result<(), Never> {
-  let (blocks, each, shift) = match asked.transient {
-    Bit::One => (1u32.wrapping_shl(asked.lm), SHORT_MDCT, MAX_LM),
-    Bit::Zero => (
-      1,
-      SHORT_MDCT.wrapping_shl(asked.lm),
-      MAX_LM.wrapping_sub(asked.lm),
-    ),
+  let (blocks, each, shift) = {
+    let Ok(u32u32u) = transform_transient(asked);
+    u32u32u
   };
   let Ok(which) = index(shift);
   let imdct = match mode.mdct.get(which) {
@@ -1020,6 +1078,17 @@ fn transform(
   }
 
   Ok(())
+}
+
+fn transform_transient(asked: &Synthesis) -> Result<(u32, u32, u32), Never> {
+  Ok(match asked.transient {
+    Bit::One => (1u32.wrapping_shl(asked.lm), SHORT_MDCT, MAX_LM),
+    Bit::Zero => (
+      1,
+      SHORT_MDCT.wrapping_shl(asked.lm),
+      MAX_LM.wrapping_sub(asked.lm),
+    ),
+  })
 }
 
 fn energy_of(values: &[f32]) -> Result<f32, Never> {
@@ -1095,12 +1164,7 @@ fn lap(memory: &mut [f32], ext: &[f32], size: u32, window: &[f32; 120]) -> Resul
 
 fn find_pitch(x: &[f32]) -> Result<u32, Never> {
   let Ok(length) = fitted::<_, u32>(x.len());
-  let window = 512u32.min(length.wrapping_sub(PLC_PITCH_LAG_MAX));
-  let Ok(target_from) = index(length.wrapping_sub(window));
-  let target = match x.get(target_from..) {
-    Some(target) => target,
-    None => &[],
-  };
+  let Ok((window, target)) = find_window(x, length);
   let mut best = PLC_PITCH_LAG_MIN;
   let mut best_score = f32::MIN;
   let Ok(target_energy) = energy_of(target);
@@ -1133,6 +1197,16 @@ fn find_pitch(x: &[f32]) -> Result<u32, Never> {
   }
 
   Ok(best)
+}
+
+fn find_window(x: &[f32], length: u32) -> Result<(u32, &[f32]), Never> {
+  let window = 512u32.min(length.wrapping_sub(PLC_PITCH_LAG_MAX));
+  let Ok(target_from) = index(length.wrapping_sub(window));
+  let target = match x.get(target_from..) {
+    Some(target) => target,
+    None => &[],
+  };
+  Ok((window, target))
 }
 
 fn postfilter_header(
@@ -1206,9 +1280,9 @@ fn tf_decode(
   let Ok(storage) = dec.storage();
   let mut budget = storage.wrapping_mul(8).cast_signed();
   let Ok(mut tell) = dec.tell();
-  let (first_logp, later_logp, column) = match transient {
-    Bit::One => (2u32, 4u32, 4u32),
-    Bit::Zero => (4, 5, 0),
+  let (first_logp, later_logp, column) = {
+    let Ok(u32u32u) = tf_decode_transient(transient);
+    u32u32u
   };
   let mut logp = first_logp;
 
@@ -1235,12 +1309,7 @@ fn tf_decode(
     match tell.wrapping_add(logp.cast_signed()).cmp(&budget) {
       Ordering::Less | Ordering::Equal => {
         let Ok(bit) = dec.bit_logp(logp);
-        let Ok(told) = dec.tell();
-
-        current ^= match bit {
-          Bit::One => 1,
-          Bit::Zero => 0,
-        };
+        let Ok(told) = tf_decode_for_slot(dec, &mut current, bit);
         tell = told;
         changed |= current;
       }
@@ -1263,9 +1332,9 @@ fn tf_decode(
     (SelectionBit::Reserved, Ordering::Less | Ordering::Greater) => {
       let Ok(bit) = dec.bit_logp(1);
 
-      match bit {
-        Bit::One => 1u32,
-        Bit::Zero => 0,
+      {
+        let Ok(selected_bit) = tf_decode_bit(bit);
+        selected_bit
       }
     }
     (SelectionBit::Reserved, Ordering::Equal) | (SelectionBit::Unavailable, _) => 0,
@@ -1285,6 +1354,34 @@ fn tf_decode(
   }
 
   Ok(())
+}
+
+fn tf_decode_transient(transient: Bit) -> Result<(u32, u32, u32), Never> {
+  Ok(match transient {
+    Bit::One => (2u32, 4u32, 4u32),
+    Bit::Zero => (4, 5, 0),
+  })
+}
+
+fn tf_decode_bit(bit: Bit) -> Result<u32, Never> {
+  Ok(match bit {
+    Bit::One => 1u32,
+    Bit::Zero => 0,
+  })
+}
+
+fn tf_decode_for_slot(
+  dec: &mut RangeDecoder<'_>,
+  current: &mut u32,
+  bit: Bit,
+) -> Result<i32, Never> {
+  let Ok(told) = dec.tell();
+
+  *current ^= match bit {
+    Bit::One => 1,
+    Bit::Zero => 0,
+  };
+  Ok(told)
 }
 
 struct Comb {

@@ -326,7 +326,7 @@ impl Toolbar {
     tabs: Vec<TabLabel>,
     active: u32,
   ) -> core::result::Result<ToolbarChange, console_core_never::Never> {
-    match ToolbarChange::from(self.tabs != tabs || self.active_tab != active) {
+    match ToolbarChange::from((&self.tabs, &self.active_tab) != (&tabs, &active)) {
       ToolbarChange::Unchanged => return Ok(ToolbarChange::Unchanged),
       ToolbarChange::Different => {}
     }
@@ -375,7 +375,7 @@ impl Toolbar {
     let state = notice.map(|(state, _)| state);
     let Ok(label) = Self::notice_label(notice);
     let change =
-      ToolbarChange::from(self.download_status != state || self.download_tooltip != label);
+      ToolbarChange::from((&self.download_status, &self.download_tooltip) != (&state, &label));
     self.download_status = state;
     self.download_tooltip = label;
 
@@ -400,7 +400,10 @@ impl Toolbar {
 
   pub fn address(&mut self, address: &str) -> Result<ToolbarChange, Never> {
     let Ok(current) = self.address.text();
-    let change = ToolbarChange::from(self.editing == Editing::Inactive && current != address);
+    let change = match self.editing {
+      Editing::Inactive => ToolbarChange::from(current != address),
+      Editing::Draft | Editing::Selected => ToolbarChange::Unchanged,
+    };
 
     match change {
       ToolbarChange::Different => {
@@ -717,9 +720,9 @@ impl Toolbar {
       Resolution::Focus(_) | Resolution::Pass => return Ok(Action::Pass),
     };
 
-    match AddressTap::from(action == Control::Address && self.editing != Editing::Inactive) {
-      AddressTap::AlreadyEditing => return Ok(Action::Handled),
-      AddressTap::Handle => {}
+    match (action, self.editing) {
+      (Control::Address, Editing::Draft | Editing::Selected) => return Ok(Action::Handled),
+      _ => {}
     }
 
     let Ok(()) = self.blur(committed);
@@ -1791,20 +1794,6 @@ pub(crate) fn measured(text: &str, font: &Font) -> Result<Size<u32>, Never> {
   )
 }
 
-enum AddressTap {
-  AlreadyEditing,
-  Handle,
-}
-
-impl From<bool> for AddressTap {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::AlreadyEditing,
-      false => Self::Handle,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -2176,7 +2165,8 @@ mod tests {
     });
     assert!(tooltip.is_some_and(|panel| {
       let Ok(room) = positive(panel.size.height);
-      panel.at.y >= 0 && panel.at.y.within_limits_add(room) <= button.origin.y
+      assert!(panel.at.y >= 0);
+      panel.at.y.within_limits_add(room) <= button.origin.y
     }));
     assert_eq!(label, Some("Settings"));
 

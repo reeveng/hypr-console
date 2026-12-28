@@ -1,7 +1,7 @@
 //! Keep the stationary cards in the parent and the carried tile in a child.
 //! An unchanged drop target needs only a subsurface position commit.
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_shapes::{Panel, Shape};
 use console_draw_painting::{Frame, over};
 use console_draw_surface::retained::{Geometry, Patch, Retained};
@@ -48,20 +48,9 @@ pub(super) fn draw(
 
   match motion
     .as_mut()
-    .reject(|last| last.frame != frame || last.address.as_deref() != address)
+    .reject(|last| (last.frame, last.address.as_deref()) != (frame, address))
   {
-    Some(last) => {
-      let reposition =
-        Surface::move_layer_with(
-          part,
-          |pixels, _size, prior: &mut Motion| match Equality::from(prior.mark == mark) {
-            Equality::Equal => Ok(()),
-            Equality::Unequal => prior.change(pixels, mark),
-          },
-        );
-
-      console_draw_surface::Effect::run(reposition, &mut (surface, last))
-    }
+    Some(last) => draw_mark(surface, part, mark, last),
     None => {
       let Ok(mut tile) = moving_tile(scene, measure);
       let Ok(()) = tile.guide(guide);
@@ -103,6 +92,24 @@ pub(super) fn draw(
       console_draw_surface::Effect::run(lift, &mut (surface, last))
     }
   }
+}
+
+fn draw_mark(
+  surface: &mut Surface,
+  part: Part,
+  mark: Option<Panel>,
+  last: &mut Motion,
+) -> Result<Visible, SurfaceError> {
+  let reposition =
+    Surface::move_layer_with(
+      part,
+      |pixels, _size, prior: &mut Motion| match Equality::from(prior.mark == mark) {
+        Equality::Equal => Ok(()),
+        Equality::Unequal => prior.change(pixels, mark),
+      },
+    );
+
+  console_draw_surface::Effect::run(reposition, &mut (surface, last))
 }
 
 impl Motion {
@@ -173,11 +180,7 @@ mod tests {
     };
     let mut pixels = Retained::default();
     let fill = vec![255; 150_000];
-    pixels.repaint(frame.device, |target| {
-      target.fill(255);
-      Ok(())
-    })?;
-    let wearing = console_palette::bundled()?;
+    let wearing = prepare_wearing(frame, &mut pixels)?;
 
     for x in [3.0, 27.0, 59.0] {
       let Ok(mark) = highlight(
@@ -208,5 +211,18 @@ mod tests {
       },
     )?;
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_wearing(
+    frame: Frame,
+    pixels: &mut Retained,
+  ) -> Result<console_core_color::palette::Wearing, Box<dyn std::error::Error>> {
+    pixels.repaint(frame.device, |target| {
+      target.fill(255);
+      Ok(())
+    })?;
+    let wearing = console_palette::bundled()?;
+    Ok(wearing)
   }
 }

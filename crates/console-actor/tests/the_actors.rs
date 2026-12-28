@@ -1,16 +1,16 @@
 //! A machine on its own thread, pressed from several: what arrives, what comes
 //! back to whom, what a fall costs, and what is still there after a restart.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::num::NonZeroU16;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::Builder;
 
 use console_actor::{
-  BootError, Closed, Completion, Completions, HostWorkers, KeyValueStore, SendError, SubmitError,
-  boot, boot_buffered, boot_serializable,
+  Actor, BootError, Closed, Completion, Completions, HostWorkers, KeyValueStore, SendError,
+  SubmitError, boot, boot_buffered, boot_serializable,
 };
 use console_core_atomic_writes::LocalFiles;
 use console_core_state_machine::{
@@ -137,7 +137,7 @@ fn boot_kept_walk(
 ) -> Result<console_actor::Booted<Walk>, BootError> {
   console_actor::Effect::run(
     boot_serializable::<Walk, _, _>(depth, store, KEY),
-    &mut (HostWorkers, LocalFiles),
+    &mut (HostWorkers::default(), LocalFiles),
   )
 }
 
@@ -156,6 +156,8 @@ fn kept(store: &KeyValueStore, wanted: Depth) -> Result<Option<Depth>, Never> {
 fn it_holds_a_state_without_a_lock() -> Result<(), Failure> {
   let walk = HostWorkers::run(boot::<Walk, _>(Depth(0)))?;
 
+  let Ok(worker) = walk.actor.worker_id();
+  assert_eq!(walk.actor.clone().worker_id(), Ok(worker));
   walk.actor.send(Request::Down)?;
   walk.actor.send(Request::Down)?;
   walk.actor.send(Request::Up)?;
@@ -349,16 +351,16 @@ fn hold_worker(started: SyncSender<()>, release: Receiver<()>) -> Result<(), Nev
   Ok(())
 }
 
-#[test]
-fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(), Failure> {
-  let busy = HostWorkers::run(boot_buffered::<Gated, _>((), NonZeroU16::MIN))?;
-  let other = HostWorkers::run(boot_buffered::<Walk, _>(Depth(0), NonZeroU16::MIN))?;
-  let Ok(mut events) = Completions::new(NonZeroU16::MIN.within_limits_add(2));
+#[cfg(test)]
+fn fill_mailbox(
+  busy: &Actor<Gated>,
+  events: &mut Completions<u16, Effect>,
+) -> Result<SyncSender<()>, Failure> {
   let (started, began) = sync_channel(1);
   let (release, held) = sync_channel(1);
 
-  busy.actor.try_submit(
-    &mut events,
+  busy.try_submit(
+    events,
     1,
     GatedRequest::Hold {
       started,
@@ -366,19 +368,23 @@ fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(
     },
   )?;
   began.recv_timeout(PATIENCE)?;
-  busy
-    .actor
-    .try_submit(&mut events, 2, GatedRequest::Echo(20))?;
+  busy.try_submit(events, 2, GatedRequest::Echo(20))?;
   assert!(matches!(
-    busy
-      .actor
-      .try_submit(&mut events, 3, GatedRequest::Echo(30)),
+    busy.try_submit(events, 3, GatedRequest::Echo(30)),
     Err(SubmitError::MailboxFull(GatedRequest::Echo(30)))
   ));
 
-  other.actor.try_submit(&mut events, 4, Request::Echo(40))?;
+  Ok(release)
+}
+
+#[cfg(test)]
+fn check_independent_completion(
+  other: &Actor<Walk>,
+  events: &mut Completions<u16, Effect>,
+) -> Result<(), Failure> {
+  other.try_submit(events, 4, Request::Echo(40))?;
   assert_eq!(
-    other.actor.try_submit(&mut events, 5, Request::Down),
+    other.try_submit(events, 5, Request::Down),
     Err(SubmitError::CompletionsFull(Request::Down))
   );
   let unrelated = events.recv_timeout(PATIENCE)?;
@@ -391,6 +397,14 @@ fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(
   );
   assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
 
+  Ok(())
+}
+
+#[cfg(test)]
+fn release_mailbox(
+  release: SyncSender<()>,
+  events: &mut Completions<u16, Effect>,
+) -> Result<(), Failure> {
   release.try_send(())?;
   let released = events.recv_timeout(PATIENCE)?;
   assert_eq!(
@@ -408,6 +422,19 @@ fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(
       result: Ok(vec![Effect::Echoed(20)])
     }
   );
+
+  Ok(())
+}
+
+#[test]
+fn event_submission_bounds_each_queue_and_keeps_actors_independent() -> Result<(), Failure> {
+  let busy = HostWorkers::run(boot_buffered::<Gated, _>((), NonZeroU16::MIN))?;
+  let other = HostWorkers::run(boot_buffered::<Walk, _>(Depth(0), NonZeroU16::MIN))?;
+  let Ok(mut events) = Completions::new(NonZeroU16::MIN.within_limits_add(2));
+
+  let release = fill_mailbox(&busy.actor, &mut events)?;
+  check_independent_completion(&other.actor, &mut events)?;
+  release_mailbox(release, &mut events)?;
 
   let Ok(()) = HostWorkers::run(busy.scope.close());
   let Ok(()) = HostWorkers::run(other.scope.close());

@@ -219,9 +219,9 @@ impl Sound {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::synthesis::render;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn every_sound_is_found_by_its_own_word() {

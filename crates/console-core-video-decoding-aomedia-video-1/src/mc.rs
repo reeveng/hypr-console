@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
@@ -32,6 +31,7 @@ use crate::src::wrap_fn_ptr::wrap_fn_ptr;
 use console_core_aomedia_video_1_digital_signal_processing::{
   EightTap, MotionCompensation, MotionScratch, PlaneMut, Prediction, read_extent,
 };
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_pixel_buffers::RowLayout;
@@ -397,10 +397,7 @@ impl UnscaledBlock {
     let Ok(y) = self.vertical.support();
     let support = Point { x, y };
     self.picture_layout::<BD>(source, support.clone())?;
-    let Ok(pitch) =
-      console_core_number_conversion::fixed_offset(match source.pixel_stride::<BD>() {
-        Ok(stride) => stride,
-      });
+    let Ok(pitch) = source.fixed_pixel_stride::<BD>();
     let Ok(source_stride) = console_core_number_conversion::wrapped_offset(pitch);
     let Ok(width) = console_core_number_conversion::index(self.size.width);
     let Ok(height) = console_core_number_conversion::index(self.size.height);
@@ -584,9 +581,7 @@ fn predictor_blend_size<BD: BitDepth>(
   }
 
   let Ok(origin) = console_core_number_conversion::fixed_index(dst.offset);
-  let Ok(pitch) = console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-    Ok(samples) => samples,
-  });
+  let Ok(pitch) = dst.fixed_pixel_stride::<BD>();
   let layout = RowLayout::new(size, origin, pitch).map_err(|_| EINVAL)?;
   layout
     .validate_len(dst.data.pixel_len::<BD>())
@@ -1015,6 +1010,14 @@ impl ScaledBlock {
       phase: sampling.phase.y,
       step: sampling.step.y,
     })?;
+    Self::from_vertical(filter, horizontal, vertical)
+  }
+
+  fn from_vertical(
+    filter: ScaledFilter,
+    horizontal: ScaledAxis,
+    vertical: ScaledAxis,
+  ) -> Rav1dResult<Self> {
     let (extra_rows, top_margin, limit) = match filter {
       ScaledFilter::Bilinear => (2, 0, 257),
       ScaledFilter::EightTap { .. } => (8, -3, 263),
@@ -1108,22 +1111,12 @@ fn fill_scaled_intermediate<BD: BitDepth>(
   mid: &mut [[i16; MID_STRIDE]; SCALED_INTERMEDIATE_ROWS],
 ) -> Rav1dResult {
   block.input_layout::<BD>(source)?;
-  let Ok(pitch) =
-    console_core_number_conversion::fixed_offset(match source.pixel_stride::<BD>() {
-      Ok(samples) => samples,
-    });
+  let Ok(pitch) = source.fixed_pixel_stride::<BD>();
   let Ok(row_stride) = console_core_number_conversion::wrapped_offset(pitch);
   let top = console_core_number_conversion::checked_offset(block.top_margin)
     .map_err(|_outside_row_offset| EINVAL)?;
   let mut source_row = source + top.wrapping_mul(row_stride);
-  let rounding = match block.filter {
-    ScaledFilter::Bilinear => 4_u8.wrapping_sub(intermediate_bits),
-    ScaledFilter::EightTap { .. } => 6_u8.wrapping_sub(intermediate_bits),
-  };
-  let scale = ScaledRounding {
-    intermediate_bits,
-    shift: rounding,
-  };
+  let Ok(scale) = prepare_scale(block, intermediate_bits);
 
   for (_row_number, row) in (0..block.row_count).zip(mid) {
     let Ok(positions) = block.horizontal.positions();
@@ -1137,6 +1130,20 @@ fn fill_scaled_intermediate<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn prepare_scale(
+  block: &ScaledBlock,
+  intermediate_bits: u8,
+) -> core::result::Result<ScaledRounding, Never> {
+  let rounding = match block.filter {
+    ScaledFilter::Bilinear => 4_u8.wrapping_sub(intermediate_bits),
+    ScaledFilter::EightTap { .. } => 6_u8.wrapping_sub(intermediate_bits),
+  };
+  Ok(ScaledRounding {
+    intermediate_bits,
+    shift: rounding,
+  })
 }
 
 #[derive(Clone, Copy)]
@@ -1242,9 +1249,7 @@ fn put_scaled<BD: BitDepth>(
   let mut mid = [[0; MID_STRIDE]; SCALED_INTERMEDIATE_ROWS];
   let intermediate_bits = bit_depth.get_intermediate_bits();
   fill_scaled_intermediate::<BD>(&block, src, intermediate_bits, &mut mid)?;
-  let Ok(pitch) = console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-    Ok(samples) => samples,
-  });
+  let Ok(pitch) = dst.fixed_pixel_stride::<BD>();
   let Ok(stride) = console_core_number_conversion::wrapped_offset(pitch);
   let Ok(width) = console_core_number_conversion::index(block.horizontal.count);
   let Ok(positions) = block.vertical.positions();
@@ -1271,13 +1276,7 @@ fn prep_scaled<BD: BitDepth>(
   bit_depth: BD,
 ) -> Rav1dResult {
   let Ok(wide_filter) = ScaledFilter::new(filter);
-  let block = ScaledBlock::new(sampling, wide_filter)?;
-  let extent = Size {
-    width: u64::from(block.horizontal.count),
-    height: u64::from(block.vertical.count),
-  };
-  let layout =
-    RowLayout::new(extent, 0, i64::from(block.horizontal.count)).map_err(|_| EINVAL)?;
+  let (block, layout) = prep_scaled_block(sampling, wide_filter)?;
   let rows = layout.rows_mut(output).map_err(|_| EINVAL)?;
   let mut mid = [[0; MID_STRIDE]; SCALED_INTERMEDIATE_ROWS];
   fill_scaled_intermediate::<BD>(&block, src, bit_depth.get_intermediate_bits(), &mut mid)?;
@@ -1291,6 +1290,20 @@ fn prep_scaled<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn prep_scaled_block(
+  sampling: ScaledSampling,
+  wide_filter: ScaledFilter,
+) -> Rav1dResult<(ScaledBlock, RowLayout)> {
+  let block = ScaledBlock::new(sampling, wide_filter)?;
+  let extent = Size {
+    width: u64::from(block.horizontal.count),
+    height: u64::from(block.vertical.count),
+  };
+  let layout =
+    RowLayout::new(extent, 0, i64::from(block.horizontal.count)).map_err(|_| EINVAL)?;
+  Ok((block, layout))
 }
 
 enum BlockBlendInput<'a, Pixel> {
@@ -1481,13 +1494,10 @@ fn write_predictor_rows<BD: BitDepth>(
     .wrapping_shl(u32::from(intermediate_bits))
     .wrapping_add(i32::from(BD::PREP_BIAS).wrapping_mul(denominator));
   let Ok(columns) = console_core_number_conversion::index(size.width);
-  let packed_stride = i64::try_from(size.width).map_err(|_| EINVAL)?;
-  let packed = RowLayout::new(size, 0, packed_stride).map_err(|_| EINVAL)?;
+  let packed = write_packed(size)?;
   let first_rows = packed.rows(first).map_err(|_| EINVAL)?;
   let second_rows = packed.rows(second).map_err(|_| EINVAL)?;
-  let Ok(pitch) = console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-    Ok(stride) => stride,
-  });
+  let Ok(pitch) = dst.fixed_pixel_stride::<BD>();
   let Ok(stride) = console_core_number_conversion::wrapped_offset(pitch);
 
   for (_, (left, right)) in (0..size.height).zip(first_rows.zip(second_rows)) {
@@ -1508,6 +1518,11 @@ fn write_predictor_rows<BD: BitDepth>(
   }
 
   Ok(())
+}
+
+fn write_packed(size: Size<u64>) -> Rav1dResult<RowLayout> {
+  let packed_stride = i64::try_from(size.width).map_err(|_| EINVAL)?;
+  RowLayout::new(size, 0, packed_stride).map_err(|_| EINVAL)
 }
 
 enum BlockBlendMask<'a> {
@@ -1578,10 +1593,7 @@ impl<'a> BlockBlend<'a> {
     }
 
     let Ok(first) = console_core_number_conversion::fixed_index(destination.offset);
-    let Ok(stride) =
-      console_core_number_conversion::fixed_offset(match destination.pixel_stride::<BD>() {
-        Ok(samples) => samples,
-      });
+    let Ok(stride) = destination.fixed_pixel_stride::<BD>();
     let output = RowLayout::new(full, first, stride).map_err(|_| EINVAL)?;
     output
       .validate_len(destination.data.pixel_len::<BD>())
@@ -1602,10 +1614,7 @@ impl<'a> BlockBlend<'a> {
     prediction: &[BD::Pixel],
   ) -> Rav1dResult {
     let Ok(columns) = console_core_number_conversion::index(self.width);
-    let Ok(pitch) =
-      console_core_number_conversion::fixed_offset(match destination.pixel_stride::<BD>() {
-        Ok(samples) => samples,
-      });
+    let Ok(pitch) = destination.fixed_pixel_stride::<BD>();
     let Ok(stride) = console_core_number_conversion::wrapped_offset(pitch);
     let rows = self.input.rows(prediction).map_err(|_| EINVAL)?;
 
@@ -1712,10 +1721,10 @@ impl CompoundMaskRows {
         return Ok(());
       }
       Rav1dPixelLayoutSubSampled::I422 => MaskPairReduction::Horizontal,
-      Rav1dPixelLayoutSubSampled::I420 => match row_number & 1 {
-        0 => MaskPairReduction::Accumulate,
-        _odd_row => MaskPairReduction::Vertical,
-      },
+      Rav1dPixelLayoutSubSampled::I420 => {
+        let Ok(mask_pair_reduction) = Self::write_row_number(row_number);
+        mask_pair_reduction
+      }
     };
     let (pixels, _complete_pixel_pairs) = dst.as_chunks_mut::<2>();
     let (first_predictions, _complete_first_pairs) = first.as_chunks::<2>();
@@ -1748,6 +1757,13 @@ impl CompoundMaskRows {
     }
 
     Ok(())
+  }
+
+  fn write_row_number(row_number: u64) -> core::result::Result<MaskPairReduction, Never> {
+    Ok(match row_number & 1 {
+      0 => MaskPairReduction::Accumulate,
+      _odd_row => MaskPairReduction::Vertical,
+    })
   }
 }
 
@@ -1838,15 +1854,11 @@ fn compound_mask_plan<BD: BitDepth>(
     .validate_len(capacity)
     .map_err(|_short_predictions| EINVAL)?;
   let Ok(start) = console_core_number_conversion::fixed_index(destination.offset);
-  let Ok(native_stride) =
-    ::console_core_number_conversion::fixed_offset(match destination.pixel_stride::<BD>() {
-      ::core::result::Result::Ok(native_stride) => native_stride,
-    });
-  let Ok(stride) = console_core_number_conversion::fixed_offset(
-    match ::console_core_number_conversion::wrapped_offset(native_stride) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    },
-  );
+  let Ok(native_stride) = destination.fixed_pixel_stride::<BD>();
+  let Ok(stride) = console_core_number_conversion::fixed_offset({
+    let Ok(native_position) = ::console_core_number_conversion::wrapped_offset(native_stride);
+    native_position
+  });
   let output = RowLayout::new(extent, start, stride).map_err(|_output_layout| EINVAL)?;
   output
     .validate_len(destination.data.pixel_len::<BD>())
@@ -1888,10 +1900,7 @@ fn w_mask_rust<BD: BitDepth>(
   let second_rows = input.rows(predictions.1).map_err(|_second_short| EINVAL)?;
   let Ok(indices) = console_core_number_conversion::indices_to(..mask_samples);
   let weights = mask.get_mut(indices).ok_or(EINVAL)?;
-  let Ok(pitch) =
-    console_core_number_conversion::fixed_offset(match destination.pixel_stride::<BD>() {
-      Ok(samples) => samples,
-    });
+  let Ok(pitch) = destination.fixed_pixel_stride::<BD>();
   let Ok(native_stride) = console_core_number_conversion::wrapped_offset(pitch);
   let Ok(round) = CompoundMaskRounding::new(bit_depth);
   let Ok(columns) = console_core_number_conversion::index(extent.width);
@@ -1957,24 +1966,9 @@ fn warp_scalar_sums<BD: BitDepth>(
   sampling: WarpSampling,
   depth: BD,
 ) -> Rav1dResult<[[i32; 8]; 8]> {
-  let Ok(stride) = console_core_number_conversion::fixed_offset(match src.pixel_stride::<BD>() {
-    Ok(samples) => samples,
-  });
+  let Ok(stride) = src.fixed_pixel_stride::<BD>();
   let Ok(origin) = console_core_number_conversion::fixed_index(src.offset);
-  let margin = stride
-    .checked_mul(-3)
-    .and_then(|rows| rows.checked_sub(3))
-    .ok_or(EINVAL)?;
-  let start = origin.checked_add_signed(margin).ok_or(EINVAL)?;
-  let layout = RowLayout::new(
-    Size {
-      width: 15,
-      height: 15,
-    },
-    start,
-    stride,
-  )
-  .map_err(|_| EINVAL)?;
+  let (start, layout) = warp_scalar_sums_layout(stride, origin)?;
   layout
     .validate_len(src.data.pixel_len::<BD>())
     .map_err(|_| EINVAL)?;
@@ -2010,15 +2004,31 @@ fn warp_scalar_sums<BD: BitDepth>(
   warp_vertical_sums(&intermediate, sampling)
 }
 
+fn warp_scalar_sums_layout(stride: i64, origin: u64) -> Rav1dResult<(u64, RowLayout)> {
+  let margin = stride
+    .checked_mul(-3)
+    .and_then(|rows| rows.checked_sub(3))
+    .ok_or(EINVAL)?;
+  let start = origin.checked_add_signed(margin).ok_or(EINVAL)?;
+  let layout = RowLayout::new(
+    Size {
+      width: 15,
+      height: 15,
+    },
+    start,
+    stride,
+  )
+  .map_err(|_| EINVAL)?;
+  Ok((start, layout))
+}
+
 pub(crate) fn warp_affine_8x8_rust<BD: BitDepth>(
   mut dst: PicOffset,
   src: PicOffset,
   sampling: WarpSampling,
   depth: BD,
 ) -> Rav1dResult {
-  let Ok(stride) = console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-    Ok(samples) => samples,
-  });
+  let Ok(stride) = dst.fixed_pixel_stride::<BD>();
   let Ok(origin) = console_core_number_conversion::fixed_index(dst.offset);
   let layout = RowLayout::new(
     Size {
@@ -2115,15 +2125,11 @@ fn emu_edge_rust<BD: BitDepth>(
     0,
     i64::from(dst_stride),
   )?;
-  let Ok(row_stride) =
-    ::console_core_number_conversion::fixed_offset(match reference.pixel_stride::<BD>() {
-      ::core::result::Result::Ok(row_stride) => row_stride,
-    });
-  let Ok(stride) = fixed_offset(
-    match ::console_core_number_conversion::wrapped_offset(row_stride) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    },
-  );
+  let Ok(row_stride) = reference.fixed_pixel_stride::<BD>();
+  let Ok(stride) = fixed_offset({
+    let Ok(native_position) = ::console_core_number_conversion::wrapped_offset(row_stride);
+    native_position
+  });
   let Ok(first_sample) = fixed_index(reference.with_offset::<BD>().offset);
   let reference_plane = RowLayout::new(Size { width, height }, first_sample, stride)?;
   reference_plane.validate_len(reference.pixel_len::<BD>())?;
@@ -2183,8 +2189,7 @@ fn resize_row<BD: BitDepth>(
   depth: BD,
 ) -> Rav1dResult {
   let Ok(input_length) = console_core_number_conversion::fixed_index(input.len());
-  let last = input_length.checked_sub(1).ok_or(EINVAL)?;
-  let max_column = i32::try_from(last).map_err(|_| EINVAL)?;
+  let max_column = resize_row_max_column(input_length)?;
   let mut subpixel = phase.initial;
   let mut input_x = -4i32;
 
@@ -2212,6 +2217,11 @@ fn resize_row<BD: BitDepth>(
   Ok(())
 }
 
+fn resize_row_max_column(input_length: u64) -> Rav1dResult<i32> {
+  let last = input_length.checked_sub(1).ok_or(EINVAL)?;
+  i32::try_from(last).map_err(|_| EINVAL)
+}
+
 fn resize_rust<BD: BitDepth>(
   mut destination: WithOffset<PicOrBuf<AlignedVec64<u8>>>,
   mut source: PicOffset,
@@ -2234,14 +2244,8 @@ fn resize_rust<BD: BitDepth>(
     _ => return Err(EINVAL),
   }
 
-  let Ok(source_pitch) =
-    console_core_number_conversion::fixed_offset(match source.pixel_stride::<BD>() {
-      Ok(stride) => stride,
-    });
-  let Ok(destination_pitch) =
-    console_core_number_conversion::fixed_offset(match destination.pixel_stride::<BD>() {
-      Ok(stride) => stride,
-    });
+  let Ok(source_pitch) = source.fixed_pixel_stride::<BD>();
+  let Ok(destination_pitch) = destination.fixed_pixel_stride::<BD>();
   let Ok(source_origin) = console_core_number_conversion::fixed_index(source.offset);
   let Ok(destination_origin) = console_core_number_conversion::fixed_index(destination.offset);
   let input = RowLayout::new(
@@ -2592,10 +2596,13 @@ impl Rav1dMCDSPContext {
     {
       match flags.availability(CpuFlags::NEON) {
         Ok(SimdAvailability::Available) => {
-          console_core_aomedia_video_1_digital_signal_processing::aarch64::install_neon(&mut table)
+          console_core_aomedia_video_1_digital_signal_processing::aarch64::install_neon(
+            &mut table,
+          )
         }
         Ok(SimdAvailability::Unavailable) => {}
       }
+
       #[cfg(rav1d_arm_dotprod)]
       match flags.availability(CpuFlags::DOTPROD) {
         Ok(SimdAvailability::Available) => {
@@ -2605,12 +2612,14 @@ impl Rav1dMCDSPContext {
         }
         Ok(SimdAvailability::Unavailable) => {}
       }
+
       #[cfg(rav1d_arm_i8mm)]
       match flags.availability(CpuFlags::I8MM) {
         Ok(SimdAvailability::Available) => console_core_aomedia_video_1_digital_signal_processing::aarch64::install_integer_matrix_multiply(&mut table),
         Ok(SimdAvailability::Unavailable) => {}
       }
     }
+
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let _ = (&mut table, flags);
 
@@ -3111,9 +3120,7 @@ mod scaled_sampling_tests {
           let Ok(()) = checksum.process_buf_bytes(&value.to_le_bytes());
         }
 
-        for pixel in intermediate {
-          let Ok(()) = checksum.process_buf_bytes(&pixel.to_le_bytes());
-        }
+        let Ok(()) = check_phase(&mut checksum, intermediate);
       }
     }
 
@@ -3134,6 +3141,17 @@ mod scaled_sampling_tests {
       Err(EINVAL)
     );
     assert_eq!(short, [41_i16; 16]);
+
+    Ok(())
+  }
+
+  fn check_phase(
+    checksum: &mut Md5,
+    intermediate: [i16; 256],
+  ) -> core::result::Result<(), Never> {
+    for pixel in intermediate {
+      let Ok(()) = checksum.process_buf_bytes(&pixel.to_le_bytes());
+    }
 
     Ok(())
   }

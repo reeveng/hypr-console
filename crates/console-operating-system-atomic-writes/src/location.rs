@@ -75,23 +75,25 @@ pub(super) fn open_directory(at: &Path) -> Result<OwnedFd, Errno> {
     1.. => at,
   };
 
-  console_operating_system_files::transactions::open_directory(path, DIRECTORY, walk_directory)
+  console_operating_system_files_local::transactions::open_directory(
+    path,
+    DIRECTORY,
+    walk_directory,
+  )
 }
 
 pub(super) fn walk_directory(at: &Path, traversing: OFlags) -> Result<OwnedFd, Errno> {
-  let flags = DIRECTORY | traversing | OFlags::CLOEXEC;
+  let flags = DIRECTORY | traversing;
   let Ok(start) = starting_directory(at);
-  let mut directory = rustix::fs::openat(rustix::fs::CWD, start, flags, Mode::empty())?;
+  let mut directory = rustix::fs::openat(
+    rustix::fs::CWD,
+    start,
+    flags | OFlags::CLOEXEC,
+    Mode::empty(),
+  )?;
 
   for component in at.components() {
-    let name = match component {
-      Component::RootDir | Component::CurDir => continue,
-      Component::ParentDir => OsStr::new(".."),
-      Component::Normal(name) => name,
-      Component::Prefix(_prefix) => return Err(Errno::INVAL),
-    };
-
-    let next = rustix::fs::openat(&directory, name, flags, Mode::empty())?;
+    let next = step(directory, component, Descent::Open(flags))?;
     directory = next;
   }
 
@@ -117,17 +119,50 @@ pub(super) fn make_directories_with_mode(at: &Path, mode: Mode) -> Result<OwnedF
   let mut directory = open_directory(start)?;
 
   for component in at.components() {
-    directory = match component {
-      Component::RootDir | Component::CurDir => directory,
-      Component::ParentDir => {
-        rustix::fs::openat(&directory, "..", DIRECTORY | OFlags::CLOEXEC, Mode::empty())?
-      }
-      Component::Normal(name) => descend(&directory, name, mode)?,
-      Component::Prefix(_prefix) => return Err(Errno::INVAL),
-    };
+    let next = step(directory, component, Descent::Create(mode))?;
+    directory = next;
   }
 
   Ok(directory)
+}
+
+enum Descent {
+  Open(OFlags),
+  Create(Mode),
+}
+
+fn step(
+  directory: OwnedFd,
+  component: Component<'_>,
+  descent: Descent,
+) -> Result<OwnedFd, Errno> {
+  let name = match component {
+    Component::RootDir | Component::CurDir => return Ok(directory),
+    Component::ParentDir => return descent.parent(&directory),
+    Component::Normal(name) => name,
+    Component::Prefix(_prefix) => return Err(Errno::INVAL),
+  };
+
+  descent.open(&directory, name)
+}
+
+impl Descent {
+  fn parent(self, directory: &OwnedFd) -> Result<OwnedFd, Errno> {
+    let flags = match self {
+      Self::Open(flags) => flags,
+      Self::Create(_) => DIRECTORY,
+    };
+    rustix::fs::openat(directory, "..", flags | OFlags::CLOEXEC, Mode::empty())
+  }
+
+  fn open(self, directory: &OwnedFd, name: &OsStr) -> Result<OwnedFd, Errno> {
+    match self {
+      Self::Open(flags) => {
+        rustix::fs::openat(directory, name, flags | OFlags::CLOEXEC, Mode::empty())
+      }
+      Self::Create(mode) => descend(directory, name, mode),
+    }
+  }
 }
 
 fn descend(directory: &OwnedFd, name: &OsStr, mode: Mode) -> Result<OwnedFd, Errno> {

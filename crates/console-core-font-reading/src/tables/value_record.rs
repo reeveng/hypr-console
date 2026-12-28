@@ -140,17 +140,7 @@ impl Value {
     };
     let Ok(mut cursor) = offset_data.cursor();
     let ::core::result::Result::Ok(()) = cursor.advance_by(offset);
-    let Ok(x_placement_flag) = format.contains(ValueFormat::X_PLACEMENT);
-
-    match x_placement_flag {
-      Presence::Present => {
-        let read = cursor.read()?;
-        value.x_placement = read;
-      }
-      Presence::Absent => {}
-    }
-
-    let Ok(y_placement_flag) = format.contains(ValueFormat::Y_PLACEMENT);
+    let y_placement_flag = Self::read_y_placement_flag(format, &mut value, &mut cursor)?;
 
     match y_placement_flag {
       Presence::Present => {
@@ -160,27 +150,10 @@ impl Value {
       Presence::Absent => {}
     }
 
-    let Ok(x_advance_flag) = format.contains(ValueFormat::X_ADVANCE);
+    let y_advance_flag = Self::read_y_advance_flag(format, &mut value, &mut cursor)?;
 
-    match x_advance_flag {
-      Presence::Present => {
-        let read = cursor.read()?;
-        value.x_advance = read;
-      }
-      Presence::Absent => {}
-    }
-
-    let Ok(y_advance_flag) = format.contains(ValueFormat::Y_ADVANCE);
-
-    match y_advance_flag {
-      Presence::Present => {
-        let read = cursor.read()?;
-        value.y_advance = read;
-      }
-      Presence::Absent => {}
-    }
-
-    let Ok(any_device_or_varidx) = format.contains(ValueFormat::ANY_DEVICE_OR_VARIDX);
+    let any_device_or_varidx =
+      Self::read_any_device_or_varidx(format, &mut value, &mut cursor, y_advance_flag)?;
 
     match any_device_or_varidx {
       Presence::Present => {
@@ -195,23 +168,19 @@ impl Value {
       Some((ivs, coords)) => {
         let compute_delta = |offset_2: u16| {
           let rec_offset = {
-            let at = match offset_data.read_at::<u16>({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u64>(offset_2);
-              migrated_value
-            }) {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }?;
+            let at = offset_data
+              .read_at::<u16>({
+                let Ok(migrated_value) =
+                  console_core_number_conversion::wrapped::<_, u64>(offset_2);
+                migrated_value
+              })
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(at);
             migrated_value
           };
-          let format_2 = match offset_data
+          let format_2 = offset_data
             .read_at::<u16>(::core::primitive::u64::wrapping_add(rec_offset, 4))
-          {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+            .map_or_else(|_unreadable_font_data| None, Some)?;
 
           const VARIATION_INDEX_FORMAT: u16 = 0x8000;
 
@@ -225,21 +194,16 @@ impl Value {
             ::core::cmp::Ordering::Equal => {}
           }
 
-          let outer = match offset_data.read_at::<u16>(rec_offset) {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
-          let inner = match offset_data
+          let outer = offset_data
+            .read_at::<u16>(rec_offset)
+            .map_or_else(|_unreadable_font_data| None, Some)?;
+          let inner = offset_data
             .read_at::<u16>(::core::primitive::u64::wrapping_add(rec_offset, 2))
-          {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+            .map_or_else(|_unreadable_font_data| None, Some)?;
 
-          match ivs.compute_delta(DeltaSetIndex { outer, inner }, coords) {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }
+          ivs
+            .compute_delta(DeltaSetIndex { outer, inner }, coords)
+            .map_or_else(|_unreadable_font_data| None, Some)
         };
         let Ok(x_placement_device_flag) = format.contains(ValueFormat::X_PLACEMENT_DEVICE);
 
@@ -298,6 +262,65 @@ impl Value {
 
     Ok(value)
   }
+
+  #[inline]
+  fn read_y_placement_flag(
+    format: ValueFormat,
+    value: &mut Value,
+    cursor: &mut crate::font_data::Cursor<'_>,
+  ) -> Result<Presence, ReadError> {
+    let Ok(x_placement_flag) = format.contains(ValueFormat::X_PLACEMENT);
+
+    match x_placement_flag {
+      Presence::Present => {
+        let read = cursor.read()?;
+        value.x_placement = read;
+      }
+      Presence::Absent => {}
+    }
+
+    let Ok(y_placement_flag) = format.contains(ValueFormat::Y_PLACEMENT);
+    Ok(y_placement_flag)
+  }
+
+  #[inline]
+  fn read_y_advance_flag(
+    format: ValueFormat,
+    value: &mut Value,
+    cursor: &mut crate::font_data::Cursor<'_>,
+  ) -> Result<Presence, ReadError> {
+    let Ok(x_advance_flag) = format.contains(ValueFormat::X_ADVANCE);
+
+    match x_advance_flag {
+      Presence::Present => {
+        let read = cursor.read()?;
+        value.x_advance = read;
+      }
+      Presence::Absent => {}
+    }
+
+    let Ok(y_advance_flag) = format.contains(ValueFormat::Y_ADVANCE);
+    Ok(y_advance_flag)
+  }
+
+  #[inline]
+  fn read_any_device_or_varidx(
+    format: ValueFormat,
+    value: &mut Value,
+    cursor: &mut crate::font_data::Cursor<'_>,
+    y_advance_flag: Presence,
+  ) -> Result<Presence, ReadError> {
+    match y_advance_flag {
+      Presence::Present => {
+        let read = cursor.read()?;
+        value.y_advance = read;
+      }
+      Presence::Absent => {}
+    }
+
+    let Ok(any_device_or_varidx) = format.contains(ValueFormat::ANY_DEVICE_OR_VARIDX);
+    Ok(any_device_or_varidx)
+  }
 }
 
 #[derive(Clone, Default, Eq)]
@@ -316,14 +339,25 @@ pub struct ValueRecord {
 
 impl PartialEq for ValueRecord {
   fn eq(&self, other: &Self) -> bool {
-    self.x_placement == other.x_placement
-      && self.y_placement == other.y_placement
-      && self.x_advance == other.x_advance
-      && self.y_advance == other.y_advance
-      && self.x_placement_device == other.x_placement_device
-      && self.y_placement_device == other.y_placement_device
-      && self.x_advance_device == other.x_advance_device
-      && self.y_advance_device == other.y_advance_device
+    (
+      &self.x_placement,
+      &self.y_placement,
+      &self.x_advance,
+      &self.y_advance,
+      &self.x_placement_device,
+      &self.y_placement_device,
+      &self.x_advance_device,
+      &self.y_advance_device,
+    ) == (
+      &other.x_placement,
+      &other.y_placement,
+      &other.x_advance,
+      &other.y_advance,
+      &other.x_placement_device,
+      &other.y_placement_device,
+      &other.x_advance_device,
+      &other.y_advance_device,
+    )
   }
 }
 
@@ -542,10 +576,9 @@ impl ValueRecord {
             let Ok(outer) = var_idx.delta_set_outer_index();
             let Ok(inner) = var_idx.delta_set_inner_index();
 
-            match ivs.compute_delta(DeltaSetIndex { outer, inner }, coords) {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }
+            ivs
+              .compute_delta(DeltaSetIndex { outer, inner }, coords)
+              .map_or_else(|_unreadable_font_data| None, Some)
           }
           DeviceOrVariationIndex::Device(_) => None,
         };

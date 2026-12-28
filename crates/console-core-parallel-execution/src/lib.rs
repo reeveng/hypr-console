@@ -62,23 +62,36 @@ where
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WorkerInstance {}
+
+pub type WorkerId = console_core_universally_unique_identifiers::Uuid<WorkerInstance>;
+
 pub struct Worker {
+  id: WorkerId,
   completion: Box<dyn Completion>,
 }
 
 impl Worker {
+  pub fn id(&self) -> Result<WorkerId, Never> {
+    Ok(self.id)
+  }
+
   pub fn new(
+    id: WorkerId,
     join: impl FnOnce() -> Result<(), Failed> + Send + Sync + 'static,
   ) -> Result<Self, Never> {
-    Self::with_completion((), |_| Ok(WorkerState::Pending), move |()| join())
+    Self::with_completion(id, (), |_| Ok(WorkerState::Pending), move |()| join())
   }
 
   pub fn with_completion<Handle: Send + Sync + 'static>(
+    id: WorkerId,
     handle: Handle,
     state: fn(&Handle) -> Result<WorkerState, Never>,
     join: impl FnOnce(Handle) -> Result<(), Failed> + Send + Sync + 'static,
   ) -> Result<Self, Never> {
     Ok(Self {
+      id,
       completion: Box::new(Work {
         handle,
         state,

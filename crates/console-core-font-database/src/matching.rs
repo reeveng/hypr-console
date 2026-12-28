@@ -16,8 +16,8 @@
 //! and then upright, and an upright query looks at oblique before italic. This
 //! is the order the servo font-kit reader matched in, which this was read from.
 
-use console_core_iteration::reject::*;
 use crate::{FaceInfo, Query, Stretch, Style};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::cmp::Ordering;
 
@@ -93,11 +93,7 @@ fn style_choice(face: &FaceInfo, query: &Query) -> Result<Choice, Never> {
 fn weight_nearness(face: &FaceInfo, query: &Query) -> Result<Nearness, Never> {
   let offered = face.weight.0;
   let wanted = query.weight.0;
-  let neighbour = match wanted {
-    400..450 => Some(500),
-    450..=500 => Some(400),
-    0..400 | 501.. => None,
-  };
+  let Ok(neighbour) = weight_nearness_neighbour(wanted);
   let choice = match (
     wanted,
     offered.cmp(&wanted),
@@ -112,5 +108,13 @@ fn weight_nearness(face: &FaceInfo, query: &Query) -> Result<Nearness, Never> {
   Ok(Nearness {
     choice,
     apart: offered.abs_diff(wanted),
+  })
+}
+
+fn weight_nearness_neighbour(wanted: u16) -> Result<Option<u16>, Never> {
+  Ok(match wanted {
+    400..450 => Some(500),
+    450..=500 => Some(400),
+    0..400 | 501.. => None,
   })
 }

@@ -13,6 +13,7 @@ test-host-services = ["Network"]
 test-support = []
 
 [dependencies]
+console-core-application-programming-interface-compatibility.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-effect = { workspace = true, features = ["host"] }
 console-core-iteration.workspace = true

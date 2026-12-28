@@ -4,19 +4,19 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use console_core_checksums::sha256::Sha256;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_core_state_machine::identity::{Context, Generation, Program};
 use console_core_state_machine::portable::Effect;
 use console_kernel::document_store::{Commit, Document, Store, publish, reopen};
+use console_kernel::files::{FileId, Files, Operation, Path};
 use console_kernel::handles::{
   ByteCount, CreatedProcess, HandleValue, Kernel, ProcessId, Right, Rights, Share,
 };
-use console_kernel::files::{ContentHash, Digest, FileId, Files, Operation, Path};
 use console_kernel::programs::{Candidate, Exit, Fault, Lifetime, Session};
 use console_kernel::software::{Kind, Name, Object, StorePath};
+use console_operating_system_consoleos::program_runtime::Content;
 
 use super::{AddressSpace, Error};
 mod permissions;
@@ -29,25 +29,6 @@ const PREFERENCES: FileId = FileId(*b"client-settings1");
 const STORAGE: Program = Program(1);
 const GENERATION: Generation = Generation(1);
 const RECORD: FileId = FileId(*b"storage-receipt1");
-
-#[derive(Clone)]
-struct Content;
-
-impl Digest for Content {
-  fn digest_parts<'a>(
-    &self,
-    parts: impl IntoIterator<Item = &'a [u8]>,
-  ) -> Result<ContentHash, Never> {
-    let mut hash = Sha256::default();
-
-    for part in parts {
-      let Ok(()) = hash.update(part);
-    }
-
-    let Ok(bytes) = hash.finalize();
-    Ok(ContentHash(bytes))
-  }
-}
 
 pub(super) struct Installed {
   programs: Session<Content>,
@@ -189,7 +170,7 @@ fn launch(
   image: Vec<u8>,
   record: [u8; 16],
 ) -> Result<(Session<Content>, StorePath, Context, Client), Error> {
-  let client_image = super::Program::Client.bytes()?;
+  let client_image = super::Program::CLIENT.bytes()?;
   let (mut programs, path, editor) = admit(image, client_image, record)?;
   let started = programs.launch(STORAGE, Lifetime::Supervised)?;
   programs.executable(started.context, &path)?;
@@ -217,7 +198,7 @@ fn seal(
 }
 
 fn mount() -> Result<(Volume, Vec<u8>, Store), Error> {
-  let approved = super::Program::Server.bytes()?;
+  let approved = super::Program::SERVER.bytes()?;
   let (mut volume, image) =
     crate::virtio_block::LocalBlockStorage::run(installation::mount(approved))
       .map_err(|fault| Error::Experiment(super::ExperimentError::Storage(fault)))?;

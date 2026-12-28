@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_extensible_markup::{Children, Error};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::{AId, Document, EId, NodeId, NodeKind, SvgNode};
@@ -173,6 +173,13 @@ fn classify_text_child<'a>(
 
   let Ok(tag) = super::parse::parse_tag_name(node);
 
+  classify_text_child_with_tag(depth, tag)
+}
+
+fn classify_text_child_with_tag<'a>(
+  depth: u16,
+  tag: Option<EId>,
+) -> Result<TextChild<'a>, console_core_never::Never> {
   Ok(match (tag, depth) {
     (Some(EId::Tref), _) => TextChild::Reference,
     (Some(EId::A | EId::Tspan), _) => TextChild::Span(EId::Tspan),
@@ -290,8 +297,9 @@ fn trim_leaf_edge(doc: &mut Document, id: NodeId, edge: TrimEdge) -> Result<(), 
   let Ok(index) = id.get();
   let text = match doc
     .nodes
-    .get_mut(match ::console_core_number_conversion::index(index) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    .get_mut({
+      let Ok(native_position) = ::console_core_number_conversion::index(index);
+      native_position
     })
     .map(|node| &mut node.kind)
   {
@@ -329,13 +337,7 @@ fn trim_text_nodes(
   match nodes.as_slice() {
     [] => return Ok(()),
     [(only, _)] => {
-      match xmlspace {
-        XmlSpace::Default => {
-          let Ok(()) = trim_leaf_edge(doc, *only, TrimEdge::Leading);
-          let Ok(()) = trim_leaf_edge(doc, *only, TrimEdge::Trailing);
-        }
-        XmlSpace::Preserve => {}
-      }
+      let Ok(()) = trim_text_nodes_xmlspace(xmlspace, doc, only);
 
       return Ok(());
     }
@@ -343,7 +345,8 @@ fn trim_text_nodes(
   }
 
   let mut previous_nonempty = None;
-  let Ok(last_pair) = console_core_number_conversion::fixed_index(nodes.len().within_limits_subtract(2));
+  let Ok(last_pair) =
+    console_core_number_conversion::fixed_index(nodes.len().within_limits_subtract(2));
 
   for (index, pair) in (0u64..).zip(nodes.windows(2)) {
     let ((original_left, left_depth), (right, right_depth)) = match pair {
@@ -351,10 +354,7 @@ fn trim_text_nodes(
       _ => continue,
     };
     let Ok(original_text) = leaf_text(doc, original_left);
-    let left = match (original_text.is_empty(), previous_nonempty) {
-      (true, Some(previous)) => previous,
-      _ => original_left,
-    };
+    let Ok(left) = trim_text_nodes_for_pair(previous_nonempty, original_left, original_text);
     let Ok((left_start, left_end)) = leaf_space_edges(doc, left);
     let Ok((right_start, right_end)) = leaf_space_edges(doc, right);
     let Ok(left_space) = leaf_xmlspace(doc, left, xmlspace);
@@ -378,16 +378,16 @@ fn trim_text_nodes(
     let Ok(trimmed_left) = leaf_text(doc, left);
 
     match (
-      index == 0 && left_start && left_space == XmlSpace::Default && !trimmed_left.is_empty(),
-      index == last_pair && right_end && right_space == XmlSpace::Default,
+      (index, left_start, left_space, trimmed_left.is_empty()),
+      (index == last_pair, right_end, right_space),
     ) {
-      (true, _) => {
+      ((0, true, XmlSpace::Default, false), _) => {
         let Ok(()) = trim_leaf_edge(doc, left, TrimEdge::Leading);
       }
-      (false, true) => {
+      (_, (true, true, XmlSpace::Default)) => {
         let Ok(()) = trim_leaf_edge(doc, right, TrimEdge::Trailing);
       }
-      (false, false) => {}
+      _ => {}
     }
 
     let Ok(right_text) = leaf_text(doc, right);
@@ -401,10 +401,47 @@ fn trim_text_nodes(
 
     let Ok(updated_left) = leaf_text(doc, left);
 
-    match updated_left.trim().as_bytes() {
-      [] => {}
-      [_, ..] => previous_nonempty = Some(left),
+    let Ok(()) = trim_text_nodes_on_pair(&mut previous_nonempty, left, updated_left);
+  }
+
+  Ok(())
+}
+
+fn trim_text_nodes_xmlspace(
+  xmlspace: XmlSpace,
+  doc: &mut Document,
+  only: &NodeId,
+) -> Result<(), Never> {
+  match xmlspace {
+    XmlSpace::Default => {
+      let Ok(()) = trim_leaf_edge(doc, *only, TrimEdge::Leading);
+      let Ok(()) = trim_leaf_edge(doc, *only, TrimEdge::Trailing);
     }
+    XmlSpace::Preserve => {}
+  }
+
+  Ok(())
+}
+
+fn trim_text_nodes_for_pair(
+  previous_nonempty: Option<NodeId>,
+  original_left: NodeId,
+  original_text: &str,
+) -> Result<NodeId, Never> {
+  Ok(match (original_text.is_empty(), previous_nonempty) {
+    (true, Some(previous)) => previous,
+    _ => original_left,
+  })
+}
+
+fn trim_text_nodes_on_pair(
+  previous_nonempty: &mut Option<NodeId>,
+  left: NodeId,
+  updated_left: &str,
+) -> Result<(), Never> {
+  match updated_left.trim().as_bytes() {
+    [] => {}
+    [_, ..] => *previous_nonempty = Some(left),
   }
 
   Ok(())

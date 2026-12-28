@@ -18,6 +18,7 @@ name = "console-events"
 path = "src/bin/console-events.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-events-client.workspace = true
 console-events-transport.workspace = true
 console-core-arithmetic.workspace = true

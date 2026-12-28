@@ -104,7 +104,7 @@ impl Number {
 
 impl Skippable for Number {
   fn skip(r: &mut Reader<'_>, _: ObjectReadMode) -> Option<()> {
-    let Ok(forward_if) = r.forward_if(|b| b == b'+' || b == b'-');
+    let Ok(forward_if) = r.forward_if(|b| matches!(b, b'+' | b'-'));
 
     let Ok(peek_byte) = r.peek_byte();
 
@@ -136,22 +136,7 @@ impl Skippable for Number {
           )
         });
         forward_while_1?;
-        let Ok(decimal_point) = r.advance_tag(b".");
-
-        match decimal_point {
-          Advance::Complete => {
-            let Ok(()) = r.forward_while(|argument_0| {
-              matches!(
-                {
-                  let Ok(explicit_value_2) = is_digit_or_minus(argument_0);
-                  explicit_value_2
-                },
-                crate::IsDigitOrMinusAnswer::Yes
-              )
-            });
-          }
-          Advance::Incomplete => {}
-        }
+        let Ok(()) = Self::skip_advance_tag(r);
       }
 
       b => {
@@ -172,6 +157,29 @@ impl Skippable for Number {
     }
 
     Some(())
+  }
+}
+
+impl Number {
+  fn skip_advance_tag(r: &mut Reader<'_>) -> Result<(), Never> {
+    let Ok(decimal_point) = r.advance_tag(b".");
+
+    match decimal_point {
+      Advance::Complete => {
+        let Ok(()) = r.forward_while(|argument_0| {
+          matches!(
+            {
+              let Ok(explicit_value_2) = is_digit_or_minus(argument_0);
+              explicit_value_2
+            },
+            crate::IsDigitOrMinusAnswer::Yes
+          )
+        });
+      }
+      Advance::Incomplete => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -533,9 +541,10 @@ impl ObjectLike<'_> for f64 {}
 pub(crate) fn is_digit_or_minus(
   byte: u8,
 ) -> core::result::Result<crate::IsDigitOrMinusAnswer, console_core_never::Never> {
-  Ok(crate::IsDigitOrMinusAnswer::from(
-    byte.is_ascii_digit() || byte == b'-',
-  ))
+  Ok(crate::IsDigitOrMinusAnswer::from(matches!(
+    byte,
+    b'0'..=b'9' | b'-'
+  )))
 }
 
 #[cfg(test)]

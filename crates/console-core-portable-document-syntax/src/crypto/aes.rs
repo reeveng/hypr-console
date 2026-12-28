@@ -1,8 +1,8 @@
 //! Ported from <https://github.com/mozilla/pdf.js/blob/master/src/core/crypto.js>.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 
@@ -339,19 +339,27 @@ fn expand_key_256(round_keys: &mut [[u8; 16]], key: [[u8; 16]; 2]) -> Result<(),
   *first = even;
   *second = odd;
 
+  expand_key_256_with_odd(remaining, &mut even, &mut odd)
+}
+
+fn expand_key_256_with_odd(
+  remaining: &mut [[u8; 16]],
+  even: &mut [u8; 16],
+  odd: &mut [u8; 16],
+) -> Result<(), Never> {
   for (round, round_constant) in remaining.chunks_mut(2).zip(RCON) {
-    let Ok(even_word) = scheduled_word(&odd, round_constant);
-    let Ok(even_key) = schedule_round(&even, even_word);
+    let Ok(even_word) = scheduled_word(odd, round_constant);
+    let Ok(even_key) = schedule_round(even, even_word);
 
     match round {
       [even_slot, odd_slot] => {
         *even_slot = even_key;
         let Ok(last_word) = final_word(&even_key);
         let Ok(odd_word) = transform_word(last_word, &S_BOX);
-        let Ok(odd_key) = schedule_round(&odd, odd_word);
+        let Ok(odd_key) = schedule_round(odd, odd_word);
         *odd_slot = odd_key;
-        even = even_key;
-        odd = odd_key;
+        *even = even_key;
+        *odd = odd_key;
       }
       [last] => *last = even_key,
       [] | [_, _, _, ..] => {}
@@ -507,7 +515,6 @@ impl<const KEY_SIZE: usize, const ROUNDS: usize> AESCipher<KEY_SIZE, ROUNDS> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use aes::cipher::{
     BlockDecryptMut, BlockEncrypt, BlockEncryptMut, KeyInit, generic_array::GenericArray,
@@ -517,6 +524,7 @@ mod tests {
     Decryptor, Encryptor,
     cipher::{KeyIvInit, block_padding::Pkcs7},
   };
+  use console_core_arithmetic::WithinLimitsAdd;
 
   type Aes128Cbc = Encryptor<Aes128>;
   type Aes128CbcDec = Decryptor<Aes128>;
@@ -901,6 +909,11 @@ mod tests {
     aes_256_cbc_test(&key256, &iv, b"a")?;
 
     aes_128_cbc_test(&key128, &iv, &[0xff_u8; 15])?;
+    test_iv(key128, key256, iv)
+  }
+
+  #[cfg(test)]
+  fn test_iv(key128: [u8; 16], key256: [u8; 32], iv: [u8; 16]) -> Result<(), TestFailure> {
     aes_256_cbc_test(&key256, &iv, &[0xff_u8; 15])?;
 
     aes_128_cbc_test(&key128, &iv, &[0xff_u8; 16])?;

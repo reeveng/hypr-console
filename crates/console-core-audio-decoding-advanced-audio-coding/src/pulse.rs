@@ -100,6 +100,21 @@ impl Pulse {
     let count = extra.within_limits_add(1);
     let start_sfb = bs.read_bits_leq32(6)?;
     let mut offsets = [0; 4];
+    let amplitudes = Self::read_pulse_values(bs, count, &mut offsets)?;
+
+    Ok(Self {
+      count,
+      start_sfb,
+      offsets,
+      amplitudes,
+    })
+  }
+
+  fn read_pulse_values<B: ReadBitsLtr>(
+    bs: &mut B,
+    count: u32,
+    offsets: &mut [u32; 4],
+  ) -> Result<[u8; 4]> {
     let mut amplitudes = [0; 4];
 
     for pulse in 0..count {
@@ -111,12 +126,7 @@ impl Pulse {
       amplitudes.put(pulse, amplitude_2)?;
     }
 
-    Ok(Self {
-      count,
-      start_sfb,
-      offsets,
-      amplitudes,
-    })
+    Ok(amplitudes)
   }
 
   pub(crate) fn synth(

@@ -121,7 +121,7 @@ impl<'a> FreeTypeOutlineMemory<'a> {
     buf: &'a mut [u8],
     hinting: Hinting,
   ) -> Result<Option<Self>, console_core_never::Never> {
-    let hinted = outline.has_hinting && hinting == Hinting::Embedded;
+    let Ok(hinted) = outline.embedded_hinting(hinting);
     let (scaled, buf_2) = {
       let Ok(explicit_value) = alloc_slice(buf, outline.points);
 
@@ -139,7 +139,7 @@ impl<'a> FreeTypeOutlineMemory<'a> {
       }
     };
 
-    let (original_scaled, buf_4) = match Flag::from(hinted) {
+    let (original_scaled, buf_4) = match hinted {
       Flag::Set => {
         let Ok(explicit_value) = alloc_slice(buf_3, outline.max_other_points);
 
@@ -187,7 +187,7 @@ impl<'a> FreeTypeOutlineMemory<'a> {
       ),
     };
 
-    let (stack, buf_9) = match Flag::from(hinted) {
+    let (stack, buf_9) = match hinted {
       Flag::Set => {
         let Ok(explicit_value) = alloc_slice(buf_8, outline.max_stack);
 
@@ -199,7 +199,7 @@ impl<'a> FreeTypeOutlineMemory<'a> {
       Flag::Clear => (Default::default(), buf_8),
     };
 
-    let (cvt, storage, buf_12) = match Flag::from(hinted) {
+    let (cvt, storage, buf_12) = match hinted {
       Flag::Set => {
         let (cvt, buf_10) = {
           let Ok(explicit_value) = alloc_slice(buf_9, outline.cvt_count);
@@ -222,7 +222,7 @@ impl<'a> FreeTypeOutlineMemory<'a> {
       Flag::Clear => (Default::default(), Default::default(), buf_9),
     };
 
-    let (twilight_scaled, twilight_original_scaled, buf_15) = match Flag::from(hinted) {
+    let (twilight_scaled, twilight_original_scaled, buf_15) = match hinted {
       Flag::Set => {
         let (scaled_2, buf_13) = {
           let Ok(explicit_value) = alloc_slice(buf_12, outline.max_twilight_points);
@@ -261,7 +261,7 @@ impl<'a> FreeTypeOutlineMemory<'a> {
       }
     };
 
-    let twilight_flags = match Flag::from(hinted) {
+    let twilight_flags = match hinted {
       Flag::Set => {
         (match alloc_slice(buf_17, outline.max_twilight_points) {
           Ok(Some(explicit_value)) => explicit_value,
@@ -315,11 +315,10 @@ where
     ::console_core_number_conversion::fixed_index(buf.as_ptr().align_offset(align_of::<T>()));
   let Ok(indices_from) = console_core_number_conversion::indices_from(
     {
-      let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
-        match ::console_core_number_conversion::index(offset) {
-          Ok(native_position_) => native_position_,
-        },
-      );
+      let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>({
+        let Ok(native_position_) = ::console_core_number_conversion::index(offset);
+        native_position_
+      });
       native_position
     }..,
   );
@@ -327,11 +326,31 @@ where
     Some(available) => available,
     None => return Ok(None),
   };
+  slice_storage_size(len, aligned)
+}
+
+fn slice_storage_size<T>(
+  len: u64,
+  aligned: &mut [u8],
+) -> Result<Option<Allocation<'_, T>>, console_core_never::Never>
+where
+  T: bytemuck::AnyBitPattern + bytemuck::NoUninit,
+{
   let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<T>());
   let bytes = match len.checked_mul(fixed_index) {
     Some(bytes_required) => bytes_required,
     None => return Ok(None),
   };
+  alloc_slice_with_aligned(aligned, bytes)
+}
+
+fn alloc_slice_with_aligned<T>(
+  aligned: &mut [u8],
+  bytes: u64,
+) -> Result<Option<Allocation<'_, T>>, console_core_never::Never>
+where
+  T: bytemuck::AnyBitPattern + bytemuck::NoUninit,
+{
   let (slice_buf, rest) = match aligned.split_at_mut_checked({
     let Ok(native_position) = console_core_number_conversion::index(bytes);
     native_position

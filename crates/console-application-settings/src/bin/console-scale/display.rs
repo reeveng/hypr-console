@@ -24,57 +24,32 @@ const APPLY_WAIT: Duration = Duration::from_secs(2);
 const KEEP_WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(100);
 
-#[derive(Debug)]
-pub(super) enum DisplayError {
-  Edit(io::Error),
-  Editing,
-  Compositor(HyprctlError),
-  Observation(console_compositor::BatchError),
-  Rejected(String),
-  Disconnected,
-  NotApplied,
-  Confirmation(io::Error),
-  ConfirmationStatus(ExitStatus),
-  MissingConnector,
-  UnknownOutput,
-  UnsupportedMode,
-  InvalidSide,
-  MissingReference,
-  Overlap,
-  MissingExtendedDisplay,
-  UnavailableMirror,
-  Usage,
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub(super) enum DisplayError {
+    Edit(fault: io::Error) => fault,
+    Editing => "another display change is in progress",
+    Compositor(fault: HyprctlError) => fault,
+    Observation(fault: console_compositor::BatchError) => fault,
+    Rejected(reason: String) => "{reason}",
+    Disconnected => "the display finished disconnecting",
+    NotApplied => "the display did not accept the requested settings",
+    Confirmation(fault: io::Error) => fault,
+    ConfirmationStatus(status: ExitStatus) => "the confirmation could not open: {status}",
+    MissingConnector => "a display connector is required",
+    UnknownOutput => "the display is no longer connected",
+    UnsupportedMode => "this display does not advertise that mode",
+    InvalidSide => "choose Left, Right, Above, or Below",
+    MissingReference => "the reference display is unavailable",
+    Overlap => "that position overlaps another display",
+    MissingExtendedDisplay => "another active display is required",
+    UnavailableMirror => "the display cannot mirror that source",
+    Usage =>
+      "usage: console-scale display CONNECTOR mode MODE | place CONNECTOR SIDE | extend | mirror CONNECTOR",
+  }
 }
 
 impl DisplayError {}
-
-impl fmt::Display for DisplayError {
-  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Edit(fault) | Self::Confirmation(fault) => fmt::Display::fmt(fault, output),
-Self::Editing => output.write_str("another display change is in progress"),
-Self::Compositor(fault) => fmt::Display::fmt(fault, output),
-Self::Observation(fault) => fmt::Display::fmt(fault, output),
-Self::Rejected(reason) => output.write_str(reason),
-Self::Disconnected => output.write_str("the display finished disconnecting"),
-Self::NotApplied => output.write_str("the display did not accept the requested settings"),
-Self::ConfirmationStatus(status) => {
-        write!(output, "the confirmation could not open: {status}")
-      }
-Self::MissingConnector => output.write_str("a display connector is required"),
-Self::UnknownOutput => output.write_str("the display is no longer connected"),
-Self::UnsupportedMode => output.write_str("this display does not advertise that mode"),
-Self::InvalidSide => output.write_str("choose Left, Right, Above, or Below"),
-Self::MissingReference => output.write_str("the reference display is unavailable"),
-Self::Overlap => output.write_str("that position overlaps another display"),
-Self::MissingExtendedDisplay => output.write_str("another active display is required"),
-Self::UnavailableMirror => output.write_str("the display cannot mirror that source"),
-Self::Usage => output.write_str(
-        "usage: console-scale display CONNECTOR mode MODE | place CONNECTOR SIDE | extend | mirror CONNECTOR",
-      ),
-    }
-  }
-}
 
 pub(super) fn edit() -> Result<File, DisplayError> {
   let edit =
@@ -116,10 +91,17 @@ fn expected(
   let Ok(reading) = current.rule(outputs);
   let Ok(mode) = current.current_mode();
   let Ok(agreement) = rule.matches_mode_and_scale(mode, current.scale);
-  let matches = agreement == ModeMatch::Same
-    && reading.transform == rule.transform
-    && reading.mirror == rule.mirror
-    && (rule.mirror.is_some() || reading.position == rule.position);
+  let matches = (
+    &agreement,
+    &reading.transform,
+    &reading.mirror,
+    reading.mirror.is_none().then_some(reading.position),
+  ) == (
+    &ModeMatch::Same,
+    &rule.transform,
+    &rule.mirror,
+    rule.mirror.is_none().then_some(rule.position),
+  );
 
   Ok(Ready::from(matches))
 }
@@ -140,7 +122,7 @@ pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), DisplayError> {
     |desired, outputs| {
       let current = outputs
         .iter()
-        .find(|output| output.connector == desired.connector && output.id == id)
+        .find(|output| (output.connector.as_str(), &output.id) == (desired.connector, &id))
         .ok_or(DisplayError::Disconnected)?;
       let Ok(agreement) = expected(*desired, current, outputs);
       Ok(agreement)
@@ -180,7 +162,7 @@ fn restore(
 
   let current = live
     .iter()
-    .find(|output| output.id == id && output.connector == previous.connector);
+    .find(|output| (&output.id, output.connector.as_str()) == (&id, previous.connector));
   let connected = match current {
     Some(output) => output,
     None => return Ok(()),
@@ -329,10 +311,11 @@ fn moved_workspaces<'a>(
     before
       .iter()
       .reject(|saved| !connected.contains(saved.connector.as_str()))
-      .reject(|saved| {
-        !locations
-          .get(&saved.workspace.id)
-          .is_some_and(|current| current.len() > 1 || !current.contains(saved.connector.as_str()))
+      .reject(|saved| match locations.get(&saved.workspace.id) {
+        None => true,
+        Some(current) => {
+          (current.len(), current.first().copied()) == (1, Some(saved.connector.as_str()))
+        }
       })
       .map(|saved| {
         let Ok(selector) = workspace_selector(saved.workspace.id, &saved.workspace.named);

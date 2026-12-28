@@ -111,23 +111,26 @@ fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(),
       );
       let Ok(keeps) = Task::of(keeping);
 
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        going_on,
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          going_on,
+          None,
+        ),
+      );
       showing.run(keeps);
     }
     Err(why) => {
-      let Ok(()) =
-        console_notifications_client::LocalNotifications::run(console_notifications_client::saying::report(
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::saying::report(
           console_notifications_client::Application("Settings"),
           "wallpaper-choice",
           console_notifications_client::saying::Content {
             summary: "Couldn't change the wallpaper",
             body: &why.to_string(),
           },
-        ));
+        ),
+      );
     }
   }
 

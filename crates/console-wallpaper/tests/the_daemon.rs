@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_core_state_machine::Machine;
 use console_location::{Coordinates, Latitude, Longitude};
 use console_program_contract::{
   Answer, Change, Command, Effect, Event, EventGroup, Exit, ExitStatus, Fork, JobId, JobOwner,
@@ -100,6 +101,46 @@ fn attempt(id: u64, delay: Duration, status: ExitStatus) -> Result<(Script, Answ
   };
 
   Ok((script, answer))
+}
+
+#[test]
+fn weather_only_delivers_the_active_task_once() {
+  let input = Input {
+    going: Going::KeepGoing,
+    pictures: &[],
+    rule_directory: None,
+  };
+  let locate = || Event::Custom(WallpaperEvent::WeatherLocation(AT));
+  let Ok(start) = Sun::initial_transition(&input, None);
+  let Ok((first, answer)) = attempt(1, Duration::ZERO, ExitStatus::Success);
+  let Ok(sent) = Sun::transition(start.state, locate());
+  assert_eq!(sent.effects, [first.effect]);
+  let Ok(busy) = Sun::transition(sent.state, locate());
+  assert!(busy.effects.is_empty());
+
+  let mut other = answer.clone();
+  other.job = Some(Task {
+    owner: JobOwner("another owner"),
+    id: JobId(1),
+  });
+  let Ok(stale) = Sun::transition(busy.state, Event::Replied(other));
+  assert!(stale.effects.is_empty());
+  let Ok(done) = Sun::transition(stale.state, Event::Replied(answer.clone()));
+  assert_eq!(
+    done.effects,
+    [Effect::Custom(WallpaperEffect::ReadWeather(answer.clone()))]
+  );
+
+  let Ok((next, second)) = attempt(2, Duration::ZERO, ExitStatus::Success);
+  let Ok(retry) = Sun::transition(done.state, locate());
+  assert_eq!(retry.effects, [next.effect]);
+  let Ok(duplicate) = Sun::transition(retry.state, Event::Replied(answer));
+  assert!(duplicate.effects.is_empty());
+  let Ok(stopped) = Sun::transition(duplicate.state, Event::Stopping);
+  let Ok(late) = Sun::transition(stopped.state, Event::Replied(second));
+  assert!(late.effects.is_empty());
+  let Ok(closed) = Sun::transition(late.state, locate());
+  assert!(closed.effects.is_empty());
 }
 
 #[must_use]
@@ -296,7 +337,12 @@ fn offline_retries_back_off_and_a_success_restores_the_normal_interval() -> Resu
     (2, 62, None, ExitStatus::Failure(Some(28))),
     (3, 183, Some(Weather::Rain), ExitStatus::Success),
   ] {
-    let Ok(()) = record_attempt(&mut expected, self::RecordAttemptArguments { id, at }, weather, status);
+    let Ok(()) = record_attempt(
+      &mut expected,
+      self::RecordAttemptArguments { id, at },
+      weather,
+      status,
+    );
   }
 
   expected.push(plain(Effect::Unsubscribe(COMPOSITOR)));
@@ -584,7 +630,10 @@ fn live_scene_changes_retry_and_follow_the_latest_selection() -> Result<(), Fail
   .collect::<Result<Vec<_>, Never>>();
   let Ok(mut simulation) = Simulation::new(script, Subscribed::No);
 
-  schedule_readings(&mut simulation, [(1, first), (3, second), (5, second), (6, None)])?;
+  schedule_readings(
+    &mut simulation,
+    [(1, first), (3, second), (5, second), (6, None)],
+  )?;
 
   simulation.schedule(
     Duration::from_secs(2),

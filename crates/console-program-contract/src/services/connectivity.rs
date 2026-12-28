@@ -1,10 +1,10 @@
-use core::num::NonZeroU64;
 use console_core_computer_concepts::ByteCount;
+use core::num::NonZeroU64;
 
-use console_core_effect::portable::{Effect, ScopeError, using};
-use crate::replication::Device;
-use super::registration::{Close, Name, Sight};
 use super::Grant;
+use super::registration::{Close, Name, Sight};
+use crate::replication::Device;
+use console_core_effect::portable::{Effect, ScopeError, using};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Connection(pub u64);

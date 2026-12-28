@@ -13,10 +13,10 @@
 //! is what the reader did before it came under the rules. Writing a whole entry
 //! is the muxer's, which waits in `forks/` for a rewrite of its own.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::{format, string::String, vec, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 use core::num::{NonZeroU8, NonZeroU64};
 
@@ -83,9 +83,16 @@ impl MasteringDisplay {
 fn mastering_display(payload: &[u8]) -> Result<MasteringDisplay, Error> {
   let Ok(mut cursor) = Cursor::new(payload, "mdcv");
   let green = pair(&mut cursor)?;
-  let blue = pair(&mut cursor)?;
-  let red = pair(&mut cursor)?;
-  let white_point = pair(&mut cursor)?;
+  mastering_display_with_green(&mut cursor, green)
+}
+
+fn mastering_display_with_green(
+  cursor: &mut Cursor<'_>,
+  green: (u16, u16),
+) -> Result<MasteringDisplay, Error> {
+  let blue = pair(cursor)?;
+  let red = pair(cursor)?;
+  let white_point = pair(cursor)?;
   let max_luminance = cursor.u32()?;
   let min_luminance = cursor.u32()?;
 
@@ -248,16 +255,12 @@ pub struct AvcConfig {
 impl AvcConfig {
   pub fn parse(data: &[u8]) -> Result<Self, Error> {
     let Ok(mut cursor) = Cursor::new(data, "avcC");
-    let _version = cursor.u8()?;
-    let profile = cursor.u8()?;
+    let profile = Self::parse_profile(&mut cursor)?;
     let compatibility = cursor.u8()?;
     let level = cursor.u8()?;
     let lengths = cursor.u8()?;
     let length_size = (lengths & 3).within_limits_add(1);
-    let sets = cursor.u8()?;
-    let sps = parameter_sets(&mut cursor, u16::from(sets & 0x1F))?;
-    let sets_2 = cursor.u8()?;
-    let pps = parameter_sets(&mut cursor, u16::from(sets_2))?;
+    let (sps, pps) = Self::parse_sps(&mut cursor)?;
     let Ok(rest) = cursor.rest();
 
     Ok(AvcConfig {
@@ -269,6 +272,19 @@ impl AvcConfig {
       pps,
       ext: rest.to_vec(),
     })
+  }
+
+  fn parse_profile(cursor: &mut Cursor<'_>) -> Result<u8, Error> {
+    let _version = cursor.u8()?;
+    cursor.u8()
+  }
+
+  fn parse_sps(cursor: &mut Cursor<'_>) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Error> {
+    let sets = cursor.u8()?;
+    let sps = parameter_sets(cursor, u16::from(sets & 0x1F))?;
+    let sets_2 = cursor.u8()?;
+    let pps = parameter_sets(cursor, u16::from(sets_2))?;
+    Ok((sps, pps))
   }
 
   pub fn to_bytes(&self) -> Result<Vec<u8>, Never> {
@@ -355,9 +371,7 @@ pub struct HevcConfig {
 impl HevcConfig {
   pub fn parse(data: &[u8]) -> Result<Self, Error> {
     let Ok(mut cursor) = Cursor::new(data, "hvcC");
-    let _version = cursor.u8()?;
-    let profile = cursor.u8()?;
-    let general_profile_compatibility_flags = cursor.u32()?;
+    let (profile, general_profile_compatibility_flags) = Self::parse_for_profile(&mut cursor)?;
     let high = cursor.u16()?;
     let low = cursor.u32()?;
     let general_level_idc = cursor.u8()?;
@@ -367,9 +381,7 @@ impl HevcConfig {
     let luma_depth = cursor.u8()?;
     let chroma_depth = cursor.u8()?;
     let avg_frame_rate = cursor.u16()?;
-    let layering = cursor.u8()?;
-    let count = cursor.u8()?;
-    let arrays = nal_arrays(&mut cursor, count)?;
+    let (layering, arrays) = Self::read_layer_arrays(&mut cursor)?;
 
     Ok(HevcConfig {
       general_profile_space: profile.wrapping_shr(6),
@@ -390,6 +402,20 @@ impl HevcConfig {
       length_size: (layering & 3).within_limits_add(1),
       arrays,
     })
+  }
+
+  fn parse_for_profile(cursor: &mut Cursor<'_>) -> Result<(u8, u32), Error> {
+    let _version = cursor.u8()?;
+    let profile = cursor.u8()?;
+    let general_profile_compatibility_flags = cursor.u32()?;
+    Ok((profile, general_profile_compatibility_flags))
+  }
+
+  fn read_layer_arrays(cursor: &mut Cursor<'_>) -> Result<(u8, Vec<HevcNalArray>), Error> {
+    let layering = cursor.u8()?;
+    let count = cursor.u8()?;
+    let arrays = nal_arrays(cursor, count)?;
+    Ok((layering, arrays))
   }
 
   pub fn to_bytes(&self) -> Result<Vec<u8>, Never> {
@@ -504,14 +530,7 @@ pub struct Av1Config {
 impl Av1Config {
   pub fn parse(data: &[u8]) -> Result<Self, Error> {
     let Ok(mut cursor) = Cursor::new(data, "av1C");
-    let marker = cursor.u8()?;
-
-    match marker & 0x80 {
-      0 => return Err(Error::Invalid(Invalid::Av1MarkerMissing)),
-      _marked => {}
-    }
-
-    let profile = cursor.u8()?;
+    let profile = Self::parse_marker(&mut cursor)?;
     let bits = cursor.u8()?;
     let delay = cursor.u8()?;
     let Ok(rest) = cursor.rest();
@@ -532,6 +551,17 @@ impl Av1Config {
       },
       config_obus: rest.to_vec(),
     })
+  }
+
+  fn parse_marker(cursor: &mut Cursor<'_>) -> Result<u8, Error> {
+    let marker = cursor.u8()?;
+
+    match marker & 0x80 {
+      0 => return Err(Error::Invalid(Invalid::Av1MarkerMissing)),
+      _marked => {}
+    }
+
+    cursor.u8()
   }
 }
 
@@ -646,18 +676,7 @@ pub fn parse_asc(asc: &[u8]) -> Result<Option<(u8, u32, u8)>, Never> {
 
 fn audio_specific_config(asc: &[u8]) -> Result<Option<(u8, u32, u8)>, BitError> {
   let Ok(mut reader) = BitReader::new(asc);
-  let written = reader.read_bits(5)?;
-  let Ok(written_2) = fitted::<u32, u8>(written);
-
-  let object_type = match written_2 {
-    31 => {
-      let extended = reader.read_bits(6)?;
-      let Ok(extended_2) = fitted::<u32, u8>(extended);
-
-      extended_2.within_limits_add(32)
-    }
-    named => named,
-  };
+  let object_type = audio_specific_config_object_type(&mut reader)?;
 
   let rate = reader.read_bits(4)?;
 
@@ -677,6 +696,21 @@ fn audio_specific_config(asc: &[u8]) -> Result<Option<(u8, u32, u8)>, BitError> 
   let Ok(channels_2) = fitted::<u32, u8>(channels);
 
   Ok(Some((object_type, sample_rate, channels_2)))
+}
+
+fn audio_specific_config_object_type(reader: &mut BitReader<'_>) -> Result<u8, BitError> {
+  let written = reader.read_bits(5)?;
+  let Ok(written_2) = fitted::<u32, u8>(written);
+
+  Ok(match written_2 {
+    31 => {
+      let extended = reader.read_bits(6)?;
+      let Ok(extended_2) = fitted::<u32, u8>(extended);
+
+      extended_2.within_limits_add(32)
+    }
+    named => named,
+  })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -718,8 +752,7 @@ pub struct OpusConfig {
 impl OpusConfig {
   pub fn parse(data: &[u8]) -> Result<Self, Error> {
     let Ok(mut cursor) = Cursor::new(data, "dOps");
-    let _version = cursor.u8()?;
-    let output_channels = cursor.u8()?;
+    let output_channels = Self::parse_output_channels(&mut cursor)?;
     let pre_skip = cursor.u16()?;
     let input_sample_rate = cursor.u32()?;
     let output_gain = cursor.i16()?;
@@ -734,6 +767,11 @@ impl OpusConfig {
       channel_mapping_family,
       channel_mapping: rest.to_vec(),
     })
+  }
+
+  fn parse_output_channels(cursor: &mut Cursor<'_>) -> Result<u8, Error> {
+    let _version = cursor.u8()?;
+    cursor.u8()
   }
 }
 
@@ -852,21 +890,30 @@ impl TimecodeConfig {
     let minutes = seconds_in.div_euclid(60).rem_euclid(60);
     let hours = seconds_in.div_euclid(3600).rem_euclid(24);
 
-    let separator = match counting {
-      Counting::DropFrame => ';',
-      Counting::EveryFrame => ':',
-    };
+    let Ok(separator) = Self::format_frame_separator(counting);
 
     Ok(format!(
       "{hours:02}:{minutes:02}:{seconds:02}{separator}{frames:02}"
     ))
   }
+
+  fn format_frame_separator(counting: Counting) -> Result<char, Never> {
+    Ok(match counting {
+      Counting::DropFrame => ';',
+      Counting::EveryFrame => ':',
+    })
+  }
 }
 
 fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
   let dropped = rate.get().div_euclid(30).within_limits_multiply(2);
-  let per_minute = rate.get().within_limits_multiply(60).within_limits_subtract(dropped);
-  let per_ten = per_minute.within_limits_multiply(10).within_limits_add(dropped);
+  let per_minute = rate
+    .get()
+    .within_limits_multiply(60)
+    .within_limits_subtract(dropped);
+  let per_ten = per_minute
+    .within_limits_multiply(10)
+    .within_limits_add(dropped);
 
   let (tens, within) = match (frame.checked_div(per_ten), frame.checked_rem(per_ten)) {
     (Some(tens), Some(within)) => (tens, within),
@@ -874,18 +921,20 @@ fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
   };
 
   let later_minutes = match ::core::cmp::PartialOrd::partial_cmp(&(within), &(dropped)) {
-    Some(::core::cmp::Ordering::Greater) => {
-      match within.within_limits_subtract(dropped).checked_div(per_minute) {
-        Some(minutes) => dropped.within_limits_multiply(minutes),
-        None => 0,
-      }
-    }
+    Some(::core::cmp::Ordering::Greater) => within
+      .within_limits_subtract(dropped)
+      .checked_div(per_minute)
+      .map_or(0, |minutes| dropped.within_limits_multiply(minutes)),
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => 0,
   };
 
   Ok(
     frame
-      .within_limits_add(dropped.within_limits_multiply(9).within_limits_multiply(tens))
+      .within_limits_add(
+        dropped
+          .within_limits_multiply(9)
+          .within_limits_multiply(tens),
+      )
       .within_limits_add(later_minutes),
   )
 }
@@ -918,13 +967,7 @@ pub struct ApvConfig {
 
 impl ApvConfig {
   pub fn from_record(record: Vec<u8>) -> Result<Self, Error> {
-    let Ok(mut cursor) = Cursor::new(&record, "apvC");
-    let version = cursor.u8()?;
-
-    match version {
-      1 => {}
-      other => return Err(Error::Invalid(Invalid::ApvRecordVersion(other))),
-    }
+    let mut cursor = Self::from_cursor(&record)?;
 
     let entries = cursor.u8()?;
     let mut config = ApvConfig {
@@ -939,6 +982,18 @@ impl ApvConfig {
     }
 
     Ok(config)
+  }
+
+  fn from_cursor(record: &[u8]) -> Result<Cursor<'_>, Error> {
+    let Ok(mut cursor) = Cursor::new(record, "apvC");
+    let version = cursor.u8()?;
+
+    match version {
+      1 => {}
+      other => return Err(Error::Invalid(Invalid::ApvRecordVersion(other))),
+    }
+
+    Ok(cursor)
   }
 
   pub fn parse(data: &[u8]) -> Result<Self, Error> {
@@ -968,8 +1023,7 @@ fn apv_box(data: &[u8]) -> Result<ApvConfig, Error> {
 }
 
 fn apv_entry(cursor: &mut Cursor<'_>, config: &mut ApvConfig) -> Result<(), Error> {
-  let _unit_type = cursor.u8()?;
-  let frames = cursor.u8()?;
+  let frames = apv_entry_frames(cursor)?;
   let Ok(remaining) = cursor.remaining();
 
   match (frames, remaining) {
@@ -981,17 +1035,21 @@ fn apv_entry(cursor: &mut Cursor<'_>, config: &mut ApvConfig) -> Result<(), Erro
 
   config.color_description_present = flags & 0x02 != 0;
   config.capture_time_distance_ignored = flags & 0x01 != 0;
-  let profile_idc = cursor.u8()?;
-  config.profile_idc = profile_idc;
-  let level_idc = cursor.u8()?;
-  config.level_idc = level_idc;
-  let band_idc = cursor.u8()?;
-  config.band_idc = band_idc;
-  let frame_width = cursor.u32()?;
-  config.frame_width = frame_width;
-  let frame_height = cursor.u32()?;
+  let frame_height = apv_entry_frame_height(cursor, config)?;
   config.frame_height = frame_height;
 
+  apv_entry_chroma_and_depth(cursor, config)
+}
+
+fn apv_entry_frames(cursor: &mut Cursor<'_>) -> Result<u8, Error> {
+  let _unit_type = cursor.u8()?;
+  cursor.u8()
+}
+
+fn apv_entry_chroma_and_depth(
+  cursor: &mut Cursor<'_>,
+  config: &mut ApvConfig,
+) -> Result<(), Error> {
   let chroma_and_depth = cursor.u8()?;
 
   config.chroma_format_idc = chroma_and_depth.wrapping_shr(4);
@@ -1003,14 +1061,7 @@ fn apv_entry(cursor: &mut Cursor<'_>, config: &mut ApvConfig) -> Result<(), Erro
 
   match (config.color_description_present, remaining_2 >= 4) {
     (true, true) => {
-      let color_primaries = cursor.u8()?;
-      config.color_primaries = color_primaries;
-      let transfer_characteristics = cursor.u8()?;
-      config.transfer_characteristics = transfer_characteristics;
-      let matrix_coefficients = cursor.u8()?;
-      config.matrix_coefficients = matrix_coefficients;
-
-      let range = cursor.u8()?;
+      let range = apv_entry_range(cursor, config)?;
 
       config.full_range = range & 0x80 != 0;
     }
@@ -1018,6 +1069,29 @@ fn apv_entry(cursor: &mut Cursor<'_>, config: &mut ApvConfig) -> Result<(), Erro
   }
 
   Ok(())
+}
+
+fn apv_entry_frame_height(cursor: &mut Cursor<'_>, config: &mut ApvConfig) -> Result<u32, Error> {
+  let profile_idc = cursor.u8()?;
+  config.profile_idc = profile_idc;
+  let level_idc = cursor.u8()?;
+  config.level_idc = level_idc;
+  let band_idc = cursor.u8()?;
+  config.band_idc = band_idc;
+  let frame_width = cursor.u32()?;
+  config.frame_width = frame_width;
+  cursor.u32()
+}
+
+fn apv_entry_range(cursor: &mut Cursor<'_>, config: &mut ApvConfig) -> Result<u8, Error> {
+  let color_primaries = cursor.u8()?;
+  config.color_primaries = color_primaries;
+  let transfer_characteristics = cursor.u8()?;
+  config.transfer_characteristics = transfer_characteristics;
+  let matrix_coefficients = cursor.u8()?;
+  config.matrix_coefficients = matrix_coefficients;
+
+  cursor.u8()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1074,9 +1148,7 @@ pub(crate) struct Entry<'a> {
 pub(crate) fn parse_sample_entry(entry: Entry<'_>) -> Result<SampleEntry, Error> {
   let Ok(mut cursor) = Cursor::new(entry.payload, "sample entry");
 
-  cursor.skip(6)?;
-
-  let data_reference_index = cursor.u16()?;
+  let data_reference_index = parse_data_reference_index(&mut cursor)?;
   let Ok(described) = described(entry.format, entry.handler);
   let opened = Opened {
     format: entry.format,
@@ -1101,6 +1173,12 @@ pub(crate) fn parse_sample_entry(entry: Entry<'_>) -> Result<SampleEntry, Error>
       })
     }
   }
+}
+
+fn parse_data_reference_index(cursor: &mut Cursor<'_>) -> Result<u16, Error> {
+  cursor.skip(6)?;
+
+  cursor.u16()
 }
 
 #[derive(Clone, Copy)]
@@ -1170,18 +1248,7 @@ struct Picture {
 }
 
 fn video_entry(opened: Opened<'_>, mut cursor: Cursor<'_>) -> Result<SampleEntry, Error> {
-  let params = video_params(&mut cursor)?;
-  let mut picture = Picture {
-    codec: None,
-    params,
-    bitrate: None,
-  };
-  let Ok(rest) = cursor.rest();
-  let Ok(children) = whole_boxes(rest);
-
-  for child in children {
-    video_extension(&mut picture, opened.format, child)?;
-  }
+  let picture = video_entry_picture(opened, &mut cursor)?;
 
   let codec = match picture.codec {
     Some(codec) => codec,
@@ -1212,6 +1279,23 @@ fn video_entry(opened: Opened<'_>, mut cursor: Cursor<'_>) -> Result<SampleEntry
     audio: None,
     bitrate: picture.bitrate,
   })
+}
+
+fn video_entry_picture(opened: Opened<'_>, cursor: &mut Cursor<'_>) -> Result<Picture, Error> {
+  let params = video_params(cursor)?;
+  let mut picture = Picture {
+    codec: None,
+    params,
+    bitrate: None,
+  };
+  let Ok(rest) = cursor.rest();
+  let Ok(children) = whole_boxes(rest);
+
+  for child in children {
+    video_extension(&mut picture, opened.format, child)?;
+  }
+
+  Ok(picture)
 }
 
 fn video_params(cursor: &mut Cursor<'_>) -> Result<VideoParams, Error> {
@@ -1318,10 +1402,7 @@ fn picture_box(
 
   match &child.kind.0 {
     b"colr" => {
-      picture.params.color = match parse_colr(payload) {
-        Ok(color) => Some(color),
-        Err(_unreadable) => None,
-      };
+      picture.params.color = parse_colr(payload).map_or_else(|_unreadable| None, Some);
     }
     b"mdcv" => {
       let Ok(display) = MasteringDisplay::parse(payload);
@@ -1423,6 +1504,38 @@ fn audio_params(cursor: &mut Cursor<'_>, flavour: Flavour) -> Result<AudioParams
     qt_version,
     ..AudioParams::default()
   };
+  let rate = audio_params_rate(cursor, &mut audio)?;
+
+  audio.sample_rate = SampleRateHertz(f64::from(rate) / 65536.0);
+
+  match (flavour, qt_version) {
+    (Flavour::QuickTime, 1) => {
+      audio_params_on_quick_time(cursor, &mut audio)?;
+    }
+    (Flavour::QuickTime, 2) => {
+      let const_bits_per_channel = audio_params_for_quick_time(cursor, &mut audio)?;
+      audio.const_bits_per_channel = const_bits_per_channel;
+      let const_frames_per_packet = audio_params_const_frames_per_packet(cursor, &mut audio)?;
+      audio.const_frames_per_packet = const_frames_per_packet;
+    }
+    (Flavour::QuickTime | Flavour::Iso, _) => {}
+  }
+
+  Ok(audio)
+}
+
+fn audio_params_rate(cursor: &mut Cursor<'_>, audio: &mut AudioParams) -> Result<u32, Error> {
+  let compression_id = audio_params_compression_id(cursor, audio)?;
+  audio.compression_id = compression_id;
+
+  let _packet_size = cursor.u16()?;
+  cursor.u32()
+}
+
+fn audio_params_compression_id(
+  cursor: &mut Cursor<'_>,
+  audio: &mut AudioParams,
+) -> Result<i16, Error> {
   let _revision = cursor.u16()?;
   let _vendor = cursor.u32()?;
   let channels = cursor.u16()?;
@@ -1430,48 +1543,49 @@ fn audio_params(cursor: &mut Cursor<'_>, flavour: Flavour) -> Result<AudioParams
   audio.channels = u32::from(channels);
   let sample_size = cursor.u16()?;
   audio.sample_size = sample_size;
-  let compression_id = cursor.i16()?;
-  audio.compression_id = compression_id;
+  cursor.i16()
+}
 
-  let _packet_size = cursor.u16()?;
-  let rate = cursor.u32()?;
+fn audio_params_on_quick_time(
+  cursor: &mut Cursor<'_>,
+  audio: &mut AudioParams,
+) -> Result<(), Error> {
+  let samples_per_packet = cursor.u32()?;
+  audio.samples_per_packet = samples_per_packet;
+  let bytes_per_packet = cursor.u32()?;
+  audio.bytes_per_packet = bytes_per_packet;
+  let bytes_per_frame = cursor.u32()?;
+  audio.bytes_per_frame = bytes_per_frame;
+  let bytes_per_sample = cursor.u32()?;
+  audio.bytes_per_sample = bytes_per_sample;
+  Ok(())
+}
 
-  audio.sample_rate = SampleRateHertz(f64::from(rate) / 65536.0);
+fn audio_params_for_quick_time(
+  cursor: &mut Cursor<'_>,
+  audio: &mut AudioParams,
+) -> Result<u32, Error> {
+  let _size_of_struct = cursor.u32()?;
 
-  match (flavour, qt_version) {
-    (Flavour::QuickTime, 1) => {
-      let samples_per_packet = cursor.u32()?;
-      audio.samples_per_packet = samples_per_packet;
-      let bytes_per_packet = cursor.u32()?;
-      audio.bytes_per_packet = bytes_per_packet;
-      let bytes_per_frame = cursor.u32()?;
-      audio.bytes_per_frame = bytes_per_frame;
-      let bytes_per_sample = cursor.u32()?;
-      audio.bytes_per_sample = bytes_per_sample;
-    }
-    (Flavour::QuickTime, 2) => {
-      let _size_of_struct = cursor.u32()?;
+  let sample_rate = cursor.f64()?;
+  audio.sample_rate = SampleRateHertz(sample_rate);
+  let channels_2 = cursor.u32()?;
+  audio.channels = channels_2;
 
-      let sample_rate = cursor.f64()?;
-      audio.sample_rate = SampleRateHertz(sample_rate);
-      let channels_2 = cursor.u32()?;
-      audio.channels = channels_2;
+  let _always = cursor.u32()?;
 
-      let _always = cursor.u32()?;
+  cursor.u32()
+}
 
-      let const_bits_per_channel = cursor.u32()?;
-      audio.const_bits_per_channel = const_bits_per_channel;
-      let lpcm_flags = cursor.u32()?;
-      audio.lpcm_flags = lpcm_flags;
-      let const_bytes_per_packet = cursor.u32()?;
-      audio.const_bytes_per_packet = const_bytes_per_packet;
-      let const_frames_per_packet = cursor.u32()?;
-      audio.const_frames_per_packet = const_frames_per_packet;
-    }
-    (Flavour::QuickTime | Flavour::Iso, _) => {}
-  }
-
-  Ok(audio)
+fn audio_params_const_frames_per_packet(
+  cursor: &mut Cursor<'_>,
+  audio: &mut AudioParams,
+) -> Result<u32, Error> {
+  let lpcm_flags = cursor.u32()?;
+  audio.lpcm_flags = lpcm_flags;
+  let const_bytes_per_packet = cursor.u32()?;
+  audio.const_bytes_per_packet = const_bytes_per_packet;
+  cursor.u32()
 }
 
 fn sound_extensions(rest: &[u8]) -> Result<Vec<(FourCharacterCode, &[u8])>, Never> {
@@ -1510,12 +1624,7 @@ fn with_byte_order(
 ) -> Result<AudioParams, Never> {
   let Ok(endianness) = extension(extensions, b"enda");
 
-  let written = match endianness {
-    Some([high, low, ..]) => Some(u16::from_be_bytes([*high, *low])),
-    Some([only]) => Some(u16::from(*only)),
-    Some([]) => Some(0),
-    None => None,
-  };
+  let Ok(written) = check_endianness(endianness);
 
   audio.byte_order = written.map(|said| match said {
     0 => ByteOrder::Big,
@@ -1523,6 +1632,15 @@ fn with_byte_order(
   });
 
   Ok(audio)
+}
+
+fn check_endianness(endianness: Option<&[u8]>) -> Result<Option<u16>, Never> {
+  Ok(match endianness {
+    Some([high, low, ..]) => Some(u16::from_be_bytes([*high, *low])),
+    Some([only]) => Some(u16::from(*only)),
+    Some([]) => Some(0),
+    None => None,
+  })
 }
 
 fn sound_codec(
@@ -1611,26 +1729,14 @@ fn sized_or(written: u16, otherwise: PcmWidth) -> Result<u16, Never> {
 struct PcmWidth(u16);
 
 fn qt_pcm(format: FourCharacterCode, audio: &AudioParams) -> Result<PcmConfig, Never> {
-  let stated = match audio.byte_order {
-    Some(ByteOrder::Little) => ByteOrder::Little,
-    Some(ByteOrder::Big) | None => ByteOrder::Big,
-  };
+  let Ok(stated) = qt_pcm_stated(audio);
 
   let (bits, samples, byte_order) = match &format.0 {
     b"lpcm" => {
       let Ok(bits) = wrapped::<u32, u16>(audio.const_bits_per_channel);
       let Ok(bits_2) = sized_or(bits, PcmWidth(audio.sample_size));
 
-      let samples = match (audio.lpcm_flags & 1, audio.lpcm_flags & 4) {
-        (0, 0) => PcmSamples::Unsigned,
-        (0, _signed) => PcmSamples::Signed,
-        (_float, _) => PcmSamples::Float,
-      };
-
-      let byte_order = match audio.lpcm_flags & 2 {
-        0 => ByteOrder::Little,
-        _big => ByteOrder::Big,
-      };
+      let Ok((samples, byte_order)) = qt_pcm_samples(audio);
 
       (bits_2, samples, byte_order)
     }
@@ -1647,10 +1753,7 @@ fn qt_pcm(format: FourCharacterCode, audio: &AudioParams) -> Result<PcmConfig, N
     b"raw " | b"NONE" => {
       let Ok(bits) = sized_or(audio.sample_size, PcmWidth(8));
 
-      let samples = match bits {
-        8 => PcmSamples::Unsigned,
-        _wider => PcmSamples::Signed,
-      };
+      let Ok(samples) = qt_pcm_for_samples(bits);
 
       (bits, samples, ByteOrder::Big)
     }
@@ -1667,6 +1770,34 @@ fn qt_pcm(format: FourCharacterCode, audio: &AudioParams) -> Result<PcmConfig, N
     byte_order,
     channels: audio.channels,
     sample_rate: audio.sample_rate,
+  })
+}
+
+fn qt_pcm_stated(audio: &AudioParams) -> Result<ByteOrder, Never> {
+  Ok(match audio.byte_order {
+    Some(ByteOrder::Little) => ByteOrder::Little,
+    Some(ByteOrder::Big) | None => ByteOrder::Big,
+  })
+}
+
+fn qt_pcm_samples(audio: &AudioParams) -> Result<(PcmSamples, ByteOrder), Never> {
+  let samples = match (audio.lpcm_flags & 1, audio.lpcm_flags & 4) {
+    (0, 0) => PcmSamples::Unsigned,
+    (0, _signed) => PcmSamples::Signed,
+    (_float, _) => PcmSamples::Float,
+  };
+
+  let byte_order = match audio.lpcm_flags & 2 {
+    0 => ByteOrder::Little,
+    _big => ByteOrder::Big,
+  };
+  Ok((samples, byte_order))
+}
+
+fn qt_pcm_for_samples(bits: u16) -> Result<PcmSamples, Never> {
+  Ok(match bits {
+    8 => PcmSamples::Unsigned,
+    _wider => PcmSamples::Signed,
   })
 }
 
@@ -1693,6 +1824,10 @@ fn iso_pcm(
     None => return Ok(pcm),
   };
 
+  iso_pcm_with_payload(&mut pcm, payload)
+}
+
+fn iso_pcm_with_payload(pcm: &mut PcmConfig, payload: &[u8]) -> Result<PcmConfig, Error> {
   let Ok(mut cursor) = Cursor::new(payload, "pcmC");
   let _header = cursor.full_header()?;
   let flags = cursor.u8()?;
@@ -1704,7 +1839,7 @@ fn iso_pcm(
   };
   pcm.bits = u16::from(bits);
 
-  Ok(pcm)
+  Ok(*pcm)
 }
 
 fn parse_btrt(payload: &[u8]) -> Result<BitRate, Error> {
@@ -1769,6 +1904,10 @@ struct Descriptor<'a> {
 
 fn descriptor<'a>(cursor: &mut Cursor<'a>) -> Result<Descriptor<'a>, Error> {
   let tag = cursor.u8()?;
+  descriptor_with_tag(cursor, tag)
+}
+
+fn descriptor_with_tag<'a>(cursor: &mut Cursor<'a>, tag: u8) -> Result<Descriptor<'a>, Error> {
   let mut length = 0_u64;
 
   for _ in 0..4 {
@@ -1851,9 +1990,17 @@ fn decoder_config(body: &[u8]) -> Result<CodecConfig, Error> {
   let object_type = cursor.u8()?;
   let _stream_type = cursor.u8()?;
   let buffer_size = cursor.u24()?;
+  decoder_config_with_buffer_size(&mut cursor, object_type, buffer_size)
+}
+
+fn decoder_config_with_buffer_size(
+  cursor: &mut Cursor<'_>,
+  object_type: u8,
+  buffer_size: u32,
+) -> Result<CodecConfig, Error> {
   let max_bitrate = cursor.u32()?;
   let avg_bitrate = cursor.u32()?;
-  let asc = specific_info(&mut cursor)?;
+  let asc = specific_info(cursor)?;
 
   Ok(match object_type {
     0x69 | 0x6B => CodecConfig::Mp3,

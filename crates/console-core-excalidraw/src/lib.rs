@@ -294,18 +294,26 @@ impl SingleEffectMachine for History {
         let Ok(inverse) = state.document.apply(edit);
         destination.push_back(inverse);
 
-        match destination.len() {
-          0..=64 => {}
-          _ => {
-            let _ = destination.pop_front();
-          }
-        }
+        let Ok(()) = Self::handle_edit(destination);
 
         Some(Effect::Save)
       }
     };
 
     Ok(SingleTransition { state, effect })
+  }
+}
+
+impl History {
+  fn handle_edit(destination: &mut VecDeque<Change>) -> Result<(), Never> {
+    match destination.len() {
+      0..=64 => {}
+      _ => {
+        let _ = destination.pop_front();
+      }
+    }
+
+    Ok(())
   }
 }
 
@@ -322,6 +330,24 @@ mod tests {
       {"type":"arrow","id":"a","startBinding":{"elementId":"box","focus":0},"x":100,"y":30,"width":100,"height":0,"points":[[0,0],[100,0]],"customData":{"future":1.230000000000000001}},
       {"type":"rectangle","locked":true,"id":"fixed","x":30,"y":180,"width":15,"height":15,"groupIds":["group"]}
     ]}"#;
+    let (mut editor, before) = prepare_editor(source)?;
+
+    let moved = prepare_moved(&mut editor)?;
+
+    let removed = editor.scene()?;
+    assert_eq!(removed.matches(r#""isDeleted":true"#).count(), 3);
+    assert!(removed.contains(r#""startBinding":null"#));
+
+    for expected in [moved, before] {
+      let current = check_send(&mut editor)?;
+      assert_eq!(current, expected);
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_editor(source: &str) -> Result<(Editor, String), serde_json::Error> {
     let mut editor = Editor::open(source)?;
     let before = editor.scene()?;
 
@@ -334,6 +360,11 @@ mod tests {
       let _ = editor.send(request)?;
     }
 
+    Ok((editor, before))
+  }
+
+  #[cfg(test)]
+  fn prepare_moved(editor: &mut Editor) -> Result<String, serde_json::Error> {
     let moved = editor.scene()?;
     let reopened = Editor::open(&moved)?;
     let Ok(paths) = reopened.paths();
@@ -361,17 +392,13 @@ mod tests {
       let _ = editor.send(request)?;
     }
 
-    let removed = editor.scene()?;
-    assert_eq!(removed.matches(r#""isDeleted":true"#).count(), 3);
-    assert!(removed.contains(r#""startBinding":null"#));
+    Ok(moved)
+  }
 
-    for expected in [moved, before] {
-      let _ = editor.send(Request::Undo)?;
-      let current = editor.scene()?;
-      assert_eq!(current, expected);
-    }
-
-    Ok(())
+  #[cfg(test)]
+  fn check_send(editor: &mut Editor) -> Result<String, serde_json::Error> {
+    let _ = editor.send(Request::Undo)?;
+    editor.scene()
   }
 
   #[test]
@@ -381,6 +408,18 @@ mod tests {
     let mut editor = Editor::open(source)?;
     let before = editor.scene()?;
 
+    let linked = prepare_linked(&mut editor)?;
+    assert_eq!(linked.matches(r#""boundElements":[{"#).count(), 2);
+    assert!(linked.contains(r#""elementId":"a""#));
+    assert!(linked.contains(r#""elementId":"b""#));
+    let _ = editor.send(Request::Undo)?;
+    let undone = editor.scene()?;
+    assert_eq!(undone, before);
+    check_linked(&mut editor, linked)
+  }
+
+  #[cfg(test)]
+  fn prepare_linked(editor: &mut Editor) -> Result<String, serde_json::Error> {
     for request in [
       Request::Choose(Tool::Arrow),
       Request::Down(Point { x: 40, y: 20 }),
@@ -390,13 +429,11 @@ mod tests {
       let _ = editor.send(request)?;
     }
 
-    let linked = editor.scene()?;
-    assert_eq!(linked.matches(r#""boundElements":[{"#).count(), 2);
-    assert!(linked.contains(r#""elementId":"a""#));
-    assert!(linked.contains(r#""elementId":"b""#));
-    let _ = editor.send(Request::Undo)?;
-    let undone = editor.scene()?;
-    assert_eq!(undone, before);
+    editor.scene()
+  }
+
+  #[cfg(test)]
+  fn check_linked(editor: &mut Editor, linked: String) -> Result<(), serde_json::Error> {
     let _ = editor.send(Request::Redo)?;
     let restored = editor.scene()?;
     assert_eq!(restored, linked);
@@ -424,6 +461,16 @@ mod tests {
   -> Result<(), serde_json::Error> {
     let source = r#"{"type":"excalidraw","elements":[{"type":"rectangle","id":"a","x":10,"y":10,"width":40,"height":40,"boundElements":[{"id":"text","type":"text"}]},{"type":"text","id":"text","x":20,"y":20,"width":20,"height":15,"text":"Hi","fontSize":12,"containerId":"a"},{"type":"arrow","id":"arrow","x":50,"y":30,"width":100,"height":0,"points":[[0,0],[100,0]],"startBinding":{"elementId":"a"}}]}"#;
     let mut editor = Editor::open(source)?;
+    let original = prepare_original(&mut editor)?;
+
+    let effect = editor.send(Request::Up)?;
+    assert_eq!(effect, Some(Effect::Save));
+    let scene = editor.scene()?;
+    check_scene(&mut editor, original, &scene)
+  }
+
+  #[cfg(test)]
+  fn prepare_original(editor: &mut Editor) -> Result<String, serde_json::Error> {
     let original = editor.scene()?;
     let at = Point { x: 50, y: 50 };
     let to = Point { x: 90, y: 90 };
@@ -442,10 +489,16 @@ mod tests {
       assert_eq!(current, original);
     }
 
-    let effect = editor.send(Request::Up)?;
-    assert_eq!(effect, Some(Effect::Save));
-    let scene = editor.scene()?;
-    let reopened = Editor::open(&scene)?;
+    Ok(original)
+  }
+
+  #[cfg(test)]
+  fn check_scene(
+    editor: &mut Editor,
+    original: String,
+    scene: &str,
+  ) -> Result<(), serde_json::Error> {
+    let reopened = Editor::open(scene)?;
     let Ok(paths) = reopened.paths();
     let shapes: Vec<_> = paths.collect();
 
@@ -473,6 +526,19 @@ mod tests {
   fn editing_a_foreign_scene_preserves_extensions_and_history() -> Result<(), serde_json::Error> {
     let source = r##"{"type":"excalidraw","version":2,"files":{"unused":{"dataURL":"abc"}},"appState":{"future":1.230000000000000001},"elements":[{"type":"rectangle","id":"legion-1","x":1.5,"y":2,"width":40,"height":40,"customData":{"n":9999999999999999999999}},{"type":"future","id":"b","payload":[null]},{"type":"line","id":"c","isDeleted":true}]}"##;
     let mut editor = Editor::open(source)?;
+    let original = check_original(&mut editor)?;
+
+    let released = editor.send(Request::Up)?;
+    assert_eq!(released, Some(Effect::Save));
+    let moved = editor.scene()?;
+
+    let redone = verify_undo_and_redo(&mut editor, original, &moved)?;
+    assert_eq!(redone, moved);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_original(editor: &mut Editor) -> Result<String, serde_json::Error> {
     let original = editor.scene()?;
     let at = Point { x: 2, y: 2 };
     let to = Point { x: 22, y: 12 };
@@ -491,10 +557,15 @@ mod tests {
       assert_eq!(current, original);
     }
 
-    let released = editor.send(Request::Up)?;
-    assert_eq!(released, Some(Effect::Save));
-    let moved = editor.scene()?;
+    Ok(original)
+  }
 
+  #[cfg(test)]
+  fn verify_undo_and_redo(
+    editor: &mut Editor,
+    original: String,
+    moved: &str,
+  ) -> Result<String, serde_json::Error> {
     for kept in [
       r#""x":21.5"#,
       r#""payload":[null]"#,
@@ -510,9 +581,7 @@ mod tests {
     let undone = editor.scene()?;
     assert_eq!(undone, original);
     let _ = editor.send(Request::Redo)?;
-    let redone = editor.scene()?;
-    assert_eq!(redone, moved);
-    Ok(())
+    editor.scene()
   }
 
   #[test]
@@ -531,13 +600,27 @@ mod tests {
     }
 
     assert_eq!(editor.typing(), Ok(Some("Aé")));
-    let empty = editor.scene()?;
-    assert!(!empty.contains("Aé"));
-    let saved = editor.send(Request::Finish)?;
+    let saved = prepare_saved(&mut editor)?;
     assert_eq!(saved, Some(Effect::Save));
     let scene = editor.scene()?;
     let mut other = Editor::open(&scene)?;
 
+    check_edited(at, scene, &mut other)
+  }
+
+  #[cfg(test)]
+  fn prepare_saved(editor: &mut Editor) -> Result<Option<Effect>, serde_json::Error> {
+    let empty = editor.scene()?;
+    assert!(!empty.contains("Aé"));
+    editor.send(Request::Finish)
+  }
+
+  #[cfg(test)]
+  fn check_edited(
+    at: Point<i32>,
+    scene: String,
+    other: &mut Editor,
+  ) -> Result<(), serde_json::Error> {
     for input in [
       Request::Choose(Tool::Text),
       Request::Down(at),
@@ -580,13 +663,18 @@ mod tests {
 
       let effect = editor.send(Request::Up)?;
       assert_eq!(effect, Some(Effect::Save));
-      let scene = editor.scene()?;
-      let reopened = Editor::open(&scene)?;
+      let reopened = check_tool(&editor)?;
       let Ok(expected) = editor.paths();
       let Ok(actual) = reopened.paths();
       assert!(expected.eq(actual));
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_tool(editor: &Editor) -> Result<Editor, serde_json::Error> {
+    let scene = editor.scene()?;
+    Editor::open(&scene)
   }
 }

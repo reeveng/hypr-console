@@ -66,19 +66,7 @@ impl Stream<'_> {
       }
 
       let Ok(()) = self.skip_spaces();
-      let family = self.parse_font_family()?;
-
-      match &family {
-        FontFamily::Named(name) => match name.as_str() {
-          "" => {}
-          _ => families.push(family),
-        },
-        FontFamily::Monospace
-        | FontFamily::Serif
-        | FontFamily::SansSerif
-        | FontFamily::Cursive
-        | FontFamily::Fantasy => families.push(family),
-      }
+      self.parse_family(&mut families)?;
 
       match self.curr_byte() {
         Ok(b',') => {
@@ -90,6 +78,24 @@ impl Stream<'_> {
     }
 
     Ok(families)
+  }
+
+  fn parse_family(&mut self, families: &mut Vec<FontFamily>) -> Result<(), Error> {
+    let family = self.parse_font_family()?;
+
+    match &family {
+      FontFamily::Named(name) => match name.as_str() {
+        "" => {}
+        _ => families.push(family),
+      },
+      FontFamily::Monospace
+      | FontFamily::Serif
+      | FontFamily::SansSerif
+      | FontFamily::Cursive
+      | FontFamily::Fantasy => families.push(family),
+    }
+
+    Ok(())
   }
 
   fn parse_font_family(&mut self) -> Result<FontFamily, Error> {
@@ -194,6 +200,28 @@ impl<'a> FontShorthand<'a> {
     prev_pos = pos;
     let curr_byte = stream.curr_byte()?;
 
+    Self::from_curr_byte(&mut stream, prev_pos, curr_byte)?;
+
+    let Ok(font_size) = stream.slice_back(prev_pos);
+    let Ok(()) = stream.skip_spaces();
+
+    let stream_curr_byte = stream.curr_byte()?;
+
+    Self::from_at_end(&mut stream, stream_curr_byte)?;
+
+    let Ok(font_family) = stream.slice_tail();
+
+    Ok(Self {
+      font_style,
+      font_variant,
+      font_weight,
+      font_stretch,
+      font_size,
+      font_family,
+    })
+  }
+
+  fn from_curr_byte(stream: &mut Stream<'_>, prev_pos: u64, curr_byte: u8) -> Result<(), Error> {
     match curr_byte {
       b'0'..=b'9' => {
         let _ = stream.parse_length()?;
@@ -218,11 +246,10 @@ impl<'a> FontShorthand<'a> {
       }
     }
 
-    let Ok(font_size) = stream.slice_back(prev_pos);
-    let Ok(()) = stream.skip_spaces();
+    Ok(())
+  }
 
-    let stream_curr_byte = stream.curr_byte()?;
-
+  fn from_at_end(stream: &mut Stream<'_>, stream_curr_byte: u8) -> Result<(), Error> {
     match stream_curr_byte {
       b'/' => {
         let Ok(()) = stream.advance(1);
@@ -242,159 +269,290 @@ impl<'a> FontShorthand<'a> {
       crate::End::Pending => {}
     }
 
-    let Ok(font_family) = stream.slice_tail();
-
-    Ok(Self {
-      font_style,
-      font_variant,
-      font_weight,
-      font_stretch,
-      font_size,
-      font_family,
-    })
+    Ok(())
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use alloc::vec;
-    use super::*;
+  use super::*;
+  use alloc::vec;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! font_family {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(parse_font_families($text), Ok($result));
-            }
-        )
-    }
+  const SERIF: FontFamily = FontFamily::Serif;
+  const SANS_SERIF: FontFamily = FontFamily::SansSerif;
+  const FANTASY: FontFamily = FontFamily::Fantasy;
+  const MONOSPACE: FontFamily = FontFamily::Monospace;
+  const CURSIVE: FontFamily = FontFamily::Cursive;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "the upstream font fixtures spell a named font family inline in expected values"
-      )
-    )]
-    macro_rules! named {
-        ($text:expr) => (
-            FontFamily::Named($text.to_string())
-        )
-    }
+  parse_case!(
+    font_family_1,
+    parse_font_families("Times New Roman"),
+    Ok(vec![FontFamily::Named("Times New Roman".to_string())])
+  );
+  parse_case!(font_family_2, parse_font_families("serif"), Ok(vec![SERIF]));
+  parse_case!(
+    font_family_3,
+    parse_font_families("sans-serif"),
+    Ok(vec![SANS_SERIF])
+  );
+  parse_case!(
+    font_family_4,
+    parse_font_families("cursive"),
+    Ok(vec![CURSIVE])
+  );
+  parse_case!(
+    font_family_5,
+    parse_font_families("fantasy"),
+    Ok(vec![FANTASY])
+  );
+  parse_case!(
+    font_family_6,
+    parse_font_families("monospace"),
+    Ok(vec![MONOSPACE])
+  );
+  parse_case!(
+    font_family_7,
+    parse_font_families("'Times New Roman'"),
+    Ok(vec![FontFamily::Named("Times New Roman".to_string())])
+  );
+  parse_case!(
+    font_family_8,
+    parse_font_families("'Times New Roman', sans-serif"),
+    Ok(vec![
+      FontFamily::Named("Times New Roman".to_string()),
+      SANS_SERIF
+    ])
+  );
+  parse_case!(
+    font_family_9,
+    parse_font_families("'Times New Roman', sans-serif"),
+    Ok(vec![
+      FontFamily::Named("Times New Roman".to_string()),
+      SANS_SERIF
+    ])
+  );
+  parse_case!(
+    font_family_10,
+    parse_font_families("Arial, sans-serif, 'fantasy'"),
+    Ok(vec![
+      FontFamily::Named("Arial".to_string()),
+      SANS_SERIF,
+      FontFamily::Named("fantasy".to_string())
+    ])
+  );
+  parse_case!(
+    font_family_11,
+    parse_font_families("    Arial  , monospace  , 'fantasy'"),
+    Ok(vec![
+      FontFamily::Named("Arial".to_string()),
+      MONOSPACE,
+      FontFamily::Named("fantasy".to_string())
+    ])
+  );
+  parse_case!(
+    font_family_12,
+    parse_font_families("Times    New Roman"),
+    Ok(vec![FontFamily::Named("Times New Roman".to_string())])
+  );
+  parse_case!(
+    font_family_13,
+    parse_font_families("\"Times New Roman\", sans-serif, sans-serif, \"Arial\""),
+    Ok(vec![
+      FontFamily::Named("Times New Roman".to_string()),
+      SANS_SERIF,
+      SANS_SERIF,
+      FontFamily::Named("Arial".to_string())
+    ])
+  );
+  parse_case!(
+    font_family_14,
+    parse_font_families("Times New Roman,,,Arial"),
+    Ok(vec![
+      FontFamily::Named("Times New Roman".to_string()),
+      FontFamily::Named("Arial".to_string())
+    ])
+  );
+  parse_case!(
+    font_family_15,
+    parse_font_families("简体中文,sans-serif  , ,\"日本語フォント\",Arial"),
+    Ok(vec![
+      FontFamily::Named("简体中文".to_string()),
+      SANS_SERIF,
+      FontFamily::Named("日本語フォント".to_string()),
+      FontFamily::Named("Arial".to_string())
+    ])
+  );
 
-    const SERIF: FontFamily = FontFamily::Serif;
-    const SANS_SERIF: FontFamily = FontFamily::SansSerif;
-    const FANTASY: FontFamily = FontFamily::Fantasy;
-    const MONOSPACE: FontFamily = FontFamily::Monospace;
-    const CURSIVE: FontFamily = FontFamily::Cursive;
+  parse_case!(font_family_16, parse_font_families(""), Ok(vec![]));
 
-    font_family!(font_family_1, "Times New Roman", vec![named!("Times New Roman")]);
-    font_family!(font_family_2, "serif", vec![SERIF]);
-    font_family!(font_family_3, "sans-serif", vec![SANS_SERIF]);
-    font_family!(font_family_4, "cursive", vec![CURSIVE]);
-    font_family!(font_family_5, "fantasy", vec![FANTASY]);
-    font_family!(font_family_6, "monospace", vec![MONOSPACE]);
-    font_family!(font_family_7, "'Times New Roman'", vec![named!("Times New Roman")]);
-    font_family!(font_family_8, "'Times New Roman', sans-serif", vec![named!("Times New Roman"), SANS_SERIF]);
-    font_family!(font_family_9, "'Times New Roman', sans-serif", vec![named!("Times New Roman"), SANS_SERIF]);
-    font_family!(font_family_10, "Arial, sans-serif, 'fantasy'", vec![named!("Arial"), SANS_SERIF, named!("fantasy")]);
-    font_family!(font_family_11, "    Arial  , monospace  , 'fantasy'", vec![named!("Arial"), MONOSPACE, named!("fantasy")]);
-    font_family!(font_family_12, "Times    New Roman", vec![named!("Times New Roman")]);
-    font_family!(font_family_13, "\"Times New Roman\", sans-serif, sans-serif, \"Arial\"",
-        vec![named!("Times New Roman"), SANS_SERIF, SANS_SERIF, named!("Arial")]
-    );
-    font_family!(font_family_14, "Times New Roman,,,Arial", vec![named!("Times New Roman"), named!("Arial")]);
-    font_family!(font_family_15, "简体中文,sans-serif  , ,\"日本語フォント\",Arial",
-        vec![named!("简体中文"), SANS_SERIF, named!("日本語フォント"), named!("Arial")]);
+  parse_case!(
+    font_family_err_1,
+    parse_font_families("Red/Black, sans-serif").map_err(|fault| fault.to_string()),
+    Err("invalid ident".to_string())
+  );
+  parse_case!(
+    font_family_err_2,
+    parse_font_families("\"Lucida\" Grande, sans-serif").map_err(|fault| fault.to_string()),
+    Err("unexpected data at position 10".to_string())
+  );
+  parse_case!(
+    font_family_err_3,
+    parse_font_families("Ahem!, sans-serif").map_err(|fault| fault.to_string()),
+    Err("invalid ident".to_string())
+  );
+  parse_case!(
+    font_family_err_4,
+    parse_font_families("test@foo, sans-serif").map_err(|fault| fault.to_string()),
+    Err("invalid ident".to_string())
+  );
+  parse_case!(
+    font_family_err_5,
+    parse_font_families("#POUND, sans-serif").map_err(|fault| fault.to_string()),
+    Err("invalid ident".to_string())
+  );
+  parse_case!(
+    font_family_err_6,
+    parse_font_families("Hawaii 5-0, sans-serif").map_err(|fault| fault.to_string()),
+    Err("invalid ident".to_string())
+  );
 
-    font_family!(font_family_16, "", vec![]);
+  parse_case!(
+    font_shorthand_1,
+    FontShorthand::from_str("12pt/14pt sans-serif"),
+    Ok(FontShorthand {
+      font_style: None,
+      font_variant: None,
+      font_weight: None,
+      font_stretch: None,
+      font_size: "12pt",
+      font_family: "sans-serif"
+    })
+  );
+  parse_case!(
+    font_shorthand_2,
+    FontShorthand::from_str("80% sans-serif"),
+    Ok(FontShorthand {
+      font_style: None,
+      font_variant: None,
+      font_weight: None,
+      font_stretch: None,
+      font_size: "80%",
+      font_family: "sans-serif"
+    })
+  );
+  parse_case!(
+    font_shorthand_3,
+    FontShorthand::from_str("bold italic large Palatino, serif"),
+    Ok(FontShorthand {
+      font_style: Some("italic"),
+      font_variant: None,
+      font_weight: Some("bold"),
+      font_stretch: None,
+      font_size: "large",
+      font_family: "Palatino, serif"
+    })
+  );
+  parse_case!(
+    font_shorthand_4,
+    FontShorthand::from_str("x-large/110% \"new century schoolbook\", serif"),
+    Ok(FontShorthand {
+      font_style: None,
+      font_variant: None,
+      font_weight: None,
+      font_stretch: None,
+      font_size: "x-large",
+      font_family: "\"new century schoolbook\", serif"
+    })
+  );
+  parse_case!(
+    font_shorthand_5,
+    FontShorthand::from_str("normal small-caps 120%/120% fantasy"),
+    Ok(FontShorthand {
+      font_style: None,
+      font_variant: Some("small-caps"),
+      font_weight: None,
+      font_stretch: None,
+      font_size: "120%",
+      font_family: "fantasy"
+    })
+  );
+  parse_case!(
+    font_shorthand_6,
+    FontShorthand::from_str("condensed oblique 12pt \"Helvetica Neue\", serif"),
+    Ok(FontShorthand {
+      font_style: Some("oblique"),
+      font_variant: None,
+      font_weight: None,
+      font_stretch: Some("condensed"),
+      font_size: "12pt",
+      font_family: "\"Helvetica Neue\", serif"
+    })
+  );
+  parse_case!(
+    font_shorthand_7,
+    FontShorthand::from_str("italic 500 2em sans-serif, 'Noto Sans'"),
+    Ok(FontShorthand {
+      font_style: Some("italic"),
+      font_variant: None,
+      font_weight: Some("500"),
+      font_stretch: None,
+      font_size: "2em",
+      font_family: "sans-serif, 'Noto Sans'"
+    })
+  );
+  parse_case!(
+    font_shorthand_8,
+    FontShorthand::from_str("xx-large 'Noto Sans'"),
+    Ok(FontShorthand {
+      font_style: None,
+      font_variant: None,
+      font_weight: None,
+      font_stretch: None,
+      font_size: "xx-large",
+      font_family: "'Noto Sans'"
+    })
+  );
+  parse_case!(
+    font_shorthand_9,
+    FontShorthand::from_str("small-caps normal normal italic xx-small Times"),
+    Ok(FontShorthand {
+      font_style: Some("italic"),
+      font_variant: Some("small-caps"),
+      font_weight: None,
+      font_stretch: None,
+      font_size: "xx-small",
+      font_family: "Times"
+    })
+  );
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! font_family_err {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(parse_font_families($text).map_err(|fault| fault.to_string()), Err($result.to_string()));
-            }
-        )
-    }
-    font_family_err!(font_family_err_1, "Red/Black, sans-serif", "invalid ident");
-    font_family_err!(font_family_err_2, "\"Lucida\" Grande, sans-serif", "unexpected data at position 10");
-    font_family_err!(font_family_err_3, "Ahem!, sans-serif", "invalid ident");
-    font_family_err!(font_family_err_4, "test@foo, sans-serif", "invalid ident");
-    font_family_err!(font_family_err_5, "#POUND, sans-serif", "invalid ident");
-    font_family_err!(font_family_err_6, "Hawaii 5-0, sans-serif", "invalid ident");
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! font_shorthand {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(FontShorthand::from_str($text), Ok($result));
-            }
-        )
-    }
-
-    font_shorthand!(font_shorthand_1, "12pt/14pt sans-serif",
-        FontShorthand { font_style: None, font_variant: None, font_weight: None, font_stretch: None, font_size: "12pt", font_family: "sans-serif" });
-    font_shorthand!(font_shorthand_2, "80% sans-serif",
-        FontShorthand { font_style: None, font_variant: None, font_weight: None, font_stretch: None, font_size: "80%", font_family: "sans-serif" });
-    font_shorthand!(font_shorthand_3, "bold italic large Palatino, serif",
-        FontShorthand { font_style: Some("italic"), font_variant: None, font_weight: Some("bold"), font_stretch: None, font_size: "large", font_family: "Palatino, serif" });
-    font_shorthand!(font_shorthand_4, "x-large/110% \"new century schoolbook\", serif",
-        FontShorthand { font_style: None, font_variant: None, font_weight: None, font_stretch: None, font_size: "x-large", font_family: "\"new century schoolbook\", serif" });
-    font_shorthand!(font_shorthand_5, "normal small-caps 120%/120% fantasy",
-        FontShorthand { font_style: None, font_variant: Some("small-caps"), font_weight: None, font_stretch: None, font_size: "120%", font_family: "fantasy" });
-    font_shorthand!(font_shorthand_6, "condensed oblique 12pt \"Helvetica Neue\", serif",
-        FontShorthand { font_style: Some("oblique"), font_variant: None, font_weight: None, font_stretch: Some("condensed"), font_size: "12pt", font_family: "\"Helvetica Neue\", serif" });
-    font_shorthand!(font_shorthand_7, "italic 500 2em sans-serif, 'Noto Sans'",
-        FontShorthand { font_style: Some("italic"), font_variant: None, font_weight: Some("500"), font_stretch: None, font_size: "2em", font_family: "sans-serif, 'Noto Sans'" });
-    font_shorthand!(font_shorthand_8, "xx-large 'Noto Sans'",
-        FontShorthand { font_style: None, font_variant: None, font_weight: None, font_stretch: None, font_size: "xx-large", font_family: "'Noto Sans'" });
-    font_shorthand!(font_shorthand_9, "small-caps normal normal italic xx-small Times",
-        FontShorthand { font_style: Some("italic"), font_variant: Some("small-caps"), font_weight: None, font_stretch: None, font_size: "xx-small", font_family: "Times" });
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! font_shorthand_err {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(FontShorthand::from_str($text), Err($result));
-            }
-        )
-    }
-
-    font_shorthand_err!(font_shorthand_err_1, "", Error::UnexpectedEndOfStream);
-    font_shorthand_err!(font_shorthand_err_2, "Noto Sans", Error::UnexpectedData(0));
-    font_shorthand_err!(font_shorthand_err_3, "12pt  ", Error::UnexpectedEndOfStream);
-    font_shorthand_err!(font_shorthand_err_4, "something 12pt 'Noto Sans'", Error::UnexpectedData(0));
-    font_shorthand_err!(font_shorthand_err_5, "'Noto Sans' 13pt", Error::UnexpectedData(0));
-    font_shorthand_err!(font_shorthand_err_6,
-        "small-caps normal normal normal italic xx-large Times", Error::UnexpectedData(32));
+  parse_case!(
+    font_shorthand_err_1,
+    FontShorthand::from_str(""),
+    Err(Error::UnexpectedEndOfStream)
+  );
+  parse_case!(
+    font_shorthand_err_2,
+    FontShorthand::from_str("Noto Sans"),
+    Err(Error::UnexpectedData(0))
+  );
+  parse_case!(
+    font_shorthand_err_3,
+    FontShorthand::from_str("12pt  "),
+    Err(Error::UnexpectedEndOfStream)
+  );
+  parse_case!(
+    font_shorthand_err_4,
+    FontShorthand::from_str("something 12pt 'Noto Sans'"),
+    Err(Error::UnexpectedData(0))
+  );
+  parse_case!(
+    font_shorthand_err_5,
+    FontShorthand::from_str("'Noto Sans' 13pt"),
+    Err(Error::UnexpectedData(0))
+  );
+  parse_case!(
+    font_shorthand_err_6,
+    FontShorthand::from_str("small-caps normal normal normal italic xx-large Times"),
+    Err(Error::UnexpectedData(32))
+  );
 }

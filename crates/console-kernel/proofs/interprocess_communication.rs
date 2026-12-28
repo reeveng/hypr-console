@@ -286,8 +286,12 @@ fn arbitrary_system_call_registers_cannot_gain_authority_or_fault_the_decoder() 
   let expected = match (caller, arguments.number) {
     (_, EXIT) => Command::Exit(arguments.handle),
     (Caller::Worker, HEARTBEAT) => Command::Heartbeat,
-    (Caller::Supervisor { .. }, RESTART) if arguments.handle == service => Command::Client(Client::Restart),
-    (Caller::Client { .. } | Caller::Supervisor { .. }, number) if arguments.handle == channel => {
+    (Caller::Supervisor { .. }, RESTART) if arguments.handle == service => {
+      Command::Client(Client::Restart)
+    }
+    (Caller::Client { .. } | Caller::Supervisor { .. }, number)
+      if arguments.handle == channel =>
+    {
       let Ok(operation) = OperationIdentifier::from_wire(arguments.operation);
       let packet = Packet {
         identifier,
@@ -375,9 +379,11 @@ fn reply_and_receive_has_no_next_request_until_the_client_takes_the_reply() {
   );
 
   let Ok(too_early) = Call::handle(replied.state, Event::Submit(incoming));
-  assert!(too_early.state == replied.state && too_early.effect.is_none());
+  assert!(too_early.state == replied.state);
+  assert!(too_early.effect.is_none());
   let Ok(no_message) = Call::handle(replied.state, Event::Receive(incoming));
-  assert!(no_message.state == replied.state && no_message.effect.is_none());
+  assert!(no_message.state == replied.state);
+  assert!(no_message.effect.is_none());
 
   let Ok(delivered) = Call::handle(replied.state, Event::Take(identifier));
   assert!(

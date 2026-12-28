@@ -4,8 +4,8 @@ use kurbo::bezier;
 
 use super::{
   Scalar64,
+  axis::AxisIntercept,
   cubic64::{Cubic64, unit_roots},
-  point64::AxisIntercept,
   quad64::Parameters,
 };
 
@@ -18,7 +18,7 @@ pub fn intersect(cubic: &Cubic64, intercept: AxisIntercept) -> Result<Parameters
 
   for &parameter in &roots {
     let Ok(point) = cubic.point_at(parameter);
-    let Ok(position) = point.axis_coord(intercept.axis);
+    let Ok(position) = intercept.axis.coordinate(point);
 
     match position.approximately_equal(intercept.position) {
       ScalarProximity::WithinTolerance => {}

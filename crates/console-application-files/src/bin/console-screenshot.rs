@@ -19,6 +19,9 @@ use console_operating_system::program_runtime::commands::{CaptureBudget, capture
 use console_operating_system::{Effect, screen_capture};
 use console_program_lifetime::{LocalChildren, capture_output, let_go, wait_for_exit};
 
+#[path = "console-screenshot/private_image.rs"]
+mod private_image;
+
 const TEXT_STDOUT: u64 = 4 * 1024 * 1024;
 const TEXT_STDERR: u64 = 256 * 1024;
 const SEND_KEY: &str = "send";
@@ -68,15 +71,13 @@ fn main() -> ExitCode {
 fn run<Capture: screen_capture::Service, Sharing: ScreenshotSharing>(
   arguments: &[OsString],
 ) -> impl Effect<(), io::Error, (Capture, Sharing)> {
-  move |(capture_service, sharing): &mut (Capture, Sharing)| {
-    match arguments.split_first() {
-      Some((word, rest)) => match word.to_str() {
-        Some("area") => area(rest, capture_service),
-        Some("text") => text(rest, capture_service),
-        Some(_) | None => notice(arguments, capture_service, sharing),
-      },
-      None => capture(capture_service, None),
-    }
+  move |(capture_service, sharing): &mut (Capture, Sharing)| match arguments.split_first() {
+    Some((word, rest)) => match word.to_str() {
+      Some("area") => area(rest, capture_service),
+      Some("text") => text(rest, capture_service),
+      Some(_) | None => notice(arguments, capture_service, sharing),
+    },
+    None => capture(capture_service, None),
   }
 }
 
@@ -92,12 +93,23 @@ fn notice<Capture: screen_capture::Service, Sharing: ScreenshotSharing>(
   }
 }
 
-fn noted(word: &OsString, path: &OsString, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
+fn noted(
+  word: &OsString,
+  path: &OsString,
+  sharing: &mut impl ScreenshotSharing,
+) -> io::Result<()> {
   match word.to_str() {
-    Some("--notice-copied") => announce(Path::new(path), "Screenshot saved and copied to clipboard", sharing),
-    Some("--notice-saved") => {
-      announce(Path::new(path), "Screenshot saved to Pictures. Clipboard unavailable.", sharing)
-    }
+    Some("--share-image") => share(Path::new(path), sharing),
+    Some("--notice-copied") => announce(
+      Path::new(path),
+      "Screenshot saved and copied to clipboard",
+      sharing,
+    ),
+    Some("--notice-saved") => announce(
+      Path::new(path),
+      "Screenshot saved to Pictures. Clipboard unavailable.",
+      sharing,
+    ),
     Some(_) | None => Err(io::Error::other("invalid screenshot notice")),
   }
 }
@@ -115,14 +127,19 @@ fn text(words: &[OsString], service: &mut impl screen_capture::Service) -> io::R
   publish(&said)
 }
 
-fn selection_file(words: &[OsString], service: &mut impl screen_capture::Service) -> io::Result<PathBuf> {
+fn selection_file(
+  words: &[OsString],
+  service: &mut impl screen_capture::Service,
+) -> io::Result<PathBuf> {
   let selected = region(words)?;
   let picture = screen_capture::png(Some(selected)).run(service)?;
   let folder = LocalTemporaryDirectories::run(private("console-text"))
     .map_err(|fault| io::Error::other(fault.to_string()))?;
   let path = folder.join("selection.png");
-  let _stored = console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&path, &picture))
-    .map_err(io::Error::other)?;
+  let _stored = console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    &path, &picture,
+  ))
+  .map_err(io::Error::other)?;
 
   Ok(path)
 }
@@ -146,7 +163,10 @@ fn accepted(read: Output) -> io::Result<String> {
   match read.status.code() {
     Some(0) => {}
     Some(_) | None => {
-      return Err(io::Error::other(format!("tesseract exited with {}", read.status)));
+      return Err(io::Error::other(format!(
+        "tesseract exited with {}",
+        read.status
+      )));
     }
   }
 
@@ -197,7 +217,9 @@ fn finish_copy(written: io::Result<()>, status: ExitStatus) -> io::Result<()> {
 
   match status.code() {
     Some(0) => Ok(()),
-    Some(_) | None => Err(io::Error::other(format!("clipboard copy exited with {status}"))),
+    Some(_) | None => Err(io::Error::other(format!(
+      "clipboard copy exited with {status}"
+    ))),
   }
 }
 
@@ -219,7 +241,12 @@ fn region(words: &[OsString]) -> io::Result<Rectangle<i64>> {
 
 fn measured(words: &[OsString]) -> io::Result<(i64, i64, i64, i64)> {
   match words {
-    [left, top, across, down] => corners(Edges { left, top, across, down }),
+    [left, top, across, down] => corners(Edges {
+      left,
+      top,
+      across,
+      down,
+    }),
     _ => Err(io::Error::other("area and text take X Y WIDTH HEIGHT")),
   }
 }
@@ -317,7 +344,11 @@ fn offered(path: &Path, installed: Installed) -> Result<Option<Action<'static>>,
   })
 }
 
-fn posted(message: &str, action: Option<Action<'static>>, sharing: &mut impl ScreenshotSharing) -> io::Result<Output> {
+fn posted(
+  message: &str,
+  action: Option<Action<'static>>,
+  sharing: &mut impl ScreenshotSharing,
+) -> io::Result<Output> {
   let options = Options {
     app_name: Some("Console"),
     expire_ms: Some(10_000),
@@ -331,7 +362,10 @@ fn posted(message: &str, action: Option<Action<'static>>, sharing: &mut impl Scr
 
   match answer.status.code() {
     Some(0) => Ok(answer),
-    Some(_) | None => Err(io::Error::other(format!("notification exited with {}", answer.status))),
+    Some(_) | None => Err(io::Error::other(format!(
+      "notification exited with {}",
+      answer.status
+    ))),
   }
 }
 
@@ -350,6 +384,20 @@ fn chosen(
 }
 
 fn share(path: &Path, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
+  match private_image::send(path, sharing) {
+    Ok(()) => Ok(()),
+    Err(fault) => {
+      let Ok(mut failed) = Options::default().command(
+        "Could not share a private PNG. The original was not sent.",
+        None,
+      );
+      let _posted = sharing.wait(&mut failed);
+      Err(fault)
+    }
+  }
+}
+
+fn launch_sender(path: &Path, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
   let Ok(program) = Program::LocalSend.name();
   let Ok(mut service) = Program::SystemdRun.command();
   service
@@ -366,12 +414,8 @@ fn share(path: &Path, sharing: &mut impl ScreenshotSharing) -> io::Result<()> {
 
   match status.code() {
     Some(0) => Ok(()),
-    Some(_) | None => {
-      let Ok(mut failed) = Options::default().command("Could not open LocalSend", None);
-      let _posted = sharing.wait(&mut failed);
-      Err(io::Error::other(format!(
-        "LocalSend launch exited with {status}"
-      )))
-    }
+    Some(_) | None => Err(io::Error::other(format!(
+      "LocalSend launch exited with {status}"
+    ))),
   }
 }

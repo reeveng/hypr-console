@@ -99,12 +99,19 @@ impl AacDecoder {
       }
     }
 
-    let last = match layout {
-      Layout::Single => cursor.channel,
-      Layout::Pair => cursor.channel.within_limits_add(1),
-    };
+    let Ok(last) = Self::set_layout(cursor, layout);
 
     Constraint::from(last < self.config.channels).require()
+  }
+
+  fn set_layout(
+    cursor: &Cursor,
+    layout: Layout,
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    Ok(match layout {
+      Layout::Single => cursor.channel,
+      Layout::Pair => cursor.channel.within_limits_add(1),
+    })
   }
 
   fn decode_element<B: ReadBitsLtr + FiniteBitStream>(
@@ -114,32 +121,8 @@ impl AacDecoder {
     cursor: &mut Cursor,
   ) -> Result<Step> {
     match element {
-      Element::SingleChannel | Element::Lfe => {
-        let _tag = bs.read_bits_leq32(4)?;
-
-        self.set_pair(cursor, Layout::Single)?;
-
-        let pair = self.pairs.borrowed_mut(cursor.pairs)?;
-
-        pair.decode_ga_sce(bs, &self.tables)?;
-        cursor.pairs = cursor.pairs.within_limits_add(1);
-        cursor.channel = cursor.channel.within_limits_add(1);
-
-        Ok(Step::More)
-      }
-      Element::ChannelPair => {
-        let _tag = bs.read_bits_leq32(4)?;
-
-        self.set_pair(cursor, Layout::Pair)?;
-
-        let pair = self.pairs.borrowed_mut(cursor.pairs)?;
-
-        pair.decode_ga_cpe(bs, &self.tables)?;
-        cursor.pairs = cursor.pairs.within_limits_add(1);
-        cursor.channel = cursor.channel.within_limits_add(2);
-
-        Ok(Step::More)
-      }
+      Element::SingleChannel | Element::Lfe => self.decode_single_channel(bs, cursor),
+      Element::ChannelPair => self.decode_channel_pair(bs, cursor),
       Element::Coupling => unsupported_error("aac: coupling channel element"),
       Element::ProgramConfig => unsupported_error("aac: program config"),
       Element::DataStream => {
@@ -154,6 +137,42 @@ impl AacDecoder {
       }
       Element::End => Ok(Step::End),
     }
+  }
+
+  fn decode_single_channel<B: ReadBitsLtr + FiniteBitStream>(
+    &mut self,
+    bs: &mut B,
+    cursor: &mut Cursor,
+  ) -> Result<Step> {
+    let _tag = bs.read_bits_leq32(4)?;
+
+    self.set_pair(cursor, Layout::Single)?;
+
+    let pair = self.pairs.borrowed_mut(cursor.pairs)?;
+
+    pair.decode_ga_sce(bs, &self.tables)?;
+    cursor.pairs = cursor.pairs.within_limits_add(1);
+    cursor.channel = cursor.channel.within_limits_add(1);
+
+    Ok(Step::More)
+  }
+
+  fn decode_channel_pair<B: ReadBitsLtr + FiniteBitStream>(
+    &mut self,
+    bs: &mut B,
+    cursor: &mut Cursor,
+  ) -> Result<Step> {
+    let _tag = bs.read_bits_leq32(4)?;
+
+    self.set_pair(cursor, Layout::Pair)?;
+
+    let pair = self.pairs.borrowed_mut(cursor.pairs)?;
+
+    pair.decode_ga_cpe(bs, &self.tables)?;
+    cursor.pairs = cursor.pairs.within_limits_add(1);
+    cursor.channel = cursor.channel.within_limits_add(2);
+
+    Ok(Step::More)
   }
 
   fn decode_ga<B: ReadBitsLtr + FiniteBitStream>(&mut self, bs: &mut B) -> Result<()> {
@@ -179,6 +198,10 @@ impl AacDecoder {
       }
     }
 
+    self.decode_cursor(&cursor)
+  }
+
+  fn decode_cursor(&mut self, cursor: &Cursor) -> Result<()> {
     let Ok(count) = index(cursor.pairs);
 
     for pair in self.pairs.iter_mut().take(count) {
@@ -202,17 +225,7 @@ impl AacDecoder {
 
 fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
   let _instance = bs.read_bits_leq32(4)?;
-  let align = bs.read_flag()?;
-  let mut count = bs.read_bits_leq32(8)?;
-
-  match count {
-    255 => {
-      let more = bs.read_bits_leq32(8)?;
-
-      count = count.within_limits_add(more);
-    }
-    _ => {}
-  }
+  let (align, count) = skip_data_stream_align(bs)?;
 
   match align {
     Bit::One => {
@@ -226,7 +239,33 @@ fn skip_data_stream<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
   Ok(())
 }
 
+fn skip_data_stream_align<B: ReadBitsLtr>(bs: &mut B) -> Result<(Bit, u32)> {
+  let align = bs.read_flag()?;
+  let mut count = bs.read_bits_leq32(8)?;
+
+  match count {
+    255 => {
+      let more = bs.read_bits_leq32(8)?;
+
+      count = count.within_limits_add(more);
+    }
+    _ => {}
+  }
+
+  Ok((align, count))
+}
+
 fn skip_fill<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
+  let count = read_fill_count(bs)?;
+
+  for _ in 0..count {
+    bs.ignore_bits(8)?;
+  }
+
+  Ok(())
+}
+
+fn read_fill_count<B: ReadBitsLtr>(bs: &mut B) -> Result<u32> {
   let mut count = bs.read_bits_leq32(4)?;
 
   match count {
@@ -238,11 +277,7 @@ fn skip_fill<B: ReadBitsLtr>(bs: &mut B) -> Result<()> {
     _ => {}
   }
 
-  for _ in 0..count {
-    bs.ignore_bits(8)?;
-  }
-
-  Ok(())
+  Ok(count)
 }
 
 impl Decoder for AacDecoder {
@@ -252,30 +287,8 @@ impl Decoder for AacDecoder {
       _unsupported => return unsupported_error("aac: invalid codec type"),
     }
 
-    let config = match &params.extra_data {
-      Some(extra_data) => Configuration::from_audio_specific_config(extra_data)?,
-      None => Configuration::from_parameters(params)?,
-    };
-    let Ok(layout) = map_channels(config.channels);
-    let channels = match layout {
-      Some(channels) => channels,
-      None => return unsupported_error("aac: channels or channel layout is required"),
-    };
-    let Ok(spec) = SignalSpec::new(config.sample_rate, channels);
-    let Ok(subbands) = Subbands::find(config.sample_rate);
-    let tables = Tables::new()?;
-    let dsp = Dsp::new()?;
-    let buf = AudioBuffer::new(SAMPLES_PER_FRAME, spec)?;
-
-    Ok(AacDecoder {
-      config,
-      pairs: Vec::new(),
-      dsp,
-      subbands,
-      tables,
-      params: params.clone(),
-      buf,
-    })
+    let config = Self::try_new_for_config(params)?;
+    Self::try_config(params, config)
   }
 
   fn reset(&mut self) -> std::result::Result<(), console_core_never::Never> {
@@ -322,5 +335,37 @@ impl Decoder for AacDecoder {
     let Ok(value_3) = self.buf.as_audio_buffer_ref();
 
     Ok(value_3)
+  }
+}
+
+impl AacDecoder {
+  fn try_new_for_config(params: &CodecParameters) -> Result<Configuration> {
+    Ok(match &params.extra_data {
+      Some(extra_data) => Configuration::from_audio_specific_config(extra_data)?,
+      None => Configuration::from_parameters(params)?,
+    })
+  }
+
+  fn try_config(params: &CodecParameters, config: Configuration) -> Result<Self> {
+    let Ok(layout) = map_channels(config.channels);
+    let channels = match layout {
+      Some(channels) => channels,
+      None => return unsupported_error("aac: channels or channel layout is required"),
+    };
+    let Ok(spec) = SignalSpec::new(config.sample_rate, channels);
+    let Ok(subbands) = Subbands::find(config.sample_rate);
+    let tables = Tables::new()?;
+    let dsp = Dsp::new()?;
+    let buf = AudioBuffer::new(SAMPLES_PER_FRAME, spec)?;
+
+    Ok(AacDecoder {
+      config,
+      pairs: Vec::new(),
+      dsp,
+      subbands,
+      tables,
+      params: params.clone(),
+      buf,
+    })
   }
 }

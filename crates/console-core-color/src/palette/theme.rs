@@ -344,7 +344,12 @@ impl ColorRole {
       let Ok(key) = role.key();
       let Ok(label) = role.label();
 
-      key == lowered || label.to_ascii_lowercase() == lowered
+      match key.cmp(lowered.as_str()) {
+        core::cmp::Ordering::Equal => true,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+          label.to_ascii_lowercase() == lowered
+        }
+      }
     }))
   }
 }

@@ -1,11 +1,10 @@
 //! Interpret workspace effects at the compositor boundary. IPC and input
 //! requests use the same commands and the same focus and visibility policy.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::*;
 use console_compositor_layout::Tile;
 use console_compositor_layout::workspaces::{SpecialWorkspace, Visibility};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_operating_system::{run_shared, unix_stream};
 use serde::ser::SerializeStruct;
 
@@ -315,12 +314,14 @@ impl Desktop {
           .iter()
           .reject(|candidate| {
             let Ok(candidate_floating) = self.workspaces.floating(candidate.managed.id);
-            candidate.frame.is_none()
-              || !matches!(
+
+            match (candidate.frame.as_ref(), operation, candidate_floating) {
+              (None, ..) | (Some(_), Navigation::Swap, Some(_)) => true,
+              _ => !matches!(
                 self.window_visibility(candidate.managed.id),
                 Ok(Visibility::Interactive)
-              )
-              || !(matches!(operation, Navigation::Focus) || candidate_floating.is_none())
+              ),
+            }
           })
           .map(|candidate| {
             let Ok(tile) = tile(candidate);
@@ -388,7 +389,7 @@ impl Desktop {
       Target::Window(id) => self
         .windows
         .iter()
-        .any(|window| window.managed.id == id && window.frame.is_some())
+        .any(|window| (window.managed.id, window.frame.is_some()) == (id, true))
         .then_some(id)
         .ok_or(ActionError::UnknownWindow),
     }
@@ -450,12 +451,12 @@ impl Desktop {
       workspaces::Effect::Unchanged => {}
       workspaces::Effect::Focus | workspaces::Effect::Arrange => {
         self.arrangement = Arrangement::Pending;
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
       workspaces::Effect::Visibility { moved } => {
         let Ok(()) = self.change_visibility(moved);
         self.arrangement = Arrangement::Pending;
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
     }
 
@@ -467,11 +468,13 @@ impl Desktop {
       .windows
       .iter()
       .reject(|window| {
-        moved != Some(window.managed.id)
-          && matches!(
-            self.window_visibility(window.managed.id),
-            Ok(Visibility::Interactive)
-          )
+        matches!(
+          (
+            moved == Some(window.managed.id),
+            self.window_visibility(window.managed.id)
+          ),
+          (false, Ok(Visibility::Interactive))
+        )
       })
       .map(|window| window.surface.id())
       .collect();
@@ -523,7 +526,7 @@ impl Desktop {
       self
         .windows
         .iter()
-        .find(|window| window.managed.id == id && window.frame.is_some())
+        .find(|window| (window.managed.id, window.frame.is_some()) == (id, true))
     };
     let Ok(exclusive) = self.workspaces.fullscreen(workspace);
     let fullscreen = exclusive.and_then(mapped);
@@ -534,7 +537,7 @@ impl Desktop {
     let fallback = || {
       self.windows.iter().rev().find(|window| {
         let Ok(location) = self.workspaces.workspace_of(window.managed.id);
-        window.frame.is_some() && location == Some(workspace)
+        (window.frame.is_some(), location) == (true, Some(workspace))
       })
     };
 
@@ -550,7 +553,7 @@ impl Desktop {
           let Ok(visible_focus) = self.workspace_focus(workspace);
           let windows = self.windows.iter().reject(|window| {
             let Ok(location) = self.workspaces.workspace_of(window.managed.id);
-            window.frame.is_none() || location != Some(workspace)
+            (window.frame.is_some(), location) != (true, Some(workspace))
           });
           let Ok(count) = fixed_index(windows.count());
           let Ok(fullscreen) = self.workspaces.fullscreen(workspace);

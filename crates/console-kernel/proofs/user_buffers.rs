@@ -40,7 +40,9 @@ fn accepted_ranges_are_nonempty_canonical_and_authorized_on_every_page() {
           assert!(!first_ok || !second_ok);
         }
         Ok(buffer) => {
-          assert!(valid_range && first_ok && second_ok);
+          assert!(valid_range);
+          assert!(first_ok);
+          assert!(second_ok);
           assert_eq!(buffer.start, start);
           assert_eq!(u128::from(buffer.end), end);
           kani::cover!(start_wide < middle && end > middle);

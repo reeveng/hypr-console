@@ -181,43 +181,31 @@ pub fn panel(monitors: &[Monitor]) -> Result<Option<&Monitor>, Never> {
 }
 
 pub fn from_monitor(monitor: &Monitor) -> Result<Option<Screen>, Never> {
-  let (wide, tall) = match monitor.size {
-    Some(size) => size,
-    None => return Ok(None),
-  };
+  Ok(monitor.size.and_then(|(wide, tall)| {
+    let refresh = monitor.refresh?;
 
-  let refresh = match monitor.refresh {
-    Some(refresh) => refresh,
-    None => return Ok(None),
-  };
+    let scale = monitor.scale?;
 
-  let scale = match monitor.scale {
-    Some(scale) => scale,
-    None => return Ok(None),
-  };
+    let turn = monitor.transform?;
 
-  let turn = match monitor.transform {
-    Some(turn) => turn,
-    None => return Ok(None),
-  };
+    let transform = match Transform::of(turn) {
+      Ok(transform) => transform,
+      Err(_flipped_or_no_transform_at_all) => return None,
+    };
 
-  let transform = match Transform::of(turn) {
-    Ok(transform) => transform,
-    Err(_flipped_or_no_transform_at_all) => return Ok(None),
-  };
+    let Ok(across) = fitted::<i64, u32>(wide);
+    let Ok(down) = fitted::<i64, u32>(tall);
+    let Ok(refresh_2) = whole_u32(refresh);
 
-  let Ok(across) = fitted::<i64, u32>(wide);
-  let Ok(down) = fitted::<i64, u32>(tall);
-  let Ok(refresh_2) = whole_u32(refresh);
-
-  Ok(Some(Screen {
-    mode: Size {
-      width: across,
-      height: down,
-    },
-    refresh: refresh_2,
-    scale,
-    transform,
+    Some(Screen {
+      mode: Size {
+        width: across,
+        height: down,
+      },
+      refresh: refresh_2,
+      scale,
+      transform,
+    })
   }))
 }
 
@@ -263,8 +251,8 @@ fn named_screen(monitors: &[Monitor]) -> Result<Option<(String, Screen)>, Never>
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;
 
   const HANDHELD: &str = r#"[{"name":"eDP-1","width":1600,"height":2560,"refreshRate":144.0,

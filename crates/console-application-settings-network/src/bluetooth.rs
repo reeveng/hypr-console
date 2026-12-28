@@ -37,14 +37,14 @@
 //! valid reply replaces the saved devices. When the call fails the tab labels
 //! the last known devices and offers a retry.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{Percent, Portion, SignedValue, WithinLimitsSubtract};
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::objects::{self, Objects};
 use console_bus::connection::Bus;
 use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages;
+use console_core_arithmetic::{Percent, Portion, SignedValue, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_media_access_control_addresses::{Address, Separator};
 use console_core_never::Never;
 
@@ -164,7 +164,7 @@ fn place(device: &Device) -> Result<u32, Never> {
       let Ok(returned) = waiting_place(device.pairing, named);
 
       returned
-    },
+    }
   })
 }
 

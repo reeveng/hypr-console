@@ -6,7 +6,6 @@
 use console_core_effect::Effect;
 use console_program_contract::background_job::{Action, Activity, Name, Status};
 
-
 pub trait Platform: Send + Sync + 'static {
   type Error: Send + 'static;
 

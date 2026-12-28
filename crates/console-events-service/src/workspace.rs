@@ -1,8 +1,8 @@
 //! One compositor subscription and one capture in flight for workspace clients.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_arithmetic::WithinLimitsAdd;
 use console_operating_system::unix_stream::LocalSocket;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -24,8 +24,8 @@ use console_core_reconnect::{Round, Wait, retry_with};
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_core_time::monotonic_time;
 use console_operating_system::latch;
+use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system_descriptors::{Readiness, WatchSource, Conditions, wait_sources};
 
 use crate::ipc::Workspace;
 
@@ -371,7 +371,7 @@ impl Driver {
     Self::round_continued(self)
   }
 
-  fn round_continued(&mut self, ) -> Result<Round, Never> {
+  fn round_continued(&mut self) -> Result<Round, Never> {
     let ended = self.listen();
 
     match ended {
@@ -465,6 +465,10 @@ impl Driver {
       }
     }
 
+    self.turn_continue(at, ready)
+  }
+
+  fn turn_continue(&mut self, at: &Path, ready: Conditions) -> Result<Turn, Failure> {
     match Readiness::from(ready) {
       Readiness::Idle => {}
       Readiness::Ready(_) => self.finish_captures(at)?,
@@ -493,18 +497,30 @@ impl Driver {
       Err(fault) => {
         let kind = fault.kind();
 
-        let retry = kind == io::ErrorKind::Interrupted || kind == io::ErrorKind::WouldBlock;
+        let retry = matches!(kind, io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock);
 
         return retry
           .then_some(Turn::Continue)
           .ok_or_else(|| Failure::from(fault));
       }
     };
-    let update = match at.extension().and_then(std::ffi::OsStr::to_str) {
+    let update = Self::read_changes_for_update(frame, at, observed)?;
+
+    self.read_update(at, update)
+  }
+
+  fn read_changes_for_update(
+    frame: &mut Vec<u8>,
+    at: &Path,
+    observed: &[u8],
+  ) -> Result<Modification, Failure> {
+    Ok(match at.extension().and_then(std::ffi::OsStr::to_str) {
       Some("control") => Modification::Yes,
       Some(_) | None => changed(frame, observed)?,
-    };
+    })
+  }
 
+  fn read_update(&mut self, at: &Path, update: Modification) -> Result<Turn, Failure> {
     match update {
       Modification::Yes => {
         let _no_new_connection = self.run_effects(Request::Modified, Some(at))?;
@@ -553,12 +569,7 @@ impl Driver {
     for effect in effects {
       match effect {
         Effect::Connect => {
-          let path = console_compositor::LocalCompositor::run(socket::socket(Socket::Events))?;
-          let stream = console_operating_system::Effect::run(
-            console_operating_system::unix_stream::connect(&path),
-            &mut LocalSocket,
-          )?;
-          stream.set_nonblocking(true)?;
+          let stream = Self::run_connect()?;
           connected = Some(stream);
         }
         Effect::Capture(ticket) => {
@@ -573,6 +584,16 @@ impl Driver {
     }
 
     Ok(connected)
+  }
+
+  fn run_connect() -> Result<UnixStream, Box<dyn std::error::Error>> {
+    let path = console_compositor::LocalCompositor::run(socket::socket(Socket::Events))?;
+    let stream = console_operating_system::Effect::run(
+      console_operating_system::unix_stream::connect(&path),
+      &mut LocalSocket,
+    )?;
+    stream.set_nonblocking(true)?;
+    Ok(stream)
   }
 }
 
@@ -628,18 +649,26 @@ fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Modification> {
 
     match part.last() {
       Some(b'\n') => {
-        let Ok(observed) = event_changed(frame);
-        update = match (update, observed) {
-          (Modification::Yes, _) | (_, Modification::Yes) => Modification::Yes,
-          (Modification::No, Modification::No) => Modification::No,
-        };
-        frame.clear();
+        let Ok(()) = changed_for_part(frame, &mut update);
       }
       Some(_) | None => {}
     }
   }
 
   Ok(update)
+}
+
+fn changed_for_part(
+  frame: &mut Vec<u8>,
+  update: &mut Modification,
+) -> core::result::Result<(), Never> {
+  let Ok(observed) = event_changed(frame);
+  *update = match (*update, observed) {
+    (Modification::Yes, _) | (_, Modification::Yes) => Modification::Yes,
+    (Modification::No, Modification::No) => Modification::No,
+  };
+  frame.clear();
+  Ok(())
 }
 
 fn event_changed(frame: &[u8]) -> Result<Modification, Never> {
@@ -733,7 +762,10 @@ mod tests {
     let Ok(first) = Source::transition(opening.state, Request::Subscribed);
     let Ok(changed) = Source::transition(first.state, Request::Modified);
     let Ok(changed_again) = Source::transition(changed.state, Request::Modified);
-    assert!(changed.effects.is_empty() && changed_again.effects.is_empty());
+    assert!(matches!(
+      (changed.effects.len(), changed_again.effects.len()),
+      (0, 0)
+    ));
     let first_id = Ticket {
       generation: 1,
       operation: 1,

@@ -1,12 +1,12 @@
 //! Publish mapped windows to Wayland desktop clients.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use super::{CursorImage, CursorRevision, Desktop, Picture, PictureRevision, Window};
 use crate::buffers::MAX_SIDE;
 use crate::presentation::Cursor;
 use crate::protocol::{HandleRequest, RequestContext};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_operating_system::wayland::protocols::ext::foreign_toplevel_list::v1::server::{
@@ -14,7 +14,9 @@ use console_operating_system::wayland::protocols::ext::foreign_toplevel_list::v1
   ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
 };
 use console_operating_system::wayland::server::backend::ClientId;
-use console_operating_system::wayland::server::{Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource};
+use console_operating_system::wayland::server::{
+  Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -130,6 +132,22 @@ impl Desktop {
       picture.area.origin = local;
     }
 
+    let Ok(pointer) = self.window_capture_pointer(cursor, window, origin);
+
+    Ok(Some(Capture {
+      pictures,
+      logical,
+      pixels,
+      cursor: pointer,
+    }))
+  }
+
+  fn window_capture_pointer(
+    &self,
+    cursor: Cursor,
+    window: &Window,
+    origin: console_core_geometry::Point<i32>,
+  ) -> Result<CursorImage<'_>, Never> {
     let at = match cursor {
       Cursor::Hidden => None,
       Cursor::Visible => {
@@ -142,17 +160,11 @@ impl Desktop {
         })
       }
     };
-    let Ok(pointer) = match at {
+
+    match at {
       Some(position) => self.cursor_image(position),
       None => Ok(CursorImage::Hidden),
-    };
-
-    Ok(Some(Capture {
-      pictures,
-      logical,
-      pixels,
-      cursor: pointer,
-    }))
+    }
   }
 }
 

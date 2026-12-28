@@ -45,7 +45,13 @@ pub fn escaped(path: &Path) -> Result<String, Never> {
   for byte in path.as_os_str().as_bytes() {
     let letter = char::from(*byte);
 
-    match PathByteEncoding::from(letter.is_ascii_alphanumeric() || PLAIN.contains(letter)) {
+    let is_ascii_alphanumeric_path_byte_encoding =
+      match PathByteEncoding::from(letter.is_ascii_alphanumeric()) {
+        PathByteEncoding::Verbatim => PathByteEncoding::Verbatim,
+        PathByteEncoding::PercentEscaped => PathByteEncoding::from(PLAIN.contains(letter)),
+      };
+
+    match is_ascii_alphanumeric_path_byte_encoding {
       PathByteEncoding::Verbatim => written.push(letter),
       PathByteEncoding::PercentEscaped => written.push_str(&format!("%{byte:02X}")),
     }

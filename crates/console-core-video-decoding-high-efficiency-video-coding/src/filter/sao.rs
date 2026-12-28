@@ -110,10 +110,7 @@ fn filter_component(picture: &PicState, plane: &Plane<'_>, row: u64) -> Result<V
       Some(slice_2) => slice_2,
       None => continue,
     };
-    let enabled = match plane.component {
-      Component::Luma => slice_3.sao_luma,
-      Component::Blue | Component::Red => slice_3.sao_chroma,
-    };
+    let Ok(enabled) = filter_component_for_column(plane, slice_3);
 
     match enabled {
       PictureTool::Enabled => {}
@@ -141,6 +138,16 @@ fn filter_component(picture: &PicState, plane: &Plane<'_>, row: u64) -> Result<V
   Ok(result)
 }
 
+fn filter_component_for_column(
+  plane: &Plane<'_>,
+  slice_3: &crate::slicedec::SliceInfo,
+) -> Result<PictureTool, Never> {
+  Ok(match plane.component {
+    Component::Luma => slice_3.sao_luma,
+    Component::Blue | Component::Red => slice_3.sao_chroma,
+  })
+}
+
 enum Operation {
   None,
   Band(Bands),
@@ -163,12 +170,7 @@ struct Neighbors {
 }
 
 fn operation(parameters: SaoParams, component: Component) -> Result<Operation, Never> {
-  let SaoParams([y, cb, cr]) = parameters;
-  let plane = match component {
-    Component::Luma => y,
-    Component::Blue => cb,
-    Component::Red => cr,
-  };
+  let Ok(plane) = operation_plane(parameters, component);
 
   Ok(match plane {
     SaoPlane::Off => Operation::None,
@@ -177,12 +179,7 @@ fn operation(parameters: SaoParams, component: Component) -> Result<Operation, N
       offsets,
     }),
     SaoPlane::Edge { class, offsets } => {
-      let p: Point<i64> = match class {
-        0 => Point { x: -1, y: 0 },
-        1 => Point { x: 0, y: -1 },
-        2 => Point { x: -1, y: -1 },
-        _ => Point { x: 1, y: -1 },
-      };
+      let Ok(p) = operation_for_edge(class);
       let q = Point {
         x: p.x.wrapping_neg(),
         y: p.y.wrapping_neg(),
@@ -193,6 +190,25 @@ fn operation(parameters: SaoParams, component: Component) -> Result<Operation, N
       })
     }
   })
+}
+
+fn operation_plane(parameters: SaoParams, component: Component) -> Result<SaoPlane, Never> {
+  let SaoParams([y, cb, cr]) = parameters;
+  Ok(match component {
+    Component::Luma => y,
+    Component::Blue => cb,
+    Component::Red => cr,
+  })
+}
+
+fn operation_for_edge(class: u8) -> Result<Point<i64>, Never> {
+  let p: Point<i64> = match class {
+    0 => Point { x: -1, y: 0 },
+    1 => Point { x: 0, y: -1 },
+    2 => Point { x: -1, y: -1 },
+    _ => Point { x: 1, y: -1 },
+  };
+  Ok(p)
 }
 
 fn filter_tile(
@@ -389,10 +405,15 @@ fn filter_edges(
   let y1 = tile.band.y.end;
 
   for y in y0..y1 {
-    let interior = tile.protection == Protection::FilterAll
-      && y >= y0.wrapping_add(my)
-      && y.wrapping_add(my) < y1
-      && x1.wrapping_sub(x0) > mx.wrapping_mul(2);
+    let interior = matches!(
+      (
+        tile.protection,
+        y >= y0.wrapping_add(my),
+        y.wrapping_add(my) < y1,
+        x1.wrapping_sub(x0) > mx.wrapping_mul(2)
+      ),
+      (Protection::FilterAll, true, true, true)
+    );
 
     match RowCoverage::from(interior) {
       RowCoverage::Interior => {
@@ -490,12 +511,32 @@ fn edge_neighbor(
   tile: &Tile<'_>,
   position: Point<u64>,
 ) -> Result<Access, Never> {
-  match Access::from(position.x < tile.plane.size.width && position.y < tile.plane.size.height) {
+  match Access::from(
+    [
+      (position.x, tile.plane.size.width),
+      (position.y, tile.plane.size.height),
+    ]
+    .into_iter()
+    .all(|(lower, upper)| lower < upper),
+  ) {
     Access::Allowed => {}
     Access::Unavailable => return Ok(Access::Unavailable),
   }
 
-  match Access::from(tile.band.x.contains(&position.x) && tile.band.y.contains(&position.y)) {
+  edge_neighbor_wrapping_sub(picture, tile, position)
+}
+
+fn edge_neighbor_wrapping_sub(
+  picture: &PicState,
+  tile: &Tile<'_>,
+  position: Point<u64>,
+) -> Result<Access, Never> {
+  let contains_access = match Access::from(tile.band.x.contains(&position.x)) {
+    Access::Allowed => Access::from(tile.band.y.contains(&position.y)),
+    Access::Unavailable => Access::Unavailable,
+  };
+
+  match contains_access {
     Access::Allowed => return Ok(Access::Allowed),
     Access::Unavailable => {}
   }
@@ -540,12 +581,15 @@ fn cross_edge(picture: &PicState, blocks: AdjacentCtbs) -> Result<Access, Never>
   let Ok(other_slice) = read(&picture.ctb_addr, other);
   let [from_later, into_later] = across;
 
-  let blocked_across_slices = current_slice != other_slice
-    && ((other_scan < current_scan && !from_later) || (current_scan < other_scan && !into_later));
-
-  match Access::from(!blocked_across_slices) {
-    Access::Unavailable => return Ok(Access::Unavailable),
-    Access::Allowed => {}
+  match (
+    current_slice == other_slice,
+    other_scan.cmp(&current_scan),
+    from_later,
+    into_later,
+  ) {
+    (false, core::cmp::Ordering::Less, false, _)
+    | (false, core::cmp::Ordering::Greater, _, false) => return Ok(Access::Unavailable),
+    _ => {}
   }
 
   match PictureTool::from(picture.pps.loop_filter_across_tiles) {

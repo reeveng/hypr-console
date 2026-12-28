@@ -195,38 +195,48 @@ mod tests {
 
   #[test]
   fn f26dot6_unops() -> Result<(), crate::TestFailure> {
-    use crate::test_support::Required;
-
     let mut mock = MockEngine::default();
     let Ok(mut engine) = mock.engine();
 
     for a in -10..=10 {
-      for b in -10..=10 {
-        let a_2 = i32::wrapping_add(i32::wrapping_mul(a, 64), b);
-        let input = &[a_2];
-        engine.test_exec(
-          input,
-          {
-            let Ok(math_result_7) = math::floor(a_2);
-            math_result_7
-          },
-          |engine_2| {
-            engine_2.op_floor().required()?;
-            Ok(())
-          },
-        )?;
-        engine.test_exec(
-          input,
-          {
-            let Ok(math_result_8) = math::ceil(a_2);
-            math_result_8
-          },
-          |engine_3| {
-            engine_3.op_ceiling().required()?;
-            Ok(())
-          },
-        )?;
-      }
+      f26dot6_unops_engine(&mut engine, a)?;
+    }
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn f26dot6_unops_engine(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+    a: i32,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
+    for b in -10..=10 {
+      let a_2 = i32::wrapping_add(i32::wrapping_mul(a, 64), b);
+      let input = &[a_2];
+      engine.test_exec(
+        input,
+        {
+          let Ok(math_result_7) = math::floor(a_2);
+          math_result_7
+        },
+        |engine_2| {
+          engine_2.op_floor().required()?;
+          Ok(())
+        },
+      )?;
+      engine.test_exec(
+        input,
+        {
+          let Ok(math_result_8) = math::ceil(a_2);
+          math_result_8
+        },
+        |engine_3| {
+          engine_3.op_ceiling().required()?;
+          Ok(())
+        },
+      )?;
     }
 
     Ok(())

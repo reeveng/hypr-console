@@ -266,12 +266,12 @@ impl<Source: AsRef<Path> + Clone> Transcode<Source> {
   ) -> impl crate::Effect<Vec<u8>, Error, Dependency> {
     const PIPELINE_STEPS: u32 = 3;
 
-    move |sources: &mut Dependency| {
-      match Self::program(self, None, PIPELINE_STEPS, Work::perform).run(sources) {
-        Ok(State::Finished(result)) => result,
-        Ok(State::Decoding { .. } | State::Transforming(_) | State::Encoding) | Err(_) => {
-          Err(Error::Incomplete)
-        }
+    move |sources: &mut Dependency| match Self::program(self, None, PIPELINE_STEPS, Work::perform)
+      .run(sources)
+    {
+      Ok(State::Finished(result)) => result,
+      Ok(State::Decoding { .. } | State::Transforming(_) | State::Encoding) | Err(_) => {
+        Err(Error::Incomplete)
       }
     }
   }
@@ -310,6 +310,26 @@ mod tests {
       height: 64,
     };
     let Ok(cores) = Cores::one();
+    let input = check_piped(source, within, cores)?;
+
+    let Ok(quality) = Quality::percent(85);
+    let jpeg = LocalPictureSources::run(
+      load(cores, source, within)
+        .pipe(grayscale)
+        .pipe(|photo| encode(photo, Encoding::Jpeg(quality))),
+    )?;
+    let jpeg_size = console_core_raster_image_decoding::measured(Format::Jpeg, &jpeg)?;
+    assert_eq!(jpeg_size, input.size);
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_piped(
+    source: &Path,
+    within: Size<u32>,
+    cores: Cores,
+  ) -> Result<console_core_pixel_buffers::PackedPixels, Box<dyn std::error::Error>> {
     let piped = LocalPictureSources::run(
       load(cores, source, within)
         .pipe(grayscale)
@@ -340,15 +360,6 @@ mod tests {
       assert_eq!(alpha, original_alpha);
     }
 
-    let Ok(quality) = Quality::percent(85);
-    let jpeg = LocalPictureSources::run(
-      load(cores, source, within)
-        .pipe(grayscale)
-        .pipe(|photo| encode(photo, Encoding::Jpeg(quality))),
-    )?;
-    let jpeg_size = console_core_raster_image_decoding::measured(Format::Jpeg, &jpeg)?;
-    assert_eq!(jpeg_size, input.size);
-
-    Ok(())
+    Ok(input)
   }
 }

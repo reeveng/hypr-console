@@ -86,6 +86,10 @@ fn spawn_other(runtime: &Path, how: How, name: &str) -> Result<BoundToParent, Fa
   let spoken = lines.next().transpose()?;
   let said = spoken.ok_or("the picker closed its voice")?;
 
+  spawn_other_with_child(child, &said)
+}
+
+fn spawn_other_with_child(child: BoundToParent, said: &str) -> Result<BoundToParent, Failure> {
   match said.trim() {
     "held" => Ok(child),
     other => Err(Failure::from(format!(

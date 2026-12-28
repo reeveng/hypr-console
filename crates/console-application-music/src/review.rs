@@ -1,8 +1,8 @@
 //! Local audio comparisons and review decisions. Findings refer to playable paths.
 //! The scanner compares decoded audio and titles without modifying the library.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -176,15 +176,7 @@ impl Capture {
   fn add(&mut self, block: decoding::Block) -> Result<(), Never> {
     let rate = block.format.rate.max(1);
     let Ok(channels) = index(block.format.channels);
-    let target = match rate.checked_div(4) {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 1,
-    }
-    .max(1);
-    let mut hash = match self.hash {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => FNV_START,
-    };
+    let Ok((target, mut hash)) = self.add_hash(rate);
 
     for frame in block.samples.chunks_exact(channels.max(1)) {
       let mut sum = 0.0;
@@ -204,25 +196,48 @@ impl Capture {
           self.previous = SampleAmplitude(mono);
           self.in_window = self.in_window.within_limits_add(1);
 
-          match self.in_window.cmp(&target) {
-            Ordering::Greater | Ordering::Equal => {
-              let count = f64::from(self.in_window);
-              self.windows.push(Window {
-                power: SignalPower(self.power.0 / count),
-                motion: RelativeMotion(self.motion.0 / self.power.0.max(1e-12)),
-              });
-              self.in_window = 0;
-              self.power = SquaredSampleSum::default();
-              self.motion = SquaredSampleSum::default();
-            }
-            Ordering::Less => {}
-          }
+          let Ok(()) = self.add_frame(target);
         }
         Ordering::Greater | Ordering::Equal => {}
       }
     }
 
     self.hash = Some(hash);
+    self.add_rate(&block, rate)
+  }
+
+  fn add_hash(&mut self, rate: u32) -> Result<(u32, u64), Never> {
+    let target = match rate.checked_div(4) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => 1,
+    }
+    .max(1);
+    let hash = match self.hash {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => FNV_START,
+    };
+    Ok((target, hash))
+  }
+
+  fn add_frame(&mut self, target: u32) -> Result<(), Never> {
+    match self.in_window.cmp(&target) {
+      Ordering::Greater | Ordering::Equal => {
+        let count = f64::from(self.in_window);
+        self.windows.push(Window {
+          power: SignalPower(self.power.0 / count),
+          motion: RelativeMotion(self.motion.0 / self.power.0.max(1e-12)),
+        });
+        self.in_window = 0;
+        self.power = SquaredSampleSum::default();
+        self.motion = SquaredSampleSum::default();
+      }
+      Ordering::Less => {}
+    }
+
+    Ok(())
+  }
+
+  fn add_rate(&mut self, block: &decoding::Block, rate: u32) -> Result<(), Never> {
     let Ok(samples) = console_core_number_conversion::fixed_index(block.samples.len());
     let frames = match samples.checked_div(u64::from(block.format.channels.max(1))) {
       ::core::option::Option::Some(present) => present,
@@ -282,6 +297,12 @@ fn measure(
     },
   );
 
+  measure_captured(captured)
+}
+
+fn measure_captured(
+  captured: core::result::Result<Option<Audio>, console_core_iteration::Endless>,
+) -> Result<Option<Audio>, decoding::Undecoded> {
   Ok(match captured {
     Ok(audio) => audio,
     Err(_exhausted) => None,
@@ -334,7 +355,7 @@ fn load_audio(
 
   let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
-  match stored.reject(|cached| cached.path != path || cached.revision != expected) {
+  match stored.reject(|cached| (&cached.path, &cached.revision) != (&path, &expected)) {
     Some(cached) => return Ok(cached.audio),
     None => {}
   }
@@ -389,7 +410,14 @@ fn parse_file<Value: serde::de::DeserializeOwned>(
     }
   };
 
-  match serde_json::from_slice(&bytes) {
+  parse_from_slice(path, &bytes)
+}
+
+fn parse_from_slice<Value: serde::de::DeserializeOwned>(
+  path: &Path,
+  bytes: &[u8],
+) -> Result<Option<Value>, Never> {
+  match serde_json::from_slice(bytes) {
     Ok(value) => Ok(Some(value)),
     Err(fault) => {
       console_core_logging::warn!("could not read {}: {fault}", path.display());
@@ -547,12 +575,20 @@ fn base_title(raw: &str) -> Result<String, Never> {
 }
 
 fn same_waveform(a: &Audio, b: &Audio) -> Result<Option<Evidence>, Never> {
-  match (a.hash == b.hash && a.millis.abs_diff(b.millis) <= 5).then_some(Evidence::IdenticalAudio)
+  match (matches!(
+    (a.hash == b.hash, a.millis.abs_diff(b.millis)),
+    (true, 0..=5)
+  ))
+  .then_some(Evidence::IdenticalAudio)
   {
     Some(evidence) => return Ok(Some(evidence)),
     None => {}
   }
 
+  same_waveform_abs_diff(a, b)
+}
+
+fn same_waveform_abs_diff(a: &Audio, b: &Audio) -> Result<Option<Evidence>, Never> {
   match a.millis.abs_diff(b.millis) {
     0..=1_500 => {}
     1_501.. => return Ok(None),
@@ -586,7 +622,11 @@ fn resembles<'a>(
   let mut variation = 0.0;
   let mut level_sum = 0.0;
 
-  for (a, b) in windows.reject(|(left, right)| !(left.power.0 > 1e-8) || !(right.power.0 > 1e-8)) {
+  for (a, b) in windows.reject(|(left, right)| {
+    ![left.power.0, right.power.0]
+      .into_iter()
+      .all(|power| power > 1e-8)
+  }) {
     let level = a.power.0.log10();
     let difference = level - b.power.0.log10();
     used = used.within_limits_add(1);
@@ -599,10 +639,16 @@ fn resembles<'a>(
 
   let n = f64::from(used.max(1));
 
-  let matched = used >= 32
-    && (variation / n - (level_sum / n).powi(2)) >= 0.025
-    && (squares / n - (total / n).powi(2)) < 0.012
-    && shape / n < 0.065;
+  let matched = match used {
+    0..32 => false,
+    _ => {
+      let variance = variation / n - (level_sum / n).powi(2);
+      let error_variance = squares / n - (total / n).powi(2);
+      [variance >= 0.025, error_variance < 0.012, shape / n < 0.065]
+        .into_iter()
+        .all(core::convert::identity)
+    }
+  };
 
   Ok(Resemblance::from(matched))
 }
@@ -632,11 +678,9 @@ pub fn compare(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Finding>, 
 
     match audio.get(at).and_then(Option::as_ref) {
       Some(captured) => {
-        let second = match captured.millis.checked_div(1_000) {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0,
-        };
-        let nearby = lengths.range(second.within_limits_subtract(2)..=second.within_limits_add(2));
+        let Ok(second) = compare_for_captured(captured);
+        let nearby =
+          lengths.range(second.within_limits_subtract(2)..=second.within_limits_add(2));
         let Ok(()) = link_waveforms(
           &mut similar,
           audio,
@@ -664,6 +708,13 @@ pub fn compare(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Finding>, 
   }
 
   groups(songs, &edges)
+}
+
+fn compare_for_captured(captured: &Audio) -> Result<u64, Never> {
+  Ok(match captured.millis.checked_div(1_000) {
+    ::core::option::Option::Some(present) => present,
+    ::core::option::Option::None => 0,
+  })
 }
 
 fn link_waveforms<'a>(
@@ -698,7 +749,12 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
   for (at, links) in edges.iter().enumerate() {
     let Ok(track) = fixed_index(at);
 
-    let first = match (!links.is_empty() && seen.insert(track)).then_some(track) {
+    match links.as_slice() {
+      [] => continue,
+      [_, ..] => {}
+    }
+
+    let first = match seen.insert(track).then_some(track) {
       Some(first) => first,
       None => continue,
     };

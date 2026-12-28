@@ -51,12 +51,12 @@
 //! points it somewhere else; the device is never told, and the default is the
 //! one place the panel and the bell look.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use console_bus::connection::{BUS, BUS_PATH};
 use console_bus::messages::{Kind, Message, Signal, Truth, ValidationError, Value};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::{FileSystem, create_folders};
 use console_core_atomic_writes::{Unwritten, Writer, whole};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_places::Locations;
 use console_operating_system::notification::History;
@@ -69,8 +69,8 @@ use console_notifications_client::saying::{Effect, Expiry};
 
 pub use console_notifications_client::requests::NOTIFICATIONS;
 use console_notifications_client::requests::{
-  APPLICATION, AT, CLEAR_ALL, CLOSE_NOTIFICATION, HOLD_QUIET, OPEN_NOTIFICATION, QUIETEN,
-  QUIET_OFF, QUIET_ON, inbox_path,
+  APPLICATION, AT, CLEAR_ALL, CLOSE_NOTIFICATION, HOLD_QUIET, OPEN_NOTIFICATION, QUIET_OFF,
+  QUIET_ON, QUIETEN, inbox_path,
 };
 
 const PEER: &str = "org.freedesktop.DBus.Peer";
@@ -196,7 +196,8 @@ pub struct Armed {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Holding {
-  pub waiting: Vec<ActiveNotification>,
+  #[doc = "IDs increase on append. Replacements never move a notice."]
+  waiting: Vec<ActiveNotification>,
   earlier: Vec<ArchivedNotification>,
   pub do_not_disturb: DoNotDisturb,
   quiet_holders: BTreeSet<String>,
@@ -211,11 +212,26 @@ struct ArchivedNotification {
 }
 
 impl Holding {
+  pub fn waiting(&self) -> Result<&[ActiveNotification], Never> {
+    Ok(&self.waiting)
+  }
+
+  fn replacement(
+    waiting: &mut [ActiveNotification],
+    id: u32,
+  ) -> Result<Option<&mut ActiveNotification>, Never> {
+    match id {
+      0 => Ok(None),
+      _ => Ok(
+        waiting
+          .get_mut(waiting.partition_point(|held| held.notification.id < id))
+          .reject(|held| held.notification.id != id),
+      ),
+    }
+  }
+
   pub fn raised(&mut self, asked: &Request) -> Result<Armed, Never> {
-    let replaced = self
-      .waiting
-      .iter_mut()
-      .find(|held| held.notification.id == asked.replacing);
+    let Ok(replaced) = Self::replacement(&mut self.waiting, asked.replacing);
     let id = match replaced.as_deref() {
       Some(held) => held.notification.id,
       None => {
@@ -261,15 +277,28 @@ impl Holding {
   }
 
   pub fn ran_out(&mut self, armed: &Armed) -> Result<Closed, Never> {
-    let standing = self
-      .waiting
-      .iter()
-      .find(|held| held.notification.id == armed.id && held.raised == armed.raised);
+    let Ok(standing) = self.current(armed.id, armed.raised);
 
     match standing {
       Some(held) => self.closed(held.notification.id),
       None => Ok(Closed::No),
     }
+  }
+
+  pub fn current(&self, id: u32, raised: u64) -> Result<Option<&ActiveNotification>, Never> {
+    Ok(
+      self
+        .waiting
+        .get(
+          self
+            .waiting
+            .partition_point(|held| held.notification.id < id)..,
+        )
+        .into_iter()
+        .flatten()
+        .take_while(|held| held.notification.id == id)
+        .find(|held| held.raised == raised),
+    )
   }
 
   pub fn activated(&mut self, target: Target) -> Result<Turn, Never> {
@@ -282,7 +311,7 @@ impl Holding {
   }
 
   fn prepare_activation(&self, target: &Target) -> Result<Option<PreparedActivation>, Never> {
-    let Ok(held) = standing_notice(&self.waiting, target);
+    let Ok(held) = self.current(target.id, target.raised);
 
     let notice = match held {
       Some(held_2) => held_2,
@@ -305,7 +334,11 @@ impl Holding {
           (DEFAULT_ACTION, crate::activation::Reveal::OnDefaultAction) => {
             Some(notice.origin.clone())
           }
-          (_, crate::activation::Reveal::HandledByApplication | crate::activation::Reveal::OnDefaultAction) => None,
+          (
+            _,
+            crate::activation::Reveal::HandledByApplication
+            | crate::activation::Reveal::OnDefaultAction,
+          ) => None,
         };
 
         Ok(Some(PreparedActivation {
@@ -347,7 +380,8 @@ impl Holding {
           .earlier
           .iter()
           .find(|held| {
-            held.notification.id == target.id && held.notification.raised == Some(target.raised)
+            (&held.notification.id, &held.notification.raised)
+              == (&target.id, &Some(target.raised))
           })
           .map(|held| held.origin.clone());
       }
@@ -359,7 +393,15 @@ impl Holding {
   pub fn closed(&mut self, id: u32) -> Result<Closed, Never> {
     let held = match self
       .waiting
-      .extract_if(.., |held| held.notification.id == id)
+      .extract_if(
+        self
+          .waiting
+          .partition_point(|held| held.notification.id < id)
+          ..self
+            .waiting
+            .partition_point(|held| held.notification.id <= id),
+        |_| true,
+      )
       .next()
     {
       Some(held) => held,
@@ -386,16 +428,27 @@ impl Holding {
     Ok(Closed::Yes)
   }
 
+  #[doc = "Send close signals oldest first and list history newest first."]
   pub fn cleared(&mut self) -> Result<Vec<u32>, Never> {
-    let every: Vec<u32> = self
-      .waiting
-      .iter()
-      .map(|held| held.notification.id)
-      .collect();
+    let waiting = std::mem::take(&mut self.waiting);
+    let every = waiting.iter().map(|held| held.notification.id).collect();
+    let Ok(limit) = console_core_number_conversion::index(EARLIER);
 
-    for id in &every {
-      let Ok(_gone) = self.closed(*id);
-    }
+    self.earlier = waiting
+      .into_iter()
+      .rev()
+      .reject(|held| held.history != History::Retain)
+      .map(|held| {
+        let mut notification = held.notification;
+        notification.raised = Some(held.raised);
+        ArchivedNotification {
+          notification,
+          origin: held.origin,
+        }
+      })
+      .chain(std::mem::take(&mut self.earlier))
+      .take(limit)
+      .collect();
 
     Ok(every)
   }
@@ -416,13 +469,20 @@ impl Holding {
   }
 
   pub fn visible(&self) -> Result<Vec<&ActiveNotification>, Never> {
+    let Ok(notices) = self.newest_first();
+    Ok(notices.collect())
+  }
+
+  pub fn newest_first(&self) -> Result<impl Iterator<Item = &ActiveNotification>, Never> {
     let Ok(held) = self.held_quiet();
     let Ok(quiet) = self.do_not_disturb.with_hold(held);
 
-    Ok(match quiet {
-      DoNotDisturb::On => Vec::new(),
-      DoNotDisturb::Off => self.waiting.iter().rev().collect(),
-    })
+    let shown: &[ActiveNotification] = match quiet {
+      DoNotDisturb::On => &[],
+      DoNotDisturb::Off => self.waiting.as_slice(),
+    };
+
+    Ok(shown.iter().rev())
   }
 
   fn held_quiet(&self) -> Result<DoNotDisturb, Never> {
@@ -448,40 +508,6 @@ enum Selected<'a> {
   Action(&'a Action),
   OpenOrigin,
   Missing,
-}
-
-enum Same {
-  Yes,
-  No,
-}
-
-impl From<bool> for Same {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
-}
-
-fn standing_notice<'a>(
-  waiting: &'a [ActiveNotification],
-  target: &Target,
-) -> Result<Option<&'a ActiveNotification>, Never> {
-  Ok(waiting.iter().find(|held| {
-    let Ok(same) = same_notice(held, target);
-
-    match same {
-      Same::Yes => true,
-      Same::No => false,
-    }
-  }))
-}
-
-fn same_notice(held: &ActiveNotification, target: &Target) -> Result<Same, Never> {
-  Ok(Same::from(
-    held.notification.id == target.id && held.raised == target.raised,
-  ))
 }
 
 fn chosen_action(held: &ActiveNotification, choice: Choice) -> Result<Selected<'_>, Never> {
@@ -523,9 +549,7 @@ fn call_message(holding: &mut Holding, message: &Message) -> Result<Turn, Never>
     (Some(APPLICATION), Some(member)) => application_method(holding, message, member),
     (Some(PEER), Some("Ping")) => answered(message),
     (Some(LOOKING), Some("Introspect")) | (None, Some("Introspect")) => introspected(message),
-    (Some(_), _) | (None, _) => {
-      refused(message, "this desktop answers notifications only")
-    }
+    (Some(_), _) | (None, _) => refused(message, "this desktop answers notifications only"),
   }
 }
 
@@ -1146,11 +1170,11 @@ pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
-  use console_notifications_client::requests::{KEPT, WHERE, hold_quiet};
   use console_bus::messages::{Kind, Whom};
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_core_atomic_writes::{LocalFiles, Stored};
+  use console_notifications_client::requests::{KEPT, WHERE, hold_quiet};
   use std::ffi::OsString;
   use std::path::Path;
 
@@ -1408,12 +1432,7 @@ mod tests {
   }
 
   fn raised_inbox() -> Result<
-    (
-      std::path::PathBuf,
-      (InboxPath, LocalFiles),
-      Holding,
-      u32,
-    ),
+    (std::path::PathBuf, (InboxPath, LocalFiles), Holding, u32),
     Box<dyn std::error::Error>,
   > {
     use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
@@ -1494,6 +1513,75 @@ mod tests {
 
   fn first(holding: &Holding) -> Result<&ActiveNotification, NotFound> {
     holding.waiting.first().ok_or(NotFound::Waiting)
+  }
+
+  #[test]
+  fn clearing_mixed_history_matches_closing_each_notice() -> Result<(), NotFound> {
+    let mut holding = Holding::default();
+    let first = raising(&mut holding, "Archived")?;
+    let Ok(_closed) = holding.closed(first);
+    let Ok(message) = notify("Current", 0, Vec::new(), -1);
+    let Ok(parsed) = parse_request(&message.values);
+    let mut asked = parsed.ok_or(NotFound::Waiting)?;
+
+    for history in [History::Retain, History::Transient, History::Retain] {
+      asked.history = history;
+      let Ok(_armed) = holding.raised(&asked);
+    }
+
+    let mut individual = holding.clone();
+    let Ok(ids) = holding.cleared();
+    assert_eq!(ids, [2, 3, 4]);
+
+    for id in ids {
+      assert_eq!(individual.closed(id), Ok(Closed::Yes));
+    }
+
+    assert_eq!(holding, individual);
+    Ok(())
+  }
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_notifications() -> Result<(), NotFound> {
+    let mut holding = Holding::default();
+    let Ok(message) = notify("Queued", 0, Vec::new(), -1);
+    let Ok(parsed) = parse_request(&message.values);
+    let mut asked = parsed.ok_or(NotFound::Waiting)?;
+
+    for id in 1_u32..=1_000_000 {
+      asked.application = match id.wrapping_rem(2) {
+        0 => "Player".to_owned(),
+        _ => format!("App {id}"),
+      };
+      let Ok(armed) = holding.raised(&asked);
+      assert_eq!(armed.id, id);
+    }
+
+    asked.replacing = 1_000_000;
+    let Ok(updated) = holding.raised(&asked);
+    assert_eq!(updated.id, asked.replacing);
+    assert_eq!(holding.current(updated.id, 1_000_000), Ok(None));
+    let Ok(active) = holding.newest_first();
+    let Ok(banners) = crate::showing::banners_from(active, None, 0);
+    assert_eq!(banners.len(), 3);
+    assert_eq!(banners.first().map(|one| one.behind), Some(499_999));
+    let Ok(expanded) = holding.newest_first();
+    let Ok(last) = crate::showing::banners_from(expanded, Some("Player"), u32::MAX);
+    let ids: Vec<_> = last.iter().map(|one| one.active.notification.id).collect();
+    assert_eq!(ids, [6, 4, 2]);
+    let Ok(closed) = holding.cleared();
+    assert!(closed.into_iter().eq(1..=1_000_000));
+    assert!(holding.waiting.is_empty());
+    assert!(
+      holding
+        .earlier
+        .iter()
+        .map(|one| one.notification.id)
+        .eq((999_981..=1_000_000).rev())
+    );
+
+    Ok(())
   }
 
   #[test]

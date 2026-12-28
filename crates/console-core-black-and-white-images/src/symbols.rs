@@ -1,10 +1,10 @@
 //! Symbol dictionaries: the bitmaps text regions are made of, decoded a height class at a time.
 
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use alloc::boxed::Box;
-use alloc::vec::Vec;
 
 use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
@@ -94,42 +94,11 @@ pub(crate) struct SymbolDictionary {
 }
 
 fn parse_flags(word: u16) -> Result<Flags, DecodeError> {
-  let entropy = match word & 0x0001 {
-    0 => Entropy::Decoder,
-    _ => Entropy::Huffman,
-  };
-  let aggregation = match word & 0x0002 {
-    0 => Aggregation::Plain,
-    _ => Aggregation::Refined,
-  };
-  let delta_height = match word.wrapping_shr(2) & 0x03 {
-    0 => Selection::Standard(Standard::B4),
-    1 => Selection::Standard(Standard::B5),
-    3 => Selection::Custom,
-    _ => return Err(DecodeError::InvalidTableSelection),
-  };
-  let delta_width = match word.wrapping_shr(4) & 0x03 {
-    0 => Selection::Standard(Standard::B2),
-    1 => Selection::Standard(Standard::B3),
-    3 => Selection::Custom,
-    _ => return Err(DecodeError::InvalidTableSelection),
-  };
-  let collective_size = match word & 0x0040 {
-    0 => Selection::Standard(Standard::B1),
-    _ => Selection::Custom,
-  };
-  let aggregate_count = match word & 0x0080 {
-    0 => Selection::Standard(Standard::B1),
-    _ => Selection::Custom,
-  };
-  let contexts = match word & 0x0100 {
-    0 => Contexts::Fresh,
-    _ => Contexts::Reused,
-  };
-  let retention = match word & 0x0200 {
-    0 => Retention::Dropped,
-    _ => Retention::Preserve,
-  };
+  let Ok((entropy, aggregation)) = parse_entropy(word);
+  let delta_height = parse_delta_height(word)?;
+  let delta_width = parse_delta_width(word)?;
+  let Ok((collective_size, aggregate_count)) = parse_collective_size(word);
+  let Ok((contexts, retention)) = parse_contexts(word);
   let template = u8::try_from(word.wrapping_shr(10) & 0x03).map_err(|_| DecodeError::Overflow)?;
   let refinement_template =
     u8::try_from(word.wrapping_shr(12) & 0x01).map_err(|_| DecodeError::Overflow)?;
@@ -150,7 +119,72 @@ fn parse_flags(word: u16) -> Result<Flags, DecodeError> {
   })
 }
 
+fn parse_entropy(word: u16) -> Result<(Entropy, Aggregation), Never> {
+  let entropy = match word & 0x0001 {
+    0 => Entropy::Decoder,
+    _ => Entropy::Huffman,
+  };
+  let aggregation = match word & 0x0002 {
+    0 => Aggregation::Plain,
+    _ => Aggregation::Refined,
+  };
+  Ok((entropy, aggregation))
+}
+
+fn parse_delta_height(word: u16) -> Result<Selection, DecodeError> {
+  Ok(match word.wrapping_shr(2) & 0x03 {
+    0 => Selection::Standard(Standard::B4),
+    1 => Selection::Standard(Standard::B5),
+    3 => Selection::Custom,
+    _ => return Err(DecodeError::InvalidTableSelection),
+  })
+}
+
+fn parse_delta_width(word: u16) -> Result<Selection, DecodeError> {
+  Ok(match word.wrapping_shr(4) & 0x03 {
+    0 => Selection::Standard(Standard::B2),
+    1 => Selection::Standard(Standard::B3),
+    3 => Selection::Custom,
+    _ => return Err(DecodeError::InvalidTableSelection),
+  })
+}
+
+fn parse_collective_size(word: u16) -> Result<(Selection, Selection), Never> {
+  let collective_size = match word & 0x0040 {
+    0 => Selection::Standard(Standard::B1),
+    _ => Selection::Custom,
+  };
+  let aggregate_count = match word & 0x0080 {
+    0 => Selection::Standard(Standard::B1),
+    _ => Selection::Custom,
+  };
+  Ok((collective_size, aggregate_count))
+}
+
+fn parse_contexts(word: u16) -> Result<(Contexts, Retention), Never> {
+  let contexts = match word & 0x0100 {
+    0 => Contexts::Fresh,
+    _ => Contexts::Reused,
+  };
+  let retention = match word & 0x0200 {
+    0 => Retention::Dropped,
+    _ => Retention::Preserve,
+  };
+  Ok((contexts, retention))
+}
+
 pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeError> {
+  let (flags, adaptive) = parse_for_flags(reader)?;
+  let refinement_adaptive = match (flags.aggregation, flags.refinement_template) {
+    (Aggregation::Refined, refinement::Template::Zero) => refinement::parse_adaptive(reader)?,
+    (Aggregation::Refined, refinement::Template::One) | (Aggregation::Plain, _) => {
+      [Point { x: 0, y: 0 }; 2]
+    }
+  };
+  parse_refinement_adaptive(reader, flags, adaptive, refinement_adaptive)
+}
+
+fn parse_for_flags<'a>(reader: &mut Reader<'a>) -> Result<(Flags, [Point<i8>; 4]), DecodeError> {
   let word = reader.u16()?;
   let flags = parse_flags(word)?;
   let adaptive = match flags.entropy {
@@ -161,12 +195,15 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
     }
     Entropy::Huffman => [Point { x: 0, y: 0 }; 4],
   };
-  let refinement_adaptive = match (flags.aggregation, flags.refinement_template) {
-    (Aggregation::Refined, refinement::Template::Zero) => refinement::parse_adaptive(reader)?,
-    (Aggregation::Refined, refinement::Template::One) | (Aggregation::Plain, _) => {
-      [Point { x: 0, y: 0 }; 2]
-    }
-  };
+  Ok((flags, adaptive))
+}
+
+fn parse_refinement_adaptive<'a>(
+  reader: &mut Reader<'a>,
+  flags: Flags,
+  adaptive: [Point<i8>; 4],
+  refinement_adaptive: [Point<i8>; 2],
+) -> Result<Header<'a>, DecodeError> {
   let exported = reader.u32()?;
   let new = reader.u32()?;
 
@@ -241,41 +278,52 @@ fn coder<'a>(header: &Header<'a>, custom: &[&HuffmanTable]) -> Result<Coder<'a>,
       let mut next = custom.iter();
       let height = text::pick(header.flags.delta_height, &mut next)?;
       let width = text::pick(header.flags.delta_width, &mut next)?;
-      let collective = text::pick(header.flags.collective_size, &mut next)?;
-      let aggregate = text::pick(header.flags.aggregate_count, &mut next)?;
-      let export = HuffmanTable::standard(Standard::B1)?;
-      let offset = HuffmanTable::standard(Standard::B15)?;
-      let size = HuffmanTable::standard(Standard::B1)?;
-      let Ok(reader) = Reader::new(header.data);
-
-      Ok(Coder::Huffman(Box::new(Huffman {
-        height,
-        width,
-        collective,
-        aggregate,
-        export,
-        offset,
-        size,
-        reader,
-      })))
+      coder_for_huffman(header, &mut next, height, width)
     }
-    Entropy::Decoder => {
-      let Ok(decoder) = Decoder::new(header.data);
-      let height = Integer::new()?;
-      let width = Integer::new()?;
-      let export = Integer::new()?;
-      let aggregate = Integer::new()?;
-
-      Ok(Coder::Decoder(Box::new(Arithmetical {
-        decoder,
-        height,
-        width,
-        export,
-        aggregate,
-        text: TextContexts::Uninitialized,
-      })))
-    }
+    Entropy::Decoder => coder_for_decoder(header),
   }
+}
+
+fn coder_for_huffman<'a>(
+  header: &Header<'a>,
+  next: &mut core::slice::Iter<'_, &HuffmanTable>,
+  height: HuffmanTable,
+  width: HuffmanTable,
+) -> Result<Coder<'a>, DecodeError> {
+  let collective = text::pick(header.flags.collective_size, next)?;
+  let aggregate = text::pick(header.flags.aggregate_count, next)?;
+  let export = HuffmanTable::standard(Standard::B1)?;
+  let offset = HuffmanTable::standard(Standard::B15)?;
+  let size = HuffmanTable::standard(Standard::B1)?;
+  let Ok(reader) = Reader::new(header.data);
+
+  Ok(Coder::Huffman(Box::new(Huffman {
+    height,
+    width,
+    collective,
+    aggregate,
+    export,
+    offset,
+    size,
+    reader,
+  })))
+}
+
+fn coder_for_decoder<'a>(header: &Header<'a>) -> Result<Coder<'a>, DecodeError> {
+  let Ok(decoder) = Decoder::new(header.data);
+  let height = Integer::new()?;
+  let width = Integer::new()?;
+  let export = Integer::new()?;
+  let aggregate = Integer::new()?;
+
+  Ok(Coder::Decoder(Box::new(Arithmetical {
+    decoder,
+    height,
+    width,
+    export,
+    aggregate,
+    text: TextContexts::Uninitialized,
+  })))
 }
 
 struct Dictionary<'a, 'h> {
@@ -320,6 +368,16 @@ pub(crate) fn decode(
       (generic, refinement)
     }
   };
+  decode_refinement(header, input, custom, generic, refinement)
+}
+
+fn decode_refinement(
+  header: &Header<'_>,
+  input: &[&Bitmap],
+  custom: &[&HuffmanTable],
+  generic: Vec<Context>,
+  refinement: Vec<Context>,
+) -> Result<SymbolDictionary, DecodeError> {
   let coder = coder(header, custom)?;
   let mut dictionary = Dictionary {
     header,
@@ -387,22 +445,32 @@ impl Dictionary<'_, '_> {
 
       let delta = self.height_delta()?;
 
-      let height = self
-        .height
-        .checked_add_signed(delta)
-        .ok_or(DecodeError::Overflow)?;
-
-      self.height = height;
-      self.total_width = 0;
-      self.class_start = self.decoded;
-      self.widths_of_class()?;
-
-      match (self.header.flags.entropy, self.header.flags.aggregation) {
-        (Entropy::Huffman, Aggregation::Plain) => self.collective()?,
-        (Entropy::Huffman, Aggregation::Refined) | (Entropy::Decoder, _) => {}
-      }
+      self.classes_for_class(delta)?;
     }
 
+    self.classes_partial_cmp()
+  }
+
+  fn classes_for_class(&mut self, delta: i32) -> Result<(), DecodeError> {
+    let height = self
+      .height
+      .checked_add_signed(delta)
+      .ok_or(DecodeError::Overflow)?;
+
+    self.height = height;
+    self.total_width = 0;
+    self.class_start = self.decoded;
+    self.widths_of_class()?;
+
+    match (self.header.flags.entropy, self.header.flags.aggregation) {
+      (Entropy::Huffman, Aggregation::Plain) => self.collective()?,
+      (Entropy::Huffman, Aggregation::Refined) | (Entropy::Decoder, _) => {}
+    }
+
+    Ok(())
+  }
+
+  fn classes_partial_cmp(&mut self) -> Result<(), DecodeError> {
     match ::core::cmp::PartialOrd::partial_cmp(&(self.decoded), &(self.header.new)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => Ok(()),
       Some(::core::cmp::Ordering::Less) | None => Err(DecodeError::NoSymbols),
@@ -419,36 +487,54 @@ impl Dictionary<'_, '_> {
         None => return Ok(()),
       };
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(self.decoded), &(self.header.new)) {
-        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-          return Err(DecodeError::TooManySymbols);
-        }
-        Some(::core::cmp::Ordering::Less) | None => {}
-      }
-
-      let widened = width
-        .checked_add_signed(delta_3)
-        .ok_or(DecodeError::Overflow)?;
-      let total_width = self
-        .total_width
-        .checked_add(widened)
-        .ok_or(DecodeError::Overflow)?;
-
-      width = widened;
-      self.total_width = total_width;
-      self.pixels = self
-        .pixels
-        .within_limits_add(u64::from(width).within_limits_multiply(u64::from(self.height)));
-
-      match ::core::cmp::PartialOrd::partial_cmp(&(self.pixels), &(MAX_DICTIONARY_PIXELS)) {
-        Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::Overflow),
-        Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-      }
-
-      self.symbol(width)?;
+      self.widths_of_class_on_symbol(&mut width, delta_3)?;
       self.decoded = self.decoded.within_limits_add(1);
     }
 
+    Ok(())
+  }
+
+  fn widths_of_class_on_symbol(
+    &mut self,
+    width: &mut u32,
+    delta_3: i32,
+  ) -> Result<(), DecodeError> {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.decoded), &(self.header.new)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        return Err(DecodeError::TooManySymbols);
+      }
+      Some(::core::cmp::Ordering::Less) | None => {}
+    }
+
+    self.widths_of_class_for_symbol(width, delta_3)?;
+    Ok(())
+  }
+
+  fn widths_of_class_for_symbol(
+    &mut self,
+    width: &mut u32,
+    delta_3: i32,
+  ) -> Result<(), DecodeError> {
+    let widened = width
+      .checked_add_signed(delta_3)
+      .ok_or(DecodeError::Overflow)?;
+    let total_width = self
+      .total_width
+      .checked_add(widened)
+      .ok_or(DecodeError::Overflow)?;
+
+    *width = widened;
+    self.total_width = total_width;
+    self.pixels = self
+      .pixels
+      .within_limits_add(u64::from(*width).within_limits_multiply(u64::from(self.height)));
+
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.pixels), &(MAX_DICTIONARY_PIXELS)) {
+      Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::Overflow),
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+    }
+
+    self.symbol(*width)?;
     Ok(())
   }
 
@@ -460,25 +546,7 @@ impl Dictionary<'_, '_> {
 
     match (self.header.flags.entropy, self.header.flags.aggregation) {
       (Entropy::Decoder, Aggregation::Plain) => {
-        let mut region = Bitmap::white(size)?;
-        let settings = Settings {
-          template: self.header.flags.template,
-          adaptive: self.header.adaptive,
-          prediction: Prediction::Plain,
-          skip: None,
-        };
-
-        match &mut self.coder {
-          Coder::Decoder(arithmetical) => generic::decode(
-            &mut region,
-            &mut arithmetical.decoder,
-            &mut self.generic,
-            &settings,
-          )?,
-          Coder::Huffman(_) => return Err(DecodeError::InvalidSymbol),
-        }
-
-        self.new.push(region);
+        self.symbol_for_plain(size)?;
       }
       (Entropy::Huffman, Aggregation::Plain) => self.widths.push(width),
       (_, Aggregation::Refined) => {
@@ -488,6 +556,29 @@ impl Dictionary<'_, '_> {
       }
     }
 
+    Ok(())
+  }
+
+  fn symbol_for_plain(&mut self, size: Size<u32>) -> Result<(), DecodeError> {
+    let mut region = Bitmap::white(size)?;
+    let settings = Settings {
+      template: self.header.flags.template,
+      adaptive: self.header.adaptive,
+      prediction: Prediction::Plain,
+      skip: None,
+    };
+
+    match &mut self.coder {
+      Coder::Decoder(arithmetical) => generic::decode(
+        &mut region,
+        &mut arithmetical.decoder,
+        &mut self.generic,
+        &settings,
+      )?,
+      Coder::Huffman(_) => return Err(DecodeError::InvalidSymbol),
+    }
+
+    self.new.push(region);
     Ok(())
   }
 
@@ -684,21 +775,39 @@ impl Dictionary<'_, '_> {
 
     match &mut self.coder {
       Coder::Huffman(huffman) => {
-        let bytes = huffman.collective.decode_in_band(&mut huffman.reader)?;
-        let bytes_2 = u32::try_from(bytes).map_err(|_| DecodeError::Overflow)?;
+        let bytes_2 = Self::collective_on_huffman(huffman)?;
         let Ok(()) = huffman.reader.align();
 
-        match bytes_2 {
-          0 => raw(&mut collective, &mut huffman.reader)?,
-          _ => {
-            let data = huffman.reader.bytes(bytes_2)?;
-            let _read = mmr::decode(&mut collective, data)?;
-          }
-        }
+        Self::collective_for_huffman(&mut collective, huffman, bytes_2)?;
       }
       Coder::Decoder(_) => return Err(DecodeError::InvalidSymbol),
     }
 
+    self.collective_offset(&collective)
+  }
+
+  fn collective_on_huffman(huffman: &mut Box<Huffman<'_>>) -> Result<u32, DecodeError> {
+    let bytes = huffman.collective.decode_in_band(&mut huffman.reader)?;
+    u32::try_from(bytes).map_err(|_| DecodeError::Overflow)
+  }
+
+  fn collective_for_huffman(
+    collective: &mut Bitmap,
+    huffman: &mut Box<Huffman<'_>>,
+    bytes_2: u32,
+  ) -> Result<(), DecodeError> {
+    match bytes_2 {
+      0 => raw(collective, &mut huffman.reader)?,
+      _ => {
+        let data = huffman.reader.bytes(bytes_2)?;
+        let _read = mmr::decode(collective, data)?;
+      }
+    }
+
+    Ok(())
+  }
+
+  fn collective_offset(&mut self, collective: &Bitmap) -> Result<(), DecodeError> {
     let mut offset = 0u32;
 
     for at in self.class_start..self.decoded {
@@ -711,7 +820,7 @@ impl Dictionary<'_, '_> {
       })?;
       let start = i32::try_from(offset).map_err(|_| DecodeError::Overflow)?;
       let Ok(()) = symbol.combine(
-        &collective,
+        collective,
         Point {
           x: start.within_limits_reverse_sign(),
           y: 0,

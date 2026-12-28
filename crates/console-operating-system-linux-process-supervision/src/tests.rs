@@ -24,14 +24,10 @@ struct FixtureOutput {
 }
 
 impl Read for FixtureOutput {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "std::io::Read requires a native byte count; the pipe service measures u32 bytes"
-    )
-  )]
-  fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+  fn read(
+    &mut self,
+    buffer: &mut [u8],
+  ) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize> {
     let Ok(elapsed) = self.clock.elapsed();
     let remaining = FIXTURE_OUTPUT_TIMEOUT.within_limits_subtract(elapsed);
 
@@ -302,20 +298,7 @@ fn a_child_let_go_that_ended_is_reaped_and_one_still_going_is_kept() -> Result<(
   let Ok(held) = going.id();
 
   let mut started = vec![done, going];
-  let Ok(patience) = Schedule::of(Duration::from_secs(2));
-  let Ok(_over) =
-    console_waiting::clock::LiveClock::run(until_handed(patience, &mut started, |started_2| {
-      let Ok(still) =
-        console_program_lifetime::LocalChildren::run(reap(std::mem::take(started_2)));
-
-      *started_2 = still;
-
-      Ok(match started_2.len() {
-        1 => Ready::Yes,
-        _more => Ready::NotYet,
-      })
-    }));
-
+  let Ok(()) = wait_for_one_child(&mut started);
   let kept: Vec<u32> = started
     .iter()
     .map(|one| {
@@ -333,6 +316,32 @@ fn a_child_let_go_that_ended_is_reaped_and_one_still_going_is_kept() -> Result<(
     "{ended} is still in the process table"
   );
 
+  finish_children(started)
+}
+
+fn wait_for_one_child(
+  started: &mut Vec<console_program_lifetime::Detached>,
+) -> Result<(), Never> {
+  let Ok(patience) = Schedule::of(Duration::from_secs(2));
+  let Ok(_over) =
+    console_waiting::clock::LiveClock::run(until_handed(patience, started, |started_2| {
+      let Ok(still) =
+        console_program_lifetime::LocalChildren::run(reap(std::mem::take(started_2)));
+
+      *started_2 = still;
+
+      Ok(match started_2.len() {
+        1 => Ready::Yes,
+        _more => Ready::NotYet,
+      })
+    }));
+
+  Ok(())
+}
+
+fn finish_children(
+  started: Vec<console_program_lifetime::Detached>,
+) -> Result<(), Box<dyn Error>> {
   for mut one in started {
     let Ok(id) = one.id();
     killed(id)?;
@@ -344,6 +353,16 @@ fn a_child_let_go_that_ended_is_reaped_and_one_still_going_is_kept() -> Result<(
 
 #[test]
 fn a_parent_killed_outright_takes_the_child_with_it() -> Result<(), Box<dyn Error>> {
+  let mut parent = start_fixture_parent()?;
+  let Ok(stdout) = parent.take_stdout();
+  let out = stdout.ok_or("no pipe from the parent")?;
+  let mut input = fixture_stdout(out)?;
+  let id = reported_child(&mut input)?;
+  terminate_parent(parent)?;
+  assert_child_ended(id)
+}
+
+fn start_fixture_parent() -> Result<BoundToParent, Box<dyn Error>> {
   let this_test = std::env::current_exe()?;
   let Ok(mut command) = console_core_external_programs::command_for(this_test);
 
@@ -353,39 +372,61 @@ fn a_parent_killed_outright_takes_the_child_with_it() -> Result<(), Box<dyn Erro
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
 
-  let mut parent = crate::Effect::run(alongside(), &mut command)?;
-  let Ok(stdout) = parent.take_stdout();
-  let out = stdout.ok_or("no pipe from the parent")?;
-  let mut input = fixture_stdout(out)?;
+  let parent = crate::Effect::run(alongside(), &mut command)?;
+  Ok(parent)
+}
+
+enum FixtureLine<'a> {
+  Child(u32),
+  Other(&'a str),
+  End,
+}
+
+fn fixture_line<'a>(
+  frame: &'a mut Line,
+  input: &mut BufReader<impl Read>,
+) -> Result<FixtureLine<'a>, Box<dyn Error>> {
+  let next = console_core_bounded_reads::Effect::run(frame.read(), input)?;
+  let text = next.map(std::str::from_utf8).transpose()?;
+
+  Ok(
+    text.map_or(FixtureLine::End, |line| match line.trim().parse::<u32>() {
+      Ok(id) => FixtureLine::Child(id),
+      Err(_not_a_number) => FixtureLine::Other(line),
+    }),
+  )
+}
+
+fn reported_child(input: &mut BufReader<impl Read>) -> Result<u32, Box<dyn Error>> {
   let Ok(mut frame) = Line::new(4096, LineEnding::OptionalAtEof);
   let mut heard = Vec::new();
-  let mut found = None;
 
   for _ in 0..64 {
-    let next = console_core_bounded_reads::Effect::run(frame.read(), &mut input)?;
-    let line = match next {
-      Some(bytes) => std::str::from_utf8(bytes)?,
-      None => break,
-    };
+    let line = fixture_line(&mut frame, input)?;
 
-    match line.trim().parse::<u32>() {
-      Ok(id) => {
-        found = Some(id);
-
-        break;
-      }
-      Err(_not_a_number) => heard.push(line.to_owned()),
+    match line {
+      FixtureLine::Child(id) => return Ok(id),
+      FixtureLine::Other(message) => heard.push(message.to_owned()),
+      FixtureLine::End => break,
     }
 
     let Ok(()) = frame.clear();
   }
 
-  let id = found.ok_or_else(|| format!("the parent never said what it started: {heard:?}"))?;
+  Err(Box::<dyn Error>::from(format!(
+    "the parent never said what it started: {heard:?}"
+  )))
+}
+
+fn terminate_parent(mut parent: BoundToParent) -> Result<(), Box<dyn Error>> {
   let Ok(whose) = parent.id();
 
   killed(whose)?;
   let _reaped = super::LiveClock::run(parent.wait())?;
+  Ok(())
+}
 
+fn assert_child_ended(id: u32) -> Result<(), Box<dyn Error>> {
   let process = process_of(id)?;
   let Ok(patience) = Schedule::of(Duration::from_secs(10));
   let Ok(gone) = console_waiting::clock::LiveClock::run(until(patience, || {

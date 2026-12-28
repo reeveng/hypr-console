@@ -65,9 +65,8 @@ fn apply_segment_map(maps: &[AxisValueMap], coordinate: Fixed) -> Result<Fixed, 
       };
       let Ok(second_coordinate) = AxisMapping::read(second);
 
-      let duplicates_lower_marker = lower.from == negative_limit
-        && lower.to == negative_limit
-        && second_coordinate.from == negative_limit;
+      let duplicates_lower_marker = (&lower.from, &lower.to, &second_coordinate.from)
+        == (&negative_limit, &negative_limit, &negative_limit);
 
       match duplicates_lower_marker.then_some(lower) {
         Some(marker) => (Some(marker), rest),
@@ -75,17 +74,24 @@ fn apply_segment_map(maps: &[AxisValueMap], coordinate: Fixed) -> Result<Fixed, 
       }
     }
   };
+  let Ok(candidates) = apply_candidates(positive_limit, without_lower_marker);
+  apply_segment_map_with_candidates(coordinate, before, candidates)
+}
+
+fn apply_candidates(
+  positive_limit: Fixed,
+  without_lower_marker: &[AxisValueMap],
+) -> Result<&[AxisValueMap], Never> {
   let upper_boundary = without_lower_marker
     .split_last()
     .and_then(|(last, rest)| rest.last().map(|previous| (last, previous, rest)));
-  let candidates = match upper_boundary {
+  Ok(match upper_boundary {
     Some((last, previous, rest)) => {
       let Ok(upper) = AxisMapping::read(last);
       let Ok(previous_coordinate) = AxisMapping::read(previous);
 
-      let duplicates_upper_marker = upper.from == positive_limit
-        && upper.to == positive_limit
-        && previous_coordinate.from == positive_limit;
+      let duplicates_upper_marker = (&upper.from, &upper.to, &previous_coordinate.from)
+        == (&positive_limit, &positive_limit, &positive_limit);
 
       match duplicates_upper_marker.then_some(rest) {
         Some(without_upper_marker) => without_upper_marker,
@@ -93,7 +99,14 @@ fn apply_segment_map(maps: &[AxisValueMap], coordinate: Fixed) -> Result<Fixed, 
       }
     }
     None => without_lower_marker,
-  };
+  })
+}
+
+fn apply_segment_map_with_candidates(
+  coordinate: Fixed,
+  before: Option<AxisMapping>,
+  candidates: &[AxisValueMap],
+) -> Result<Fixed, Never> {
   let Ok(exact) = exact_coordinate(candidates, coordinate);
 
   match exact {
@@ -169,6 +182,13 @@ fn interpolate_coordinate(
     }
   }
 
+  interpolate_coordinate_with_preceding(coordinate, preceding)
+}
+
+fn interpolate_coordinate_with_preceding(
+  coordinate: Fixed,
+  preceding: Option<AxisMapping>,
+) -> Result<Fixed, Never> {
   match preceding {
     Some(last) => last.extrapolate(coordinate),
     None => Ok(coordinate),
@@ -222,14 +242,9 @@ mod tests {
 
   impl PartialEq<[F2Dot14; 2]> for AxisValueMap {
     fn eq(&self, other: &[F2Dot14; 2]) -> bool {
-      self.from_coordinate
-        == *match other {
-          [element, ..] => element,
-        }
-        && self.to_coordinate
-          == *match other {
-            [_, element, ..] => element,
-          }
+      let Ok(from) = self.from_coordinate();
+      let Ok(to) = self.to_coordinate();
+      [from, to] == *other
     }
   }
 

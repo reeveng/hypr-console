@@ -228,6 +228,20 @@ fn parse_names(raw_face: &FontRef<'_>) -> Result<Option<Naming>, Never> {
   });
   let Ok(mut families) = families_of(names.clone());
 
+  let Ok(()) = parse_through_english(&mut families);
+
+  match families.as_slice() {
+    [] => return Ok(None),
+    [_, ..] => {}
+  }
+
+  let post_script = names.find(|name| {
+    name.identifier == NameId::POSTSCRIPT_NAME && name.encoding != NameEncoding::Unsupported
+  });
+  parse_post_script(families, post_script)
+}
+
+fn parse_through_english(families: &mut Vec<(String, Language)>) -> Result<(), Never> {
   let through_english = match families
     .iter()
     .position(|(_, language)| *language == Language::English_UnitedStates)
@@ -241,14 +255,13 @@ fn parse_names(raw_face: &FontRef<'_>) -> Result<Option<Naming>, Never> {
     Some([] | [_]) | None => {}
   }
 
-  match families.as_slice() {
-    [] => return Ok(None),
-    [_, ..] => {}
-  }
+  Ok(())
+}
 
-  let post_script = names.find(|name| {
-    name.identifier == NameId::POSTSCRIPT_NAME && name.encoding != NameEncoding::Unsupported
-  });
+fn parse_post_script(
+  families: Vec<(String, Language)>,
+  post_script: Option<FaceName<'_>>,
+) -> Result<Option<Naming>, Never> {
   let post_script_name = match post_script {
     Some(name) => name_to_unicode(&name)?,
     None => None,
@@ -346,6 +359,13 @@ fn parse_os2(raw_face: &FontRef<'_>) -> Result<(Style, Weight, Stretch), Never> 
     Ok(table) => table,
     Err(_missing_or_malformed) => return Ok(defaults),
   };
+  parse_table(defaults, table)
+}
+
+fn parse_table(
+  defaults: (Style, Weight, Stretch),
+  table: console_core_font_reading::tables::os2::Os2<'_>,
+) -> Result<(Style, Weight, Stretch), Never> {
   let Ok(version) = table.version();
   let minimum_length = match version {
     0 => 78,
@@ -354,6 +374,15 @@ fn parse_os2(raw_face: &FontRef<'_>) -> Result<(Style, Weight, Stretch), Never> 
     5 => 100,
     _unknown => return Ok(defaults),
   };
+  parse_minimum_length(defaults, &table, version, minimum_length)
+}
+
+fn parse_minimum_length(
+  defaults: (Style, Weight, Stretch),
+  table: &console_core_font_reading::tables::os2::Os2<'_>,
+  version: u16,
+  minimum_length: u64,
+) -> Result<(Style, Weight, Stretch), Never> {
   let Ok(data) = table.offset_data();
   let Ok(length) = data.len();
 
@@ -387,18 +416,26 @@ fn parse_post(raw_face: &FontRef<'_>) -> Result<Post, Never> {
     Ok(None) => return Ok(default),
     Err(_unreadable_post_table) => return Ok(default),
   };
-  let pitch = match data.read_at::<u32>(12) {
+  let Ok(pitch) = parse_pitch(data);
+  let Ok(slant) = parse_slant(data);
+
+  Ok(Post { pitch, slant })
+}
+
+fn parse_pitch(data: console_core_font_reading::FontData<'_>) -> Result<Pitch, Never> {
+  Ok(match data.read_at::<u32>(12) {
     Ok(0) => Pitch::Proportional,
     Ok(_) => Pitch::Fixed,
     Err(_missing_pitch_flag) => Pitch::Fixed,
-  };
-  let slant = match data.read_at::<i32>(4) {
+  })
+}
+
+fn parse_slant(data: console_core_font_reading::FontData<'_>) -> Result<Slant, Never> {
+  Ok(match data.read_at::<i32>(4) {
     Ok(0) => Slant::Upright,
     Ok(_) => Slant::Slanted,
     Err(_missing_slant_angle) => Slant::Slanted,
-  };
-
-  Ok(Post { pitch, slant })
+  })
 }
 
 #[cfg(test)]

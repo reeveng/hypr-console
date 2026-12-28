@@ -187,13 +187,7 @@ fn locked(stem: &str) -> Result<PathBuf, Never> {
 }
 
 fn under(runtime: &Path, screen: Option<&str>, stem: &str) -> Result<PathBuf, Never> {
-  let screen_3 = match screen {
-    Some(screen_2) => match screen_2.len() {
-      0 => "no-screen-named",
-      1.. => screen_2,
-    },
-    None => "no-screen-named",
-  };
+  let Ok(screen_3) = under_screen(screen);
 
   let screen_leaf = screen_3.replace('%', "%25").replace('/', "%2F");
   let stem_leaf = stem.replace('%', "%25").replace('/', "%2F");
@@ -204,6 +198,16 @@ fn under(runtime: &Path, screen: Option<&str>, stem: &str) -> Result<PathBuf, Ne
   Ok(match checked {
     Some(leaf) => base.join(leaf),
     None => base.join("picker-no-screen-named.lock"),
+  })
+}
+
+fn under_screen(screen: Option<&str>) -> Result<&str, Never> {
+  Ok(match screen {
+    Some(screen_2) => match screen_2.len() {
+      0 => "no-screen-named",
+      1.. => screen_2,
+    },
+    None => "no-screen-named",
   })
 }
 
@@ -250,30 +254,33 @@ enum Meanwhile {
 }
 
 fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
-  let Ok(patience) = Schedule::asking_every(COMING, BREATH);
-
-  let Ok(answer) =
-    console_waiting::clock::LiveClock::run(until_some_handed(patience, handle, |handle_2| {
-      let Ok(took) = take(handle_2);
-
-      match took {
-        Took::It => return Ok(Some(Meanwhile::Free)),
-        Took::Not => {}
-      }
-
-      let Ok(said) = read(handle_2);
-      let Ok((_pid, drawn)) = holder(&said);
-
-      Ok(match drawn.len() {
-        1.. => Some(Meanwhile::Rendered),
-        0 => None,
-      })
-    }));
+  let Ok(answer) = meanwhile_asking_every(handle);
 
   Ok(match answer {
     Some(answer_2) => answer_2,
     None => Meanwhile::Stuck,
   })
+}
+
+fn meanwhile_asking_every(handle: &mut File) -> Result<Option<Meanwhile>, Never> {
+  let Ok(patience) = Schedule::asking_every(COMING, BREATH);
+
+  console_waiting::clock::LiveClock::run(until_some_handed(patience, handle, |handle_2| {
+    let Ok(took) = take(handle_2);
+
+    match took {
+      Took::It => return Ok(Some(Meanwhile::Free)),
+      Took::Not => {}
+    }
+
+    let Ok(said) = read(handle_2);
+    let Ok((_pid, drawn)) = holder(&said);
+
+    Ok(match drawn.len() {
+      1.. => Some(Meanwhile::Rendered),
+      0 => None,
+    })
+  }))
 }
 
 fn read(mut handle: &File) -> Result<String, Never> {
@@ -823,6 +830,10 @@ pub fn taken_over() -> Result<(), Never> {
   };
   let Ok(freed) = transfer;
 
+  taken_over_with_freed(holding, freed)
+}
+
+fn taken_over_with_freed(holding: &mut Holding, freed: Outcome) -> Result<(), Never> {
   match freed {
     Outcome::Happened => holding.lock = Lock::Acquired,
     Outcome::RanOut => {}

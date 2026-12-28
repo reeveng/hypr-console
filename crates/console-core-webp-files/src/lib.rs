@@ -99,9 +99,12 @@ impl From<bool> for CanvasCoverage {
 
 impl Image<'_> {
   fn coverage(&self, canvas: Size<u32>) -> Result<CanvasCoverage, Never> {
-    Ok(CanvasCoverage::from(
-      self.place == (Point { x: 0, y: 0 }) && self.size == canvas,
-    ))
+    Ok(
+      match CanvasCoverage::from(self.place == (Point { x: 0, y: 0 })) {
+        CanvasCoverage::FullCanvas => CanvasCoverage::from(self.size == canvas),
+        CanvasCoverage::PlacedFrame => CanvasCoverage::PlacedFrame,
+      },
+    )
   }
 
   fn check_size(&self, decoded: Size<u32>) -> Result<(), WebpError> {
@@ -195,15 +198,7 @@ pub fn decoded_in_bands(
 
   match (found.image.coding, coverage) {
     (Coding::Lossy, CanvasCoverage::FullCanvas) => {
-      let (size, _) = rounds::decoded(
-        found.image.bitstream,
-        found.image.alpha,
-        (spread, Destination::Bands(receiver, kept_2)),
-      )?;
-
-      found.image.check_size(size)?;
-
-      Ok(found.canvas)
+      decoded_in_bands_for_full_canvas(spread, receiver, found, kept_2)
     }
     (Coding::Lossy, CanvasCoverage::PlacedFrame)
     | (Coding::Lossless, CanvasCoverage::FullCanvas | CanvasCoverage::PlacedFrame) => {
@@ -215,11 +210,31 @@ pub fn decoded_in_bands(
   }
 }
 
+fn decoded_in_bands_for_full_canvas(
+  spread: Spread<'_>,
+  receiver: &mut dyn Receiver,
+  found: Found<'_>,
+  kept_2: Rectangle<u32>,
+) -> Result<Size<u32>, WebpError> {
+  let (size, _) = rounds::decoded(
+    found.image.bitstream,
+    found.image.alpha,
+    (spread, Destination::Bands(receiver, kept_2)),
+  )?;
+
+  found.image.check_size(size)?;
+
+  Ok(found.canvas)
+}
+
 fn inside(kept: Rectangle<u32>, canvas: Size<u32>) -> Result<Rectangle<u32>, Never> {
   let x = kept.origin.x.min(canvas.width);
   let y = kept.origin.y.min(canvas.height);
   let width = kept.size.width.min(canvas.width.within_limits_subtract(x));
-  let height = kept.size.height.min(canvas.height.within_limits_subtract(y));
+  let height = kept
+    .size
+    .height
+    .min(canvas.height.within_limits_subtract(y));
 
   Ok(Rectangle {
     origin: Point { x, y },
@@ -253,13 +268,7 @@ fn cropped(
 
 fn whole(found: &Found<'_>, spread: Spread<'_>) -> Result<Vec<u8>, WebpError> {
   match found.image.coding {
-    Coding::Lossless => {
-      let (size, pixels) = lossless::decoded(found.image.bitstream)?;
-
-      found.image.check_size(size)?;
-
-      painted(found.canvas, &found.image, &pixels)
-    }
+    Coding::Lossless => whole_for_lossless(found),
     Coding::Lossy => {
       let (size, rgba) = rounds::decoded(
         found.image.bitstream,
@@ -272,6 +281,14 @@ fn whole(found: &Found<'_>, spread: Spread<'_>) -> Result<Vec<u8>, WebpError> {
       placed(found.canvas, &found.image, rgba)
     }
   }
+}
+
+fn whole_for_lossless(found: &Found<'_>) -> Result<Vec<u8>, WebpError> {
+  let (size, pixels) = lossless::decoded(found.image.bitstream)?;
+
+  found.image.check_size(size)?;
+
+  painted(found.canvas, &found.image, &pixels)
 }
 
 fn affordable(sizes: (Size<u32>, Size<u32>)) -> Result<(), WebpError> {
@@ -299,7 +316,10 @@ fn affordable(sizes: (Size<u32>, Size<u32>)) -> Result<(), WebpError> {
 fn reserve_to<T>(storage: &mut Vec<T>, count: u64) -> Result<(), WebpError> {
   let Ok(bytes_per_item) = fitted::<_, u64>(core::mem::size_of::<T>());
 
-  match count.within_limits_multiply(bytes_per_item.max(1)).cmp(&MOST_BYTES) {
+  match count
+    .within_limits_multiply(bytes_per_item.max(1))
+    .cmp(&MOST_BYTES)
+  {
     Ordering::Greater => return Err(WebpError::TooLarge),
     Ordering::Less | Ordering::Equal => {}
   }
@@ -347,9 +367,7 @@ fn painted(canvas: Size<u32>, image: &Image<'_>, pixels: &[u32]) -> Result<Vec<u
 
   match coverage {
     CanvasCoverage::FullCanvas => {
-      for (into, argb) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
-        *into = argb.rotate_left(8).to_be_bytes();
-      }
+      let Ok(()) = painted_for_full_canvas(pixels, &mut rgba);
 
       return Ok(rgba);
     }
@@ -374,6 +392,17 @@ fn painted(canvas: Size<u32>, image: &Image<'_>, pixels: &[u32]) -> Result<Vec<u
   Ok(rgba)
 }
 
+fn painted_for_full_canvas(
+  pixels: &[u32],
+  rgba: &mut Vec<u8>,
+) -> core::result::Result<(), Never> {
+  for (into, argb) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+    *into = argb.rotate_left(8).to_be_bytes();
+  }
+
+  Ok(())
+}
+
 fn placed(canvas: Size<u32>, image: &Image<'_>, frame: Vec<u8>) -> Result<Vec<u8>, WebpError> {
   let Ok(coverage) = image.coverage(canvas);
 
@@ -382,6 +411,10 @@ fn placed(canvas: Size<u32>, image: &Image<'_>, frame: Vec<u8>) -> Result<Vec<u8
     CanvasCoverage::PlacedFrame => {}
   }
 
+  placed_area(canvas, image, &frame)
+}
+
+fn placed_area(canvas: Size<u32>, image: &Image<'_>, frame: &[u8]) -> Result<Vec<u8>, WebpError> {
   let area = u64::from(canvas.width)
     .within_limits_multiply(u64::from(canvas.height))
     .within_limits_multiply(RGBA);
@@ -415,8 +448,8 @@ fn placed(canvas: Size<u32>, image: &Image<'_>, frame: Vec<u8>) -> Result<Vec<u8
 
 #[cfg(test)]
 mod allocation_tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn the_limit_counts_bytes_before_reserving_elements() {

@@ -232,7 +232,14 @@ mod tests {
     let mut rgba = Vec::new();
 
     for y in 0..size.height {
-      let Ok(()) = paint_row(&mut rgba, self::PaintRowArguments { y, width: size.width }, paint);
+      let Ok(()) = paint_row(
+        &mut rgba,
+        self::PaintRowArguments {
+          y,
+          width: size.width,
+        },
+        paint,
+      );
     }
 
     Ok(rgba)

@@ -14,14 +14,7 @@ const AUTOLOGIN: Under<'static> = Under("Autologin");
 const SESSION: Key<'static> = Key("Session");
 
 fn parse_session(said: Option<&str>) -> Result<String, Never> {
-  let named = match said {
-    Some(said_2) => {
-      let Ok(named) = field(said_2, AUTOLOGIN, SESSION);
-
-      named
-    }
-    None => None,
-  };
+  let Ok(named) = parse_named(said);
 
   Ok(match named.map(str::trim) {
     Some("") | None => DESKTOP_ENTRY.to_string(),
@@ -29,6 +22,17 @@ fn parse_session(said: Option<&str>) -> Result<String, Never> {
       SuffixMatch::Found => named_2.to_string(),
       SuffixMatch::Absent => format!("{named}.desktop", named = named_2),
     },
+  })
+}
+
+fn parse_named(said: Option<&str>) -> Result<Option<&str>, Never> {
+  Ok(match said {
+    Some(said_2) => {
+      let Ok(named) = field(said_2, AUTOLOGIN, SESSION);
+
+      named
+    }
+    None => None,
   })
 }
 

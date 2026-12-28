@@ -6,14 +6,14 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_operating_system_linux_interprocess_communication::shared_memory::LocalMemory;
 use console_core_effect::portable::Effect;
 use console_core_external_programs::Program;
-use console_core_interprocess_communication::shared_memory::sealed_bytes;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_interprocess_communication::shared_memory::{SealedMemory, sealed_bytes};
+use console_core_never::Never;
 use console_core_processes::commands::{CaptureBudget, capture_stdout};
 use console_core_time::Duration;
 use console_hypertext_transfer_client::{Authorization, Method, Request, Response, Transport};
+use console_operating_system_linux_interprocess_communication::shared_memory::LocalMemory;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
@@ -26,34 +26,8 @@ impl Transport for Linux {
 
   #[doc = "Uses services `Network`, `Process`, `FileSystem`, `Clock`."]
   fn exchange(&mut self, request: Request<'_>) -> io::Result<Response> {
-    let config = configuration(&request)?;
-    let payload = match request.body {
-      [] => None,
-      data => {
-        let body = LocalMemory::run(sealed_bytes("request-body", &[data]))?;
-        Some(body)
-      }
-    };
-    let mut settings = config;
-
-    match &payload {
-      None => {}
-      Some(memory) => {
-        let owner = std::process::id();
-        #[cfg_attr(
-          dylint_lib = "explicit090_no_raw_descriptor",
-          expect(
-            explicit090_no_raw_descriptor,
-            reason = "Curl reads a Linux procfs path. The sealed payload owns the file until capture_stdout returns."
-          )
-        )]
-        let descriptor = memory.file.as_fd().as_raw_fd();
-        settings.push_str(&format!(
-          "data-binary = \"@/proc/{owner}/fd/{descriptor}\"\n"
-        ));
-      }
-    }
-
+    let mut settings = configuration(&request)?;
+    let payload = attach_body(&mut settings, request.body)?;
     let input = LocalMemory::run(sealed_bytes("request", &[settings.as_bytes()]))?;
     let Ok(mut command) = Program::Curl.command_from(Path::new("/usr/bin"));
     command
@@ -84,85 +58,78 @@ impl Transport for Linux {
     let output = capture_stdout(budget).run(&mut command)?;
     drop(payload);
 
-    match output.status.code() {
-      Some(0) => response(output.stdout),
-      Some(28) => Err(io::Error::from(io::ErrorKind::TimedOut)),
-      Some(63) => Err(io::Error::from(io::ErrorKind::FileTooLarge)),
-      Some(60) => Err(io::Error::other("server certificate verification failed")),
-      Some(code) => Err(io::Error::other(format!(
-        "network transfer failed ({code})"
-      ))),
-      None => Err(io::Error::from(io::ErrorKind::Interrupted)),
+    completed(output)
+  }
+}
+
+fn attach_body(settings: &mut String, data: &[u8]) -> io::Result<Option<SealedMemory>> {
+  match data {
+    [] => Ok(None),
+    bytes => {
+      let memory = LocalMemory::run(sealed_bytes("request-body", &[bytes]))?;
+      let owner = std::process::id();
+      #[cfg_attr(
+        dylint_lib = "explicit090_no_raw_descriptor",
+        expect(
+          explicit090_no_raw_descriptor,
+          reason = "Curl reads a Linux procfs path. The sealed payload owns the file until capture_stdout returns."
+        )
+      )]
+      let descriptor = memory.file.as_fd().as_raw_fd();
+      settings.push_str(&format!(
+        "data-binary = \"@/proc/{owner}/fd/{descriptor}\"\n"
+      ));
+      Ok(Some(memory))
     }
   }
 }
 
-enum Validation {
-  Accepted,
-  Rejected,
+fn completed(output: std::process::Output) -> io::Result<Response> {
+  let code = output.status.code().ok_or(io::ErrorKind::Interrupted)?;
+  transfer_status(code)?;
+  response(output.stdout)
 }
 
-impl From<bool> for Validation {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Accepted,
-      false => Self::Rejected,
-    }
+fn transfer_status(code: i32) -> io::Result<()> {
+  match code {
+    0 => Ok(()),
+    28 => Err(io::Error::from(io::ErrorKind::TimedOut)),
+    63 => Err(io::Error::from(io::ErrorKind::FileTooLarge)),
+    60 => Err(io::Error::other("server certificate verification failed")),
+    other => Err(io::Error::other(format!(
+      "network transfer failed ({other})"
+    ))),
   }
 }
 
-fn configuration(request: &Request<'_>) -> io::Result<String> {
-  origin(request.origin)?;
-  let invalid = !request.target.starts_with('/')
-    || request.target.starts_with("//")
-    || request.target.contains('#')
-    || request
-      .target
-      .split('?')
-      .next()
-      .is_some_and(|path| path.split('/').any(|part| matches!(part, "." | "..")))
-    || request.response_limit == 0;
-
-  match Validation::from(!invalid) {
-    Validation::Rejected => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-    Validation::Accepted => {}
-  }
-
-  let method = match request.method {
+fn verb(method: Method) -> Result<&'static str, Never> {
+  Ok(match method {
     Method::Get => "GET",
     Method::Post => "POST",
     Method::Patch => "PATCH",
     Method::Put => "PUT",
     Method::Delete => "DELETE",
-  };
+  })
+}
+
+fn configuration(request: &Request<'_>) -> io::Result<String> {
+  request
+    .validate()
+    .map_err(|_| io::ErrorKind::InvalidInput)?;
+
+  let Ok(method) = verb(request.method);
   let mut config = format!("request = {method}\n");
   let target = request.target;
   let kind = request.content_type;
-  let authorization = match request.authorization {
-    Some(Authorization::Basic(credentials)) => Some(("Basic", credentials)),
-    Some(Authorization::Bearer(token)) => Some(("Bearer", token)),
-    None => None,
-  };
-  let unsafe_text = [target, kind]
-    .into_iter()
-    .chain(authorization.map(|(_, value)| value))
-    .any(|text| {
-      text
-        .bytes()
-        .any(|byte| !byte.is_ascii_graphic() || matches!(byte, b'"' | b'\\'))
-    });
-
-  match Validation::from(!unsafe_text) {
-    Validation::Rejected => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-    Validation::Accepted => {}
-  }
-
   config.push_str(&format!("url = \"{}{target}\"\n", request.origin));
   config.push_str(&format!("header = \"Content-Type: {kind}\"\n"));
 
-  match authorization {
-    Some((scheme, token)) => {
-      config.push_str(&format!("header = \"Authorization: {scheme} {token}\"\n"))
+  match request.authorization {
+    Some(Authorization::Basic(token)) => {
+      config.push_str(&format!("header = \"Authorization: Basic {token}\"\n"))
+    }
+    Some(Authorization::Bearer(token)) => {
+      config.push_str(&format!("header = \"Authorization: Bearer {token}\"\n"))
     }
     None => {}
   }
@@ -170,49 +137,15 @@ fn configuration(request: &Request<'_>) -> io::Result<String> {
   Ok(config)
 }
 
-fn origin(value: &str) -> io::Result<()> {
-  let (scheme, authority) = value.split_once("://").ok_or(io::ErrorKind::InvalidInput)?;
-  let host = match authority.split_once(':') {
-    Some((host, port)) => {
-      let _port = port
-        .parse::<std::num::NonZeroU16>()
-        .map_err(|_| io::ErrorKind::InvalidInput)?;
-      host
-    }
-
-    None => authority,
-  };
-
-  match (scheme, host) {
-    ("http", "localhost" | "127.0.0.1") => Ok(()),
-    ("https", name) => {
-      let valid = name.split('.').all(|label| {
-        !label.is_empty()
-          && label
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-      });
-
-      match Validation::from(valid) {
-        Validation::Accepted => Ok(()),
-        Validation::Rejected => Err(io::Error::from(io::ErrorKind::InvalidInput)),
-      }
-    }
-
-    _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
-  }
-}
-
 fn response(mut bytes: Vec<u8>) -> io::Result<Response> {
-  let Ok(length) = fixed_index(bytes.len());
-  let start = length.checked_sub(3).ok_or(io::ErrorKind::InvalidData)?;
-  let Ok(at) = index(start);
-  let code = bytes.get(at..).ok_or(io::ErrorKind::InvalidData)?;
+  let (body, code) = bytes
+    .split_last_chunk::<3>()
+    .ok_or(io::ErrorKind::InvalidData)?;
   let digits = std::str::from_utf8(code).map_err(|_| io::ErrorKind::InvalidData)?;
   let status = digits
     .parse::<u16>()
     .map_err(|_| io::ErrorKind::InvalidData)?;
-  bytes.truncate(at);
+  bytes.truncate(body.len());
 
   match status {
     100..=599 => Ok(Response {
@@ -251,6 +184,14 @@ mod tests {
       ..request
     })?;
 
+    invalid_input(Request {
+      authorization: Some(Authorization::Bearer("x\r\nnext")),
+      ..request
+    })?;
+    invalid_destinations(request)
+  }
+
+  fn invalid_destinations(request: Request<'_>) -> io::Result<()> {
     for origin in [
       "http://example.test",
       "http://localhost@elsewhere",
@@ -269,10 +210,6 @@ mod tests {
       invalid_input(Request { target, ..request })?;
     }
 
-    invalid_input(Request {
-      authorization: Some(Authorization::Bearer("x\r\nnext")),
-      ..request
-    })?;
     Ok(())
   }
 

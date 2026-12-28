@@ -170,10 +170,7 @@ pub(crate) fn whole<const SIDE: usize>(
   let Ok(stride) = index(STRIDE);
   let Ok(side) = fitted::<_, u32>(SIDE);
 
-  let Ok(average) = match mode_2 {
-    Whole::Average => averaged(work, (side, edges)),
-    Whole::Vertical | Whole::Horizontal | Whole::TrueMotion => Ok(0),
-  };
+  let Ok(average) = whole_averaged(work, mode_2, edges, side);
 
   let mut lines = work.chunks_exact_mut(stride.max(1));
 
@@ -233,6 +230,13 @@ pub(crate) fn whole<const SIDE: usize>(
   Ok(())
 }
 
+fn whole_averaged(work: &mut [u8], mode_2: Whole, edges: Edges, side: u32) -> Result<u8, Never> {
+  match mode_2 {
+    Whole::Average => averaged(work, (side, edges)),
+    Whole::Vertical | Whole::Horizontal | Whole::TrueMotion => Ok(0),
+  }
+}
+
 fn averaged(work: &[u8], shape: (u32, Edges)) -> Result<u8, Never> {
   let (side, edges) = shape;
   let Ok(stride) = index(STRIDE);
@@ -240,13 +244,15 @@ fn averaged(work: &[u8], shape: (u32, Edges)) -> Result<u8, Never> {
 
   let mut lines = work.chunks_exact(stride.max(1));
 
-  let above_sum = match lines.next().and_then(|line| line.get(1..)) {
-    Some(above) => above
-      .iter()
-      .take(wide)
-      .fold(0u32, |sum, pixel| sum.wrapping_add(u32::from(*pixel))),
-    None => 0,
-  };
+  let above_sum = lines
+    .next()
+    .and_then(|line| line.get(1..))
+    .map_or(0, |above| {
+      above
+        .iter()
+        .take(wide)
+        .fold(0u32, |sum, pixel| sum.wrapping_add(u32::from(*pixel)))
+    });
 
   let left_sum = lines.take(wide).fold(0u32, |sum, line| match line.first() {
     Some(left) => sum.wrapping_add(u32::from(*left)),
@@ -295,10 +301,10 @@ fn around(work: &[u8], at: (u32, u32)) -> Result<Around, Never> {
     .and_then(|line| line.get(left..))
     .and_then(<[u8]>::split_first_chunk::<1>)
   {
-    Some(([corner], rest)) => match rest.first_chunk::<8>() {
-      Some(above) => (*corner, *above),
-      None => (*corner, [0; 8]),
-    },
+    Some(([corner], rest)) => {
+      let Ok(u8u) = around_first_chunk(corner, rest);
+      u8u
+    }
     None => (0, [0; 8]),
   };
 
@@ -315,6 +321,14 @@ fn around(work: &[u8], at: (u32, u32)) -> Result<Around, Never> {
     corner,
     above,
     left: beside,
+  })
+}
+
+#[inline(always)]
+fn around_first_chunk(corner: &u8, rest: &[u8]) -> Result<(u8, [u8; 8]), Never> {
+  Ok(match rest.first_chunk::<8>() {
+    Some(above) => (*corner, *above),
+    None => (*corner, [0; 8]),
   })
 }
 
@@ -347,6 +361,11 @@ pub(crate) fn sub(work: &mut [u8], mode: Sub, at: (u32, u32)) -> Result<(), Neve
     Sub::HorizontalUp => tapped(&edges, &HORIZONTAL_UP),
   };
 
+  sub_with_rows(work, at, rows)
+}
+
+#[inline(always)]
+fn sub_with_rows(work: &mut [u8], at: (u32, u32), rows: [[u8; 4]; 4]) -> Result<(), Never> {
   let (column, row) = at;
   let Ok(stride) = index(STRIDE);
   let Ok(left) = index(column.wrapping_add(1));
@@ -397,14 +416,7 @@ fn tapped(edges: &[u8; 15], taps: &[[Tap; 4]; 4]) -> Result<[[u8; 4]; 4], Never>
 #[inline(always)]
 fn tap_level(edges: &[u8; 15], tap: Tap) -> Result<u8, Never> {
   match tap {
-    Tap::Edge(at) => {
-      let Ok(at_2) = index(u32::from(at));
-
-      Ok(match edges.get(at_2) {
-        Some(pixel) => *pixel,
-        None => 0,
-      })
-    }
+    Tap::Edge(at) => tap_level_for_edge(edges, at),
     Tap::Third(at) => {
       let Ok(before) = index(u32::from(at.wrapping_sub(1)));
 
@@ -413,13 +425,26 @@ fn tap_level(edges: &[u8; 15], tap: Tap) -> Result<u8, Never> {
         None => Ok(0),
       }
     }
-    Tap::Half(at) => {
-      let Ok(at_3) = index(u32::from(at));
+    Tap::Half(at) => tap_level_for_half(edges, at),
+  }
+}
 
-      match edges.get(at_3..).and_then(<[u8]>::first_chunk::<2>) {
-        Some([one, other]) => half((*one, *other)),
-        None => Ok(0),
-      }
-    }
+#[inline(always)]
+fn tap_level_for_edge(edges: &[u8; 15], at: u8) -> Result<u8, Never> {
+  let Ok(at_2) = index(u32::from(at));
+
+  Ok(match edges.get(at_2) {
+    Some(pixel) => *pixel,
+    None => 0,
+  })
+}
+
+#[inline(always)]
+fn tap_level_for_half(edges: &[u8; 15], at: u8) -> Result<u8, Never> {
+  let Ok(at_3) = index(u32::from(at));
+
+  match edges.get(at_3..).and_then(<[u8]>::first_chunk::<2>) {
+    Some([one, other]) => half((*one, *other)),
+    None => Ok(0),
   }
 }

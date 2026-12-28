@@ -28,10 +28,10 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 
 use console_events_client::wire::{self, Message};
+use console_operating_system_descriptors::limit_open_files;
 use console_program_contract::{Change, EventGroup};
 use console_waiting::{Ready, Schedule, until};
 use pool::{BEFORE_LONG, Failure, serve_at, socket};
-use console_operating_system_descriptors::limit_open_files;
 
 const REFUSING: Duration = Duration::from_secs(1);
 
@@ -57,6 +57,10 @@ fn on_the_processor(stat: &mut File) -> Result<Duration, Failure> {
   stat.take(STAT_LIMIT).read_to_string(&mut said)?;
 
   let (_, after_the_name) = said.rsplit_once(')').ok_or("a name in brackets")?;
+  on_the_processor_with_after_the_name(after_the_name)
+}
+
+fn on_the_processor_with_after_the_name(after_the_name: &str) -> Result<Duration, Failure> {
   let mut fields = after_the_name.split_whitespace().skip(11);
   let user = fields.next().ok_or("the time spent as the program")?;
   let system = fields
@@ -80,12 +84,10 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
 
   let mut spent: Vec<File> = (0..FEW)
     .map_while(|_slot| {
-      match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::open_read_only("/dev/null"),
-      ) {
-        Ok(null) => Some(null),
-        Err(_out_of_descriptors) => None,
-      }
+      )
+      .map_or_else(|_out_of_descriptors| None, Some)
     })
     .collect();
 
@@ -110,7 +112,7 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
          the processor in {REFUSING:?} of nothing happening"
   );
 
-  let asked = wire::encoded(&Message::Subscribe(EventGroup::Sound))?;
+  let Ok(asked) = wire::encoded(&Message::Subscribe(EventGroup::Sound));
   let mut asking = queued.try_clone()?;
 
   writeln!(asking, "{asked}")?;
@@ -134,6 +136,11 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   );
   let arrived =
     console_core_bounded_reads::Effect::run(frame.read(), &mut BufReader::new(queued))?;
+  check_arrived(&at, arrived)
+}
+
+#[cfg(test)]
+fn check_arrived(at: &std::path::PathBuf, arrived: Option<&[u8]>) -> Result<(), Failure> {
   let bytes = arrived.ok_or("the queued peer closed before publishing")?;
   let told = std::str::from_utf8(bytes)?;
 
@@ -143,7 +150,7 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   );
 
   console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&at),
+    console_core_atomic_writes::filesystem::remove_file(at),
   )?;
 
   Ok(())

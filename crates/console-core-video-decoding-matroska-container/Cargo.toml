@@ -18,6 +18,7 @@ std = ["console-core-byte-sources/std"]
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-extensible-binary-meta-language.workspace = true
+console-core-failures.workspace = true
 console-core-matroska-blocks.workspace = true
 console-core-checksums.workspace = true
 console-core-iteration.workspace = true

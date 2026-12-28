@@ -3,12 +3,10 @@
 use std::io;
 use std::path::PathBuf;
 
-use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
+use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_never::Never;
-use console_operating_system::program_runtime::commands::{
-  Linux, Timing, alongside_process,
-};
 use console_operating_system::program_lifetime::BoundToParent;
+use console_operating_system::program_runtime::commands::{Linux, Timing, alongside_process};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Invocation, Streams};
 
@@ -37,7 +35,7 @@ impl Watches {
       (None, None) => return Ok(()),
       (empty @ None, Some(_)) => {
         let mut running = Running::Idle;
-        let started = HostWorkers::run(LatestValue::start(
+        let started = crate::background_work::PROCESS_JOBS.run(LatestValue::start(
           String::from("panel tab watch"),
           move |selected| running.select(selected),
         ))?;

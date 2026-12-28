@@ -109,18 +109,19 @@
 //! New files request mode 0644 and new directories 0755, narrowed by the
 //! process umask. Replacing a file preserves its existing mode and owner.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 pub mod filesystem;
 mod location;
+mod publication;
 mod reading;
 #[cfg(test)]
 mod scoped_tests;
 mod writing;
 
 use console_core_never::Never;
-use console_operating_system_files::transactions;
+use console_operating_system_files_local::transactions;
 use location::Location;
+use publication::Publication;
 use rustix::fs::{CWD, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use std::ffi::OsString;
@@ -268,28 +269,44 @@ pub enum Unwritten {
   Cleaning(PathBuf, Box<Unwritten>, std::io::Error),
 }
 
+impl Unwritten {
+  fn operation(&self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Self::Making(..) => "creating",
+      Self::Filling(..) => "writing",
+      Self::Settling(..) | Self::Naming(..) => "syncing",
+      Self::Keeping(..) => "preserving permissions and ownership for",
+      Self::Moving(..) | Self::Cleaning(..) => "updating",
+    })
+  }
+}
+
 impl fmt::Display for Unwritten {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let Ok(operation) = self.operation();
+
     match self {
-      Unwritten::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
-      Unwritten::Filling(at, fault) => write!(to, "{}: writing it: {fault}", at.display()),
-      Unwritten::Settling(at, fault) => {
-        write!(to, "{}: putting it on the disk: {fault}", at.display())
-      }
-      Unwritten::Moving(at, fault) => {
-        write!(to, "{}: moving it into place: {fault}", at.display())
-      }
-      Unwritten::Keeping(at, fault) => {
-        write!(to, "{}: keeping its mode and owner: {fault}", at.display())
-      }
-      Unwritten::Naming(holding, fault) => write!(
+      Self::Making(at, fault)
+      | Self::Filling(at, fault)
+      | Self::Settling(at, fault)
+      | Self::Keeping(at, fault) => write!(
         to,
-        "{}: telling the disk about the new name: {fault}",
+        "{}: {operation} the staging file failed ({fault})",
+        at.display()
+      ),
+      Self::Moving(at, fault) => write!(
+        to,
+        "{}: {operation} by rename failed ({fault})",
+        at.display()
+      ),
+      Self::Naming(holding, fault) => write!(
+        to,
+        "{}: {operation} directory after publication failed ({fault})",
         holding.display()
       ),
-      Unwritten::Cleaning(at, original, fault) => write!(
+      Self::Cleaning(at, original, fault) => write!(
         to,
-        "{original}; {}: removing its staging file: {fault}",
+        "{original}. Cleanup failed while {operation} {} ({fault})",
         at.display()
       ),
     }
@@ -311,15 +328,11 @@ impl ScopedFile {
     let leaf = at.file_name().ok_or(Errno::INVAL)?;
     let name = leaf.to_os_string();
 
-    let staging_prefix = SCOPED_STAGE_PREFIX.as_bytes();
-
-    match name.as_encoded_bytes().get(..staging_prefix.len()) {
-      Some(prefix) => match prefix.cmp(staging_prefix) {
-        std::cmp::Ordering::Equal => return Err(io::Error::from(Errno::INVAL)),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
-      },
-      None => {}
-    }
+    (!name
+      .as_encoded_bytes()
+      .starts_with(SCOPED_STAGE_PREFIX.as_bytes()))
+    .then_some(())
+    .ok_or(Errno::INVAL)?;
 
     let parent = at.parent().ok_or(Errno::INVAL)?;
     let directory = location::make_directories(parent)?;
@@ -375,9 +388,13 @@ impl ScopedFile {
       .map_err(|fault| Unwritten::Making(live.to_path_buf(), fault))?;
 
     match self.0.remove(&stage) {
-      Ok(()) | Err(Errno::NOENT) => {
-        commit_at(&self.0, live, staged, bytes, Replacement::Allowed, before)
+      Ok(()) | Err(Errno::NOENT) => Publication {
+        target: &self.0,
+        live,
+        staged,
+        bytes,
       }
+      .commit(Replacement::Allowed, before),
       Err(fault) => Err(Unwritten::Making(
         staged.to_path_buf(),
         io::Error::from(fault),
@@ -386,30 +403,11 @@ impl ScopedFile {
   }
 }
 
-fn replace_at(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+fn write_at(at: &Path, bytes: &[u8], replacement: Replacement) -> Result<(), Unwritten> {
   let target = Location::new(at)
     .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
 
-  commit(&target, at, bytes, Replacement::Allowed)
-}
-
-fn publish_at(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
-  let target = Location::new(at)
-    .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
-
-  commit(&target, at, bytes, Replacement::Published)
-}
-
-fn replace_with_permissions(
-  at: &Path,
-  bytes: &[u8],
-  permissions: std::fs::Permissions,
-) -> Result<(), Unwritten> {
-  let target = Location::new(at)
-    .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
-  let mode = requested_mode(at, permissions)?;
-
-  commit(&target, at, bytes, Replacement::WithMode(mode))
+  commit(&target, at, bytes, replacement)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -418,23 +416,9 @@ pub fn create_private<'a>(
   at: &'a Path,
   bytes: &'a [u8],
 ) -> impl Effect<(), Unwritten, LocalFiles> + 'a {
-  move |_files: &mut LocalFiles| create_file(at, bytes, Mode::RUSR | Mode::WUSR)
-}
-
-fn create_file(at: &Path, bytes: &[u8], mode: Mode) -> Result<(), Unwritten> {
-  let target = Location::new(at)
-    .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
-
-  commit(&target, at, bytes, Replacement::Rejected(mode))
-}
-
-fn replace_in_folders_with_permissions(
-  at: &Path,
-  bytes: &[u8],
-  permissions: std::fs::Permissions,
-) -> Result<(), Unwritten> {
-  let mode = requested_mode(at, permissions)?;
-  whole_in_folders(at, bytes, Replacement::WithMode(mode))
+  move |_files: &mut LocalFiles| {
+    write_at(at, bytes, Replacement::Rejected(Mode::RUSR | Mode::WUSR))
+  }
 }
 
 fn requested_mode(at: &Path, permissions: std::fs::Permissions) -> Result<Mode, Unwritten> {
@@ -547,163 +531,13 @@ fn commit(
 ) -> Result<(), Unwritten> {
   let Ok(staged) = staging_path(at);
 
-  commit_at(target, at, &staged, bytes, replacement, &mut uninterrupted)
-}
-
-fn commit_at(
-  target: &Location,
-  at: &Path,
-  staged: &Path,
-  bytes: &[u8],
-  replacement: Replacement,
-  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
-) -> Result<(), Unwritten> {
-  let name = staged
-    .file_name()
-    .ok_or_else(|| Unwritten::Making(staged.to_path_buf(), io::Error::from(Errno::INVAL)))?;
-
-  stage_and_sync(target, staged, bytes, replacement, before)?;
-
-  let flags = match replacement {
-    Replacement::Allowed | Replacement::Published | Replacement::WithMode(_) => {
-      RenameFlags::empty()
-    }
-    Replacement::Rejected(_) => RenameFlags::NOREPLACE,
-  };
-
-  let renamed = before(WriteStep::Rename).and_then(|()| {
-    rustix::fs::renameat_with(
-      &target.directory,
-      name,
-      &target.directory,
-      &target.name,
-      flags,
-    )
-    .map_err(io::Error::from)
-  });
-
-  match renamed {
-    Ok(()) => {}
-    Err(fault) => {
-      return clear_after(target, staged, Unwritten::Moving(at.to_path_buf(), fault));
-    }
+  Publication {
+    target,
+    live: at,
+    staged: &staged,
+    bytes,
   }
-
-  match replacement {
-    Replacement::Published => Ok(()),
-    Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected(_) => {
-      sync_renamed_directory(target, at, before)
-    }
-  }
-}
-
-fn sync_renamed_directory(
-  target: &Location,
-  at: &Path,
-  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
-) -> Result<(), Unwritten> {
-  let sync = before(WriteStep::SyncDirectory)
-    .and_then(|()| rustix::fs::fsync(&target.directory).map_err(io::Error::from));
-
-  sync.map_err(|fault| {
-    let parent = at.parent().reject(|path| path.as_os_str().is_empty());
-    let holding = match parent {
-      Some(path) => path,
-      None => Path::new("."),
-    };
-
-    Unwritten::Naming(holding.to_path_buf(), fault)
-  })
-}
-
-fn stage_and_sync(
-  target: &Location,
-  at: &Path,
-  bytes: &[u8],
-  replacement: Replacement,
-  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
-) -> Result<(), Unwritten> {
-  let name = at
-    .file_name()
-    .ok_or_else(|| Unwritten::Making(at.to_path_buf(), io::Error::from(Errno::INVAL)))?;
-  let mode = match replacement {
-    Replacement::WithMode(_) => Mode::RUSR | Mode::WUSR,
-    Replacement::Rejected(mode) => mode,
-    Replacement::Allowed | Replacement::Published => Mode::from_raw_mode(0o644),
-  };
-  before(WriteStep::Create).map_err(|fault| Unwritten::Making(at.to_path_buf(), fault))?;
-  let descriptor = target
-    .open_name(name, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL, mode)
-    .map_err(|fault| Unwritten::Making(at.to_path_buf(), io::Error::from(fault)))?;
-  let mut file = File::from(descriptor);
-
-  let written = fill_staged(&mut file, target, at, bytes, replacement, before);
-
-  match written {
-    Ok(()) => Ok(()),
-    Err(fault) => clear_after(target, at, fault),
-  }
-}
-
-fn clear_after(target: &Location, at: &Path, original: Unwritten) -> Result<(), Unwritten> {
-  let name = match at.file_name() {
-    Some(name) => name,
-    None => {
-      return Err(Unwritten::Cleaning(
-        at.to_path_buf(),
-        Box::new(original),
-        io::Error::from(Errno::INVAL),
-      ));
-    }
-  };
-
-  match remove_at(target, name) {
-    Ok(()) => Err(original),
-    Err(cleanup) => Err(Unwritten::Cleaning(
-      at.to_path_buf(),
-      Box::new(original),
-      cleanup,
-    )),
-  }
-}
-
-fn fill_staged(
-  file: &mut File,
-  target: &Location,
-  at: &Path,
-  bytes: &[u8],
-  replacement: Replacement,
-  before: &mut impl FnMut(WriteStep<'_>) -> io::Result<()>,
-) -> Result<(), Unwritten> {
-  match replacement {
-    Replacement::Allowed | Replacement::Published => {
-      let live = at.with_file_name(&target.name);
-      before(WriteStep::Preserve).map_err(|fault| Unwritten::Keeping(live.clone(), fault))?;
-      copy_ownership(target, &live, file)?
-    }
-    Replacement::WithMode(_) | Replacement::Rejected(_) => {}
-  }
-
-  before(WriteStep::Write(file)).map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
-  file
-    .write_all(bytes)
-    .map_err(|fault| Unwritten::Filling(at.to_path_buf(), fault))?;
-
-  match replacement {
-    Replacement::WithMode(mode) => rustix::fs::fchmod(&*file, mode).map_err(|fault| {
-      Unwritten::Keeping(at.with_file_name(&target.name), io::Error::from(fault))
-    })?,
-    Replacement::Allowed | Replacement::Published | Replacement::Rejected(_) => {}
-  }
-
-  match replacement {
-    Replacement::Published => Ok(()),
-    Replacement::Allowed | Replacement::WithMode(_) | Replacement::Rejected(_) => {
-      before(WriteStep::SyncFile)
-        .and_then(|()| transactions::sync_file(file).map_err(io::Error::from))
-        .map_err(|fault| Unwritten::Settling(at.to_path_buf(), fault))
-    }
-  }
+  .commit(replacement, &mut uninterrupted)
 }
 
 fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), Unwritten> {
@@ -718,13 +552,12 @@ fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), U
     }
   };
 
+  preserve_mode(staged, &was).map_err(|fault| Unwritten::Keeping(live.to_path_buf(), fault))
+}
+
+fn preserve_mode(staged: &File, was: &rustix::fs::Stat) -> io::Result<()> {
   match FileType::from_raw_mode(was.st_mode) {
-    FileType::Symlink => {
-      return Err(Unwritten::Keeping(
-        live.to_path_buf(),
-        io::Error::from(Errno::LOOP),
-      ));
-    }
+    FileType::Symlink => return Err(io::Error::from(Errno::LOOP)),
     FileType::RegularFile
     | FileType::Directory
     | FileType::Fifo
@@ -734,26 +567,25 @@ fn copy_ownership(target: &Location, live: &Path, staged: &File) -> Result<(), U
     | FileType::Unknown => {}
   }
 
-  let keeping = |fault| Unwritten::Keeping(live.to_path_buf(), fault);
+  let made = rustix::fs::fstat(staged)?;
+  preserve_owner(staged, &made, was)?;
+  rustix::fs::fchmod(staged, Mode::from_raw_mode(was.st_mode)).map_err(io::Error::from)
+}
 
-  let made = rustix::fs::fstat(staged)
-    .map_err(io::Error::from)
-    .map_err(keeping)?;
-
+fn preserve_owner(
+  staged: &File,
+  made: &rustix::fs::Stat,
+  was: &rustix::fs::Stat,
+) -> io::Result<()> {
   match (made.st_uid == was.st_uid, made.st_gid == was.st_gid) {
-    (true, true) => {}
-    (_, _) => rustix::fs::fchown(
+    (true, true) => Ok(()),
+    (false, _) | (true, false) => rustix::fs::fchown(
       staged,
       Some(rustix::process::Uid::from_raw(was.st_uid)),
       Some(rustix::process::Gid::from_raw(was.st_gid)),
     )
-    .map_err(std::io::Error::from)
-    .map_err(keeping)?,
+    .map_err(io::Error::from),
   }
-
-  rustix::fs::fchmod(staged, Mode::from_raw_mode(was.st_mode))
-    .map_err(io::Error::from)
-    .map_err(keeping)
 }
 
 fn sync_parent(at: &Path) -> Result<(), Unwritten> {
@@ -817,8 +649,8 @@ fn fixture_directory(temporary: &Path) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;
 
   fn somewhere(named: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -839,13 +671,17 @@ mod tests {
     LocalFiles::run(filesystem::create_private_folders(&leaf))?;
     LocalFiles::run(filesystem::create_private_folders(&leaf))?;
 
-    for path in [&parent, &leaf] {
+    check_private_folders([&parent, &leaf])?;
+    LocalFiles::run(filesystem::remove_folder_tree(&existing))?;
+    Ok(())
+  }
+
+  fn check_private_folders(paths: [&Path; 2]) -> io::Result<()> {
+    for path in paths {
       let permissions = metadata(path)?;
 
       assert_eq!(permissions.st_mode & 0o077, 0);
     }
-
-    LocalFiles::run(filesystem::remove_folder_tree(&existing))?;
 
     Ok(())
   }
@@ -893,10 +729,13 @@ mod tests {
   }
 
   fn directory_names(at: &Path) -> io::Result<Vec<OsString>> {
-    use std::os::unix::ffi::OsStringExt;
-
     let directory = location::open_directory(at)?;
     let entries = rustix::fs::Dir::new(directory)?;
+    visible_names(entries)
+  }
+
+  fn visible_names(entries: rustix::fs::Dir) -> io::Result<Vec<OsString>> {
+    use std::os::unix::ffi::OsStringExt;
 
     entries
       .flat_map(|entry| match entry {
@@ -917,35 +756,43 @@ mod tests {
     let moved = here.join("moved");
     let outside = here.join("outside");
 
-    mkdir(&parent)?;
-    mkdir(&outside)?;
-    LocalFiles::run(whole(&parent.join("live"), b"original"))?;
-    LocalFiles::run(whole(&outside.join("live"), b"untouched"))?;
+    replace_under_original_parent(&parent, &moved, &outside)?;
+    check_live_file(&moved, b"replacement")?;
+    check_live_file(&outside, b"untouched")?;
+    Ok(())
+  }
 
+  fn replace_under_original_parent(
+    parent: &Path,
+    moved: &Path,
+    outside: &Path,
+  ) -> Result<(), Box<dyn Error>> {
+    seed_live_file(parent, b"original")?;
+    seed_live_file(outside, b"untouched")?;
     let at = parent.join("live");
     let target = Location::new(&at)?;
-    let source = Location::new(&parent)?;
-    let destination = Location::new(&moved)?;
-
-    rustix::fs::renameat(
-      &source.directory,
-      &source.name,
-      &destination.directory,
-      &destination.name,
-    )?;
-    symlink(&outside, &parent)?;
+    redirect_parent(parent, moved, outside)?;
     commit(&target, &at, b"replacement", Replacement::Allowed)?;
 
-    let written = LocalFiles::run(read_bytes(&moved.join("live")))?;
-    let untouched = LocalFiles::run(read_bytes(&outside.join("live")))?;
-    let moved_names = directory_names(&moved)?;
-    let outside_names = directory_names(&outside)?;
+    Ok(())
+  }
 
-    assert_eq!(written, b"replacement");
-    assert_eq!(untouched, b"untouched");
-    assert_eq!(moved_names, vec![OsString::from("live")]);
-    assert_eq!(outside_names, vec![OsString::from("live")]);
+  fn seed_live_file(parent: &Path, contents: &[u8]) -> Result<(), Box<dyn Error>> {
+    mkdir(parent)?;
+    LocalFiles::run(whole(&parent.join("live"), contents))?;
+    Ok(())
+  }
 
+  fn redirect_parent(parent: &Path, moved: &Path, outside: &Path) -> io::Result<()> {
+    LocalFiles::run(filesystem::rename(parent, moved))?;
+    symlink(outside, parent)
+  }
+
+  fn check_live_file(directory: &Path, expected: &[u8]) -> io::Result<()> {
+    let written = LocalFiles::run(read_bytes(&directory.join("live")))?;
+    let names = directory_names(directory)?;
+    assert_eq!(written, expected);
+    assert_eq!(names, vec![OsString::from("live")]);
     Ok(())
   }
 
@@ -955,8 +802,7 @@ mod tests {
     let outside = here.join("outside");
     let link = here.join("link");
 
-    mkdir(&outside)?;
-    LocalFiles::run(whole(&outside.join("live"), b"untouched"))?;
+    seed_live_file(&outside, b"untouched")?;
     symlink(&outside, &link)?;
 
     let through = link.join("live");
@@ -990,13 +836,8 @@ mod tests {
     ));
 
     let Ok(stored) = LocalFiles::run(read(&through));
-    let untouched = LocalFiles::run(read_bytes(&outside.join("live")))?;
-    let outside_names = directory_names(&outside)?;
-
     assert!(matches!(stored, Stored::Failed(_fault)));
-    assert_eq!(untouched, b"untouched");
-    assert_eq!(outside_names, vec![OsString::from("live")]);
-
+    check_live_file(&outside, b"untouched")?;
     Ok(())
   }
 
@@ -1007,8 +848,7 @@ mod tests {
     let victim = here.join("victim");
     let link = here.join("link");
 
-    LocalFiles::run(whole(&victim, b"untouched"))?;
-    symlink(&victim, &link)?;
+    link_to_victim(&victim, &link)?;
 
     let Ok(stored) = LocalFiles::run(read(&link));
     let prefix = LocalFiles::run(read_prefix(&victim, 3))?;
@@ -1030,8 +870,19 @@ mod tests {
 
     LocalFiles::run(gone(&link))?;
 
-    let untouched = LocalFiles::run(read_bytes(&victim))?;
-    let names = directory_names(&here)?;
+    check_victim(&here, &victim)?;
+    Ok(())
+  }
+
+  fn link_to_victim(victim: &Path, link: &Path) -> Result<(), Box<dyn Error>> {
+    LocalFiles::run(whole(victim, b"untouched"))?;
+    symlink(victim, link)?;
+    Ok(())
+  }
+
+  fn check_victim(here: &Path, victim: &Path) -> io::Result<()> {
+    let untouched = LocalFiles::run(read_bytes(victim))?;
+    let names = directory_names(here)?;
 
     assert_eq!(untouched, b"untouched");
     assert_eq!(names, vec![OsString::from("victim")]);
@@ -1043,22 +894,35 @@ mod tests {
   fn opening_an_append_file_keeps_earlier_records_and_supports_two_writers()
   -> Result<(), Box<dyn Error>> {
     use filesystem::AppendFile;
-    use std::os::unix::fs::PermissionsExt;
 
     let here = somewhere("append")?;
     let at = here.join("journal");
     let missing = LocalFiles::run(filesystem::open_append(&at, AppendFile::Existing));
     assert!(matches!(missing, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
 
-    let mut first = LocalFiles::run(filesystem::open_append(&at, AppendFile::CreateIfMissing))?;
+    append_interleaved(&at)?;
+    let read = LocalFiles::run(read_bytes(&at))?;
+    assert_eq!(read, b"first\nsecond\nthird\n");
+    Ok(())
+  }
+
+  fn append_interleaved(at: &Path) -> io::Result<()> {
+    use filesystem::AppendFile;
+    let mut first = LocalFiles::run(filesystem::open_append(at, AppendFile::CreateIfMissing))?;
     first.write_all(b"first\n")?;
-    let mut second = LocalFiles::run(filesystem::open_append(&at, AppendFile::CreateIfMissing))?;
+    let mut second = LocalFiles::run(filesystem::open_append(at, AppendFile::CreateIfMissing))?;
     second.write_all(b"second\n")?;
     first.write_all(b"third\n")?;
 
-    let read = LocalFiles::run(read_bytes(&at))?;
-    assert_eq!(read, b"first\nsecond\nthird\n");
+    Ok(())
+  }
 
+  #[test]
+  fn a_private_journal_is_owner_only() -> Result<(), Box<dyn Error>> {
+    use filesystem::AppendFile;
+    use std::os::unix::fs::PermissionsExt;
+
+    let here = somewhere("private-append")?;
     let private = here.join("private-journal");
     let append = LocalFiles::run(filesystem::open_append(
       &private,
@@ -1079,12 +943,13 @@ mod tests {
 
     let target = Location::new(&at)?;
     let descriptor = target.open(OFlags::RDONLY, Mode::empty())?;
-    let parent_flags = rustix::io::fcntl_getfd(&target.directory)?;
-    let file_flags = rustix::io::fcntl_getfd(descriptor)?;
+    check_close_on_exec(&target.directory)?;
+    check_close_on_exec(&descriptor)
+  }
 
-    assert!(parent_flags.contains(rustix::io::FdFlags::CLOEXEC));
-    assert!(file_flags.contains(rustix::io::FdFlags::CLOEXEC));
-
+  fn check_close_on_exec(descriptor: &rustix::fd::OwnedFd) -> Result<(), Box<dyn Error>> {
+    let flags = rustix::io::fcntl_getfd(descriptor)?;
+    assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
     Ok(())
   }
 
@@ -1120,18 +985,27 @@ mod tests {
     let target = Location::new(&at)?;
     let file = target.open(OFlags::WRONLY, Mode::empty())?;
 
-    rustix::fs::ftruncate(&file, u64::from(MAX_TEXT_BYTES))?;
+    check_exact_fit(&at, &file)?;
+    check_oversized(&at, &file)
+  }
 
-    let exact = LocalFiles::run(read_bytes(&at))?;
+  fn check_exact_fit(at: &Path, file: &rustix::fd::OwnedFd) -> Result<(), Box<dyn Error>> {
+    rustix::fs::ftruncate(file, u64::from(MAX_TEXT_BYTES))?;
+
+    let exact = LocalFiles::run(read_bytes(at))?;
     let length = u32::try_from(exact.len())?;
 
     assert_eq!(length, MAX_TEXT_BYTES);
 
-    rustix::fs::ftruncate(&file, u64::from(MAX_TEXT_BYTES).within_limits_add(1))?;
+    Ok(())
+  }
 
-    let refused = LocalFiles::run(read_bytes(&at)).map_err(|fault| fault.kind());
-    let prefix = LocalFiles::run(read_prefix(&at, 3))?;
-    let Ok(stored) = LocalFiles::run(read(&at));
+  fn check_oversized(at: &Path, file: &rustix::fd::OwnedFd) -> Result<(), Box<dyn Error>> {
+    rustix::fs::ftruncate(file, u64::from(MAX_TEXT_BYTES).within_limits_add(1))?;
+
+    let refused = LocalFiles::run(read_bytes(at)).map_err(|fault| fault.kind());
+    let prefix = LocalFiles::run(read_prefix(at, 3))?;
+    let Ok(stored) = LocalFiles::run(read(at));
 
     assert_eq!(refused, Err(io::ErrorKind::FileTooLarge));
     assert_eq!(prefix, [0; 3]);
@@ -1199,22 +1073,8 @@ mod tests {
     let kept = LocalFiles::run(read_bytes(&at))?;
     let left = directory_names(&here)?;
 
-    let refused = match &second {
-      Err(Unwritten::Moving(_, fault)) => Some(fault.kind()),
-      Ok(())
-      | Err(
-        Unwritten::Making(..)
-        | Unwritten::Filling(..)
-        | Unwritten::Settling(..)
-        | Unwritten::Keeping(..)
-        | Unwritten::Naming(..)
-        | Unwritten::Cleaning(..),
-      ) => None,
-    };
-
-    assert_eq!(
-      refused,
-      Some(std::io::ErrorKind::AlreadyExists),
+    assert!(
+      matches!(&second, Err(Unwritten::Moving(_, fault)) if fault.kind() == io::ErrorKind::AlreadyExists),
       "{second:?}"
     );
     assert_eq!(kept, b"first");
@@ -1358,12 +1218,10 @@ mod tests {
 
     mkdir(&beside)?;
 
-    let through = match LocalFiles::run(whole(&at, b"the new one")) {
-      Ok(()) => "it wrote through an obstacle",
-      Err(_unwritten) => "it stopped at the obstacle",
-    };
-
-    assert_eq!(through, "it stopped at the obstacle");
+    assert!(matches!(
+      LocalFiles::run(whole(&at, b"the new one")),
+      Err(Unwritten::Making(..))
+    ));
     let written = LocalFiles::run(read_bytes(&at))?;
 
     assert_eq!(written, b"the one that was there");
@@ -1377,11 +1235,8 @@ mod tests {
     let victim = here.join("victim");
 
     LocalFiles::run(whole(&at, b"original"))?;
-    LocalFiles::run(whole(&victim, b"untouched"))?;
-
     let Ok(staged) = LocalFiles::run(beside(&at));
-
-    symlink(&victim, &staged)?;
+    link_to_victim(&victim, &staged)?;
 
     assert!(matches!(
       LocalFiles::run(whole(&at, b"replacement")),
@@ -1392,9 +1247,14 @@ mod tests {
       Err(Unwritten::Making(..))
     ));
 
-    let written = LocalFiles::run(read_bytes(&at))?;
-    let untouched = LocalFiles::run(read_bytes(&victim))?;
-    let about = metadata(&staged)?;
+    check_staging_link(&at, &victim, &staged)?;
+    Ok(())
+  }
+
+  fn check_staging_link(at: &Path, victim: &Path, staged: &Path) -> io::Result<()> {
+    let written = LocalFiles::run(read_bytes(at))?;
+    let untouched = LocalFiles::run(read_bytes(victim))?;
+    let about = metadata(staged)?;
 
     assert_eq!(written, b"original");
     assert_eq!(untouched, b"untouched");
@@ -1508,55 +1368,60 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "two scoped workers perform fifty writes each to regular files in a local fixture; joining them is required before their borrowed buffers are released, and completion of filesystem I/O is the kernel's responsibility"
-    )
-  )]
   fn two_writers_at_once_each_leave_a_whole_file() -> Result<(), Box<dyn Error>> {
     let here = somewhere("two")?;
     let at = here.join("thing");
     let long = vec![b'a'; 1_048_576];
     let short = vec![b'b'; 1_024];
-
     LocalFiles::run(whole(&at, &short))?;
 
     std::thread::scope(|scope| {
-      let one = scope.spawn(|| {
-        for _ in 0..50 {
-          LocalFiles::run(whole(&at, &long))?;
-        }
-
-        Ok::<(), Unwritten>(())
-      });
-      let two = scope.spawn(|| {
-        for _ in 0..50 {
-          LocalFiles::run(whole(&at, &short))?;
-        }
-
-        Ok::<(), Unwritten>(())
-      });
-
-      for _ in 0..100 {
-        let held = LocalFiles::run(read_bytes(&at))?;
-
-        assert!(
-          held == long || held == short,
-          "a write came back torn, {} bytes",
-          held.len()
-        );
-      }
-
-      let first = one.join().map_err(|_panicked| io::Error::from(Errno::IO))?;
-      let second = two.join().map_err(|_panicked| io::Error::from(Errno::IO))?;
-
-      first?;
-      second?;
-
-      Ok(())
+      let one = scope.spawn(|| repeat_write(&at, &long));
+      let two = scope.spawn(|| repeat_write(&at, &short));
+      check_whole_reads(&at, &long, &short)?;
+      finish_writers([one, two])
     })
+  }
+
+  fn repeat_write(at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
+    for _ in 0..50 {
+      LocalFiles::run(whole(at, bytes))?;
+    }
+
+    Ok(())
+  }
+
+  fn check_whole_reads(at: &Path, long: &[u8], short: &[u8]) -> io::Result<()> {
+    for _ in 0..100 {
+      let held = LocalFiles::run(read_bytes(at))?;
+      assert!(
+        [long, short].contains(&held.as_slice()),
+        "a write came back torn, {} bytes",
+        held.len()
+      );
+    }
+
+    Ok(())
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "both writers finish fifty local fixture writes before releasing their borrowed buffers"
+    )
+  )]
+  fn finish_writers(
+    writers: [std::thread::ScopedJoinHandle<'_, Result<(), Unwritten>>; 2],
+  ) -> Result<(), Box<dyn Error>> {
+    for writer in writers {
+      let written = writer
+        .join()
+        .map_err(|_panicked| io::Error::from(Errno::IO))?;
+      written?;
+    }
+
+    Ok(())
   }
 
   #[test]

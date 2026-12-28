@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{Clamper, Interpolation, PdfSample, TupleVec, Values, interpolate};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_number_conversion::Float;
 use console_core_portable_document_syntax::bit_reader::BitReader;
 use console_core_portable_document_syntax::object::Array;
@@ -63,74 +63,66 @@ impl Type0 {
     }
 
     let Ok(dimensions) = dict.get::<Array<'_>>(SIZE);
-    let dimensions_array = match dimensions {
-      Some(array) => array,
-      None => return Ok(None),
-    };
-    let Ok(iter) = dimensions_array.iter::<u32>();
-    let sizes = iter.collect::<IntVec>();
+    Ok(dimensions.and_then(|dimensions_array| {
+      let Ok(iter) = dimensions_array.iter::<u32>();
+      let sizes = iter.collect::<IntVec>();
 
-    match (sizes.as_slice(), sizes.iter().find(|&&size| size == 0)) {
-      ([], _) | (_, Some(_)) => return Ok(None),
-      ([_, ..], None) => {}
-    }
+      match (sizes.as_slice(), sizes.iter().find(|&&size| size == 0)) {
+        ([], _) | (_, Some(_)) => return None,
+        ([_, ..], None) => {}
+      }
 
-    let Ok(encoding) = dict.get::<TupleVec>(ENCODE);
-    let encode = match encoding {
-      Some(encode) => encode,
-      None => sizes
-        .iter()
-        .map(|s| {
-          let Ok(last) = sample_f32(s.within_limits_subtract(1));
+      let Ok(encoding) = dict.get::<TupleVec>(ENCODE);
+      let encode = match encoding {
+        Some(encode) => encode,
+        None => sizes
+          .iter()
+          .map(|s| {
+            let Ok(last) = sample_f32(s.within_limits_subtract(1));
 
-          (0.0, last)
-        })
-        .collect(),
-    };
-
-    let Ok(decoding) = dict.get::<TupleVec>(DECODE);
-    let decode = match decoding {
-      Some(decode) => decode,
-      None => range.clone(),
-    };
-
-    let Ok(channels) = console_core_number_conversion::fitted::<_, u32>(range.len());
-    let num_expected_entries = match sizes.iter().try_fold(u64::from(channels), |count, size| {
-      count.checked_mul(u64::from(*size))
-    }) {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-
-    let decoded = match stream.decoded() {
-      Ok(decoded) => decoded,
-      Err(_decode_failure) => return Ok(None),
-    };
-    let Ok(mut reader) = BitReader::new(&decoded);
-    let mut data = Vec::new();
-
-    for _ in 0..num_expected_entries {
-      let Ok(bits) = reader.read(bits_per_sample);
-      let sample = match bits {
-        Some(value) => value,
-        None => return Ok(None),
+            (0.0, last)
+          })
+          .collect(),
       };
-      data.push(sample);
-    }
 
-    let Ok(samples) = build_table(&data, &sizes, channels);
-    let table = match samples {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+      let Ok(decoding) = dict.get::<TupleVec>(DECODE);
+      let decode = match decoding {
+        Some(decode) => decode,
+        None => range.clone(),
+      };
 
-    Ok(Some(Self {
-      sizes,
-      clamper,
-      bits_per_sample,
-      table,
-      encode,
-      decode,
+      let Ok(channels) = console_core_number_conversion::fitted::<_, u32>(range.len());
+      let num_expected_entries = sizes.iter().try_fold(u64::from(channels), |count, size| {
+        count.checked_mul(u64::from(*size))
+      })?;
+
+      let decoded = match stream.decoded() {
+        Ok(decoded) => decoded,
+        Err(_decode_failure) => return None,
+      };
+      let Ok(mut reader) = BitReader::new(&decoded);
+      let mut data = Vec::new();
+
+      for _ in 0..num_expected_entries {
+        let Ok(bits) = reader.read(bits_per_sample);
+        let sample = match bits {
+          Some(value) => value,
+          None => return None,
+        };
+        data.push(sample);
+      }
+
+      let Ok(samples) = build_table(&data, &sizes, channels);
+      let table = samples?;
+
+      Some(Self {
+        sizes,
+        clamper,
+        bits_per_sample,
+        table,
+        encode,
+        decode,
+      })
     }))
   }
 

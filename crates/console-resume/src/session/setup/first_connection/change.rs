@@ -1,9 +1,7 @@
 //! A preferred mode is accepted only after verification. Restore the previous
 //! mode when needed, while the same set of displays is still connected.
 
-use console_core_state_machine::{
-  Never, SingleEffectMachine, SingleTransition, effect_services,
-};
+use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
 
 use super::Live;
 use crate::SetupFailure;

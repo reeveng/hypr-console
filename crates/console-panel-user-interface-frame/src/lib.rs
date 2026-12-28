@@ -50,15 +50,29 @@ impl<Id: PartialEq> Frame<Id> {
   pub fn response(&self, under: Option<&Id>) -> Result<Feedback, Never> {
     Ok(match (&self.input, under) {
       (Input::Resting, Some(_)) => Feedback::Hovered,
-      (Input::Pressed(active), Some(hit)) => match Equality::from(active == hit) {
-        Equality::Equal => Feedback::Pressed,
-        Equality::Unequal => Feedback::Idle,
-      },
-      (Input::Released(active), Some(hit)) => match Equality::from(active == hit) {
-        Equality::Equal => Feedback::Activated,
-        Equality::Unequal => Feedback::Idle,
-      },
+      (Input::Pressed(active), Some(hit)) => {
+        let Ok(selected_active) = Self::response_active(active, hit);
+        selected_active
+      }
+      (Input::Released(active), Some(hit)) => {
+        let Ok(selected_active) = Self::response_for_active(active, hit);
+        selected_active
+      }
       (_, None) => Feedback::Idle,
+    })
+  }
+
+  fn response_active(active: &Id, hit: &Id) -> Result<Feedback, Never> {
+    Ok(match Equality::from(active == hit) {
+      Equality::Equal => Feedback::Pressed,
+      Equality::Unequal => Feedback::Idle,
+    })
+  }
+
+  fn response_for_active(active: &Id, hit: &Id) -> Result<Feedback, Never> {
+    Ok(match Equality::from(active == hit) {
+      Equality::Equal => Feedback::Activated,
+      Equality::Unequal => Feedback::Idle,
     })
   }
 }

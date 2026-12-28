@@ -8,8 +8,8 @@
 //! when the one below it is the tap one column to its right, whatever the
 //! adaptive pixels were moved to.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;

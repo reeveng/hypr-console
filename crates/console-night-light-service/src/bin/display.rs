@@ -3,15 +3,15 @@
 //! A commit resets omitted outputs to identity, so hotplug also resends the
 //! current transform to the outputs that were already present.
 
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::os::fd::AsFd;
 
-use console_operating_system::wayland::color_transform::hyprland_ctm_control_manager_v1::{
-  self, HyprlandCtmControlManagerV1,
-};
+use crate::temperature::{Step, Temperature, curve, schedule};
 use console_core_atomic_writes::Reader;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_color::temperature::white_balance;
@@ -19,15 +19,21 @@ use console_core_iteration::iterate;
 use console_core_never::Never;
 use console_core_time::Effect;
 use console_defaults::Store;
-use crate::temperature::{Step, Temperature, curve, schedule};
 use console_operating_system::timer::Timers;
+use console_operating_system::wayland::Connections;
+use console_operating_system::wayland::client::globals::{
+  Global, GlobalList, GlobalListContents,
+};
+use console_operating_system::wayland::client::protocol::{wl_output, wl_registry};
+use console_operating_system::wayland::client::{
+  Connection, EventQueue, Proxy, QueueHandle, delegate_noop,
+};
+use console_operating_system::wayland::color_transform::hyprland_ctm_control_manager_v1::{
+  self, HyprlandCtmControlManagerV1,
+};
+use console_operating_system::wayland::{registry, waiting};
 use console_operating_system_wall_clock::WallClock;
 use console_readiness::ServiceManager;
-use console_operating_system::wayland::Connections;
-use console_operating_system::wayland::client::globals::{Global, GlobalList, GlobalListContents};
-use console_operating_system::wayland::client::protocol::{wl_output, wl_registry};
-use console_operating_system::wayland::client::{Connection, EventQueue, Proxy, QueueHandle, delegate_noop};
-use console_operating_system::wayland::{registry, waiting};
 
 use super::clock::MinuteTimer;
 

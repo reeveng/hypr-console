@@ -4,9 +4,9 @@
 //! bits follow to say where in the range. Codes of one length are handed out in the order the lines are
 //! listed (B.3), and decoding walks a tree of them one bit at a time.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 
 use console_core_never::Never;
@@ -93,12 +93,7 @@ impl HuffmanTable {
 
       match self.nodes.get(slot) {
         Some(Node::Branch { zero, one }) => {
-          let bit = reader.bit()?;
-          let next = match bit {
-            0 => zero,
-            _ => one,
-          };
-          let following = (*next).ok_or(DecodeError::InvalidHuffmanCode)?;
+          let following = Self::decode_branch(reader, zero, one)?;
 
           at = following;
         }
@@ -108,6 +103,19 @@ impl HuffmanTable {
     }
 
     Err(DecodeError::InvalidHuffmanCode)
+  }
+
+  fn decode_branch(
+    reader: &mut Reader<'_>,
+    zero: &Option<u32>,
+    one: &Option<u32>,
+  ) -> Result<u32, DecodeError> {
+    let bit = reader.bit()?;
+    let next = match bit {
+      0 => zero,
+      _ => one,
+    };
+    (*next).ok_or(DecodeError::InvalidHuffmanCode)
   }
 
   pub(crate) fn decode_in_band(&self, reader: &mut Reader<'_>) -> Result<i32, DecodeError> {
@@ -131,21 +139,7 @@ impl HuffmanTable {
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => break,
         Some(::core::cmp::Ordering::Less) => {
           let prefix = prefix_in(reader, prefix_bits)?;
-          let range = prefix_in(reader, range_bits)?;
-          let size = 1i64
-            .checked_shl(u32::from(range))
-            .ok_or(DecodeError::InvalidHuffmanCode)?;
-          let next = i64::from(low)
-            .checked_add(size)
-            .ok_or(DecodeError::InvalidHuffmanCode)?;
-
-          lines.push(Line {
-            low,
-            prefix,
-            range,
-            kind: Kind::Range,
-          });
-          let advanced = i32::try_from(next).map_err(|_| DecodeError::InvalidHuffmanCode)?;
+          let advanced = Self::read_line(reader, range_bits, &mut lines, low, prefix)?;
 
           low = advanced;
         }
@@ -171,6 +165,39 @@ impl HuffmanTable {
       kind: Kind::Range,
     });
 
+    Self::read_lines(reader, flags, prefix_bits, &mut lines)
+  }
+
+  fn read_line(
+    reader: &mut Reader<'_>,
+    range_bits: u32,
+    lines: &mut Vec<Line>,
+    low: i32,
+    prefix: u8,
+  ) -> Result<i32, DecodeError> {
+    let range = prefix_in(reader, range_bits)?;
+    let size = 1i64
+      .checked_shl(u32::from(range))
+      .ok_or(DecodeError::InvalidHuffmanCode)?;
+    let next = i64::from(low)
+      .checked_add(size)
+      .ok_or(DecodeError::InvalidHuffmanCode)?;
+
+    lines.push(Line {
+      low,
+      prefix,
+      range,
+      kind: Kind::Range,
+    });
+    i32::try_from(next).map_err(|_| DecodeError::InvalidHuffmanCode)
+  }
+
+  fn read_lines(
+    reader: &mut Reader<'_>,
+    flags: u8,
+    prefix_bits: u32,
+    lines: &mut Vec<Line>,
+  ) -> Result<HuffmanTable, DecodeError> {
     match flags & 1 {
       0 => {}
       _ => {
@@ -185,7 +212,7 @@ impl HuffmanTable {
       }
     }
 
-    HuffmanTable::build(&lines)
+    HuffmanTable::build(lines)
   }
 }
 
@@ -201,15 +228,7 @@ fn prefix_in(reader: &mut Reader<'_>, count: u32) -> Result<u8, DecodeError> {
 }
 
 fn assign(lines: &[Line]) -> Result<Vec<u32>, DecodeError> {
-  let longest = match lines.iter().map(|line| u32::from(line.prefix)).max() {
-    Some(longest) => longest,
-    None => 0,
-  };
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(longest), &(LONGEST_PREFIX)) {
-    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::PrefixTooLong),
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-  }
+  let longest = assign_longest(lines)?;
 
   let Ok(width) = index(longest.within_limits_add(1));
   #[cfg_attr(
@@ -221,21 +240,17 @@ fn assign(lines: &[Line]) -> Result<Vec<u32>, DecodeError> {
   )]
   let mut counts = vec![0u32; width];
 
-  for line in lines {
-    let Ok(length) = index(line.prefix);
+  let codes = assign_for_codes(lines, longest, &mut counts)?;
 
-    match counts.get_mut(length) {
-      Some(count) => *count = count.within_limits_add(1),
-      None => return Err(DecodeError::InvalidHuffmanCode),
-    }
-  }
+  Ok(codes)
+}
 
-  match counts.first_mut() {
-    Some(count) => *count = 0,
-    None => return Err(DecodeError::InvalidHuffmanCode),
-  }
-
-  let mut codes = vec![0u32; lines.len()];
+fn assign_for_codes(
+  lines: &[Line],
+  longest: u32,
+  counts: &mut Vec<u32>,
+) -> Result<Vec<u32>, DecodeError> {
+  let mut codes = assign_codes(lines, counts)?;
   let mut first = 0u32;
 
   for length in 1..=longest {
@@ -254,20 +269,64 @@ fn assign(lines: &[Line]) -> Result<Vec<u32>, DecodeError> {
 
     let mut next = first;
 
-    for (line, code) in lines.iter().zip(codes.iter_mut()) {
-      match Equality::from(u32::from(line.prefix) == length) {
-        Equality::Equal => {
-          let following = next.checked_add(1).ok_or(DecodeError::InvalidHuffmanCode)?;
-
-          *code = next;
-          next = following;
-        }
-        Equality::Unequal => {}
-      }
-    }
+    assign_code(lines, &mut codes, length, &mut next)?;
   }
 
   Ok(codes)
+}
+
+fn assign_longest(lines: &[Line]) -> Result<u32, DecodeError> {
+  let longest = match lines.iter().map(|line| u32::from(line.prefix)).max() {
+    Some(longest) => longest,
+    None => 0,
+  };
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(longest), &(LONGEST_PREFIX)) {
+    Some(::core::cmp::Ordering::Greater) => return Err(DecodeError::PrefixTooLong),
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  Ok(longest)
+}
+
+fn assign_codes(lines: &[Line], counts: &mut Vec<u32>) -> Result<Vec<u32>, DecodeError> {
+  for line in lines {
+    let Ok(length) = index(line.prefix);
+
+    match counts.get_mut(length) {
+      Some(count) => *count = count.within_limits_add(1),
+      None => return Err(DecodeError::InvalidHuffmanCode),
+    }
+  }
+
+  match counts.first_mut() {
+    Some(count) => *count = 0,
+    None => return Err(DecodeError::InvalidHuffmanCode),
+  }
+
+  let codes = vec![0u32; lines.len()];
+  Ok(codes)
+}
+
+fn assign_code(
+  lines: &[Line],
+  codes: &mut Vec<u32>,
+  length: u32,
+  next: &mut u32,
+) -> Result<(), DecodeError> {
+  for (line, code) in lines.iter().zip(codes.iter_mut()) {
+    match Equality::from(u32::from(line.prefix) == length) {
+      Equality::Equal => {
+        let following = next.checked_add(1).ok_or(DecodeError::InvalidHuffmanCode)?;
+
+        *code = *next;
+        *next = following;
+      }
+      Equality::Unequal => {}
+    }
+  }
+
+  Ok(())
 }
 
 fn insert(nodes: &mut Vec<Node>, line: &Line, code: u32) -> Result<(), DecodeError> {
@@ -277,10 +336,10 @@ fn insert(nodes: &mut Vec<Node>, line: &Line, code: u32) -> Result<(), DecodeErr
     let bit = code.wrapping_shr(place) & 1;
     let Ok(slot) = index(at);
     let child = match nodes.get(slot) {
-      Some(Node::Branch { zero, one }) => match bit {
-        0 => *zero,
-        _ => *one,
-      },
+      Some(Node::Branch { zero, one }) => {
+        let Ok(selected_bit) = insert_bit(bit, zero, one);
+        selected_bit
+      }
       Some(Node::Leaf(_)) | None => return Err(DecodeError::ConflictingCodes),
     };
 
@@ -307,6 +366,17 @@ fn insert(nodes: &mut Vec<Node>, line: &Line, code: u32) -> Result<(), DecodeErr
     };
   }
 
+  insert_slot(nodes, line, at)
+}
+
+fn insert_bit(bit: u32, zero: &Option<u32>, one: &Option<u32>) -> Result<Option<u32>, Never> {
+  Ok(match bit {
+    0 => *zero,
+    _ => *one,
+  })
+}
+
+fn insert_slot(nodes: &mut Vec<Node>, line: &Line, at: u32) -> Result<(), DecodeError> {
   let Ok(slot) = index(at);
 
   match nodes.get_mut(slot) {
@@ -328,31 +398,22 @@ fn value(line: &Line, reader: &mut Reader<'_>) -> Result<Option<i32>, DecodeErro
         Kind::Lower => low.within_limits_subtract(offset),
         Kind::Range | Kind::OutOfBand => low.within_limits_add(offset),
       };
-      let found = i32::try_from(placed).map_err(|_| DecodeError::InvalidHuffmanCode)?;
-
-      Ok(Some(found))
+      value_with_placed(placed)
     }
   }
+}
+
+fn value_with_placed(placed: i64) -> Result<Option<i32>, DecodeError> {
+  let found = i32::try_from(placed).map_err(|_| DecodeError::InvalidHuffmanCode)?;
+
+  Ok(Some(found))
 }
 
 pub(crate) fn symbol_table(
   reader: &mut Reader<'_>,
   symbols: u32,
 ) -> Result<HuffmanTable, DecodeError> {
-  let mut run_lines = Vec::new();
-
-  for code in 0..35i32 {
-    let prefix = prefix_in(reader, 4)?;
-
-    run_lines.push(Line {
-      low: code,
-      prefix,
-      range: 0,
-      kind: Kind::Range,
-    });
-  }
-
-  let runs = HuffmanTable::build(&run_lines)?;
+  let runs = symbol_table_runs(reader)?;
   let mut lengths: Vec<u8> = Vec::new();
   let Ok(wanted) = index(symbols);
 
@@ -385,6 +446,23 @@ pub(crate) fn symbol_table(
   }
 
   HuffmanTable::build(&lines)
+}
+
+fn symbol_table_runs(reader: &mut Reader<'_>) -> Result<HuffmanTable, DecodeError> {
+  let mut run_lines = Vec::new();
+
+  for code in 0..35i32 {
+    let prefix = prefix_in(reader, 4)?;
+
+    run_lines.push(Line {
+      low: code,
+      prefix,
+      range: 0,
+      kind: Kind::Range,
+    });
+  }
+
+  HuffmanTable::build(&run_lines)
 }
 
 fn repeat(lengths: &mut Vec<u8>, code: i32, reader: &mut Reader<'_>) -> Result<(), DecodeError> {

@@ -32,8 +32,8 @@ pub fn awake(since: Duration) -> Result<Wake, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use console_core_time::Duration;
+  use console_core_time::DurationArithmetic;
 
   use super::{QUIET, Wake, awake};
 

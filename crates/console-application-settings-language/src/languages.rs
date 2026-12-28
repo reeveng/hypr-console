@@ -29,8 +29,8 @@
 //! day this desktop speaks a second language. A machine without `iso-codes`
 //! draws the codes instead and says why once.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
@@ -76,10 +76,12 @@ impl Locale {
   }
 
   pub fn lang(&self) -> Result<String, Never> {
-    Ok(self.name.find('.').map_or_else(
-      || format!("{}.{UTF8}", self.name),
-      |_| self.name.clone(),
-    ))
+    Ok(
+      self
+        .name
+        .find('.')
+        .map_or_else(|| format!("{}.{UTF8}", self.name), |_| self.name.clone()),
+    )
   }
 }
 
@@ -96,29 +98,8 @@ pub fn read(named: Named<'_>) -> Result<Option<Locale>, Never> {
     None => name,
   };
 
-  let mut parts = stem.split('@');
-
-  let named_3 = match parts.next() {
-    Some(named_2) => named_2,
-    None => stem,
-  };
-
-  let how = match parts.next() {
-    Some(how) => how,
-    None => NOTHING_SAID,
-  };
-
-  let mut halves = named_3.split('_');
-
-  let language = match halves.next() {
-    Some(language) => language,
-    None => named_3,
-  };
-
-  let place = match halves.next() {
-    Some(place) => place,
-    None => NOTHING_SAID,
-  };
+  let Ok((locale, how)) = components(stem, '@');
+  let Ok((language, place)) = components(locale, '_');
 
   match language {
     "" | "C" | "POSIX" => Ok(None),
@@ -130,6 +111,22 @@ pub fn read(named: Named<'_>) -> Result<Option<Locale>, Never> {
       how: how.to_string(),
     })),
   }
+}
+
+fn components(text: &str, separator: char) -> Result<(&str, &str), Never> {
+  let mut parts = text.split(separator);
+
+  let first = match parts.next() {
+    Some(part) => part,
+    None => text,
+  };
+
+  let second = match parts.next() {
+    Some(part) => part,
+    None => NOTHING_SAID,
+  };
+
+  Ok((first, second))
 }
 
 pub fn supported(said: &str) -> Result<Vec<Locale>, Never> {
@@ -148,7 +145,7 @@ pub fn supported(said: &str) -> Result<Vec<Locale>, Never> {
       Equality::Unequal => continue,
     }
 
-    let one = read(Named { name, charset })?;
+    let Ok(one) = read(Named { name, charset });
 
     match one {
       Some(locale) => kept.push(locale),
@@ -426,6 +423,10 @@ pub fn current_locale(
     None => return Ok(None),
   };
 
+  current_locale_wanted(languages, said)
+}
+
+fn current_locale_wanted(languages: &[Language], said: &str) -> Result<Option<Locale>, Never> {
   let Ok(wanted) = plainly(said);
 
   for language in languages {

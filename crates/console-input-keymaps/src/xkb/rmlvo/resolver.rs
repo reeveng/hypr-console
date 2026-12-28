@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::code_loader::CodeLoader;
 use crate::xkb::code_loader::CodeType;
@@ -44,6 +43,7 @@ use crate::xkb::span::Span;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::SpanUnit;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::FromBytes;
@@ -371,15 +371,12 @@ fn create_includes(
   walk.active_includes.insert(names.rules.val);
   let mut cache = ParserCache::default();
   let mut tokens = vec![];
-  let mut lexers: Vec<(Interned, Lexer)> = vec![];
-  let Ok(first_lexer) = create_lexer(tables, names.rules);
+  let Ok(mut lexers) = create_lexers(tables, names);
 
-  match first_lexer {
-    Some(lexer) => lexers.push((names.rules.val, lexer)),
-    None => {}
-  }
-
-  let stints = names.max_includes.within_limits_multiply(2).within_limits_add(2);
+  let stints = names
+    .max_includes
+    .within_limits_multiply(2)
+    .within_limits_add(2);
 
   for _ in 0..stints {
     let (name, mut lexer) = match lexers.pop() {
@@ -401,6 +398,21 @@ fn create_includes(
   }
 
   Ok(walk.includes)
+}
+
+fn create_lexers(
+  tables: &mut Tables<'_, '_, '_>,
+  names: &Names<'_>,
+) -> Result<Vec<(Interned, Lexer)>, Never> {
+  let mut lexers: Vec<(Interned, Lexer)> = vec![];
+  let Ok(first_lexer) = create_lexer(tables, names.rules);
+
+  match first_lexer {
+    Some(lexer) => lexers.push((names.rules.val, lexer)),
+    None => {}
+  }
+
+  Ok(lexers)
 }
 
 impl Includes {
@@ -530,6 +542,14 @@ impl Walk<'_> {
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
+    self.include_create_lexer(tables, include)
+  }
+
+  fn include_create_lexer(
+    &mut self,
+    tables: &mut Tables<'_, '_, '_>,
+    include: Spanned<Interned>,
+  ) -> Result<Next, Never> {
     match Availability::from(self.active_includes.insert(include.val)) {
       Availability::Claimed => {
         let Ok(()) = tables.diagnostics.push(
@@ -556,7 +576,9 @@ impl Walk<'_> {
   fn mapping(&mut self, keys: &[MappingKey], values: &[MappingValue]) -> Result<(), Never> {
     let options = match keys.iter().find(|key| matches!(key, MappingKey::Option)) {
       Some(MappingKey::Option) => OptionKey::Present,
-      Some(MappingKey::Model | MappingKey::Layout(_) | MappingKey::Variant(_)) | None => OptionKey::Absent,
+      Some(MappingKey::Model | MappingKey::Layout(_) | MappingKey::Variant(_)) | None => {
+        OptionKey::Absent
+      }
     };
     let Ok(groups) = group_keys(keys);
     self.mapping = Mapping::Reading { options, groups };
@@ -612,6 +634,12 @@ impl Walk<'_> {
       Verdict::Fails => return Ok(()),
     }
 
+    let Ok(()) = self.rule_options(options, groups);
+
+    self.expand_values(tables, path, span, values, groups)
+  }
+
+  fn rule_options(&mut self, options: OptionKey, groups: GroupKeys) -> Result<(), Never> {
     match options {
       OptionKey::Present => {}
       OptionKey::Absent => {
@@ -619,7 +647,7 @@ impl Walk<'_> {
       }
     }
 
-    self.expand_values(tables, path, span, values, groups)
+    Ok(())
   }
 
   fn counted(
@@ -672,10 +700,7 @@ impl Walk<'_> {
     }
 
     for group in &mut self.matched_groups {
-      group.availability = match group.rule {
-        RuleMatch::Matching => Availability::Claimed,
-        RuleMatch::Missed => group.availability,
-      };
+      let Ok(()) = Self::settle_for_group(group);
     }
 
     let open = self
@@ -688,6 +713,14 @@ impl Walk<'_> {
       Availability::Claimed => self.mapping = Mapping::Skipping,
     }
 
+    Ok(())
+  }
+
+  fn settle_for_group(group: &mut GroupMatch) -> Result<(), Never> {
+    group.availability = match group.rule {
+      RuleMatch::Matching => Availability::Claimed,
+      RuleMatch::Missed => group.availability,
+    };
     Ok(())
   }
 
@@ -753,19 +786,11 @@ fn holds(
   keys: &[RuleKey],
 ) -> Result<Verdict, Never> {
   for group in matched.iter_mut() {
-    group.rule = match group.availability {
-      Availability::Open => RuleMatch::Matching,
-      Availability::Claimed => RuleMatch::Missed,
-    };
+    let Ok(()) = holds_for_group(group);
   }
 
   for (mapping_key, key) in mapping_keys.iter().zip(keys) {
-    let Ok(verdict) = match mapping_key {
-      MappingKey::Model => model_holds(facts, *key),
-      MappingKey::Option => option_holds(facts, *key),
-      MappingKey::Layout(at) => groups_hold(facts, matched, Part::Layout, *at, *key),
-      MappingKey::Variant(at) => groups_hold(facts, matched, Part::Variant, *at, *key),
-    };
+    let Ok(verdict) = holds_for_key(facts, matched, mapping_key, key);
 
     match verdict {
       Verdict::Holds => {}
@@ -774,6 +799,28 @@ fn holds(
   }
 
   Ok(Verdict::Holds)
+}
+
+fn holds_for_group(group: &mut GroupMatch) -> Result<(), Never> {
+  group.rule = match group.availability {
+    Availability::Open => RuleMatch::Matching,
+    Availability::Claimed => RuleMatch::Missed,
+  };
+  Ok(())
+}
+
+fn holds_for_key(
+  facts: &Facts<'_>,
+  matched: &mut [GroupMatch],
+  mapping_key: &MappingKey,
+  key: &RuleKey,
+) -> Result<Verdict, Never> {
+  match mapping_key {
+    MappingKey::Model => model_holds(facts, *key),
+    MappingKey::Option => option_holds(facts, *key),
+    MappingKey::Layout(at) => groups_hold(facts, matched, Part::Layout, *at, *key),
+    MappingKey::Variant(at) => groups_hold(facts, matched, Part::Variant, *at, *key),
+  }
 }
 
 fn model_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
@@ -796,10 +843,10 @@ fn option_holds(facts: &Facts<'_>, key: RuleKey) -> Result<Verdict, Never> {
     RuleKey::Star | RuleKey::Any => true,
     RuleKey::None => facts.options.is_empty(),
     RuleKey::Some => !facts.options.is_empty(),
-    RuleKey::Macro(name) => match facts.macros.get(&name) {
-      Some(members) => !members.is_disjoint(facts.options),
-      None => false,
-    },
+    RuleKey::Macro(name) => facts
+      .macros
+      .get(&name)
+      .is_some_and(|members| !members.is_disjoint(facts.options)),
     RuleKey::Ident(i) => facts.options.contains(&i),
   };
 
@@ -834,10 +881,7 @@ fn groups_hold(
 ) -> Result<Verdict, Never> {
   let Ok(count) = fitted::<_, u32>(facts.groups.len());
 
-  let wanted = match at {
-    Some(wanted) => wanted,
-    None => MappingKeyIndex::Single,
-  };
+  let Ok(wanted) = groups_hold_wanted(at);
   let range = match (wanted, count == 1) {
     (MappingKeyIndex::Single, true) | (MappingKeyIndex::First, _) => 0..1,
     (MappingKeyIndex::Later, _) => 1..count,
@@ -851,13 +895,22 @@ fn groups_hold(
       return Ok(Verdict::Fails);
     }
   };
+  let Ok(matched_any) = groups_hold_matched_any(facts, matched, part, key, &range);
+
+  Ok(matched_any)
+}
+
+fn groups_hold_matched_any(
+  facts: &Facts<'_>,
+  matched: &mut [GroupMatch],
+  part: Part,
+  key: RuleKey,
+  range: &std::ops::Range<u32>,
+) -> Result<Verdict, Never> {
   let mut matched_any = Verdict::Fails;
 
   for (position, (group, state)) in (0_u32..).zip(facts.groups.iter().zip(matched.iter_mut())) {
-    let named = match part {
-      Part::Layout => group.layout,
-      Part::Variant => group.variant,
-    };
+    let Ok(named) = groups_hold_for_group(part, group);
 
     state.rule = match (state.rule, range.contains(&position)) {
       (RuleMatch::Matching, true) => {
@@ -876,6 +929,20 @@ fn groups_hold(
   }
 
   Ok(matched_any)
+}
+
+fn groups_hold_wanted(at: Option<MappingKeyIndex>) -> Result<MappingKeyIndex, Never> {
+  Ok(match at {
+    Some(wanted) => wanted,
+    None => MappingKeyIndex::Single,
+  })
+}
+
+fn groups_hold_for_group(part: Part, group: &Group) -> Result<Option<Interned>, Never> {
+  Ok(match part {
+    Part::Layout => group.layout,
+    Part::Variant => group.variant,
+  })
 }
 
 impl Expansions<'_, '_, '_> {
@@ -927,17 +994,7 @@ impl Expansions<'_, '_, '_> {
         Some(b) => *b,
         None => break,
       };
-      let after_colon = colon;
-      colon = match b {
-        b':' => Colon::Present,
-        _ => Colon::Absent,
-      };
-      let mode = match b {
-        b'+' => Some(MergeMode::Override),
-        b'|' => Some(MergeMode::Augment),
-        b'^' => Some(MergeMode::Replace),
-        _ => None,
-      };
+      let Ok((after_colon, mode)) = Self::expand_for_after_colon(&mut colon, b);
 
       let (next, flushed) = match (mode, b) {
         (Some(merge_mode), _) => {
@@ -963,6 +1020,29 @@ impl Expansions<'_, '_, '_> {
 
     let Ok(Flushed::Retained | Flushed::Abandoned) = self.flush(&mut expansion, offset);
     Ok(())
+  }
+
+  fn expand_for_after_colon(
+    colon: &mut Colon,
+    b: u8,
+  ) -> Result<(Colon, Option<MergeMode>), Never> {
+    let Ok(after_colon) = Self::expand_after_colon(colon, b);
+    let mode = match b {
+      b'+' => Some(MergeMode::Override),
+      b'|' => Some(MergeMode::Augment),
+      b'^' => Some(MergeMode::Replace),
+      _ => None,
+    };
+    Ok((after_colon, mode))
+  }
+
+  fn expand_after_colon(colon: &mut Colon, b: u8) -> Result<Colon, Never> {
+    let after_colon = *colon;
+    *colon = match b {
+      b':' => Colon::Present,
+      _ => Colon::Absent,
+    };
+    Ok(after_colon)
   }
 
   fn merge_mode(
@@ -993,27 +1073,15 @@ impl Expansions<'_, '_, '_> {
     at: u32,
     colon: Colon,
   ) -> Result<(u32, Flushed), Never> {
-    let Ok(measured) = measure(rest);
-
-    let (consumed, found) = match measured {
-      Measured::Found(consumed) => (consumed, Some(consumed)),
-      Measured::Broken(consumed) => (consumed, None),
-    };
+    let Ok((consumed, found)) = Self::percent_consumed(rest);
     let end = at.within_limits_add(1).within_limits_add(consumed);
     let lo = expansion.value.span.lo;
 
-    let decoded = match found {
-      Some(length) => {
-        let Ok(taken) = index(length);
-        let encoding = match rest.get(..taken) {
-          Some(encoding) => encoding,
-          None => rest,
-        };
-        let Ok(decoded) = decode(encoding, colon, lo.within_limits_add(end));
-        decoded
-      }
-      None => None,
-    };
+    let decoded = found.and_then(|length| {
+      let Ok(encoding) = Self::percent_encoding(rest, length);
+      let Ok(decoded) = decode(encoding, colon, lo.within_limits_add(end));
+      decoded
+    });
 
     let invalid = Span {
       lo: lo.within_limits_add(at),
@@ -1042,6 +1110,23 @@ impl Expansions<'_, '_, '_> {
 
     let Ok(flushed) = self.write(expansion, encoding, piece, at);
     Ok((end, flushed))
+  }
+
+  fn percent_consumed(rest: &[u8]) -> Result<(u32, Option<u32>), Never> {
+    let Ok(measured) = measure(rest);
+
+    Ok(match measured {
+      Measured::Found(consumed) => (consumed, Some(consumed)),
+      Measured::Broken(consumed) => (consumed, None),
+    })
+  }
+
+  fn percent_encoding(rest: &[u8], length: u32) -> Result<&[u8], Never> {
+    let Ok(taken) = index(length);
+    Ok(match rest.get(..taken) {
+      Some(encoding) => encoding,
+      None => rest,
+    })
   }
 
   fn invalid(&mut self, span: Span) -> Result<(), Never> {
@@ -1076,6 +1161,12 @@ impl Expansions<'_, '_, '_> {
       Lead::None | Lead::Prefix(_) => {}
     }
 
+    let Ok(()) = self.write_wrapping(encoding);
+
+    self.write_piece(encoding, piece)
+  }
+
+  fn write_wrapping(&mut self, encoding: PercentEncoding) -> Result<(), Never> {
     match encoding.wrapping {
       Wrapping::Parenthesized => self.stash.push(b'('),
       Wrapping::Bare => {}
@@ -1086,6 +1177,10 @@ impl Expansions<'_, '_, '_> {
       Lead::None | Lead::MergeMode(_) => {}
     }
 
+    Ok(())
+  }
+
+  fn write_piece(&mut self, encoding: PercentEncoding, piece: Piece) -> Result<Flushed, Never> {
     match piece {
       Piece::Name(name) => {
         let Ok(spelled) = self.interner.get(name);
@@ -1109,6 +1204,10 @@ impl Expansions<'_, '_, '_> {
       1.. => {}
     }
 
+    self.flush_segment(expansion, end)
+  }
+
+  fn flush_segment(&mut self, expansion: &mut Expansion<'_>, end: u32) -> Result<Flushed, Never> {
     let segment = expansion.segment;
 
     match (segment.merge_mode, expansion.includes.front()) {
@@ -1125,6 +1224,15 @@ impl Expansions<'_, '_, '_> {
       hi: span_lo.within_limits_add(end),
     };
 
+    self.flush_with_span(expansion, segment, span)
+  }
+
+  fn flush_with_span(
+    &mut self,
+    expansion: &mut Expansion<'_>,
+    segment: Segment,
+    span: Span,
+  ) -> Result<Flushed, Never> {
     match SuffixMatch::from(self.stash.ends_with(b":all")) {
       SuffixMatch::Found => {
         let Ok(()) = self.flush_every_group(expansion, span);
@@ -1229,10 +1337,7 @@ fn measure(rest: &[u8]) -> Result<Measured, Never> {
     b'(' => {
       let Ok(close) = closing(after_lead, b')');
 
-      return Ok(match close {
-        Some(at) => Measured::Found(at.within_limits_add(2)),
-        None => Measured::Broken(length),
-      });
+      return measure_close(length, close);
     }
     b'+' | b'|' | b'^' | b'-' | b'_' => match after_lead.split_first() {
       Some((letter, after_letter)) => (*letter, 2_u32, after_letter),
@@ -1258,17 +1363,25 @@ fn measure(rest: &[u8]) -> Result<Measured, Never> {
   })
 }
 
+fn measure_close(length: u32, close: Option<u32>) -> Result<Measured, Never> {
+  Ok(match close {
+    Some(at) => Measured::Found(at.within_limits_add(2)),
+    None => Measured::Broken(length),
+  })
+}
+
 fn decode(encoding: &[u8], colon: Colon, hi: SpanUnit) -> Result<Option<PercentEncoding>, Never> {
-  let (wrapping, inner) = match encoding {
-    [b'(', inner @ .., _] => (Wrapping::Parenthesized, inner),
-    _ => (Wrapping::Bare, encoding),
+  let (wrapping, inner) = {
+    let Ok(wrappingu) = decode_encoding(encoding);
+    wrappingu
   };
 
   let (first, after_first) = match inner.split_first() {
     Some((first, after_first)) => (*first, after_first),
     None => return Ok(None),
   };
-  let merge_mode_at = |mode: MergeMode| Lead::MergeMode(mode.spanned(hi.within_limits_subtract(1), hi));
+  let merge_mode_at =
+    |mode: MergeMode| Lead::MergeMode(mode.spanned(hi.within_limits_subtract(1), hi));
   let (lead, rest) = match first {
     b'|' => (merge_mode_at(MergeMode::Augment), after_first),
     b'+' => (merge_mode_at(MergeMode::Override), after_first),
@@ -1294,13 +1407,10 @@ fn decode(encoding: &[u8], colon: Colon, hi: SpanUnit) -> Result<Option<PercentE
     (Component::Layout | Component::Variant, [b'[', inside @ .., b']']) => match inside {
       b"%i" => Indexed::ByMatch,
       number => {
-        let numbered = match u32::from_bytes_dec(number) {
-          Some(value) => {
-            let Ok(group) = GroupIdx::new(value);
-            group
-          }
-          None => None,
-        };
+        let numbered = u32::from_bytes_dec(number).and_then(|value| {
+          let Ok(group) = GroupIdx::new(value);
+          group
+        });
 
         match numbered {
           Some(group) => Indexed::At(group),
@@ -1319,6 +1429,13 @@ fn decode(encoding: &[u8], colon: Colon, hi: SpanUnit) -> Result<Option<PercentE
   }))
 }
 
+fn decode_encoding(encoding: &[u8]) -> Result<(Wrapping, &[u8]), Never> {
+  Ok(match encoding {
+    [b'(', inner @ .., _] => (Wrapping::Parenthesized, inner),
+    _ => (Wrapping::Bare, encoding),
+  })
+}
+
 fn resolve(
   names: &Names<'_>,
   expanding: Option<u32>,
@@ -1326,13 +1443,10 @@ fn resolve(
 ) -> Result<Piece, Never> {
   let Ok(count) = fitted::<_, u32>(names.groups.len());
 
-  let matched = match expanding {
-    Some(at) => {
-      let Ok(position) = index(at);
-      names.groups.get(position)
-    }
-    None => None,
-  };
+  let matched = expanding.and_then(|at| {
+    let Ok(position) = index(at);
+    names.groups.get(position)
+  });
   let (group, validity) = match encoding.indexed {
     Indexed::At(wanted) => {
       let Ok(raw) = wanted.raw();
@@ -1352,18 +1466,15 @@ fn resolve(
   let piece = match (encoding.component, expanding) {
     (Component::Index, Some(at)) => Piece::Number(at.within_limits_add(1)),
     (Component::Index, None) => Piece::Invalid,
-    (Component::Model, _) => match names.model {
-      Some(model) => Piece::Name(model),
-      None => Piece::Invalid,
-    },
-    (Component::Layout, _) => match group.and_then(|g| g.layout) {
-      Some(layout) => Piece::Name(layout),
-      None => Piece::Invalid,
-    },
-    (Component::Variant, _) => match group.and_then(|g| g.variant) {
-      Some(variant) => Piece::Name(variant),
-      None => Piece::Skipped,
-    },
+    (Component::Model, _) => names
+      .model
+      .map_or(Piece::Invalid, |model| Piece::Name(model)),
+    (Component::Layout, _) => group
+      .and_then(|g| g.layout)
+      .map_or(Piece::Invalid, |layout| Piece::Name(layout)),
+    (Component::Variant, _) => group
+      .and_then(|g| g.variant)
+      .map_or(Piece::Skipped, |variant| Piece::Name(variant)),
   };
 
   Ok(match (piece, validity) {

@@ -1,8 +1,5 @@
 //! Connect the Wayland event loop to the Linux session and scanout adapter.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
-use console_core_time::DurationArithmetic;
 use crate::control::Command;
 use crate::desktop::frame_feedback;
 use crate::desktop::output::{
@@ -14,23 +11,26 @@ use crate::native::Inputs;
 use crate::presentation::accelerated::Accelerated;
 use crate::presentation::{FrameLayout, retained::RetainedScanout};
 use console_compositor_core::output::{ModePreference, OutputId, Power};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_effect::Clock;
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system::descriptor_wait::{self, Polling, Readiness};
 use console_operating_system::input::{Service, hotplug};
 use console_operating_system::kms::{
   AdaptiveSync, DisplayChange, Hotplug, PresentationClock, Session, SessionEvent,
   SharedSubmission, Submission,
 };
-use console_operating_system::{Effect, run_shared};
 use console_operating_system::wayland::server::DisplayHandle;
 use console_operating_system::wayland::server::backend::ObjectId;
 use console_operating_system::wayland::server::protocol::{wl_callback, wl_seat};
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system::{Effect, run_shared};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
@@ -156,46 +156,13 @@ impl NativeKms {
     settings: &OutputSettings,
     devices: &mut impl Service,
   ) -> io::Result<Self> {
-    let stop = console_signals::stop_pipe()?;
-    let session = Session::open()?;
-    session.activate()?;
+    let (stop, session) = Self::open_stop()?;
     let Ok(watch) = Inputs::watch();
     let mut input = watch.run(devices)?;
     input.open_session(&session)?;
-    let watch_2 = match Hotplug::watch_cards(&card, &settings.hardware.additional_cards) {
-      Ok(monitor) => Some(monitor),
-      Err(fault) => {
-        console_core_logging::warn!("could not subscribe to DRM connector events: {fault}");
-        None
-      }
-    };
+    let Ok(watch_2) = Self::open_watch(&card, settings);
     let Ok(observed_modes) = collect_modes(settings);
-    let (display, active_modes) = match Cards::open(
-      &session,
-      &card,
-      &settings.hardware,
-      &observed_modes,
-      Power::On,
-    ) {
-      Ok(scanout) => (scanout, observed_modes.clone()),
-      Err(fault) => match Equality::from(observed_modes.is_empty()) {
-        Equality::Unequal => {
-          console_core_logging::warn!(
-            "could not apply the configured DRM modes: {fault}; using preferred modes"
-          );
-          let preferred = Cards::open(
-            &session,
-            &card,
-            &settings.hardware,
-            &ModePreferences::new(),
-            Power::On,
-          )?;
-
-          (preferred, ModePreferences::new())
-        }
-        Equality::Equal => return Err(fault),
-      },
-    };
+    let (display, active_modes) = Self::open_display(&card, settings, &session, &observed_modes)?;
     let Ok(outputs) = display.outputs();
     let Ok(()) = warn_unavailable_modes(&active_modes, &outputs);
     #[cfg(feature = "vulkan")]
@@ -204,19 +171,18 @@ impl NativeKms {
       .get(&None)
       .ok_or_else(|| io::Error::other("missing primary display card"))?;
     #[cfg(feature = "vulkan")]
-    let accelerated =
-      match console_operating_system::vulkan::DeviceSelection::display(device)
-        .and_then(Accelerated::open)
-      {
-        Ok(renderer) => {
-          console_core_logging::info!("compositor: using Vulkan for native composition");
-          Some(renderer)
-        }
-        Err(fault) => {
-          console_core_logging::warn!("compositor: using software composition: {fault}");
-          None
-        }
-      };
+    let accelerated = match console_operating_system::vulkan::DeviceSelection::display(device)
+      .and_then(Accelerated::open)
+    {
+      Ok(renderer) => {
+        console_core_logging::info!("compositor: using Vulkan for native composition");
+        Some(renderer)
+      }
+      Err(fault) => {
+        console_core_logging::warn!("compositor: using software composition: {fault}");
+        None
+      }
+    };
 
     let mut native = Self {
       display: Display::Active {
@@ -244,6 +210,58 @@ impl NativeKms {
     native.remember_outputs()?;
 
     Ok(native)
+  }
+
+  fn open_stop() -> io::Result<(OwnedFd, Session)> {
+    let stop = console_signals::stop_pipe()?;
+    let session = Session::open()?;
+    session.activate()?;
+    Ok((stop, session))
+  }
+
+  fn open_watch(
+    card: &PathBuf,
+    settings: &OutputSettings,
+  ) -> core::result::Result<Option<Hotplug>, Never> {
+    Ok(
+      match Hotplug::watch_cards(card, &settings.hardware.additional_cards) {
+        Ok(monitor) => Some(monitor),
+        Err(fault) => {
+          console_core_logging::warn!("could not subscribe to DRM connector events: {fault}");
+          None
+        }
+      },
+    )
+  }
+
+  fn open_display(
+    card: &PathBuf,
+    settings: &OutputSettings,
+    session: &Session,
+    observed_modes: &BTreeMap<String, ModePreference>,
+  ) -> io::Result<(Cards, BTreeMap<String, ModePreference>)> {
+    Ok(
+      match Cards::open(session, card, &settings.hardware, observed_modes, Power::On) {
+        Ok(scanout) => (scanout, observed_modes.clone()),
+        Err(fault) => match Equality::from(observed_modes.is_empty()) {
+          Equality::Unequal => {
+            console_core_logging::warn!(
+              "could not apply the configured DRM modes: {fault}; using preferred modes"
+            );
+            let preferred = Cards::open(
+              session,
+              card,
+              &settings.hardware,
+              &ModePreferences::new(),
+              Power::On,
+            )?;
+
+            (preferred, ModePreferences::new())
+          }
+          Equality::Equal => return Err(fault),
+        },
+      },
+    )
   }
 
   pub fn mode(&self) -> io::Result<OutputMode> {
@@ -388,10 +406,7 @@ impl NativeKms {
           }
         }
 
-        return match self.display {
-          Display::Active { .. } => self.reopen(now, desktop, wayland),
-          Display::Unavailable { .. } | Display::Paused => Ok(()),
-        };
+        return self.refresh_modes_reopen(now, desktop, wayland);
       }
     }
 
@@ -451,6 +466,18 @@ impl NativeKms {
         Ok(())
       }
       Equality::Unequal => self.reopen(now, desktop, wayland),
+    }
+  }
+
+  fn refresh_modes_reopen(
+    &mut self,
+    now: Duration,
+    desktop: &mut Desktop,
+    wayland: &DisplayHandle,
+  ) -> io::Result<()> {
+    match self.display {
+      Display::Active { .. } => self.reopen(now, desktop, wayland),
+      Display::Unavailable { .. } | Display::Paused => Ok(()),
     }
   }
 
@@ -798,27 +825,45 @@ impl NativeKms {
         Ordering::Equal | Ordering::Greater => DisplayAction::Reopen,
       },
       (Display::Active { scanout, .. }, event, change) => {
-        let topology = match change {
-          DisplayChange::Current => DisplayChange::Current,
-          DisplayChange::Modified => match scanout.secondary_cards {
-            cards::SecondaryCards::Absent => DisplayChange::Modified,
-            cards::SecondaryCards::Available => {
-              let Ok(topology) = self.display_change();
+        let Ok(topology) = self.display_action_for_change(scanout, change);
 
-              topology
-            }
-          },
-        };
-
-        match (event, topology) {
-          (_, DisplayChange::Modified) | (Readiness::Failed, _) => DisplayAction::Reopen,
-          (Readiness::Readable, DisplayChange::Current) => DisplayAction::ReadEvents,
-          (Readiness::Idle, DisplayChange::Current) => DisplayAction::Retain,
+        {
+          let Ok(resolved) = Self::display_action_on_change(event, topology);
+          resolved
         }
       }
     };
 
     Ok(action)
+  }
+
+  fn display_action_on_change(
+    event: Readiness,
+    topology: DisplayChange,
+  ) -> Result<DisplayAction, Never> {
+    Ok(match (event, topology) {
+      (_, DisplayChange::Modified) | (Readiness::Failed, _) => DisplayAction::Reopen,
+      (Readiness::Readable, DisplayChange::Current) => DisplayAction::ReadEvents,
+      (Readiness::Idle, DisplayChange::Current) => DisplayAction::Retain,
+    })
+  }
+
+  fn display_action_for_change(
+    &self,
+    scanout: &Box<Cards>,
+    change: DisplayChange,
+  ) -> Result<DisplayChange, Never> {
+    Ok(match change {
+      DisplayChange::Current => DisplayChange::Current,
+      DisplayChange::Modified => match scanout.secondary_cards {
+        cards::SecondaryCards::Absent => DisplayChange::Modified,
+        cards::SecondaryCards::Available => {
+          let Ok(topology) = self.display_change();
+
+          topology
+        }
+      },
+    })
   }
 
   fn display_change(&self) -> Result<DisplayChange, Never> {
@@ -828,10 +873,10 @@ impl NativeKms {
           let Ok(rank) = mode_rank(&self.active_modes, name, size, refresh);
           rank
         }) {
-          Ok(observed) => match Equality::from(observed == self.outputs) {
-            Equality::Equal => DisplayChange::Current,
-            Equality::Unequal => DisplayChange::Modified,
-          },
+          Ok(observed) => {
+            let Ok(selected_observed) = self.display_change_observed(&observed);
+            selected_observed
+          }
           Err(fault) => {
             console_core_logging::debug!("could not probe DRM outputs: {fault}");
             DisplayChange::Modified
@@ -840,6 +885,16 @@ impl NativeKms {
       }
       Display::Unavailable { .. } => DisplayChange::Modified,
       Display::Paused => DisplayChange::Current,
+    })
+  }
+
+  fn display_change_observed(
+    &self,
+    observed: &[ConnectedOutput],
+  ) -> Result<DisplayChange, Never> {
+    Ok(match Equality::from(observed == self.outputs) {
+      Equality::Equal => DisplayChange::Current,
+      Equality::Unequal => DisplayChange::Modified,
     })
   }
 
@@ -863,10 +918,7 @@ impl NativeKms {
         let Ok(outputs) = scanout.outputs();
         self.outputs = outputs;
         let Ok(()) = warn_unavailable_modes(&self.active_modes, &self.outputs);
-        let next = match self.outputs.as_slice() {
-          [] => DisplayWake::Poll,
-          [_, ..] => DisplayWake::Repaint,
-        };
+        let Ok(next) = self.reopen_for_installed();
         self.display = Display::Active {
           scanout: Box::new(scanout),
           next,
@@ -886,6 +938,13 @@ impl NativeKms {
     let Ok(()) = desktop.request_repaint();
 
     Ok(())
+  }
+
+  fn reopen_for_installed(&mut self) -> core::result::Result<DisplayWake, Never> {
+    Ok(match self.outputs.as_slice() {
+      [] => DisplayWake::Poll,
+      [_, ..] => DisplayWake::Repaint,
+    })
   }
 
   fn open_replacement(&self) -> io::Result<(Cards, InstalledModes)> {
@@ -936,13 +995,23 @@ impl NativeKms {
         self.session.acknowledge_disable()?;
       }
       (SessionEvent::Enabled, Display::Paused) => {
-        self.input.open_session(&self.session)?;
-        self.reopen(now, desktop, wayland)?;
-        let Ok(()) = self.input.publish(desktop);
+        self.session_changed_for_paused(now, desktop, wayland)?;
       }
       (SessionEvent::Enabled, Display::Active { .. } | Display::Unavailable { .. }) => {}
     }
 
+    Ok(())
+  }
+
+  fn session_changed_for_paused(
+    &mut self,
+    now: Duration,
+    desktop: &mut Desktop,
+    wayland: &DisplayHandle,
+  ) -> io::Result<()> {
+    self.input.open_session(&self.session)?;
+    self.reopen(now, desktop, wayland)?;
+    let Ok(()) = self.input.publish(desktop);
     Ok(())
   }
 
@@ -1223,10 +1292,9 @@ impl Ready {
         Watch::Seat => ready.session = Readiness::from(flags),
         Watch::Stop => ready.stop = Readiness::from(flags),
         Watch::Scanout => {
-          ready.output = match (ready.output, Readiness::from(flags)) {
-            (Readiness::Failed, _) | (_, Readiness::Failed) => Readiness::Failed,
-            (Readiness::Readable, _) | (_, Readiness::Readable) => Readiness::Readable,
-            _ => Readiness::Idle,
+          ready.output = {
+            let Ok(readiness) = Self::collect_for_scanout(&ready, flags);
+            readiness
           }
         }
         Watch::Connectors => ready.connectors = Readiness::from(flags),
@@ -1237,6 +1305,14 @@ impl Ready {
     }
 
     Ok(ready)
+  }
+
+  fn collect_for_scanout(ready: &Ready, flags: Conditions) -> Result<Readiness, Never> {
+    Ok(match (ready.output, Readiness::from(flags)) {
+      (Readiness::Failed, _) | (_, Readiness::Failed) => Readiness::Failed,
+      (Readiness::Readable, _) | (_, Readiness::Readable) => Readiness::Readable,
+      _ => Readiness::Idle,
+    })
   }
 }
 

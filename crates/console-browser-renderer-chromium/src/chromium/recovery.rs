@@ -36,9 +36,10 @@ pub(super) fn address(url: &str) -> Result<Option<&str>, Never> {
 
     match retention {
       Retention::Omit => None,
-      Retention::Restore => {
-        (!authority.is_empty() && !link.contains(['\\', '\n', '\r', '\0'])).then_some(link)
-      }
+      Retention::Restore => match authority {
+        "" => None,
+        _ => (!link.contains(['\\', '\n', '\r', '\0'])).then_some(link),
+      },
     }
   });
   Ok(link)
@@ -141,7 +142,7 @@ impl Retry {
       .take()
       .ok_or_else(|| io::Error::other("download staging is unavailable"))?;
     let context = create_context(pipe)?;
-    let (_target, session) = open_target_in_context(pipe, &context)?;
+    let (_target, session) = open_target_in_context(pipe, &context, super::Browsing::Standard)?;
     Chromium::configure_downloads(pipe, &context, Some(stage.as_ref()))?;
     self.navigate(pipe, &session)?;
 

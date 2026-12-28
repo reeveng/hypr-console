@@ -1,10 +1,10 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::Shaper;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
 use super::ot_layout::*;
 use super::ot_shape_plan::ShapePlan;
 use crate::Direction;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 pub fn position(
   plan: &ShapePlan,
@@ -65,16 +65,7 @@ impl Attachment {
         self.adjust_advances(&mut origin, positions, flow)?;
       }
       attach_type::CURSIVE => {
-        let Ok(orientation) = direction.is_horizontal();
-
-        match orientation {
-          Orientation::Horizontal => {
-            origin.y_offset = origin.y_offset.within_limits_add(target.y_offset)
-          }
-          Orientation::Vertical => {
-            origin.x_offset = origin.x_offset.within_limits_add(target.x_offset)
-          }
-        }
+        let Ok(()) = Self::apply_cursive(direction, target, &mut origin);
       }
       _ => {}
     }
@@ -86,6 +77,25 @@ impl Attachment {
       })
       .ok_or(BufferLimit::GlyphIndex)?;
     *glyph = origin;
+    Ok(())
+  }
+
+  fn apply_cursive(
+    direction: Direction,
+    target: GlyphPosition,
+    origin: &mut GlyphPosition,
+  ) -> core::result::Result<(), Never> {
+    let Ok(orientation) = direction.is_horizontal();
+
+    match orientation {
+      Orientation::Horizontal => {
+        origin.y_offset = origin.y_offset.within_limits_add(target.y_offset)
+      }
+      Orientation::Vertical => {
+        origin.x_offset = origin.x_offset.within_limits_add(target.x_offset)
+      }
+    }
+
     Ok(())
   }
 
@@ -103,6 +113,15 @@ impl Attachment {
     };
     let Ok(range) = indices(bounds);
     let advances = positions.get(range).ok_or(BufferLimit::GlyphIndex)?;
+    self.adjust_advances_order(origin, flow, advances)
+  }
+
+  fn adjust_advances_order(
+    self,
+    origin: &mut GlyphPosition,
+    flow: Flow,
+    advances: &[GlyphPosition],
+  ) -> Result<(), BufferLimit> {
     let order = self.child.cmp(&self.parent);
 
     match (order, flow) {
@@ -199,6 +218,14 @@ fn propagate_attachment_offsets(
     child = parent;
   }
 
+  finish_path(positions, direction, path)
+}
+
+fn finish_path(
+  positions: &mut [GlyphPosition],
+  direction: Direction,
+  path: [Option<Attachment>; 64],
+) -> Result<(), BufferLimit> {
   for attachment in path.into_iter().rev().flatten() {
     attachment.apply(positions, direction)?;
   }
@@ -269,8 +296,8 @@ pub mod GPOS {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn offsets_in_deep_mark_chains_stay_within_the_coordinate_limits() -> Result<(), BufferLimit> {

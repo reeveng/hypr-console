@@ -154,14 +154,13 @@ impl Navigation {
     let code = KeyCode(physical);
 
     Ok(match (pending, press.depressed_modifiers, code) {
-      (Self::AfterG(count), 0, KeyCode::KEY_T) => Some(NavigationEffect::Tab(match count {
-        Some(number) => TabMotion::Number(number),
-        None => TabMotion::Next,
-      })),
+      (Self::AfterG(count), 0, KeyCode::KEY_T) => Some(NavigationEffect::Tab(
+        count.map_or(TabMotion::Next, |number| TabMotion::Number(number)),
+      )),
       (Self::AfterG(count), SHIFT, KeyCode::KEY_T) => {
-        Some(NavigationEffect::Tab(TabMotion::Previous(match count {
-          Some(previous) => previous,
-          None => 1,
+        Some(NavigationEffect::Tab(TabMotion::Previous({
+          let Ok(selected) = Self::press_for_key_t(count);
+          selected
         })))
       }
       (Self::AfterG(count), _, KeyCode::KEY_LEFTSHIFT | KeyCode::KEY_RIGHTSHIFT) => {
@@ -170,47 +169,73 @@ impl Navigation {
       }
       (Self::AfterG(_), _, _) => ordinary,
       (Self::Ready | Self::Count(_), 0, KeyCode::KEY_G) => {
-        *self = Self::AfterG(match pending {
-          Self::Count(count) => Some(count),
-          Self::Ready | Self::AfterG(_) => None,
-        });
+        let Ok(()) = self.press_for_key_g(pending);
         None
       }
       (_, 0, KeyCode::KEY_J | KeyCode::KEY_K) => {
-        let repeat = match pending {
-          Self::Count(count) => count,
-          Self::Ready | Self::AfterG(_) => 1,
-        };
-        let Ok(count) = fitted::<u32, i32>(repeat);
-        let step = match Equality::from(code == KeyCode::KEY_J) {
-          Equality::Equal => count,
-          Equality::Unequal => count.within_limits_reverse_sign(),
-        };
+        let Ok(step) = Self::press_repeat(pending, code);
         Some(NavigationEffect::Apply(Meaning::Step(step)))
       }
       (_, 0, KeyCode::KEY_H) => Some(NavigationEffect::Apply(Meaning::Nudge(-1))),
       (_, 0, KeyCode::KEY_L) => Some(NavigationEffect::Apply(Meaning::Nudge(1))),
       (_, 0, _) => {
-        let Ok(entered) = digit(code);
-
-        match (pending, entered) {
-          (Self::Ready, Some(0) | None) | (Self::Count(_), None) | (Self::AfterG(_), _) => {
-            ordinary
-          }
-          (Self::Ready, Some(digit)) => {
-            *self = Self::Count(digit);
-            None
-          }
-          (Self::Count(count), Some(digit)) => {
-            *self = Self::Count(count.within_limits_multiply(10).within_limits_add(digit));
-            None
-          }
-        }
+        let Ok(selected_entered) = self.press_entered(pending, ordinary, code);
+        selected_entered
       }
       (_, _, _) => {
         let Ok(motion) = tab_shortcut(press);
         motion.map(NavigationEffect::Tab).or(ordinary)
       }
+    })
+  }
+
+  fn press_for_key_t(count: Option<u32>) -> Result<u32, Never> {
+    Ok(match count {
+      Some(previous) => previous,
+      None => 1,
+    })
+  }
+
+  fn press_entered(
+    &mut self,
+    pending: Navigation,
+    ordinary: Option<NavigationEffect>,
+    code: KeyCode,
+  ) -> Result<Option<NavigationEffect>, Never> {
+    Ok({
+      let Ok(entered) = digit(code);
+
+      match (pending, entered) {
+        (Self::Ready, Some(0) | None) | (Self::Count(_), None) | (Self::AfterG(_), _) => ordinary,
+        (Self::Ready, Some(digit)) => {
+          *self = Self::Count(digit);
+          None
+        }
+        (Self::Count(count), Some(digit)) => {
+          *self = Self::Count(count.within_limits_multiply(10).within_limits_add(digit));
+          None
+        }
+      }
+    })
+  }
+
+  fn press_for_key_g(&mut self, pending: Navigation) -> Result<(), Never> {
+    *self = Self::AfterG(match pending {
+      Self::Count(count) => Some(count),
+      Self::Ready | Self::AfterG(_) => None,
+    });
+    Ok(())
+  }
+
+  fn press_repeat(pending: Navigation, code: KeyCode) -> Result<i32, Never> {
+    let repeat = match pending {
+      Self::Count(count) => count,
+      Self::Ready | Self::AfterG(_) => 1,
+    };
+    let Ok(count) = fitted::<u32, i32>(repeat);
+    Ok(match Equality::from(code == KeyCode::KEY_J) {
+      Equality::Equal => count,
+      Equality::Unequal => count.within_limits_reverse_sign(),
     })
   }
 }
@@ -271,19 +296,27 @@ impl Sweep {
 pub fn meaning(key: Keysym, driving: Driving) -> Result<Meaning, Never> {
   match driving {
     Driving::Panel => driven(key),
-    Driving::Question => Ok(match key {
-      Keysym::Escape => Meaning::Abandon,
-      _ => return more(key),
-    }),
+    Driving::Question => meaning_for_question(key),
     Driving::Search => sought(key),
-    Driving::Sure => Ok(match key {
-      Keysym::BackSpace | Keysym::Escape => Meaning::Abandon,
-      Keysym::KP_Enter | Keysym::Return | Keysym::space => Meaning::Choose,
-      Keysym::Left => Meaning::Nudge(-1),
-      Keysym::Right => Meaning::Nudge(1),
-      _ => Meaning::None,
-    }),
+    Driving::Sure => meaning_for_sure(key),
   }
+}
+
+fn meaning_for_question(key: Keysym) -> Result<Meaning, Never> {
+  Ok(match key {
+    Keysym::Escape => Meaning::Abandon,
+    _ => return more(key),
+  })
+}
+
+fn meaning_for_sure(key: Keysym) -> Result<Meaning, Never> {
+  Ok(match key {
+    Keysym::BackSpace | Keysym::Escape => Meaning::Abandon,
+    Keysym::KP_Enter | Keysym::Return | Keysym::space => Meaning::Choose,
+    Keysym::Left => Meaning::Nudge(-1),
+    Keysym::Right => Meaning::Nudge(1),
+    _ => Meaning::None,
+  })
 }
 
 fn sought(key: Keysym) -> Result<Meaning, Never> {

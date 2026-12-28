@@ -32,7 +32,8 @@
 //! backlight costs no one anything, and one panel here goes dark at full.
 
 use console_core_arithmetic::{
-  Percent, Portion, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
+  Percent, Portion, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply,
+  WithinLimitsSubtract,
 };
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -119,7 +120,12 @@ impl Panel {
   }
 
   pub fn part(&self, thousandths: i64) -> Result<i64, Never> {
-    Ok(self.top.within_limits_multiply(thousandths).within_limits_divide(PARTS))
+    Ok(
+      self
+        .top
+        .within_limits_multiply(thousandths)
+        .within_limits_divide(PARTS),
+    )
   }
 
   pub fn ceiling(&self) -> Result<i64, Never> {
@@ -203,7 +209,11 @@ impl Panel {
   }
 
   pub fn as_parts(&self, now: i64) -> Result<i64, Never> {
-    Ok(now.within_limits_multiply(PARTS).within_limits_divide(self.top.max(1)))
+    Ok(
+      now
+        .within_limits_multiply(PARTS)
+        .within_limits_divide(self.top.max(1)),
+    )
   }
 
   pub fn as_points(&self, now: i64) -> Result<Percent, Never> {
@@ -348,10 +358,10 @@ pub fn remembered<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never
 
 #[cfg(test)]
 mod tests {
+  use super::*;
   use console_core_arithmetic::{
     WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
   };
-  use super::*;
 
   fn panel(top: i64) -> Result<Panel, Never> {
     Panel::of(PathBuf::from("/sys/class/backlight/someones"), Top(top))
@@ -407,7 +417,10 @@ mod tests {
     let Ok(top) = panel.ceiling();
 
     assert_eq!(panel.step_from(top, Way::Up), Ok(top));
-    assert_eq!(panel.step_from(top.within_limits_subtract(1), Way::Up), Ok(top));
+    assert_eq!(
+      panel.step_from(top.within_limits_subtract(1), Way::Up),
+      Ok(top)
+    );
     assert!(
       top < panel.top,
       "full is what turns the light off on this panel"

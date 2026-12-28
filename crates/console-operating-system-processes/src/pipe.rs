@@ -1,5 +1,6 @@
 //! Child pipes that give control back when the other end stops responding.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::ElapsedTime;
 use console_core_time::{Duration, DurationArithmetic};
@@ -162,14 +163,7 @@ impl TimedReader {
 }
 
 impl Read for TimedReader {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "std::io::Read requires usize in its trait signature"
-    )
-  )]
-  fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+  fn read(&mut self, bytes: &mut [u8]) -> io::Result<NativeSize> {
     let Ok(now) = crate::commands::monotonic_now();
     let remaining = self
       .patience
@@ -260,18 +254,7 @@ impl TimedReadPipe {
 
     for _ in 0..capacity {
       let Ok(start) = index(received);
-      let buffer = bytes.get_mut(start..).ok_or(io::ErrorKind::InvalidData)?;
-
-      match buffer {
-        [] => break,
-        [_, ..] => {}
-      }
-
-      let Ok(now) = clock.now();
-      let wait = deadline
-        .checked_duration_since(now)
-        .ok_or(io::ErrorKind::TimedOut)?;
-      let read = self.read_some(buffer, wait).run(pipes)?;
+      let read = self.read_before(bytes.get_mut(start..), deadline, clock, pipes)?;
 
       match read {
         0 => break,
@@ -283,6 +266,27 @@ impl TimedReadPipe {
     bytes
       .get_mut(..end)
       .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+  }
+
+  fn read_before(
+    &self,
+    remaining: Option<&mut [u8]>,
+    deadline: Instant,
+    clock: &impl MonotonicClock<Instant = Instant>,
+    pipes: &mut impl PipeService,
+  ) -> io::Result<u32> {
+    let buffer = remaining.ok_or(io::ErrorKind::InvalidData)?;
+
+    match buffer {
+      [] => Ok(0),
+      [_, ..] => {
+        let Ok(now) = clock.now();
+        let wait = deadline
+          .checked_duration_since(now)
+          .ok_or(io::ErrorKind::TimedOut)?;
+        self.read_some(buffer, wait).run(pipes)
+      }
+    }
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -310,20 +314,22 @@ mod tests {
 
   const WAIT: Duration = Duration::from_millis(20);
 
+  fn read_pair() -> io::Result<(TimedReadPipe, OwnedFd)> {
+    let (reader, writer) = pipe_with(PipeFlags::CLOEXEC)?;
+    let input = LocalPipes::run(TimedReadPipe::new(reader))?;
+    Ok((input, writer))
+  }
+
   #[test]
   fn the_reader_distinguishes_timeout_data_and_eof() -> io::Result<()> {
-    let (output_read, _still_writing) = pipe_with(PipeFlags::CLOEXEC)?;
-    let (error_read, error_writer) = pipe_with(PipeFlags::CLOEXEC)?;
-    let output = LocalPipes::run(TimedReadPipe::new(output_read))?;
-    let errors = LocalPipes::run(TimedReadPipe::new(error_read))?;
+    let (output, _still_writing) = read_pair()?;
+    let (errors, error_writer) = read_pair()?;
     let mut buffer = [0; 2];
 
     assert!(
       matches!(LocalPipes::run(output.read_some(&mut buffer, WAIT)), Err(fault) if fault.kind() == io::ErrorKind::TimedOut)
     );
-    let count = write(&error_writer, b"hi").map(u32::try_from)?;
-    let written = count.map_err(io::Error::other)?;
-    assert_eq!(written, 2);
+    assert_eq!(write(&error_writer, b"hi"), Ok(2));
     let ready = LocalPipes::run(output.ready_with(&errors, WAIT))?;
     assert_eq!(ready, [PipeReady::Pending, PipeReady::Readable]);
     let heard = LocalPipes::run(errors.read_some(&mut buffer, WAIT))?;
@@ -337,30 +343,35 @@ mod tests {
     Ok(())
   }
 
-  #[test]
-  fn a_full_child_pipe_returns_control_and_resumes_in_order() -> io::Result<()> {
+  fn full_pipe() -> io::Result<(OwnedFd, TimedPipe, Vec<u8>)> {
     let (reader, output) = pipe_with(PipeFlags::CLOEXEC)?;
     let size = rustix::pipe::fcntl_getpipe_size(&output).map(u32::try_from)?;
     let capacity = size.map_err(io::Error::other)?;
-    let output_2 = LocalPipes::run(TimedPipe::new(output))?;
+    let writer = LocalPipes::run(TimedPipe::new(output))?;
     let bytes = (0..capacity).map(|_| b'a').collect::<Vec<_>>();
-    let written = LocalPipes::run(output_2.write_some(&bytes, WAIT))?;
+    let written = LocalPipes::run(writer.write_some(&bytes, WAIT))?;
+    (written == capacity)
+      .then_some((reader, writer, bytes))
+      .ok_or_else(|| io::Error::from(io::ErrorKind::WriteZero))
+  }
 
-    assert_eq!(written, capacity);
-    assert_eq!(write(&output_2.0, b"b"), Err(Errno::AGAIN));
+  #[test]
+  fn a_full_child_pipe_returns_control_and_resumes_in_order() -> io::Result<()> {
+    let (reader, writer, bytes) = full_pipe()?;
+    assert_eq!(write(&writer.0, b"b"), Err(Errno::AGAIN));
     assert!(matches!(
-      LocalPipes::run(output_2.write_some(b"b", WAIT)),
+      LocalPipes::run(writer.write_some(b"b", WAIT)),
       Err(fault) if fault.kind() == io::ErrorKind::TimedOut
     ));
 
-    let mut drained = bytes.iter().map(|_| 0).collect::<Vec<_>>();
-    let count = rustix::io::read(&reader, drained.as_mut_slice()).map(u32::try_from)?;
-    let counted = count.map_err(io::Error::other)?;
-
-    assert_eq!(counted, capacity);
+    let mut drained = vec![0; bytes.len()];
+    assert_eq!(
+      rustix::io::read(&reader, drained.as_mut_slice()),
+      Ok(bytes.len())
+    );
     assert_eq!(drained, bytes);
 
-    let resumed = LocalPipes::run(output_2.write_some(b"bc", WAIT))?;
+    let resumed = LocalPipes::run(writer.write_some(b"bc", WAIT))?;
 
     assert_eq!(resumed, 2);
 
@@ -370,11 +381,11 @@ mod tests {
     assert_eq!(&last, b"bc");
 
     drop(reader);
-    let mut broken = [PollFd::new(&output_2.0, PollFlags::empty())];
+    let mut broken = [PollFd::new(&writer.0, PollFlags::empty())];
     wait_ready(&mut broken, Duration::from_secs(2))?;
 
     assert!(matches!(
-      LocalPipes::run(output_2.write_some(b"z", WAIT)),
+      LocalPipes::run(writer.write_some(b"z", WAIT)),
       Err(fault) if fault.kind() == io::ErrorKind::BrokenPipe
     ));
 

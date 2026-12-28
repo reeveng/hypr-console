@@ -314,17 +314,7 @@ fn find_glyph_and_point_count(
       Some(Glyph::Composite(composite)) => composite,
     };
     let mut point_count = 0u64;
-    let mut metrics_source = None;
-
-    for (component, flags) in composite.component_glyphs_and_flags() {
-      let Ok(inherit_metrics) = flags.contains(CompositeGlyphFlags::USE_MY_METRICS);
-      point_count = point_count.wrapping_add(1);
-
-      match inherit_metrics {
-        Presence::Present => metrics_source = Some(component),
-        Presence::Absent => {}
-      }
-    }
+    let Ok(metrics_source) = find_depth(&composite, &mut point_count);
 
     match metrics_source {
       Some(component) => glyph_id = GlyphId::from(component),
@@ -335,6 +325,25 @@ fn find_glyph_and_point_count(
   Err(ReadError::MalformedData(
     "nesting too deep in composite glyph",
   ))
+}
+
+fn find_depth(
+  composite: &crate::tables::glyf::CompositeGlyph<'_>,
+  point_count: &mut u64,
+) -> core::result::Result<Option<GlyphId16>, console_core_never::Never> {
+  let mut metrics_source = None;
+
+  for (component, flags) in composite.component_glyphs_and_flags() {
+    let Ok(inherit_metrics) = flags.contains(CompositeGlyphFlags::USE_MY_METRICS);
+    *point_count = point_count.wrapping_add(1);
+
+    match inherit_metrics {
+      Presence::Present => metrics_source = Some(component),
+      Presence::Absent => {}
+    }
+  }
+
+  Ok(metrics_source)
 }
 
 #[cfg(test)]
@@ -513,6 +522,13 @@ mod tests {
       }
     }
     .gvar()?;
+    vazirmatn_var_a_with_gvar(&gvar)
+  }
+
+  #[cfg(test)]
+  fn vazirmatn_var_a_with_gvar(
+    gvar: &Gvar<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let a_glyph_var = crate::test_support::fixture_value(
       match gvar.glyph_variation_data({
         let Ok(explicit_value) = GlyphId::new(1);
@@ -582,6 +598,13 @@ mod tests {
       }
     }
     .gvar()?;
+    vazirmatn_var_agrave_with_gvar(gvar)
+  }
+
+  #[cfg(test)]
+  fn vazirmatn_var_agrave_with_gvar(
+    gvar: Gvar<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let agrave_glyph_var = crate::test_support::fixture_value(
       match gvar.glyph_variation_data({
         let Ok(explicit_value) = GlyphId::new(2);
@@ -623,6 +646,13 @@ mod tests {
       }
     }
     .gvar()?;
+    vazirmatn_var_grave_with_gvar(&gvar)
+  }
+
+  #[cfg(test)]
+  fn vazirmatn_var_grave_with_gvar(
+    gvar: &Gvar<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let grave_glyph_var = crate::test_support::fixture_value(
       match gvar.glyph_variation_data({
         let Ok(explicit_value) = GlyphId::new(3);

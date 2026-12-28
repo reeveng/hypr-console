@@ -1,8 +1,8 @@
 //! Decode evdev reports and apply their completed changes to the Wayland seat.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::desktop::Desktop;
 use console_compositor_core::input::{Input, KeyUse, Press, RelativeMotion, Scroll};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -139,12 +139,7 @@ impl EventNode {
     let Ok(time) = crate::time(elapsed);
 
     for event in events {
-      match self.touch.as_mut() {
-        Some(touch) => {
-          let Ok(()) = touch.advance(&self.device, event, time, desktop);
-        }
-        None => {}
-      }
+      let Ok(()) = self.read_on_events(desktop, time, event);
 
       let reports = match self.reports.as_mut() {
         Some(reports) => reports,
@@ -159,6 +154,22 @@ impl EventNode {
         }
         None => {}
       }
+    }
+
+    Ok(())
+  }
+
+  fn read_on_events(
+    &mut self,
+    desktop: &mut Desktop,
+    time: u32,
+    event: InputEvent,
+  ) -> core::result::Result<(), Never> {
+    match self.touch.as_mut() {
+      Some(touch) => {
+        let Ok(()) = touch.advance(&self.device, event, time, desktop);
+      }
+      None => {}
     }
 
     Ok(())
@@ -206,11 +217,13 @@ pub enum Capabilities {
 impl Capabilities {
   #[must_use]
   fn from_device(device: &Device) -> Result<Option<Self>, Never> {
-    let keyboard =
-      device.keys.contains(&KeyCode::KEY_A) && device.keys.contains(&KeyCode::KEY_ENTER);
-    let pointer = device.relative_axes.contains(&RelativeAxisCode::REL_X)
-      && device.relative_axes.contains(&RelativeAxisCode::REL_Y)
-      && device.keys.contains(&KeyCode::BTN_LEFT);
+    let keyboard = [&KeyCode::KEY_A, &KeyCode::KEY_ENTER]
+      .into_iter()
+      .all(|needle| device.keys.contains(needle));
+    let relative = [&RelativeAxisCode::REL_X, &RelativeAxisCode::REL_Y]
+      .into_iter()
+      .all(|needle| device.relative_axes.contains(needle));
+    let pointer = (relative, device.keys.contains(&KeyCode::BTN_LEFT)) == (true, true);
 
     Ok(match (keyboard, pointer) {
       (true, false) => Some(Self::Keyboard),
@@ -309,54 +322,69 @@ impl Reports {
 
     match (event.kind, self.capabilities) {
       (EventType::RELATIVE, Capabilities::Pointer | Capabilities::KeyboardAndPointer) => {
-        match RelativeAxisCode(event.code) {
-          RelativeAxisCode::REL_X => {
-            report.motion.x = report.motion.x.within_limits_add(event.value)
-          }
-          RelativeAxisCode::REL_Y => {
-            report.motion.y = report.motion.y.within_limits_add(event.value)
-          }
-          RelativeAxisCode::REL_HWHEEL => {
-            report.scroll.x = report.scroll.x.within_limits_add(event.value)
-          }
-          RelativeAxisCode::REL_WHEEL => {
-            report.scroll.y = report.scroll.y.within_limits_subtract(event.value)
-          }
-          _ => {}
-        }
+        let Ok(()) = Self::advance_for_relative(event, report);
       }
       (EventType::KEY, capabilities) => {
-        let control = match (KeyCode(event.code), capabilities) {
-          (
-            KeyCode::BTN_LEFT
-            | KeyCode::BTN_RIGHT
-            | KeyCode::BTN_MIDDLE
-            | KeyCode::BTN_SIDE
-            | KeyCode::BTN_EXTRA
-            | KeyCode::BTN_FORWARD
-            | KeyCode::BTN_BACK
-            | KeyCode::BTN_TASK,
-            Capabilities::Pointer | Capabilities::KeyboardAndPointer,
-          ) => Some(Control::Button(event.code)),
-          (
-            KeyCode(0..=0xff | 0x160..=0x1ff),
-            Capabilities::Keyboard | Capabilities::KeyboardAndPointer,
-          ) => Some(Control::Key(event.code)),
-          _ => None,
-        };
-
-        match (control, event.value) {
-          (Some(control_2), value @ (0 | 1)) => report.changes.push(Change {
-            control: control_2,
-            press: Press::from(value == 1),
-          }),
-          _ => {}
-        }
+        let Ok(()) = Self::advance_for_capabilities(event, report, capabilities);
       }
       _ => {}
     }
 
     Ok(None)
+  }
+
+  fn advance_for_relative(
+    event: InputEvent,
+    report: &mut Report,
+  ) -> core::result::Result<(), Never> {
+    match RelativeAxisCode(event.code) {
+      RelativeAxisCode::REL_X => report.motion.x = report.motion.x.within_limits_add(event.value),
+      RelativeAxisCode::REL_Y => report.motion.y = report.motion.y.within_limits_add(event.value),
+      RelativeAxisCode::REL_HWHEEL => {
+        report.scroll.x = report.scroll.x.within_limits_add(event.value)
+      }
+      RelativeAxisCode::REL_WHEEL => {
+        report.scroll.y = report.scroll.y.within_limits_subtract(event.value)
+      }
+      _ => {}
+    }
+
+    Ok(())
+  }
+
+  fn advance_for_capabilities(
+    event: InputEvent,
+    report: &mut Report,
+    capabilities: Capabilities,
+  ) -> core::result::Result<(), Never> {
+    let control = match (KeyCode(event.code), capabilities) {
+      (
+        KeyCode::BTN_LEFT
+        | KeyCode::BTN_RIGHT
+        | KeyCode::BTN_MIDDLE
+        | KeyCode::BTN_SIDE
+        | KeyCode::BTN_EXTRA
+        | KeyCode::BTN_FORWARD
+        | KeyCode::BTN_BACK
+        | KeyCode::BTN_TASK,
+        Capabilities::Pointer | Capabilities::KeyboardAndPointer,
+      ) => Some(Control::Button(event.code)),
+      (
+        KeyCode(0..=0xff | 0x160..=0x1ff),
+        Capabilities::Keyboard | Capabilities::KeyboardAndPointer,
+      ) => Some(Control::Key(event.code)),
+      _ => None,
+    };
+
+    match (control, event.value) {
+      (Some(control_2), value @ (0 | 1)) => report.changes.push(Change {
+        control: control_2,
+        press: Press::from(value == 1),
+      }),
+      _ => {}
+    }
+
+    Ok(())
   }
 
   pub fn release(&mut self) -> core::result::Result<Report, console_core_never::Never> {

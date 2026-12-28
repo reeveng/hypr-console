@@ -91,8 +91,8 @@ pub mod background_job;
 pub mod effect;
 pub mod event;
 pub mod file_changes;
-pub mod message_storage;
 mod file_path;
+pub mod message_storage;
 pub mod subscription;
 
 pub mod configuration;

@@ -163,18 +163,20 @@ pub trait RestorableMachine: SingleEffectMachine {
   where
     Work: Effect<Self::Request, Never, Context>,
   {
-    Self::program(input, previous, limit, interpret).result().map(|turn| match turn {
-      Ok(done) => done,
-      Err(pending) => pending.state,
-    })
+    Self::program(input, previous, limit, interpret)
+      .result()
+      .map(|turn| match turn {
+        Ok(done) => done,
+        Err(pending) => pending.state,
+      })
   }
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
   use crate::Service;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
   struct Countdown;
 
@@ -228,7 +230,8 @@ mod tests {
   }
 
   #[test]
-  fn a_supplied_machine_can_pause_before_io_and_resume_without_replaying() -> Result<(), &'static str> {
+  fn a_supplied_machine_can_pause_before_io_and_resume_without_replaying()
+  -> Result<(), &'static str> {
     let count = |Decrement(left)| {
       move |calls: &mut u8| {
         *calls = calls.within_limits_add(1);
@@ -244,11 +247,13 @@ mod tests {
     assert_eq!(calls, 0);
     assert_eq!(pending.effect, Some(Decrement(2)));
 
-    let finished = Countdown::resume(pending, 2, count).run(&mut calls)
+    let finished = Countdown::resume(pending, 2, count)
+      .run(&mut calls)
       .map_err(|_| "failed to finish")?;
     assert_eq!((finished, calls), (0, 2));
 
-    let next = Countdown::respond(finished, 1, 1, count).run(&mut calls)
+    let next = Countdown::respond(finished, 1, 1, count)
+      .run(&mut calls)
       .map_err(|_| "failed to handle a new request")?;
     assert_eq!((next, calls), (0, 3));
     Ok(())

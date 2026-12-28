@@ -125,6 +125,15 @@ impl ChannelPair {
     tables: &Tables,
   ) -> Result<()> {
     let common = bs.read_flag()?;
+    let window = self.decode_window(bs, common)?;
+
+    self.ics0.decode(bs, &mut self.lcg, tables, window)?;
+    self.ics1.decode(bs, &mut self.lcg, tables, window)?;
+
+    self.decode_ga_cpe_with_window(window)
+  }
+
+  fn decode_window<B: ReadBitsLtr>(&mut self, bs: &mut B, common: Bit) -> Result<Window> {
     let window = match common {
       Bit::One => Window::Common,
       Bit::Zero => Window::Own,
@@ -135,9 +144,10 @@ impl ChannelPair {
       Window::Own => {}
     }
 
-    self.ics0.decode(bs, &mut self.lcg, tables, window)?;
-    self.ics1.decode(bs, &mut self.lcg, tables, window)?;
+    Ok(window)
+  }
 
+  fn decode_ga_cpe_with_window(&mut self, window: Window) -> Result<()> {
     match window {
       Window::Common => self.joint_stereo(),
       Window::Own => Ok(()),
@@ -145,9 +155,7 @@ impl ChannelPair {
   }
 
   fn read_common<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<()> {
-    self.ics0.info.decode(bs)?;
-
-    let mask = bs.read_bits_leq32(2)?;
+    let mask = self.read_mask(bs)?;
 
     self.mid_side = match mask {
       0 => MidSide::Never,
@@ -156,13 +164,20 @@ impl ChannelPair {
       _ => return decode_error("aac: invalid mid-side mask"),
     };
 
+    self.read_copy_from_common(bs)
+  }
+
+  fn read_mask<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<u32> {
+    self.ics0.info.decode(bs)?;
+
+    let mask = bs.read_bits_leq32(2)?;
+    Ok(mask)
+  }
+
+  fn read_copy_from_common<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<()> {
     for group in 0..self.ics0.info.window_groups {
       for sfb in 0..self.ics0.info.max_sfb {
-        let coding = match self.mid_side {
-          MidSide::Never => Ok(BandCoding::LeftRight),
-          MidSide::Always => Ok(BandCoding::MidSide),
-          MidSide::PerBand => bs.read_flag().map(BandCoding::from),
-        }?;
+        let coding = self.read_sfb(bs)?;
 
         self.band_coding.put_cell((group, sfb), coding)?;
       }
@@ -173,30 +188,26 @@ impl ChannelPair {
     Ok(())
   }
 
+  fn read_sfb<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<BandCoding> {
+    let coding = match self.mid_side {
+      MidSide::Never => Ok(BandCoding::LeftRight),
+      MidSide::Always => Ok(BandCoding::MidSide),
+      MidSide::PerBand => bs.read_flag().map(BandCoding::from),
+    }?;
+    Ok(coding)
+  }
+
   fn joint_stereo(&mut self) -> Result<()> {
     let Ok(bands) = self.ics0.bands();
     let Ok(windows) = self.ics0.info.num_windows();
     let mut group = 0u32;
 
     for window in 0..windows {
-      let grouping = match window {
-        0 => Ok(Grouping::SameGroup),
-        1.. => self
-          .ics0
-          .info
-          .scale_factor_grouping
-          .at(window.within_limits_subtract(1)),
-      }?;
-
-      match grouping {
-        Grouping::NewGroup => group = group.within_limits_add(1),
-        Grouping::SameGroup => {}
-      }
+      self.joint_stereo_for_window(&mut group, window)?;
 
       for sfb in 0..self.ics0.info.max_sfb {
         let base = window.within_limits_multiply(128);
-        let low = bands.at(sfb)?;
-        let high = bands.at(sfb.within_limits_add(1))?;
+        let (low, high) = Self::joint_stereo_for_sfb(bands, sfb)?;
 
         self.stereo_band(
           (group, sfb),
@@ -208,12 +219,46 @@ impl ChannelPair {
     Ok(())
   }
 
+  fn joint_stereo_for_window(&mut self, group: &mut u32, window: u32) -> Result<()> {
+    let grouping = match window {
+      0 => Ok(Grouping::SameGroup),
+      1.. => self
+        .ics0
+        .info
+        .scale_factor_grouping
+        .at(window.within_limits_subtract(1)),
+    }?;
+
+    match grouping {
+      Grouping::NewGroup => *group = group.within_limits_add(1),
+      Grouping::SameGroup => {}
+    }
+
+    Ok(())
+  }
+
+  fn joint_stereo_for_sfb(bands: &[u32], sfb: u32) -> Result<(u32, u32)> {
+    let low = bands.at(sfb)?;
+    let high = bands.at(sfb.within_limits_add(1))?;
+    Ok((low, high))
+  }
+
   fn stereo_band(&mut self, band: (u32, u32), span: std::ops::Range<u32>) -> Result<()> {
     let kind1 = self.ics1.band_type(band)?;
     let kind0 = self.ics0.band_type(band)?;
     let Ok(role1) = role_of(kind1);
     let Ok(role0) = role_of(kind0);
 
+    self.stereo_band_with_role(band, span, role1, role0)
+  }
+
+  fn stereo_band_with_role(
+    &mut self,
+    band: (u32, u32),
+    span: std::ops::Range<u32>,
+    role1: Role,
+    role0: Role,
+  ) -> Result<()> {
     match role1 {
       Role::Intensity(phase) => self.intensity(band, phase, span),
       Role::Noise => Ok(()),
@@ -257,20 +302,22 @@ impl ChannelPair {
 
     match coding {
       BandCoding::LeftRight => Ok(()),
-      BandCoding::MidSide => {
-        let mid = self.ics0.coeffs.between_mut(span.clone())?;
-        let side = self.ics1.coeffs.between_mut(span)?;
-
-        for (m, s) in mid.iter_mut().zip(side) {
-          let difference = *m - *s;
-
-          *m += *s;
-          *s = difference;
-        }
-
-        Ok(())
-      }
+      BandCoding::MidSide => self.mid_side_between_mut(span),
     }
+  }
+
+  fn mid_side_between_mut(&mut self, span: std::ops::Range<u32>) -> Result<()> {
+    let mid = self.ics0.coeffs.between_mut(span.clone())?;
+    let side = self.ics1.coeffs.between_mut(span)?;
+
+    for (m, s) in mid.iter_mut().zip(side) {
+      let difference = *m - *s;
+
+      *m += *s;
+      *s = difference;
+    }
+
+    Ok(())
   }
 
   pub(crate) fn synth_audio(&mut self, dsp: &mut Dsp, abuf: &mut AudioBuffer<f32>) -> Result<()> {

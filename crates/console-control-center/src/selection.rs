@@ -1,9 +1,9 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_shapes::{Covers, Edge, Line, Panel, Round, Shape};
@@ -39,12 +39,23 @@ pub struct Prompt {
 pub fn prompt(room: Size<u32>, wearing: &Wearing) -> Result<Prompt, Never> {
   const CANCEL_WIDTH: u32 = 88;
   const GAP: u32 = 8;
-  let wide = room.width.within_limits_subtract(MARGIN.within_limits_multiply(2)).min(320);
+  let wide = room
+    .width
+    .within_limits_subtract(MARGIN.within_limits_multiply(2))
+    .min(320);
   let instruction = wide.within_limits_subtract(CANCEL_WIDTH.within_limits_add(GAP));
-  let Ok(left) = fitted::<u32, i32>(room.width.within_limits_subtract(wide).within_limits_divide(2));
+  let Ok(left) = fitted::<u32, i32>(
+    room
+      .width
+      .within_limits_subtract(wide)
+      .within_limits_divide(2),
+  );
   let Ok(top) = fitted::<u32, i32>(MARGIN);
   let Ok(step) = fitted::<u32, i32>(instruction.within_limits_add(GAP));
-  let controls_wide = room.width.within_limits_subtract(MARGIN.within_limits_multiply(2)).min(420);
+  let controls_wide = room
+    .width
+    .within_limits_subtract(MARGIN.within_limits_multiply(2))
+    .min(420);
   let Ok(controls_left) = fitted::<u32, i32>(::core::primitive::u32::wrapping_div(
     room.width.within_limits_subtract(controls_wide),
     2,

@@ -62,36 +62,20 @@ fn reorder_marks_hebrew(
       Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
     };
 
-    match crate::explicit_answers::Requirements::from(
-      (({
-        let Ok(explicit_value) = c0.modified_combining_class();
-        explicit_value
-      }) == modified_combining_class::CCC17
-        || ({
-          let Ok(explicit_value) = c0.modified_combining_class();
-          explicit_value
-        }) == modified_combining_class::CCC18)
-        && (({
-          let Ok(explicit_value) = c1.modified_combining_class();
-          explicit_value
-        }) == modified_combining_class::CCC10
-          || ({
-            let Ok(explicit_value) = c1.modified_combining_class();
-            explicit_value
-          }) == modified_combining_class::CCC14)
-        && (({
-          let Ok(explicit_value) = c2.modified_combining_class();
-          explicit_value
-        }) == modified_combining_class::CCC22
-          || ({
-            let Ok(explicit_value) = c2.modified_combining_class();
-            explicit_value
-          }) == combining_class::Below),
-    ) {
-      crate::explicit_answers::Requirements::Met => {
+    let Ok(first) = c0.modified_combining_class();
+    let Ok(second) = c1.modified_combining_class();
+    let Ok(third) = c2.modified_combining_class();
+
+    match (first, second, third) {
+      (
+        modified_combining_class::CCC17 | modified_combining_class::CCC18,
+        modified_combining_class::CCC10 | modified_combining_class::CCC14,
+        modified_combining_class::CCC22 | combining_class::Below,
+      ) => {
         let Ok(()) = buffer.merge_clusters(i.wrapping_sub(1)..i.wrapping_add(1));
-        let Ok(pair) =
-          console_core_number_conversion::indices(i.within_limits_subtract(1)..i.within_limits_add(1));
+        let Ok(pair) = console_core_number_conversion::indices(
+          i.within_limits_subtract(1)..i.within_limits_add(1),
+        );
 
         match buffer.info.get_mut(pair) {
           Some(neighbors) => neighbors.reverse(),
@@ -100,7 +84,7 @@ fn reorder_marks_hebrew(
 
         break;
       }
-      crate::explicit_answers::Requirements::Unmet => {}
+      _ => {}
     }
   }
 

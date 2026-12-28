@@ -41,11 +41,7 @@ fn encode(source: &Source) -> io::Result<String> {
 }
 
 fn decode(key: &str) -> io::Result<Source> {
-  let fields: Vec<_> = key.split('\t').collect();
-  let valid = fields
-    .iter()
-    .all(|part| !part.is_empty() && !part.starts_with('-') && !part.contains(char::is_control));
-  valid.then_some(()).ok_or(io::ErrorKind::InvalidInput)?;
+  let fields = decode_fields(key)?;
   Ok(match fields.as_slice() {
     ["nix", path] => {
       let Ok(item) = Installable::from_attribute_path(path);
@@ -58,11 +54,7 @@ fn decode(key: &str) -> io::Result<Source> {
       version: None,
     },
     ["flatpak", scope, id, branch, remote] => {
-      let installation = match *scope {
-        "user" => Installation::User,
-        "system" => Installation::System,
-        _ => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
-      };
+      let installation = decode_installation(scope)?;
       Source::Flatpak(Reference {
         installation,
         id: (*id).to_owned(),
@@ -70,6 +62,24 @@ fn decode(key: &str) -> io::Result<Source> {
         remote: (*remote).to_owned(),
       })
     }
+    _ => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+  })
+}
+
+fn decode_fields(key: &str) -> io::Result<Vec<&str>> {
+  let fields: Vec<_> = key.split('\t').collect();
+  let valid = fields.iter().all(|part| match part.chars().next() {
+    None | Some('-') => false,
+    Some(_) => !part.contains(char::is_control),
+  });
+  valid.then_some(()).ok_or(io::ErrorKind::InvalidInput)?;
+  Ok(fields)
+}
+
+fn decode_installation(scope: &&str) -> io::Result<Installation> {
+  Ok(match *scope {
+    "user" => Installation::User,
+    "system" => Installation::System,
     _ => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
   })
 }
@@ -105,7 +115,7 @@ fn installed(
         .run(services.flatpak())?;
       rows
         .iter()
-        .any(|row| row.reference.id == app.id && row.reference.branch == app.branch)
+        .any(|row| (&row.reference.id, &row.reference.branch) == (&app.id, &app.branch))
     }
   };
   Ok(Installed::from(found))
@@ -122,9 +132,15 @@ pub fn perform(key: &str) -> io::Result<()> {
     | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic)
     | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationModel)
     | Work::BuiltIn(console_program_contract::background_job::BuiltInJob::DictationEngine)
-    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+    | Work::Download(console_program_contract::background_job::DownloadJob::Browser { .. }) => {
+      return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
   };
-  let source = decode(&identity)?;
+  perform_title(&identity, title)
+}
+
+fn perform_title(identity: &str, title: String) -> io::Result<()> {
+  let source = decode(identity)?;
   let profile = packages::LocalPlaces::run(packages::profile())?;
   let current =
     LocalPackages::run(|services: &mut LocalPackages| installed(&source, &profile, services))?;

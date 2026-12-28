@@ -123,21 +123,30 @@ impl Selection {
   ) -> impl Effect<(), io::Error, (Places, Files)> {
     move |services: &mut (Places, Files)| match paths.len() {
       0 => Ok(()),
-      1.. => Self::edit(|selection| {
-        let Ok(before) = console_core_number_conversion::fixed_index(selection.0.len());
-        selection
-          .0
-          .retain(|path, _| !paths.contains(path.as_path()));
-
-        let Ok(after) = console_core_number_conversion::fixed_index(selection.0.len());
-
-        Ok(match after.cmp(&before) {
-          Ordering::Equal => Change::Unchanged,
-          Ordering::Less | Ordering::Greater => Change::Recorded,
-        })
-      })
-      .run(services),
+      1.. => Self::edit(|selection| selection.forget_paths(paths)).run(services),
     }
+  }
+
+  fn forget_paths(&mut self, paths: &BTreeSet<&Path>) -> Result<Change, Never> {
+    let Ok(before) = console_core_number_conversion::fixed_index(self.0.len());
+
+    match paths.len().cmp(&self.0.len()) {
+      Ordering::Less => {
+        for path in paths {
+          let _old = self.0.remove(*path);
+        }
+      }
+      Ordering::Equal | Ordering::Greater => {
+        self.0.retain(|path, _| !paths.contains(path.as_path()))
+      }
+    }
+
+    let Ok(after) = console_core_number_conversion::fixed_index(self.0.len());
+
+    Ok(match after.cmp(&before) {
+      Ordering::Equal => Change::Unchanged,
+      Ordering::Less | Ordering::Greater => Change::Recorded,
+    })
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -217,6 +226,61 @@ impl Selection {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn forgetting_ignores_absent_paths_and_keeps_unrelated_decisions() -> io::Result<()> {
+    let mut selection =
+      Selection::parse("include file:///music/a.flac\nhide file:///music/b.flac\n")?;
+    let paths = BTreeSet::from([Path::new("/music/a.flac")]);
+    assert!(matches!(
+      selection.forget_paths(&paths),
+      Ok(Change::Recorded)
+    ));
+    assert!(matches!(
+      selection.forget_paths(&paths),
+      Ok(Change::Unchanged)
+    ));
+    assert_eq!(
+      selection.encoded(),
+      Ok("hide file:///music/b.flac\n".to_owned())
+    );
+    Ok(())
+  }
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_library_decisions() {
+    let mut selection = Selection(
+      (0..1_000_000)
+        .map(|id| {
+          (
+            PathBuf::from(format!("/music/{id:06}.opus")),
+            Visibility::Hidden,
+          )
+        })
+        .collect(),
+    );
+    let last = Path::new("/music/999999.opus");
+    let paths = BTreeSet::from([last]);
+    assert!(matches!(
+      selection.forget_paths(&paths),
+      Ok(Change::Recorded)
+    ));
+    assert_eq!(selection.visibility(last), Ok(Visibility::Included));
+
+    for _ in 0..1_000 {
+      assert!(matches!(
+        selection.forget_paths(std::hint::black_box(&paths)),
+        Ok(Change::Unchanged)
+      ));
+    }
+
+    assert_eq!(selection.0.len(), 999_999);
+    assert_eq!(
+      selection.visibility(Path::new("/music/000000.opus")),
+      Ok(Visibility::Hidden)
+    );
+  }
 
   #[test]
   fn reviewed_and_unreviewed_inclusions_stay_distinct() -> io::Result<()> {

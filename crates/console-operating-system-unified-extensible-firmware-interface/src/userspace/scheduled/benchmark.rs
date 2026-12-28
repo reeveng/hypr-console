@@ -1,16 +1,16 @@
 //! Timed ring-3 handoffs using the same context and scheduler as channel IPC.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{
   Address, AddressSpace, Cause, Channel, ChannelPath, Completions, Error, Experiment,
   Observations, ReplyRegisters, RequestIdentifier, Reserved, Role, Runtime, Serial, Status, Task,
   programs, run,
 };
 use crate::acpi;
+use crate::high_precision_timer::{Clock, Counter};
 use crate::userspace::paging::BENCHMARK_RING_BYTES;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_number_conversion::index;
 use console_core_state_machine::portable::Effect;
 use core::fmt::Write;
 
@@ -129,7 +129,7 @@ const MODES: [Mode; 8] = [
   Mode::Ring(RingBatch::Forty),
 ];
 
-#[must_use]
+#[must_use = "run the benchmark in the reserved task address spaces"]
 pub(crate) fn check(
   stack: Address,
   hardware_description: Option<acpi::Root>,
@@ -147,6 +147,7 @@ fn check_with_memory(
   )))?;
   let clock = Clock::start()
     .run(&mut description_tables)
+    .map_err(|_| Failure::Clock)
     .map_err(|error| Cause::Fail(Error::Experiment(super::ExperimentError::Benchmark(error))))?;
 
   measure_pair(memory, stack, &clock)?;
@@ -350,7 +351,7 @@ impl Batch {
     let exchanges = handoff.within_limits_multiply(batch);
 
     match (
-      Equality::from(identifier.0 == u64::from(handoff) && value == identifier.0),
+      Equality::from((identifier.0, value) == (u64::from(handoff), identifier.0)),
       exchanges.cmp(&TOTAL),
     ) {
       (Equality::Equal, core::cmp::Ordering::Less | core::cmp::Ordering::Equal) => {}
@@ -476,7 +477,10 @@ impl Batch {
       }
     }
 
-    let elapsed_ns = self.counter.elapsed_ns(end.wrapping_sub(start))?;
+    let elapsed_ns = self
+      .counter
+      .elapsed_ns(end.wrapping_sub(start))
+      .map_err(|_| Failure::Clock)?;
     let Ok(after) = DirectCount::read(observations);
     let Ok(direct) = after.since(before);
     self.timing = Timing::Measured { elapsed_ns, direct };
@@ -512,7 +516,7 @@ impl Batch {
       Mode::Handoff(_) | Mode::Ring(_) | Mode::StalledRing | Mode::Ipc(ChannelPath::Queued) => 0,
       Mode::Ipc(ChannelPath::Direct) => EXCHANGES,
     };
-    (direct.requests == expected_direct && direct.replies == expected_direct)
+    ((direct.requests, direct.replies) == (expected_direct, expected_direct))
       .then_some(())
       .ok_or(Error::Experiment(super::ExperimentError::Benchmark(
         Failure::Incomplete,
@@ -525,7 +529,7 @@ impl Batch {
     finished: Completions,
     server: Status,
   ) -> Result<(), Error> {
-    (reserved == 0 && finished == Completions::Both && server == Status::Exited)
+    ((reserved, finished, server) == (0, Completions::Both, Status::Exited))
       .then_some(())
       .ok_or(Error::Experiment(super::ExperimentError::Benchmark(
         Failure::Incomplete,
@@ -537,7 +541,10 @@ impl Batch {
       Mode::Handoff(_) => (self.handoffs, observations.refunded) == (TOTAL, 0),
       Mode::Ipc(_) => (observations.refunded, observations.reserved) == (TOTAL, TOTAL),
       Mode::Ring(_) | Mode::StalledRing => {
-        self.handoffs.within_limits_multiply(batch) == TOTAL && observations.refunded == 0
+        (
+          self.handoffs.within_limits_multiply(batch),
+          observations.refunded,
+        ) == (TOTAL, 0)
       }
     };
 
@@ -551,7 +558,9 @@ impl Batch {
   fn report_trial(&self, (elapsed, batch): (u64, u32)) -> Result<(), Error> {
     let Ok(mode) = self.mode.name();
     let (pinned_bytes, batch_payload_bytes) = match self.mode {
-      Mode::Ring(_) | Mode::StalledRing => (BENCHMARK_RING_BYTES, batch.within_limits_multiply(8)),
+      Mode::Ring(_) | Mode::StalledRing => {
+        (BENCHMARK_RING_BYTES, batch.within_limits_multiply(8))
+      }
       Mode::Handoff(_) | Mode::Ipc(_) => (0, 0),
     };
     let trial = self.trial;
@@ -572,14 +581,16 @@ fn prepare_stacks(
   server_space: &mut AddressSpace,
   spaces: AddressSpaces,
 ) -> Result<(), Error> {
-  Ok(match spaces {
+  match spaces {
     AddressSpaces::Shared => {
       client_space.share_benchmark_stack(server_space)?;
       server.root = client.root;
       let Ok(()) = server.context.use_benchmark_stack();
     }
     AddressSpaces::Private => {}
-  })
+  }
+
+  Ok(())
 }
 
 impl Runtime<'_> {
@@ -624,124 +635,5 @@ impl Runtime<'_> {
     };
 
     result.map_err(|fault| Error::Experiment(super::ExperimentError::Benchmark(fault)))
-  }
-}
-
-enum Register {
-  Capabilities,
-  Configuration,
-  Counter,
-}
-
-impl Register {
-  fn offset(self) -> Result<u64, Never> {
-    Ok(match self {
-      Self::Capabilities => 0,
-      Self::Configuration => 0x10,
-      Self::Counter => 0xf0,
-    })
-  }
-}
-
-const ENABLED: u64 = 1;
-const COUNTER_64_BIT: u64 = 1 << 13;
-
-#[derive(Clone, Copy)]
-struct Counter {
-  base: u64,
-  femtoseconds: u64,
-}
-
-impl Counter {
-  #[must_use]
-  fn sample() -> impl Effect<u64, Never, Self> {
-    |counter: &mut Self| counter.read(Register::Counter)
-  }
-
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "a checked HPET register is read through the firmware identity mapping"
-    )
-  )]
-  fn read(self, register: Register) -> Result<u64, Never> {
-    let Ok(offset) = register.offset();
-    let address = self.base.wrapping_add(offset);
-    let Ok(location) = index(address);
-    let pointer = core::ptr::with_exposed_provenance::<u64>(location);
-
-    // SAFETY: the checked ACPI table locates this identity-mapped HPET page.
-    Ok(unsafe { pointer.read_volatile() })
-  }
-
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "the timing effect temporarily owns the validated HPET configuration register"
-    )
-  )]
-  fn configure(self, configuration: u64) -> Result<(), Never> {
-    let Ok(offset) = Register::Configuration.offset();
-    let address = self.base.wrapping_add(offset);
-    let Ok(location) = index(address);
-    let pointer = core::ptr::with_exposed_provenance_mut::<u64>(location);
-
-    // SAFETY: the benchmark owns the bootstrap processor and restores this
-    // HPET configuration on exit. The address names the aligned register.
-    unsafe { pointer.write_volatile(configuration) };
-
-    Ok(())
-  }
-
-  fn elapsed_ns(self, ticks: u64) -> Result<u64, Failure> {
-    let elapsed = u128::from(ticks).within_limits_multiply(u128::from(self.femtoseconds));
-    u64::try_from(elapsed.div_euclid(1_000_000)).map_err(|_| Failure::Clock)
-  }
-}
-
-struct Clock {
-  counter: Counter,
-  configuration: u64,
-}
-
-impl Clock {
-  #[must_use]
-  fn start() -> impl Effect<Self, Failure, acpi::Root> {
-    |hardware_description: &mut acpi::Root| Self::start_from_tables(hardware_description)
-  }
-
-  fn start_from_tables(hardware_description: &mut acpi::Root) -> Result<Self, Failure> {
-    let address = acpi::high_precision_event_timer_address()
-      .run(hardware_description)
-      .map_err(|_| Failure::Clock)?;
-    let base = address.ok_or(Failure::Clock)?;
-    let _end = base.checked_add(4095).ok_or(Failure::Clock)?;
-    let mut counter = Counter {
-      base,
-      femtoseconds: 0,
-    };
-    let Ok(capabilities) = counter.read(Register::Capabilities);
-    counter.femtoseconds = capabilities.wrapping_shr(32);
-
-    match (capabilities & COUNTER_64_BIT, counter.femtoseconds) {
-      (1.., 1..=100_000_000) => {}
-      (0, _) | (_, 0 | 100_000_001..) => return Err(Failure::Clock),
-    }
-
-    let Ok(configuration) = counter.read(Register::Configuration);
-    let Ok(()) = counter.configure(configuration | ENABLED);
-
-    Ok(Self {
-      counter,
-      configuration,
-    })
-  }
-}
-
-impl Drop for Clock {
-  fn drop(&mut self) {
-    let Ok(()) = self.counter.configure(self.configuration);
   }
 }

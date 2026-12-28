@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimits;
 use crate::explicit_answers::Alternatives;
+use console_core_arithmetic::WithinLimits;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
 
@@ -161,7 +161,20 @@ impl<const KEY_BITS: u64, const VALUE_BITS: u64, const CACHE_SIZE: usize, T: Ato
       numeric_value
     });
 
-    match Alternatives::from(stored == (T::default().get()) || tag != expected_tag) {
+    let stored_alternatives = match Alternatives::from(stored == (T::default().get())) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(tag != expected_tag),
+    };
+
+    Self::get_with_stored_alternatives(stored, stored_alternatives)
+  }
+
+  #[inline]
+  fn get_with_stored_alternatives(
+    stored: u32,
+    stored_alternatives: Alternatives,
+  ) -> Result<Option<u32>, Never> {
+    match stored_alternatives {
       Alternatives::Any => return Ok(None),
       Alternatives::None => {}
     }
@@ -183,16 +196,22 @@ impl<const KEY_BITS: u64, const VALUE_BITS: u64, const CACHE_SIZE: usize, T: Ato
     &self,
     crate::arguments::CacheMapping { key, value }: crate::arguments::CacheMapping,
   ) -> Result<(), Never> {
-    match Alternatives::from(
+    let wrapping_shr_alternatives = match Alternatives::from(
       u32::wrapping_shr(key, {
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(KEY_BITS);
         numeric_value
-      }) != 0
-        || u32::wrapping_shr(value, {
+      }) != 0,
+    ) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(
+        u32::wrapping_shr(value, {
           let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(VALUE_BITS);
           numeric_value
         }) != 0,
-    ) {
+      ),
+    };
+
+    match wrapping_shr_alternatives {
       Alternatives::Any => return Ok(()),
       Alternatives::None => {}
     }

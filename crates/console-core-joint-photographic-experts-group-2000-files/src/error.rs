@@ -2,19 +2,16 @@
 
 use core::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecodeError {
-  Format(FormatError),
-
-  Marker(MarkerError),
-
-  Tile(TileError),
-
-  Validation(ValidationError),
-
-  Decoding(DecodingError),
-
-  Color(ColorError),
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum DecodeError {
+    Format(e: FormatError) => "{e}",
+    Marker(e: MarkerError) => "{e}",
+    Tile(e: TileError) => "{e}",
+    Validation(e: ValidationError) => "{e}",
+    Decoding(e: DecodingError) => "{e}",
+    Color(e: ColorError) => "{e}",
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,46 +51,34 @@ pub enum TileError {
   PpmPptConflict,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ValidationError {
-  InvalidDimensions,
-
-  ImageTooLarge,
-
-  TooManyChannels,
-
-  InvalidComponentMetadata,
-
-  InvalidProgressionOrder,
-
-  InvalidTransformation,
-
-  InvalidQuantizationStyle,
-
-  MissingPrecinctExponents,
-
-  InsufficientExponents,
-
-  MissingStepSize,
-
-  InvalidExponents,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum ValidationError {
+    InvalidDimensions => "invalid image dimensions",
+    ImageTooLarge => "image is too large",
+    TooManyChannels => "image has too many channels",
+    InvalidComponentMetadata => "invalid component metadata",
+    InvalidProgressionOrder => "invalid progression order",
+    InvalidTransformation => "invalid transformation type",
+    InvalidQuantizationStyle => "invalid quantization style",
+    MissingPrecinctExponents => "missing exponents for precinct sizes",
+    InsufficientExponents => "not enough exponents provided in header",
+    MissingStepSize => "missing exponent step size",
+    InvalidExponents => "invalid quantization exponents",
+  }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecodingError {
-  CodeBlockDecodeFailure,
-
-  TooManyBitplanes,
-
-  TooManyCodingPasses,
-
-  InvalidBitplaneCount,
-
-  InvalidPrecinct,
-
-  InvalidProgressionIterator,
-
-  UnexpectedEof,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum DecodingError {
+    CodeBlockDecodeFailure => "failed to decode code-block",
+    TooManyBitplanes => "number of bitplanes is too large",
+    TooManyCodingPasses => "code-block contains too many coding passes",
+    InvalidBitplaneCount => "invalid number of bitplanes",
+    InvalidPrecinct => "a precinct was invalid",
+    InvalidProgressionIterator => "a progression iterator was invalid",
+    UnexpectedEof => "unexpected end of data",
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,19 +90,6 @@ pub enum ColorError {
   SyccConversionFailed,
 
   LabConversionFailed,
-}
-
-impl fmt::Display for DecodeError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::Format(e) => write!(f, "{e}"),
-      Self::Marker(e) => write!(f, "{e}"),
-      Self::Tile(e) => write!(f, "{e}"),
-      Self::Validation(e) => write!(f, "{e}"),
-      Self::Decoding(e) => write!(f, "{e}"),
-      Self::Color(e) => write!(f, "{e}"),
-    }
-  }
 }
 
 impl fmt::Display for FormatError {
@@ -156,46 +128,6 @@ impl fmt::Display for TileError {
           "PPT marker present when PPM marker exists in main header"
         )
       }
-    }
-  }
-}
-
-impl fmt::Display for ValidationError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::InvalidDimensions => write!(f, "invalid image dimensions"),
-      Self::ImageTooLarge => write!(f, "image is too large"),
-      Self::TooManyChannels => write!(f, "image has too many channels"),
-      Self::InvalidComponentMetadata => write!(f, "invalid component metadata"),
-      Self::InvalidProgressionOrder => write!(f, "invalid progression order"),
-      Self::InvalidTransformation => write!(f, "invalid transformation type"),
-      Self::InvalidQuantizationStyle => write!(f, "invalid quantization style"),
-      Self::MissingPrecinctExponents => {
-        write!(f, "missing exponents for precinct sizes")
-      }
-      Self::InsufficientExponents => {
-        write!(f, "not enough exponents provided in header")
-      }
-      Self::MissingStepSize => write!(f, "missing exponent step size"),
-      Self::InvalidExponents => write!(f, "invalid quantization exponents"),
-    }
-  }
-}
-
-impl fmt::Display for DecodingError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Self::CodeBlockDecodeFailure => write!(f, "failed to decode code-block"),
-      Self::TooManyBitplanes => write!(f, "number of bitplanes is too large"),
-      Self::TooManyCodingPasses => {
-        write!(f, "code-block contains too many coding passes")
-      }
-      Self::InvalidBitplaneCount => write!(f, "invalid number of bitplanes"),
-      Self::InvalidPrecinct => write!(f, "a precinct was invalid"),
-      Self::InvalidProgressionIterator => {
-        write!(f, "a progression iterator was invalid")
-      }
-      Self::UnexpectedEof => write!(f, "unexpected end of data"),
     }
   }
 }

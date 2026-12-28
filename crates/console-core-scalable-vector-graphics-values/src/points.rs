@@ -14,23 +14,9 @@ impl Iterator for PointsParser<'_> {
   type Item = (f64, f64);
 
   fn next(&mut self) -> Option<Self::Item> {
-    let Ok(at_end) = self.0.at_end();
-
-    match at_end {
-      crate::End::Reached => None,
-      crate::End::Pending => {
-        let x = match self.0.parse_list_number() {
-          Ok(x) => x,
-          Err(_coordinate_not_available) => return None,
-        };
-
-        let y = match self.0.parse_list_number() {
-          Ok(y) => y,
-          Err(_coordinate_not_available) => return None,
-        };
-
-        Some((x, y))
-      }
+    match self.0.parse_numbers() {
+      Ok([x, y]) => Some((x, y)),
+      Err(_incomplete_point) => None,
     }
   }
 }

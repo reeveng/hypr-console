@@ -6,18 +6,24 @@ pub struct FusedF32(());
 
 impl FusedF32 {
   pub fn detect() -> Result<Option<Self>, Infallible> {
+    let required = [
+      std::is_x86_feature_detected!("avx2"),
+      std::is_x86_feature_detected!("fma"),
+      std::is_x86_feature_detected!("bmi1"),
+      std::is_x86_feature_detected!("bmi2"),
+      std::is_x86_feature_detected!("cmpxchg16b"),
+      std::is_x86_feature_detected!("f16c"),
+      std::is_x86_feature_detected!("lzcnt"),
+      std::is_x86_feature_detected!("movbe"),
+      std::is_x86_feature_detected!("popcnt"),
+      std::is_x86_feature_detected!("xsave"),
+    ];
+
     Ok(
-      (std::is_x86_feature_detected!("avx2")
-        && std::is_x86_feature_detected!("fma")
-        && std::is_x86_feature_detected!("bmi1")
-        && std::is_x86_feature_detected!("bmi2")
-        && std::is_x86_feature_detected!("cmpxchg16b")
-        && std::is_x86_feature_detected!("f16c")
-        && std::is_x86_feature_detected!("lzcnt")
-        && std::is_x86_feature_detected!("movbe")
-        && std::is_x86_feature_detected!("popcnt")
-        && std::is_x86_feature_detected!("xsave"))
-      .then_some(Self(())),
+      required
+        .into_iter()
+        .all(core::convert::identity)
+        .then_some(Self(())),
     )
   }
 

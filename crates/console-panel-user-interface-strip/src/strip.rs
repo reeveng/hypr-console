@@ -5,7 +5,6 @@
 //! fit is reached with the arrows at either end, which are the shoulders said
 //! in the other language.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
@@ -13,6 +12,7 @@ use console_core_color::{Oklch, palette::Wearing};
 use console_core_computer_concepts::Equality;
 use console_core_fonts::{EM, TextStyle};
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
@@ -51,7 +51,12 @@ pub const WINDOW_TOP: i32 = (PANEL_HEIGHT - HEIGHT) / 2;
 pub const CONTENT_TOP: i32 = WINDOW_TOP + HEIGHT + GAP;
 
 pub fn window_area(width: i32) -> Result<Area, Never> {
-  let inset = WINDOW_INSET.min(width.within_limits_subtract(HEIGHT).max(0).within_limits_divide(2));
+  let inset = WINDOW_INSET.min(
+    width
+      .within_limits_subtract(HEIGHT)
+      .max(0)
+      .within_limits_divide(2),
+  );
 
   Ok(Area {
     origin: Point {
@@ -59,7 +64,9 @@ pub fn window_area(width: i32) -> Result<Area, Never> {
       y: WINDOW_TOP,
     },
     size: Size {
-      width: width.within_limits_subtract(inset.within_limits_multiply(2)).max(0),
+      width: width
+        .within_limits_subtract(inset.within_limits_multiply(2))
+        .max(0),
       height: HEIGHT,
     },
   })
@@ -169,13 +176,20 @@ impl<A: Copy + PartialEq> Button<A> {
 
   pub fn face(self, focus: Option<A>) -> Result<Control, Never> {
     Ok(match self {
-      Self::Ready(action) => match Equality::from(focus == Some(action)) {
-        Equality::Equal => Control::Focused,
-        Equality::Unequal => Control::Ready,
-      },
+      Self::Ready(action) => {
+        let Ok(selected_focus) = Self::face_focus(focus, action);
+        selected_focus
+      }
       Self::Primary(_) => Control::Primary,
       Self::Disabled => Control::Unavailable,
       Self::Loading => Control::Loading,
+    })
+  }
+
+  fn face_focus(focus: Option<A>, action: A) -> Result<Control, Never> {
+    Ok(match Equality::from(focus == Some(action)) {
+      Equality::Equal => Control::Focused,
+      Equality::Unequal => Control::Ready,
     })
   }
 
@@ -196,7 +210,7 @@ impl<A: Copy + PartialEq> Button<A> {
     }
 
     let focus = action.reject(|key| {
-      canvas.interaction.focus != Some(*key) && canvas.interaction.hover != Some(*key)
+      ![&canvas.interaction.focus, &canvas.interaction.hover].contains(&&Some(*key))
     });
     let Ok(face) = self.face(focus);
 
@@ -206,8 +220,7 @@ impl<A: Copy + PartialEq> Button<A> {
 
 #[doc(hidden)]
 pub fn centred(
-  said: &str,
-  measured: Size<u32>,
+  (said, measured): (&str, Size<u32>),
   within: &Panel,
   weight: Weight,
   face: Font,
@@ -217,17 +230,20 @@ pub fn centred(
   let Ok(tall) = fitted::<u32, i32>(within.size.height);
   let Ok(said_wide) = fitted::<u32, i32>(measured.width);
   let Ok(said_tall) = fitted::<u32, i32>(measured.height);
-  let down = within
-    .at
-    .y
-    .within_limits_add(tall.within_limits_subtract(said_tall).within_limits_divide(2));
+  let down = within.at.y.within_limits_add(
+    tall
+      .within_limits_subtract(said_tall)
+      .within_limits_divide(2),
+  );
 
   Ok(Text {
     at: Point {
-      x: within
-        .at
-        .x
-        .within_limits_add(wide.within_limits_subtract(said_wide).max(0).within_limits_divide(2)),
+      x: within.at.x.within_limits_add(
+        wide
+          .within_limits_subtract(said_wide)
+          .max(0)
+          .within_limits_divide(2),
+      ),
       y: down,
     },
     width: measured.width.within_limits_add(2).min(within.size.width),
@@ -256,7 +272,7 @@ pub fn control(
     edge: Edge::None,
   };
   let Ok(face) = TextStyle::Body.font();
-  let Ok(words) = centred(said, measured, &panel, Weight::Bold, face, ink);
+  let Ok(words) = centred((said, measured), &panel, Weight::Bold, face, ink);
   Ok((panel, words))
 }
 
@@ -316,12 +332,7 @@ pub fn tab_shapes(
   state: TabFace,
   colors: &Wearing,
 ) -> Result<(), Never> {
-  let (fill, ink) = match state {
-    TabFace::Other => (None, colors.soft),
-    TabFace::Selected => (Some(colors.pink), colors.night),
-    TabFace::Focused => (Some(colors.panel), colors.pink),
-    TabFace::Leaving => (Some(colors.ground), colors.text),
-  };
+  let Ok((fill, ink)) = tab_shapes_fill(state, colors);
 
   match fill {
     Some(tint) => {
@@ -329,7 +340,13 @@ pub fn tab_shapes(
         .width
         .within_limits_add(LABEL_PAD.within_limits_multiply(2))
         .min(cell.size.width);
-      let Ok(offset) = fitted::<_, i32>(cell.size.width.within_limits_subtract(wide).within_limits_divide(2));
+      let Ok(offset) = fitted::<_, i32>(
+        cell
+          .size
+          .width
+          .within_limits_subtract(wide)
+          .within_limits_divide(2),
+      );
       shapes.push(Shape::Panel(Panel {
         at: Point {
           x: cell.at.x.within_limits_add(offset),
@@ -347,9 +364,18 @@ pub fn tab_shapes(
   }
 
   let Ok(weight) = state.weight();
-  let Ok(words) = centred(said, measured, &cell, weight, font, ink);
+  let Ok(words) = centred((said, measured), &cell, weight, font, ink);
   shapes.push(Shape::Text(words));
   Ok(())
+}
+
+fn tab_shapes_fill(state: TabFace, colors: &Wearing) -> Result<(Option<Oklch>, Oklch), Never> {
+  Ok(match state {
+    TabFace::Other => (None, colors.soft),
+    TabFace::Selected => (Some(colors.pink), colors.night),
+    TabFace::Focused => (Some(colors.panel), colors.pink),
+    TabFace::Leaving => (Some(colors.ground), colors.text),
+  })
 }
 
 pub fn paint_tab(
@@ -365,7 +391,9 @@ pub fn paint_tab(
   let run = Run {
     said: label,
     weight,
-    width: size.width.within_limits_subtract(LABEL_PAD.within_limits_multiply(2)),
+    width: size
+      .width
+      .within_limits_subtract(LABEL_PAD.within_limits_multiply(2)),
   };
   let Ok(visible) = at_most(run, &font, Lines(1));
   let Ok(measured) = measure_text(
@@ -413,14 +441,7 @@ pub fn header<A: Copy + PartialEq>(
   }
 }
 
-fn tab_navigation<A: Copy + PartialEq>(
-  canvas: &mut Canvas<A>,
-  area: Area,
-  close: Area,
-  header: &Header<'_, A>,
-  colors: &Wearing,
-) -> Result<(), Never> {
-  let Ok(many) = fitted::<_, u32>(header.tabs.len());
+fn tab_areas(area: Area, close: Area) -> Result<[Area; 3], Never> {
   let y = area.origin.y;
   let room = close.origin.x.within_limits_subtract(area.origin.x);
   let arrow = room
@@ -435,19 +456,43 @@ fn tab_navigation<A: Copy + PartialEq>(
     },
     ..area
   };
-  let next_x = close.origin.x.within_limits_subtract(GAP).within_limits_subtract(arrow);
+  let next_x = close
+    .origin
+    .x
+    .within_limits_subtract(GAP)
+    .within_limits_subtract(arrow);
   let next = Area {
     origin: Point { x: next_x, y },
     ..previous
   };
-  let x = area.origin.x.within_limits_add(arrow).within_limits_add(GAP);
+  let x = area
+    .origin
+    .x
+    .within_limits_add(arrow)
+    .within_limits_add(GAP);
   let tabs = Area {
     origin: Point { x, y },
     size: Size {
-      width: next_x.within_limits_subtract(GAP).within_limits_subtract(x).max(0),
+      width: next_x
+        .within_limits_subtract(GAP)
+        .within_limits_subtract(x)
+        .max(0),
       height: HEIGHT,
     },
   };
+
+  Ok([previous, tabs, next])
+}
+
+fn tab_navigation<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  area: Area,
+  close: Area,
+  header: &Header<'_, A>,
+  colors: &Wearing,
+) -> Result<(), Never> {
+  let Ok(many) = fitted::<_, u32>(header.tabs.len());
+  let Ok([previous, tabs, next]) = tab_areas(area, close);
   let Ok(()) = header_button(
     canvas,
     previous,
@@ -559,7 +604,10 @@ fn header_tabs<A: Copy + PartialEq>(
     };
     let cell = Area {
       origin: Point {
-        x: area.origin.x.within_limits_add(width.within_limits_multiply(column)),
+        x: area
+          .origin
+          .x
+          .within_limits_add(width.within_limits_multiply(column)),
         y: area.origin.y,
       },
       size: Size {
@@ -568,20 +616,31 @@ fn header_tabs<A: Copy + PartialEq>(
       },
     };
     let action = (header.select)(index);
-    let state = match (
-      (index == header.selected).then_some(()),
-      (canvas.interaction.focus == Some(action)).then_some(()),
-    ) {
-      (Some(()), _) => TabFace::Selected,
-      (None, Some(())) => TabFace::Focused,
-      (None, None) => TabFace::Other,
-    };
+    let Ok(state) = header_tabs_for_column(canvas, header, index, action);
 
     let Ok(()) = paint_tab(&mut canvas.frame.shapes, cell, said, state, colors);
     let Ok(()) = canvas.hit(cell, action);
   }
 
   Ok(())
+}
+
+fn header_tabs_for_column<A: Copy + PartialEq>(
+  canvas: &mut Canvas<A>,
+  header: &Header<'_, A>,
+  index: u32,
+  action: A,
+) -> Result<TabFace, Never> {
+  Ok(
+    match (
+      (index == header.selected).then_some(()),
+      (canvas.interaction.focus == Some(action)).then_some(()),
+    ) {
+      (Some(()), _) => TabFace::Selected,
+      (None, Some(())) => TabFace::Focused,
+      (None, None) => TabFace::Other,
+    },
+  )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -615,7 +674,12 @@ pub fn room(card: Card) -> Result<i32, Never> {
 pub fn fits(room: i32, cell: Cell) -> Result<u32, Never> {
   let each = cell.0.within_limits_add(GAP);
 
-  let Ok(many) = fitted(room.within_limits_add(GAP).within_limits_divide(each).max(1));
+  let Ok(many) = fitted(
+    room
+      .within_limits_add(GAP)
+      .within_limits_divide(each)
+      .max(1),
+  );
 
   Ok(match ::core::cmp::PartialOrd::partial_cmp(&(each), &(0)) {
     Some(::core::cmp::Ordering::Greater) => many,
@@ -631,7 +695,10 @@ pub fn visible_range(tabs: Tabs) -> Result<Range<u32>, Never> {
     Some(::core::cmp::Ordering::Less) | None => {}
   }
 
-  let least = tabs.here.within_limits_add(1).within_limits_subtract(tabs.fits);
+  let least = tabs
+    .here
+    .within_limits_add(1)
+    .within_limits_subtract(tabs.fits);
   let first = tabs.from.min(tabs.here).max(least);
   let first_2 = first.min(tabs.many.within_limits_subtract(tabs.fits));
 
@@ -693,8 +760,8 @@ mod switching {
 
 #[cfg(test)]
 mod chrome {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use console_panel_user_interface_canvas::canvas::{Interaction, Style};
 
   #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -842,8 +909,8 @@ pub fn along(tabs: u32, from: Stop, step: i32) -> Result<Stop, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 
   #[test]
   fn a_strip_with_room_for_all_of_them_starts_at_the_first() {

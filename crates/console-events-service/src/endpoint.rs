@@ -50,7 +50,7 @@ impl Endpoint {
     Self::open_continued(path, host)
   }
 
-  fn open_continued(path: &Path, host: &mut impl Host, ) -> Result<Self, Unserved> {
+  fn open_continued(path: &Path, host: &mut impl Host) -> Result<Self, Unserved> {
     let mut lock_name = path.as_os_str().to_os_string();
     lock_name.push(".lock");
     let lock_path = PathBuf::from(lock_name);
@@ -75,7 +75,11 @@ impl Endpoint {
     Self::open_continued_continued(path, host, endpoint)
   }
 
-  fn open_continued_continued(path: &Path, host: &mut impl Host, endpoint: Self) -> Result<Self, Unserved> {
+  fn open_continued_continued(
+    path: &Path,
+    host: &mut impl Host,
+    endpoint: Self,
+  ) -> Result<Self, Unserved> {
     match unix_stream::listener_mode(&endpoint.listener, unix_stream::Mode::Nonblocking)
       .run(host.sockets())
     {

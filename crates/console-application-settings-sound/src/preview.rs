@@ -130,7 +130,7 @@ mod tests {
         for level in (-1..=101).map(Some).chain([None, Some(i64::MAX)]) {
           let Ok(plan) = Preview::rocker(sink, report, level);
           assert_eq!(plan != Preview::Silent, live, "{reply:?}");
-          let audible = live && !sink.is_empty() && level.is_some_and(|value| value > 0);
+          let audible = matches!((live, sink.is_empty(), level), (true, false, Some(1..)));
           let Ok(()) = verify(plan, audible.then_some(sink));
         }
       }
@@ -164,7 +164,7 @@ mod tests {
         for level in 0..=100 {
           let Ok(plan) = Preview::slider(change, target, &item, level);
           assert_eq!(plan != Preview::Silent, live, "{change:?} {mute:?}");
-          let audible = live && !sink.is_empty() && level > 0;
+          let audible = matches!((live, sink.is_empty(), level), (true, false, 1..));
           let Ok(()) = verify(plan, audible.then_some(sink));
         }
       }

@@ -107,8 +107,8 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -178,34 +178,18 @@ struct Spent {
   megabytes: Option<f64>,
 }
 
-#[derive(Debug)]
-pub enum Unsaid {
-  Nowhere,
-  Encoding(EncodingError),
-  Oversized { bytes: u64 },
-  Making(PathBuf, std::io::Error),
-  Opening(PathBuf, std::io::Error),
-  Writing(PathBuf, std::io::Error),
-}
-
-impl fmt::Display for Unsaid {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unsaid::Nowhere => write!(to, "nothing says where a reading would be written"),
-      Unsaid::Encoding(fault) => write!(to, "encoding the resource reading: {fault}"),
-      Unsaid::Oversized { bytes } => {
-        write!(
-          to,
-          "the {bytes}-byte reading exceeds the {}-byte log line limit",
-          MAX_RECORD_BYTES
-        )
-      }
-      Unsaid::Making(at, fault) => {
-        write!(to, "{}: making the directory for it: {fault}", at.display())
-      }
-      Unsaid::Opening(at, fault) => write!(to, "{}: opening it: {fault}", at.display()),
-      Unsaid::Writing(at, fault) => write!(to, "{}: appending to it: {fault}", at.display()),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unsaid {
+    Nowhere => "nothing says where a reading would be written",
+    Encoding(fault: EncodingError) => "encoding the resource reading: {fault}",
+    Oversized { bytes: u64 } =>
+      ("the {bytes}-byte reading exceeds the {}-byte log line limit", MAX_RECORD_BYTES),
+    Making(at: PathBuf, fault: std::io::Error) =>
+      ("{}: making the directory for it: {fault}", at.display()),
+    Opening(at: PathBuf, fault: std::io::Error) => ("{}: opening it: {fault}", at.display()),
+    Writing(at: PathBuf, fault: std::io::Error) =>
+      ("{}: appending to it: {fault}", at.display()),
   }
 }
 
@@ -396,36 +380,40 @@ fn parse_spent(text: &str) -> Result<Option<Spent>, Never> {
     None => return Ok(None),
   };
 
-  let Ok(before) = index(FIELDS_BEFORE_UTIME);
-  let mut fields = rest.split_whitespace().skip(before);
-  let mine = fields.next().map(str::parse::<u64>);
-  let system = fields.next().map(str::parse::<u64>);
-  let Ok(between) = index(FIELDS_BETWEEN_STIME_AND_RSS);
-  let resident = fields.nth(between).map(str::parse::<u64>);
+  process_usage(named, rest)
+}
 
-  let megabytes = match resident {
-    Some(Ok(pages)) => {
-      let Ok(pages_2) = pages.float();
-
-      Some(pages_2 * PAGE / MEGABYTE)
-    }
+fn stat_count(field: Option<&str>) -> Result<Option<u64>, Never> {
+  Ok(match field.map(str::parse::<u64>) {
+    Some(Ok(count)) => Some(count),
     Some(Err(_not_a_number)) => None,
     None => None,
-  };
-
-  Ok(match (mine, system) {
-    (Some(Ok(mine_2)), Some(Ok(system_2))) => {
-      let Ok(ticks) = mine_2.within_limits_add(system_2).float();
-
-      Some(Spent {
-        named,
-        seconds: Seconds(ticks / TICK),
-        megabytes,
-      })
-    }
-    (None, _) | (_, None) => None,
-    (Some(Err(_not_a_number)), _) | (_, Some(Err(_not_a_number))) => None,
   })
+}
+
+fn process_usage(named: String, rest: &str) -> Result<Option<Spent>, Never> {
+  let Ok(before) = index(FIELDS_BEFORE_UTIME);
+  let mut fields = rest.split_whitespace().skip(before);
+  let Ok(user) = stat_count(fields.next());
+  let Ok(system) = stat_count(fields.next());
+  let Ok(between) = index(FIELDS_BETWEEN_STIME_AND_RSS);
+  let Ok(resident) = stat_count(fields.nth(between));
+
+  let megabytes = resident.map(|pages| {
+    let Ok(count) = pages.float();
+
+    count * PAGE / MEGABYTE
+  });
+
+  Ok(user.zip(system).map(|(user_ticks, system_ticks)| {
+    let Ok(ticks) = user_ticks.within_limits_add(system_ticks).float();
+
+    Spent {
+      named,
+      seconds: Seconds(ticks / TICK),
+      megabytes,
+    }
+  }))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -540,20 +528,7 @@ fn restarts() -> Result<Vec<(String, f64)>, Never> {
     match said.status.code() {
       Some(0) => {}
       Some(_) | None => {
-        match std::str::from_utf8(&said.stderr) {
-          Ok(message) => {
-            let Ok(()) = warn_restarts(format_args!(
-              "systemctl would not say what restarted: {}",
-              message.trim()
-            ));
-          }
-          Err(fault) => {
-            let Ok(()) = warn_restarts(format_args!(
-              "systemctl would not say what restarted ({}) and its diagnostic was not UTF-8: {fault}",
-              said.status
-            ));
-          }
-        }
+        let Ok(()) = restarts_for_manager(&said);
 
         continue;
       }
@@ -574,6 +549,25 @@ fn restarts() -> Result<Vec<(String, f64)>, Never> {
   }
 
   Ok(counted)
+}
+
+fn restarts_for_manager(said: &std::process::Output) -> Result<(), Never> {
+  match std::str::from_utf8(&said.stderr) {
+    Ok(message) => {
+      let Ok(()) = warn_restarts(format_args!(
+        "systemctl would not say what restarted: {}",
+        message.trim()
+      ));
+    }
+    Err(fault) => {
+      let Ok(()) = warn_restarts(format_args!(
+        "systemctl would not say what restarted ({}) and its diagnostic was not UTF-8: {fault}",
+        said.status
+      ));
+    }
+  }
+
+  Ok(())
 }
 
 fn warn_restarts(message: fmt::Arguments<'_>) -> Result<(), Never> {
@@ -607,6 +601,13 @@ pub fn dump_program(file: &str) -> Result<Option<String>, Never> {
   let (_whose, _boot, _process, time) =
     (fields.next(), fields.next(), fields.next(), fields.next());
 
+  dump_program_with_time(named, time)
+}
+
+fn dump_program_with_time(
+  named: Option<&str>,
+  time: Option<&str>,
+) -> Result<Option<String>, Never> {
   Ok(match (named, time) {
     (Some(named_2), Some(time_2)) => match (
       named_2.is_empty(),
@@ -796,13 +797,7 @@ pub fn append<ServiceProvider: Service>(
 }
 
 fn append_moment(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
-  let text = serialize(moment).map_err(Unsaid::Encoding)?;
-  let Ok(bytes) = fitted::<_, u64>(text.len());
-
-  match bytes.cmp(&MAX_RECORD_BYTES) {
-    std::cmp::Ordering::Greater => return Err(Unsaid::Oversized { bytes }),
-    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
-  }
+  let text = append_text(moment)?;
 
   match at.parent() {
     Some(holding) => console_core_atomic_writes::LocalFiles::run(
@@ -821,6 +816,18 @@ fn append_moment(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
   file
     .write_all(format!("{text}\n").as_bytes())
     .map_err(|fault| Unsaid::Writing(at.to_path_buf(), fault))
+}
+
+fn append_text(moment: &Moment) -> Result<String, Unsaid> {
+  let text = serialize(moment).map_err(Unsaid::Encoding)?;
+  let Ok(bytes) = fitted::<_, u64>(text.len());
+
+  match bytes.cmp(&MAX_RECORD_BYTES) {
+    std::cmp::Ordering::Greater => return Err(Unsaid::Oversized { bytes }),
+    std::cmp::Ordering::Equal | std::cmp::Ordering::Less => {}
+  }
+
+  Ok(text)
 }
 
 #[cfg(test)]

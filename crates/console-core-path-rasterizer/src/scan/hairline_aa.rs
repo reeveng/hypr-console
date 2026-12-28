@@ -72,6 +72,10 @@ impl SubpixelSpan {
       Equality::Unequal => {}
     }
 
+    self.bands_wrapping_shr(start)
+  }
+
+  fn bands_wrapping_shr(self, start: i32) -> Result<SubpixelBands, Never> {
     let end = self.end.wrapping_shr(8);
     let head = match self.start & 255 {
       0 => None,
@@ -132,32 +136,63 @@ pub fn fill_rect(
       end,
       tail,
     } => {
-      let top = match head {
-        Some(coverage) => {
-          let Ok(alpha) = wrapped::<_, u8>(coverage);
-          let Ok(()) = do_scanline(&columns, start, alpha, blitter);
-
-          start.wrapping_add(1)
-        }
-        None => start,
-      };
+      let Ok(top) = fill_rect_for_multiple(blitter, &columns, start, head);
       let Ok(height) = nonzero_length(end.wrapping_sub(top));
 
-      match height {
-        Some(rows_2) => {
-          let Ok(()) = fill_rows(&columns, top, rows_2, blitter);
-        }
-        None => {}
-      }
+      let Ok(()) = fill_rect_on_multiple(blitter, &columns, top, height);
 
-      match tail {
-        Some(coverage) => {
-          let Ok(alpha) = wrapped::<_, u8>(coverage);
-          let Ok(()) = do_scanline(&columns, end, alpha, blitter);
-        }
-        None => {}
-      }
+      let Ok(()) = fill_rect_tail(blitter, &columns, end, tail);
     }
+  }
+
+  Ok(())
+}
+
+fn fill_rect_for_multiple(
+  blitter: &mut dyn Blitter,
+  columns: &SubpixelBands,
+  start: i32,
+  head: Option<i32>,
+) -> Result<i32, Never> {
+  Ok(match head {
+    Some(coverage) => {
+      let Ok(alpha) = wrapped::<_, u8>(coverage);
+      let Ok(()) = do_scanline(columns, start, alpha, blitter);
+
+      start.wrapping_add(1)
+    }
+    None => start,
+  })
+}
+
+fn fill_rect_on_multiple(
+  blitter: &mut dyn Blitter,
+  columns: &SubpixelBands,
+  top: i32,
+  height: Option<core::num::NonZero<u32>>,
+) -> Result<(), Never> {
+  match height {
+    Some(rows_2) => {
+      let Ok(()) = fill_rows(columns, top, rows_2, blitter);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn fill_rect_tail(
+  blitter: &mut dyn Blitter,
+  columns: &SubpixelBands,
+  end: i32,
+  tail: Option<i32>,
+) -> Result<(), Never> {
+  match tail {
+    Some(coverage) => {
+      let Ok(alpha) = wrapped::<_, u8>(coverage);
+      let Ok(()) = do_scanline(columns, end, alpha, blitter);
+    }
+    None => {}
   }
 
   Ok(())
@@ -370,15 +405,7 @@ fn anti_hair_line_rgn(
     Some(bounds) => bounds,
     None => return Ok(()),
   };
-  let padded = match clip {
-    Some(region) => {
-      let Ok(clip_rect) = region.to_rect();
-      let Ok(outset) = clip_rect.outset(1.0, 1.0);
-
-      outset
-    }
-    None => None,
-  };
+  let Ok(padded) = padded_bounds(clip);
 
   for segment in points.array_windows::<2>() {
     let Ok(fixed) = intersect_segment(segment, &fixed_bounds);
@@ -386,10 +413,7 @@ fn anti_hair_line_rgn(
       Some(line) => line,
       None => continue,
     };
-    let Ok(clipped) = match padded {
-      Some(outset) => intersect_segment(&candidate, &outset),
-      None => Ok(Some(candidate)),
-    };
+    let Ok(clipped) = clip_line_segment(padded, candidate);
     let [first, last] = match clipped {
       Some(line) => line,
       None => continue,
@@ -400,19 +424,51 @@ fn anti_hair_line_rgn(
       (Some(a), Some(b)) => [a, b],
       _ => continue,
     };
-    let Ok(visibility) = match clip {
-      Some(region) => segment_clip(line, region),
-      None => Ok(SegmentClip::Inside),
-    };
+    let Ok(()) = paint_line_segment(clip, blitter, line);
+  }
 
-    match visibility {
-      SegmentClip::Outside => {}
-      SegmentClip::Inside => {
-        let Ok(()) = rasterize_segments(line, None, blitter);
-      }
-      SegmentClip::Partial(region) => {
-        let Ok(()) = rasterize_segments(line, Some(region), blitter);
-      }
+  Ok(())
+}
+
+fn padded_bounds(clip: Option<&ScreenIntRect>) -> Result<Option<FloatRectangle>, Never> {
+  Ok(match clip {
+    Some(region) => {
+      let Ok(clip_rect) = region.to_rect();
+      let Ok(outset) = clip_rect.outset(1.0, 1.0);
+
+      outset
+    }
+    None => None,
+  })
+}
+
+fn clip_line_segment(
+  padded: Option<FloatRectangle>,
+  candidate: [Point; 2],
+) -> Result<Option<[Point; 2]>, Never> {
+  match padded {
+    Some(outset) => intersect_segment(&candidate, &outset),
+    None => Ok(Some(candidate)),
+  }
+}
+
+fn paint_line_segment(
+  clip: Option<&ScreenIntRect>,
+  blitter: &mut dyn Blitter,
+  line: [HairPoint; 2],
+) -> Result<(), Never> {
+  let Ok(visibility) = match clip {
+    Some(region) => segment_clip(line, region),
+    None => Ok(SegmentClip::Inside),
+  };
+
+  match visibility {
+    SegmentClip::Outside => {}
+    SegmentClip::Inside => {
+      let Ok(()) = rasterize_segments(line, None, blitter);
+    }
+    SegmentClip::Partial(region) => {
+      let Ok(()) = rasterize_segments(line, Some(region), blitter);
     }
   }
 
@@ -451,6 +507,13 @@ fn segment_clip(
   };
   let Ok(contained) = clip_rect.contains(&extent);
 
+  segment_clip_with_contained(overlap, contained)
+}
+
+fn segment_clip_with_contained(
+  overlap: IntRect,
+  contained: ContainsAnswer,
+) -> Result<SegmentClip, Never> {
   Ok(match contained {
     ContainsAnswer::Yes => SegmentClip::Inside,
     ContainsAnswer::No => match overlap.to_screen_int_rect() {
@@ -617,13 +680,7 @@ impl HairSpan {
         self.from = low;
         self.leading_alpha = 64;
 
-        match self.to.wrapping_sub(self.from) {
-          1 => {
-            self.leading_alpha = (self.last_position.wrapping_sub(1) & 63).wrapping_add(1);
-            self.trailing_alpha = 0;
-          }
-          _ => {}
-        }
+        let Ok(()) = self.restrict_wrapping_sub();
       }
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
@@ -647,14 +704,28 @@ impl HairSpan {
 
     Ok(
       match (
-        first >= outer_high || last <= outer_low,
-        outer_low <= first && outer_high >= last,
+        first >= outer_high,
+        last <= outer_low,
+        outer_low <= first,
+        outer_high >= last,
       ) {
-        (true, _) => SegmentClip::Outside,
-        (false, true) => SegmentClip::Inside,
-        (false, false) => SegmentClip::Partial(clip),
+        (true, ..) | (_, true, ..) => SegmentClip::Outside,
+        (_, _, true, true) => SegmentClip::Inside,
+        _ => SegmentClip::Partial(clip),
       },
     )
+  }
+
+  fn restrict_wrapping_sub(&mut self) -> Result<(), Never> {
+    match self.to.wrapping_sub(self.from) {
+      1 => {
+        self.leading_alpha = (self.last_position.wrapping_sub(1) & 63).wrapping_add(1);
+        self.trailing_alpha = 0;
+      }
+      _ => {}
+    }
+
+    Ok(())
   }
 
   fn cross_bounds(&self) -> Result<[i32; 2], Never> {
@@ -826,10 +897,7 @@ fn rasterize_line(
     Some(line) => line,
     None => return Ok(()),
   };
-  let Ok(coverage) = match clip {
-    Some(region) => span.restrict(region),
-    None => Ok(SegmentClip::Inside),
-  };
+  let Ok(coverage) = rasterize_line_coverage(clip, &mut span);
 
   match coverage {
     SegmentClip::Outside => Ok(()),
@@ -838,6 +906,16 @@ fn rasterize_line(
       blitter,
       clip: region,
     }),
+  }
+}
+
+fn rasterize_line_coverage(
+  clip: Option<ScreenIntRect>,
+  span: &mut HairSpan,
+) -> Result<SegmentClip, Never> {
+  match clip {
+    Some(region) => span.restrict(region),
+    None => Ok(SegmentClip::Inside),
   }
 }
 
@@ -956,12 +1034,7 @@ fn clip_row(
   runs: &mut [AlphaRun],
   blitter: &mut dyn CoverageBlitter,
 ) -> Result<(), Never> {
-  match clip.left {
-    0 => {}
-    skip => {
-      let Ok(()) = AlphaRuns::break_at(alpha, runs, skip);
-    }
-  }
+  let Ok(()) = clip_row_alpha(&clip, alpha, runs);
 
   let Ok(offset) = index(clip.left);
   let (coverage, remaining) = match (alpha.get_mut(offset..), runs.get_mut(offset..)) {
@@ -969,6 +1042,16 @@ fn clip_row(
     _ => return Ok(()),
   };
 
+  finish_clipped_row(clip, at, blitter, coverage, remaining)
+}
+
+fn finish_clipped_row(
+  clip: RunClip,
+  at: PixelPosition,
+  blitter: &mut dyn CoverageBlitter,
+  coverage: &mut [u8],
+  remaining: &mut [Option<core::num::NonZero<u16>>],
+) -> Result<(), Never> {
   match ::core::cmp::PartialOrd::partial_cmp(&(clip.clipped_end), &(clip.end)) {
     Some(::core::cmp::Ordering::Less) => {
       let Ok(()) = AlphaRuns::break_at(coverage, remaining, clip.width);
@@ -982,6 +1065,31 @@ fn clip_row(
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
   }
 
+  clip_row_with_coverage(&clip, at, blitter, coverage, remaining)
+}
+
+fn clip_row_alpha(
+  clip: &RunClip,
+  alpha: &mut [AlphaU8],
+  runs: &mut [AlphaRun],
+) -> Result<(), Never> {
+  match clip.left {
+    0 => {}
+    skip => {
+      let Ok(()) = AlphaRuns::break_at(alpha, runs, skip);
+    }
+  }
+
+  Ok(())
+}
+
+fn clip_row_with_coverage(
+  clip: &RunClip,
+  at: PixelPosition,
+  blitter: &mut dyn CoverageBlitter,
+  coverage: &mut [u8],
+  remaining: &mut [Option<core::num::NonZero<u16>>],
+) -> Result<(), Never> {
   let Ok(width) = compute_anti_width(remaining);
 
   match Equality::from(width == Some(clip.width)) {

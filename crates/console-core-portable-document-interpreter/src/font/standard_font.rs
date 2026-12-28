@@ -370,16 +370,20 @@ pub(crate) fn select_standard_font(
 
   let lower = name.to_ascii_lowercase();
 
-  let weight = crate::Weight::from(
+  let weight = match crate::Weight::from(
     ({
       let Ok(explicit_value) = descriptor.get::<u32>(FONT_WEIGHT);
       explicit_value
     })
-    .is_some_and(|w| w >= 700)
-      || lower.contains("bold")
-      || lower.contains("demi"),
-  );
-  let slant = crate::Slant::from(
+    .is_some_and(|w| w >= 700),
+  ) {
+    crate::Weight::Bold => crate::Weight::Bold,
+    crate::Weight::Regular => match crate::Weight::from(lower.contains("bold")) {
+      crate::Weight::Bold => crate::Weight::Bold,
+      crate::Weight::Regular => crate::Weight::from(lower.contains("demi")),
+    },
+  };
+  let slant = match crate::Slant::from(
     ({
       let Ok(explicit_value) = descriptor.get::<f32>(ITALIC_ANGLE);
       explicit_value
@@ -389,16 +393,23 @@ pub(crate) fn select_standard_font(
         ::core::primitive::f32::classify(a),
         ::core::num::FpCategory::Zero
       )
-    }) || lower.contains("italic")
-      || lower.contains("oblique"),
-  );
+    }),
+  ) {
+    crate::Slant::Italic => crate::Slant::Italic,
+    crate::Slant::Upright => match crate::Slant::from(lower.contains("italic")) {
+      crate::Slant::Italic => crate::Slant::Italic,
+      crate::Slant::Upright => crate::Slant::from(lower.contains("oblique")),
+    },
+  };
 
   let Ok(matched) = recognize_family(&lower);
   let (family, exact) = match matched {
     Some(match_) => match_,
     None => {
       return Ok(
-        (lower.contains("zapfdingbats") || lower.contains("dingbats"))
+        ["zapfdingbats", "dingbats"]
+          .into_iter()
+          .any(|needle| lower.contains(needle))
           .then_some((StandardFont::ZapfDingBats, StandardFontMatch::Substitute)),
       );
     }
@@ -687,26 +698,23 @@ impl StandardKind {
       | StandardFont::TimesBoldItalic => {}
     }
 
-    let (blob, index) = match resolver(&FontQuery::Standard(base_font)) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(standard_font_blob) = StandardFontBlob::from_data(blob, index);
-    let base_font_blob = match standard_font_blob {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(
+      resolver(&FontQuery::Standard(base_font)).and_then(|(blob, index)| {
+        let Ok(standard_font_blob) = StandardFontBlob::from_data(blob, index);
+        let base_font_blob = standard_font_blob?;
 
-    Ok(Some(Self {
-      base_font,
-      base_font_blob,
-      widths,
-      missing_width,
-      encodings: encoding_map,
-      glyph_to_code: Cell::new(HashMap::new()),
-      font_match,
-      encoding,
-    }))
+        Some(Self {
+          base_font,
+          base_font_blob,
+          widths,
+          missing_width,
+          encodings: encoding_map,
+          glyph_to_code: Cell::new(HashMap::new()),
+          font_match,
+          encoding,
+        })
+      }),
+    )
   }
 
   fn code_to_ps_name(

@@ -238,10 +238,12 @@ fn wallpaper_at<P: crate::Wallpaper>(
   let selection = match &asked.selection {
     Selection::Following => ActiveWallpaper::Following,
     Selection::Still => ActiveWallpaper::Still,
-    Selection::Live(name) => match scenes_2.iter().find(|one| one.name == *name) {
-      Some(offered) => ActiveWallpaper::Live(&offered.name),
-      None => ActiveWallpaper::Still,
-    },
+    Selection::Live(name) => scenes_2
+      .iter()
+      .find(|one| one.name == *name)
+      .map_or(ActiveWallpaper::Still, |offered| {
+        ActiveWallpaper::Live(&offered.name)
+      }),
   };
   let Ok(waiting) = P::dropped();
   let found = Found {
@@ -262,14 +264,16 @@ fn wallpaper_at<P: crate::Wallpaper>(
     },
   };
   let Ok(taking) = Handler::and_stay(move |showing| {
-    let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-      console_notifications_client::Application("Settings"),
-      &match waiting {
-        1 => "Adding the picture, about a minute".to_string(),
-        many => format!("Adding {many} pictures, a minute each"),
-      },
-      None,
-    ));
+    let Ok(()) = console_notifications_client::LocalNotifications::run(
+      console_notifications_client::notify(
+        console_notifications_client::Application("Settings"),
+        &match waiting {
+          1 => "Adding the picture, about a minute".to_string(),
+          many => format!("Adding {many} pictures, a minute each"),
+        },
+        None,
+      ),
+    );
     let Ok(()) = console_panel_user_interface::background_job::batch(
       showing,
       console_notifications_client::Application("Settings"),

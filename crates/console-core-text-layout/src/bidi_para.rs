@@ -24,9 +24,9 @@ impl From<bool> for ParagraphAnalysis {
 
 impl<'text> BidiParagraphs<'text> {
   pub fn new(text: &'text str) -> Result<Self, console_core_never::Never> {
-    let simple = text.bytes().all(|byte| {
-      byte.is_ascii() && (!byte.is_ascii_control() || matches!(byte, b'\n' | b'\r' | b'\t'))
-    });
+    let simple = text
+      .bytes()
+      .all(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\r' | b'\t'));
 
     let paragraphs = match ParagraphAnalysis::from(simple) {
       ParagraphAnalysis::Ascii => {

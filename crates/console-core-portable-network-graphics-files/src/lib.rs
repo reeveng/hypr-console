@@ -56,33 +56,17 @@ const MOST_FILTERED_BYTES: u32 = 1 << 30;
 
 const EIGHT_BITS: u32 = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PngError {
-  NotGreyscale,
-  NotAPng,
-  Truncated,
-  Corrupt,
-  TooLarge,
-  Mismatched,
-  InvalidText,
-  Deflate(DeflateError),
-}
-
-impl core::fmt::Display for PngError {
-  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      PngError::NotAPng => write!(to, "this is not a PNG"),
-      PngError::Truncated => write!(to, "the file ends before the picture in it does"),
-      PngError::Corrupt => write!(to, "the picture in here is damaged"),
-      PngError::TooLarge => write!(to, "this picture would take more memory than any picture"),
-      PngError::Mismatched => write!(
-        to,
-        "the pixels handed over are not the picture their size says"
-      ),
-      PngError::NotGreyscale => write!(to, "expected a greyscale PNG without transparency"),
-      PngError::InvalidText => write!(to, "the text is not a PNG keyword and Latin-1 value"),
-      PngError::Deflate(why) => write!(to, "the pixels could not be deflated: {why}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum PngError {
+    NotGreyscale => "expected a greyscale PNG without transparency",
+    NotAPng => "this is not a PNG",
+    Truncated => "the file ends before the picture in it does",
+    Corrupt => "the picture in here is damaged",
+    TooLarge => "this picture would take more memory than any picture",
+    Mismatched => "the pixels handed over are not the picture their size says",
+    InvalidText => "the text is not a PNG keyword and Latin-1 value",
+    Deflate(why: DeflateError) => "the pixels could not be deflated: {why}",
   }
 }
 
@@ -208,9 +192,12 @@ fn write_channels(header: &Header, raw: &[u8], text: &[Text<'_>]) -> Result<Vec<
   let Ok(length) = console_core_number_conversion::fixed_index(raw.len());
   let expected = row_bytes.checked_mul(u64::from(size.height));
 
-  (expected == Some(length) && size.width > 0 && size.height > 0)
-    .then_some(())
-    .ok_or(PngError::Mismatched)?;
+  (matches!(
+    (expected == Some(length), size.width, size.height),
+    (true, 1.., 1..)
+  ))
+  .then_some(())
+  .ok_or(PngError::Mismatched)?;
 
   let Ok(filtered) = filters::filtered(raw, header);
   let packed = packed(&filtered)?;
@@ -233,18 +220,22 @@ fn affordable(header: &Header, filtered: u64) -> Result<u64, PngError> {
 }
 
 fn unpacked(packed: Vec<u8>, filtered: u64) -> Result<Vec<u8>, PngError> {
-  let size = match u32::try_from(filtered) {
-    Ok(size) => size,
-    Err(_more_than_four_gigabytes) => return Err(PngError::TooLarge),
-  };
-  let unpacked = match zlib::decode(&packed, size.min(MOST_FILTERED_BYTES)) {
-    Ok(unpacked) => unpacked,
-    Err(DeflateError::Truncated) => return Err(PngError::Truncated),
-    Err(_damaged) => return Err(PngError::Corrupt),
-  };
+  let unpacked = unpacked_size(&packed, filtered)?;
 
   match Equality::from(u64::try_from(unpacked.len()) == Ok(filtered)) {
     Equality::Equal => Ok(unpacked),
     Equality::Unequal => Err(PngError::Truncated),
   }
+}
+
+fn unpacked_size(packed: &[u8], filtered: u64) -> Result<Vec<u8>, PngError> {
+  let size = match u32::try_from(filtered) {
+    Ok(size) => size,
+    Err(_more_than_four_gigabytes) => return Err(PngError::TooLarge),
+  };
+  Ok(match zlib::decode(packed, size.min(MOST_FILTERED_BYTES)) {
+    Ok(unpacked) => unpacked,
+    Err(DeflateError::Truncated) => return Err(PngError::Truncated),
+    Err(_damaged) => return Err(PngError::Corrupt),
+  })
 }

@@ -222,7 +222,7 @@ fn index(services: &mut impl DiscoveryServices) -> Result<BTreeMap<String, Strin
 
   match at {
     Some(at_3) => {
-      let said = icons::serialize(&built)?;
+      let Ok(said) = icons::serialize(&built);
       let Ok(()) = remember(&at_3, &said, services.files());
     }
     None => {}
@@ -330,7 +330,7 @@ fn icon_at(
     None => {}
   }
 
-  let appid = SteamAppId::from_icon(name)?;
+  let Ok(appid) = SteamAppId::from_icon(name);
 
   let appid_3 = match appid {
     Some(appid_2) => appid_2,
@@ -474,7 +474,7 @@ fn keep(
     None => return Ok(()),
   };
 
-  let said = cache::serialize(applications, icon)?;
+  let Ok(said) = cache::serialize(applications, icon);
 
   match filesystem::read_text(&at).run(services.files()) {
     Ok(before) => match before.cmp(&said) {

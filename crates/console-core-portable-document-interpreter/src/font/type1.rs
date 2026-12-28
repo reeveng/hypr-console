@@ -290,11 +290,18 @@ impl EmbeddedWidths {
         };
         let Ok(resolved_name) = glyph_name();
 
-        match resolved_name {
-          Some(name) => standard_font.get_width(name),
-          None => Ok(None),
-        }
+        Self::lookup_resolved_name(standard_font, resolved_name)
       }
+    }
+  }
+
+  fn lookup_resolved_name(
+    standard_font: StandardFont,
+    resolved_name: Option<&str>,
+  ) -> Result<Option<f32>, Never> {
+    match resolved_name {
+      Some(name) => standard_font.get_width(name),
+      None => Ok(None),
     }
   }
 }
@@ -331,45 +338,34 @@ struct Type1Kind {
 impl Type1Kind {
   fn new(dict: &Dict<'_>) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(descriptor_entry) = dict.get::<Dict<'_>>(FONT_DESC);
-    let descriptor = match descriptor_entry {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(embedded_program) = descriptor.get::<Stream<'_>>(FONT_FILE);
-    let data = match embedded_program {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let decoded = match data.decoded() {
-      Ok(bytes) => bytes,
-      Err(_invalid_stream_encoding) => return Ok(None),
-    };
-    let Ok(backing) = owned_font_data(decoded.into_owned());
-    let Ok(type1font_blob) = Type1FontBlob::new(backing);
-    let font = match type1font_blob {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(descriptor_entry.and_then(|descriptor| {
+      let Ok(embedded_program) = descriptor.get::<Stream<'_>>(FONT_FILE);
+      let data = embedded_program?;
+      let decoded = match data.decoded() {
+        Ok(bytes) => bytes,
+        Err(_invalid_stream_encoding) => return None,
+      };
+      let Ok(backing) = owned_font_data(decoded.into_owned());
+      let Ok(type1font_blob) = Type1FontBlob::new(backing);
+      let font = type1font_blob?;
 
-    let Ok((encoding, encodings)) = read_encoding(dict);
-    let Ok(widths_entry) = EmbeddedWidths::read(dict, &descriptor);
-    let widths = match widths_entry {
-      Some(widths) => widths,
-      None => return Ok(None),
-    };
+      let Ok((encoding, encodings)) = read_encoding(dict);
+      let Ok(widths_entry) = EmbeddedWidths::read(dict, &descriptor);
+      let widths = widths_entry?;
 
-    let Ok(table) = font.table();
-    let name_to_gid: HashMap<String, GlyphId> = table
-      .glyph_names()
-      .map(|(gid, name)| (name.to_string(), gid))
-      .collect();
+      let Ok(table) = font.table();
+      let name_to_gid: HashMap<String, GlyphId> = table
+        .glyph_names()
+        .map(|(gid, name)| (name.to_string(), gid))
+        .collect();
 
-    Ok(Some(Self {
-      font,
-      encoding,
-      widths,
-      encodings,
-      name_to_gid,
+      Some(Self {
+        font,
+        encoding,
+        widths,
+        encodings,
+        name_to_gid,
+      })
     }))
   }
 
@@ -388,27 +384,34 @@ impl Type1Kind {
 
           name_to_glyph
         }
-        None => match self.encoding {
-          Encoding::BuiltIn => {
-            let Ok(table) = self.font.table();
-
-            table.encoding().and_then(|e| e.map(code))
-          }
-          Encoding::Standard | Encoding::MacRoman | Encoding::WinAnsi | Encoding::MacExpert => {
-            let Ok(map_code) = self.encoding.map_code(code);
-
-            map_code.and_then(|name| {
-              let Ok(name_to_glyph) = self.name_to_glyph(name);
-
-              name_to_glyph
-            })
-          }
-        },
+        None => {
+          let Ok(selected_encoding) = self.map_code_encoding(code);
+          selected_encoding
+        }
       } {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => GlyphId::NOTDEF,
       },
     )
+  }
+
+  fn map_code_encoding(&self, code: u8) -> Result<Option<GlyphId>, Never> {
+    Ok(match self.encoding {
+      Encoding::BuiltIn => {
+        let Ok(table) = self.font.table();
+
+        table.encoding().and_then(|e| e.map(code))
+      }
+      Encoding::Standard | Encoding::MacRoman | Encoding::WinAnsi | Encoding::MacExpert => {
+        let Ok(map_code) = self.encoding.map_code(code);
+
+        map_code.and_then(|name| {
+          let Ok(name_to_glyph) = self.name_to_glyph(name);
+
+          name_to_glyph
+        })
+      }
+    })
   }
 
   fn outline_glyph(
@@ -470,48 +473,37 @@ struct CffKind {
 impl CffKind {
   fn new(dict: &Dict<'_>) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(descriptor_entry) = dict.get::<Dict<'_>>(FONT_DESC);
-    let descriptor = match descriptor_entry {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(embedded_program) = descriptor.get::<Stream<'_>>(FONT_FILE3);
-    let data = match embedded_program {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let decoded = match data.decoded() {
-      Ok(bytes) => bytes,
-      Err(_invalid_stream_encoding) => return Ok(None),
-    };
-    let Ok(backing) = owned_font_data(decoded.into_owned());
-    let Ok(cff_font_blob) = CffFontBlob::new(backing);
-    let font = match cff_font_blob {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(descriptor_entry.and_then(|descriptor| {
+      let Ok(embedded_program) = descriptor.get::<Stream<'_>>(FONT_FILE3);
+      let data = embedded_program?;
+      let decoded = match data.decoded() {
+        Ok(bytes) => bytes,
+        Err(_invalid_stream_encoding) => return None,
+      };
+      let Ok(backing) = owned_font_data(decoded.into_owned());
+      let Ok(cff_font_blob) = CffFontBlob::new(backing);
+      let font = cff_font_blob?;
 
-    let Ok((encoding, encodings)) = read_encoding(dict);
-    let Ok(widths_entry) = EmbeddedWidths::read(dict, &descriptor);
-    let widths = match widths_entry {
-      Some(widths) => widths,
-      None => return Ok(None),
-    };
-    let mut gid_to_name = HashMap::new();
-    let mut name_to_gid = HashMap::new();
-    let Ok(names) = font.glyph_names();
+      let Ok((encoding, encodings)) = read_encoding(dict);
+      let Ok(widths_entry) = EmbeddedWidths::read(dict, &descriptor);
+      let widths = widths_entry?;
+      let mut gid_to_name = HashMap::new();
+      let mut name_to_gid = HashMap::new();
+      let Ok(names) = font.glyph_names();
 
-    for (glyph, name) in names {
-      gid_to_name.insert(glyph, name.clone());
-      name_to_gid.insert(name, glyph);
-    }
+      for (glyph, name) in names {
+        gid_to_name.insert(glyph, name.clone());
+        name_to_gid.insert(name, glyph);
+      }
 
-    Ok(Some(Self {
-      font,
-      encoding,
-      widths,
-      encodings,
-      name_to_gid,
-      gid_to_name,
+      Some(Self {
+        font,
+        encoding,
+        widths,
+        encodings,
+        name_to_gid,
+        gid_to_name,
+      })
     }))
   }
 

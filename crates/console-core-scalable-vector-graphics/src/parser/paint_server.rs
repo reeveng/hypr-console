@@ -40,12 +40,21 @@ pub(crate) fn convert(
 
   let Ok(tag_name) = node.tag_name();
   let Ok(paint) = match tag_name {
-    Some(EId::LinearGradient) => convert_linear(node, state),
-    Some(EId::RadialGradient) => convert_radial(node, state),
+    Some(gradient @ (EId::LinearGradient | EId::RadialGradient)) => {
+      convert_gradient(node, state, gradient)
+    }
     Some(EId::Pattern) => convert_pattern(node, state, cache),
     Some(_) | None => return Ok(None),
   };
 
+  cache_paint_server(node, cache, paint)
+}
+
+fn cache_paint_server(
+  node: SvgNode,
+  cache: &mut converter::Cache,
+  paint: Option<ServerOrColor>,
+) -> core::result::Result<Option<ServerOrColor>, console_core_never::Never> {
   match &paint {
     Some(ServerOrColor::Server(paint_2)) => {
       let Ok(node_element_id) = node.element_id();
@@ -59,6 +68,44 @@ pub(crate) fn convert(
   Ok(paint)
 }
 
+fn convert_gradient(
+  node: SvgNode,
+  state: &converter::State,
+  kind: EId,
+) -> Result<Option<ServerOrColor>, Never> {
+  let Ok(element_id) = node.element_id();
+  let Ok(identifier) = NonEmptyString::new(element_id.to_string());
+  let gradient = identifier.and_then(|id| {
+    let Ok(ancestor) = find_gradient_with_stops(node);
+    ancestor.map(|parent| {
+      let Ok(stops) = convert_stops(parent);
+      (id, stops)
+    })
+  });
+  let (id, stops) = match gradient {
+    Some(parts) => parts,
+    None => return Ok(None),
+  };
+
+  match stops.as_slice() {
+    [] | [_] => stops_to_color(&stops),
+    [_, _, ..] => convert_gradient_stops(node, state, kind, id, stops),
+  }
+}
+
+fn convert_gradient_stops(
+  node: SvgNode,
+  state: &converter::State,
+  kind: EId,
+  id: NonEmptyString,
+  stops: Vec<Stop>,
+) -> Result<Option<ServerOrColor>, Never> {
+  match Equality::from(kind == EId::LinearGradient) {
+    Equality::Equal => convert_linear(node, state, id, stops),
+    Equality::Unequal => convert_radial(node, state, id, stops),
+  }
+}
+
 #[inline(never)]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
@@ -70,33 +117,9 @@ pub(crate) fn convert(
 fn convert_linear(
   node: SvgNode,
   state: &converter::State,
+  id: NonEmptyString,
+  stops: Vec<Stop>,
 ) -> core::result::Result<Option<ServerOrColor>, console_core_never::Never> {
-  let Ok(element_id) = node.element_id();
-  let Ok(non_empty_string) = NonEmptyString::new(element_id.to_string());
-  let id = match non_empty_string {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-
-  let Ok(stops) = convert_stops({
-    let Ok(explicit_value) = find_gradient_with_stops(node);
-
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    }
-  });
-
-  match stops.len().cmp(&2) {
-    ::core::cmp::Ordering::Less => {
-      return Ok({
-        let Ok(explicit_value) = stops_to_color(&stops);
-        explicit_value
-      });
-    }
-    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-  }
-
   let Ok(units) = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
   let Ok(transform) = node.resolve_transform(AId::GradientTransform, state);
 
@@ -139,33 +162,9 @@ fn convert_linear(
 fn convert_radial(
   node: SvgNode,
   state: &converter::State,
-) -> core::result::Result<Option<ServerOrColor>, console_core_never::Never> {
-  let Ok(element_id) = node.element_id();
-  let Ok(non_empty_string) = NonEmptyString::new(element_id.to_string());
-  let id = match non_empty_string {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-
-  let Ok(stops) = convert_stops({
-    let Ok(explicit_value) = find_gradient_with_stops(node);
-
-    match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    }
-  });
-
-  match stops.len().cmp(&2) {
-    ::core::cmp::Ordering::Less => {
-      return Ok({
-        let Ok(explicit_value) = stops_to_color(&stops);
-        explicit_value
-      });
-    }
-    ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-  }
-
+  id: NonEmptyString,
+  stops: Vec<Stop>,
+) -> Result<Option<ServerOrColor>, Never> {
   let Ok(units) = convert_units(node, AId::GradientUnits, Units::ObjectBoundingBox);
   let Ok(length) = Length::new(50.0, LengthUnit::Percent);
   let Ok(r) = resolve_number(node, AId::R, units, state, length);
@@ -476,10 +475,7 @@ fn convert_stops(gradient: SvgNode) -> Result<Vec<Stop>, Never> {
 )]
 fn convert_stop(node: SvgNode, previous: Length) -> Result<(Stop, Length), Never> {
   let Ok(attribute) = node.attribute(AId::Offset);
-  let offset = match attribute {
-    Some(offset) => offset,
-    None => previous,
-  };
+  let Ok(offset) = convert_offset(previous, attribute);
   let number = match offset.unit {
     LengthUnit::None => offset.number,
     LengthUnit::Percent => offset.number / 100.0,
@@ -510,20 +506,20 @@ fn convert_stop(node: SvgNode, previous: Length) -> Result<(Stop, Length), Never
   ))
 }
 
+fn convert_offset(previous: Length, attribute: Option<Length>) -> Result<Length, Never> {
+  Ok(match attribute {
+    Some(offset) => offset,
+    None => previous,
+  })
+}
+
 fn color_for_stop(
   node: SvgNode,
 ) -> Result<console_core_scalable_vector_graphics_values::Color, Never> {
   let Ok(attribute) = node.attribute(AId::StopColor);
 
   match attribute {
-    Some("currentColor") => {
-      let Ok(current) = node.find_attribute(AId::Color);
-
-      match current {
-        Some(color) => Ok(color),
-        None => console_core_scalable_vector_graphics_values::Color::black(),
-      }
-    }
+    Some("currentColor") => color_for_stop_find_attribute(node),
     Some(value) => match console_core_scalable_vector_graphics_values::Color::from_str(value) {
       Ok(color) => Ok(color),
       Err(problem) => {
@@ -531,6 +527,17 @@ fn color_for_stop(
         console_core_scalable_vector_graphics_values::Color::black()
       }
     },
+    None => console_core_scalable_vector_graphics_values::Color::black(),
+  }
+}
+
+fn color_for_stop_find_attribute(
+  node: SvgNode,
+) -> Result<console_core_scalable_vector_graphics_values::Color, Never> {
+  let Ok(current) = node.find_attribute(AId::Color);
+
+  match current {
+    Some(color) => Ok(color),
     None => console_core_scalable_vector_graphics_values::Color::black(),
   }
 }
@@ -579,15 +586,7 @@ fn separate_neighbor_stops(stops: &mut [Stop]) -> Result<(), Never> {
   };
 
   for current in remaining {
-    let lower = previous.offset.get();
-    let upper = current.offset.get();
-
-    match (lower.zero_proximity(4), upper.zero_proximity(4)) {
-      (ZeroProximity::NearZero, ZeroProximity::NearZero) => {
-        current.offset = StopOffset::new_clamped(lower + f32::EPSILON);
-      }
-      (ZeroProximity::Nonzero, _) | (_, ZeroProximity::Nonzero) => {}
-    }
+    let Ok(()) = prepare_lower(previous, current);
 
     previous = current;
   }
@@ -612,6 +611,20 @@ fn separate_neighbor_stops(stops: &mut [Stop]) -> Result<(), Never> {
     }
 
     previous_2 = current;
+  }
+
+  Ok(())
+}
+
+fn prepare_lower(previous: &mut Stop, current: &mut Stop) -> Result<(), Never> {
+  let lower = previous.offset.get();
+  let upper = current.offset.get();
+
+  match (lower.zero_proximity(4), upper.zero_proximity(4)) {
+    (ZeroProximity::NearZero, ZeroProximity::NearZero) => {
+      current.offset = StopOffset::new_clamped(lower + f32::EPSILON);
+    }
+    (ZeroProximity::Nonzero, _) | (_, ZeroProximity::Nonzero) => {}
   }
 
   Ok(())
@@ -649,6 +662,14 @@ fn resolve_attr<'a, 'input: 'a>(
 
   let Ok(tag_name) = node.tag_name();
 
+  resolve_tag_name(node, name, tag_name)
+}
+
+fn resolve_tag_name<'a, 'input: 'a>(
+  node: SvgNode<'a, 'input>,
+  name: AId,
+  tag_name: Option<EId>,
+) -> core::result::Result<SvgNode<'a, 'input>, console_core_never::Never> {
   match tag_name {
     Some(EId::LinearGradient) => resolve_lg_attr(node, name),
     Some(EId::RadialGradient) => resolve_rg_attr(node, name),
@@ -867,18 +888,12 @@ fn update_group_resources(
   bounds: Option<FloatRectangle>,
   cache: &mut Cache,
 ) -> Result<(), console_core_never::Never> {
-  match group.mask.as_mut().and_then(Arc::get_mut) {
-    Some(mask) => {
-      let Ok(()) = update_paint_servers(&mut mask.root, transform, bounds, None, cache);
+  for mask in group.mask.iter_mut().flat_map(Arc::get_mut) {
+    let Ok(()) = update_paint_servers(&mut mask.root, transform, bounds, None, cache);
 
-      match mask.mask.as_mut().and_then(Arc::get_mut) {
-        Some(linked) => {
-          let Ok(()) = update_paint_servers(&mut linked.root, transform, bounds, None, cache);
-        }
-        None => {}
-      }
+    for linked in mask.mask.iter_mut().flat_map(Arc::get_mut) {
+      let Ok(()) = update_paint_servers(&mut linked.root, transform, bounds, None, cache);
     }
-    None => {}
   }
 
   for primitive in group
@@ -913,6 +928,31 @@ fn update_group_resources(
   Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PaintArea {
+  pub(crate) context_transform: Transform,
+  pub(crate) context_bbox: Option<FloatRectangle>,
+  pub(crate) path_transform: Transform,
+  pub(crate) bbox: FloatRectangle,
+}
+
+fn path_bounds(
+  text_bounds: Option<FloatRectangle>,
+  path: &Path,
+) -> Result<FloatRectangle, Never> {
+  Ok(match text_bounds {
+    Some(bounds) => bounds,
+    None => path.bounding_box,
+  })
+}
+
+fn image_groups(image: &mut Image) -> Result<&mut [Group], Never> {
+  Ok(match &mut image.kind {
+    ImageKind::SVG(tree) => core::slice::from_mut(&mut tree.root),
+    ImageKind::JPEG(_) | ImageKind::PNG(_) | ImageKind::GIF(_) | ImageKind::WEBP(_) => &mut [],
+  })
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
@@ -933,108 +973,31 @@ fn node_to_user_coordinates(
       let Ok(()) = update_paint_servers(g, context_transform, context_bbox, text_bbox, cache);
     }
     Node::Path(path) => {
-      let bbox = match text_bbox {
-        Some(bounds) => bounds,
-        None => path.bounding_box,
+      let Ok(bbox) = path_bounds(text_bbox, path);
+      let area = PaintArea {
+        context_transform,
+        context_bbox,
+        path_transform: path.abs_transform,
+        bbox,
       };
-
-      let Ok(()) = process_fill(
-        &mut path.fill,
-        path.abs_transform,
-        context_transform,
-        context_bbox,
-        bbox,
-        cache,
-      );
-      let Ok(()) = process_stroke(
-        &mut path.stroke,
-        path.abs_transform,
-        context_transform,
-        context_bbox,
-        bbox,
-        cache,
-      );
+      let Ok(()) = process_styles(&mut path.fill, &mut path.stroke, area, cache);
     }
-    Node::Image(image) => match &mut image.kind {
-      ImageKind::SVG(tree) => {
-        let Ok(()) =
-          update_paint_servers(&mut tree.root, context_transform, context_bbox, None, cache);
+    Node::Image(image) => {
+      let Ok(groups) = image_groups(image);
+
+      for root in groups {
+        let Ok(()) = update_paint_servers(root, context_transform, context_bbox, None, cache);
       }
-      ImageKind::JPEG(_) | ImageKind::PNG(_) | ImageKind::GIF(_) | ImageKind::WEBP(_) => {}
-    },
+    }
     Node::Text(text) => {
       let bbox = text.bounding_box;
-
-      for chunk in &mut text.chunks {
-        for span in &mut chunk.spans {
-          let Ok(()) = process_fill(
-            &mut span.fill,
-            text.abs_transform,
-            context_transform,
-            context_bbox,
-            bbox,
-            cache,
-          );
-          let Ok(()) = process_stroke(
-            &mut span.stroke,
-            text.abs_transform,
-            context_transform,
-            context_bbox,
-            bbox,
-            cache,
-          );
-          let Ok(()) = process_text_decoration(&mut span.decoration.underline, bbox, cache);
-          let Ok(()) = process_text_decoration(&mut span.decoration.overline, bbox, cache);
-          let Ok(()) = process_text_decoration(&mut span.decoration.line_through, bbox, cache);
-        }
-      }
-
-      #[cfg(feature = "text")]
-      for span in &mut text.layouted {
-        let ::core::result::Result::Ok(()) = process_fill(
-          &mut span.fill,
-          text.abs_transform,
-          context_transform,
-          context_bbox,
-          bbox,
-          cache,
-        );
-        let ::core::result::Result::Ok(()) = process_stroke(
-          &mut span.stroke,
-          text.abs_transform,
-          context_transform,
-          context_bbox,
-          bbox,
-          cache,
-        );
-
-        for path in [
-          &mut span.overline,
-          &mut span.underline,
-          &mut span.line_through,
-        ]
-        .into_iter()
-        .flatten()
-        {
-          let ::core::result::Result::Ok(()) = process_fill(
-            &mut path.fill,
-            text.abs_transform,
-            context_transform,
-            context_bbox,
-            bbox,
-            cache,
-          );
-          let ::core::result::Result::Ok(()) = process_stroke(
-            &mut path.stroke,
-            text.abs_transform,
-            context_transform,
-            context_bbox,
-            bbox,
-            cache,
-          );
-        }
-      }
-
+      let area = PaintArea {
+        context_transform,
+        context_bbox,
+        path_transform: text.abs_transform,
+        bbox,
+      };
+      let Ok(()) = process_text_styles(text, area, cache);
       let Ok(()) = update_paint_servers(
         &mut text.flattened,
         context_transform,
@@ -1052,36 +1015,46 @@ fn node_to_user_coordinates(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "A fill that references a nested pattern enters the guarded update_paint_servers traversal"
+    reason = "Text spans and decorations can reenter paint traversal only through a guarded pattern subtree"
   )
 )]
-fn process_fill(
-  fill: &mut Option<Fill>,
-  path_transform: Transform,
-  context_transform: Transform,
-  context_bbox: Option<FloatRectangle>,
-  bbox: FloatRectangle,
-  cache: &mut Cache,
-) -> core::result::Result<(), console_core_never::Never> {
-  let Ok(processed) = match fill.as_mut() {
-    Some(style) => process_paint(
-      &mut style.paint,
-      match style.context_element {
-        Some(ContextElement::UseNode) => PaintCoordinates::Context,
-        Some(ContextElement::PathNode(_, _)) | None => PaintCoordinates::Path,
-      },
-      context_transform,
-      context_bbox,
-      path_transform,
-      bbox,
-      cache,
-    ),
-    None => Ok(ProcessPaintAnswer::No),
+fn process_text_styles(text: &mut Text, area: PaintArea, cache: &mut Cache) -> Result<(), Never> {
+  let decoration_area = PaintArea {
+    context_transform: Transform::default(),
+    context_bbox: None,
+    path_transform: Transform::default(),
+    bbox: area.bbox,
   };
 
-  match processed {
-    ProcessPaintAnswer::Yes => {}
-    ProcessPaintAnswer::No => *fill = None,
+  for span in text.chunks.iter_mut().flat_map(|chunk| &mut chunk.spans) {
+    let Ok(()) = process_styles(&mut span.fill, &mut span.stroke, area, cache);
+
+    for style in [
+      &mut span.decoration.underline,
+      &mut span.decoration.overline,
+      &mut span.decoration.line_through,
+    ]
+    .into_iter()
+    .flatten()
+    {
+      let Ok(()) = process_styles(&mut style.fill, &mut style.stroke, decoration_area, cache);
+    }
+  }
+
+  #[cfg(feature = "text")]
+  for span in &mut text.layouted {
+    let Ok(()) = process_styles(&mut span.fill, &mut span.stroke, area, cache);
+
+    for path in [
+      &mut span.overline,
+      &mut span.underline,
+      &mut span.line_through,
+    ]
+    .into_iter()
+    .flatten()
+    {
+      let Ok(()) = process_styles(&mut path.fill, &mut path.stroke, area, cache);
+    }
   }
 
   Ok(())
@@ -1091,48 +1064,45 @@ fn process_fill(
   dylint_lib = "explicit049_no_recursion",
   expect(
     explicit049_no_recursion,
-    reason = "A stroke that references a nested pattern enters the guarded update_paint_servers traversal"
+    reason = "A fill or stroke that references a nested pattern enters the guarded update_paint_servers traversal"
   )
 )]
-fn process_stroke(
+fn process_styles(
+  fill: &mut Option<Fill>,
   stroke: &mut Option<Stroke>,
-  path_transform: Transform,
-  context_transform: Transform,
-  context_bbox: Option<FloatRectangle>,
-  bbox: FloatRectangle,
+  area: PaintArea,
   cache: &mut Cache,
-) -> core::result::Result<(), console_core_never::Never> {
-  let Ok(processed) = match stroke.as_mut() {
-    Some(style) => process_paint(
-      &mut style.paint,
-      match style.context_element {
-        Some(ContextElement::UseNode) => PaintCoordinates::Context,
-        Some(ContextElement::PathNode(_, _)) | None => PaintCoordinates::Path,
-      },
-      context_transform,
-      context_bbox,
-      path_transform,
-      bbox,
-      cache,
-    ),
-    None => Ok(ProcessPaintAnswer::No),
-  };
+) -> Result<(), Never> {
+  match fill.as_mut() {
+    Some(style) => {
+      let Ok(coordinates) = PaintCoordinates::for_element(style.context_element);
+      let Ok(processed) = process_paint(&mut style.paint, coordinates, area, cache);
+      let Ok(()) = keep_processed(fill, processed);
+    }
+    None => {}
+  }
 
-  match processed {
-    ProcessPaintAnswer::Yes => {}
-    ProcessPaintAnswer::No => *stroke = None,
+  match stroke.as_mut() {
+    Some(style) => {
+      let Ok(coordinates) = PaintCoordinates::for_element(style.context_element);
+      let Ok(processed) = process_paint(&mut style.paint, coordinates, area, cache);
+      let Ok(()) = keep_processed(stroke, processed);
+    }
+    None => {}
   }
 
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Context-specific transforms create separate immutable definitions while existing references keep the original"
-  )
-)]
+fn keep_processed<T>(style: &mut Option<T>, processed: ProcessPaintAnswer) -> Result<(), Never> {
+  match processed {
+    ProcessPaintAnswer::Yes => {}
+    ProcessPaintAnswer::No => *style = None,
+  }
+
+  Ok(())
+}
+
 fn process_context_paint(
   paint: &mut Paint,
   context_transform: Transform,
@@ -1151,6 +1121,21 @@ fn process_context_paint(
     None => return Ok(None),
   };
 
+  transform_paint_definition(paint, cache, rev_transform)
+}
+
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "Context-specific transforms create separate immutable definitions while existing references keep the original"
+  )
+)]
+fn transform_paint_definition(
+  paint: &mut Paint,
+  cache: &mut Cache,
+  rev_transform: Transform,
+) -> core::result::Result<Option<()>, console_core_never::Never> {
   match paint {
     Paint::Color(_) => {}
     Paint::LinearGradient(lg) => {
@@ -1209,6 +1194,40 @@ pub(crate) enum PaintCoordinates {
   Path,
 }
 
+impl PaintCoordinates {
+  fn for_element(element: Option<ContextElement>) -> Result<Self, Never> {
+    Ok(match element {
+      Some(ContextElement::UseNode) => Self::Context,
+      Some(ContextElement::PathNode(_, _)) | None => Self::Path,
+    })
+  }
+}
+
+impl PaintArea {
+  fn resolve(
+    &self,
+    paint: &mut Paint,
+    coordinates: PaintCoordinates,
+    cache: &mut Cache,
+  ) -> Result<ProcessPaintAnswer, Never> {
+    let Ok(units) = paint.units();
+    let Ok(content_units) = paint.content_units();
+
+    match (units, content_units) {
+      (Units::UserSpaceOnUse, Units::UserSpaceOnUse) => Ok(ProcessPaintAnswer::Yes),
+      (Units::ObjectBoundingBox, _) | (_, Units::ObjectBoundingBox) => {
+        let bounds = match (coordinates, self.context_bbox) {
+          (PaintCoordinates::Context, Some(bounds)) => bounds,
+          (PaintCoordinates::Context, None) => return Ok(ProcessPaintAnswer::No),
+          (PaintCoordinates::Path, _) => self.bbox,
+        };
+        let Ok(resolved) = paint.resolve_user_coordinates(bounds, cache);
+        Ok(resolved.map_or(ProcessPaintAnswer::No, |()| ProcessPaintAnswer::Yes))
+      }
+    }
+  }
+}
+
 #[cfg_attr(
   dylint_lib = "explicit049_no_recursion",
   expect(
@@ -1216,6 +1235,37 @@ pub(crate) enum PaintCoordinates {
     reason = "Pattern subtrees enter the guarded paint traversal before rewriting their child paints"
   )
 )]
+pub(crate) fn process_paint(
+  paint: &mut Paint,
+  coordinates: PaintCoordinates,
+  area: PaintArea,
+  cache: &mut Cache,
+) -> Result<ProcessPaintAnswer, Never> {
+  let Ok(resolved) = area.resolve(paint, coordinates, cache);
+
+  match resolved {
+    ProcessPaintAnswer::No => return Ok(ProcessPaintAnswer::No),
+    ProcessPaintAnswer::Yes => {}
+  }
+
+  let Ok(pattern) = exclusive_pattern_root(paint);
+
+  match pattern {
+    Some(root) => {
+      let Ok(()) = update_paint_servers(root, Transform::default(), None, None, cache);
+    }
+    None => {}
+  }
+
+  process_coordinates(
+    paint,
+    coordinates,
+    area.context_transform,
+    area.path_transform,
+    cache,
+  )
+}
+
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
@@ -1223,45 +1273,20 @@ pub(crate) enum PaintCoordinates {
     reason = "A pattern is rewritten in place only while its resource handle has one owner"
   )
 )]
-pub(crate) fn process_paint(
+fn exclusive_pattern_root(paint: &mut Paint) -> Result<Option<&mut Group>, Never> {
+  Ok(match paint {
+    Paint::Pattern(pattern) => Arc::get_mut(pattern).map(|definition| &mut definition.root),
+    Paint::Color(_) | Paint::LinearGradient(_) | Paint::RadialGradient(_) => None,
+  })
+}
+
+fn process_coordinates(
   paint: &mut Paint,
   coordinates: PaintCoordinates,
   context_transform: Transform,
-  context_bbox: Option<FloatRectangle>,
   path_transform: Transform,
-  bbox: FloatRectangle,
   cache: &mut Cache,
 ) -> core::result::Result<crate::ProcessPaintAnswer, console_core_never::Never> {
-  let Ok(units) = paint.units();
-  let Ok(content_units) = paint.content_units();
-
-  match (units, content_units) {
-    (Units::UserSpaceOnUse, Units::UserSpaceOnUse) => {}
-    (Units::ObjectBoundingBox, _) | (_, Units::ObjectBoundingBox) => {
-      let bounds = match (coordinates, context_bbox) {
-        (PaintCoordinates::Context, Some(bounds)) => bounds,
-        (PaintCoordinates::Context, None) => return Ok(crate::ProcessPaintAnswer::No),
-        (PaintCoordinates::Path, _) => bbox,
-      };
-
-      match paint.resolve_user_coordinates(bounds, cache) {
-        Ok(Some(())) => {}
-        Ok(None) => return Ok(crate::ProcessPaintAnswer::No),
-      }
-    }
-  }
-
-  match paint {
-    Paint::Pattern(patt) => match Arc::get_mut(patt) {
-      Some(patt_2) => {
-        let Ok(()) =
-          update_paint_servers(&mut patt_2.root, Transform::default(), None, None, cache);
-      }
-      None => {}
-    },
-    Paint::Color(_) | Paint::LinearGradient(_) | Paint::RadialGradient(_) => {}
-  }
-
   match coordinates {
     PaintCoordinates::Context => {
       let Ok(_) = process_context_paint(paint, context_transform, path_transform, cache);
@@ -1270,43 +1295,6 @@ pub(crate) fn process_paint(
   }
 
   Ok(crate::ProcessPaintAnswer::Yes)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Decorations can reenter paint traversal only through a guarded pattern subtree"
-  )
-)]
-fn process_text_decoration(
-  style: &mut Option<TextDecorationStyle>,
-  bbox: FloatRectangle,
-  cache: &mut Cache,
-) -> core::result::Result<(), console_core_never::Never> {
-  match style.as_mut() {
-    Some(style_2) => {
-      let Ok(()) = process_fill(
-        &mut style_2.fill,
-        Transform::default(),
-        Transform::default(),
-        None,
-        bbox,
-        cache,
-      );
-      let Ok(()) = process_stroke(
-        &mut style_2.stroke,
-        Transform::default(),
-        Transform::default(),
-        None,
-        bbox,
-        cache,
-      );
-    }
-    None => {}
-  }
-
-  Ok(())
 }
 
 impl Paint {

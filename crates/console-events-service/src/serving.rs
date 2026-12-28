@@ -81,10 +81,10 @@
 //! other half, because a fault that repeats faster than it can be read is a
 //! fault no one reads.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 use console_core_time::{Duration, MonotonicClock, monotonic_time};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
@@ -106,8 +106,8 @@ use console_core_tracing::{Descriptor, Observation, Span, log};
 use console_operating_system::latch::{self, Latch};
 pub use console_operating_system::unix_stream::LocalSocket;
 use console_operating_system::{Effect, descriptor_wait, run_shared, unix_stream};
+use console_operating_system_descriptors::{Conditions, Readiness, WatchSource};
 use console_program_contract::{Change, EventGroup};
-use console_operating_system_descriptors::{Readiness, WatchSource, Conditions};
 
 use crate::Unserved;
 use crate::endpoint::Endpoint;
@@ -659,6 +659,12 @@ fn run(
     Ok(Step::Again((serving_2, services)))
   });
 
+  run_served(served)
+}
+
+fn run_served(
+  served: core::result::Result<Exit<(), Unserved>, Endless>,
+) -> Result<Exit<(), Unserved>, Unserved> {
   Ok(match served {
     Ok(exit) => exit,
     Err(Endless) => Exit::Success(()),
@@ -709,11 +715,15 @@ fn ready(
 ) -> Result<Vec<(Watched, Conditions)>, Unserved> {
   let door = serving.relay.door;
   let Ok(entries) = host_sources(sources, door);
-  let (which, mut watch): (Vec<_>, Vec<_>) = entries.into_iter().chain(serving.clients.iter().map(|(who, client)| {
-    let flags = match (client.outbox.is_empty(), &client.workspace) {
-      (true, WorkspaceWatch::Off | WorkspaceWatch::Current) => Conditions::READABLE,
-      (false, _) | (true, WorkspaceWatch::Pending) => Conditions::READABLE | Conditions::WRITABLE,
-    };
+  let (which, mut watch): (Vec<_>, Vec<_>) = entries
+    .into_iter()
+    .chain(serving.clients.iter().map(|(who, client)| {
+      let flags = match (client.outbox.is_empty(), &client.workspace) {
+        (true, WorkspaceWatch::Off | WorkspaceWatch::Current) => Conditions::READABLE,
+        (false, _) | (true, WorkspaceWatch::Pending) => {
+          Conditions::READABLE | Conditions::WRITABLE
+        }
+      };
 
       (
         Watched::Client(*who),
@@ -802,7 +812,7 @@ fn dispatch(serving: &mut Serving<'_>, request: Input) -> Result<(), Never> {
       Work::Hold(group) => hold(serving, &group)?,
       Work::Replay(who, change) => {
         let Ok(spelled) = wire::encoded(&Message::Publish(change));
-        send(serving, who, format!("{spelled}\n").as_bytes())?;
+        let Ok(()) = send(serving, who, format!("{spelled}\n").as_bytes());
       }
     }
   }
@@ -942,23 +952,23 @@ fn process_frame(
   monotonic: &impl MonotonicClock<Instant = std::time::Instant>,
 ) -> Result<(), Never> {
   match decoded {
-        Ok(Some(Frame::Legacy(message))) => {
-          let Ok(()) = received(serving, who, message);
-        }
-        Ok(Some(Frame::Versioned { serial, request })) => {
-          let Ok(()) = requested(serving, who, serial, request, monotonic);
-        }
-        Ok(None) => {}
-        Err(FrameError::TooLong) => {
-          console_core_logging::warn!("console-events: {who} exceeded the request limit");
+    Ok(Some(Frame::Legacy(message))) => {
+      let Ok(()) = received(serving, who, message);
+    }
+    Ok(Some(Frame::Versioned { serial, request })) => {
+      let Ok(()) = requested(serving, who, serial, request, monotonic);
+    }
+    Ok(None) => {}
+    Err(FrameError::TooLong) => {
+      console_core_logging::warn!("console-events: {who} exceeded the request limit");
 
-          return let_go(serving, who);
-        }
-        Err(FrameError::Invalid) => {
-          console_core_logging::warn!("console-events: {who} sent an invalid request");
+      return let_go(serving, who);
+    }
+    Err(FrameError::Invalid) => {
+      console_core_logging::warn!("console-events: {who} sent an invalid request");
 
-          return let_go(serving, who);
-        }
+      return let_go(serving, who);
+    }
   }
 
   Ok(())
@@ -993,6 +1003,15 @@ fn frame(heard: &mut Vec<u8>, part: &[u8], trace: Trace) -> Result<Option<Frame>
     Ordering::Greater => return Err(FrameError::TooLong),
   }
 
+  frame_with_terminated(heard, part, trace, terminated)
+}
+
+fn frame_with_terminated(
+  heard: &mut Vec<u8>,
+  part: &[u8],
+  trace: Trace,
+  terminated: Option<&[u8]>,
+) -> Result<Option<Frame>, FrameError> {
   match (terminated, heard.is_empty()) {
     (None, _) | (Some(_), true) => return Ok(None),
     (Some(_), false) => {}
@@ -1001,7 +1020,11 @@ fn frame(heard: &mut Vec<u8>, part: &[u8], trace: Trace) -> Result<Option<Frame>
   frame_continued(heard, part, trace)
 }
 
-fn frame_continued(heard: &mut Vec<u8>, part: &[u8], trace: Trace, ) -> Result<Option<Frame>, FrameError> {
+fn frame_continued(
+  heard: &mut Vec<u8>,
+  part: &[u8],
+  trace: Trace,
+) -> Result<Option<Frame>, FrameError> {
   let _ = &part;
   let decoded = match std::str::from_utf8(heard) {
     Ok(line) => decode_request(line, trace),
@@ -1083,20 +1106,43 @@ fn requested(
     }
     None => return Ok(()),
   };
-  let line = match reply {
-    Ok(line) => {
-      let Ok(bytes) = fixed_index(line.len());
-      let fits = bytes <= u64::from(ipc::REPLY_BYTES)
-        && waiting.within_limits_add(bytes) <= OUTBOX.within_limits_subtract(IPC_FAULT_RESERVE);
+  let line = reply_line(&serial, reply, waiting);
 
-      fits.then_some(line).map_or_else(
-        || Reply::Failure(ProtocolError::Overloaded).line(serial.0),
-        Ok,
-      )
-    }
-    Err(fault) => Reply::Failure(fault).line(serial.0),
+  send_reply(serving, who, line)
+}
+
+fn reply_line(
+  serial: &RequestSerial,
+  reply: Result<String, ProtocolError>,
+  waiting: u64,
+) -> Result<String, serde_json::Error> {
+  let line = match reply {
+    Ok(line) => line,
+    Err(fault) => return Reply::Failure(fault).line(serial.0),
   };
 
+  let Ok(bytes) = fixed_index(line.len());
+  let limit = OUTBOX.within_limits_subtract(IPC_FAULT_RESERVE);
+
+  match (
+    bytes.cmp(&u64::from(ipc::REPLY_BYTES)),
+    waiting.within_limits_add(bytes).cmp(&limit),
+  ) {
+    (std::cmp::Ordering::Greater, _) | (_, std::cmp::Ordering::Greater) => {
+      Reply::Failure(ProtocolError::Overloaded).line(serial.0)
+    }
+    (
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal,
+      std::cmp::Ordering::Less | std::cmp::Ordering::Equal,
+    ) => Ok(line),
+  }
+}
+
+fn send_reply(
+  serving: &mut Serving<'_>,
+  who: Who,
+  line: Result<String, serde_json::Error>,
+) -> Result<(), Never> {
   match line {
     Ok(line_2) => {
       let Ok(()) = ipc::trace_line(&line_2, serving.trace, ipc::Direction::Send);
@@ -1131,27 +1177,32 @@ fn answer_request(
 
         !(age <= Duration::from_millis(u64::from(max_age_ms)))
       });
-      let payload = match current {
-        Some(_within_the_limit) => latest.payload.as_str(),
-        None => ipc::STALE_PAYLOAD,
-      };
+      let payload = current.map_or(ipc::STALE_PAYLOAD, |_within_the_limit| {
+        latest.payload.as_str()
+      });
 
       let Ok(line) = ipc::workspace_frame(payload, serial.0);
 
       Ok(line)
     }
-    Request::WatchWorkspace => {
-      serving.workspace.start(serving.workers)?;
-      let client = serving
-        .clients
-        .get_mut(&who)
-        .ok_or(ProtocolError::Unavailable)?;
-      client.workspace = WorkspaceWatch::Current;
-      let Ok(line) = ipc::workspace_frame(&serving.workspace.latest.payload, serial.0);
-
-      Ok(line)
-    }
+    Request::WatchWorkspace => answer_request_for_watch_workspace(serving, who, serial),
   }
+}
+
+fn answer_request_for_watch_workspace(
+  serving: &mut Serving<'_>,
+  who: Who,
+  serial: &RequestSerial,
+) -> Result<String, ProtocolError> {
+  serving.workspace.start(serving.workers)?;
+  let client = serving
+    .clients
+    .get_mut(&who)
+    .ok_or(ProtocolError::Unavailable)?;
+  client.workspace = WorkspaceWatch::Current;
+  let Ok(line) = ipc::workspace_frame(&serving.workspace.latest.payload, serial.0);
+
+  Ok(line)
 }
 
 fn workspace_updates(serving: &mut Serving<'_>) -> Result<(), Never> {

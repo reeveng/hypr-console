@@ -161,6 +161,14 @@ impl Cache {
       crate::explicit_answers::Unicast::Other => return Ok(Answer::NotFound),
     }
 
+    self.lookup_protocol_addr(protocol_addr, timestamp)
+  }
+
+  fn lookup_protocol_addr(
+    &self,
+    protocol_addr: &InternetAddress,
+    timestamp: Instant,
+  ) -> core::result::Result<Answer, console_core_never::Never> {
     match self
       .storage
       .iter()
@@ -179,6 +187,13 @@ impl Cache {
       None => {}
     }
 
+    self.lookup_timestamp(timestamp)
+  }
+
+  fn lookup_timestamp(
+    &self,
+    timestamp: Instant,
+  ) -> core::result::Result<Answer, console_core_never::Never> {
     Ok(match timestamp.cmp(&self.silent_until) {
       core::cmp::Ordering::Less => Answer::RateLimited,
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => Answer::NotFound,

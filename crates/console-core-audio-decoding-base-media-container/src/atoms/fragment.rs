@@ -100,9 +100,7 @@ impl Samples {
         let Ok(at) = index(sample_num_rel);
         let before = entries.get(..at).ok_or(NO_SAMPLE)?;
         let value = entries.get(at).ok_or(NO_SAMPLE)?;
-        let preceding = total(before)?;
-
-        Ok((preceding, *value))
+        Self::running_for_listed(before, value)
       }
       Self::Inherited => {
         let preceding = u64::from(sample_num_rel)
@@ -112,6 +110,12 @@ impl Samples {
         Ok((preceding, default.0))
       }
     }
+  }
+
+  fn running_for_listed(before: &[u32], value: &u32) -> Result<(u64, u32)> {
+    let preceding = total(before)?;
+
+    Ok((preceding, *value))
   }
 }
 
@@ -126,15 +130,7 @@ impl Atom for TfhdAtom {
   fn read<B: ReadBytes>(reader: &mut B, _header: AtomHeader) -> Result<Self> {
     let parsed_flags = AtomHeader::read_full_box(reader)?;
     let flags = parsed_flags.flags;
-    let track_id = reader.read_be_u32()?;
-    let base_data_offset = match flags & 0x1 {
-      0 => None,
-      _ => {
-        let offset = reader.read_be_u64()?;
-        Some(offset)
-      }
-    };
-    skipped(reader, flags, FieldMask(0x2))?;
+    let (track_id, base_data_offset) = Self::read_track_id(reader, flags)?;
     let default_sample_duration = optional_u32(reader, flags, FieldMask(0x8))?;
     let default_sample_size = optional_u32(reader, flags, FieldMask(0x10))?;
     skipped(reader, flags, FieldMask(0x20))?;
@@ -144,6 +140,21 @@ impl Atom for TfhdAtom {
       default_sample_duration,
       default_sample_size,
     })
+  }
+}
+
+impl TfhdAtom {
+  fn read_track_id<B: ReadBytes>(reader: &mut B, flags: u32) -> Result<(u32, Option<u64>)> {
+    let track_id = reader.read_be_u32()?;
+    let base_data_offset = match flags & 0x1 {
+      0 => None,
+      _ => {
+        let offset = reader.read_be_u64()?;
+        Some(offset)
+      }
+    };
+    skipped(reader, flags, FieldMask(0x2))?;
+    Ok((track_id, base_data_offset))
   }
 }
 
@@ -200,28 +211,30 @@ impl TrunAtom {
 
   pub fn ts_sample(&self, ts_rel: u64, default_dur: DefaultDuration) -> Result<u32> {
     match &self.durations {
-      Samples::Listed { entries, .. } => {
-        let mut ts_delta = ts_rel;
-        let mut sample_num: u32 = 0;
-
-        for dur in entries {
-          match ts_delta.checked_sub(u64::from(*dur)) {
-            Some(rest) => {
-              ts_delta = rest;
-              let parsed_sample_num = sample_num.checked_add(1).ok_or(OVERFLOW)?;
-              sample_num = parsed_sample_num;
-            }
-            None => break,
-          }
-        }
-
-        Ok(sample_num)
-      }
+      Samples::Listed { entries, .. } => Self::ts_sample_for_listed(ts_rel, entries),
       Samples::Inherited => match ts_rel.checked_div(u64::from(default_dur.0)) {
         Some(samples) => u32::try_from(samples).map_err(|_too_many| OVERFLOW),
         None => Ok(0),
       },
     }
+  }
+
+  fn ts_sample_for_listed(ts_rel: u64, entries: &[u32]) -> Result<u32> {
+    let mut ts_delta = ts_rel;
+    let mut sample_num: u32 = 0;
+
+    for dur in entries {
+      match ts_delta.checked_sub(u64::from(*dur)) {
+        Some(rest) => {
+          ts_delta = rest;
+          let parsed_sample_num = sample_num.checked_add(1).ok_or(OVERFLOW)?;
+          sample_num = parsed_sample_num;
+        }
+        None => break,
+      }
+    }
+
+    Ok(sample_num)
   }
 }
 
@@ -230,19 +243,8 @@ impl Atom for TrunAtom {
     let parsed_flags = AtomHeader::read_full_box(reader)?;
     let flags = parsed_flags.flags;
     let sample_count = reader.read_be_u32()?;
-    let data_offset = match flags & DATA_OFFSET_PRESENT {
-      0 => None,
-      _ => {
-        let offset = reader.read_be_i32()?;
-        Some(offset)
-      }
-    };
-    let first_sample_flags = optional_u32(reader, flags, FieldMask(FIRST_SAMPLE_FLAGS_PRESENT))?;
-
-    match (first_sample_flags, flags & SAMPLE_FLAGS_PRESENT) {
-      (Some(_), 0) | (None, _) => {}
-      (Some(_), _) => return Err(FLAGS_CONFLICT),
-    }
+    let data_offset = Self::read_data_offset(reader, flags)?;
+    let first_sample_flags = Self::read_first_sample_flags(reader, flags)?;
 
     let mut duration_values = Vec::new();
     let mut size_values = Vec::new();
@@ -258,34 +260,12 @@ impl Atom for TrunAtom {
     };
 
     for _ in 0..listed_count {
-      match flags & SAMPLE_DURATION_PRESENT {
-        0 => {}
-        _ => {
-          let parsed_value = reader.read_be_u32()?;
-          duration_values.push(parsed_value)
-        }
-      }
+      Self::read_for_flags(reader, flags, &mut duration_values)?;
 
-      match flags & SAMPLE_SIZE_PRESENT {
-        0 => {}
-        _ => {
-          let parsed_value_2 = reader.read_be_u32()?;
-          size_values.push(parsed_value_2)
-        }
-      }
-
-      skipped(reader, flags, FieldMask(SAMPLE_FLAGS_PRESENT))?;
-      skipped(
-        reader,
-        flags,
-        FieldMask(SAMPLE_COMPOSITION_TIME_OFFSETS_PRESENT),
-      )?;
+      Self::read_flags(reader, flags, &mut size_values)?;
     }
 
-    let first_flagged = match first_sample_flags {
-      Some(first) => first,
-      None => 0,
-    };
+    let Ok(first_flagged) = Self::read_first_flagged(first_sample_flags);
     let durations = match flags & SAMPLE_DURATION_PRESENT {
       0 => match (sample_count, first_flagged & FIRST_SAMPLE_FLAGS_PRESENT) {
         (0, _) | (_, 0) => Samples::Inherited,
@@ -306,6 +286,76 @@ impl Atom for TrunAtom {
       sample_count,
       durations,
       sizes,
+    })
+  }
+}
+
+impl TrunAtom {
+  fn read_data_offset<B: ReadBytes>(reader: &mut B, flags: u32) -> Result<Option<i32>> {
+    Ok(match flags & DATA_OFFSET_PRESENT {
+      0 => None,
+      _ => {
+        let offset = reader.read_be_i32()?;
+        Some(offset)
+      }
+    })
+  }
+
+  fn read_first_sample_flags<B: ReadBytes>(reader: &mut B, flags: u32) -> Result<Option<u32>> {
+    let first_sample_flags = optional_u32(reader, flags, FieldMask(FIRST_SAMPLE_FLAGS_PRESENT))?;
+
+    match (first_sample_flags, flags & SAMPLE_FLAGS_PRESENT) {
+      (Some(_), 0) | (None, _) => {}
+      (Some(_), _) => return Err(FLAGS_CONFLICT),
+    }
+
+    Ok(first_sample_flags)
+  }
+
+  fn read_for_flags<B: ReadBytes>(
+    reader: &mut B,
+    flags: u32,
+    duration_values: &mut Vec<u32>,
+  ) -> Result<()> {
+    match flags & SAMPLE_DURATION_PRESENT {
+      0 => {}
+      _ => {
+        let parsed_value = reader.read_be_u32()?;
+        duration_values.push(parsed_value)
+      }
+    }
+
+    Ok(())
+  }
+
+  fn read_flags<B: ReadBytes>(
+    reader: &mut B,
+    flags: u32,
+    size_values: &mut Vec<u32>,
+  ) -> Result<()> {
+    match flags & SAMPLE_SIZE_PRESENT {
+      0 => {}
+      _ => {
+        let parsed_value_2 = reader.read_be_u32()?;
+        size_values.push(parsed_value_2)
+      }
+    }
+
+    skipped(reader, flags, FieldMask(SAMPLE_FLAGS_PRESENT))?;
+    skipped(
+      reader,
+      flags,
+      FieldMask(SAMPLE_COMPOSITION_TIME_OFFSETS_PRESENT),
+    )?;
+    Ok(())
+  }
+
+  fn read_first_flagged(
+    first_sample_flags: Option<u32>,
+  ) -> core::result::Result<u32, console_core_never::Never> {
+    Ok(match first_sample_flags {
+      Some(first) => first,
+      None => 0,
     })
   }
 }
@@ -436,9 +486,7 @@ mod tests {
     bytes.extend(2_u32.to_be_bytes());
     bytes.extend(100_u32.to_be_bytes());
     bytes.extend(120_u32.to_be_bytes());
-    let Ok(mut reader) = BufReader::new(&bytes);
-    let header = AtomHeader::read(&mut reader)?;
-    let run = TrunAtom::read(&mut reader, header)?;
+    let run = check_reader(&bytes)?;
 
     let duration = run.total_duration(DefaultDuration(80))?;
     let timing = run.sample_timing(1, DefaultDuration(80))?;
@@ -450,5 +498,12 @@ mod tests {
     assert_eq!(size, 60);
     assert_eq!(offset, (30, 30));
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_reader(bytes: &[u8]) -> Result<TrunAtom> {
+    let Ok(mut reader) = BufReader::new(bytes);
+    let header = AtomHeader::read(&mut reader)?;
+    TrunAtom::read(&mut reader, header)
   }
 }

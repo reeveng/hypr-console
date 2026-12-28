@@ -1,14 +1,16 @@
 //! Verify presentation promises across commits and synchronized surface trees.
 
-use console_core_iteration::reject::*;
 use super::{
   Client, Failure, LocalTemporaryDirectories, Result, Server, applied, output, private,
   write_configuration,
 };
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_time::{Duration, monotonic_time};
 use console_operating_system::timer::LinuxMonotonic;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::client::{QueueHandle, WEnum};
 use console_operating_system::wayland::protocols::wp::presentation_time::client::{
   wp_presentation::{self, WpPresentation},
@@ -104,12 +106,13 @@ fn presentation_reports_the_visible_commit_and_discards_superseded_promises() ->
   let Ok(finished) = monotonic_time().run(&mut &LinuxMonotonic);
   let interval = started..=finished;
   let notices = &client.events.presentation.received;
-  assert!(
-    notices
-      .iter()
-      .any(|(tag, event)| *tag == Promise::Superseded
-        && matches!(event, wp_presentation_feedback::Event::Discarded))
-  );
+  assert!(notices.iter().any(|(tag, event)| matches!(
+    (*tag, event),
+    (
+      Promise::Superseded,
+      wp_presentation_feedback::Event::Discarded
+    )
+  )));
   let visible = presented(notices, Promise::Visible, &second, &interval)?;
   let same_commit = presented(notices, Promise::SameCommit, &second, &interval)?;
   assert_eq!(visible, same_commit);
@@ -126,8 +129,13 @@ fn presentation_reports_the_visible_commit_and_discards_superseded_promises() ->
           .received
           .iter()
           .any(|(tag, event)| {
-            *tag == Promise::Uncommitted
-              && matches!(event, wp_presentation_feedback::Event::Discarded)
+            matches!(
+              (*tag, event),
+              (
+                Promise::Uncommitted,
+                wp_presentation_feedback::Event::Discarded
+              )
+            )
           }),
       )
     },
@@ -147,8 +155,13 @@ fn expect_same_commit_presented(client: &mut Client) -> Result<()> {
           .received
           .iter()
           .any(|(tag, event)| {
-            *tag == Promise::SameCommit
-              && matches!(event, wp_presentation_feedback::Event::Presented { .. })
+            matches!(
+              (*tag, &event),
+              (
+                Promise::SameCommit,
+                wp_presentation_feedback::Event::Presented { .. }
+              )
+            )
           }),
       )
     },
@@ -205,7 +218,12 @@ fn presented(
     }
   };
 
-  match Equality::from(output == expected && interval.contains(&stamp)) {
+  let output_equality = match Equality::from(output == expected) {
+    Equality::Equal => Equality::from(interval.contains(&stamp)),
+    Equality::Unequal => Equality::Unequal,
+  };
+
+  match output_equality {
     Equality::Equal => Ok(stamp),
     Equality::Unequal => Err(Failure::from(format!(
       "presentation on {output:?} at {stamp:?} was outside {interval:?} on {expected:?}"
@@ -216,7 +234,12 @@ fn presented(
 #[test]
 fn a_synchronized_child_waits_for_the_parent_commit() -> Result<()> {
   let mut server = Server::start()?;
-  let (mut client, window) = Client::with_window(&server, "presentation-parent")?;
+  check_server(&mut server)
+}
+
+#[cfg(test)]
+fn check_server(server: &mut Server) -> Result<()> {
+  let (mut client, window) = Client::with_window(server, "presentation-parent")?;
   let queue = client.queue.handle();
   let presentation: WpPresentation = client.globals.bind(&queue, 1..=1, ())?;
   let Ok(child) = client.surface();
@@ -238,8 +261,13 @@ fn a_synchronized_child_waits_for_the_parent_commit() -> Result<()> {
           .received
           .iter()
           .any(|(tag, event)| {
-            *tag == Promise::SynchronizedChild
-              && matches!(event, wp_presentation_feedback::Event::Presented { .. })
+            matches!(
+              (*tag, &event),
+              (
+                Promise::SynchronizedChild,
+                wp_presentation_feedback::Event::Presented { .. }
+              )
+            )
           }),
       )
     },

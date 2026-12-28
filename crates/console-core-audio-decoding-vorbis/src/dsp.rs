@@ -124,6 +124,15 @@ impl Dsp {
       .take(count)
       .zip(angle.residue.iter_mut().take(count));
 
+    Self::couple_with_pairs(pairs)
+  }
+
+  fn couple_with_pairs(
+    pairs: std::iter::Zip<
+      std::iter::Take<std::slice::IterMut<'_, f32>>,
+      std::iter::Take<std::slice::IterMut<'_, f32>>,
+    >,
+  ) -> Result<(), Error> {
     for (m, a) in pairs {
       let m_sign = CoefficientSign::from(*m > 0.0);
       let a_sign = CoefficientSign::from(*a > 0.0);
@@ -220,6 +229,16 @@ impl DspChannel {
       }
     }
 
+    self.synth_with_half(block, lapping, buf, half)
+  }
+
+  fn synth_with_half(
+    &mut self,
+    block: Block,
+    lapping: Lapping<'_>,
+    buf: &mut [f32],
+    half: u32,
+  ) -> Result<(), Error> {
     match lapping.previous {
       Some(previous) => self.lap(previous, block, lapping.windows, buf)?,
       None => {}

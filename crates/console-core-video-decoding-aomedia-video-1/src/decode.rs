@@ -1,6 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::intops::apply_sign64;
 use crate::include::common::intops::clip;
@@ -79,7 +77,7 @@ use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::Rav1dTileState;
 use crate::src::internal::ScalableMotionParams;
 use crate::src::internal::TileStateRef;
-use crate::src::internal::{Bxy, DecoderFlush, FlushState, Scheduler, WorkerHealth};
+use crate::src::internal::{BlockPlanes, Bxy, DecoderFlush, FlushState, Scheduler, WorkerHealth};
 use crate::src::internal::{Rav1dTileStateContext, Rav1dTileStateTiling};
 use crate::src::internal::{RightEdgePixels, RightEdgeRows};
 use crate::src::intra_edge::EdgeIndex;
@@ -190,8 +188,10 @@ use crate::src::warpmv::rav1d_set_affine_mv2d;
 use crate::src::warpmv::{WarpValidity, rav1d_find_affine_int};
 use aligned::Aligned;
 use console_core_aomedia_video_1_quantization::COEFFICIENTS;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_number_conversion::checked_index;
 use console_core_pixel_buffers::RowLayout;
 use console_core_synchronization::nonpoison::{MutexGuard, wait_while};
@@ -436,7 +436,10 @@ fn update_transform_context<const LIMIT: usize>(
   let height = u64::from(extent.height);
   let width = u64::from(extent.width);
 
-  (row.within_limits_add(height) <= 32 && column.within_limits_add(width) <= 32)
+  (row
+    .within_limits_add(height)
+    .max(column.within_limits_add(width))
+    <= 32)
     .then_some(())
     .ok_or_else(|| EINVAL)?;
 
@@ -539,8 +542,11 @@ fn subdivide_transform(
     mask_position: Point { x: left, y: top },
     depth,
   };
-  let east = dimensions.lw >= dimensions.lh && x < frame.width;
-  let south = dimensions.lh >= dimensions.lw && y < frame.height;
+  let (east, south) = match dimensions.lw.cmp(&dimensions.lh) {
+    core::cmp::Ordering::Less => (false, y < frame.height),
+    core::cmp::Ordering::Greater => (x < frame.width, false),
+    core::cmp::Ordering::Equal => (x < frame.width, y < frame.height),
+  };
   Ok([
     Some(top_left),
     east.then_some(TransformNode {
@@ -559,7 +565,7 @@ fn subdivide_transform(
       mask_position: Point { x: left, y: bottom },
       ..top_left
     }),
-    (east && south).then_some(TransformNode {
+    matches!((east, south), (true, true)).then_some(TransformNode {
       origin: Bxy { x, y },
       mask_position: Point {
         x: right,
@@ -848,38 +854,39 @@ fn find_matching_ref(
     query.availability,
     NeighborAvailability::Both | NeighborAvailability::Top
   );
-  let left_available = matches!(
-    query.availability,
-    NeighborAvailability::Both | NeighborAvailability::Left
-  );
   let mut above = match EdgeAvailability::from(top_available) {
     EdgeAvailability::Present => scan_warp_edge(&grid, &query, WarpEdge::Above, SAMPLE_LIMIT)?,
     EdgeAvailability::Absent => WarpEdgeMatches::default(),
   };
-  let mut left = match EdgeAvailability::from(left_available && above.count < SAMPLE_LIMIT) {
-    EdgeAvailability::Present => scan_warp_edge(
+  let mut left = match (query.availability, above.count < SAMPLE_LIMIT) {
+    (NeighborAvailability::Both | NeighborAvailability::Left, true) => scan_warp_edge(
       &grid,
       &query,
       WarpEdge::Left,
       SAMPLE_LIMIT.wrapping_sub(above.count),
     )?,
-    EdgeAvailability::Absent => WarpEdgeMatches::default(),
+    _ => WarpEdgeMatches::default(),
   };
   let mut samples = above.count.wrapping_add(left.count);
   let references = [query.reference.wrapping_add(1), -1];
   let above_offset = origin.x & above.first_span.wrapping_sub(1);
   let left_offset = origin.y & left.first_span.wrapping_sub(1);
-  let blocks_above_corner = above.first_span >= query.block.width && above_offset != 0;
-  let blocks_left_corner = left.first_span >= query.block.height && left_offset != 0;
+  let blocks_above_corner = matches!(
+    (above.first_span >= query.block.width, above_offset != 0),
+    (true, true)
+  );
+  let blocks_left_corner = matches!(
+    (left.first_span >= query.block.height, left_offset != 0),
+    (true, true)
+  );
 
-  let top_left_available = top_available
-    && left_available
-    && samples < SAMPLE_LIMIT
-    && !blocks_above_corner
-    && !blocks_left_corner;
-
-  match EdgeAvailability::from(top_left_available) {
-    EdgeAvailability::Present => {
+  match (
+    query.availability,
+    samples < SAMPLE_LIMIT,
+    blocks_above_corner,
+    blocks_left_corner,
+  ) {
+    (NeighborAvailability::Both, true, false, false) => {
       let corner = grid.sample(Point { x: -1, y: -1 })?;
 
       match ::core::cmp::Ord::cmp(
@@ -893,22 +900,26 @@ fn find_matching_ref(
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
     }
-    EdgeAvailability::Absent => {}
+    _ => {}
   }
 
-  let overlaps_above = above.first_span >= query.block.width
-    && above.first_span.wrapping_sub(above_offset) > query.block.width;
-  let top_right_available = top_available
-    && samples < SAMPLE_LIMIT
-    && !overlaps_above
-    && query.block.width.max(query.block.height) < 32
-    && matches!(
-      query.edge_flags.availability(EdgeFlags::I444_TOP_HAS_RIGHT),
-      Ok(EdgeAvailability::Present)
-    );
+  let overlaps_above = matches!(
+    (
+      above.first_span >= query.block.width,
+      above.first_span.wrapping_sub(above_offset) > query.block.width
+    ),
+    (true, true)
+  );
+  let Ok(top_right) = query.edge_flags.availability(EdgeFlags::I444_TOP_HAS_RIGHT);
 
-  match EdgeAvailability::from(top_right_available) {
-    EdgeAvailability::Present => {
+  match (
+    top_available,
+    samples < SAMPLE_LIMIT,
+    overlaps_above,
+    query.block.width.max(query.block.height),
+    top_right,
+  ) {
+    (true, true, false, ..32, EdgeAvailability::Present) => {
       let tile = f.tile(t.tile_index)?;
 
       match ::core::cmp::PartialOrd::partial_cmp(
@@ -925,7 +936,7 @@ fn find_matching_ref(
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
     }
-    EdgeAvailability::Absent => {}
+    _ => {}
   }
 
   Ok([above.mask, left.mask])
@@ -1119,15 +1130,14 @@ impl WarpSamples {
         let (prefix, tail) = features.split_at_mut_checked(prefix_count).ok_or(EINVAL)?;
         let flags = kept.get(..count).ok_or(EINVAL)?;
         let (prefix_flags, tail_flags) = flags.split_at_checked(prefix_count).ok_or(EINVAL)?;
-        let mut replacements =
-          tail
-            .iter()
-            .zip(tail_flags)
-            .rev()
-            .flat_map(|(&feature, &keep)| match keep {
-              WarpFeatureRetention::Retain => Some(feature),
-              WarpFeatureRetention::Replace => None,
-            });
+        let mut replacements = tail
+          .iter()
+          .zip(tail_flags)
+          .rev()
+          .flat_map(|(&feature, &keep)| match keep {
+            WarpFeatureRetention::Retain => Some(feature),
+            WarpFeatureRetention::Replace => None,
+          });
 
         for (feature, &keep) in prefix.iter_mut().zip(prefix_flags) {
           match keep {
@@ -1496,8 +1506,9 @@ fn read_vartx_tree(
   let &lossless = header
     .segmentation
     .lossless
-    .get(match ::console_core_number_conversion::index(segment) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    .get({
+      let Ok(native_position) = ::console_core_number_conversion::index(segment);
+      native_position
     })
     .ok_or(EINVAL)?;
   let above = frame.above_context(task.above_index)?;
@@ -1515,7 +1526,7 @@ fn read_vartx_tree(
 
   let (max_ytx, uvtx, masks) = match (
     coded.skip,
-    (lossless || luma == TxfmSize::S4x4).then_some(()),
+    matches!((lossless, luma), (true, _) | (_, TxfmSize::S4x4)).then_some(()),
     header.txfm_mode,
   ) {
     (0, Some(()), mode) => {
@@ -1693,8 +1704,11 @@ fn splat_oneref_mv(
       ],
     },
     bs,
-    mf: u8::from(mode == GLOBALMV && cmp::min(extent.width, extent.height) >= 2)
-      | u8::wrapping_mul(u8::from(mode == NEWMV), 2),
+    mf: match (mode, cmp::min(extent.width, extent.height)) {
+      (GLOBALMV, 2..) => 1,
+      (NEWMV, _) => 2,
+      _ => 0,
+    },
   });
 
   c.dsp.refmvs.splat_mv.call(rf, &t.rt, &tmpl, t.b, extent)
@@ -1729,7 +1743,7 @@ fn splat_tworef_mv(
   inter: &Av1BlockInter,
   extent: Size<i32>,
 ) -> Rav1dResult {
-  (extent.width >= 2 && extent.height >= 2)
+  (extent.width.min(extent.height) >= 2)
     .then_some(())
     .ok_or(EINVAL)?;
 
@@ -2027,7 +2041,7 @@ fn obmc_lowest_px(
     plane,
   }: OverlapBlock,
 ) -> Rav1dResult {
-  (!(t.b.x & 1 != 0 || t.b.y & 1 != 0))
+  ((t.b.x & 1, t.b.y & 1) == (0, 0))
     .then_some(())
     .ok_or_else(|| EINVAL)?;
 
@@ -2193,7 +2207,7 @@ fn read_block_cdef(
     Some(0u8),
     (size.width > 16).then_some(1),
     (size.height > 16).then_some(2),
-    (size.width == 32 && size.height == 32).then_some(3),
+    (matches!((size.width, size.height), (32, 32))).then_some(3),
   ];
 
   for delta in updates.into_iter().flatten() {
@@ -2268,9 +2282,8 @@ fn write_block_segments(
     .and_then(|start| start.checked_add(end_column))
     .ok_or(EINVAL)?;
 
-  (end_column <= stride && end <= length)
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  (end_column <= stride).then_some(()).ok_or(EINVAL)?;
+  (end <= length).then_some(()).ok_or(EINVAL)?;
 
   let Ok(count) = console_core_number_conversion::index(width);
 
@@ -2354,15 +2367,6 @@ fn segment_prediction(
 enum WarpAvailability {
   Disabled,
   Allowed,
-}
-
-impl From<bool> for WarpAvailability {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Allowed,
-      false => Self::Disabled,
-    }
-  }
 }
 
 fn read_motion_mode(
@@ -2731,30 +2735,6 @@ fn decode_drl_index(
 }
 
 #[derive(Clone, Copy)]
-enum BlockPlanes {
-  LumaOnly,
-  LumaAndChroma,
-}
-
-impl From<bool> for BlockPlanes {
-  fn from(has_chroma: bool) -> Self {
-    match has_chroma {
-      true => Self::LumaAndChroma,
-      false => Self::LumaOnly,
-    }
-  }
-}
-
-impl BlockPlanes {
-  fn chroma<Value>(self, value: Value) -> Result<Option<Value>, console_core_never::Never> {
-    Ok(match self {
-      Self::LumaOnly => None,
-      Self::LumaAndChroma => Some(value),
-    })
-  }
-}
-
-#[derive(Clone, Copy)]
 struct BlockDecodeGeometry {
   dimensions: &'static [u8; 4],
   luma: Rectangle<i32>,
@@ -2775,11 +2755,13 @@ impl BlockDecodeGeometry {
     let &[columns, rows, ..] = dimensions;
     let source = task.b;
     let layout = frame.cur.p.layout;
-    let horizontal = layout != Rav1dPixelLayout::I444;
-    let vertical = layout == Rav1dPixelLayout::I420;
+    let Ok(Point {
+      x: x_shift,
+      y: y_shift,
+    }) = layout.chroma_shifts();
     let subsampling = Point {
-      x: i32::from(horizontal),
-      y: i32::from(vertical),
+      x: x_shift.cast_signed(),
+      y: y_shift.cast_signed(),
     };
     let origin = Point {
       x: source.x & 31,
@@ -2792,8 +2774,6 @@ impl BlockDecodeGeometry {
       width: width.min(frame.bw.wrapping_sub(source.x)),
       height: height.min(frame.bh.wrapping_sub(source.y)),
     };
-    let x_shift = u32::from(horizontal);
-    let y_shift = u32::from(vertical);
     let chroma_origin = Point {
       x: origin.x.wrapping_shr(x_shift),
       y: origin.y.wrapping_shr(y_shift),
@@ -2815,9 +2795,7 @@ impl BlockDecodeGeometry {
         .wrapping_add(subsampling.y)
         .wrapping_shr(y_shift),
     };
-    let has_chroma = layout != Rav1dPixelLayout::I400
-      && (width > subsampling.x || source.x & 1 != 0)
-      && (height > subsampling.y || source.y & 1 != 0);
+    let Ok(planes) = BlockPlanes::for_block(layout, source, size);
 
     Ok(Self {
       dimensions,
@@ -2826,7 +2804,7 @@ impl BlockDecodeGeometry {
       chroma,
       visible_chroma,
       subsampling,
-      planes: BlockPlanes::from(has_chroma),
+      planes,
     })
   }
 }
@@ -3726,9 +3704,14 @@ fn intrabc_tile_borders(
   let tile = &syntax.tile.tiling;
   let geometry = syntax.geometry;
   let Size { width, height } = geometry.luma.size;
-  let has_chroma = matches!(geometry.planes, BlockPlanes::LumaAndChroma);
-  let extra_left = has_chroma && width < 2 && geometry.subsampling.x != 0;
-  let extra_top = has_chroma && height < 2 && geometry.subsampling.y != 0;
+  let extra_left = matches!(
+    (geometry.planes, width, geometry.subsampling.x != 0),
+    (BlockPlanes::LumaAndChroma, ..2, true)
+  );
+  let extra_top = matches!(
+    (geometry.planes, height, geometry.subsampling.y != 0),
+    (BlockPlanes::LumaAndChroma, ..2, true)
+  );
   let pad = width.wrapping_sub(1);
   let right = (tile.col_end.wrapping_add(pad) & !pad).wrapping_mul(4);
   let top_left = Point {
@@ -4638,7 +4621,10 @@ fn read_compound_motion(
     modes,
     references,
     initial: predictor.mv.mv,
-    filter: size.width.min(size.height) == 1 || inter_mode != GLOBALMV_GLOBALMV,
+    filter: !matches!(
+      (size.width.min(size.height) != 1, inter_mode),
+      (true, GLOBALMV_GLOBALMV)
+    ),
   };
   let (vectors, needs_filter) = decode_compound_vectors(syntax, tile, t.b, selection)?;
 
@@ -4845,8 +4831,10 @@ fn global_motion_vector(
     },
     header,
   );
-  let filter =
-    size.width.min(size.height) == 1 || warp.r#type == Rav1dWarpedMotionType::Translation;
+  let filter = matches!(
+    (size.width.min(size.height), warp.r#type),
+    (1, _) | (_, Rav1dWarpedMotionType::Translation)
+  );
 
   Ok(SingleMotionVector {
     mode: GLOBALMV,
@@ -5067,8 +5055,14 @@ fn trace_single_interintra(
 ) -> Result<(), console_core_never::Never> {
   let Ok(trace) = debug_block_info(syntax.frame, task.b);
   let Ok(block) = syntax.block.ordinal();
-  let permitted = syntax.sequence.inter_intra != 0
-    && interintra_allowed_mask & 1u32.wrapping_shl(u32::from(block)) != 0;
+  let block_bit = 1u32.wrapping_shl(u32::from(block));
+  let permitted = matches!(
+    (
+      syntax.sequence.inter_intra,
+      interintra_allowed_mask & block_bit
+    ),
+    (1.., 1..)
+  );
 
   match (trace, permitted.then_some(())) {
     (BlockTrace::Enabled, Some(())) => {
@@ -5223,11 +5217,15 @@ fn choose_single_motion_mode(
   .map_err(|_invalid_warp_neighbor| ())?;
   let [luma_scale, _] = syntax.frame.svc.get(index).ok_or(())?;
   let [above, left] = masks;
-  let allowed = luma_scale.scale == 0
-    && !header.force_integer_mv
-    && header.warp_motion != 0
-    && (above | left) != 0;
-  let availability = WarpAvailability::from(allowed);
+  let availability = match (
+    luma_scale.scale,
+    header.force_integer_mv,
+    header.warp_motion,
+    above | left,
+  ) {
+    (0, false, 1.., 1..) => WarpAvailability::Allowed,
+    _ => WarpAvailability::Disabled,
+  };
   let mode = read_motion_mode(
     &mut entropy.msac,
     &mut entropy.cdf.mi,
@@ -6106,9 +6104,13 @@ fn read_segment_residual(
   let limit = last.wrapping_add(1).cast_unsigned();
   let Ok(value) = neg_deinterleave(SegmentRemap { difference, limit }, predicted);
 
-  (!(syntax.decoder.strictness >= Strictness::Strict && value > last.max(0).cast_unsigned()))
-    .then_some(())
-    .ok_or_else(|| ())?;
+  match (
+    syntax.decoder.strictness,
+    value > last.max(0).cast_unsigned(),
+  ) {
+    (Strictness::Strict, true) => return Err(()),
+    _ => {}
+  }
 
   let id = match (last, value.cmp(&last.cast_unsigned())) {
     (0.., core::cmp::Ordering::Greater) => 0,
@@ -6302,7 +6304,7 @@ fn read_inter_or_intra(
   tile: &mut Rav1dTileStateContext,
   segment: Option<&Rav1dSegmentationData>,
 ) -> Result<BlockPredictionForm, ()> {
-  match segment.reject(|features| features.r#ref < 0 && features.globalmv == 0) {
+  match segment.reject(|features| matches!((features.r#ref, features.globalmv), (..0, 0))) {
     Some(features) => {
       return Ok(match features.r#ref {
         0 => BlockPredictionForm::Intra,
@@ -6429,9 +6431,14 @@ impl ReferenceTracking<'_> {
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => false,
     };
-    let local_warp = matches!(count, ReferenceArity::Single)
-      && self.inter.motion_mode == MotionMode::Warp
-      && self.task.warpmv.r#type > Rav1dWarpedMotionType::Translation;
+    let local_warp = matches!(
+      (
+        count,
+        self.inter.motion_mode,
+        self.task.warpmv.r#type > Rav1dWarpedMotionType::Translation
+      ),
+      (ReferenceArity::Single, MotionMode::Warp, true)
+    );
 
     match (global_warp, local_warp) {
       (false, false) => return Ok(None),
@@ -6724,11 +6731,11 @@ fn record_decoded_block_references(
   block: &Av1Block,
   geometry: BlockDecodeGeometry,
 ) -> Rav1dResult {
-  let track =
-    (task.frame_thread.pass == 1 && header.frame_type.is_inter_or_switch()).then_some(());
-  let inter = match (&block.ii, track) {
-    (Av1BlockIntraInter::Inter(inter), Some(())) => inter,
-    (Av1BlockIntraInter::Intra(_), _) | (Av1BlockIntraInter::Inter(_), None) => return Ok(()),
+  let inter = match (&block.ii, task.frame_thread.pass, header.frame_type) {
+    (Av1BlockIntraInter::Inter(inter), 1, Rav1dFrameType::Inter | Rav1dFrameType::Switch) => {
+      inter
+    }
+    _ => return Ok(()),
   };
   let Ok(chroma) = geometry.planes.chroma(TrackedChroma {
     dimensions: geometry.chroma.size,
@@ -7060,18 +7067,8 @@ fn decode_partition_layout(
       let node = intra_edge
         .node(superblock_size, edge_index)
         .map_err(|_edge| ())?;
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.h {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      let [top_edge, bottom_edge] = node.h;
+      decode_b(c, t, f, pass, bl, primary_size, bp, top_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7079,18 +7076,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.h {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, primary_size, bp, bottom_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7102,18 +7088,8 @@ fn decode_partition_layout(
       let node = intra_edge
         .node(superblock_size, edge_index)
         .map_err(|_edge| ())?;
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.v {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      let [left_edge, right_edge] = node.v;
+      decode_b(c, t, f, pass, bl, primary_size, bp, left_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7121,18 +7097,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.v {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, primary_size, bp, right_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7168,18 +7133,10 @@ fn decode_partition_layout(
             *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
           };
 
-          decode_b(
-            c,
-            t,
-            f,
-            pass,
-            bl,
-            BlockSize::Bs4x4,
-            bp,
-            match tip.split {
-              [_explicit_element, ..] => _explicit_element,
-            },
-          )?;
+          decode_b(c, t, f, pass, bl, BlockSize::Bs4x4, bp, {
+            let [element, ..] = tip.split;
+            element
+          })?;
 
           {
             let numeric_amount = 1;
@@ -7193,18 +7150,10 @@ fn decode_partition_layout(
             *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
           };
 
-          decode_b(
-            c,
-            t,
-            f,
-            pass,
-            bl,
-            BlockSize::Bs4x4,
-            bp,
-            match tip.split {
-              [_, _explicit_element, ..] => _explicit_element,
-            },
-          )?;
+          decode_b(c, t, f, pass, bl, BlockSize::Bs4x4, bp, {
+            let [_, element, ..] = tip.split;
+            element
+          })?;
 
           {
             let numeric_amount = 1;
@@ -7213,18 +7162,10 @@ fn decode_partition_layout(
           };
 
           t.tl_4x4_filter = tl_filter;
-          decode_b(
-            c,
-            t,
-            f,
-            pass,
-            bl,
-            BlockSize::Bs4x4,
-            bp,
-            match tip.split {
-              [_, _, _explicit_element, ..] => _explicit_element,
-            },
-          )?;
+          decode_b(c, t, f, pass, bl, BlockSize::Bs4x4, bp, {
+            let [_, _, element, ..] = tip.split;
+            element
+          })?;
 
           {
             let numeric_amount = 1;
@@ -7258,6 +7199,8 @@ fn decode_partition_layout(
       let node = intra_edge
         .node(superblock_size, edge_index)
         .map_err(|_edge| ())?;
+      let [_, bottom_edge] = node.h;
+      let [_, right_edge] = node.v;
       decode_b(
         c,
         t,
@@ -7275,18 +7218,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.v {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, primary_size, bp, right_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7300,18 +7232,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        secondary_size,
-        bp,
-        match node.h {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, secondary_size, bp, bottom_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7323,18 +7244,9 @@ fn decode_partition_layout(
       let node = intra_edge
         .node(superblock_size, edge_index)
         .map_err(|_edge| ())?;
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.h {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      let [top_edge, _] = node.h;
+      let [left_edge, _] = node.v;
+      decode_b(c, t, f, pass, bl, primary_size, bp, top_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7342,18 +7254,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        secondary_size,
-        bp,
-        match node.v {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, secondary_size, bp, left_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7379,6 +7280,8 @@ fn decode_partition_layout(
       let node = intra_edge
         .node(superblock_size, edge_index)
         .map_err(|_edge| ())?;
+      let [_, bottom_edge] = node.h;
+      let [_, right_edge] = node.v;
       decode_b(
         c,
         t,
@@ -7396,18 +7299,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.h {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, primary_size, bp, bottom_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7421,18 +7313,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        secondary_size,
-        bp,
-        match node.v {
-          [_, _explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, secondary_size, bp, right_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7444,18 +7325,9 @@ fn decode_partition_layout(
       let node = intra_edge
         .node(superblock_size, edge_index)
         .map_err(|_edge| ())?;
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.v {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      let [top_edge, _] = node.h;
+      let [left_edge, _] = node.v;
+      decode_b(c, t, f, pass, bl, primary_size, bp, left_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7463,18 +7335,7 @@ fn decode_partition_layout(
         *numeric_target = i32::wrapping_add(*numeric_target, numeric_amount);
       };
 
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        secondary_size,
-        bp,
-        match node.h {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      decode_b(c, t, f, pass, bl, secondary_size, bp, top_edge)?;
 
       {
         let numeric_amount = hsz;
@@ -7501,18 +7362,8 @@ fn decode_partition_layout(
         .branch(superblock_size, edge_index)
         .map_err(|_edge| ())?;
       let node = &branch.node;
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.h {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      let [top_edge, bottom_edge] = node.h;
+      decode_b(c, t, f, pass, bl, primary_size, bp, top_edge)?;
 
       {
         let numeric_amount = i32::wrapping_shr(hsz, 1_u32);
@@ -7547,18 +7398,7 @@ fn decode_partition_layout(
 
       match ::core::cmp::PartialOrd::partial_cmp(&(t.b.y), &(f.bh)) {
         Some(::core::cmp::Ordering::Less) => {
-          decode_b(
-            c,
-            t,
-            f,
-            pass,
-            bl,
-            primary_size,
-            bp,
-            match node.h {
-              [_, _explicit_element, ..] => _explicit_element,
-            },
-          )?;
+          decode_b(c, t, f, pass, bl, primary_size, bp, bottom_edge)?;
         }
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
@@ -7574,18 +7414,8 @@ fn decode_partition_layout(
         .branch(superblock_size, edge_index)
         .map_err(|_edge| ())?;
       let node = &branch.node;
-      decode_b(
-        c,
-        t,
-        f,
-        pass,
-        bl,
-        primary_size,
-        bp,
-        match node.v {
-          [_explicit_element, ..] => _explicit_element,
-        },
-      )?;
+      let [left_edge, right_edge] = node.v;
+      decode_b(c, t, f, pass, bl, primary_size, bp, left_edge)?;
 
       {
         let numeric_amount = i32::wrapping_shr(hsz, 1_u32);
@@ -7620,18 +7450,7 @@ fn decode_partition_layout(
 
       match ::core::cmp::PartialOrd::partial_cmp(&(t.b.x), &(f.bw)) {
         Some(::core::cmp::Ordering::Less) => {
-          decode_b(
-            c,
-            t,
-            f,
-            pass,
-            bl,
-            primary_size,
-            bp,
-            match node.v {
-              [_, _explicit_element, ..] => _explicit_element,
-            },
-          )?;
+          decode_b(c, t, f, pass, bl, primary_size, bp, right_edge)?;
         }
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
       }
@@ -7747,16 +7566,16 @@ fn read_partition_symbol(
   let Ok(symbol_index) = console_core_number_conversion::wrapped_index(symbol);
   let partition = BlockPartition::from_repr(symbol_index).ok_or(())?;
 
-  let prohibited = frame.cur.p.layout == Rav1dPixelLayout::I422
-    && matches!(
-      partition,
+  match (frame.cur.p.layout, partition) {
+    (
+      Rav1dPixelLayout::I422,
       BlockPartition::V
-        | BlockPartition::V4
-        | BlockPartition::LeftSplit
-        | BlockPartition::RightSplit
-    );
-
-  (!(prohibited)).then_some(()).ok_or_else(|| ())?;
+      | BlockPartition::V4
+      | BlockPartition::LeftSplit
+      | BlockPartition::RightSplit,
+    ) => return Err(()),
+    _ => {}
+  }
 
   let Ok(trace) = debug_block_info(frame, task.b);
 
@@ -8166,8 +7985,10 @@ impl TileRestorationLayout {
         width_blocks,
         denominator,
       } => {
-        let horizontal_subsampling =
-          u8::from(plane != 0 && self.pixel_layout != Rav1dPixelLayout::I444);
+        let horizontal_subsampling = match (plane, self.pixel_layout) {
+          (0, _) | (_, Rav1dPixelLayout::I444) => 0_u8,
+          _ => 1,
+        };
         let [luma, chroma] = self.unit_size;
         let unit = match plane {
           0 => luma,
@@ -8526,7 +8347,12 @@ fn check_trailing_bits_after_symbol_coder(msac: &MsacContext) -> Result<(), ()> 
   let pattern = 128u8.wrapping_shr(shift);
   let significant_bits = pattern.wrapping_add(pattern.wrapping_sub(1));
 
-  (first & significant_bits == pattern && padding.iter().all(|&byte| byte == 0))
+  (first & significant_bits == pattern)
+    .then_some(())
+    .ok_or(())?;
+  padding
+    .iter()
+    .all(|&byte| byte == 0)
     .then_some(())
     .ok_or(())
 }
@@ -8670,9 +8496,11 @@ fn decode_superblock_restoration(
       _ => {}
     }
 
-    let is_chroma = plane != 0;
-    let vertical = i32::from(is_chroma && frame.cur.p.layout == Rav1dPixelLayout::I420);
-    let horizontal = u8::from(is_chroma && frame.cur.p.layout != Rav1dPixelLayout::I444);
+    let (vertical, horizontal) = match (plane, frame.cur.p.layout) {
+      (0, _) | (_, Rav1dPixelLayout::I444) => (0_i32, 0_u8),
+      (_, Rav1dPixelLayout::I420) => (1, 1),
+      _ => (0, 1),
+    };
     let Ok(vertical_shift) = console_core_number_conversion::wrapped::<_, u32>(vertical);
     let unit_shift = match plane {
       0 => luma_unit,
@@ -9325,7 +9153,7 @@ fn initialize_frame_tile_tables(c: &Rav1dContext, f_2: &mut Rav1dFrameData) -> R
         console_core_number_conversion::wrapped::<_, i32>(frame_hdr.tiling.rows);
       numeric_value
     }),
-    i32::wrapping_add(1, i32::from(c.fc.len() > 1 && c.tc.len() > 1)),
+    i32::wrapping_add(1, i32::from(c.fc.len().min(c.tc.len()) > 1)),
   );
   f_2
     .a
@@ -10194,8 +10022,10 @@ fn await_frame_reconstruction(
     },
   };
   let scheduler = wait_while(&tasks.cond, waiting, |_state| {
-    control.worker_health.load(Ordering::SeqCst) == WorkerHealth::Running
-      && status() == ReconstructionStatus::Pending
+    match control.worker_health.load(Ordering::SeqCst) {
+      WorkerHealth::Running => status() == ReconstructionStatus::Pending,
+      WorkerHealth::Panicked => false,
+    }
   });
 
   match status() {
@@ -10669,25 +10499,24 @@ enum ReferenceSize {
   OutsideLimits,
 }
 
-impl From<bool> for ReferenceSize {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Suitable,
-      false => Self::OutsideLimits,
-    }
-  }
-}
-
 fn reference_fits_frame(
   reference: Size<i32>,
   coded: Size<i32>,
 ) -> Result<ReferenceSize, console_core_never::Never> {
-  Ok(ReferenceSize::from(
-    coded.width.wrapping_mul(2) >= reference.width
-      && coded.height.wrapping_mul(2) >= reference.height
-      && coded.width <= reference.width.wrapping_mul(16)
-      && coded.height <= reference.height.wrapping_mul(16),
-  ))
+  for (input, output) in [
+    (reference.width, coded.width),
+    (reference.height, coded.height),
+  ] {
+    match (
+      output.wrapping_mul(2) >= input,
+      output <= input.wrapping_mul(16),
+    ) {
+      (true, true) => {}
+      _ => return Ok(ReferenceSize::OutsideLimits),
+    }
+  }
+
+  Ok(ReferenceSize::Suitable)
 }
 
 fn configure_reference_scale(
@@ -10880,13 +10709,12 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
 
         match (
           fits,
-          (source.p.p.data.is_some()
-            && seq_hdr.layout == parameters.layout
-            && bpc == parameters.bpc)
-            .then_some(()),
+          &source.p.p.data,
+          seq_hdr.layout == parameters.layout,
+          bpc == parameters.bpc,
         ) {
-          (ReferenceSize::Suitable, Some(())) => {}
-          (ReferenceSize::OutsideLimits, _) | (ReferenceSize::Suitable, None) => {
+          (ReferenceSize::Suitable, Some(_), true, true) => {}
+          _ => {
             let Ok(()) =
               discard_submitted_frame(fc, f, out, &mut state.cached_error_props, &state.in_0.m);
             return Err(EINVAL);
@@ -10906,12 +10734,17 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
         let warp = frame_hdr.gmv.get(slot).ok_or(EINVAL)?;
         let [horizontal, _vertical] = scaling;
         let allowed = f.gmv_warp_allowed.get_mut(slot).ok_or(EINVAL)?;
-        *allowed = u8::from(
-          warp.r#type > Rav1dWarpedMotionType::Translation
-            && !frame_hdr.force_integer_mv
-            && rav1d_get_shear_params(warp) == Ok(WarpValidity::Usable)
-            && horizontal.scale == 0,
-        );
+        *allowed = match (
+          warp.r#type > Rav1dWarpedMotionType::Translation,
+          frame_hdr.force_integer_mv,
+          horizontal.scale,
+        ) {
+          (true, false, 0) => u8::from(matches!(
+            rav1d_get_shear_params(warp),
+            Ok(WarpValidity::Usable)
+          )),
+          _ => 0,
+        };
       }
     }
   }

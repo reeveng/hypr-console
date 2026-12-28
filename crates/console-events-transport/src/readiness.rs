@@ -1,6 +1,5 @@
 //! One-shot Linux readiness for the socket used by the current effect.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 #[cfg(any(test, feature = "test-support"))]
 use console_core_iteration::RejectSome;
 use console_core_iteration::{Step, iterate};
@@ -8,6 +7,7 @@ use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 #[cfg(any(test, feature = "test-support"))]
 use console_core_synchronization::nonpoison::unpoison;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;

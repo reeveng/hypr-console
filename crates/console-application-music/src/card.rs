@@ -28,13 +28,16 @@ use crate::ascii;
 use crate::library::{self, Kind};
 use crate::looking::{self, Song};
 use crate::management::{Request, Status, Task, Work};
-use console_music_client::player::{self, Order, Over, Playing, Sound};
-use crate::update::{Closes, Music, MusicEffect, MusicEvent, Standing, closes};
+use crate::update::{
+  Closes, LibraryCommand, Music, MusicEffect, MusicEvent, Output, PanelUpdate, PlayerSetting,
+  Standing, closes,
+};
 use crate::{album_art, albums, review};
 use console_actor::Actor;
+use console_music_client::player::{self, Order, Over, Playing, Sound};
 use console_music_library::selection::{Selection, Visibility};
-use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::background_job;
+use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
   ActionOutcome, Active, Aside, Bar, ButtonPress, Handler, LoadedRows, Page, Picture, Row, Rows,
@@ -107,6 +110,12 @@ fn press(held: &Panel, heard: MusicEvent, showing: &dyn Showing) -> Result<(), N
     Ok(Step::Again(pending_2))
   });
 
+  press_with_drained(drained)
+}
+
+fn press_with_drained(
+  drained: core::result::Result<(), console_core_iteration::Endless>,
+) -> Result<(), Never> {
   match drained {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("could not finish Music Library effects: {fault}"),
@@ -121,31 +130,7 @@ fn carry(
   showing: &dyn Showing,
 ) -> Result<Option<Request>, Never> {
   match effect {
-    Effect::Custom(MusicEffect::Replace(row)) => {
-      let Ok(row_2) = fitted(*row);
-
-      showing.replace(row_2)
-    }
-    Effect::Custom(MusicEffect::Notify(said)) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Music Library"),
-        said,
-        None,
-      ));
-    }
-    Effect::Custom(MusicEffect::ForgetTyping) => showing.forget_typing(),
-    Effect::Custom(MusicEffect::Shuffle(order)) => {
-      player::LocalPlayer::run(player::shuffle(*order))?;
-      showing.refresh();
-    }
-    Effect::Custom(MusicEffect::Repeat(over)) => {
-      player::LocalPlayer::run(player::repeat(*over))?;
-      showing.refresh();
-    }
-
-    Effect::Custom(MusicEffect::Manage(work)) => return manage_effect(held, work, showing),
-    Effect::Custom(MusicEffect::Play(path)) => play_track(path, showing)?,
-    Effect::Custom(MusicEffect::Queue(edit)) => queue::edit(edit, showing)?,
+    Effect::Custom(music) => return carry_music(held, music, showing),
     Effect::Run(runs) => {
       let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
@@ -167,6 +152,70 @@ fn carry(
     | Effect::Notify(_)
     | Effect::Print(_)
     | Effect::Stop(_) => {}
+  }
+
+  Ok(None)
+}
+
+fn carry_music(
+  held: &Panel,
+  music: &MusicEffect,
+  showing: &dyn Showing,
+) -> Result<Option<Request>, Never> {
+  match Output::from(music) {
+    Output::PanelUpdate(update) => panel_update(update, showing),
+    Output::PlayerSetting(setting) => player_setting(setting, showing),
+    Output::LibraryCommand(command) => library_command(held, command, showing),
+  }
+}
+
+fn panel_update(
+  update: PanelUpdate<'_>,
+  showing: &dyn Showing,
+) -> Result<Option<Request>, Never> {
+  match update {
+    PanelUpdate::Replace(row) => {
+      let Ok(index) = fitted(*row);
+
+      showing.replace(index)
+    }
+    PanelUpdate::Notify(said) => {
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Music Library"),
+          said,
+          None,
+        ),
+      );
+    }
+    PanelUpdate::ForgetTyping => showing.forget_typing(),
+  }
+
+  Ok(None)
+}
+
+fn player_setting(
+  setting: PlayerSetting<'_>,
+  showing: &dyn Showing,
+) -> Result<Option<Request>, Never> {
+  match setting {
+    PlayerSetting::Shuffle(order) => player::LocalPlayer::run(player::shuffle(*order))?,
+    PlayerSetting::Repeat(over) => player::LocalPlayer::run(player::repeat(*over))?,
+  }
+
+  showing.refresh();
+  Ok(None)
+}
+
+fn library_command(
+  held: &Panel,
+  command: LibraryCommand<'_>,
+  showing: &dyn Showing,
+) -> Result<Option<Request>, Never> {
+  match command {
+    LibraryCommand::Manage(work) => return manage_effect(held, work, showing),
+    LibraryCommand::Play(path) => play_track(path, showing)?,
+    LibraryCommand::Queue(edit) => queue::edit(edit, showing)?,
   }
 
   Ok(None)
@@ -211,27 +260,39 @@ fn press_at(held: &Panel) -> Result<u32, Never> {
 }
 
 fn playing_card(held: &Panel, playing: &Playing) -> Result<Vec<Row>, Never> {
-  let cover = match playing.art.as_deref() {
-    Some(art) => ascii::read(art, TALL)?,
-    None => None,
-  };
+  let cover = playing_card_cover(playing)?;
 
   let drawn = match cover {
     Some(cover_2) => cover_2,
     None => ascii::room(TALL)?,
   };
 
+  let head = playing_card_head(playing, &drawn)?;
+  playing_card_with_head(held, playing, head)
+}
+
+fn playing_card_cover(playing: &Playing) -> Result<Option<ascii::Cover>, Never> {
+  Ok(match playing.art.as_deref() {
+    Some(art) => ascii::read(art, TALL)?,
+    None => None,
+  })
+}
+
+fn playing_card_head(playing: &Playing, drawn: &ascii::Cover) -> Result<Row, Never> {
   let under = match playing.album.trim().as_bytes() {
     [] => playing.artist.clone(),
     [_, ..] => format!("{} \u{2014} {}", playing.artist, playing.album),
   };
 
   let markup = drawn.markup()?;
-  let head = head_row(Head {
+  head_row(Head {
     sleeve: &markup,
     title: &playing.title,
     under: under.trim(),
-  })?;
+  })
+}
+
+fn playing_card_with_head(held: &Panel, playing: &Playing, head: Row) -> Result<Vec<Row>, Never> {
   let Ok(position) = player::LocalPlayer::run(player::position());
   let Ok(total) = player::LocalPlayer::run(player::length());
   let scrub = scrub_row(Scrub {
@@ -335,8 +396,8 @@ fn scrub_to(scrub: Scrub, directory: i32) -> Result<player::TrackFraction, Never
 }
 
 fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never> {
-  let shuffling = player::LocalPlayer::run(player::shuffling())?;
-  let over = player::LocalPlayer::run(player::over())?;
+  let Ok(shuffling) = player::LocalPlayer::run(player::shuffling());
+  let Ok(over) = player::LocalPlayer::run(player::over());
   let shuffle = held.clone();
   let repeat = held.clone();
 
@@ -375,25 +436,24 @@ fn transport_row(held: &Panel, playing: &Playing, at: u32) -> Result<Row, Never>
 
     showing.refresh();
   });
-  let Ok(repeats) = ButtonPress::new(
-    match over {
-      Over::Again => Icon::RepeatSong,
-      Over::On | Over::Round => Icon::Repeat,
-    },
-    match over {
-      Over::On => Active::No,
-      Over::Again | Over::Round => Active::Yes,
-    },
-    move |showing| {
-      let Ok(over_2) = player::LocalPlayer::run(player::over());
+  let Ok((repeat_icon, active)) = repeat_button(over);
+  let Ok(repeats) = ButtonPress::new(repeat_icon, active, move |showing| {
+    let Ok(over_2) = player::LocalPlayer::run(player::over());
 
-      let Ok(()) = press(&repeat, MusicEvent::Repeating(over_2), showing);
-    },
-  );
+    let Ok(()) = press(&repeat, MusicEvent::Repeating(over_2), showing);
+  });
   let presses = vec![shuffles, previous, playing_3, next, repeats];
   let Ok(at_2) = fitted(at);
 
   Row::pressing(presses, at_2)
+}
+
+fn repeat_button(over: Over) -> Result<(Icon, Active), Never> {
+  Ok(match over {
+    Over::On => (Icon::Repeat, Active::No),
+    Over::Round => (Icon::Repeat, Active::Yes),
+    Over::Again => (Icon::RepeatSong, Active::Yes),
+  })
 }
 
 fn music_rows(held: &Panel, folder: &Path, songs: Vec<Song>) -> Result<Vec<Row>, Never> {
@@ -601,9 +661,13 @@ fn observe_page(searchable: Page, purpose: Holds) -> Result<Page, Never> {
   }
 }
 
-fn library_rows(held: &Panel, purpose: Holds, jobs: &background_job::Snapshot) -> Result<LoadedRows, Never> {
-  let folder = music_folder()?;
-  let catalog = songs(&folder)?;
+fn library_rows(
+  held: &Panel,
+  purpose: Holds,
+  jobs: &background_job::Snapshot,
+) -> Result<LoadedRows, Never> {
+  let Ok(folder) = music_folder();
+  let Ok(catalog) = songs(&folder);
   let event = match purpose {
     Holds::Library | Holds::Playing => {
       let Ok(unread) = looking::unread(&catalog);
@@ -612,27 +676,12 @@ fn library_rows(held: &Panel, purpose: Holds, jobs: &background_job::Snapshot) -
     }
     Holds::Management => MusicEvent::Manage(Request::Opened),
   };
-  let visible = included(catalog)?;
-  let mut rows = music_rows(held, &folder, visible)?;
+  let Ok(visible) = included(catalog);
+  let Ok(mut rows) = music_rows(held, &folder, visible);
 
   match purpose {
     Holds::Management => {
-      let Ok(typed) = typed_in(held);
-
-      match typed.as_str() {
-        "" => {
-          let Ok(convert) = conversion::row(jobs);
-          rows.insert(0, convert);
-        }
-        _search => {}
-      }
-
-      let shortcut = now_playing_shortcut()?;
-
-      match shortcut {
-        Some(row) => rows.insert(0, row),
-        None => {}
-      }
+      let Ok(()) = management_shortcuts(held, jobs, &mut rows);
     }
     Holds::Library | Holds::Playing => {}
   }
@@ -645,29 +694,48 @@ fn library_rows(held: &Panel, purpose: Holds, jobs: &background_job::Snapshot) -
   })
 }
 
+fn management_shortcuts(
+  held: &Panel,
+  jobs: &background_job::Snapshot,
+  rows: &mut Vec<Row>,
+) -> Result<(), Never> {
+  let Ok(typed) = typed_in(held);
+
+  match typed.as_str() {
+    "" => {
+      let Ok(convert) = conversion::row(jobs);
+      rows.insert(0, convert);
+    }
+    _search => {}
+  }
+
+  let Ok(shortcut) = now_playing_shortcut();
+
+  match shortcut {
+    Some(row) => rows.insert(0, row),
+    None => {}
+  }
+
+  Ok(())
+}
+
 fn now_playing_shortcut() -> Result<Option<Row>, Never> {
-  let playing = player::LocalPlayer::run(player::playing())?;
-  let playing_3 = match playing {
-    Some(playing_2) => match playing_2.sound {
-      Sound::Playing | Sound::Paused => playing_2,
-      Sound::Stopped => return Ok(None),
-    },
+  let Ok(current) = player::LocalPlayer::run(player::playing());
+  let playing = match current {
+    Some(playing) => playing,
     None => return Ok(None),
   };
+  let label = match playing.sound {
+    Sound::Playing => "Now Playing",
+    Sound::Paused => "Paused",
+    Sound::Stopped => return Ok(None),
+  };
   let Ok(does) = Handler::and_stay(|showing| showing.turn_to(4));
-  let title = format!(
-    "{} — {}",
-    match playing_3.sound {
-      Sound::Playing => "Now Playing",
-      Sound::Paused => "Paused",
-      Sound::Stopped => "Stopped",
-    },
-    playing_3.title
-  );
-  let Ok(row) = Row::new(&title, Aside(&playing_3.artist), does);
-  let Ok(row_2) = row.opening();
+  let title = format!("{label} — {}", playing.title);
+  let Ok(row) = Row::new(&title, Aside(&playing.artist), does);
+  let Ok(opening) = row.opening();
 
-  Ok(Some(row_2))
+  Ok(Some(opening))
 }
 
 pub const WHO: &str = "music-panel";
@@ -748,9 +816,9 @@ pub fn management(_argv: &[String]) -> Result<Card, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
+  use console_core_iteration::reject::*;
   use console_panel_user_interface::page::{Heading, Same};
   use std::error::Error;
 

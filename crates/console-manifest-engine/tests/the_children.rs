@@ -93,7 +93,11 @@ fn login_workers_and_their_sessions_have_no_command_deadline() -> Result<(), Fai
     let (_, rest) = login.split_once(&format!("fn {name}(")).ok_or(name)?;
     let (body, _) = rest.split_once("\n}").ok_or(name)?;
     assert!(
-      body.contains("run_session(") && !body.contains(".wait("),
+      !body.contains(".wait("),
+      "{name} must use the session supervisor"
+    );
+    assert!(
+      body.contains("run_session("),
       "{name} must supervise its child until logout"
     );
   }

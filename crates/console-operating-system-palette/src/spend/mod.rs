@@ -171,9 +171,9 @@ fn system_spent(palette: &Palette) -> Result<(String, String, String), Short> {
 
 #[cfg(test)]
 pub mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::configuration::Configuration;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   const DECLARED: &str = include_str!("../../../../theme/palette.toml");

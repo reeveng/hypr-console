@@ -47,17 +47,16 @@ impl Header {
   }
 
   pub(crate) fn content_size(&self) -> Result<u64, Never> {
-    Ok(u64::from(self.size.within_limits_subtract(self.extended_size)))
+    Ok(u64::from(
+      self.size.within_limits_subtract(self.extended_size),
+    ))
   }
 }
 
 pub(crate) fn read_header<R: Read + Seek>(
   source: &mut Source<'_, R>,
 ) -> Result<Header, ParseError> {
-  let bytes = source.array::<10>()?;
-  let Ok(mut reader) = BufReader::new(&bytes);
-  let tag_fields = read_tag_fields(&mut reader)?;
-  let fields = tag_fields.ok_or(Malformed::Signature)?;
+  let fields = read_fields(source)?;
   let version = fields.version().map_err(|_invalid| Malformed::TagVersion)?;
   let TagFields {
     flags,
@@ -89,12 +88,7 @@ pub(crate) fn read_header<R: Read + Seek>(
       )?
     }
     (Version::Three, _extended, _unsynchronised) => {
-      let size_5 = unsynchronised_bytes(source, 4)?;
-
-      let size_6 = match size_5.as_slice() {
-        [a, b, c, d] => u32::from_be_bytes([*a, *b, *c, *d]),
-        _short => return Err(ParseError::Parse(Malformed::Short)),
-      };
+      let size_6 = read_unsynchronised(source)?;
 
       extended(source, size_6, Unsynchronisation::Applied)?
     }
@@ -115,38 +109,33 @@ pub(crate) fn read_header<R: Read + Seek>(
   })
 }
 
+fn read_fields<R: Read + Seek>(source: &mut Source<'_, R>) -> Result<TagFields, ParseError> {
+  let bytes = source.array::<10>()?;
+  let Ok(mut reader) = BufReader::new(&bytes);
+  let tag_fields = read_tag_fields(&mut reader)?;
+  let fields = tag_fields.ok_or(Malformed::Signature)?;
+  Ok(fields)
+}
+
+fn read_unsynchronised<R: Read + Seek>(source: &mut Source<'_, R>) -> Result<u32, ParseError> {
+  let size_5 = unsynchronised_bytes(source, 4)?;
+
+  Ok(match size_5.as_slice() {
+    [a, b, c, d] => u32::from_be_bytes([*a, *b, *c, *d]),
+    _short => return Err(ParseError::Parse(Malformed::Short)),
+  })
+}
+
 fn extended<R: Read + Seek>(
   source: &mut Source<'_, R>,
   size: u32,
   unsynchronised: Unsynchronisation,
 ) -> Result<u32, ParseError> {
-  match size {
-    0..=5 => return Err(ParseError::Parse(Malformed::TagSize)),
-    _has_header => {}
-  }
-
-  let flags = match unsynchronised {
-    Unsynchronisation::Absent => source.array::<2>(),
-    Unsynchronisation::Applied => {
-      let read = unsynchronised_bytes(source, 2)?;
-
-      match read.as_slice() {
-        [count, flags] => Ok([*count, *flags]),
-        _short => return Err(ParseError::Parse(Malformed::Short)),
-      }
-    }
-  };
+  let flags = extended_for_flags(source, size, unsynchronised)?;
 
   let flags_2 = flags?;
   let [_count, flags_3] = flags_2;
-  let checksum = match flags_3 & 0x20 {
-    0 => 0,
-    _set => 6,
-  };
-  let restrictions = match flags_3 & 0x10 {
-    0 => 0,
-    _set => 2,
-  };
+  let Ok((checksum, restrictions)) = extended_checksum(flags_3);
 
   match unsynchronised {
     Unsynchronisation::Absent => {
@@ -160,6 +149,48 @@ fn extended<R: Read + Seek>(
   }
 
   Ok(size)
+}
+
+fn extended_for_flags<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+  size: u32,
+  unsynchronised: Unsynchronisation,
+) -> Result<Result<[u8; 2], std::io::Error>, ParseError> {
+  match size {
+    0..=5 => return Err(ParseError::Parse(Malformed::TagSize)),
+    _has_header => {}
+  }
+
+  extended_flags(source, unsynchronised)
+}
+
+fn extended_flags<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+  unsynchronised: Unsynchronisation,
+) -> Result<Result<[u8; 2], std::io::Error>, ParseError> {
+  Ok(match unsynchronised {
+    Unsynchronisation::Absent => source.array::<2>(),
+    Unsynchronisation::Applied => {
+      let read = unsynchronised_bytes(source, 2)?;
+
+      match read.as_slice() {
+        [count, flags] => Ok([*count, *flags]),
+        _short => return Err(ParseError::Parse(Malformed::Short)),
+      }
+    }
+  })
+}
+
+fn extended_checksum(flags_3: u8) -> Result<(u64, u64), Never> {
+  let checksum = match flags_3 & 0x20 {
+    0 => 0,
+    _set => 6,
+  };
+  let restrictions = match flags_3 & 0x10 {
+    0 => 0,
+    _set => 2,
+  };
+  Ok((checksum, restrictions))
 }
 
 fn unsynchronised_bytes<R: Read + Seek>(

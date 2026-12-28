@@ -16,9 +16,9 @@
 //! any other, one sixteen along with nothing to put down and the other past the
 //! end, so reading a block never asks which kind of symbol it was given.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;
@@ -136,17 +136,7 @@ pub(crate) fn huffman(counts: &[u8; 16], symbols: &[u8]) -> Result<Huffman, Jpeg
       (0, _) => {}
       (_, Ordering::Equal | Ordering::Greater) => return Err(JpegError::Corrupt),
       (_, Ordering::Less) => {
-        let Ok(slot) = index(length);
-
-        match runs.get_mut(slot) {
-          Some(slot_2) => *slot_2 = Some(run),
-          None => return Err(JpegError::Corrupt),
-        }
-
-        match length {
-          0..=QUICK => quickly(quick.as_mut_slice(), run, Coded { length, symbols })?,
-          _ => {}
-        }
+        huffman_for_counted(symbols, &mut quick, &mut runs, length, run)?;
       }
     }
 
@@ -154,6 +144,37 @@ pub(crate) fn huffman(counts: &[u8; 16], symbols: &[u8]) -> Result<Huffman, Jpeg
     code = code.within_limits_add(counted_2).wrapping_shl(1);
   }
 
+  huffman_with_runs(symbols, quick, runs, at)
+}
+
+fn huffman_for_counted(
+  symbols: &[u8],
+  quick: &mut Box<[Quick; 1024]>,
+  runs: &mut [Option<Run>; 17],
+  length: u32,
+  run: Run,
+) -> Result<(), JpegError> {
+  let Ok(slot) = index(length);
+
+  match runs.get_mut(slot) {
+    Some(slot_2) => *slot_2 = Some(run),
+    None => return Err(JpegError::Corrupt),
+  }
+
+  match length {
+    0..=QUICK => quickly(quick.as_mut_slice(), run, Coded { length, symbols })?,
+    _ => {}
+  }
+
+  Ok(())
+}
+
+fn huffman_with_runs(
+  symbols: &[u8],
+  quick: Box<[Quick; 1024]>,
+  runs: [Option<Run>; 17],
+  at: u32,
+) -> Result<Huffman, JpegError> {
   let Ok(kept) = index(at);
 
   let Ok(fast) = fast(&quick);
@@ -204,8 +225,8 @@ fn stepped(at: u32, code: (u32, u8)) -> Result<Fast, Never> {
       value: 0,
     },
     (run, 1.., 0..=QUICK) => {
-      let bits =
-        at.wrapping_shr(QUICK.within_limits_subtract(whole)) & 1u32.wrapping_shl(size).wrapping_sub(1);
+      let bits = at.wrapping_shr(QUICK.within_limits_subtract(whole))
+        & 1u32.wrapping_shl(size).wrapping_sub(1);
       let Ok(value) = signed(Extra { bits, count: size });
       let Ok(value_2) = fitted::<i32, i16>(value);
       let Ok(length_2) = fitted::<u32, u8>(whole);
@@ -335,14 +356,7 @@ impl Huffman {
     for (length, run) in (0u32..).zip(&self.runs).skip(10) {
       let code = peeked.wrapping_shr(LONGEST.within_limits_subtract(length));
 
-      let found = match run {
-        Some(run_2) => match (code.cmp(&run_2.last), code.checked_sub(run_2.first)) {
-          (Ordering::Less | Ordering::Equal, Some(past)) => Some(run_2.at.within_limits_add(past)),
-          (Ordering::Less | Ordering::Equal, None) => return Err(JpegError::Corrupt),
-          (Ordering::Greater, _) => None,
-        },
-        None => None,
-      };
+      let found = Self::longer_code(run, code)?;
 
       match found {
         Some(at) => {
@@ -358,5 +372,17 @@ impl Huffman {
     }
 
     Err(JpegError::Corrupt)
+  }
+
+  #[inline(never)]
+  fn longer_code(run: &Option<Run>, code: u32) -> Result<Option<u32>, JpegError> {
+    Ok(match run {
+      Some(run_2) => match (code.cmp(&run_2.last), code.checked_sub(run_2.first)) {
+        (Ordering::Less | Ordering::Equal, Some(past)) => Some(run_2.at.within_limits_add(past)),
+        (Ordering::Less | Ordering::Equal, None) => return Err(JpegError::Corrupt),
+        (Ordering::Greater, _) => None,
+      },
+      None => None,
+    })
   }
 }

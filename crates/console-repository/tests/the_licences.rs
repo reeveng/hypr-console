@@ -19,8 +19,8 @@
 //! saying is one nothing holds any more, and the list says what is in the
 //! tree rather than what once was.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -76,7 +76,12 @@ fn manifests(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     held
       .into_iter()
       .reject(|path| !path.file_name().is_some_and(|named| named == MANIFEST))
-      .reject(|path| path != Path::new(MANIFEST) && !HELD.iter().any(|top| path.starts_with(top)))
+      .reject(|path| match path.as_path().cmp(Path::new(MANIFEST)) {
+        core::cmp::Ordering::Equal => false,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
+          !HELD.iter().any(|top| path.starts_with(top))
+        }
+      })
       .collect(),
   )
 }
@@ -100,8 +105,12 @@ fn licence(manifest: &str) -> Result<Licence, Never> {
 }
 
 fn package(manifest: &str) -> Result<Package, Never> {
-  Ok(manifest.lines().find(|line| line.trim() == PACKAGE)
-    .map_or(Package::No, |_| Package::Yes))
+  Ok(
+    manifest
+      .lines()
+      .find(|line| line.trim() == PACKAGE)
+      .map_or(Package::No, |_| Package::Yes),
+  )
 }
 
 fn not_ours(path: &Path) -> Result<Option<&'static str>, Never> {
@@ -155,12 +164,13 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
         Equality::Equal => Ok(None),
         Equality::Unequal => fault(path, &said, ExpectedLicence(kept_2)).map(Some),
       },
-      (Licence::Declared(said), _, None) => {
-        COPYLEFT.iter().find(|licence_2| **licence_2 == said.as_str()).map_or_else(
+      (Licence::Declared(said), _, None) => COPYLEFT
+        .iter()
+        .find(|licence_2| **licence_2 == said.as_str())
+        .map_or_else(
           || fault(path, &said, ExpectedLicence(&wanted)).map(Some),
           |_| Ok(None),
-        )
-      }
+        ),
       (Licence::Unsaid, Package::Yes, _) => {
         fault(path, "no licence", ExpectedLicence(&wanted)).map(Some)
       }

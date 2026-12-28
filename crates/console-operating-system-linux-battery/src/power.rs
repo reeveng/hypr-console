@@ -117,6 +117,10 @@ fn source(supplies: &Path, files: &mut impl FileSystem) -> Result<PowerSource, N
     }
   }
 
+  source_with_external(battery, external)
+}
+
+fn source_with_external(battery: Battery, external: ExternalPower) -> Result<PowerSource, Never> {
   Ok(match (battery, external) {
     (Battery::None, _) => PowerSource::WithoutBattery,
     (Battery::Present | Battery::OnCable, ExternalPower::Online)
@@ -213,13 +217,7 @@ impl Reading {
 }
 
 fn reading(at: &Path, which: Attribute, files: &mut impl FileSystem) -> Result<Reading, Never> {
-  let path = match which {
-    Attribute::Type => at.join("type"),
-    Attribute::Scope => at.join("scope"),
-    Attribute::Present => at.join("present"),
-    Attribute::Status => at.join("status"),
-    Attribute::Online => at.join("online"),
-  };
+  let Ok(path) = reading_path(at, which);
 
   Ok(match filesystem::read_text(path).run(files) {
     Ok(text) => Reading::Value(text.trim().to_owned()),
@@ -227,6 +225,16 @@ fn reading(at: &Path, which: Attribute, files: &mut impl FileSystem) -> Result<R
       Ordering::Equal => Reading::Absent,
       Ordering::Less | Ordering::Greater => Reading::Invalid,
     },
+  })
+}
+
+fn reading_path(at: &Path, which: Attribute) -> Result<PathBuf, Never> {
+  Ok(match which {
+    Attribute::Type => at.join("type"),
+    Attribute::Scope => at.join("scope"),
+    Attribute::Present => at.join("present"),
+    Attribute::Status => at.join("status"),
+    Attribute::Online => at.join("online"),
   })
 }
 
@@ -259,20 +267,7 @@ mod tests {
       console_core_temporary_directories::fresh("console-power-source"),
     )?;
     let read_source = || LocalFiles::run(source_at(&root));
-    add_wireless_mouse(&root)?;
-
-    let battery = root.join("platform-battery");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&battery),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &battery.join("type"),
-      b"Battery\n",
-    ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &battery.join("present"),
-      b"0\n",
-    ))?;
+    let battery = prepare_battery(&root)?;
     assert_eq!(read_source(), Ok(PowerSource::WithoutBattery));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -286,21 +281,7 @@ mod tests {
     assert_eq!(read_source(), Ok(PowerSource::OnBattery));
 
     let dock = root.join("dock");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&dock),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &dock.join("type"),
-      b"USB_PD\n",
-    ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &dock.join("online"),
-      b"1\n",
-    ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &battery.join("status"),
-      b"Not charging\n",
-    ))?;
+    check_battery(&battery, &dock)?;
     assert_eq!(read_source(), Ok(PowerSource::PluggedIn));
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
@@ -320,6 +301,45 @@ mod tests {
       b"Discharging\n",
     ))?;
     assert_eq!(read_source(), Ok(PowerSource::OnBattery));
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_battery(root: &PathBuf) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    add_wireless_mouse(root)?;
+
+    let battery = root.join("platform-battery");
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(&battery),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &battery.join("type"),
+      b"Battery\n",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &battery.join("present"),
+      b"0\n",
+    ))?;
+    Ok(battery)
+  }
+
+  #[cfg(test)]
+  fn check_battery(battery: &PathBuf, dock: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_directory(dock),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &dock.join("type"),
+      b"USB_PD\n",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &dock.join("online"),
+      b"1\n",
+    ))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &battery.join("status"),
+      b"Not charging\n",
+    ))?;
     Ok(())
   }
 
@@ -361,6 +381,11 @@ mod tests {
       })
     );
 
+    check_adapter(root, &battery)
+  }
+
+  #[cfg(test)]
+  fn check_adapter(root: PathBuf, battery: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let adapter = root.join("ac");
     LocalFiles::run(filesystem::create_directory(&adapter))?;
     LocalFiles::run(console_core_atomic_writes::whole(

@@ -93,17 +93,7 @@ impl<Files: FileSystem> Events<Files> {
           }
         },
       };
-      let Ok(size) = self.subscribers.count();
-
-      match size.cmp(&CLIENT_LIMIT) {
-        Ordering::Less => {}
-        Ordering::Equal | Ordering::Greater => {
-          let Ok(pruned) = std::mem::take(&mut self.subscribers).prune();
-          self.subscribers = pruned;
-        }
-      }
-
-      let Ok(remaining) = self.subscribers.count();
+      let Ok(remaining) = self.accept_slot();
 
       match remaining.cmp(&CLIENT_LIMIT) {
         Ordering::Less => {}
@@ -122,6 +112,20 @@ impl<Files: FileSystem> Events<Files> {
     }
 
     Ok(())
+  }
+
+  fn accept_slot(&mut self) -> Result<u32, Never> {
+    let Ok(size) = self.subscribers.count();
+
+    match size.cmp(&CLIENT_LIMIT) {
+      Ordering::Less => {}
+      Ordering::Equal | Ordering::Greater => {
+        let Ok(pruned) = std::mem::take(&mut self.subscribers).prune();
+        self.subscribers = pruned;
+      }
+    }
+
+    self.subscribers.count()
   }
 }
 

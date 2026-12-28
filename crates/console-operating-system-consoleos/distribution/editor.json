@@ -1,0 +1,7 @@
+[
+  ["f1", "Editor length 0"],
+  ["a", "Editor length 1"],
+  ["f2", "Reader length 0"],
+  ["f1", "Editor length 1"],
+  ["esc", "Console launcher"]
+]

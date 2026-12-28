@@ -32,7 +32,8 @@ impl Sample {
     let bound = self.count.checked_mul(self.density).ok_or(InvalidSample)?;
 
     NonZeroU32::new(bound)
-      .reject(|limit| !limit.is_power_of_two() || self.count > limit.get())
+      .reject(|limit| !limit.is_power_of_two())
+      .reject(|limit| self.count > limit.get())
       .ok_or(InvalidSample)
   }
 

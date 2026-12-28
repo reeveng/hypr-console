@@ -4,8 +4,8 @@
 //! probe or pause owns the thread until it returns. Pauses are capped by the
 //! deadline and by the configured polling interval.
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use core::num::NonZeroU64;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -201,9 +201,9 @@ where
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::clock::TestClock;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn the_final_pause_stops_at_the_deadline() -> Result<(), Never> {

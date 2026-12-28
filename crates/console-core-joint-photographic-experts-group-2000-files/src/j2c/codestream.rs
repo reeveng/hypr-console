@@ -1,9 +1,9 @@
 //! Read and decode a JPEG2000 codestream, as described in Annex A.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use console_core_number_conversion::{fixed_index, index, wrapped, wrapped_index};
 
 use super::DecodeSettings;
@@ -44,12 +44,7 @@ pub(crate) fn read_header<'a>(
 ) -> Result<Header<'a>> {
   let marker = reader.read_marker()?;
 
-  match marker {
-    markers::SIZ => {}
-    _ => return Err(DecodeError::Marker(MarkerError::Expected("SIZ"))),
-  }
-
-  let mut size_data = size_marker(reader)?;
+  let mut size_data = read_size_data(reader, marker)?;
   let MainMarkers {
     coding,
     quantization,
@@ -108,6 +103,15 @@ pub(crate) fn read_header<'a>(
   };
   validate(&header)?;
   Ok(header)
+}
+
+fn read_size_data<'a>(reader: &mut BitReader<'a>, marker: u8) -> Result<SizeData> {
+  match marker {
+    markers::SIZ => {}
+    _ => return Err(DecodeError::Marker(MarkerError::Expected("SIZ"))),
+  }
+
+  size_marker(reader)
 }
 
 struct MainMarkers<'a> {
@@ -257,19 +261,25 @@ fn validate(header: &Header<'_>) -> Result<()> {
       _ => {}
     }
 
-    match info.quantization_info.quantization_style {
-      QuantizationStyle::ScalarDerived => {}
-      QuantizationStyle::NoQuantization | QuantizationStyle::ScalarExpounded => {
-        let needed = u64::from(max_resolution_idx).wrapping_mul(3);
+    validate_info(info, max_resolution_idx, exponents)?;
+  }
 
-        match exponents.cmp(&needed) {
-          core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
-            return Err(<crate::error::DecodeError as ::core::convert::From<
-              crate::error::ValidationError,
-            >>::from(ValidationError::InsufficientExponents));
-          }
-          core::cmp::Ordering::Greater => {}
+  Ok(())
+}
+
+fn validate_info(info: &ComponentInfo, max_resolution_idx: u8, exponents: u64) -> Result<()> {
+  match info.quantization_info.quantization_style {
+    QuantizationStyle::ScalarDerived => {}
+    QuantizationStyle::NoQuantization | QuantizationStyle::ScalarExpounded => {
+      let needed = u64::from(max_resolution_idx).wrapping_mul(3);
+
+      match exponents.cmp(&needed) {
+        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+          return Err(<crate::error::DecodeError as ::core::convert::From<
+            crate::error::ValidationError,
+          >>::from(ValidationError::InsufficientExponents));
         }
+        core::cmp::Ordering::Greater => {}
       }
     }
   }
@@ -303,22 +313,7 @@ impl ComponentInfo {
 
     match self.quantization_info.quantization_style {
       QuantizationStyle::NoQuantization | QuantizationStyle::ScalarExpounded => {
-        let entry = match resolution {
-          0 => step_sizes.first(),
-          _ => {
-            let first = u32::from(resolution)
-              .wrapping_sub(1)
-              .wrapping_mul(3)
-              .wrapping_add(1);
-            let Ok(position) = index(first.wrapping_add(u32::from(sb_index)));
-            step_sizes.get(position)
-          }
-        };
-
-        let checked_value = entry
-          .map(|s| (s.exponent, s.mantissa))
-          .ok_or(ValidationError::MissingStepSize)?;
-        Ok(checked_value)
+        Self::exponent_mantissa_with_step_sizes(resolution, sb_index, step_sizes)
       }
       QuantizationStyle::ScalarDerived => {
         let (e_0, mantissa) = step_sizes
@@ -326,34 +321,59 @@ impl ComponentInfo {
           .map(|s| (s.exponent, s.mantissa))
           .ok_or(ValidationError::MissingStepSize)?;
         let n_b = match resolution {
-          0 => match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
-            Ok(converted) => converted,
-          },
+          0 => {
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(n_ll);
+            converted
+          }
           _ => u16::wrapping_sub(
             u16::wrapping_add(
-              match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
-                Ok(converted) => converted,
+              {
+                let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(n_ll);
+                converted
               },
               1,
             ),
-            match console_core_number_conversion::wrapped::<u8, u16>(resolution) {
-              Ok(converted) => converted,
+            {
+              let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(resolution);
+              converted
             },
           ),
         };
 
         let exponent = e_0
-          .checked_sub(
-            match console_core_number_conversion::wrapped::<u8, u16>(n_ll) {
-              Ok(converted) => converted,
-            },
-          )
+          .checked_sub({
+            let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(n_ll);
+            converted
+          })
           .and_then(|e| e.checked_add(n_b))
           .ok_or(ValidationError::InvalidExponents)?;
 
         Ok((exponent, mantissa))
       }
     }
+  }
+
+  fn exponent_mantissa_with_step_sizes(
+    resolution: u8,
+    sb_index: u16,
+    step_sizes: &[StepSize],
+  ) -> Result<(u16, u16)> {
+    let entry = match resolution {
+      0 => step_sizes.first(),
+      _ => {
+        let first = u32::from(resolution)
+          .wrapping_sub(1)
+          .wrapping_mul(3)
+          .wrapping_add(1);
+        let Ok(position) = index(first.wrapping_add(u32::from(sb_index)));
+        step_sizes.get(position)
+      }
+    };
+
+    let checked_value = entry
+      .map(|s| (s.exponent, s.mantissa))
+      .ok_or(ValidationError::MissingStepSize)?;
+    Ok(checked_value)
   }
 
   pub(crate) fn wavelet_transform(
@@ -650,152 +670,127 @@ impl SizeData {
 }
 
 fn size_marker(reader: &mut BitReader<'_>) -> Result<SizeData> {
-  let size_data = (match size_marker_inner(reader) {
-    Ok(value) => value,
-  })
-  .ok_or(MarkerError::ParseFailure("SIZ"))?;
+  let Ok(parsed) = size_marker_inner(reader);
+  let size = parsed.ok_or(MarkerError::ParseFailure("SIZ"))?;
+  size.validate_grid()?;
+  size.validate_offsets()?;
+  size.validate_components()?;
+  let Ok(width) = size.image_width();
+  let Ok(height) = size.image_height();
 
-  (!(size_data.tile_width == 0
-    || size_data.tile_height == 0
-    || size_data.reference_grid_width == 0
-    || size_data.reference_grid_height == 0))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
-        ValidationError::InvalidDimensions,
-      )
-    })?;
+  (u64::from(width.max(height)) <= crate::MAX_IMAGE_SIDE)
+    .then_some(size)
+    .ok_or(DecodeError::from(ValidationError::ImageTooLarge))
+}
 
-  (!(size_data.tile_x_offset >= size_data.reference_grid_width
-    || size_data.tile_y_offset >= size_data.reference_grid_height))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
-        ValidationError::InvalidDimensions,
-      )
-    })?;
-
-  (!(size_data.tile_x_offset > size_data.image_area_x_offset
-    || size_data.tile_y_offset > size_data.image_area_y_offset))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::TileError>>::from(
-        crate::TileError::InvalidOffsets,
-      )
-    })?;
-
-  let checked_value = size_data
-    .tile_x_offset
-    .checked_add(size_data.tile_width)
-    .ok_or(crate::TileError::InvalidOffsets)?;
-
-  (!(checked_value <= size_data.image_area_x_offset || {
-    size_data
-      .tile_y_offset
-      .checked_add(size_data.tile_height)
-      .ok_or(crate::TileError::InvalidOffsets)?
-  } <= size_data.image_area_y_offset))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::TileError>>::from(
-        crate::TileError::InvalidOffsets,
-      )
-    })?;
-
-  for comp in &size_data.component_sizes {
-    (!(comp.precision == 0 || comp.vertical_resolution == 0 || comp.horizontal_resolution == 0))
+impl SizeData {
+  fn validate_grid(&self) -> Result<()> {
+    let dimensions = [
+      self.tile_width,
+      self.tile_height,
+      self.reference_grid_width,
+      self.reference_grid_height,
+    ];
+    (!dimensions.contains(&0))
       .then_some(())
-      .ok_or_else(|| {
-        <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
-          ValidationError::InvalidComponentMetadata,
-        )
-      })?;
+      .ok_or(ValidationError::InvalidDimensions)?;
+    (self.tile_x_offset < self.reference_grid_width)
+      .then_some(())
+      .ok_or(ValidationError::InvalidDimensions)?;
+    (self.tile_y_offset < self.reference_grid_height)
+      .then_some(())
+      .ok_or(DecodeError::from(ValidationError::InvalidDimensions))
   }
 
-  let Ok(width) = size_data.image_width();
-  let Ok(height) = size_data.image_height();
+  fn validate_offsets(&self) -> Result<()> {
+    for (offset, extent, origin) in [
+      (
+        self.tile_x_offset,
+        self.tile_width,
+        self.image_area_x_offset,
+      ),
+      (
+        self.tile_y_offset,
+        self.tile_height,
+        self.image_area_y_offset,
+      ),
+    ] {
+      let end = offset
+        .checked_add(extent)
+        .ok_or(crate::TileError::InvalidOffsets)?;
+      (offset..end)
+        .contains(&origin)
+        .then_some(())
+        .ok_or(crate::TileError::InvalidOffsets)?;
+    }
 
-  (!(u64::from(width) > crate::MAX_IMAGE_SIDE || u64::from(height) > crate::MAX_IMAGE_SIDE))
-    .then_some(())
-    .ok_or_else(|| {
-      <crate::error::DecodeError as ::core::convert::From<crate::error::ValidationError>>::from(
-        ValidationError::ImageTooLarge,
-      )
-    })?;
+    Ok(())
+  }
 
-  Ok(size_data)
+  fn validate_components(&self) -> Result<()> {
+    for component in &self.component_sizes {
+      let metadata = [
+        component.precision,
+        component.vertical_resolution,
+        component.horizontal_resolution,
+      ];
+      (!metadata.contains(&0))
+        .then_some(())
+        .ok_or(ValidationError::InvalidComponentMetadata)?;
+    }
+
+    Ok(())
+  }
 }
 
 fn size_marker_inner(
   reader: &mut BitReader<'_>,
 ) -> core::result::Result<Option<SizeData>, console_core_never::Never> {
-  let _ = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let _ = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
-  let _ = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let _ = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
-  let xsiz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let xsiz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let ysiz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let ysiz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let x_osiz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let x_osiz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let y_osiz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let y_osiz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let xt_siz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let xt_siz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let yt_siz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let yt_siz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let xto_siz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let xto_siz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let yto_siz = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let yto_siz = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let csiz = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let csiz = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   match (x_osiz.cmp(&xsiz), y_osiz.cmp(&ysiz)) {
@@ -823,7 +818,10 @@ fn size_marker_inner(
   let hr = first.horizontal_resolution;
   let vr = first.vertical_resolution;
   let same_resolution = rest.iter().all(|component| {
-    component.horizontal_resolution == hr && component.vertical_resolution == vr
+    (
+      &component.horizontal_resolution,
+      &component.vertical_resolution,
+    ) == (&hr, &vr)
   });
 
   let common_shrink_factors = same_resolution.then_some([u32::from(hr), u32::from(vr)]);
@@ -866,11 +864,9 @@ fn read_component_sizes(
       Some(value) => value,
       None => return Ok(None),
     };
-    let y_rsiz = match match reader.read_byte() {
-      Ok(value) => value,
-    } {
-      Some(value) => value,
-      None => return Ok(None),
+    let y_rsiz = match reader.read_byte() {
+      Ok(Some(value)) => value,
+      Ok(None) => return Ok(None),
     };
 
     let precision = u8::wrapping_add(ssiz & 0x7F, 1);
@@ -878,8 +874,9 @@ fn read_component_sizes(
     let _is_signed = (ssiz & 0x80) != 0;
 
     match ::core::cmp::PartialOrd::partial_cmp(
-      &(match console_core_number_conversion::wrapped::<u8, u32>(precision) {
-        Ok(converted) => converted,
+      &({
+        let Ok(converted) = console_core_number_conversion::wrapped::<u8, u32>(precision);
+        converted
       }),
       &(BITPLANE_BIT_SIZE),
     ) {
@@ -931,33 +928,23 @@ fn coding_style_parameters(
     Some(value) => value,
     None => return Ok(None),
   };
-  let code_block_height = match (match match reader.read_byte() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let code_block_height = match (match reader.read_byte() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   })
   .checked_add(2)
   {
     Some(value) => value,
     None => return Ok(None),
   };
-  let Ok(code_block_style) = CodeBlockStyle::from_u8(
-    match match reader.read_byte() {
-      Ok(value) => value,
-    } {
-      Some(value) => value,
-      None => return Ok(None),
-    },
-  );
-  let transformation = match WaveletTransform::from_u8(
-    match match reader.read_byte() {
-      Ok(value) => value,
-    } {
-      Some(value) => value,
-      None => return Ok(None),
-    },
-  ) {
+  let Ok(code_block_style) = CodeBlockStyle::from_u8(match reader.read_byte() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
+  });
+  let transformation = match WaveletTransform::from_u8(match reader.read_byte() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
+  }) {
     Ok(value) => value,
     Err(error) => {
       let Ok(()) = crate::log::debug(format_args!("invalid JPEG 2000 marker field: {error}"));
@@ -972,11 +959,9 @@ fn coding_style_parameters(
   match precincts {
     crate::states::Precincts::Explicit => {
       for _ in 0..num_resolution_levels {
-        let precinct_size = match match reader.read_byte() {
-          Ok(value) => value,
-        } {
-          Some(value) => value,
-          None => return Ok(None),
+        let precinct_size = match reader.read_byte() {
+          Ok(Some(value)) => value,
+          Ok(None) => return Ok(None),
         };
         let width_exp = precinct_size & 0xF;
         let height_exp = u8::wrapping_shr(precinct_size, 4u32);
@@ -1026,11 +1011,9 @@ fn tlm_marker(
 fn ppm_marker<'a>(
   reader: &mut BitReader<'a>,
 ) -> core::result::Result<Option<PpmMarkerData<'a>>, console_core_never::Never> {
-  let segment_len = match (match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let segment_len = match (match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   })
   .checked_sub(2)
   {
@@ -1038,49 +1021,44 @@ fn ppm_marker<'a>(
     None => return Ok(None),
   };
   let Ok(bytes) = reader.read_bytes(u64::from(segment_len));
-  let ppm_data = match bytes {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-  let mut packets = vec![];
+  Ok(bytes.and_then(|ppm_data| {
+    let mut packets = vec![];
 
-  let Ok(mut packet_reader) = BitReader::new(ppm_data);
-  let Ok(byte) = packet_reader.read_byte();
-  let sequence_idx = match byte {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+    let Ok(mut packet_reader) = BitReader::new(ppm_data);
+    let Ok(byte) = packet_reader.read_byte();
+    let sequence_idx = byte?;
 
-  for _ in 0..u32::from(segment_len.within_limits_subtract(1)).div_ceil(2) {
-    let Ok(status) = packet_reader.at_end();
+    for _ in 0..u32::from(segment_len.within_limits_subtract(1)).div_ceil(2) {
+      let Ok(status) = packet_reader.at_end();
 
-    match status {
-      crate::ReaderEnd::Reached => break,
-      crate::ReaderEnd::Pending => {}
+      match status {
+        crate::ReaderEnd::Reached => break,
+        crate::ReaderEnd::Pending => {}
+      }
+
+      let packet_len = {
+        let outcome_packet_len = packet_reader.read_u16();
+
+        match outcome_packet_len {
+          Ok(Some(matched_packet_len)) => matched_packet_len,
+          ::core::result::Result::Ok(::core::option::Option::None)
+          | ::core::result::Result::Err(_) => return None,
+        }
+      };
+
+      let Ok(reader_bytes) = packet_reader.read_bytes(u64::from(packet_len));
+      let data = match reader_bytes {
+        Some(value) => value,
+        None => return None,
+      };
+
+      packets.push(PpmPacket { data });
     }
 
-    let packet_len = {
-      let outcome_packet_len = packet_reader.read_u16();
-
-      match outcome_packet_len {
-        Ok(Some(matched_packet_len)) => matched_packet_len,
-        ::core::result::Result::Ok(::core::option::Option::None)
-        | ::core::result::Result::Err(_) => return Ok(None),
-      }
-    };
-
-    let Ok(reader_bytes) = packet_reader.read_bytes(u64::from(packet_len));
-    let data = match reader_bytes {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-
-    packets.push(PpmPacket { data });
-  }
-
-  Ok(Some(PpmMarkerData {
-    sequence_idx,
-    packets,
+    Some(PpmMarkerData {
+      sequence_idx,
+      packets,
+    })
   }))
 }
 
@@ -1112,11 +1090,9 @@ pub(crate) fn skip_marker_segment(
 pub(crate) fn cod_marker(
   reader: &mut BitReader<'_>,
 ) -> core::result::Result<Option<CodingStyleDefault>, console_core_never::Never> {
-  let _ = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let _ = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let Ok(byte) = reader.read_byte();
@@ -1136,11 +1112,9 @@ pub(crate) fn cod_marker(
     }
   };
 
-  let num_layers = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let num_layers = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let max_layers = u16::from(MAX_LAYER_COUNT);
@@ -1150,6 +1124,15 @@ pub(crate) fn cod_marker(
     _ => return Ok(None),
   }
 
+  cod_marker_with_num_layers(reader, coding_style_flags, progression_order, num_layers)
+}
+
+fn cod_marker_with_num_layers(
+  reader: &mut BitReader<'_>,
+  coding_style_flags: CodingStyleFlags,
+  progression_order: ProgressionOrder,
+  num_layers: u16,
+) -> core::result::Result<Option<CodingStyleDefault>, console_core_never::Never> {
   let Ok(transform) = reader.read_byte();
   let mct = match transform {
     Some(1) => crate::states::ComponentTransform::Enabled,
@@ -1157,17 +1140,16 @@ pub(crate) fn cod_marker(
     None => return Ok(None),
   };
 
-  let coding_style_parameters = match match coding_style_parameters(reader, &coding_style_flags) {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let coding_style_parameters = match coding_style_parameters(reader, &coding_style_flags) {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   Ok(Some(CodingStyleDefault {
     progression_order,
-    num_layers: (match console_core_number_conversion::wrapped::<u16, u8>(num_layers) {
-      Ok(converted) => converted,
+    num_layers: ({
+      let Ok(converted) = console_core_number_conversion::wrapped::<u16, u8>(num_layers);
+      converted
     }),
     mct,
     component_parameters: CodingStyleComponent {
@@ -1181,44 +1163,46 @@ pub(crate) fn coc_marker(
   reader: &mut BitReader<'_>,
   csiz: u16,
 ) -> core::result::Result<Option<(u16, CodingStyleComponent)>, console_core_never::Never> {
-  let _ = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let _ = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let component_index = match ::core::cmp::PartialOrd::partial_cmp(&(csiz), &(257)) {
     Some(::core::cmp::Ordering::Less) => {
       let Ok(byte) = reader.read_byte();
 
-      match console_core_number_conversion::wrapped::<u8, u16>(match byte {
-        Some(value) => value,
-        None => return Ok(None),
-      }) {
-        Ok(converted) => converted,
+      {
+        let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(match byte {
+          Some(value) => value,
+          None => return Ok(None),
+        });
+        converted
       }
     }
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-      match match reader.read_u16() {
-        Ok(value) => value,
-      } {
-        Some(value) => value,
-        None => return Ok(None),
+      match reader.read_u16() {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
       }
     }
   };
+  coc_marker_with_component_index(reader, component_index)
+}
+
+fn coc_marker_with_component_index(
+  reader: &mut BitReader<'_>,
+  component_index: u16,
+) -> core::result::Result<Option<(u16, CodingStyleComponent)>, console_core_never::Never> {
   let Ok(byte) = reader.read_byte();
   let Ok(coding_style) = CodingStyleFlags::from_u8(match byte {
     Some(value) => value,
     None => return Ok(None),
   });
 
-  let parameters = match match coding_style_parameters(reader, &coding_style) {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let parameters = match coding_style_parameters(reader, &coding_style) {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let coc = CodingStyleComponent {
@@ -1232,11 +1216,9 @@ pub(crate) fn coc_marker(
 pub(crate) fn qcd_marker(
   reader: &mut BitReader<'_>,
 ) -> core::result::Result<Option<QuantizationInfo>, console_core_never::Never> {
-  let length = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let length = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let Ok(byte) = reader.read_byte();
@@ -1253,18 +1235,25 @@ pub(crate) fn qcd_marker(
   };
   let guard_bits = u8::wrapping_shr(sqcd_val, 5u32) & 0x07;
 
+  qcd_marker_with_guard_bits(reader, length, quantization_style, guard_bits)
+}
+
+fn qcd_marker_with_guard_bits(
+  reader: &mut BitReader<'_>,
+  length: u16,
+  quantization_style: QuantizationStyle,
+  guard_bits: u8,
+) -> core::result::Result<Option<QuantizationInfo>, console_core_never::Never> {
   let remaining_bytes = match length.checked_sub(3) {
     Some(value) => value,
     None => return Ok(None),
   };
 
-  let mut parameters =
-    match match quantization_parameters(reader, quantization_style, remaining_bytes) {
-      Ok(value) => value,
-    } {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+  let mut parameters = match quantization_parameters(reader, quantization_style, remaining_bytes)
+  {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
+  };
   parameters.guard_bits = guard_bits;
 
   Ok(Some(parameters))
@@ -1274,30 +1263,27 @@ pub(crate) fn qcc_marker(
   reader: &mut BitReader<'_>,
   csiz: u16,
 ) -> core::result::Result<Option<(u16, QuantizationInfo)>, console_core_never::Never> {
-  let length = match match reader.read_u16() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let length = match reader.read_u16() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let component_index = match ::core::cmp::PartialOrd::partial_cmp(&(csiz), &(257)) {
     Some(::core::cmp::Ordering::Less) => {
       let Ok(byte) = reader.read_byte();
 
-      match console_core_number_conversion::wrapped::<u8, u16>(match byte {
-        Some(value) => value,
-        None => return Ok(None),
-      }) {
-        Ok(converted) => converted,
+      {
+        let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(match byte {
+          Some(value) => value,
+          None => return Ok(None),
+        });
+        converted
       }
     }
     Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-      match match reader.read_u16() {
-        Ok(value) => value,
-      } {
-        Some(value) => value,
-        None => return Ok(None),
+      match reader.read_u16() {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
       }
     }
   };
@@ -1325,13 +1311,11 @@ pub(crate) fn qcc_marker(
     None => return Ok(None),
   };
 
-  let mut parameters =
-    match match quantization_parameters(reader, quantization_style, remaining_bytes) {
-      Ok(value) => value,
-    } {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+  let mut parameters = match quantization_parameters(reader, quantization_style, remaining_bytes)
+  {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
+  };
   parameters.guard_bits = guard_bits;
 
   Ok(Some((component_index, parameters)))
@@ -1366,11 +1350,9 @@ fn quantization_parameters(
       }
     }
     QuantizationStyle::ScalarDerived => {
-      let value = match match reader.read_u16() {
-        Ok(value) => value,
-      } {
-        Some(value) => value,
-        None => return Ok(None),
+      let value = match reader.read_u16() {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
       };
       step_sizes.push(irreversible(value));
     }
@@ -1378,11 +1360,9 @@ fn quantization_parameters(
       let num_bands = remaining_bytes.wrapping_div(2);
 
       for _ in 0..num_bands {
-        let value = match match reader.read_u16() {
-          Ok(value) => value,
-        } {
-          Some(value) => value,
-          None => return Ok(None),
+        let value = match reader.read_u16() {
+          Ok(Some(value)) => value,
+          Ok(None) => return Ok(None),
         };
 
         step_sizes.push(irreversible(value));

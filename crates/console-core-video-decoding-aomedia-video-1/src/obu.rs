@@ -111,15 +111,6 @@ enum IntraBlockCopy {
   Forbidden,
 }
 
-impl From<bool> for IntraBlockCopy {
-  fn from(allowed: bool) -> Self {
-    match allowed {
-      true => Self::Allowed,
-      false => Self::Forbidden,
-    }
-  }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FrameQuantization {
   Lossless,
@@ -154,15 +145,6 @@ impl From<bool> for SuperResolution {
 enum GlobalMvPrecision {
   EighthPel,
   QuarterPel,
-}
-
-impl From<bool> for GlobalMvPrecision {
-  fn from(high_precision: bool) -> Self {
-    match high_precision {
-      true => Self::EighthPel,
-      false => Self::QuarterPel,
-    }
-  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,26 +285,14 @@ fn check_trailing_bits(gb: &mut GetBits, compliance: HeaderCompliance) -> Rav1dR
       let Ok(remaining) = gb.remaining_bytes();
       let Ok(()) = gb.bytealign();
 
-      match TrailingBits::from(
-        trailing_bit == HeaderBit::One && pending == 0 && remaining.iter().all(|&byte| byte == 0),
-      ) {
-        TrailingBits::Valid => Ok(()),
-        TrailingBits::Invalid => Err(EINVAL),
+      match (trailing_bit, pending) {
+        (HeaderBit::One, 0) => remaining
+          .iter()
+          .all(|&byte| byte == 0)
+          .then_some(())
+          .ok_or(EINVAL),
+        _ => Err(EINVAL),
       }
-    }
-  }
-}
-
-enum TrailingBits {
-  Valid,
-  Invalid,
-}
-
-impl From<bool> for TrailingBits {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Valid,
-      false => Self::Invalid,
     }
   }
 }
@@ -365,7 +335,10 @@ fn read_sequence_sampling(
     Rav1dProfile::Professional => match depth {
       2 => {
         let horizontal = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-        let vertical = u8::from(horizontal != 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+        let Ok(vertical) = match horizontal {
+          1.. => read_header_byte(gb, 1),
+          _ => Ok(0),
+        };
         (horizontal, vertical)
       }
       _ => (1, 0),
@@ -398,14 +371,15 @@ fn parse_sequence_color_config(
   debug: &Debug,
 ) -> Rav1dResult<SequenceColorConfig> {
   let high_bit_depth = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-  let twelve_bit = u8::from(
-    profile == Rav1dProfile::Professional
-      && high_bit_depth != 0
-      && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(twelve_bit) = match (profile, high_bit_depth) {
+    (Rav1dProfile::Professional, 1..) => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
   let hbd = high_bit_depth.wrapping_add(twelve_bit);
-  let monochrome =
-    u8::from(profile != Rav1dProfile::High && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+  let Ok(monochrome) = match profile {
+    Rav1dProfile::High => Ok(0),
+    Rav1dProfile::Main | Rav1dProfile::Professional => read_header_byte(gb, 1),
+  };
   let color_description_present = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
   let (pri, trc, mtrx) = match color_description_present {
     0 => (
@@ -424,9 +398,14 @@ fn parse_sequence_color_config(
       )
     }
   };
-  let rgb = pri == Rav1dColorPrimaries::BT709
-    && trc == Rav1dTransferCharacteristics::SRGB
-    && mtrx == Rav1dMatrixCoefficients::IDENTITY;
+  let rgb = matches!(
+    (pri, trc, mtrx),
+    (
+      Rav1dColorPrimaries::BT709,
+      Rav1dTransferCharacteristics::SRGB,
+      Rav1dMatrixCoefficients::IDENTITY
+    )
+  );
   let (color_range, sampling) = match (monochrome, rgb.then_some(())) {
     (1.., _) => (
       u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One))),
@@ -438,9 +417,12 @@ fn parse_sequence_color_config(
       },
     ),
     (0, Some(())) => {
-      (profile == Rav1dProfile::High || (profile == Rav1dProfile::Professional && hbd == 2))
-        .then_some(())
-        .ok_or_else(|| EINVAL)?;
+      matches!(
+        (profile, hbd),
+        (Rav1dProfile::High, _) | (Rav1dProfile::Professional, 2)
+      )
+      .then_some(())
+      .ok_or_else(|| EINVAL)?;
 
       (
         1,
@@ -459,14 +441,16 @@ fn parse_sequence_color_config(
     }
   };
 
-  (!(compliance == HeaderCompliance::Strict
-    && mtrx == Rav1dMatrixCoefficients::IDENTITY
-    && sampling.layout != Rav1dPixelLayout::I444))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  match (compliance, mtrx, sampling.layout) {
+    (HeaderCompliance::Strict, Rav1dMatrixCoefficients::IDENTITY, Rav1dPixelLayout::I444) => {}
+    (HeaderCompliance::Strict, Rav1dMatrixCoefficients::IDENTITY, _) => return Err(EINVAL),
+    _ => {}
+  }
 
-  let separate_uv_delta_q =
-    u8::from(monochrome == 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+  let Ok(separate_uv_delta_q) = match monochrome {
+    0 => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
   let Ok(()) = debug.post(gb, "colorinfo");
   Ok(SequenceColorConfig {
     layout: sampling.layout,
@@ -517,9 +501,12 @@ fn read_decoder_timing(
   let Ok(buffer_delay_bits) = read_header_byte(gb, 5);
   let Ok(ticks_per_decoding_unit) = gb.get_bits(32);
 
-  (!(compliance == HeaderCompliance::Strict && ticks_per_decoding_unit == 0))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  (!(matches!(
+    (compliance, ticks_per_decoding_unit),
+    (HeaderCompliance::Strict, 0)
+  )))
+  .then_some(())
+  .ok_or_else(|| EINVAL)?;
 
   let Ok(removal_delay_bits) = read_header_byte(gb, 5);
   let Ok(presentation_delay_bits) = read_header_byte(gb, 5);
@@ -543,10 +530,24 @@ fn read_sequence_timing(
   let Ok(units_in_tick) = gb.get_bits(32);
   let Ok(time_scale) = gb.get_bits(32);
 
-  (!(compliance == HeaderCompliance::Strict && (units_in_tick == 0 || time_scale == 0)))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  match (compliance, units_in_tick, time_scale) {
+    (HeaderCompliance::Strict, 0, _) | (HeaderCompliance::Strict, _, 0) => return Err(EINVAL),
+    _ => {}
+  }
 
+  let (interval, decoder) = read_interval(gb, compliance)?;
+  Ok(Some(SequenceTiming {
+    units_in_tick,
+    time_scale,
+    interval,
+    decoder,
+  }))
+}
+
+fn read_interval(
+  gb: &mut GetBits,
+  compliance: HeaderCompliance,
+) -> Rav1dResult<(Option<u32>, Option<SequenceDecoderTiming>)> {
   let interval = match gb.get_bit() {
     Ok(HeaderBit::Zero) => None,
     Ok(HeaderBit::One) => {
@@ -555,12 +556,7 @@ fn read_sequence_timing(
     }
   };
   let decoder = read_decoder_timing(gb, compliance)?;
-  Ok(Some(SequenceTiming {
-    units_in_tick,
-    time_scale,
-    interval,
-    decoder,
-  }))
+  Ok((interval, decoder))
 }
 
 struct SequenceOperatingPoints {
@@ -582,14 +578,18 @@ fn read_sequence_operating_point(
   let Ok(mask) = gb.get_bits(12);
   let Ok(idc) = fitted::<_, u16>(mask);
 
-  (!(idc != 0 && (idc & 0xff == 0 || idc & 0xf00 == 0)))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  match (idc & 0xff, idc & 0xf00) {
+    (0, 0) | (1.., 1..) => {}
+    _ => return Err(EINVAL),
+  }
 
   let Ok(major) = read_header_byte(gb, 3);
   let major_level = major.wrapping_add(2);
   let Ok(minor_level) = read_header_byte(gb, 2);
-  let tier = u8::from(major_level > 3 && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+  let Ok(tier) = match major_level {
+    4.. => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
   let model = match decoder {
     Some(timing) => match gb.get_bit() {
       Ok(HeaderBit::One) => Some(timing),
@@ -610,8 +610,10 @@ fn read_sequence_operating_point(
     }
     None => Rav1dSequenceHeaderOperatingParameterInfo::default(),
   };
-  let display_model_param_present =
-    u8::from(display_model == HeaderBit::One && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+  let Ok(display_model_param_present) = match display_model {
+    HeaderBit::One => read_header_byte(gb, 1),
+    HeaderBit::Zero => Ok(0),
+  };
   let initial_display_delay = match display_model_param_present {
     0 => 10,
     1.. => {
@@ -957,11 +959,7 @@ fn parse_seq_hdr(
   let profile = Rav1dProfile::from_repr(profile_position).ok_or(EINVAL)?;
   let Ok(()) = debug.post(gb, "post-profile");
   let Ok(still_picture) = read_header_byte(gb, 1);
-  let form = match (still_picture, gb.get_bit()) {
-    (_, Ok(HeaderBit::Zero)) => SequenceHeaderForm::Full,
-    (0, Ok(HeaderBit::One)) => return Err(EINVAL),
-    (1.., Ok(HeaderBit::One)) => SequenceHeaderForm::Reduced,
-  };
+  let form = parse_form(gb, still_picture)?;
   let Ok(()) = debug.post(gb, "post-stillpicture_flags");
 
   let operating = read_sequence_operating_points(gb, form, compliance, &debug)?;
@@ -986,6 +984,15 @@ fn parse_seq_hdr(
     film_grain_present,
   );
   Ok(header)
+}
+
+#[inline(never)]
+fn parse_form(gb: &mut GetBits, still_picture: u8) -> Rav1dResult<SequenceHeaderForm> {
+  Ok(match (still_picture, gb.get_bit()) {
+    (_, Ok(HeaderBit::Zero)) => SequenceHeaderForm::Full,
+    (0, Ok(HeaderBit::One)) => return Err(EINVAL),
+    (1.., Ok(HeaderBit::One)) => SequenceHeaderForm::Reduced,
+  })
 }
 
 #[cfg(feature = "c-ffi")]
@@ -1150,6 +1157,14 @@ fn parse_frame_size(
     None => {}
   }
 
+  parse_read_resolution(seqhdr, dimensions, gb)
+}
+
+fn parse_read_resolution(
+  seqhdr: &Rav1dSequenceHeader,
+  dimensions: FrameDimensions,
+  gb: &mut GetBits,
+) -> Rav1dResult<Rav1dFrameSize> {
   let (output_width, height) = match dimensions {
     FrameDimensions::Override => {
       let Ok(width) = read_dimension(gb, seqhdr.width_n_bits);
@@ -1281,13 +1296,7 @@ fn choose_short_references(
     .min_by_key(|candidate| (candidate.distance, candidate.slot))
     .ok_or(EINVAL)?;
   let fallback = checked_value.slot;
-  let mut available = ReferenceCandidates(candidates.map(Some));
-
-  for slot in [anchors.last, anchors.golden] {
-    let Ok(index) = console_core_number_conversion::wrapped_index(slot);
-    let excluded = available.0.get_mut(index).ok_or(EINVAL)?;
-    *excluded = None;
-  }
+  let mut available = prepare_available(candidates, anchors)?;
 
   let Ok(alternate) = available.take(ReferenceSearch::LatestFuture);
   let Ok(backward) = available.take(ReferenceSearch::EarliestFuture);
@@ -1311,6 +1320,21 @@ fn choose_short_references(
     ::core::option::Option::Some(option_value) => option_value,
     ::core::option::Option::None => fallback,
   }))
+}
+
+fn prepare_available(
+  candidates: [ReferenceCandidate; 8],
+  anchors: ReferenceAnchors,
+) -> Rav1dResult<ReferenceCandidates> {
+  let mut available = ReferenceCandidates(candidates.map(Some));
+
+  for slot in [anchors.last, anchors.golden] {
+    let Ok(index) = console_core_number_conversion::wrapped_index(slot);
+    let excluded = available.0.get_mut(index).ok_or(EINVAL)?;
+    *excluded = None;
+  }
+
+  Ok(available)
 }
 
 fn verify_reference_id(
@@ -1372,13 +1396,25 @@ fn parse_refidx(
       _ => {}
     }
 
-    match seqhdr.frame_id_numbers_present {
-      0 => {}
-      _ => verify_reference_id(state, seqhdr, frame_id, *slot, gb)?,
-    }
+    parse_slot(state, seqhdr, frame_id, gb, slot)?;
   }
 
   Ok(slots)
+}
+
+fn parse_slot(
+  state: &Rav1dState,
+  seqhdr: &Rav1dSequenceHeader,
+  frame_id: u32,
+  gb: &mut GetBits,
+  slot: &mut i8,
+) -> Rav1dResult<()> {
+  match seqhdr.frame_id_numbers_present {
+    0 => {}
+    _ => verify_reference_id(state, seqhdr, frame_id, *slot, gb)?,
+  }
+
+  Ok(())
 }
 
 struct ParseRefidxArguments {
@@ -1398,11 +1434,7 @@ impl TileGrid {
     let [coded_width, _rendered_width] = size.width;
     let width_pixels = u32::try_from(coded_width).map_err(|_negative_width| EINVAL)?;
     let height_pixels = u32::try_from(size.height).map_err(|_negative_height| EINVAL)?;
-    let exponent = match large_superblocks {
-      0 => 6u32,
-      1 => 7u32,
-      _ => return Err(EINVAL),
-    };
+    let exponent = Self::from_exponent(large_superblocks)?;
     let superblock_size = 1u32.wrapping_shl(exponent);
     let columns = width_pixels.div_ceil(superblock_size);
     let rows = height_pixels.div_ceil(superblock_size);
@@ -1425,6 +1457,14 @@ impl TileGrid {
         maximum_area,
       }),
     }
+  }
+
+  fn from_exponent(large_superblocks: u8) -> Rav1dResult<u32> {
+    Ok(match large_superblocks {
+      0 => 6u32,
+      1 => 7u32,
+      _ => return Err(EINVAL),
+    })
   }
 
   fn area(&self) -> Result<u32, console_core_never::Never> {
@@ -1653,10 +1693,7 @@ fn parse_tiling(
   let Ok(uniform) = gb.get_bit();
   let grid = TileGrid::from_frame(size, seqhdr.sb128)?;
   let Ok(limits) = TileLimits::for_grid(&grid);
-  let axes = match uniform {
-    HeaderBit::One => TileAxes::uniform(gb, &grid, limits)?,
-    HeaderBit::Zero => TileAxes::variable(gb, &grid, limits)?,
-  };
+  let axes = parse_axes(gb, uniform, &grid, limits)?;
   let (update, n_bytes) = axes.update(gb)?;
   let Ok(()) = debug.post(gb, "tiling");
   Ok(Rav1dFrameHeaderTiling {
@@ -1673,6 +1710,18 @@ fn parse_tiling(
     col_start_sb: axes.columns.boundaries,
     row_start_sb: axes.rows.boundaries,
     update,
+  })
+}
+
+fn parse_axes(
+  gb: &mut GetBits,
+  uniform: HeaderBit,
+  grid: &TileGrid,
+  limits: TileLimits,
+) -> Rav1dResult<TileAxes> {
+  Ok(match uniform {
+    HeaderBit::One => TileAxes::uniform(gb, grid, limits)?,
+    HeaderBit::Zero => TileAxes::variable(gb, grid, limits)?,
   })
 }
 
@@ -1798,10 +1847,13 @@ fn parse_seg_data(
     };
     let skip = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
     let globalmv = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-    let before_skip = reference.is_some() || skip != 0 || globalmv != 0;
+    let before_skip = !matches!((reference, skip, globalmv), (None, 0, 0));
     preskip |= u8::from(before_skip);
 
-    last_active = (active || before_skip).then_some(index).or(last_active);
+    match (active, before_skip) {
+      (false, false) => {}
+      _ => last_active = Some(index),
+    }
 
     let [delta_lf_y_v, delta_lf_y_h, delta_lf_u, delta_lf_v] = filter_deltas;
     *segment = Rav1dSegmentationData {
@@ -1837,7 +1889,10 @@ fn read_segmentation_flags(
     RAV1D_PRIMARY_REF_NONE => [1, 0, 1],
     _ => {
       let update_map = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-      let temporal = u8::from(update_map != 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+      let Ok(temporal) = match update_map {
+        1.. => read_header_byte(gb, 1),
+        _ => Ok(0),
+      };
       let update_data = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
       [update_map, temporal, update_data]
     }
@@ -1865,32 +1920,27 @@ fn parse_segmentation(
     }
     1.. => {
       let Ok(flags) = read_segmentation_flags(gb, primary_ref_frame);
-      let [_, _, replace] = flags;
-      let segments = match replace {
-        0 => {
-          let header = primary_reference_header(state, refidx, primary_ref_frame)?;
-          header.segmentation.seg_data.clone()
-        }
-        1.. => {
-          let Ok(segments) = parse_seg_data(gb);
-          segments
-        }
-      };
+      let segments = parse_segments(state, primary_ref_frame, refidx, gb, flags)?;
       (flags, segments)
     }
   };
   let Ok(()) = debug.post(gb, "segmentation");
 
-  let delta_lossless = quant.ydc_delta == 0
-    && quant.udc_delta == 0
-    && quant.uac_delta == 0
-    && quant.vdc_delta == 0
-    && quant.vac_delta == 0;
+  let delta_lossless = matches!(
+    (
+      quant.ydc_delta,
+      quant.udc_delta,
+      quant.uac_delta,
+      quant.vdc_delta,
+      quant.vac_delta
+    ),
+    (0, 0, 0, 0, 0)
+  );
   let qidx = seg_data.d.each_ref().map(|segment| match enabled {
     0 => quant.yac,
     1.. => clip_u8(i32::from(quant.yac).wrapping_add(i32::from(segment.delta_q))),
   });
-  let lossless = qidx.map(|index| index == 0 && delta_lossless);
+  let lossless = qidx.map(|index| matches!((index, delta_lossless), (0, true)));
   Ok(Rav1dFrameHeaderSegmentation {
     enabled,
     update_map,
@@ -1899,6 +1949,26 @@ fn parse_segmentation(
     seg_data,
     lossless,
     qidx,
+  })
+}
+
+fn parse_segments(
+  state: &Rav1dState,
+  primary_ref_frame: u8,
+  refidx: &[i8; RAV1D_REFS_PER_FRAME],
+  gb: &mut GetBits,
+  flags: [u8; 3],
+) -> Rav1dResult<Rav1dSegmentationDataSet> {
+  let [_, _, replace] = flags;
+  Ok(match replace {
+    0 => {
+      let header = primary_reference_header(state, refidx, primary_ref_frame)?;
+      header.segmentation.seg_data.clone()
+    }
+    1.. => {
+      let Ok(segments) = parse_seg_data(gb);
+      segments
+    }
   })
 }
 
@@ -1926,11 +1996,10 @@ fn parse_delta(
       Rav1dFrameHeaderDeltaQ { present, res_log2 }
     };
     let lf = {
-      let present = u8::from(
-        q.present != 0
-          && intrabc == IntraBlockCopy::Forbidden
-          && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-      );
+      let Ok(present) = match (q.present, intrabc) {
+        (1.., IntraBlockCopy::Forbidden) => read_header_byte(gb, 1),
+        _ => Ok(0),
+      };
       let res_log2 = match present {
         0 => 0,
         _ => {
@@ -1960,7 +2029,10 @@ fn read_loopfilter_deltas(
   deltas: &mut Rav1dLoopfilterModeRefDeltas,
 ) -> Result<[u8; 2], console_core_never::Never> {
   let enabled = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-  let update = u8::from(enabled != 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+  let Ok(update) = match enabled {
+    1.. => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
 
   match update {
     0 => {}
@@ -2015,13 +2087,7 @@ fn parse_loopfilter(
         (0, 0, 0) | (1.., _, _) => [0; 2],
       };
       let Ok(sharpness) = read_header_byte(gb, 3);
-      let mut mode_ref_deltas = match primary_ref_frame {
-        RAV1D_PRIMARY_REF_NONE => default_mode_ref_deltas.clone(),
-        primary => {
-          let header = primary_reference_header(state, refidx, primary)?;
-          header.loopfilter.mode_ref_deltas.clone()
-        }
-      };
+      let mut mode_ref_deltas = parse_forbidden(state, primary_ref_frame, refidx)?;
       let Ok([mode_ref_delta_enabled, mode_ref_delta_update]) =
         read_loopfilter_deltas(gb, &mut mode_ref_deltas);
 
@@ -2039,6 +2105,20 @@ fn parse_loopfilter(
 
   let Ok(()) = debug.post(gb, "lpf");
   Ok(filter)
+}
+
+fn parse_forbidden(
+  state: &Rav1dState,
+  primary_ref_frame: u8,
+  refidx: &[i8; RAV1D_REFS_PER_FRAME],
+) -> Rav1dResult<Rav1dLoopfilterModeRefDeltas> {
+  Ok(match primary_ref_frame {
+    RAV1D_PRIMARY_REF_NONE => default_mode_ref_deltas.clone(),
+    primary => {
+      let header = primary_reference_header(state, refidx, primary)?;
+      header.loopfilter.mode_ref_deltas.clone()
+    }
+  })
 }
 
 fn parse_cdef(
@@ -2102,8 +2182,6 @@ fn read_restoration_units(
   sequence: &Rav1dSequenceHeader,
   [y, u, v]: [Rav1dRestorationType; 3],
 ) -> Result<[u8; 2], console_core_never::Never> {
-  let none = Rav1dRestorationType::None;
-
   match (y, u, v) {
     (Rav1dRestorationType::None, Rav1dRestorationType::None, Rav1dRestorationType::None) => {
       return Ok([8, 0]);
@@ -2112,19 +2190,19 @@ fn read_restoration_units(
   }
 
   let larger_unit = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-  let largest_unit = u8::from(
-    larger_unit != 0 && sequence.sb128 == 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(largest_unit) = match (larger_unit, sequence.sb128) {
+    (1.., 0) => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
   let luma_size = 6u8
     .wrapping_add(sequence.sb128)
     .wrapping_add(larger_unit)
     .wrapping_add(largest_unit);
-  let smaller_chroma = u8::from(
-    (u != none || v != none)
-      && sequence.ss_hor == 1
-      && sequence.ss_ver == 1
-      && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(smaller_chroma) = match (u, v, sequence.ss_hor, sequence.ss_ver) {
+    (Rav1dRestorationType::None, Rav1dRestorationType::None, ..) => Ok(0),
+    (_, _, 1, 1) => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
   let chroma_size = luma_size.wrapping_sub(smaller_chroma);
   Ok([luma_size, chroma_size])
 }
@@ -2411,17 +2489,21 @@ fn read_grain_scales(
   sequence: &Rav1dSequenceHeader,
 ) -> Rav1dResult<GrainScales> {
   let (y_count, y) = read_grain_points(gb)?;
-  let chroma_from_luma = sequence.monochrome == 0 && matches!(gb.get_bit(), Ok(HeaderBit::One));
-  let subsampled = sequence.ss_ver == 1 && sequence.ss_hor == 1;
+  let chroma_from_luma = match sequence.monochrome {
+    0 => matches!(gb.get_bit(), Ok(HeaderBit::One)),
+    _ => false,
+  };
+  let subsampled = matches!((sequence.ss_ver, sequence.ss_hor), (1, 1));
   let (uv_counts, uv) = match (sequence.monochrome, chroma_from_luma, subsampled, y_count) {
     (1.., _, _, _) | (0, true, _, _) | (0, false, true, 0) => ([0; 2], [[[0; 2]; 10]; 2]),
     _ => {
       let (cb_count, cb) = read_grain_points(gb)?;
       let (cr_count, cr) = read_grain_points(gb)?;
 
-      (!(subsampled && ((cb_count == 0) != (cr_count == 0))))
-        .then_some(())
-        .ok_or_else(|| EINVAL)?;
+      match (subsampled, cb_count, cr_count) {
+        (true, 0, 1..) | (true, 1.., 0) => return Err(EINVAL),
+        _ => {}
+      }
 
       ([cb_count, cr_count], [cb, cr])
     }
@@ -2458,12 +2540,7 @@ fn read_grain_filter(gb: &mut GetBits, scales: &GrainScales) -> Rav1dResult<Grai
   let Ok(lag) = read_header_byte(gb, 2);
   let count = lag.wrapping_mul(lag.wrapping_add(1)).wrapping_mul(2);
   let mut y = [0; 24];
-  let mut uv = [[0; 28]; 2];
-
-  match scales.y_count {
-    0 => {}
-    1.. => read_grain_coefficients(gb, &mut y, count)?,
-  }
+  let mut uv = read_uv(gb, scales, count, &mut y)?;
 
   let chroma_count = count.wrapping_add(u8::from(scales.y_count != 0));
 
@@ -2475,6 +2552,22 @@ fn read_grain_filter(gb: &mut GetBits, scales: &GrainScales) -> Rav1dResult<Grai
   }
 
   Ok(GrainCoefficients { lag, y, uv })
+}
+
+fn read_uv(
+  gb: &mut GetBits,
+  scales: &GrainScales,
+  count: u8,
+  y: &mut [i8; 24],
+) -> Rav1dResult<[[i8; 28]; 2]> {
+  let uv = [[0; 28]; 2];
+
+  match scales.y_count {
+    0 => {}
+    1.. => read_grain_coefficients(gb, y, count)?,
+  }
+
+  Ok(uv)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -2572,18 +2665,18 @@ fn parse_film_grain(
   debug: &Debug,
   gb: &mut GetBits,
 ) -> Rav1dResult<Rav1dFrameHeaderFilmGrain> {
-  let present = u8::from(
-    seqhdr.film_grain_present != 0
-      && (show_frame != 0 || showable_frame != 0)
-      && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(present) = match (seqhdr.film_grain_present, show_frame, showable_frame) {
+    (0, ..) | (_, 0, 0) => Ok(0),
+    _ => read_header_byte(gb, 1),
+  };
   let (update, data) = match present {
     0 => (0, Rav1dFilmGrainData::default()),
     1.. => {
       let Ok(seed) = gb.get_bits(16);
-      let update = u8::from(
-        frame_type != Rav1dFrameType::Inter || matches!(gb.get_bit(), Ok(HeaderBit::One)),
-      );
+      let Ok(update) = match frame_type {
+        Rav1dFrameType::Inter => read_header_byte(gb, 1),
+        Rav1dFrameType::Key | Rav1dFrameType::Intra | Rav1dFrameType::Switch => Ok(1),
+      };
       let data = match update {
         0 => read_inherited_grain(state, ref_indices, seed, gb)?,
         1.. => parse_film_grain_data(seqhdr, seed, gb)?,
@@ -2690,18 +2783,7 @@ fn parse_new_frame_prefix(
   gb: &mut GetBits,
 ) -> Rav1dResult<NewFramePrefix> {
   let mut frame_presentation_delay = 0;
-  let frame_type = match seqhdr.reduced_still_picture_header {
-    0 => {
-      let Ok(bits) = gb.get_bits(2);
-      let Ok(gb_bits) = console_core_number_conversion::wrapped_index(bits);
-
-      Rav1dFrameType::from_repr(gb_bits).ok_or(EINVAL)?
-    }
-    _ => Rav1dFrameType::Key,
-  };
-  let show_frame = u8::from(
-    seqhdr.reduced_still_picture_header != 0 || matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let (frame_type, show_frame) = parse_show_frame(seqhdr, gb)?;
   let showable_frame;
 
   match show_frame {
@@ -2716,12 +2798,11 @@ fn parse_new_frame_prefix(
     }
   }
 
-  let error_resilient_mode = u8::from(
-    frame_type == Rav1dFrameType::Key && show_frame != 0
-      || frame_type == Rav1dFrameType::Switch
-      || seqhdr.reduced_still_picture_header != 0
-      || matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(error_resilient_mode) =
+    match (frame_type, show_frame, seqhdr.reduced_still_picture_header) {
+      (Rav1dFrameType::Key, 1.., _) | (Rav1dFrameType::Switch, ..) | (_, _, 1..) => Ok(1),
+      _ => read_header_byte(gb, 1),
+    };
   let Ok(()) = debug.post(gb, "frametype_bits");
   let disable_cdf_update = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
   let screen_tools = match seqhdr.screen_content_tools {
@@ -2810,6 +2891,26 @@ fn parse_new_frame_prefix(
   })
 }
 
+fn parse_show_frame(
+  seqhdr: &Rav1dSequenceHeader,
+  gb: &mut GetBits,
+) -> Rav1dResult<(Rav1dFrameType, u8)> {
+  let frame_type = match seqhdr.reduced_still_picture_header {
+    0 => {
+      let Ok(bits) = gb.get_bits(2);
+      let Ok(gb_bits) = console_core_number_conversion::wrapped_index(bits);
+
+      Rav1dFrameType::from_repr(gb_bits).ok_or(EINVAL)?
+    }
+    _ => Rav1dFrameType::Key,
+  };
+  let Ok(show_frame) = match seqhdr.reduced_still_picture_header {
+    0 => read_header_byte(gb, 1),
+    _ => Ok(1),
+  };
+  Ok((frame_type, show_frame))
+}
+
 struct BufferRemovalTimes {
   present: u8,
   points: [Rav1dFrameHeaderOperatingPoint; RAV1D_MAX_OPERATING_POINTS],
@@ -2821,9 +2922,10 @@ fn parse_buffer_removal_times(
   gb: &mut GetBits,
 ) -> Rav1dResult<BufferRemovalTimes> {
   let mut points = [Rav1dFrameHeaderOperatingPoint::default(); RAV1D_MAX_OPERATING_POINTS];
-  let present = u8::from(
-    sequence.decoder_model_info_present != 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(present) = match sequence.decoder_model_info_present {
+    1.. => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
 
   match present {
     0 => {}
@@ -2835,8 +2937,14 @@ fn parse_buffer_removal_times(
       for (point, time) in selected.iter().zip(times) {
         let temporal_mask = 1_u16.wrapping_shl(u32::from(layer.temporal_id));
         let spatial_mask = 1_u16.wrapping_shl(u32::from(layer.spatial_id.wrapping_add(8)));
-        let active =
-          point.idc == 0 || point.idc & temporal_mask != 0 && point.idc & spatial_mask != 0;
+        let active = matches!(
+          (
+            point.idc,
+            point.idc & temporal_mask,
+            point.idc & spatial_mask
+          ),
+          (0, ..) | (_, 1.., 1..)
+        );
 
         match (point.decoder_model_param_present, active) {
           (1.., true) => {
@@ -2860,14 +2968,7 @@ fn parse_frame_filters(
   debug: &Debug,
   gb: &mut GetBits,
 ) -> Rav1dResult<FrameQuantization> {
-  let refresh_context = u8::from(
-    seqhdr.reduced_still_picture_header == 0
-      && header.disable_cdf_update == 0
-      && !matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
-  let Ok(()) = debug.post(gb, "refresh_context");
-
-  let tiling = parse_tiling(seqhdr, &header.size, debug, gb)?;
+  let (refresh_context, tiling) = parse_refresh_context(seqhdr, header, debug, gb)?;
   let Ok(quant) = parse_quant(seqhdr, debug, gb);
   let segmentation = parse_segmentation(
     state,
@@ -2910,6 +3011,25 @@ fn parse_frame_filters(
   header.restoration = restoration;
   header.all_lossless = quantization == FrameQuantization::Lossless;
   Ok(quantization)
+}
+
+fn parse_refresh_context(
+  seqhdr: &Rav1dSequenceHeader,
+  header: &mut Rav1dFrameHeader,
+  debug: &Debug,
+  gb: &mut GetBits,
+) -> Rav1dResult<(u8, Rav1dFrameHeaderTiling)> {
+  let refresh_context = match (
+    seqhdr.reduced_still_picture_header,
+    header.disable_cdf_update,
+  ) {
+    (0, 0) => u8::from(matches!(gb.get_bit(), Ok(HeaderBit::Zero))),
+    _ => 0,
+  };
+  let Ok(()) = debug.post(gb, "refresh_context");
+
+  let tiling = parse_tiling(seqhdr, &header.size, debug, gb)?;
+  Ok((refresh_context, tiling))
 }
 
 fn parse_frame_features(
@@ -2958,12 +3078,10 @@ fn parse_frame_features(
     debug,
     gb,
   )?;
-  let warp_motion = u8::from(
-    error_resilient_mode == 0
-      && frame_type.is_inter_or_switch()
-      && seqhdr.warped_motion != 0
-      && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(warp_motion) = match (error_resilient_mode, frame_type, seqhdr.warped_motion) {
+    (0, Rav1dFrameType::Inter | Rav1dFrameType::Switch, 1..) => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
   let Ok(()) = debug.post(gb, "warpmotionbit");
   let reduced_txtp_set = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
   let Ok(()) = debug.post(gb, "reducedtxtpset");
@@ -3009,9 +3127,10 @@ fn parse_frame_hdr(
 ) -> Rav1dResult<Rav1dFrameHeader> {
   let Ok(debug) = Debug::new(HeaderTrace::Disabled, "HDR", gb);
   let Ok(()) = debug.post(gb, "show_existing_frame");
-  let show_existing_frame = u8::from(
-    seqhdr.reduced_still_picture_header == 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-  );
+  let Ok(show_existing_frame) = match seqhdr.reduced_still_picture_header {
+    0 => read_header_byte(gb, 1),
+    _ => Ok(0),
+  };
 
   match show_existing_frame {
     0 => {}
@@ -3059,19 +3178,22 @@ fn parse_frame_hdr(
         _ => {}
       }
 
-      (!(matches!(c.strictness, Strictness::Strict)
-        && frame_type == Rav1dFrameType::Intra
-        && refresh_frame_flags == 0xff))
-        .then_some(())
-        .ok_or_else(|| EINVAL)?;
+      (!(matches!(
+        (c.strictness, frame_type, refresh_frame_flags),
+        (Strictness::Strict, Rav1dFrameType::Intra, 0xff)
+      )))
+      .then_some(())
+      .ok_or_else(|| EINVAL)?;
 
       let frame_size = parse_frame_size(state, seqhdr, None, dimensions, gb)?;
       size = frame_size;
-      intrabc = IntraBlockCopy::from(
-        allow_screen_content_tools
-          && !size.super_res.enabled
-          && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-      );
+      intrabc = match (allow_screen_content_tools, size.super_res.enabled) {
+        (true, false) => match gb.get_bit() {
+          Ok(HeaderBit::One) => IntraBlockCopy::Allowed,
+          Ok(HeaderBit::Zero) => IntraBlockCopy::Forbidden,
+        },
+        _ => IntraBlockCopy::Forbidden,
+      };
       use_ref_frame_mvs = 0;
 
       refidx = Default::default();
@@ -3099,8 +3221,11 @@ fn parse_frame_hdr(
         _ => {}
       }
 
-      frame_ref_short_signaling =
-        u8::from(seqhdr.order_hint != 0 && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+      let Ok(short_signaling) = match seqhdr.order_hint {
+        1.. => read_header_byte(gb, 1),
+        _ => Ok(0),
+      };
+      frame_ref_short_signaling = short_signaling;
       let checked_value = parse_refidx(
         state,
         seqhdr,
@@ -3112,12 +3237,20 @@ fn parse_frame_hdr(
         gb,
       )?;
       refidx = checked_value;
-      let use_ref = error_resilient_mode == 0 && dimensions == FrameDimensions::Override;
+      let use_ref = matches!(
+        (error_resilient_mode, dimensions),
+        (0, FrameDimensions::Override)
+      );
       let frame_size =
         parse_frame_size(state, seqhdr, use_ref.then_some(&refidx), dimensions, gb)?;
       size = frame_size;
-      precision =
-        GlobalMvPrecision::from(!force_integer_mv && matches!(gb.get_bit(), Ok(HeaderBit::One)));
+      precision = match u8::from(force_integer_mv) {
+        0 => match gb.get_bit() {
+          Ok(HeaderBit::One) => GlobalMvPrecision::EighthPel,
+          Ok(HeaderBit::Zero) => GlobalMvPrecision::QuarterPel,
+        },
+        _ => GlobalMvPrecision::QuarterPel,
+      };
       subpel_filter_mode = match gb.get_bit() {
         Ok(HeaderBit::One) => Rav1dFilterMode::Switchable,
         Ok(HeaderBit::Zero) => {
@@ -3128,13 +3261,15 @@ fn parse_frame_hdr(
         }
       };
       switchable_motion_mode = u8::from(matches!(gb.get_bit(), Ok(HeaderBit::One)));
-      use_ref_frame_mvs = u8::from(
-        error_resilient_mode == 0
-          && seqhdr.ref_frame_mvs != 0
-          && seqhdr.order_hint != 0
-          && frame_type.is_inter_or_switch()
-          && matches!(gb.get_bit(), Ok(HeaderBit::One)),
-      );
+      let Ok(reference_motion) = match (
+        error_resilient_mode,
+        seqhdr.ref_frame_mvs,
+        seqhdr.order_hint,
+      ) {
+        (0, 1.., 1..) => read_header_byte(gb, 1),
+        _ => Ok(0),
+      };
+      use_ref_frame_mvs = reference_motion;
     }
   }
 
@@ -3278,22 +3413,9 @@ enum T35Error {
 }
 
 fn t35_payload(bytes: &[u8]) -> Result<(u8, u8, &[u8]), T35Error> {
-  let message = bytes
-    .iter()
-    .rposition(|&byte| byte != 0)
-    .and_then(|last| bytes.get(..=last))
-    .ok_or(T35Error::Malformed)?;
-  let without_trailing = message.strip_suffix(&[0x80]).ok_or(T35Error::Malformed)?;
-  let (&country_code, after_country) =
-    without_trailing.split_first().ok_or(T35Error::Malformed)?;
+  let (country_code, after_country) = t35_payload_country_code(bytes)?;
 
-  let (extension, payload) = match country_code {
-    0xff => {
-      let (&extension, payload) = after_country.split_first().ok_or(T35Error::Malformed)?;
-      (extension, payload)
-    }
-    _ => (0, after_country),
-  };
+  let (extension, payload) = t35_payload_extension(country_code, after_country)?;
 
   let Ok(payload_size) = fitted::<_, u64>(payload.len());
 
@@ -3302,6 +3424,31 @@ fn t35_payload(bytes: &[u8]) -> Result<(u8, u8, &[u8]), T35Error> {
     1..=MAX_ITUT_T35_PAYLOAD => Ok((country_code, extension, payload)),
     _ => Err(T35Error::TooLarge { payload_size }),
   }
+}
+
+fn t35_payload_country_code(bytes: &[u8]) -> Result<(u8, &[u8]), T35Error> {
+  let message = bytes
+    .iter()
+    .rposition(|&byte| byte != 0)
+    .and_then(|last| bytes.get(..=last))
+    .ok_or(T35Error::Malformed)?;
+  let without_trailing = message.strip_suffix(&[0x80]).ok_or(T35Error::Malformed)?;
+  let (&country_code, after_country) =
+    without_trailing.split_first().ok_or(T35Error::Malformed)?;
+  Ok((country_code, after_country))
+}
+
+fn t35_payload_extension(
+  country_code: u8,
+  after_country: &[u8],
+) -> Result<(u8, &[u8]), T35Error> {
+  Ok(match country_code {
+    0xff => {
+      let (&extension, payload) = after_country.split_first().ok_or(T35Error::Malformed)?;
+      (extension, payload)
+    }
+    _ => (0, after_country),
+  })
 }
 
 struct ParsedObuHeader {
@@ -3390,6 +3537,16 @@ fn read_obu_header(
   };
   gb.check()?;
 
+  read_layer(gb, raw_type, kind, length_field, layer)
+}
+
+fn read_layer(
+  gb: &mut GetBits,
+  raw_type: u8,
+  kind: Option<Rav1dObuType>,
+  length_field: HeaderBit,
+  layer: ObuLayer,
+) -> Rav1dResult<ParsedObuHeader> {
   match length_field {
     HeaderBit::One => {
       let length = gb.get_uleb128()?;
@@ -3518,10 +3675,10 @@ fn present_existing_frame(
     FramePresentation::HiddenShowable | FramePresentation::VisibleShowable
   );
 
-  (!(reference.p.p.data.is_none()
-    || (matches!(decoder.strictness, Strictness::Strict) && !showable)))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+  match (&reference.p.p.data, decoder.strictness, showable) {
+    (None, ..) | (_, Strictness::Strict, false) => return Err(EINVAL),
+    _ => {}
+  }
 
   match decoder.fc.len() {
     1 => {
@@ -3532,29 +3689,49 @@ fn present_existing_frame(
       state.event_flags |= Rav1dEventFlags::from(state.out.flags);
     }
     _ => {
-      let FrameReservation {
-        frame: _frame,
-        index,
-        scheduler: _scheduler,
-      } = reserve_delayed_frame(decoder, state)?;
-      let Ok(delayed_index) = console_core_number_conversion::index(index);
-      let mut picture = existing_picture(state, slot, props)?;
-      let Ok(()) = picture.presentation.show();
-      let delayed = state
-        .frame_thread
-        .out_delayed
-        .get_mut(delayed_index)
-        .ok_or(EINVAL)?;
-      *delayed = picture;
+      reserve_and_queue_existing_frame(decoder, state, props, slot)?;
     }
   }
 
+  refresh_existing_key_frame(state, slot, kind)?;
+
+  state.frame_hdr = None;
+  Ok(())
+}
+
+fn reserve_and_queue_existing_frame(
+  decoder: &Rav1dContext,
+  state: &mut Rav1dState,
+  props: &Rav1dDataProps,
+  slot: u8,
+) -> Rav1dResult {
+  let FrameReservation {
+    frame: _frame,
+    index,
+    scheduler: _scheduler,
+  } = reserve_delayed_frame(decoder, state)?;
+  let Ok(delayed_index) = console_core_number_conversion::index(index);
+  let mut picture = existing_picture(state, slot, props)?;
+  let Ok(()) = picture.presentation.show();
+  let delayed = state
+    .frame_thread
+    .out_delayed
+    .get_mut(delayed_index)
+    .ok_or(EINVAL)?;
+  *delayed = picture;
+  Ok(())
+}
+
+fn refresh_existing_key_frame(
+  state: &mut Rav1dState,
+  slot: u8,
+  kind: Rav1dFrameType,
+) -> Rav1dResult {
   match kind {
     Rav1dFrameType::Key => refresh_existing_key(state, slot)?,
     Rav1dFrameType::Inter | Rav1dFrameType::Intra | Rav1dFrameType::Switch => {}
   }
 
-  state.frame_hdr = None;
   Ok(())
 }
 
@@ -3597,6 +3774,13 @@ fn complete_obu_frame(
     FrameDecoding::Decode => {}
   }
 
+  complete_obu_frame_rav1d_submit_frame(decoder, state)
+}
+
+fn complete_obu_frame_rav1d_submit_frame(
+  decoder: &Rav1dContext,
+  state: &mut Rav1dState,
+) -> Rav1dResult {
   match state.tiles.len() {
     0 => return Err(EINVAL),
     1.. => {}
@@ -3623,27 +3807,7 @@ fn install_sequence_header(
     writeln!(c.logger, "Error parsing sequence header");
   })?;
 
-  gb.check()?;
-
-  let op_idx = match ::core::cmp::PartialOrd::partial_cmp(
-    &(c.operating_point),
-    &(seq_hdr.num_operating_points),
-  ) {
-    Some(::core::cmp::Ordering::Less) => c.operating_point,
-    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 0,
-  };
-  let Ok(idc) = console_core_number_conversion::wrapped::<_, u32>(
-    (*match <[_]>::get(&seq_hdr.operating_points, {
-      let Ok(numeric_value) = console_core_number_conversion::wrapped_index(op_idx);
-      numeric_value
-    }) {
-      ::core::option::Option::Some(indexed_value) => indexed_value,
-      ::core::option::Option::None => {
-        return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
-      }
-    })
-    .idc,
-  );
+  let idc = prepare_idc(c, gb, &seq_hdr)?;
   state.operating_point_idc = idc;
   let spatial_mask = u32::wrapping_shr(state.operating_point_idc, 8_u32);
   state.max_spatial_id = match spatial_mask {
@@ -3701,6 +3865,35 @@ fn install_sequence_header(
   let arc = try_arc(DRav1d::from_rav1d(seq_hdr))?;
   state.seq_hdr = Some(arc);
   Ok(())
+}
+
+fn prepare_idc(
+  c: &Rav1dContext,
+  gb: &mut GetBits,
+  seq_hdr: &Rav1dSequenceHeader,
+) -> Rav1dResult<u32> {
+  gb.check()?;
+
+  let op_idx = match ::core::cmp::PartialOrd::partial_cmp(
+    &(c.operating_point),
+    &(seq_hdr.num_operating_points),
+  ) {
+    Some(::core::cmp::Ordering::Less) => c.operating_point,
+    Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 0,
+  };
+  let Ok(idc) = console_core_number_conversion::wrapped::<_, u32>(
+    (*match <[_]>::get(&seq_hdr.operating_points, {
+      let Ok(numeric_value) = console_core_number_conversion::wrapped_index(op_idx);
+      numeric_value
+    }) {
+      ::core::option::Option::Some(indexed_value) => indexed_value,
+      ::core::option::Option::None => {
+        return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
+      }
+    })
+    .idc,
+  );
+  Ok(idc)
 }
 
 fn check_frame_size_limit(c: &Rav1dContext, frame: &Rav1dFrameHeader) -> Rav1dResult {
@@ -3809,6 +4002,31 @@ fn parse_frame_obu(
   }
 
   state.frame_hdr = None;
+  let frame = parse_frame_obu_for_seq_hdr(c, state, kind, layer, gb)?;
+
+  parse_check_frame_size_limit(c, kind, &frame)?;
+
+  let header = try_arc(DRav1d::from_rav1d(frame))?;
+  state.frame_hdr = Some(header);
+
+  match Equality::from(kind == Rav1dObuType::Frame) {
+    Equality::Equal => {
+      let Ok(()) = gb.bytealign();
+      parse_tile_grp(state, packet, props, gb)?;
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(())
+}
+
+fn parse_frame_obu_for_seq_hdr(
+  c: &Rav1dContext,
+  state: &mut Rav1dState,
+  kind: Rav1dObuType,
+  layer: ParseFrameHdrArguments,
+  gb: &mut GetBits,
+) -> Rav1dResult<Rav1dFrameHeader> {
   let sequence = state.seq_hdr.as_ref().ok_or(EINVAL)?;
   let frame = parse_frame_hdr(c, state, sequence, layer, gb)
     .inspect_err(|_| writeln!(c.logger, "Error parsing frame header"))?;
@@ -3820,21 +4038,19 @@ fn parse_frame_obu(
     Equality::Equal => {}
   }
 
-  check_frame_size_limit(c, &frame)?;
+  Ok(frame)
+}
 
-  (!(kind == Rav1dObuType::Frame && frame.show_existing_frame != 0))
-    .then_some(())
-    .ok_or_else(|| EINVAL)?;
+fn parse_check_frame_size_limit(
+  c: &Rav1dContext,
+  kind: Rav1dObuType,
+  frame: &Rav1dFrameHeader,
+) -> Rav1dResult {
+  check_frame_size_limit(c, frame)?;
 
-  let header = try_arc(DRav1d::from_rav1d(frame))?;
-  state.frame_hdr = Some(header);
-
-  match Equality::from(kind == Rav1dObuType::Frame) {
-    Equality::Equal => {
-      let Ok(()) = gb.bytealign();
-      parse_tile_grp(state, packet, props, gb)?;
-    }
-    Equality::Unequal => {}
+  match (kind, frame.show_existing_frame) {
+    (Rav1dObuType::Frame, 1..) => return Err(EINVAL),
+    _ => {}
   }
 
   Ok(())
@@ -4045,6 +4261,53 @@ mod metadata_tests {
     let payload = header.get(..10).ok_or(EINVAL)?;
     let Ok(mut bits) = GetBits::new(payload);
     parse_seq_hdr(&mut bits, HeaderCompliance::Relaxed)
+  }
+
+  #[test]
+  fn professional_sampling_consumes_only_the_signalled_axes() -> Rav1dResult {
+    for (byte, depth, layout, consumed) in [
+      (0xff, 1, Rav1dPixelLayout::I422, 0),
+      (0x7f, 2, Rav1dPixelLayout::I444, 1),
+      (0xbf, 2, Rav1dPixelLayout::I422, 2),
+      (0xcf, 2, Rav1dPixelLayout::I420, 4),
+    ] {
+      let payload = [byte];
+      let Ok(mut bits) = GetBits::new(&payload);
+      let sampling = read_sequence_sampling(&mut bits, Rav1dProfile::Professional, depth)?;
+      assert!(
+        sampling.layout == layout,
+        "unexpected layout for {byte:#04x} at depth {depth}"
+      );
+      assert_eq!(bits.pos(), Ok(consumed));
+      assert_eq!(bits.get_bit(), Ok(HeaderBit::One));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn restoration_sizes_only_read_the_optional_chroma_and_superblock_bits() -> Rav1dResult {
+    use Rav1dRestorationType::{None, Wiener};
+    let mut sequence = sample_sequence_header()?;
+    sequence.ss_hor = 1;
+    sequence.ss_ver = 1;
+
+    for (sb128, planes, size, consumed) in [
+      (0, [None; 3], [8, 0], 0),
+      (0, [Wiener, None, None], [8, 8], 2),
+      (0, [None, Wiener, None], [8, 7], 3),
+      (1, [None, None, Wiener], [8, 7], 2),
+    ] {
+      sequence.sb128 = sb128;
+      let Ok(mut bits) = GetBits::new(&[0xff]);
+      assert_eq!(
+        read_restoration_units(&mut bits, &sequence, planes),
+        Ok(size)
+      );
+      assert_eq!(bits.pos(), Ok(consumed));
+    }
+
+    Ok(())
   }
 
   #[test]

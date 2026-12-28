@@ -18,10 +18,10 @@
 //! that is not interlaced is one pass that starts at the corner and steps one
 //! pixel at a time.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
@@ -126,13 +126,19 @@ pub(crate) fn passes(header: &Header) -> Result<Vec<Pass>, Never> {
       .into_iter()
       .map(|(from, step)| {
         let size = Size {
-          width: whole.width.within_limits_subtract(from.x).div_ceil(step.width),
-          height: whole.height.within_limits_subtract(from.y).div_ceil(step.height),
+          width: whole
+            .width
+            .within_limits_subtract(from.x)
+            .div_ceil(step.width),
+          height: whole
+            .height
+            .within_limits_subtract(from.y)
+            .div_ceil(step.height),
         };
 
         Pass { from, step, size }
       })
-      .reject(|pass| pass.size.width == 0 || pass.size.height == 0)
+      .reject(|pass| [&pass.size.width, &pass.size.height].contains(&&0))
       .collect(),
   )
 }
@@ -167,7 +173,9 @@ pub(crate) fn filtered_length(header: &Header) -> Result<u64, PngError> {
   Ok(passes.iter().fold(0u64, |total, pass| {
     let Ok(row) = row_length(header, pass.size.width);
 
-    total.within_limits_add(u64::from(pass.size.height).within_limits_multiply(row.within_limits_add(1)))
+    total.within_limits_add(
+      u64::from(pass.size.height).within_limits_multiply(row.within_limits_add(1)),
+    )
   }))
 }
 
@@ -180,10 +188,7 @@ pub(crate) fn unfiltered(rows: &mut [u8], header: &Header, wide: u32) -> Result<
   rows.chunks_exact_mut(width.within_limits_add(1)).try_fold(
     nothing_above.as_slice(),
     |above, row| {
-      let (filter, bytes) = match row.split_first_mut() {
-        Some(split) => split,
-        None => return Err(PngError::Corrupt),
-      };
+      let (filter, bytes) = row.split_first_mut().ok_or(PngError::Corrupt)?;
 
       let filter_3 = match (*filter, NAMED.iter().find(|(byte, _)| byte == filter)) {
         (NONE, _) => None,

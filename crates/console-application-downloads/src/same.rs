@@ -52,6 +52,10 @@ pub fn wants_at(path: &Path) -> Result<Wants, Never> {
     Some(name) => name.as_encoded_bytes(),
     None => return Ok(Wants::Leave),
   };
+  wants_at_rsplitn(name)
+}
+
+fn wants_at_rsplitn(name: &[u8]) -> Result<Wants, Never> {
   let mut parts = name.rsplitn(2, |byte| *byte == b'.');
 
   match (parts.next(), parts.next()) {
@@ -207,7 +211,11 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
   let mut said = String::with_capacity(held.len().div_ceil(3).within_limits_multiply(4));
 
   for lot in held.chunks(3) {
-    let Ok(pad) = fitted::<_, u32>(3usize.within_limits_subtract(lot.len()).within_limits_multiply(8));
+    let Ok(pad) = fitted::<_, u32>(
+      3usize
+        .within_limits_subtract(lot.len())
+        .within_limits_multiply(8),
+    );
     let held_3 = lot.iter().fold(0u32, |held_2, byte| {
       held_2.wrapping_shl(8) | u32::from(*byte)
     });
@@ -216,7 +224,8 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
     for at in 0..4 {
       match at.cmp(&lot.len()) {
         core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
-          let Ok(down) = fitted::<_, u32>(18usize.within_limits_subtract(at.within_limits_multiply(6)));
+          let Ok(down) =
+            fitted::<_, u32>(18usize.within_limits_subtract(at.within_limits_multiply(6)));
           let Ok(which) = console_core_number_conversion::index(held_4.wrapping_shr(down) & 63);
 
           match ALPHABET.get(which) {
@@ -234,8 +243,8 @@ pub fn sixty_four(held: &[u8]) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   #[test]
   fn what_is_already_the_one_format_is_left_where_it_is() {

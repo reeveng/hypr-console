@@ -448,11 +448,15 @@ fn linear_gradient_is_degenerate(
   let b = points.p2 - points.p0;
   let cross = a.x * b.y - a.y * b.x;
 
-  Ok(crate::explicit_answers::Alternatives::from(
-    points.p1 == points.p0
-      || points.p2 == points.p0
-      || matches!(cross.classify(), core::num::FpCategory::Zero),
-  ))
+  Ok(
+    match (
+      [&points.p1, &points.p2].contains(&&points.p0),
+      cross.classify(),
+    ) {
+      (true, _) | (_, core::num::FpCategory::Zero) => crate::explicit_answers::Alternatives::Any,
+      _ => crate::explicit_answers::Alternatives::None,
+    },
+  )
 }
 
 fn fill_first_resolved_stop<'instance, P: ColorPainter>(
@@ -514,13 +518,13 @@ fn map_offsets(
   space: GradientSpace,
   (offsets, width): (Range<f32>, f32),
 ) -> Result<StopMapping, Never> {
-  let original = space == GradientSpace::Distance
-    && width.to_bits() == 1.0_f32.to_bits()
-    && matches!(offsets.start.classify(), core::num::FpCategory::Zero);
-
-  match crate::explicit_answers::PatternMatch::from(original) {
-    crate::explicit_answers::PatternMatch::Matched => Ok(StopMapping::Original),
-    crate::explicit_answers::PatternMatch::Mismatched => {
+  match (
+    space,
+    width.to_bits() == 1.0_f32.to_bits(),
+    offsets.start.classify(),
+  ) {
+    (GradientSpace::Distance, true, core::num::FpCategory::Zero) => Ok(StopMapping::Original),
+    _ => {
       let factor = 1.0 / width;
 
       for stop in stops {
@@ -1028,6 +1032,15 @@ mod tests {
       test_entry!("CLYA", -CLIPBOX_SHIFT, y_max),
     ];
 
+    clipbox_test_with_test_data_expectations(&font, test_glyph_id, test_data_expectations)
+  }
+
+  #[cfg(test)]
+  fn clipbox_test_with_test_data_expectations(
+    font: &FontRef<'_>,
+    test_glyph_id: GlyphId,
+    test_data_expectations: [(&str, f32, BoundingBox<f32>); 5],
+  ) -> Result<(), crate::outline::error::DrawError> {
     for axis_test in test_data_expectations {
       let axis_coordinate = (axis_test.0, axis_test.1);
       let axes = font.axes();

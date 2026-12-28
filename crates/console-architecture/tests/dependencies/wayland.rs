@@ -37,25 +37,37 @@ fn native_import(text: &str) -> Result<Spelled, Never> {
     .any(|module| path.starts_with(module))
   });
 
-  Ok(Spelled::from(untyped == Spelled::Yes || native))
+  Ok(match Spelled::from(untyped == Spelled::Yes) {
+    Spelled::Yes => Spelled::Yes,
+    Spelled::No => Spelled::from(native),
+  })
 }
 
 fn untyped_import(code: &str) -> Result<Spelled, Never> {
-  let untyped = code.contains("pubuseconsole_operating_system::*")
-    || code
+  let untyped = match Spelled::from(
+    [
+      "pubuseconsole_operating_system::*",
+      "::wayland;",
+      "::waylandas",
+    ]
+    .into_iter()
+    .any(|pattern| code.contains(pattern)),
+  ) {
+    Spelled::Yes => true,
+    Spelled::No => code
       .split("console_operating_system::{")
       .skip(1)
       .any(|group| {
         group.split(';').next().is_some_and(|imports| {
-          imports.split(',').any(|item| {
-            matches!(item, "wayland" | "wayland}")
-              || item.starts_with("waylandas")
-              || item.starts_with("wayland::")
+          imports.split(',').any(|item| match item {
+            "wayland" | "wayland}" => true,
+            _ => ["waylandas", "wayland::"]
+              .into_iter()
+              .any(|prefix| item.starts_with(prefix)),
           })
         })
-      })
-    || code.contains("::wayland;")
-    || code.contains("::waylandas");
+      }),
+  };
   Ok(Spelled::from(untyped))
 }
 

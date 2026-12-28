@@ -32,8 +32,9 @@ impl VlcTable {
     let ::core::result::Result::Ok(zeros) = ::console_core_number_conversion::fixed_index(
       bytes.iter().take_while(|&&byte| byte == b'0').count(),
     );
-    let Ok(prefix) = fixed_index(match ::console_core_number_conversion::index(zeros) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    let Ok(prefix) = fixed_index({
+      let Ok(native_position) = ::console_core_number_conversion::index(zeros);
+      native_position
     });
     let encoded = length.wrapping_shl(8) | u16::from(value);
 
@@ -150,17 +151,21 @@ fn tables() -> core::result::Result<&'static Tables, Never> {
 
     Tables {
       coeff_token,
-      total_zeros_4x4: TOTAL_ZEROS_4X4.map(|codes| match build_ordered(codes) {
-        Ok(table) => table,
+      total_zeros_4x4: TOTAL_ZEROS_4X4.map(|codes| {
+        let Ok(table) = build_ordered(codes);
+        table
       }),
-      total_zeros_2x2: TOTAL_ZEROS_2X2.map(|codes| match build_ordered(codes) {
-        Ok(table) => table,
+      total_zeros_2x2: TOTAL_ZEROS_2X2.map(|codes| {
+        let Ok(table) = build_ordered(codes);
+        table
       }),
-      total_zeros_2x4: TOTAL_ZEROS_2X4.map(|codes| match build_ordered(codes) {
-        Ok(table) => table,
+      total_zeros_2x4: TOTAL_ZEROS_2X4.map(|codes| {
+        let Ok(table) = build_ordered(codes);
+        table
       }),
-      run_before: RUN_BEFORE.map(|codes| match build_ordered(codes) {
-        Ok(table) => table,
+      run_before: RUN_BEFORE.map(|codes| {
+        let Ok(table) = build_ordered(codes);
+        table
       }),
     }
   }))
@@ -204,14 +209,7 @@ fn read_level_code(reader: &mut BitReader, suffix_length: u32) -> Result<i32> {
     (15.., _) => prefix.wrapping_sub(3),
     _ => suffix_length,
   };
-  let suffix = match suffix_size {
-    0 => 0,
-    _ => {
-      let bits_2 = reader.read_bits(suffix_size)?;
-      let Ok(value) = wrapped::<_, i32>(bits_2);
-      value
-    }
-  };
+  let suffix = read_suffix(reader, suffix_size)?;
   let Ok(prefix_value) = wrapped::<_, i32>(prefix.min(15));
   let mut code = prefix_value
     .wrapping_shl(suffix_length)
@@ -222,17 +220,32 @@ fn read_level_code(reader: &mut BitReader, suffix_length: u32) -> Result<i32> {
     _ => {}
   }
 
+  read_prefix(prefix, &mut code)
+}
+
+fn read_suffix(reader: &mut BitReader, suffix_size: u32) -> Result<i32> {
+  Ok(match suffix_size {
+    0 => 0,
+    _ => {
+      let bits_2 = reader.read_bits(suffix_size)?;
+      let Ok(value) = wrapped::<_, i32>(bits_2);
+      value
+    }
+  })
+}
+
+fn read_prefix(prefix: u32, code: &mut i32) -> Result<i32> {
   match prefix {
     16.. => {
       let additional = 1_i32
         .wrapping_shl(prefix.wrapping_sub(3))
         .wrapping_sub(4096);
-      code = code.wrapping_add(additional);
+      *code = code.wrapping_add(additional);
     }
     _ => {}
   }
 
-  Ok(code)
+  Ok(*code)
 }
 
 fn read_levels(reader: &mut BitReader, token: CoeffToken) -> Result<[i32; 16]> {
@@ -290,11 +303,7 @@ fn read_total_zeros(
     core::cmp::Ordering::Less => {}
   }
 
-  let choices: &[VlcTable] = match capacity {
-    4 => &tables.total_zeros_2x2,
-    8 => &tables.total_zeros_2x4,
-    _ => &tables.total_zeros_4x4,
-  };
+  let Ok(choices) = read_choices(tables, capacity);
   let Ok(position) = index(token.total.wrapping_sub(1));
   let table = choices.get(position).ok_or_else(|| {
     Error::Invalid(<::std::string::String as ::core::convert::From<
@@ -307,6 +316,15 @@ fn read_total_zeros(
     || "total_zeros out of range",
   )?;
   Ok(zeros)
+}
+
+fn read_choices(tables: &Tables, capacity: u64) -> core::result::Result<&[VlcTable], Never> {
+  let choices: &[VlcTable] = match capacity {
+    4 => &tables.total_zeros_2x2,
+    8 => &tables.total_zeros_2x4,
+    _ => &tables.total_zeros_4x4,
+  };
+  Ok(choices)
 }
 
 fn write_levels(
@@ -335,25 +353,29 @@ fn write_levels(
       Equality::Unequal => {}
     }
 
-    let run = match zeros {
-      0 => 0,
-      _ => {
-        let Ok(prior) = index(zeros.min(7).wrapping_sub(1));
-        let table = tables.run_before.get(prior).ok_or_else(|| {
-          Error::Invalid(<::std::string::String as ::core::convert::From<
-            &::core::primitive::str,
-          >>::from("index or range outside the buffer"))
-        })?;
-        let run = table.decode(reader)?;
-        ensure(run <= zeros, || "run_before out of range")?;
-        run
-      }
-    };
+    let run = write_level(reader, tables, zeros)?;
     zeros = zeros.wrapping_sub(run);
     position = position.wrapping_sub(run.wrapping_add(1));
   }
 
   Ok(())
+}
+
+fn write_level(reader: &mut BitReader, tables: &Tables, zeros: u8) -> Result<u8> {
+  Ok(match zeros {
+    0 => 0,
+    _ => {
+      let Ok(prior) = index(zeros.min(7).wrapping_sub(1));
+      let table = tables.run_before.get(prior).ok_or_else(|| {
+        Error::Invalid(<::std::string::String as ::core::convert::From<
+          &::core::primitive::str,
+        >>::from("index or range outside the buffer"))
+      })?;
+      let run = table.decode(reader)?;
+      ensure(run <= zeros, || "run_before out of range")?;
+      run
+    }
+  })
 }
 
 pub(crate) fn residual_block(
@@ -369,6 +391,15 @@ pub(crate) fn residual_block(
     _ => {}
   }
 
+  residual_block_with_token(reader, coefficients, tables, token)
+}
+
+fn residual_block_with_token(
+  reader: &mut BitReader,
+  coefficients: &mut [i32],
+  tables: &Tables,
+  token: CoeffToken,
+) -> Result<u8> {
   let Ok(capacity) = fixed_index(coefficients.len());
   ensure(
     u64::from(token.total) <= capacity,
@@ -382,8 +413,8 @@ pub(crate) fn residual_block(
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
   use console_core_video_decoding_bitstream::{BitWriter, Field};
 
   fn kraft(codes: &[&str]) -> core::result::Result<f64, console_core_never::Never> {
@@ -409,12 +440,15 @@ mod tests {
 
   #[must_use]
   fn prefix_table(codes: &[&str]) -> core::result::Result<PrefixTable, Never> {
-    let prefix = (0_u64..).zip(codes).find(|&(i, a)| {
-      !a.is_empty()
-        && (0_u64..)
+    let prefix = (0_u64..)
+      .zip(codes)
+      .reject(|(_, code)| code.is_empty())
+      .find(|&(i, a)| {
+        (0_u64..)
           .zip(codes)
-          .any(|(j, b)| i != j && b.starts_with(*a))
-    });
+          .reject(|(j, _)| i == *j)
+          .any(|(_, b)| b.starts_with(*a))
+      });
 
     Ok(prefix.map_or(PrefixTable::PrefixFree, |_| PrefixTable::ContainsPrefix))
   }
@@ -454,23 +488,7 @@ mod tests {
 
   #[test]
   fn total_zeros_and_run_before_are_complete_prefix_codes() {
-    for (i, row) in TOTAL_ZEROS_4X4.iter().enumerate() {
-      assert_eq!(prefix_table(row), Ok(PrefixTable::PrefixFree));
-
-      let k = {
-        let Ok(explicit_value) = kraft(row);
-        explicit_value
-      };
-
-      match i {
-        0 => {
-          assert!((k - (1.0 - 1.0 / 512.0)).abs() < 1e-12, "{row:?}");
-        }
-        _ => {
-          assert!((k - 1.0).abs() < 1e-12, "{row:?}");
-        }
-      }
-    }
+    let Ok(()) = check_row();
 
     for row in TOTAL_ZEROS_2X2.iter() {
       assert_eq!(prefix_table(row), Ok(PrefixTable::PrefixFree));
@@ -499,6 +517,29 @@ mod tests {
     for row in RUN_BEFORE.iter() {
       assert_eq!(prefix_table(row), Ok(PrefixTable::PrefixFree));
     }
+  }
+
+  #[cfg(test)]
+  fn check_row() -> core::result::Result<(), Never> {
+    for (i, row) in TOTAL_ZEROS_4X4.iter().enumerate() {
+      assert_eq!(prefix_table(row), Ok(PrefixTable::PrefixFree));
+
+      let k = {
+        let Ok(explicit_value) = kraft(row);
+        explicit_value
+      };
+
+      match i {
+        0 => {
+          assert!((k - (1.0 - 1.0 / 512.0)).abs() < 1e-12, "{row:?}");
+        }
+        _ => {
+          assert!((k - 1.0).abs() < 1e-12, "{row:?}");
+        }
+      }
+    }
+
+    Ok(())
   }
 
   fn write_code(

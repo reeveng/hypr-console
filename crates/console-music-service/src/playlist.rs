@@ -28,9 +28,10 @@
 //! The caller supplies the shuffle seed. The player draws it from the host, and
 //! a test can replay the shuffle with a fixed seed.
 
-use console_core_iteration::reject::*;
+use crate::bookmark::QueueSaved;
 use crate::queue::Placement;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use std::cmp::Ordering;
@@ -83,15 +84,12 @@ pub(crate) enum Context {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Playlist {
-  songs: Vec<PathBuf>,
-  order: Vec<u32>,
+  queue: SavedQueue,
   at: u32,
-  ordered: Order,
-  over: Over,
-  context: Context,
+  saved: QueueSaved,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SavedQueue {
   pub songs: Vec<PathBuf>,
   pub order: Vec<u32>,
@@ -106,12 +104,14 @@ impl Playlist {
     let Ok(order) = listed(many);
 
     Ok(Playlist {
-      songs,
-      order,
+      queue: SavedQueue {
+        songs,
+        order,
+        ordered: Order::AsListed,
+        ..SavedQueue::default()
+      },
       at: 0,
-      ordered: Order::AsListed,
-      over: Over::default(),
-      context: Context::Library,
+      saved: QueueSaved::No,
     })
   }
 
@@ -128,18 +128,18 @@ impl Playlist {
     song: &Path,
     seed: u64,
   ) -> Result<Self, Never> {
-    let (ordered, over) = match self.context {
-      Context::Library => (self.ordered, self.over),
+    let (ordered, over) = match self.queue.context {
+      Context::Library => (self.queue.ordered, self.queue.over),
       Context::Album | Context::OrderedTracks => (Order::default(), Over::default()),
     };
     let Ok(mut list) = Self::opened(songs, song);
-    let Ok(()) = list.shuffling(ordered, seed);
-    list.over = over;
+    list.queue.over = over;
 
     match ordered {
       Order::Any => {
+        let Ok(()) = list.shuffling(ordered, seed);
         let Ok(at) = index(list.at);
-        list.order.rotate_left(at);
+        list.queue.order.rotate_left(at);
         list.at = THE_FRONT_OF_THE_LIST;
       }
       Order::AsListed => {}
@@ -153,28 +153,33 @@ impl Playlist {
     song: &Path,
     context: Context,
   ) -> Result<Playlist, Never> {
-    let Ok(list) = Self::opened(songs, song);
+    let Ok(mut list) = Self::opened(songs, song);
+    list.queue.over = Over::On;
+    list.queue.context = context;
 
-    Ok(Self {
-      over: Over::On,
-      context,
-      ..list
-    })
+    Ok(list)
   }
 
   pub(crate) fn context(&self) -> Result<Context, Never> {
-    Ok(self.context)
+    Ok(self.queue.context)
   }
 
-  #[must_use]
-  pub(crate) fn checkpoint(&self) -> Result<SavedQueue, Never> {
-    Ok(SavedQueue {
-      songs: self.songs.clone(),
-      order: self.order.clone(),
-      ordered: self.ordered,
-      over: self.over,
-      context: self.context,
+  pub(crate) fn tracks(&self) -> Result<&[PathBuf], Never> {
+    Ok(&self.queue.songs)
+  }
+
+  #[doc = "Playback position is saved separately. Moving through a saved queue"]
+  #[doc = "must not clone or compare the tracks, even when a write is retried."]
+  pub(crate) fn pending_checkpoint(&self) -> Result<Option<&SavedQueue>, Never> {
+    Ok(match self.saved {
+      QueueSaved::Yes => None,
+      QueueSaved::No => Some(&self.queue),
     })
+  }
+
+  pub(crate) fn recorded(&mut self, saved: QueueSaved) -> Result<(), Never> {
+    self.saved = saved;
+    Ok(())
   }
 
   #[must_use]
@@ -203,12 +208,13 @@ impl Playlist {
     }
 
     let mut playlist = Self {
-      songs,
-      order,
+      queue: SavedQueue {
+        songs,
+        order,
+        ..saved
+      },
       at: 0,
-      ordered: saved.ordered,
-      over: saved.over,
-      context: saved.context,
+      saved: QueueSaved::Yes,
     };
     let Ok(at) = playlist.position_of(was);
     playlist.at = at;
@@ -221,12 +227,13 @@ impl Playlist {
 
     Ok(
       self
+        .queue
         .order
         .get(at)
         .and_then(|held| {
           let Ok(held_2) = index(*held);
 
-          self.songs.get(held_2)
+          self.queue.songs.get(held_2)
         })
         .map(PathBuf::as_path),
     )
@@ -235,31 +242,27 @@ impl Playlist {
   fn at_position(&self, position: u32) -> Result<Option<u32>, Never> {
     let Ok(index) = index(position);
 
-    Ok(self.order.get(index).copied())
+    Ok(self.queue.order.get(index).copied())
   }
 
-  pub(crate) fn upcoming(&self) -> Result<Vec<(u32, &Path)>, Never> {
-    let Ok(end) = fitted::<_, u32>(self.order.len());
-    let wrap = match self.over {
+  pub(crate) fn upcoming(&self) -> Result<impl Iterator<Item = (u32, &Path)>, Never> {
+    let Ok(end) = fitted::<_, u32>(self.queue.order.len());
+    let wrap = match self.queue.over {
       Over::Round => self.at,
       Over::On | Over::Again => 0,
     };
 
-    Ok(
-      (self.at..end)
-        .chain(0..wrap)
-        .flat_map(|position| {
-          let Ok(queued) = self.at_position(position);
-          let slot = queued?;
-          let Ok(song_index) = index(slot);
+    Ok((self.at..end).chain(0..wrap).flat_map(|position| {
+      let Ok(queued) = self.at_position(position);
+      let slot = queued?;
+      let Ok(song_index) = index(slot);
 
-          self
-            .songs
-            .get(song_index)
-            .map(|song| (position, song.as_path()))
-        })
-        .collect(),
-    )
+      self
+        .queue
+        .songs
+        .get(song_index)
+        .map(|song| (position, song.as_path()))
+    }))
   }
 
   pub(crate) fn jump(&mut self, position: u32) -> Result<Moved, Never> {
@@ -278,15 +281,18 @@ impl Playlist {
   }
 
   pub(crate) fn insert(&mut self, path: PathBuf, placement: Placement) -> Result<Moved, Never> {
-    let previous = (0_u32..).zip(&self.order).find_map(|(position, slot)| {
-      let Ok(index) = index(*slot);
+    let previous = (0_u32..)
+      .zip(&self.queue.order)
+      .find_map(|(position, slot)| {
+        let Ok(index) = index(*slot);
 
-      self
-        .songs
-        .get(index)
-        .reject(|queued| **queued != path)
-        .map(|_| position)
-    });
+        self
+          .queue
+          .songs
+          .get(index)
+          .reject(|queued| **queued != path)
+          .map(|_| position)
+      });
 
     let Ok(keep) = drop_previous(self, previous);
 
@@ -310,20 +316,20 @@ impl Playlist {
   }
 
   pub fn ordering(&self) -> Result<Order, Never> {
-    Ok(self.ordered)
+    Ok(self.queue.ordered)
   }
 
   pub fn repeating(&self) -> Result<Over, Never> {
-    Ok(self.over)
+    Ok(self.queue.over)
   }
 
   pub fn onward(&mut self) -> Result<Moved, Never> {
-    match self.order.len() {
+    match self.queue.order.len() {
       0 => return Ok(Moved::No),
       1.. => {}
     }
 
-    let Ok(many) = fitted::<_, u32>(self.order.len());
+    let Ok(many) = fitted::<_, u32>(self.queue.order.len());
     let last = many.within_limits_subtract(1);
 
     match self.at.cmp(&last) {
@@ -337,7 +343,7 @@ impl Playlist {
   }
 
   pub fn back(&mut self) -> Result<Moved, Never> {
-    match self.order.len() {
+    match self.queue.order.len() {
       0 => return Ok(Moved::No),
       1.. => {}
     }
@@ -349,7 +355,7 @@ impl Playlist {
         Ok(Moved::Yes)
       }
       0 => {
-        let Ok(many) = fitted::<_, u32>(self.order.len());
+        let Ok(many) = fitted::<_, u32>(self.queue.order.len());
 
         self.round_to(many.within_limits_subtract(1))
       }
@@ -357,12 +363,12 @@ impl Playlist {
   }
 
   pub fn finished(&mut self) -> Result<Moved, Never> {
-    match self.order.len() {
+    match self.queue.order.len() {
       0 => return Ok(Moved::No),
       1.. => {}
     }
 
-    match self.over {
+    match self.queue.over {
       Over::Again => Ok(Moved::Yes),
       Over::Round | Over::On => self.onward(),
     }
@@ -372,14 +378,15 @@ impl Playlist {
     let Ok(playing) = self.song();
     let held = playing.map(Path::to_path_buf);
 
-    let Ok(many) = fitted::<_, u32>(self.songs.len());
+    let Ok(many) = fitted::<_, u32>(self.queue.songs.len());
     let Ok(ordered) = match order {
       Order::AsListed => listed(many),
       Order::Any => shuffled(many, seed),
     };
 
-    self.order = ordered;
-    self.ordered = order;
+    self.saved = QueueSaved::No;
+    self.queue.order = ordered;
+    self.queue.ordered = order;
 
     let Ok(at) = match held {
       Some(song) => self.position_of(&song),
@@ -392,13 +399,17 @@ impl Playlist {
   }
 
   pub fn repeat(&mut self, over: Over) -> Result<(), Never> {
-    self.over = over;
+    self.saved = match (self.saved, self.queue.over == over) {
+      (QueueSaved::Yes, true) => QueueSaved::Yes,
+      (QueueSaved::Yes, false) | (QueueSaved::No, _) => QueueSaved::No,
+    };
+    self.queue.over = over;
 
     Ok(())
   }
 
   fn round_to(&mut self, at: u32) -> Result<Moved, Never> {
-    match self.over {
+    match self.queue.over {
       Over::Round | Over::Again => {
         self.at = at;
 
@@ -409,10 +420,10 @@ impl Playlist {
   }
 
   fn position_of(&self, song: &Path) -> Result<u32, Never> {
-    let found = (0..).zip(&self.order).find(|(_, held)| {
+    let found = (0..).zip(&self.queue.order).find(|(_, held)| {
       let Ok(held_2) = index(**held);
 
-      self.songs.get(held_2).map(PathBuf::as_path) == Some(song)
+      self.queue.songs.get(held_2).map(PathBuf::as_path) == Some(song)
     });
 
     Ok(match found {
@@ -434,12 +445,14 @@ fn keep_available(
   slots: &mut Vec<Option<u32>>,
   songs: &mut Vec<PathBuf>,
 ) -> Result<(), Never> {
-  match Some(song).reject(|path| !path.is_absolute()).reject(|path| {
-    !console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&path),
-    )
-    .is_ok_and(|info| info.is_file())
-  }) {
+  match Some(song)
+    .reject(|path| !path.is_absolute())
+    .reject(|path| {
+      !console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&path),
+      )
+      .is_ok_and(|info| info.is_file())
+    }) {
     Some(available) => {
       let Ok(position) = fitted::<_, u32>(songs.len());
       slots.push(Some(position));
@@ -502,19 +515,20 @@ fn place_new(list: &mut Playlist, path: PathBuf, placement: Placement) -> Result
   let Ok((at, slot)) = insertion_at(placement, current, list);
   let Ok(position) = index(at);
   let Ok(insertion) = index(slot);
-  let following = list.order.split_off(position);
-  let Ok(()) = shift_held(&mut list.order, slot);
+  list.saved = QueueSaved::No;
+  let following = list.queue.order.split_off(position);
+  let Ok(()) = shift_held(&mut list.queue.order, slot);
 
-  list.order.push(slot);
-  list.order.extend(following.into_iter().map(|held| {
+  list.queue.order.push(slot);
+  list.queue.order.extend(following.into_iter().map(|held| {
     let Ok(shifted_entry) = shifted(held, Insertion(slot));
 
     shifted_entry
   }));
-  let songs = list.songs.split_off(insertion);
-  list.songs.push(path);
-  list.songs.extend(songs);
-  list.context = match list.context {
+  let songs = list.queue.songs.split_off(insertion);
+  list.queue.songs.push(path);
+  list.queue.songs.extend(songs);
+  list.queue.context = match list.queue.context {
     Context::Library => Context::Library,
     Context::Album | Context::OrderedTracks => Context::OrderedTracks,
   };
@@ -527,7 +541,7 @@ fn insertion_at(
   current: Option<u32>,
   list: &Playlist,
 ) -> Result<(u32, u32), Never> {
-  let Ok(end) = fitted::<_, u32>(list.songs.len());
+  let Ok(end) = fitted::<_, u32>(list.queue.songs.len());
   let at = list.at;
 
   Ok(match (placement, current) {
@@ -548,8 +562,9 @@ fn shift_held(order: &mut [u32], slot: u32) -> Result<(), Never> {
 struct Removal(u32);
 
 fn drop_slot(list: &mut Playlist, position: u32, Removal(slot): Removal) -> Result<(), Never> {
-  list.order = (0_u32..)
-    .zip(std::mem::take(&mut list.order))
+  list.saved = QueueSaved::No;
+  list.queue.order = (0_u32..)
+    .zip(std::mem::take(&mut list.queue.order))
     .reject(|(at, _)| *at == position)
     .map(|(_, held)| {
       let Ok(shifted_entry) = after_removed(held, Removal(slot));
@@ -557,8 +572,8 @@ fn drop_slot(list: &mut Playlist, position: u32, Removal(slot): Removal) -> Resu
       shifted_entry
     })
     .collect();
-  list.songs = (0_u32..)
-    .zip(std::mem::take(&mut list.songs))
+  list.queue.songs = (0_u32..)
+    .zip(std::mem::take(&mut list.queue.songs))
     .flat_map(|(at, song)| (at != slot).then_some(song))
     .collect();
   list.at = match position.cmp(&list.at) {
@@ -643,6 +658,62 @@ mod tests {
   use super::*;
 
   #[test]
+  fn failed_saves_retry_and_only_queue_changes_need_another_checkpoint() {
+    let Ok(mut list) = Playlist::of(vec![PathBuf::from("a"), PathBuf::from("b")]);
+    let Ok(pending) = list.pending_checkpoint();
+    assert!(pending.is_some());
+    let Ok(()) = list.recorded(QueueSaved::No);
+    let Ok(_moved) = list.onward();
+    let Ok(retry) = list.pending_checkpoint();
+    assert!(retry.is_some());
+    let Ok(()) = list.recorded(QueueSaved::Yes);
+    let Ok(_jumped) = list.jump(0);
+    let Ok(()) = list.remove(0);
+    assert_eq!(list.pending_checkpoint(), Ok(None));
+    let Ok(()) = list.repeat(Over::Again);
+    let Ok(changed) = list.pending_checkpoint();
+    assert_eq!(changed.map(|queue| queue.over), Some(Over::Again));
+    let Ok(()) = list.recorded(QueueSaved::Yes);
+    let Ok(()) = list.remove(1);
+    let Ok(shorter) = list.pending_checkpoint();
+    assert_eq!(shorter.map(|queue| queue.songs.len()), Some(1));
+    let Ok(()) = list.recorded(QueueSaved::Yes);
+    let Ok(_moved) = list.insert(PathBuf::from("c"), Placement::Next);
+    let Ok(longer) = list.pending_checkpoint();
+    assert_eq!(longer.map(|queue| queue.songs.len()), Some(2));
+    let Ok(()) = list.recorded(QueueSaved::Yes);
+    let Ok(()) = list.shuffling(Order::Any, 7);
+    let Ok(shuffled) = list.pending_checkpoint();
+    assert_eq!(shuffled.map(|queue| queue.ordered), Some(Order::Any));
+  }
+
+  #[test]
+  #[ignore = "million-item release benchmark"]
+  fn million_tracks_and_transitions() {
+    let songs = (0..1_000_000)
+      .map(|id| PathBuf::from(format!("track-{id}.opus")))
+      .collect();
+    let Ok(mut list) = Playlist::of(songs);
+    let Ok(()) = list.repeat(Over::Round);
+    let Ok(()) = list.recorded(QueueSaved::Yes);
+
+    for _ in 0..1_000_000 {
+      assert_eq!(std::hint::black_box(&mut list).finished(), Ok(Moved::Yes));
+      assert_eq!(list.pending_checkpoint(), Ok(None));
+    }
+
+    assert_eq!(list.song(), Ok(Some(Path::new("track-0.opus"))));
+    assert_eq!(list.jump(999_999), Ok(Moved::Yes));
+    let Ok(mut upcoming) = list.upcoming();
+    assert_eq!(
+      upcoming.next(),
+      Some((999_999, Path::new("track-999999.opus")))
+    );
+    assert_eq!(upcoming.next(), Some((0, Path::new("track-0.opus"))));
+    assert_eq!(upcoming.count(), 999_998);
+  }
+
+  #[test]
   fn a_new_library_shuffles_after_the_selected_track_and_repeats_the_queue() {
     let songs: Vec<_> = ["a", "b", "c", "d", "e", "f"]
       .into_iter()
@@ -656,7 +727,7 @@ mod tests {
     assert_eq!(first.ordering(), Ok(Order::Any));
     assert_eq!(first.repeating(), Ok(Over::Round));
     assert_eq!(first.song(), Ok(Some(picked)));
-    assert_ne!(first.order, second.order);
+    assert_ne!(first.queue.order, second.queue.order);
     let mut played = Vec::new();
 
     for _ in 0..6 {

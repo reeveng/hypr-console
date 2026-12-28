@@ -140,10 +140,7 @@ impl Walker {
     let id = self.read_id()?;
     let size = self.read_size()?;
     let data_pos = self.reader.pos();
-    let data_len = match size {
-      Size::Known(len) => len,
-      Size::Unknown => 0,
-    };
+    let Ok(data_len) = Self::read_data_len(size);
     let end = match data_len {
       0 => None,
       len => Some(data_pos.within_limits_add(len)),
@@ -156,6 +153,13 @@ impl Walker {
       data_pos,
       data_len,
       end,
+    })
+  }
+
+  fn read_data_len(size: Size) -> Result<u64, Never> {
+    Ok(match size {
+      Size::Known(len) => len,
+      Size::Unknown => 0,
     })
   }
 
@@ -189,14 +193,18 @@ impl Walker {
     match first.leading_zeros() {
       0..=3 => {
         let bytes = self.read_variable_integer_bytes(first)?;
-        let Ok(width) = index(first.leading_zeros().within_limits_add(1));
-
-        match bytes.get(..width).map(read_id) {
-          Some(Ok(Some((id, _width)))) => Ok(id),
-          Some(Ok(None)) | None => Err(DecodeError::Invalid(Invalid::ElementId)),
-        }
+        Self::read_leading_zeros(first, bytes)
       }
       4.. => self.find_top_level_id(),
+    }
+  }
+
+  fn read_leading_zeros(first: u8, bytes: [u8; 8]) -> Result<u32, DecodeError> {
+    let Ok(width) = index(first.leading_zeros().within_limits_add(1));
+
+    match bytes.get(..width).map(read_id) {
+      Some(Ok(Some((id, _width)))) => Ok(id),
+      Some(Ok(None)) | None => Err(DecodeError::Invalid(Invalid::ElementId)),
     }
   }
 

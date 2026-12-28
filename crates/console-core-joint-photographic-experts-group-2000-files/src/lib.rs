@@ -132,13 +132,7 @@ pub(crate) fn resize_decoder_buffer<T: Clone>(
   purpose: DecoderBuffer,
   fill: T,
 ) -> Result<()> {
-  let limit = match purpose {
-    DecoderBuffer::Output => MAX_OUTPUT_BYTES,
-    DecoderBuffer::Component => MAX_COMPONENT_SAMPLES.wrapping_add(8),
-    DecoderBuffer::Tile => MAX_TILE_COEFFICIENTS,
-    DecoderBuffer::Block => MAX_IMAGE_SIDE.wrapping_add(2).wrapping_pow(2),
-    DecoderBuffer::TagTree => MAX_TILE_COEFFICIENTS.wrapping_mul(66),
-  };
+  let Ok(limit) = resize_decoder_buffer_limit(purpose);
 
   match length.cmp(&limit) {
     core::cmp::Ordering::Greater => {
@@ -156,6 +150,16 @@ pub(crate) fn resize_decoder_buffer<T: Clone>(
     .map_err(|_allocation| ValidationError::ImageTooLarge)?;
   buffer.resize(count, fill);
   Ok(())
+}
+
+fn resize_decoder_buffer_limit(purpose: DecoderBuffer) -> core::result::Result<u64, Never> {
+  Ok(match purpose {
+    DecoderBuffer::Output => MAX_OUTPUT_BYTES,
+    DecoderBuffer::Component => MAX_COMPONENT_SAMPLES.wrapping_add(8),
+    DecoderBuffer::Tile => MAX_TILE_COEFFICIENTS,
+    DecoderBuffer::Block => MAX_IMAGE_SIDE.wrapping_add(2).wrapping_pow(2),
+    DecoderBuffer::TagTree => MAX_TILE_COEFFICIENTS.wrapping_mul(66),
+  })
 }
 
 pub(crate) const CODESTREAM_MAGIC: &[u8] = b"\xFF\x4F\xFF\x51";
@@ -283,32 +287,45 @@ impl<'a> Image<'a> {
 
     match &decoded_image.boxes.channel_definition {
       Some(cdef) => {
-        let mut components = decoded_image
-          .decoded_components
-          .iter()
-          .cloned()
-          .zip(
-            cdef
-              .channel_definitions
-              .iter()
-              .map(|c| match c._association {
-                ChannelAssociation::WholeImage => u16::MAX,
-                ChannelAssociation::Colour(c_2) => c_2,
-              }),
-          )
-          .collect::<Vec<_>>();
+        let Ok(mut components) = Self::decode_cdef(&decoded_image, cdef);
         components.sort_by_key(|component| component.1);
         *decoded_image.decoded_components = components.into_iter().map(|c| c.0).collect();
       }
       None => {}
     }
 
+    Self::decode_decoded_image(buf, &mut decoded_image)
+  }
+
+  fn decode_cdef(
+    decoded_image: &DecodedImage<'_>,
+    cdef: &crate::jp2::cdef::ChannelDefinitionBox,
+  ) -> core::result::Result<Vec<(ComponentData, u16)>, Never> {
+    Ok(
+      decoded_image
+        .decoded_components
+        .iter()
+        .cloned()
+        .zip(
+          cdef
+            .channel_definitions
+            .iter()
+            .map(|c| match c._association {
+              ChannelAssociation::WholeImage => u16::MAX,
+              ChannelAssociation::Colour(c_2) => c_2,
+            }),
+        )
+        .collect::<Vec<_>>(),
+    )
+  }
+
+  fn decode_decoded_image(buf: &mut [u8], decoded_image: &mut DecodedImage<'_>) -> Result<()> {
     let first = decoded_image
       .decoded_components
       .first()
       .ok_or(ValidationError::InvalidComponentMetadata)?;
     let bit_depth = first.bit_depth;
-    convert_color_space(&mut decoded_image, bit_depth)?;
+    convert_color_space(decoded_image, bit_depth)?;
     interleave_and_convert(decoded_image.decoded_components, buf)
   }
 }
@@ -319,23 +336,8 @@ pub(crate) fn resolve_alpha_and_color_space(
   settings: &DecodeSettings,
 ) -> Result<(ColorSpace, AlphaChannel)> {
   let Ok(actual_components) = fixed_index(header.component_infos.len());
-  let color_components = match (settings.palette, &boxes.palette) {
-    (PaletteMode::ResolveColors, Some(palette)) => {
-      let Ok(count) = fixed_index(palette.columns.len());
-      count
-    }
-    _ => actual_components,
-  };
-
-  let mut has_alpha = match boxes
-    .channel_definition
-    .as_ref()
-    .and_then(|box_data| box_data.channel_definitions.last())
-    .map(|definition| definition.channel_type)
-  {
-    Some(ChannelType::Opacity) => AlphaChannel::Present,
-    Some(ChannelType::Colour) | None => AlphaChannel::Absent,
-  };
+  let Ok((color_components, mut has_alpha)) =
+    resolve_color_components(boxes, settings, actual_components);
   let mut color_space = get_color_space(boxes, color_components)?;
 
   match (settings.palette, &boxes.palette) {
@@ -347,10 +349,7 @@ pub(crate) fn resolve_alpha_and_color_space(
   }
 
   let Ok(color_channels) = color_space.num_channels();
-  let expected_components = u64::from(color_channels).wrapping_add(match has_alpha {
-    AlphaChannel::Present => 1,
-    AlphaChannel::Absent => 0,
-  });
+  let Ok(expected_components) = resolve_expected_components(has_alpha, color_channels);
 
   match actual_components.cmp(&expected_components) {
     core::cmp::Ordering::Equal => {}
@@ -378,6 +377,41 @@ pub(crate) fn resolve_alpha_and_color_space(
   }
 
   Ok((color_space, has_alpha))
+}
+
+fn resolve_color_components(
+  boxes: &ImageBoxes,
+  settings: &DecodeSettings,
+  actual_components: u64,
+) -> core::result::Result<(u64, AlphaChannel), Never> {
+  let color_components = match (settings.palette, &boxes.palette) {
+    (PaletteMode::ResolveColors, Some(palette)) => {
+      let Ok(count) = fixed_index(palette.columns.len());
+      count
+    }
+    _ => actual_components,
+  };
+
+  let has_alpha = match boxes
+    .channel_definition
+    .as_ref()
+    .and_then(|box_data| box_data.channel_definitions.last())
+    .map(|definition| definition.channel_type)
+  {
+    Some(ChannelType::Opacity) => AlphaChannel::Present,
+    Some(ChannelType::Colour) | None => AlphaChannel::Absent,
+  };
+  Ok((color_components, has_alpha))
+}
+
+fn resolve_expected_components(
+  has_alpha: AlphaChannel,
+  color_channels: u8,
+) -> core::result::Result<u64, Never> {
+  Ok(u64::from(color_channels).wrapping_add(match has_alpha {
+    AlphaChannel::Present => 1,
+    AlphaChannel::Absent => 0,
+  }))
 }
 
 #[derive(Debug, Clone)]
@@ -443,12 +477,9 @@ fn interleave_and_convert(components: &[ComponentData], buf: &mut [u8]) -> Resul
     .ok_or(ValidationError::InvalidDimensions)?;
   let Ok(stride) = index(channel_count);
 
-  let conversion = match (
-    channel_count,
-    components.iter().all(|channel| channel.bit_depth == 8),
-  ) {
-    (0..=4, true) => SampleConversion::Direct,
-    _ => SampleConversion::Normalized,
+  let conversion = {
+    let Ok(sample_conversion) = interleave_and_convert_direct(components, channel_count);
+    sample_conversion
   };
   let mut raster = Vec::with_capacity(components.len());
 
@@ -494,6 +525,21 @@ fn interleave_and_convert(components: &[ComponentData], buf: &mut [u8]) -> Resul
   }
 
   Ok(())
+}
+
+fn interleave_and_convert_direct(
+  components: &[ComponentData],
+  channel_count: u64,
+) -> core::result::Result<SampleConversion, Never> {
+  Ok(
+    match (
+      channel_count,
+      components.iter().all(|channel| channel.bit_depth == 8),
+    ) {
+      (0..=4, true) => SampleConversion::Direct,
+      _ => SampleConversion::Normalized,
+    },
+  )
 }
 
 fn convert_color_space(image: &mut DecodedImage<'_>, bit_depth: u8) -> Result<()> {
@@ -570,34 +616,50 @@ fn get_color_space(boxes: &ImageBoxes, num_components: u64) -> Result<ColorSpace
       }
     },
     ColorSpecificationBox::Present(jp2::colr::ColorSpace::Icc(icc)) => {
-      let Ok(profile_space) = ProfileColorSpace::from_header(icc);
-
-      match profile_space {
-        Some(color_space) => {
-          let Ok(num_channels) = color_space.num_components();
-
-          ColorSpace::Icc {
-            profile: icc.clone(),
-            num_channels,
-          }
-        }
-        None => ColorSpace::RGB,
-      }
+      let Ok(selected_profile_space) = get_color_space_profile_space(icc);
+      selected_profile_space
     }
     ColorSpecificationBox::Present(jp2::colr::ColorSpace::Unknown)
-    | ColorSpecificationBox::Absent => match num_components {
-      1 => ColorSpace::Gray,
-      3 => ColorSpace::RGB,
-      4 => ColorSpace::CMYK,
-      _ => {
-        let Ok(num_channels) = console_core_number_conversion::wrapped::<_, u8>(num_components);
-
-        ColorSpace::Unknown { num_channels }
-      }
-    },
+    | ColorSpecificationBox::Absent => {
+      let Ok(selected_num_components) = get_color_space_num_components(num_components);
+      selected_num_components
+    }
   };
 
   Ok(cs)
+}
+
+fn get_color_space_profile_space(icc: &Vec<u8>) -> core::result::Result<ColorSpace, Never> {
+  Ok({
+    let Ok(profile_space) = ProfileColorSpace::from_header(icc);
+
+    match profile_space {
+      Some(color_space) => {
+        let Ok(num_channels) = color_space.num_components();
+
+        ColorSpace::Icc {
+          profile: icc.clone(),
+          num_channels,
+        }
+      }
+      None => ColorSpace::RGB,
+    }
+  })
+}
+
+fn get_color_space_num_components(
+  num_components: u64,
+) -> core::result::Result<ColorSpace, Never> {
+  Ok(match num_components {
+    1 => ColorSpace::Gray,
+    3 => ColorSpace::RGB,
+    4 => ColorSpace::CMYK,
+    _ => {
+      let Ok(num_channels) = console_core_number_conversion::wrapped::<_, u8>(num_components);
+
+      ColorSpace::Unknown { num_channels }
+    }
+  })
 }
 
 fn resolve_palette_indices(
@@ -618,45 +680,63 @@ fn resolve_palette_indices(
   let mut resolved = Vec::with_capacity(mapping.entries.len());
 
   for entry in &mapping.entries {
-    let Ok(component_idx) = console_core_number_conversion::wrapped_index(entry.component_index);
-    let component = components
-      .get(component_idx)
-      .ok_or(ColorError::PaletteResolutionFailed)?;
-
-    match entry.mapping_type {
-      ComponentMappingType::Direct => resolved.push(component.clone()),
-      ComponentMappingType::Palette { column } => {
-        let Ok(column_idx) = console_core_number_conversion::wrapped_index(column);
-        let column_info = palette
-          .columns
-          .get(column_idx)
-          .ok_or(ColorError::PaletteResolutionFailed)?;
-
-        let component_truncated = component.container.truncated()?;
-        let mut mapped = Vec::with_capacity(component_truncated.len());
-
-        for &sample in component_truncated {
-          let Ok(round_f32) = math::round_f32(math::Sample(sample));
-          let Ok(index) = console_core_number_conversion::toward_zero_i64(f64::from(round_f32));
-          let Ok(palette_value) = palette.map(index, column);
-          let value = palette_value.ok_or(ColorError::PaletteResolutionFailed)?;
-          mapped.push(
-            match console_core_number_conversion::nearest_f32_from_u64(value) {
-              Ok(converted) => converted,
-            },
-          );
-        }
-
-        let container = math::SimdBuffer::new(mapped)?;
-        resolved.push(ComponentData {
-          container,
-          bit_depth: column_info.bit_depth,
-        });
-      }
-    }
+    resolve_entries(&components, palette, &mut resolved, entry)?;
   }
 
   Ok(resolved)
+}
+
+fn resolve_entries(
+  components: &[ComponentData],
+  palette: &crate::jp2::pclr::PaletteBox,
+  resolved: &mut Vec<ComponentData>,
+  entry: &crate::jp2::cmap::ComponentMappingEntry,
+) -> Result<()> {
+  let Ok(component_idx) = console_core_number_conversion::wrapped_index(entry.component_index);
+  let component = components
+    .get(component_idx)
+    .ok_or(ColorError::PaletteResolutionFailed)?;
+
+  match entry.mapping_type {
+    ComponentMappingType::Direct => resolved.push(component.clone()),
+    ComponentMappingType::Palette { column } => {
+      let Ok(column_idx) = console_core_number_conversion::wrapped_index(column);
+      let column_info = palette
+        .columns
+        .get(column_idx)
+        .ok_or(ColorError::PaletteResolutionFailed)?;
+
+      let container = resolve_container(palette, component, column)?;
+      resolved.push(ComponentData {
+        container,
+        bit_depth: column_info.bit_depth,
+      });
+    }
+  }
+
+  Ok(())
+}
+
+fn resolve_container(
+  palette: &crate::jp2::pclr::PaletteBox,
+  component: &ComponentData,
+  column: u8,
+) -> Result<crate::math::SimdBuffer> {
+  let component_truncated = component.container.truncated()?;
+  let mut mapped = Vec::with_capacity(component_truncated.len());
+
+  for &sample in component_truncated {
+    let Ok(round_f32) = math::round_f32(math::Sample(sample));
+    let Ok(index) = console_core_number_conversion::toward_zero_i64(f64::from(round_f32));
+    let Ok(palette_value) = palette.map(index, column);
+    let value = palette_value.ok_or(ColorError::PaletteResolutionFailed)?;
+    mapped.push({
+      let Ok(converted) = console_core_number_conversion::nearest_f32_from_u64(value);
+      converted
+    });
+  }
+
+  math::SimdBuffer::new(mapped)
 }
 
 #[inline(always)]
@@ -666,12 +746,7 @@ fn cielab_to_rgb(components: &mut [ComponentData], bit_depth: u8, lab: &CieLab) 
     _ => return Err(DecodeError::Color(ColorError::LabConversionFailed)),
   };
 
-  match (l.bit_depth, a.bit_depth, b.bit_depth) {
-    (4.., 4.., 4..) => {}
-    _ => return Err(DecodeError::Color(ColorError::LabConversionFailed)),
-  }
-
-  let exponent = u32::from(bit_depth);
+  let exponent = cielab_to_rgb_exponent(bit_depth, l, a, b)?;
   let reference_a = 1u32.wrapping_shl(exponent.wrapping_sub(1));
   let reference_b = 1u32
     .wrapping_shl(exponent.wrapping_sub(2))
@@ -726,6 +801,21 @@ fn cielab_to_rgb(components: &mut [ComponentData], bit_depth: u8, lab: &CieLab) 
   }
 
   Ok(())
+}
+
+#[inline(always)]
+fn cielab_to_rgb_exponent(
+  bit_depth: u8,
+  l: &mut ComponentData,
+  a: &mut ComponentData,
+  b: &mut ComponentData,
+) -> Result<u32> {
+  match (l.bit_depth, a.bit_depth, b.bit_depth) {
+    (4.., 4.., 4..) => {}
+    _ => return Err(DecodeError::Color(ColorError::LabConversionFailed)),
+  }
+
+  Ok(u32::from(bit_depth))
 }
 
 struct LabChannel {

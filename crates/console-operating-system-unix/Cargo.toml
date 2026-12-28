@@ -10,6 +10,7 @@ host-services = ["FileSystem", "System"]
 test-host-services = ["Configuration", "Process"]
 
 [target.'cfg(unix)'.dependencies]
+console-operating-system-unix-files.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-core-interprocess-communication.workspace = true

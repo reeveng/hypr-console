@@ -5,14 +5,15 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[path = "../../native-browser/wire.rs"]
 pub(super) mod wire;
 
+mod field;
 mod machine;
 
 use console_core_bitmap_font::legacy::BASIC_LEGACY;
 use console_core_state_machine::portable::Effect;
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
 use console_kernel::handles::{
-  Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
-  Right, Rights, Share,
+  Boot, Budget, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess,
+  ProcessId, Right, Rights, Share,
 };
 use console_kernel::interrupts::{Address, USER_SYSCALL};
 
@@ -22,16 +23,14 @@ use crate::display;
 use crate::input::{self, Action, Turn};
 use crate::serial::{self, PrimarySerialPort};
 
-use machine::{Completion, Document, Progress, Request, View};
+use machine::{Completion, Document, PageEffect, Progress, Request, View};
 
 const HTML: &[u8] = include_bytes!("../../native-browser/page.html");
 const RENDERER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/native-renderer.bin"));
 const ROWS_PER_TURN: u16 = 4;
-const _: () = assert!(
-  HTML.len() < core::mem::size_of::<wire::Html>()
-    && FRAME_ADDRESS == wire::FRAME_ADDRESS
-    && USER_SYSCALL.0 == wire::EXIT_INTERRUPT
-);
+const _: () = assert!(HTML.len() < core::mem::size_of::<wire::Html>());
+const _: () = assert!(FRAME_ADDRESS == wire::FRAME_ADDRESS);
+const _: () = assert!(USER_SYSCALL.0 == wire::EXIT_INTERRUPT);
 
 pub(crate) struct Preview<'a> {
   runtime: Runtime<'a>,
@@ -55,12 +54,15 @@ enum Notice {
   Opened,
   Scrolled,
   Restarted,
+  Edited,
 }
 
 struct Session {
   kernel: Kernel,
   root: ProcessId,
   job: HandleValue,
+  root_job: HandleValue,
+  baseline: (Budget, u64),
   frame: HandleValue,
   renderer: Renderer,
   rendered: Option<u64>,
@@ -74,7 +76,79 @@ struct Renderer {
   pixels: HandleValue,
 }
 
+#[cfg(feature = "consoleos")]
+pub(crate) enum Focus {
+  Session,
+  Browser,
+}
+
 impl<'a> Preview<'a> {
+  #[cfg(feature = "consoleos")]
+  pub(crate) fn idle(&self) -> Result<Option<()>, Never> {
+    Ok(match (self.view, &self.runtime.session, &self.completion) {
+      (View::Keyboard, None, None) => Some(()),
+      (
+        View::Page {
+          row, restart: None, ..
+        },
+        Some(Session {
+          next_scanline: None,
+          rendered,
+          ..
+        }),
+        None,
+      ) => (*rendered == Some(row)).then_some(()),
+      _ => None,
+    })
+  }
+
+  #[cfg(feature = "consoleos")]
+  pub(crate) fn repaint(&mut self) -> Result<(), Never> {
+    match self.runtime.session.as_mut() {
+      Some(session) => {
+        session.next_scanline = session.rendered.map(|_| 0);
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  #[cfg(feature = "consoleos")]
+  pub(crate) fn sign_out(&mut self) -> Result<(), Error> {
+    self.view = View::Keyboard;
+    self.completion = None;
+    let closed = self.runtime.session.take().map(Session::close).transpose();
+    let Ok(field) = self.runtime.memory.form();
+    field.fill(0);
+    let Ok(()) = self.runtime.memory.frame.scrub();
+    closed.map(|_| ())
+  }
+
+  pub(crate) fn execution(&mut self) -> Result<(&mut Reserved, Address), Never> {
+    Ok((self.runtime.memory, self.runtime.stack))
+  }
+
+  #[cfg(feature = "consoleos")]
+  pub(crate) fn focus(&self) -> Result<Focus, Never> {
+    Ok(match (self.view, &self.runtime.session) {
+      (View::Keyboard, None) => Focus::Session,
+      _ => Focus::Browser,
+    })
+  }
+
+  #[cfg(feature = "consoleos")]
+  pub(crate) fn route(&self, turn: &Turn) -> Result<Focus, Never> {
+    match turn {
+      Turn::Key {
+        code: machine::F5,
+        edge: console_operating_system_consoleos::events::KeyEdge::Press,
+        ..
+      } => Ok(Focus::Browser),
+      Turn::Key { .. } | Turn::Idle | Turn::Tap(_) => self.focus(),
+    }
+  }
+
   pub(crate) fn new<Processor: UserExecution>(
     memory: &'a mut Reserved,
     stack: Address,
@@ -147,6 +221,8 @@ impl<'a> Preview<'a> {
       Ok(Performed::Completed(report)) => self.completion = Some(report),
       Ok(Performed::Finished) => {}
       Err(error) => {
+        let Ok(field) = self.runtime.memory.form();
+        field.fill(0);
         self.runtime.session = None;
         let Ok(()) = display::FirmwareDisplay::run(display::reset());
         let Ok(()) = input::line(format_args!("Native browser stopped: {error}"));
@@ -169,40 +245,55 @@ impl Runtime<'_> {
         let Ok(action) = input::present(code, edge, report);
         Ok(Performed::Input(action))
       }
-      machine::Effect::Open => {
-        self.open()?;
-        Ok(Performed::Completed(Completion::Opened))
-      }
-      machine::Effect::Close => {
-        self.session = None;
-        let Ok(()) = display::FirmwareDisplay::run(display::reset());
-        let Ok(()) = input::line(format_args!("Native browser closed. F2 opens it again."));
-        Ok(Performed::Finished)
-      }
-      machine::Effect::Restart | machine::Effect::Render(_) | machine::Effect::Present(_) => {
-        self.update_page(effect, processor)
-      }
+      machine::Effect::Open => self
+        .open()
+        .map(|()| Performed::Completed(Completion::Opened)),
+      machine::Effect::Close => self.close(),
+      machine::Effect::Page(action) => self.update_page(action, processor),
     }
+  }
+
+  fn close(&mut self) -> Result<Performed, Error> {
+    let Ok(field) = self.memory.form();
+    field.fill(0);
+    let session = self.session.take().ok_or(HandleError::BadState)?;
+    session.close()?;
+    let Ok(()) = self.memory.frame.scrub();
+    let Ok(()) = PrimarySerialPort::run(serial::print(
+      "console-kernel: Browser grants and charges released",
+    ));
+    let Ok(()) = display::FirmwareDisplay::run(display::reset());
+    #[cfg(not(feature = "consoleos"))]
+    let Ok(()) = input::line(format_args!("Native browser closed. F2 opens it again."));
+    Ok(Performed::Finished)
+  }
+
+  fn edit(&mut self, edit: field::Edit) -> Result<Performed, Error> {
+    let session = self.session.as_mut().ok_or(HandleError::BadState)?;
+    let Ok(buffer) = self.memory.form();
+    let Ok(()) = edit.apply(buffer);
+    session.next_scanline = None;
+    session.rendered = None;
+    session.notice = Notice::Edited;
+    Ok(Performed::Finished)
   }
 
   fn update_page(
     &mut self,
-    effect: machine::Effect,
+    action: PageEffect,
     processor: &mut impl UserExecution,
   ) -> Result<Performed, Error> {
-    match effect {
-      machine::Effect::Open | machine::Effect::Keyboard { .. } | machine::Effect::Close => {
-        Err(Error::Handle(HandleError::BadState))
-      }
-      machine::Effect::Restart => self
-        .restart_session(processor)
+    match action {
+      PageEffect::Edit(edit) => self.edit(edit),
+      PageEffect::Restart(load) => self
+        .restart_session(load, processor)
         .map(|()| Performed::Completed(Completion::Restarted)),
-      machine::Effect::Render(row) => self.render_session(processor, row).map(|session| {
+      PageEffect::Render(row) => self.render_session(processor, row).map(|session| {
         Performed::Completed(Completion::Rendered {
           last_row: session.last_row,
         })
       }),
-      machine::Effect::Present(first) => self.present(first),
+      PageEffect::Present(first) => self.present(first),
     }
   }
 
@@ -222,8 +313,18 @@ impl Runtime<'_> {
     Ok(session)
   }
 
-  fn restart_session(&mut self, processor: &mut impl UserExecution) -> Result<(), Error> {
+  fn restart_session(
+    &mut self,
+    load: machine::Load,
+    processor: &mut impl UserExecution,
+  ) -> Result<(), Error> {
     let session = self.session.as_mut().ok_or(HandleError::BadState)?;
+
+    match load {
+      machine::Load::AtQuota => session.pressure()?,
+      machine::Load::Ordinary => {}
+    }
+
     session.restart_after_fault(self.memory, self.stack, processor)?;
     Ok(())
   }
@@ -232,6 +333,7 @@ impl Runtime<'_> {
     self.session = None;
     let mut document = wire::Document {
       font: BASIC_LEGACY,
+      field: [0; 16],
       html: [0; core::mem::size_of::<wire::Html>()],
     };
 
@@ -253,18 +355,22 @@ impl Session {
     let Boot {
       mut kernel,
       root,
-      root_job: job,
+      root_job,
       executable_resource: _,
-    } = Kernel::boot_with_memory_backing(ByteCount(262_144), ByteCount(0), 0)?;
+    } = Kernel::boot_with_memory_backing(ByteCount(262_144), ByteCount(8192), 1)?;
+    let baseline = Self::usage(&mut kernel, root, root_job)?;
+    let job = kernel.create_job(root, root_job, ByteCount(16_384))?;
     let Ok(()) = frame.scrub();
-    let frame_2 = frame.register(&mut kernel, root)?;
-    let renderer = Renderer::create(&mut kernel, root, job, frame_2)?;
+    let registered_frame = frame.register(&mut kernel, root)?;
+    let renderer = Renderer::create(&mut kernel, root, job, registered_frame)?;
 
     Ok(Self {
       kernel,
       root,
       job,
-      frame: frame_2,
+      root_job,
+      baseline,
+      frame: registered_frame,
       renderer,
       rendered: None,
       last_row: u64::from(wire::HTML_BYTES),
@@ -346,11 +452,7 @@ impl Session {
       core::cmp::Ordering::Less => self.next_scanline = Some(end),
       core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
         self.next_scanline = None;
-        let line = match self.notice {
-          Notice::Opened => "console-kernel: Native browser opened the local HTML page",
-          Notice::Scrolled => "console-kernel: Native browser scrolled",
-          Notice::Restarted => "console-kernel: Native browser replaced the faulted renderer",
-        };
+        let Ok(line) = self.notice.message();
         let Ok(()) = PrimarySerialPort::run(serial::print(line));
         self.notice = Notice::Scrolled;
       }
@@ -365,9 +467,9 @@ impl Session {
     stack: Address,
     processor: &mut impl UserExecution,
   ) -> Result<(), Error> {
-    let checked_value = self.invoke(memory, stack, wire::FAULT_REQUEST, processor)?;
+    let response = self.invoke(memory, stack, wire::FAULT_REQUEST, processor)?;
 
-    match checked_value {
+    match response {
       Trap {
         reason: USER_WRITE_PROTECTION,
         value: wire::DOCUMENT_ADDRESS,
@@ -381,6 +483,45 @@ impl Session {
     self.notice = Notice::Restarted;
 
     Ok(())
+  }
+
+  fn pressure(&mut self) -> Result<(), Error> {
+    let owner = self.renderer.process.id;
+    let _retained_until_fault = self.kernel.create_memory(owner, ByteCount(8192))?;
+
+    match self.kernel.create_memory(owner, ByteCount(16_384)) {
+      Err(HandleError::OverBudget) => {
+        let Ok(()) = PrimarySerialPort::run(serial::print(
+          "console-kernel: Browser renderer allocation limited",
+        ));
+        Ok(())
+      }
+      Ok(_) | Err(_) => Err(Error::Handle(HandleError::BadState)),
+    }
+  }
+
+  fn usage(
+    kernel: &mut Kernel,
+    root: ProcessId,
+    job: HandleValue,
+  ) -> Result<(Budget, u64), HandleError> {
+    let budget = kernel.budget(root, job)?;
+    let objects = kernel.object_count()?;
+    Ok((budget, objects))
+  }
+
+  fn close(mut self) -> Result<(), Error> {
+    self.kernel.kill(self.root, self.job)?;
+    self
+      .kernel
+      .close(self.root, self.renderer.process.process)?;
+    self.kernel.close(self.root, self.job)?;
+    self.kernel.close(self.root, self.frame)?;
+    let after = Self::usage(&mut self.kernel, self.root, self.root_job)?;
+
+    (self.baseline == after)
+      .then_some(())
+      .ok_or(Error::Handle(HandleError::BadState))
   }
 
   fn replace_renderer(&mut self) -> Result<(), Error> {
@@ -419,5 +560,16 @@ impl Renderer {
     kernel.close(root, process.channel)?;
 
     Ok(Self { process, pixels })
+  }
+}
+
+impl Notice {
+  fn message(&self) -> Result<&'static str, Never> {
+    Ok(match self {
+      Notice::Opened => "console-kernel: Native browser opened the local HTML page",
+      Notice::Edited => "console-kernel: Browser field repainted",
+      Notice::Scrolled => "console-kernel: Native browser scrolled",
+      Notice::Restarted => "console-kernel: Native browser replaced the faulted renderer",
+    })
   }
 }

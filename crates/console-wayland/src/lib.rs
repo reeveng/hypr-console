@@ -75,6 +75,6 @@ pub mod color_transform;
 pub mod lock_notify;
 
 #[cfg(feature = "thumbnails")]
-mod toplevel_mapping;
-#[cfg(feature = "thumbnails")]
 pub mod thumbnails;
+#[cfg(feature = "thumbnails")]
+mod toplevel_mapping;

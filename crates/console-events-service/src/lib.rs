@@ -59,39 +59,21 @@ use console_core_effect::{Audience, Cause, Classification, Classified, Recovery}
 use console_core_never::Never;
 use console_events_client::{again, ipc};
 
-#[derive(Debug)]
-pub enum Unserved {
-  Sessionless,
-  Rootless,
-  Holding(std::path::PathBuf, std::io::Error),
-  Unbound(std::path::PathBuf, std::io::Error),
-  Cleanup(std::path::PathBuf, std::io::Error),
-  Control(std::io::Error),
-  Scope(Box<Cause<Unserved>>),
-  Source(sources::Origin, Box<Cause<std::io::Error>>),
-  Waking(std::io::Error),
-  Waiting(std::io::Error),
-}
-
-impl std::fmt::Display for Unserved {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unserved::Sessionless => write!(
-        to,
-        "XDG_RUNTIME_DIR: nothing says where this session keeps its sockets"
-      ),
-      Unserved::Rootless => write!(to, "the socket has no directory"),
-      Unserved::Holding(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unserved::Unbound(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unserved::Cleanup(at, fault) => write!(to, "removing {}: {fault}", at.display()),
-      Unserved::Control(fault) => write!(to, "stop socket: {fault}"),
-      Unserved::Scope(cause) => write!(to, "{cause}"),
-      Unserved::Source(source, cause) => write!(to, "{source} source: {cause}"),
-      Unserved::Waking(reason) => {
-        write!(to, "the pipe a source wakes the pool through: {reason}")
-      }
-      Unserved::Waiting(reason) => write!(to, "waiting for anything to happen: {reason}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unserved {
+    Sessionless => "XDG_RUNTIME_DIR: nothing says where this session keeps its sockets",
+    Rootless => "the socket has no directory",
+    Holding(at: std::path::PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    Unbound(at: std::path::PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    Cleanup(at: std::path::PathBuf, fault: std::io::Error) =>
+      ("removing {}: {fault}", at.display()),
+    Control(fault: std::io::Error) => "stop socket: {fault}",
+    Scope(cause: Box<Cause<Unserved>>) => "{cause}",
+    Source(source: sources::Origin, cause: Box<Cause<std::io::Error>>) =>
+      "{source} source: {cause}",
+    Waking(reason: std::io::Error) => "the pipe a source wakes the pool through: {reason}",
+    Waiting(reason: std::io::Error) => "waiting for anything to happen: {reason}",
   }
 }
 

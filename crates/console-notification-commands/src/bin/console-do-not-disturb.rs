@@ -13,9 +13,9 @@ use console_core_arguments::{Operands, Subcommand, ValidationError, read_with};
 use console_core_external_programs::LocalPrograms;
 use console_core_never::Never;
 use console_core_words::Words;
+use console_notifications_client::LocalNotifications;
 use console_notifications_client::reading::DoNotDisturb;
 use console_notifications_client::requests::{self, APPLICATION, AT, NOTIFICATIONS};
-use console_notifications_client::LocalNotifications;
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-do-not-disturb",

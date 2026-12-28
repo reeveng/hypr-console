@@ -160,18 +160,7 @@ fn a_code_longer_than_a_number_is_said_rather_than_read() -> Result<(), Failure>
 
 #[test]
 fn fields_of_every_width_come_back_as_they_went_in() -> Result<(), Failure> {
-  let mut fields = Vec::new();
-  let mut seed = 7u32;
-
-  for _round in 0..12 {
-    for width in 1..=32 {
-      let Ok(next) = stirred(seed);
-
-      seed = next;
-
-      fields.push(Field { value: seed, width });
-    }
-  }
+  let Ok(fields) = prepare_fields();
 
   let Ok(bytes) = written(&fields);
   let Ok(mut reader) = BitReader::new(&bytes);
@@ -188,6 +177,24 @@ fn fields_of_every_width_come_back_as_they_went_in() -> Result<(), Failure> {
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_fields() -> Result<Vec<Field>, Never> {
+  let mut fields = Vec::new();
+  let mut seed = 7u32;
+
+  for _round in 0..12 {
+    for width in 1..=32 {
+      let Ok(next) = stirred(seed);
+
+      seed = next;
+
+      fields.push(Field { value: seed, width });
+    }
+  }
+
+  Ok(fields)
 }
 
 #[test]

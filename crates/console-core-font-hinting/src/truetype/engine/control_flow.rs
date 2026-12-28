@@ -332,6 +332,10 @@ impl Engine<'_> {
       Jump::Branch => {}
     }
 
+    self.do_jump_with_jump_offset(jump_offset)
+  }
+
+  fn do_jump_with_jump_offset(&mut self, jump_offset: i32) -> OpResult {
     match jump_offset {
       -1 => return Err(HintErrorKind::InvalidJump),
       ..=-2 => self.loop_budget.doing_backward_jump()?,
@@ -410,15 +414,34 @@ mod tests {
 
     {
       engine.program.decoder.pc = 4;
-      engine.value_stack.push(1).required()?;
-      engine.op_if().required()?;
-      assert_eq!(engine.program.decoder.pc, 4);
-
-      engine.program.decoder.pc = 4;
-      engine.value_stack.push(0).required()?;
-      engine.op_if().required()?;
+      if_else_value_stack(&mut engine)?;
       assert_eq!(engine.program.decoder.pc, 7);
     }
+
+    if_else_with_engine(&mut engine)
+  }
+
+  #[cfg(test)]
+  fn if_else_value_stack(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
+    engine.value_stack.push(1).required()?;
+    engine.op_if().required()?;
+    assert_eq!(engine.program.decoder.pc, 4);
+
+    engine.program.decoder.pc = 4;
+    engine.value_stack.push(0).required()?;
+    engine.op_if().required()?;
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn if_else_with_engine(
+    engine: &mut crate::truetype::engine::Engine<'_>,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
 
     {
       engine.program.decoder.pc = 10;

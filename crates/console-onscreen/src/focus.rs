@@ -66,7 +66,10 @@ impl SocketName {
       Layer::ScreenSelection => "s",
     };
 
-    (!instance.is_empty() && !instance.contains(['/', '\0']))
+    instance
+      .as_bytes()
+      .first()
+      .is_some_and(|_| !instance.contains(['/', '\0']))
       .then(|| Self(format!("{prefix}-{instance}.sock")))
       .ok_or_else(|| io::Error::other("layer focus requires a compositor session"))
   }
@@ -305,9 +308,7 @@ fn read_requests(socket: &UnixDatagram) -> io::Result<Option<Request>> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_operating_system::unix_datagram::{
-    DatagramPair, LocalDatagrams, PairMode, pair,
-  };
+  use console_operating_system::unix_datagram::{DatagramPair, LocalDatagrams, PairMode, pair};
   use std::os::unix::net::UnixDatagram;
 
   fn opened() -> io::Result<DatagramPair> {

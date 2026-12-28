@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{Span, visible_spans_bounded};
+use console_core_arithmetic::WithinLimitsAdd;
 
 #[kani::proof]
 #[kani::unwind(6)]
@@ -36,12 +36,12 @@ fn visible_spans_partition_exact_complement_without_overflow() {
   }
 
   let probe: u32 = kani::any();
-  kani::assume(probe >= range.start && probe < range.end);
+  kani::assume((range.start..range.end).contains(&probe));
   let in_covered = covered
     .iter()
     .any(|span| span.start < span.end && probe >= span.start && probe < span.end);
   let in_visible = spans
     .iter()
-    .any(|span| probe >= span.start && probe < span.end);
+    .any(|span| (span.start..span.end).contains(&probe));
   assert_eq!(in_visible, !in_covered);
 }

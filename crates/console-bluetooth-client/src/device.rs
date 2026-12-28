@@ -102,7 +102,9 @@ pub struct Device {
 pub fn category(icon: Option<&str>) -> Result<Category, Never> {
   Ok(match icon {
     Some(KEYBOARD) => Category::Keyboard,
-    Some(named) => named.strip_prefix(AUDIO).map_or(Category::Other, |_| Category::Audio),
+    Some(named) => named
+      .strip_prefix(AUDIO)
+      .map_or(Category::Other, |_| Category::Audio),
     None => Category::Other,
   })
 }
@@ -140,29 +142,57 @@ pub fn of(object: &Value) -> Result<Option<Device>, Never> {
     path: path.to_string(),
     adapter: adapter.to_string(),
     address,
-    alias: match called {
-      Some(alias) => alias.to_string(),
-      None => address.to_string(),
+    alias: {
+      let Ok(string) = of_called(address, called);
+      string
     },
-    pairing: match paired {
-      Some(Truth::Yes) => Pairing::Paired,
-      Some(Truth::No) | None => Pairing::NotPaired,
+    pairing: {
+      let Ok(selected_paired) = of_paired(paired);
+      selected_paired
     },
     connection: match connected {
       Some(Truth::Yes) => Connection::Connected,
       Some(Truth::No) | None => Connection::NotConnected,
     },
-    signal: match heard.map(i16::try_from) {
-      Some(Ok(strength)) => Some(strength),
-      Some(Err(_not_a_strength)) => None,
-      None => None,
+    signal: {
+      let Ok(selected_heard) = of_heard(heard);
+      selected_heard
     },
-    pairs_with: match legacy {
-      Some(Truth::Yes) => PairingMethod::Pin,
-      Some(Truth::No) | None => PairingMethod::Simple,
+    pairs_with: {
+      let Ok(pairing_method) = of_legacy(legacy);
+      pairing_method
     },
     category: sort,
   }))
+}
+
+fn of_called(address: Address, called: Option<&str>) -> Result<String, Never> {
+  Ok(match called {
+    Some(alias) => alias.to_string(),
+    None => address.to_string(),
+  })
+}
+
+fn of_paired(paired: Option<Truth>) -> Result<Pairing, Never> {
+  Ok(match paired {
+    Some(Truth::Yes) => Pairing::Paired,
+    Some(Truth::No) | None => Pairing::NotPaired,
+  })
+}
+
+fn of_heard(heard: Option<i64>) -> Result<Option<i16>, Never> {
+  Ok(match heard.map(i16::try_from) {
+    Some(Ok(strength)) => Some(strength),
+    Some(Err(_not_a_strength)) => None,
+    None => None,
+  })
+}
+
+fn of_legacy(legacy: Option<Truth>) -> Result<PairingMethod, Never> {
+  Ok(match legacy {
+    Some(Truth::Yes) => PairingMethod::Pin,
+    Some(Truth::No) | None => PairingMethod::Simple,
+  })
 }
 
 pub fn find(reply: &Message, address: Address) -> Result<Option<Device>, Never> {

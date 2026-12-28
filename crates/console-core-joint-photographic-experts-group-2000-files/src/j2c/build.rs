@@ -11,6 +11,22 @@ use core::iter;
 use core::ops::Range;
 
 pub(crate) fn build(tile: &Tile<'_>, storage: &mut DecompositionStorage<'_>) -> Result<()> {
+  let coefficient_count = build_coefficient_count(tile, storage)?;
+
+  crate::resize_decoder_buffer(
+    &mut storage.coefficients,
+    coefficient_count,
+    crate::DecoderBuffer::Tile,
+    0.0,
+  )?;
+
+  Ok(())
+}
+
+fn build_coefficient_count(
+  tile: &Tile<'_>,
+  storage: &mut DecompositionStorage<'_>,
+) -> Result<u64> {
   let mut coefficient_count = 0u64;
   let Ok(component_tiles) = tile.component_tiles();
 
@@ -29,32 +45,7 @@ pub(crate) fn build(tile: &Tile<'_>, storage: &mut DecompositionStorage<'_>) -> 
     )?;
 
     for resolution in resolution_tiles {
-      let hl = build_sub_band(
-        SubBandType::HighLow,
-        &resolution,
-        tile,
-        storage,
-        &mut coefficient_count,
-      )?;
-      let lh = build_sub_band(
-        SubBandType::LowHigh,
-        &resolution,
-        tile,
-        storage,
-        &mut coefficient_count,
-      )?;
-      let hh = build_sub_band(
-        SubBandType::HighHigh,
-        &resolution,
-        tile,
-        storage,
-        &mut coefficient_count,
-      )?;
-
-      storage.decompositions.push(Decomposition {
-        sub_bands: [hl, lh, hh],
-        rect: resolution.rect,
-      });
+      build_resolution(tile, storage, &mut coefficient_count, &resolution)?;
     }
 
     let Ok(d_end) = fixed_index(storage.decompositions.len());
@@ -64,13 +55,41 @@ pub(crate) fn build(tile: &Tile<'_>, storage: &mut DecompositionStorage<'_>) -> 
     });
   }
 
-  crate::resize_decoder_buffer(
-    &mut storage.coefficients,
+  Ok(coefficient_count)
+}
+
+fn build_resolution(
+  tile: &Tile<'_>,
+  storage: &mut DecompositionStorage<'_>,
+  coefficient_count: &mut u64,
+  resolution: &ResolutionTile<'_>,
+) -> Result<()> {
+  let hl = build_sub_band(
+    SubBandType::HighLow,
+    resolution,
+    tile,
+    storage,
     coefficient_count,
-    crate::DecoderBuffer::Tile,
-    0.0,
+  )?;
+  let lh = build_sub_band(
+    SubBandType::LowHigh,
+    resolution,
+    tile,
+    storage,
+    coefficient_count,
+  )?;
+  let hh = build_sub_band(
+    SubBandType::HighHigh,
+    resolution,
+    tile,
+    storage,
+    coefficient_count,
   )?;
 
+  storage.decompositions.push(Decomposition {
+    sub_bands: [hl, lh, hh],
+    rect: resolution.rect,
+  });
   Ok(())
 }
 

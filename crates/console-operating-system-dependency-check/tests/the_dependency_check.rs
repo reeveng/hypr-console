@@ -54,10 +54,17 @@ fn the_check_reports_all_results_without_starting_the_executables() -> Result<()
   let _configured_report = report_only
     .args(["--report-only", "executable", "absent-tool", "present-tool"])
     .env("PATH", &directory);
-  let reported = console_core_processes::Effect::run(
-    console_core_processes::capture_output(),
-    &mut report_only,
-  )?;
+  check_report_only(root, report, &mut report_only)
+}
+
+#[cfg(test)]
+fn check_report_only(
+  root: std::path::PathBuf,
+  report: String,
+  report_only: &mut std::process::Command,
+) -> Result<(), Failure> {
+  let reported =
+    console_core_processes::Effect::run(console_core_processes::capture_output(), report_only)?;
   let reported_text = String::from_utf8(reported.stdout)?;
 
   assert!(reported.status.success());

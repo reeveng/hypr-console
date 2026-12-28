@@ -29,8 +29,8 @@ assert!(matches!(iter.next(), Ok(Some(TypedInstruction::ClosePath(_)))));
 assert!(matches!(iter.next(), Ok(Some(TypedInstruction::FillPathNonZero(_)))));
 ```
 */
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 #[expect(
   missing_docs,
@@ -263,10 +263,7 @@ impl<'a> UntypedIter<'a> {
       Some(operand) => {
         let Ok(pushed) = self.stack.push(operand);
 
-        Ok(match pushed {
-          StackPush::Pushed => OperandRead::Consumed,
-          StackPush::Full => OperandRead::Invalid,
-        })
+        Self::read_pushed(pushed)
       }
       None => match self.reader.read_without_context::<Operator<'_>>() {
         Some(_discarded) => {
@@ -276,6 +273,13 @@ impl<'a> UntypedIter<'a> {
         None => Ok(OperandRead::Invalid),
       },
     }
+  }
+
+  fn read_pushed(pushed: StackPush) -> Result<OperandRead, Never> {
+    Ok(match pushed {
+      StackPush::Pushed => OperandRead::Consumed,
+      StackPush::Full => OperandRead::Invalid,
+    })
   }
 
   #[cfg_attr(
@@ -324,13 +328,7 @@ impl<'a> UntypedIter<'a> {
       }
 
       let Ok(next_three) = self.reader.peek_bytes(3);
-      let delimiter = match next_three {
-        Some([_, _, third]) => {
-          let Ok(whitespace) = is_white_space_character(*third);
-          whitespace
-        }
-        Some(_) | None => crate::IsWhiteSpaceCharacterAnswer::Yes,
-      };
+      let Ok(delimiter) = Self::read_image_byte(next_three);
 
       match delimiter {
         crate::IsWhiteSpaceCharacterAnswer::No => {
@@ -391,6 +389,18 @@ impl<'a> UntypedIter<'a> {
     }
 
     Ok(InlineImageRead::MissingBoundary)
+  }
+
+  fn read_image_byte(
+    next_three: Option<&[u8]>,
+  ) -> Result<crate::answers::IsWhiteSpaceCharacterAnswer, Never> {
+    Ok(match next_three {
+      Some([_, _, third]) => {
+        let Ok(whitespace) = is_white_space_character(*third);
+        whitespace
+      }
+      Some(_) | None => crate::IsWhiteSpaceCharacterAnswer::Yes,
+    })
   }
 
   #[cfg_attr(
@@ -575,21 +585,18 @@ impl<'a> TypedIter<'a> {
     &mut self,
   ) -> core::result::Result<Option<TypedInstruction<'_, 'a>>, console_core_never::Never> {
     let Ok(explicit_value) = self.untyped.next();
-    let op = match explicit_value {
-      Some(value) => value,
-      None => return Ok(None),
-    };
+    Ok(explicit_value.and_then(|op| {
+      let Ok(explicit_value_2) = TypedInstruction::dispatch(&op);
 
-    let Ok(explicit_value_2) = TypedInstruction::dispatch(&op);
+      match explicit_value_2 {
+        Some(op_2) => Some(op_2),
 
-    Ok(match explicit_value_2 {
-      Some(op_2) => Some(op_2),
-
-      None => match op.operator.0.deref() {
-        b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => None,
-        _ => Some(TypedInstruction::Fallback(op.operator)),
-      },
-    })
+        None => match op.operator.0.deref() {
+          b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" => None,
+          _ => Some(TypedInstruction::Fallback(op.operator)),
+        },
+      }
+    }))
   }
 }
 

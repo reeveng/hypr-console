@@ -1,5 +1,6 @@
 //! Unix datagram endpoints and pairs used by local services.
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use std::io;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
@@ -135,30 +136,16 @@ pub fn send<'socket>(message: &[u8]) -> impl Effect<(), io::Error, &'socket Unix
 }
 
 #[must_use = "this effect does nothing until it is run"]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the returned position ends a borrowed buffer slice and has native index width"
-  )
-)]
 pub fn receive<'socket>(
   buffer: &mut [u8],
-) -> impl Effect<usize, io::Error, &'socket UnixDatagram> {
+) -> impl Effect<NativeSize, io::Error, &'socket UnixDatagram> {
   move |socket: &mut &'socket UnixDatagram| socket.recv(buffer)
 }
 
 #[must_use = "this effect does nothing until it is run"]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the returned position ends a borrowed buffer slice and has native index width"
-  )
-)]
 pub fn receive_from<'socket>(
   buffer: &mut [u8],
-) -> impl Effect<(usize, SocketAddr), io::Error, &'socket UnixDatagram> {
+) -> impl Effect<(NativeSize, SocketAddr), io::Error, &'socket UnixDatagram> {
   move |socket: &mut &'socket UnixDatagram| socket.recv_from(buffer)
 }
 

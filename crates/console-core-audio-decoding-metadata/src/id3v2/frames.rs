@@ -16,7 +16,6 @@
 //! count as one per tag where the standard says so, without their contents
 //! being taken apart.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::id3v2_fields::frame_flags::{
   COMPRESSED, DATA_LENGTH_INDICATOR, ENCRYPTED, GROUPED, UNSYNCHRONISED, normalised,
 };
@@ -25,6 +24,7 @@ use crate::id3v2_fields::{
   read_frame_identifier, synchsafe_word, undo_unsynchronisation,
 };
 use console_content_types::MimeType;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_audio_decoding_interfaces::io::BufReader;
 use console_core_never::Never;
 
@@ -281,34 +281,22 @@ fn opened(reader: &mut Cursor<'_>, version: Version) -> Result<Option<Opened>, N
     Ok(identifier) => identifier,
     Err(_invalid_identifier) => return Ok(None),
   };
-  let FrameFields { size, flags } = match read_frame_fields(&mut reader_2, version) {
+  opened_with_identifier(version, &mut reader_2, &identifier)
+}
+
+fn opened_with_identifier(
+  version: Version,
+  reader_2: &mut BufReader<'_>,
+  identifier: &FrameIdentifier,
+) -> Result<Option<Opened>, Never> {
+  let FrameFields { size, flags } = match read_frame_fields(reader_2, version) {
     Ok(fields) => fields,
     Err(_invalid_fields) => return Ok(None),
   };
-  let (bytes, name_version) = match (&identifier, version) {
-    (FrameIdentifier::Legacy(bytes), _)
-    | (FrameIdentifier::Modern([bytes @ .., 0]), Version::Three) => {
-      (bytes.as_slice(), Version::Two)
-    }
-    (FrameIdentifier::Modern(bytes), _) => (bytes.as_slice(), version),
-  };
+  let Ok((bytes, name_version)) = opened_name_version(version, identifier);
   let id = match std::str::from_utf8(bytes) {
     Ok(name) => {
-      let (name_3, upgrade) = match name_version {
-        Version::Two => (name, upgraded_v2(name)),
-        Version::Three => {
-          let name_2 = name.trim_end_matches('\0');
-
-          (name_2, upgraded_v3(name_2))
-        }
-        Version::Four => (name.trim_end_matches('\0'), Ok(None)),
-      };
-      let Ok(upgrade_2) = upgrade;
-
-      let spelling = match upgrade_2 {
-        Some(standard) => standard,
-        None => name_3,
-      };
+      let Ok(spelling) = opened_spelling(name_version, name);
 
       Some(spelling.to_string())
     }
@@ -321,6 +309,37 @@ fn opened(reader: &mut Cursor<'_>, version: Version) -> Result<Option<Opened>, N
     size,
     flags: flags_2,
   }))
+}
+
+fn opened_name_version(
+  version: Version,
+  identifier: &FrameIdentifier,
+) -> Result<(&[u8], Version), Never> {
+  Ok(match (identifier, version) {
+    (FrameIdentifier::Legacy(bytes), _)
+    | (FrameIdentifier::Modern([bytes @ .., 0]), Version::Three) => {
+      (bytes.as_slice(), Version::Two)
+    }
+    (FrameIdentifier::Modern(bytes), _) => (bytes.as_slice(), version),
+  })
+}
+
+fn opened_spelling(name_version: Version, name: &str) -> Result<&str, Never> {
+  let (name_3, upgrade) = match name_version {
+    Version::Two => (name, upgraded_v2(name)),
+    Version::Three => {
+      let name_2 = name.trim_end_matches('\0');
+
+      (name_2, upgraded_v3(name_2))
+    }
+    Version::Four => (name.trim_end_matches('\0'), Ok(None)),
+  };
+  let Ok(upgrade_2) = upgrade;
+
+  Ok(match upgrade_2 {
+    Some(standard) => standard,
+    None => name_3,
+  })
 }
 
 fn flags_of(raw: u16, version: Version) -> Result<Flags, Never> {
@@ -375,13 +394,7 @@ pub(crate) fn next(
     (FrameNameValidity::Valid, _) => {}
   }
 
-  match (unsynchronised, version) {
-    (Unsynchronisation::Applied, Version::Four) => flags.bits |= UNSYNCHRONISED,
-    (Unsynchronisation::Applied, Version::Two | Version::Three)
-    | (Unsynchronisation::Absent, _) => {}
-  }
-
-  let size_2 = announced(reader, &mut flags, size)?;
+  let size_2 = next_size(reader, version, unsynchronised, size, &mut flags)?;
 
   body(
     reader,
@@ -394,6 +407,22 @@ pub(crate) fn next(
   )
 }
 
+fn next_size(
+  reader: &mut Cursor<'_>,
+  version: Version,
+  unsynchronised: Unsynchronisation,
+  size: u32,
+  flags: &mut Flags,
+) -> Result<u32, ParseError> {
+  match (unsynchronised, version) {
+    (Unsynchronisation::Applied, Version::Four) => flags.bits |= UNSYNCHRONISED,
+    (Unsynchronisation::Applied, Version::Two | Version::Three)
+    | (Unsynchronisation::Absent, _) => {}
+  }
+
+  announced(reader, flags, size)
+}
+
 struct Announced {
   id: String,
   size: u32,
@@ -401,7 +430,24 @@ struct Announced {
 }
 
 fn announced(reader: &mut Cursor<'_>, flags: &mut Flags, size: u32) -> Result<u32, ParseError> {
-  let after_method = match flags.method {
+  let after_method = announced_after_method(reader, flags, size)?;
+
+  let after_group = announced_after_group(reader, flags, after_method)?;
+
+  let after_length = announced_after_length(reader, flags, after_group)?;
+
+  match after_length {
+    0 => Err(ParseError::Parse(Malformed::Frame)),
+    _ => Ok(after_length),
+  }
+}
+
+fn announced_after_method(
+  reader: &mut Cursor<'_>,
+  flags: &mut Flags,
+  size: u32,
+) -> Result<u32, ParseError> {
+  Ok(match flags.method {
     Some(_method) => {
       let left = size.checked_sub(1).ok_or(Malformed::Frame)?;
       let method = reader.byte()?;
@@ -411,9 +457,15 @@ fn announced(reader: &mut Cursor<'_>, flags: &mut Flags, size: u32) -> Result<u3
       left
     }
     None => size,
-  };
+  })
+}
 
-  let after_group = match flags.group {
+fn announced_after_group(
+  reader: &mut Cursor<'_>,
+  flags: &mut Flags,
+  after_method: u32,
+) -> Result<u32, ParseError> {
+  Ok(match flags.group {
     Some(_group) => {
       let left = after_method.checked_sub(1).ok_or(Malformed::Frame)?;
       let group = reader.byte()?;
@@ -423,9 +475,15 @@ fn announced(reader: &mut Cursor<'_>, flags: &mut Flags, size: u32) -> Result<u3
       left
     }
     None => after_method,
-  };
+  })
+}
 
-  let after_length = match (flags.data_length, flags.bits & COMPRESSED) {
+fn announced_after_length(
+  reader: &mut Cursor<'_>,
+  flags: &mut Flags,
+  after_group: u32,
+) -> Result<u32, ParseError> {
+  Ok(match (flags.data_length, flags.bits & COMPRESSED) {
     (None, 0) => after_group,
     (Some(_), _compressed) | (None, _compressed) => {
       let left = after_group.checked_sub(4).ok_or(Malformed::Frame)?;
@@ -436,12 +494,7 @@ fn announced(reader: &mut Cursor<'_>, flags: &mut Flags, size: u32) -> Result<u3
 
       left
     }
-  };
-
-  match after_length {
-    0 => Err(ParseError::Parse(Malformed::Frame)),
-    _ => Ok(after_length),
-  }
+  })
 }
 
 fn body(
@@ -561,11 +614,7 @@ fn parsed(
     }
     "TDEN" | "TDOR" | "TDRC" | "TDRL" | "TDTG" => timestamp(reader),
     "GRP1" | "MVNM" | "MVIN" => text(reader, version),
-    other => match other.as_bytes() {
-      [b'T', ..] => text(reader, version),
-      [b'W', ..] => url(reader).map(Some),
-      _binary => rest(reader, Retained::Binary).map(Some),
-    },
+    other => parsed_text(reader, version, other),
   };
 
   let body_2 = body?;
@@ -575,6 +624,18 @@ fn parsed(
     flags,
     body: body_3,
   }))
+}
+
+fn parsed_text(
+  reader: &mut Cursor<'_>,
+  version: Version,
+  other: &str,
+) -> Result<Option<Body>, Malformed> {
+  match other.as_bytes() {
+    [b'T', ..] => text(reader, version),
+    [b'W', ..] => url(reader).map(Some),
+    _binary => rest(reader, Retained::Binary).map(Some),
+  }
 }
 
 enum Retained {
@@ -622,7 +683,21 @@ fn user_text(reader: &mut Cursor<'_>, version: Version) -> Result<Option<Body>, 
   let encoding = verified(byte, version)?;
   let described = decoded(reader, encoding, Ending::Terminated)?;
 
-  let content = match encoding {
+  let content = user_text_content(reader, encoding, &described)?;
+
+  Ok(Some(Body::UserText {
+    encoding,
+    description: described.text,
+    content,
+  }))
+}
+
+fn user_text_content(
+  reader: &mut Cursor<'_>,
+  encoding: Encoding,
+  described: &Decoded,
+) -> Result<String, Malformed> {
+  Ok(match encoding {
     Encoding::Latin1 | Encoding::Utf16BigEndian | Encoding::Utf8 => {
       let content = decoded(reader, encoding, Ending::Rest)?;
 
@@ -634,13 +709,7 @@ fn user_text(reader: &mut Cursor<'_>, version: Version) -> Result<Option<Body>, 
 
       user_text_utf16(raw, described.mark)?
     }
-  };
-
-  Ok(Some(Body::UserText {
-    encoding,
-    description: described.text,
-    content,
-  }))
+  })
 }
 
 fn user_text_utf16(raw: &[u8], described: [u8; 2]) -> Result<String, Malformed> {
@@ -653,6 +722,13 @@ fn user_text_utf16(raw: &[u8], described: [u8; 2]) -> Result<String, Malformed> 
 
   let Ok(order) = order_of(mark);
 
+  user_text_utf16_with_order(raw, order)
+}
+
+fn user_text_utf16_with_order(
+  raw: &[u8],
+  order: Option<console_core_computer_concepts::ByteOrder>,
+) -> Result<String, Malformed> {
   match order {
     Some(order_2) => crate::text::utf16(raw, order_2),
     None => Err(Malformed::Text),
@@ -688,10 +764,7 @@ fn language(
   let language = reader.array::<3>()?;
   let described = decoded(reader, encoding, Ending::Terminated)?;
 
-  let Ok(order) = match encoding {
-    Encoding::Utf16 => order_of(described.mark),
-    Encoding::Latin1 | Encoding::Utf16BigEndian | Encoding::Utf8 => Ok(None),
-  };
+  let Ok(order) = language_order(encoding, &described);
 
   let content = match order {
     Some(order_2) => terminated_maybe_marked(reader, order_2),
@@ -719,6 +792,16 @@ fn language(
       content: content_2,
     },
   }))
+}
+
+fn language_order(
+  encoding: Encoding,
+  described: &Decoded,
+) -> Result<Option<console_core_computer_concepts::ByteOrder>, Never> {
+  match encoding {
+    Encoding::Utf16 => order_of(described.mark),
+    Encoding::Latin1 | Encoding::Utf16BigEndian | Encoding::Utf8 => Ok(None),
+  }
 }
 
 fn involved(reader: &mut Cursor<'_>, version: Version) -> Result<Option<Body>, Malformed> {
@@ -762,6 +845,14 @@ fn picture(reader: &mut Cursor<'_>, version: Version) -> Result<Body, Malformed>
     }
   };
 
+  picture_with_mime_type(reader, encoding, mime_type)
+}
+
+fn picture_with_mime_type(
+  reader: &mut Cursor<'_>,
+  encoding: Encoding,
+  mime_type: Option<PictureMime>,
+) -> Result<Body, Malformed> {
   let number = reader.byte()?;
   let Ok(kind) = PictureType::from_u8(number);
   let Decoded {

@@ -106,10 +106,7 @@ fn pvq_rows(
   v.clear();
   v.resize(cells.min(const { (176 + 1) * (128 + 1) }), 0);
 
-  match v.first_mut() {
-    Some(first) => *first = 1,
-    None => {}
-  }
+  let Ok(()) = pvq_rows_first_mut(v);
 
   for dimension in 1..=size {
     let Ok(split) = index(dimension.wrapping_mul(row));
@@ -122,28 +119,43 @@ fn pvq_rows(
 
     match (previous, current) {
       (Some(previous_2), Some(current_2)) => {
-        let mut left = 1u64;
-
-        match current_2.first_mut() {
-          Some(first) => *first = 1,
-          None => {}
-        }
-
-        for ((slot, up), diagonal) in current_2
-          .iter_mut()
-          .skip(1)
-          .zip(previous_2.iter().skip(1))
-          .zip(previous_2.iter())
-        {
-          *slot = up.within_limits_add(left).within_limits_add(*diagonal);
-          left = *slot;
-        }
+        let Ok(()) = pvq_rows_for_dimension(previous_2, current_2);
       }
       (None, _) | (_, None) => {}
     }
   }
 
   Ok(row)
+}
+
+fn pvq_rows_first_mut(v: &mut Vec<u64>) -> Result<(), Never> {
+  match v.first_mut() {
+    Some(first) => *first = 1,
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn pvq_rows_for_dimension(previous_2: &[u64], current_2: &mut [u64]) -> Result<(), Never> {
+  let mut left = 1u64;
+
+  match current_2.first_mut() {
+    Some(first) => *first = 1,
+    None => {}
+  }
+
+  for ((slot, up), diagonal) in current_2
+    .iter_mut()
+    .skip(1)
+    .zip(previous_2.iter().skip(1))
+    .zip(previous_2.iter())
+  {
+    *slot = up.within_limits_add(left).within_limits_add(*diagonal);
+    left = *slot;
+  }
+
+  Ok(())
 }
 
 fn pvq_at(v: &[u64], row: u32, place: (u32, u32)) -> Result<u64, Never> {
@@ -310,28 +322,7 @@ fn exp_rotation(x: &mut [f32], spreading: Spreading) -> Result<(), Never> {
   let theta = 0.5 * gain * gain;
   let cosine = (0.5 * std::f32::consts::PI * theta).cos();
   let sine = (0.5 * std::f32::consts::PI * (1.0 - theta)).cos();
-  let stride = spreading.blocks;
-  let mut wide = 0u32;
-
-  match length.cmp(&stride.wrapping_mul(8)) {
-    Ordering::Equal | Ordering::Greater => {
-      wide = 1;
-
-      for _step in 0..length {
-        match wide
-          .wrapping_mul(wide)
-          .wrapping_add(wide)
-          .wrapping_mul(stride)
-          .wrapping_add(stride.wrapping_shr(2))
-          .cmp(&length)
-        {
-          Ordering::Less => wide = wide.wrapping_add(1),
-          Ordering::Equal | Ordering::Greater => break,
-        }
-      }
-    }
-    Ordering::Less => {}
-  }
+  let Ok((stride, wide)) = exp_rotation_stride(spreading, length);
 
   let sub = match length.checked_div(stride) {
     Some(sub) => sub,
@@ -367,6 +358,33 @@ fn exp_rotation(x: &mut [f32], spreading: Spreading) -> Result<(), Never> {
   }
 
   Ok(())
+}
+
+fn exp_rotation_stride(spreading: Spreading, length: u32) -> Result<(u32, u32), Never> {
+  let stride = spreading.blocks;
+  let mut wide = 0u32;
+
+  match length.cmp(&stride.wrapping_mul(8)) {
+    Ordering::Equal | Ordering::Greater => {
+      wide = 1;
+
+      for _step in 0..length {
+        match wide
+          .wrapping_mul(wide)
+          .wrapping_add(wide)
+          .wrapping_mul(stride)
+          .wrapping_add(stride.wrapping_shr(2))
+          .cmp(&length)
+        {
+          Ordering::Less => wide = wide.wrapping_add(1),
+          Ordering::Equal | Ordering::Greater => break,
+        }
+      }
+    }
+    Ordering::Less => {}
+  }
+
+  Ok((stride, wide))
 }
 
 fn extract_collapse_mask(iy: &[i32], blocks: u32) -> Result<u32, Never> {
@@ -475,27 +493,39 @@ fn reorder_hadamard(
   tmp.resize(length.min(x.len()), 0.0);
 
   for block in 0..shape.stride {
-    let Ok(row) = row_of(shape, block);
-
-    for step in 0..shape.size {
-      let spread = block.wrapping_add(step.wrapping_mul(shape.stride));
-      let packed = row.wrapping_mul(shape.size).wrapping_add(step);
-      let (written, read) = match direction {
-        Direction::Deinterleave => (packed, spread),
-        Direction::Interleave => (spread, packed),
-      };
-      let Ok(to) = index(written);
-      let Ok(from) = index(read);
-
-      match (tmp.get_mut(to), x.get(from)) {
-        (Some(slot), Some(value)) => *slot = *value,
-        (Some(_) | None, _) => {}
-      }
-    }
+    let Ok(()) = reorder_hadamard_for_block(x, shape, tmp, direction, block);
   }
 
   for (slot, value) in x.iter_mut().zip(tmp.iter()) {
     *slot = *value;
+  }
+
+  Ok(())
+}
+
+fn reorder_hadamard_for_block(
+  x: &mut [f32],
+  shape: Interleaving,
+  tmp: &mut Vec<f32>,
+  direction: Direction,
+  block: u32,
+) -> Result<(), Never> {
+  let Ok(row) = row_of(shape, block);
+
+  for step in 0..shape.size {
+    let spread = block.wrapping_add(step.wrapping_mul(shape.stride));
+    let packed = row.wrapping_mul(shape.size).wrapping_add(step);
+    let (written, read) = match direction {
+      Direction::Deinterleave => (packed, spread),
+      Direction::Interleave => (spread, packed),
+    };
+    let Ok(to) = index(written);
+    let Ok(from) = index(read);
+
+    match (tmp.get_mut(to), x.get(from)) {
+      (Some(slot), Some(value)) => *slot = *value,
+      (Some(_) | None, _) => {}
+    }
   }
 
   Ok(())
@@ -573,18 +603,7 @@ struct Quantizer {
 }
 
 fn compute_qn(asked: Quantizer) -> Result<i32, Never> {
-  let degrees = match (asked.coupling, asked.size) {
-    (Coupling::Stereo, 2) => asked.size.wrapping_mul(2).wrapping_sub(2),
-    (Coupling::Stereo | Coupling::Mono, _) => asked.size.wrapping_mul(2).wrapping_sub(1),
-  };
-  let share = match asked
-    .bits
-    .wrapping_add(degrees.wrapping_mul(asked.offset))
-    .checked_div(degrees)
-  {
-    Some(share) => share,
-    None => 0,
-  };
+  let Ok(share) = compute_qn_share(asked);
   let share_2 = share
     .min(
       asked
@@ -611,6 +630,23 @@ fn compute_qn(asked: Quantizer) -> Result<i32, Never> {
       Ok(levels.wrapping_add(1).wrapping_shr(1).wrapping_shl(1))
     }
   }
+}
+
+fn compute_qn_share(asked: Quantizer) -> Result<i32, Never> {
+  let degrees = match (asked.coupling, asked.size) {
+    (Coupling::Stereo, 2) => asked.size.wrapping_mul(2).wrapping_sub(2),
+    (Coupling::Stereo | Coupling::Mono, _) => asked.size.wrapping_mul(2).wrapping_sub(1),
+  };
+  Ok(
+    match asked
+      .bits
+      .wrapping_add(degrees.wrapping_mul(asked.offset))
+      .checked_div(degrees)
+    {
+      Some(share) => share,
+      None => 0,
+    },
+  )
 }
 
 pub(crate) struct BandCtx<'m, 'd, 'b> {
@@ -874,38 +910,10 @@ impl BandCtx<'_, '_, '_> {
   fn compute_theta(&mut self, shape: Theta, budget: &mut Budget) -> Result<Split, Never> {
     let Ok(log_n) = of(&self.m.log_n, self.band);
     let pulse_cap = log_n.wrapping_add(shape.lm.wrapping_mul(ONE_BIT));
-    let offset = pulse_cap
-      .wrapping_shr(1)
-      .wrapping_sub(match (shape.coupling, shape.size) {
-        (Coupling::Stereo, 2) => QTHETA_OFFSET_TWOPHASE,
-        (Coupling::Stereo | Coupling::Mono, _) => QTHETA_OFFSET,
-      });
-    let Ok(levels) = compute_qn(Quantizer {
-      size: shape.size,
-      bits: budget.bits,
-      offset,
-      pulse_cap,
-      coupling: shape.coupling,
-    });
-    let levels_2 = match (shape.coupling, self.band.cmp(&self.intensity)) {
-      (Coupling::Stereo, Ordering::Equal | Ordering::Greater) => 1,
-      (Coupling::Stereo | Coupling::Mono, _) => levels,
-    };
+    let Ok(levels_2) = self.compute_theta_levels(shape, budget, pulse_cap);
     let Ok(told) = self.dec.tell_frac();
 
-    let (itheta, inv) = match (levels_2, shape.coupling) {
-      (1, Coupling::Stereo) => {
-        let Ok(inv) = self.inversion(budget.bits);
-
-        (0, inv)
-      }
-      (1, Coupling::Mono) => (0, Bit::Zero),
-      (_, _) => {
-        let Ok(itheta) = self.coded_angle(levels_2, shape);
-
-        (itheta, Bit::Zero)
-      }
-    };
+    let Ok((itheta, inv)) = self.compute_theta_itheta(shape, budget, levels_2);
     let Ok(spent) = self.dec.tell_frac();
     let qalloc = spent.wrapping_sub(told).cast_signed();
 
@@ -944,6 +952,52 @@ impl BandCtx<'_, '_, '_> {
       delta,
       itheta,
       qalloc,
+    })
+  }
+
+  fn compute_theta_levels(
+    &mut self,
+    shape: Theta,
+    budget: &mut Budget,
+    pulse_cap: i32,
+  ) -> Result<i32, Never> {
+    let offset = pulse_cap
+      .wrapping_shr(1)
+      .wrapping_sub(match (shape.coupling, shape.size) {
+        (Coupling::Stereo, 2) => QTHETA_OFFSET_TWOPHASE,
+        (Coupling::Stereo | Coupling::Mono, _) => QTHETA_OFFSET,
+      });
+    let Ok(levels) = compute_qn(Quantizer {
+      size: shape.size,
+      bits: budget.bits,
+      offset,
+      pulse_cap,
+      coupling: shape.coupling,
+    });
+    Ok(match (shape.coupling, self.band.cmp(&self.intensity)) {
+      (Coupling::Stereo, Ordering::Equal | Ordering::Greater) => 1,
+      (Coupling::Stereo | Coupling::Mono, _) => levels,
+    })
+  }
+
+  fn compute_theta_itheta(
+    &mut self,
+    shape: Theta,
+    budget: &mut Budget,
+    levels_2: i32,
+  ) -> Result<(i32, Bit), Never> {
+    Ok(match (levels_2, shape.coupling) {
+      (1, Coupling::Stereo) => {
+        let Ok(inv) = self.inversion(budget.bits);
+
+        (0, inv)
+      }
+      (1, Coupling::Mono) => (0, Bit::Zero),
+      (_, _) => {
+        let Ok(itheta) = self.coded_angle(levels_2, shape);
+
+        (itheta, Bit::Zero)
+      }
     })
   }
 
@@ -1006,15 +1060,7 @@ impl BandCtx<'_, '_, '_> {
 
     let Ok(exponent) = part.resolution.exponent();
     let Ok(cache) = self.m.cache(exponent, self.band);
-    let top = match cache.first() {
-      Some(top) => *top,
-      None => 0,
-    };
-    let Ok(at) = index(top);
-    let cache_max = match cache.get(at) {
-      Some(most) => i32::from(*most),
-      None => 0,
-    };
+    let Ok(cache_max) = Self::fork_cache_max(cache);
 
     match (part.bits.cmp(&cache_max.wrapping_add(12)), part.size) {
       (Ordering::Greater, 3..) => {
@@ -1026,14 +1072,23 @@ impl BandCtx<'_, '_, '_> {
     }
   }
 
+  fn fork_cache_max(cache: &[u8]) -> Result<i32, Never> {
+    let top = match cache.first() {
+      Some(top) => *top,
+      None => 0,
+    };
+    let Ok(at) = index(top);
+    Ok(match cache.get(at) {
+      Some(most) => i32::from(*most),
+      None => 0,
+    })
+  }
+
   fn split_part(&mut self, part: Part) -> Result<Visit, Never> {
     let size = part.size.wrapping_shr(1);
     let Ok(resolution) = part.resolution.halved();
     let Ok(lm) = resolution.exponent();
-    let fill = match part.blocks {
-      1 => (part.fill & 1) | part.fill.wrapping_shl(1),
-      _more => part.fill,
-    };
+    let Ok(fill) = Self::split_part_fill(part);
     let blocks = part.blocks.wrapping_add(1).wrapping_shr(1);
     let mut budget = Budget {
       bits: part.bits,
@@ -1105,6 +1160,13 @@ impl BandCtx<'_, '_, '_> {
     ))
   }
 
+  fn split_part_fill(part: Part) -> Result<u32, Never> {
+    Ok(match part.blocks {
+      1 => (part.fill & 1) | part.fill.wrapping_shl(1),
+      _more => part.fill,
+    })
+  }
+
   fn second_half(&mut self, fork: &mut Fork, answer: u32) -> Result<Part, Never> {
     let spent = fork.rebalance.wrapping_sub(self.remaining_bits);
 
@@ -1114,18 +1176,7 @@ impl BandCtx<'_, '_, '_> {
 
         let rebalance = fork.mid.bits.wrapping_sub(spent);
 
-        match (rebalance.cmp(&3i32.wrapping_shl(BITRES)), fork.itheta) {
-          (_, 0) => {}
-          (Ordering::Greater, _) => {
-            fork.side.bits = fork
-              .side
-              .bits
-              .wrapping_add(rebalance.wrapping_sub(3i32.wrapping_shl(BITRES)))
-          }
-          (Ordering::Equal | Ordering::Less, _) => {}
-        }
-
-        Ok(fork.side)
+        Self::second_half_for_mid(fork, rebalance)
       }
       First::Side => {
         fork.mask = answer.wrapping_shl(fork.shift);
@@ -1146,6 +1197,21 @@ impl BandCtx<'_, '_, '_> {
         Ok(fork.mid)
       }
     }
+  }
+
+  fn second_half_for_mid(fork: &mut Fork, rebalance: i32) -> Result<Part, Never> {
+    match (rebalance.cmp(&3i32.wrapping_shl(BITRES)), fork.itheta) {
+      (_, 0) => {}
+      (Ordering::Greater, _) => {
+        fork.side.bits = fork
+          .side
+          .bits
+          .wrapping_add(rebalance.wrapping_sub(3i32.wrapping_shl(BITRES)))
+      }
+      (Ordering::Equal | Ordering::Less, _) => {}
+    }
+
+    Ok(fork.side)
   }
 
   fn quant_partition(&mut self, partition: Partition<'_, '_>, root: Part) -> Result<u32, Never> {
@@ -1195,15 +1261,20 @@ impl BandCtx<'_, '_, '_> {
           visiting = Some(second);
         }
         Turn::Second => {
-          answer = match fork.first {
-            First::Mid => fork.mask | answer.wrapping_shl(fork.shift),
-            First::Side => fork.mask | answer,
-          };
+          let Ok(()) = Self::quant_partition_fork(&mut answer, fork);
         }
       }
     }
 
     Ok(answer)
+  }
+
+  fn quant_partition_fork(answer: &mut u32, fork: Fork) -> Result<(), Never> {
+    *answer = match fork.first {
+      First::Mid => fork.mask | answer.wrapping_shl(fork.shift),
+      First::Side => fork.mask | *answer,
+    };
+    Ok(())
   }
 
   fn affordable(
@@ -1334,18 +1405,7 @@ impl BandCtx<'_, '_, '_> {
         mask
       }
       Some(lowband_2) => {
-        for (slot, low) in x.iter_mut().zip(lowband_2.iter()) {
-          let Ok(seed) = lcg_rand(self.seed);
-
-          self.seed = seed;
-
-          let dither = match seed & 0x8000 {
-            0 => -1.0 / 256.0,
-            _set => 1.0 / 256.0,
-          };
-
-          *slot = *low + dither;
-        }
+        let Ok(()) = self.folded_for_lowband(x, lowband_2);
 
         fill
       }
@@ -1353,6 +1413,23 @@ impl BandCtx<'_, '_, '_> {
     let Ok(()) = renormalise_vector(x, part.gain);
 
     Ok(collapsed)
+  }
+
+  fn folded_for_lowband(&mut self, x: &mut [f32], lowband_2: &[f32]) -> Result<(), Never> {
+    for (slot, low) in x.iter_mut().zip(lowband_2.iter()) {
+      let Ok(seed) = lcg_rand(self.seed);
+
+      self.seed = seed;
+
+      let dither = match seed & 0x8000 {
+        0 => -1.0 / 256.0,
+        _set => 1.0 / 256.0,
+      };
+
+      *slot = *low + dither;
+    }
+
+    Ok(())
   }
 }
 
@@ -1408,38 +1485,9 @@ impl BandCtx<'_, '_, '_> {
   fn reshape(&mut self, band: &mut Band<'_>) -> Result<Reshaped, Never> {
     let recombine = self.tf_change.max(0).cast_unsigned();
     let mut fill = band.fill;
-    let mut each = match band.size.checked_div(band.blocks) {
-      Some(each) => each,
-      None => 0,
-    };
+    let Ok(mut each) = Self::reshape_each(band);
 
-    for step in 0..recombine {
-      match band.lowband.as_deref_mut() {
-        Some(lowband) => {
-          let Ok(()) = haar1(
-            lowband,
-            crate::quantities::VectorSize(band.size.wrapping_shr(step)),
-            crate::quantities::Stride(1u32.wrapping_shl(step)),
-          );
-        }
-        None => {}
-      }
-
-      let Ok(low) = index(fill & 0xF);
-      let Ok(high) = index(fill.wrapping_shr(4));
-      let low_2 = match BIT_INTERLEAVE.get(low) {
-        Some(bits) => *bits,
-        None => 0,
-      };
-      let high_2 = match BIT_INTERLEAVE.get(high) {
-        Some(bits) => *bits,
-        None => 0,
-      };
-
-      fill = low_2 | high_2.wrapping_shl(2);
-    }
-
-    let mut blocks = band.blocks.wrapping_shr(recombine);
+    let Ok(mut blocks) = Self::reshape_blocks(band, recombine, &mut fill);
     let mut time_divide = 0u32;
 
     each = each.wrapping_shl(recombine);
@@ -1474,6 +1522,43 @@ impl BandCtx<'_, '_, '_> {
       recombine,
       time_divide,
     })
+  }
+
+  fn reshape_blocks(band: &mut Band<'_>, recombine: u32, fill: &mut u32) -> Result<u32, Never> {
+    for step in 0..recombine {
+      let Ok(()) = Self::reshape_lowband(band, step);
+
+      let Ok(low) = index(*fill & 0xF);
+      let Ok(high) = index(fill.wrapping_shr(4));
+      let low_2 = BIT_INTERLEAVE.get(low).map_or(0, |bits| *bits);
+      let high_2 = BIT_INTERLEAVE.get(high).map_or(0, |bits| *bits);
+
+      *fill = low_2 | high_2.wrapping_shl(2);
+    }
+
+    Ok(band.blocks.wrapping_shr(recombine))
+  }
+
+  fn reshape_each(band: &mut Band<'_>) -> Result<u32, Never> {
+    Ok(match band.size.checked_div(band.blocks) {
+      Some(each) => each,
+      None => 0,
+    })
+  }
+
+  fn reshape_lowband(band: &mut Band<'_>, step: u32) -> Result<(), Never> {
+    match band.lowband.as_deref_mut() {
+      Some(lowband) => {
+        let Ok(()) = haar1(
+          lowband,
+          crate::quantities::VectorSize(band.size.wrapping_shr(step)),
+          crate::quantities::Stride(1u32.wrapping_shl(step)),
+        );
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   pub(crate) fn quant_band(&mut self, x: &mut [f32], band: Band<'_>) -> Result<u32, Never> {
@@ -1615,24 +1700,14 @@ impl BandCtx<'_, '_, '_> {
     band: StereoBand<'_>,
     split: Split,
   ) -> Result<u32, Never> {
-    let side_bits = match split.itheta {
-      0 | 16384 => 0,
-      _between => ONE_BIT,
-    };
+    let Ok(side_bits) = Self::two_phase_side_bits(split);
     let mid_bits = band.bits.wrapping_sub(side_bits);
 
     self.remaining_bits = self
       .remaining_bits
       .wrapping_sub(split.qalloc.wrapping_add(side_bits));
 
-    let bit = match side_bits {
-      0 => 0,
-      _some => {
-        let Ok(bit) = self.dec.bits(1);
-
-        bit
-      }
-    };
+    let Ok(bit) = self.two_phase_bit(side_bits);
     let sign: f32 = match bit {
       0 => 1.0,
       _set => -1.0,
@@ -1662,6 +1737,24 @@ impl BandCtx<'_, '_, '_> {
     }
 
     Ok(mask)
+  }
+
+  fn two_phase_side_bits(split: Split) -> Result<i32, Never> {
+    Ok(match split.itheta {
+      0 | 16384 => 0,
+      _between => ONE_BIT,
+    })
+  }
+
+  fn two_phase_bit(&mut self, side_bits: i32) -> Result<u32, Never> {
+    Ok(match side_bits {
+      0 => 0,
+      _some => {
+        let Ok(bit) = self.dec.bits(1);
+
+        bit
+      }
+    })
   }
 
   fn quant_band_stereo(
@@ -1787,13 +1880,7 @@ impl BandCtx<'_, '_, '_> {
         );
         let left = mid_bits.wrapping_sub(rebalance.wrapping_sub(self.remaining_bits));
 
-        match (left.cmp(&3i32.wrapping_shl(BITRES)), split.itheta) {
-          (_, 0) => {}
-          (Ordering::Greater, _) => {
-            side_bits = side_bits.wrapping_add(left.wrapping_sub(3i32.wrapping_shl(BITRES)))
-          }
-          (Ordering::Equal | Ordering::Less, _) => {}
-        }
+        let Ok(()) = Self::coupled_split(split, &mut side_bits, left);
 
         let Ok(side_mask) = self.quant_band(
           channels.y,
@@ -1852,6 +1939,18 @@ impl BandCtx<'_, '_, '_> {
         Ok(side_mask | mid_mask)
       }
     }
+  }
+
+  fn coupled_split(split: Split, side_bits: &mut i32, left: i32) -> Result<(), Never> {
+    match (left.cmp(&3i32.wrapping_shl(BITRES)), split.itheta) {
+      (_, 0) => {}
+      (Ordering::Greater, _) => {
+        *side_bits = side_bits.wrapping_add(left.wrapping_sub(3i32.wrapping_shl(BITRES)))
+      }
+      (Ordering::Equal | Ordering::Less, _) => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -1989,7 +2088,8 @@ fn copy_within(buffer: &mut [f32], from: (u32, u32), to: u32) -> Result<(), Neve
   match (
     start.cmp(&end),
     end.cmp(&length),
-    to.within_limits_add(end.within_limits_subtract(start)).cmp(&length),
+    to.within_limits_add(end.within_limits_subtract(start))
+      .cmp(&length),
   ) {
     (
       Ordering::Less | Ordering::Equal,
@@ -2048,21 +2148,7 @@ struct Reachability {
 }
 
 fn folds(folding: &Folding, reach: Reachability) -> Result<(u32, u32), Never> {
-  let mut fold_start = folding.lowband_offset;
-
-  for candidate in (0..folding.lowband_offset).rev() {
-    fold_start = candidate;
-
-    let Ok(at) = scaled_edge(
-      crate::quantities::BandIndex(candidate),
-      crate::quantities::BlockOrder(reach.lm),
-    );
-
-    match at.cmp(&reach.effective.wrapping_add(folding.norm_offset)) {
-      Ordering::Less | Ordering::Equal => break,
-      Ordering::Greater => {}
-    }
-  }
+  let Ok(fold_start) = folds_fold_start(folding, reach);
 
   let mut fold_end = folding.lowband_offset;
 
@@ -2086,6 +2172,26 @@ fn folds(folding: &Folding, reach: Reachability) -> Result<(u32, u32), Never> {
   }
 
   Ok((fold_start, fold_end))
+}
+
+fn folds_fold_start(folding: &Folding, reach: Reachability) -> Result<u32, Never> {
+  let mut fold_start = folding.lowband_offset;
+
+  for candidate in (0..folding.lowband_offset).rev() {
+    fold_start = candidate;
+
+    let Ok(at) = scaled_edge(
+      crate::quantities::BandIndex(candidate),
+      crate::quantities::BlockOrder(reach.lm),
+    );
+
+    match at.cmp(&reach.effective.wrapping_add(folding.norm_offset)) {
+      Ordering::Less | Ordering::Equal => break,
+      Ordering::Greater => {}
+    }
+  }
+
+  Ok(fold_start)
 }
 
 fn lowband_copy<'s>(
@@ -2181,45 +2287,7 @@ fn lowband_choice(
 ) -> Result<Masks, Never> {
   let lm = frame.lm;
   let layout = frame.layout;
-  let first = layout.start.wrapping_add(1);
-
-  let availability = match (
-    placement
-      .start
-      .cmp(&placement.size.wrapping_add(folding.norm_offset)),
-    placement.band.cmp(&first),
-  ) {
-    (Ordering::Equal | Ordering::Greater, _) | (_, Ordering::Equal) => Lowband::Available,
-    (Ordering::Less, Ordering::Less | Ordering::Greater) => Lowband::Outside,
-  };
-
-  match (availability, folding.update_lowband, folding.lowband_offset) {
-    (Lowband::Available, Bit::One, _) | (Lowband::Available, Bit::Zero, 0) => {
-      folding.lowband_offset = placement.band;
-    }
-    (Lowband::Available, Bit::Zero, _) | (Lowband::Outside, _, _) => {}
-  }
-
-  match placement.band.cmp(&first) {
-    Ordering::Equal => {
-      let Ok(narrow) = width(layout.start);
-      let Ok(wide) = width(first);
-      let n1 = narrow.cast_unsigned().wrapping_shl(lm);
-      let n2 = wide.cast_unsigned().wrapping_shl(lm);
-
-      match n2.cmp(&n1) {
-        Ordering::Greater => {
-          let from = (n1.wrapping_mul(2).wrapping_sub(n2), n1);
-          let Ok(()) = copy_within(&mut folding.norm, from, n1);
-          let Ok(()) = copy_within(&mut folding.norm2, from, n1);
-        }
-        Ordering::Less | Ordering::Equal => {}
-      }
-    }
-    Ordering::Less | Ordering::Greater => {}
-  }
-
-  let Ok(tf_change) = of(frame.tf_res, placement.band);
+  let Ok(tf_change) = lowband_choice_tf_change(folding, frame, placement, lm, layout);
 
   match (
     folding.lowband_offset,
@@ -2241,7 +2309,8 @@ fn lowband_choice(
         crate::quantities::BandIndex(folding.lowband_offset),
         crate::quantities::BlockOrder(lm),
       );
-      let effective = low.within_limits_subtract(folding.norm_offset.wrapping_add(placement.size));
+      let effective =
+        low.within_limits_subtract(folding.norm_offset.wrapping_add(placement.size));
       let Ok(range) = folds(
         folding,
         Reachability {
@@ -2260,6 +2329,64 @@ fn lowband_choice(
       })
     }
   }
+}
+
+fn lowband_choice_tf_change(
+  folding: &mut Folding,
+  frame: &AllBands<'_>,
+  placement: Placement,
+  lm: u32,
+  layout: Layout,
+) -> Result<i32, Never> {
+  let Ok(first) = lowband_choice_wrapping_add(folding, placement, layout);
+
+  match placement.band.cmp(&first) {
+    Ordering::Equal => {
+      let Ok(narrow) = width(layout.start);
+      let Ok(wide) = width(first);
+      let n1 = narrow.cast_unsigned().wrapping_shl(lm);
+      let n2 = wide.cast_unsigned().wrapping_shl(lm);
+
+      match n2.cmp(&n1) {
+        Ordering::Greater => {
+          let from = (n1.wrapping_mul(2).wrapping_sub(n2), n1);
+          let Ok(()) = copy_within(&mut folding.norm, from, n1);
+          let Ok(()) = copy_within(&mut folding.norm2, from, n1);
+        }
+        Ordering::Less | Ordering::Equal => {}
+      }
+    }
+    Ordering::Less | Ordering::Greater => {}
+  }
+
+  of(frame.tf_res, placement.band)
+}
+
+fn lowband_choice_wrapping_add(
+  folding: &mut Folding,
+  placement: Placement,
+  layout: Layout,
+) -> Result<u32, Never> {
+  let first = layout.start.wrapping_add(1);
+
+  let availability = match (
+    placement
+      .start
+      .cmp(&placement.size.wrapping_add(folding.norm_offset)),
+    placement.band.cmp(&first),
+  ) {
+    (Ordering::Equal | Ordering::Greater, _) | (_, Ordering::Equal) => Lowband::Available,
+    (Ordering::Less, Ordering::Less | Ordering::Greater) => Lowband::Outside,
+  };
+
+  match (availability, folding.update_lowband, folding.lowband_offset) {
+    (Lowband::Available, Bit::One, _) | (Lowband::Available, Bit::Zero, 0) => {
+      folding.lowband_offset = placement.band;
+    }
+    (Lowband::Available, Bit::Zero, _) | (Lowband::Outside, _, _) => {}
+  }
+
+  Ok(first)
 }
 
 fn code_band(
@@ -2394,10 +2521,7 @@ fn place(
 ) -> Result<(Placement, i32), Never> {
   let lm = frame.lm;
   let layout = frame.layout;
-  let blocks = match frame.short_blocks {
-    Bit::One => 1u32.wrapping_shl(lm),
-    Bit::Zero => 1,
-  };
+  let Ok(blocks) = place_blocks(frame, lm);
   let Ok(start) = scaled_edge(
     crate::quantities::BandIndex(band),
     crate::quantities::BlockOrder(lm),
@@ -2445,6 +2569,13 @@ fn place(
   ))
 }
 
+fn place_blocks(frame: &AllBands<'_>, lm: u32) -> Result<u32, Never> {
+  Ok(match frame.short_blocks {
+    Bit::One => 1u32.wrapping_shl(lm),
+    Bit::Zero => 1,
+  })
+}
+
 fn one_band(
   ctx: &mut BandCtx<'_, '_, '_>,
   spectra: &mut Spectra<'_, '_>,
@@ -2461,23 +2592,7 @@ fn one_band(
 
   ctx.tf_change = tf_change;
 
-  match (folding.dual_stereo, band.cmp(&frame.intensity)) {
-    (Bit::One, Ordering::Equal) => {
-      folding.dual_stereo = Bit::Zero;
-
-      let Ok(count) = index(placement.start.wrapping_sub(folding.norm_offset));
-
-      for (first, second) in folding
-        .norm
-        .iter_mut()
-        .zip(folding.norm2.iter())
-        .take(count)
-      {
-        *first = 0.5 * (*first + *second);
-      }
-    }
-    (Bit::One, Ordering::Less | Ordering::Greater) | (Bit::Zero, _) => {}
-  }
+  let Ok(()) = check_frame(frame, folding, band, placement);
 
   let Ok((x_mask, y_mask)) = code_band(ctx, spectra, folding, placement, &masks);
   let Ok(first) = index(band.wrapping_mul(channels));
@@ -2501,6 +2616,37 @@ fn one_band(
   let Ok(pulses) = of(frame.pulses, band);
 
   folding.balance = folding.balance.wrapping_add(pulses).wrapping_add(tell);
+  check_placement(folding, placement)
+}
+
+fn check_frame(
+  frame: &AllBands<'_>,
+  folding: &mut Folding,
+  band: u32,
+  placement: Placement,
+) -> Result<(), Never> {
+  match (folding.dual_stereo, band.cmp(&frame.intensity)) {
+    (Bit::One, Ordering::Equal) => {
+      folding.dual_stereo = Bit::Zero;
+
+      let Ok(count) = index(placement.start.wrapping_sub(folding.norm_offset));
+
+      for (first, second) in folding
+        .norm
+        .iter_mut()
+        .zip(folding.norm2.iter())
+        .take(count)
+      {
+        *first = 0.5 * (*first + *second);
+      }
+    }
+    (Bit::One, Ordering::Less | Ordering::Greater) | (Bit::Zero, _) => {}
+  }
+
+  Ok(())
+}
+
+fn check_placement(folding: &mut Folding, placement: Placement) -> Result<(), Never> {
   folding.update_lowband = match placement
     .bits
     .cmp(&placement.size.cast_signed().wrapping_shl(BITRES))
@@ -2646,10 +2792,7 @@ pub(crate) fn anti_collapse(
     let Ok(span) = width(band);
     let span_2 = span.cast_unsigned();
     let Ok(pulses) = of(collapse.pulses, band);
-    let depth = match pulses.wrapping_add(1).cast_unsigned().checked_div(span_2) {
-      Some(depth) => depth.wrapping_shr(collapse.lm),
-      None => 0,
-    };
+    let Ok(depth) = anti_collapse_for_band(collapse, span_2, pulses);
     let Ok(depth_2) = float(depth);
     let thresh = 0.5 * (-0.125 * depth_2).exp2();
     let Ok(size) = float(span_2.wrapping_shl(collapse.lm));
@@ -2671,10 +2814,7 @@ pub(crate) fn anti_collapse(
       );
       let Ok(length) = index(span_2.wrapping_shl(collapse.lm));
       let Ok(at) = index(band.wrapping_mul(layout.channels).wrapping_add(channel));
-      let mask = match collapse.masks.get(at) {
-        Some(mask) => *mask,
-        None => 0,
-      };
+      let mask = collapse.masks.get(at).map_or(0, |mask| *mask);
       let block = match x.get_mut(from..from.within_limits_add(length)) {
         Some(block) => block,
         None => &mut [],
@@ -2686,13 +2826,32 @@ pub(crate) fn anti_collapse(
         &mut seed_2,
       );
 
-      match renormalise {
-        Bit::One => {
-          let Ok(()) = renormalise_vector(block, BandGain(1.0));
-        }
-        Bit::Zero => {}
-      }
+      let Ok(()) = anti_collapse_for_channel(block, renormalise);
     }
+  }
+
+  Ok(())
+}
+
+fn anti_collapse_for_band(
+  collapse: &Collapse<'_>,
+  span_2: u32,
+  pulses: i32,
+) -> Result<u32, Never> {
+  Ok(
+    match pulses.wrapping_add(1).cast_unsigned().checked_div(span_2) {
+      Some(depth) => depth.wrapping_shr(collapse.lm),
+      None => 0,
+    },
+  )
+}
+
+fn anti_collapse_for_channel(block: &mut [f32], renormalise: Bit) -> Result<(), Never> {
+  match renormalise {
+    Bit::One => {
+      let Ok(()) = renormalise_vector(block, BandGain(1.0));
+    }
+    Bit::Zero => {}
   }
 
   Ok(())
@@ -2747,10 +2906,7 @@ pub(crate) fn denormalise_bands(
 ) -> Result<(), Never> {
   let lm = asked.lm;
   let Ok(length) = index(SHORT_MDCT.wrapping_shl(lm));
-  let (start, end) = match asked.silence {
-    Bit::One => (0, 0),
-    Bit::Zero => (asked.start, asked.end),
-  };
+  let Ok((start, end)) = denormalise_bands_silence(asked);
   let Ok(bound) = scaled_edge(
     crate::quantities::BandIndex(end),
     crate::quantities::BlockOrder(lm),
@@ -2778,14 +2934,8 @@ pub(crate) fn denormalise_bands(
     let Ok(low) = index(low_edge);
     let Ok(count) = index(high_edge.wrapping_sub(low_edge));
     let Ok(at) = index(band);
-    let energy = match asked.band_log_e.get(at) {
-      Some(energy) => *energy,
-      None => 0.0,
-    };
-    let mean = match E_MEANS.get(at) {
-      Some(mean) => *mean,
-      None => 0.0,
-    };
+    let energy = asked.band_log_e.get(at).map_or(0.0, |energy| *energy);
+    let mean = E_MEANS.get(at).map_or(0.0, |mean| *mean);
     let gain = (energy + mean).min(32.0).exp2();
 
     for (slot, value) in freq
@@ -2803,4 +2953,11 @@ pub(crate) fn denormalise_bands(
   }
 
   Ok(())
+}
+
+fn denormalise_bands_silence(asked: &Denormal<'_>) -> Result<(u32, u32), Never> {
+  Ok(match asked.silence {
+    Bit::One => (0, 0),
+    Bit::Zero => (asked.start, asked.end),
+  })
 }

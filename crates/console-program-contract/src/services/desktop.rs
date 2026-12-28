@@ -1,7 +1,7 @@
 use console_core_time::Duration;
 
-use console_core_effect::portable::{Effect, ScopeError, using};
 use super::{Delivery, Grant, Subscription};
+use console_core_effect::portable::{Effect, ScopeError, using};
 
 pub trait Session {
   type Checkpoint;
@@ -70,7 +70,10 @@ pub trait Input {
 
   fn capture_input(&mut self, source: Self::Source) -> Result<Subscription, Self::Error>;
 
-  fn next_input(&mut self, subscription: Subscription) -> Result<Delivery<Self::Event>, Self::Error>;
+  fn next_input(
+    &mut self,
+    subscription: Subscription,
+  ) -> Result<Delivery<Self::Event>, Self::Error>;
 
   fn release_input(&mut self, subscription: Subscription) -> Result<(), Self::Error>;
 }
@@ -115,9 +118,17 @@ pub trait Display {
   type Frame;
   type Error;
 
-  fn present(&mut self, output: Self::Output, frame: Self::Frame) -> Result<Presentation, Self::Error>;
+  fn present(
+    &mut self,
+    output: Self::Output,
+    frame: Self::Frame,
+  ) -> Result<Presentation, Self::Error>;
 
-  fn capture_screen(&mut self, grant: Grant, output: Self::Output) -> Result<Self::Frame, Self::Error>;
+  fn capture_screen(
+    &mut self,
+    grant: Grant,
+    output: Self::Output,
+  ) -> Result<Self::Frame, Self::Error>;
 }
 
 #[must_use = "run the effect to present the frame"]
@@ -191,7 +202,11 @@ pub trait Clipboard {
 
   fn offer(&mut self, contents: Self::Contents) -> Result<Self::Offer, Self::Error>;
 
-  fn paste(&mut self, offer: Self::Offer, format: Self::Format) -> Result<Self::Contents, Self::Error>;
+  fn paste(
+    &mut self,
+    offer: Self::Offer,
+    format: Self::Format,
+  ) -> Result<Self::Contents, Self::Error>;
 
   fn withdraw(&mut self, offer: Self::Offer) -> Result<(), Self::Error>;
 }

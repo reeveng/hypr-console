@@ -96,21 +96,41 @@ impl Permission {
       ) => pending
         .get(key)
         .map_or(Self::Launch(*key, destination.kind), |_| Self::None),
-      (State::Open(pending), Request::Cancel(key)) => match pending.get(key) {
-        Some(Pending {
-          status: Status::Running,
-          ..
-        }) => Self::Interrupt(*key),
-        Some(Pending {
-          status: Status::Cancelling,
-          ..
-        })
-        | None => Self::None,
-      },
-      (State::Open(pending), Request::Finished { key, .. }) => match pending.get(key) {
-        Some(job) => Self::Publish(*key, job.destination.kind),
-        None => Self::None,
-      },
+      (State::Open(pending), Request::Cancel(key)) => {
+        let Ok(permission) = Self::interrupt_pending_job(pending, key);
+        permission
+      }
+      (State::Open(pending), Request::Finished { key, .. }) => {
+        let Ok(permission) = Self::for_request_pending(pending, key);
+        permission
+      }
+    })
+  }
+
+  fn interrupt_pending_job(
+    pending: &BTreeMap<Key, Pending>,
+    key: &Key,
+  ) -> Result<Permission, Never> {
+    Ok(match pending.get(key) {
+      Some(Pending {
+        status: Status::Running,
+        ..
+      }) => Self::Interrupt(*key),
+      Some(Pending {
+        status: Status::Cancelling,
+        ..
+      })
+      | None => Self::None,
+    })
+  }
+
+  fn for_request_pending(
+    pending: &BTreeMap<Key, Pending>,
+    key: &Key,
+  ) -> Result<Permission, Never> {
+    Ok(match pending.get(key) {
+      Some(job) => Self::Publish(*key, job.destination.kind),
+      None => Self::None,
     })
   }
 
@@ -118,14 +138,7 @@ impl Permission {
     let required = match (state, effect) {
       (State::Closed, Effect::ReapAll) => Self::ReapAll,
       (State::Open(pending), Effect::Launch { key, kind, .. }) => {
-        let job = pending.get(key).ok_or(Denied)?;
-
-        match job.status {
-          Status::Running => (job.destination.kind == *kind)
-            .then_some(())
-            .ok_or(Denied)?,
-          Status::Cancelling => return Err(Denied),
-        }
+        Self::check_launch(pending, key, kind)?;
 
         Self::Launch(*key, *kind)
       }
@@ -151,6 +164,23 @@ impl Permission {
     };
 
     (self == &required).then_some(()).ok_or(Denied)
+  }
+
+  fn check_launch(
+    pending: &BTreeMap<Key, Pending>,
+    key: &Key,
+    kind: &Kind,
+  ) -> Result<(), Denied> {
+    let job = pending.get(key).ok_or(Denied)?;
+
+    match job.status {
+      Status::Running => (job.destination.kind == *kind)
+        .then_some(())
+        .ok_or(Denied)?,
+      Status::Cancelling => return Err(Denied),
+    }
+
+    Ok(())
   }
 }
 
@@ -212,26 +242,36 @@ fn update(
         Some(Effect::Launch { key, kind, word })
       }
     },
-    Request::Cancel(key) => match pending.get_mut(&key) {
-      Some(Pending {
-        status: status @ Status::Running,
-        ..
-      }) => {
-        *status = Status::Cancelling;
-
-        Some(Effect::Interrupt(key))
-      }
-      Some(Pending {
-        status: Status::Cancelling,
-        ..
-      })
-      | None => None,
-    },
+    Request::Cancel(key) => {
+      let Ok(selected_pending) = update_pending(pending, key);
+      selected_pending
+    }
     Request::Finished { key, result } => pending.remove(&key).map(|job| Effect::Publish {
       key,
       destination: job.destination,
       result,
     }),
     Request::Close => None,
+  })
+}
+
+fn update_pending(
+  pending: &mut BTreeMap<Key, Pending>,
+  key: Key,
+) -> Result<Option<Effect>, Never> {
+  Ok(match pending.get_mut(&key) {
+    Some(Pending {
+      status: status @ Status::Running,
+      ..
+    }) => {
+      *status = Status::Cancelling;
+
+      Some(Effect::Interrupt(key))
+    }
+    Some(Pending {
+      status: Status::Cancelling,
+      ..
+    })
+    | None => None,
   })
 }

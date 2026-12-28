@@ -74,8 +74,8 @@
 //! and if the file never comes the check says the session was never written,
 //! which is a true sentence about the feature.
 
-use console_core_iteration::reject::*;
 use console_core_internal_programs::LocalInternalPrograms;
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::BTreeSet;

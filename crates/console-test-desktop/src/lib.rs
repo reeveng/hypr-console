@@ -31,52 +31,32 @@ use std::path::{Path, PathBuf};
 use console_core_never::Never;
 use console_repository::RelativePath;
 
-#[derive(Debug)]
-pub enum Unnested {
-  Machine(std::io::Error),
-  Read(PathBuf, std::io::Error),
-  Undeclared(console_screen::Undeclared),
-  Staging(&'static str, std::io::Error),
-  Unwritten(&'static str, console_core_atomic_writes::Unwritten),
-  Wearing(console_operating_system_palette::wear::WearError),
-  NoExecStart(PathBuf),
-  NoCompositor,
-  NoScreen,
-  InvalidStage(PathBuf),
-  Usage(MissingArgument),
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unnested {
+    Machine(cause: std::io::Error) => "{cause}",
+    Read(at: PathBuf, cause: std::io::Error) => ("{}: {cause}", at.display()),
+    Undeclared(cause: console_screen::Undeclared) => "{cause}",
+    Staging(what: &'static str, cause: std::io::Error) => "{what}: {cause}",
+    Unwritten(what: &'static str, cause: console_core_atomic_writes::Unwritten) =>
+      "{what}: {cause}",
+    Wearing(cause: console_operating_system_palette::wear::WearError) =>
+      "wearing the theme: {cause}",
+    NoExecStart(at: PathBuf) =>
+      ("{} names no absolute ExecStart, so the stage would start a keyboard \
+                 nothing could raise", at.display()),
+    NoCompositor => "the nested compositor never came up",
+    NoScreen => "the screen never appeared",
+    InvalidStage(at: PathBuf) =>
+      ("CONSOLE_STAGE must name one directory under .stage: {}", at.display()),
+    Usage(missing: MissingArgument) => missing,
+  }
 }
 
 #[derive(Debug)]
 pub enum MissingArgument {
   NowhereToWrite,
   NothingToPress,
-}
-
-impl fmt::Display for Unnested {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unnested::Machine(cause) => write!(to, "{cause}"),
-      Unnested::Read(at, cause) => write!(to, "{}: {cause}", at.display()),
-      Unnested::Undeclared(cause) => write!(to, "{cause}"),
-      Unnested::Staging(what, cause) => write!(to, "{what}: {cause}"),
-      Unnested::Unwritten(what, cause) => write!(to, "{what}: {cause}"),
-      Unnested::Wearing(cause) => write!(to, "wearing the theme: {cause}"),
-      Unnested::NoExecStart(at) => write!(
-        to,
-        "{} names no absolute ExecStart, so the stage would start a keyboard \
-                 nothing could raise",
-        at.display()
-      ),
-      Unnested::NoCompositor => write!(to, "the nested compositor never came up"),
-      Unnested::NoScreen => write!(to, "the screen never appeared"),
-      Unnested::InvalidStage(at) => write!(
-        to,
-        "CONSOLE_STAGE must name one directory under .stage: {}",
-        at.display()
-      ),
-      Unnested::Usage(missing) => missing.fmt(to),
-    }
-  }
 }
 
 impl fmt::Display for MissingArgument {
@@ -235,7 +215,11 @@ pub fn runtime() -> Result<PathBuf, Never> {
   Ok(match told {
     Some(told_2) => told_2,
     None => {
-      let uid = { let Ok(user) = console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces); user };
+      let uid = {
+        let Ok(user) =
+          console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+        user
+      };
 
       PathBuf::from(format!("/run/user/{uid}"))
     }

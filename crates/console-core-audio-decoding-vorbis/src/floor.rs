@@ -37,13 +37,15 @@ impl Floor {
 
         Ok(Floor::Zero(floor))
       }
-      1 => {
-        let floor = Floor1::read(bs, codebooks)?;
-
-        Ok(Floor::One(floor))
-      }
+      1 => Self::read_floor(bs, codebooks),
       _ => decode_error("vorbis: invalid floor type"),
     }
+  }
+
+  fn read_floor(bs: &mut BitReaderRtl<'_>, codebooks: u16) -> Result<Floor, Error> {
+    let floor = Floor1::read(bs, codebooks)?;
+
+    Ok(Floor::One(floor))
   }
 
   pub(crate) fn read_channel(

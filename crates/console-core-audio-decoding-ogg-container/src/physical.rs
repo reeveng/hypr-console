@@ -163,7 +163,10 @@ fn bisect_step(mut bisection: Bisection<'_>) -> Stepped<Bisection<'_>, ByteRange
     None => bisection.range.end = mid,
   }
 
-  let span = bisection.range.end.within_limits_subtract(bisection.range.start);
+  let span = bisection
+    .range
+    .end
+    .within_limits_subtract(bisection.range.start);
 
   match span.cmp(&bisection.linear_scan_len) {
     Ordering::Less => Ok(Step::Halt(Ok(bisection.range))),
@@ -203,15 +206,7 @@ pub fn probe_stream_end(
   let Ok(stream_count) = fitted::<_, u64>(streams.len());
   let linear_scan_len = stream_count.within_limits_multiply(OGG_PAGE_MAX_SIZE);
 
-  let from = match range.end.checked_sub(linear_scan_len) {
-    Some(tail) => tail.max(range.start),
-    None => range.start,
-  };
-
-  reader.seek(SeekFrom::Start(from))?;
-  pages.next_page(reader)?;
-
-  let scanned = scan_stream_end(reader, pages, streams, range.end)?;
+  let scanned = probe_stream_end_scanned(reader, pages, streams, range, linear_scan_len)?;
 
   let chained = match scanned {
     Some(end) => Ok(Some(end)),
@@ -223,4 +218,22 @@ pub fn probe_stream_end(
   reader.seek(SeekFrom::Start(original_pos))?;
 
   Ok(result)
+}
+
+fn probe_stream_end_scanned(
+  reader: &mut MediaSourceStream,
+  pages: &mut PageReader,
+  streams: &mut Streams,
+  range: ByteRange,
+  linear_scan_len: u64,
+) -> Result<Option<u64>> {
+  let from = match range.end.checked_sub(linear_scan_len) {
+    Some(tail) => tail.max(range.start),
+    None => range.start,
+  };
+
+  reader.seek(SeekFrom::Start(from))?;
+  pages.next_page(reader)?;
+
+  scan_stream_end(reader, pages, streams, range.end)
 }

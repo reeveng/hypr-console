@@ -146,21 +146,13 @@ fn visit_of(seek: &SeekEntry, segment_pos: u64) -> Result<Option<Visit>, Never> 
 
 pub(crate) fn open(mut reader: MediaSourceStream) -> Result<Opened, DecodeError> {
   let range = scan_range(&mut reader)?;
-  let total_len = match range {
-    ScanRange::Seekable(length) => Some(length),
-    ScanRange::ForwardOnly => None,
-  };
+  let Ok(total_len) = open_total_len(range);
   let Ok(mut walker) = Walker::new(reader, total_len);
 
   check_header(&mut walker)?;
 
   let segment_pos = find_segment(&mut walker)?;
-  let mut scan = scan_front(&mut walker, segment_pos)?;
-
-  match range {
-    ScanRange::Seekable(_) => follow_visits(&mut walker, &mut scan, segment_pos)?,
-    ScanRange::ForwardOnly => {}
-  }
+  let mut scan = open_scan(range, &mut walker, segment_pos)?;
 
   let tracks = scan
     .tracks
@@ -176,6 +168,28 @@ pub(crate) fn open(mut reader: MediaSourceStream) -> Result<Opened, DecodeError>
     .ok_or(DecodeError::Absent(MissingElement::Info))?;
 
   finish(walker_2, scan, tracks, &info)
+}
+
+fn open_total_len(range: ScanRange) -> Result<Option<u64>, Never> {
+  Ok(match range {
+    ScanRange::Seekable(length) => Some(length),
+    ScanRange::ForwardOnly => None,
+  })
+}
+
+fn open_scan(
+  range: ScanRange,
+  walker: &mut Walker,
+  segment_pos: u64,
+) -> Result<Scan, DecodeError> {
+  let mut scan = scan_front(walker, segment_pos)?;
+
+  match range {
+    ScanRange::Seekable(_) => follow_visits(walker, &mut scan, segment_pos)?,
+    ScanRange::ForwardOnly => {}
+  }
+
+  Ok(scan)
 }
 
 fn scan_range(reader: &mut MediaSourceStream) -> Result<ScanRange, DecodeError> {
@@ -201,14 +215,18 @@ fn check_header(walker: &mut Walker) -> Result<(), DecodeError> {
   match header_2.id {
     identifiers::EBML => {
       let data = walker.read_payload(&header_2)?;
-      let doc_type = read_doc_type(&data)?;
-
-      match doc_type.as_str() {
-        "matroska" | "webm" => Ok(()),
-        _ => Err(DecodeError::Unsupported(Unsupported::NotMatroska)),
-      }
+      check_ebml(&data)
     }
     _ => Err(DecodeError::Invalid(Invalid::UnexpectedElement)),
+  }
+}
+
+fn check_ebml(data: &std::boxed::Box<[u8]>) -> Result<(), DecodeError> {
+  let doc_type = read_doc_type(data)?;
+
+  match doc_type.as_str() {
+    "matroska" | "webm" => Ok(()),
+    _ => Err(DecodeError::Unsupported(Unsupported::NotMatroska)),
   }
 }
 
@@ -252,12 +270,14 @@ fn absorb_header(
 
       Ok(Flow::Finished)
     }
-    _ => {
-      walker.skip(&header)?;
-
-      Ok(Flow::Onward)
-    }
+    _ => absorb_header_walker(walker, header),
   }
+}
+
+fn absorb_header_walker(walker: &mut Walker, header: ElementHeader) -> Result<Flow, DecodeError> {
+  walker.skip(&header)?;
+
+  Ok(Flow::Onward)
 }
 
 fn scan_front(walker: &mut Walker, segment_pos: u64) -> Result<Scan, DecodeError> {
@@ -287,8 +307,7 @@ fn follow(
 ) -> Result<(), DecodeError> {
   walker.seek(visit.position)?;
 
-  let header = walker.read_header()?;
-  let header_2 = header.ok_or(DecodeError::EndOfStream)?;
+  let header_2 = follow_header(walker)?;
 
   match header_2.id.cmp(&visit.id) {
     Ordering::Equal => {
@@ -298,6 +317,11 @@ fn follow(
     }
     Ordering::Less | Ordering::Greater => Err(DecodeError::Invalid(Invalid::UnexpectedElement)),
   }
+}
+
+fn follow_header(walker: &mut Walker) -> Result<ElementHeader, DecodeError> {
+  let header = walker.read_header()?;
+  header.ok_or(DecodeError::EndOfStream)
 }
 
 fn follow_visits(

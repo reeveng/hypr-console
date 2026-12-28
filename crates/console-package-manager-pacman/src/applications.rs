@@ -317,8 +317,10 @@ fn named_packages(response: Output) -> io::Result<Vec<String>> {
     listing
       .lines()
       .reject(|name| {
-        name.is_empty() || name.bytes().any(|byte| {
-          !matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'@' | b'.' | b'_' | b'+' | b'-')
+        name.as_bytes().first().is_none_or(|_| {
+          name.bytes().any(
+            |byte| !matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'@' | b'.' | b'_' | b'+' | b'-'),
+          )
         })
       })
       .map(str::to_owned)
@@ -349,9 +351,10 @@ fn confirm_installed<Packages: PacmanService>(
 ) -> io::Result<()> {
   let installed = installed_versions().run(manager)?;
 
-  installed.get(package).map(|_| ()).ok_or_else(|| {
-    io::Error::other("The AUR install ended without installing the package.")
-  })
+  installed
+    .get(package)
+    .map(|_| ())
+    .ok_or_else(|| io::Error::other("The AUR install ended without installing the package."))
 }
 
 fn checked(output: Output) -> io::Result<String> {

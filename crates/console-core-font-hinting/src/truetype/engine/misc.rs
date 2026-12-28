@@ -4,8 +4,8 @@
 //!
 //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#miscellaneous-instructions>
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{Engine, OpResult};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_reading::types::F2Dot14;
 
 impl Engine<'_> {
@@ -313,11 +313,7 @@ mod tests {
       let _explicit_slice: &[_] = _explicit_part;
       _explicit_slice
     };
-    engine.op_getvariation().required()?;
-    assert_eq!(engine.value_stack.len(), Ok(2));
-    let required = engine.value_stack.values().required()?;
-    assert_eq!(required, &[first_coord, 0]);
-    let Ok(()) = engine.value_stack.clear();
+    getvariation_engine(&mut engine, first_coord)?;
 
     engine.coords = {
       let _explicit_part = &coords;
@@ -340,6 +336,21 @@ mod tests {
     let selected_axis_values = engine.value_stack.values().required()?;
     assert_eq!(selected_axis_values, &[first_coord, second_coord]);
 
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn getvariation_engine(
+    engine: &mut Engine<'_>,
+    first_coord: i32,
+  ) -> Result<(), crate::TestFailure> {
+    use crate::test_support::Required;
+
+    engine.op_getvariation().required()?;
+    assert_eq!(engine.value_stack.len(), Ok(2));
+    let required = engine.value_stack.values().required()?;
+    assert_eq!(required, &[first_coord, 0]);
+    let Ok(()) = engine.value_stack.clear();
     Ok(())
   }
 

@@ -7,8 +7,8 @@
 //! exhaustive pass. Equal requests from different producers remain distinct
 //! schedules, because their position in a producer is part of the scenario.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::{vec, vec::Vec};
+use console_core_arithmetic::WithinLimitsAdd;
 use core::fmt;
 
 use console_core_never::Never;
@@ -35,10 +35,7 @@ pub fn interleavings<R: Clone>(
   }
 }
 
-fn collect<R: Clone>(
-  streams: &[&[R]],
-  maximum: u32,
-) -> Result<Vec<Vec<R>>, ExplorationError> {
+fn collect<R: Clone>(streams: &[&[R]], maximum: u32) -> Result<Vec<Vec<R>>, ExplorationError> {
   let request_count = streams.iter().try_fold(0_u64, |count, stream| {
     let Ok(stream_length) = fixed_index(stream.len());
 
@@ -143,13 +140,15 @@ fn advance(from_pivot: &mut [u64]) -> Result<Permutation, Never> {
 }
 
 fn pivot(order: &mut [u64]) -> Result<Option<&mut [u64]>, Never> {
-  Ok(match order
-    .array_windows::<2>()
-    .rposition(|[left, right]| left < right)
-  {
-    Some(position) => order.get_mut(position..),
-    None => None,
-  })
+  Ok(
+    match order
+      .array_windows::<2>()
+      .rposition(|[left, right]| left < right)
+    {
+      Some(position) => order.get_mut(position..),
+      None => None,
+    },
+  )
 }
 
 impl fmt::Display for ExplorationError {

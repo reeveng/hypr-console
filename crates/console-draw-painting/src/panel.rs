@@ -156,11 +156,10 @@ pub(super) fn paint_ground(
   fill: Color,
   above: &[Shape],
 ) -> Result<PanelPaint, Never> {
-  let fits = panel.at == origin
-    && panel.size == frame.points
-    && panel.size.width != 0
-    && panel.size.height != 0
-    && canvas.clip.is_none();
+  let fits = match (panel.size.width, panel.size.height, &canvas.clip) {
+    (1.., 1.., None) => (&panel.at, &panel.size) == (&origin, &frame.points),
+    _ => false,
+  };
 
   match FastPath::from(fits) {
     FastPath::Available => {}
@@ -174,6 +173,15 @@ pub(super) fn paint_ground(
     HasSkewAnswer::Yes => return Ok(PanelPaint::Fallback),
   }
 
+  paint_covered_boxes(canvas, panel, fill, above)
+}
+
+fn paint_covered_boxes(
+  canvas: &mut Canvas<'_>,
+  panel: &Panel,
+  fill: Color,
+  above: &[Shape],
+) -> Result<PanelPaint, Never> {
   let Ok(width) = canvas.pixels.width();
   let Ok(height) = canvas.pixels.height();
   let full = ClipBounds {
@@ -217,7 +225,13 @@ pub(super) fn paint_ground(
           radius_halves: HalfPoints(round.within_limits_multiply(2)),
         },
       );
-      let Ok(()) = fill_rounded(canvas, device_box, full, pixel, RoundedFill::Ground(covered));
+      let Ok(()) = fill_rounded(
+        canvas,
+        device_box,
+        full,
+        pixel,
+        RoundedFill::Ground(covered),
+      );
     }
   }
 
@@ -241,6 +255,14 @@ pub(super) fn paint(
     HasSkewAnswer::Yes => return Ok(PanelPaint::Fallback),
   }
 
+  paint_decide_clip(canvas, panel, fill)
+}
+
+fn paint_decide_clip(
+  canvas: &mut Canvas<'_>,
+  panel: &Panel,
+  fill: Color,
+) -> Result<PanelPaint, Never> {
   let Ok(decision) = decide_clip(canvas, panel);
   let clip = match decision {
     ClipDecision::Skip => return Ok(PanelPaint::Rendered),
@@ -280,13 +302,24 @@ pub(super) fn paint_line(
     HasSkewAnswer::Yes => return Ok(PanelPaint::Fallback),
   }
 
-  let axis_aligned = line.from.x == line.to.x || line.from.y == line.to.y;
+  let axis_aligned = matches!(
+    (line.from.x == line.to.x, line.from.y == line.to.y),
+    (true, _) | (_, true)
+  );
 
   match FastPath::from(axis_aligned) {
     FastPath::Available => {}
     FastPath::Fallback => return Ok(PanelPaint::Fallback),
   }
 
+  paint_decide_clip_bounds(canvas, line, ink)
+}
+
+fn paint_decide_clip_bounds(
+  canvas: &mut Canvas<'_>,
+  line: &Line,
+  ink: Color,
+) -> Result<PanelPaint, Never> {
   let half = f64::from(line.width) * 0.5;
   let x_min = f64::from(line.from.x.min(line.to.x)) - half;
   let x_max = f64::from(line.from.x.max(line.to.x)) + half;
@@ -391,6 +424,14 @@ fn decide_clip_bounds(canvas: &Canvas<'_>, logical: Bounds<f64>) -> Result<ClipD
   };
   let Ok(coverage) = clip.coverage_for(rect, canvas.transform);
 
+  decide_clip_bounds_with_coverage(full, clip, coverage)
+}
+
+fn decide_clip_bounds_with_coverage(
+  full: ClipBounds,
+  clip: &crate::raster::ClipMask,
+  coverage: ClipCoverage,
+) -> Result<ClipDecision, Never> {
   Ok(match coverage {
     ClipCoverage::Outside => ClipDecision::Skip,
     ClipCoverage::WithinOpaque => ClipDecision::Paint(full),
@@ -423,11 +464,7 @@ fn paint_edge(
     _ => return Ok(PanelPaint::Fallback),
   }
 
-  let Round(round) = panel.round;
-  let outer_radius = match round {
-    0 => HalfPoints(0),
-    many => HalfPoints(many.within_limits_multiply(2).within_limits_add(wide)),
-  };
+  let Ok((round, outer_radius)) = paint_round(panel, wide);
   let inner_radius = match round {
     0 => HalfPoints(0),
     many => HalfPoints(many.within_limits_multiply(2).within_limits_subtract(wide)),
@@ -452,6 +489,15 @@ fn paint_edge(
   let Ok(()) = stroke_rounded(canvas, BorderBoxes { outer, inner }, clip, pixel);
 
   Ok(PanelPaint::Rendered)
+}
+
+fn paint_round(panel: &Panel, wide: u32) -> Result<(u32, HalfPoints), Never> {
+  let Round(round) = panel.round;
+  let outer_radius = match round {
+    0 => HalfPoints(0),
+    many => HalfPoints(many.within_limits_multiply(2).within_limits_add(wide)),
+  };
+  Ok((round, outer_radius))
 }
 
 fn device_panel_box(
@@ -602,6 +648,16 @@ fn fill_visible_band(
   let Ok(breakpoints) = opaque_cover::y_breakpoints(band, covered);
   let Ok(ys) = breakpoints.as_slice();
 
+  fill_visible_band_with_ys(pixels, pixel, covered, width, ys)
+}
+
+fn fill_visible_band_with_ys(
+  pixels: &mut [[u8; 4]],
+  pixel: [u8; 4],
+  covered: &[ClipBounds],
+  width: u32,
+  ys: &[u32],
+) -> Result<(), Never> {
   for pair in ys.windows(2) {
     let [y0, y1] = match pair {
       [y0, y1] => [*y0, *y1],
@@ -675,6 +731,16 @@ fn fill_band_spans(
     [_, _, ..] => {}
   }
 
+  fill_band_spans_row_len(pixels, width, band, spans, pixel)
+}
+
+fn fill_band_spans_row_len(
+  pixels: &mut [[u8; 4]],
+  width: u32,
+  band: Span,
+  spans: &[Span],
+  pixel: [u8; 4],
+) -> Result<(), Never> {
   let Ok(row_len) = index(width);
   let Ok(start) = index(u64::from(band.start).within_limits_multiply(u64::from(width)));
   let Ok(end) = index(u64::from(band.end).within_limits_multiply(u64::from(width)));
@@ -754,10 +820,12 @@ fn fill_cleared_rows(
   pixel: [u8; 4],
   occluded: &[ClipBounds],
 ) -> Result<(), Never> {
-  let full_width = FastPath::from(
-    shape.bounds.x0.total_cmp(&0.0) != Ordering::Greater
-      && shape.bounds.x1.total_cmp(&f64::from(context.width)) != Ordering::Less,
-  );
+  let full_width = match FastPath::from(shape.bounds.x0.total_cmp(&0.0) != Ordering::Greater) {
+    FastPath::Available => {
+      FastPath::from(shape.bounds.x1.total_cmp(&f64::from(context.width)) != Ordering::Less)
+    }
+    FastPath::Fallback => FastPath::Fallback,
+  };
   let Ok(row_len) = index(stride.get());
   let Ok(flat_plan) = plan_flat_span(
     HorizontalSpan {
@@ -831,7 +899,7 @@ fn fill_one_cleared_row(
   spec: &ClearedRowSpec<'_>,
   pixel: [u8; 4],
 ) -> Result<(), Never> {
-  let inside_flat = py >= spec.bands.flat_top && py < spec.bands.flat_bottom;
+  let inside_flat = (spec.bands.flat_top..spec.bands.flat_bottom).contains(&py);
 
   match FastPath::from(inside_flat) {
     FastPath::Available => match spec.full_width {
@@ -841,18 +909,24 @@ fn fill_one_cleared_row(
       }
       FastPath::Fallback => paint_planned_flat_row(row, spec.flat_plan, pixel, Coverage::Clear),
     },
-    FastPath::Fallback => {
-      let inside_shape = py >= spec.bands.row_start && py < spec.bands.row_end;
+    FastPath::Fallback => fill_one_cleared_row_for_fallback(row, py, context, spec, pixel),
+  }
+}
 
-      match FastPath::from(inside_shape) {
-        FastPath::Available => {
-          paint_curved_row(row, context, py, spec.shape, pixel, Coverage::Clear)
-        }
-        FastPath::Fallback => {
-          row.fill([0, 0, 0, 0]);
-          Ok(())
-        }
-      }
+fn fill_one_cleared_row_for_fallback(
+  row: &mut [[u8; 4]],
+  py: u32,
+  context: RowContext,
+  spec: &ClearedRowSpec<'_>,
+  pixel: [u8; 4],
+) -> Result<(), Never> {
+  let inside_shape = (spec.bands.row_start..spec.bands.row_end).contains(&py);
+
+  match FastPath::from(inside_shape) {
+    FastPath::Available => paint_curved_row(row, context, py, spec.shape, pixel, Coverage::Clear),
+    FastPath::Fallback => {
+      row.fill([0, 0, 0, 0]);
+      Ok(())
     }
   }
 }
@@ -869,7 +943,8 @@ fn fill_blended_rows(
   let flat_top = bands.flat_top.clamp(bands.row_start, bands.row_end);
   let flat_bottom = bands.flat_bottom.clamp(flat_top, bands.row_end);
 
-  let Ok(top_start) = index(u64::from(bands.row_start).within_limits_multiply(u64::from(stride.get())));
+  let Ok(top_start) =
+    index(u64::from(bands.row_start).within_limits_multiply(u64::from(stride.get())));
   let Ok(top_end) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(top_start..top_end) {
@@ -890,7 +965,8 @@ fn fill_blended_rows(
     context.clip,
   );
   let Ok(flat_start) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
-  let Ok(flat_end) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
+  let Ok(flat_end) =
+    index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(flat_start..flat_end) {
     Some(slice) => {
@@ -901,8 +977,10 @@ fn fill_blended_rows(
     None => {}
   }
 
-  let Ok(bot_start) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
-  let Ok(bot_end) = index(u64::from(bands.row_end).within_limits_multiply(u64::from(stride.get())));
+  let Ok(bot_start) =
+    index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
+  let Ok(bot_end) =
+    index(u64::from(bands.row_end).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(bot_start..bot_end) {
     Some(slice) => {
@@ -959,7 +1037,8 @@ fn stroke_rounded(
   let flat_top = bands.flat_top.clamp(bands.row_start, bands.row_end);
   let flat_bottom = bands.flat_bottom.clamp(flat_top, bands.row_end);
 
-  let Ok(top_start) = index(u64::from(bands.row_start).within_limits_multiply(u64::from(stride.get())));
+  let Ok(top_start) =
+    index(u64::from(bands.row_start).within_limits_multiply(u64::from(stride.get())));
   let Ok(top_end) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(top_start..top_end) {
@@ -986,7 +1065,8 @@ fn stroke_rounded(
     context.clip,
   );
   let Ok(flat_start) = index(u64::from(flat_top).within_limits_multiply(u64::from(stride.get())));
-  let Ok(flat_end) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
+  let Ok(flat_end) =
+    index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(flat_start..flat_end) {
     Some(slice) => {
@@ -998,8 +1078,10 @@ fn stroke_rounded(
     None => {}
   }
 
-  let Ok(bot_start) = index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
-  let Ok(bot_end) = index(u64::from(bands.row_end).within_limits_multiply(u64::from(stride.get())));
+  let Ok(bot_start) =
+    index(u64::from(flat_bottom).within_limits_multiply(u64::from(stride.get())));
+  let Ok(bot_end) =
+    index(u64::from(bands.row_end).within_limits_multiply(u64::from(stride.get())));
 
   match pixels.get_mut(bot_start..bot_end) {
     Some(slice) => {
@@ -1033,17 +1115,7 @@ fn plan_flat_span(span: HorizontalSpan, clip: ClipBounds) -> Result<FlatSpanPlan
 
   let Ok([outer, solid]) = clamped_span_columns(span, clip);
   let left_end = solid.start.min(outer.end);
-  let left_edge = match outer.start.cmp(&left_end) {
-    Ordering::Less => {
-      let Ok(coverage) = edge_coverage(outer.start, span);
-
-      Some(FlatEdgePixel {
-        column: outer.start,
-        coverage,
-      })
-    }
-    Ordering::Equal | Ordering::Greater => None,
-  };
+  let Ok(left_edge) = plan_flat_span_left_edge(span, outer, left_end);
   let right_start = solid.end.max(left_end);
   let right_edge = match right_start.cmp(&outer.end) {
     Ordering::Less => {
@@ -1063,6 +1135,24 @@ fn plan_flat_span(span: HorizontalSpan, clip: ClipBounds) -> Result<FlatSpanPlan
     left_edge,
     right_edge,
   }))
+}
+
+fn plan_flat_span_left_edge(
+  span: HorizontalSpan,
+  outer: ColumnRange,
+  left_end: u32,
+) -> Result<Option<FlatEdgePixel>, Never> {
+  Ok(match outer.start.cmp(&left_end) {
+    Ordering::Less => {
+      let Ok(coverage) = edge_coverage(outer.start, span);
+
+      Some(FlatEdgePixel {
+        column: outer.start,
+        coverage,
+      })
+    }
+    Ordering::Equal | Ordering::Greater => None,
+  })
 }
 
 fn paint_planned_flat_row(
@@ -1085,27 +1175,24 @@ fn paint_planned_flat_row(
   let Ok(()) = clear_outside(row, active.outer, &mode);
   let Ok(()) = fill_solid_range(row, active.solid, pixel);
 
-  match active.left_edge {
-    Some(edge) => {
-      let Ok(at) = index(edge.column);
+  let Ok(()) = paint_flat_edge(row, pixel, &mode, active.left_edge);
+
+  paint_flat_edge(row, pixel, &mode, active.right_edge)
+}
+
+fn paint_flat_edge(
+  row: &mut [[u8; 4]],
+  pixel: [u8; 4],
+  mode: &Coverage,
+  edge: Option<FlatEdgePixel>,
+) -> Result<(), Never> {
+  match edge {
+    Some(FlatEdgePixel { column, coverage }) => {
+      let Ok(at) = index(column);
 
       match row.get_mut(at) {
         Some(target) => {
-          let Ok(()) = write_pixel(target, pixel, edge.coverage, &mode);
-        }
-        None => {}
-      }
-    }
-    None => {}
-  }
-
-  match active.right_edge {
-    Some(edge) => {
-      let Ok(at) = index(edge.column);
-
-      match row.get_mut(at) {
-        Some(target) => {
-          let Ok(()) = write_pixel(target, pixel, edge.coverage, &mode);
+          let Ok(()) = write_pixel(target, pixel, coverage, mode);
         }
         None => {}
       }
@@ -1130,14 +1217,20 @@ fn clear_outside(
         None => {}
       }
 
-      let Ok(after_start) = index(columns.end);
-
-      match row.get_mut(after_start..) {
-        Some(after) => after.fill([0, 0, 0, 0]),
-        None => {}
-      }
+      let Ok(()) = clear_outside_after_start(row, columns);
     }
     Coverage::Blend => {}
+  }
+
+  Ok(())
+}
+
+fn clear_outside_after_start(row: &mut [[u8; 4]], columns: ColumnRange) -> Result<(), Never> {
+  let Ok(after_start) = index(columns.end);
+
+  match row.get_mut(after_start..) {
+    Some(after) => after.fill([0, 0, 0, 0]),
+    None => {}
   }
 
   Ok(())
@@ -1281,6 +1374,10 @@ fn paint_stroke_transition_pixel(
   }
 
   let Ok(cov) = whole_u8((sum * 0.25).clamp(0.0, 1.0) * 255.0);
+  paint_cov(row, px, pixel, cov)
+}
+
+fn paint_cov(row: &mut [[u8; 4]], px: u32, pixel: [u8; 4], cov: u8) -> Result<(), Never> {
   let Ok(at) = index(px);
 
   match row.get_mut(at) {
@@ -1297,14 +1394,7 @@ fn fill_transition_middle(
   inner_spans: [Option<HorizontalSpan>; 4],
   pixel: [u8; 4],
 ) -> Result<(), Never> {
-  let mut net_active = 0u8;
-
-  for (out_span, in_span) in outer_spans.into_iter().zip(inner_spans) {
-    match (out_span, in_span) {
-      (Some(_), None) => net_active = net_active.within_limits_add(1),
-      _ => {}
-    }
-  }
+  let Ok(net_active) = fill_transition_middle_net_active(outer_spans, inner_spans);
 
   match net_active {
     0 => Ok(()),
@@ -1320,6 +1410,22 @@ fn fill_transition_middle(
       }
     }
   }
+}
+
+fn fill_transition_middle_net_active(
+  outer_spans: [Option<HorizontalSpan>; 4],
+  inner_spans: [Option<HorizontalSpan>; 4],
+) -> Result<u8, Never> {
+  let mut net_active = 0u8;
+
+  for (out_span, in_span) in outer_spans.into_iter().zip(inner_spans) {
+    match (out_span, in_span) {
+      (Some(_), None) => net_active = net_active.within_limits_add(1),
+      _ => {}
+    }
+  }
+
+  Ok(net_active)
 }
 
 fn paint_stroke_transition_row(
@@ -1486,6 +1592,15 @@ fn blend_constant_span(
     _ => {}
   }
 
+  blend_constant_span_source_over_solid_bgra(simd, span, pixel, coverage)
+}
+
+fn blend_constant_span_source_over_solid_bgra(
+  simd: Simd,
+  span: &mut [[u8; 4]],
+  pixel: [u8; 4],
+  coverage: u8,
+) -> Result<(), Never> {
   let Ok(written) = simd.source_over_solid_bgra(pixel, coverage, span);
   let Ok(at) = index(written);
 
@@ -1521,6 +1636,16 @@ fn fill_sampled_interior(
     None => return Ok(()),
   };
 
+  fill_sampled_interior_with_middle(simd, active, pixel, mode, middle)
+}
+
+fn fill_sampled_interior_with_middle(
+  simd: Simd,
+  active: u8,
+  pixel: [u8; 4],
+  mode: &Coverage,
+  middle: &mut [[u8; 4]],
+) -> Result<(), Never> {
   match active {
     4 => {
       middle.fill(pixel);
@@ -1640,10 +1765,10 @@ fn blend_over(target: &mut [u8; 4], pixel: [u8; 4], coverage: u8) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
   use console_core_color::{Oklch, Rgba};
   use console_core_geometry::{Point, Size};
+  use console_core_iteration::reject::*;
   use console_core_path_rasterizer::{LineCap, Paint, PathBuilder, Stroke, Transform};
   use console_core_shapes::{Clip, Edge, Font, Line, Panel, Round, Shape, Text, Weight};
 
@@ -1986,11 +2111,7 @@ mod tests {
     match shapes.get(1..) {
       Some(rest) => {
         for shape in rest {
-          match shape {
-            Shape::Panel(panel) => crate::draw_panel(&mut canvas, panel)?,
-            Shape::Clip(clip) => canvas.set_clip(*clip)?,
-            Shape::Line(_) | Shape::Text(_) | Shape::Picture(_) | Shape::Cropped(_) => {}
-          }
+          check_shape(&mut canvas, shape)?;
         }
       }
       None => {}
@@ -2002,19 +2123,35 @@ mod tests {
     Ok(())
   }
 
+  fn check_shape(canvas: &mut Canvas<'_>, shape: &Shape) -> Result<(), CheckError> {
+    match shape {
+      Shape::Panel(panel) => crate::draw_panel(canvas, panel)?,
+      Shape::Clip(clip) => canvas.set_clip(*clip)?,
+      Shape::Line(_) | Shape::Text(_) | Shape::Picture(_) | Shape::Cropped(_) => {}
+    }
+
+    Ok(())
+  }
+
   #[test]
   fn covered_ground_is_bit_exact_with_full_paint_on_poisoned_buffers() -> Result<(), CheckError> {
-    let c0 = sample_color("1a1d24")?;
-    let c1 = sample_color("2a3240")?;
-    let c2 = sample_color("3a4a60")?;
-    let c3 = sample_color("88aaff")?;
-    let colors = [c0, c1, c2, c3];
+    let colors = prepare_colors()?;
 
     for scale in [[1u32, 1u32], [5, 4], [3, 2], [2, 1], [5, 2]] {
       check_opaque_cover_scale(scale, colors)?;
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_colors() -> Result<[Oklch; 4], CheckError> {
+    let c0 = sample_color("1a1d24")?;
+    let c1 = sample_color("2a3240")?;
+    let c2 = sample_color("3a4a60")?;
+    let c3 = sample_color("88aaff")?;
+    let colors = [c0, c1, c2, c3];
+    Ok(colors)
   }
 
   #[test]

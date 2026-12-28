@@ -52,74 +52,33 @@ pub mod volume;
 pub mod wallpaper;
 pub mod workspaces;
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_test_stages::Error;
 use console_test_stages::checking::{Check, CheckResult, Named, Why};
 
-#[derive(Debug)]
-pub enum Unchecked {
-  Stage(Error),
-  Machine(std::io::Error),
-  Read(PathBuf, std::io::Error),
-  Temporary(console_core_temporary_directories::Unmade),
-  Unparsed(toml::de::Error),
-  NoGround(PathBuf),
-  ShowingInstead(String),
-  NotInTheTable(String, Vec<String>),
-  StillRepainting,
-  NoPlate(String),
-  NoColor(String),
-  NoRuntime,
-  NoSuchCheck,
-  SomeonesMachine,
-  Concurrently(console_concurrency::Error),
-}
-
-impl fmt::Display for Unchecked {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unchecked::Stage(fault) => write!(to, "{fault}"),
-      Unchecked::Machine(fault) => write!(to, "{fault}"),
-      Unchecked::Read(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Unchecked::Temporary(fault) => write!(to, "{fault}"),
-      Unchecked::Concurrently(fault) => write!(to, "{fault}"),
-      Unchecked::Unparsed(fault) => write!(to, "{fault}"),
-      Unchecked::NoGround(at) => write!(to, "{} sets no ground color", at.display()),
-      Unchecked::ShowingInstead(showing) => {
-        write!(to, "the wallpaper daemon is showing {showing}")
-      }
-      Unchecked::NotInTheTable(path, names) => write!(
-        to,
-        "the wallpaper is {path}, which theme/sky.toml does not name. It names {}",
-        names.join(", ")
-      ),
-      Unchecked::StillRepainting => write!(
-        to,
-        "the home screen went on repainting with the pointer standing still"
-      ),
-      Unchecked::NoPlate(spent) => {
-        write!(
-          to,
-          "the palette spends no {spent} for a square to be read by"
-        )
-      }
-      Unchecked::NoColor(name) => {
-        write!(to, "the palette this machine spends has no {name}")
-      }
-      Unchecked::NoRuntime => write!(
-        to,
-        "XDG_RUNTIME_DIR: nothing says where this session keeps its marks"
-      ),
-      Unchecked::NoSuchCheck => write!(to, "no checks by that name"),
-      Unchecked::SomeonesMachine => write!(
-        to,
-        "that is someone's machine. Add --dry-run to see what would happen, \
-                 or --yes to do it."
-      ),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unchecked {
+    Stage(fault: Error) => "{fault}",
+    Machine(fault: std::io::Error) => "{fault}",
+    Read(at: PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    Temporary(fault: console_core_temporary_directories::Unmade) => "{fault}",
+    Unparsed(fault: toml::de::Error) => "{fault}",
+    NoGround(at: PathBuf) => ("{} sets no ground color", at.display()),
+    ShowingInstead(showing: String) => "the wallpaper daemon is showing {showing}",
+    NotInTheTable(path: String, names: Vec<String>) =>
+      ("the wallpaper is {path}, which theme/sky.toml does not name. It names {}", names.join(", ")),
+    StillRepainting => "the home screen went on repainting with the pointer standing still",
+    NoPlate(spent: String) => "the palette spends no {spent} for a square to be read by",
+    NoColor(name: String) => "the palette this machine spends has no {name}",
+    NoRuntime => "XDG_RUNTIME_DIR: nothing says where this session keeps its marks",
+    NoSuchCheck => "no checks by that name",
+    SomeonesMachine =>
+      "that is someone's machine. Add --dry-run to see what would happen, \
+                 or --yes to do it.",
+    Concurrently(fault: console_concurrency::Error) => "{fault}",
   }
 }
 
@@ -144,11 +103,7 @@ fn after_removal(checked: CheckResult, at: &Path, removal: std::io::Result<()>) 
   }
 }
 
-fn removal_fault(
-  checked: CheckResult,
-  at: &Path,
-  cause: std::io::Error,
-) -> CheckResult {
+fn removal_fault(checked: CheckResult, at: &Path, cause: std::io::Error) -> CheckResult {
   match cause.kind().cmp(&std::io::ErrorKind::NotFound) {
     ::core::cmp::Ordering::Equal => checked,
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
@@ -254,9 +209,8 @@ pub fn select(words: &[String]) -> Result<Vec<&'static Check>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::collections::{BTreeSet, HashSet};
 
   #[test]

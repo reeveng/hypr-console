@@ -85,23 +85,32 @@ impl Template {
       Template::Zero => &ZERO,
       Template::One => &ONE,
     };
-    let [decoded, reference] = *adaptive;
-    let taps = slots
-      .iter()
-      .map(|slot| {
-        let (source, at) = match slot {
-          Slot::Decoded(x, y) => (Source::Decoded, Point { x: *x, y: *y }),
-          Slot::Reference(x, y) => (Source::Reference, Point { x: *x, y: *y }),
-          Slot::DecodedAdaptive => (Source::Decoded, decoded),
-          Slot::ReferenceAdaptive => (Source::Reference, reference),
-        };
-        let Ok(made) = tap(source, at);
-
-        made
-      })
-      .collect();
+    let Ok(taps) = Self::neighbourhood_taps(adaptive, slots);
 
     Neighbourhood::new(taps)
+  }
+
+  fn neighbourhood_taps(
+    adaptive: &[Point<i8>; 2],
+    slots: &[Slot],
+  ) -> Result<alloc::vec::Vec<Tap>, Never> {
+    let [decoded, reference] = *adaptive;
+    Ok(
+      slots
+        .iter()
+        .map(|slot| {
+          let (source, at) = match slot {
+            Slot::Decoded(x, y) => (Source::Decoded, Point { x: *x, y: *y }),
+            Slot::Reference(x, y) => (Source::Reference, Point { x: *x, y: *y }),
+            Slot::DecodedAdaptive => (Source::Decoded, decoded),
+            Slot::ReferenceAdaptive => (Source::Reference, reference),
+          };
+          let Ok(made) = tap(source, at);
+
+          made
+        })
+        .collect(),
+    )
   }
 }
 
@@ -141,6 +150,15 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
     0 => Prediction::Plain,
     _ => Prediction::Typical,
   };
+  parse_prediction(reader, info, template, prediction)
+}
+
+fn parse_prediction<'a>(
+  reader: &mut Reader<'a>,
+  info: RegionInfo,
+  template: Template,
+  prediction: Prediction,
+) -> Result<Header<'a>, DecodeError> {
   let adaptive = match template {
     Template::Zero => parse_adaptive(reader)?,
     Template::One => [Point { x: 0, y: 0 }; 2],
@@ -162,15 +180,7 @@ pub(crate) fn decode_region(
 ) -> Result<Bitmap, DecodeError> {
   let info = &header.info;
 
-  match (
-    info.size.width > reference.size.width,
-    info.size.height > reference.size.height,
-  ) {
-    (false, false) => {}
-    (true, _) | (_, true) => return Err(DecodeError::InvalidDimension),
-  }
-
-  let shift = reference.shift_to(info.origin)?;
+  let shift = decode_shift(reference, info)?;
   let mut bitmap = Bitmap::new(info.size, info.origin, Color::White)?;
   let Ok(bits) = header.template.context_bits();
   let mut contexts = arithmetic::contexts(bits)?;
@@ -194,6 +204,18 @@ pub(crate) fn decode_region(
   )?;
 
   Ok(bitmap)
+}
+
+fn decode_shift(reference: &Bitmap, info: &RegionInfo) -> Result<Point<i32>, DecodeError> {
+  match (
+    info.size.width > reference.size.width,
+    info.size.height > reference.size.height,
+  ) {
+    (false, false) => {}
+    (true, _) | (_, true) => return Err(DecodeError::InvalidDimension),
+  }
+
+  reference.shift_to(info.origin)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -288,7 +310,7 @@ fn surroundings(reference: &Reference<'_>, at: Point<i32>) -> Result<Option<u32>
       };
       let Ok(pixel) = reference.bitmap.get(place);
 
-      agreeing = agreeing && pixel == middle;
+      agreeing = (agreeing, pixel) == (true, middle);
     }
   }
 

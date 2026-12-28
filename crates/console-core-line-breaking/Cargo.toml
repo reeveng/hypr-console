@@ -13,6 +13,7 @@ name = "console_core_line_breaking"
 path = "src/lib.rs"
 
 [dependencies]
+console-core-application-programming-interface-compatibility.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

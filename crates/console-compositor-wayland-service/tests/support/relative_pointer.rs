@@ -3,7 +3,9 @@
 use super::*;
 use console_compositor_core::input::RelativeMotion;
 use console_core_geometry::Point;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::protocols::wp::relative_pointer::zv1::client::{
   zwp_relative_pointer_manager_v1, zwp_relative_pointer_v1,
 };

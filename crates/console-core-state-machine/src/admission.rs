@@ -143,7 +143,10 @@ fn empty<T: Copy, const N: usize>() -> Result<State<T, N>, Never> {
 }
 
 fn stay<T, const N: usize>(state: State<T, N>) -> Result<Turn<T, N>, Never> {
-  Ok(Turn { state, effect: None })
+  Ok(Turn {
+    state,
+    effect: None,
+  })
 }
 
 fn restore<T: Copy, const N: usize>(mut state: State<T, N>) -> Result<Turn<T, N>, Never> {
@@ -162,7 +165,10 @@ fn restore<T: Copy, const N: usize>(mut state: State<T, N>) -> Result<Turn<T, N>
   }
 }
 
-fn admit<T: Copy + Eq, const N: usize>(mut state: State<T, N>, record: Admitted<T>) -> Result<Turn<T, N>, Never> {
+fn admit<T: Copy + Eq, const N: usize>(
+  mut state: State<T, N>,
+  record: Admitted<T>,
+) -> Result<Turn<T, N>, Never> {
   let Ok(seen) = find(&state, record);
 
   match seen {
@@ -219,7 +225,10 @@ fn interrupt<T: Copy, const N: usize>(mut state: State<T, N>) -> Result<Turn<T, 
     Activity::Running(record) => {
       state.activity = Activity::Stopping(record);
       state.notice = Notice::Interrupted(record);
-      Ok(Turn { state, effect: Some(Action::Stop(record)) })
+      Ok(Turn {
+        state,
+        effect: Some(Action::Stop(record)),
+      })
     }
   }
 }
@@ -253,12 +262,18 @@ fn start<T: Copy, const N: usize>(mut state: State<T, N>) -> Result<Turn<T, N>, 
     Some(record) => {
       state.activity = Activity::Running(record);
       state.notice = Notice::Started(record);
-      Ok(Turn { state, effect: Some(Action::Run(record)) })
+      Ok(Turn {
+        state,
+        effect: Some(Action::Run(record)),
+      })
     }
   }
 }
 
-fn finished<T: Copy, const N: usize>(mut state: State<T, N>, operation: Operation) -> Result<Turn<T, N>, Never> {
+fn finished<T: Copy, const N: usize>(
+  mut state: State<T, N>,
+  operation: Operation,
+) -> Result<Turn<T, N>, Never> {
   match state.activity {
     Activity::Running(record) => match Fit::from(record.operation == operation) {
       Fit::Same => {
@@ -272,7 +287,10 @@ fn finished<T: Copy, const N: usize>(mut state: State<T, N>, operation: Operatio
   }
 }
 
-fn stopped<T: Copy, const N: usize>(state: State<T, N>, operation: Operation) -> Result<Turn<T, N>, Never> {
+fn stopped<T: Copy, const N: usize>(
+  state: State<T, N>,
+  operation: Operation,
+) -> Result<Turn<T, N>, Never> {
   match state.activity {
     Activity::Stopping(record) => match Fit::from(record.operation == operation) {
       Fit::Same => keep_admission(state, record),
@@ -330,7 +348,10 @@ impl From<bool> for Fit {
   }
 }
 
-fn find<T: Copy + Eq, const N: usize>(state: &State<T, N>, record: Admitted<T>) -> Result<Seen, Never> {
+fn find<T: Copy + Eq, const N: usize>(
+  state: &State<T, N>,
+  record: Admitted<T>,
+) -> Result<Seen, Never> {
   let mut seen = match state.activity {
     Activity::Idle => Seen::Absent,
     Activity::Running(saved) | Activity::Stopping(saved) => {
@@ -371,7 +392,9 @@ fn combine(current: Seen, next: Seen) -> Result<Seen, Never> {
   Ok(match (current, next) {
     (Seen::Same, Seen::Absent | Seen::Same | Seen::Different)
     | (Seen::Absent | Seen::Different, Seen::Same) => Seen::Same,
-    (Seen::Different, Seen::Absent | Seen::Different) | (Seen::Absent, Seen::Different) => Seen::Different,
+    (Seen::Different, Seen::Absent | Seen::Different) | (Seen::Absent, Seen::Different) => {
+      Seen::Different
+    }
     (Seen::Absent, Seen::Absent) => Seen::Absent,
   })
 }
@@ -473,7 +496,10 @@ fn shift<T: Copy, const N: usize>(
   Ok((taken, occupied.within_limits_subtract(1)))
 }
 
-fn slide<T: Copy, const N: usize>(waiting: &mut [Option<Admitted<T>>; N], occupied: u32) -> Result<(), Never> {
+fn slide<T: Copy, const N: usize>(
+  waiting: &mut [Option<Admitted<T>>; N],
+  occupied: u32,
+) -> Result<(), Never> {
   for place in 1..occupied {
     let Ok(at) = index(place);
     let moved = match waiting.get_mut(at) {
@@ -529,7 +555,10 @@ fn classify<T: Copy>(event: Event<T>) -> Result<Class<T>, Never> {
     Event::Interrupt => Class::Open(Opening::Interrupt),
     Event::Resume => Class::Open(Opening::Resume),
     Event::Finished(operation) | Event::Stopped(operation) => {
-      let Ok(end) = ended(operation, Closing::from(matches!(event, Event::Finished(_))));
+      let Ok(end) = ended(
+        operation,
+        Closing::from(matches!(event, Event::Finished(_))),
+      );
 
       Class::End(end)
     }
@@ -543,7 +572,10 @@ fn ended(operation: Operation, closing: Closing) -> Result<End, Never> {
   })
 }
 
-fn apply_open<T: Copy + Eq, const N: usize>(state: State<T, N>, open: Opening<T>) -> Result<Turn<T, N>, Never> {
+fn apply_open<T: Copy + Eq, const N: usize>(
+  state: State<T, N>,
+  open: Opening<T>,
+) -> Result<Turn<T, N>, Never> {
   match open {
     Opening::Admit(record) => admit(state, record),
     Opening::Wake => wake(state),
@@ -563,9 +595,18 @@ fn apply_end<T: Copy, const N: usize>(state: State<T, N>, end: End) -> Result<Tu
 mod tests {
   use super::*;
 
-  const FIRST: Admitted<u8> = Admitted { operation: Operation(1), body: 4 };
-  const OTHER_BODY: Admitted<u8> = Admitted { operation: Operation(1), body: 9 };
-  const SECOND: Admitted<u8> = Admitted { operation: Operation(2), body: 5 };
+  const FIRST: Admitted<u8> = Admitted {
+    operation: Operation(1),
+    body: 4,
+  };
+  const OTHER_BODY: Admitted<u8> = Admitted {
+    operation: Operation(1),
+    body: 9,
+  };
+  const SECOND: Admitted<u8> = Admitted {
+    operation: Operation(2),
+    body: 5,
+  };
 
   fn open<const N: usize>() -> Result<State<u8, N>, Never> {
     let Ok(turn) = Inbox::<u8, N>::initialize(&(), None);
@@ -575,33 +616,51 @@ mod tests {
 
   #[test]
   fn the_same_admission_is_not_a_second_record() {
-    let Ok(accepted) = Inbox::<u8, 2>::handle({
-      let Ok(opened) = open();
-      opened
-    }, Event::Admit(FIRST));
+    let Ok(accepted) = Inbox::<u8, 2>::handle(
+      {
+        let Ok(opened) = open();
+        opened
+      },
+      Event::Admit(FIRST),
+    );
     assert_eq!(accepted.effect, None);
     assert_eq!(accepted.state.notice(), Ok(Notice::Accepted(FIRST)));
     let Ok(repeated) = Inbox::<u8, 2>::handle(accepted.state, Event::Admit(FIRST));
     assert_eq!(repeated.state.notice(), Ok(Notice::Repeated(FIRST)));
     assert_eq!(repeated.state.next_admission(), Ok(Some(FIRST)));
     let Ok(mismatched) = Inbox::<u8, 2>::handle(repeated.state, Event::Admit(OTHER_BODY));
-    assert_eq!(mismatched.state.notice(), Ok(Notice::Mismatched(OTHER_BODY)));
+    assert_eq!(
+      mismatched.state.notice(),
+      Ok(Notice::Mismatched(OTHER_BODY))
+    );
     assert_eq!(mismatched.state.next_admission(), Ok(Some(FIRST)));
     let Ok(second) = Inbox::<u8, 2>::handle(mismatched.state, Event::Admit(SECOND));
-    let Ok(full) = Inbox::<u8, 2>::handle(second.state, Event::Admit(Admitted { operation: Operation(3), body: 1 }));
+    let Ok(full) = Inbox::<u8, 2>::handle(
+      second.state,
+      Event::Admit(Admitted {
+        operation: Operation(3),
+        body: 1,
+      }),
+    );
     assert_eq!(
       full.state.notice(),
-      Ok(Notice::Full(Admitted { operation: Operation(3), body: 1 }))
+      Ok(Notice::Full(Admitted {
+        operation: Operation(3),
+        body: 1
+      }))
     );
     assert_eq!(full.state.next_admission(), Ok(Some(FIRST)));
   }
 
   #[test]
   fn a_wake_coalesces_and_resume_is_what_runs() {
-    let Ok(accepted) = Inbox::<u8, 2>::handle({
-      let Ok(opened) = open();
-      opened
-    }, Event::Admit(FIRST));
+    let Ok(accepted) = Inbox::<u8, 2>::handle(
+      {
+        let Ok(opened) = open();
+        opened
+      },
+      Event::Admit(FIRST),
+    );
     let Ok(awake) = Inbox::<u8, 2>::handle(accepted.state, Event::Wake);
     assert_eq!(awake.effect, None);
     assert_eq!(awake.state.wake(), Ok(Wake::Pending));
@@ -618,10 +677,13 @@ mod tests {
 
   #[test]
   fn interrupt_keeps_the_admission() {
-    let Ok(accepted) = Inbox::<u8, 2>::handle({
-      let Ok(opened) = open();
-      opened
-    }, Event::Admit(FIRST));
+    let Ok(accepted) = Inbox::<u8, 2>::handle(
+      {
+        let Ok(opened) = open();
+        opened
+      },
+      Event::Admit(FIRST),
+    );
     let Ok(awake) = Inbox::<u8, 2>::handle(accepted.state, Event::Wake);
     let Ok(stopped) = Inbox::<u8, 2>::handle(awake.state, Event::Interrupt);
     assert_eq!(stopped.effect, None);
@@ -633,10 +695,13 @@ mod tests {
 
   #[test]
   fn resume_joins_a_running_attempt_and_a_late_finish_loses_to_withdrawal() {
-    let Ok(accepted) = Inbox::<u8, 2>::handle({
-      let Ok(opened) = open();
-      opened
-    }, Event::Admit(FIRST));
+    let Ok(accepted) = Inbox::<u8, 2>::handle(
+      {
+        let Ok(opened) = open();
+        opened
+      },
+      Event::Admit(FIRST),
+    );
     let Ok(queued) = Inbox::<u8, 2>::handle(accepted.state, Event::Admit(SECOND));
     let Ok(started) = Inbox::<u8, 2>::handle(queued.state, Event::Resume);
     let Ok(joined) = Inbox::<u8, 2>::handle(started.state, Event::Resume);
@@ -662,10 +727,13 @@ mod tests {
 
   #[test]
   fn restoring_a_running_attempt_does_not_run_it_again() {
-    let Ok(accepted) = Inbox::<u8, 2>::handle({
-      let Ok(opened) = open();
-      opened
-    }, Event::Admit(FIRST));
+    let Ok(accepted) = Inbox::<u8, 2>::handle(
+      {
+        let Ok(opened) = open();
+        opened
+      },
+      Event::Admit(FIRST),
+    );
     let Ok(queued) = Inbox::<u8, 2>::handle(accepted.state, Event::Admit(SECOND));
     let Ok(started) = Inbox::<u8, 2>::handle(queued.state, Event::Resume);
     let Ok(restored) = Inbox::<u8, 2>::initialize(&(), Some(started.state));

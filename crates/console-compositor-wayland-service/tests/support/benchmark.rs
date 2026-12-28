@@ -1,7 +1,7 @@
 //! Run the same public Wayland workload against any compatible compositor.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_time::DurationArithmetic;
 mod comparison;
 mod interaction;
@@ -15,10 +15,10 @@ use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, fixed_index, index};
 use console_core_time::Duration;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
-use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use console_operating_system::wayland::client::protocol::{wl_buffer, wl_keyboard};
 use console_operating_system::wayland::client::{WEnum, backend::WaylandError};
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system_descriptors::{Conditions, WatchSource};
+use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::num::NonZeroU32;
@@ -91,11 +91,15 @@ enum Mode {
 
 enum ActiveMode {
   Criterion(comparison::Suite),
-  Throughput,
+  Throughput(ThroughputMode),
   Paced(PacedMode),
-  CaptureThroughput,
   Pointer,
   Input,
+}
+
+enum ThroughputMode {
+  Commits,
+  Capture,
 }
 
 enum PacedMode {
@@ -108,31 +112,87 @@ impl TryFrom<&str> for Mode {
   type Error = &'static str;
 
   fn try_from(value: &str) -> std::result::Result<Self, Self::Error> {
-    Ok(match value {
-      "idle" => Self::Idle,
-      "criterion" => Self::Active(ActiveMode::Criterion(comparison::Suite::Commits)),
-      "criterion-surfaces" => Self::Active(ActiveMode::Criterion(comparison::Suite::Surfaces)),
-      "criterion-windows" => Self::Active(ActiveMode::Criterion(comparison::Suite::Windows)),
-      "criterion-capture" => Self::Active(ActiveMode::Criterion(comparison::Suite::Capture)),
-      "criterion-pointer" => Self::Active(ActiveMode::Criterion(comparison::Suite::Pointer)),
-      "throughput" => Self::Active(ActiveMode::Throughput),
-      "paced" => Self::Active(ActiveMode::Paced(PacedMode::Callbacks)),
-      "capture" => Self::Active(ActiveMode::Paced(PacedMode::Readback)),
-      "capture-throughput" => Self::Active(ActiveMode::CaptureThroughput),
-      "input" => Self::Active(ActiveMode::Input),
-      "pointer" => Self::Active(ActiveMode::Pointer),
-      "partial" => Self::Active(ActiveMode::Paced(PacedMode::Partial)),
-      _ => {
-        return Err(
-          "BENCH_WAYLAND_MODE must be criterion, criterion-surfaces, criterion-windows, criterion-capture, criterion-pointer, idle, throughput, paced, partial, capture, capture-throughput, pointer, or input",
-        );
-      }
-    })
+    use ActiveMode::{Criterion, Input, Paced, Pointer, Throughput};
+    use comparison::Suite;
+
+    const MODES: [(&str, Mode); 13] = [
+      ("idle", Mode::Idle),
+      ("criterion", Mode::Active(Criterion(Suite::Commits))),
+      (
+        "criterion-surfaces",
+        Mode::Active(Criterion(Suite::Surfaces)),
+      ),
+      ("criterion-windows", Mode::Active(Criterion(Suite::Windows))),
+      ("criterion-capture", Mode::Active(Criterion(Suite::Capture))),
+      ("criterion-pointer", Mode::Active(Criterion(Suite::Pointer))),
+      (
+        "throughput",
+        Mode::Active(Throughput(ThroughputMode::Commits)),
+      ),
+      ("paced", Mode::Active(Paced(PacedMode::Callbacks))),
+      ("capture", Mode::Active(Paced(PacedMode::Readback))),
+      (
+        "capture-throughput",
+        Mode::Active(Throughput(ThroughputMode::Capture)),
+      ),
+      ("input", Mode::Active(Input)),
+      ("pointer", Mode::Active(Pointer)),
+      ("partial", Mode::Active(Paced(PacedMode::Partial))),
+    ];
+
+    MODES.into_iter().find(|(name, _)| *name == value).map(|(_, mode)| mode).ok_or(
+      "BENCH_WAYLAND_MODE must be criterion, criterion-surfaces, criterion-windows, criterion-capture, criterion-pointer, idle, throughput, paced, partial, capture, capture-throughput, pointer, or input",
+    )
   }
 }
 
 #[test]
 #[ignore = "opt-in workload for a dedicated Wayland session"]
+fn compare_wayland_compositors() -> Result<()> {
+  let display = Display::open()?;
+  let Ok(path) = display.path();
+  let mut client = Client::connect_to(path, 3)?;
+  let (pid, mode) = benchmark_settings(&client)?;
+  let process = PathBuf::from(format!("/proc/{pid}"));
+
+  match mode {
+    Mode::Idle => measure_idle(&process),
+    Mode::Active(workload) => workload.run(&mut client, &process),
+  }
+}
+
+impl ActiveMode {
+  fn run(self, client: &mut Client, process: &Path) -> Result<()> {
+    let setup = comparison::prepare(client, &self)?;
+    let mut benchmark = WindowBenchmark::open(client, process)?;
+    self.measure(&mut benchmark, &setup)
+  }
+
+  fn measure(
+    self,
+    benchmark: &mut WindowBenchmark<'_>,
+    setup: &[comparison::Tile],
+  ) -> Result<()> {
+    match self {
+      Self::Criterion(suite) => benchmark.compare(suite, setup),
+      Self::Throughput(mode) => mode.measure(benchmark),
+      Self::Paced(pacing) => benchmark.paced(pacing),
+      Self::Input => benchmark.input(),
+      Self::Pointer => benchmark.pointer(),
+    }
+  }
+}
+
+impl ThroughputMode {
+  fn measure(self, benchmark: &mut WindowBenchmark<'_>) -> Result<()> {
+    match self {
+      Self::Commits => benchmark.throughput(),
+      Self::Capture => benchmark.capture_throughput(),
+    }
+  }
+}
+
+#[cfg(test)]
 #[cfg_attr(
   dylint_lib = "explicit026_env_read_once",
   expect(
@@ -140,49 +200,40 @@ impl TryFrom<&str> for Mode {
     reason = "BENCH_WAYLAND_MODE and BENCH_COMPOSITOR_PID configure this benchmark"
   )
 )]
-fn compare_wayland_compositors() -> Result<()> {
-  let display = Display::open()?;
-  let Ok(path) = display.path();
-  let mut client = Client::connect_to(path, 3)?;
-  let pid = match std::env::var("BENCH_COMPOSITOR_PID") {
-    Ok(value) => value.parse::<u32>()?,
-    Err(std::env::VarError::NotPresent) => {
-      let checked_value = console_operating_system::sockets::peer_process(&client._connection)?;
-      checked_value.unsigned_abs()
-    }
-    Err(fault) => return Err(Failure::from(fault)),
-  };
-  let process = PathBuf::from(format!("/proc/{pid}"));
+fn benchmark_settings(client: &Client) -> Result<(u32, Mode)> {
+  let pid = benchmark_pid(client, std::env::var("BENCH_COMPOSITOR_PID"))?;
   let name = match std::env::var("BENCH_WAYLAND_MODE") {
     Ok(name) => name,
     Err(_missing_or_unreadable) => String::from("throughput"),
   };
   println!("mode={name} compositor_pid={pid}");
   let mode = Mode::try_from(name.as_str())?;
+  Ok((pid, mode))
+}
 
-  match mode {
-    Mode::Idle => {
-      let before = ProcessUsage::read(&process)?;
-      let Ok(mut clock) = LiveClock::started();
-      let Ok(()) = clock.pause(Duration::from_secs(3));
-      let Ok(elapsed) = clock.elapsed();
-      let after = ProcessUsage::read(&process)?;
-      after.report(&before, elapsed, 0)
+#[cfg(test)]
+fn benchmark_pid(
+  client: &Client,
+  configured: std::result::Result<String, std::env::VarError>,
+) -> Result<u32> {
+  match configured {
+    Ok(value) => value.parse::<u32>().map_err(Failure::from),
+    Err(std::env::VarError::NotPresent) => {
+      let pid = console_operating_system::sockets::peer_process(&client._connection)?;
+      Ok(pid.unsigned_abs())
     }
-    Mode::Active(workload) => {
-      let setup = comparison::prepare(&mut client, &workload)?;
-      let mut benchmark = WindowBenchmark::open(&mut client, &process)?;
-
-      match workload {
-        ActiveMode::Criterion(suite) => benchmark.compare(suite, &setup),
-        ActiveMode::Throughput => benchmark.throughput(),
-        ActiveMode::Paced(pacing) => benchmark.paced(pacing),
-        ActiveMode::CaptureThroughput => benchmark.capture_throughput(),
-        ActiveMode::Input => benchmark.input(),
-        ActiveMode::Pointer => benchmark.pointer(),
-      }
-    }
+    Err(fault) => Err(Failure::from(fault)),
   }
+}
+
+#[cfg(test)]
+fn measure_idle(process: &Path) -> Result<()> {
+  let before = ProcessUsage::read(process)?;
+  let Ok(mut clock) = LiveClock::started();
+  let Ok(()) = clock.pause(Duration::from_secs(3));
+  let Ok(elapsed) = clock.elapsed();
+  let after = ProcessUsage::read(process)?;
+  after.report(&before, elapsed, 0)
 }
 
 struct WindowBenchmark<'client> {
@@ -210,22 +261,8 @@ impl<'client> WindowBenchmark<'client> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "BENCH_BATCH_SAMPLES sets the size of this workload"
-    )
-  )]
   fn throughput(&mut self) -> Result<()> {
-    let batches = match std::env::var("BENCH_BATCH_SAMPLES") {
-      Ok(value) => {
-        let parsed = value.parse::<NonZeroU32>()?;
-        parsed.get()
-      }
-      Err(std::env::VarError::NotPresent) => 512,
-      Err(fault) => return Err(Failure::from(fault)),
-    };
+    let batches = Self::throughput_batches()?;
 
     for size in [1_u32, 16, 128, 0] {
       let (unit, operations) = match size {
@@ -236,11 +273,7 @@ impl<'client> WindowBenchmark<'client> {
         }
       };
 
-      for _ in 0..32 {
-        self.send_batch(size)?;
-      }
-
-      let before = ProcessUsage::read(self.process)?;
+      let before = self.throughput_for_size(size)?;
       let Ok(started) = SystemMonotonicClock::observe();
       let mut samples = Vec::new();
 
@@ -264,6 +297,33 @@ impl<'client> WindowBenchmark<'client> {
     Ok(())
   }
 
+  #[cfg_attr(
+    dylint_lib = "explicit026_env_read_once",
+    expect(
+      explicit026_env_read_once,
+      reason = "BENCH_BATCH_SAMPLES sets the size of this workload"
+    )
+  )]
+  fn throughput_batches() -> Result<u32> {
+    Ok(match std::env::var("BENCH_BATCH_SAMPLES") {
+      Ok(value) => {
+        let parsed = value.parse::<NonZeroU32>()?;
+        parsed.get()
+      }
+      Err(std::env::VarError::NotPresent) => 512,
+      Err(fault) => return Err(Failure::from(fault)),
+    })
+  }
+
+  fn throughput_for_size(&mut self, size: u32) -> Result<ProcessUsage> {
+    for _ in 0..32 {
+      self.send_batch(size)?;
+    }
+
+    let before = ProcessUsage::read(self.process)?;
+    Ok(before)
+  }
+
   fn send_batch(&mut self, size: u32) -> Result<()> {
     for ordinal in 0..size {
       let Ok(buffer) = alternating_buffer(ordinal, [&self.dark, &self.light]);
@@ -274,17 +334,7 @@ impl<'client> WindowBenchmark<'client> {
   }
 
   fn paced(&mut self, mode: PacedMode) -> Result<()> {
-    let area = match mode {
-      PacedMode::Callbacks => None,
-      PacedMode::Partial => {
-        self.prepare_partial_damage()?;
-        None
-      }
-      PacedMode::Readback => {
-        let selected = capture_area()?;
-        Some(selected)
-      }
-    };
+    let area = self.paced_area(mode)?;
     let before = ProcessUsage::read(self.process)?;
     let Ok(started_run) = SystemMonotonicClock::observe();
     let mut intervals = Vec::new();
@@ -333,9 +383,27 @@ impl<'client> WindowBenchmark<'client> {
     after.report(&before, elapsed, 240)
   }
 
+  fn paced_area(&mut self, mode: PacedMode) -> Result<Option<[i32; 4]>> {
+    Ok(match mode {
+      PacedMode::Callbacks => None,
+      PacedMode::Partial => {
+        self.prepare_partial_damage()?;
+        None
+      }
+      PacedMode::Readback => {
+        let selected = capture_area()?;
+        Some(selected)
+      }
+    })
+  }
+
   fn capture_throughput(&mut self) -> Result<()> {
     let area = capture_area()?;
     let _warmup = desktop_shell::capture_region(self.client, area)?;
+    self.capture_throughput_with_area(area)
+  }
+
+  fn capture_throughput_with_area(&mut self, area: [i32; 4]) -> Result<()> {
     let before = ProcessUsage::read(self.process)?;
     let Ok(began) = SystemMonotonicClock::observe();
     let mut samples = Vec::new();
@@ -346,7 +414,8 @@ impl<'client> WindowBenchmark<'client> {
       let Ok(buffer) = alternating_buffer(ordinal, [&self.dark, &self.light]);
       let Ok(()) = commit(&self.window, buffer);
       let (_image, (_, height, stride)) = desktop_shell::capture_region(self.client, area)?;
-      bytes = bytes.within_limits_add(u64::from(height).within_limits_multiply(u64::from(stride)));
+      bytes =
+        bytes.within_limits_add(u64::from(height).within_limits_multiply(u64::from(stride)));
       let Ok(latency) = SystemMonotonicClock::elapsed_since(started);
       samples.push(latency);
     }
@@ -475,9 +544,7 @@ impl<'host> NestedInput<'host> {
     let _keyboard = client.seat.get_keyboard(&client.queue.handle(), ());
     let window = client.window("console-input-benchmark")?;
     let dark = client.color_buffer(Self::DARK)?;
-    let light = client.color_buffer(Self::LIGHT)?;
-    host.send(super::host::Event::Enter { x: 50.0, y: 30.0 })?;
-    host.send(super::host::Event::Click)?;
+    let light = Self::open_light(host, &client)?;
     super::expect_keyboard_focus(&mut client, &window)?;
 
     Ok(Self {
@@ -490,21 +557,22 @@ impl<'host> NestedInput<'host> {
     })
   }
 
+  fn open_light(
+    host: &'host super::host::Host,
+    client: &Client,
+  ) -> Result<console_operating_system::wayland::client::protocol::wl_buffer::WlBuffer> {
+    let light = client.color_buffer(Self::LIGHT)?;
+    host.send(super::host::Event::Enter { x: 50.0, y: 30.0 })?;
+    host.send(super::host::Event::Click)?;
+    Ok(light)
+  }
+
   fn sample(&mut self) -> Result<FeedbackSample> {
     let Ok(started) = SystemMonotonicClock::observe();
-    self.host.send(super::host::Event::Key)?;
-    wait_for_key(&mut self.client, 30)?;
+    self.sample_wait_for_key()?;
     let Ok(dispatched) = SystemMonotonicClock::observe();
     self.tag = self.tag.wrapping_add(1);
-    let (buffer, color) = match self.tag.wrapping_rem(2) {
-      0 => (&self.dark, Self::DARK),
-      _ => (&self.light, Self::LIGHT),
-    };
-    let _callback = self
-      .window
-      .surface
-      .frame(&self.client.queue.handle(), self.tag);
-    let Ok(()) = commit(&self.window, buffer);
+    let Ok(color) = self.sample_color();
     self.client._connection.flush()?;
     let Ok(committed) = SystemMonotonicClock::observe();
     let commit = committed.duration_since(dispatched);
@@ -520,16 +588,7 @@ impl<'host> NestedInput<'host> {
 
     wait_for_frame(&mut self.client, self.tag)?;
     let Ok(callback) = SystemMonotonicClock::elapsed_since(started);
-    let captured = desktop_shell::capture_pixel(&mut self.client, [100, 100])?;
-
-    match Equality::from(captured == color) {
-      Equality::Equal => {}
-      Equality::Unequal => {
-        return Err(Failure::from(format!(
-          "captured pixel {captured:?} did not match committed color {color:?}"
-        )));
-      }
-    }
+    check_captured_pixel(&mut self.client, color, "committed")?;
 
     let Ok(pixel) = SystemMonotonicClock::elapsed_since(started);
 
@@ -539,6 +598,25 @@ impl<'host> NestedInput<'host> {
       callback,
       pixel,
     })
+  }
+
+  fn sample_wait_for_key(&mut self) -> Result<()> {
+    self.host.send(super::host::Event::Key)?;
+    wait_for_key(&mut self.client, 30)?;
+    Ok(())
+  }
+
+  fn sample_color(&mut self) -> core::result::Result<[u8; 4], Never> {
+    let (buffer, color) = match self.tag.wrapping_rem(2) {
+      0 => (&self.dark, Self::DARK),
+      _ => (&self.light, Self::LIGHT),
+    };
+    let _callback = self
+      .window
+      .surface
+      .frame(&self.client.queue.handle(), self.tag);
+    let Ok(()) = commit(&self.window, buffer);
+    Ok(color)
   }
 
   fn measure_commits(&mut self, iterations: u64) -> Result<Duration> {
@@ -585,37 +663,27 @@ fn benchmark_workspace_switch() -> Result<()> {
   let (mut client, first) = Client::with_window(&server, "first-workspace")?;
   let dark = [0x22, 0x22, 0x22, 0xff];
   client.draw_color(&first.surface, 12, dark)?;
-  super::applied(
-    &server,
-    serde_json::json!({"action": "switch_workspace", "workspace": 2}),
-  )?;
-  let second = client.window("second-workspace")?;
-  let light = [0xdd, 0xdd, 0xdd, 0xff];
-  client.draw_color(&second.surface, 13, light)?;
-  client.roundtrip()?;
+  measure_workspace_switch(&mut server, &mut client, dark)
+}
+
+#[cfg(test)]
+fn measure_workspace_switch(
+  server: &mut Server,
+  client: &mut Client,
+  dark: [u8; 4],
+) -> Result<()> {
+  let (_second, light) = open_second_workspace(server, client)?;
 
   let mut samples = Vec::new();
 
   for ordinal in 0_u32..64 {
-    let (workspace, color) = match ordinal.wrapping_rem(2) {
-      0 => (1, dark),
-      _ => (2, light),
-    };
+    let Ok((workspace, color)) = prepare_color(dark, light, ordinal);
     let Ok(started) = SystemMonotonicClock::observe();
     super::applied(
-      &server,
+      server,
       serde_json::json!({"action": "switch_workspace", "workspace": workspace}),
     )?;
-    let pixel = desktop_shell::capture_pixel(&mut client, [100, 100])?;
-
-    match Equality::from(pixel == color) {
-      Equality::Equal => {}
-      Equality::Unequal => {
-        return Err(Failure::from(format!(
-          "captured pixel {pixel:?} did not match workspace color {color:?}"
-        )));
-      }
-    }
+    check_captured_pixel(client, color, "workspace")?;
 
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
     samples.push(elapsed);
@@ -626,6 +694,47 @@ fn benchmark_workspace_switch() -> Result<()> {
     &mut samples,
   )?;
   server.stop()
+}
+
+#[cfg(test)]
+fn open_second_workspace(server: &Server, client: &mut Client) -> Result<(Window, [u8; 4])> {
+  super::applied(
+    server,
+    serde_json::json!({"action": "switch_workspace", "workspace": 2}),
+  )?;
+  let second = client.window("second-workspace")?;
+  let light = [0xdd, 0xdd, 0xdd, 0xff];
+  client.draw_color(&second.surface, 13, light)?;
+  client.roundtrip()?;
+  Ok((second, light))
+}
+
+#[cfg(test)]
+fn prepare_color(
+  dark: [u8; 4],
+  light: [u8; 4],
+  ordinal: u32,
+) -> core::result::Result<(i32, [u8; 4]), Never> {
+  Ok(match ordinal.wrapping_rem(2) {
+    0 => (1, dark),
+    _ => (2, light),
+  })
+}
+
+#[cfg(test)]
+fn check_captured_pixel(client: &mut Client, color: [u8; 4], source: &str) -> Result<()> {
+  let pixel = desktop_shell::capture_pixel(client, [100, 100])?;
+
+  match Equality::from(pixel == color) {
+    Equality::Equal => {}
+    Equality::Unequal => {
+      return Err(Failure::from(format!(
+        "captured pixel {pixel:?} did not match {source} color {color:?}"
+      )));
+    }
+  }
+
+  Ok(())
 }
 
 #[test]
@@ -758,7 +867,7 @@ fn wait_for_key(client: &mut Client, code: u32) -> Result<()> {
       events
         .keys
         .drain(..)
-        .any(|(key, state)| key == code && state == WEnum::Value(wl_keyboard::KeyState::Pressed)),
+        .any(|(key, state)| (key, state) == (code, WEnum::Value(wl_keyboard::KeyState::Pressed))),
     )
   })
 }
@@ -787,11 +896,7 @@ pub(super) fn wait_for_event(
       std::cmp::Ordering::Greater => {}
     }
 
-    let flushed = transfer(client._connection.flush())?;
-    let interest = match flushed {
-      Transfer::Complete => Conditions::READABLE,
-      Transfer::WouldBlock => Conditions::READABLE | Conditions::WRITABLE,
-    };
+    let interest = wait_for_event_interest(client)?;
     let read = match client._connection.prepare_read() {
       Some(read) => read,
       None => continue,
@@ -799,7 +904,8 @@ pub(super) fn wait_for_event(
     let mut watch = [WatchSource::from((read.connection_fd(), interest))];
     let wake = LocalPolling.wait(&mut watch, Some(remaining))?;
     let [descriptor] = watch;
-    let readable = Conditions::READABLE | Conditions::FAILED | Conditions::CLOSED | Conditions::INVALID;
+    let readable =
+      Conditions::READABLE | Conditions::FAILED | Conditions::CLOSED | Conditions::INVALID;
 
     match (
       wake,
@@ -816,6 +922,14 @@ pub(super) fn wait_for_event(
   Err(Failure::from(format!(
     "timed out waiting for {description}"
   )))
+}
+
+fn wait_for_event_interest(client: &mut Client) -> Result<Conditions> {
+  let flushed = transfer(client._connection.flush())?;
+  Ok(match flushed {
+    Transfer::Complete => Conditions::READABLE,
+    Transfer::WouldBlock => Conditions::READABLE | Conditions::WRITABLE,
+  })
 }
 
 struct ProcessUsage {
@@ -850,19 +964,7 @@ impl ProcessUsage {
     };
 
     let status = LocalFiles::run(filesystem::read_text(process.join("status")))?;
-    let memory = match LocalFiles::run(filesystem::read_text(process.join("smaps_rollup"))) {
-      Ok(rollup) => {
-        let kib = proc_value(&rollup, ProcField::Proportional)?;
-        Some(kib)
-      }
-      Err(fault) => match Equality::from(matches!(
-        fault.kind(),
-        ErrorKind::PermissionDenied | ErrorKind::NotFound
-      )) {
-        Equality::Equal => None,
-        Equality::Unequal => return Err(Failure::from(fault)),
-      },
-    };
+    let memory = Self::read_memory(process)?;
     let mut entries = LocalFiles::run(filesystem::read_directory(process.join("fd")))?;
     let descriptors = entries.try_fold(0_u64, |count, entry| {
       entry.map(|_present| count.within_limits_add(1))
@@ -892,6 +994,24 @@ impl ProcessUsage {
       involuntary_switches,
       drm,
     })
+  }
+
+  fn read_memory(process: &Path) -> Result<Option<u64>> {
+    Ok(
+      match LocalFiles::run(filesystem::read_text(process.join("smaps_rollup"))) {
+        Ok(rollup) => {
+          let kib = proc_value(&rollup, ProcField::Proportional)?;
+          Some(kib)
+        }
+        Err(fault) => match Equality::from(matches!(
+          fault.kind(),
+          ErrorKind::PermissionDenied | ErrorKind::NotFound
+        )) {
+          Equality::Equal => None,
+          Equality::Unequal => return Err(Failure::from(fault)),
+        },
+      },
+    )
   }
 
   fn report(&self, before: &Self, elapsed: Duration, work: u32) -> Result<()> {
@@ -925,10 +1045,7 @@ impl ProcessUsage {
       }
     }
 
-    let pss = match self.proportional_kib {
-      Some(kib) => kib.to_string(),
-      None => String::from("unavailable"),
-    };
+    let Ok(pss) = self.report_pss();
     println!(
       "rss_kib_start={} rss_kib_end={} lifetime_peak_rss_kib={} pss_kib_end={pss} threads={} fds={}",
       before.resident_kib,
@@ -945,6 +1062,17 @@ impl ProcessUsage {
       "minor_faults={minor} major_faults={major} main_thread_voluntary_switches={voluntary} main_thread_involuntary_switches={involuntary}"
     );
 
+    self.report_counters(before)
+  }
+
+  fn report_pss(&self) -> core::result::Result<String, Never> {
+    Ok(match self.proportional_kib {
+      Some(kib) => kib.to_string(),
+      None => String::from("unavailable"),
+    })
+  }
+
+  fn report_counters(&self, before: &Self) -> Result<()> {
     for (client, counters) in &self.drm {
       let previous = before.drm.get(client);
 
@@ -991,10 +1119,9 @@ fn drm_counters(process: &Path) -> Result<BTreeMap<DrmClient, DrmCounters>> {
       (None, _) | (_, None) => continue,
     };
 
-    let device = match fields.get("drm-pdev") {
-      Some(pci) => *pci,
-      None => "unreported-device",
-    };
+    let device = fields
+      .get("drm-pdev")
+      .map_or("unreported-device", |pci| *pci);
     let client = (driver.to_string(), device.to_string(), id.to_string());
     let counters = fields
       .into_iter()

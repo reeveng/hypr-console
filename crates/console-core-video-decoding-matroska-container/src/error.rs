@@ -28,14 +28,16 @@ use console_core_byte_sources::SourceError;
 
 use console_core_iteration::Endless;
 
-#[derive(Debug)]
-pub enum Error {
-  Io(SourceError),
-  NotMatroska(NotMatroska),
-  Invalid(Invalid),
-  Unsupported(Unsupported),
-  NoSuchTrack(u64),
-  NoSuchSample(u32),
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    Io(fault: SourceError) => "I/O error: {fault}",
+    NotMatroska(why: NotMatroska) => "not a Matroska/WebM file: {why}",
+    Invalid(said: Invalid) => "invalid data: {said}",
+    Unsupported(what: Unsupported) => "unsupported: {what}",
+    NoSuchTrack(track: u64) => "track index {track} out of range",
+    NoSuchSample(sample: u32) => "sample index {sample} out of range",
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,19 +103,6 @@ impl fmt::Display for Unsupported {
         to,
         "content encoding of track {track} (compression/encryption)"
       ),
-    }
-  }
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Error::Io(fault) => write!(to, "I/O error: {fault}"),
-      Error::NotMatroska(why) => write!(to, "not a Matroska/WebM file: {why}"),
-      Error::Invalid(said) => write!(to, "invalid data: {said}"),
-      Error::Unsupported(what) => write!(to, "unsupported: {what}"),
-      Error::NoSuchTrack(track) => write!(to, "track index {track} out of range"),
-      Error::NoSuchSample(sample) => write!(to, "sample index {sample} out of range"),
     }
   }
 }

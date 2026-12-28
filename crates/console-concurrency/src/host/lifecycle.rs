@@ -95,7 +95,7 @@ mod tests {
     assert_eq!(receive.try_recv(), Ok(1));
     assert_eq!(receive.try_recv(), Err(TryRecvError::Disconnected));
     assert!(matches!(owner.stop(), Ok(None)));
-    assert_eq!(owner.drain(&HostWorkers), Ok(()));
+    assert_eq!(owner.drain(&HostWorkers::default()), Ok(()));
     Ok(())
   }
 }

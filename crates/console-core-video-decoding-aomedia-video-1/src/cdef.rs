@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::bitdepth::LeftPixelRow2px;
@@ -15,6 +14,7 @@ use crate::src::strided::WithStride;
 use crate::src::tables::dav1d_cdef_directions;
 use crate::src::with_offset::WithOffset;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
+use console_core_arithmetic::WithinLimitsSubtract;
 use std::ffi::c_int;
 use std::ffi::c_uint;
 
@@ -56,7 +56,10 @@ pub(crate) use edge_flags::CdefEdgeFlags;
 use crate::src::intra_edge::EdgeAvailability;
 
 impl CdefEdgeFlags {
-  pub(crate) fn availability(self, edge: Self) -> Result<EdgeAvailability, console_core_never::Never> {
+  pub(crate) fn availability(
+    self,
+    edge: Self,
+  ) -> Result<EdgeAvailability, console_core_never::Never> {
     Ok(EdgeAvailability::from(self.contains(edge)))
   }
 }
@@ -391,24 +394,7 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
 
   let Ok(available) = request.edges.availability(CdefEdgeFlags::HAVE_TOP);
 
-  match available {
-    EdgeAvailability::Present => {
-      let source = WithOffset {
-        data: PicOrBuf::Buf(WithStride {
-          buf: request.top.data,
-          stride,
-        }),
-        offset: request.top.offset,
-      };
-      cdef_boundary_rows::<BD>(&mut padding, source, &span, stride)?;
-    }
-    EdgeAvailability::Absent => {}
-  }
-
-  let body = padding.get_mut(2..).ok_or(EINVAL)?;
-  cdef_body_padding::<BD>(body, request, &span)?;
-
-  let Ok(available_2) = request.edges.availability(CdefEdgeFlags::HAVE_BOTTOM);
+  let available_2 = cdef_padding_available(request, &span, stride, &mut padding, available)?;
 
   match available_2 {
     EdgeAvailability::Present => {
@@ -419,6 +405,34 @@ pub(crate) fn cdef_padding<BD: BitDepth>(
   }
 
   Ok(padding)
+}
+
+fn cdef_padding_available<BD: BitDepth>(
+  request: &CdefFilter<'_, '_, BD>,
+  span: &CdefPaddingSpan,
+  stride: i64,
+  padding: &mut [[i16; 12]; 12],
+  available: EdgeAvailability,
+) -> Rav1dResult<EdgeAvailability> {
+  match available {
+    EdgeAvailability::Present => {
+      let source = WithOffset {
+        data: PicOrBuf::Buf(WithStride {
+          buf: request.top.data,
+          stride,
+        }),
+        offset: request.top.offset,
+      };
+      cdef_boundary_rows::<BD>(padding, source, span, stride)?;
+    }
+    EdgeAvailability::Absent => {}
+  }
+
+  let body = padding.get_mut(2..).ok_or(EINVAL)?;
+  cdef_body_padding::<BD>(body, request, span)?;
+
+  let Ok(available_2) = request.edges.availability(CdefEdgeFlags::HAVE_BOTTOM);
+  Ok(available_2)
 }
 
 #[derive(Clone, Copy)]
@@ -484,12 +498,7 @@ pub(crate) struct CdefTapOffsets {
 }
 
 pub(crate) fn cdef_tap_offsets(direction: i32) -> Rav1dResult<CdefTapOffsets> {
-  let direction_2 = u8::try_from(direction).map_err(|_outside_directions| EINVAL)?;
-
-  match direction_2 {
-    0..=7 => {}
-    _outside_directions => return Err(EINVAL),
-  }
+  let direction_2 = cdef_tap_offsets_direction(direction)?;
 
   let Ok(primary_index) = index(direction_2.wrapping_add(2));
   let Ok(secondary_index) = index(direction_2);
@@ -502,6 +511,17 @@ pub(crate) fn cdef_tap_offsets(direction: i32) -> Rav1dResult<CdefTapOffsets> {
     secondary: secondary.map(i32::from),
     other: other.map(i32::from),
   })
+}
+
+fn cdef_tap_offsets_direction(direction: i32) -> Rav1dResult<u8> {
+  let direction_2 = u8::try_from(direction).map_err(|_outside_directions| EINVAL)?;
+
+  match direction_2 {
+    0..=7 => {}
+    _outside_directions => return Err(EINVAL),
+  }
+
+  Ok(direction_2)
 }
 
 pub(crate) fn cdef_stencil<BD: BitDepth>(
@@ -521,6 +541,14 @@ pub(crate) fn cdef_stencil<BD: BitDepth>(
     }
     None => None,
   };
+  cdef_stencil_with_primary_group(secondary, &offsets, primary_group)
+}
+
+fn cdef_stencil_with_primary_group(
+  secondary: Option<CdefAttenuation>,
+  offsets: &CdefTapOffsets,
+  primary_group: Option<CdefTapGroup>,
+) -> Rav1dResult<CdefStencil> {
   let [secondary_group, other_group] = match secondary {
     Some(attenuation) => {
       let Ok(group) = cdef_tap_group(offsets.secondary, [2, 1], attenuation);

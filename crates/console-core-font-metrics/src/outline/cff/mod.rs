@@ -1,11 +1,12 @@
 //! Support for scaling CFF outlines.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_font_reading::types::Point;
+use console_core_iteration::reject::*;
 mod hint;
 
 use super::{GlyphHMetrics, OutlinePen};
-use crate::explicit_answers::{Cff2Class, CompactFontVersion, Flag, Requirements};
+use crate::explicit_answers::{Cff2Class, CompactFontVersion, Flag};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::{
   FontData, FontRead, FontRef, ReadError, TableProvider,
@@ -83,12 +84,9 @@ impl<'a> Outlines<'a> {
     font: &FontRef<'a>,
     units_per_em: u16,
   ) -> core::result::Result<Option<Self>, Never> {
-    let cff1 = match match font.cff() {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let cff1 = match font.cff() {
+      ::core::result::Result::Ok(value_) => value_,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     };
     let glyph_metrics = {
       let Ok(explicit_value) = GlyphHMetrics::new(font);
@@ -99,14 +97,11 @@ impl<'a> Outlines<'a> {
       }
     };
 
-    let top_dict_data = match match cff1.top_dicts().get(0) {
-      Ok(value) => Some(value),
-      Err(_invalid_font_dictionary) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let top_dict_data = match cff1.top_dicts().get(0) {
+      Ok(value) => value,
+      Err(_invalid_font_dictionary) => return Ok(None),
     };
-    let top_dict = match match TopDict::new(
+    let top_dict = match TopDict::new(
       {
         let Ok(value) = cff1.offset_data().as_bytes();
         value
@@ -114,11 +109,8 @@ impl<'a> Outlines<'a> {
       top_dict_data,
       CompactFontVersion::First,
     ) {
-      Ok(value) => Some(value),
-      Err(_invalid_font_dictionary) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value) => value,
+      Err(_invalid_font_dictionary) => return Ok(None),
     };
 
     Ok(Some(Self {
@@ -140,12 +132,9 @@ impl<'a> Outlines<'a> {
     font: &FontRef<'a>,
     units_per_em: u16,
   ) -> core::result::Result<Option<Self>, Never> {
-    let cff2 = match match font.cff2() {
-      ::core::result::Result::Ok(value_) => Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let cff2 = match font.cff2() {
+      ::core::result::Result::Ok(value_) => value_,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     };
     let glyph_metrics = {
       let Ok(explicit_value) = GlyphHMetrics::new(font);
@@ -156,7 +145,7 @@ impl<'a> Outlines<'a> {
       }
     };
     let table_data = cff2.offset_data().as_bytes();
-    let top_dict = match match TopDict::new(
+    let top_dict = match TopDict::new(
       {
         let Ok(value) = table_data;
         value
@@ -164,11 +153,8 @@ impl<'a> Outlines<'a> {
       cff2.top_dict_data(),
       CompactFontVersion::Second,
     ) {
-      Ok(value) => Some(value),
-      Err(_invalid_font_dictionary) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value) => value,
+      Err(_invalid_font_dictionary) => return Ok(None),
     };
 
     Ok(Some(Self {
@@ -266,10 +252,7 @@ impl<'a> Outlines<'a> {
     let font_matrix = match self.top_dict.font_matrix {
       Some(top_matrix) => match font_dict.font_matrix {
         Some(sub_matrix) => {
-          let scaling = match Requirements::from(top_matrix.scale > 1 && sub_matrix.scale > 1) {
-            Requirements::Met => top_matrix.scale.min(sub_matrix.scale),
-            Requirements::Unmet => 1,
-          };
+          let scaling = top_matrix.scale.min(sub_matrix.scale).max(1);
 
           let matrix = transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);
           let Ok(fixed_value) = Fixed::from_bits(sub_matrix.scale);
@@ -384,9 +367,8 @@ impl<'a> Outlines<'a> {
       charstring_data,
     };
 
-    let apply_hinting = hint && subfont.scale_requested;
-    let Ok(mut pen_sink) = PenSink::new(pen);
-    let mut simplifying_adapter = NopFilterSink::new(&mut pen_sink);
+    let apply_hinting = matches!((hint, subfont.scale_requested), (true, true));
+    let mut simplifying_adapter = NopFilterSink::new(pen);
     let mut transform = Transform {
       matrix: FontMatrix::IDENTITY,
       scale: subfont.scale,
@@ -782,6 +764,13 @@ impl FontDict {
       }
     }
 
+    Self::from_font_matrix(range, font_matrix)
+  }
+
+  fn from_font_matrix(
+    range: Option<Range<u64>>,
+    font_matrix: Option<ScaledFontMatrix>,
+  ) -> Result<Self, Error> {
     Ok(Self {
       private_dict_range: { range.ok_or(Error::MissingPrivateDict)? },
       font_matrix,
@@ -848,12 +837,7 @@ impl<'a> TopDict<'a> {
         }
         dict::Entry::FdSelectOffset(offset) => {
           let read = FdSelect::read({
-            let Ok(offset_suffix_3) = console_core_number_conversion::indices_from(offset..);
-            let Ok(indices_from) = console_core_number_conversion::indices_from(offset_suffix_3);
-            let Ok(value) = FontData::new(match table_data.get(indices_from) {
-              Some(present) => present,
-              None => &[],
-            });
+            let Ok(value) = Self::from_fd_select_offset(table_data, offset);
             value
           })?;
           items.fd_select = Some(read);
@@ -872,16 +856,7 @@ impl<'a> TopDict<'a> {
             Flag::Set => {}
           }
 
-          let offset_2 = offset.checked_add(2).ok_or(ReadError::OutOfBounds)?;
-          let read = ItemVariationStore::read({
-            let Ok(offset_2_suffix) = console_core_number_conversion::indices_from(offset_2..);
-            let Ok(indices_from) = console_core_number_conversion::indices_from(offset_2_suffix);
-            let Ok(value) = FontData::new(match table_data.get(indices_from) {
-              Some(option_value) => option_value,
-              None => &[],
-            });
-            value
-          })?;
+          let read = Self::from_variation_store_offset(table_data, offset)?;
           items.var_store = Some(read);
         }
         dict::Entry::Version(..)
@@ -937,79 +912,32 @@ impl<'a> TopDict<'a> {
 
     Ok(items)
   }
-}
 
-#[doc = " Command sink that sends the results of charstring evaluation to"]
-#[doc = " an [OutlinePen]."]
-struct PenSink<'a, P>(&'a mut P);
-
-impl<'a, P> PenSink<'a, P> {
-  fn new(pen: &'a mut P) -> core::result::Result<Self, Never> {
-    Ok(Self(pen))
-  }
-}
-
-impl<P> CommandSink for PenSink<'_, P>
-where
-  P: OutlinePen,
-{
-  fn move_to(&mut self, x: Fixed, y: Fixed) {
-    self.0.move_to(
-      {
-        let Ok(value) = x.to_f32();
-        value
-      },
-      {
-        let Ok(value) = y.to_f32();
-        value
-      },
-    );
+  fn from_fd_select_offset(table_data: &'a [u8], offset: u64) -> Result<FontData<'a>, Never> {
+    let Ok(offset_suffix_3) = console_core_number_conversion::indices_from(offset..);
+    let Ok(indices_from) = console_core_number_conversion::indices_from(offset_suffix_3);
+    let Ok(value) = FontData::new(match table_data.get(indices_from) {
+      Some(present) => present,
+      None => &[],
+    });
+    Ok(value)
   }
 
-  fn line_to(&mut self, x: Fixed, y: Fixed) {
-    self.0.line_to(
-      {
-        let Ok(value) = x.to_f32();
-        value
-      },
-      {
-        let Ok(value) = y.to_f32();
-        value
-      },
-    );
-  }
-
-  fn curve_to(&mut self, cx0: Fixed, cy0: Fixed, cx1: Fixed, cy1: Fixed, x: Fixed, y: Fixed) {
-    self.0.curve_to(
-      {
-        let Ok(value) = cx0.to_f32();
-        value
-      },
-      {
-        let Ok(value) = cy0.to_f32();
-        value
-      },
-      {
-        let Ok(value) = cx1.to_f32();
-        value
-      },
-      {
-        let Ok(value) = cy1.to_f32();
-        value
-      },
-      {
-        let Ok(value) = x.to_f32();
-        value
-      },
-      {
-        let Ok(value) = y.to_f32();
-        value
-      },
-    );
-  }
-
-  fn close(&mut self) {
-    self.0.close();
+  fn from_variation_store_offset(
+    table_data: &'a [u8],
+    offset: u64,
+  ) -> Result<ItemVariationStore<'a>, Error> {
+    let offset_2 = offset.checked_add(2).ok_or(ReadError::OutOfBounds)?;
+    let read = ItemVariationStore::read({
+      let Ok(offset_2_suffix) = console_core_number_conversion::indices_from(offset_2..);
+      let Ok(indices_from) = console_core_number_conversion::indices_from(offset_2_suffix);
+      let Ok(value) = FontData::new(match table_data.get(indices_from) {
+        Some(option_value) => option_value,
+        None => &[],
+      });
+      value
+    })?;
+    Ok(read)
   }
 }
 
@@ -1114,20 +1042,22 @@ impl<S: CommandSink> CommandSink for HintedTransformingSink<'_, S> {
     self.inner.line_to(x_2, y_2);
   }
 
-  fn curve_to(&mut self, cx1: Fixed, cy1: Fixed, cx2: Fixed, cy2: Fixed, x: Fixed, y: Fixed) {
-    let (cx1_2, cy1_2) = {
-      let Ok(explicit_value) = self.transform(cx1, cy1);
-      explicit_value
-    };
-    let (cx2_2, cy2_2) = {
-      let Ok(explicit_value) = self.transform(cx2, cy2);
-      explicit_value
-    };
-    let (x_2, y_2) = {
-      let Ok(explicit_value) = self.transform(x, y);
-      explicit_value
-    };
-    self.inner.curve_to(cx1_2, cy1_2, cx2_2, cy2_2, x_2, y_2);
+  console_core_font_reading::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+  fn curve_to_fixed(
+    &mut self,
+    Point { x: cx1, y: cy1 }: Point<Fixed>,
+    Point { x: cx2, y: cy2 }: Point<Fixed>,
+    Point { x, y }: Point<Fixed>,
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let Ok((x0, y0)) = self.transform(cx1, cy1);
+    let Ok((x1, y1)) = self.transform(cx2, cy2);
+    let Ok((end_x, end_y)) = self.transform(x, y);
+    self.inner.curve_to_fixed(
+      Point { x: x0, y: y0 },
+      Point { x: x1, y: y1 },
+      Point { x: end_x, y: end_y },
+    )
   }
 
   fn close(&mut self) {
@@ -1141,7 +1071,6 @@ impl<S: CommandSink> CommandSink for HintedTransformingSink<'_, S> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::{super::pen::SvgPen, *};
   use crate::{
     MetadataProvider,
@@ -1438,15 +1367,21 @@ mod tests {
     ))?;
     let mut path = testing::Path::default();
 
-    for expected_outline in &expected_outlines_2 {
-      match Requirements::from(
-        ::core::matches!(
-          f32::classify(expected_outline.size.0),
-          ::core::num::FpCategory::Zero
-        ) && !expected_outline.coords.is_empty(),
+    compare_glyphs_with_path(&expected_outlines_2, outlines, &mut path)
+  }
+
+  fn compare_glyphs_with_path(
+    expected_outlines_2: &std::vec::Vec<crate::outline::testing::GlyphOutline>,
+    outlines: Outlines<'_>,
+    path: &mut crate::outline::testing::Path,
+  ) -> Result<(), crate::outline::error::DrawError> {
+    for expected_outline in expected_outlines_2 {
+      match (
+        expected_outline.size.0.classify(),
+        expected_outline.coords.is_empty(),
       ) {
-        Requirements::Met => continue,
-        Requirements::Unmet => {}
+        (core::num::FpCategory::Zero, false) => continue,
+        _ => {}
       }
 
       let size = (!::core::matches!(
@@ -1468,7 +1403,7 @@ mod tests {
         expected_outline.glyph_id,
         &expected_outline.coords,
         crate::explicit_answers::OutlineHinting::Unhinted,
-        &mut path,
+        path,
       )?;
 
       assert_eq!(
@@ -1598,7 +1533,16 @@ mod tests {
 
       fn line_to(&mut self, _: Fixed, _: Fixed) {}
 
-      fn curve_to(&mut self, _: Fixed, _: Fixed, _: Fixed, _: Fixed, _: Fixed, _: Fixed) {}
+      console_core_font_reading::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+      fn curve_to_fixed(
+        &mut self,
+        _: Point<Fixed>,
+        _: Point<Fixed>,
+        _: Point<Fixed>,
+      ) -> core::result::Result<(), console_core_never::Never> {
+        Ok(())
+      }
 
       fn close(&mut self) {}
 
@@ -1666,25 +1610,14 @@ mod tests {
 
   #[doc = " See <https://github.com/googlefonts/fontations/issues/1638>"]
   #[test]
-  fn nested_font_matrices() -> ::core::result::Result<(), &'static str> {
-    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX)
-      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
-    let outlines = match Outlines::from_cff(&font, 512) {
-      Ok(Some(read_value)) => read_value,
-      Ok(None) => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
-      }
-    };
-
+  fn nested_font_matrices() -> Result<(), Error> {
+    let font = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX)?;
+    let Ok(source) = Outlines::from_cff(&font, 512);
+    let outlines = source.ok_or(ReadError::MalformedData("missing CFF outlines"))?;
     let top_matrix = outlines
       .top_dict
       .font_matrix
-      .ok_or("missing top dictionary matrix")?;
+      .ok_or(ReadError::MalformedData("missing top dictionary matrix"))?;
     let expected_top_matrix = [65536, 0, 5604, 65536, 0, 0].map(|input| {
       let Ok(value) = Fixed::from_bits(input);
       value
@@ -1698,12 +1631,17 @@ mod tests {
     );
     assert_eq!(top_matrix.scale, 512);
 
-    let map_err = outlines
-      .parse_font_dict(0)
-      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
-    let sub_matrix = map_err
-      .font_matrix
-      .ok_or("missing subfont dictionary matrix")?;
+    let scale = nested_font_matrices_scale(&outlines)?;
+    let Ok(bits) = scale.to_bits();
+    assert_eq!(bits, 98304);
+    Ok(())
+  }
+
+  fn nested_font_matrices_scale(outlines: &Outlines<'_>) -> Result<Fixed, Error> {
+    let dictionary = outlines.parse_font_dict(0)?;
+    let sub_matrix = dictionary.font_matrix.ok_or(ReadError::MalformedData(
+      "missing subfont dictionary matrix",
+    ))?;
     let expected_sub_matrix = [327680, 0, 0, 327680, 0, 0].map(|input| {
       let Ok(value) = Fixed::from_bits(input);
       value
@@ -1717,20 +1655,20 @@ mod tests {
     );
     assert_eq!(sub_matrix.scale, 10);
 
-    let subfont = outlines
-      .subfont(0, Some(24.0), &[])
-      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
+    let subfont = outlines.subfont(0, Some(24.0), &[])?;
     let expected_combined_matrix = [65536, 0, 5604, 65536, 0, 0].map(|input| {
       let Ok(value) = Fixed::from_bits(input);
       value
     });
-    let matrix = subfont.font_matrix.ok_or("missing combined matrix")?;
+    let matrix = subfont
+      .font_matrix
+      .ok_or(ReadError::MalformedData("missing combined matrix"))?;
     let Ok(elements) = matrix.elements();
     assert_eq!(elements, expected_combined_matrix);
-    let scale = subfont.scale.ok_or("missing combined scale")?;
-    let Ok(bits) = scale.to_bits();
-    assert_eq!(bits, 98304);
-    ::core::result::Result::Ok(())
+    let scale = subfont
+      .scale
+      .ok_or(ReadError::MalformedData("missing combined scale"))?;
+    Ok(scale)
   }
 
   #[doc = " OSS fuzz caught add with overflow for hint scale computation."]

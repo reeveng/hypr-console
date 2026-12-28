@@ -41,7 +41,8 @@ mod tests {
     let palette = blossom()?;
     let svg = spend(&palette)?;
     assert!(svg.contains(r#"viewBox="0 0 64 64""#));
-    assert!(svg.contains(r#"x="8.5""#) && svg.contains(r#"stroke-width="3""#));
+    assert!(svg.contains(r#"x="8.5""#));
+    assert!(svg.contains(r#"stroke-width="3""#));
 
     Ok(())
   }

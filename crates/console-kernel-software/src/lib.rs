@@ -136,15 +136,29 @@ pub struct Grant {
   pub rights: BTreeSet<Right>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StoreError {
-  InvalidName,
-  WrongHash(StorePath),
-  Immutable(StorePath),
-  MissingReference(StorePath),
-  NotFound(StorePath),
-  NotRetained(StorePath),
-  TooManyRoots(StorePath),
+console_core_failures::failure! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum StoreError {
+    InvalidName =>
+      "a store path's name is letters, digits and +-._?= and does not begin with a dot",
+    WrongHash(_store_path: StorePath) =>
+      "the object does not produce the hash its path is named by",
+    Immutable(_store_path: StorePath) =>
+      "the path is already in the store with other content",
+    MissingReference(_store_path: StorePath) =>
+      "the object refers to a path that is not in the store",
+    NotFound(_store_path: StorePath) => "there is no object at that path",
+    NotRetained(_store_path: StorePath) => "nothing is holding that path as a root",
+    TooManyRoots(_store_path: StorePath) =>
+      "the path is held as a root more times than can be counted",
+  }
+  fn format_store_error;
+}
+
+impl fmt::Display for StoreError {
+  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    format_store_error(self, output)
+  }
 }
 
 #[derive(Clone)]
@@ -241,30 +255,32 @@ impl<D: Digest> Store<D> {
         StoredObject::Identical => Ok(()),
         StoredObject::Different => Err(StoreError::Immutable(path.clone())),
       },
-      None => {
-        let Ok(produced) = self.path(&path.name, &object);
-
-        match produced.cmp(path) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => return Err(StoreError::WrongHash(path.clone())),
-        }
-
-        match object
-          .references
-          .iter()
-          .find(|reference| !self.objects.contains_key(*reference))
-        {
-          Some(absent) => return Err(StoreError::MissingReference(absent.clone())),
-          None => {}
-        }
-
-        let _fresh = self.objects.insert(path.clone(), object);
-
-        self.arrivals.push(path.clone());
-
-        Ok(())
-      }
+      None => self.add_produced(path, object),
     }
+  }
+
+  fn add_produced(&mut self, path: &StorePath, object: Object) -> Result<(), StoreError> {
+    let Ok(produced) = self.path(&path.name, &object);
+
+    match produced.cmp(path) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => return Err(StoreError::WrongHash(path.clone())),
+    }
+
+    match object
+      .references
+      .iter()
+      .find(|reference| !self.objects.contains_key(*reference))
+    {
+      Some(absent) => return Err(StoreError::MissingReference(absent.clone())),
+      None => {}
+    }
+
+    let _fresh = self.objects.insert(path.clone(), object);
+
+    self.arrivals.push(path.clone());
+
+    Ok(())
   }
 
   pub fn read(&self, path: &StorePath) -> Result<&Object, StoreError> {
@@ -381,21 +397,5 @@ impl fmt::Display for StorePath {
     }
 
     write!(to, "-{}", self.name.0)
-  }
-}
-
-impl fmt::Display for StoreError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    to.write_str(match self {
-      StoreError::InvalidName => {
-        "a store path's name is letters, digits and +-._?= and does not begin with a dot"
-      }
-      StoreError::WrongHash(_) => "the object does not produce the hash its path is named by",
-      StoreError::Immutable(_) => "the path is already in the store with other content",
-      StoreError::MissingReference(_) => "the object refers to a path that is not in the store",
-      StoreError::NotFound(_) => "there is no object at that path",
-      StoreError::NotRetained(_) => "nothing is holding that path as a root",
-      StoreError::TooManyRoots(_) => "the path is held as a root more times than can be counted",
-    })
   }
 }

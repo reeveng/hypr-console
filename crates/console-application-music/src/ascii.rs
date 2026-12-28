@@ -74,7 +74,7 @@ impl Cover {
 
   pub fn markup(&self) -> Result<String, Never> {
     let mut out = String::new();
-    let lines = self.lines()?;
+    let Ok(lines) = self.lines();
 
     for line in lines {
       let mut color = None;
@@ -84,17 +84,17 @@ impl Cover {
         match ColorRun::from(color == Some(cell.rgb)) {
           ColorRun::Continues => {}
           ColorRun::Changes => {
-            close(&mut out, &run, color)?;
+            let Ok(()) = close(&mut out, &run, color);
             (color, run) = (Some(cell.rgb), String::new());
           }
         }
 
-        let letter = escaped(cell.character)?;
+        let Ok(letter) = escaped(cell.character);
 
         run.push_str(&letter);
       }
 
-      close(&mut out, &run, color)?;
+      let Ok(()) = close(&mut out, &run, color);
       out.push('\n');
     }
 
@@ -214,7 +214,7 @@ fn laid_out(picture: &Pixels, grid: Grid) -> Result<Cover, Never> {
     character: ' ',
     rgb: (0, 0, 0),
   };
-  let mut cells = blank_cells(grid, blank)?;
+  let Ok(mut cells) = blank_cells(grid, blank);
   let (stride, wide, tall) = (picture.stride, picture.width, picture.height);
 
   let bytes = &picture.bytes;
@@ -239,13 +239,7 @@ fn laid_out(picture: &Pixels, grid: Grid) -> Result<Cover, Never> {
         .within_limits_multiply(columns)
         .within_limits_add(left)
         .within_limits_add(across);
-      let character = character(rgb)?;
-      let Ok(cell_2) = index(cell);
-
-      match cells.get_mut(cell_2) {
-        Some(cell_3) => *cell_3 = Cell { character, rgb },
-        None => {}
-      }
+      let Ok(()) = laid_out_for_across(&mut cells, rgb, cell);
     }
   }
 
@@ -254,6 +248,18 @@ fn laid_out(picture: &Pixels, grid: Grid) -> Result<Cover, Never> {
     rows,
     cells,
   })
+}
+
+fn laid_out_for_across(cells: &mut Vec<Cell>, rgb: (u8, u8, u8), cell: u32) -> Result<(), Never> {
+  let character = character(rgb)?;
+  let Ok(cell_2) = index(cell);
+
+  match cells.get_mut(cell_2) {
+    Some(cell_3) => *cell_3 = Cell { character, rgb },
+    None => {}
+  }
+
+  Ok(())
 }
 
 enum ColorRun {

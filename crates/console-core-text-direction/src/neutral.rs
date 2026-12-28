@@ -15,8 +15,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Resolving_Neutral_Types>
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::ops::ControlFlow;
 
 use console_core_never::Never;
@@ -199,18 +199,7 @@ fn chosen(
   pair: &Pair,
   after_opening: Place,
 ) -> Result<Option<BidiClass>, Never> {
-  let Ok(enclosed) = forwards_from(&sequence.runs, after_opening);
-  let inside = enclosed
-    .take_while(|&position| position < pair.end)
-    .try_fold(Inside::Neither, |found, position| {
-      let Ok(class) = at(processing, position);
-
-      match (strength(class, embedding), found) {
-        (Ok(Inside::Embedding), _) => ControlFlow::Break(Inside::Embedding),
-        (Ok(Inside::Opposite), _) => ControlFlow::Continue(Inside::Opposite),
-        (Ok(Inside::Neither), held) => ControlFlow::Continue(held),
-      }
-    });
+  let Ok(inside) = chosen_inside(sequence, processing, embedding, pair, after_opening);
 
   match inside {
     ControlFlow::Break(_) | ControlFlow::Continue(Inside::Embedding) => Ok(Some(embedding)),
@@ -223,8 +212,9 @@ fn chosen(
         },
       );
       let strong = before
-        .flat_map(|position| match at(processing, position) {
-          Ok(found) => found,
+        .flat_map(|position| {
+          let Ok(found) = at(processing, position);
+          found
         })
         .find(|&class| {
           matches!(
@@ -233,14 +223,44 @@ fn chosen(
           )
         });
 
-      Ok(Some(match strong {
-        Some(BidiClass::EN | BidiClass::AN) => BidiClass::R,
-        Some(class) => class,
-        None => sequence.start_class,
-      }))
+      chosen_for_continue(sequence, strong)
     }
     ControlFlow::Continue(Inside::Neither) => Ok(None),
   }
+}
+
+fn chosen_inside(
+  sequence: &Sequence,
+  processing: &[BidiClass],
+  embedding: BidiClass,
+  pair: &Pair,
+  after_opening: Place,
+) -> Result<ControlFlow<Inside, Inside>, Never> {
+  let Ok(enclosed) = forwards_from(&sequence.runs, after_opening);
+  Ok(
+    enclosed
+      .take_while(|&position| position < pair.end)
+      .try_fold(Inside::Neither, |found, position| {
+        let Ok(class) = at(processing, position);
+
+        match (strength(class, embedding), found) {
+          (Ok(Inside::Embedding), _) => ControlFlow::Break(Inside::Embedding),
+          (Ok(Inside::Opposite), _) => ControlFlow::Continue(Inside::Opposite),
+          (Ok(Inside::Neither), held) => ControlFlow::Continue(held),
+        }
+      }),
+  )
+}
+
+fn chosen_for_continue(
+  sequence: &Sequence,
+  strong: Option<BidiClass>,
+) -> Result<Option<BidiClass>, Never> {
+  Ok(Some(match strong {
+    Some(BidiClass::EN | BidiClass::AN) => BidiClass::R,
+    Some(class) => class,
+    None => sequence.start_class,
+  }))
 }
 
 fn strength(class: Option<BidiClass>, embedding: BidiClass) -> Result<Inside, Never> {

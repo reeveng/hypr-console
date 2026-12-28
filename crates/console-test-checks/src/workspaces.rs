@@ -22,14 +22,14 @@
 //! taken, because the compositor draws a cursor where the last motion left it
 //! and a color read under it is the cursor's.
 
-use console_core_iteration::reject::*;
+use console_compositor::Window;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_compositor::Window;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_input_controller::effect::{CompositorAction, Payload, WorkspaceTarget};
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, not_same, same};
@@ -171,7 +171,10 @@ fn aim_and_click(
     .within_limits_add(half);
   let room = stage.logical()?;
   let () = stage.click_in(console_onscreen::BAR, (at, ROW))?;
-  let () = stage.point((room.width.within_limits_divide(2), room.height.within_limits_divide(2)))?;
+  let () = stage.point((
+    room.width.within_limits_divide(2),
+    room.height.within_limits_divide(2),
+  ))?;
 
   front_after(stage, windows)
 }
@@ -252,12 +255,7 @@ fn scan_bar(stage: &mut Desktop, wearing: &str, width: u32) -> Result<(u32, u32)
   Ok(run.widest)
 }
 
-fn one_pixel(
-  stage: &mut Desktop,
-  wearing: &str,
-  across: u32,
-  run: &mut Run,
-) -> Result<(), Why> {
+fn one_pixel(stage: &mut Desktop, wearing: &str, across: u32, run: &mut Run) -> Result<(), Why> {
   let read = stage.color(Point {
     x: f64::from(across),
     y: f64::from(ROW),
@@ -342,7 +340,10 @@ fn tap_and_check(stage: &mut Desktop, wearing: &str, tap: (u32, i64)) -> CheckRe
     y: f64::from(ROW),
   })?;
   let () = not_same(&quiet, &wearing, || {
-    format!("the workspace at {} is lit as well as the one in front", tap.0)
+    format!(
+      "the workspace at {} is lit as well as the one in front",
+      tap.0
+    )
   })?;
   let room = stage.logical()?;
 
@@ -358,7 +359,10 @@ fn reopen_and_tap(
   let Ok(()) = stage.fresh();
   let () = two_workspaces(stage)?;
   let () = stage.click_in(console_onscreen::BAR, (tap.0, ROW))?;
-  let () = stage.point((room.width.within_limits_divide(2), room.height.within_limits_divide(2)))?;
+  let () = stage.point((
+    room.width.within_limits_divide(2),
+    room.height.within_limits_divide(2),
+  ))?;
 
   landed(stage, wearing, tap)
 }

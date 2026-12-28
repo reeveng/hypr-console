@@ -51,15 +51,23 @@ pub(super) fn suggestions_page(held: &Panel) -> Result<Page, Never> {
 }
 
 fn metadata_rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let folder = music_folder()?;
-  let files = visible_songs(&folder)?;
+  let files = metadata_rows_files()?;
   let state = panel_state(held)?;
 
   match &state.management.metadata {
     MetadataView::Recordings => recording_list(held, &files),
-    MetadataView::Recording(file) => recording(held, &files, file, &state.management, Details::Recording),
-    MetadataView::MusicBrainz(file) => recording(held, &files, file, &state.management, Details::MusicBrainz),
+    MetadataView::Recording(file) => {
+      recording(held, &files, file, &state.management, Details::Recording)
+    }
+    MetadataView::MusicBrainz(file) => {
+      recording(held, &files, file, &state.management, Details::MusicBrainz)
+    }
   }
+}
+
+fn metadata_rows_files() -> Result<Vec<Song>, Never> {
+  let folder = music_folder()?;
+  visible_songs(&folder)
 }
 
 fn recording_list(held: &Panel, files: &[Song]) -> Result<Vec<Row>, Never> {
@@ -127,7 +135,8 @@ fn track<'a>(files: &'a [Song], file: &FoundTrack) -> Result<Option<&'a Song>, N
   Ok(path.and_then(|target| {
     files
       .iter()
-      .find(|song| song.path == target && song.revision() == Ok(file.revision))
+      .reject(|song| song.path != target)
+      .find(|song| song.revision() == Ok(file.revision))
   }))
 }
 
@@ -263,10 +272,7 @@ fn search_row(
   lookup: Lookup,
   results: Option<&[Proposal]>,
 ) -> Result<Row, Never> {
-  let previous = match results {
-    Some([_, ..]) => "Showing previous matches",
-    Some([]) | None => "",
-  };
+  let Ok(previous) = search_row_results(results);
   let (title, aside) = match (lookup, results) {
     (Lookup::Pending, _) => return Row::text("Searching MusicBrainz…", Aside(previous)),
     (Lookup::Failed, _) => ("Retry Search", "Search failed"),
@@ -277,6 +283,13 @@ fn search_row(
   let Ok(does) = action(held, Request::SearchSong(query));
 
   Row::new(title, Aside(aside), does)
+}
+
+fn search_row_results(results: Option<&[Proposal]>) -> Result<&str, Never> {
+  Ok(match results {
+    Some([_, ..]) => "Showing previous matches",
+    Some([]) | None => "",
+  })
 }
 
 fn proposal_row(held: &Panel, proposal: &Proposal) -> Result<Row, Never> {

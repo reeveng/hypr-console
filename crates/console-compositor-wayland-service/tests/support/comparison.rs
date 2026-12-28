@@ -29,30 +29,34 @@ pub(super) fn prepare(client: &mut Client, mode: &ActiveMode) -> Result<Vec<Tile
       }
     }
     ActiveMode::Criterion(Suite::Windows) => {
-      for tag in 1..16 {
-        client.events.configurations.clear();
-        let window = client.configure_window("console-wayland-tile")?;
-        let dark = client.color_buffer([0x33, 0x33, 0x33, 0xff])?;
-        let light = client.color_buffer([0xbb, 0xbb, 0xbb, 0xff])?;
-        frame(client, &window, &dark, tag)?;
-        tiles.push(Tile {
-          window,
-          dark,
-          light,
-        });
-      }
-
-      client.events.configurations.clear();
+      prepare_criterion(client, &mut tiles)?;
     }
     ActiveMode::Criterion(Suite::Commits | Suite::Capture | Suite::Pointer)
-    | ActiveMode::Throughput
-    | ActiveMode::CaptureThroughput
+    | ActiveMode::Throughput(_)
     | ActiveMode::Paced(_)
     | ActiveMode::Input
     | ActiveMode::Pointer => {}
   }
 
   Ok(tiles)
+}
+
+fn prepare_criterion(client: &mut Client, tiles: &mut Vec<Tile>) -> Result<()> {
+  for tag in 1..16 {
+    client.events.configurations.clear();
+    let window = client.configure_window("console-wayland-tile")?;
+    let dark = client.color_buffer([0x33, 0x33, 0x33, 0xff])?;
+    let light = client.color_buffer([0xbb, 0xbb, 0xbb, 0xff])?;
+    frame(client, &window, &dark, tag)?;
+    tiles.push(Tile {
+      window,
+      dark,
+      light,
+    });
+  }
+
+  client.events.configurations.clear();
+  Ok(())
 }
 
 enum Work<'wire> {
@@ -88,41 +92,57 @@ impl WindowBenchmark<'_> {
         }
       }
       Suite::Windows => {
-        self.trial(&mut runner, "windows_sync", Work::Batch(0))?;
-        self.trial(&mut runner, "windows_one", Work::Batch(1))?;
-        self.trial(&mut runner, "windows_all", Work::Tiles(tiles))?;
+        self.compare_for_windows(tiles, &mut runner)?;
       }
       Suite::Capture => {
-        let area = capture_area()?;
-        let [_, _, width, height] = area;
-        let small = Work::Capture {
-          area,
-          damage: [64, 64],
-        };
-        self.trial(&mut runner, "scaled_capture", small)?;
-        self.prepare_partial_damage()?;
-        let patch = Work::Capture {
-          area,
-          damage: [64, 64],
-        };
-        self.trial(&mut runner, "partial_capture", patch)?;
-        let full = Work::Capture {
-          area,
-          damage: [width, height],
-        };
-        self.trial(&mut runner, "full_damage_capture", full)?;
+        self.compare_for_capture(&mut runner)?;
       }
       Suite::Pointer => {
-        let wire = self.virtual_pointer()?;
-
-        for backlog in [0, 32] {
-          let work = Work::Motion {
-            wire: &wire,
-            backlog,
-          };
-          self.trial(&mut runner, &format!("pointer_{backlog}"), work)?;
-        }
+        self.compare_for_pointer(&mut runner)?;
       }
+    }
+
+    Ok(())
+  }
+
+  fn compare_for_windows(&mut self, tiles: &[Tile], runner: &mut Criterion) -> Result<()> {
+    self.trial(runner, "windows_sync", Work::Batch(0))?;
+    self.trial(runner, "windows_one", Work::Batch(1))?;
+    self.trial(runner, "windows_all", Work::Tiles(tiles))?;
+    Ok(())
+  }
+
+  fn compare_for_capture(&mut self, runner: &mut Criterion) -> Result<()> {
+    let area = capture_area()?;
+    let [_, _, width, height] = area;
+    let small = Work::Capture {
+      area,
+      damage: [64, 64],
+    };
+    self.trial(runner, "scaled_capture", small)?;
+    self.prepare_partial_damage()?;
+    let patch = Work::Capture {
+      area,
+      damage: [64, 64],
+    };
+    self.trial(runner, "partial_capture", patch)?;
+    let full = Work::Capture {
+      area,
+      damage: [width, height],
+    };
+    self.trial(runner, "full_damage_capture", full)?;
+    Ok(())
+  }
+
+  fn compare_for_pointer(&mut self, runner: &mut Criterion) -> Result<()> {
+    let wire = self.virtual_pointer()?;
+
+    for backlog in [0, 32] {
+      let work = Work::Motion {
+        wire: &wire,
+        backlog,
+      };
+      self.trial(runner, &format!("pointer_{backlog}"), work)?;
     }
 
     Ok(())

@@ -216,10 +216,12 @@ fn registered(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, 
 fn registered_path(root: &Path, profile: &Path) -> Result<Option<PathBuf>, Never> {
   Ok(match PathOrigin::from(profile.is_absolute()) {
     PathOrigin::Absolute => Some(profile.to_path_buf()),
-    PathOrigin::Relative => (!profile.as_os_str().is_empty()
-      && profile
+    PathOrigin::Relative => (match profile.as_os_str().as_encoded_bytes() {
+      [] => false,
+      _ => profile
         .components()
-        .all(|part| matches!(part, Component::CurDir | Component::Normal(_))))
+        .all(|part| matches!(part, Component::CurDir | Component::Normal(_))),
+    })
     .then(|| root.join(profile)),
   })
 }

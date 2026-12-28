@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use console_operating_system_files::transactions;
+use console_operating_system_files_local::transactions;
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use rustix::process::{Gid, Uid};
 
@@ -20,6 +20,12 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
   let input = open_read_only(from)?;
   let source = input.metadata()?;
   let bytes = crate::bytes_from_descriptor(OwnedFd::from(input), crate::MAX_FILE_READ_BYTES)?;
+  let written = copy_length(&bytes)?;
+  publish_copy(to, &bytes, source.mode())?;
+  Ok(written)
+}
+
+fn copy_length(bytes: &[u8]) -> io::Result<u64> {
   let written = u64::try_from(bytes.len()).map_err(|_too_wide| io::ErrorKind::FileTooLarge)?;
 
   match written.cmp(&crate::MAX_FILE_READ_BYTES) {
@@ -29,12 +35,14 @@ pub(super) fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     }
   }
 
-  let target = location(to)?;
-  let permission_bits = fs::RawMode::try_from(source.mode() & 0o777).map_err(io::Error::other)?;
-  let mode = Mode::from_raw_mode(permission_bits);
-  crate::commit(&target, to, &bytes, crate::Replacement::WithMode(mode))
-    .map_err(io::Error::other)?;
   Ok(written)
+}
+
+fn publish_copy(to: &Path, bytes: &[u8], source_mode: u32) -> io::Result<()> {
+  let target = location(to)?;
+  let permission_bits = fs::RawMode::try_from(source_mode & 0o777).map_err(io::Error::other)?;
+  let mode = Mode::from_raw_mode(permission_bits);
+  crate::commit(&target, to, bytes, crate::Replacement::WithMode(mode)).map_err(io::Error::other)
 }
 
 pub(super) fn rename(from: &Path, to: &Path) -> io::Result<()> {
@@ -140,25 +148,10 @@ pub(super) fn metadata(at: &Path) -> io::Result<Metadata> {
   Ok(metadata)
 }
 
-enum PathEntry {
-  SymbolicLink,
-  Direct,
-}
-
-impl From<bool> for PathEntry {
-  fn from(is_link: bool) -> Self {
-    match is_link {
-      true => Self::SymbolicLink,
-      false => Self::Direct,
-    }
-  }
-}
-
 fn require_direct_entry(metadata: &Metadata) -> io::Result<()> {
-  match PathEntry::from(metadata.file_type().is_symlink()) {
-    PathEntry::SymbolicLink => Err(io::Error::from(rustix::io::Errno::LOOP)),
-    PathEntry::Direct => Ok(()),
-  }
+  (!metadata.file_type().is_symlink())
+    .then_some(())
+    .ok_or_else(|| io::Error::from(rustix::io::Errno::LOOP))
 }
 
 pub(super) fn link_metadata(at: &Path) -> io::Result<Metadata> {
@@ -169,17 +162,19 @@ pub(super) fn link_metadata(at: &Path) -> io::Result<Metadata> {
 fn open_path(at: &Path) -> io::Result<File> {
   let checked_at = checked(at)?;
   let descriptor = match checked_at.components().next_back() {
-    Some(Component::Normal(_)) => {
-      let target = Location::new(checked_at)?;
-      let flags = transactions::path_descriptor_flags()?;
-      target.open(flags, Mode::empty())?
-    }
+    Some(Component::Normal(_)) => open_leaf(checked_at)?,
     Some(
       Component::CurDir | Component::RootDir | Component::ParentDir | Component::Prefix(_),
     )
     | None => open_directory(checked_at)?,
   };
   Ok(File::from(descriptor))
+}
+
+fn open_leaf(at: &Path) -> io::Result<OwnedFd> {
+  let target = Location::new(at)?;
+  let flags = transactions::path_descriptor_flags()?;
+  target.open(flags, Mode::empty()).map_err(io::Error::from)
 }
 
 pub(super) fn canonicalize(at: &Path) -> io::Result<PathBuf> {
@@ -237,6 +232,11 @@ mod tests {
     let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("privileged-files"),
     )?;
+    check_link(&root)?;
+    check_parent(&root)
+  }
+
+  fn check_link(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let original = root.join("original");
     let link = root.join("link");
     crate::LocalFiles::run(crate::whole(&original, b"original"))?;
@@ -246,7 +246,10 @@ mod tests {
     assert!(matches!(kind, Err(Some(code)) if code == rustix::io::Errno::LOOP.raw_os_error()));
     let linked = link_metadata(&link)?;
     assert!(linked.file_type().is_symlink());
+    Ok(())
+  }
 
+  fn check_parent(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg_attr(
       dylint_lib = "explicit086_no_climbing_join",
       expect(

@@ -184,15 +184,7 @@ pub fn unfinished(kept: &[Generation]) -> Result<Option<&Generation>, Never> {
 }
 
 fn one(number: u32, held: &str) -> Result<Generation, Never> {
-  let said = match held.lines().next() {
-    Some(said) => said,
-    None => "",
-  };
-  let mut words = said.split_whitespace();
-  let commit = match words.next() {
-    Some(commit) => commit,
-    None => "",
-  };
+  let Ok((mut words, commit)) = prepare_words(held);
   let Ok(state) = State::read(match words.next() {
     Some(word) => word,
     None => STARTED,
@@ -202,15 +194,7 @@ fn one(number: u32, held: &str) -> Result<Generation, Never> {
     Some(Err(_not_a_number)) => None,
     None => None,
   };
-  let tries = match words.next().map(str::parse::<u32>) {
-    Some(Ok(tries)) => tries,
-    Some(Err(_not_a_number)) => 0,
-    None => 0,
-  };
-  let Ok(boot) = Boot::read(match words.next() {
-    Some(word) => word,
-    None => PENDING,
-  });
+  let Ok((tries, boot)) = prepare_tries(&mut words);
 
   Ok(Generation {
     number,
@@ -220,6 +204,32 @@ fn one(number: u32, held: &str) -> Result<Generation, Never> {
     tries,
     boot,
   })
+}
+
+fn prepare_words(held: &str) -> Result<(std::str::SplitWhitespace<'_>, &str), Never> {
+  let said = match held.lines().next() {
+    Some(said) => said,
+    None => "",
+  };
+  let mut words = said.split_whitespace();
+  let commit = match words.next() {
+    Some(commit) => commit,
+    None => "",
+  };
+  Ok((words, commit))
+}
+
+fn prepare_tries(words: &mut std::str::SplitWhitespace<'_>) -> Result<(u32, Boot), Never> {
+  let tries = match words.next().map(str::parse::<u32>) {
+    Some(Ok(tries)) => tries,
+    Some(Err(_not_a_number)) => 0,
+    None => 0,
+  };
+  let Ok(boot) = Boot::read(match words.next() {
+    Some(word) => word,
+    None => PENDING,
+  });
+  Ok((tries, boot))
 }
 
 pub fn read(at: &Path) -> Result<Vec<Generation>, Unapplied> {

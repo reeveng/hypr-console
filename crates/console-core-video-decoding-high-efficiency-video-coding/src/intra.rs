@@ -68,10 +68,18 @@ pub fn substitute(refs: &mut Refs, available: Available<'_>, block: Block) -> Re
 
   let Ok(()) = write(top, 0, previous);
 
+  substitute_with_top_available(top, top_available, &mut previous)
+}
+
+fn substitute_with_top_available(
+  top: &mut [u16],
+  top_available: std::iter::Take<std::slice::Iter<'_, bool>>,
+  previous: &mut u16,
+) -> Result<(), Never> {
   for (sample, &present) in top.iter_mut().zip(top_available).skip(1) {
     match NeighborAvailability::from(present) {
-      NeighborAvailability::Available => previous = *sample,
-      NeighborAvailability::Unavailable => *sample = previous,
+      NeighborAvailability::Available => *previous = *sample,
+      NeighborAvailability::Unavailable => *sample = *previous,
     }
   }
 
@@ -331,6 +339,14 @@ impl AngularReference {
       let Ok(()) = write(&mut samples, base.wrapping_add(x), i32::from(sample));
     }
 
+    self.values_with_samples(side, &mut samples)
+  }
+
+  fn values_with_samples(
+    &self,
+    side: &[u16; 129],
+    samples: &mut [i32; 193],
+  ) -> Result<[i32; 193], Never> {
     let limit = self.size.wrapping_mul(self.angle).wrapping_shr(5);
 
     match limit {
@@ -345,13 +361,13 @@ impl AngularReference {
           let Ok(pos) = wrapped::<_, u64>(projected);
           let Ok(value) = read(side, pos);
           let Ok(destination) = wrapped::<_, u64>(self.size.wrapping_add(x));
-          let Ok(()) = write(&mut samples, destination, i32::from(value));
+          let Ok(()) = write(samples, destination, i32::from(value));
         }
       }
       _ => {}
     }
 
-    Ok(samples)
+    Ok(*samples)
   }
 }
 
@@ -364,10 +380,7 @@ fn angular(
   let n = block.side.min(64);
   let Ok(size) = wrapped::<_, i32>(n);
   let Ok(angle) = read(&INTRA_PRED_ANGLE, u64::from(direction));
-  let edges = match direction {
-    ..=17 => AngularAxis::Horizontal,
-    _ => AngularAxis::Vertical,
-  };
+  let Ok(edges) = angular_edges(direction);
   let layout = AngularReference {
     direction,
     angle: i32::from(angle),
@@ -384,19 +397,7 @@ fn angular(
 
     for i in 0..n {
       let at = base.wrapping_add(i);
-      let Ok(first) = read(&samples, at);
-      let value = match phase {
-        0 => first,
-        _ => {
-          let Ok(second) = read(&samples, at.wrapping_add(1));
-          32i32
-            .wrapping_sub(phase)
-            .wrapping_mul(first)
-            .wrapping_add(phase.wrapping_mul(second))
-            .wrapping_add(16)
-            .wrapping_shr(5)
-        }
-      };
+      let Ok(value) = angular_phase(samples, phase, at);
       let (x, y) = match layout.edges {
         AngularAxis::Vertical => (i, j),
         AngularAxis::Horizontal => (j, i),
@@ -413,6 +414,29 @@ fn angular(
   }
 
   Ok(())
+}
+
+fn angular_edges(direction: u32) -> Result<AngularAxis, Never> {
+  Ok(match direction {
+    ..=17 => AngularAxis::Horizontal,
+    _ => AngularAxis::Vertical,
+  })
+}
+
+fn angular_phase(samples: [i32; 193], phase: i32, at: u64) -> Result<i32, Never> {
+  let Ok(first) = read(&samples, at);
+  Ok(match phase {
+    0 => first,
+    _ => {
+      let Ok(second) = read(&samples, at.wrapping_add(1));
+      32i32
+        .wrapping_sub(phase)
+        .wrapping_mul(first)
+        .wrapping_add(phase.wrapping_mul(second))
+        .wrapping_add(16)
+        .wrapping_shr(5)
+    }
+  })
 }
 
 fn filter_prediction_edge(

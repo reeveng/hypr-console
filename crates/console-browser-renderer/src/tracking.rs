@@ -47,8 +47,9 @@ pub fn access(host: &str) -> Result<Access, Never> {
       .len()
       .checked_sub(domain.len())
       .and_then(|offset| name.split_at_checked(offset))
-      .is_some_and(|(prefix, suffix)| {
-        (prefix.is_empty() || prefix.ends_with('.')) && suffix.eq_ignore_ascii_case(domain)
+      .is_some_and(|(prefix, suffix)| match prefix.as_bytes().last() {
+        None | Some(b'.') => suffix.eq_ignore_ascii_case(domain),
+        Some(_) => false,
       })
   });
   Ok(Access::from(listed))
@@ -63,10 +64,12 @@ mod tests {
     for domain in HOSTS {
       assert!(domain.contains('.'));
       assert!(domain.split('.').all(|label| {
-        !label.is_empty()
-          && label
+        match label {
+          "" => false,
+          _ => label
             .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-')),
+        }
       }));
       assert_eq!(access(domain), Ok(Access::Block));
       assert_eq!(access(&format!("sub.{domain}.")), Ok(Access::Block));

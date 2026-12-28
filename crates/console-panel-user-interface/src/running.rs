@@ -62,7 +62,7 @@ fn window_id(program: &str, arguments: &[String]) -> Result<Option<&'static str>
     let Ok(name) = internal.name();
     let Ok(path) = internal.path();
 
-    (program == name || program == path).then_some(app)
+    ([&name, &path].contains(&&program)).then_some(app)
   }))
 }
 
@@ -87,6 +87,10 @@ pub fn focus_open_application(
     crate::picker::WindowOwner::Absent => return Ok(ApplicationFocus::LaunchNeeded),
   }
 
+  focus_open_application_with_app(app)
+}
+
+fn focus_open_application_with_app(app: &str) -> Result<ApplicationFocus, Never> {
   let Ok(focused) =
     console_compositor::LocalCompositor::run(console_compositor::focus_application(app));
 
@@ -101,6 +105,10 @@ pub fn open_application(arguments: &[String]) -> Result<(), Never> {
     Some(words) => words,
     None => return Ok(()),
   };
+  open_program(arguments, program, rest)
+}
+
+fn open_program(arguments: &[String], program: &str, rest: &[String]) -> Result<(), Never> {
   let Ok(panel) = handoff::resident_panel(program, rest);
 
   match panel {
@@ -117,6 +125,10 @@ pub fn open_application(arguments: &[String]) -> Result<(), Never> {
 
   let Ok(focused) = focus_open_application(program, rest);
 
+  open_focused(arguments, focused)
+}
+
+fn open_focused(arguments: &[String], focused: ApplicationFocus) -> Result<(), Never> {
   match focused {
     ApplicationFocus::Focused => Ok(()),
     ApplicationFocus::LaunchNeeded => pressed(left_running(arguments)),
@@ -273,8 +285,7 @@ where
   CommandPlatform::Error: std::fmt::Display,
 {
   move |platform: &mut CommandPlatform| {
-    let Ok(resolved) =
-      console_operating_system::program_runtime::commands::invocation(arguments);
+    let Ok(resolved) = console_operating_system::program_runtime::commands::invocation(arguments);
     let invocation = match resolved {
       Some(command) => command,
       None => return Ok(()),
@@ -334,19 +345,7 @@ mod tests {
 
     reap_in_background(started)?;
 
-    let patience = Schedule::of(Duration::from_secs(5))?;
-    let gone = console_waiting::clock::LiveClock::run(until(patience, || {
-      let state = match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&at),
-      ) {
-        Ok(_still_in_proc) => Ready::NotYet,
-        Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-          ::core::cmp::Ordering::Equal => Ready::Yes,
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Ready::NotYet,
-        },
-      };
-      Ok(state)
-    }));
+    let gone = prepare_gone(&at)?;
 
     assert_eq!(
       gone,
@@ -357,6 +356,26 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_gone(at: &PathBuf) -> Result<core::result::Result<Outcome, Never>, Failure> {
+    let patience = Schedule::of(Duration::from_secs(5))?;
+    Ok(console_waiting::clock::LiveClock::run(until(
+      patience,
+      || {
+        let state = match console_core_atomic_writes::LocalFiles::run(
+          console_core_atomic_writes::filesystem::metadata(at),
+        ) {
+          Ok(_still_in_proc) => Ready::NotYet,
+          Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+            ::core::cmp::Ordering::Equal => Ready::Yes,
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Ready::NotYet,
+          },
+        };
+        Ok(state)
+      },
+    )))
   }
 
   #[test]

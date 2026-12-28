@@ -366,7 +366,8 @@ fn added(
   sample: &mut u16,
   AddedArguments { residual, max }: AddedArguments,
 ) -> Result<(), Never> {
-  let Ok(written) = fitted::<i32, u16>(i32::from(*sample).within_limits_add(residual).clamp(0, max));
+  let Ok(written) =
+    fitted::<i32, u16>(i32::from(*sample).within_limits_add(residual).clamp(0, max));
 
   *sample = written;
 
@@ -389,10 +390,7 @@ fn lossless(coefficients: &[i32], max: i32, destination: Destination<'_>) -> Res
   }
 
   for (column, place) in (0_u64..4).enumerate() {
-    let gathered = rows.map(|row| match row.get(column) {
-      Some(value) => *value,
-      None => 0,
-    });
+    let gathered = rows.map(|row| row.get(column).map_or(0, |value| *value));
     let Ok(transformed) = iwht4(gathered, 0);
 
     for (line, value) in (0_u64..).zip(transformed) {
@@ -469,15 +467,7 @@ fn narrow<const N: usize>(
     .zip(coefficients.chunks(N.max(1)))
     .take(taken)
   {
-    for (value, coefficient) in row.iter_mut().zip(source) {
-      *value = (*coefficient).clamp(NARROW_LIMIT.wrapping_neg(), NARROW_LIMIT);
-    }
-
-    let Ok(()) = transformed(row.as_mut_slice(), pass.size, pass.kernels.rows);
-
-    for value in row.iter_mut() {
-      *value = (*value).clamp(NARROW_LIMIT.wrapping_neg(), NARROW_LIMIT);
-    }
+    let Ok(()) = narrow_for_row(pass, row, source);
   }
 
   match pass.size {
@@ -517,6 +507,24 @@ fn narrow<const N: usize>(
       Ok(())
     }
   }
+}
+
+fn narrow_for_row<const N: usize>(
+  pass: Pass,
+  row: &mut [i32; N],
+  source: &[i32],
+) -> Result<(), Never> {
+  for (value, coefficient) in row.iter_mut().zip(source) {
+    *value = (*coefficient).clamp(NARROW_LIMIT.wrapping_neg(), NARROW_LIMIT);
+  }
+
+  let Ok(()) = transformed(row.as_mut_slice(), pass.size, pass.kernels.rows);
+
+  for value in row.iter_mut() {
+    *value = (*value).clamp(NARROW_LIMIT.wrapping_neg(), NARROW_LIMIT);
+  }
+
+  Ok(())
 }
 
 fn read_lanes<const N: usize, const W: usize>(
@@ -576,25 +584,14 @@ fn wide<const N: usize>(
     .zip(coefficients.chunks(N.max(1)))
     .take(taken)
   {
-    for (value, coefficient) in row.iter_mut().zip(source) {
-      *value = i64::from(*coefficient);
-    }
-
-    let Ok(()) = transformed(row.as_mut_slice(), pass.size, pass.kernels.rows);
-
-    for value in row.iter_mut() {
-      *value = (*value).clamp(WIDE_LIMIT.wrapping_neg(), WIDE_LIMIT);
-    }
+    let Ok(()) = wide_for_row(pass, row, source);
   }
 
   let Ok(width) = fixed_index(N);
 
   for place in 0..width {
     let Ok(at) = index(place);
-    let mut column = rows.map(|row| match row.get(at) {
-      Some(value) => *value,
-      None => 0,
-    });
+    let mut column = rows.map(|row| row.get(at).map_or(0, |value| *value));
     let Ok(()) = transformed(column.as_mut_slice(), pass.size, pass.kernels.columns);
 
     for (line, value) in (0_u64..).zip(column) {
@@ -617,6 +614,24 @@ fn wide<const N: usize>(
         );
       }
     }
+  }
+
+  Ok(())
+}
+
+fn wide_for_row<const N: usize>(
+  pass: Pass,
+  row: &mut [i64; N],
+  source: &[i32],
+) -> Result<(), Never> {
+  for (value, coefficient) in row.iter_mut().zip(source) {
+    *value = i64::from(*coefficient);
+  }
+
+  let Ok(()) = transformed(row.as_mut_slice(), pass.size, pass.kernels.rows);
+
+  for value in row.iter_mut() {
+    *value = (*value).clamp(WIDE_LIMIT.wrapping_neg(), WIDE_LIMIT);
   }
 
   Ok(())

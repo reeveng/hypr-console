@@ -151,7 +151,8 @@ fn nothing_both_subscribes_and_keeps_a_clock() -> Result<(), Failure> {
   let timing: BTreeSet<_> = architecture
     .facts
     .iter()
-    .reject(|fact| fact.kind != Kind::Timer || fact.what == "deadline")
+    .reject(|fact| fact.kind != Kind::Timer)
+    .reject(|fact| fact.what == "deadline")
     .map(|fact| &fact.package)
     .collect();
   let found = subscribing

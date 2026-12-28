@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::network_byte_order::NetworkEndian;
+use console_core_arithmetic::WithinLimitsSubtract;
 use core::fmt;
 
 use super::{Error, Result};
@@ -144,7 +144,7 @@ impl InternetProtocolVersion6AddressExt for InternetProtocolVersion6Address {
     &self,
   ) -> core::result::Result<crate::explicit_answers::Unicast, console_core_never::Never> {
     Ok(crate::explicit_answers::Unicast::from(
-      !(self.is_multicast() || self.is_unspecified()),
+      (self.is_multicast(), self.is_unspecified()) == (false, false),
     ))
   }
 
@@ -269,22 +269,13 @@ impl InternetProtocolVersion6AddressExt for InternetProtocolVersion6Address {
           InternetProtocolVersion6MulticastScope::LinkLocal
         }
         crate::explicit_answers::LinkLocal::Other => {
-          let match_value = {
-            let Ok(global_unicast) = self.is_global_unicast();
-            crate::explicit_answers::Flag::from(
-              self.is_unique_local()
-                || matches!(
-                  global_unicast,
-                  crate::explicit_answers::GlobalUnicast::Global
-                ),
-            )
-          };
+          let Ok(global_unicast) = self.is_global_unicast();
 
-          match match_value {
-            crate::explicit_answers::Flag::Set => InternetProtocolVersion6MulticastScope::Global,
-            crate::explicit_answers::Flag::Clear => {
+          match (self.is_unique_local(), global_unicast) {
+            (false, crate::explicit_answers::GlobalUnicast::Other) => {
               InternetProtocolVersion6MulticastScope::Unknown
             }
+            _ => InternetProtocolVersion6MulticastScope::Global,
           }
         }
       }
@@ -390,16 +381,12 @@ impl InternetProtocolVersion6Subnet {
     &self,
     subnet: &InternetProtocolVersion6Subnet,
   ) -> core::result::Result<crate::explicit_answers::Membership, console_core_never::Never> {
-    Ok(crate::explicit_answers::Membership::from(
-      self.prefix_len <= subnet.prefix_len
-        && matches!(
-          {
-            let Ok(explicit_value) = self.contains_addr(&subnet.address);
-            explicit_value
-          },
-          crate::explicit_answers::Membership::Contained
-        ),
-    ))
+    match self.prefix_len.cmp(&subnet.prefix_len) {
+      core::cmp::Ordering::Greater => Ok(crate::explicit_answers::Membership::Outside),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {
+        self.contains_addr(&subnet.address)
+      }
+    }
   }
 }
 
@@ -455,15 +442,16 @@ impl<T: AsRef<[u8]>> InternetProtocolVersion6Packet<T> {
       length
     };
 
-    match crate::explicit_answers::Flag::from(
-      len < field::DST_ADDR.end
-        || len < {
-          let Ok(explicit_value) = self.total_len();
-          explicit_value
-        },
-    ) {
-      crate::explicit_answers::Flag::Set => Err(Error),
-      crate::explicit_answers::Flag::Clear => Ok(()),
+    match len.cmp(&field::DST_ADDR.end) {
+      core::cmp::Ordering::Less => return Err(Error),
+      core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => {}
+    }
+
+    let Ok(total) = self.total_len();
+
+    match len.cmp(&total) {
+      core::cmp::Ordering::Less => Err(Error),
+      core::cmp::Ordering::Greater | core::cmp::Ordering::Equal => Ok(()),
     }
   }
 
@@ -910,9 +898,9 @@ impl<T: AsRef<[u8]>> PrettyPrint for InternetProtocolVersion6Packet<T> {
 
 #[cfg(test)]
 pub(crate) mod test {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::wire::pretty_print::PrettyPrinter;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   pub(crate) const MOCK_IP_ADDR_1: InternetProtocolVersion6Address =
     InternetProtocolVersion6Address::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);

@@ -78,7 +78,11 @@ impl<'a> BitReader<'a> {
   pub(crate) fn bits_left(&self) -> Result<u64, Never> {
     let Ok(bytes) = fitted::<_, u64>(self.data.len());
 
-    Ok(bytes.within_limits_multiply(BYTE).within_limits_subtract(self.at))
+    Ok(
+      bytes
+        .within_limits_multiply(BYTE)
+        .within_limits_subtract(self.at),
+    )
   }
 
   pub(crate) fn byte_pos(&self) -> Result<u64, Never> {

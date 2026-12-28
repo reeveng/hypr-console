@@ -96,16 +96,21 @@ fn killed_calculator_writer() -> Result<(), Failure> {
         console_application_calculator_configuration::run(Request::Set(Format::Scientific))
           .run(&mut child)?;
 
-      match wanted.as_str() {
-        "complete" => {
-          kill_process(getpid(), Signal::KILL)?;
-          Err(Failure::from("the writer returned from SIGKILL"))
-        }
-        _ => Err(Failure::from("the requested checkpoint was not reached")),
-      }
+      check_wanted(&wanted)
     }
     (None, _) => Ok(()),
     (Some(_), Err(fault)) => Err(Failure::from(fault)),
+  }
+}
+
+#[cfg(test)]
+fn check_wanted(wanted: &std::string::String) -> Result<(), Failure> {
+  match wanted.as_str() {
+    "complete" => {
+      kill_process(getpid(), Signal::KILL)?;
+      Err(Failure::from("the writer returned from SIGKILL"))
+    }
+    _ => Err(Failure::from("the requested checkpoint was not reached")),
   }
 }
 
@@ -141,26 +146,7 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
     match step {
       "complete" => {}
       _ => {
-        let file = UserStore.open(&at)?;
-        let before = |current: WriteStep<'_>| {
-          interrupt_at(current, step, || Err(io::Error::from(Errno::NOSPC)))
-        };
-        let mut full = Driven { file, before };
-        assert_eq!(
-          console_application_calculator_configuration::run(Request::Set(Format::Scientific))
-            .run(&mut full),
-          Err(disk_error),
-          "{step}",
-        );
-        let mut recovered = UserStore.open(&at)?;
-        assert_eq!(
-          console_application_calculator_configuration::run(Request::Open).run(&mut recovered),
-          Ok(visible)
-        );
-        assert_no_staging_file(&folder)?;
-        let _reset =
-          console_application_calculator_configuration::run(Request::Set(Format::Decimal))
-            .run(&mut recovered)?;
+        check_disk_error(&folder, &at, step, visible, disk_error)?;
       }
     }
 
@@ -201,6 +187,35 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
   }
 
   LocalFiles::run(filesystem::remove_folder_tree(&folder))?;
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_disk_error(
+  folder: &std::path::PathBuf,
+  at: &std::path::PathBuf,
+  step: &str,
+  visible: Format,
+  disk_error: Error,
+) -> Result<(), Failure> {
+  let file = UserStore.open(at)?;
+  let before =
+    |current: WriteStep<'_>| interrupt_at(current, step, || Err(io::Error::from(Errno::NOSPC)));
+  let mut full = Driven { file, before };
+  assert_eq!(
+    console_application_calculator_configuration::run(Request::Set(Format::Scientific))
+      .run(&mut full),
+    Err(disk_error),
+    "{step}",
+  );
+  let mut recovered = UserStore.open(at)?;
+  assert_eq!(
+    console_application_calculator_configuration::run(Request::Open).run(&mut recovered),
+    Ok(visible)
+  );
+  assert_no_staging_file(folder)?;
+  let _reset = console_application_calculator_configuration::run(Request::Set(Format::Decimal))
+    .run(&mut recovered)?;
   Ok(())
 }
 

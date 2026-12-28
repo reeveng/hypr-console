@@ -67,20 +67,26 @@ fn crates() -> Result<Vec<String>, Failure> {
     let entry_2 = entry?;
     let at = entry_2.path();
 
-    let metadata = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&at),
-    )?;
-
-    match (
-      metadata.is_dir(),
-      at.file_name().and_then(|name| name.to_str()),
-    ) {
-      (true, Some(name)) => found.push(name.to_string()),
-      (true, None) | (false, _) => {}
-    }
+    crates_for_entries(&mut found, &at)?;
   }
 
   Ok(found)
+}
+
+fn crates_for_entries(found: &mut Vec<String>, at: &std::path::PathBuf) -> Result<(), Failure> {
+  let metadata = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::metadata(at),
+  )?;
+
+  match (
+    metadata.is_dir(),
+    at.file_name().and_then(|name| name.to_str()),
+  ) {
+    (true, Some(name)) => found.push(name.to_string()),
+    (true, None) | (false, _) => {}
+  }
+
+  Ok(())
 }
 
 fn entries() -> Result<Vec<String>, Failure> {
@@ -125,8 +131,12 @@ fn known() -> Result<BTreeSet<String>, Failure> {
 
 fn installed(kind: Section) -> Result<BTreeSet<String>, Failure> {
   let desktop = read("desktop.conf")?;
+  installed_with_desktop(kind, &desktop)
+}
+
+fn installed_with_desktop(kind: Section, desktop: &str) -> Result<BTreeSet<String>, Failure> {
   let overlays = read("machines.conf")?;
-  let listed = section(&desktop, kind)?;
+  let listed = section(desktop, kind)?;
   let mut installed: BTreeSet<String> = listed.into_iter().collect();
   let machines = machines::every(&overlays)?;
 
@@ -154,6 +164,18 @@ fn executable(entry: &str) -> Result<Option<String>, Failure> {
 #[test]
 fn every_desktop_entry_is_named_for_something_this_tree_still_uses() -> Result<(), Failure> {
   let known = known()?;
+  let stale = prepare_stale(&known)?;
+
+  assert!(
+    stale.is_empty(),
+    "these entries have neither a known desktop ID nor a known executable: {stale:?}",
+  );
+
+  Ok(())
+}
+
+#[cfg(test)]
+fn prepare_stale(known: &BTreeSet<String>) -> Result<Vec<String>, Failure> {
   let entries = entries()?;
   let mut stale = Vec::new();
 
@@ -168,12 +190,7 @@ fn every_desktop_entry_is_named_for_something_this_tree_still_uses() -> Result<(
     stale.extend((!program.is_some_and(|command| known.contains(&command))).then_some(name));
   }
 
-  assert!(
-    stale.is_empty(),
-    "these entries have neither a known desktop ID nor a known executable: {stale:?}",
-  );
-
-  Ok(())
+  Ok(stale)
 }
 
 #[test]
@@ -186,7 +203,8 @@ fn every_entry_the_mime_list_points_at_is_one_this_tree_installs() -> Result<(),
     .lines()
     .flat_map(|line| line.split_once('='))
     .flat_map(|(_kind, said)| said.split(';').map(str::trim).map(str::to_string))
-    .reject(|said| !said.starts_with("console-") || !said.ends_with(".desktop"))
+    .reject(|said| !said.starts_with("console-"))
+    .reject(|said| !said.ends_with(".desktop"))
     .reject(|said| held.contains(said.trim_end_matches(".desktop")))
     .collect();
 

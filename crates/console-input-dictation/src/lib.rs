@@ -13,10 +13,10 @@
 //! Nothing in this file touches a device or starts a program, so what would be
 //! run can be asked for and looked at without a microphone in the room.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 pub mod comparing;
 pub mod languages;
 
@@ -125,6 +125,13 @@ pub fn told_by(note: &str) -> Result<Option<(i32, u32)>, Never> {
     Err(_not_a_number) => return Ok(None),
   };
 
+  told_by_with_recorder(&mut words, recorder)
+}
+
+fn told_by_with_recorder(
+  words: &mut std::str::SplitWhitespace<'_>,
+  recorder: i32,
+) -> Result<Option<(i32, u32)>, Never> {
   let second = match words.next() {
     Some(second) => second,
     None => return Ok(None),
@@ -309,9 +316,18 @@ pub fn level(wav: &[u8]) -> Result<Level, Never> {
 
   let middle = frames.get(frames.len().within_limits_divide(2)).copied();
   let loud = frames
-    .get(frames.len().within_limits_multiply(9).within_limits_divide(10))
+    .get(
+      frames
+        .len()
+        .within_limits_multiply(9)
+        .within_limits_divide(10),
+    )
     .copied();
 
+  level_with_loud(middle, loud)
+}
+
+fn level_with_loud(middle: Option<f32>, loud: Option<f32>) -> Result<Level, Never> {
   Ok(match (middle, loud) {
     (Some(middle_2), Some(loud_2)) => Level {
       middle: Amplitude(middle_2),
@@ -329,43 +345,40 @@ fn data(wav: &[u8]) -> Result<Option<&[u8]>, Never> {
 
   let Ok(header) = index(RIFF_HEADER);
 
-  let rest = match wav.get(header..) {
-    Some(rest) => rest,
-    None => return Ok(None),
-  };
-
-  let found = console_core_iteration::iterate(rest, |rest_2| {
-    let (kind, size, body) = match rest_2.split_first_chunk::<4>().and_then(|(kind, rest_3)| {
-      rest_3
-        .split_first_chunk::<4>()
-        .map(|(size, body)| (kind, u32::from_le_bytes(*size), body))
-    }) {
-      Some(chunk) => chunk,
-      None => return Ok(Step::Halt(None)),
-    };
-
-    let Ok(long) = index(size);
-
-    Ok(match Equality::from(kind == b"data") {
-      Equality::Equal => Step::Halt(Some(match body.get(..long) {
+  Ok(wav.get(header..).and_then(|rest| {
+    let found = console_core_iteration::iterate(rest, |rest_2| {
+      let (kind, size, body) = match rest_2.split_first_chunk::<4>().and_then(|(kind, rest_3)| {
+        rest_3
+          .split_first_chunk::<4>()
+          .map(|(size, body)| (kind, u32::from_le_bytes(*size), body))
+      }) {
         Some(chunk) => chunk,
-        None => body,
-      })),
-      Equality::Unequal => {
-        let Ok(padded) = index(size.within_limits_add(size & 1));
+        None => return Ok(Step::Halt(None)),
+      };
 
-        match body.get(padded..) {
-          Some(rest_4) => Step::Again(rest_4),
-          None => Step::Halt(None),
+      let Ok(long) = index(size);
+
+      Ok(match Equality::from(kind == b"data") {
+        Equality::Equal => Step::Halt(Some(match body.get(..long) {
+          Some(chunk) => chunk,
+          None => body,
+        })),
+        Equality::Unequal => {
+          let Ok(padded) = index(size.within_limits_add(size & 1));
+
+          match body.get(padded..) {
+            Some(rest_4) => Step::Again(rest_4),
+            None => Step::Halt(None),
+          }
         }
-      }
-    })
-  });
+      })
+    });
 
-  Ok(match found {
-    Ok(found_2) => found_2,
-    Err(_endless) => None,
-  })
+    match found {
+      Ok(found_2) => found_2,
+      Err(_endless) => None,
+    }
+  }))
 }
 
 const RIFF_HEADER: u32 = 12;
@@ -438,11 +451,19 @@ impl From<bool> for Line {
 }
 
 fn is_a_noise(line: &str) -> Result<Line, Never> {
-  let bracketed = |open: char, close: char| line.starts_with(open) && line.ends_with(close);
+  let bracketed = |open: char, close: char| {
+    line
+      .strip_prefix(open)
+      .is_some_and(|_| line.ends_with(close))
+  };
 
-  Ok(Line::from(
-    bracketed('[', ']') || bracketed('(', ')') || bracketed('*', '*'),
-  ))
+  Ok(match Line::from(bracketed('[', ']')) {
+    Line::TheRoom => Line::TheRoom,
+    Line::Spoken => match Line::from(bracketed('(', ')')) {
+      Line::TheRoom => Line::TheRoom,
+      Line::Spoken => Line::from(bracketed('*', '*')),
+    },
+  })
 }
 
 pub const SHORT: u32 = 6;
@@ -483,6 +504,10 @@ fn is_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
     Letter::AMark => {}
   }
 
+  is_a_word_starts_a_word(one, said, at)
+}
+
+fn is_a_word_starts_a_word(one: char, said: &[char], at: u32) -> Result<Letter, Never> {
   let letter = |one_2: Option<&char>| one_2.is_some_and(|one_3| one_3.is_alphanumeric());
   let Ok(before) = index(at.within_limits_subtract(1));
   let Ok(after) = index(at.within_limits_add(1));
@@ -522,7 +547,9 @@ impl From<bool> for Letter {
 }
 
 fn is_upon_a_letter(one: char) -> Result<Letter, Never> {
-  let upon = ('\u{0e31}'..='\u{0e3a}').contains(&one) || ('\u{0e47}'..='\u{0e4e}').contains(&one);
+  let upon = ['\u{0e31}'..='\u{0e3a}', '\u{0e47}'..='\u{0e4e}']
+    .into_iter()
+    .any(|bounds| bounds.contains(&one));
 
   Ok(Letter::from(upon))
 }
@@ -564,8 +591,8 @@ fn unspaced(one: &char) -> Result<Script, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsMultiply};
 
   #[test]
   fn a_recording_is_one_channel_at_the_rate_the_hearing_wants() {

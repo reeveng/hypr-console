@@ -2,8 +2,8 @@
 //!
 //! Each is continuous: every value from zero to its width's maximum is a member.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use super::{Continuity, Domain, InDomain, Presence};
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "font-types")]
 use console_core_font_types::{GlyphId, GlyphId16, NameId, Tag};
 use console_core_never::Never;

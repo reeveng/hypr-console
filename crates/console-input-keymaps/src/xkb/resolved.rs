@@ -1,4 +1,3 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::Keycode;
 use crate::Keysym;
 use crate::ModifierIndex;
@@ -21,6 +20,7 @@ use crate::xkb::modmap::Vmodmap;
 use crate::xkb::radio_group::RadioGroup;
 use crate::xkb::span::Span;
 use crate::xkb::span::Spanned;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use hashbrown::DefaultHashBuilder;
 use hashbrown::HashMap;

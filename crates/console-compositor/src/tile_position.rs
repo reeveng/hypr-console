@@ -109,10 +109,9 @@ impl Snapshot {
       Focus::Window { address } => address,
       Focus::Empty(Unfocused {}) => return Ok(None),
     };
-    let focused = self
-      .clients
-      .iter()
-      .find(|tile| &tile.address == address && tile.mapped && !tile.hidden && !tile.floating);
+    let focused = self.clients.iter().find(|tile| {
+      (&tile.address, tile.mapped, tile.hidden, tile.floating) == (address, true, false, false)
+    });
     let Ok(eligible) = self.eligible_tile(focused);
 
     Ok(eligible)
@@ -120,23 +119,26 @@ impl Snapshot {
 
   fn eligible_tile<'a>(&'a self, focused: Option<&'a Tile>) -> Result<Option<&'a Tile>, Never> {
     Ok(focused.reject(|tile| {
-      tile.fullscreen != 0
-        || !tile.grouped.is_empty()
-        || !self
+      match (tile.fullscreen, tile.grouped.len()) {
+        (0, 0) => !self
           .workspaces
           .iter()
-          .any(|space| space.id == tile.workspace.id && space.layout == "dwindle")
+          .any(|space| (space.id, space.layout.as_str()) == (tile.workspace.id, "dwindle")),
+        _ => true,
+      }
     }))
   }
 
   fn others(&self, moving: &Tile) -> Result<impl Iterator<Item = &Tile>, Never> {
     Ok(self.clients.iter().reject(|tile| {
-      tile.address == moving.address
-        || tile.workspace.id != moving.workspace.id
-        || !tile.mapped
-        || tile.hidden
-        || tile.floating
-        || tile.fullscreen != 0
+      (
+        tile.address != moving.address,
+        tile.workspace.id,
+        tile.mapped,
+        tile.hidden,
+        tile.floating,
+        tile.fullscreen,
+      ) != (true, moving.workspace.id, true, false, false, 0)
     }))
   }
 

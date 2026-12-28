@@ -15,20 +15,6 @@ use console_core_words::Words;
 
 use crate::{manifest::BuildName, unapplied::Unapplied, up_to_date::UpToDate};
 
-enum Executable {
-  Ready,
-  Invalid,
-}
-
-impl From<bool> for Executable {
-  fn from(executable: bool) -> Self {
-    match executable {
-      true => Self::Ready,
-      false => Self::Invalid,
-    }
-  }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Programs {
   Compile,
@@ -78,9 +64,9 @@ pub fn verify_prebuilt<'name, Dependency: filesystem::FileSystem>(
         .run(files)
         .map_err(|fault| Unapplied::Read(path.clone(), fault))?;
 
-      match Executable::from(checked.is_file() && checked.permissions().mode() & 0o111 != 0) {
-        Executable::Ready => {}
-        Executable::Invalid => return Err(Unapplied::NotAnExecutable(path)),
+      match (checked.is_file(), checked.permissions().mode() & 0o111) {
+        (true, 1..) => {}
+        _ => return Err(Unapplied::NotAnExecutable(path)),
       }
     }
 

@@ -215,7 +215,10 @@ pub fn grid(room: (i32, i32)) -> Result<(i32, i32), Never> {
   let dots = room.1.max(0).within_limits_divide(4).min(DOTS);
 
   Ok((
-    room.0.max(0).within_limits_subtract(side.within_limits_multiply(2)),
+    room
+      .0
+      .max(0)
+      .within_limits_subtract(side.within_limits_multiply(2)),
     room
       .1
       .max(0)
@@ -249,20 +252,34 @@ pub fn layout(room: (i32, i32), shape: Shape, spot: Spot) -> Result<Layout, Neve
   let at = Point {
     x: side
       .within_limits_add(across.within_limits_multiply(column))
-      .within_limits_add(across.within_limits_subtract(drawn.span).within_limits_divide(2))
+      .within_limits_add(
+        across
+          .within_limits_subtract(drawn.span)
+          .within_limits_divide(2),
+      )
       .within_limits_add(drawn.margin),
     y: inset
       .within_limits_add(down.within_limits_multiply(row))
-      .within_limits_add(down.within_limits_subtract(drawn.span).within_limits_divide(2))
+      .within_limits_add(
+        down
+          .within_limits_subtract(drawn.span)
+          .within_limits_divide(2),
+      )
       .within_limits_add(drawn.margin),
   };
-  let Ok(plate) = up(drawn.span.within_limits_subtract(drawn.margin.within_limits_multiply(2)));
+  let plate_span = drawn
+    .span
+    .within_limits_subtract(drawn.margin.within_limits_multiply(2));
+  let Ok(plate) = up(plate_span);
   let Ok(icon) = up(drawn.icon);
-  let Ok(line) = up(drawn.named.within_limits_multiply(4).within_limits_divide(3));
-  let icon_left = at.x.within_limits_add(
+  let Ok(line) = up(
     drawn
-      .span
-      .within_limits_subtract(drawn.margin.within_limits_multiply(2))
+      .named
+      .within_limits_multiply(4)
+      .within_limits_divide(3),
+  );
+  let icon_left = at.x.within_limits_add(
+    plate_span
       .within_limits_subtract(drawn.icon)
       .within_limits_divide(2),
   );
@@ -332,7 +349,7 @@ pub fn over(room: (i32, i32), at: Point<i32>) -> Result<crate::On, Never> {
   let right = side.within_limits_add(pane.0);
   let bottom = inset.within_limits_add(pane.1);
 
-  let inside = at.x >= side && at.x < right && at.y >= inset && at.y < bottom;
+  let inside = (side..right).contains(&at.x) && at.y >= inset && at.y < bottom;
 
   Ok(crate::On::from(inside))
 }
@@ -358,9 +375,9 @@ fn i32_of(many: u32) -> Result<i32, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use crate::On;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
   fn out(many: u32) -> Result<i32, Never> {
     console_core_number_conversion::fitted(many)
@@ -471,15 +488,16 @@ mod tests {
       "{room:?} {spot:?}: {laid:?}"
     );
     assert!(
-      right <= room.0 && bottom <= room.1,
+      [(right, room.0), (bottom, room.1)]
+        .into_iter()
+        .all(|(lower, upper)| lower <= upper),
       "{room:?} {spot:?}: {laid:?}"
     );
 
     let Ok(icon) = out(laid.icon.size.height);
     let Ok(line) = out(laid.line);
-    assert!(
-      laid.icon.at.x >= laid.plate.at.x && laid.icon.at.x.within_limits_add(icon) <= right
-    );
+    assert!(laid.icon.at.x >= laid.plate.at.x);
+    assert!(laid.icon.at.x.within_limits_add(icon) <= right);
     assert!(laid.icon.at.y >= laid.plate.at.y);
     assert!(laid.named.y >= laid.icon.at.y.within_limits_add(icon));
     assert!(laid.named.y.within_limits_add(line) <= bottom);

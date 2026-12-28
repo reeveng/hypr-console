@@ -596,6 +596,18 @@ fn vulkan_and_cpu_resume_the_same_program() -> io::Result<()> {
 
   let (reported, calls) = mpsc::sync_channel(4);
 
+  let (decode_shader, decode_source) =
+    prepare_decode_shader(&worker, &shader, &reported, &calls)?;
+  check_decode_source(worker, &shader, decode_shader, &decode_source)
+}
+
+#[cfg(test)]
+fn prepare_decode_shader(
+  worker: &PathBuf,
+  shader: &PathBuf,
+  reported: &std::sync::mpsc::SyncSender<()>,
+  calls: &std::sync::mpsc::Receiver<()>,
+) -> io::Result<(PathBuf, std::string::String)> {
   for (layer, spirv) in [
     (Compute::serial_cpu_layer(), None),
     (
@@ -622,7 +634,17 @@ fn vulkan_and_cpu_resume_the_same_program() -> io::Result<()> {
   assert_eq!(gpu_workflow, cpu_workflow);
   let decode_shader = shader.with_extension("decode.spv");
   let decode_source = DECODE_RGB565.glsl()?;
-  compile(&decode_shader, &decode_source)?;
+  Ok((decode_shader, decode_source))
+}
+
+#[cfg(test)]
+fn check_decode_source(
+  worker: PathBuf,
+  shader: &PathBuf,
+  decode_shader: PathBuf,
+  decode_source: &str,
+) -> io::Result<()> {
+  compile(&decode_shader, decode_source)?;
   let cpu = staggered_decodes(Compute::cpu_layer(), None, || {})?;
   let gpu = staggered_decodes(
     Compute::vulkan_layer(worker.clone(), VulkanMode::Require),

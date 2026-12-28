@@ -21,7 +21,9 @@ use console_operating_system::program_runtime::background_job::{
 use console_program_contract::EventGroup;
 use console_program_contract::background_job::{
   Action, Activity, Control, FileOperation, Intent, Key, Media, Name, Pausable, Status, Work,
+  WorkPolicy,
 };
+use console_program_contract::pausable::StartDenied;
 use console_program_runtime::background_job;
 
 #[derive(Clone, Copy)]
@@ -47,9 +49,9 @@ pub trait JobSource {
 
 fn observe_entry(entry: queue::Entry) -> io::Result<Job> {
   let Ok(name) = entry.name();
-  let activity = match entry.intent {
-    Intent::Ready | Intent::Retry | Intent::LastAttempt => entry.activity()?,
-    Intent::Failed | Intent::Paused | Intent::Removed => Activity::Idle,
+  let activity = match entry.intent.permit_start() {
+    Ok(()) => entry.activity()?,
+    Err(StartDenied::Suspended | StartDenied::RequiresAttention) => Activity::Idle,
   };
   Ok(Job {
     key: entry.key,
@@ -439,26 +441,36 @@ fn download_title(task: &DownloadJob) -> Result<String, Never> {
   })
 }
 
+fn job_controls(entry: &Job) -> Result<(&'static str, Option<Control>), Never> {
+  let queued = match entry.intent {
+    Intent::Paused => return Ok(("Paused (Resume)", Some(Control::Resume))),
+    Intent::Failed => return Ok(("Failed (Retry)", Some(Control::Resume))),
+    Intent::Removed => return Ok(("Finished", None)),
+    Intent::Retry | Intent::LastAttempt => "Retry pending (Pause)",
+    Intent::Ready => "Queued (Pause)",
+  };
+
+  active_controls(entry, queued)
+}
+
+fn active_controls(
+  entry: &Job,
+  queued: &'static str,
+) -> Result<(&'static str, Option<Control>), Never> {
+  let aside = match (entry.activity, WorkPolicy::from(&entry.work)) {
+    (Activity::Running, WorkPolicy::Installation) => return Ok(("Installing", None)),
+    (Activity::Running, _) => "Running (Pause)",
+    (Activity::Idle, _) => queued,
+  };
+  Ok((aside, Some(Control::Pause)))
+}
+
 pub fn job_row(entry: &Job) -> Result<Row, Never> {
   let Ok(title) = title(entry);
-  let (aside, primary) = match entry.intent {
-    Intent::Paused => ("Paused (Resume)", Control::Resume),
-    Intent::Failed => ("Failed (Retry)", Control::Resume),
-    Intent::Ready | Intent::Retry | Intent::LastAttempt => {
-      let aside = match entry.activity {
-        Activity::Running if matches!(entry.work, Work::Install { .. }) => {
-          return Row::text(&title, Aside("Installing"));
-        }
-        Activity::Running => "Running (Pause)",
-        Activity::Idle => match entry.intent {
-          Intent::Retry | Intent::LastAttempt => "Retry pending (Pause)",
-          Intent::Ready | Intent::Paused | Intent::Failed | Intent::Removed => "Queued (Pause)",
-        },
-      };
-
-      (aside, Control::Pause)
-    }
-    Intent::Removed => return Row::text(&title, Aside("Finished")),
+  let Ok((aside, action)) = job_controls(entry);
+  let primary = match action {
+    Some(control) => control,
+    None => return Row::text(&title, Aside(aside)),
   };
   let key = entry.key;
   let manage = move |showing: &dyn Showing, control| {
@@ -546,10 +558,11 @@ mod tests {
 
   #[test]
   fn a_failed_read_preserves_jobs_without_controls_until_an_empty_success() {
+    let Ok(key) = Key::from_bits(1);
     let mut snapshot = Snapshot::Empty;
     let Ok(listing) = retained(Listing {
       entries: vec![Job {
-        key: Key(1),
+        key,
         work: Work::BuiltIn(console_program_contract::background_job::BuiltInJob::ConvertMusic),
         intent: Intent::Ready,
         name: String::from("music"),
@@ -570,7 +583,7 @@ mod tests {
     assert!(
       stale
         .iter()
-        .all(|row| row.does.is_none() && row.more.is_none())
+        .all(|row| matches!((&row.does, &row.more), (None, None)))
     );
     let Ok(empty) = retained(Listing {
       entries: Vec::new(),
@@ -583,9 +596,34 @@ mod tests {
   }
 
   #[test]
+  fn running_installation_hides_controls_until_the_service_stops() {
+    let Ok(key) = Key::from_bits(1);
+    let mut entry = Job {
+      key,
+      name: String::from("install"),
+      intent: Intent::Ready,
+      activity: Activity::Running,
+      work: Work::Install {
+        package: "example".to_owned(),
+        title: "Example".to_owned(),
+      },
+    };
+    let Ok(row) = job_row(&entry);
+    assert_eq!(row.aside, "Installing");
+    assert!(row.does.is_none());
+    assert!(row.more.is_none());
+    entry.activity = Activity::Idle;
+    let Ok(queued) = job_row(&entry);
+    assert_eq!(queued.aside, "Queued (Pause)");
+    assert!(queued.does.is_some());
+    assert!(queued.more.is_some());
+  }
+
+  #[test]
   fn a_paused_job_offers_resume_and_a_separate_cancellation() -> std::io::Result<()> {
+    let Ok(key) = Key::from_bits(1);
     let entry = Job {
-      key: Key(1),
+      key,
       name: String::from("music"),
       intent: Intent::Paused,
       activity: Activity::Idle,

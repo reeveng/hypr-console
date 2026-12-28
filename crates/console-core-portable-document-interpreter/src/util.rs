@@ -107,17 +107,7 @@ pub(crate) fn fast_bounding_box(path: &BezPath) -> Result<Rect, Never> {
   let mut high = Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
 
   for element in path.elements() {
-    let points: &[Point] = match element {
-      PathEl::MoveTo(point) | PathEl::LineTo(point) => std::slice::from_ref(point),
-      PathEl::QuadTo(control, end) => &[*control, *end],
-      PathEl::CurveTo(first, second, end) => &[*first, *second, *end],
-      PathEl::ClosePath => &[],
-    };
-
-    for point in points {
-      low = Point::new(low.x.min(point.x), low.y.min(point.y));
-      high = Point::new(high.x.max(point.x), high.y.max(point.y));
-    }
+    let Ok(()) = fast_bounding_box_for_elements(&mut low, &mut high, element);
   }
 
   Ok(
@@ -128,6 +118,26 @@ pub(crate) fn fast_bounding_box(path: &BezPath) -> Result<Rect, Never> {
       }
     },
   )
+}
+
+fn fast_bounding_box_for_elements(
+  low: &mut Point,
+  high: &mut Point,
+  element: &PathEl,
+) -> Result<(), Never> {
+  let points: &[Point] = match element {
+    PathEl::MoveTo(point) | PathEl::LineTo(point) => std::slice::from_ref(point),
+    PathEl::QuadTo(control, end) => &[*control, *end],
+    PathEl::CurveTo(first, second, end) => &[*first, *second, *end],
+    PathEl::ClosePath => &[],
+  };
+
+  for point in points {
+    *low = Point::new(low.x.min(point.x), low.y.min(point.y));
+    *high = Point::new(high.x.max(point.x), high.y.max(point.y));
+  }
+
+  Ok(())
 }
 
 pub trait TransformExt {

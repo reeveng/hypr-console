@@ -39,7 +39,7 @@ fn activation_and_deactivation_exactly_track_the_active_phase() {
     let Ok(services) = change.services();
     assert_eq!(services, &[Service::Input]);
   }
-  kani::cover!(before == Phase::Active && after == Phase::Released);
-  kani::cover!(before == Phase::Active && after == Phase::Finished);
-  kani::cover!(before == Phase::Waiting && after == Phase::Active);
+  kani::cover!(matches!((before, after), (Phase::Active, Phase::Released)));
+  kani::cover!(matches!((before, after), (Phase::Active, Phase::Finished)));
+  kani::cover!(matches!((before, after), (Phase::Waiting, Phase::Active)));
 }

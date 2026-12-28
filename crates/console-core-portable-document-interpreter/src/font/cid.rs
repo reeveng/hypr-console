@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use crate::font::blob::{CffFontBlob, OpenTypeFontBlob, Type1FontBlob};
 use crate::font::standard_font::select_standard_font;
 use crate::font::{
@@ -9,8 +8,8 @@ use crate::{CMapResolverFn, CacheKey, FontResolverFn};
 use console_core_character_maps::{
   BfString, CMap, CMapName, CharacterCollection, CidFamily, WritingMode,
 };
-use console_core_font_metrics::attribute::Style;
 use console_core_font_metrics::{GlyphId, MetadataProvider};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_portable_document_syntax::object;
 use console_core_portable_document_syntax::object::Dict;
@@ -69,74 +68,63 @@ impl Type0Font {
     cmap_resolver: &CMapResolverFn,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(encoding_object) = dict.get::<Object<'_>>(ENCODING);
-    let object = match encoding_object {
-      Some(object) => object,
-      None => return Ok(None),
-    };
-    let Ok(encoding) = read_encoding(&object, cmap_resolver);
-    let cmap = match encoding {
-      Some(cmap) => cmap,
-      None => return Ok(None),
-    };
-    let writing_mode = match cmap.metadata.writing_mode {
-      Some(WritingMode::Vertical) => crate::WritingMode::Vertical,
-      Some(WritingMode::Horizontal) | None => crate::WritingMode::Horizontal,
-    };
-    let Ok(descendant_font) = first_descendant(dict);
-    let descendant = match descendant_font {
-      Some(descendant) => descendant,
-      None => return Ok(None),
-    };
-    let Ok(descriptor_entry) = descendant.get::<Dict<'_>>(FONT_DESC);
-    let descriptor = match descriptor_entry {
-      Some(descriptor) => descriptor,
-      None => Dict::default(),
-    };
-    let collection = cmap
-      .metadata
-      .character_collection
-      .clone()
-      .reject(|collection| collection.family == CidFamily::AdobeIdentity)
-      .or_else(|| {
-        let Ok(catalogued) = read_cid_system_info(&descendant);
-        catalogued
+    Ok(encoding_object.and_then(|object| {
+      let Ok(encoding) = read_encoding(&object, cmap_resolver);
+      let cmap = encoding?;
+      let writing_mode = match cmap.metadata.writing_mode {
+        Some(WritingMode::Vertical) => crate::WritingMode::Vertical,
+        Some(WritingMode::Horizontal) | None => crate::WritingMode::Horizontal,
+      };
+      let Ok(descendant_font) = first_descendant(dict);
+      let descendant = descendant_font?;
+      let Ok(descriptor_entry) = descendant.get::<Dict<'_>>(FONT_DESC);
+      let descriptor = match descriptor_entry {
+        Some(descriptor) => descriptor,
+        None => Dict::default(),
+      };
+      let collection = cmap
+        .metadata
+        .character_collection
+        .clone()
+        .reject(|collection| collection.family == CidFamily::AdobeIdentity)
+        .or_else(|| {
+          let Ok(catalogued) = read_cid_system_info(&descendant);
+          catalogued
+        });
+      let Ok(resolved) = resolve_cid_font(dict, &descriptor, collection.as_ref(), font_resolver);
+      let (font_type, provenance) = resolved?;
+      let Ok(metrics) = CidMetrics::read(&descendant);
+      let Ok(mapping) = CidToGIdMap::new(&descendant);
+      let cid_to_gid_map = match mapping {
+        Some(map) => map,
+        None => CidToGIdMap::Identity,
+      };
+      let Ok((to_unicode, unicode_key)) =
+        cid_to_unicode(dict, &provenance, collection.as_ref(), cmap_resolver);
+      let Ok(font_name) = dict.get::<Name<'_>>(BASE_FONT);
+      let postscript_name = font_name.map(|name| {
+        let Ok(spelling) = name.as_str();
+        let Ok(unprefixed) = strip_subset_prefix(spelling);
+        unprefixed.to_string()
       });
-    let Ok(resolved) = resolve_cid_font(dict, &descriptor, collection.as_ref(), font_resolver);
-    let (font_type, provenance) = match resolved {
-      Some(font) => font,
-      None => return Ok(None),
-    };
-    let Ok(metrics) = CidMetrics::read(&descendant);
-    let Ok(mapping) = CidToGIdMap::new(&descendant);
-    let cid_to_gid_map = match mapping {
-      Some(map) => map,
-      None => CidToGIdMap::Identity,
-    };
-    let Ok((to_unicode, unicode_key)) =
-      cid_to_unicode(dict, &provenance, collection.as_ref(), cmap_resolver);
-    let Ok(font_name) = dict.get::<Name<'_>>(BASE_FONT);
-    let postscript_name = font_name.map(|name| {
-      let Ok(spelling) = name.as_str();
-      let Ok(unprefixed) = strip_subset_prefix(spelling);
-      unprefixed.to_string()
-    });
-    let Ok(flags) = descriptor.get::<u32>(FLAGS);
+      let Ok(flags) = descriptor.get::<u32>(FLAGS);
 
-    Ok(Some(Self {
-      cache_key: dict.cache_key(),
-      writing_mode,
-      encoding: Box::new(cmap),
-      to_unicode: to_unicode.map(Box::new),
-      font_type,
-      default_width: metrics.default_width,
-      vertical: metrics.vertical,
-      widths: metrics.widths,
-      widths2: metrics.widths2,
-      cid_to_gid_map,
-      postscript_name,
-      font_flags: flags.and_then(FontFlags::from_bits),
-      provenance,
-      unicode_key,
+      Some(Self {
+        cache_key: dict.cache_key(),
+        writing_mode,
+        encoding: Box::new(cmap),
+        to_unicode: to_unicode.map(Box::new),
+        font_type,
+        default_width: metrics.default_width,
+        vertical: metrics.vertical,
+        widths: metrics.widths,
+        widths2: metrics.widths2,
+        cid_to_gid_map,
+        postscript_name,
+        font_flags: flags.and_then(FontFlags::from_bits),
+        provenance,
+        unicode_key,
+      })
     }))
   }
 
@@ -179,39 +167,46 @@ impl Type0Font {
         cid_to_gid_map
       }
       FontType::Cff(c) => {
-        let Ok(is_cid) = c.is_cid();
-
-        match (is_cid, &self.cid_to_gid_map) {
-          (crate::CidKeying::CidKeyed, CidToGIdMap::Identity) => {
-            let Ok(glyph_index_by_cid) = c.glyph_index_by_cid({
-              let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u16>(cid);
-              numeric_value
-            });
-
-            match glyph_index_by_cid {
-              ::core::option::Option::Some(present) => present,
-              ::core::option::Option::None => GlyphId::NOTDEF,
-            }
-          }
-          (crate::CidKeying::CidKeyed, CidToGIdMap::Mapped { .. }) => {
-            let Ok(inverse_map) = self.cid_to_gid_map.inverse_map(GlyphId::from(cid));
-            let Ok(own_inverse_map) =
-              console_core_number_conversion::wrapped::<_, u32>(inverse_map);
-
-            GlyphId::from(own_inverse_map)
-          }
-          (crate::CidKeying::NameKeyed, _) => {
-            let Ok(cid_to_gid_map) = self.cid_to_gid_map.map({
-              let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u16>(cid);
-              numeric_value
-            });
-
-            cid_to_gid_map
-          }
-        }
+        let Ok(glyph_id) = self.map_code_is_cid(cid, c);
+        glyph_id
       }
 
       FontType::Type1(_) => GlyphId::from(cid),
+    })
+  }
+
+  fn map_code_is_cid(&self, cid: u32, c: &CffFontBlob) -> Result<GlyphId, Never> {
+    Ok({
+      let Ok(is_cid) = c.is_cid();
+
+      match (is_cid, &self.cid_to_gid_map) {
+        (crate::CidKeying::CidKeyed, CidToGIdMap::Identity) => {
+          let Ok(glyph_index_by_cid) = c.glyph_index_by_cid({
+            let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u16>(cid);
+            numeric_value
+          });
+
+          match glyph_index_by_cid {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => GlyphId::NOTDEF,
+          }
+        }
+        (crate::CidKeying::CidKeyed, CidToGIdMap::Mapped { .. }) => {
+          let Ok(inverse_map) = self.cid_to_gid_map.inverse_map(GlyphId::from(cid));
+          let Ok(own_inverse_map) =
+            console_core_number_conversion::wrapped::<_, u32>(inverse_map);
+
+          GlyphId::from(own_inverse_map)
+        }
+        (crate::CidKeying::NameKeyed, _) => {
+          let Ok(cid_to_gid_map) = self.cid_to_gid_map.map({
+            let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u16>(cid);
+            numeric_value
+          });
+
+          cid_to_gid_map
+        }
+      }
     })
   }
 
@@ -219,53 +214,49 @@ impl Type0Font {
     &self,
     key: u32,
   ) -> core::result::Result<Option<GlyphId>, console_core_never::Never> {
-    let to_unicode = match self.to_unicode.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-
-    let Ok(lookup_bf_string) = to_unicode.lookup_bf_string(key);
-    let character = match lookup_bf_string
-      .or_else(|| {
-        (0..4).find_map(|length| {
-          let cid = (match to_unicode.lookup_cid_code(key, length) {
-            ::core::result::Result::Ok(_result_value) => {
-              ::core::option::Option::Some(_result_value)
-            }
-            ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
+    Ok(self.to_unicode.as_ref().and_then(|to_unicode| {
+      let Ok(lookup_bf_string) = to_unicode.lookup_bf_string(key);
+      let character = lookup_bf_string
+        .or_else(|| {
+          (0..4).find_map(|length| {
+            let cid = (match to_unicode.lookup_cid_code(key, length) {
+              ::core::result::Result::Ok(_result_value) => {
+                ::core::option::Option::Some(_result_value)
+              }
+              ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
+            })
+            .flatten()?;
+            char::from_u32(cid).map(BfString::Char)
           })
-          .flatten()?;
-          char::from_u32(cid).map(BfString::Char)
         })
-      })
-      .and_then(|bf| match bf {
-        BfString::Char(c) => Some(c),
-        BfString::String(_) => None,
-      }) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+        .and_then(|bf| match bf {
+          BfString::Char(c) => Some(c),
+          BfString::String(_) => None,
+        })?;
 
-    Ok(match &self.font_type {
-      FontType::OpenType(t) => {
-        let Ok(font_ref) = t.font_ref();
+      match &self.font_type {
+        FontType::OpenType(t) => {
+          let Ok(font_ref) = t.font_ref();
 
-        {
-          let Ok(explicit_value) = font_ref.charmap().map(character);
-          explicit_value
+          {
+            let Ok(explicit_value) = font_ref.charmap().map(character);
+            explicit_value
+          }
         }
+        FontType::Cff(c) => (match console_core_glyph_names::get_reverse(character) {
+          ::core::result::Result::Ok(_result_value) => {
+            ::core::option::Option::Some(_result_value)
+          }
+          ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
+        })
+        .flatten()
+        .and_then(|name| {
+          let Ok(glyph) = c.glyph_index_by_name(name);
+          glyph
+        }),
+        FontType::Type1(_) => None,
       }
-      FontType::Cff(c) => (match console_core_glyph_names::get_reverse(character) {
-        ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-        ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-      })
-      .flatten()
-      .and_then(|name| {
-        let Ok(glyph) = c.glyph_index_by_name(name);
-        glyph
-      }),
-      FontType::Type1(_) => None,
-    })
+    }))
   }
 
   fn code_to_cid(
@@ -318,6 +309,16 @@ impl Type0Font {
 
     let Ok(cid) = self.code_to_cid(code);
 
+    self.outline_glyph_with_cid(glyph, path, font, cid)
+  }
+
+  fn outline_glyph_with_cid(
+    &self,
+    glyph: GlyphId,
+    path: BezPath,
+    font: &OpenTypeFontBlob,
+    cid: Option<u32>,
+  ) -> core::result::Result<BezPath, console_core_never::Never> {
     let cid_2 = match cid {
       Some(matched_cid) => matched_cid,
       ::core::option::Option::None => return Ok(path),
@@ -396,13 +397,7 @@ impl Type0Font {
     {
       Some(slant) => Ok(slant),
       None => match &self.font_type {
-        FontType::OpenType(open_type) => {
-          let Ok(font) = open_type.font_ref();
-          Ok(match font.attributes().style {
-            Style::Normal => crate::Slant::Upright,
-            Style::Italic | Style::Oblique(_) => crate::Slant::Italic,
-          })
-        }
+        FontType::OpenType(open_type) => open_type.slant(),
         FontType::Cff(_) | FontType::Type1(_) => Ok(crate::Slant::Upright),
       },
     }
@@ -451,10 +446,7 @@ impl Type0Font {
     code: u32,
   ) -> core::result::Result<Vec2, console_core_never::Never> {
     let Ok(code_to_cid) = self.code_to_cid(code);
-    let cid = match code_to_cid {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 0,
-    };
+    let Ok(cid) = Self::character_identifier(code_to_cid);
 
     Ok(match self.writing_mode {
       crate::WritingMode::Horizontal => {
@@ -469,6 +461,13 @@ impl Type0Font {
         };
         Vec2::new(0.0, f64::from(width))
       }
+    })
+  }
+
+  fn character_identifier(code_to_cid: Option<u32>) -> Result<u32, Never> {
+    Ok(match code_to_cid {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => 0,
     })
   }
 
@@ -518,10 +517,7 @@ impl Type0Font {
     code: u32,
   ) -> core::result::Result<Vec2, console_core_never::Never> {
     let Ok(code_to_cid) = self.code_to_cid(code);
-    let cid = match code_to_cid {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 0,
-    };
+    let Ok(cid) = Self::character_identifier(code_to_cid);
 
     Ok(match self.writing_mode {
       crate::WritingMode::Horizontal => Vec2::default(),
@@ -541,17 +537,7 @@ impl Type0Font {
   ) -> core::result::Result<Option<BfString>, console_core_never::Never> {
     match &self.to_unicode {
       Some(to_unicode) => {
-        let key = match self.unicode_key {
-          UnicodeKey::Cid => {
-            let Ok(code_to_cid) = self.code_to_cid(code);
-
-            match code_to_cid {
-              ::core::option::Option::Some(present) => present,
-              ::core::option::Option::None => 0,
-            }
-          }
-          UnicodeKey::CharacterCode => code,
-        };
+        let Ok(key) = self.char_code_to_unicode_key(code);
         let Ok(lookup_bf_string) = to_unicode.lookup_bf_string(key);
         return Ok(lookup_bf_string);
       }
@@ -559,6 +545,20 @@ impl Type0Font {
     }
 
     Ok(None)
+  }
+
+  fn char_code_to_unicode_key(&self, code: u32) -> Result<u32, Never> {
+    Ok(match self.unicode_key {
+      UnicodeKey::Cid => {
+        let Ok(code_to_cid) = self.code_to_cid(code);
+
+        match code_to_cid {
+          ::core::option::Option::Some(present) => present,
+          ::core::option::Option::None => 0,
+        }
+      }
+      UnicodeKey::CharacterCode => code,
+    })
   }
 }
 
@@ -587,7 +587,31 @@ fn resolve_cid_font(
   }
 
   let Ok(standard_font) = select_standard_font(dict, descriptor);
-  let query = match standard_font {
+  let Ok(query) = resolve_query(dict, collection, standard_font);
+  Ok(resolver(&query).and_then(|(data, index)| {
+    let Ok(retained) = retained_font_data(&data);
+    let Ok(open_type) = OpenTypeFontBlob::new(retained, index);
+    let blob = match open_type {
+      Some(font) => Some(FontType::OpenType(font)),
+      None => {
+        let Ok(cff) = CffFontBlob::new(data);
+        cff.map(FontType::Cff)
+      }
+    };
+
+    blob.map(|font| (font, FontProvenance::Substitute))
+  }))
+}
+
+fn resolve_query(
+  dict: &Dict<'_>,
+  collection: Option<&CharacterCollection>,
+  standard_font: Option<(
+    crate::font::standard_font::StandardFont,
+    crate::font::standard_font::StandardFontMatch,
+  )>,
+) -> Result<FontQuery, Never> {
+  Ok(match standard_font {
     Some((standard, _)) => FontQuery::Standard(standard),
     None => {
       let Ok(mut fallback) = FallbackFontQuery::new(dict);
@@ -604,22 +628,7 @@ fn resolve_cid_font(
       );
       FontQuery::Fallback(fallback)
     }
-  };
-  let (data, index) = match resolver(&query) {
-    Some(font) => font,
-    None => return Ok(None),
-  };
-  let Ok(retained) = retained_font_data(&data);
-  let Ok(open_type) = OpenTypeFontBlob::new(retained, index);
-  let blob = match open_type {
-    Some(font) => Some(FontType::OpenType(font)),
-    None => {
-      let Ok(cff) = CffFontBlob::new(data);
-      cff.map(FontType::Cff)
-    }
-  };
-
-  Ok(blob.map(|font| (font, FontProvenance::Substitute)))
+  })
 }
 
 struct CidMetrics {
@@ -632,14 +641,11 @@ struct CidMetrics {
 impl CidMetrics {
   fn read(descendant: &Dict<'_>) -> Result<Self, Never> {
     let Ok(default) = descendant.get::<f32>(DW);
-    let default_width = FontUnits(match default {
-      Some(width) => width,
-      None => 1000.0,
-    });
+    let Ok(default_width) = Self::read_default_width(default);
     let Ok(default_vertical) = descendant.get::<[f32; 2]>(DW2);
-    let [origin, advance] = match default_vertical {
-      Some(metrics) => metrics,
-      None => [880.0, -1000.0],
+    let [origin, advance] = {
+      let Ok(selected_default_vertical) = Self::read_default_vertical(default_vertical);
+      selected_default_vertical
     };
     let Ok(horizontal_array) = descendant.get::<Array<'_>>(W);
     let horizontal = horizontal_array.and_then(|array| {
@@ -668,6 +674,20 @@ impl CidMetrics {
       },
     })
   }
+
+  fn read_default_vertical(default_vertical: Option<[f32; 2]>) -> Result<[f32; 2], Never> {
+    Ok(match default_vertical {
+      Some(metrics) => metrics,
+      None => [880.0, -1000.0],
+    })
+  }
+
+  fn read_default_width(default: Option<f32>) -> Result<FontUnits, Never> {
+    Ok(FontUnits(match default {
+      Some(width) => width,
+      None => 1000.0,
+    }))
+  }
 }
 
 fn cid_to_unicode(
@@ -685,13 +705,10 @@ fn cid_to_unicode(
     }
   }
 
-  let fallback = match collection {
-    Some(character_collection) => {
-      let Ok(cmap_name) = character_collection.family.ucs2_cmap();
-      cmap_name.and_then(|name| resolver(name))
-    }
-    None => None,
-  };
+  let fallback = collection.and_then(|character_collection| {
+    let Ok(cmap_name) = character_collection.family.ucs2_cmap();
+    cmap_name.and_then(|name| resolver(name))
+  });
   let data = match fallback {
     Some(data) => data,
     None => return Ok((None, UnicodeKey::CharacterCode)),
@@ -779,6 +796,12 @@ impl CidToGIdMap {
       None => {}
     }
 
+    Self::from_as_chunks(dict)
+  }
+
+  fn from_as_chunks(
+    dict: &Dict<'_>,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(stream_entry) = dict.get::<Stream<'_>>(CID_TO_GID_MAP);
     let stream = match stream_entry {
       Some(stream) => stream,
@@ -938,28 +961,20 @@ fn read_cid_system_info(
   descendant_font: &Dict<'_>,
 ) -> core::result::Result<Option<CharacterCollection>, console_core_never::Never> {
   let Ok(system_info_entry) = descendant_font.get::<Dict<'_>>(CIDSYSTEMINFO);
-  let info = match system_info_entry {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let Ok(registry_entry) = info.get::<object::String<'_>>(REGISTRY);
-  let registry = match registry_entry {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let Ok(ordering_entry) = info.get::<object::String<'_>>(ORDERING);
-  let ordering = match ordering_entry {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let Ok(supplement_entry) = info.get::<i32>(SUPPLEMENT);
-  let supplement = match supplement_entry {
-    ::core::option::Option::Some(present) => present,
-    ::core::option::Option::None => 0,
-  };
-  let Ok(family) = CidFamily::from_registry_ordering(registry.deref(), ordering.deref());
+  Ok(system_info_entry.and_then(|info| {
+    let Ok(registry_entry) = info.get::<object::String<'_>>(REGISTRY);
+    let registry = registry_entry?;
+    let Ok(ordering_entry) = info.get::<object::String<'_>>(ORDERING);
+    let ordering = ordering_entry?;
+    let Ok(supplement_entry) = info.get::<i32>(SUPPLEMENT);
+    let supplement = match supplement_entry {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => 0,
+    };
+    let Ok(family) = CidFamily::from_registry_ordering(registry.deref(), ordering.deref());
 
-  Ok(Some(CharacterCollection { family, supplement }))
+    Some(CharacterCollection { family, supplement })
+  }))
 }
 
 fn read_encoding(
@@ -983,26 +998,17 @@ fn read_encoding(
             None => return Ok(None),
           };
 
-          match CMap::parse(data, cmap_resolver.as_ref()) {
-            Ok(cmap) => Some(cmap),
-            Err(_unreadable) => None,
-          }
+          CMap::parse(data, cmap_resolver.as_ref()).map_or_else(|_unreadable| None, Some)
         }
       }
     }
     Object::Stream(s) => {
-      let decoded = match match s.decoded() {
-        Ok(parsed_value) => Some(parsed_value),
-        Err(_invalid_stream_encoding) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      let decoded = match s.decoded() {
+        Ok(parsed_value) => parsed_value,
+        Err(_invalid_stream_encoding) => return Ok(None),
       };
 
-      match CMap::parse(&decoded, cmap_resolver.as_ref()) {
-        Ok(cmap) => Some(cmap),
-        Err(_unreadable) => None,
-      }
+      CMap::parse(&decoded, cmap_resolver.as_ref()).map_or_else(|_unreadable| None, Some)
     }
     Object::Null(_)
     | Object::Boolean(_)

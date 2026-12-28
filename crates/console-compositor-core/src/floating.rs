@@ -56,10 +56,8 @@ impl<Button: Copy + Eq> Drag<Button> {
         )
       }
       (Self::Active(grab), Request::Release(button)) => {
-        match Equality::from(grab.button == button) {
-          Equality::Equal => (Self::Idle, Effect::Release),
-          Equality::Unequal => (*self, Effect::None),
-        }
+        let Ok(drag) = self.handle_button(grab, button);
+        drag
       }
       (Self::Active(_), Request::Cancel) => (Self::Idle, Effect::Release),
       (Self::Idle, Request::Motion(_) | Request::Release(_) | Request::Cancel)
@@ -67,6 +65,17 @@ impl<Button: Copy + Eq> Drag<Button> {
     };
     *self = state;
     Ok(effect)
+  }
+
+  fn handle_button(
+    &mut self,
+    grab: Grab<Button>,
+    button: Button,
+  ) -> Result<(Drag<Button>, Effect), Never> {
+    Ok(match Equality::from(grab.button == button) {
+      Equality::Equal => (Self::Idle, Effect::Release),
+      Equality::Unequal => (*self, Effect::None),
+    })
   }
 }
 

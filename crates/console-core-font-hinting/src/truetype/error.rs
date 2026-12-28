@@ -5,86 +5,37 @@ use console_core_font_reading::tables::glyf::bytecode::{DecodeError, Opcode};
 use super::program::Program;
 use console_core_font_reading::types::GlyphId;
 
-#[derive(Clone, PartialEq, Debug)]
-pub enum HintErrorKind {
-  UnexpectedEndOfBytecode,
-  UnhandledOpcode(Opcode),
-  DefinitionInGlyphProgram,
-  NestedDefinition,
-  DefinitionTooLarge,
-  TooManyDefinitions,
-  InvalidDefinition(i32),
-  ValueStackOverflow,
-  ValueStackUnderflow,
-  CallStackOverflow,
-  CallStackUnderflow,
-  InvalidStackValue(i32),
-  InvalidPointIndex(u64),
-  InvalidPointRange(u64, u64),
-  InvalidContourIndex(u64),
-  InvalidCvtIndex(u64),
-  InvalidStorageIndex(u64),
-  InvalidOutlineBufferLength,
-  DivideByZero,
-  InvalidZoneIndex(i32),
-  NegativeLoopCounter,
-  InvalidJump,
-  ExceededExecutionBudget,
-}
-
-impl core::fmt::Display for HintErrorKind {
-  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      Self::UnexpectedEndOfBytecode => write!(f, "unexpected end of bytecode"),
-      Self::UnhandledOpcode(opcode) => write!(f, "unhandled instruction opcode {opcode}"),
-      Self::DefinitionInGlyphProgram => {
-        write!(
-          f,
-          "function or instruction definition present in glyph program"
-        )
-      }
-      Self::NestedDefinition => write!(f, "nested function or instruction definition"),
-      Self::DefinitionTooLarge => write!(
-        f,
-        "function or instruction definition exceeded the maximum size of 64k"
-      ),
-      Self::TooManyDefinitions => write!(f, "too many function or instruction definitions"),
-      Self::InvalidDefinition(key) => {
-        write!(f, "function or instruction definition {key} not found")
-      }
-      Self::ValueStackOverflow => write!(f, "value stack overflow"),
-      Self::ValueStackUnderflow => write!(f, "value stack underflow"),
-      Self::CallStackOverflow => write!(f, "call stack overflow"),
-      Self::CallStackUnderflow => write!(f, "call stack underflow"),
-      Self::InvalidStackValue(value) => write!(
-        f,
-        "stack value {value} was invalid for the current operation"
-      ),
-      Self::InvalidPointIndex(index) => write!(f, "point index {index} was out of bounds"),
-      Self::InvalidPointRange(start, end) => {
-        write!(f, "point range {start}..{end} was out of bounds")
-      }
-      Self::InvalidContourIndex(index) => {
-        write!(f, "contour index {index} was out of bounds")
-      }
-      Self::InvalidCvtIndex(index) => write!(f, "cvt index {index} was out of bounds"),
-      Self::InvalidStorageIndex(index) => {
-        write!(f, "storage area index {index} was out of bounds")
-      }
-      Self::InvalidOutlineBufferLength => {
-        write!(f, "caller-provided outline buffers have invalid lengths")
-      }
-      Self::DivideByZero => write!(f, "attempt to divide by 0"),
-      Self::InvalidZoneIndex(index) => write!(
-        f,
-        "zone index {index} was invalid (only 0 or 1 are permitted)"
-      ),
-      Self::NegativeLoopCounter => {
-        write!(f, "attempt to set the loop counter to a negative value")
-      }
-      Self::InvalidJump => write!(f, "the target of a jump instruction was invalid"),
-      Self::ExceededExecutionBudget => write!(f, "too many instructions executed"),
-    }
+console_core_failures::failure! {
+  #[derive(Clone, PartialEq, Debug)]
+  pub enum HintErrorKind {
+    UnexpectedEndOfBytecode => "unexpected end of bytecode",
+    UnhandledOpcode(opcode: Opcode) => "unhandled instruction opcode {opcode}",
+    DefinitionInGlyphProgram =>
+      "function or instruction definition present in glyph program",
+    NestedDefinition => "nested function or instruction definition",
+    DefinitionTooLarge =>
+      "function or instruction definition exceeded the maximum size of 64k",
+    TooManyDefinitions => "too many function or instruction definitions",
+    InvalidDefinition(key: i32) => "function or instruction definition {key} not found",
+    ValueStackOverflow => "value stack overflow",
+    ValueStackUnderflow => "value stack underflow",
+    CallStackOverflow => "call stack overflow",
+    CallStackUnderflow => "call stack underflow",
+    InvalidStackValue(value: i32) =>
+      "stack value {value} was invalid for the current operation",
+    InvalidPointIndex(index: u64) => "point index {index} was out of bounds",
+    InvalidPointRange(start: u64, end: u64) =>
+      "point range {start}..{end} was out of bounds",
+    InvalidContourIndex(index: u64) => "contour index {index} was out of bounds",
+    InvalidCvtIndex(index: u64) => "cvt index {index} was out of bounds",
+    InvalidStorageIndex(index: u64) => "storage area index {index} was out of bounds",
+    InvalidOutlineBufferLength => "caller-provided outline buffers have invalid lengths",
+    DivideByZero => "attempt to divide by 0",
+    InvalidZoneIndex(index: i32) =>
+      "zone index {index} was invalid (only 0 or 1 are permitted)",
+    NegativeLoopCounter => "attempt to set the loop counter to a negative value",
+    InvalidJump => "the target of a jump instruction was invalid",
+    ExceededExecutionBudget => "too many instructions executed",
   }
 }
 
@@ -111,6 +62,12 @@ impl core::fmt::Display for HintError {
       Program::Glyph => write!(f, "glyf")?,
     }
 
+    self.fmt_glyph_id(f)
+  }
+}
+
+impl HintError {
+  fn fmt_glyph_id(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     match self.glyph_id {
       Some(glyph_id) => {
         write!(f, "[{}]", {

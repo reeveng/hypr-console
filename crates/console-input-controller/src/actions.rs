@@ -1140,10 +1140,10 @@ fn says_place(number: i64) -> Result<&'static str, Never> {
     3 => "go to desktop 3",
     4 => "go to desktop 4",
     5 | 6 | 7 | 8 | 9 | _ => {
-        let Ok(word) = says_place_late(number);
+      let Ok(word) = says_place_late(number);
 
-        word
-      },
+      word
+    }
   })
 }
 
@@ -1154,10 +1154,10 @@ fn says_place_late(number: i64) -> Result<&'static str, Never> {
     7 => "go to desktop 7",
     8 => "go to desktop 8",
     9 | _ => {
-        let Ok(word) = says_place_last(number);
+      let Ok(word) = says_place_last(number);
 
-        word
-      },
+      word
+    }
   })
 }
 
@@ -1175,10 +1175,10 @@ fn says_carry_to(number: i64) -> Result<&'static str, Never> {
     3 => "move the window to desktop 3",
     4 => "move the window to desktop 4",
     5 | 6 | 7 | 8 | 9 | _ => {
-        let Ok(word) = says_carry_late(number);
+      let Ok(word) = says_carry_late(number);
 
-        word
-      },
+      word
+    }
   })
 }
 
@@ -1189,10 +1189,10 @@ fn says_carry_late(number: i64) -> Result<&'static str, Never> {
     7 => "move the window to desktop 7",
     8 => "move the window to desktop 8",
     9 | _ => {
-        let Ok(word) = says_carry_last(number);
+      let Ok(word) = says_carry_last(number);
 
-        word
-      },
+      word
+    }
   })
 }
 
@@ -1319,12 +1319,7 @@ pub fn sends() -> Result<Vec<KeyCode>, Never> {
 
       match does {
         Some(Effect::Frame(frame)) => frame.first().map(|out| KeyCode(out.code)),
-        Some(
-          Effect::Run(_)
-          | Effect::Dispatch(_)
-          | Effect::Tell(_)
-          | Effect::Input(_),
-        )
+        Some(Effect::Run(_) | Effect::Dispatch(_) | Effect::Tell(_) | Effect::Input(_))
         | None => None,
       }
     })
@@ -1580,10 +1575,12 @@ fn keep_better<'a>(
   let Ok(beats) = already.context.beats(job.context);
 
   Ok(match (was.cmp(&depth), beats) {
-    (core::cmp::Ordering::Greater, _)
-    | (core::cmp::Ordering::Equal, Availability::Available) => Some((already, was)),
-    (core::cmp::Ordering::Less, _)
-    | (core::cmp::Ordering::Equal, Availability::Unavailable) => Some((job, depth)),
+    (core::cmp::Ordering::Greater, _) | (core::cmp::Ordering::Equal, Availability::Available) => {
+      Some((already, was))
+    }
+    (core::cmp::Ordering::Less, _) | (core::cmp::Ordering::Equal, Availability::Unavailable) => {
+      Some((job, depth))
+    }
   })
 }
 
@@ -1629,7 +1626,6 @@ fn deepest(
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use console_input_bindings::bound::Played;
   use console_input_gamepad::vocabulary::button_name;
@@ -1726,8 +1722,11 @@ mod tests {
   }
 
   fn twice_named(places: Vec<String>) -> Result<Vec<String>, Never> {
-    let twice = places.iter()
-      .scan(BTreeSet::new(), |seen, place| Some((!seen.insert(place)).then_some(place)))
+    let twice = places
+      .iter()
+      .scan(BTreeSet::new(), |seen, place| {
+        Some((!seen.insert(place)).then_some(place))
+      })
       .flatten()
       .cloned()
       .collect();
@@ -1800,7 +1799,7 @@ mod tests {
         job
           .slug
           .chars()
-          .all(|letter| letter.is_ascii_lowercase() || letter == '-')
+          .all(|letter| matches!(letter, 'a'..='z' | '-'))
       );
     }
   }
@@ -2401,5 +2400,4 @@ mod tests {
       );
     }
   }
-
 }

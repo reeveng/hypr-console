@@ -1,11 +1,15 @@
 //! Client for the Console session's control socket.
 
+mod record;
+pub mod startup;
+pub use record::{CONTROL_RECORD, ControlRecord};
+
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use console_compositor_core::output::Power;
-pub use console_compositor_core::session::Protection;
+pub use console_compositor_core::session::{GuardedStop, Protection};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, whole_u16, whole_u32};
@@ -42,37 +46,18 @@ pub fn control_path(display: &Path) -> Result<PathBuf, Never> {
   Ok(PathBuf::from(path))
 }
 
-#[derive(Debug)]
-pub enum Error {
-  Io(io::Error),
-  Json(serde_json::Error),
-  Unsupported,
-  InvalidWorkspace,
-  InvalidReply,
-  InvalidOutputConfiguration,
-  OutputConfigurationRejected(String),
-  Rejected(&'static str),
-}
-
-impl std::fmt::Display for Error {
-  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Self::Io(fault) => fault.fmt(out),
-      Self::Json(fault) => fault.fmt(out),
-      Self::Unsupported => {
-        out.write_str("the Console compositor does not support this operation")
-      }
-      Self::InvalidWorkspace => {
-        out.write_str("workspace number must be a positive 32-bit integer")
-      }
-      Error::InvalidReply => out.write_str("unexpected reply from the Console compositor"),
-      Error::InvalidOutputConfiguration => out.write_str("invalid display settings"),
-      Error::OutputConfigurationRejected(message) => std::fmt::Display::fmt(message, out),
-      Error::Rejected(status) => write!(
-        out,
-        "the Console compositor rejected the request ({status})"
-      ),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    Io(fault: io::Error) => fault,
+    Json(fault: serde_json::Error) => fault,
+    Unsupported => "the Console compositor does not support this operation",
+    InvalidWorkspace => "workspace number must be a positive 32-bit integer",
+    InvalidReply => "unexpected reply from the Console compositor",
+    InvalidOutputConfiguration => "invalid display settings",
+    OutputConfigurationRejected(message: String) => message,
+    Rejected(status: &'static str) =>
+      "the Console compositor rejected the request ({status})",
   }
 }
 
@@ -147,7 +132,8 @@ use console_compositor_commands::workspace::{
 };
 pub use console_compositor_commands::{CONTROL_ENV, LockBehavior, RepeatMode, Shortcut};
 use console_compositor_commands::{
-  Command, Envelope, OutputConfiguration, RequestedPower, RequestedVisit, VERSION,
+  Command, Envelope, OutputConfiguration, ProtectionSnapshot, RequestedPower, RequestedVisit,
+  VERSION,
 };
 use console_monitor::AvailableMode;
 
@@ -203,24 +189,6 @@ enum Answer {
   Applied,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ProtectionSnapshot {
-  Unlocked,
-  Securing,
-  Locked,
-}
-
-impl From<ProtectionSnapshot> for Protection {
-  fn from(state: ProtectionSnapshot) -> Self {
-    match state {
-      ProtectionSnapshot::Unlocked => Self::Unlocked,
-      ProtectionSnapshot::Securing => Self::Securing,
-      ProtectionSnapshot::Locked => Self::Locked,
-    }
-  }
-}
-
 #[must_use = "this effect does nothing until it is run"]
 pub fn session_protection<Sockets: Datagrams>(
   at: &Path,
@@ -238,15 +206,27 @@ pub fn session_protection<Sockets: Datagrams>(
 #[must_use = "this effect does nothing until it is run"]
 pub fn stop_when_unlocked<Sockets: Datagrams>(
   at: &Path,
-) -> impl Effect<Protection, Error, Sockets> {
+) -> impl Effect<GuardedStop, Error, Sockets> {
   move |sockets: &mut Sockets| {
     let (answer, _text) = exchange(sockets, at, Command::StopWhenUnlocked)?;
 
-    match answer {
-      Answer::Applied => Ok(Protection::Unlocked),
-      Answer::SessionProtection(state) => Ok(state),
-      Answer::Workspaces(_) | Answer::Outputs(_) => Err(Error::InvalidReply),
+    stop_reply(answer)
+  }
+}
+
+#[doc = "An unlocked snapshot answers a query. Only Applied acknowledges the stop."]
+fn stop_reply(answer: Answer) -> Result<GuardedStop, Error> {
+  match answer {
+    Answer::Applied => Ok(GuardedStop::Accepted),
+    Answer::SessionProtection(state) => {
+      let Ok(decision) = state.guarded_stop();
+
+      match decision {
+        GuardedStop::Accepted => Err(Error::InvalidReply),
+        GuardedStop::RefusedWhileSecuring | GuardedStop::RefusedWhileLocked => Ok(decision),
+      }
     }
+    Answer::Workspaces(_) | Answer::Outputs(_) => Err(Error::InvalidReply),
   }
 }
 
@@ -569,9 +549,7 @@ fn workspace_reply(
   Ok((state, text))
 }
 
-fn numbered_workspaces(
-  workspaces: Vec<WorkspaceEntry>,
-) -> Result<WorkspaceState, Error> {
+fn numbered_workspaces(workspaces: Vec<WorkspaceEntry>) -> Result<WorkspaceState, Error> {
   let mut active = None;
   let mut list = Vec::new();
 
@@ -748,10 +726,12 @@ fn output_rates(rule: OutputRule<'_>) -> Result<(u16, u32), Error> {
   let scale = rule.scale.0 * 100.0;
   let frequency = rule.refresh.0 * 1000.0;
 
-  match Equality::from(
-    (1.0..=f64::from(u16::MAX)).contains(&scale)
-      && (1.0..=f64::from(u32::MAX)).contains(&frequency),
-  ) {
+  let contains_equality = match Equality::from((1.0..=f64::from(u16::MAX)).contains(&scale)) {
+    Equality::Equal => Equality::from((1.0..=f64::from(u32::MAX)).contains(&frequency)),
+    Equality::Unequal => Equality::Unequal,
+  };
+
+  match contains_equality {
     Equality::Equal => {}
     Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
   }
@@ -977,5 +957,51 @@ mod subscription_tests {
     let result = request.run(&mut recorder);
     assert_eq!(recorder.0, [PathBuf::from("desktop.events")]);
     assert!(result.is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused));
+  }
+}
+
+#[cfg(test)]
+mod stop_tests {
+  use super::*;
+
+  fn decode_stop(wire: &str) -> Result<GuardedStop, Error> {
+    let reply = serde_json::from_str::<Reply>(wire).map_err(Error::Json)?;
+    let answer = reply.answer()?;
+    stop_reply(answer)
+  }
+
+  #[test]
+  fn only_applied_confirms_a_guarded_stop() -> Result<(), Error> {
+    let cases = [
+      (r#"{"status":"applied"}"#, Some(GuardedStop::Accepted)),
+      (
+        r#"{"status":"session_protection","state":"securing"}"#,
+        Some(GuardedStop::RefusedWhileSecuring),
+      ),
+      (
+        r#"{"status":"session_protection","state":"locked"}"#,
+        Some(GuardedStop::RefusedWhileLocked),
+      ),
+      (
+        r#"{"status":"session_protection","state":"unlocked"}"#,
+        None,
+      ),
+      (r#"{"status":"workspaces","workspaces":[]}"#, None),
+      (r#"{"status":"outputs","outputs":[]}"#, None),
+    ];
+
+    for (wire, expected) in cases {
+      let observed = decode_stop(wire);
+
+      match expected {
+        Some(decision) => {
+          let actual = observed?;
+          assert_eq!(actual, decision);
+        }
+        None => assert!(matches!(observed, Err(Error::InvalidReply))),
+      }
+    }
+
+    Ok(())
   }
 }

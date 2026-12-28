@@ -25,6 +25,7 @@
 
 mod tables;
 
+use console_core_application_programming_interface_compatibility::NativeSize;
 use core::iter::FusedIterator;
 use core::ops::ControlFlow;
 
@@ -96,14 +97,7 @@ fn step<Index>(
   Ok(match cell {
     None => (row, None),
     Some(value) => {
-      let opportunity = match value & BREAK_BITS {
-        BREAK_BITS => Some(BreakOpportunity::Mandatory),
-        ALLOWED_BREAK_BIT => match row.preceding {
-          PrecedingClass::Joiner => None,
-          PrecedingClass::Other => Some(BreakOpportunity::Allowed),
-        },
-        _ => None,
-      };
+      let Ok(opportunity) = step_opportunity(row, value);
       let after = Row {
         after: value & !BREAK_BITS,
         preceding: match class {
@@ -114,6 +108,17 @@ fn step<Index>(
 
       (after, opportunity.map(|kind| (position, kind)))
     }
+  })
+}
+
+fn step_opportunity(row: Row, value: u8) -> Result<Option<BreakOpportunity>, Never> {
+  Ok(match value & BREAK_BITS {
+    BREAK_BITS => Some(BreakOpportunity::Mandatory),
+    ALLOWED_BREAK_BIT => match row.preceding {
+      PrecedingClass::Joiner => None,
+      PrecedingClass::Other => Some(BreakOpportunity::Allowed),
+    },
+    _ => None,
   })
 }
 
@@ -144,17 +149,7 @@ impl<I: Iterator<Item = (Index, char)>, Index: Copy> Iterator for LineBreaks<I, 
       Progress::Scanning(row) => row,
       Progress::Finished => return None,
     };
-    let walked = self
-      .chars
-      .try_fold(initial_row, |row, (position, character)| {
-        let Ok(class) = class_of(character);
-        let Ok((after, found)) = step(row, position, class);
-
-        match found {
-          Some(item) => ControlFlow::Break((after, item)),
-          None => ControlFlow::Continue(after),
-        }
-      });
+    let Ok(walked) = self.next_walked(initial_row);
 
     match walked {
       ControlFlow::Break((after, item)) => {
@@ -173,18 +168,32 @@ impl<I: Iterator<Item = (Index, char)>, Index: Copy> Iterator for LineBreaks<I, 
   }
 }
 
+impl<I: Iterator<Item = (Index, char)>, Index: Copy> LineBreaks<I, Index> {
+  fn next_walked(
+    &mut self,
+    initial_row: Row,
+  ) -> Result<ControlFlow<(Row, (Index, BreakOpportunity)), Row>, Never> {
+    Ok(
+      self
+        .chars
+        .try_fold(initial_row, |row, (position, character)| {
+          let Ok(class) = class_of(character);
+          let Ok((after, found)) = step(row, position, class);
+
+          match found {
+            Some(item) => ControlFlow::Break((after, item)),
+            None => ControlFlow::Continue(after),
+          }
+        }),
+    )
+  }
+}
+
 impl<I: Iterator<Item = (Index, char)>, Index: Copy> FusedIterator for LineBreaks<I, Index> {}
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "a position in a str is a byte offset, which the standard library measures in usize and every caller compares against str::len"
-  )
-)]
 pub fn linebreaks(
   s: &str,
-) -> Result<impl Iterator<Item = (usize, BreakOpportunity)> + Clone + '_, Never> {
+) -> Result<impl Iterator<Item = (NativeSize, BreakOpportunity)> + Clone + '_, Never> {
   linebreaks_iter(s.char_indices(), s.len())
 }
 

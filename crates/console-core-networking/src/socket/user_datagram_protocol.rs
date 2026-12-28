@@ -248,6 +248,14 @@ impl<'a> Socket<'a> {
       }
     }
 
+    self.send_meta(size, meta)
+  }
+
+  fn send_meta(
+    &mut self,
+    size: u32,
+    meta: UserDatagramProtocolMetadata,
+  ) -> Result<&mut [u8], SendError> {
     match meta.endpoint.port {
       0 => {
         return Err(SendError::Unaddressable);
@@ -287,6 +295,23 @@ impl<'a> Socket<'a> {
       _ => {}
     }
 
+    Self::send_is_unspecified(meta)?;
+
+    let size = self
+      .tx_buffer
+      .enqueue_with_infallible(max_size, meta, f)
+      .map_err(|_| SendError::BufferFull)?;
+
+    net_trace!(
+      "user_datagram_protocol:{}:{}: buffer to send {} octets",
+      self.endpoint,
+      meta.endpoint,
+      size
+    );
+    Ok(size)
+  }
+
+  fn send_is_unspecified(meta: UserDatagramProtocolMetadata) -> Result<(), SendError> {
     {
       let Ok(is_unspecified) = meta.endpoint.addr.is_unspecified();
 
@@ -305,18 +330,7 @@ impl<'a> Socket<'a> {
       _ => {}
     }
 
-    let size = self
-      .tx_buffer
-      .enqueue_with_infallible(max_size, meta, f)
-      .map_err(|_| SendError::BufferFull)?;
-
-    net_trace!(
-      "user_datagram_protocol:{}:{}: buffer to send {} octets",
-      self.endpoint,
-      meta.endpoint,
-      size
-    );
-    Ok(size)
+    Ok(())
   }
 
   pub fn send_slice(
@@ -479,42 +493,33 @@ impl<'a> Socket<'a> {
       core::cmp::Ordering::Equal => {}
     }
 
-    match crate::explicit_answers::Flag::from(
-      self.endpoint.addr.is_some()
-        && self.endpoint.addr
-          != Some({
-            let Ok(explicit_value) = ip_repr.dst_addr();
-            explicit_value
-          })
-        && !matches!(
-          {
-            let Ok(explicit_value) = cx.is_broadcast(&{
-              let Ok(explicit_value) = ip_repr.dst_addr();
-              explicit_value
-            });
-            explicit_value
-          },
-          crate::explicit_answers::Broadcast::Broadcast
-        )
-        && !matches!(
-          {
-            let Ok(explicit_value) = {
-              let Ok(explicit_value) = ip_repr.dst_addr();
-              explicit_value
-            }
-            .is_multicast();
-            explicit_value
-          },
-          crate::explicit_answers::Multicast::Multicast
-        ),
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        return Ok(crate::explicit_answers::Acceptance::Rejected);
-      }
-      crate::explicit_answers::Flag::Clear => {}
+    self.accepts_addr(cx, ip_repr)
+  }
+
+  fn accepts_addr(
+    &self,
+    cx: &mut Context,
+    ip_repr: &InternetRepresentation,
+  ) -> core::result::Result<crate::explicit_answers::Acceptance, console_core_never::Never> {
+    use crate::explicit_answers::{Acceptance, Broadcast, Multicast};
+
+    let Ok(destination) = ip_repr.dst_addr();
+
+    match self.endpoint.addr {
+      None => return Ok(Acceptance::Accepted),
+      Some(bound) => match bound.cmp(&destination) {
+        core::cmp::Ordering::Equal => return Ok(Acceptance::Accepted),
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
+      },
     }
 
-    Ok(crate::explicit_answers::Acceptance::Accepted)
+    let Ok(broadcast) = cx.is_broadcast(&destination);
+    let Ok(multicast) = destination.is_multicast();
+
+    Ok(match (broadcast, multicast) {
+      (Broadcast::Other, Multicast::Other) => Acceptance::Rejected,
+      _ => Acceptance::Accepted,
+    })
   }
 
   pub(crate) fn process(
@@ -652,9 +657,9 @@ impl<'a> Socket<'a> {
 
 #[cfg(test)]
 mod test {
-  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
   use crate::wire::{InternetRepresentation, UserDatagramProtocolRepresentation};
+  use console_core_arithmetic::WithinLimitsMultiply;
 
   use crate::device::Medium;
   use crate::tests::setup;
@@ -669,7 +674,8 @@ mod test {
       vec![
         0;
         {
-          let Ok(native) = console_core_number_conversion::index(16_u32.within_limits_multiply(packets));
+          let Ok(native) =
+            console_core_number_conversion::index(16_u32.within_limits_multiply(packets));
           native
         }
         .min(65535)

@@ -18,9 +18,9 @@ use console_core_words::Words;
 use console_defaults::{LocalDefaults, Store};
 use console_night_light_client::{NightShift, Standing, Switched, at};
 use console_operating_system::timer::{LocalTimers, Timers};
+use console_operating_system::wayland::{Connections, LocalWayland};
 use console_operating_system_wall_clock::WallClock;
 use console_readiness::{LocalServiceManager, ServiceManager};
-use console_operating_system::wayland::{Connections, LocalWayland};
 
 mod clock;
 mod display;

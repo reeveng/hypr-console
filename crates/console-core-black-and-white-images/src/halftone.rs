@@ -1,10 +1,10 @@
 //! Halftone regions: a grid of gray values, each one a pattern from a dictionary laid on the page.
 
+use alloc::vec;
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use alloc::vec;
-use alloc::vec::Vec;
 
 use console_core_facsimile_images::Color;
 use console_core_geometry::{Point, Size};
@@ -39,10 +39,7 @@ pub(crate) fn parse_patterns<'a>(
   reader: &mut Reader<'a>,
 ) -> Result<PatternHeader<'a>, DecodeError> {
   let flags = reader.byte()?;
-  let coding = match flags & 1 {
-    0 => Coding::Decoder,
-    _ => Coding::Mmr,
-  };
+  let Ok(coding) = coding_from_flags(flags);
   let Ok(template) = Template::from_bits(flags.wrapping_shr(1));
   let width = reader.nonzero_byte()?;
   let height = reader.nonzero_byte()?;
@@ -58,6 +55,13 @@ pub(crate) fn parse_patterns<'a>(
   })
 }
 
+fn coding_from_flags(flags: u8) -> Result<Coding, Never> {
+  Ok(match flags & 1 {
+    0 => Coding::Decoder,
+    _ => Coding::Mmr,
+  })
+}
+
 pub(crate) fn decode_patterns(header: &PatternHeader<'_>) -> Result<Patterns, DecodeError> {
   let size = Size {
     width: u32::from(header.size.width),
@@ -65,6 +69,18 @@ pub(crate) fn decode_patterns(header: &PatternHeader<'_>) -> Result<Patterns, De
   };
   let total = header.count.checked_add(1).ok_or(DecodeError::Overflow)?;
   let wide = total.checked_mul(size.width).ok_or(DecodeError::Overflow)?;
+  let collective = decode_patterns_for_collective(header, size, wide)?;
+
+  let bitmaps = decode_bitmaps(size, total, &collective)?;
+
+  Ok(Patterns { bitmaps, size })
+}
+
+fn decode_patterns_for_collective(
+  header: &PatternHeader<'_>,
+  size: Size<u32>,
+  wide: u32,
+) -> Result<Bitmap, DecodeError> {
   let mut collective = Bitmap::white(Size {
     width: wide,
     height: size.height,
@@ -77,14 +93,22 @@ pub(crate) fn decode_patterns(header: &PatternHeader<'_>) -> Result<Patterns, De
     Coding::Decoder => decode_collective(&mut collective, header, size.width)?,
   }
 
+  Ok(collective)
+}
+
+fn decode_bitmaps(
+  size: Size<u32>,
+  total: u32,
+  collective: &Bitmap,
+) -> Result<Vec<Bitmap>, DecodeError> {
   let mut bitmaps = Vec::new();
 
   for gray in 0..total {
     let mut pattern = Bitmap::white(size)?;
-    let start =
-      i32::try_from(gray.within_limits_multiply(size.width)).map_err(|_| DecodeError::Overflow)?;
+    let start = i32::try_from(gray.within_limits_multiply(size.width))
+      .map_err(|_| DecodeError::Overflow)?;
     let Ok(()) = pattern.combine(
-      &collective,
+      collective,
       Point {
         x: start.within_limits_reverse_sign(),
         y: 0,
@@ -95,7 +119,7 @@ pub(crate) fn decode_patterns(header: &PatternHeader<'_>) -> Result<Patterns, De
     bitmaps.push(pattern);
   }
 
-  Ok(Patterns { bitmaps, size })
+  Ok(bitmaps)
 }
 
 fn decode_collective(
@@ -152,32 +176,12 @@ pub(crate) struct Header<'a> {
 pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeError> {
   let info = RegionInfo::parse(reader)?;
   let flags = reader.byte()?;
-  let coding = match flags & 1 {
-    0 => Coding::Decoder,
-    _ => Coding::Mmr,
-  };
+  let Ok(coding) = coding_from_flags(flags);
   let Ok(template) = Template::from_bits(flags.wrapping_shr(1));
-  let skipping = match flags & 0x08 {
-    0 => Skipping::Disabled,
-    _ => Skipping::Enabled,
-  };
+  let Ok(skipping) = parse_skipping(flags);
   let operator = Operator::from_bits(flags.wrapping_shr(4))?;
-  let initial = match flags & 0x80 {
-    0 => Color::White,
-    _ => Color::Black,
-  };
-  let width = reader.u32()?;
-  let height = reader.u32()?;
-  let area = u64::from(width).within_limits_multiply(u64::from(height));
-
-  match (
-    width > MAX_DIMENSION,
-    height > MAX_DIMENSION,
-    area > MAX_PIXELS,
-  ) {
-    (false, false, false) => {}
-    (true, _, _) | (_, true, _) | (_, _, true) => return Err(DecodeError::Overflow),
-  }
+  let Ok(initial) = parse_initial(flags);
+  let (width, height) = parse_width(reader)?;
 
   let across = reader.i32()?;
   let down = reader.i32()?;
@@ -197,6 +201,37 @@ pub(crate) fn parse<'a>(reader: &mut Reader<'a>) -> Result<Header<'a>, DecodeErr
     vector: Point { x, y },
     data,
   })
+}
+
+fn parse_skipping(flags: u8) -> Result<Skipping, Never> {
+  Ok(match flags & 0x08 {
+    0 => Skipping::Disabled,
+    _ => Skipping::Enabled,
+  })
+}
+
+fn parse_initial(flags: u8) -> Result<Color, Never> {
+  Ok(match flags & 0x80 {
+    0 => Color::White,
+    _ => Color::Black,
+  })
+}
+
+fn parse_width<'a>(reader: &mut Reader<'a>) -> Result<(u32, u32), DecodeError> {
+  let width = reader.u32()?;
+  let height = reader.u32()?;
+  let area = u64::from(width).within_limits_multiply(u64::from(height));
+
+  match (
+    width > MAX_DIMENSION,
+    height > MAX_DIMENSION,
+    area > MAX_PIXELS,
+  ) {
+    (false, false, false) => {}
+    (true, _, _) | (_, true, _) | (_, _, true) => return Err(DecodeError::Overflow),
+  }
+
+  Ok((width, height))
 }
 
 struct Grid {
@@ -341,12 +376,7 @@ fn gray_scale(
       Coding::Decoder => generic::decode(&mut plane, &mut decoder, &mut contexts, &settings)?,
     }
 
-    match &previous {
-      Some(above) => {
-        let Ok(()) = plane.combine(above, Point { x: 0, y: 0 }, Operator::Xor);
-      }
-      None => {}
-    }
+    let Ok(()) = gray_scale_for_plane_bit(&previous, &mut plane);
 
     let Ok(planes_2) = plane.pixels();
 
@@ -360,20 +390,23 @@ fn gray_scale(
   Ok(values)
 }
 
+fn gray_scale_for_plane_bit(previous: &Option<Bitmap>, plane: &mut Bitmap) -> Result<(), Never> {
+  match previous {
+    Some(above) => {
+      let Ok(()) = plane.combine(above, Point { x: 0, y: 0 }, Operator::Xor);
+    }
+    None => {}
+  }
+
+  Ok(())
+}
+
 pub(crate) fn decode_region(
   header: &Header<'_>,
   patterns: &Patterns,
 ) -> Result<Bitmap, DecodeError> {
   let mut region = Bitmap::new(header.info.size, header.info.origin, header.initial)?;
-  let mask = match header.skipping {
-    Skipping::Enabled => {
-      let mask = skipped(header, patterns, header.info.size)?;
-
-      Some(mask)
-    }
-    Skipping::Disabled => None,
-  };
-  let values = gray_scale(header, patterns, mask.as_ref())?;
+  let values = decode_values(header, patterns)?;
   let Ok(mut grid) = Grid::new(header.offset, header.vector);
   let Ok(width) = index(header.grid.width);
 
@@ -393,4 +426,16 @@ pub(crate) fn decode_region(
   }
 
   Ok(region)
+}
+
+fn decode_values(header: &Header<'_>, patterns: &Patterns) -> Result<Vec<u32>, DecodeError> {
+  let mask = match header.skipping {
+    Skipping::Enabled => {
+      let mask = skipped(header, patterns, header.info.size)?;
+
+      Some(mask)
+    }
+    Skipping::Disabled => None,
+  };
+  gray_scale(header, patterns, mask.as_ref())
 }

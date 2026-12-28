@@ -11,7 +11,7 @@ hosted-compute = ["dep:console-operating-system"]
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-parallel-execution.workspace = true
-console-operating-system-files.workspace = true
+console-operating-system-files-local.workspace = true
 console-operating-system = { workspace = true, optional = true }
 console-core-pixel-buffers.workspace = true
 console-core-video-decoding.workspace = true

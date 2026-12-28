@@ -385,6 +385,10 @@ impl Imdct {
       None => {}
     }
 
+    Self::backward_wrapping_shr(out, lapping)
+  }
+
+  fn backward_wrapping_shr(out: &mut [f32], lapping: Lapping<'_>) -> Result<(), Never> {
     let Ok(overlap) = index(lapping.overlap);
     let Ok(folded) = index(lapping.overlap.wrapping_shr(1));
     let (window_front, window_back) = match <[_]>::split_at_checked(lapping.window, folded) {

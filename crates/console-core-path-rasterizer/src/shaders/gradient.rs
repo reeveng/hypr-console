@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 
 use console_core_never::Never;
@@ -87,6 +87,31 @@ impl Gradient {
       [first, .., last] => (*first, *last),
       [] | [_] => return Ok(None),
     };
+    let Ok(anchored) = Self::prepare_anchored(&mut stops, first, last);
+
+    let to_distribute = match (anchored, stops.as_mut_slice()) {
+      (FirstStop::Existing, [_, rest @ ..]) => rest,
+      (FirstStop::Inserted, added) => added,
+      (FirstStop::Existing, []) => return Ok(None),
+    };
+    let Ok(spacing) = distribute(to_distribute);
+    let Ok(opacity) = opacity_of(&stops);
+
+    Ok(Some(Self {
+      stops,
+      tile_mode,
+      transform,
+      points_to_unit,
+      opacity,
+      spacing,
+    }))
+  }
+
+  fn prepare_anchored(
+    stops: &mut Vec<GradientStop>,
+    first: GradientStop,
+    last: GradientStop,
+  ) -> Result<FirstStop, Never> {
     let anchored = match first.position.get().classify() {
       core::num::FpCategory::Zero => FirstStop::Existing,
       core::num::FpCategory::Nan
@@ -112,22 +137,7 @@ impl Gradient {
       }),
     }
 
-    let to_distribute = match (anchored, stops.as_mut_slice()) {
-      (FirstStop::Existing, [_, rest @ ..]) => rest,
-      (FirstStop::Inserted, added) => added,
-      (FirstStop::Existing, []) => return Ok(None),
-    };
-    let Ok(spacing) = distribute(to_distribute);
-    let Ok(opacity) = opacity_of(&stops);
-
-    Ok(Some(Self {
-      stops,
-      tile_mode,
-      transform,
-      points_to_unit,
-      opacity,
-      spacing,
-    }))
+    Ok(anchored)
   }
 
   pub fn push_stages(
@@ -153,13 +163,26 @@ impl Gradient {
 
     before(pipeline);
 
-    let Ok(()) = match (self.tile_mode, self.spacing) {
+    let Ok(()) = self.push_pipeline(pipeline);
+
+    self.push_stops(pipeline, colorspace, after)
+  }
+
+  fn push_pipeline(&self, pipeline: &mut RasterPipelineBuilder) -> Result<(), Never> {
+    match (self.tile_mode, self.spacing) {
       (SpreadMode::Reflect, _) => pipeline.push(Stage::ReflectX1),
       (SpreadMode::Repeat, _) => pipeline.push(Stage::RepeatX1),
       (SpreadMode::Pad, Spacing::Uniform) => pipeline.push(Stage::PadX1),
       (SpreadMode::Pad, Spacing::Uneven) => Ok(()),
-    };
+    }
+  }
 
+  fn push_stops(
+    &self,
+    pipeline: &mut RasterPipelineBuilder,
+    colorspace: ColorSpace,
+    after: &dyn Fn(&mut RasterPipelineBuilder),
+  ) -> Result<PushStagesAnswer, Never> {
     match self.stops.as_slice() {
       [left, right] => {
         let Ok(start) = colorspace.expand_color(left.color);

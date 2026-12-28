@@ -22,8 +22,8 @@
 //! here is the daemon's half -- that the door it asks through is the one that
 //! keeps.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::error::Error;
 
 use console_button_guide::guide::{
@@ -130,7 +130,10 @@ fn bare(table: &Table, mode: Mode) -> Result<Vec<(&MappedTask, String)>, Never> 
           .reject(|one| {
             let Ok(played) = one.played();
 
-            played != Played::ByAPress || one.on != Input::Pad || !one.held.is_empty()
+            !matches!(
+              (&(played, one.on), one.held.len()),
+              ((Played::ByAPress, Input::Pad), 0)
+            )
           })
           .map(move |one| (job, one.pressed.clone()))
           .collect::<Vec<(&MappedTask, String)>>()
@@ -146,9 +149,10 @@ fn anything(here: &Here) -> Result<Yes, Never> {
 
   let Ok(written) = here.written();
 
-  Ok(Yes::from(
-    !commands.is_empty() || !dispatches.is_empty() || !written.is_empty() || !told.is_empty(),
-  ))
+  Ok(Yes::from(!matches!(
+    (commands.len(), dispatches.len(), written.len(), told.len()),
+    (0, 0, 0, 0)
+  )))
 }
 
 #[test]
@@ -208,11 +212,7 @@ fn the_shoulders_carry_you_between_places_and_carry_nothing_else() -> Result<(),
 #[test]
 fn both_triggers_held_carry_the_window_and_the_bare_shoulder_stays_out_of_it()
 -> Result<(), Failure> {
-  let mut here = stage()?;
-
-  here.trigger("l2", TriggerTravel(1.0))?;
-  here.trigger("r2", TriggerTravel(1.0))?;
-  here.press("r1")?;
+  let mut here = check_stage()?;
   let Ok(()) = here.settle(TURNS);
   let Ok(dispatches) = here.dispatches();
 
@@ -249,6 +249,16 @@ fn both_triggers_held_carry_the_window_and_the_bare_shoulder_stays_out_of_it()
   Ok(())
 }
 
+#[cfg(test)]
+fn check_stage() -> Result<Here, Failure> {
+  let mut here = stage()?;
+
+  here.trigger("l2", TriggerTravel(1.0))?;
+  here.trigger("r2", TriggerTravel(1.0))?;
+  here.press("r1")?;
+  Ok(here)
+}
+
 #[test]
 fn a_picker_takes_the_shoulders_and_hands_them_back() -> Result<(), Failure> {
   let mut here = stage()?;
@@ -257,10 +267,7 @@ fn a_picker_takes_the_shoulders_and_hands_them_back() -> Result<(), Failure> {
 
   assert_eq!(mode, Mode::Tabs, "a panel over the desktop is a picker");
 
-  here.press("r1")?;
-  here.press("l1")?;
-  let Ok(()) = here.settle(TURNS);
-  let Ok(sent) = here.check_sent(EventType::KEY, KeyCode::KEY_PAGEDOWN.0, 1);
+  let sent = prepare_sent(&mut here)?;
 
   assert_eq!(
     sent,
@@ -287,6 +294,20 @@ fn a_picker_takes_the_shoulders_and_hands_them_back() -> Result<(), Failure> {
     chord_dispatches.is_empty(),
     "with a picker up, no shoulder is a workspace, held or not"
   );
+  check_set_layers(&mut here)
+}
+
+#[cfg(test)]
+fn prepare_sent(here: &mut Here) -> Result<Ready, Failure> {
+  here.press("r1")?;
+  here.press("l1")?;
+  let Ok(()) = here.settle(TURNS);
+  let Ok(sent) = here.check_sent(EventType::KEY, KeyCode::KEY_PAGEDOWN.0, 1);
+  Ok(sent)
+}
+
+#[cfg(test)]
+fn check_set_layers(here: &mut Here) -> Result<(), Failure> {
   here.trigger("l2", TriggerTravel(0.0))?;
   let Ok(()) = here.fresh();
 
@@ -439,6 +460,11 @@ fn the_right_paddle_leaves_from_wherever_it_is_pressed() -> Result<(), Failure> 
   here.press("r1")?;
   here.press("r1")?;
   here.press("dpad-down")?;
+  check_press(&mut here)
+}
+
+#[cfg(test)]
+fn check_press(here: &mut Here) -> Result<(), Failure> {
   here.press("dpad-down")?;
   let Ok(()) = here.settle(TURNS);
   let Ok(()) = here.fresh();

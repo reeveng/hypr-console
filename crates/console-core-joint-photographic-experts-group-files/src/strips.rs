@@ -21,8 +21,8 @@
 //! row of them is set straight from the averages rather than a block at a time
 //! through the inverse DCT.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
 #[cfg(not(feature = "std"))]
 use core::cell::{RefCell, RefMut};
@@ -149,12 +149,14 @@ impl Task<'_> {
       } => gathered_drawn(strip_2, coefficients, drawing),
       Work::Colored(coloring) => assembly::colored(strip_2, coloring),
       Work::Turned(turning) => assembly::turned_into(strip_2, turning),
-      Work::Beside(beside) => {
-        let mut reading = beside.available()?;
-
-        reading.read()
-      }
+      Work::Beside(beside) => Self::done_for_beside(beside),
     }
+  }
+
+  fn done_for_beside(beside: &TaskSlot<&mut dyn Reading>) -> Result<(), JpegError> {
+    let mut reading = beside.available()?;
+
+    reading.read()
   }
 }
 
@@ -238,10 +240,9 @@ fn averages_drawn(strip: &mut [u8], read: &Read, drawing: &Drawing) -> Result<()
 
   for (unit, averages) in units.enumerate() {
     for (line, averages_2) in lines.iter_mut().zip(averages.chunks(wide.max(1))) {
-      let pixels = match line.get_mut(unit.within_limits_multiply(wide)..) {
-        Some(pixels) => pixels,
-        None => return Err(JpegError::Corrupt),
-      };
+      let pixels = line
+        .get_mut(unit.within_limits_multiply(wide)..)
+        .ok_or(JpegError::Corrupt)?;
 
       for (pixel, average) in pixels.iter_mut().zip(averages_2) {
         let Ok(level) = idct::level(i32::from(average.wrapping_mul(step)));
@@ -268,23 +269,10 @@ fn gathered_drawn(
     let mut marks = 0u16;
 
     for (value, zigzag) in values.iter_mut().zip(&kept.zigzags).take(count) {
-      let Ok(at) = index(*zigzag);
-
-      *value = match coefficients_2.get(at) {
-        Some(value_2) => *value_2,
-        None => return Err(JpegError::Corrupt),
-      };
-
-      match (*value, kept.marks.get(at)) {
-        (0, _) | (_, None) => {}
-        (_, Some(mark)) => marks |= *mark,
-      }
+      gathered_drawn_for_zigzag(kept, coefficients_2, &mut marks, value, zigzag)?;
     }
 
-    let block = match values.get(..count) {
-      Some(block) => block,
-      None => return Err(JpegError::Corrupt),
-    };
+    let block = values.get(..count).ok_or(JpegError::Corrupt)?;
 
     drawn(
       (block, marks),
@@ -292,6 +280,28 @@ fn gathered_drawn(
       &mut scratch,
       (strip, Point { x: across, y: 0 }),
     )?;
+  }
+
+  Ok(())
+}
+
+fn gathered_drawn_for_zigzag(
+  kept: &crate::kept::Retained,
+  coefficients_2: &[i16; 64],
+  marks: &mut u16,
+  value: &mut i16,
+  zigzag: &u8,
+) -> Result<(), JpegError> {
+  let Ok(at) = index(*zigzag);
+
+  *value = match coefficients_2.get(at) {
+    Some(value_2) => *value_2,
+    None => return Err(JpegError::Corrupt),
+  };
+
+  match (*value, kept.marks.get(at)) {
+    (0, _) | (_, None) => {}
+    (_, Some(mark)) => *marks |= *mark,
   }
 
   Ok(())
@@ -404,10 +414,7 @@ pub(crate) fn parted(
     }
   };
 
-  let held = match row.checked_sub(top) {
-    Some(held) => held,
-    None => return Err(JpegError::Corrupt),
-  };
+  let held = row.checked_sub(top).ok_or(JpegError::Corrupt)?;
 
   let Ok(at) = index(u64::from(held).within_limits_multiply(u64::from(size.width)));
 
@@ -435,12 +442,13 @@ pub(crate) fn drawing<'a>(
     let length = strip_length(drawing.layout, drawing.each.height)?;
     let Ok(length_2) = index(length);
 
-    let held = match below.get_mut(slot).and_then(Option::take) {
-      Some(held) => held,
-      None => return Err(JpegError::Corrupt),
-    };
+    let held = below
+      .get_mut(slot)
+      .and_then(Option::take)
+      .ok_or(JpegError::Corrupt)?;
 
-    let strip = match held.get_mut(..length_2.within_limits_multiply(rows.len()).min(held.len())) {
+    let strip = match held.get_mut(..length_2.within_limits_multiply(rows.len()).min(held.len()))
+    {
       Some([]) | None => return Err(JpegError::Corrupt),
       Some(strip) => strip,
     };
@@ -473,7 +481,11 @@ pub(crate) fn gathered<'a>(
   let Ok(wide) = index(drawing.layout.grid.width);
   let tall = drawing.layout.sampling.height;
   let Ok(from) = index(first.within_limits_multiply(tall));
-  let Ok(rows) = index(last.within_limits_subtract(first).within_limits_multiply(tall));
+  let Ok(rows) = index(
+    last
+      .within_limits_subtract(first)
+      .within_limits_multiply(tall),
+  );
 
   match wide {
     0 => return Err(JpegError::Corrupt),

@@ -120,7 +120,8 @@ fn reservations_advance_without_using_the_null_page_or_reserved_memory() {
       };
 
       assert!(requested > 0);
-      assert!(start >= PAGE && start.is_multiple_of(PAGE));
+      assert!(start >= PAGE);
+      assert!(start.is_multiple_of(PAGE));
       assert_eq!(start, expected_start);
       assert_eq!(
         (frames.next, frames.region_end),
@@ -132,7 +133,9 @@ fn reservations_advance_without_using_the_null_page_or_reserved_memory() {
       assert_eq!((frames.next, frames.region_end), (cursor, region_end));
     }
     Err(MemoryError::OutOfFrames) => {
-      assert!(requested > 0 && !first_fits && !last_fits);
+      assert!(requested > 0);
+      assert!(!first_fits);
+      assert!(!last_fits);
       assert_eq!((frames.next, frames.region_end), (cursor, region_end));
     }
     Err(_) => panic!("unexpected reservation error"),

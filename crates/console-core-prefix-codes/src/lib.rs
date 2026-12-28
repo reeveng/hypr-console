@@ -31,8 +31,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 extern crate alloc;
 
 use alloc::{vec, vec::Vec};
@@ -78,29 +78,15 @@ impl core::fmt::Display for TooLong {
 
 impl core::error::Error for TooLong {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodeError {
-  Oversubscribed,
-  Incomplete,
-  Unused,
-  Unknown,
-  Uncoded,
-  TooManySymbols,
-}
-
-impl core::fmt::Display for CodeError {
-  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      CodeError::Oversubscribed => write!(to, "these lengths ask for more codes than there are"),
-      CodeError::Incomplete => write!(to, "these lengths leave strings of bits that are no code"),
-      CodeError::Unused => write!(to, "no symbol in this code has a length"),
-      CodeError::Unknown => write!(to, "these bits are no code"),
-      CodeError::Uncoded => write!(to, "this symbol has no code to be written in"),
-      CodeError::TooManySymbols => write!(
-        to,
-        "this alphabet has more symbols than a sixteen-bit symbol can name"
-      ),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum CodeError {
+    Oversubscribed => "these lengths ask for more codes than there are",
+    Incomplete => "these lengths leave strings of bits that are no code",
+    Unused => "no symbol in this code has a length",
+    Unknown => "these bits are no code",
+    Uncoded => "this symbol has no code to be written in",
+    TooManySymbols => "this alphabet has more symbols than a sixteen-bit symbol can name",
   }
 }
 
@@ -261,6 +247,10 @@ impl Code {
 
     let left = unused(&count)?;
 
+    Self::complete_built(lengths, count, left)
+  }
+
+  fn complete_built(lengths: &[u8], count: [u16; 16], left: u32) -> Result<Code, CodeError> {
     match left {
       0 => {}
       1.. => return Err(CodeError::Incomplete),
@@ -347,19 +337,25 @@ fn counted(lengths: &[u8]) -> Result<[u16; 16], CodeError> {
       1.. => {}
     }
 
-    let Ok(at) = index(*length);
-
-    match count.get_mut(at) {
-      Some(tally) => {
-        let next = tally.checked_add(1).ok_or(CodeError::Oversubscribed)?;
-
-        *tally = next;
-      }
-      None => return Err(CodeError::Oversubscribed),
-    }
+    counted_for_lengths(&mut count, length)?;
   }
 
   Ok(count)
+}
+
+fn counted_for_lengths(count: &mut [u16; 16], length: &u8) -> Result<(), CodeError> {
+  let Ok(at) = index(*length);
+
+  match count.get_mut(at) {
+    Some(tally) => {
+      let next = tally.checked_add(1).ok_or(CodeError::Oversubscribed)?;
+
+      *tally = next;
+    }
+    None => return Err(CodeError::Oversubscribed),
+  }
+
+  Ok(())
 }
 
 fn unused(count: &[u16; 16]) -> Result<u32, CodeError> {
@@ -425,26 +421,37 @@ fn in_order(lengths: &[u8], count: &[u16; 16]) -> Result<Vec<u16>, CodeError> {
   let mut symbol = vec![0u16; lengths.iter().reject(|length| **length == 0).count()];
 
   for (position, length) in (0u32..SYMBOLS).zip(lengths) {
-    let Ok(named) = fitted::<u32, u16>(position);
-    let Ok(at) = index(*length);
-
-    match (*length, next.get_mut(at)) {
-      (0, _) => {}
-      (_, Some(offset)) => {
-        let Ok(slot) = index(*offset);
-
-        match symbol.get_mut(slot) {
-          Some(destination) => *destination = named,
-          None => return Err(CodeError::Oversubscribed),
-        }
-
-        *offset = offset.within_limits_add(1);
-      }
-      (_, None) => return Err(CodeError::Oversubscribed),
-    }
+    in_order_named(&mut next, &mut symbol, position, length)?;
   }
 
   Ok(symbol)
+}
+
+fn in_order_named(
+  next: &mut [u16; 16],
+  symbol: &mut Vec<u16>,
+  position: u32,
+  length: &u8,
+) -> Result<(), CodeError> {
+  let Ok(named) = fitted::<u32, u16>(position);
+  let Ok(at) = index(*length);
+
+  match (*length, next.get_mut(at)) {
+    (0, _) => {}
+    (_, Some(offset)) => {
+      let Ok(slot) = index(*offset);
+
+      match symbol.get_mut(slot) {
+        Some(destination) => *destination = named,
+        None => return Err(CodeError::Oversubscribed),
+      }
+
+      *offset = offset.within_limits_add(1);
+    }
+    (_, None) => return Err(CodeError::Oversubscribed),
+  }
+
+  Ok(())
 }
 
 fn quick(lengths: &[u8], counted: (&[u16; 16], u32)) -> Result<Vec<Quick>, Never> {
@@ -481,7 +488,11 @@ fn quick(lengths: &[u8], counted: (&[u16; 16], u32)) -> Result<Vec<Quick>, Never
 fn spread(quick: &mut [Quick], code: u32, coded: (u8, u16)) -> Result<(), Never> {
   let (length, symbol) = coded;
   let bits = u32::from(length);
-  let Ok(from) = index(code.reverse_bits().wrapping_shr(32u32.within_limits_subtract(bits)));
+  let Ok(from) = index(
+    code
+      .reverse_bits()
+      .wrapping_shr(32u32.within_limits_subtract(bits)),
+  );
   let Ok(step) = index(1u32.wrapping_shl(bits));
 
   for slot in quick.iter_mut().skip(from).step_by(step.max(1)) {

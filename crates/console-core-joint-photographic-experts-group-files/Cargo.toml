@@ -11,6 +11,7 @@ std = []
 
 [dependencies]
 console-core-arithmetic.workspace = true
+console-core-failures.workspace = true
 console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
 console-core-pixel-buffers.workspace = true
 console-core-geometry.workspace = true

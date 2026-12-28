@@ -10,9 +10,9 @@ use console_core_never::Never;
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system::Effect;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
+use console_operating_system_descriptors::WatchSource;
 use console_panel_user_interface::surface::Drawing;
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system_descriptors::WatchSource;
 
 pub trait Host: MonotonicClock<Instant = Instant> + Polling {
   type Workers: Workers<StartError = io::Error>;
@@ -39,7 +39,7 @@ pub struct LocalHost(HostWorkers);
 
 impl Default for LocalHost {
   fn default() -> Self {
-    Self(HostWorkers)
+    Self(HostWorkers::default())
   }
 }
 

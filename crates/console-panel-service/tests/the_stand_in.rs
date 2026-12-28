@@ -98,15 +98,29 @@ fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request>
     &mut clock,
   )?;
   let mut stream = accepted.ok_or(io::ErrorKind::TimedOut)?;
+  let reader = answer_one_reader(&stream)?;
+  let mut reading = BufReader::new(reader);
+  answer_one_with_reading(answer, &mut stream, &mut reading)
+}
+
+fn answer_one_reader(
+  stream: &std::os::unix::net::UnixStream,
+) -> io::Result<std::os::unix::net::UnixStream> {
   stream.set_read_timeout(Some(PATIENCE))?;
   stream.set_write_timeout(Some(PATIENCE))?;
-  let reader = stream.try_clone()?;
-  let mut reading = BufReader::new(reader);
+  stream.try_clone()
+}
+
+fn answer_one_with_reading(
+  answer: &[u8],
+  stream: &mut std::os::unix::net::UnixStream,
+  reading: &mut BufReader<std::os::unix::net::UnixStream>,
+) -> io::Result<Request> {
   let Ok(mut frame) = console_core_bounded_reads::Line::new(
     handoff::REQUEST_BYTES,
     console_core_bounded_reads::LineEnding::Required,
   );
-  let arrived = console_core_bounded_reads::Effect::run(frame.read(), &mut reading)?;
+  let arrived = console_core_bounded_reads::Effect::run(frame.read(), reading)?;
   let text = arrived.ok_or(io::ErrorKind::UnexpectedEof)?;
   let line = std::str::from_utf8(text)
     .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;

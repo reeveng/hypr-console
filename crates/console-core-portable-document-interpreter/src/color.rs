@@ -1,8 +1,8 @@
 //! PDF colors and color spaces.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::cache::{Cache, CacheKey, Cached};
 use crate::interpret::state::Opacity;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_international_color_consortium_profiles::{Channels, ProfileColorSpace, ToSrgb};
 use console_core_never::Never;
@@ -85,23 +85,30 @@ impl AlphaColor {
   pub fn premultiplied(&self) -> core::result::Result<[f32; 4], console_core_never::Never> {
     Ok({
       [
-        (match self.components {
-          [element, ..] => element,
-        }) * (match self.components {
-          [_, _, _, element, ..] => element,
+        ({
+          let [element, ..] = self.components;
+          element
+        }) * ({
+          let [_, _, _, element, ..] = self.components;
+          element
         }),
-        (match self.components {
-          [_, element, ..] => element,
-        }) * (match self.components {
-          [_, _, _, element, ..] => element,
+        ({
+          let [_, element, ..] = self.components;
+          element
+        }) * ({
+          let [_, _, _, element, ..] = self.components;
+          element
         }),
-        (match self.components {
-          [_, _, element, ..] => element,
-        }) * (match self.components {
-          [_, _, _, element, ..] => element,
+        ({
+          let [_, _, element, ..] = self.components;
+          element
+        }) * ({
+          let [_, _, _, element, ..] = self.components;
+          element
         }),
-        match self.components {
-          [_, _, _, _explicit_element, ..] => _explicit_element,
+        {
+          let [_, _, _, element, ..] = self.components;
+          element
         },
       ]
     })
@@ -380,10 +387,7 @@ fn read_color<'a>(
         Some(name_2) => name_2,
         None => return Ok(ColorRead::Ready(None)),
       };
-      let coverage = match name_3.as_ref() {
-        b"None" => InkCoverage::NoInk,
-        _named_colorant => InkCoverage::Paints,
-      };
+      let Ok(coverage) = read_separation(&name_3);
       let Ok(base) = entries.next::<Object<'_>>();
       child_color(
         base,
@@ -416,6 +420,13 @@ fn read_color<'a>(
       Ok(ColorRead::Ready(None))
     }
   }
+}
+
+fn read_separation(name_3: &Name<'_>) -> Result<InkCoverage, Never> {
+  Ok(match name_3.as_ref() {
+    b"None" => InkCoverage::NoInk,
+    _named_colorant => InkCoverage::Paints,
+  })
 }
 
 fn child_color<'a>(
@@ -761,10 +772,9 @@ impl ColorSpace {
       ColorSpaceType::ICCBased(profile) => {
         let Ok(channels) = profile.0.transform.channels();
 
-        match channels {
-          Channels::Gray => vec![(0.0, 1.0)],
-          Channels::Rgb => vec![(0.0, 1.0); 3],
-          Channels::Cmyk => vec![(0.0, 1.0); 4],
+        {
+          let Ok(selected_channels) = Self::default_decode_arr_channels(channels);
+          selected_channels
         }
       }
       ColorSpaceType::CalGray(_) => vec![(0.0, 1.0)],
@@ -798,6 +808,14 @@ impl ColorSpace {
     })
   }
 
+  fn default_decode_arr_channels(channels: Channels) -> Result<Vec<(f32, f32)>, Never> {
+    Ok(match channels {
+      Channels::Gray => vec![(0.0, 1.0)],
+      Channels::Rgb => vec![(0.0, 1.0); 3],
+      Channels::Cmyk => vec![(0.0, 1.0); 4],
+    })
+  }
+
   pub(crate) fn inverted_default_decode_arr(
     &self,
     bit_depth: u8,
@@ -824,10 +842,9 @@ impl ColorSpace {
       ColorSpaceType::ICCBased(profile) => {
         let Ok(channels) = profile.0.transform.channels();
 
-        match channels {
-          Channels::Gray => vec![0.0],
-          Channels::Rgb => vec![0.0, 0.0, 0.0],
-          Channels::Cmyk => vec![0.0, 0.0, 0.0, 1.0],
+        {
+          let Ok(selected_channels) = Self::initial_color_channels(channels);
+          selected_channels
         }
       }
       ColorSpaceType::CalGray(_) => vec![0.0],
@@ -837,6 +854,14 @@ impl ColorSpace {
       ColorSpaceType::Separation(_) => vec![1.0],
       ColorSpaceType::Pattern(_) => vec![0.0, 0.0, 0.0],
       ColorSpaceType::DeviceN(device) => (0..device.num_components.get()).map(|_| 1.0).collect(),
+    })
+  }
+
+  fn initial_color_channels(channels: Channels) -> Result<Vec<f32>, Never> {
+    Ok(match channels {
+      Channels::Gray => vec![0.0],
+      Channels::Rgb => vec![0.0, 0.0, 0.0],
+      Channels::Cmyk => vec![0.0, 0.0, 0.0, 1.0],
     })
   }
 
@@ -1016,13 +1041,7 @@ impl ToRgb for ColorSpace {
         let Ok(()) = copy_gray(input.iter().copied(), output);
         Ok(SampleWrite::Written)
       }
-      ColorSpaceType::DeviceRgb => {
-        for (input_2, output_2) in input.iter().zip(output.iter_mut()) {
-          *output_2 = *input_2;
-        }
-
-        Ok(SampleWrite::Written)
-      }
+      ColorSpaceType::DeviceRgb => Self::convert_device_rgb(input, output),
       ColorSpaceType::ICCBased(profile) => profile.convert_u8(input, output),
       ColorSpaceType::Pattern(_)
       | ColorSpaceType::Indexed(_)
@@ -1051,6 +1070,19 @@ impl ToRgb for ColorSpace {
   }
 }
 
+impl ColorSpace {
+  fn convert_device_rgb(
+    input: &[u8],
+    output: &mut [u8],
+  ) -> Result<SampleWrite, console_core_never::Never> {
+    for (input_2, output_2) in input.iter().zip(output.iter_mut()) {
+      *output_2 = *input_2;
+    }
+
+    Ok(SampleWrite::Written)
+  }
+}
+
 enum ColorConversionError {
   MissingPaletteEntry,
   TransformUnavailable,
@@ -1064,30 +1096,7 @@ fn leaf_float(
   scaling: InputScaling,
 ) -> Result<(), ColorConversionError> {
   match color_space {
-    ColorSpaceType::DeviceCmyk => {
-      let converted = match input {
-        [cyan, magenta, yellow, black] => {
-          let bytes = [*cyan, *magenta, *yellow, *black].map(|value| {
-            let Ok(byte) = f32_to_u8(PdfSample(value));
-            byte
-          });
-          let Ok(result) = convert_cmyk(&bytes, output);
-
-          return result.require_written();
-        }
-        other => other
-          .iter()
-          .copied()
-          .map(|value| {
-            let Ok(byte) = f32_to_u8(PdfSample(value));
-            byte
-          })
-          .collect::<Vec<_>>(),
-      };
-      let Ok(result) = convert_cmyk(&converted, output);
-
-      result.require_written()
-    }
+    ColorSpaceType::DeviceCmyk => leaf_float_for_device_cmyk(input, output),
     ColorSpaceType::DeviceGray => {
       let values = input.iter().copied().map(|gray| {
         let Ok(byte) = f32_to_u8(PdfSample(gray));
@@ -1116,6 +1125,34 @@ fn leaf_float(
     | ColorSpaceType::Separation(_)
     | ColorSpaceType::DeviceN(_) => Err(ColorConversionError::InvalidLeafSpace),
   }
+}
+
+fn leaf_float_for_device_cmyk(
+  input: &[f32],
+  output: &mut [u8],
+) -> Result<(), ColorConversionError> {
+  let converted = match input {
+    [cyan, magenta, yellow, black] => {
+      let bytes = [*cyan, *magenta, *yellow, *black].map(|value| {
+        let Ok(byte) = f32_to_u8(PdfSample(value));
+        byte
+      });
+      let Ok(result) = convert_cmyk(&bytes, output);
+
+      return result.require_written();
+    }
+    other => other
+      .iter()
+      .copied()
+      .map(|value| {
+        let Ok(byte) = f32_to_u8(PdfSample(value));
+        byte
+      })
+      .collect::<Vec<_>>(),
+  };
+  let Ok(result) = convert_cmyk(&converted, output);
+
+  result.require_written()
 }
 
 fn copy_gray(
@@ -1206,6 +1243,14 @@ impl CalRgb {
       ::core::option::Option::Some(option_value) => option_value,
       ::core::option::Option::None => [0.0, 0.0, 0.0],
     };
+    Self::from_black_point(dict, white_point, black_point)
+  }
+
+  fn from_black_point(
+    dict: &Dict<'_>,
+    white_point: [f32; 3],
+    black_point: [f32; 3],
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(matrix_entry) = dict.get::<[f32; 9]>(MATRIX);
     let matrix = match matrix_entry {
       ::core::option::Option::Some(option_value) => option_value,
@@ -1416,15 +1461,7 @@ impl Lab {
     };
 
     let Ok(black_point_entry) = dict.get::<[f32; 3]>(BLACK_POINT);
-    let _black_point = match black_point_entry {
-      ::core::option::Option::Some(option_value) => option_value,
-      ::core::option::Option::None => [0.0, 0.0, 0.0],
-    };
-    let Ok(range_entry) = dict.get::<[f32; 4]>(RANGE);
-    let range = match range_entry {
-      ::core::option::Option::Some(option_value) => option_value,
-      ::core::option::Option::None => [-100.0, 100.0, -100.0, 100.0],
-    };
+    let Ok(range) = Self::prepare_range(dict, black_point_entry);
 
     let transform = match ToSrgb::for_lab(white_point.map(f64::from)) {
       Ok(transform) => transform,
@@ -1437,6 +1474,21 @@ impl Lab {
     );
 
     Ok(Some(Self { range, profile }))
+  }
+
+  fn prepare_range(
+    dict: &Dict<'_>,
+    black_point_entry: Option<[f32; 3]>,
+  ) -> Result<[f32; 4], Never> {
+    let _black_point = match black_point_entry {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => [0.0, 0.0, 0.0],
+    };
+    let Ok(range_entry) = dict.get::<[f32; 4]>(RANGE);
+    Ok(match range_entry {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => [-100.0, 100.0, -100.0, 100.0],
+    })
   }
 }
 
@@ -1493,9 +1545,10 @@ impl Indexed {
 
     let values = {
       let Ok(stream) = iter.next::<Stream<'_>>();
-      let stream_bytes = stream.and_then(|stream_2| match stream_2.decoded() {
-        Ok(bytes) => Some(bytes),
-        Err(_invalid_palette_stream) => None,
+      let stream_bytes = stream.and_then(|stream_2| {
+        stream_2
+          .decoded()
+          .map_or_else(|_invalid_palette_stream| None, Some)
       });
       let data = match stream_bytes {
         Some(bytes) => bytes,
@@ -1658,10 +1711,23 @@ impl ICCProfile {
         return Ok(None);
       }
     };
+    Self::from_channels(profile, channels)
+  }
+
+  fn from_channels(
+    profile: &[u8],
+    channels: Channels,
+  ) -> Result<Option<Self>, console_core_never::Never> {
     let transform = match ToSrgb::new(profile, channels) {
       Ok(transform) => transform,
       Err(_unavailable_color_transform) => return Ok(None),
     };
+    let Ok(icc) = Self::prepare_icc(profile, transform);
+
+    Ok(Some(icc))
+  }
+
+  fn prepare_icc(profile: &[u8], transform: ToSrgb) -> Result<ICCProfile, Never> {
     let srgb = match profile.get(52..56) {
       Some(b"sRGB") => crate::SrgbProfile::Srgb,
       Some(_) | None => crate::SrgbProfile::NotSrgb,
@@ -1671,9 +1737,7 @@ impl ICCProfile {
       Some(ProfileColorSpace::Lab) => crate::LabProfile::Lab,
       Some(_) | None => crate::LabProfile::NotLab,
     };
-    let Ok(icc) = Self::from_transform(transform, srgb, lab);
-
-    Ok(Some(icc))
+    Self::from_transform(transform, srgb, lab)
   }
 
   #[cfg_attr(
@@ -1707,22 +1771,7 @@ impl ICCProfile {
 impl ToRgb for ICCProfile {
   fn convert_f32(&self, input: &[f32], output: &mut [u8], _: InputScaling) -> SampleWrite {
     let Ok(is_lab) = self.is_lab();
-    let values = match is_lab {
-      crate::LabProfile::Lab => Cow::Owned(
-        input
-          .chunks_exact(3)
-          .flat_map(|pixel| match pixel {
-            [lightness, across, down] => [
-              lightness * (1.0 / 100.0),
-              (across + 128.0) * (1.0 / 255.0),
-              (down + 128.0) * (1.0 / 255.0),
-            ],
-            _incomplete_pixel => [0.0, 0.0, 0.0],
-          })
-          .collect(),
-      ),
-      crate::LabProfile::NotLab => Cow::Borrowed(input),
-    };
+    let Ok(values) = Self::convert_values(input, is_lab);
     let mut temp = vec![0.0_f32; output.len()];
 
     match self.0.transform.transform_f32(&values, &mut temp) {
@@ -1756,9 +1805,7 @@ impl ToRgb for ICCProfile {
       crate::SrgbProfile::Srgb => {
         match ::core::cmp::PartialOrd::partial_cmp(&(output.len()), &(input.len())) {
           Some(::core::cmp::Ordering::Equal) => {
-            for (output_2, input_2) in output.iter_mut().zip(input) {
-              *output_2 = *input_2;
-            }
+            let Ok(()) = Self::convert_srgb(input, output);
           }
           Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
             return Ok(SampleWrite::Unavailable);
@@ -1772,6 +1819,38 @@ impl ToRgb for ICCProfile {
     }
 
     Ok(SampleWrite::Written)
+  }
+}
+
+impl ICCProfile {
+  fn convert_values(
+    input: &[f32],
+    is_lab: crate::answers::LabProfile,
+  ) -> Result<Cow<'_, [f32]>, Never> {
+    Ok(match is_lab {
+      crate::LabProfile::Lab => Cow::Owned(
+        input
+          .chunks_exact(3)
+          .flat_map(|pixel| match pixel {
+            [lightness, across, down] => [
+              lightness * (1.0 / 100.0),
+              (across + 128.0) * (1.0 / 255.0),
+              (down + 128.0) * (1.0 / 255.0),
+            ],
+            _incomplete_pixel => [0.0, 0.0, 0.0],
+          })
+          .collect(),
+      ),
+      crate::LabProfile::NotLab => Cow::Borrowed(input),
+    })
+  }
+
+  fn convert_srgb(input: &[u8], output: &mut [u8]) -> Result<(), Never> {
+    for (output_2, input_2) in output.iter_mut().zip(input) {
+      *output_2 = *input_2;
+    }
+
+    Ok(())
   }
 }
 
@@ -1941,14 +2020,17 @@ pub(crate) trait ToRgb {
     }
 
     let Ok(alpha_color) = AlphaColor::from_rgba8(
-      match output {
-        [element, ..] => element,
+      {
+        let [element, ..] = output;
+        element
       },
-      match output {
-        [_, element, ..] => element,
+      {
+        let [_, element, ..] = output;
+        element
       },
-      match output {
-        [_, _, element, ..] => element,
+      {
+        let [_, _, element, ..] = output;
+        element
       },
       {
         let Ok(numeric_value) =

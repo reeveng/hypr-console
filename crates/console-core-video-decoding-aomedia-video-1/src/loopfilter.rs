@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::intops::iclip;
@@ -11,6 +10,7 @@ use crate::src::lf_mask::Av1FilterLUT;
 use crate::src::strided::Strided;
 use crate::src::with_offset::WithOffset;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{checked_offset, fixed_index, index, indices};
@@ -506,27 +506,8 @@ impl<'a> FilterPictureWindow<'a> {
 
     let capacity = 1..=16;
 
-    match (
-      capacity.contains(&size.width),
-      capacity.contains(&size.height),
-    ) {
-      (true, true) => {}
-      _ => return Err(Rav1dError::EINVAL),
-    }
-
-    let Ok(origin) = fixed_index(anchor.offset);
-    let before = i64::from(reach)
-      .wrapping_neg()
-      .checked_mul(step)
-      .ok_or(Rav1dError::ERANGE)?;
-    let first = origin
-      .checked_add_signed(before)
-      .ok_or(Rav1dError::ERANGE)?;
-    let last_row = i64::try_from(size.height.wrapping_sub(1)).map_err(|_| Rav1dError::ERANGE)?;
-    let row_delta = last_row.checked_mul(stride).ok_or(Rav1dError::ERANGE)?;
-    let last = first
-      .checked_add_signed(row_delta)
-      .ok_or(Rav1dError::ERANGE)?;
+    let first = Self::from_checked_mul(anchor, reach, size, step, &capacity)?;
+    let last = Self::from_wrapping_sub(stride, size, first)?;
     let end = first
       .max(last)
       .checked_add(size.width)
@@ -549,6 +530,37 @@ impl<'a> FilterPictureWindow<'a> {
       hull: low..end,
       layout,
     })
+  }
+
+  fn from_checked_mul(
+    anchor: PicOffset<'a>,
+    reach: u8,
+    size: Size<u64>,
+    step: i64,
+    capacity: &std::ops::RangeInclusive<u64>,
+  ) -> Rav1dResult<u64> {
+    match (
+      capacity.contains(&size.width),
+      capacity.contains(&size.height),
+    ) {
+      (true, true) => {}
+      _ => return Err(Rav1dError::EINVAL),
+    }
+
+    let Ok(origin) = fixed_index(anchor.offset);
+    let before = i64::from(reach)
+      .wrapping_neg()
+      .checked_mul(step)
+      .ok_or(Rav1dError::ERANGE)?;
+    origin.checked_add_signed(before).ok_or(Rav1dError::ERANGE)
+  }
+
+  fn from_wrapping_sub(stride: i64, size: Size<u64>, first: u64) -> Rav1dResult<u64> {
+    let last_row = i64::try_from(size.height.wrapping_sub(1)).map_err(|_| Rav1dError::ERANGE)?;
+    let row_delta = last_row.checked_mul(stride).ok_or(Rav1dError::ERANGE)?;
+    first
+      .checked_add_signed(row_delta)
+      .ok_or(Rav1dError::ERANGE)
   }
 
   fn row_start(&self, row: u64) -> Rav1dResult<u64> {
@@ -683,8 +695,10 @@ fn validate_filter_window<BD: BitDepth>(
     HV::H => (displacement.wrapping_rem(stride.get()), stride.get()),
     HV::V => {
       let position = displacement.wrapping_div(stride.get());
-      let subsampled =
-        u32::from(plane == YUV::UV && frame.cur.p.layout == Rav1dPixelLayout::I420);
+      let subsampled = u32::from(matches!(
+        (plane, frame.cur.p.layout),
+        (YUV::UV, Rav1dPixelLayout::I420)
+      ));
       let block_step = match u32::try_from(frame.sb_step) {
         Ok(0) => return Ok(()),
         Err(_invalid_step) => return Ok(()),
@@ -838,16 +852,28 @@ impl<'a, 'b, BD: BitDepth> LfBlock<'a, 'b, BD> {
         }
       }
 
-      for (group, &(e, i, h, _)) in (0u32..).zip(params) {
-        let mut taps = self.taps(group, wd)?;
-        let levels = FilterLevels {
-          edge: e,
-          interior: i,
-          variance: h,
-        };
-        let Ok(()) = loop_filter::<BD, _>(&mut taps, levels, wd, bd);
-      }
+      self.filter_run_group(params, wd, bd)?;
     };
+
+    Ok(())
+  }
+
+  #[inline]
+  fn filter_run_group(
+    &mut self,
+    params: &[(u8, u8, u8, c_int)],
+    wd: c_int,
+    bd: BD,
+  ) -> Rav1dResult {
+    for (group, &(e, i, h, _)) in (0u32..).zip(params) {
+      let mut taps = self.taps(group, wd)?;
+      let levels = FilterLevels {
+        edge: e,
+        interior: i,
+        variance: h,
+      };
+      let Ok(()) = loop_filter::<BD, _>(&mut taps, levels, wd, bd);
+    }
 
     Ok(())
   }
@@ -968,18 +994,9 @@ impl From<bool> for EdgeVariance {
   }
 }
 
-enum EdgeFilter {
-  Apply,
-  Skip,
-}
-
-impl From<bool> for EdgeFilter {
-  fn from(apply: bool) -> Self {
-    match apply {
-      true => Self::Apply,
-      false => Self::Skip,
-    }
-  }
+#[inline]
+fn largest_change([p, q]: [i32; 2], [p_ref, q_ref]: [i32; 2]) -> Result<i32, Never> {
+  Ok(p.wrapping_sub(p_ref).abs().max(q.wrapping_sub(q_ref).abs()))
 }
 
 fn filter_short_edge<BD: BitDepth, T: LfTaps<BD>>(
@@ -991,9 +1008,8 @@ fn filter_short_edge<BD: BitDepth, T: LfTaps<BD>>(
   let [p1, p0, q0, q1] = edge.taps;
   let h = edge.variance_threshold;
   let bitdepth_min_8 = edge.bit_depth_shift;
-  let variance = EdgeVariance::from(
-    i32::wrapping_sub(p1, p0).abs() > h || i32::wrapping_sub(q1, q0).abs() > h,
-  );
+  let Ok(change) = largest_change([p1, q1], [p0, q0]);
+  let variance = EdgeVariance::from(change > h);
 
   fn iclip_diff(
     v: c_int,
@@ -1090,26 +1106,30 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
     let mut flat8out = false;
     let mut flat8in = false;
 
-    let mut fm = i32::wrapping_sub(p1, p0).abs() <= i
-      && i32::wrapping_sub(q1, q0).abs() <= i
-      && i32::wrapping_add(
-        i32::wrapping_mul(i32::wrapping_sub(p0, q0).abs(), 2),
-        i32::wrapping_shr(i32::wrapping_sub(p1, q1).abs(), 1_u32),
-      ) <= e;
+    let center = [p0, q0];
+    let Ok(nearest) = largest_change([p1, q1], center);
+    let mut interior = nearest;
+    let across = p0
+      .wrapping_sub(q0)
+      .abs()
+      .wrapping_mul(2)
+      .wrapping_add(p1.wrapping_sub(q1).abs().wrapping_shr(1));
 
     match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(4)) {
       Some(::core::cmp::Ordering::Greater) => {
         p2 = get_dst(-3);
         q2 = get_dst(2);
 
-        fm &= i32::wrapping_sub(p2, p1).abs() <= i && i32::wrapping_sub(q2, q1).abs() <= i;
+        let Ok(second) = largest_change([p2, q2], [p1, q1]);
+        interior = interior.max(second);
 
         match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(6)) {
           Some(::core::cmp::Ordering::Greater) => {
             p3 = get_dst(-4);
             q3 = get_dst(3);
 
-            fm &= i32::wrapping_sub(p3, p2).abs() <= i && i32::wrapping_sub(q3, q2).abs() <= i;
+            let Ok(third) = largest_change([p3, q3], [p2, q2]);
+            interior = interior.max(third);
           }
           Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
         }
@@ -1117,9 +1137,9 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match EdgeFilter::from(fm) {
-      EdgeFilter::Skip => continue,
-      EdgeFilter::Apply => {}
+    match (interior <= i, across <= e) {
+      (true, true) => {}
+      _ => continue,
     }
 
     match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(16)) {
@@ -1131,29 +1151,26 @@ fn loop_filter<BD: BitDepth, T: LfTaps<BD>>(
         q5 = get_dst(5);
         q6 = get_dst(6);
 
-        flat8out = i32::wrapping_sub(p6, p0).abs() <= f
-          && i32::wrapping_sub(p5, p0).abs() <= f
-          && i32::wrapping_sub(p4, p0).abs() <= f
-          && i32::wrapping_sub(q4, q0).abs() <= f
-          && i32::wrapping_sub(q5, q0).abs() <= f
-          && i32::wrapping_sub(q6, q0).abs() <= f;
+        let Ok(fourth) = largest_change([p4, q4], center);
+        let Ok(fifth) = largest_change([p5, q5], center);
+        let Ok(sixth) = largest_change([p6, q6], center);
+        flat8out = fourth.max(fifth).max(sixth) <= f;
       }
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(6)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        flat8in = i32::wrapping_sub(p2, p0).abs() <= f
-          && i32::wrapping_sub(p1, p0).abs() <= f
-          && i32::wrapping_sub(q1, q0).abs() <= f
-          && i32::wrapping_sub(q2, q0).abs() <= f;
+        let Ok(second) = largest_change([p2, q2], center);
+        flat8in = nearest.max(second) <= f;
       }
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
     match ::core::cmp::PartialOrd::partial_cmp(&(wd), &(8)) {
       Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        flat8in &= i32::wrapping_sub(p3, p0).abs() <= f && i32::wrapping_sub(q3, q0).abs() <= f;
+        let Ok(third) = largest_change([p3, q3], center);
+        flat8in &= third <= f;
       }
       Some(::core::cmp::Ordering::Less) | None => {}
     }
@@ -1927,17 +1944,8 @@ fn scalar_filter_groups(
   plane: YUV,
   direction: HV,
 ) -> Rav1dResult<[Option<FilterGroup>; 32]> {
-  let &[weak, medium, wide] = masks;
-  let active = match plane {
-    YUV::Y => weak | medium | wide,
-    YUV::UV => weak | medium,
-  };
-  let (blocks_along, blocks_across) = match direction {
-    HV::H => (step_in_blocks, 1),
-    HV::V => (1, step_in_blocks),
-  };
-  let step = blocks_along.checked_mul(4).ok_or(Rav1dError::ERANGE)?;
-  let lookback = blocks_across.checked_mul(4).ok_or(Rav1dError::ERANGE)?;
+  let Ok(active) = scalar_filter_groups_active(masks, plane);
+  let (step, lookback) = scalar_filter_groups_lookback(step_in_blocks, direction)?;
   let Ok(first) = console_core_number_conversion::fixed_index(cache.offset);
   let cached_level = |offset| -> Rav1dResult<u8> {
     let index =
@@ -1983,6 +1991,24 @@ fn scalar_filter_groups(
   }
 
   Ok(groups)
+}
+
+fn scalar_filter_groups_active(masks: &[u32; 3], plane: YUV) -> core::result::Result<u32, Never> {
+  let &[weak, medium, wide] = masks;
+  Ok(match plane {
+    YUV::Y => weak | medium | wide,
+    YUV::UV => weak | medium,
+  })
+}
+
+fn scalar_filter_groups_lookback(step_in_blocks: u64, direction: HV) -> Rav1dResult<(u64, u64)> {
+  let (blocks_along, blocks_across) = match direction {
+    HV::H => (step_in_blocks, 1),
+    HV::V => (1, step_in_blocks),
+  };
+  let step = blocks_along.checked_mul(4).ok_or(Rav1dError::ERANGE)?;
+  let lookback = blocks_across.checked_mul(4).ok_or(Rav1dError::ERANGE)?;
+  Ok((step, lookback))
 }
 
 struct ScalarFilterRun {
@@ -2065,16 +2091,7 @@ impl<BD: BitDepth> ScalarFilterPath<'_, BD> {
       None => {}
     }
 
-    let steps = match self.direction {
-      HV::H => Point {
-        x: 1,
-        y: self.stride,
-      },
-      HV::V => Point {
-        x: self.stride,
-        y: 1,
-      },
-    };
+    let Ok(steps) = self.apply_steps();
 
     for (delta, parameter) in (0u32..).zip(params) {
       let one = at(ordinal.wrapping_add(delta))?;
@@ -2100,6 +2117,19 @@ impl<BD: BitDepth> ScalarFilterPath<'_, BD> {
 
     Ok(())
   }
+
+  fn apply_steps(&self) -> core::result::Result<Point<i64>, Never> {
+    Ok(match self.direction {
+      HV::H => Point {
+        x: 1,
+        y: self.stride,
+      },
+      HV::V => Point {
+        x: self.stride,
+        y: 1,
+      },
+    })
+  }
 }
 
 fn loop_filter_sb128_rust<BD: BitDepth>(
@@ -2113,21 +2143,24 @@ fn loop_filter_sb128_rust<BD: BitDepth>(
   direction: HV,
 ) -> Rav1dResult {
   let groups = scalar_filter_groups(masks, cache, step_in_blocks, lut, plane, direction)?;
-  let Ok(pixel_stride) =
-    ::console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-      ::core::result::Result::Ok(pixel_stride) => pixel_stride,
-    });
-  let Ok(stride) = console_core_number_conversion::fixed_offset(
-    match ::console_core_number_conversion::wrapped_offset(pixel_stride) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    },
-  );
+  let Ok(pixel_stride) = dst.fixed_pixel_stride::<BD>();
+  let Ok(stride) = console_core_number_conversion::fixed_offset({
+    let Ok(native_position) = ::console_core_number_conversion::wrapped_offset(pixel_stride);
+    native_position
+  });
   let path = ScalarFilterPath {
     plane: dst,
     direction,
     stride,
     depth,
   };
+  loop_filter_sb128_rust_with_path(groups, path)
+}
+
+fn loop_filter_sb128_rust_with_path<BD: BitDepth>(
+  groups: [Option<FilterGroup>; 32],
+  path: ScalarFilterPath<'_, BD>,
+) -> Rav1dResult {
   let Ok(mut scratch) = LfScratch::new();
   let mut first_unfiltered = 0u32;
 
@@ -2257,9 +2290,8 @@ mod run_reach {
       }
     }
 
-    let [_, _, reach2, reach3, reach4, _, _, reach7] = covered;
     assert!(
-      reach2 && reach3 && reach4 && reach7,
+      matches!(covered, [_, _, true, true, true, _, _, true]),
       "reaches exercised: {covered:?}"
     );
 
@@ -2908,41 +2940,48 @@ pub(crate) fn loop_filter_scalar_for_test(
     };
     let mut taps = FixtureTaps { pixels, window };
 
-    for point in [
-      Point {
-        x: reach.wrapping_neg(),
-        y: 0,
-      },
-      Point {
-        x: reach.wrapping_sub(1),
-        y: 0,
-      },
-      Point {
-        x: reach.wrapping_neg(),
-        y: 3,
-      },
-      Point {
-        x: reach.wrapping_sub(1),
-        y: 3,
-      },
-    ] {
-      let Ok(offset) = taps.offset(point);
-
-      match offset {
-        Some(position) => match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(position),
-          &::core::convert::identity(available),
-        ) {
-          ::core::cmp::Ordering::Less => {}
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-            return Err(Rav1dError::EINVAL);
-          }
-        },
-        None => return Err(Rav1dError::EINVAL),
-      }
-    }
+    prepare_lane(reach, available, &taps)?;
 
     let Ok(()) = loop_filter(&mut taps, fixture.limits, fixture.width, depth);
+  }
+
+  Ok(())
+}
+
+#[cfg(all(test, target_arch = "x86_64", feature = "bitdepth_8"))]
+fn prepare_lane(reach: i64, available: u64, taps: &FixtureTaps<'_>) -> Rav1dResult {
+  for point in [
+    Point {
+      x: reach.wrapping_neg(),
+      y: 0,
+    },
+    Point {
+      x: reach.wrapping_sub(1),
+      y: 0,
+    },
+    Point {
+      x: reach.wrapping_neg(),
+      y: 3,
+    },
+    Point {
+      x: reach.wrapping_sub(1),
+      y: 3,
+    },
+  ] {
+    let Ok(offset) = taps.offset(point);
+
+    match offset {
+      Some(position) => match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(position),
+        &::core::convert::identity(available),
+      ) {
+        ::core::cmp::Ordering::Less => {}
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+          return Err(Rav1dError::EINVAL);
+        }
+      },
+      None => return Err(Rav1dError::EINVAL),
+    }
   }
 
   Ok(())

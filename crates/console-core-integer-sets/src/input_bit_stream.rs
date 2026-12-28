@@ -98,10 +98,7 @@ where
 
         self.sub_index = self.sub_index.within_limits_add(width) % BYTE_BITS;
 
-        match self.sub_index {
-          0 => self.byte_index = following,
-          _within_the_byte => {}
-        }
+        let Ok(()) = self.next_for_packed(following);
 
         Some(shifted & mask)
       }
@@ -123,6 +120,20 @@ where
         Some(u32::from_le_bytes(*bytes))
       }
     }
+  }
+}
+
+impl<const BF: u8> InputBitStream<'_, BF>
+where
+  Factor<BF>: SupportedFactor,
+{
+  fn next_for_packed(&mut self, following: u64) -> core::result::Result<(), Never> {
+    match self.sub_index {
+      0 => self.byte_index = following,
+      _within_the_byte => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -194,6 +205,11 @@ where
     self.byte_index = byte_index;
     self.sub_index = next_sub_index;
 
+    self.skip_nodes_bytes_consumed()
+  }
+
+  #[cfg(test)]
+  fn skip_nodes_bytes_consumed(&mut self) -> Result<(), DecodingError> {
     let Ok(consumed) = self.bytes_consumed();
     let Ok(length) = fitted::<_, u64>(self.data.len());
 

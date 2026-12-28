@@ -8,9 +8,9 @@ mod record;
 
 use console_core_computer_concepts::Equality;
 use console_core_effect::portable::Effect;
-use console_program_contract::services::storage::{Block, BlockDevice};
 use console_core_never::Never;
 use console_kernel::document_store::{Commit, Document, OperationIdentifier, publish, reopen};
+use console_program_contract::services::storage::{Block, BlockDevice};
 use record::{Damaged, VACANT, Volume};
 
 #[derive(Debug, PartialEq, Eq)]

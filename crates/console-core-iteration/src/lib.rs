@@ -176,8 +176,8 @@ mod tests {
     assert_eq!(Emptiness::of_count(u64::MAX), Ok(Emptiness::NonEmpty));
   }
 
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
   use std::{vec, vec::Vec};
 
   #[test]

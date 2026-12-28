@@ -238,8 +238,11 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
     console_core_atomic_writes::filesystem::open_read_only(parent),
   )
   .and_then(|directory| {
-    console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), &directory)
-      .map(|()| directory)
+    console_core_atomic_writes::run_shared(
+      console_core_atomic_writes::filesystem::lock(),
+      &directory,
+    )
+    .map(|()| directory)
   }) {
     Ok(alone) => alone,
     Err(fault) => {
@@ -261,14 +264,20 @@ fn update_file(at: &Path, setting: Setting<'_>) -> Result<(), Never> {
     }
   };
 
-  let written = with_setting(&said, setting)?;
+  let Ok(()) = update_with_setting(at, setting, &said);
+
+  drop(alone);
+
+  Ok(())
+}
+
+fn update_with_setting(at: &Path, setting: Setting<'_>, said: &str) -> Result<(), Never> {
+  let written = with_setting(said, setting)?;
 
   match LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes())) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("console-defaults: {}: {fault}", at.display()),
   }
-
-  drop(alone);
 
   Ok(())
 }

@@ -127,20 +127,23 @@ pub fn hb_ot_shape_complex_categorize(
   direction: Direction,
   gsub_script: Option<Tag>,
 ) -> Result<&'static hb_ot_shaper_t, console_core_never::Never> {
+  use crate::explicit_answers::Orientation;
+  let Ok(latin) = Tag::new(b"latn");
+  let generic = [Some(Tag::default_script()), Some(latin)].contains(&gsub_script);
+
   Ok(match script {
     script::ARABIC | script::SYRIAC => {
-      match crate::explicit_answers::Requirements::from(
-        (gsub_script != Some(Tag::default_script()) || script == script::ARABIC)
-          && matches!(
-            {
-              let Ok(explicit_value) = direction.is_horizontal();
-              explicit_value
-            },
-            crate::explicit_answers::Orientation::Horizontal
-          ),
+      let Ok(orientation) = direction.is_horizontal();
+
+      match (
+        orientation,
+        script,
+        gsub_script == Some(Tag::default_script()),
       ) {
-        crate::explicit_answers::Requirements::Met => &crate::hb::ot_shaper_arabic::ARABIC_SHAPER,
-        crate::explicit_answers::Requirements::Unmet => &DEFAULT_SHAPER,
+        (Orientation::Horizontal, script::ARABIC, _) | (Orientation::Horizontal, _, false) => {
+          &crate::hb::ot_shaper_arabic::ARABIC_SHAPER
+        }
+        _ => &DEFAULT_SHAPER,
       }
     }
 
@@ -158,14 +161,7 @@ pub fn hb_ot_shape_complex_categorize(
     | script::MALAYALAM
     | script::ORIYA
     | script::TAMIL
-    | script::TELUGU => match Alternatives::from(
-      gsub_script == Some(Tag::default_script())
-        || gsub_script
-          == Some({
-            let Ok(value) = Tag::new(b"latn");
-            value
-          }),
-    ) {
+    | script::TELUGU => match Alternatives::from(generic) {
       Alternatives::Any => &DEFAULT_SHAPER,
       Alternatives::None => {
         match crate::explicit_answers::PatternMatch::from(gsub_script.is_some_and(|tag| {
@@ -185,21 +181,11 @@ pub fn hb_ot_shape_complex_categorize(
     script::KHMER => &crate::hb::ot_shaper_khmer::KHMER_SHAPER,
 
     script::MYANMAR => {
-      match Alternatives::from(
-        gsub_script == Some(Tag::default_script())
-          || gsub_script
-            == Some({
-              let Ok(value) = Tag::new(b"latn");
-              value
-            })
-          || gsub_script
-            == Some({
-              let Ok(value) = Tag::new(b"mymr");
-              value
-            }),
-      ) {
-        Alternatives::Any => &DEFAULT_SHAPER,
-        Alternatives::None => &crate::hb::ot_shaper_myanmar::MYANMAR_SHAPER,
+      let Ok(legacy) = Tag::new(b"mymr");
+
+      match (generic, gsub_script == Some(legacy)) {
+        (false, false) => &crate::hb::ot_shaper_myanmar::MYANMAR_SHAPER,
+        _ => &DEFAULT_SHAPER,
       }
     }
 
@@ -292,19 +278,10 @@ pub fn hb_ot_shape_complex_categorize(
     | script::BERIA_ERFE
     | script::SIDETIC
     | script::TAI_YO
-    | script::TOLONG_SIKI => {
-      match Alternatives::from(
-        gsub_script == Some(Tag::default_script())
-          || gsub_script
-            == Some({
-              let Ok(value) = Tag::new(b"latn");
-              value
-            }),
-      ) {
-        Alternatives::Any => &DEFAULT_SHAPER,
-        Alternatives::None => &crate::hb::ot_shaper_use::UNIVERSAL_SHAPER,
-      }
-    }
+    | script::TOLONG_SIKI => match Alternatives::from(generic) {
+      Alternatives::Any => &DEFAULT_SHAPER,
+      Alternatives::None => &crate::hb::ot_shaper_use::UNIVERSAL_SHAPER,
+    },
 
     _ => &DEFAULT_SHAPER,
   })

@@ -153,6 +153,33 @@ repeated requests, failures, deadlines and replies after shutdown. The
 [sampling tests](../../crates/console-status-bar/src/bin/console-bar/readings.rs)
 check this table and exercise coalesced reads through the worker driver.
 
+### Composing decisions across processes
+
+Follow the [graphical login](../../crates/console-session/src/bin/session-start/desktop.rs)
+from a launch to its next launch. The parent owns the current backend.
+Its driver supplies a `DesktopHost` and returns one outcome after that
+backend has finished cleanup. A cleanup failure stops the sequence.
+
+| Decision owner | Observation | Work and boundary |
+| --- | --- | --- |
+| [Native startup](../../crates/console-compositor/src/native/startup/readiness.rs) | Time elapsed, stop, child exit, workspace reply | `StartupHost` waits on descriptors and probes the compositor. A final check catches a stop or exit during the probe before publishing the control address. |
+| [Switch request](../../crates/console-compositor-core/src/session/switching.rs) | The session permits a switch attempt | The compositor policy requests a protection query or a guarded stop. The provider chooses the endpoint type and supplies the observations. |
+| [Console compositor](../../crates/console-compositor-core/src/session.rs) | Protection at the instant it handles the stop | The service accepts only while unlocked. Both switching and logout require an explicit acknowledgement. A status query cannot authorize a later stop. |
+| Graphical login | Switch, logout, launch failure or exit | A switch selects the other backend. A failed Console launch can recover to Hyprland. After an abnormal Console exit, only evidence that startup had yet to publish its control record permits recovery. |
+
+The portable switch machine knows neither systemd states nor socket paths.
+The login driver interprets the lock unit and selects the strategy. The
+[Hyprland client](../../crates/console-compositor/src/session.rs) decodes its
+lock report. The [native client](../../crates/console-compositor/src/native/record.rs)
+reads the endpoint from a private record. The same machine runs in tests
+with a numeric handle.
+
+Each child handles one outstanding effect at a time. The driver runs it
+to completion before delivering its reply. The tests inject providers to
+check the order of calls, including paths that must skip a provider. If a
+driver starts overlapping attempts, give replies an operation identity
+before sharing the same machine between them.
+
 ### Checking effect contracts
 
 Choose the boundary by what the caller receives. A value describes data.
@@ -426,7 +453,7 @@ process, and login boundaries.
     EXPLICIT016  no wildcard arm on a match over an enum, foreign ones included
     EXPLICIT017  `?` stands alone: the whole of a statement, never buried
     EXPLICIT018  an `allow` carries its reason, in the attribute
-    EXPLICIT019  no `if`, match guards, boolean matches, or presence-only `Option` matches
+    EXPLICIT019  no `if`, `&&`, `||`, match guards, boolean matches, or presence-only `Option` matches
     EXPLICIT020  no comments; a `//!` head and a `// SAFETY:` are the two that stay
     EXPLICIT021  no waiting on the clock; ask for the thing, and keep asking
     EXPLICIT022  no settling on a number of seconds on the handheld; ask it
@@ -526,7 +553,7 @@ process, and login boundaries.
 EXPLICIT113 holds a function to Orbit's blocking scores: cyclomatic
 complexity at six, and five parameters with the receiver among them.
 Complexity starts at one; each match arm, loop, `?`, `&&` and `||` adds a
-point. EXPLICIT019 already refuses `if` and match guards. Nested functions
+point. EXPLICIT019 also denies `if`, match guards, `&&` and `||`. Nested functions
 keep their own scores, and a closure counts toward the function that wrote
 it. EXPLICIT075 still holds nesting and eight parameters, and EXPLICIT050
 still holds a body to a screen.
@@ -1046,7 +1073,8 @@ boolean result.
 EXPLICIT014 can use a checked lookup after a successful binary search on the
 same immutable collection. It can also combine an exact short-circuit bounds
 check and the guarded reads into a single checked lookup, or bind a fixed
-prefix when a minimum-length guard proves it exists. EXPLICIT017 can bind
+prefix when a minimum-length guard proves it exists. EXPLICIT019 still
+reports any remaining `&&` and `||` in the surrounding checks. EXPLICIT017 can bind
 a checked value with a by-value pattern inside a fallible `let` condition,
 preserving the condition's evaluation order and short-circuit behavior. An
 inline binding can also move an owned value into its original argument,
@@ -1418,20 +1446,23 @@ used to be a comment above the attribute is now
 excuses. `expect` is held to the same sentence; `warn` and `deny` hide
 nothing and have nothing to explain.
 
-**019** is the strongest stance in the suite: `if` is forbidden. An `if`
-without an `else` decides the false path by omission; an `else if` chain is a
-`match` that lost its scrutinee; an `if let` names one case and waves at the
-rest. `match cond { true => …, false => … }` puts both outcomes on the screen
-with a name on each, and `match value { … }` says what an `if let` was
-asking -- where 016 then asks that the variants be named too. A match guard is
-the same `if` written on an arm: `Variant if cond =>` asks a question whose
-false answer is spelled by falling through to whatever arm comes next, which is
-the outcome without a name again, so the question goes in the pattern or the
-answer goes in the scrutinee. A guard inside a macro's arm is the macro
-author's, and `matches!(x, P if c)` is left alone. `let … else` is
-not an `if` and is left alone: both of its outcomes are already written, and
-one of them is required to leave. A `while` desugars to an `if` no one wrote
-and is not charged for it here; 053 charges it under its own name.
+**019** denies `if`, `if let`, match guards and both short-circuit operators.
+In `a && b`, a false `a` skips `b`. In `a || b`, a true `a` skips `b`.
+The rule covers pure predicates too, including expressions passed to macros.
+Operators generated by macros are exempt.
+
+Use a range or a pattern when the data already describes the cases. For
+independent facts, match on a tuple of named variants. When one outcome
+authorizes work, keep that work in its arm. For example, in
+`inside_root && walked.insert(path)`, only the `BeneathRoot` arm should
+record the visit. Keep `OutsideRoot` distinct from an already visited path.
+Replacing the operators with `&` or `|` would evaluate both operands.
+When the decision depends on earlier requests, use the
+[state machine that owns the lifecycle](#state-machines-and-effects).
+
+For boolean and presence-only `Option` matches, see
+[Converting booleans to named outcomes](#converting-booleans-to-named-outcomes).
+EXPLICIT023 covers `let … else` and EXPLICIT053 covers `while`.
 
 **020 is not about Rust at all.** It is about the other language a source file
 is written in, the one nothing compiles. Every `///` and every `//` in the

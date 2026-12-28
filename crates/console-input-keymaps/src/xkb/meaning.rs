@@ -96,8 +96,10 @@ fn insensitive_meaning(interner: &Interner, name: Interned) -> Result<Meaning, N
 
   let Ok(lowercase) = meaning.lowercase();
 
-  Ok(match Equality::from(lowercase.as_bytes() == lowered.as_slice()) {
-    Equality::Equal => meaning,
-    Equality::Unequal => Meaning::__Unknown,
-  })
+  Ok(
+    match Equality::from(lowercase.as_bytes() == lowered.as_slice()) {
+      Equality::Equal => meaning,
+      Equality::Unequal => Meaning::__Unknown,
+    },
+  )
 }

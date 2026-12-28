@@ -284,8 +284,8 @@ fn rendered(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
 
   #[test]
   fn markdown_fences_reach_the_native_renderer() -> Result<(), Box<dyn std::error::Error>> {
@@ -302,11 +302,12 @@ mod tests {
           height: 300,
         },
       )?;
-      let Ok(bytes) =
-        console_core_number_conversion::index(pixels.stride.within_limits_multiply(pixels.height));
+      let Ok(bytes) = console_core_number_conversion::index(
+        pixels.stride.within_limits_multiply(pixels.height),
+      );
 
-      assert!(pixels.width > 0 && pixels.width <= 400);
-      assert!(pixels.height > 0 && pixels.height <= 300);
+      assert!((1..=400).contains(&pixels.width));
+      assert!((1..=300).contains(&pixels.height));
       assert_eq!(pixels.bytes.len(), bytes);
       let (colors, _remainder) = pixels.bytes.as_chunks::<4>();
 

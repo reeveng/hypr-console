@@ -55,13 +55,11 @@ fn chunk(tag: &[u8; 4], body: &[u8]) -> Result<Vec<u8>, Unpainted> {
 }
 
 fn chunk_head(rest: &[u8]) -> Result<Option<(&[u8; 4], u32)>, Never> {
-  Ok(
-    rest.split_first_chunk::<4>().and_then(|(tag, after)| {
-      after
-        .first_chunk::<4>()
-        .map(|size| (tag, u32::from_le_bytes(*size)))
-    }),
-  )
+  Ok(rest.split_first_chunk::<4>().and_then(|(tag, after)| {
+    after
+      .first_chunk::<4>()
+      .map(|size| (tag, u32::from_le_bytes(*size)))
+  }))
 }
 
 fn next_chunk<'a>(
@@ -162,15 +160,7 @@ fn anmf(milliseconds: u32, placed: Placed, picture: &[u8]) -> Result<Vec<u8>, Un
   let Ok(over) = three(placed.wide.within_limits_subtract(1));
   let Ok(under) = three(placed.tall.within_limits_subtract(1));
   let Ok(lasting) = three(milliseconds);
-  let head = [
-    across.as_slice(),
-    &down,
-    &over,
-    &under,
-    &lasting,
-    &[0b10],
-  ]
-  .concat();
+  let head = [across.as_slice(), &down, &over, &under, &lasting, &[0b10]].concat();
 
   chunk(b"ANMF", &[head.as_slice(), picture].concat())
 }

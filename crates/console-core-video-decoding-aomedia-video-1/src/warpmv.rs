@@ -57,6 +57,10 @@ impl Divisor {
         .wrapping_add(1_u64.wrapping_shl(shift.wrapping_sub(9)))
         .wrapping_shr(shift.wrapping_sub(8)),
     };
+    Self::normalized_with_mantissa(shift, mantissa)
+  }
+
+  fn normalized_with_mantissa(shift: u32, mantissa: u64) -> Result<Option<Self>, Never> {
     let factor = match DIV_LUT.get(match checked_index(mantissa) {
       Ok(position) => position,
       Err(_outside_table) => return Ok(None),

@@ -159,10 +159,7 @@ impl TaggedFile {
 pub fn read<R: Read + Seek>(reader: &mut R, named: &Path) -> Result<TaggedFile, FileParseError> {
   let Ok(format) = FileType::named(named);
 
-  let file_type = match format {
-    Some(file_type) => file_type,
-    None => return Err(FileParseError::UnknownFormat),
-  };
+  let file_type = format.ok_or(FileParseError::UnknownFormat)?;
 
   let read = match file_type {
     FileType::Aac => aac::read(reader),
@@ -174,6 +171,14 @@ pub fn read<R: Read + Seek>(reader: &mut R, named: &Path) -> Result<TaggedFile, 
     FileType::Wav => wave::read(reader),
   };
 
+  read_file_type(file_type, read)
+}
+
+#[cfg(feature = "file")]
+fn read_file_type(
+  file_type: FileType,
+  read: Result<Contents, crate::fault::ParseError>,
+) -> Result<TaggedFile, FileParseError> {
   match read {
     Ok(Contents { duration, tags }) => Ok(TaggedFile {
       file_type,

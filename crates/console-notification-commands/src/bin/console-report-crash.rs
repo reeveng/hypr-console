@@ -20,7 +20,9 @@ use std::process::{ExitCode, Stdio};
 use console_core_arguments::{Command, Operands, read};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_notifications_client::saying::{Content, StatePath, fault, for_the_journal, journal, raise};
+use console_notifications_client::saying::{
+  Content, StatePath, fault, for_the_journal, journal, raise,
+};
 use console_operating_system::Effect;
 use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 

@@ -65,14 +65,7 @@ pub fn read(said: &str) -> Result<Vec<Bookmark>, Never> {
       (None, _, _) | (_, None, _) | (_, _, None) => continue,
     };
 
-    let icon = match fields.next() {
-      Some(said_2) => {
-        let Ok(icon) = bytes(said_2);
-
-        icon
-      }
-      None => Vec::new(),
-    };
+    let Ok(icon) = read_line(&mut fields);
 
     let url = match ADDRESSES
       .iter()
@@ -83,7 +76,7 @@ pub fn read(said: &str) -> Result<Vec<Bookmark>, Never> {
       None => continue,
     };
 
-    let id_2 = slug(id)?;
+    let Ok(id_2) = slug(id);
 
     match id_2.len() {
       0 => continue,
@@ -101,10 +94,21 @@ pub fn read(said: &str) -> Result<Vec<Bookmark>, Never> {
   Ok(bookmarks)
 }
 
+fn read_line(fields: &mut std::str::Split<'_, char>) -> Result<Vec<u8>, Never> {
+  Ok(match fields.next() {
+    Some(said_2) => {
+      let Ok(icon) = bytes(said_2);
+
+      icon
+    }
+    None => Vec::new(),
+  })
+}
+
 pub fn slug(id: &str) -> Result<String, Never> {
   Ok(
     id.chars()
-      .reject(|letter| !letter.is_ascii_alphanumeric() && *letter != '-' && *letter != '_')
+      .reject(|letter| !matches!(*letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_'))
       .collect(),
   )
 }
@@ -182,6 +186,10 @@ fn free(said: &str, host: Host<'_>, taken: &BTreeSet<String>) -> Result<String, 
     .map(|again| format!("{said} ({domain} {again})"))
     .find(|more| !taken.contains(more));
 
+  free_beside(beside, free)
+}
+
+fn free_beside(beside: String, free: Option<String>) -> Result<String, Never> {
   Ok(match free {
     Some(free_2) => free_2,
     None => beside,
@@ -641,28 +649,7 @@ d\thttps://example.com/\tA page
       ("abc", "https://example.com/", "Example", &[0x89]),
       ("def", "https://other.example/", "Other", &[0x89]),
     ]);
-    let fewer = first.get(..1).ok_or("one bookmark fewer")?;
-
-    LocalFiles::run(keep(
-      Where {
-        among: &among,
-        icons: &icons,
-      },
-      &first,
-    ))?;
-    LocalFiles::run(keep(
-      Where {
-        among: &among,
-        icons: &icons,
-      },
-      fewer,
-    ))?;
-
-    let still_there = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(
-        among.join("console-bookmark-abc.desktop"),
-      ),
-    )?;
+    let still_there = prepare_still_there(&among, &icons, &first)?;
     let still_drawn = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read(icons.join("abc")),
     )?;
@@ -690,19 +677,42 @@ d\thttps://example.com/\tA page
     Ok(())
   }
 
+  #[cfg(test)]
+  fn prepare_still_there(
+    among: &PathBuf,
+    icons: &PathBuf,
+    first: &[Bookmark],
+  ) -> Result<String, Box<dyn Error>> {
+    let fewer = first.get(..1).ok_or("one bookmark fewer")?;
+
+    LocalFiles::run(keep(
+      Where {
+        among: among,
+        icons: icons,
+      },
+      first,
+    ))?;
+    LocalFiles::run(keep(
+      Where {
+        among: among,
+        icons: icons,
+      },
+      fewer,
+    ))?;
+
+    let still_there = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read_text(
+        among.join("console-bookmark-abc.desktop"),
+      ),
+    )?;
+    Ok(still_there)
+  }
+
   #[test]
   fn nothing_that_is_not_a_bookmark_is_swept() -> Result<(), Box<dyn Error>> {
     let at = somewhere("beside")?;
     let among = at.join("applications");
-    let icons = at.join("icons");
-
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      &among,
-    ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
-      &among.join("firefox.desktop"),
-      b"[Desktop Entry]",
-    ))?;
+    let icons = prepare_icons(&at, &among)?;
     LocalFiles::run(keep(
       Where {
         among: &among,
@@ -721,6 +731,20 @@ d\thttps://example.com/\tA page
       &at,
     ))?;
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_icons(at: &PathBuf, among: &PathBuf) -> Result<PathBuf, Box<dyn Error>> {
+    let icons = at.join("icons");
+
+    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      among,
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &among.join("firefox.desktop"),
+      b"[Desktop Entry]",
+    ))?;
+    Ok(icons)
   }
 
   #[test]

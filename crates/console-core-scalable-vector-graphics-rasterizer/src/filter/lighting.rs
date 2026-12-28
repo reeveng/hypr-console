@@ -1,10 +1,10 @@
 //! Copyright 2020 the Resvg Authors
 //! SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use super::{Error, ImageRef, ImageRefMut, PixelPosition, pixel_offset};
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use super::{Error, ImageRef, ImageRefMut, PixelPosition, pixel_offset};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -272,8 +272,8 @@ fn apply(lighting: Lighting, input: ImageRef<'_>, output: ImageRefMut<'_>) -> Re
   let target_size = output.dimensions()?;
 
   match (
-    source_size.width == target_size.width && source_size.height == target_size.height,
-    source_size.width >= 3 && source_size.height >= 3,
+    (&source_size.width, &source_size.height) == (&target_size.width, &target_size.height),
+    matches!((source_size.width, source_size.height), (3.., 3..)),
   ) {
     (false, _) => return Err(Error::InvalidRegion),
     (true, false) => return Ok(()),
@@ -370,6 +370,14 @@ impl Shade<'_> {
       f32::from(horizontal.within_limits_reverse_sign()),
       f32::from(vertical.within_limits_reverse_sign()),
     ];
+    self.normal_at_with_gradient(&stencil, gradient)
+  }
+
+  fn normal_at_with_gradient(
+    &self,
+    stencil: &Stencil,
+    gradient: [f32; 2],
+  ) -> Result<Normal, Never> {
     let [x, y] = gradient;
 
     match (x.zero_proximity(4), y.zero_proximity(4)) {
@@ -450,11 +458,13 @@ enum AxisPosition {
 
 impl AxisPosition {
   fn classify([position, span]: [u32; 2]) -> Result<Self, Never> {
-    Ok(match (position, position == span.within_limits_subtract(1)) {
-      (0, _) => Self::Start,
-      (_, true) => Self::End,
-      (_, false) => Self::Interior,
-    })
+    Ok(
+      match (position, position == span.within_limits_subtract(1)) {
+        (0, _) => Self::Start,
+        (_, true) => Self::End,
+        (_, false) => Self::Interior,
+      },
+    )
   }
 }
 

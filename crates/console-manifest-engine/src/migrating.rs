@@ -24,8 +24,8 @@
 //! On a machine that has never applied, historical sweeps are remembered and
 //! setup migrations wait for the first installation to finish.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::{Effect, LocalFiles};
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
 use console_core_external_programs::Program;
@@ -109,14 +109,24 @@ pub fn run(user: User<'_>, timing: Timing) -> Result<(), Unapplied> {
     Outstanding::Remember(migrations) => return remember_sweeps(Path::new(KEPT), &migrations),
   };
 
+  run_outstanding(user, &outstanding)
+}
+
+fn run_outstanding(user: User<'_>, outstanding: &[Migration]) -> Result<(), Unapplied> {
   match outstanding.len() {
     0 => return Ok(()),
     1.. => {}
   }
 
+  let attic = run_attic(user, outstanding)?;
+
+  run_with_attic(&attic)
+}
+
+fn run_attic(user: User<'_>, outstanding: &[Migration]) -> Result<PathBuf, Unapplied> {
   let attic = attic()?;
 
-  for migration in &outstanding {
+  for migration in outstanding {
     println!("migration {}: {}", migration.moment, migration.says);
 
     for step in migration.steps {
@@ -127,7 +137,11 @@ pub fn run(user: User<'_>, timing: Timing) -> Result<(), Unapplied> {
     done::remember(Path::new(KEPT), migration.moment)?;
   }
 
-  let saved = probe(&attic)?;
+  Ok(attic)
+}
+
+fn run_with_attic(attic: &PathBuf) -> Result<(), Unapplied> {
+  let saved = probe(attic)?;
 
   match saved {
     Found::There => println!("what was swept is under {}", attic.display()),
@@ -193,12 +207,7 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
       let outcome = system::LocalPacman::run(system::remove(package))
         .map_err(|fault| Unapplied::PackageRemoval(package, fault))?;
 
-      match outcome {
-        Removal::Removed => println!("  removed {package}"),
-        Removal::Absent => {}
-      }
-
-      Ok(())
+      carried_out_for_remove_package(package, outcome)
     }
     Step::SetupNixDaemon => {
       crate::nix_setup::setup().run(&mut (
@@ -218,6 +227,15 @@ fn carried_out(step: &Step, attic: &Path, user: User<'_>) -> Result<(), Unapplie
     Step::Rewrite(rewrite) => rewritten(rewrite),
     Step::CopySetting(copy) => copied(copy, user),
   }
+}
+
+fn carried_out_for_remove_package(package: &&str, outcome: Removal) -> Result<(), Unapplied> {
+  match outcome {
+    Removal::Removed => println!("  removed {package}"),
+    Removal::Absent => {}
+  }
+
+  Ok(())
 }
 
 fn remove_if_empty(on: String) -> Result<(), Unapplied> {
@@ -328,7 +346,11 @@ fn rewritten(rewrite: &Rewrite) -> Result<(), Unapplied> {
   rewritten_continued(rewrite, becomes, at)
 }
 
-fn rewritten_continued(rewrite: &Rewrite, becomes: Option<String>, at: &std::path::Path) -> Result<(), Unapplied> {
+fn rewritten_continued(
+  rewrite: &Rewrite,
+  becomes: Option<String>,
+  at: &std::path::Path,
+) -> Result<(), Unapplied> {
   match becomes {
     Some(updated) => {
       LocalFiles::run(console_core_atomic_writes::whole(at, updated.as_bytes()))?;
@@ -355,20 +377,23 @@ fn copied(copy: &CopySetting, user: User<'_>) -> Result<(), Unapplied> {
     (Found::There, _) | (Found::Absent, None) => return Ok(()),
   };
 
-  let Ok(setting) = sweeping::setting(&said, copy);
+  copied_setting(copy, from, into_2, &said)
+}
+
+fn copied_setting(
+  copy: &CopySetting,
+  from: String,
+  into_2: &Path,
+  said: &str,
+) -> Result<(), Unapplied> {
+  let Ok(setting) = sweeping::setting(said, copy);
 
   let setting_3 = match setting {
     Some(setting_2) => setting_2,
     None => return Ok(()),
   };
 
-  match into_2.parent() {
-    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      holding,
-    ))
-    .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
-    None => {}
-  }
+  copied_parent(into_2)?;
 
   LocalFiles::run(console_core_atomic_writes::whole(
     into_2,
@@ -381,6 +406,18 @@ fn copied(copy: &CopySetting, user: User<'_>) -> Result<(), Unapplied> {
     into_2.display(),
     setting = setting_3
   );
+
+  Ok(())
+}
+
+fn copied_parent(into_2: &Path) -> Result<(), Unapplied> {
+  match into_2.parent() {
+    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      holding,
+    ))
+    .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
+    None => {}
+  }
 
   Ok(())
 }
@@ -405,7 +442,6 @@ fn remember_sweeps(directory: &Path, migrations: &[Migration]) -> Result<(), Una
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::pruning::tests::{Failure, a_machine, place_file};
 
@@ -472,9 +508,22 @@ mod tests {
 
     place_file(&run.join("1000/console/notices.json"), b"old\n")?;
     place_file(&run.join("1001/console/notices.json"), b"old\n")?;
+    let notifications = prepare_notifications(&run, &attic)?;
+
+    assert!(notifications.is_file(), "the live store went too");
+
+    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+      &machine,
+    ))?;
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_notifications(run: &PathBuf, attic: &PathBuf) -> Result<std::fs::Metadata, Failure> {
     place_file(&run.join("1001/console/notifications.json"), b"old\n")?;
 
-    every_one(&run, "console/notices.json", &attic)?;
+    every_one(run, "console/notices.json", attic)?;
 
     let first = probe(&run.join("1000/console/notices.json"))?;
     let second = probe(&run.join("1001/console/notices.json"))?;
@@ -485,14 +534,7 @@ mod tests {
         run.join("1001/console/notifications.json"),
       ),
     )?;
-
-    assert!(notifications.is_file(), "the live store went too");
-
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &machine,
-    ))?;
-
-    Ok(())
+    Ok(notifications)
   }
 
   #[test]

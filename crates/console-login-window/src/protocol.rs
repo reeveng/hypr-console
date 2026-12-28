@@ -169,8 +169,10 @@ pub fn from_greeter(line: &str) -> Result<Option<FromGreeter>, Never> {
 }
 
 fn login_request(pattern: &str) -> Result<Option<FromGreeter>, Never> {
-  let letters =
-    !pattern.is_empty() && pattern.chars().all(|letter| letter.is_ascii_alphanumeric());
+  let letters = pattern
+    .as_bytes()
+    .first()
+    .is_some_and(|_| pattern.chars().all(|letter| letter.is_ascii_alphanumeric()));
 
   Ok(match LoginText::from(letters) {
     LoginText::Valid => Some(FromGreeter::Login(pattern.to_string())),
@@ -180,10 +182,7 @@ fn login_request(pattern: &str) -> Result<Option<FromGreeter>, Never> {
 
 pub fn to_greeter(line: &str) -> Result<Option<ToGreeter>, Never> {
   let line_2 = line.trim_end_matches('\n');
-  let (word, rest) = match line_2.split_once(' ') {
-    Some((word, rest)) => (word, rest),
-    None => (line_2, ""),
-  };
+  let Ok((word, rest)) = to_greeter_word(line_2);
 
   Ok(match (word, rest) {
     (FAILED, reason) => Some(ToGreeter::Failed(reason.to_string())),
@@ -192,6 +191,13 @@ pub fn to_greeter(line: &str) -> Result<Option<ToGreeter>, Never> {
     (MESSAGE, text) => Some(ToGreeter::Message(text.to_string())),
     (WELCOME, _) => Some(ToGreeter::Welcome),
     (_, _) => None,
+  })
+}
+
+fn to_greeter_word(line_2: &str) -> Result<(&str, &str), Never> {
+  Ok(match line_2.split_once(' ') {
+    Some((word, rest)) => (word, rest),
+    None => (line_2, ""),
   })
 }
 

@@ -1,9 +1,9 @@
 //! The workspace subscription and its socket lifetime.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system::unix_stream::LocalSocket;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::fs::File;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -244,7 +244,9 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
     let Ok(mut frames) = Frames::new(&socket, REPLY_BYTES);
     let first = {
       let Ok(_span) = spans.span(clock, "workspace.handshake");
-      self.handshake(&socket, &mut frames, clock, deadline).await?
+      self
+        .handshake(&socket, &mut frames, clock, deadline)
+        .await?
     };
     self.publish(first)?;
 

@@ -1,5 +1,3 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::cache::Cache;
 use crate::color::{ColorComponents, ColorSpace, ToRgb};
 use crate::context::Context;
@@ -9,7 +7,9 @@ use crate::interpret::state::{ActiveTransferFunction, Opacity};
 use crate::{BlendMode, CacheKey, ClipPath, Image, RasterImage, StencilImage};
 use crate::{FillRule, InterpreterWarning, WarningSinkFn, interpret};
 use crate::{ImageData, LumaData, RgbData};
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_u64, toward_zero_u8};
 use console_core_portable_document_functions::{Function, Interpolation, PdfSample, interpolate};
@@ -104,12 +104,9 @@ impl<'a> FormXObject<'a> {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(dict) = stream.dict();
 
-    let decoded = match match stream.decoded() {
-      Ok(parsed_value) => Some(parsed_value),
-      Err(_invalid_stream_encoding) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let decoded = match stream.decoded() {
+      Ok(parsed_value) => parsed_value,
+      Err(_invalid_stream_encoding) => return Ok(None),
     };
     let Ok(resources_entry) = dict.get::<Dict<'_>>(RESOURCES);
     let resources = match resources_entry {
@@ -118,27 +115,29 @@ impl<'a> FormXObject<'a> {
     };
 
     let Ok(transform_entry) = dict.get::<[f64; 6]>(MATRIX);
-    let matrix = Affine::new(match transform_entry {
+    let Ok(matrix) = Self::prepare_matrix(transform_entry);
+    let Ok(bounds_entry) = dict.get::<[f32; 4]>(BBOX);
+    Ok(bounds_entry.map(|bbox| {
+      let Ok(group) = dict.get::<Dict<'_>>(GROUP);
+      let composition = group.as_ref().map_or(FormComposition::Direct, |_| {
+        FormComposition::TransparencyGroup
+      });
+
+      Self {
+        decoded,
+        matrix,
+        composition,
+        bbox,
+        dict: dict.clone(),
+        resources,
+      }
+    }))
+  }
+
+  fn prepare_matrix(transform_entry: Option<[f64; 6]>) -> Result<Affine, Never> {
+    Ok(Affine::new(match transform_entry {
       ::core::option::Option::Some(option_value) => option_value,
       ::core::option::Option::None => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-    });
-    let Ok(bounds_entry) = dict.get::<[f32; 4]>(BBOX);
-    let bbox = match bounds_entry {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(group) = dict.get::<Dict<'_>>(GROUP);
-    let composition = group.as_ref().map_or(FormComposition::Direct, |_| {
-      FormComposition::TransparencyGroup
-    });
-
-    Ok(Some(Self {
-      decoded,
-      matrix,
-      composition,
-      bbox,
-      dict: dict.clone(),
-      resources,
     }))
   }
 }
@@ -484,45 +483,43 @@ impl<'a> ImageXObject<'a> {
       Some(PdfBoolean::False) | None => crate::Interpolation::Nearest,
     };
 
-    let width = match ({
-      let Ok(explicit_value) = dict.get::<u32>(W);
-      explicit_value
-    })
-    .or_else(|| {
-      let Ok(explicit_value) = dict.get::<u32>(WIDTH);
-      explicit_value
-    }) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let height = match ({
-      let Ok(explicit_value) = dict.get::<u32>(H);
-      explicit_value
-    })
-    .or_else(|| {
-      let Ok(explicit_value) = dict.get::<u32>(HEIGHT);
-      explicit_value
-    }) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    Ok(
+      ({
+        let Ok(explicit_value) = dict.get::<u32>(W);
+        explicit_value
+      })
+      .or_else(|| {
+        let Ok(explicit_value) = dict.get::<u32>(WIDTH);
+        explicit_value
+      })
+      .and_then(|width| {
+        let height = ({
+          let Ok(explicit_value) = dict.get::<u32>(H);
+          explicit_value
+        })
+        .or_else(|| {
+          let Ok(explicit_value) = dict.get::<u32>(HEIGHT);
+          explicit_value
+        })?;
 
-    match (width, height) {
-      (0, _) | (_, 0) => return Ok(None),
-      (1.., 1..) => {}
-    }
+        match (width, height) {
+          (0, _) | (_, 0) => return None,
+          (1.., 1..) => {}
+        }
 
-    Ok(Some(Self {
-      width,
-      cache: cache.clone(),
-      height,
-      color_space: image_cs,
-      warning_sink: warning_sink.clone(),
-      transfer_function,
-      interpolation,
-      stream: stream.clone(),
-      kind,
-    }))
+        Some(Self {
+          width,
+          cache: cache.clone(),
+          height,
+          color_space: image_cs,
+          warning_sink: warning_sink.clone(),
+          transfer_function,
+          interpolation,
+          stream: stream.clone(),
+          kind,
+        })
+      }),
+    )
   }
 
   pub(crate) fn decoded_mask(
@@ -562,23 +559,27 @@ impl<'a> ImageXObject<'a> {
 
     let Ok(contains_key) = dict.contains_key(SMASK_IN_DATA);
 
-    Ok(crate::Masking::from(
-      matches!(contains_key, ContainsKeyAnswer::Yes)
-        || matches!(
+    Ok(
+      match crate::Masking::from(matches!(contains_key, ContainsKeyAnswer::Yes)) {
+        crate::Masking::Masked => crate::Masking::Masked,
+        crate::Masking::Unmasked => match crate::Masking::from(matches!(
           {
             let Ok(explicit_value) = dict.contains_key(SMASK);
             explicit_value
           },
           ContainsKeyAnswer::Yes
-        )
-        || matches!(
-          {
-            let Ok(explicit_value) = dict.contains_key(MASK);
-            explicit_value
-          },
-          ContainsKeyAnswer::Yes
-        ),
-    ))
+        )) {
+          crate::Masking::Masked => crate::Masking::Masked,
+          crate::Masking::Unmasked => crate::Masking::from(matches!(
+            {
+              let Ok(explicit_value) = dict.contains_key(MASK);
+              explicit_value
+            },
+            ContainsKeyAnswer::Yes
+          )),
+        },
+      },
+    )
   }
 }
 
@@ -627,27 +628,7 @@ fn decode_context<'a>(
     let Ok(full_bpc) = dict.get::<u8>(BITS_PER_COMPONENT);
     full_bpc
   });
-  let mut samples = ImageSamples::Direct;
-  let num_components = match &obj.color_space {
-    Some(space) => {
-      let Ok(indexed) = space.is_indexed();
-      samples = match indexed {
-        crate::IndexedSpace::Indexed => ImageSamples::PaletteIndices,
-        crate::IndexedSpace::NotIndexed => ImageSamples::Direct,
-      };
-      let Ok(components) = space.num_components();
-      Some(components)
-    }
-    None => None,
-  };
-  let decode_params = ImageDecodeParams {
-    samples,
-    bpc: dict_bpc,
-    num_components,
-    target_dimension,
-    width: obj.width,
-    height: obj.height,
-  };
+  let Ok(decode_params) = image_sample_layout(obj, target_dimension, dict_bpc);
 
   let decoded = match obj.stream.decoded_image(&decode_params) {
     Ok(data) => data,
@@ -690,19 +671,7 @@ fn decode_context<'a>(
       .as_ref()
       .and_then(|data| data.color_space),
   );
-  let fallback_bpc = match obj.kind {
-    ImageKind::Stencil => 1,
-    ImageKind::Mask | ImageKind::Raster => 8,
-  };
-  let bits_per_component = match decoded
-    .image_data
-    .as_ref()
-    .map(|data| data.bits_per_component)
-    .or(dict_bpc)
-  {
-    Some(width_2) => width_2,
-    None => fallback_bpc,
-  };
+  let Ok(bits_per_component) = decode_bits_per_component(obj, dict_bpc, &decoded);
   let Ok(decode_arr) = image_decode_bounds(dict, &color_space, bits_per_component);
 
   Ok(Some(DecodeContext {
@@ -714,6 +683,56 @@ fn decode_context<'a>(
     bits_per_component,
     decode_arr,
   }))
+}
+
+fn image_sample_layout<'a>(
+  obj: &ImageXObject<'a>,
+  target_dimension: Option<(u32, u32)>,
+  dict_bpc: Option<u8>,
+) -> Result<ImageDecodeParams, Never> {
+  let mut samples = ImageSamples::Direct;
+  let num_components = match &obj.color_space {
+    Some(space) => {
+      let Ok(indexed) = space.is_indexed();
+      samples = match indexed {
+        crate::IndexedSpace::Indexed => ImageSamples::PaletteIndices,
+        crate::IndexedSpace::NotIndexed => ImageSamples::Direct,
+      };
+      let Ok(components) = space.num_components();
+      Some(components)
+    }
+    None => None,
+  };
+  Ok(ImageDecodeParams {
+    samples,
+    bpc: dict_bpc,
+    num_components,
+    target_dimension,
+    width: obj.width,
+    height: obj.height,
+  })
+}
+
+fn decode_bits_per_component<'a>(
+  obj: &ImageXObject<'a>,
+  dict_bpc: Option<u8>,
+  decoded: &FilterResult<'_>,
+) -> Result<u8, Never> {
+  let fallback_bpc = match obj.kind {
+    ImageKind::Stencil => 1,
+    ImageKind::Mask | ImageKind::Raster => 8,
+  };
+  Ok(
+    match decoded
+      .image_data
+      .as_ref()
+      .map(|data| data.bits_per_component)
+      .or(dict_bpc)
+    {
+      Some(width_2) => width_2,
+      None => fallback_bpc,
+    },
+  )
 }
 
 fn decoded_color_space(
@@ -757,37 +776,32 @@ fn decode_mask(
   target_dimension: Option<(u32, u32)>,
 ) -> core::result::Result<Option<DecodedMask>, console_core_never::Never> {
   let Ok(context) = decode_context(obj, target_dimension);
-  let ctx = match context {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
-  let mut height = ctx.height;
+  Ok(context.and_then(|ctx| {
+    let mut height = ctx.height;
 
-  let Ok(mask_bytes) = decode_mask_bytes(
-    ctx.decoded.data,
-    ctx.width,
-    &mut height,
-    &ctx.color_space,
-    ctx.bits_per_component,
-    &ctx.decode_arr,
-    match obj.kind {
-      ImageKind::Stencil => SamplePolarity::Inverted,
-      ImageKind::Mask | ImageKind::Raster => SamplePolarity::Normal,
-    },
-  );
-  let data = match mask_bytes {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
-  };
+    let Ok(mask_bytes) = decode_mask_bytes(
+      ctx.decoded.data,
+      ctx.width,
+      &mut height,
+      &ctx.color_space,
+      ctx.bits_per_component,
+      &ctx.decode_arr,
+      match obj.kind {
+        ImageKind::Stencil => SamplePolarity::Inverted,
+        ImageKind::Mask | ImageKind::Raster => SamplePolarity::Normal,
+      },
+    );
+    let data = mask_bytes?;
 
-  Ok(Some(DecodedMask {
-    luma: LumaData {
-      data,
-      width: ctx.width,
-      height,
-      interpolation: obj.interpolation,
-      scale_factors: ctx.scale_factors,
-    },
+    Some(DecodedMask {
+      luma: LumaData {
+        data,
+        width: ctx.width,
+        height,
+        interpolation: obj.interpolation,
+        scale_factors: ctx.scale_factors,
+      },
+    })
   }))
 }
 
@@ -796,39 +810,34 @@ fn decode_raster(
   target_dimension: Option<(u32, u32)>,
 ) -> Result<Option<DecodedRaster>, Never> {
   let Ok(context) = decode_context(obj, target_dimension);
-  let mut decoded = match context {
-    Some(context_2) => context_2,
-    None => return Ok(None),
-  };
-  let mut height = decoded.height;
-  let Ok(path) = raster_path(&decoded, obj.transfer_function.as_ref());
-  let layout = RasterLayout {
-    dimensions: Size {
-      width: decoded.width,
-      height,
-    },
-    scale_factors: decoded.scale_factors,
-    interpolation: obj.interpolation,
-  };
-  let Ok(image_data) = match path {
-    RasterPath::Bytes(polarity) => {
-      decode_byte_raster(&mut decoded, layout, &mut height, polarity)
-    }
-    RasterPath::Floats => decode_float_raster(
-      &decoded,
-      layout,
-      &mut height,
-      obj.transfer_function.as_ref(),
-    ),
-  };
-  let mut image = match image_data {
-    Some(image) => image,
-    None => return Ok(None),
-  };
+  Ok(context.and_then(|mut decoded| {
+    let mut height = decoded.height;
+    let Ok(path) = raster_path(&decoded, obj.transfer_function.as_ref());
+    let layout = RasterLayout {
+      dimensions: Size {
+        width: decoded.width,
+        height,
+      },
+      scale_factors: decoded.scale_factors,
+      interpolation: obj.interpolation,
+    };
+    let Ok(image_data) = match path {
+      RasterPath::Bytes(polarity) => {
+        decode_byte_raster(&mut decoded, layout, &mut height, polarity)
+      }
+      RasterPath::Floats => decode_float_raster(
+        &decoded,
+        layout,
+        &mut height,
+        obj.transfer_function.as_ref(),
+      ),
+    };
+    let mut image = image_data?;
 
-  let Ok(matte) = resolve_matte(obj, &decoded.color_space, target_dimension);
-  let alpha =
-    match matte.reject(|(alpha, _)| alpha.width != decoded.width || alpha.height != height) {
+    let Ok(matte) = resolve_matte(obj, &decoded.color_space, target_dimension);
+    let alpha = match matte
+      .reject(|(alpha, _)| (&alpha.width, &alpha.height) != (&decoded.width, &height))
+    {
       Some((alpha, matte_rgb)) => {
         let Ok(()) = unpremultiply(&mut image, &alpha.data, &matte_rgb);
         Some(alpha)
@@ -839,7 +848,8 @@ fn decode_raster(
       }
     };
 
-  Ok(Some(DecodedRaster { image, alpha }))
+    Some(DecodedRaster { image, alpha })
+  }))
 }
 
 enum RasterPath {
@@ -890,14 +900,7 @@ fn decode_byte_raster(
     ImageLength::Invalid => return Ok(None),
   }
 
-  match polarity {
-    SamplePolarity::Inverted => {
-      for sample in context.decoded.data.to_mut() {
-        *sample = u8::wrapping_sub(255, *sample);
-      }
-    }
-    SamplePolarity::Normal => {}
-  }
+  let Ok(()) = decode_byte_raster_for_polarity(context, polarity);
 
   layout.dimensions.height = *height;
   let Ok(gray) = context.color_space.is_device_gray();
@@ -941,6 +944,22 @@ fn decode_byte_raster(
   })
 }
 
+fn decode_byte_raster_for_polarity(
+  context: &mut DecodeContext<'_>,
+  polarity: SamplePolarity,
+) -> Result<(), Never> {
+  match polarity {
+    SamplePolarity::Inverted => {
+      for sample in context.decoded.data.to_mut() {
+        *sample = u8::wrapping_sub(255, *sample);
+      }
+    }
+    SamplePolarity::Normal => {}
+  }
+
+  Ok(())
+}
+
 fn decode_float_raster(
   context: &DecodeContext<'_>,
   mut layout: RasterLayout,
@@ -981,20 +1000,26 @@ fn decode_float_raster(
   }
 
   layout.dimensions.height = *height;
-  let Ok(rgb_image) = get_rgb_data(&samples, layout, &context.color_space);
-  let mut rgb = match rgb_image {
-    Some(rgb) => rgb,
-    None => return Ok(None),
-  };
+  decode_samples(context, layout, transfer, &samples)
+}
 
-  match transfer {
-    Some(function) => {
-      let Ok(()) = apply_transfer_function(&mut rgb.data, function);
+fn decode_samples(
+  context: &DecodeContext<'_>,
+  layout: RasterLayout,
+  transfer: Option<&ActiveTransferFunction>,
+  samples: &[f32],
+) -> Result<Option<ImageData>, Never> {
+  let Ok(rgb_image) = get_rgb_data(samples, layout, &context.color_space);
+  Ok(rgb_image.map(|mut rgb| {
+    match transfer {
+      Some(function) => {
+        let Ok(()) = apply_transfer_function(&mut rgb.data, function);
+      }
+      None => {}
     }
-    None => {}
-  }
 
-  Ok(Some(ImageData::Rgb(rgb)))
+    ImageData::Rgb(rgb)
+  }))
 }
 
 fn apply_transfer_function(
@@ -1108,6 +1133,13 @@ fn decode_mask_bytes(
 
   let Ok(valid_length) = fix_image_length(&mut data, width, height, 0, color_space);
 
+  decode_valid_length(data, valid_length)
+}
+
+fn decode_valid_length(
+  data: Vec<u8>,
+  valid_length: ImageLength,
+) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
   match valid_length {
     ImageLength::Usable => {}
     ImageLength::Invalid => return Ok(None),
@@ -1153,6 +1185,16 @@ fn resolve_alpha(
     None => {}
   }
 
+  resolve_dict(obj, context, image, height, dict)
+}
+
+fn resolve_dict(
+  obj: &ImageXObject<'_>,
+  context: &mut DecodeContext<'_>,
+  image: &ImageData,
+  height: &mut u32,
+  dict: &Dict<'_>,
+) -> Result<Option<LumaData>, Never> {
   let Ok(mask_ranges) = dict.get::<Vec<u16>>(MASK);
   let ranges = match mask_ranges {
     Some(ranges) => ranges,
@@ -1214,29 +1256,24 @@ fn color_key_alpha(
     &context.color_space,
     context.bits_per_component,
   );
-  let components = match samples {
-    Some(components) => components,
-    None => return Ok(None),
-  };
-  let Ok(color_channels) = context.color_space.num_components();
-  let channels = match core::num::NonZeroU8::new(color_channels) {
-    Some(channels) => channels,
-    None => return Ok(None),
-  };
-  let Ok(stride) = console_core_number_conversion::index(channels.get());
-  let (bounds, _unpaired_bound) = ranges.as_chunks::<2>();
-  let mut mask = Vec::new();
+  Ok(samples.and_then(|components| {
+    let Ok(color_channels) = context.color_space.num_components();
+    let channels = core::num::NonZeroU8::new(color_channels)?;
+    let Ok(stride) = console_core_number_conversion::index(channels.get());
+    let (bounds, _unpaired_bound) = ranges.as_chunks::<2>();
+    let mut mask = Vec::new();
 
-  for pixel in components.chunks_exact(stride) {
-    let visible = pixel
-      .iter()
-      .zip(bounds)
-      .any(|(sample, [minimum, maximum])| sample > maximum || sample < minimum);
+    for pixel in components.chunks_exact(stride) {
+      let visible = pixel
+        .iter()
+        .zip(bounds)
+        .any(|(sample, [minimum, maximum])| !(minimum..=maximum).contains(&sample));
 
-    mask.push(u8::from(visible).wrapping_mul(255));
-  }
+      mask.push(u8::from(visible).wrapping_mul(255));
+    }
 
-  Ok(Some(mask))
+    Some(mask)
+  }))
 }
 
 fn decode_mask_stream(
@@ -1268,33 +1305,28 @@ fn resolve_matte(
 ) -> Result<Option<(LumaData, [u8; 3])>, Never> {
   let Ok(dict) = obj.stream.dict();
   let Ok(soft_mask) = dict.get::<Stream<'_>>(SMASK);
-  let mask = match soft_mask {
-    Some(mask) => mask,
-    None => return Ok(None),
-  };
-  let Ok(mask_dict) = mask.dict();
-  let Ok(matte_values) = mask_dict.get::<ColorComponents>(MATTE);
-  let matte = match matte_values {
-    Some(matte) => matte,
-    None => return Ok(None),
-  };
-  let Ok(components) = color_space.num_components();
-  let Ok(expected_components) = console_core_number_conversion::index(components);
+  Ok(soft_mask.and_then(|mask| {
+    let Ok(mask_dict) = mask.dict();
+    let Ok(matte_values) = mask_dict.get::<ColorComponents>(MATTE);
+    let matte = matte_values?;
+    let Ok(components) = color_space.num_components();
+    let Ok(expected_components) = console_core_number_conversion::index(components);
 
-  match matte.len().cmp(&expected_components) {
-    core::cmp::Ordering::Equal => {}
-    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Ok(None),
-  }
+    match matte.len().cmp(&expected_components) {
+      core::cmp::Ordering::Equal => {}
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return None,
+    }
 
-  let mut matte_rgb = [0_u8; 3];
-  color_space.convert_f32(
-    &matte,
-    &mut matte_rgb,
-    crate::color::InputScaling::ApplyColorSpace,
-  );
+    let mut matte_rgb = [0_u8; 3];
+    color_space.convert_f32(
+      &matte,
+      &mut matte_rgb,
+      crate::color::InputScaling::ApplyColorSpace,
+    );
 
-  let Ok(alpha) = decode_mask_stream(obj, &mask, target_dimension);
-  Ok(alpha.map(|data| (data, matte_rgb)))
+    let Ok(alpha) = decode_mask_stream(obj, &mask, target_dimension);
+    alpha.map(|data| (data, matte_rgb))
+  }))
 }
 
 fn unpremultiply(image: &mut ImageData, alpha: &[u8], matte_rgb: &[u8; 3]) -> Result<(), Never> {
@@ -1407,11 +1439,12 @@ fn fix_image_length<T: Copy>(
   color_space: &ColorSpace,
 ) -> Result<ImageLength, Never> {
   let Ok(components) = color_space.num_components();
-  let row =
-    match core::num::NonZeroU64::new(u64::from(width).within_limits_multiply(u64::from(components))) {
-      Some(row) => row,
-      None => return Ok(ImageLength::Invalid),
-    };
+  let row = match core::num::NonZeroU64::new(
+    u64::from(width).within_limits_multiply(u64::from(components)),
+  ) {
+    Some(row) => row,
+    None => return Ok(ImageLength::Invalid),
+  };
   let expected = row.get().within_limits_multiply(u64::from(*height));
   let Ok(sample_count) = console_core_number_conversion::fixed_index(data.len());
 
@@ -1438,17 +1471,19 @@ fn fix_image_length<T: Copy>(
                 Err(_row_exceeds_address_space) => return Ok(ImageLength::Invalid),
               },
             );
-          data.extend(iter::repeat_n(
-            filler,
-            match ::console_core_number_conversion::index(native_length) {
-              ::core::result::Result::Ok(native_position) => native_position,
-            },
-          ));
+          data.extend(iter::repeat_n(filler, {
+            let Ok(native_position) = ::console_core_number_conversion::index(native_length);
+            native_position
+          }));
         }
       }
     }
   }
 
+  fix_image_length_height(height)
+}
+
+fn fix_image_length_height(height: &mut u32) -> Result<ImageLength, Never> {
   Ok(match *height {
     0 => ImageLength::Invalid,
     1.. => ImageLength::Usable,
@@ -1569,9 +1604,13 @@ pub fn image_size_ok(
   width: u32,
   height: u32,
 ) -> core::result::Result<crate::ImageSize, console_core_never::Never> {
-  Ok(crate::ImageSize::from(
-    width > 0
-      && height > 0
-      && u64::wrapping_mul(u64::from(width), u64::from(height)) <= u64::wrapping_shl(1, 28_u32),
-  ))
+  Ok(match crate::ImageSize::from(width > 0) {
+    crate::ImageSize::Decodable => match crate::ImageSize::from(height > 0) {
+      crate::ImageSize::Decodable => crate::ImageSize::from(
+        u64::wrapping_mul(u64::from(width), u64::from(height)) <= u64::wrapping_shl(1, 28_u32),
+      ),
+      crate::ImageSize::TooLarge => crate::ImageSize::TooLarge,
+    },
+    crate::ImageSize::TooLarge => crate::ImageSize::TooLarge,
+  })
 }

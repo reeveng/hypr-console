@@ -65,10 +65,7 @@ fn parts(packet: &[u8]) -> Result<Vec<Part<'_>>, Never> {
         finishing: Finishing::Continues,
       }));
 
-      let last_finishing = match rest {
-        [] => Finishing::Finishes,
-        _more => Finishing::Continues,
-      };
+      let Ok(last_finishing) = parts_last_finishing(rest);
 
       parts.push(Part {
         content: last.as_slice(),
@@ -84,6 +81,13 @@ fn parts(packet: &[u8]) -> Result<Vec<Part<'_>>, Never> {
   }
 
   Ok(parts)
+}
+
+fn parts_last_finishing(rest: &[u8]) -> Result<Finishing, Never> {
+  Ok(match rest {
+    [] => Finishing::Finishes,
+    _more => Finishing::Continues,
+  })
 }
 
 fn lacing(part: &Part<'_>) -> Result<Vec<u8>, Never> {
@@ -121,10 +125,7 @@ pub(crate) fn paginated(
         (_later, Placement::BeginningOfStream | Placement::InsideStream) => CONTINUED_PACKET,
       };
 
-      let granule = match part.finishing {
-        Finishing::Finishes => granule_position,
-        Finishing::Continues => NO_PACKET_FINISHES,
-      };
+      let Ok(granule) = paginated_for_part(granule_position, part);
 
       let Ok(sequence_number) = fitted::<_, u32>(pages.len());
       let Ok(segments) = lacing(part);
@@ -147,4 +148,11 @@ pub(crate) fn paginated(
   }
 
   Ok(pages)
+}
+
+fn paginated_for_part(granule_position: u64, part: &Part<'_>) -> Result<u64, Never> {
+  Ok(match part.finishing {
+    Finishing::Finishes => granule_position,
+    Finishing::Continues => NO_PACKET_FINISHES,
+  })
 }

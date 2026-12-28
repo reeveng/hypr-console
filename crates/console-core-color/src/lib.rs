@@ -725,9 +725,10 @@ impl Floor {
     let Ok(contrast) = contrast(ink, ground);
     let Ok(lightness_contrast) = lightness_contrast(ink, ground);
 
-    Ok(Clears::from(
-      contrast >= self.ratio && lightness_contrast.abs() >= self.lightness_contrast,
-    ))
+    Ok(match Clears::from(contrast >= self.ratio) {
+      Clears::Yes => Clears::from(lightness_contrast.abs() >= self.lightness_contrast),
+      Clears::No => Clears::No,
+    })
   }
 
   pub fn clears_all(self, ink: Ansi<'_>, grounds: &[String]) -> Result<Clears, Never> {

@@ -1,6 +1,5 @@
 //! Versioned desktop configuration and its application at startup and reload.
 
-use console_core_iteration::reject::*;
 use crate::binding_spec::{RequestedBinding, parsed_bindings};
 use crate::desktop::output::{OutputPreference, OutputSettings};
 use crate::desktop::touch::TouchscreenRoute;
@@ -11,14 +10,15 @@ use console_core_atomic_writes::{Effect, Reader, filesystem, read_bounded_bytes,
 use console_core_color::{Rgba, palette::ThemeSettings};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::{Base, LocalPlaces};
 use console_core_screen_orientation::Transform;
+use console_operating_system::file_changes::Directories;
 use console_operating_system_file_watching::{
   DirectoryWatches, FileInvalidation, changed, open, refresh,
 };
-use console_operating_system::file_changes::Directories;
 use serde::Deserialize;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -356,18 +356,25 @@ impl Scripts {
       args,
     } in requested
     {
-      let invalid = name.trim().is_empty()
-        || name.contains('\0')
-        || program.trim().is_empty()
-        || program.contains('\0')
-        || args.iter().any(|arg| arg.contains('\0'));
-
-      (!invalid).then_some(()).ok_or_else(|| {
+      let invalid = || {
         io::Error::new(
           io::ErrorKind::InvalidData,
           format!("invalid name, program, or arguments for script {name:?}"),
         )
-      })?;
+      };
+      let fields = [&name, &program];
+      fields
+        .iter()
+        .all(|field| !field.trim().is_empty())
+        .then_some(())
+        .ok_or_else(invalid)?;
+      fields
+        .into_iter()
+        .chain(&args)
+        .all(|field| !field.contains('\0'))
+        .then_some(())
+        .ok_or_else(invalid)?;
+
       let Ok(number) = fixed_index(scripts.commands.len());
 
       match scripts.names.entry(name) {
@@ -476,10 +483,14 @@ impl Settings {
       .touchscreens
       .into_iter()
       .map(|(device, output)| {
-        match Equality::from(
-          device.trim().is_empty()
-            || output.as_deref().is_some_and(|name| name.trim().is_empty()),
-        ) {
+        let is_empty_equality = match Equality::from(device.trim().is_empty()) {
+          Equality::Equal => Equality::Equal,
+          Equality::Unequal => {
+            Equality::from(output.as_deref().is_some_and(|name| name.trim().is_empty()))
+          }
+        };
+
+        match is_empty_equality {
           Equality::Equal => {
             return Err(io::Error::new(
               io::ErrorKind::InvalidData,
@@ -529,19 +540,8 @@ fn compile_outputs(
   requested: BTreeMap<String, OutputDocument>,
   additional_cards: Vec<u8>,
 ) -> io::Result<OutputSettings> {
-  let hardware = hardware::compile(additional_cards, &requested)?;
-  let default_scale = match percent {
-    Some(value) => match DisplayScale::from_percent(value) {
-      Ok(scale) => scale,
-      Err(InvalidScale::Zero) => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "output_scale_percent must be positive",
-        ));
-      }
-    },
-    None => DisplayScale::default(),
-  };
+  let (hardware, default_scale) =
+    compile_outputs_hardware(percent, &requested, additional_cards)?;
   let per_output = requested
     .into_iter()
     .map(|(name, output)| {
@@ -566,6 +566,27 @@ fn compile_outputs(
     default_scale,
     per_output,
   })
+}
+
+fn compile_outputs_hardware(
+  percent: Option<u16>,
+  requested: &BTreeMap<String, OutputDocument>,
+  additional_cards: Vec<u8>,
+) -> io::Result<(console_monitor::HardwareSettings, DisplayScale)> {
+  let hardware = hardware::compile(additional_cards, requested)?;
+  let default_scale = match percent {
+    Some(value) => match DisplayScale::from_percent(value) {
+      Ok(scale) => scale,
+      Err(InvalidScale::Zero) => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "output_scale_percent must be positive",
+        ));
+      }
+    },
+    None => DisplayScale::default(),
+  };
+  Ok((hardware, default_scale))
 }
 
 pub struct Configuration {
@@ -688,7 +709,11 @@ impl Configuration {
     self.install_if_changed(desktop, latest)
   }
 
-  fn install_if_changed(&mut self, desktop: &mut Desktop, latest: DocumentBytes) -> io::Result<()> {
+  fn install_if_changed(
+    &mut self,
+    desktop: &mut Desktop,
+    latest: DocumentBytes,
+  ) -> io::Result<()> {
     match Equality::from(latest == self.observed) {
       Equality::Equal => Ok(()),
       Equality::Unequal => self.install(desktop, latest),
@@ -762,7 +787,10 @@ enum Change {
 
 impl Change {
   fn for_path(changed: &Path, watched: [Option<&Path>; 3]) -> Result<Self, Never> {
-    let relevant = watched.into_iter().flatten().any(|file| file.starts_with(changed));
+    let relevant = watched
+      .into_iter()
+      .flatten()
+      .any(|file| file.starts_with(changed));
     Ok(match Equality::from(relevant) {
       Equality::Equal => Self::Pending,
       Equality::Unequal => Self::None,
@@ -805,7 +833,9 @@ impl Watch {
     match open().run(watches) {
       Ok(directories) => Self::new(directories, path, theme, files).map(Some),
       Err(fault) => {
-        console_core_logging::warn!("compositor: could not watch configuration for edits: {fault}");
+        console_core_logging::warn!(
+          "compositor: could not watch configuration for edits: {fault}"
+        );
         Ok(None)
       }
     }
@@ -919,8 +949,17 @@ mod theme_tests {
     let unrelated = Path::new("/user/console/keyboard");
     let watched = [Some(config), Some(theme), None];
 
-    assert!(matches!(Change::for_path(theme, watched), Ok(Change::Pending)));
-    assert!(matches!(Change::for_path(config, watched), Ok(Change::Pending)));
-    assert!(matches!(Change::for_path(unrelated, watched), Ok(Change::None)));
+    assert!(matches!(
+      Change::for_path(theme, watched),
+      Ok(Change::Pending)
+    ));
+    assert!(matches!(
+      Change::for_path(config, watched),
+      Ok(Change::Pending)
+    ));
+    assert!(matches!(
+      Change::for_path(unrelated, watched),
+      Ok(Change::None)
+    ));
   }
 }

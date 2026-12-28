@@ -1,7 +1,7 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::xkb::code::Code;
 use crate::xkb::interner::Interned;
 use crate::xkb::interner::Interner;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -208,7 +208,10 @@ impl Iterator for CodeIter<'_> {
         let Ok(outcome) = next_absolute(self.entry, wanted, self.files);
         outcome
       }
-      CodeIterTy::Relative { directories, search } => {
+      CodeIterTy::Relative {
+        directories,
+        search,
+      } => {
         let Ok(found) = search.next_in(directories, self.entry, self.files);
         found
       }

@@ -1,7 +1,7 @@
 //! Read shared Matroska fields before each demuxer applies its validation policy.
 
-use console_core_iteration::reject::*;
 use console_core_extensible_binary_meta_language::{Children, float, uint};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use crate::identifiers::{
@@ -46,6 +46,13 @@ fn seek_entry(data: &[u8]) -> Result<SeekEntry, MissingSeekField> {
     }
   }
 
+  seek_entry_with_identifier(identifier, position)
+}
+
+fn seek_entry_with_identifier(
+  identifier: Option<u64>,
+  position: Option<u64>,
+) -> Result<SeekEntry, MissingSeekField> {
   let seek_identifier = identifier.ok_or(MissingSeekField::Identifier)?;
   let seek_position = position.ok_or(MissingSeekField::Position)?;
 
@@ -116,26 +123,35 @@ pub fn audio_track_fields(data: &[u8]) -> Result<AudioTrackFields, Never> {
   let mut fields = AudioTrackFields::default();
 
   for child in Children::from(data) {
-    match child.id {
-      SAMPLING_FREQUENCY => {
-        let Ok(value) = float(child.data);
-        fields.sampling_frequency = SampleRateHertz(value);
-      }
-      OUTPUT_SAMPLING_FREQUENCY => {
-        let Ok(value) = float(child.data);
-        fields.output_sampling_frequency = Some(SampleRateHertz(value));
-      }
-      CHANNELS => {
-        let Ok(value) = uint(child.data);
-        fields.channels = value;
-      }
-      BIT_DEPTH => {
-        let Ok(value) = uint(child.data);
-        fields.bit_depth = Some(value);
-      }
-      _other => {}
-    }
+    let Ok(()) = audio_track_fields_for_child(&mut fields, child);
   }
 
   Ok(fields)
+}
+
+fn audio_track_fields_for_child(
+  fields: &mut AudioTrackFields,
+  child: console_core_extensible_binary_meta_language::Elem<'_>,
+) -> Result<(), Never> {
+  match child.id {
+    SAMPLING_FREQUENCY => {
+      let Ok(value) = float(child.data);
+      fields.sampling_frequency = SampleRateHertz(value);
+    }
+    OUTPUT_SAMPLING_FREQUENCY => {
+      let Ok(value) = float(child.data);
+      fields.output_sampling_frequency = Some(SampleRateHertz(value));
+    }
+    CHANNELS => {
+      let Ok(value) = uint(child.data);
+      fields.channels = value;
+    }
+    BIT_DEPTH => {
+      let Ok(value) = uint(child.data);
+      fields.bit_depth = Some(value);
+    }
+    _other => {}
+  }
+
+  Ok(())
 }

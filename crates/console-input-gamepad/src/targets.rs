@@ -66,8 +66,8 @@ impl Target {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn no_two_targets_arrive_wearing_the_same_identity() {

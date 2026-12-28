@@ -1,7 +1,7 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{End, Error, IsCurrByteEqAnswer, PrefixMatch};
 use alloc::borrow::ToOwned;
 use alloc::vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -115,18 +115,6 @@ impl<'a> Stream<'a> {
   }
 
   #[inline]
-  pub fn next_byte(&self) -> Result<u8, Error> {
-    let Ok(native) = index(self.pos.within_limits_add(1));
-
-    self
-      .text
-      .as_bytes()
-      .get(native)
-      .copied()
-      .ok_or(Error::UnexpectedEndOfStream)
-  }
-
-  #[inline]
   pub fn advance(&mut self, count: u64) -> Result<(), Never> {
     let Ok(last) = self.last();
     self.pos = self.pos.within_limits_add(count).min(last);
@@ -222,6 +210,10 @@ impl<'a> Stream<'a> {
       None => {}
     }
 
+    self.parse_chars(start, chars)
+  }
+
+  fn parse_chars(&mut self, start: u64, chars: core::str::Chars<'_>) -> Result<&'a str, Error> {
     for c in chars {
       match c {
         '_' | 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '\u{00ee}'.. => {
@@ -254,6 +246,10 @@ impl<'a> Stream<'a> {
       byte @ (b'\'' | b'"') => byte,
       _ => return Err(Error::InvalidValue),
     };
+    self.parse_quote(quote)
+  }
+
+  fn parse_quote(&mut self, quote: u8) -> Result<&'a str, Error> {
     let mut previous = quote;
     let Ok(()) = self.advance(1);
     let start = self.pos;

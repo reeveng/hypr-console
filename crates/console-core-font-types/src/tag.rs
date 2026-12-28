@@ -42,12 +42,7 @@ impl Tag {
   pub fn new_checked(src: &[u8]) -> Result<Self, InvalidTag> {
     let Ok(length) = fitted::<_, u64>(src.len());
 
-    match length {
-      1..=4 => {}
-      0 | 5.. => return Err(InvalidTag::InvalidLength(length)),
-    }
-
-    let mut raw = BLANK_TAG;
+    let mut raw = Self::from_blank_tag(length)?;
     let mut part = TagPart::Name;
 
     for (pos, (slot, byte)) in (0u32..).zip(raw.iter_mut().zip(src.iter().copied())) {
@@ -63,6 +58,16 @@ impl Tag {
     }
 
     Ok(Self(raw))
+  }
+
+  fn from_blank_tag(length: u64) -> Result<[u8; 4], InvalidTag> {
+    match length {
+      1..=4 => {}
+      0 | 5.. => return Err(InvalidTag::InvalidLength(length)),
+    }
+
+    let raw = BLANK_TAG;
+    Ok(raw)
   }
 
   pub const fn from_u32(src: u32) -> Result<Self, Never> {
@@ -87,6 +92,10 @@ impl Tag {
       _ => {}
     }
 
+    self.validate_part()
+  }
+
+  fn validate_part(self) -> Result<(), InvalidTag> {
     let mut part = TagPart::Name;
 
     for (pos, byte) in (0u32..).zip(self.0) {

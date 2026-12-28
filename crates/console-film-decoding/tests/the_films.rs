@@ -1,14 +1,15 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
+use console_concurrency::Cores;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i64;
 use console_core_subtitle_files::{Seconds, Written};
 use console_film_decoding::{
-  Bitmap, Effect, Facts, Film, FramesPerSecond, LocalFilmFiles, Pictures, Sound, open, run_shared,
+  Bitmap, Effect, Facts, Film, FramesPerSecond, LocalFilmFiles, Picture, Pictures, Sound, open,
+  run_shared,
 };
-use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 
 const EVERY_CODEC: [(&str, Sound); 4] = [
   ("red-then-blue.h264.mp4", Sound::Silent),
@@ -60,11 +61,8 @@ fn middle_of(bitmap: &Bitmap) -> Result<Colour, Box<dyn Error>> {
   let said = pixel.ok_or("the middle is past the end of the picture")?;
 
   Ok(match said {
-    [red, green, blue, u8::MAX] => match (red > 200, green < 60, blue > 200) {
-      (true, true, false) => Colour::Red,
-      (false, true, true) => Colour::Blue,
-      (_, _, _) => Colour::Neither,
-    },
+    [201..=255, 0..=59, 0..=200, u8::MAX] => Colour::Red,
+    [0..=200, 0..=59, 201..=255, u8::MAX] => Colour::Blue,
     _ => Colour::Neither,
   })
 }
@@ -92,32 +90,53 @@ fn every_codec_says_how_long_how_big_and_whether_it_sounds() -> Result<(), Box<d
   Ok(())
 }
 
+fn pictures_from<'a>(
+  film: &'a Film,
+  named: &str,
+  from: Seconds,
+) -> Result<Pictures<'a>, Box<dyn Error>> {
+  let pictures = film.pictures(from, &console_core_parallel_execution::Serial)?;
+
+  pictures.ok_or_else(|| Box::<dyn Error>::from(format!("{named} has no pictures")))
+}
+
+fn decoded_pictures(pictures: &mut Pictures<'_>) -> Result<Vec<Picture>, Box<dyn Error>> {
+  let mut seen = Vec::new();
+
+  'over_pictures: for _each in 0..60 {
+    let next = Pictures::next_picture().run(pictures)?;
+
+    match next {
+      Some(picture) => seen.push(picture),
+      None => break 'over_pictures,
+    }
+  }
+
+  Ok(seen)
+}
+
+fn endpoints(seen: &[Picture]) -> Result<(Size<u32>, Colour, Colour), Box<dyn Error>> {
+  let first = seen.first().ok_or("no first")?;
+  let last = seen.last().ok_or("no last")?;
+  let (Ok(opening), Ok(closing)) = (first.color_pixels(), last.color_pixels());
+  let starting = middle_of(&opening)?;
+  let ending = middle_of(&closing)?;
+
+  Ok((opening.size, starting, ending))
+}
+
 #[test]
 fn every_codec_starts_red_and_ends_blue_and_shows_every_picture() -> Result<(), Box<dyn Error>> {
   for (named, _) in EVERY_CODEC {
     let film = film(named)?;
-    let pictures = film.pictures(Seconds(0.0), &console_core_parallel_execution::Serial)?;
-    let mut pictures_2 = pictures.ok_or(format!("{named} has no pictures"))?;
-    let mut seen = Vec::new();
-
-    'over_pictures: for _each in 0..60 {
-      let next = Pictures::next_picture().run(&mut pictures_2)?;
-
-      match next {
-        Some(picture) => seen.push(picture),
-        None => break 'over_pictures,
-      }
-    }
+    let mut pictures = pictures_from(&film, named, Seconds(0.0))?;
+    let seen = decoded_pictures(&mut pictures)?;
 
     assert_eq!(seen.len(), 50, "{named}");
 
-    let first = seen.first().ok_or("no first")?;
-    let last = seen.last().ok_or("no last")?;
-    let (Ok(first_2), Ok(last_2)) = (first.color_pixels(), last.color_pixels());
-    let starting = middle_of(&first_2)?;
-    let ending = middle_of(&last_2)?;
+    let (size, starting, ending) = endpoints(&seen)?;
 
-    assert_eq!(first_2.size, STORED, "{named}");
+    assert_eq!(size, STORED, "{named}");
     assert_eq!(starting, Colour::Red, "{named}");
     assert_eq!(ending, Colour::Blue, "{named}");
 
@@ -132,14 +151,20 @@ fn every_codec_starts_red_and_ends_blue_and_shows_every_picture() -> Result<(), 
   Ok(())
 }
 
+fn first_after_seek(film: &Film, named: &str) -> Result<Picture, Box<dyn Error>> {
+  let mut pictures = pictures_from(film, named, Seconds(1.5))?;
+  let next = Pictures::next_picture().run(&mut pictures)?;
+
+  next.ok_or_else(|| {
+    Box::<dyn Error>::from(format!("{named} has nothing after a second and a half"))
+  })
+}
+
 #[test]
 fn a_film_started_from_the_middle_starts_at_that_moment() -> Result<(), Box<dyn Error>> {
   for (named, _) in EVERY_CODEC {
     let film = film(named)?;
-    let pictures = film.pictures(Seconds(1.5), &console_core_parallel_execution::Serial)?;
-    let mut pictures_2 = pictures.ok_or(format!("{named} has no pictures"))?;
-    let next = Pictures::next_picture().run(&mut pictures_2)?;
-    let picture = next.ok_or(format!("{named} has nothing after a second and a half"))?;
+    let picture = first_after_seek(&film, named)?;
     let Ok(at) = picture.at();
     let Ok(drawn) = picture.color_pixels();
     let seen = middle_of(&drawn)?;
@@ -229,64 +254,48 @@ fn whole_milliseconds(seconds: Seconds) -> Result<i64, Never> {
 #[test]
 fn a_picture_drawn_smaller_is_its_own_colours_upright_at_that_size() -> Result<(), Box<dyn Error>>
 {
-  let Ok(cores) = SystemProcessorBudget::run(cores());
+  let Ok(one) = Cores::one();
+  let workers = std::num::NonZeroU32::new(3).ok_or("expected three workers")?;
+  let Ok(three) = Cores::limited(workers);
+  let landscape = Size {
+    width: 48,
+    height: 32,
+  };
+  let portrait = Size {
+    width: 32,
+    height: 48,
+  };
 
-  for (named, _) in EVERY_CODEC {
-    let film = film(named)?;
-    let first = run_shared(
-      Film::first_picture(&console_core_parallel_execution::Serial),
-      &film,
-    )?;
-    let picture = first.ok_or(format!("{named} has no first picture"))?;
-    let Ok(drawn) = picture.color_pixels_at(
-      Size {
-        width: 48,
-        height: 32,
-      },
-      cores,
-    );
-    let seen = middle_of(&drawn)?;
+  for cores in [one, three] {
+    let pictures = EVERY_CODEC
+      .into_iter()
+      .map(|(named, _)| (named, landscape))
+      .chain([("turned.h264.mp4", portrait)]);
 
-    assert_eq!(
-      (drawn.size, drawn.bytes.len()),
-      (
-        Size {
-          width: 48,
-          height: 32
-        },
-        6144
-      ),
-      "{named}"
-    );
-    assert_eq!(seen, Colour::Red, "{named}");
+    for (named, size) in pictures {
+      let drawn = scaled_first_picture(named, size, cores)?;
+      let seen = middle_of(&drawn)?;
+
+      assert_eq!((drawn.size, drawn.bytes.len()), (size, 6144), "{named}");
+      assert_eq!(seen, Colour::Red, "{named}");
+    }
   }
 
-  let film = film("turned.h264.mp4")?;
+  Ok(())
+}
+
+fn scaled_first_picture(
+  named: &str,
+  size: Size<u32>,
+  cores: Cores,
+) -> Result<Bitmap, Box<dyn Error>> {
+  let film = film(named)?;
   let first = run_shared(
     Film::first_picture(&console_core_parallel_execution::Serial),
     &film,
   )?;
-  let picture = first.ok_or("no first picture")?;
-  let Ok(drawn) = picture.color_pixels_at(
-    Size {
-      width: 32,
-      height: 48,
-    },
-    cores,
-  );
-  let seen = middle_of(&drawn)?;
+  let picture = first.ok_or(format!("{named} has no first picture"))?;
+  let Ok(drawn) = picture.color_pixels_at(size, cores);
 
-  assert_eq!(
-    (drawn.size, drawn.bytes.len()),
-    (
-      Size {
-        width: 32,
-        height: 48
-      },
-      6144
-    )
-  );
-  assert_eq!(seen, Colour::Red);
-
-  Ok(())
+  Ok(drawn)
 }

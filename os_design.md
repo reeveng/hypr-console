@@ -356,6 +356,54 @@ instances, and files are examples. An ID remains stable for the object's
 lifetime. Capability handles are local to their holders and carry the
 authority to act on the objects they reference.
 
+[Typed UUIDs](crates/console-core-universally-unique-identifiers/src/lib.rs)
+distinguish routed events, worker instances and durable jobs. The Rust type
+carries the kind. A mixed protocol must carry it separately. The issuer
+draws a fresh UUIDv4 from 16 bytes of platform entropy. A clock, a thread
+name and a process ID play no part in generation.
+
+On GNU/Linux, the [host adapter](crates/console-operating-system-randomness/src/lib.rs)
+uses `getrandom` in requests of at most 256 bytes. On supported systems glibc
+can serve them through the kernel's [vDSO](https://codebrowser.dev/linux/linux/lib/vdso/getrandom.c.html).
+The OS manages generator state and reseeding. The UUID registry stores
+reservations and has no seed of its own.
+
+The owner reserves the raw UUID across kinds before returning it. Only an
+occupied reservation permits another draw. Eight collisions, a full table,
+an entropy failure or a storage error stop issuance. A freestanding owner
+can lend a fixed-capacity registry for its lifetime. The Linux queue creates
+job records without replacement and retains an empty marker for each retired
+key. This costs one directory entry and inode per retired job. It protects
+controls across restarts while the queue state survives.
+Independent machines can still draw the same UUID. An owner combining
+their records must check for a conflict before admitting a new object.
+
+The randomness contract and fixed registry build without the standard
+library or a heap. Hosted callers enable the `host` feature and lend one
+[`SharedRegistry`](crates/console-core-randomness/src/host.rs) to every
+issuer in their session. The table retains one 128-bit key per reservation
+plus hash table overhead. Dropping the owner ends that guarantee. Starting
+another registry establishes a separate namespace, even in the same process.
+Keep one `HostWorkers` for related work and run effects on that host.
+`HostWorkers::run` creates an independent group for a single effect.
+The panel's task, command and background queues share a host. The status
+bar lends the same host to both workers and fibers.
+
+For a single ID, call `identifier`. For a known burst, `identifiers`
+reserves a whole batch before delivery. For a runtime count, pull from
+`identifier_stream`. Immediate delivery draws once per request unless a
+collision requires a retry. Buffered delivery reads up to 16 candidates at a time
+and draws the final partial group in one request. Neither mode starts a
+producer. A stopped reader leaves any reserved but unread UUIDs retired.
+The next reader can never receive those reservations in that namespace.
+
+The [Kani harnesses](crates/console-core-universally-unique-identifiers/proofs/issuance.rs)
+check two claims across types in a two-slot registry, bounded retry against
+an occupied ID and ordered delivery of the accepted IDs in a batch of up
+to two slots. They make no
+assumption about the quality of the draws. Entropy quality, external
+storage and concurrent host synchronization lie outside those proofs.
+
 An event has an ID of its own. It records the source PID when a process
 originated it and identifies the target object when the event has one.
 The event service gets the source PID from the sending context. Kernel and
@@ -520,6 +568,12 @@ faster desktop. The requester names the effect. The devices authenticate each
 other and the scheduler resolves where to send it. If no suitable worker is
 available, the effect can stay queued until a handler becomes available.
 See the [peer connection reference](forks/console-core-peer-connections/UPSTREAM.md).
+
+The [direct connection experiment](crates/console-peer-connections/README.md)
+checks two operator-confirmed device identities over an existing IP link.
+Each side chooses a connection check or a single bounded copy. It exercises
+authentication and a receipt before introducing service discovery, persistent
+grants or work scheduling.
 
 An effect can also change state owned by another device. A handheld can ask a
 worker to build an artifact, then ask the storage service to publish it. The
@@ -799,21 +853,40 @@ flush reply requires another barrier before acknowledging recovered data.
 The same code runs against a two-block VirtIO grant and a
 [device that loses replies](crates/console-operating-system-unified-extensible-firmware-interface/tests/the_durable_record.rs).
 
-The automated test starts eight guests on that disk. The first denies a
-write. The second allows a save and checks that a retry asks again after
-a one-time grant. The third denies a read. The fourth grants folder read
-access, verifies the saved bytes and denies the subsequent write. The host
-checks the document body and selector sectors after each denial. The fifth
-opens the document and retries the save with separate write permission.
-Both successful save sessions exercise the two faults and three requested
-replacements, then check every credit and the parent budget. Three further
-boots damage the executable, body and selector individually. Each must reject
-the disk before dispatch. The checksum detects accidental damage.
-The guest trusts its firmware, the marked fixture and VirtIO flush semantics.
+The automated test starts nine guests on that disk. The first denies a
+write. The second saves `draft-01` with a separate one-time grant for each
+attempt. Next the owner revokes a queued read, denies a read outright, then
+allows folder reads while denying the subsequent write. A sixth guest
+reopens the document and retries the save. The host checks both sectors
+after each denial and verifies the retry has left them unchanged. Three
+further boots damage the executable, body and selector individually.
+Each must reject the disk before dispatch. The guest trusts the firmware,
+the marked fixture and VirtIO flush semantics.
 
-This is a fixed three-task demonstration with one supervisor client, one
-generation and one immutable revision. The kernel still drives admission,
-publication and disk I/O. A general session needs independent clients,
+While the editor awaits request 4, the kernel holds the service after
+publication. A fourth ring-3 task uses a separate bootstrap channel to
+exchange its own marker, tries taking the result again and requests the
+document without a grant. Its second request returns a denial and no data.
+The worker also resumes during this interval. After the reader exits, the
+service faults. The supervisor replaces it and tests that a late reply
+cannot displace the peer-exit result. The editor retries with fresh
+transport authority. Eight editor credits and two reader credits return.
+The parent checks object counts and budget after teardown.
+
+After replacing the service, the supervisor uses a retired slot to start
+three children in turn. It cancels one blocked on a full pipe, handles a
+fault in the second and joins a third normally. Each pipe drains before
+end-of-stream. The supervisor rejects late exits from earlier children.
+
+This fixture has one generation and one immutable revision. The
+[installed disk](crates/console-operating-system-consoleos/README.md)
+shares the child lifecycle and runs a preemptible worker while a storage
+result waits for delivery. It supplies USB-driven views, account-scoped
+records, a restartable renderer and an isolated Ethernet test. The [editor, reader and storage process](crates/console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/desktop.rs)
+have separate user mappings. The supervisor transfers bounded data, checks
+each operation, owns the synchronous disk driver and retains a copy of the
+visible text. F8 faults and reaps the storage process, starts a replacement
+and discards the obsolete response. A general session needs
 per-service crash budgets and a user-space supervisor. Device services need
 their own reset and DMA retirement protocols before another process can take
 over the hardware. See [upstream designs and proposed tests](docs/architecture/native-references.md).

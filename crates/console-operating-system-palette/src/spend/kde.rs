@@ -4,8 +4,8 @@
 //! of this file, so a file manager and a print dialogue arrive already wearing
 //! the palette without a widget theme being installed to do it.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::palette::Palette;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_color::Short;
 
 fn rgb(code: &str) -> Result<String, Short> {
@@ -148,9 +148,9 @@ fn write_window_manager(palette: &Palette, lines: &mut Vec<String>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::spend::tests::blossom;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   #[test]
@@ -212,7 +212,8 @@ mod tests {
     let spent = spend(&palette)?;
 
     for line in spent.lines().reject(|line| line.is_empty()) {
-      let shaped = line.starts_with('[') && line.ends_with(']') || line.contains('=');
+      let shaped =
+        line.strip_prefix('[').is_some_and(|_| line.ends_with(']')) || line.contains('=');
       assert!(shaped, "{line:?} is neither a section nor a setting");
     }
 

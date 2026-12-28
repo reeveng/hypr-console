@@ -90,7 +90,7 @@ enum Walk {
 
 fn same_unit<'a>(previous: Unit<'a>, candidate: Unit<'a>) -> Result<Option<Unit<'a>>, Error> {
   match (
-    previous.registers == candidate.registers && previous.device == candidate.device,
+    (previous.registers, previous.device) == (candidate.registers, candidate.device),
     previous.kind >= candidate.kind,
   ) {
     (false, _) => Err(Error::MultipleUnits),
@@ -212,9 +212,13 @@ fn unit_header(kind: u8) -> Result<Option<u16>, Error> {
 }
 
 fn aligned_unit(segment: u16, registers: u64) -> Result<(), Error> {
-  let aligned = segment == 0 && registers != 0 && registers.is_multiple_of(16_384);
-
-  (aligned).then_some(()).ok_or(Error::Unsupported)
+  match (segment, registers) {
+    (0, 1..) => registers
+      .is_multiple_of(16_384)
+      .then_some(())
+      .ok_or(Error::Unsupported),
+    _ => Err(Error::Unsupported),
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -276,7 +280,14 @@ fn scope_end(entries: &[u8], range: Range, coverage: Coverage) -> Result<Coverag
   }
 }
 
-fn read_scope(entries: &[u8]) -> Result<Option<(&[u8], u8, u16, &[u8])>, Error> {
+struct ScopeEntry<'a> {
+  bytes: &'a [u8],
+  kind: u8,
+  device: u16,
+  tail: &'a [u8],
+}
+
+fn read_scope(entries: &[u8]) -> Result<Option<ScopeEntry<'_>>, Error> {
   let header = match entries.first_chunk::<4>() {
     Some(header) => header,
     None => return Ok(None),
@@ -286,11 +297,16 @@ fn read_scope(entries: &[u8]) -> Result<Option<(&[u8], u8, u16, &[u8])>, Error> 
   let size = entry_length(entries, kind)?;
   let (entry, tail) = split(entries, size)?;
 
-  Ok(Some((entry, kind, device, tail)))
+  Ok(Some(ScopeEntry {
+    bytes: entry,
+    kind,
+    device,
+    tail,
+  }))
 }
 
-fn walk_entry<'a>(
-  entries: &mut &'a [u8],
+fn walk_entry(
+  entries: &mut &[u8],
   coverage: &mut Coverage,
   range: &mut Range,
   requester: Requester,
@@ -298,7 +314,12 @@ fn walk_entry<'a>(
   let read = read_scope(entries)?;
 
   match read {
-    Some((bytes, kind, device, tail)) => {
+    Some(ScopeEntry {
+      bytes,
+      kind,
+      device,
+      tail,
+    }) => {
       *entries = tail;
 
       after_entry(Seen {
@@ -340,7 +361,7 @@ fn alias_matches(
   let [_, _, _, _, _, a, b, _] = *fields;
 
   Ok(Equality::from(
-    u16::from_le_bytes([a, b]) == requester.0 || device == requester.0,
+    [u16::from_le_bytes([a, b]), device].contains(&requester.0),
   ))
 }
 
@@ -411,7 +432,7 @@ fn apply_entry(mut seen: Seen<'_>) -> Result<Option<Coverage>, Error> {
       Ok(None)
     }
     0x04 => close_range(&mut seen),
-    0x42 | 0x43 | _ => other_entry(seen),
+    _ => other_entry(seen),
   }
 }
 
@@ -465,15 +486,7 @@ fn take_block<'a>(remaining: &mut &'a [u8]) -> Result<Option<Block<'a>>, Error> 
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the validated IVRS record length becomes a Rust slice boundary here"
-  )
-)]
 fn split(bytes: &[u8], length: u16) -> Result<(&[u8], &[u8]), Error> {
-  bytes
-    .split_at_checked(usize::from(length))
-    .ok_or(Error::Length)
+  let Ok(end) = console_core_number_conversion::index(length);
+  bytes.split_at_checked(end).ok_or(Error::Length)
 }

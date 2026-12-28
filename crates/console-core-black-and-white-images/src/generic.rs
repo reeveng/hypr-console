@@ -244,26 +244,9 @@ fn decode_row(
   let Ok(mut context) = hood.first(Point { x: 0, y: row }, bitmap, None);
 
   for x in 0..bitmap.size.width {
-    let Ok(column) = fitted::<_, i32>(x);
-    let at = Point { x: column, y: row };
+    let Ok(at) = decode_column(bitmap, hood, row, &mut context, x);
 
-    context = match x {
-      0 => context,
-      _ => {
-        let Ok(next) = hood.next(context, at, bitmap, None);
-
-        next
-      }
-    };
-
-    let skipped = match settings.skip {
-      Some(mask) => {
-        let Ok(pixel) = mask.get(at);
-
-        pixel
-      }
-      None => 0,
-    };
+    let Ok(skipped) = decode_skipped(settings, at);
 
     match skipped {
       0 => {
@@ -275,6 +258,38 @@ fn decode_row(
   }
 
   Ok(())
+}
+
+fn decode_column(
+  bitmap: &mut Bitmap,
+  hood: &Neighbourhood,
+  row: i32,
+  context: &mut u32,
+  x: u32,
+) -> Result<Point<i32>, Never> {
+  let Ok(column) = fitted::<_, i32>(x);
+  let at = Point { x: column, y: row };
+
+  *context = match x {
+    0 => *context,
+    _ => {
+      let Ok(next) = hood.next(*context, at, bitmap, None);
+
+      next
+    }
+  };
+  Ok(at)
+}
+
+fn decode_skipped(settings: &Settings<'_>, at: Point<i32>) -> Result<u8, Never> {
+  Ok(match settings.skip {
+    Some(mask) => {
+      let Ok(pixel) = mask.get(at);
+
+      pixel
+    }
+    None => 0,
+  })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,16 +315,22 @@ pub(crate) fn parse_adaptive(
   let Ok(taken) = index(count);
 
   for pixel in pixels.iter_mut().take(taken) {
-    let x = reader.signed_byte()?;
-    let y = reader.signed_byte()?;
-
-    match (y > 0, y == 0 && x >= 0) {
-      (false, false) => *pixel = Point { x, y },
-      (true, _) | (_, true) => return Err(DecodeError::InvalidAdaptivePixel),
-    }
+    parse_pixel(reader, pixel)?;
   }
 
   Ok(pixels)
+}
+
+fn parse_pixel(reader: &mut Reader<'_>, pixel: &mut Point<i8>) -> Result<(), DecodeError> {
+  let x = reader.signed_byte()?;
+  let y = reader.signed_byte()?;
+
+  match (y > 0, matches!((y, x), (0, 0..))) {
+    (false, false) => *pixel = Point { x, y },
+    (true, _) | (_, true) => return Err(DecodeError::InvalidAdaptivePixel),
+  }
+
+  Ok(())
 }
 
 pub(crate) fn parse<'a>(
@@ -318,23 +339,10 @@ pub(crate) fn parse<'a>(
 ) -> Result<Header<'a>, DecodeError> {
   let mut info = RegionInfo::parse(reader)?;
   let flags = reader.byte()?;
-  let coding = match flags & 1 {
-    0 => Coding::Decoder,
-    _ => Coding::Mmr,
-  };
+  let Ok(coding) = parse_coding(flags);
   let Ok(template) = Template::from_bits(flags.wrapping_shr(1));
-  let prediction = match flags & 0x08 {
-    0 => Prediction::Plain,
-    _ => Prediction::Typical,
-  };
-  let adaptive = match coding {
-    Coding::Mmr => [Point { x: 0, y: 0 }; 4],
-    Coding::Decoder => {
-      let Ok(count) = template.adaptive_count();
-
-      parse_adaptive(reader, count)?
-    }
-  };
+  let Ok(prediction) = parse_prediction(flags);
+  let adaptive = parse_for_adaptive(reader, coding, template)?;
   let mut data = reader.tail()?;
 
   match length {
@@ -364,6 +372,35 @@ pub(crate) fn parse<'a>(
       skip: None,
     },
     data,
+  })
+}
+
+fn parse_coding(flags: u8) -> Result<Coding, Never> {
+  Ok(match flags & 1 {
+    0 => Coding::Decoder,
+    _ => Coding::Mmr,
+  })
+}
+
+fn parse_prediction(flags: u8) -> Result<Prediction, Never> {
+  Ok(match flags & 0x08 {
+    0 => Prediction::Plain,
+    _ => Prediction::Typical,
+  })
+}
+
+fn parse_for_adaptive<'a>(
+  reader: &mut Reader<'a>,
+  coding: Coding,
+  template: Template,
+) -> Result<[Point<i8>; 4], DecodeError> {
+  Ok(match coding {
+    Coding::Mmr => [Point { x: 0, y: 0 }; 4],
+    Coding::Decoder => {
+      let Ok(count) = template.adaptive_count();
+
+      parse_adaptive(reader, count)?
+    }
   })
 }
 

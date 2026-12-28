@@ -176,7 +176,11 @@ fn expand_escapes(
     match escape {
       Escape::AfterPercent => {
         escape = Escape::Plain;
-        let lo = ident.span.lo.within_limits_add(offset).within_limits_subtract(1);
+        let lo = ident
+          .span
+          .lo
+          .within_limits_add(offset)
+          .within_limits_subtract(1);
         let Ok(()) = expand_escape(map, diagnostics, lo, c, &mut res);
       }
       Escape::Plain => match c {
@@ -321,10 +325,7 @@ impl Parser<'_, '_, '_> {
       Token::Ident(i) => {
         let Ok(meaning) = self.meaning_cache.get_case_sensitive(self.interner, i);
 
-        match Equality::from(meaning == Meaning::Include) {
-          Equality::Equal => self.parse_include(),
-          Equality::Unequal => self.parse_mapping(cache),
-        }
+        self.parse_ident(cache, meaning)
       }
       Token::Punctuation(Punctuation::Equals) => self.parse_mapping(cache),
       Token::GroupName(g) => self.parse_group_assignment(cache, g.spanned2(t.span)),
@@ -332,6 +333,17 @@ impl Parser<'_, '_, '_> {
         let Ok(unexpected_token) = self.unexpected_token(AFTER_EXCLAM, t);
         Err(unexpected_token)
       }
+    }
+  }
+
+  fn parse_ident<'a>(
+    &mut self,
+    cache: &'a mut ParserCache,
+    meaning: Meaning,
+  ) -> Result<Spanned<Line<'a>>, Spanned<ParserError>> {
+    match Equality::from(meaning == Meaning::Include) {
+      Equality::Equal => self.parse_include(),
+      Equality::Unequal => self.parse_mapping(cache),
     }
   }
 
@@ -360,8 +372,7 @@ impl Parser<'_, '_, '_> {
 
   fn parse_include<'a>(&mut self) -> Result<Spanned<Line<'a>>, Spanned<ParserError>> {
     let Ok(()) = self.skip();
-    let t = self.next(ANY_IDENT)?;
-    let ident = self.ident(t, ANY_IDENT)?;
+    let ident = self.parse_include_for_ident()?;
 
     match self.rest.first() {
       Some(after) => {
@@ -389,6 +400,11 @@ impl Parser<'_, '_, '_> {
     Ok(Line::Include(interned).spanned2(ident.span))
   }
 
+  fn parse_include_for_ident(&mut self) -> Result<Spanned<Interned>, Spanned<ParserError>> {
+    let t = self.next(ANY_IDENT)?;
+    self.ident(t, ANY_IDENT)
+  }
+
   fn parse_mapping<'a>(
     &mut self,
     cache: &'a mut ParserCache,
@@ -398,6 +414,26 @@ impl Parser<'_, '_, '_> {
     cache.mapping_keys.clear();
     cache.mapping_values.clear();
     let mut tokens = self.rest.iter();
+    let equals = self.parse_equals(cache, &mut tokens)?;
+
+    let mut hi = match equals {
+      Some(span) => span.hi,
+      None => {
+        let Ok(expected_but_eof) = self.expected_but_eof(self.end, MAPPING_KEY);
+        return Err(expected_but_eof);
+      }
+    };
+    let values = tokens.as_slice();
+    self.rest = &[];
+
+    self.parse_values(cache, lo, &mut hi, values)
+  }
+
+  fn parse_equals<'a>(
+    &mut self,
+    cache: &'a mut ParserCache,
+    tokens: &mut std::slice::Iter<'_, Spanned<Token>>,
+  ) -> Result<Option<Span>, Spanned<ParserError>> {
     let mut equals = None;
 
     for t in tokens.by_ref() {
@@ -416,19 +452,19 @@ impl Parser<'_, '_, '_> {
       cache.mapping_keys.push(key);
     }
 
-    let mut hi = match equals {
-      Some(span) => span.hi,
-      None => {
-        let Ok(expected_but_eof) = self.expected_but_eof(self.end, MAPPING_KEY);
-        return Err(expected_but_eof);
-      }
-    };
-    let values = tokens.as_slice();
-    self.rest = &[];
+    Ok(equals)
+  }
 
+  fn parse_values<'a>(
+    &mut self,
+    cache: &'a mut ParserCache,
+    lo: u32,
+    hi: &mut u32,
+    values: &[Spanned<Token>],
+  ) -> Result<Spanned<Line<'a>>, Spanned<ParserError>> {
     for t in values {
       let ident = self.ident(*t, MAPPING_VALUE)?;
-      hi = ident.span.hi;
+      *hi = ident.span.hi;
       let Ok(meaning) = self
         .meaning_cache
         .get_case_sensitive(self.interner, ident.val);
@@ -443,7 +479,7 @@ impl Parser<'_, '_, '_> {
       }
     }
 
-    Ok(Line::Mapping(&cache.mapping_keys, &cache.mapping_values).spanned(lo, hi))
+    Ok(Line::Mapping(&cache.mapping_keys, &cache.mapping_values).spanned(lo, *hi))
   }
 
   fn mapping_key(
@@ -457,22 +493,31 @@ impl Parser<'_, '_, '_> {
     match name {
       b"model" => Ok(MappingKey::Model),
       b"option" => Ok(MappingKey::Option),
-      named => match (named.strip_prefix(LAYOUT), named.strip_prefix(VARIANT)) {
-        (Some(suffix), _) => {
-          let Ok(offset) = fitted::<_, u32>(LAYOUT.len());
-          let index = self.mapping_key_index(ident, offset, suffix)?;
-          Ok(MappingKey::Layout(index))
-        }
-        (None, Some(suffix)) => {
-          let Ok(offset) = fitted::<_, u32>(VARIANT.len());
-          let index = self.mapping_key_index(ident, offset, suffix)?;
-          Ok(MappingKey::Variant(index))
-        }
-        (None, None) => {
-          let Ok(unexpected_token) = self.unexpected_token(MAPPING_KEY, token);
-          Err(unexpected_token)
-        }
-      },
+      named => self.mapping_key_for_named(ident, token, named),
+    }
+  }
+
+  fn mapping_key_for_named(
+    &self,
+    ident: Spanned<Interned>,
+    token: Spanned<Token>,
+    named: &[u8],
+  ) -> Result<MappingKey, Spanned<ParserError>> {
+    match (named.strip_prefix(LAYOUT), named.strip_prefix(VARIANT)) {
+      (Some(suffix), _) => {
+        let Ok(offset) = fitted::<_, u32>(LAYOUT.len());
+        let index = self.mapping_key_index(ident, offset, suffix)?;
+        Ok(MappingKey::Layout(index))
+      }
+      (None, Some(suffix)) => {
+        let Ok(offset) = fitted::<_, u32>(VARIANT.len());
+        let index = self.mapping_key_index(ident, offset, suffix)?;
+        Ok(MappingKey::Variant(index))
+      }
+      (None, None) => {
+        let Ok(unexpected_token) = self.unexpected_token(MAPPING_KEY, token);
+        Err(unexpected_token)
+      }
     }
   }
 
@@ -501,13 +546,7 @@ impl Parser<'_, '_, '_> {
       b"later" => MappingKeyIndex::Later,
       b"any" => MappingKeyIndex::Any,
       number => {
-        let group = match u32::from_bytes_dec(number) {
-          Some(value) => {
-            let Ok(group) = GroupIdx::new(value);
-            group
-          }
-          None => None,
-        };
+        let Ok(group) = Self::mapping_key_index_group(number);
 
         match group {
           Some(idx) => MappingKeyIndex::Value(idx),
@@ -520,6 +559,16 @@ impl Parser<'_, '_, '_> {
     };
 
     Ok(Some(named))
+  }
+
+  fn mapping_key_index_group(number: &[u8]) -> Result<Option<GroupIdx>, Never> {
+    Ok(match u32::from_bytes_dec(number) {
+      Some(value) => {
+        let Ok(group) = GroupIdx::new(value);
+        group
+      }
+      None => None,
+    })
   }
 
   fn parse_rule<'a>(
@@ -554,6 +603,17 @@ impl Parser<'_, '_, '_> {
       cache.rule_keys.push(key);
     }
 
+    let hi = self.parse_hi(cache, &tokens, equals)?;
+
+    Ok(Line::Rule(&cache.rule_keys, &cache.rule_values).spanned(lo, hi))
+  }
+
+  fn parse_hi<'a>(
+    &mut self,
+    cache: &'a mut ParserCache,
+    tokens: &std::slice::Iter<'_, Spanned<Token>>,
+    equals: Option<Span>,
+  ) -> Result<u32, Spanned<ParserError>> {
     let mut hi = match equals {
       Some(span) => span.hi,
       None => {
@@ -570,6 +630,6 @@ impl Parser<'_, '_, '_> {
       cache.rule_values.push(RuleValue { ident });
     }
 
-    Ok(Line::Rule(&cache.rule_keys, &cache.rule_values).spanned(lo, hi))
+    Ok(hi)
   }
 }

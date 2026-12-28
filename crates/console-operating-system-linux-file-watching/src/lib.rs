@@ -13,7 +13,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_core_state_machine::SingleEffectMachine;
 use console_operating_system_file_watching::{
   DirectoryWatch, DirectoryWatches, FileInvalidation, InvalidationBatch,
 };
@@ -155,6 +154,64 @@ impl DirectoryWatch for Directories {
         return Ok(());
       }
     };
+    let Ok(wanted) = self.refresh_wanted(folders);
+
+    let Ok(()) = self.refresh_descriptor(&watched, &wanted);
+
+    *watched = wanted;
+
+    Ok(())
+  }
+
+  fn changed(&self, folders: &[PathBuf]) -> io::Result<Option<FileInvalidation>> {
+    let mut room = [MaybeUninit::uninit(); 16 << 10];
+    let Ok(mut reader) = self.watch.reader(&mut room);
+    let watched = self
+      .watched
+      .try_borrow()
+      .map_err(|_refreshing| Errno::BUSY)?;
+    let scope = WatchScope {
+      requested: folders.iter().map(PathBuf::as_path).collect(),
+      ancestors: folders
+        .iter()
+        .flat_map(|folder| folder.ancestors())
+        .collect(),
+    };
+    let mut change = InvalidationBatch::default();
+
+    for _ in 0..RECORDS_PER_BUFFER {
+      match next(&mut reader) {
+        Ok(Notice::Overflow) => {
+          let Ok(()) = change.accumulate(FileInvalidation::Rescan);
+        }
+        Ok(Notice::Ignored) => {}
+        Err(Errno::INTR) => continue,
+        Ok(Notice::Modified {
+          directory, name, ..
+        }) => {
+          let directories = watched.get(&directory);
+          let Ok(()) = scope.changed(directories, name.as_deref(), &mut change);
+        }
+        Err(Errno::AGAIN) => break,
+        Err(fault) => return Err(fault),
+      }
+
+      match NoticeBuffer::from(reader.is_buffer_empty()) {
+        NoticeBuffer::Empty => break,
+        NoticeBuffer::Buffered => {}
+      }
+    }
+
+    let Ok(pending) = change.flush();
+    Ok(pending)
+  }
+}
+
+impl Directories {
+  fn refresh_wanted(
+    &self,
+    folders: &[PathBuf],
+  ) -> Result<BTreeMap<i32, BTreeSet<PathBuf>>, Never> {
     let mut wanted = BTreeMap::<i32, BTreeSet<PathBuf>>::new();
 
     for ancestor in folders
@@ -176,6 +233,14 @@ impl DirectoryWatch for Directories {
       }
     }
 
+    Ok(wanted)
+  }
+
+  fn refresh_descriptor(
+    &self,
+    watched: &std::cell::RefMut<'_, BTreeMap<i32, BTreeSet<PathBuf>>>,
+    wanted: &BTreeMap<i32, BTreeSet<PathBuf>>,
+  ) -> Result<(), Never> {
     for descriptor in watched
       .keys()
       .reject(|descriptor| wanted.contains_key(descriptor))
@@ -187,54 +252,7 @@ impl DirectoryWatch for Directories {
       }
     }
 
-    *watched = wanted;
-
     Ok(())
-  }
-
-  fn changed(&self, folders: &[PathBuf]) -> io::Result<Option<FileInvalidation>> {
-    let mut room = [MaybeUninit::uninit(); 16 << 10];
-    let Ok(mut reader) = self.watch.reader(&mut room);
-    let watched = self
-      .watched
-      .try_borrow()
-      .map_err(|_refreshing| Errno::BUSY)?;
-    let scope = WatchScope {
-      requested: folders.iter().map(PathBuf::as_path).collect(),
-      ancestors: folders
-        .iter()
-        .flat_map(|folder| folder.ancestors())
-        .collect(),
-    };
-    let Ok(initial) = InvalidationBatch::initialize(&(), None);
-    let mut change = initial.state;
-
-    for _ in 0..RECORDS_PER_BUFFER {
-      match next(&mut reader) {
-        Ok(Notice::Overflow) => {
-          let Ok(turn) = InvalidationBatch::handle(change, FileInvalidation::Rescan);
-          change = turn.state;
-        }
-        Ok(Notice::Ignored) => {}
-        Err(Errno::INTR) => continue,
-        Ok(Notice::Modified {
-          directory, name, ..
-        }) => {
-          let directories = watched.get(&directory);
-          let Ok(combined) = scope.changed(directories, name.as_deref(), change);
-          change = combined;
-        }
-        Err(Errno::AGAIN) => break,
-        Err(fault) => return Err(fault),
-      }
-
-      match NoticeBuffer::from(reader.is_buffer_empty()) {
-        NoticeBuffer::Empty => break,
-        NoticeBuffer::Buffered => {}
-      }
-    }
-
-    Ok(change)
   }
 }
 
@@ -248,8 +266,8 @@ impl WatchScope<'_> {
     &self,
     directories: Option<&BTreeSet<PathBuf>>,
     name: Option<&OsStr>,
-    mut change: Option<FileInvalidation>,
-  ) -> Result<Option<FileInvalidation>, Never> {
+    change: &mut InvalidationBatch,
+  ) -> Result<(), Never> {
     for directory in directories.into_iter().flatten() {
       let Ok(changed) = changed_path(directory, name);
       let relevant = self.ancestors.contains(changed.as_path())
@@ -260,15 +278,13 @@ impl WatchScope<'_> {
       match relevant.then_some(changed) {
         Some(at) => {
           let Ok(path) = file_paths::encode(&at);
-          let notice = FileInvalidation::Modified(path);
-          let Ok(turn) = InvalidationBatch::handle(change, notice);
-          change = turn.state;
+          let Ok(()) = change.accumulate(FileInvalidation::Modified(path));
         }
         None => {}
       }
     }
 
-    Ok(change)
+    Ok(())
   }
 }
 

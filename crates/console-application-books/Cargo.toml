@@ -21,6 +21,7 @@ name = "books-catalog"
 path = "src/bin/books-catalog.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-application-books-annotations = { path = "../console-application-books-annotations" }

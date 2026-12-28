@@ -44,8 +44,8 @@
 //! happened to take, can be found in the history rather than on the day it
 //! blocks a deploy. A skipped check did not run, so it writes nothing.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_time::ElapsedTime;
 use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::sync::Mutex;
@@ -376,7 +376,12 @@ fn one_device_check(
   match stop {
     Stop::Requested => {
       let Ok(()) = watching::quietly_handed(pass.watch, pass.counted, |final_tally| {
-        let Ok(()) = say(final_tally, pass.ink, check, How::Skipped("stopped".to_string()));
+        let Ok(()) = say(
+          final_tally,
+          pass.ink,
+          check,
+          How::Skipped("stopped".to_string()),
+        );
       });
 
       Ok(Keep::Stop)
@@ -428,14 +433,14 @@ fn on_the_device(
   ink: &Ansi,
   counted: &mut BTreeMap<&'static str, u32>,
 ) -> Result<(), Unchecked> {
-  let touching = match RunMode::from(asked.dry_run) {
-    RunMode::DryRun => DryRun::Pretend,
-    RunMode::Apply => DryRun::Really,
-  };
+  let Ok(touching) = on_the_device_touching(asked);
   let host = device::host()?;
   let stage = Device::new(&host, touching)?;
   let Ok(_kept_up) = kept_up(&host, touching);
-  let tier = Tier::from(asked.all || !asked.only.is_empty());
+  let tier = match Tier::from(asked.all) {
+    Tier::Whole => Tier::Whole,
+    Tier::WhatNothingElseCanAnswer => Tier::from(!asked.only.is_empty()),
+  };
   let Ok(running) = kept_checks(checks, tier, ink, counted);
 
   device_run(
@@ -447,6 +452,13 @@ fn on_the_device(
       counted,
     },
   )
+}
+
+fn on_the_device_touching(asked: &Arguments) -> core::result::Result<DryRun, Never> {
+  Ok(match RunMode::from(asked.dry_run) {
+    RunMode::DryRun => DryRun::Pretend,
+    RunMode::Apply => DryRun::Really,
+  })
 }
 
 struct DeviceAsk<'a> {
@@ -604,12 +616,7 @@ fn pressed_through(
   let Ok(()) = watching::done_showing(&mut stage);
   let Ok(()) = lasting::keep(&mut stage, press.lengths);
   let Ok(finished_at) = SystemMonotonicClock::run(monotonic_time());
-  let Ok(ended) = watching::ended(
-    passed,
-    &failed,
-    finished_at.time_since_or_zero(began),
-    card,
-  );
+  let Ok(ended) = watching::ended(passed, &failed, finished_at.time_since_or_zero(began), card);
   let ::core::result::Result::Ok(_) = watching::notify(&mut stage, &ended);
 
   finish_stage(ask.asked, &mut stage, ask.ink)
@@ -635,11 +642,7 @@ fn put_back(
   }
 }
 
-fn finish_stage(
-  asked: &Arguments,
-  stage: &mut Device<'_>,
-  ink: &Ansi,
-) -> Result<(), Unchecked> {
+fn finish_stage(asked: &Arguments, stage: &mut Device<'_>, ink: &Ansi) -> Result<(), Unchecked> {
   match RunMode::from(asked.dry_run) {
     RunMode::DryRun => {
       println!("\n{}it would have run:{}", ink.yellow, ink.off);

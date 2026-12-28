@@ -47,9 +47,7 @@ fn pack_palette(
 ) -> Rav1dResult {
   let PaletteBlock { block, visible } = shape;
 
-  (visible.height <= block.height && visible.width <= block.width)
-    .then_some(())
-    .ok_or_else(|| Rav1dError::EINVAL)?;
+  shape.check_visible_bounds()?;
 
   let packed_layout = contiguous_layout(Size {
     width: block.width.wrapping_div(2),
@@ -96,6 +94,13 @@ fn pack_visible_row(
 
   pack_row(token, PaletteRow { packed, indices })?;
 
+  pack_visible_row_with_source_padding(padding, source_padding)
+}
+
+fn pack_visible_row_with_source_padding(
+  padding: &mut [u8],
+  source_padding: &[u8],
+) -> Rav1dResult {
   match padding {
     [] => {}
     [_, ..] => {

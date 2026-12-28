@@ -1,27 +1,84 @@
 //! Native session for an immutable program set supplied by the image build.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_application_calculator_configuration::{self, Format, Request};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_number_conversion::{fixed_index, index, wrapped};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_kernel::events::KeyEdge;
 use console_kernel::interrupts::Address;
-use console_kernel::usb_keyboard::{BootReport, Shift, character};
+use console_operating_system_consoleos::events::KeyEdge;
+use console_operating_system_consoleos::input::{BootReport, Shift, character};
 use core::fmt;
 
 use crate::acpi::Root;
-use crate::firmware::configuration::Calculator;
+use crate::display::{self, FirmwareDisplay};
 use crate::input::{self, Action, line};
+use crate::serial::{self, PrimarySerialPort};
 use crate::userspace::{self, BootstrapProcessor, Reserved};
 use crate::xhci::{Error, Machine};
+use console_operating_system_consoleos::program_runtime::Application;
+use console_program_runtime::configuration::File;
 
 #[cfg(console_generation)]
 pub(super) const CALCULATOR: Option<&[u8]> =
   Some(include_bytes!(concat!(env!("OUT_DIR"), "/calculator.bin")));
 #[cfg(not(console_generation))]
 pub(super) const CALCULATOR: Option<&[u8]> = None;
+
+#[cfg(feature = "consoleos")]
+mod access;
+#[cfg(feature = "consoleos")]
+pub(crate) mod appearance;
+#[cfg(feature = "consoleos")]
+mod audio;
+#[cfg(feature = "consoleos")]
+mod calendar;
+#[cfg(feature = "consoleos")]
+mod folders;
+#[cfg(feature = "consoleos")]
+mod monitor;
+#[cfg(feature = "consoleos")]
+mod packages;
+#[cfg(feature = "consoleos")]
+mod panels;
+#[cfg(feature = "consoleos")]
+mod power;
+#[cfg(feature = "consoleos")]
+mod routing;
+#[cfg(feature = "consoleos")]
+mod shortcuts;
+#[cfg(feature = "consoleos")]
+use crate::userspace::scheduled::terminal::{Command, Notice, Terminal, Worker};
+#[cfg(feature = "consoleos")]
+mod workspace;
+#[cfg(feature = "consoleos")]
+use console_operating_system_consoleos::login::seat::Seat;
+
+#[cfg(feature = "consoleos")]
+pub(super) trait SessionFiles:
+  File
+  + console_operating_system_consoleos::files::document::Documents
+  + console_operating_system_consoleos::files::directory::Folders
+  + console_operating_system_consoleos::login::layout::Layouts
+  + appearance::Preferences
+  + userspace::scheduled::probe::Packages
+{
+  fn seat(&mut self) -> &mut Seat;
+}
+
+#[cfg(feature = "consoleos")]
+impl SessionFiles for crate::virtio_block::recovery::files::Home {
+  fn seat(&mut self) -> &mut Seat {
+    &mut self.seat
+  }
+}
+
+#[cfg(not(feature = "consoleos"))]
+pub(super) trait SessionFiles: File {}
+
+#[cfg(not(feature = "consoleos"))]
+impl<Settings: File> SessionFiles for Settings {}
 
 const ESCAPE: u16 = 0x29;
 const RETURN: u16 = 0x28;
@@ -201,56 +258,336 @@ fn toggle_format(format: Format) -> Result<Option<Effect>, Never> {
   })))
 }
 
-struct Session<'a> {
+struct Session<'a, Settings> {
   state: State,
-  program: &'static [u8],
-  memory: &'a mut Reserved,
-  stack: Address,
-  configuration: Calculator,
+  program: Option<Application>,
+  browser: userspace::document::Preview<'a>,
+  configuration: Settings,
+  #[cfg(feature = "consoleos")]
+  workspace: workspace::Workspace,
+  #[cfg(feature = "consoleos")]
+  link: crate::virtio_network::Link,
+  #[cfg(feature = "consoleos")]
+  access: access::Gate,
+  #[cfg(feature = "consoleos")]
+  power: power::Power,
+  #[cfg(feature = "consoleos")]
+  panels: panels::Panels,
+  #[cfg(feature = "consoleos")]
+  player: audio::Player,
+  #[cfg(feature = "consoleos")]
+  monitor: monitor::Output,
+  #[cfg(feature = "consoleos")]
+  removable: crate::xhci::volume::Drive,
+  #[cfg(feature = "consoleos")]
+  worker: Option<Worker>,
+  #[cfg(feature = "consoleos")]
+  terminal: Terminal,
+  #[cfg(feature = "consoleos")]
+  agenda: calendar::Agenda,
+  #[cfg(feature = "consoleos")]
+  download: crate::transfer::Transfer,
+  #[cfg(feature = "consoleos")]
+  probe: Option<userspace::scheduled::probe::Live>,
+  #[cfg(feature = "consoleos")]
+  clients: userspace::scheduled::desktop::Clients,
 }
 
-pub(super) fn run(
+pub(super) fn run<Settings: SessionFiles>(
   (root, machine): (Option<Root>, Machine),
   memory: &mut Reserved,
   stack: Address,
-  calculator: &'static [u8],
-  configuration: Calculator,
+  calculator: Option<Application>,
+  configuration: Settings,
 ) -> Result<(), Error> {
-  let availability = match calculator {
-    [_, ..] => Availability::Installed,
-    [] => Availability::Absent,
-  };
+  let availability = calculator
+    .as_ref()
+    .map_or(Availability::Absent, |_| Availability::Installed);
   let Ok(SingleTransition { state, .. }) = Launcher::initialize(&availability, None);
-  let session = Session {
+  #[cfg(feature = "consoleos")]
+  let clients =
+    userspace::scheduled::desktop::Clients::new(memory).map_err(|_| Error::Allocation)?;
+  let Ok(browser) = BootstrapProcessor::run(userspace::document::Preview::new(memory, stack));
+  #[cfg(feature = "consoleos")]
+  let Ok(agenda) = calendar::Agenda::new(root);
+  #[cfg(feature = "consoleos")]
+  let Ok(power) = power::Power::discover(root, machine);
+  #[cfg(feature = "consoleos")]
+  let removable = crate::xhci::volume::Drive::new(machine, root)?;
+  #[cfg(feature = "consoleos")]
+  let Ok(player) = audio::Player::new(machine);
+  #[cfg(feature = "consoleos")]
+  let Ok(monitor) = monitor::Output::discover(&power);
+  #[cfg(feature = "consoleos")]
+  let terminal = Terminal::new().map_err(|_allocation| Error::Allocation)?;
+  let created = Session {
+    #[cfg(feature = "consoleos")]
+    player,
+    #[cfg(feature = "consoleos")]
+    monitor,
+    #[cfg(feature = "consoleos")]
+    agenda,
+    #[cfg(feature = "consoleos")]
+    download: crate::transfer::Transfer::default(),
+    #[cfg(feature = "consoleos")]
+    probe: None,
+    #[cfg(feature = "consoleos")]
+    clients,
     state,
     program: calculator,
-    memory,
-    stack,
+    browser,
     configuration,
+    #[cfg(feature = "consoleos")]
+    workspace: workspace::Workspace::default(),
+    #[cfg(feature = "consoleos")]
+    link: crate::virtio_network::Link::New,
+    #[cfg(feature = "consoleos")]
+    access: access::Gate::default(),
+    #[cfg(feature = "consoleos")]
+    power,
+    #[cfg(feature = "consoleos")]
+    panels: panels::Panels::default(),
+    #[cfg(feature = "consoleos")]
+    removable,
+    #[cfg(feature = "consoleos")]
+    worker: None,
+    #[cfg(feature = "consoleos")]
+    terminal,
   };
-  let Ok(()) = launcher(calculator);
+  #[cfg(feature = "consoleos")]
+  let Ok(session) = created.begin();
+  #[cfg(not(feature = "consoleos"))]
+  let session = {
+    let Ok(()) = launcher(availability);
+    created
+  };
 
-  input::listen(root, machine, session, Session::key, || {
+  input::drive(root, machine, session, Session::turn, || {
     line(format_args!("Console keyboard ready"))
   })
 }
 
-fn launcher(calculator: &[u8]) -> Result<(), Never> {
+fn launcher(calculator: Availability) -> Result<(), Never> {
   let Ok(()) = line(format_args!("Console launcher"));
+  #[cfg(feature = "consoleos")]
+  let Ok(()) = line(format_args!(
+    "F1: Editor | F2: Reader | F5: Local browser | F6: Network test"
+  ));
+
+  #[cfg(feature = "consoleos")]
+  let Ok(()) = line(format_args!(
+    "F7: Child input | F10: Stream or cancel | F11: Child fault | K: Calendar | L: Packages | V: Files | A: Audio"
+  ));
+
+  #[cfg(feature = "consoleos")]
+  let Ok(()) = line(format_args!(
+    "Z: Text size | Y: Intensity | G: Open USB volume | H: Copy part | Backtick: Controls"
+  ));
+
+  #[cfg(feature = "consoleos")]
+  let Ok(()) = line(format_args!(
+    "W: Save layout | Q: Restore layout | Scroll Lock: Switch display"
+  ));
 
   match calculator {
-    [_, ..] => line(format_args!("C: Calculator | Esc: Exit")),
-    [] => line(format_args!("Esc: Exit")),
+    Availability::Installed => line(format_args!("C: Calculator | Esc: Exit")),
+    Availability::Absent => line(format_args!("Esc: Exit")),
   }
 }
 
-impl Session<'_> {
-  fn key(&mut self, code: u16, edge: KeyEdge, report: BootReport) -> Result<Action, Never> {
-    match edge {
-      KeyEdge::Release => return Ok(Action::Continue),
-      KeyEdge::Press => {}
+#[cfg(feature = "consoleos")]
+impl<Settings: SessionFiles> routing::Desktop for Session<'_, Settings> {
+  type Input = input::Turn;
+  type Action = Action;
+
+  fn intercept(
+    &mut self,
+    stage: routing::Stage,
+    turn: &input::Turn,
+  ) -> Result<Option<Action>, Never> {
+    use routing::Stage;
+
+    match stage {
+      Stage::Display => {
+        let Ok(()) = self.poll_display();
+        Ok(None)
+      }
+      Stage::Seat => self.authorize(turn),
+      Stage::Playback => self.playback(turn),
+      Stage::Panels => {
+        let Ok(handled) = self.panel_input(turn);
+        Ok(handled.map(|()| Action::Continue))
+      }
+      Stage::Worker => self.dispatch_worker(),
+    }
+  }
+
+  fn deliver(&mut self, turn: input::Turn) -> Result<Action, Never> {
+    let Ok(destination) = match self.state.view {
+      View::Launcher => self.browser.route(&turn),
+      View::Calculator(_) | View::Exited => Ok(userspace::document::Focus::Session),
+    };
+
+    match destination {
+      userspace::document::Focus::Browser => self.browser_turn(turn),
+      userspace::document::Focus::Session => self.session_turn(turn),
+    }
+  }
+}
+
+#[cfg(feature = "consoleos")]
+impl<Settings: SessionFiles> Session<'_, Settings> {
+  fn begin(mut self) -> Result<Self, Never> {
+    let Ok(_capture) = crate::display::FirmwareDisplay::run(crate::display::prepare_capture());
+    let Ok(()) = self.welcome();
+    Ok(self)
+  }
+
+  fn turn(&mut self, turn: input::Turn) -> Result<Action, Never> {
+    console_core_state_machine::portable::Effect::run(routing::dispatch(turn), self)
+  }
+
+  fn dispatch_worker(&mut self) -> Result<Option<Action>, Never> {
+    let Ok(pending) = self.workspace.pending();
+    let Ok((memory, stack)) = self.browser.execution();
+
+    match Worker::turn(&mut self.worker, pending, memory, stack) {
+      Ok(_) => Ok(None),
+      Err(fault) => {
+        let Ok(()) = line(format_args!("Worker dispatch failed: {fault:?}"));
+        Ok(Some(Action::Exit))
+      }
+    }
+  }
+
+  fn browser_turn(&mut self, turn: input::Turn) -> Result<Action, Never> {
+    let Ok(action) = BootstrapProcessor::run(self.browser.turn(turn));
+    let Ok(focus) = self.browser.focus();
+
+    match focus {
+      userspace::document::Focus::Session => {
+        let Ok(()) = self.restore_workspace();
+      }
+      userspace::document::Focus::Browser => {}
     }
 
+    Ok(action)
+  }
+
+  fn desktop_key(&mut self, code: u16, report: BootReport) -> Result<Action, Never> {
+    use shortcuts::Shortcut;
+
+    let Ok(binding) = shortcuts::lookup(code);
+
+    match (binding, &self.probe) {
+      #[cfg(feature = "consoleos-test")]
+      (Some(Shortcut::NativeTest), Some(_)) => {
+        let Ok(()) = line(format_args!("Native test failed: close Probe first"));
+        Ok(Action::Continue)
+      }
+      #[cfg(feature = "consoleos-test")]
+      (Some(Shortcut::NativeTest), None) => self.run_test_program(),
+      (Some(Shortcut::Global(system)), _) => self.system_key(system),
+      (Some(Shortcut::Launcher(app)), _) => self.workspace_key(Some(app), code, report),
+      (None, _) => self.workspace_key(None, code, report),
+    }
+  }
+
+  fn system_key(&mut self, system: shortcuts::System) -> Result<Action, Never> {
+    use shortcuts::System;
+
+    match system {
+      System::SwapScreen => self.move_screen(),
+      System::Network => self.network_test(),
+      System::Input => self.child(Command::Input),
+      System::Stream => self.child(Command::Stream),
+      System::Fault => self.child(Command::Fault),
+    }
+  }
+
+  fn network_test(&mut self) -> Result<Action, Never> {
+    let Ok(()) = match self.link.fetch() {
+      Ok(token) => line(format_args!(
+        "Network token {:08x}",
+        u32::from_be_bytes(token)
+      )),
+      Err(error) => line(format_args!("Network offline {error:?}")),
+    };
+    Ok(Action::Continue)
+  }
+
+  fn workspace_key(
+    &mut self,
+    launcher: Option<shortcuts::App>,
+    code: u16,
+    report: BootReport,
+  ) -> Result<Action, Never> {
+    let Ok((workspace, mut host)) = self.workspace_host();
+    let Ok(route) = workspace.key(code, report, &mut host);
+
+    match (route, launcher) {
+      (workspace::Route::Handled, _) => Ok(Action::Continue),
+      (workspace::Route::Launcher, Some(app)) => self.open_app(app),
+      (workspace::Route::Launcher, None) => self.calculator_key(code, report),
+    }
+  }
+
+  fn open_app(&mut self, app: shortcuts::App) -> Result<Action, Never> {
+    use shortcuts::App;
+
+    let Ok(()) = match app {
+      App::Files(action) => self.folders(action),
+      App::Packages(action) => return self.packages(action),
+      App::Audio => self.player.open(),
+      App::Settings(setting) => self.settings_key(setting),
+      App::Calendar(command) => self.agenda.handle(command),
+    };
+    Ok(Action::Continue)
+  }
+
+  fn settings_key(&mut self, setting: shortcuts::Setting) -> Result<(), Never> {
+    use shortcuts::Setting;
+
+    match setting {
+      Setting::SaveLayout => self.save_layout(),
+      Setting::RestoreLayout => self.restore_layout(),
+      Setting::Appearance(change) => self.change_display(change),
+    }
+  }
+}
+
+impl<Settings: SessionFiles> Session<'_, Settings> {
+  #[cfg(not(feature = "consoleos"))]
+  fn turn(&mut self, turn: input::Turn) -> Result<Action, Never> {
+    self.session_turn(turn)
+  }
+
+  fn session_turn(&mut self, turn: input::Turn) -> Result<Action, Never> {
+    match turn {
+      input::Turn::Key {
+        code,
+        edge: KeyEdge::Press,
+        report,
+      } => {
+        #[cfg(feature = "consoleos")]
+        match self.state.view {
+          View::Launcher => return self.desktop_key(code, report),
+          View::Calculator(_) | View::Exited => {}
+        }
+
+        self.calculator_key(code, report)
+      }
+      #[cfg(feature = "consoleos")]
+      input::Turn::Tap(_) => Ok(Action::Continue),
+      input::Turn::Key {
+        edge: KeyEdge::Release,
+        ..
+      }
+      | input::Turn::Idle => Ok(Action::Continue),
+    }
+  }
+
+  fn calculator_key(&mut self, code: u16, report: BootReport) -> Result<Action, Never> {
     let pressed = Event::Pressed(code, report);
     let program = Launcher::respond(self.state, pressed, EFFECTS_PER_KEY, |effect| {
       move |session: &mut Self| session.perform(effect)
@@ -275,7 +612,7 @@ impl Session<'_> {
 
   fn perform(&mut self, effect: Effect) -> Result<Event, Never> {
     let Ok(()) = match effect {
-      Effect::ShowLauncher => launcher(self.program),
+      Effect::ShowLauncher => launcher(self.state.calculator),
       Effect::OpenCalculator(fallback) => return self.open_calculator(fallback),
       Effect::SaveFormat(next) => return self.save_format(next),
       Effect::ShowExpression(_)
@@ -290,7 +627,7 @@ impl Session<'_> {
   fn show_result(&mut self, effect: Effect) -> Result<(), Never> {
     match effect {
       Effect::ShowLauncher | Effect::OpenCalculator(_) | Effect::SaveFormat(_) => Ok(()),
-      Effect::ShowExpression(expression) => line(format_args!("{expression}")),
+      Effect::ShowExpression(expression) => expression.show(),
       Effect::ExpressionFull => line(format_args!("Expression is full. Press Backspace.")),
       Effect::InvalidExpression => line(format_args!(
         "Enter two whole numbers from 0 to 65535 with +, -, * or /."
@@ -305,7 +642,7 @@ impl Session<'_> {
 
   fn open_calculator(&mut self, fallback: Format) -> Result<Event, Never> {
     let Ok(()) = line(format_args!(
-      "Calculator opened. Type 12+34 and press Enter. Esc returns."
+      "Calculator opened. Type a calculation and press Enter. Esc returns."
     ));
     let read = console_application_calculator_configuration::run(Request::Open);
     let loaded = console_program_runtime::Effect::run(read, &mut self.configuration);
@@ -344,15 +681,21 @@ impl Session<'_> {
     argument: [u8; 8],
     format: Format,
   ) -> Result<(), Never> {
-    let calculation = userspace::calculate(self.memory, self.stack, self.program, argument);
+    let program = match &mut self.program {
+      Some(matched_program) => matched_program,
+      None => return line(format_args!("Calculator is not installed")),
+    };
 
-    match BootstrapProcessor::run(calculation) {
-      Ok(Some(answer)) => match format {
-        Format::Decimal => line(format_args!("{expression} = {answer}")),
-        Format::Scientific => line(format_args!("{expression} = {answer:e}")),
-      },
-      Ok(None) => line(format_args!("{expression} = Error")),
-      Err(error) => line(format_args!("Calculator could not run: {error}")),
+    let Ok((memory, stack)) = self.browser.execution();
+    let result = program.run(move |_context, image| {
+      let calculation = userspace::calculate(memory, stack, image, argument);
+      BootstrapProcessor::run(calculation)
+    });
+
+    match result {
+      Err(error) => line(format_args!("Calculator launch failed: {error}")),
+      Ok(Err(error)) => line(format_args!("Calculator could not run: {error}")),
+      Ok(Ok(answer)) => expression.show_answer(answer, format),
     }
   }
 }
@@ -394,6 +737,31 @@ impl Expression {
     bytes: [0; 11],
     length: 0,
   };
+
+  #[doc = "Keep the expression off the serial log because it survives a screen lock."]
+  fn show(&self) -> Result<(), Never> {
+    let Ok(()) = FirmwareDisplay::run(display::print(format_args!("{self}")));
+    PrimarySerialPort::run(serial::print("console-kernel: Calculator input updated"))
+  }
+
+  fn show_answer(&self, result: Option<f64>, format: Format) -> Result<(), Never> {
+    let answer = match result {
+      Some(number) => number,
+      None => {
+        let Ok(()) = FirmwareDisplay::run(display::print(format_args!("{self} = Error")));
+        return PrimarySerialPort::run(serial::print(
+          "console-kernel: Calculator error displayed",
+        ));
+      }
+    };
+    let Ok(()) = match format {
+      Format::Decimal => FirmwareDisplay::run(display::print(format_args!("{self} = {answer}"))),
+      Format::Scientific => {
+        FirmwareDisplay::run(display::print(format_args!("{self} = {answer:e}")))
+      }
+    };
+    PrimarySerialPort::run(serial::print("console-kernel: Calculator result displayed"))
+  }
 
   fn append(&mut self, byte: u8) -> Result<Insertion, Never> {
     let Ok(end) = index(self.length);
@@ -481,5 +849,34 @@ fn operand(text: &str) -> Result<u16, InvalidExpression> {
   match OperandSyntax::from(text.bytes().all(|byte| byte.is_ascii_digit())) {
     OperandSyntax::Decimal => text.parse().map_err(|_| InvalidExpression::Operand),
     OperandSyntax::Invalid => Err(InvalidExpression::Operand),
+  }
+}
+
+#[cfg(feature = "consoleos")]
+impl<S: SessionFiles> Session<'_, S> {
+  fn workspace_host(
+    &mut self,
+  ) -> Result<
+    (
+      &mut workspace::Workspace,
+      userspace::scheduled::desktop::Host<'_, S>,
+    ),
+    Never,
+  > {
+    let Ok((memory, stack)) = self.browser.execution();
+    Ok((
+      &mut self.workspace,
+      userspace::scheduled::desktop::Host {
+        clients: &mut self.clients,
+        files: &mut self.configuration,
+        memory,
+        stack,
+      },
+    ))
+  }
+
+  fn restore_workspace(&mut self) -> Result<(), Never> {
+    let Ok((workspace, mut host)) = self.workspace_host();
+    workspace.restore(&mut host)
   }
 }

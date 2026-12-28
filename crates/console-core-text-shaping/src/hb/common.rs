@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{CursorEnd, Emptiness, Flow, Orientation, Requirements};
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use core::{
   ops::{Bound, RangeBounds},
@@ -258,31 +258,17 @@ fn parse_feature_settings(
     explicit_value
   })
   .is_some();
-  let Ok(number) = p.consume_i32();
-  let value1 = match number {
-    Some(parsed) => Some(parsed),
-    None => {
-      let Ok(setting) = p.consume_switch();
-      setting
-    }
-  };
+  let Ok(value1) = parse_consume_i(p);
 
-  match Requirements::from(had_equal && value1.is_none()) {
-    Requirements::Met => return Ok(None),
-    Requirements::Unmet => {}
+  match (
+    Requirements::from(had_equal),
+    Requirements::from(value1.is_none()),
+  ) {
+    (Requirements::Met, Requirements::Met) => return Ok(None),
+    (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
   }
 
-  match value1 {
-    Some(parsed_value) => {
-      let Ok(value1_u32) = console_core_number_conversion::wrapped::<_, u32>(parsed_value);
-      value = value1_u32;
-    }
-    None => {}
-  }
-
-  let Ok(()) = p.skip_spaces();
-
-  let Ok(at_end) = p.at_end();
+  let Ok(at_end) = parse_at_end(p, &mut value, value1);
 
   match at_end {
     CursorEnd::BeforeEnd => return Ok(None),
@@ -295,6 +281,35 @@ fn parse_feature_settings(
     start,
     end,
   }))
+}
+
+fn parse_consume_i(p: &mut TextParser) -> Result<Option<i32>, Never> {
+  let Ok(number) = p.consume_i32();
+  Ok(match number {
+    Some(parsed) => Some(parsed),
+    None => {
+      let Ok(setting) = p.consume_switch();
+      setting
+    }
+  })
+}
+
+fn parse_at_end(
+  p: &mut TextParser,
+  value: &mut u32,
+  value1: Option<i32>,
+) -> Result<CursorEnd, Never> {
+  match value1 {
+    Some(parsed_value) => {
+      let Ok(value1_u32) = console_core_number_conversion::wrapped::<_, u32>(parsed_value);
+      *value = value1_u32;
+    }
+    None => {}
+  }
+
+  let Ok(()) = p.skip_spaces();
+
+  p.at_end()
 }
 
 fn parse_feature_end(p: &mut TextParser) -> Result<u32, console_core_never::Never> {
@@ -315,24 +330,7 @@ fn feature_range(p: &mut TextParser) -> Result<Option<(u32, u32)>, console_core_
     None => 0,
   });
 
-  let end = match crate::explicit_answers::PatternMatch::from(matches!(
-    {
-      let Ok(explicit_value) = p.curr_byte();
-      explicit_value
-    },
-    Some(b':' | b';')
-  )) {
-    crate::explicit_answers::PatternMatch::Matched => {
-      let Ok(limit) = parse_feature_end(p);
-      limit
-    }
-    crate::explicit_answers::PatternMatch::Mismatched => {
-      match Requirements::from(start_opt.is_some() && start != HB_FEATURE_GLOBAL_END) {
-        Requirements::Met => u32::wrapping_add(start, 1),
-        Requirements::Unmet => u32::MAX,
-      }
-    }
-  };
+  let Ok(end) = feature_range_start_opt(p, start_opt, start);
 
   (match p.consume_byte(b']') {
     Ok(Some(explicit_value)) => explicit_value,
@@ -340,6 +338,36 @@ fn feature_range(p: &mut TextParser) -> Result<Option<(u32, u32)>, console_core_
   });
 
   Ok(Some((start, end)))
+}
+
+fn feature_range_start_opt(
+  p: &mut TextParser,
+  start_opt: Option<i32>,
+  start: u32,
+) -> core::result::Result<u32, Never> {
+  Ok(
+    match crate::explicit_answers::PatternMatch::from(matches!(
+      {
+        let Ok(explicit_value) = p.curr_byte();
+        explicit_value
+      },
+      Some(b':' | b';')
+    )) {
+      crate::explicit_answers::PatternMatch::Matched => {
+        let Ok(limit) = parse_feature_end(p);
+        limit
+      }
+      crate::explicit_answers::PatternMatch::Mismatched => {
+        match (
+          Requirements::from(start_opt.is_some()),
+          Requirements::from(start != HB_FEATURE_GLOBAL_END),
+        ) {
+          (Requirements::Met, Requirements::Met) => u32::wrapping_add(start, 1),
+          (Requirements::Unmet, _) | (_, Requirements::Unmet) => u32::MAX,
+        }
+      }
+    },
+  )
 }
 
 #[cfg(test)]
@@ -1459,8 +1487,9 @@ impl Feature {
         migrated_value
       }
       Bound::Excluded(&excluded) => {
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(excluded.within_limits_subtract(1).min(max));
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+          excluded.within_limits_subtract(1).min(max),
+        );
         migrated_value
       }
       Bound::Unbounded => {
@@ -1479,9 +1508,10 @@ impl Feature {
 
   #[must_use]
   pub(crate) fn is_global(&self) -> Result<crate::explicit_answers::Scope, Never> {
-    Ok(crate::explicit_answers::Scope::from(
-      self.start == 0 && self.end == HB_FEATURE_GLOBAL_END,
-    ))
+    Ok(crate::explicit_answers::Scope::from(matches!(
+      (self.start, self.end),
+      (0, HB_FEATURE_GLOBAL_END)
+    )))
   }
 }
 

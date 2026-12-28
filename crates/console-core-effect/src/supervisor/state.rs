@@ -22,7 +22,9 @@ fn retryable<E: Classified>(exit: &Exit<(), E>) -> Result<&Cause<E>, StopReason>
     Exit::Failure(Cause::Die(_) | Cause::Sequential(_, _)) => Err(StopReason::Fatal),
     Exit::Failure(cause @ Cause::Fail(fault)) => {
       let Ok(classification) = fault.classification();
-      (classification.recovery == Recovery::Retryable).then_some(cause).ok_or(StopReason::Fatal)
+      (classification.recovery == Recovery::Retryable)
+        .then_some(cause)
+        .ok_or(StopReason::Fatal)
     }
   }
 }

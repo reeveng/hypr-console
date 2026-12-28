@@ -90,7 +90,7 @@ impl Ports for PrimarySerialPort {
   }
 }
 
-#[must_use]
+#[must_use = "provide the serial port to perform this operation"]
 pub fn open<SerialPorts: Ports>() -> impl Effect<Serial, Never, SerialPorts> {
   |ports: &mut SerialPorts| {
     let Ok(status) = ports.status();
@@ -112,7 +112,7 @@ pub fn open<SerialPorts: Ports>() -> impl Effect<Serial, Never, SerialPorts> {
   }
 }
 
-#[must_use]
+#[must_use = "provide the serial port to perform this operation"]
 pub fn print<SerialPorts: Ports>(line: &str) -> impl Effect<(), Never, SerialPorts> {
   move |ports: &mut SerialPorts| transmit(line.bytes().chain(*b"\r\n"), ports)
 }

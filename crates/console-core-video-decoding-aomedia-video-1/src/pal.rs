@@ -1,11 +1,11 @@
 //! Pack visible palette indices into pairs and repeat the padded block edges.
 
 #![forbid(unsafe_code)]
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::src::cpu::CpuFlags;
 use crate::src::enum_map::DefaultValue;
 use crate::src::error::{Rav1dError::EINVAL, Rav1dResult};
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, indices};
@@ -45,15 +45,22 @@ impl PaletteBlock {
     Ok(Self { block, visible })
   }
 
+  pub(crate) fn check_visible_bounds(self) -> Rav1dResult {
+    (self.visible.width <= self.block.width)
+      .then_some(())
+      .ok_or(EINVAL)?;
+    (self.visible.height <= self.block.height)
+      .then_some(())
+      .ok_or(EINVAL)
+  }
+
   pub(crate) fn layouts(self) -> Rav1dResult<PaletteLayouts> {
     match (self.visible.width, self.visible.height) {
       (0, _) | (_, 0) => return Err(EINVAL),
       (1.., 1..) => {}
     }
 
-    (self.visible.width <= self.block.width && self.visible.height <= self.block.height)
-      .then_some(())
-      .ok_or_else(|| EINVAL)?;
+    self.check_visible_bounds()?;
 
     let shape = self;
     let packed_width = self.block.width.wrapping_div(2);
@@ -139,6 +146,10 @@ fn finish_separate(output: &mut [u8], source: &[u8], layouts: &PaletteLayouts) -
     }
   }
 
+  finish_rows_mut(output, source, layouts)
+}
+
+fn finish_rows_mut(output: &mut [u8], source: &[u8], layouts: &PaletteLayouts) -> Rav1dResult {
   let source_rows = layouts
     .source
     .rows(source)
@@ -190,6 +201,10 @@ fn pack_first_row_in_place(staging: &mut [u8], layouts: &PaletteLayouts) -> Rav1
     *destination = low | high.wrapping_shl(4);
   }
 
+  finish_visible_pairs(staging, layouts)
+}
+
+fn finish_visible_pairs(staging: &mut [u8], layouts: &PaletteLayouts) -> Rav1dResult {
   match layouts.visible_pairs.cmp(&layouts.packed_width) {
     core::cmp::Ordering::Less => {
       let Ok(edge) = index(layouts.shape.visible.width);

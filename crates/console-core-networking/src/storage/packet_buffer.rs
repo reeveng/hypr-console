@@ -1,6 +1,6 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::slice_storage::SliceStorage;
 use crate::storage::BufferRegion;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 use crate::storage::{Full, RingBuffer};
 
@@ -78,16 +78,7 @@ impl<'a, H> PacketBuffer<'a, H> {
   }
 
   fn reserve(&mut self, size: u32) -> Result<(), Full> {
-    let Ok(empty) = self.payload_ring.is_empty();
-
-    match empty {
-      crate::explicit_answers::Emptiness::Empty => {
-        let Ok(()) = self.payload_ring.clear();
-      }
-      crate::explicit_answers::Emptiness::NonEmpty => {}
-    }
-
-    let Ok(window) = self.payload_ring.window();
+    let Ok(window) = self.reserve_window();
     let Ok(contiguous) = self.payload_ring.contiguous_window();
     let Ok(slots) = self.metadata_ring.window();
 
@@ -101,13 +92,30 @@ impl<'a, H> PacketBuffer<'a, H> {
           core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {}
         }
 
-        let Ok(padding) = PacketMetadata::padding(contiguous);
-        let slot = self.metadata_ring.enqueue_one()?;
-        *slot = padding;
-        let Ok(_padding_bytes) = self.payload_ring.enqueue_many(contiguous);
-        Ok(())
+        self.reserve_with_contiguous(contiguous)
       }
     }
+  }
+
+  fn reserve_with_contiguous(&mut self, contiguous: u32) -> Result<(), Full> {
+    let Ok(padding) = PacketMetadata::padding(contiguous);
+    let slot = self.metadata_ring.enqueue_one()?;
+    *slot = padding;
+    let Ok(_padding_bytes) = self.payload_ring.enqueue_many(contiguous);
+    Ok(())
+  }
+
+  fn reserve_window(&mut self) -> core::result::Result<u32, console_core_never::Never> {
+    let Ok(empty) = self.payload_ring.is_empty();
+
+    match empty {
+      crate::explicit_answers::Emptiness::Empty => {
+        let Ok(()) = self.payload_ring.clear();
+      }
+      crate::explicit_answers::Emptiness::NonEmpty => {}
+    }
+
+    self.payload_ring.window()
   }
 
   pub fn enqueue(&mut self, size: u32, header: H) -> Result<&mut [u8], Full> {
@@ -179,8 +187,24 @@ impl<'a, H> PacketBuffer<'a, H> {
   {
     let Ok(()) = self.dequeue_padding();
 
+    let result = self.dequeue_payload(f)?;
+
+    match result {
+      Ok(value) => Ok(Ok(value)),
+      Err(Ok(error)) => Ok(Err(error)),
+      Err(Err(empty)) => Err(empty),
+    }
+  }
+
+  fn dequeue_payload<'c, R, E, F>(
+    &'c mut self,
+    f: F,
+  ) -> Result<core::result::Result<R, core::result::Result<E, Empty>>, Empty>
+  where
+    F: FnOnce(&mut H, &'c mut [u8]) -> Result<R, E>,
+  {
     let payload_ring = &mut self.payload_ring;
-    let result = self.metadata_ring.dequeue_one_with(move |metadata| {
+    self.metadata_ring.dequeue_one_with(move |metadata| {
       let size = metadata.size;
       let header = metadata.header.as_mut().ok_or(Err(Empty))?;
       let Ok((_, outcome)) = payload_ring.dequeue_many_with(move |payload| {
@@ -192,13 +216,7 @@ impl<'a, H> PacketBuffer<'a, H> {
         }
       });
       outcome
-    })?;
-
-    match result {
-      Ok(value) => Ok(Ok(value)),
-      Err(Ok(error)) => Ok(Err(error)),
-      Err(Err(empty)) => Err(empty),
-    }
+    })
   }
 
   pub fn dequeue(&mut self) -> Result<(H, &mut [u8]), Empty> {

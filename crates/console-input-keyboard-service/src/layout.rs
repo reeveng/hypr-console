@@ -25,10 +25,10 @@
 //! layer on top of them. The conversion dropped the eight keymaps that used
 //! to sit beside them, which are `keymap`'s job now.
 
-use console_core_iteration::reject::*;
 use crate::drawing::{LogicalPixels, Rectangle};
 use crate::keymap::Layer;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
 
@@ -774,7 +774,8 @@ mod tests {
       .keys
       .iter()
       .reject(|key| !matches!(key.kind, Kind::Code { .. }))
-      .reject(|key| key.shift.is_empty() || key.shift == key.label)
+      .reject(|key| key.shift.is_empty())
+      .reject(|key| key.shift == key.label)
       .collect();
 
     assert!(
@@ -791,10 +792,11 @@ mod tests {
     let thai = named("thai")?;
 
     assert!(
-      thai
-        .keys
-        .iter()
-        .all(|key| key.label.is_empty() || !key.label.chars().all(|one| one.is_ascii_digit())),
+      thai.keys.iter().all(|key| key
+        .label
+        .as_bytes()
+        .first()
+        .is_none_or(|_| !key.label.chars().all(|one| one.is_ascii_digit()))),
       "Thai draws a digit, so it does not need the rule below"
     );
 

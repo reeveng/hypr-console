@@ -1,6 +1,8 @@
 //! A public package owns a responsibility. Its components share that home.
 //! The local dependency graph includes development, build, optional and
 //! target-specific dependencies across all manifests.
+//! Low-level readers, build tools and atomic writes reach local files directly.
+//! Requiring the operating-system facade there would create dependency cycles.
 
 use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +21,8 @@ const RUSTIX_ADAPTERS: &[&str] = &[
   "console-operating-system-descriptors",
   "console-operating-system-error-numbers",
   "console-operating-system-error-reporting",
-  "console-operating-system-files",
+  "console-operating-system-macos-files",
+  "console-operating-system-unix-files",
   "console-operating-system-linux",
   "console-operating-system-linux-background-job",
   "console-operating-system-linux-calendar",
@@ -46,6 +49,14 @@ const RUSTIX_ADAPTERS: &[&str] = &[
 ];
 
 const CRATE_FACADES: &[(&str, &str)] = &[
+  (
+    "console-operating-system-macos-",
+    "console-operating-system-macos",
+  ),
+  (
+    "console-operating-system-windows-",
+    "console-operating-system-windows",
+  ),
   ("console-operating-system-signals", "console-signals"),
   (
     "console-operating-system-atomic-writes",
@@ -102,6 +113,10 @@ const CRATE_FACADES: &[(&str, &str)] = &[
     "console-core-randomness",
   ),
   (
+    "console-operating-system-consoleos-",
+    "console-operating-system-consoleos",
+  ),
+  (
     "console-operating-system-linux-",
     "console-operating-system-linux",
   ),
@@ -124,6 +139,10 @@ const CRATE_FACADES: &[(&str, &str)] = &[
 ];
 
 const LINUX_TARGET_ROUTES: &[(&str, &str)] = &[
+  (
+    "console-operating-system-files-local",
+    "console-operating-system-linux-files",
+  ),
   (
     "console-operating-system-calendar-local",
     "console-operating-system-linux-calendar",
@@ -179,14 +198,21 @@ impl Inventory {
         .map(|claimed| format!("Multiple manifests claim {claimed}")),
     );
 
-    for provider in ["linux", "standard-library"] {
+    for provider in [
+      "consoleos",
+      "linux",
+      "macos",
+      "unix",
+      "windows",
+      "standard-library",
+    ] {
       let prefix = format!("console-operating-system-{provider}");
       let suffix = format!("-{provider}");
       self.platform_violations.extend(
-        (consumer.starts_with("console-operating-system-")
-          && consumer.ends_with(&suffix)
-          && consumer != prefix)
-          .then(|| format!("{consumer} must use the {prefix}- prefix")),
+        consumer
+          .strip_suffix(&suffix)
+          .and_then(|base| base.strip_prefix("console-operating-system-"))
+          .map(|_| format!("{consumer} must use the {prefix}- prefix")),
       );
     }
 
@@ -220,11 +246,44 @@ impl Inventory {
       &mut self.platform_violations,
     );
 
-    match (linux, LINUX_TARGET_ROUTES.contains(&(consumer, target))) {
-      (Target::Linux, true) => Ok(()),
+    let Ok(file_route) = local_files_route(consumer, dependency);
+
+    match (
+      linux,
+      LINUX_TARGET_ROUTES.contains(&(consumer, target)),
+      file_route,
+    ) {
+      (Target::Linux, true, _) | (_, _, Some(())) => Ok(()),
       _ => import.check(&mut self.violations),
     }
   }
+}
+
+fn local_files_route(
+  consumer: &str,
+  dependency: &cargo_metadata::Dependency,
+) -> Result<Option<()>, Never> {
+  let condition = dependency.target.as_ref().map(ToString::to_string);
+  Ok(
+    match (consumer, dependency.name.as_str(), condition.as_deref()) {
+      (
+        "console-operating-system-files-local",
+        "console-operating-system-unix-files",
+        Some("cfg(unix)"),
+      )
+      | (
+        "console-operating-system-files-local",
+        "console-operating-system-windows-files",
+        Some("cfg(windows)"),
+      )
+      | (
+        "console-operating-system-files-local",
+        "console-operating-system-macos-files",
+        Some("cfg(target_vendor = \"apple\")"),
+      ) => Some(()),
+      _ => None,
+    },
+  )
 }
 
 impl Import<'_> {
@@ -261,21 +320,39 @@ impl Import<'_> {
 
   #[doc = "The lint's development fixtures intentionally contain raw syscalls."]
   fn rustix_owner(&self, kind: DependencyKind) -> Result<Option<&'static str>, Never> {
-    let fixture =
-      self.consumer == "explicit091_closes_on_exec" && kind == DependencyKind::Development;
-
-    Ok(
-      (!fixture && !RUSTIX_ADAPTERS.contains(&self.consumer))
+    Ok(match (self.consumer, kind) {
+      ("explicit091_closes_on_exec", DependencyKind::Development) => None,
+      _ => (!RUSTIX_ADAPTERS.contains(&self.consumer))
         .then_some("an approved operating-system adapter"),
-    )
+    })
   }
 
   fn provider_owner(&self, optional: Option<()>) -> Result<Option<&'static str>, Never> {
     let Self { consumer, target } = *self;
-    let linux = consumer == "console-operating-system-linux"
-      || consumer.starts_with("console-operating-system-linux-");
+    let linux = consumer
+      .strip_prefix("console-operating-system-linux")
+      .is_some_and(|suffix| matches!(suffix.as_bytes(), [] | [b'-', ..]));
 
     match (target, consumer, optional) {
+      (
+        "console-operating-system-files-local",
+        "console-browser-renderer"
+        | "console-core-byte-sources"
+        | "console-core-byte-streams"
+        | "console-core-directory-listing"
+        | "console-core-external-programs"
+        | "console-core-font-database"
+        | "console-core-internal-programs"
+        | "console-core-places"
+        | "console-core-temporary-directories"
+        | "console-film-decoding"
+        | "console-operating-system-atomic-writes"
+        | "console-operating-system-dependency-check"
+        | "console-operating-system-kernel-compute"
+        | "console-operating-system-unified-extensible-firmware-interface"
+        | "console-package-manager-mise",
+        _,
+      ) => Ok(None),
       ("wayland-scanner", _, None) => Ok(Some("console-wayland with an optional scanner")),
       ("console-operating-system-process-supervision-local", _, _) => Ok((!linux).then_some(
         "a Linux adapter. Hosted callers use console_operating_system::program_lifetime",
@@ -291,12 +368,16 @@ impl Import<'_> {
 
   fn family_owner(&self, linux: Option<()>) -> Result<Option<&'static str>, Never> {
     let Self { target, consumer } = *self;
-    let local = target.starts_with("console-operating-system-") && target.ends_with("-local");
+    let local = target
+      .strip_prefix("console-operating-system-")
+      .is_some_and(|_| target.ends_with("-local"));
     let native = target.starts_with("wayland-");
 
     Ok(match (local, native) {
-      (true, _) => (consumer != "console-operating-system" && linux.is_none())
-        .then_some("the operating-system facade or its platform provider"),
+      (true, _) => match (consumer, linux) {
+        ("console-operating-system", _) | (_, Some(())) => None,
+        (_, None) => Some("the operating-system facade or its platform provider"),
+      },
       (false, true) => (consumer != "console-wayland").then_some("console-wayland"),
       (false, false) => None,
     })
@@ -480,8 +561,11 @@ fn note_bypass(
   let Import { consumer, target } = import;
   let Family { facade, component } = family;
   violations.extend(
-    (target.starts_with(component) && *consumer != facade && !consumer.starts_with(component))
-      .then(|| format!("{consumer} depends on {target}. Use {facade}.")),
+    target
+      .strip_prefix(component)
+      .reject(|_| *consumer == facade)
+      .reject(|_| consumer.starts_with(component))
+      .map(|_| format!("{consumer} depends on {target}. Use {facade}.")),
   );
 
   Ok(())
@@ -637,8 +721,9 @@ fn inventory_directory(found: &mut Inventory, directory: &Path) -> Result<(), Fa
 }
 
 fn inventory_manifest(found: &mut Inventory, manifest: PathBuf) -> Result<(), Failure> {
-  let unread =
-    Some(manifest).reject(|path| !path.ends_with("Cargo.toml") || found.manifests.contains(path));
+  let unread = Some(manifest)
+    .reject(|path| !path.ends_with("Cargo.toml"))
+    .reject(|path| found.manifests.contains(path));
 
   match unread {
     Some(path) => {
@@ -819,7 +904,11 @@ fn applications_and_clients_do_not_link_resident_hosts() -> Result<(), Failure> 
   let hosts: BTreeSet<_> = workspace
     .workspace_packages()
     .into_iter()
-    .reject(|package| !package.name.ends_with("-service") && !package.name.ends_with("-agent"))
+    .reject(|package| {
+      ["-service", "-agent"]
+        .into_iter()
+        .all(|ending| !package.name.ends_with(ending))
+    })
     .flat_map(|package| {
       package
         .targets
@@ -865,6 +954,42 @@ fn check_links(
       }
       (false, _, _) => {}
     }
+  }
+
+  Ok(())
+}
+
+fn native_operation(provider: &str) -> Result<&str, Never> {
+  Ok(match provider {
+    "gio" => "document-handlers",
+    "systemd" => "process-groups",
+    "vulkan" => "pixel-buffers",
+    other => other,
+  })
+}
+
+#[test]
+fn the_consoleos_facade_covers_each_linux_provider() -> Result<(), Failure> {
+  let root = console_repository::LocalFiles::run(console_repository::root())?;
+  let found = inventory(&root)?;
+  let facade = "console-operating-system-consoleos";
+  let providers = found
+    .dependencies
+    .get(facade)
+    .ok_or("missing native facade")?;
+
+  let linux = found
+    .packages
+    .iter()
+    .flat_map(|name| name.strip_prefix("console-operating-system-linux-"));
+
+  for provider in linux {
+    let Ok(operation) = native_operation(provider);
+    let native = format!("{facade}-{operation}");
+    assert!(
+      providers.contains(&native),
+      "missing {native} for console-operating-system-linux-{provider}"
+    );
   }
 
   Ok(())

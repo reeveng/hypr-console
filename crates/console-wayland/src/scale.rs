@@ -51,7 +51,11 @@ impl Scale {
   }
 
   fn along(self, logical: u32) -> Result<u32, Never> {
-    Ok(logical.within_limits_multiply(self.0).div_ceil(Scale::WHOLE))
+    Ok(
+      logical
+        .within_limits_multiply(self.0)
+        .div_ceil(Scale::WHOLE),
+    )
   }
 }
 

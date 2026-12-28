@@ -189,15 +189,7 @@ impl ShadingPattern {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    let matrix = match ({
-      let Ok(explicit_value) = dict.get::<[f64; 6]>(MATRIX);
-      explicit_value
-    })
-    .map(Affine::new)
-    {
-      Some(present_value) => present_value,
-      None => Default::default(),
-    };
+    let Ok(matrix) = Self::prepare_matrix(dict);
 
     let Ok(contains_key) = dict.contains_key(EXT_G_STATE);
 
@@ -207,6 +199,20 @@ impl ShadingPattern {
     }
 
     Self::from_shading(shading, matrix, opacity, None).map(Some)
+  }
+
+  fn prepare_matrix(dict: &Dict<'_>) -> Result<Affine, Never> {
+    Ok(
+      match ({
+        let Ok(explicit_value) = dict.get::<[f64; 6]>(MATRIX);
+        explicit_value
+      })
+      .map(Affine::new)
+      {
+        Some(present_value) => present_value,
+        None => Default::default(),
+      },
+    )
   }
 }
 
@@ -244,16 +250,20 @@ fn tiling_geometry(dict: &Dict<'_>) -> Result<Option<TilingGeometry>, Never> {
   }
 
   let Ok(transform) = dict.get::<[f64; 6]>(MATRIX);
-  let matrix = match transform {
-    Some(values) => Affine::new(values),
-    None => Affine::default(),
-  };
+  let Ok(matrix) = tiling_geometry_matrix(transform);
 
   Ok(Some(TilingGeometry {
     bbox,
     steps: [x_step, y_step],
     matrix,
   }))
+}
+
+fn tiling_geometry_matrix(transform: Option<[f64; 6]>) -> Result<Affine, Never> {
+  Ok(match transform {
+    Some(values) => Affine::new(values),
+    None => Affine::default(),
+  })
 }
 
 fn base_pattern_color(space: &ColorSpace) -> Result<ColorSpace, Never> {
@@ -395,12 +405,9 @@ impl<'a> TilingPattern<'a> {
       self.nesting_depth,
     );
 
-    let decoded = match match self.stream.decoded() {
-      Ok(parsed_value) => Some(parsed_value),
-      Err(_invalid_stream_encoding) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let decoded = match self.stream.decoded() {
+      Ok(parsed_value) => parsed_value,
+      Err(_invalid_stream_encoding) => return Ok(None),
     };
     let Ok(dict) = self.stream.dict();
     let Ok(own_dict) = dict.get(RESOURCES);

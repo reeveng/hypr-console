@@ -174,7 +174,9 @@ fn extracting<'a>(
 ) -> Result<State<'a>, Never> {
   match report {
     Report::Extracted(Ok(())) => {
-      let Ok(()) = effects.offer(Effect::File(FileTask::Inspect(staging.staging.join(CONTENTS))));
+      let Ok(()) = effects.offer(Effect::File(FileTask::Inspect(
+        staging.staging.join(CONTENTS),
+      )));
 
       Ok(State::Working(Work::Inspecting(staging)))
     }

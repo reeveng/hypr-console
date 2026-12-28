@@ -64,6 +64,10 @@ pub(super) enum Scope {
   VirtualBlock,
   #[cfg(feature = "native-network")]
   VirtualNetwork,
+  #[cfg(feature = "consoleos")]
+  VirtualAudio,
+  #[cfg(feature = "consoleos")]
+  VirtualDisplay,
 }
 
 pub(super) enum Master {
@@ -88,7 +92,7 @@ struct Discovery {
   scope: Scope,
 }
 
-#[must_use]
+#[must_use = "provide access to PCI configuration space"]
 pub(super) fn controllers<Dependency: Configuration>(
   scope: Scope,
 ) -> impl Effect<Controllers, TooManyControllers, Dependency> {
@@ -250,17 +254,27 @@ struct ClassCode(u32);
 
 fn matches(scope: Scope, ClassCode(class): ClassCode, id: u32) -> Result<Match, Never> {
   Ok(match (scope, class.wrapping_shr(8), id) {
-    (Scope::Emulated | Scope::Remapped, SERIAL_BUS_USB_XHCI, QEMU_XHCI)
-    | (
-      Scope::Remapped,
-      SERIAL_BUS_USB_XHCI,
-      0x15b9_1022 | 0x15ba_1022 | 0x15c0_1022 | 0x15c1_1022,
-    ) => Match::Controller,
+    (Scope::Emulated | Scope::Remapped, SERIAL_BUS_USB_XHCI, _) => {
+      return usb_controller(scope, id);
+    }
     #[cfg(feature = "virtio-block-smoke")]
     (Scope::VirtualBlock, _, VIRTIO_TRANSITIONAL_BLOCK) => Match::Controller,
     #[cfg(feature = "native-network")]
     (Scope::VirtualNetwork, 0x02_00_00, 0x1000_1af4) => Match::Controller,
+    #[cfg(feature = "consoleos")]
+    (Scope::VirtualDisplay, 0x03_80_00, 0x1111_1234)
+    | (Scope::VirtualAudio, 0x04_01_00, 0x2415_8086) => Match::Controller,
     (_, _, _) => Match::Other,
+  })
+}
+
+fn usb_controller(scope: Scope, id: u32) -> Result<Match, Never> {
+  Ok(match (scope, id) {
+    (Scope::Emulated | Scope::Remapped, QEMU_XHCI)
+    | (Scope::Remapped, 0x15b9_1022 | 0x15ba_1022 | 0x15c0_1022 | 0x15c1_1022) => {
+      Match::Controller
+    }
+    _ => Match::Other,
   })
 }
 
@@ -356,7 +370,7 @@ fn select(function: Function, offset: u32) -> Result<(), Never> {
 
 impl Function {
   #[cfg(feature = "virtio-block-smoke")]
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn read<Dependency: Configuration>(
     self,
     offset: u32,
@@ -364,14 +378,14 @@ impl Function {
     move |configuration: &mut Dependency| configuration.read(self, offset)
   }
 
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn bar<Dependency: Configuration>(
     self,
   ) -> impl Effect<Option<u64>, Never, Dependency> {
     self.memory_bar(0)
   }
 
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn memory_bar<Dependency: Configuration>(
     self,
     index: u32,
@@ -407,7 +421,7 @@ impl Function {
   }
 
   #[cfg(feature = "virtio-block-smoke")]
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn write_interrupt_control<Dependency: Configuration>(
     self,
     control: MsixControl,
@@ -415,7 +429,7 @@ impl Function {
     move |configuration: &mut Dependency| configuration.write_interrupt_control(self, control)
   }
 
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn memory_space<Dependency: Configuration>(
     self,
   ) -> impl Effect<(), Never, Dependency> {
@@ -426,7 +440,7 @@ impl Function {
     }
   }
 
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn bus_master<Dependency: Configuration>(
     self,
     state: Master,
@@ -434,7 +448,7 @@ impl Function {
     self.master(state, MEMORY_SPACE)
   }
 
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   fn master<Dependency: Configuration>(
     self,
     state: Master,
@@ -453,7 +467,7 @@ impl Function {
   }
 
   #[cfg(feature = "virtio-block-smoke")]
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn io_bar<Dependency: Configuration>(
     self,
   ) -> impl Effect<Option<u16>, Never, Dependency> {
@@ -468,7 +482,7 @@ impl Function {
   }
 
   #[cfg(feature = "virtio-block-smoke")]
-  #[must_use]
+  #[must_use = "provide access to PCI configuration space"]
   pub(super) fn io_master<Dependency: Configuration>(
     self,
     state: Master,

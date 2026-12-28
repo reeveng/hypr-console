@@ -128,7 +128,7 @@ fn a_backlogged_click_uses_the_workspace_and_surface_visible_at_capture() {
   let original = click();
   let next = click();
   let [old_frame, press, new_frame]: [u64; 3] = kani::any();
-  kani::assume(old_frame <= press && press < new_frame);
+  kani::assume((old_frame..new_frame).contains(&press));
   let history = [presented(old_frame, original), presented(new_frame, next)];
   let mut queue = PendingClicks::EMPTY;
 

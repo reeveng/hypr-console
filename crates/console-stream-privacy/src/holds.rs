@@ -158,6 +158,10 @@ fn call(
     .run(bus)
     .map_err(io::Error::other)?;
 
+  call_with_reply(reply)
+}
+
+fn call_with_reply(reply: Message) -> io::Result<Message> {
   match reply.kind {
     Kind::Answer => Ok(reply),
     Kind::Call | Kind::ErrorReply | Kind::Signal => Err(io::Error::other(match reply.fault {

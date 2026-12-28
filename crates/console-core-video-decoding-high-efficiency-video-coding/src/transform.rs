@@ -79,8 +79,16 @@ fn inverse<const N: usize>(
     kind: terms.kind,
     step: 32u64.wrapping_div(width.max(1)),
   };
-  let x_end = terms.nonzero.x.min(width.within_limits_subtract(1)).wrapping_add(1);
-  let y_end = terms.nonzero.y.min(width.within_limits_subtract(1)).wrapping_add(1);
+  let x_end = terms
+    .nonzero
+    .x
+    .min(width.within_limits_subtract(1))
+    .wrapping_add(1);
+  let y_end = terms
+    .nonzero
+    .y
+    .min(width.within_limits_subtract(1))
+    .wrapping_add(1);
   let Ok(cols) = index(x_end);
   let Ok(rows) = index(y_end);
   let mut intermediate = [[0i32; N]; N];
@@ -91,9 +99,7 @@ fn inverse<const N: usize>(
       let Ok(()) = accumulate(&basis, accumulation, k, value);
     }
 
-    for value in accumulation {
-      *value = value.wrapping_add(64).wrapping_shr(7).clamp(-32768, 32767);
-    }
+    let Ok(()) = inverse_for_accumulation(accumulation);
   }
 
   let shift = terms.block.shift;
@@ -110,6 +116,15 @@ fn inverse<const N: usize>(
     for (output, value) in row.iter_mut().zip(result) {
       *output = value.wrapping_shr(shift);
     }
+  }
+
+  Ok(())
+}
+
+#[inline(always)]
+fn inverse_for_accumulation<const N: usize>(accumulation: &mut [i32; N]) -> Result<(), Never> {
+  for value in accumulation {
+    *value = value.wrapping_add(64).wrapping_shr(7).clamp(-32768, 32767);
   }
 
   Ok(())

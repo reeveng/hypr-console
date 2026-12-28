@@ -3,15 +3,15 @@
 //! Losing contact expires the remote lease and releases held keys locally
 //! there, without depending on a final message from the controller.
 
-use core::cmp::Ordering;
+use crate::services::connectivity::Peers;
 use console_core_computer_concepts::Equality;
-use console_core_state_machine::{Never, SingleEffectMachine};
-use console_core_state_machine::identity::{Device, Grant, Session};
+use console_core_effect::portable::Effect;
 pub use console_core_state_machine::control::{
   Access, Action, Attachment, Control, Destination, Event, Fault, Lease, State, Target,
 };
-use console_core_effect::portable::Effect;
-use crate::services::connectivity::Peers;
+use console_core_state_machine::identity::{Device, Grant, Session};
+use console_core_state_machine::{Never, SingleEffectMachine};
+use core::cmp::Ordering;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Candidate(pub u128);
@@ -46,7 +46,9 @@ pub trait Directory: Peers<Identity = Consent, Scope = Scope, Error = Fault> {
 }
 
 #[must_use = "discover peers without granting access"]
-pub fn discover<P: Directory>(cursor: Cursor) -> impl Effect<Option<(Candidate, Cursor)>, Fault, P> {
+pub fn discover<P: Directory>(
+  cursor: Cursor,
+) -> impl Effect<Option<(Candidate, Cursor)>, Fault, P> {
   move |provider: &mut P| provider.discover(cursor)
 }
 
@@ -80,7 +82,12 @@ pub trait RemoteDesktop {
 
   fn frame(&mut self, lease: Lease, after: SequenceNumber) -> Result<Frame<Self::Frame>, Fault>;
 
-  fn forward(&mut self, lease: Lease, sequence: SequenceNumber, input: Self::Input) -> Result<(), Fault>;
+  fn forward(
+    &mut self,
+    lease: Lease,
+    sequence: SequenceNumber,
+    input: Self::Input,
+  ) -> Result<(), Fault>;
 
   fn route_result(&mut self, peer: Grant, session: Session) -> Result<(), Fault>;
 }
@@ -104,10 +111,12 @@ pub fn perform<P: RemoteDesktop>(action: Action) -> impl Effect<Event, Never, P>
 
 #[must_use = "run the control transition and its release and attachment effects"]
 pub fn transition<P: RemoteDesktop>(state: State, event: Event) -> impl Effect<State, Never, P> {
-  Control::respond(state, event, 2, perform).result().map(|turn| match turn {
-    Ok(done) => done,
-    Err(pending) => pending.state,
-  })
+  Control::respond(state, event, 2, perform)
+    .result()
+    .map(|turn| match turn {
+      Ok(done) => done,
+      Err(pending) => pending.state,
+    })
 }
 
 fn active(state: &State) -> Result<Lease, Fault> {
@@ -135,7 +144,10 @@ pub fn frame<P: RemoteDesktop>(
     let lease = active(state)?;
     let frame = provider.frame(lease, after)?;
 
-    match (Equality::from(frame.lease == lease), frame.sequence.0.cmp(&after.0)) {
+    match (
+      Equality::from(frame.lease == lease),
+      frame.sequence.0.cmp(&after.0),
+    ) {
       (Equality::Equal, Ordering::Greater) => Ok(frame),
       (Equality::Unequal, _) | (_, Ordering::Equal | Ordering::Less) => Err(Fault::Stale),
     }
@@ -159,6 +171,9 @@ pub fn forward<P: RemoteDesktop>(
 }
 
 #[must_use = "route completed work to the active authorized session"]
-pub fn route_result<P: RemoteDesktop>(peer: Grant, session: Session) -> impl Effect<(), Fault, P> {
+pub fn route_result<P: RemoteDesktop>(
+  peer: Grant,
+  session: Session,
+) -> impl Effect<(), Fault, P> {
   move |provider: &mut P| provider.route_result(peer, session)
 }

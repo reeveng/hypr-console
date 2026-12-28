@@ -112,7 +112,7 @@ pub fn parse(held: &str) -> Result<Option<Progress>, Never> {
 }
 
 fn kept_progress(permille: u16, trimmed: &str) -> Result<Option<Progress>, Never> {
-  let progress = (permille <= WHOLE && !trimmed.is_empty()).then(|| Progress {
+  let progress = matches!((permille, trimmed.len()), (..=WHOLE, 1..)).then(|| Progress {
     permille,
     label: trimmed.to_owned(),
   });

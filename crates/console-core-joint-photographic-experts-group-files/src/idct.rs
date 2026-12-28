@@ -217,6 +217,10 @@ pub(crate) fn filled(level: u8, target: Target<'_>) -> Result<(), JpegError> {
     (_, _) => {}
   }
 
+  filled_rows(level, target)
+}
+
+fn filled_rows(level: u8, target: Target<'_>) -> Result<(), JpegError> {
   let rows = rows(target)?;
 
   for row in rows {
@@ -403,10 +407,12 @@ pub(crate) fn transformed(block: &mut Block, target: Target<'_>) -> Result<(), J
 }
 
 fn whole(block: &Block, target: Target<'_>) -> Result<(), JpegError> {
-  let coefficients = match block.values.as_chunks::<8>().0.first_chunk::<8>() {
-    Some(coefficients) => coefficients,
-    None => return Err(JpegError::Corrupt),
-  };
+  let coefficients = block
+    .values
+    .as_chunks::<8>()
+    .0
+    .first_chunk::<8>()
+    .ok_or(JpegError::Corrupt)?;
 
   let mut turned = [[0i16; 8]; 8];
   let mut drawn = [[0u8; 8]; 8];
@@ -461,6 +467,10 @@ fn whole(block: &Block, target: Target<'_>) -> Result<(), JpegError> {
     }
   }
 
+  whole_with_drawn(target, drawn)
+}
+
+fn whole_with_drawn(target: Target<'_>, drawn: [[u8; 8]; 8]) -> Result<(), JpegError> {
   let rows = rows(target)?;
 
   for (pixels, drawn_3) in rows.zip(drawn) {
@@ -569,10 +579,7 @@ fn sized<Wide: Points, Tall: Points>(
   for (y, pixels) in (0u32..).zip(rows) {
     let Ok(at) = index(y);
 
-    let pixels_3 = match pixels {
-      Some(pixels_2) => pixels_2,
-      None => return Err(JpegError::Corrupt),
-    };
+    let pixels_3 = pixels.ok_or(JpegError::Corrupt)?;
 
     let mut points = [0i32; 8];
 
@@ -597,8 +604,8 @@ fn sized<Wide: Points, Tall: Points>(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
@@ -630,7 +637,9 @@ mod tests {
       };
 
       scale
-        * (f64::from(at.within_limits_multiply(2).within_limits_add(1)) * f64::from(frequency) * PI
+        * (f64::from(at.within_limits_multiply(2).within_limits_add(1))
+          * f64::from(frequency)
+          * PI
           / (2.0 * points))
           .cos()
     };

@@ -1,5 +1,7 @@
 use console_core_computer_concepts::Equality;
 use console_core_effect::portable::Effect;
+use console_core_state_machine::identity::Grant;
+use console_core_state_machine::{Never, SingleEffectMachine};
 use console_program_contract::replication::{
   self, Device, Failure, File, Intent, Local, Operation, Outcome, Placement, Protection, Replica,
   Step, Store, Transfer, Version, reclaim, transfer,
@@ -9,8 +11,6 @@ use console_program_contract::sharing::{
   self, App, Collection, Freshness, Gate, Link, Permit, Sight, Write,
 };
 use console_program_contract::sync::{self, Input, Lineage, Phase, Retention, Sync};
-use console_core_state_machine::identity::Grant;
-use console_core_state_machine::{Never, SingleEffectMachine};
 
 const HANDHELD: Device = Device(1);
 const LAPTOP: Device = Device(2);

@@ -143,6 +143,10 @@ fn copy_png(png: &[u8]) -> io::Result<()> {
     .stdout(Stdio::null());
   let status = command_status(SCREENSHOT_COMMAND_TIMEOUT).run(&mut copying)?;
 
+  copy_code(status)
+}
+
+fn copy_code(status: std::process::ExitStatus) -> io::Result<()> {
   match status.code() {
     Some(0) => Ok(()),
     Some(_) | None => Err(io::Error::other(format!(
@@ -156,6 +160,10 @@ fn save(kind: PictureKind, png: &[u8]) -> io::Result<PathBuf> {
     PictureKind::Photo => "photo",
     PictureKind::Screenshot => "screenshot",
   };
+  save_prefix(png, prefix)
+}
+
+fn save_prefix(png: &[u8], prefix: &str) -> io::Result<PathBuf> {
   let Ok(home) = LocalPlaces::run(console_core_places::home());
   let home_2 = home.ok_or_else(|| io::Error::other("no home directory for Pictures"))?;
   let Ok(pictures) = LocalPlaces::run(Folder::Pictures.under(&home_2));
@@ -166,12 +174,14 @@ fn save(kind: PictureKind, png: &[u8]) -> io::Result<PathBuf> {
   let timestamp =
     formatted("%Y-%m-%d-%H%M%S").run(&mut console_operating_system_linux_calendar::Local)?;
   let trimmed = timestamp.trim();
-  let valid = !trimmed.is_empty()
-    && trimmed
-      .bytes()
-      .all(|byte| byte.is_ascii_digit() || byte == b'-');
-  let when = valid
+  let when = (!trimmed.is_empty())
     .then_some(trimmed)
+    .and_then(|value| {
+      value
+        .bytes()
+        .all(|byte| matches!(byte, b'0'..=b'9' | b'-'))
+        .then_some(value)
+    })
     .ok_or_else(|| io::Error::other("date did not produce a picture timestamp"))?;
 
   save_in(&pictures, &format!("{prefix}-{when}"), png)
@@ -205,10 +215,7 @@ fn save_in(folder: &Path, stem: &str, png: &[u8]) -> io::Result<PathBuf> {
   ))?;
 
   for number in 1..=1000 {
-    let name = PictureName::new(match number {
-      1 => format!("{stem}.png"),
-      _ => format!("{stem}-{number}.png"),
-    })?;
+    let name = save_stem(stem, number)?;
     let path = directory.join(&name);
 
     match LocalFiles::run(whole_without_overwriting(&path, png)) {
@@ -229,6 +236,13 @@ fn save_in(folder: &Path, stem: &str, png: &[u8]) -> io::Result<PathBuf> {
     io::ErrorKind::AlreadyExists,
     "no unused picture name",
   ))
+}
+
+fn save_stem(stem: &str, number: i32) -> io::Result<PictureName> {
+  PictureName::new(match number {
+    1 => format!("{stem}.png"),
+    _ => format!("{stem}-{number}.png"),
+  })
 }
 
 #[cfg(test)]

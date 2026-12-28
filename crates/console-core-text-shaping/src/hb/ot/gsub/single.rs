@@ -13,13 +13,13 @@ impl WouldApply for SingleSubstFormat1<'_> {
     };
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
 
-    GlyphMatch::from(
-      fixed_index == 1
-        && match self.coverage() {
-          Ok(cov) => cov.get(gid).is_some(),
-          Err(_invalid_coverage) => false,
-        },
-    )
+    match GlyphMatch::from(fixed_index == 1) {
+      GlyphMatch::Matched => GlyphMatch::from(match self.coverage() {
+        Ok(cov) => cov.get(gid).is_some(),
+        Err(_invalid_coverage) => false,
+      }),
+      GlyphMatch::Mismatched => GlyphMatch::Mismatched,
+    }
   }
 }
 
@@ -40,12 +40,9 @@ impl Apply for SingleSubstFormat1<'_> {
       explicit_value
     })
     .as_glyph();
-    (match (match match self.coverage() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    (match (match self.coverage() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     })
     .get(glyph)
     {
@@ -79,18 +76,18 @@ impl WouldApply for SingleSubstFormat2<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
 
-    GlyphMatch::from(
-      fixed_index == 1
-        && match self.coverage() {
-          Ok(cov) => cov
-            .get(*match ctx.glyphs.first() {
-              Some(element) => element,
-              None => return GlyphMatch::Mismatched,
-            })
-            .is_some(),
-          Err(_invalid_coverage) => false,
-        },
-    )
+    match GlyphMatch::from(fixed_index == 1) {
+      GlyphMatch::Matched => GlyphMatch::from(match self.coverage() {
+        Ok(cov) => cov
+          .get(*match ctx.glyphs.first() {
+            Some(element) => element,
+            None => return GlyphMatch::Mismatched,
+          })
+          .is_some(),
+        Err(_invalid_coverage) => false,
+      }),
+      GlyphMatch::Mismatched => GlyphMatch::Mismatched,
+    }
   }
 }
 
@@ -113,12 +110,9 @@ impl Apply for SingleSubstFormat2<'_> {
     .as_glyph();
     let index = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match (match match self.coverage() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+        match (match self.coverage() {
+          Ok(value_) => value_,
+          Err(_unreadable_font_data) => return Ok(None),
         })
         .get(glyph)
         {

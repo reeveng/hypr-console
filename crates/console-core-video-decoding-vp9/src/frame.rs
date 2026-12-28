@@ -527,6 +527,10 @@ impl<T, const LIMIT: usize> Pool<T, LIMIT> {
       _ => {}
     }
 
+    self.put_kept(buffer)
+  }
+
+  fn put_kept(&self, buffer: Vec<T>) -> Result<(), Never> {
     let Ok(kept) = self.kept();
 
     match kept {

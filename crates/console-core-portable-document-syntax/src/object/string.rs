@@ -165,7 +165,11 @@ fn skip_hex(r: &mut Reader<'_>) -> core::result::Result<Option<()>, console_core
 
   let Ok(()) = r.forward_while(|byte| {
     let Ok(whitespace) = is_white_space_character(byte);
-    byte.is_ascii_hexdigit() || whitespace == crate::IsWhiteSpaceCharacterAnswer::Yes
+
+    matches!(
+      (byte.is_ascii_hexdigit(), whitespace),
+      (true, _) | (_, crate::IsWhiteSpaceCharacterAnswer::Yes)
+    )
   });
 
   r.forward_tag(b">")
@@ -174,9 +178,7 @@ fn skip_hex(r: &mut Reader<'_>) -> core::result::Result<Option<()>, console_core
 fn read_hex(
   r: &mut Reader<'_>,
 ) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
-  let Ok(start) = ::console_core_number_conversion::fixed_index(match r.offset() {
-    ::core::result::Result::Ok(start) => start,
-  });
+  let Ok(start) = r.fixed_offset();
   let Ok(read) = skip_hex(r);
 
   match Advance::from(read) {
@@ -184,30 +186,30 @@ fn read_hex(
     Advance::Incomplete => return Ok(None),
   }
 
-  let Ok(end) = ::console_core_number_conversion::fixed_index(match r.offset() {
-    ::core::result::Result::Ok(end) => end,
-  });
+  read_offset(r, start)
+}
 
-  let Ok(explicit_value_3) = r.range(
-    (match ::console_core_number_conversion::index(start) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    })
-    .wrapping_add(1)..(match ::console_core_number_conversion::index(end) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    })
-    .wrapping_sub(1),
-  );
-  let raw = match explicit_value_3 {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-  let Ok(explicit_value_4) = ascii_hex::decode_into(raw);
-  let decoded = match explicit_value_4 {
-    Some(value) => value,
-    None => return Ok(None),
-  };
+fn string_contents<'a>(
+  r: &Reader<'a>,
+  start: u64,
+) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
+  let Ok(end) = r.fixed_offset();
+  let Ok(first) = console_core_number_conversion::index(start.wrapping_add(1));
+  let Ok(last) = console_core_number_conversion::index(end.wrapping_sub(1));
+  r.range(first..last)
+}
 
-  Ok(Some(decoded))
+fn read_offset(
+  r: &mut Reader<'_>,
+  start: u64,
+) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
+  let Ok(contents) = string_contents(r, start);
+  Ok(contents.and_then(|raw| {
+    let Ok(explicit_value_4) = ascii_hex::decode_into(raw);
+    let decoded = explicit_value_4?;
+
+    Some(decoded)
+  }))
 }
 
 fn skip_literal(
@@ -267,9 +269,7 @@ impl From<bool> for LiteralEncoding {
 fn read_literal<'a>(
   r: &mut Reader<'a>,
 ) -> core::result::Result<Option<StringInner<'a>>, console_core_never::Never> {
-  let Ok(start) = ::console_core_number_conversion::fixed_index(match r.offset() {
-    ::core::result::Result::Ok(start) => start,
-  });
+  let Ok(start) = r.fixed_offset();
   let Ok(read) = skip_literal(r);
 
   match Advance::from(read) {
@@ -277,20 +277,8 @@ fn read_literal<'a>(
     Advance::Incomplete => return Ok(None),
   }
 
-  let Ok(end) = ::console_core_number_conversion::fixed_index(match r.offset() {
-    ::core::result::Result::Ok(end) => end,
-  });
-
-  let Ok(explicit_value_3) = r.range(
-    (match ::console_core_number_conversion::index(start) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    })
-    .wrapping_add(1)..(match ::console_core_number_conversion::index(end) {
-      ::core::result::Result::Ok(native_position) => native_position,
-    })
-    .wrapping_sub(1),
-  );
-  let data = match explicit_value_3 {
+  let Ok(contents) = string_contents(r, start);
+  let data = match contents {
     Some(value) => value,
     None => return Ok(None),
   };

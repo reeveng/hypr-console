@@ -84,7 +84,11 @@ where
   let Ok(second_2) = to_u64(second);
   let Ok(added_2) = to_u64(added);
 
-  Ok(first_2.within_limits_multiply(second_2).within_limits_add(added_2))
+  Ok(
+    first_2
+      .within_limits_multiply(second_2)
+      .within_limits_add(added_2),
+  )
 }
 
 pub(crate) fn half<T: Ends + PartialOrd + Copy>(value: T) -> Result<u64, Never>

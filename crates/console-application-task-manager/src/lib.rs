@@ -18,6 +18,10 @@ use console_core_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
 use console_notifications_client::{Application, LocalNotifications, notify};
+use console_operating_system::processes::{
+  ProcessId,
+  exposure::{Coverage, Exposure, Snapshot},
+};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing, Subject,
@@ -40,6 +44,13 @@ struct Task {
   window: Window,
   name: String,
   detail: String,
+  view: View,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum View {
+  Actions,
+  Privacy,
 }
 
 fn add_name(path: &Path, said: &str, names: &mut BTreeMap<String, String>) -> Result<(), Never> {
@@ -94,15 +105,9 @@ fn names<Dependency: DesktopFiles>(
 fn task(window: Window, names: &BTreeMap<String, String>) -> Result<Task, Never> {
   let class = window.first_class.trim();
   let title = window.title.trim();
-  let name = match names.get(&class.to_ascii_lowercase()) {
-    Some(name) => name.clone(),
-    None => match class {
-      "" => "Window".to_string(),
-      named => named.to_string(),
-    },
-  };
+  let Ok(name) = task_names(names, class);
   let place = window.workspace_named.trim_start_matches("special:");
-  let detail = match (title.is_empty() || title == name, place.is_empty()) {
+  let detail = match (["", name.as_str()].contains(&title), place.is_empty()) {
     (false, false) => format!("Workspace {place} — {title}"),
     (true, false) => format!("Workspace {place}"),
     (false, true) => title.to_string(),
@@ -113,6 +118,17 @@ fn task(window: Window, names: &BTreeMap<String, String>) -> Result<Task, Never>
     window,
     name,
     detail,
+    view: View::Actions,
+  })
+}
+
+fn task_names(names: &BTreeMap<String, String>, class: &str) -> Result<String, Never> {
+  Ok(match names.get(&class.to_ascii_lowercase()) {
+    Some(name) => name.clone(),
+    None => match class {
+      "" => "Window".to_string(),
+      named => named.to_string(),
+    },
   })
 }
 
@@ -133,7 +149,7 @@ impl From<bool> for WindowPresence {
 
 fn presence(target: &Window, open: &[Window]) -> Result<WindowPresence, Never> {
   Ok(WindowPresence::from(open.iter().any(|window| {
-    target.address == window.address && target.pid == window.pid
+    (&target.address, &target.pid) == (&window.address, &window.pid)
   })))
 }
 
@@ -194,6 +210,7 @@ struct WindowSelection;
 
 enum SelectionRequest {
   Choose(Box<Task>),
+  Inspect { address: String, pid: i64 },
   Back,
 }
 
@@ -222,16 +239,47 @@ impl Machine for WindowSelection {
   ) -> Result<Self::State, Never> {
     match request {
       SelectionRequest::Choose(task) => Ok(Some(*task)),
+      SelectionRequest::Inspect { address, pid } => Self::inspect(selected, address, pid),
       SelectionRequest::Back => {
-        let action = match selected {
-          Some(_return_to_windows) => ActionOutcome::Stay,
-          None => ActionOutcome::Close,
+        let (next, action) = match selected {
+          Some(
+            mut task @ Task {
+              view: View::Privacy,
+              ..
+            },
+          ) => {
+            task.view = View::Actions;
+            (Some(task), ActionOutcome::Stay)
+          }
+          Some(Task {
+            view: View::Actions,
+            ..
+          }) => (None, ActionOutcome::Stay),
+          None => (None, ActionOutcome::Close),
         };
         let Ok(()) = effects.offer(action);
 
-        Ok(None)
+        Ok(next)
       }
     }
+  }
+}
+
+impl WindowSelection {
+  #[doc = "Uses no services."]
+  fn inspect(selected: Option<Task>, address: String, pid: i64) -> Result<Option<Task>, Never> {
+    let mut task = match selected {
+      Some(task) => task,
+      None => return Ok(None),
+    };
+
+    let same_window = (&task.window.address, task.window.pid) == (&address, pid);
+    task.view = match (same_window, task.view) {
+      (true, _) => View::Privacy,
+      (false, current) => current,
+    };
+
+    Ok(Some(task))
   }
 }
 
@@ -279,12 +327,13 @@ fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<V
       match selection.send(SelectionRequest::Choose(Box::new(task.clone()))) {
         Ok(_chosen) => showing.replace(2),
         Err(SendError::Closed | SendError::MachineDefect(_)) => {
-          let Ok(()) =
-            console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+          let Ok(()) = console_notifications_client::LocalNotifications::run(
+            console_notifications_client::notify(
               console_notifications_client::Application("Task Manager"),
               "Couldn’t select that window",
               None,
-            ));
+            ),
+          );
         }
       }
     });
@@ -306,6 +355,10 @@ fn back(selected: &Selection, showing: &dyn Showing) -> Result<ActionOutcome, Ne
     Err(SendError::Closed | SendError::MachineDefect(_)) => ActionOutcome::Close,
   };
 
+  back_showing(showing, outcome)
+}
+
+fn back_showing(showing: &dyn Showing, outcome: ActionOutcome) -> Result<ActionOutcome, Never> {
   match outcome {
     ActionOutcome::Stay => showing.replace(0),
     ActionOutcome::Close => {}
@@ -399,11 +452,118 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
     1.. => {
       let Ok(force_row) = force_quit_row(task, selected);
       rows.push(force_row);
+      let selection = selected.clone();
+      let address = task.window.address.clone();
+      let pid = task.window.pid;
+      let Ok(inspect) = Handler::and_stay(move |showing| {
+        let request = SelectionRequest::Inspect {
+          address: address.clone(),
+          pid,
+        };
+
+        match selection.send(request) {
+          Ok(_accepted) => showing.replace(1),
+          Err(SendError::Closed | SendError::MachineDefect(_)) => {
+            let Ok(()) = LocalNotifications::run(notify(
+              Application(TITLE),
+              "Couldn’t open the privacy snapshot",
+              None,
+            ));
+          }
+        }
+      });
+      let Ok(row) = Row::new(
+        "Privacy snapshot",
+        Aside("Connections and devices"),
+        inspect,
+      );
+      let Ok(opening) = row.opening();
+      rows.push(opening);
     }
     ..=0 => {}
   }
 
   Ok(rows)
+}
+
+fn privacy_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
+  let selection = selected.clone();
+  let Ok(previous) = Row::back(&task.name, move |showing| {
+    let Ok(_returned) = back(&selection, showing);
+  });
+  let Ok(refresh) = Handler::and_stay(|showing| showing.replace(1));
+  let Ok(update) = Row::new(
+    "Refresh snapshot",
+    Aside("App and child processes"),
+    refresh,
+  );
+  let mut rows = vec![previous, update];
+  let Ok(snapshot) = privacy_snapshot(&task.window);
+  let Ok(()) = describe_snapshot(snapshot, &mut rows);
+  Ok(rows)
+}
+
+fn privacy_snapshot(window: &Window) -> Result<Option<Snapshot>, Never> {
+  let windows = match LocalCompositor::run(ask(Clients)) {
+    Ok(windows) => windows,
+    Err(_cannot_list_windows) => return Ok(None),
+  };
+  let Ok(present) = presence(window, &windows);
+
+  match present {
+    WindowPresence::Closed => Ok(None),
+    WindowPresence::Open => {
+      let exposure = ProcessId::from(window.pid).exposure();
+
+      Ok(
+        console_core_atomic_writes::LocalFiles::run(exposure)
+          .map_or_else(|_cannot_inspect_process| None, Some),
+      )
+    }
+  }
+}
+
+fn describe_snapshot(snapshot: Option<Snapshot>, rows: &mut Vec<Row>) -> Result<(), Never> {
+  let Snapshot { coverage, observed } = match snapshot {
+    None => {
+      let Ok(row) = Row::placeholder("Window or process unavailable");
+      rows.push(row);
+      return Ok(());
+    }
+    Some(current) => current,
+  };
+
+  match coverage {
+    Coverage::BestEffort => {}
+    Coverage::Partial => {
+      let Ok(row) = Row::placeholder("Some process data was unavailable");
+      rows.push(row);
+    }
+  }
+
+  match observed.len() {
+    0 => {
+      let Ok(row) = Row::placeholder("No connected peers or capture devices visible");
+      rows.push(row);
+    }
+    1.. => {}
+  }
+
+  for item in observed {
+    let Ok(row) = describe_snapshot_for_observed(item);
+    rows.push(row);
+  }
+
+  Ok(())
+}
+
+fn describe_snapshot_for_observed(item: Exposure) -> Result<Row, Never> {
+  match item {
+    Exposure::VideoDevice => Row::text("Video device", Aside("Open")),
+    Exposure::AudioCaptureDevice => Row::text("Audio capture device", Aside("Open")),
+    Exposure::Tcp(peer) => Row::text(&peer.to_string(), Aside("TCP")),
+    Exposure::Udp(peer) => Row::text(&peer.to_string(), Aside("UDP")),
+  }
 }
 
 fn window_changed(line: &str) -> Result<console_events_client::again::Worth, Never> {
@@ -432,7 +592,10 @@ fn current_rows(
   selected: &Selection,
 ) -> Result<Vec<Row>, Never> {
   match selected.get() {
-    Ok(Some(task)) => action_rows(&task, selected),
+    Ok(Some(task)) => match task.view {
+      View::Actions => action_rows(&task, selected),
+      View::Privacy => privacy_rows(&task, selected),
+    },
     Ok(None) => task_rows(names, selected),
     Err(Closed) => placeholder("Couldn’t read the current selection"),
   }
@@ -584,11 +747,48 @@ mod tests {
   }
 
   #[test]
+  fn privacy_snapshot_belongs_to_the_selected_window_and_back_returns_to_actions()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let open = two_windows()?;
+    let first = open.first().ok_or("missing fixture")?;
+    let Ok(chosen) = task(first.clone(), &BTreeMap::new());
+    let console_actor::Booted { actor, scope, .. } =
+      console_actor::HostWorkers::run(console_actor::boot::<WindowSelection, _>(()))?;
+    let _chosen = actor.send(SelectionRequest::Choose(Box::new(chosen)))?;
+    let _stale = actor.send(SelectionRequest::Inspect {
+      address: first.address.clone(),
+      pid: 11,
+    })?;
+    let stale = actor.get()?;
+    assert_eq!(stale.map(|task| task.view), Some(View::Actions));
+    let _open = actor.send(SelectionRequest::Inspect {
+      address: first.address.clone(),
+      pid: first.pid,
+    })?;
+    let inspecting = actor.get()?;
+    assert_eq!(inspecting.map(|task| task.view), Some(View::Privacy));
+    let effects = actor.send(SelectionRequest::Back)?;
+    assert_eq!(effects, [ActionOutcome::Stay]);
+    let returned = actor.get()?;
+    assert_eq!(returned.map(|task| task.view), Some(View::Actions));
+    let Ok(()) = console_actor::HostWorkers::run(scope.close());
+    Ok(())
+  }
+
+  #[test]
   fn confirmation_requires_the_same_selection_and_a_living_card()
   -> Result<(), Box<dyn std::error::Error>> {
     let open = two_windows()?;
     let first = open.first().ok_or("the first window should be open")?;
     let second = open.get(1).ok_or("the second window should be open")?;
+    check_confirmation_lifetime(first, second)
+  }
+
+  #[cfg(test)]
+  fn check_confirmation_lifetime(
+    first: &Window,
+    second: &Window,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(target) = task(first.clone(), &BTreeMap::new());
     let Ok(another) = task(second.clone(), &BTreeMap::new());
     let console_actor::Booted { actor, scope, .. } =

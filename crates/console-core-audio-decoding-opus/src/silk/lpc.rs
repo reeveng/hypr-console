@@ -284,6 +284,10 @@ fn predictor(
       .copied(),
   };
 
+  predictor_with_weight(weight)
+}
+
+fn predictor_with_weight(weight: Option<i32>) -> Result<i32, Never> {
   Ok(match weight {
     Some(weight_2) => weight_2,
     None => 0,
@@ -291,14 +295,7 @@ fn predictor(
 }
 
 fn residuals(indices: &[i32; 17], codebook: Codebook, order: u32) -> Result<[i32; 16], Never> {
-  let first = match indices.first() {
-    Some(first) => first.cast_unsigned(),
-    None => 0,
-  };
-  let step: i16 = match codebook {
-    Codebook::Wide => 9830,
-    Codebook::NarrowMedium => 11796,
-  };
+  let Ok((first, step)) = residuals_indices(indices, codebook);
   let mut residual = [0i32; 16];
   let mut out = 0i32;
 
@@ -317,12 +314,8 @@ fn residuals(indices: &[i32; 17], codebook: Codebook, order: u32) -> Result<[i32
     };
     let Ok(coded) = table_at(indices, place.wrapping_add(1));
     let value = coded.wrapping_shl(10);
-    let value_2 = match (value.cmp(&0), value.cmp(&0)) {
-      (Ordering::Greater, _) => value.wrapping_sub(102),
-      (Ordering::Less | Ordering::Equal, Ordering::Less) => value.wrapping_add(102),
-      (Ordering::Less | Ordering::Equal, Ordering::Equal | Ordering::Greater) => value,
-    };
-    let Ok(scaled) = smulwb(value_2, step);
+    let Ok(adjusted) = adjust_quantized_level(value, 102);
+    let Ok(scaled) = smulwb(adjusted, step);
 
     out = prediction.wrapping_add(scaled);
 
@@ -337,32 +330,36 @@ fn residuals(indices: &[i32; 17], codebook: Codebook, order: u32) -> Result<[i32
   Ok(residual)
 }
 
-pub(crate) fn nlsf_decode(indices: &[i32; 17], codebook: Codebook) -> Result<[i32; 16], Never> {
-  let order = match codebook {
-    Codebook::Wide => 16u32,
-    Codebook::NarrowMedium => 10,
-  };
+fn residuals_indices(indices: &[i32; 17], codebook: Codebook) -> Result<(u32, i16), Never> {
   let first = match indices.first() {
     Some(first) => first.cast_unsigned(),
     None => 0,
   };
-  let Ok(row) = index(first);
-  let base: &[i32] = match codebook {
-    Codebook::Wide => NLSF_CB_WB.get(row).map_or(&[], |row_2| row_2.as_slice()),
-    Codebook::NarrowMedium => NLSF_CB_NBMB.get(row).map_or(&[], |row_3| row_3.as_slice()),
+  let step: i16 = match codebook {
+    Codebook::Wide => 9830,
+    Codebook::NarrowMedium => 11796,
   };
+  Ok((first, step))
+}
+
+pub(super) fn adjust_quantized_level(value: i32, offset: u16) -> Result<i32, Never> {
+  Ok(match value.cmp(&0) {
+    Ordering::Greater => value.wrapping_sub(i32::from(offset)),
+    Ordering::Less => value.wrapping_add(i32::from(offset)),
+    Ordering::Equal => value,
+  })
+}
+
+pub(crate) fn nlsf_decode(indices: &[i32; 17], codebook: Codebook) -> Result<[i32; 16], Never> {
+  let Ok((order, base)) = nlsf_decode_order(indices, codebook);
   let Ok(residual) = residuals(indices, codebook, order);
   let mut nlsf = [0i32; 16];
 
   for (place, slot) in (0..order).zip(nlsf.iter_mut()) {
     let Ok(centre) = slice_at(base, place);
-    let previous = match place {
-      0 => 0,
-      _later => {
-        let Ok(previous) = slice_at(base, place.wrapping_sub(1));
-
-        previous
-      }
+    let previous = {
+      let Ok(selected_place) = nlsf_decode_place(base, place);
+      selected_place
     };
     let next = match place.wrapping_add(1).cmp(&order) {
       Ordering::Equal => 256,
@@ -391,6 +388,39 @@ pub(crate) fn nlsf_decode(indices: &[i32; 17], codebook: Codebook) -> Result<[i3
     *slot = centre.wrapping_shl(7).wrapping_add(shifted).clamp(0, 32767);
   }
 
+  stabilize_decoded_frequencies(codebook, order, &mut nlsf)
+}
+
+fn nlsf_decode_order(indices: &[i32; 17], codebook: Codebook) -> Result<(u32, &[i32]), Never> {
+  let order = match codebook {
+    Codebook::Wide => 16u32,
+    Codebook::NarrowMedium => 10,
+  };
+  let first = indices.first().map_or(0, |first| first.cast_unsigned());
+  let Ok(row) = index(first);
+  let base: &[i32] = match codebook {
+    Codebook::Wide => NLSF_CB_WB.get(row).map_or(&[], |row_2| row_2.as_slice()),
+    Codebook::NarrowMedium => NLSF_CB_NBMB.get(row).map_or(&[], |row_3| row_3.as_slice()),
+  };
+  Ok((order, base))
+}
+
+fn nlsf_decode_place(base: &[i32], place: u32) -> Result<i32, Never> {
+  Ok(match place {
+    0 => 0,
+    _later => {
+      let Ok(previous) = slice_at(base, place.wrapping_sub(1));
+
+      previous
+    }
+  })
+}
+
+fn stabilize_decoded_frequencies(
+  codebook: Codebook,
+  order: u32,
+  nlsf: &mut [i32; 16],
+) -> Result<[i32; 16], Never> {
   let spacing: &[i32] = match codebook {
     Codebook::Wide => &NLSF_MIN_SPACING_WB,
     Codebook::NarrowMedium => &NLSF_MIN_SPACING_NBMB,
@@ -398,7 +428,7 @@ pub(crate) fn nlsf_decode(indices: &[i32; 17], codebook: Codebook) -> Result<[i3
   let Ok(length) = index(order);
   let Ok(()) = nlsf_stabilize(nlsf.get_mut(..length).map_or(&mut [], |used| used), spacing);
 
-  Ok(nlsf)
+  Ok(*nlsf)
 }
 
 fn closest(nlsf: &[i32], spacing: &[i32]) -> Result<(i32, u32), Never> {
@@ -409,10 +439,7 @@ fn closest(nlsf: &[i32], spacing: &[i32]) -> Result<(i32, u32), Never> {
   let mut at = 0u32;
 
   for ((place, pair), gap) in (1u32..).zip(nlsf.windows(2)).zip(spacing.iter().skip(1)) {
-    let difference = match pair {
-      [previous, current] => current.wrapping_sub(previous.wrapping_add(*gap)),
-      _uneven => 0,
-    };
+    let Ok(difference) = closest_for_gap(pair, gap);
 
     match difference.cmp(&smallest) {
       Ordering::Less => {
@@ -431,6 +458,13 @@ fn closest(nlsf: &[i32], spacing: &[i32]) -> Result<(i32, u32), Never> {
     Ordering::Less => Ok((difference, length)),
     Ordering::Equal | Ordering::Greater => Ok((smallest, at)),
   }
+}
+
+fn closest_for_gap(pair: &[i32], gap: &i32) -> Result<i32, Never> {
+  Ok(match pair {
+    [previous, current] => current.wrapping_sub(previous.wrapping_add(*gap)),
+    _uneven => 0,
+  })
 }
 
 pub(crate) fn set_at(values: &mut [i32], place: u32, value: i32) -> Result<(), Never> {
@@ -503,6 +537,16 @@ pub(crate) fn nlsf_stabilize(nlsf: &mut [i32], spacing: &[i32]) -> Result<(), Ne
 
   let cells = Cell::from_mut(nlsf).as_slice_of_cells();
 
+  let Ok(last_spacing) = nlsf_stabilize_last_spacing(spacing, length, cells);
+
+  nlsf_stabilize_with_last_spacing(spacing, cells, last_spacing)
+}
+
+fn nlsf_stabilize_last_spacing(
+  spacing: &[i32],
+  length: u32,
+  cells: &[Cell<i32>],
+) -> Result<i32, Never> {
   for (pair, gap) in cells.windows(2).zip(spacing.iter().skip(1)) {
     match pair {
       [previous, current] => {
@@ -514,8 +558,14 @@ pub(crate) fn nlsf_stabilize(nlsf: &mut [i32], spacing: &[i32]) -> Result<(), Ne
     }
   }
 
-  let Ok(last_spacing) = slice_at(spacing, length);
+  slice_at(spacing, length)
+}
 
+fn nlsf_stabilize_with_last_spacing(
+  spacing: &[i32],
+  cells: &[Cell<i32>],
+  last_spacing: i32,
+) -> Result<(), Never> {
   match cells.last() {
     Some(last) => last.set(last.get().min(32768i32.wrapping_sub(last_spacing))),
     None => {}
@@ -676,6 +726,13 @@ fn lpc_inverse_pred_gain(a_q12: &[i32]) -> Result<Stability, Never> {
   let Ok(stepped) = step_down(&mut a, order, ONE_Q30);
   let [first, ..] = a;
 
+  lpc_inverse_pred_gain_with_stepped(stepped, first)
+}
+
+fn lpc_inverse_pred_gain_with_stepped(
+  stepped: Option<i32>,
+  first: i32,
+) -> Result<Stability, Never> {
   match (stepped, first) {
     (Some(gain), A_MIN..=A_LIMIT) => {
       let Ok((_rc, _mult, gain_2)) = reflection_gain(
@@ -716,14 +773,8 @@ fn find_poly(
     let Ok(coefficient) = table_at(c_q17, k.wrapping_mul(2).wrapping_add(parity));
     let ftmp = i64::from(coefficient);
     let Ok(at) = index(k);
-    let earlier = match cells.get(at.wrapping_sub(1)) {
-      Some(cell) => cell.get(),
-      None => 0,
-    };
-    let here = match cells.get(at) {
-      Some(cell) => cell.get(),
-      None => 0,
-    };
+    let earlier = cells.get(at.wrapping_sub(1)).map_or(0, |cell| cell.get());
+    let here = cells.get(at).map_or(0, |cell| cell.get());
 
     match cells.get(at.within_limits_add(1)) {
       Some(cell) => cell.set(
@@ -739,31 +790,37 @@ fn find_poly(
       None => &[],
     };
 
-    for window in used.windows(3).rev() {
-      match window {
-        [two_before, one_before, current] => {
-          current.set(
-            current.get().wrapping_add(
-              two_before.get().wrapping_sub(
-                ftmp
-                  .wrapping_mul(one_before.get())
-                  .wrapping_add(32768)
-                  .wrapping_shr(16),
-              ),
-            ),
-          );
-        }
-        _uneven => {}
-      }
-    }
-
-    match cells.get(1) {
-      Some(cell) => cell.set(cell.get().wrapping_sub(ftmp)),
-      None => {}
-    }
+    let Ok(()) = find_window(cells, ftmp, used);
   }
 
   Ok(out)
+}
+
+fn find_window(cells: &[Cell<i64>], ftmp: i64, used: &[Cell<i64>]) -> Result<(), Never> {
+  for window in used.windows(3).rev() {
+    match window {
+      [two_before, one_before, current] => {
+        current.set(
+          current.get().wrapping_add(
+            two_before.get().wrapping_sub(
+              ftmp
+                .wrapping_mul(one_before.get())
+                .wrapping_add(32768)
+                .wrapping_shr(16),
+            ),
+          ),
+        );
+      }
+      _uneven => {}
+    }
+  }
+
+  match cells.get(1) {
+    Some(cell) => cell.set(cell.get().wrapping_sub(ftmp)),
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn cosines(nlsf: &[i32]) -> Result<[i32; 16], Never> {
@@ -794,19 +851,7 @@ fn cosines(nlsf: &[i32]) -> Result<[i32; 16], Never> {
 fn limited(a32: &mut [i32]) -> Result<Stability, Never> {
   for _round in 0..LIMITING_ROUNDS {
     let mut largest = 0i32;
-    let mut at = 0i32;
-
-    for (place, value) in (0i32..).zip(a32.iter()) {
-      let magnitude = value.within_limits_absolute_value();
-
-      match magnitude.cmp(&largest) {
-        Ordering::Greater => {
-          largest = magnitude;
-          at = place;
-        }
-        Ordering::Less | Ordering::Equal => {}
-      }
-    }
+    let Ok(at) = limited_for_round(a32, &mut largest);
 
     let Ok(largest_2) = rshift_round(largest, 5);
 
@@ -829,6 +874,24 @@ fn limited(a32: &mut [i32]) -> Result<Stability, Never> {
   }
 
   Ok(Stability::Unstable)
+}
+
+fn limited_for_round(a32: &mut [i32], largest: &mut i32) -> Result<i32, Never> {
+  let mut at = 0i32;
+
+  for (place, value) in (0i32..).zip(a32.iter()) {
+    let magnitude = value.within_limits_absolute_value();
+
+    match magnitude.cmp(largest) {
+      Ordering::Greater => {
+        *largest = magnitude;
+        at = place;
+      }
+      Ordering::Less | Ordering::Equal => {}
+    }
+  }
+
+  Ok(at)
 }
 
 pub(crate) fn nlsf2a(nlsf: &[i32]) -> Result<[i32; 16], Never> {
@@ -864,22 +927,7 @@ pub(crate) fn nlsf2a(nlsf: &[i32]) -> Result<[i32; 16], Never> {
     Some(used) => used,
     None => &mut [],
   };
-  let mut a_q12 = [0i32; 16];
-  let Ok(stability) = limited(a32_2);
-
-  for (slot, value) in a_q12.iter_mut().zip(a32_2.iter_mut()) {
-    let Ok(rounded) = rshift_round(*value, 5);
-
-    match stability {
-      Stability::Stable => *slot = rounded,
-      Stability::Unstable => {
-        let Ok(clipped) = sat16(rounded);
-
-        *slot = clipped;
-        *value = clipped.wrapping_shl(5);
-      }
-    }
-  }
+  let Ok(mut a_q12) = nlsf2a_a_q(a32_2);
 
   for round in 0..EXPANSION_ROUNDS {
     let Ok(stability_2) = lpc_inverse_pred_gain(a_q12.get(..length).map_or(&[], |used| used));
@@ -893,11 +941,38 @@ pub(crate) fn nlsf2a(nlsf: &[i32]) -> Result<[i32; 16], Never> {
           Width::ThirtyTwo,
         );
 
-        for (slot, value) in a_q12.iter_mut().zip(a32_2.iter()) {
-          let Ok(rounded) = rshift_round(*value, 5);
+        let Ok(()) = nlsf2a_for_unstable(a32_2, &mut a_q12);
+      }
+    }
+  }
 
-          *slot = rounded;
-        }
+  Ok(a_q12)
+}
+
+fn nlsf2a_for_unstable(a32_2: &mut [i32], a_q12: &mut [i32; 16]) -> Result<(), Never> {
+  for (slot, value) in a_q12.iter_mut().zip(a32_2.iter()) {
+    let Ok(rounded) = rshift_round(*value, 5);
+
+    *slot = rounded;
+  }
+
+  Ok(())
+}
+
+fn nlsf2a_a_q(a32_2: &mut [i32]) -> Result<[i32; 16], Never> {
+  let mut a_q12 = [0i32; 16];
+  let Ok(stability) = limited(a32_2);
+
+  for (slot, value) in a_q12.iter_mut().zip(a32_2.iter_mut()) {
+    let Ok(rounded) = rshift_round(*value, 5);
+
+    match stability {
+      Stability::Stable => *slot = rounded,
+      Stability::Unstable => {
+        let Ok(clipped) = sat16(rounded);
+
+        *slot = clipped;
+        *value = clipped.wrapping_shl(5);
       }
     }
   }

@@ -174,14 +174,8 @@ impl TableRanges {
         },
       )
     });
-    let os2 = match font.os2() {
-      Ok(value) => Some(value),
-      Err(_missing_os2_table) => None,
-    };
-    let hhea = match font.hhea() {
-      Ok(value) => Some(value),
-      Err(_missing_hhea_table) => None,
-    };
+    let os2 = font.os2().map_or_else(|_missing_os2_table| None, Some);
+    let hhea = font.hhea().map_or_else(|_missing_hhea_table| None, Some);
     let (ascent, descent) = match &os2 {
       Some(os2_2) => {
         let Ok(s_typo_ascender) = os2_2.s_typo_ascender();
@@ -431,13 +425,20 @@ fn find_cmap_subtable<'a>(
   for (index, record) in encoding_records.iter().enumerate() {
     let Ok(record_platform_id) = record.platform_id();
 
-    match crate::explicit_answers::Alternatives::from(
-      record_platform_id != platform_id
-        || ({
-          let Ok(explicit_value) = record.encoding_id();
-          explicit_value
-        }) != encoding_id,
-    ) {
+    let record_platform_id_alternatives =
+      match crate::explicit_answers::Alternatives::from(record_platform_id != platform_id) {
+        crate::explicit_answers::Alternatives::Any => crate::explicit_answers::Alternatives::Any,
+        crate::explicit_answers::Alternatives::None => {
+          crate::explicit_answers::Alternatives::from(
+            ({
+              let Ok(explicit_value) = record.encoding_id();
+              explicit_value
+            }) != encoding_id,
+          )
+        }
+      };
+
+    match record_platform_id_alternatives {
       crate::explicit_answers::Alternatives::Any => continue,
       crate::explicit_answers::Alternatives::None => {}
     }
@@ -528,14 +529,8 @@ struct VerticalMetrics {
 }
 
 fn vertical_metrics(font: &FontRef) -> Result<VerticalMetrics, console_core_never::Never> {
-  let os2 = match font.os2() {
-    Ok(value) => Some(value),
-    Err(_missing_os2_table) => None,
-  };
-  let hhea = match font.hhea() {
-    Ok(value) => Some(value),
-    Err(_missing_hhea_table) => None,
-  };
+  let os2 = font.os2().map_or_else(|_missing_os2_table| None, Some);
+  let hhea = font.hhea().map_or_else(|_missing_hhea_table| None, Some);
   let (ascent, descent) = match &os2 {
     Some(os2_2) => {
       let Ok(s_typo_ascender) = os2_2.s_typo_ascender();

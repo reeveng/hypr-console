@@ -45,7 +45,6 @@ mod parse;
 #[cfg(feature = "embed-cmaps")]
 pub use crate::bcmap::load_embedded;
 
-use core::fmt;
 
 use console_core_never::Never;
 use console_core_postscript_tokens::ScanError;
@@ -56,30 +55,17 @@ pub type Cid = u32;
 
 const MAX_NESTING_DEPTH: u32 = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParseError {
-  Scan(ScanError),
-  Truncated,
-  BadNumber,
-  BadCode,
-  BadSegment,
-  BadBundle,
-  Unresolved,
-  TooDeep,
-}
-
-impl fmt::Display for ParseError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      ParseError::Scan(fault) => write!(to, "the cmap is not readable PostScript: {fault}"),
-      ParseError::Truncated => write!(to, "the cmap ends where more was wanted"),
-      ParseError::BadNumber => write!(to, "a number in the cmap is out of range"),
-      ParseError::BadCode => write!(to, "a code in the cmap is no string of one to four bytes"),
-      ParseError::BadSegment => write!(to, "a segment of the binary cmap is not one this reads"),
-      ParseError::BadBundle => write!(to, "the bundle of predefined cmaps is damaged"),
-      ParseError::Unresolved => write!(to, "the cmap names a base that nobody could give"),
-      ParseError::TooDeep => write!(to, "the cmaps name each other past sixteen deep"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum ParseError {
+    Scan(fault: ScanError) => "the cmap is not readable PostScript: {fault}",
+    Truncated => "the cmap ends where more was wanted",
+    BadNumber => "a number in the cmap is out of range",
+    BadCode => "a code in the cmap is no string of one to four bytes",
+    BadSegment => "a segment of the binary cmap is not one this reads",
+    BadBundle => "the bundle of predefined cmaps is damaged",
+    Unresolved => "the cmap names a base that nobody could give",
+    TooDeep => "the cmaps name each other past sixteen deep",
   }
 }
 
@@ -214,10 +200,7 @@ impl CMap {
         None => break,
       };
       let Ok(wanted) = CMapName::from_bytes(&name);
-      let base = match get_cmap(wanted) {
-        Some(base) => base,
-        None => return Err(ParseError::Unresolved),
-      };
+      let base = get_cmap(wanted).ok_or(ParseError::Unresolved)?;
       let below = layered(base)?;
 
       layers.push(below.layer);

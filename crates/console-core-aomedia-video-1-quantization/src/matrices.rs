@@ -1646,7 +1646,8 @@ const fn subsampled<const N: usize, const M: usize>(
       Ok(address) => address,
     }
   );
-  assert!(horizontal_step != 0 && vertical_step != 0);
+  assert!(horizontal_step != 0);
+  assert!(vertical_step != 0);
   let sampling_area = horizontal_step.wrapping_mul(vertical_step);
   assert!(
     M.wrapping_mul(match table_index(sampling_area) {

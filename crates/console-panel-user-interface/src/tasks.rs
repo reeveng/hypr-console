@@ -1,4 +1,6 @@
 //! What a press started that has not finished, and the row that says so.
+//! Only the worker receives private input. Progress and results omit it even
+//! when the child echoes its input.
 //!
 //! A lift's call button lights when it is pressed and stays lit until the car
 //! comes, and pressing it again does nothing. That is the whole of what is here,
@@ -45,14 +47,15 @@
 //! The host keeps running tasks across panel openings so their rows can still
 //! show progress and offer a way to stop them.
 
-use console_core_iteration::reject::*;
 use console_actor::{Actor, SendError};
+use console_core_external_programs::PrivateLine;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service};
 use console_notifications_client::Application;
 use console_notifications_client::saying::LiveNotification;
-use console_operating_system::program_runtime::commands::{self, Linux, Timing};
 use console_operating_system::program_lifetime::ProcessIdentity;
+use console_operating_system::program_runtime::commands::{self, Linux, Timing};
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
 use console_program_lifetime::{Insistence, Interruption};
 use console_program_runtime::Effect;
@@ -72,6 +75,7 @@ pub type InProgress = Actor<Tasks>;
 #[derive(Clone)]
 pub struct Task {
   pub command: Command,
+  input: Option<PrivateLine>,
   pub then: Reply,
   pub speaks: Speaks,
   application: Application,
@@ -89,9 +93,18 @@ impl Task {
 
     Ok(Task {
       command,
+      input: None,
       then,
       speaks: Speaks::AtTheEnd,
       application: Application("Console"),
+    })
+  }
+
+  pub fn with_private_line(self, text: &str) -> Result<Task, Never> {
+    let Ok(input) = PrivateLine::new(text);
+    Ok(Task {
+      input: Some(input),
+      ..self
     })
   }
 
@@ -192,7 +205,7 @@ impl Running {
 
   pub fn stands_for(&self, named: &Command) -> Result<Progress, Never> {
     Ok(Progress::from(self.started.iter().any(|started| {
-      &started.command == named || &started.row == named
+      [&started.command, &started.row].contains(&named)
     })))
   }
 
@@ -304,7 +317,7 @@ fn interrupt(
   for started in running
     .started
     .iter_mut()
-    .reject(|started| &started.command != command && &started.row != command)
+    .reject(|started| ![&started.command, &started.row].contains(&command))
   {
     let Ok((insistence, interruption)) = started.interruption.again();
 
@@ -364,22 +377,24 @@ struct TrackedRow {
   original: Row,
 }
 
-enum RevisionObservation {
-  Current,
-  Modified,
-  Absent,
+#[doc = "The revision is a cheap wakeup hint. Read the actor only for new work."]
+pub(super) trait TaskSource {
+  fn revision(&mut self) -> Result<u64, Never>;
+
+  fn running(&mut self) -> Result<Running, Never>;
 }
 
-impl From<bool> for RevisionObservation {
-  fn from(current: bool) -> Self {
-    match current {
-      true => Self::Current,
-      false => Self::Modified,
-    }
+impl TaskSource for &Actor<Tasks> {
+  fn revision(&mut self) -> Result<u64, Never> {
+    Ok(TASK_REVISION.load(Ordering::SeqCst))
+  }
+
+  fn running(&mut self) -> Result<Running, Never> {
+    running_now(self)
   }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowChanges {
   Unchanged,
   Paint,
@@ -426,51 +441,36 @@ impl TaskRows {
     Ok(())
   }
 
-  pub(super) fn update(
+  pub(super) fn update<Source: TaskSource>(
     &mut self,
     rows: &mut [Row],
-    actor: &Actor<Tasks>,
-  ) -> Result<RowChanges, Never> {
-    match self.tracked.as_slice() {
-      [] => return Ok(RowChanges::Unchanged),
-      [_, ..] => {}
+  ) -> impl console_core_effect::portable::Effect<RowChanges, Never, Source> {
+    move |source: &mut Source| {
+      match self.tracked.as_slice() {
+        [] => return Ok(RowChanges::Unchanged),
+        [_, ..] => {}
+      }
+
+      let Ok(revision) = source.revision();
+
+      match (self.observed == Some(revision)).then_some(RowChanges::Unchanged) {
+        Some(unchanged) => return Ok(unchanged),
+        None => {}
+      }
+
+      let Ok(running) = source.running();
+      let Ok(changes) = self.show(rows, &running);
+      self.observed = Some(revision);
+      Ok(changes)
     }
-
-    let revision = TASK_REVISION.load(Ordering::SeqCst);
-
-    let observation = match self.observed {
-      Some(observed) => RevisionObservation::from(observed == revision),
-      None => RevisionObservation::Absent,
-    };
-
-    match observation {
-      RevisionObservation::Current => return Ok(RowChanges::Unchanged),
-      RevisionObservation::Modified | RevisionObservation::Absent => {}
-    }
-
-    let Ok(running) = running_now(actor);
-    let Ok(changes) = self.show(rows, &running);
-    self.observed = Some(revision);
-
-    Ok(changes)
   }
 
   fn show(&self, rows: &mut [Row], running: &Running) -> Result<RowChanges, Never> {
     let mut changes = RowChanges::Unchanged;
 
     for tracked in &self.tracked {
-      let Ok(index) = ::console_core_number_conversion::fixed_index(
-        match console_core_number_conversion::index::<u64>(tracked.index) {
-          ::core::result::Result::Ok(index) => index,
-        },
-      );
-
-      let (row, named) = match (
-        rows.get_mut(match ::console_core_number_conversion::index(index) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        }),
-        tracked.original.while_running.as_ref(),
-      ) {
+      let Ok(index) = console_core_number_conversion::index(tracked.index);
+      let (row, named) = match (rows.get_mut(index), tracked.original.while_running.as_ref()) {
         (Some(row), Some(named)) => (row, named),
         (None, _) | (_, None) => continue,
       };
@@ -481,16 +481,21 @@ impl TaskRows {
         (Progress::Idle, Progress::Running) | (Progress::Running, Progress::Idle) => {
           let Ok(replacement) = with_progress(tracked.original.clone(), after);
           *row = replacement;
-          changes = match (changes, tracked.original.stacked) {
-            (_, true) | (RowChanges::Layout, false) => RowChanges::Layout,
-            (RowChanges::Unchanged | RowChanges::Paint, false) => RowChanges::Paint,
-          };
+          let Ok(()) = Self::show_tracked(&mut changes, tracked);
         }
         (Progress::Idle, Progress::Idle) | (Progress::Running, Progress::Running) => {}
       }
     }
 
     Ok(changes)
+  }
+
+  fn show_tracked(changes: &mut RowChanges, tracked: &TrackedRow) -> Result<(), Never> {
+    *changes = match (*changes, tracked.original.stacked) {
+      (_, true) | (RowChanges::Layout, false) => RowChanges::Layout,
+      (RowChanges::Unchanged | RowChanges::Paint, false) => RowChanges::Paint,
+    };
+    Ok(())
   }
 }
 
@@ -551,12 +556,13 @@ fn stopping(named: &WhileRunning) -> Result<Act, Never> {
 }
 
 pub fn kept() -> Result<console_actor::Booted<Tasks>, console_actor::BootError> {
-  console_actor::HostWorkers::run(console_actor::boot::<Tasks, _>(()))
+  crate::background_work::PROCESS_JOBS.run(console_actor::boot::<Tasks, _>(()))
 }
 
 pub fn start_from(tasks: &Actor<Tasks>, task: Task, row: Option<&Command>) -> Result<(), Never> {
   let Task {
     command,
+    input,
     then,
     speaks,
     application,
@@ -568,7 +574,7 @@ pub fn start_from(tasks: &Actor<Tasks>, task: Task, row: Option<&Command>) -> Re
   let Ok(started) = Started::of(command, row_3);
   let Ok(effects) = sent(tasks, TaskEvent::Start(started));
 
-  carry(tasks, effects, (&then, speaks, application))
+  carry(tasks, effects, (&then, speaks, application), input)
 }
 
 pub fn interrupt_from(tasks: &Actor<Tasks>, command: &Command) -> Result<(), Never> {
@@ -579,6 +585,7 @@ pub fn interrupt_from(tasks: &Actor<Tasks>, command: &Command) -> Result<(), Nev
     tasks,
     effects,
     (&nothing, Speaks::AtTheEnd, Application("Console")),
+    None,
   )
 }
 
@@ -617,11 +624,12 @@ fn carry(
   tasks: &Actor<Tasks>,
   effects: Vec<TaskEffect>,
   (then, speaks, application): (&Reply, Speaks, Application),
+  mut input: Option<PrivateLine>,
 ) -> Result<(), Never> {
   for effect in effects {
     match effect {
       TaskEffect::Run(started) => {
-        let Ok(()) = run(tasks, started, (then, speaks, application));
+        let Ok(()) = run(tasks, started, (then, speaks, application), input.take());
       }
       TaskEffect::Interrupt(identity, insistence) => {
         let Ok(_its_answer_is_on_the_way_either_way) =
@@ -642,6 +650,7 @@ fn run(
   tasks: &Actor<Tasks>,
   started: Started,
   (then, speaks, application): (&Reply, Speaks, Application),
+  input: Option<PrivateLine>,
 ) -> Result<(), Never> {
   let tasks_2 = tasks.clone();
   #[cfg_attr(
@@ -657,7 +666,7 @@ fn run(
   let submitted = crate::background_work::Pool::run(
     crate::background_work::PROCESS_JOBS.tasks.submit(move || {
       let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(ran) = ran(&tasks_2, &started.command, speaks, application);
+        let Ok(ran) = ran(&tasks_2, &started.command, speaks, application, input);
         ran
       }));
       let Ok(answer) = match result {
@@ -774,10 +783,14 @@ fn ran(
   command: &Command,
   speaks: Speaks,
   application: Application,
+  input: Option<PrivateLine>,
 ) -> Result<Answer, Never> {
   let Ok(mut platform) = Linux::new(Timing::Background);
   let starting = match console_program_runtime::commands::resolve(command).run(&mut platform) {
-    Ok(invocation) => commands::fork(&invocation, Streams::COLLECT).run(&mut platform),
+    Ok(invocation) => match input {
+      Some(line) => commands::fork_private(&invocation, line).run(&mut platform),
+      None => commands::fork(&invocation, Streams::COLLECT).run(&mut platform),
+    },
     Err(fault) => Err(fault),
   };
   let started = match starting {
@@ -793,7 +806,12 @@ fn ran(
     }),
   );
   let Ok(nothing) = nothing_to_reply();
-  let Ok(()) = carry(tasks, began, (&nothing, Speaks::AtTheEnd, application));
+  let Ok(()) = carry(
+    tasks,
+    began,
+    (&nothing, Speaks::AtTheEnd, application),
+    None,
+  );
   let Ok(live) = LiveNotification::new(application);
   let mut output = TaskOutput {
     live,
@@ -913,6 +931,72 @@ mod tests {
     });
     group.finish();
 
+    Ok(())
+  }
+
+  #[derive(Default)]
+  struct Sample {
+    revision: u64,
+    reads: Vec<u64>,
+    running: Running,
+  }
+
+  impl TaskSource for Sample {
+    fn revision(&mut self) -> Result<u64, Never> {
+      Ok(self.revision)
+    }
+
+    fn running(&mut self) -> Result<Running, Never> {
+      self.reads.push(self.revision);
+      Ok(self.running.clone())
+    }
+  }
+
+  #[test]
+  fn progress_reads_once_per_revision_and_new_rows_require_a_fresh_sample() -> Result<(), Failure>
+  {
+    use console_core_effect::portable::Effect;
+
+    let Ok(command) = pairing("A");
+    let Ok(started) = Started::of(command.clone(), command.clone());
+    let mut source = Sample::default();
+    let mut tracked = TaskRows::default();
+    let Ok(none) = tracked.update(&mut []).run(&mut source);
+    assert_eq!(none, RowChanges::Unchanged);
+    assert!(source.reads.is_empty());
+
+    let row = row_for(&command)?;
+    let mut rows = vec![row.clone()];
+    let Ok(()) = tracked.track(&rows);
+    let initial = tracked.update(&mut rows);
+    assert!(source.reads.is_empty());
+    assert_eq!(initial.run(&mut source), Ok(RowChanges::Unchanged));
+    source.revision = 1;
+    source.running.started.push(started);
+    assert_eq!(
+      tracked.update(&mut rows).run(&mut source),
+      Ok(RowChanges::Paint)
+    );
+    assert_eq!(
+      tracked.update(&mut rows).run(&mut source),
+      Ok(RowChanges::Unchanged)
+    );
+
+    let mut stacked = row.clone();
+    stacked.stacked = true;
+    let mut fresh = vec![stacked, row];
+    let Ok(()) = tracked.track(&fresh);
+    assert_eq!(
+      tracked.update(&mut fresh).run(&mut source),
+      Ok(RowChanges::Layout)
+    );
+    source.revision = 2;
+    source.running.started.clear();
+    assert_eq!(
+      tracked.update(&mut fresh).run(&mut source),
+      Ok(RowChanges::Layout)
+    );
+    assert_eq!(source.reads, [0, 1, 1, 2]);
     Ok(())
   }
 
@@ -1140,14 +1224,43 @@ mod tests {
       &talking,
       Speaks::AtTheEnd,
       Application("Console"),
+      None,
     );
 
     assert_eq!(started.len(), 1);
     assert_eq!(answer.output, "one\ntwo");
     assert_eq!(answer.error_output, "why");
     assert_eq!(answer.status, ExitStatus::Failure(Some(3)));
-    let Ok(()) = console_actor::HostWorkers::run(kept.scope.close());
+    let Ok(()) = crate::background_work::PROCESS_JOBS.run(kept.scope.close());
 
+    Ok(())
+  }
+
+  #[test]
+  fn private_task_input_is_absent_from_arguments_and_echoed_output() -> Result<(), Failure> {
+    let Ok(_turn) = crate::frames::serial_fixture();
+    let kept = kept()?;
+    let Ok(command) = Command::external(
+      Program::Sh,
+      &[
+        "-c",
+        "IFS= read -r line && printf '%s' \"$line\" && printf '%s' \"$line\" >&2 && test \"${#line}\" -eq 12 && ! read -r extra",
+      ],
+    );
+    let Ok(prompt) = Task::of(command);
+    let Ok(task) = prompt.with_private_line("  test word ");
+    let Ok(answer) = ran(
+      &kept.actor,
+      &task.command,
+      task.speaks,
+      task.application,
+      task.input,
+    );
+    let Ok(()) = crate::background_work::PROCESS_JOBS.run(kept.scope.close());
+    assert_eq!(answer.status, ExitStatus::Success);
+    assert!(!format!("{answer:?}").contains("test word"));
+    assert!(answer.output.is_empty());
+    assert!(answer.error_output.is_empty());
     Ok(())
   }
 

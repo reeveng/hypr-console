@@ -87,7 +87,7 @@ impl Kind {
       Self::Blend(Blend { input1, input2, .. })
       | Self::Composite(Composite { input1, input2, .. })
       | Self::DisplacementMap(DisplacementMap { input1, input2, .. }) => {
-        input1 == input || input2 == input
+        [&input1, &input2].contains(&&input)
       }
       Self::Merge(merge) => merge.inputs.contains(input),
       Self::Flood(_) | Self::Image(_) | Self::Turbulence(_) => false,
@@ -100,7 +100,7 @@ impl Kind {
       | Self::Morphology(Morphology { input: source, .. })
       | Self::Offset(Offset { input: source, .. })
       | Self::SpecularLighting(SpecularLighting { input: source, .. })
-      | Self::Tile(Tile { input: source, .. }) => source == input,
+      | Self::Tile(Tile { input: source }) => source == input,
     }))
   }
 }

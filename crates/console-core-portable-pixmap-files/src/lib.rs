@@ -26,33 +26,31 @@ struct ImageHeader<'a> {
 }
 
 fn portable_pixmap_header(bytes: &[u8]) -> Result<Option<ImageHeader<'_>>, Never> {
-  let fields = match bytes.strip_prefix(b"P6") {
-    Some(remaining) => remaining,
-    None => return Ok(None),
-  };
-  let mut numbers = [0; 3];
-  let raster = numbers.iter_mut().try_fold(fields, |remaining, number| {
-    let mut parts = remaining
-      .trim_ascii_start()
-      .splitn(2, u8::is_ascii_whitespace);
-    let word = parts.next()?;
-    let after = parts.next()?;
-    *number = match core::str::from_utf8(word).map(str::parse::<u32>) {
-      Ok(Ok(parsed)) => parsed,
-      Ok(Err(_not_a_number)) => return None,
-      Err(_not_text) => return None,
-    };
+  Ok(bytes.strip_prefix(b"P6").and_then(|fields| {
+    let mut numbers = [0; 3];
+    let raster = numbers.iter_mut().try_fold(fields, |remaining, number| {
+      let mut parts = remaining
+        .trim_ascii_start()
+        .splitn(2, u8::is_ascii_whitespace);
+      let word = parts.next()?;
+      let after = parts.next()?;
+      *number = match core::str::from_utf8(word).map(str::parse::<u32>) {
+        Ok(Ok(parsed)) => parsed,
+        Ok(Err(_not_a_number)) => return None,
+        Err(_not_text) => return None,
+      };
 
-    Some(after)
-  });
+      Some(after)
+    });
 
-  Ok(match (numbers, raster) {
-    ([width, height, 255], Some(pixels)) => Some(ImageHeader {
-      size: Size { width, height },
-      pixels,
-    }),
-    _ => None,
-  })
+    match (numbers, raster) {
+      ([width, height, 255], Some(pixels)) => Some(ImageHeader {
+        size: Size { width, height },
+        pixels,
+      }),
+      _ => None,
+    }
+  }))
 }
 
 pub fn portable_pixmap(size: Size<u32>, rgb: &[u8]) -> Result<Vec<u8>, Never> {
@@ -120,11 +118,12 @@ pub fn read_portable_pixmap(
   let ImageHeader { size, pixels } =
     header.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid pixmap header"))?;
   let Size { width, height } = size;
-  let size_is_valid = width != 0
-    && height != 0
-    && width <= limit.width
-    && height <= limit.height
-    && pixels.is_empty();
+  let size_is_valid = match pixels {
+    [] => [(width, limit.width), (height, limit.height)]
+      .into_iter()
+      .all(|(side, maximum)| (1..=maximum).contains(&side)),
+    _ => false,
+  };
 
   (size_is_valid).then_some(()).ok_or_else(|| {
     io::Error::new(

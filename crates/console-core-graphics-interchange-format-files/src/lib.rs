@@ -96,10 +96,14 @@ fn decode(bytes: &[u8], extent: Extent) -> Result<Picture, GifError> {
     }
   }
 
+  decode_frame(screen, &frame)
+}
+
+fn decode_frame(screen: Screen<'_>, frame: &Frame<'_>) -> Result<Picture, GifError> {
   affordable(frame.size)?;
 
   let indices = lzw::unpacked(&frame.packed, frame.least, frame.size)?;
-  let rgba = painted(&screen, &frame, &indices)?;
+  let rgba = painted(&screen, frame, &indices)?;
 
   Ok(Picture {
     size: screen.size,
@@ -126,18 +130,7 @@ fn painted(screen: &Screen<'_>, frame: &Frame<'_>, indices: &[u8]) -> Result<Vec
   let Ok(wide) = index(frame.size.width);
   let Ok(order) = rows(frame);
   let palette = frame.table.as_chunks::<3>().0;
-  let reached = match indices.iter().copied().max() {
-    Some(most) => {
-      let Ok(most_2) = index(most);
-
-      palette.get(most_2)
-    }
-    None => palette.first(),
-  };
-
-  let _present = reached.as_ref().ok_or(GifError::Corrupt)?;
-
-  let Ok(colors) = colors(palette, frame.clear);
+  let colors = painted_colors(frame, indices, palette)?;
   #[cfg_attr(
     dylint_lib = "explicit088_no_arriving_length",
     expect(
@@ -159,6 +152,26 @@ fn painted(screen: &Screen<'_>, frame: &Frame<'_>, indices: &[u8]) -> Result<Vec
   }
 
   Ok(rgba)
+}
+
+fn painted_colors(
+  frame: &Frame<'_>,
+  indices: &[u8],
+  palette: &[[u8; 3]],
+) -> Result<[[u8; 4]; 256], GifError> {
+  let reached = match indices.iter().copied().max() {
+    Some(most) => {
+      let Ok(most_2) = index(most);
+
+      palette.get(most_2)
+    }
+    None => palette.first(),
+  };
+
+  let _present = reached.as_ref().ok_or(GifError::Corrupt)?;
+
+  let Ok(colors) = colors(palette, frame.clear);
+  Ok(colors)
 }
 
 enum PaletteEntry {

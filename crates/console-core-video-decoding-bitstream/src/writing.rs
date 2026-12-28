@@ -7,8 +7,8 @@
 //! Whole bytes leave the word as soon as they are made, so what is held is
 //! never more than the seven bits of a byte not yet finished and one field.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
 use console_core_never::Never;

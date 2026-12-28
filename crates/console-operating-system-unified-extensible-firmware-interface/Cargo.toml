@@ -14,6 +14,8 @@ path = "src/main.rs"
 test = false
 
 [features]
+consoleos = ["virtio-block-recovery", "native-network", "native-task-scheduling"]
+consoleos-test = ["consoleos"]
 effect-smoke = ["dep:console-core-effect"]
 native-network = ["virtio-block-smoke", "dep:console-core-networking", "dep:console-network-service"]
 native-session = ["native-task-scheduling", "virtio-block-recovery", "console-kernel/native-session"]
@@ -30,6 +32,7 @@ console-core-computer-concepts.workspace = true
 console-kernel = { path = "../console-kernel" }
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+console-operating-system-consoleos = { path = "../console-operating-system-consoleos" }
 console-core-networking = { workspace = true, optional = true }
 console-network-service = { path = "../console-network-service", optional = true }
 console-operating-system-sleep = { workspace = true, optional = true }
@@ -47,6 +50,9 @@ console-core-time.workspace = true
 console-program-runtime = { path = "../console-program-runtime", default-features = false }
 
 [dev-dependencies]
+console-core-geometry.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-operating-system-consoleos = { path = "../console-operating-system-consoleos" }
 console-program-contract = { path = "../console-program-contract", default-features = false }
 console-core-time.workspace = true
 console-core-effect.workspace = true
@@ -59,7 +65,7 @@ console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-external-programs.workspace = true
-console-operating-system-files.workspace = true
+console-operating-system-files-local.workspace = true
 console-program-lifetime.workspace = true
 
 [lints]

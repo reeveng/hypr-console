@@ -21,7 +21,7 @@ pub(super) struct Capabilities {
 }
 
 impl Capabilities {
-  #[must_use]
+  #[must_use = "provide controller memory to claim ownership from firmware"]
   pub(super) fn claim<Dependency: ControllerMemory>(self) -> impl Effect<(), Error, Dependency> {
     move |memory: &mut Dependency| self.claim_with(memory)
   }
@@ -30,7 +30,7 @@ impl Capabilities {
     let offset = u64::from(self.parameters.wrapping_shr(16)).within_limits_multiply(4);
 
     match offset {
-      0 => return Ok(()),
+      0 => Ok(()),
       _ => self.walk(offset, memory),
     }
   }

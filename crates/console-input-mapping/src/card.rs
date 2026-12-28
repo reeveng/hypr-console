@@ -105,11 +105,12 @@ fn carry_custom(
 }
 
 fn tell(summary: &str, body: Option<&str>) -> Result<(), Never> {
-  let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-    console_notifications_client::Application("Controller Mapping"),
-    summary,
-    body,
-  ));
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+      console_notifications_client::Application("Controller Mapping"),
+      summary,
+      body,
+    ));
 
   Ok(())
 }
@@ -156,7 +157,8 @@ fn register_workspace(
   showing: &dyn Showing,
 ) -> Result<(), Never> {
   let Ok(task) = console_panel_user_interface::tasks::Task::of(command.clone());
-  let Ok(attributed) = task.from_application(console_notifications_client::Application("Buttons"));
+  let Ok(attributed) =
+    task.from_application(console_notifications_client::Application("Buttons"));
   let Ok(register) = attributed.then(workspace_registered);
 
   showing.run(register);
@@ -176,7 +178,10 @@ fn workspace_registered(
   }
 }
 
-fn run_task(runs: &console_program_contract::Command, showing: &dyn Showing) -> Result<(), Never> {
+fn run_task(
+  runs: &console_program_contract::Command,
+  showing: &dyn Showing,
+) -> Result<(), Never> {
   let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
 
   showing.run(task);
@@ -186,14 +191,15 @@ fn run_task(runs: &console_program_contract::Command, showing: &dyn Showing) -> 
 
 fn write_table(writing: &FileWrite) -> Result<(), Never> {
   let Ok(path) = file_paths::decode(&writing.path);
-  let saved = console_core_atomic_writes::LocalFiles::run(table::write_contents(
-    path,
-    &writing.contents,
-  ));
+  let saved =
+    console_core_atomic_writes::LocalFiles::run(table::write_contents(path, &writing.contents));
 
   match saved {
     Ok(()) => Ok(()),
-    Err(fault) => tell("Could not save controller mappings", Some(&fault.to_string())),
+    Err(fault) => tell(
+      "Could not save controller mappings",
+      Some(&fault.to_string()),
+    ),
   }
 }
 
@@ -281,11 +287,13 @@ fn removed(part: &Part, binding: &Binding, showing: &dyn Showing) -> Result<(), 
   match changed {
     Ok(()) => showing.refresh(),
     Err(fault) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Controller Mapping"),
-        "Could not remove the controller binding",
-        Some(&fault.to_string()),
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Controller Mapping"),
+          "Could not remove the controller binding",
+          Some(&fault.to_string()),
+        ),
+      );
     }
   }
 

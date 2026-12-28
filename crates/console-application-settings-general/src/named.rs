@@ -37,18 +37,27 @@ pub fn read(said: &str) -> Result<String, Never> {
 pub fn allowed(name: &str) -> Result<Allowed, Never> {
   let letters = name
     .chars()
-    .all(|letter| letter.is_ascii_alphanumeric() || letter == '-');
-  let ends = name.starts_with('-') || name.ends_with('-');
+    .all(|letter| matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-'));
+  let ends = matches!(
+    (name.as_bytes().first(), name.as_bytes().last()),
+    (Some(b'-'), _) | (_, Some(b'-'))
+  );
   let Ok(written) = console_core_number_conversion::fitted::<_, u32>(name.chars().count());
   let room = (1..=LONGEST).contains(&written);
 
-  Ok(Allowed::from(letters && room && !ends))
+  Ok(match Allowed::from(letters) {
+    Allowed::Yes => match Allowed::from(room) {
+      Allowed::Yes => Allowed::from(!ends),
+      Allowed::No => Allowed::No,
+    },
+    Allowed::No => Allowed::No,
+  })
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   use console_core_number_conversion::index;
 

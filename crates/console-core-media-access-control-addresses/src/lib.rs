@@ -119,14 +119,13 @@ impl From<bool> for HexPair {
 }
 
 fn byte(pair: &str) -> Result<Option<u8>, Never> {
-  let spelling =
-    HexPair::from(pair.len() == 2 && pair.bytes().all(|digit| digit.is_ascii_hexdigit()));
+  let spelling = match HexPair::from(pair.len() == 2) {
+    HexPair::TwoDigits => HexPair::from(pair.bytes().all(|digit| digit.is_ascii_hexdigit())),
+    HexPair::Invalid => HexPair::Invalid,
+  };
 
   Ok(match spelling {
-    HexPair::TwoDigits => match u8::from_str_radix(pair, 16) {
-      Ok(byte) => Some(byte),
-      Err(_not_a_byte) => None,
-    },
+    HexPair::TwoDigits => u8::from_str_radix(pair, 16).map_or_else(|_not_a_byte| None, Some),
     HexPair::Invalid => None,
   })
 }

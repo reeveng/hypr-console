@@ -28,6 +28,12 @@ impl Atom for OpusAtom {
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
     }
 
+    Self::read_packet_header(reader, header)
+  }
+}
+
+impl OpusAtom {
+  fn read_packet_header<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     match ::core::cmp::PartialOrd::partial_cmp(&(header.data_len), &(MAX_DOPS_SIZE)) {
       Some(::core::cmp::Ordering::Greater) => {
         return decode_error("isomp4 (opus): opus identification header too large");

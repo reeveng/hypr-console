@@ -85,8 +85,8 @@
 //! `a_switch_names_the_thing_and_its_two_states_are_told_apart`, and
 //! `the_word_for_going_ahead_is_short_and_stands_for_nothing`.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsDivide;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 
 pub use console_core_effect::portable::Effect;
@@ -187,14 +187,7 @@ fn locale_from_candidates<'a>(
 ) -> Result<String, Never> {
   for candidate in candidates {
     'preferred_locales: for preferred in candidate.split(':').reject(|part| part.is_empty()) {
-      let locale = preferred
-        .chars()
-        .take_while(|character| !matches!(character, '.' | '@'))
-        .map(|character| match character {
-          '_' => '-',
-          other => other,
-        })
-        .collect::<String>();
+      let Ok(locale) = locale_from_candidates_for_preferred(preferred);
 
       match locale.as_str() {
         "" => continue 'preferred_locales,
@@ -204,6 +197,19 @@ fn locale_from_candidates<'a>(
   }
 
   Ok(String::from("en-US"))
+}
+
+fn locale_from_candidates_for_preferred(preferred: &str) -> Result<String, Never> {
+  Ok(
+    preferred
+      .chars()
+      .take_while(|character| !matches!(character, '.' | '@'))
+      .map(|character| match character {
+        '_' => '-',
+        other => other,
+      })
+      .collect::<String>(),
+  )
 }
 
 pub fn read(_locale: &str) -> Result<Language, Never> {

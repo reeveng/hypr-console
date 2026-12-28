@@ -128,8 +128,10 @@ impl Subscriber {
   fn path(&self, relative: &str) -> Result<PathBuf, Failure> {
     let path = Path::new(relative);
 
-    let is_relative = !relative.is_empty()
-      && !relative.contains('\0')
+    let is_relative = relative
+      .as_bytes()
+      .first()
+      .is_some_and(|_| !relative.contains('\0'))
       && path
         .components()
         .all(|part| matches!(part, Component::Normal(_)));

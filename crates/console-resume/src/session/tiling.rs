@@ -1,7 +1,7 @@
 //! Reapply a Dwindle split from the rectangles the compositor reported.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -179,7 +179,7 @@ fn matching_focus<'a>(
 
   Ok(
     addresses
-      .reject(|pair| *pair != real && *pair != reversed)
+      .reject(|pair| ![&real, &reversed].contains(&&(*pair)))
       .and_then(|_| bound.get(&wanted.split.first.address))
       .map(String::as_str),
   )

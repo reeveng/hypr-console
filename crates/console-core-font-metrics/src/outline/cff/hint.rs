@@ -1,11 +1,12 @@
 //! CFF hinting.
 
 use crate::explicit_answers::{
-  Alternatives, Flag, HintBit, HintEdge, HintPass, LowerBound, Minimum, PairClass, Requirements,
-  Synthesis, TopClass, UpperBound, Validity,
+  BottomClass, Flag, HintBit, HintCapture, HintEdge, HintPass, LockState, LowerBound, Minimum,
+  PairClass, Requirements, Synthesis, TopClass, UpperBound, Validity,
 };
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
+use console_core_font_reading::types::Point;
 use console_core_never::Never;
 
 use console_core_font_reading::{
@@ -160,17 +161,15 @@ impl HintState {
 
     match (self.language_group, params.blues.values()) {
       (1, [(bottom_min, bottom_max), (top_min, top_max)]) => {
-        match Requirements::from(
-          *bottom_min < ICF_BOTTOM
-            && *bottom_max < ICF_BOTTOM
-            && *top_min > ICF_TOP
-            && *top_max > ICF_TOP,
+        match (
+          (*bottom_min).max(*bottom_max) < ICF_BOTTOM,
+          (*top_min).min(*top_max) > ICF_TOP,
         ) {
-          Requirements::Met => {
+          (true, true) => {
             self.do_em_box_hints = true;
             return Ok(());
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
       }
       (1, []) => {
@@ -258,13 +257,22 @@ impl HintState {
     };
     let Ok(()) = self.align_family_zones(params, active);
 
-    match Requirements::from(
-      max_zone_height > Fixed::ZERO && self.blue_scale > (Fixed::ONE / max_zone_height),
-    ) {
-      Requirements::Met => {
-        self.blue_scale = Fixed::ONE / max_zone_height;
+    let Ok(()) = self.build_max_zone_height(max_zone_height);
+
+    let Ok(()) = self.build_darken_y(active);
+
+    self.zones = zones;
+    self.zone_count = zone_ix;
+
+    Ok(())
+  }
+
+  fn build_max_zone_height(&mut self, max_zone_height: Fixed) -> Result<(), Never> {
+    match max_zone_height.cmp(&Fixed::ZERO) {
+      core::cmp::Ordering::Greater => {
+        self.blue_scale = self.blue_scale.min(Fixed::ONE / max_zone_height)
       }
-      Requirements::Unmet => {}
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Less => {}
     }
 
     match LowerBound::from(self.scale < self.blue_scale) {
@@ -284,6 +292,10 @@ impl HintState {
       LowerBound::NotBelow => {}
     }
 
+    Ok(())
+  }
+
+  fn build_darken_y(&mut self, active: &mut [BlueZone]) -> Result<(), Never> {
     match Equality::from(self.darken_y == Fixed::ZERO) {
       Equality::Unequal => {
         self.boost = Fixed::ZERO;
@@ -300,9 +312,6 @@ impl HintState {
       zone.ds_flat_edge = rounded;
     }
 
-    self.zones = zones;
-    self.zone_count = zone_ix;
-
     Ok(())
   }
 
@@ -318,64 +327,27 @@ impl HintState {
     let mut captured = false;
     let mut adjustment = Fixed::ZERO;
 
-    for zone in {
-      let Ok(explicit_value) = self.zones();
-      explicit_value
-    } {
-      match Requirements::from(
-        zone.is_bottom
-          && matches!(
-            {
-              let Ok(explicit_value) = bottom_edge.is_bottom();
-              explicit_value
-            },
-            crate::explicit_answers::BottomClass::Bottom
-          )
-          && ({
-            let Ok(value) = zone.cs_bottom_edge.wrapping_sub(fuzz);
-            value
-          }) <= bottom_edge.cs_coord
-          && bottom_edge.cs_coord
-            <= ({
-              let Ok(value) = zone.cs_top_edge.wrapping_add(fuzz);
-              value
-            }),
-      ) {
-        Requirements::Met => {
-          let Ok(offset) = self.capture_adjustment(zone, bottom_edge);
-          adjustment = offset;
-          captured = true;
-          break;
-        }
-        Requirements::Unmet => {}
-      }
+    let Ok(zones) = self.zones();
+    let Ok(bottom) = bottom_edge.is_bottom();
+    let Ok(top) = top_edge.is_top();
 
-      match Requirements::from(
-        !zone.is_bottom
-          && matches!(
-            {
-              let Ok(explicit_value) = top_edge.is_top();
-              explicit_value
-            },
-            TopClass::Top
-          )
-          && ({
-            let Ok(value) = zone.cs_bottom_edge.wrapping_sub(fuzz);
-            value
-          }) <= top_edge.cs_coord
-          && top_edge.cs_coord
-            <= ({
-              let Ok(value) = zone.cs_top_edge.wrapping_add(fuzz);
-              value
-            }),
-      ) {
-        Requirements::Met => {
-          let Ok(offset) = self.capture_adjustment(zone, top_edge);
+    for zone in zones {
+      let edge = match (zone.is_bottom, bottom, top) {
+        (true, BottomClass::Bottom, _) => &*bottom_edge,
+        (false, _, TopClass::Top) => &*top_edge,
+        _ => continue,
+      };
+      let Ok(low) = zone.cs_bottom_edge.wrapping_sub(fuzz);
+      let Ok(high) = zone.cs_top_edge.wrapping_add(fuzz);
+
+      match Flag::from((low..=high).contains(&edge.cs_coord)) {
+        Flag::Set => {
+          let Ok(offset) = self.capture_adjustment(zone, edge);
           adjustment = offset;
           captured = true;
           break;
         }
-        Requirements::Unmet => {}
+        Flag::Clear => {}
       }
     }
 
@@ -383,28 +355,39 @@ impl HintState {
       Flag::Set => {
         let Ok(is_valid) = bottom_edge.is_valid();
 
-        match is_valid {
-          Validity::Valid => {
-            bottom_edge.ds_coord += adjustment;
-            let Ok(()) = bottom_edge.lock();
-          }
-          Validity::Invalid => {}
-        }
-
-        let Ok(top_edge_is_valid) = top_edge.is_valid();
-
-        match top_edge_is_valid {
-          Validity::Valid => {
-            top_edge.ds_coord += adjustment;
-            let Ok(()) = top_edge.lock();
-          }
-          Validity::Invalid => {}
-        }
+        let Ok(()) = Self::capture_is_valid(bottom_edge, top_edge, adjustment, is_valid);
       }
       Flag::Clear => {}
     }
 
     Ok(crate::explicit_answers::HintCapture::from(captured))
+  }
+
+  fn capture_is_valid(
+    bottom_edge: &mut Hint,
+    top_edge: &mut Hint,
+    adjustment: Fixed,
+    is_valid: Validity,
+  ) -> Result<(), Never> {
+    match is_valid {
+      Validity::Valid => {
+        bottom_edge.ds_coord += adjustment;
+        let Ok(()) = bottom_edge.lock();
+      }
+      Validity::Invalid => {}
+    }
+
+    let Ok(top_edge_is_valid) = top_edge.is_valid();
+
+    match top_edge_is_valid {
+      Validity::Valid => {
+        top_edge.ds_coord += adjustment;
+        let Ok(()) = top_edge.lock();
+      }
+      Validity::Invalid => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -555,6 +538,16 @@ impl Hint {
       },
     }
 
+    let Ok(()) = self.setup_is_top(darken_y);
+
+    self.cs_coord += origin;
+    self.scale = scale;
+    self.index = index;
+
+    self.setup_stem(stem, scale)
+  }
+
+  fn setup_is_top(&mut self, darken_y: Fixed) -> Result<(), Never> {
     let Ok(is_top) = self.is_top();
 
     match is_top {
@@ -567,12 +560,12 @@ impl Hint {
       TopClass::Other => {}
     }
 
-    self.cs_coord += origin;
-    self.scale = scale;
-    self.index = index;
+    Ok(())
+  }
 
-    match Requirements::from(self.flags != 0 && stem.is_used) {
-      Requirements::Met => {
+  fn setup_stem(&mut self, stem: &StemHint, scale: Fixed) -> Result<(), Never> {
+    match (self.flags, stem.is_used) {
+      (1.., true) => {
         let Ok(own_is_top) = self.is_top();
 
         match own_is_top {
@@ -586,7 +579,7 @@ impl Hint {
 
         let Ok(()) = self.lock();
       }
-      Requirements::Unmet => {
+      _ => {
         self.ds_coord = self.cs_coord * scale;
       }
     }
@@ -689,23 +682,25 @@ impl HintMap {
       i = u64::wrapping_sub(i, 1);
     }
 
+    self.transform_first_edge(coord, i)
+  }
+
+  fn transform_first_edge(&self, coord: Fixed, i: u64) -> Result<Fixed, Never> {
     let first_edge = {
       let [_explicit_part, ..] = &self.edges;
       _explicit_part
     };
 
-    Ok(
-      match Requirements::from(i == 0 && coord < first_edge.cs_coord) {
-        Requirements::Met => ((coord - first_edge.cs_coord) * self.scale) + first_edge.ds_coord,
-        Requirements::Unmet => {
-          let edge = match self.edges.font_record(i) {
-            Ok(element) => element,
-            Err(_out_of_bounds) => return Ok(coord * self.scale),
-          };
-          ((coord - edge.cs_coord) * edge.scale) + edge.ds_coord
-        }
-      },
-    )
+    Ok(match (i, coord < first_edge.cs_coord) {
+      (0, true) => ((coord - first_edge.cs_coord) * self.scale) + first_edge.ds_coord,
+      _ => {
+        let edge = match self.edges.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(coord * self.scale),
+        };
+        ((coord - edge.cs_coord) * edge.scale) + edge.ds_coord
+      }
+    })
   }
 
   #[doc = " Insert hint edges into map, sorted by character space coordinate."]
@@ -718,22 +713,15 @@ impl HintMap {
     initial: Option<&HintMap>,
   ) -> Result<(), Never> {
     let Ok(is_valid) = bottom.is_valid();
-    let (is_pair, mut first_edge) = match is_valid {
-      Validity::Invalid => (false, *top),
-      Validity::Valid => {
-        let Ok(top_is_valid) = top.is_valid();
-
-        match top_is_valid {
-          Validity::Invalid => (false, *bottom),
-          Validity::Valid => (true, *bottom),
-        }
-      }
+    let (is_pair, mut first_edge) = {
+      let Ok(selected_is_valid) = Self::insert_is_valid(bottom, top, is_valid);
+      selected_is_valid
     };
     let mut second_edge = *top;
 
-    match Requirements::from(is_pair && top.cs_coord < bottom.cs_coord) {
-      Requirements::Met => return Ok(()),
-      Requirements::Unmet => {}
+    match (is_pair, top.cs_coord < bottom.cs_coord) {
+      (true, true) => return Ok(()),
+      _ => {}
     }
 
     let edge_count = match Flag::from(is_pair) {
@@ -779,19 +767,18 @@ impl HintMap {
           Err(_out_of_bounds) => return Ok(()),
         };
 
-        match Alternatives::from(
-          (current.cs_coord == first_edge.cs_coord)
-            || (is_pair && current.cs_coord <= second_edge.cs_coord)
-            || matches!(
-              {
-                let Ok(explicit_value) = current.is_pair_top();
-                explicit_value
-              },
-              crate::explicit_answers::PairTopClass::PairTop
-            ),
+        let Ok(pair_top) = current.is_pair_top();
+
+        match (
+          current.cs_coord == first_edge.cs_coord,
+          is_pair,
+          current.cs_coord <= second_edge.cs_coord,
+          pair_top,
         ) {
-          Alternatives::Any => return Ok(()),
-          Alternatives::None => {}
+          (true, ..)
+          | (_, true, true, _)
+          | (_, _, _, crate::explicit_answers::PairTopClass::PairTop) => return Ok(()),
+          _ => {}
         }
       }
       LowerBound::NotBelow => {}
@@ -826,37 +813,38 @@ impl HintMap {
       crate::explicit_answers::LockState::Locked => {}
     }
 
-    match Requirements::from(
-      insert_ix > 0
-        && first_edge.ds_coord
-          < match self.edges.font_record(u64::wrapping_sub(insert_ix, 1)) {
-            Ok(element) => element,
-            Err(_out_of_bounds) => return Ok(()),
-          }
-          .ds_coord,
-    ) {
-      Requirements::Met => return Ok(()),
-      Requirements::Unmet => {}
+    match insert_ix.checked_sub(1) {
+      Some(previous) => {
+        let left = match self.edges.font_record(previous) {
+          Ok(edge) => edge,
+          Err(_out_of_bounds) => return Ok(()),
+        };
+
+        match LowerBound::from(first_edge.ds_coord < left.ds_coord) {
+          LowerBound::Below => return Ok(()),
+          LowerBound::NotBelow => {}
+        }
+      }
+      None => {}
     }
 
-    match Requirements::from(
-      insert_ix < self.len
-        && ((is_pair
-          && second_edge.ds_coord
-            > match self.edges.font_record(insert_ix) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Ok(()),
-            }
-            .ds_coord)
-          || first_edge.ds_coord
-            > match self.edges.font_record(insert_ix) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Ok(()),
-            }
-            .ds_coord),
-    ) {
-      Requirements::Met => return Ok(()),
-      Requirements::Unmet => {}
+    match LowerBound::from(insert_ix < self.len) {
+      LowerBound::Below => {
+        let right = match self.edges.font_record(insert_ix) {
+          Ok(edge) => edge,
+          Err(_out_of_bounds) => return Ok(()),
+        };
+        let end = match Flag::from(is_pair) {
+          Flag::Set => first_edge.ds_coord.max(second_edge.ds_coord),
+          Flag::Clear => first_edge.ds_coord,
+        };
+
+        match LowerBound::from(right.ds_coord < end) {
+          LowerBound::Below => return Ok(()),
+          LowerBound::NotBelow => {}
+        }
+      }
+      LowerBound::NotBelow => {}
     }
 
     match Equality::from(insert_ix == self.len) {
@@ -900,6 +888,24 @@ impl HintMap {
     });
 
     Ok(())
+  }
+
+  fn insert_is_valid(
+    bottom: &Hint,
+    top: &Hint,
+    is_valid: Validity,
+  ) -> Result<(bool, Hint), Never> {
+    Ok(match is_valid {
+      Validity::Invalid => (false, *top),
+      Validity::Valid => {
+        let Ok(top_is_valid) = top.is_valid();
+
+        match top_is_valid {
+          Validity::Invalid => (false, *bottom),
+          Validity::Valid => (true, *bottom),
+        }
+      }
+    })
   }
 
   #[doc = " Adjust hint pairs so that one of the two edges is on a pixel boundary."]
@@ -1029,62 +1035,44 @@ impl HintMap {
       let Ok(()) = bottom.setup(stem, hint_ix, origin, scale, darken_y, HintEdge::Bottom);
       let Ok(()) = top.setup(stem, hint_ix, origin, scale, darken_y, HintEdge::Top);
 
-      let Ok(is_locked) = bottom.is_locked();
+      let Ok(bottom_lock) = bottom.is_locked();
+      let Ok(top_lock) = top.is_locked();
 
-      match Alternatives::from(
-        matches!(is_locked, crate::explicit_answers::LockState::Locked)
-          || matches!(
-            {
-              let Ok(explicit_value) = top.is_locked();
-              explicit_value
-            },
-            crate::explicit_answers::LockState::Locked
-          )
-          || matches!(
-            {
-              let Ok(explicit_value) = state.capture(&mut bottom, &mut top);
-              explicit_value
-            },
-            crate::explicit_answers::HintCapture::Captured
-          ),
-      ) {
-        Alternatives::Any => {
-          match Flag::from(is_initial) {
-            Flag::Set => {
-              let Ok(()) = self.insert(&bottom, &top, None);
-            }
-            Flag::Clear => {
-              let Ok(()) = self.insert(&bottom, &top, initial_map_3);
-            }
+      match (bottom_lock, top_lock) {
+        (LockState::Unlocked, LockState::Unlocked) => {
+          let Ok(capture) = state.capture(&mut bottom, &mut top);
+
+          match capture {
+            HintCapture::Missed => continue,
+            HintCapture::Captured => {}
           }
-
-          ({
-            let Ok(fixed_index) = console_core_number_conversion::fixed_index(i);
-            let Ok(explicit_value) = tmp_mask.clear(fixed_index);
-            explicit_value
-          });
         }
-        Alternatives::None => {}
+        _ => {}
       }
+
+      let initial = match Flag::from(is_initial) {
+        Flag::Set => None,
+        Flag::Clear => initial_map_3,
+      };
+      let Ok(()) = self.insert(&bottom, &top, initial);
+      let Ok(mask_index) = console_core_number_conversion::fixed_index(i);
+      let Ok(()) = tmp_mask.clear(mask_index);
     }
 
     match Flag::from(is_initial) {
       Flag::Set => {
-        match Alternatives::from(
-          self.len == 0
-            || match &self.edges {
-              [element, ..] => element,
-            }
-            .cs_coord
-              > Fixed::ZERO
-            || match self.edges.font_record(self.len.wrapping_sub(1)) {
-              Ok(element) => element,
-              Err(_out_of_bounds) => return Ok(()),
-            }
-            .cs_coord
-              < Fixed::ZERO,
-        ) {
-          Alternatives::Any => {
+        let Ok(count) = console_core_number_conversion::index(self.len);
+        let active = match self.edges.get(..count) {
+          Some(active_edges) => active_edges,
+          None => return Ok(()),
+        };
+        let covers_zero = match (active.first(), active.last()) {
+          (Some(first), Some(last)) => (first.cs_coord..=last.cs_coord).contains(&Fixed::ZERO),
+          _ => false,
+        };
+
+        match Flag::from(covers_zero) {
+          Flag::Clear => {
             let edge = Hint {
               flags: GHOST_BOTTOM | LOCKED | SYNTHETIC,
               scale,
@@ -1093,7 +1081,7 @@ impl HintMap {
             let invalid = Hint::default();
             let Ok(()) = self.insert(&edge, &invalid, None);
           }
-          Alternatives::None => {}
+          Flag::Set => {}
         }
       }
       Flag::Clear => {
@@ -1348,11 +1336,9 @@ impl<'a, S: CommandSink> HintingSink<'a, S> {
       migrated_value
     };
 
-    match Alternatives::from(
-      (index) >= u64::from(MAX_HINTS) || self.map.state == HintMapState::Built,
-    ) {
-      Alternatives::Any => return Ok(()),
-      Alternatives::None => {}
+    match (index < u64::from(MAX_HINTS), self.map.state) {
+      (true, HintMapState::NeedsBuild) => {}
+      _ => return Ok(()),
     }
 
     let stem = match self.stem_hints.font_record_mut(index) {
@@ -1487,7 +1473,14 @@ impl<S: CommandSink> CommandSink for HintingSink<'_, S> {
     self.pending_line = Some([x, y, ds_x, ds_y]);
   }
 
-  fn curve_to(&mut self, cx1: Fixed, cy1: Fixed, cx2: Fixed, cy2: Fixed, x: Fixed, y: Fixed) {
+  console_core_font_reading::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+  fn curve_to_fixed(
+    &mut self,
+    Point { x: cx1, y: cy1 }: Point<Fixed>,
+    Point { x: cx2, y: cy2 }: Point<Fixed>,
+    Point { x, y }: Point<Fixed>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(()) = self.flush_pending_line();
     let Ok(cx1_2) = self.scale(cx1);
     let Ok(cy1_2) = self.hint(cy1);
@@ -1495,7 +1488,11 @@ impl<S: CommandSink> CommandSink for HintingSink<'_, S> {
     let Ok(cy2_2) = self.hint(cy2);
     let Ok(x_2) = self.scale(x);
     let Ok(y_2) = self.hint(y);
-    self.sink.curve_to(cx1_2, cy1_2, cx2_2, cy2_2, x_2, y_2);
+    self.sink.curve_to_fixed(
+      Point { x: cx1_2, y: cy1_2 },
+      Point { x: cx2_2, y: cy2_2 },
+      Point { x: x_2, y: y_2 },
+    )
   }
 
   fn close(&mut self) {}
@@ -1635,10 +1632,7 @@ impl HintMap {
 
       let first = self.edges.font_record(i)?;
       let Ok(pair) = first.is_pair();
-      let j = match pair {
-        PairClass::Pair => i.wrapping_add(1),
-        PairClass::Other => i,
-      };
+      let Ok(j) = Self::adjust_checked_for_i_steps(i, pair);
       let Ok(lock) = first.is_locked();
 
       match lock {
@@ -1659,10 +1653,7 @@ impl HintMap {
 
       self.update_hint_scale(i)?;
 
-      match pair {
-        PairClass::Pair => self.update_hint_scale(j)?,
-        PairClass::Other => {}
-      }
+      self.adjust_checked_on_i_steps(pair, j)?;
 
       i = j.wrapping_add(1);
     }
@@ -1683,13 +1674,40 @@ impl HintMap {
       hint.ds_coord += delta;
       let Ok(pair) = hint.is_pair();
 
-      match pair {
-        PairClass::Pair => {
-          let other = self.edges.font_record_mut(index.wrapping_sub(1))?;
-          other.ds_coord += delta;
-        }
-        PairClass::Other => {}
+      self.adjust_checked_for_delta(index, delta, pair)?;
+    }
+
+    Ok(())
+  }
+
+  fn adjust_checked_for_i_steps(i: u64, pair: PairClass) -> core::result::Result<u64, Never> {
+    Ok(match pair {
+      PairClass::Pair => i.wrapping_add(1),
+      PairClass::Other => i,
+    })
+  }
+
+  fn adjust_checked_on_i_steps(&mut self, pair: PairClass, j: u64) -> Result<(), ReadError> {
+    match pair {
+      PairClass::Pair => self.update_hint_scale(j)?,
+      PairClass::Other => {}
+    }
+
+    Ok(())
+  }
+
+  fn adjust_checked_for_delta(
+    &mut self,
+    index: u64,
+    delta: Fixed,
+    pair: PairClass,
+  ) -> Result<(), ReadError> {
+    match pair {
+      PairClass::Pair => {
+        let other = self.edges.font_record_mut(index.wrapping_sub(1))?;
+        other.ds_coord += delta;
       }
+      PairClass::Other => {}
     }
 
     Ok(())
@@ -1704,6 +1722,10 @@ impl HintMap {
     let a = *current;
     let b = self.edges.font_record_mut(previous)?;
 
+    Self::update_cs_coord(a, b)
+  }
+
+  fn update_cs_coord(a: Hint, b: &mut Hint) -> Result<(), ReadError> {
     match Equality::from(a.cs_coord == b.cs_coord) {
       Equality::Unequal => b.scale = (a.ds_coord - b.ds_coord) / (a.cs_coord - b.cs_coord),
       Equality::Equal => {}
@@ -1723,14 +1745,7 @@ impl HintMap {
     let Ok(frac_up) = last.ds_coord.fract();
     let down_move_down = Fixed::ZERO - frac_down;
     let up_move_down = Fixed::ZERO - frac_up;
-    let down_move_up = match Equality::from(frac_down == Fixed::ZERO) {
-      Equality::Equal => Fixed::ZERO,
-      Equality::Unequal => Fixed::ONE - frac_down,
-    };
-    let up_move_up = match Equality::from(frac_up == Fixed::ZERO) {
-      Equality::Equal => Fixed::ZERO,
-      Equality::Unequal => Fixed::ONE - frac_up,
-    };
+    let Ok((down_move_up, up_move_up)) = Self::adjust_pair_down_move_up(frac_down, frac_up);
 
     let move_up = down_move_up.min(up_move_up);
     let move_down = down_move_down.max(up_move_down);
@@ -1741,10 +1756,8 @@ impl HintMap {
       }
       LowerBound::NotBelow => None,
     };
-    let can_raise = match next {
-      Some(after) => after.ds_coord >= last.ds_coord + move_up + MIN_COUNTER,
-      None => true,
-    };
+    let can_raise =
+      next.is_none_or(|after| after.ds_coord >= last.ds_coord + move_up + MIN_COUNTER);
     let can_lower = match i.checked_sub(1) {
       Some(index) => {
         let previous = self.edges.font_record(index)?;
@@ -1753,10 +1766,10 @@ impl HintMap {
       None => true,
     };
     let (adjustment, save) = match (can_raise, can_lower) {
-      (true, true) => match LowerBound::from(-move_down < move_up) {
-        LowerBound::Below => (move_down, false),
-        LowerBound::NotBelow => (move_up, false),
-      },
+      (true, true) => {
+        let Ok(fixedbool) = Self::adjust_pair_move_down(move_up, move_down);
+        fixedbool
+      }
       (true, false) => (move_up, false),
       (false, true) => (move_down, move_up < -move_down),
       (false, false) => (Fixed::ZERO, true),
@@ -1765,9 +1778,9 @@ impl HintMap {
       (true, Some(after)) => {
         let Ok(locked) = after.is_locked();
 
-        match locked {
-          crate::explicit_answers::LockState::Unlocked => Some(move_up - adjustment),
-          crate::explicit_answers::LockState::Locked => None,
+        {
+          let Ok(selected_locked) = Self::adjust_pair_locked(move_up, adjustment, locked);
+          selected_locked
         }
       }
       _ => None,
@@ -1785,6 +1798,42 @@ impl HintMap {
 
     Ok(retry)
   }
+
+  fn adjust_pair_down_move_up(
+    frac_down: Fixed,
+    frac_up: Fixed,
+  ) -> core::result::Result<(Fixed, Fixed), Never> {
+    let down_move_up = match Equality::from(frac_down == Fixed::ZERO) {
+      Equality::Equal => Fixed::ZERO,
+      Equality::Unequal => Fixed::ONE - frac_down,
+    };
+    let up_move_up = match Equality::from(frac_up == Fixed::ZERO) {
+      Equality::Equal => Fixed::ZERO,
+      Equality::Unequal => Fixed::ONE - frac_up,
+    };
+    Ok((down_move_up, up_move_up))
+  }
+
+  fn adjust_pair_move_down(
+    move_up: Fixed,
+    move_down: Fixed,
+  ) -> core::result::Result<(Fixed, bool), Never> {
+    Ok(match LowerBound::from(-move_down < move_up) {
+      LowerBound::Below => (move_down, false),
+      LowerBound::NotBelow => (move_up, false),
+    })
+  }
+
+  fn adjust_pair_locked(
+    move_up: Fixed,
+    adjustment: Fixed,
+    locked: LockState,
+  ) -> core::result::Result<Option<Fixed>, Never> {
+    Ok(match locked {
+      crate::explicit_answers::LockState::Unlocked => Some(move_up - adjustment),
+      crate::explicit_answers::LockState::Locked => None,
+    })
+  }
 }
 
 fn nearest_family_edge(
@@ -1797,7 +1846,7 @@ fn nearest_family_edge(
   for family_flat in candidates {
     let Ok(diff) = (flat - family_flat).abs();
 
-    match Requirements::from(diff < min_diff && diff < units_per_pixel) {
+    match Requirements::from(diff < min_diff.min(units_per_pixel)) {
       Requirements::Met => {
         nearest = family_flat;
         min_diff = diff;
@@ -1971,6 +2020,17 @@ mod tests {
       }
     };
 
+    let Ok(cleared_bits) = hint_mask_ops_cleared_bits(max_bits, odd_bits);
+
+    assert_eq!(cleared_bits.mask, HintMask::default().mask);
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn hint_mask_ops_cleared_bits(
+    max_bits: u64,
+    odd_bits: HintMask,
+  ) -> core::result::Result<HintMask, Never> {
     for i in 0..max_bits {
       assert_eq!(
         i & 1 != 0,
@@ -1995,8 +2055,7 @@ mod tests {
       }
     }
 
-    assert_eq!(cleared_bits.mask, HintMask::default().mask);
-    Ok(())
+    Ok(cleared_bits)
   }
 
   fn expected_hint_edges() -> Result<[Hint; 4], console_core_never::Never> {
@@ -2192,8 +2251,16 @@ mod tests {
       self.0.push(LineTo([x, y]));
     }
 
-    fn curve_to(&mut self, cx0: Fixed, cy0: Fixed, cx1: Fixed, cy1: Fixed, x: Fixed, y: Fixed) {
+    console_core_font_reading::font_curve_coordinates!(curve_to_fixed, Fixed, Point);
+
+    fn curve_to_fixed(
+      &mut self,
+      Point { x: cx0, y: cy0 }: Point<Fixed>,
+      Point { x: cx1, y: cy1 }: Point<Fixed>,
+      Point { x, y }: Point<Fixed>,
+    ) -> core::result::Result<(), console_core_never::Never> {
       self.0.push(CurveTo([cx0, cy0, cx1, cy1, x, y]));
+      Ok(())
     }
 
     fn close(&mut self) {

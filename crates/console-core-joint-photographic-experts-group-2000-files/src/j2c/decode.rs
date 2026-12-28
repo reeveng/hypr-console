@@ -4,9 +4,9 @@
 //! stages in such a way that a given codestream is decoded into its
 //! component channels.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 use super::bitplane::{BitPlaneDecodeBuffers, BitPlaneDecodeContext};
 use super::build::{CodeBlock, Decomposition, Layer, Precinct, Segment, SubBand, SubBandType};
@@ -77,14 +77,24 @@ pub(crate) fn decode<'a>(
     )?;
   }
 
+  decode_mct(header, ctx, initial)?;
+
+  let Ok(()) = apply_sign_shift(&mut ctx.channel_data, &header.component_infos);
+
+  Ok(())
+}
+
+fn decode_mct<'a>(
+  header: &'a Header<'a>,
+  ctx: &mut DecoderContext<'a>,
+  initial: &Tile<'_>,
+) -> Result<()> {
   match initial.mct {
     crate::states::ComponentTransform::Enabled => {
       mct::apply_inverse(&mut ctx.channel_data, &initial.component_infos, header)?;
     }
     crate::states::ComponentTransform::Disabled => {}
   }
-
-  let Ok(()) = apply_sign_shift(&mut ctx.channel_data, &header.component_infos);
 
   Ok(())
 }
@@ -166,6 +176,16 @@ fn decode_tile<'a, 'b>(
 
   decode_component_tile_bit_planes(tile, tile_ctx, storage, header)?;
 
+  decode_component_info(tile, header, tile_ctx, channel_data, storage)
+}
+
+fn decode_component_info<'a, 'b>(
+  tile: &'b Tile<'a>,
+  header: &Header<'_>,
+  tile_ctx: &mut TileDecodeContext,
+  channel_data: &mut [ComponentData],
+  storage: &mut DecompositionStorage<'a>,
+) -> Result<()> {
   for (idx, component_info) in header.component_infos.iter().enumerate() {
     let Ok(wavelet_transform) = component_info.wavelet_transform();
     let tile_decompositions = storage
@@ -316,32 +336,11 @@ fn decode_sub_band_bitplanes(
 
   let step = dequantization_step(sub_band.sub_band_type, resolution, component_info)?;
   let num_bitplanes = {
-    let (exponent, _) = component_info.exponent_mantissa(sub_band.sub_band_type, resolution)?;
+    let num_bitplanes = decode_num_bitplanes(resolution, component_info, sub_band)?;
 
-    let Ok(guard_bits) = console_core_number_conversion::wrapped::<u8, u16>(
-      component_info.quantization_info.guard_bits,
-    );
-    let num_bitplanes = guard_bits
-      .checked_add(exponent)
-      .and_then(|x| x.checked_sub(1))
-      .ok_or(DecodingError::InvalidBitplaneCount)?;
-
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &(num_bitplanes),
-      &(match console_core_number_conversion::wrapped::<u8, u16>(MAX_BITPLANE_COUNT) {
-        Ok(converted) => converted,
-      }),
-    ) {
-      Some(::core::cmp::Ordering::Greater) => {
-        return Err(<crate::error::DecodeError as ::core::convert::From<
-          crate::error::DecodingError,
-        >>::from(DecodingError::TooManyBitplanes));
-      }
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
-    }
-
-    match console_core_number_conversion::wrapped::<u16, u8>(num_bitplanes) {
-      Ok(converted) => converted,
+    {
+      let Ok(converted) = console_core_number_conversion::wrapped::<u16, u8>(num_bitplanes);
+      converted
     }
   };
 
@@ -389,22 +388,63 @@ fn decode_sub_band_bitplanes(
   Ok(())
 }
 
+fn decode_num_bitplanes(
+  resolution: u8,
+  component_info: &ComponentInfo,
+  sub_band: &SubBand,
+) -> Result<u16> {
+  let (exponent, _) = component_info.exponent_mantissa(sub_band.sub_band_type, resolution)?;
+
+  let Ok(guard_bits) = console_core_number_conversion::wrapped::<u8, u16>(
+    component_info.quantization_info.guard_bits,
+  );
+  let num_bitplanes = guard_bits
+    .checked_add(exponent)
+    .and_then(|x| x.checked_sub(1))
+    .ok_or(DecodingError::InvalidBitplaneCount)?;
+
+  match ::core::cmp::PartialOrd::partial_cmp(
+    &(num_bitplanes),
+    &({
+      let Ok(converted) = console_core_number_conversion::wrapped::<u8, u16>(MAX_BITPLANE_COUNT);
+      converted
+    }),
+  ) {
+    Some(::core::cmp::Ordering::Greater) => {
+      return Err(<crate::error::DecodeError as ::core::convert::From<
+        crate::error::DecodingError,
+      >>::from(DecodingError::TooManyBitplanes));
+    }
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
+  }
+
+  Ok(num_bitplanes)
+}
+
 fn dequantization_step(band: SubBandType, resolution: u8, info: &ComponentInfo) -> Result<f32> {
   match info.quantization_info.quantization_style {
     QuantizationStyle::NoQuantization => Ok(1.0),
     QuantizationStyle::ScalarDerived | QuantizationStyle::ScalarExpounded => {
-      let (exponent, mantissa) = info.exponent_mantissa(band, resolution)?;
-      let log_gain = match band {
-        SubBandType::LowLow => 0,
-        SubBandType::LowHigh | SubBandType::HighLow => 1,
-        SubBandType::HighHigh => 2,
-      };
-      let precision = i32::from(info.size_info.precision).wrapping_add(log_gain);
-      let Ok(power) = crate::math::pow2i(precision.wrapping_sub(i32::from(exponent)));
-      let Ok(fraction) = console_core_number_conversion::narrow_f32(f64::from(mantissa));
-      Ok(power * (1.0 + fraction / 2048.0))
+      dequantization_step_exponent_mantissa(band, resolution, info)
     }
   }
+}
+
+fn dequantization_step_exponent_mantissa(
+  band: SubBandType,
+  resolution: u8,
+  info: &ComponentInfo,
+) -> Result<f32> {
+  let (exponent, mantissa) = info.exponent_mantissa(band, resolution)?;
+  let log_gain = match band {
+    SubBandType::LowLow => 0,
+    SubBandType::LowHigh | SubBandType::HighLow => 1,
+    SubBandType::HighHigh => 2,
+  };
+  let precision = i32::from(info.size_info.precision).wrapping_add(log_gain);
+  let Ok(power) = crate::math::pow2i(precision.wrapping_sub(i32::from(exponent)));
+  let Ok(fraction) = console_core_number_conversion::narrow_f32(f64::from(mantissa));
+  Ok(power * (1.0 + fraction / 2048.0))
 }
 
 struct CoefficientRects {

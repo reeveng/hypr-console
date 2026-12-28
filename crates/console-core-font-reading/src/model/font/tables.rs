@@ -682,6 +682,14 @@ mod tests {
       crate::test_support::fixture_value(FontTables::new(table_fn, 0), "fixture value")?;
     let tables = &fixture_value;
 
+    check_tables(&font, tables)
+  }
+
+  #[cfg(test)]
+  fn check_tables(
+    font: &FontRef<'_>,
+    tables: &FontTables,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     for (data, tag) in [
       (tables.gasp_data(), b"gasp"),
       (tables.glyf_data(), b"glyf"),

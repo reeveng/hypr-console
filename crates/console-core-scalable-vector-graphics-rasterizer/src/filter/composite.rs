@@ -27,13 +27,7 @@ pub(super) fn arithmetic(
   second: ImageRef<'_>,
   destination: ImageRefMut<'_>,
 ) -> Result<(), Error> {
-  let size = first.dimensions()?;
-  let alternate = second.dimensions()?;
-  let output = destination.dimensions()?;
-
-  (size == alternate && size == output)
-    .then_some(())
-    .ok_or(Error::InvalidRegion)?;
+  destination.shared_size(first, second)?;
 
   for ((&[left_r, left_g, left_b, left_a], &[right_r, right_g, right_b, right_a]), pixel) in
     first.data.iter().zip(second.data).zip(destination.data)

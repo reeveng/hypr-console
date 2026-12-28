@@ -112,14 +112,8 @@ impl MoovSegment {
     let sample_in_group = sample_num
       .checked_sub(group.first_sample)
       .ok_or(NO_SAMPLE)?;
-    let chunk_in_group = sample_in_group
-      .checked_div(group.samples_per_chunk)
-      .ok_or(NO_SAMPLE)?;
-    let chunk_in_stream = group
-      .first_chunk
-      .checked_add(chunk_in_group)
-      .ok_or(OVERFLOW)?;
-    let base_pos = stbl.chunk_offset(chunk_in_stream)?;
+    let (chunk_in_group, base_pos) =
+      Self::sample_data_chunk_in_group(stbl, group, sample_in_group)?;
     let sample_offset = match offset {
       Offset::Wanted => {
         let before_chunk = chunk_in_group
@@ -137,6 +131,22 @@ impl MoovSegment {
       size: parsed_size,
       offset: sample_offset,
     })
+  }
+
+  fn sample_data_chunk_in_group(
+    stbl: &crate::atoms::sample_table::StblAtom,
+    group: &crate::atoms::sample_table::StscEntry,
+    sample_in_group: u32,
+  ) -> Result<(u32, u64)> {
+    let chunk_in_group = sample_in_group
+      .checked_div(group.samples_per_chunk)
+      .ok_or(NO_SAMPLE)?;
+    let chunk_in_stream = group
+      .first_chunk
+      .checked_add(chunk_in_group)
+      .ok_or(OVERFLOW)?;
+    let base_pos = stbl.chunk_offset(chunk_in_stream)?;
+    Ok((chunk_in_group, base_pos))
   }
 
   fn track_sample_range(&self, track_num: TrackNumber) -> Result<Range<u32>> {
@@ -169,40 +179,65 @@ impl MoofSegment {
         default_size: trex.default_sample_size,
       };
 
-      for (traf_position, traf) in moof.trafs.iter().enumerate() {
-        match Equality::from(trex.track_id == traf.tfhd.track_id) {
-          Equality::Equal => {
-            let Ok(traf_idx) = fitted::<_, u32>(traf_position);
-            info.default_duration = match traf.tfhd.default_sample_duration {
-              Some(duration) => duration,
-              None => trex.default_sample_duration,
-            };
-            info.default_size = match traf.tfhd.default_sample_size {
-              Some(size) => size,
-              None => trex.default_sample_size,
-            };
-
-            for trun in &traf.truns {
-              let parsed_total_sample_duration =
-                trun.total_duration(DefaultDuration(info.default_duration))?;
-              let parsed_total_sample_duration_2 = info
-                .total_sample_duration
-                .checked_add(parsed_total_sample_duration)
-                .ok_or(OVERFLOW)?;
-              info.total_sample_duration = parsed_total_sample_duration_2;
-            }
-
-            info.total_sample_count = traf.total_sample_count;
-            info.traf_idx = Some(traf_idx);
-          }
-          Equality::Unequal => {}
-        }
-      }
+      Self::from_trex(&moof, trex, &mut info)?;
 
       seq.push(info);
     }
 
     Ok(MoofSegment { moof, seq })
+  }
+
+  fn from_trex(
+    moof: &MoofAtom,
+    trex: &crate::atoms::movie::TrexAtom,
+    info: &mut SequenceInfo,
+  ) -> Result<()> {
+    for (traf_position, traf) in moof.trafs.iter().enumerate() {
+      match Equality::from(trex.track_id == traf.tfhd.track_id) {
+        Equality::Equal => {
+          let Ok(traf_idx) = fitted::<_, u32>(traf_position);
+          let Ok(()) = Self::from_traf(trex, info, traf);
+
+          Self::new_on_traf(info, traf)?;
+
+          info.total_sample_count = traf.total_sample_count;
+          info.traf_idx = Some(traf_idx);
+        }
+        Equality::Unequal => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn from_traf(
+    trex: &crate::atoms::movie::TrexAtom,
+    info: &mut SequenceInfo,
+    traf: &TrafAtom,
+  ) -> core::result::Result<(), Never> {
+    info.default_duration = match traf.tfhd.default_sample_duration {
+      Some(duration) => duration,
+      None => trex.default_sample_duration,
+    };
+    info.default_size = match traf.tfhd.default_sample_size {
+      Some(size) => size,
+      None => trex.default_sample_size,
+    };
+    Ok(())
+  }
+
+  fn new_on_traf(info: &mut SequenceInfo, traf: &TrafAtom) -> Result<()> {
+    for trun in &traf.truns {
+      let parsed_total_sample_duration =
+        trun.total_duration(DefaultDuration(info.default_duration))?;
+      let parsed_total_sample_duration_2 = info
+        .total_sample_duration
+        .checked_add(parsed_total_sample_duration)
+        .ok_or(OVERFLOW)?;
+      info.total_sample_duration = parsed_total_sample_duration_2;
+    }
+
+    Ok(())
   }
 
   fn info(&self, track_num: TrackNumber) -> Result<&SequenceInfo> {
@@ -245,18 +280,28 @@ impl MoofSegment {
           return Ok(Some(SampleTiming { ts, dur }));
         }
         Ordering::Equal | Ordering::Greater => {
-          let trun_dur = trun.total_duration(DefaultDuration(info.default_duration))?;
-          let parsed_sample_num_rel = sample_num_rel
-            .checked_sub(trun.sample_count)
-            .ok_or(OVERFLOW)?;
-          sample_num_rel = parsed_sample_num_rel;
-          let parsed_trun_ts_offset = trun_ts_offset.checked_add(trun_dur).ok_or(OVERFLOW)?;
+          let parsed_trun_ts_offset =
+            Self::sample_timing_for_trun(info, &mut sample_num_rel, trun_ts_offset, trun)?;
           trun_ts_offset = parsed_trun_ts_offset;
         }
       }
     }
 
     Ok(None)
+  }
+
+  fn sample_timing_for_trun(
+    info: &SequenceInfo,
+    sample_num_rel: &mut u32,
+    trun_ts_offset: u64,
+    trun: &crate::atoms::fragment::TrunAtom,
+  ) -> Result<u64> {
+    let trun_dur = trun.total_duration(DefaultDuration(info.default_duration))?;
+    let parsed_sample_num_rel = sample_num_rel
+      .checked_sub(trun.sample_count)
+      .ok_or(OVERFLOW)?;
+    *sample_num_rel = parsed_sample_num_rel;
+    trun_ts_offset.checked_add(trun_dur).ok_or(OVERFLOW)
   }
 
   fn ts_sample(&self, track_num: TrackNumber, ts: u64) -> Result<Option<u32>> {
@@ -297,39 +342,18 @@ impl MoofSegment {
     sample_num: u32,
     offset: &Offset,
   ) -> Result<SampleDataDesc> {
-    let info = self.info(track_num)?;
-    let parsed_traf = self.traf(info)?;
-    let traf = parsed_traf.ok_or(NO_SAMPLE)?;
-    let traf_base_pos = match traf.tfhd.base_data_offset {
-      Some(pos) => pos,
-      None => self.moof.moof_base_pos,
-    };
+    let (info, traf) = self.sample_data_info(track_num)?;
+    let Ok(traf_base_pos) = self.sample_data_traf_base_pos(traf);
     let mut sample_num_rel = sample_num.checked_sub(info.first_sample).ok_or(NO_SAMPLE)?;
     let mut trun_offset = traf_base_pos;
 
     for trun in &traf.truns {
-      match trun.data_offset {
-        Some(data_offset) => {
-          let parsed_value = applied(traf_base_pos, data_offset)?;
-          trun_offset = parsed_value
-        }
-        None => {}
-      }
+      Self::sample_data_for_trun(traf_base_pos, &mut trun_offset, trun)?;
 
       match sample_num_rel.cmp(&trun.sample_count) {
         Ordering::Less => {
-          let (sample_offset, size) = match offset {
-            Offset::Wanted => {
-              let (within_run, sample_size) =
-                trun.sample_offset(sample_num_rel, DefaultSize(info.default_size))?;
-              (Some(within_run), sample_size)
-            }
-            Offset::Unwanted => {
-              let parsed_value_2 =
-                trun.sample_size(sample_num_rel, DefaultSize(info.default_size))?;
-              (None, parsed_value_2)
-            }
-          };
+          let (sample_offset, size) =
+            Self::sample_data_on_trun(offset, info, sample_num_rel, trun)?;
           return Ok(SampleDataDesc {
             base_pos: trun_offset,
             size,
@@ -337,18 +361,77 @@ impl MoofSegment {
           });
         }
         Ordering::Equal | Ordering::Greater => {
-          let trun_size = trun.total_size(DefaultSize(info.default_size))?;
-          let parsed_sample_num_rel = sample_num_rel
-            .checked_sub(trun.sample_count)
-            .ok_or(OVERFLOW)?;
-          sample_num_rel = parsed_sample_num_rel;
-          let parsed_trun_offset = trun_offset.checked_add(trun_size).ok_or(OVERFLOW)?;
+          let parsed_trun_offset =
+            Self::sample_data_parsed_trun_offset(info, &mut sample_num_rel, trun_offset, trun)?;
           trun_offset = parsed_trun_offset;
         }
       }
     }
 
     decode_error("isomp4: invalid sample index")
+  }
+
+  fn sample_data_info(&self, track_num: TrackNumber) -> Result<(&SequenceInfo, &TrafAtom)> {
+    let info = self.info(track_num)?;
+    let parsed_traf = self.traf(info)?;
+    let traf = parsed_traf.ok_or(NO_SAMPLE)?;
+    Ok((info, traf))
+  }
+
+  fn sample_data_traf_base_pos(&self, traf: &TrafAtom) -> core::result::Result<u64, Never> {
+    Ok(match traf.tfhd.base_data_offset {
+      Some(pos) => pos,
+      None => self.moof.moof_base_pos,
+    })
+  }
+
+  fn sample_data_for_trun(
+    traf_base_pos: u64,
+    trun_offset: &mut u64,
+    trun: &crate::atoms::fragment::TrunAtom,
+  ) -> Result<()> {
+    match trun.data_offset {
+      Some(data_offset) => {
+        let parsed_value = applied(traf_base_pos, data_offset)?;
+        *trun_offset = parsed_value
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn sample_data_on_trun(
+    offset: &Offset,
+    info: &SequenceInfo,
+    sample_num_rel: u32,
+    trun: &crate::atoms::fragment::TrunAtom,
+  ) -> Result<(Option<u64>, u32)> {
+    Ok(match offset {
+      Offset::Wanted => {
+        let (within_run, sample_size) =
+          trun.sample_offset(sample_num_rel, DefaultSize(info.default_size))?;
+        (Some(within_run), sample_size)
+      }
+      Offset::Unwanted => {
+        let parsed_value_2 = trun.sample_size(sample_num_rel, DefaultSize(info.default_size))?;
+        (None, parsed_value_2)
+      }
+    })
+  }
+
+  fn sample_data_parsed_trun_offset(
+    info: &SequenceInfo,
+    sample_num_rel: &mut u32,
+    trun_offset: u64,
+    trun: &crate::atoms::fragment::TrunAtom,
+  ) -> Result<u64> {
+    let trun_size = trun.total_size(DefaultSize(info.default_size))?;
+    let parsed_sample_num_rel = sample_num_rel
+      .checked_sub(trun.sample_count)
+      .ok_or(OVERFLOW)?;
+    *sample_num_rel = parsed_sample_num_rel;
+    trun_offset.checked_add(trun_size).ok_or(OVERFLOW)
   }
 
   fn track_sample_range(&self, track_num: TrackNumber) -> Result<Range<u32>> {

@@ -87,8 +87,8 @@
 //! `true` and `false`. So the names are turned into the file's words on the way
 //! out and read back into names on the way in, and no caller sees a bare boolean.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
@@ -959,7 +959,7 @@ fn placement(saved: &Window) -> Result<Placing, Never> {
 
 fn is_same_client(saved: &Window, real: &Window) -> Result<Differs, Never> {
   Ok(Differs::from(
-    saved.first_class != real.first_class || saved.first_title != real.first_title,
+    (&saved.first_class, &saved.first_title) != (&real.first_class, &real.first_title),
   ))
 }
 

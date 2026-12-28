@@ -1,6 +1,5 @@
 //! Interacting with the different kinds of PDF fonts.
 
-use console_core_iteration::reject::*;
 use crate::context::Context;
 use crate::context::InterpreterCache;
 use crate::device::Device;
@@ -13,6 +12,7 @@ use crate::{CMapResolverFn, CacheKey, FontResolverFn, InterpreterSettings, Paint
 use console_core_computer_concepts::Equality;
 use console_core_font_encodings::{mac_expert, mac_os_roman, mac_roman, standard, win_ansi};
 use console_core_font_metrics::GlyphId;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_portable_document_syntax::object::Name;
@@ -347,10 +347,7 @@ impl<'a> Font<'a> {
         }));
       }
       name => {
-        let stated = match std::str::from_utf8(name) {
-          Ok(text) => text,
-          Err(_invalid_font_type_name) => "unknown type",
-        };
+        let Ok(stated) = Self::prepare_stated(name);
         warn!("unimplemented font type {:?}", stated);
 
         return Ok(None);
@@ -361,6 +358,13 @@ impl<'a> Font<'a> {
       let Ok(outline) = OutlineFont::new(kind_2);
       Self(dict.cache_key(), FontType::Outline(outline))
     }))
+  }
+
+  fn prepare_stated(name: &[u8]) -> Result<&str, Never> {
+    Ok(match std::str::from_utf8(name) {
+      Ok(text) => text,
+      Err(_invalid_font_type_name) => "unknown type",
+    })
   }
 
   pub(crate) fn new_standard(
@@ -382,19 +386,27 @@ impl<'a> Font<'a> {
       FontType::Outline(outline) => {
         let Ok(kind) = outline.kind();
 
-        match (kind, simple) {
-          (OutlineKind::Type1(font), Ok(byte)) => font.map_code(byte),
-          (OutlineKind::TrueType(font), Ok(byte)) => font.map_code(byte),
-          (OutlineKind::Type0(font), _simple_font_index) => font.map_code(code),
-          (OutlineKind::Type1(_) | OutlineKind::TrueType(_), Err(_outside_simple_font_codes)) => {
-            Ok(GlyphId::NOTDEF)
-          }
-        }
+        Self::map_code_for_outline(code, simple, kind)
       }
       FontType::Type3(font) => match simple {
         Ok(byte) => font.map_code(byte),
         Err(_outside_type_three_codes) => Ok(GlyphId::NOTDEF),
       },
+    }
+  }
+
+  fn map_code_for_outline(
+    code: u32,
+    simple: Result<u8, std::num::TryFromIntError>,
+    kind: &OutlineKind,
+  ) -> Result<GlyphId, Never> {
+    match (kind, simple) {
+      (OutlineKind::Type1(font), Ok(byte)) => font.map_code(byte),
+      (OutlineKind::TrueType(font), Ok(byte)) => font.map_code(byte),
+      (OutlineKind::Type0(font), _simple_font_index) => font.map_code(code),
+      (OutlineKind::Type1(_) | OutlineKind::TrueType(_), Err(_outside_simple_font_codes)) => {
+        Ok(GlyphId::NOTDEF)
+      }
     }
   }
 
@@ -455,24 +467,7 @@ impl<'a> Font<'a> {
       FontType::Outline(outline) => {
         let Ok(kind) = outline.kind();
 
-        match (kind, simple) {
-          (OutlineKind::Type0(font), _simple_font_index) => font.code_advance(code),
-          (OutlineKind::Type1(font), Ok(byte)) => {
-            let Ok(width) = font.glyph_width(byte);
-
-            Ok(match width {
-              Some(width_2) => Vec2::new(f64::from(width_2), 0.0),
-              None => Vec2::default(),
-            })
-          }
-          (OutlineKind::TrueType(font), Ok(byte)) => {
-            let Ok(width) = font.glyph_width(byte);
-            Ok(Vec2::new(f64::from(width), 0.0))
-          }
-          (OutlineKind::Type1(_) | OutlineKind::TrueType(_), Err(_outside_simple_font_codes)) => {
-            Ok(Vec2::default())
-          }
-        }
+        Self::code_advance_for_outline(code, simple, kind)
       }
       FontType::Type3(font) => match simple {
         Ok(byte) => {
@@ -482,6 +477,35 @@ impl<'a> Font<'a> {
         Err(_outside_type_three_codes) => Ok(Vec2::default()),
       },
     }
+  }
+
+  fn code_advance_for_outline(
+    code: u32,
+    simple: Result<u8, std::num::TryFromIntError>,
+    kind: &OutlineKind,
+  ) -> Result<Vec2, Never> {
+    match (kind, simple) {
+      (OutlineKind::Type0(font), _simple_font_index) => font.code_advance(code),
+      (OutlineKind::Type1(font), Ok(byte)) => {
+        let Ok(width) = font.glyph_width(byte);
+
+        Self::code_advance_for_byte(width)
+      }
+      (OutlineKind::TrueType(font), Ok(byte)) => {
+        let Ok(width) = font.glyph_width(byte);
+        Ok(Vec2::new(f64::from(width), 0.0))
+      }
+      (OutlineKind::Type1(_) | OutlineKind::TrueType(_), Err(_outside_simple_font_codes)) => {
+        Ok(Vec2::default())
+      }
+    }
+  }
+
+  fn code_advance_for_byte(width: Option<f32>) -> Result<Vec2, Never> {
+    Ok(match width {
+      Some(width_2) => Vec2::new(f64::from(width_2), 0.0),
+      None => Vec2::default(),
+    })
   }
 
   pub(crate) fn origin_displacement(&self, code: u32) -> Result<Vec2, Never> {
@@ -609,17 +633,21 @@ impl Encoding {
 
     match self {
       Self::Standard => standard::get(code),
-      Self::MacRoman => {
-        let Ok(found) = mac_roman::get(code);
-
-        match found {
-          Some(name) => Ok(Some(name)),
-          None => mac_os_roman::get(code),
-        }
-      }
+      Self::MacRoman => Self::map_code_for_mac_roman(code),
       Self::WinAnsi => win_ansi::get(code),
       Self::MacExpert => mac_expert::get(code),
       Self::BuiltIn => Ok(None),
+    }
+  }
+
+  fn map_code_for_mac_roman(
+    code: u8,
+  ) -> core::result::Result<Option<&'static str>, console_core_never::Never> {
+    let Ok(found) = mac_roman::get(code);
+
+    match found {
+      Some(name) => Ok(Some(name)),
+      None => mac_os_roman::get(code),
     }
   }
 }
@@ -776,43 +804,9 @@ impl FallbackFontQuery {
           })
           .to_string()
         });
-        data.font_stretch = match ({
-          let Ok(explicit_value) = descriptor.get::<Name<'_>>(FONT_STRETCH);
-          explicit_value
-        })
-        .map(|n| {
-          let Ok(font_stretch) = FontStretch::from_string({
-            let Ok(explicit_value) = n.as_str();
-            explicit_value
-          });
+        let Ok(()) = Self::new_on_descriptor(&mut data, &descriptor);
 
-          font_stretch
-        }) {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => FontStretch::Normal,
-        };
-        let Ok(weight_entry) = descriptor.get::<u32>(FONT_WEIGHT);
-        data.font_weight = match weight_entry {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => 400,
-        };
-
-        match ({
-          let Ok(explicit_value) = descriptor.get::<u32>(FLAGS);
-          explicit_value
-        })
-        .map(FontFlags::from_bits_truncate)
-        {
-          Some(flags) => {
-            data.serifs = crate::Serifs::from(flags.contains(FontFlags::SERIF));
-            data.slant = crate::Slant::from(flags.contains(FontFlags::ITALIC));
-            data.capitalization = match (flags & FontFlags::SMALL_CAP).bits() {
-              0 => Capitalization::AsWritten,
-              _ => Capitalization::SmallCaps,
-            };
-          }
-          None => {}
-        }
+        let Ok(()) = Self::from_descriptor(&mut data, &descriptor);
       }
       None => {}
     }
@@ -821,11 +815,58 @@ impl FallbackFontQuery {
       ::core::option::Option::Some(explicit_present) => explicit_present,
       ::core::option::Option::None => "",
     };
-    data.slant =
-      crate::Slant::from(matches!(data.slant, crate::Slant::Italic) || name.contains("Italic"));
+    data.slant = match crate::Slant::from(matches!(data.slant, crate::Slant::Italic)) {
+      crate::Slant::Italic => crate::Slant::Italic,
+      crate::Slant::Upright => crate::Slant::from(name.contains("Italic")),
+    };
     data.weight = crate::Weight::from(name.contains("Bold"));
 
     Ok(data)
+  }
+
+  fn new_on_descriptor(data: &mut FallbackFontQuery, descriptor: &Dict<'_>) -> Result<(), Never> {
+    data.font_stretch = match ({
+      let Ok(explicit_value) = descriptor.get::<Name<'_>>(FONT_STRETCH);
+      explicit_value
+    })
+    .map(|n| {
+      let Ok(font_stretch) = FontStretch::from_string({
+        let Ok(explicit_value) = n.as_str();
+        explicit_value
+      });
+
+      font_stretch
+    }) {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => FontStretch::Normal,
+    };
+    let Ok(weight_entry) = descriptor.get::<u32>(FONT_WEIGHT);
+    data.font_weight = match weight_entry {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => 400,
+    };
+    Ok(())
+  }
+
+  fn from_descriptor(data: &mut FallbackFontQuery, descriptor: &Dict<'_>) -> Result<(), Never> {
+    match ({
+      let Ok(explicit_value) = descriptor.get::<u32>(FLAGS);
+      explicit_value
+    })
+    .map(FontFlags::from_bits_truncate)
+    {
+      Some(flags) => {
+        data.serifs = crate::Serifs::from(flags.contains(FontFlags::SERIF));
+        data.slant = crate::Slant::from(flags.contains(FontFlags::ITALIC));
+        data.capitalization = match (flags & FontFlags::SMALL_CAP).bits() {
+          0 => Capitalization::AsWritten,
+          _ => Capitalization::SmallCaps,
+        };
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   pub fn pick_standard_font(

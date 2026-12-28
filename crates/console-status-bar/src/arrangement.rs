@@ -147,7 +147,7 @@ impl<'de> serde::de::Visitor<'de> for WidgetOrderVisitor {
 }
 
 impl Arrangement {
-  fn sections(&self) -> Result<[&[Widget]; 3], Never> {
+  pub(crate) fn sections(&self) -> Result<[&[Widget]; 3], Never> {
     Ok([&self.start.0, &self.center.0, &self.end.0])
   }
 
@@ -224,7 +224,9 @@ impl Arrangement {
       },
       Movement::Earlier | Movement::Later => {
         let visible = |one: &Widget| {
-          available.contains(one) && preferences.widget_visibility(one) == Ok(Visibility::Shown)
+          available.get(one).is_some_and(|candidate| {
+            preferences.widget_visibility(candidate) == Ok(Visibility::Shown)
+          })
         };
         let neighbor = match movement {
           Movement::Earlier => group

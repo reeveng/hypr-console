@@ -15,6 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-failures.workspace = true
 console-core-pixel-buffers.workspace = true
 console-core-scalable-vector-graphics.workspace = true
 console-core-scalable-vector-graphics-rasterizer.workspace = true

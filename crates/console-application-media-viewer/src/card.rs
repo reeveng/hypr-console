@@ -68,10 +68,10 @@
 //! a speed, a subtitle track -- and the clock under the picture comes back out
 //! of the player on the same read.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsDivide};
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -205,10 +205,12 @@ impl Record for PlaybackBookmark {
 
   fn covers(&self, candidate: &Self) -> Result<Coverage, Never> {
     Ok(Coverage::from(
-      self.file == candidate.file
-        && self.speed == candidate.speed
-        && self.captions == candidate.captions
-        && self.second.abs_diff(candidate.second) < candidate.interval,
+      (
+        &self.file,
+        &self.speed,
+        &self.captions,
+        self.second.abs_diff(candidate.second) < candidate.interval,
+      ) == (&candidate.file, &candidate.speed, &candidate.captions, true),
     ))
   }
 }
@@ -269,15 +271,7 @@ impl Looking {
     let (folder, opened) = match status {
       Status::Directory => (asked.to_path_buf(), String::new()),
       Status::File | Status::Other | Status::Unavailable => {
-        let holding = match asked.parent() {
-          Some(holding) => holding.to_path_buf(),
-          None => PathBuf::from(HERE),
-        };
-
-        let opened = match asked.file_name().and_then(|name| name.to_str()) {
-          Some(opened) => opened.to_string(),
-          None => String::new(),
-        };
+        let Ok((holding, opened)) = Self::open_holding(asked);
 
         (holding, opened)
       }
@@ -306,6 +300,19 @@ impl Looking {
       measured: None,
       reported,
     }))
+  }
+
+  fn open_holding(asked: &Path) -> Result<(PathBuf, String), Never> {
+    let holding = match asked.parent() {
+      Some(holding) => holding.to_path_buf(),
+      None => PathBuf::from(HERE),
+    };
+
+    let opened = match asked.file_name().and_then(|name| name.to_str()) {
+      Some(opened) => opened.to_string(),
+      None => String::new(),
+    };
+    Ok((holding, opened))
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -357,10 +364,18 @@ impl Looking {
       None => {}
     }
 
-    let shape = match kind {
+    let Ok(shape) = Self::shape_kind(kind, &at);
+
+    self.measured = Some((at, shape));
+
+    Ok(shape)
+  }
+
+  fn shape_kind(kind: Kind, at: &PathBuf) -> Result<(u32, u32), Never> {
+    Ok(match kind {
       Kind::Film => (0, 0),
       Kind::Picture => {
-        match console_pictures::LocalPictureSources::run(console_pictures::measure(&at)) {
+        match console_pictures::LocalPictureSources::run(console_pictures::measure(at)) {
           Ok(Some(Size {
             width: wide,
             height: tall,
@@ -373,11 +388,7 @@ impl Looking {
           }
         }
       }
-    };
-
-    self.measured = Some((at, shape));
-
-    Ok(shape)
+    })
   }
 
   fn facts(&mut self, at: &Path) -> Result<Option<Facts>, Never> {
@@ -395,13 +406,7 @@ impl Looking {
         let Ok(whole) = toward_zero_u64(facts_2.seconds.0.ceil());
         let Ok(tracks) = film::sidecars(at);
         let at_2 = self.watching.along.at.min(whole);
-        let Ok(beside) = fitted::<_, u32>(tracks.len());
-        let Ok(track) = self.watching.captions.track();
-
-        match track.reject(|selected| *selected < facts_2.words.within_limits_add(beside)) {
-          Some(_missing_track) => self.watching.captions = playing::Captions::Off,
-          None => {}
-        }
+        let Ok(beside) = self.facts_beside(facts_2, &tracks);
 
         let ::core::result::Result::Ok(_) =
           self.handle_event(ViewerEvent::Where { at: at_2, whole });
@@ -412,6 +417,18 @@ impl Looking {
     }
 
     Ok(facts)
+  }
+
+  fn facts_beside(&mut self, facts_2: &Facts, tracks: &[PathBuf]) -> Result<u32, Never> {
+    let Ok(beside) = fitted::<_, u32>(tracks.len());
+    let Ok(track) = self.watching.captions.track();
+
+    match track.reject(|selected| *selected < facts_2.words.within_limits_add(beside)) {
+      Some(_missing_track) => self.watching.captions = playing::Captions::Off,
+      None => {}
+    }
+
+    Ok(beside)
   }
 
   fn sound(&mut self) -> Result<Sounding, Never> {
@@ -446,36 +463,9 @@ impl Looking {
     let kind = showing.kind;
     let Ok(at) = self.at();
 
-    let facts = match kind {
-      Kind::Film => {
-        let Ok(facts) = self.facts(&at);
+    let Ok(facts) = self.in_step_facts(kind, &at);
 
-        facts
-      }
-      Kind::Picture => None,
-    };
-
-    let whole = self.watching.along.whole;
-    let ended = match &self.film {
-      Some(film) => {
-        let Ok(ended) = film.ended();
-
-        ended
-      }
-      None => film::Ended::No,
-    };
-
-    match ended {
-      film::Ended::Yes => {
-        let Ok(()) = self.stop();
-
-        let Ok(now) = SystemMonotonicClock::run(self.now());
-        let ::core::result::Result::Ok(_) =
-          self.handle_event(ViewerEvent::Where { at: whole, whole });
-        let ::core::result::Result::Ok(_) = self.handle_event(ViewerEvent::Running(now));
-      }
-      film::Ended::No => {}
-    }
+    let Ok(whole) = self.in_step_whole();
 
     let playing = self.film.as_ref().map(|film| film.asked.clone());
     let watching = &self.watching;
@@ -493,14 +483,7 @@ impl Looking {
     };
 
     let Ok(next) = film::next(playing.as_ref(), wanted.as_ref());
-    let heard_at = match &self.film {
-      Some(film) => {
-        let Ok(at_2) = SystemMonotonicClock::run(film.at());
-
-        Some(at_2)
-      }
-      None => None,
-    };
+    let Ok(heard_at) = self.in_step_heard_at();
 
     match (next, wanted, facts) {
       (film::Next::None, _, _) => match heard_at {
@@ -512,16 +495,7 @@ impl Looking {
         None => {}
       },
       (film::Next::Stop, _, _) => {
-        let Ok(()) = self.stop();
-
-        match heard_at {
-          Some(heard_at_3) => {
-            let Ok(at_4) = toward_zero_u64(heard_at_3.0);
-            let ::core::result::Result::Ok(_) =
-              self.handle_event(ViewerEvent::Where { at: at_4, whole });
-          }
-          None => {}
-        }
+        let Ok(()) = self.in_step_for_stop(whole, heard_at);
       }
       (film::Next::Start, Some(wanted_2), Some(facts_2)) => {
         let same_film = playing
@@ -548,13 +522,7 @@ impl Looking {
         let Ok(()) = self.stop();
 
         let Ok(sound) = self.sound();
-        let room = match console_panel_user_interface::frames::room(&at) {
-          Ok(Some(room)) => room,
-          Ok(None) | Err(_) => Size {
-            width: 1280,
-            height: 720,
-          },
-        };
+        let Ok(room) = Self::in_step_for_facts(&at);
         let Ok(started) = LocalVideoPlayback::run(Film::start(
           PlaybackRequest { from, ..wanted_2 },
           &facts_2,
@@ -569,6 +537,79 @@ impl Looking {
     }
 
     Ok(())
+  }
+
+  fn in_step_facts(&mut self, kind: Kind, at: &PathBuf) -> Result<Option<Facts>, Never> {
+    Ok(match kind {
+      Kind::Film => {
+        let Ok(facts) = self.facts(at);
+
+        facts
+      }
+      Kind::Picture => None,
+    })
+  }
+
+  fn in_step_whole(&mut self) -> Result<u64, Never> {
+    let whole = self.watching.along.whole;
+    let ended = match &self.film {
+      Some(film) => {
+        let Ok(ended) = film.ended();
+
+        ended
+      }
+      None => film::Ended::No,
+    };
+
+    match ended {
+      film::Ended::Yes => {
+        let Ok(()) = self.stop();
+
+        let Ok(now) = SystemMonotonicClock::run(self.now());
+        let ::core::result::Result::Ok(_) =
+          self.handle_event(ViewerEvent::Where { at: whole, whole });
+        let ::core::result::Result::Ok(_) = self.handle_event(ViewerEvent::Running(now));
+      }
+      film::Ended::No => {}
+    }
+
+    Ok(whole)
+  }
+
+  fn in_step_heard_at(&mut self) -> Result<Option<Seconds>, Never> {
+    Ok(match &self.film {
+      Some(film) => {
+        let Ok(at_2) = SystemMonotonicClock::run(film.at());
+
+        Some(at_2)
+      }
+      None => None,
+    })
+  }
+
+  fn in_step_for_stop(&mut self, whole: u64, heard_at: Option<Seconds>) -> Result<(), Never> {
+    let Ok(()) = self.stop();
+
+    match heard_at {
+      Some(heard_at_3) => {
+        let Ok(at_4) = toward_zero_u64(heard_at_3.0);
+        let ::core::result::Result::Ok(_) =
+          self.handle_event(ViewerEvent::Where { at: at_4, whole });
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn in_step_for_facts(at: &PathBuf) -> Result<Size<u32>, Never> {
+    Ok(match console_panel_user_interface::frames::room(at) {
+      Ok(Some(room)) => room,
+      Ok(None) | Err(_) => Size {
+        width: 1280,
+        height: 720,
+      },
+    })
   }
 
   fn answer(&mut self, request: Request) -> Result<Reply, Never> {
@@ -632,13 +673,7 @@ impl Looking {
     let Ok(now) = SystemMonotonicClock::run(self.now());
     let Ok(showing) = self.watching.current();
     let shot = showing.clone();
-    let Ok(at) = self.at();
-    let path = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&at),
-    ) {
-      Ok(_metadata) => Some(at),
-      Err(_file_unavailable) => None,
-    };
+    let Ok(path) = self.view_path();
     let Ok(awake) = awake(&self.watching, now);
     let Ok(only) = alone(&self.watching);
     let Ok(where_in) = where_in(&self.watching);
@@ -671,6 +706,18 @@ impl Looking {
     })
   }
 
+  fn view_path(&mut self) -> Result<Option<PathBuf>, Never> {
+    let Ok(at) = self.at();
+    Ok(
+      match console_core_atomic_writes::LocalFiles::run(
+        console_core_atomic_writes::filesystem::metadata(&at),
+      ) {
+        Ok(_metadata) => Some(at),
+        Err(_file_unavailable) => None,
+      },
+    )
+  }
+
   fn remember(&mut self) -> Result<(), Never> {
     let Ok(at) = self.at();
     let path = match std::path::absolute(at) {
@@ -690,6 +737,10 @@ impl Looking {
       speed: self.watching.speed,
       captions: track.map_or(0, |index| index.within_limits_add(1)),
     };
+    self.remember_with_bookmark(bookmark)
+  }
+
+  fn remember_with_bookmark(&mut self, bookmark: PlaybackBookmark) -> Result<(), Never> {
     let write = self.reported.record(bookmark, |value, sessions| {
       let arguments = [
         value.file.as_str(),
@@ -948,6 +999,12 @@ fn requested(looking: Looking, received: Receiver<Mail>) -> Result<(), Never> {
     })
   });
 
+  requested_with_processed(processed)
+}
+
+fn requested_with_processed(
+  processed: core::result::Result<(), console_core_iteration::Endless>,
+) -> Result<(), Never> {
   match processed {
     Ok(()) => Ok(()),
     Err(_endless) => Ok(()),
@@ -1257,18 +1314,22 @@ fn edited(
   match reply {
     Some(Reply::Edited(EditReply::Saved)) => showing.refresh(),
     Some(Reply::Edited(EditReply::ZoomInFirst)) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Media Viewer"),
-        ZOOM_IN_FIRST,
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Media Viewer"),
+          ZOOM_IN_FIRST,
+          None,
+        ),
+      );
     }
     Some(Reply::Edited(EditReply::Failed(fault))) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Media Viewer"),
-        &fault,
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Media Viewer"),
+          &fault,
+          None,
+        ),
+      );
     }
     Some(_) | None => {}
   }
@@ -1555,10 +1616,7 @@ fn read_for_the_index(
       Status::Directory => index::Entry::Directory,
       Status::File | Status::Other | Status::Unavailable => {
         let Ok(detected) = kinds.mime(&name);
-        let Ok(classified) = match detected {
-          Some(mime) => MediaType::from_mime(mime),
-          None => Ok(None),
-        };
+        let Ok(classified) = read_flatten(detected);
 
         match classified {
           Some(media) => index::Entry::Media(media),
@@ -1574,6 +1632,13 @@ fn read_for_the_index(
   }
 
   Ok(found)
+}
+
+fn read_flatten(detected: Option<&MimeType>) -> Result<Option<MediaType>, Never> {
+  match detected {
+    Some(mime) => MediaType::from_mime(mime),
+    None => Ok(None),
+  }
 }
 
 fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
@@ -1748,13 +1813,17 @@ pub fn worth_opening(arguments: &[String]) -> Result<Worth, Never> {
     None => return Ok(Worth::Opening),
   };
 
-  match LocalFiles::run(paths::status(&asked_3)) {
+  worth_opening_with_asked(&asked_3)
+}
+
+fn worth_opening_with_asked(asked_3: &PathBuf) -> Result<Worth, Never> {
+  match LocalFiles::run(paths::status(asked_3)) {
     Ok(Status::Directory) => return Ok(Worth::Opening),
     Ok(Status::File | Status::Other | Status::Unavailable) => {}
   }
 
   let Ok(cores) = console_concurrency::Cores::one();
-  let Ok(found) = LocalViewer::run(Looking::of(&asked_3, cores));
+  let Ok(found) = LocalViewer::run(Looking::of(asked_3, cores));
 
   match found {
     Some(Looking { .. }) => Ok(Worth::Opening),
@@ -1845,6 +1914,13 @@ fn restore_playback(
     Ok(None) => {}
   }
 
+  restore_playback_resume_option(looking, line)
+}
+
+fn restore_playback_resume_option(
+  looking: &mut Looking,
+  line: &CommandLine<NoSubcommand>,
+) -> Result<(), Never> {
   match resume_option::<u32>(line, RESUME_SPEED) {
     Ok(Some(speed)) => looking.watching.speed = speed,
     Ok(None) => {}
@@ -1873,14 +1949,22 @@ pub fn card(arguments: &[String], cores: console_concurrency::Cores) -> Result<C
     None => return saying_only(NO_FOLDER),
   };
 
-  let Ok(found) = standing_on(&asked_3, cores);
+  card_with_asked(cores, &line, &asked_3)
+}
+
+fn card_with_asked(
+  cores: console_concurrency::Cores,
+  line: &CommandLine<NoSubcommand>,
+  asked_3: &PathBuf,
+) -> Result<Card, Never> {
+  let Ok(found) = standing_on(asked_3, cores);
 
   let mut looking = match found {
     Some(looking) => looking,
     None => return saying_only(NOTHING_HERE),
   };
 
-  let Ok(()) = restore_playback(&mut looking, &asked_3, &line);
+  let Ok(()) = restore_playback(&mut looking, asked_3, line);
   let Ok(()) = looking.remember();
 
   let mut worker = match HostWorkers::run(Owner::start(looking)) {
@@ -2010,8 +2094,13 @@ mod tests {
     });
 
     drop(looking);
+    check_resumed(&folder, resumed)
+  }
+
+  #[cfg(test)]
+  fn check_resumed(folder: &Path, resumed: Option<f64>) -> Result<(), Box<dyn Error>> {
     console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&folder),
+      console_core_atomic_writes::filesystem::remove_folder_tree(folder),
     )?;
 
     let from = resumed.ok_or("play again started nothing")?;

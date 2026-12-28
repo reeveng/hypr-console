@@ -1,7 +1,7 @@
 //! A standalone Wayland window over the recorder's existing local history.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{SignedChange, WithinLimitsSubtract};
+use console_core_time::ElapsedTime;
 mod calendar;
 mod model;
 
@@ -15,8 +15,9 @@ use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_operating_system::{Effect, run_shared};
+use console_core_state_machine::distinct::Distinct;
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system::{Effect, run_shared};
 use console_panel_user_interface::activity::{
   self, Action, BrowserHistory, Frame, KeyAction, Kind, Lane, LaneView, Page, Period, Press,
   Refresh, Scope, Source, Theme, View, duration,
@@ -134,14 +135,14 @@ impl Dashboard {
     let calendar = local_days(at)?;
     let day = CURRENT_DAY;
     let today = calendar.last().ok_or("calendar has no current day")?;
-    let today_ticks = today.ticks((0..24).step_by(3))?;
-    let ticks = timeline_ticks(today)?;
+    let (today_ticks, ticks) = Self::prepare_today_ticks(today)?;
     let recorder = LocalFiles::run(Recorder::read(paths))?;
     Ok(Self {
       history: { LocalFiles::run(read_history(paths, at))? },
       calendar,
-      recorder_state: match recorder_state(recorder.as_ref(), at) {
-        Ok(state) => state,
+      recorder_state: {
+        let Ok(state) = recorder_state(recorder.as_ref(), at);
+        state
       },
       recorder,
       scope: Scope::Week,
@@ -158,19 +159,19 @@ impl Dashboard {
     })
   }
 
+  fn prepare_today_ticks(today: &Day) -> Result<(Vec<(u64, String)>, Vec<(u64, String)>)> {
+    let today_ticks = today.ticks((0..24).step_by(3))?;
+    let ticks = timeline_ticks(today)?;
+    Ok((today_ticks, ticks))
+  }
+
   fn refresh(&mut self, paths: &Paths) -> Result<Refresh> {
     let Ok(at) = run_shared(now(), &SystemWallClock);
     let recorder = LocalFiles::run(Recorder::read(paths))?;
     let today = self.calendar.last().ok_or("calendar has no current day")?;
-    let calendar_day = match (at.cmp(&today.start), at.cmp(&today.end)) {
-      (Ordering::Equal | Ordering::Greater, Ordering::Less) => CalendarDay::Current,
-      (Ordering::Less, _) | (_, Ordering::Equal | Ordering::Greater) => CalendarDay::Modified,
-    };
+    let Ok(calendar_day) = Self::refresh_calendar_day(at, today);
     let Ok(state) = recorder_state(recorder.as_ref(), at);
-    let changed = match Equality::from(self.recorder_state == state) {
-      Equality::Unequal => Refresh::Modified,
-      Equality::Equal => Refresh::Unchanged,
-    };
+    let Ok(changed) = self.refresh_changed(state);
     self.recorder_state = state;
 
     match (
@@ -182,12 +183,7 @@ impl Dashboard {
       (CalendarDay::Modified, _, _) | (_, Equality::Unequal, _) | (_, _, Some(_)) => {}
     }
 
-    let history = LocalFiles::run(read_history(paths, at))?;
-
-    match calendar_day {
-      CalendarDay::Modified => self.roll_calendar(at)?,
-      CalendarDay::Current => {}
-    }
+    let history = self.refresh_history(paths, at, calendar_day)?;
 
     self.history = history;
     self.recorder = recorder;
@@ -195,9 +191,56 @@ impl Dashboard {
     Ok(Refresh::Modified)
   }
 
+  fn refresh_calendar_day(at: u64, today: &Day) -> core::result::Result<CalendarDay, Never> {
+    Ok(match (at.cmp(&today.start), at.cmp(&today.end)) {
+      (Ordering::Equal | Ordering::Greater, Ordering::Less) => CalendarDay::Current,
+      (Ordering::Less, _) | (_, Ordering::Equal | Ordering::Greater) => CalendarDay::Modified,
+    })
+  }
+
+  fn refresh_changed(&mut self, state: RecorderState) -> core::result::Result<Refresh, Never> {
+    Ok(match Equality::from(self.recorder_state == state) {
+      Equality::Unequal => Refresh::Modified,
+      Equality::Equal => Refresh::Unchanged,
+    })
+  }
+
+  fn refresh_history(
+    &mut self,
+    paths: &Paths,
+    at: u64,
+    calendar_day: CalendarDay,
+  ) -> Result<Vec<Span>> {
+    let history = LocalFiles::run(read_history(paths, at))?;
+
+    match calendar_day {
+      CalendarDay::Modified => self.roll_calendar(at)?,
+      CalendarDay::Current => {}
+    }
+
+    Ok(history)
+  }
+
   fn roll_calendar(&mut self, at: u64) -> Result<()> {
     let calendar = local_days(at)?;
-    let selected = match self.day.cmp(&CURRENT_DAY) {
+    let selected = self.roll_calendar_day(&calendar)?;
+    let today_ticks = Self::roll_calendar_today_ticks(&calendar)?;
+    let Ok(position) = index(selected);
+    let day = calendar
+      .get(position)
+      .ok_or("selected calendar day is unavailable")?;
+    let ticks = timeline_ticks(day)?;
+    self.calendar = calendar;
+    self.day = selected;
+    self.today_ticks = today_ticks;
+    self.ticks = ticks;
+    self.details = None;
+
+    Ok(())
+  }
+
+  fn roll_calendar_day(&mut self, calendar: &[Day]) -> Result<u32> {
+    Ok(match self.day.cmp(&CURRENT_DAY) {
       Ordering::Equal => CURRENT_DAY,
       Ordering::Less | Ordering::Greater => {
         let Ok(previous) = index(self.day);
@@ -217,21 +260,13 @@ impl Dashboard {
           None => 0,
         }
       }
-    };
+    })
+  }
+
+  fn roll_calendar_today_ticks(calendar: &[Day]) -> Result<Vec<(u64, String)>> {
     let today = calendar.last().ok_or("calendar has no current day")?;
     let today_ticks = today.ticks((0..24).step_by(3))?;
-    let Ok(position) = index(selected);
-    let day = calendar
-      .get(position)
-      .ok_or("selected calendar day is unavailable")?;
-    let ticks = timeline_ticks(day)?;
-    self.calendar = calendar;
-    self.day = selected;
-    self.today_ticks = today_ticks;
-    self.ticks = ticks;
-    self.details = None;
-
-    Ok(())
+    Ok(today_ticks)
   }
 
   fn select_day(&mut self, number: u32) -> Result<()> {
@@ -252,13 +287,7 @@ impl Dashboard {
   fn activate(&mut self, action: Action) -> Result<WindowChange> {
     match action {
       Action::Page(page) | Action::PageArrow(page) => {
-        match Equality::from(self.page == page) {
-          Equality::Unequal => self.focus = None,
-          Equality::Equal => {}
-        }
-
-        self.page = page;
-        self.scroll = 0;
+        let Ok(()) = self.activate_page(page);
       }
       Action::Scope(scope) => {
         self.scope = scope;
@@ -271,14 +300,7 @@ impl Dashboard {
       }
       Action::Chart { day, .. } => self.select_day(day)?,
       Action::Step(by) => {
-        let day = self.day.within_limits_add_signed(by).min(CURRENT_DAY);
-
-        match Equality::from(day == self.day) {
-          Equality::Unequal => {
-            self.select_day(day)?;
-          }
-          Equality::Equal => {}
-        }
+        self.activate_day(by)?;
       }
       Action::Segment { period, .. } => {
         let range = time_range(period)?;
@@ -291,6 +313,30 @@ impl Dashboard {
 
     let Ok(_redrawn_for_action) = self.hover.observe(None);
     Ok(WindowChange::StayOpen)
+  }
+
+  fn activate_page(&mut self, page: Page) -> core::result::Result<(), Never> {
+    match Equality::from(self.page == page) {
+      Equality::Unequal => self.focus = None,
+      Equality::Equal => {}
+    }
+
+    self.page = page;
+    self.scroll = 0;
+    Ok(())
+  }
+
+  fn activate_day(&mut self, by: i32) -> Result<()> {
+    let day = self.day.within_limits_add_signed(by).min(CURRENT_DAY);
+
+    match Equality::from(day == self.day) {
+      Equality::Unequal => {
+        self.select_day(day)?;
+      }
+      Equality::Equal => {}
+    }
+
+    Ok(())
   }
 
   fn keyboard(&mut self, press: PhysicalKeyPress, frame: &Frame) -> Result<Option<WindowChange>> {
@@ -411,7 +457,7 @@ fn show(paths: &Paths, services: &mut impl DashboardServices) -> Result<()> {
     scrollbar_grab: None,
     drawing: Drawing::Needed,
     last_refresh: at,
-    last_problem: None,
+    last_problem: Distinct::Unknown,
   };
 
   iterate((starting, services), |(mut window, desktop)| {
@@ -441,7 +487,7 @@ struct WindowSession {
   scrollbar_grab: Option<Grab>,
   drawing: Drawing,
   last_refresh: Instant,
-  last_problem: Option<String>,
+  last_problem: Distinct<String>,
 }
 
 impl WindowSession {
@@ -450,12 +496,7 @@ impl WindowSession {
     paths: &Paths,
     services: &mut impl DashboardServices,
   ) -> Result<WindowChange> {
-    self.draw()?;
-    self
-      .surface
-      .perform(Surface::wait(&[], Some(Duration::from_secs(1))))?;
-
-    let closed = self.surface.closed()?;
+    let closed = self.turn_closed()?;
 
     match closed {
       Closed::Yes => return Ok(WindowChange::Close),
@@ -474,7 +515,7 @@ impl WindowSession {
       }
     }
 
-    let pointers = self.surface.pointer_events()?;
+    let Ok(pointers) = self.surface.pointer_events();
 
     for pointer in pointers {
       let action = self.pointer(pointer)?;
@@ -492,6 +533,20 @@ impl WindowSession {
     let Ok(target) = self.frame.targets.under_pointer(&self.surface);
     let Ok(feedback) = self.app.hover.observe(target);
 
+    self.turn_with_feedback(feedback)
+  }
+
+  fn turn_closed(&mut self) -> Result<Closed> {
+    self.draw()?;
+    self
+      .surface
+      .perform(Surface::wait(&[], Some(Duration::from_secs(1))))?;
+
+    let closed = self.surface.closed()?;
+    Ok(closed)
+  }
+
+  fn turn_with_feedback(&mut self, feedback: Option<RepaintHover>) -> Result<WindowChange> {
     match feedback {
       Some(RepaintHover) => self.drawing = Drawing::Needed,
       None => {}
@@ -517,6 +572,10 @@ impl WindowSession {
     let Ok(frame) = self.layout(room);
     self.frame = frame;
 
+    self.draw_room(room, current)
+  }
+
+  fn draw_room(&mut self, room: Size<u32>, current: Drawing) -> Result<()> {
     match self.app.scroll.cmp(&self.frame.max_scroll) {
       Ordering::Greater => {
         self.app.scroll = self.frame.max_scroll;
@@ -567,11 +626,21 @@ impl WindowSession {
       Page::BrowserHistory => {
         let Ok(requested) = self.history.poll(paths, bounds, at);
 
-        match (received, requested) {
-          (Refresh::Modified, _) | (_, Refresh::Modified) => self.drawing = Drawing::Needed,
-          (Refresh::Unchanged, Refresh::Unchanged) => {}
-        }
+        let Ok(()) = self.prepare_requested(received, requested);
       }
+    }
+
+    Ok(())
+  }
+
+  fn prepare_requested(
+    &mut self,
+    received: Refresh,
+    requested: Refresh,
+  ) -> core::result::Result<(), Never> {
+    match (received, requested) {
+      (Refresh::Modified, _) | (_, Refresh::Modified) => self.drawing = Drawing::Needed,
+      (Refresh::Unchanged, Refresh::Unchanged) => {}
     }
 
     Ok(())
@@ -585,10 +654,7 @@ impl WindowSession {
           (f64::from(self.app.scroll) + by).clamp(0.0, f64::from(self.frame.max_scroll));
         let Ok(scroll) = toward_zero_i32(position);
 
-        match Equality::from(scroll == self.app.scroll) {
-          Equality::Unequal => self.drawing = Drawing::Needed,
-          Equality::Equal => {}
-        }
+        let Ok(()) = self.pointer_for_scrolled(scroll);
 
         self.app.scroll = scroll;
       }
@@ -610,6 +676,15 @@ impl WindowSession {
     }
 
     Ok(WindowChange::StayOpen)
+  }
+
+  fn pointer_for_scrolled(&mut self, scroll: i32) -> core::result::Result<(), Never> {
+    match Equality::from(scroll == self.app.scroll) {
+      Equality::Unequal => self.drawing = Drawing::Needed,
+      Equality::Equal => {}
+    }
+
+    Ok(())
   }
 
   fn press(&mut self, at: Point<f64>) -> Result<WindowChange> {
@@ -637,16 +712,24 @@ impl WindowSession {
     }
 
     self.app.focus = None;
+    let change = self.press_change(at)?;
+
+    self.press_with_change(change)
+  }
+
+  fn press_change(&mut self, at: Point<f64>) -> Result<WindowChange> {
     let Ok(press) = activity::press(&self.frame, at);
-    let change = match press {
+    Ok(match press {
       Press::Activate(action) => self.app.activate(action)?,
       Press::MoveWindow => {
         self.surface.move_window()?;
         WindowChange::StayOpen
       }
       Press::Ignore => WindowChange::StayOpen,
-    };
+    })
+  }
 
+  fn press_with_change(&mut self, change: WindowChange) -> Result<WindowChange> {
     match change {
       WindowChange::StayOpen => self.drawing = Drawing::Needed,
       WindowChange::Close => {}
@@ -665,25 +748,10 @@ impl WindowSession {
 
     match self.app.refresh(paths) {
       Ok(change) => {
-        match change {
-          Refresh::Modified => self.drawing = Drawing::Needed,
-          Refresh::Unchanged => {}
-        }
-
-        self.last_problem = None;
+        let Ok(()) = self.refresh_for_change(change);
       }
       Err(fault) => {
-        let message = fault.to_string();
-
-        match Equality::from(self.last_problem.as_ref() == Some(&message)) {
-          Equality::Unequal => {
-            console_core_logging::warn!("Habits history: {message}");
-            self.last_problem = Some(message);
-            self.app.problem = Some("Could not refresh activity");
-            self.drawing = Drawing::Needed;
-          }
-          Equality::Equal => {}
-        }
+        let Ok(()) = self.refresh_for_fault(&fault);
       }
     }
 
@@ -691,6 +759,33 @@ impl WindowSession {
       Ok(Refresh::Modified) => self.drawing = Drawing::Needed,
       Ok(Refresh::Unchanged) => {}
       Err(fault) => console_core_logging::debug!("Habits theme: {fault}"),
+    }
+
+    Ok(())
+  }
+
+  fn refresh_for_change(&mut self, change: Refresh) -> core::result::Result<(), Never> {
+    match change {
+      Refresh::Modified => self.drawing = Drawing::Needed,
+      Refresh::Unchanged => {}
+    }
+
+    self.last_problem.invalidate()
+  }
+
+  fn refresh_for_fault(
+    &mut self,
+    fault: &std::boxed::Box<dyn std::error::Error>,
+  ) -> core::result::Result<(), Never> {
+    let Ok(changed) = self.last_problem.changed(fault.to_string());
+
+    match changed {
+      Some(message) => {
+        console_core_logging::warn!("Habits history: {message}");
+        self.app.problem = Some("Could not refresh activity");
+        self.drawing = Drawing::Needed;
+      }
+      None => {}
     }
 
     Ok(())

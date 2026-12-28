@@ -1,10 +1,9 @@
 //! Popup lifecycle and stacking within the compositor's desktop.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::*;
 use crate::popup::{PopupChildren, PopupContainment};
 use crate::seat::SelectionAccess;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Bit;
 
 impl Desktop {
@@ -29,11 +28,9 @@ impl Desktop {
       self
         .popups
         .iter()
-        .find(|popup| {
-          popup.shell == *parent
-            && popup.parent != popup.surface.id()
-            && popup.phase != popup::Phase::Dismissed
-        })
+        .reject(|popup| popup.shell != *parent)
+        .reject(|popup| popup.parent == popup.surface.id())
+        .find(|popup| popup.phase != popup::Phase::Dismissed)
         .map(|popup| (popup.surface.id(), popup.root.clone())),
     )
   }
@@ -151,7 +148,8 @@ impl Desktop {
     let active = self
       .popups
       .iter_mut()
-      .find(|popup| popup.wire == *wire && matches!(popup.phase.committed_area(), Ok(Some(_))));
+      .reject(|popup| popup.wire != *wire)
+      .find(|popup| matches!(popup.phase.committed_area(), Ok(Some(_))));
 
     match active {
       Some(popup) => {
@@ -197,63 +195,68 @@ impl Desktop {
       | popup::Phase::Dismissed => {}
     }
 
+    self.popup_reconfiguration_reconfigure_from(popup)
+  }
+
+  fn popup_reconfiguration_reconfigure_from(
+    &self,
+    popup: &Popup,
+  ) -> Result<Option<Rectangle<i32>>, Never> {
     match (popup.reposition, popup.positioner.mode) {
       (None, PositioningMode::Fixed) => return Ok(None),
       (None, PositioningMode::Reactive) | (Some(_), _) => {}
     }
 
     let Ok(configured) = popup.phase.reconfigure_from();
-    let previous = match configured {
-      Some(area) => area,
-      None => return Ok(None),
-    };
-    let Ok(surface) = self.surface_ref(&popup.surface.id());
-    let mapped = surface.and_then(|slot| slot.frame.as_ref()).is_some();
-    let Ok(candidate) = self.place_popup(popup);
+    Ok(configured.and_then(|previous| {
+      let Ok(surface) = self.surface_ref(&popup.surface.id());
+      let mapped = surface.and_then(|slot| slot.frame.as_ref()).is_some();
+      let Ok(candidate) = self.place_popup(popup);
 
-    Ok(candidate.reject(|area| !mapped || !(popup.reposition.is_some() || *area != previous)))
+      candidate
+        .reject(|_| !mapped)
+        .reject(|area| (popup.reposition.is_none(), *area) == (true, previous))
+    }))
   }
 
   fn place_popup(&self, popup: &Popup) -> Result<Option<Rectangle<i32>>, Never> {
     let Ok(location) = self.popup_origin(&popup.parent);
-    let parent = match location {
-      Some(origin) => origin,
-      None => return Ok(None),
-    };
-    let display = match self
-      .windows
-      .iter()
-      .find(|window| window.surface.id() == popup.root)
-    {
-      Some(window) => {
-        let Ok(found) = self.window_display(window.managed.id);
-        found
-      }
-      None => {
-        let Ok(selected) = self.selected_display();
-        let found = self
-          .layers
-          .iter()
-          .find(|layer| layer.surface.id() == popup.root)
-          .and_then(|layer| {
-            let Ok(display) = self.display(layer.output);
-            display
-          });
-
-        match found {
-          Some(display) => display,
-          None => selected,
+    Ok(location.map(|parent| {
+      let display = match self
+        .windows
+        .iter()
+        .find(|window| window.surface.id() == popup.root)
+      {
+        Some(window) => {
+          let Ok(found) = self.window_display(window.managed.id);
+          found
         }
-      }
-    };
-    let Ok(bounds) = display.area();
-    let Ok(origin) = subtract(bounds.origin, parent);
-    let Ok(area) = popup.positioner.rules.place(Rectangle {
-      origin,
-      size: bounds.size,
-    });
+        None => {
+          let Ok(selected) = self.selected_display();
+          let found = self
+            .layers
+            .iter()
+            .find(|layer| layer.surface.id() == popup.root)
+            .and_then(|layer| {
+              let Ok(display) = self.display(layer.output);
+              display
+            });
 
-    Ok(Some(area))
+          match found {
+            Some(display) => display,
+            None => selected,
+          }
+        }
+      };
+      let Ok(bounds) = display.area();
+      let Ok(origin) = subtract(bounds.origin, parent);
+      let Ok(area) = popup.positioner.rules.place(Rectangle {
+        origin,
+        size: bounds.size,
+      });
+
+      area
+    }))
   }
 
   pub(super) fn advance_popup(
@@ -357,7 +360,7 @@ impl Desktop {
   #[must_use]
   pub(crate) fn popup_children(&self, id: &ObjectId) -> Result<PopupChildren, Never> {
     Ok(PopupChildren::from(self.popups.iter().any(|popup| {
-      popup.parent == *id && popup.surface.id() != *id
+      (popup.parent == *id, popup.surface.id() == *id) == (true, false)
     })))
   }
 
@@ -397,7 +400,8 @@ impl Desktop {
         self
           .windows
           .iter()
-          .find(|window| window.surface.id() == popup.root && window.frame.is_some())
+          .reject(|window| window.frame.is_none())
+          .find(|window| window.surface.id() == popup.root)
           .map(|window| window.surface.clone())
       });
     let Ok(serial) = self.next_serial();
@@ -418,7 +422,10 @@ impl Desktop {
 
     for popup in &self.popups {
       let id = popup.surface.id();
-      let child = (ancestors.contains(&popup.parent) && id != *parent).then_some(id);
+      let child = ancestors
+        .contains(&popup.parent)
+        .then_some(id)
+        .reject(|candidate| candidate == parent);
 
       match (child, popup.phase) {
         (
@@ -461,7 +468,7 @@ impl Desktop {
       None => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     Ok(())
   }
@@ -568,39 +575,39 @@ impl Desktop {
       ParentMapping::Unmapped => return Ok(None),
     }
 
-    let Ok(surface_ref) = self.surface_ref(&popup.surface.id());
-    let slot = match surface_ref {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let frame = match slot.frame.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(popup_origin) = self.popup_origin(&popup.surface.id());
-    let origin = match popup_origin {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let window_origin = match slot.window_origin {
-      Some(known) => known,
-      None => Point { x: 0, y: 0 },
-    };
-    let Ok(origin_2) = subtract(origin, window_origin);
-    let Ok(size) = slot.view.size(frame);
+    self.popup_picture_surface_ref(popup, root)
+  }
 
-    Ok(Some(Picture {
-      area: Rectangle {
-        origin: origin_2,
-        size,
-      },
-      frame,
-      transform: slot.view.transform,
-      source: None,
-      border: None,
-      surface: &popup.surface,
-      revision: slot.revision,
-      root,
+  fn popup_picture_surface_ref<'desktop>(
+    &'desktop self,
+    popup: &'desktop Popup,
+    root: PictureRoot<'desktop>,
+  ) -> core::result::Result<Option<Picture<'desktop>>, console_core_never::Never> {
+    let Ok(surface_ref) = self.surface_ref(&popup.surface.id());
+    Ok(surface_ref.and_then(|slot| {
+      let frame = slot.frame.as_ref()?;
+      let Ok(popup_origin) = self.popup_origin(&popup.surface.id());
+      let origin = popup_origin?;
+      let window_origin = match slot.window_origin {
+        Some(known) => known,
+        None => Point { x: 0, y: 0 },
+      };
+      let Ok(origin_2) = subtract(origin, window_origin);
+      let Ok(size) = slot.view.size(frame);
+
+      Some(Picture {
+        area: Rectangle {
+          origin: origin_2,
+          size,
+        },
+        frame,
+        transform: slot.view.transform,
+        source: None,
+        border: None,
+        surface: &popup.surface,
+        revision: slot.revision,
+        root,
+      })
     }))
   }
 
@@ -638,7 +645,7 @@ impl Desktop {
       .popups
       .iter()
       .find(|parent| {
-        parent.surface.id() == popup.parent && parent.phase == popup::Phase::Dismissed
+        (parent.surface.id(), parent.phase) == (popup.parent.clone(), popup::Phase::Dismissed)
       })
       .map(|_| id.clone());
 
@@ -671,7 +678,14 @@ impl Desktop {
       None => SelectionAccess::Denied,
     };
 
-    match (lock, access, Bit::from(current.is_none() || topmost_parent)) {
+    match (
+      lock,
+      access,
+      match Bit::from(current.is_none()) {
+        Bit::One => Bit::One,
+        Bit::Zero => Bit::from(topmost_parent),
+      },
+    ) {
       (LockStatus::Unlocked, SelectionAccess::Granted, Bit::One) => {}
       (LockStatus::Locked, _, _) | (_, SelectionAccess::Denied, _) | (_, _, Bit::Zero) => {
         return self.dismiss_popup(&id);
@@ -711,22 +725,7 @@ impl Desktop {
     root: &ObjectId,
     surface: ObjectId,
   ) -> Result<PopupContainment, Never> {
-    let links: HashMap<_, _> = self
-      .surfaces
-      .entries
-      .iter()
-      .flat_map(|(id, surface_2)| match &surface_2.role {
-        Role::Subsurface(Some(link)) => Some((id, &link.parent)),
-        Role::Unassigned
-        | Role::Toplevel
-        | Role::Popup
-        | Role::Layer
-        | Role::Lock
-        | Role::Cursor(_)
-        | Role::DragIcon(_)
-        | Role::Subsurface(None) => None,
-      })
-      .collect();
+    let Ok(links) = self.popup_containment_links();
     let Ok(limit) = fixed_index(links.len());
     let mut surface_id = &surface;
     let mut terminal = None;
@@ -745,8 +744,28 @@ impl Desktop {
       self
         .popups
         .iter()
-        .any(|popup| popup.root == *root && popup.surface.id() == *id)
+        .any(|popup| (&popup.root, &popup.surface.id()) == (root, id))
     })))
+  }
+
+  fn popup_containment_links(&self) -> Result<HashMap<&ObjectId, &ObjectId>, Never> {
+    let links: HashMap<_, _> = self
+      .surfaces
+      .entries
+      .iter()
+      .flat_map(|(id, surface_2)| match &surface_2.role {
+        Role::Subsurface(Some(link)) => Some((id, &link.parent)),
+        Role::Unassigned
+        | Role::Toplevel
+        | Role::Popup
+        | Role::Layer
+        | Role::Lock
+        | Role::Cursor(_)
+        | Role::DragIcon(_)
+        | Role::Subsurface(None) => None,
+      })
+      .collect();
+    Ok(links)
   }
 
   pub(super) fn dismiss_grabs(&mut self) -> Result<(), Never> {

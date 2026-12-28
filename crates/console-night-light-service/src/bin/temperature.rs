@@ -35,7 +35,10 @@ pub struct Step {
 pub fn curve() -> Result<Vec<Step>, Never> {
   let mut steps = Vec::new();
 
-  let falling = DUSK.1.within_limits_subtract(DUSK.0).within_limits_divide(STEP);
+  let falling = DUSK
+    .1
+    .within_limits_subtract(DUSK.0)
+    .within_limits_divide(STEP);
 
   for part in 0..=falling {
     let Ok(warmth) = interpolate(
@@ -145,8 +148,8 @@ fn mired(kelvin: u32) -> Result<f64, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   const A_CURVE: &str = "a curve";
 
@@ -158,7 +161,7 @@ mod tests {
     Ok(
       steps
         .iter()
-        .reject(|step| step.at < from || step.at > to)
+        .reject(|step| !(from..=to).contains(&step.at))
         .flat_map(|step| match step.temperature {
           Temperature::Kelvin(kelvin) => Some(kelvin),
           Temperature::Neutral => None,
@@ -184,7 +187,7 @@ mod tests {
     assert!(
       !steps
         .iter()
-        .any(|step| step.at > DUSK.1 && step.at < morning),
+        .any(|step| (DUSK.1.within_limits_add(1)..morning).contains(&step.at)),
       "the night is what happens when nothing is said, so nothing is said for it"
     );
     assert_eq!(last.at, DAY);

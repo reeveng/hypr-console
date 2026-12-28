@@ -120,9 +120,10 @@ fn finish<E, F>(
       pending.push(Pending::Mapped(mapped));
       Advanced::Again(Work::Visit(second))
     }
-    Some(Pending::Mapped(first)) => {
-      Advanced::Again(Work::Finish(Cause::Sequential(Box::new(first), Box::new(mapped))))
-    }
+    Some(Pending::Mapped(first)) => Advanced::Again(Work::Finish(Cause::Sequential(
+      Box::new(first),
+      Box::new(mapped),
+    ))),
     None => Advanced::Done(mapped),
   })
 }

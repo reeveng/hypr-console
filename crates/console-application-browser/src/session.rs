@@ -34,23 +34,27 @@ fn renderer(value: Option<&Value>) -> Result<Option<Renderer>, Never> {
 #[must_use]
 pub(crate) fn address(text: &str) -> core::result::Result<&str, console_core_never::Never> {
   let Ok(length) = fixed_index(text.len());
-  let allowed = text == BLANK
-    || ["https://", "http://", "file://"]
-      .iter()
-      .any(|prefix| text.starts_with(prefix));
+  let web_or_file = ["https://", "http://", "file://"]
+    .iter()
+    .any(|prefix| text.starts_with(prefix));
 
-  Ok(match SavedAddress::from(length <= MAX_ADDRESS && allowed) {
-    SavedAddress::Restorable => text,
-    SavedAddress::Blocked => BLANK,
+  Ok(match (length, web_or_file) {
+    (..=MAX_ADDRESS, true) => text,
+    _ => BLANK,
   })
 }
 
 #[must_use]
 pub(crate) fn local_file(rest: &str) -> Result<Option<&str>, console_core_never::Never> {
   let absolute = match rest.strip_prefix("//") {
-    Some(authority_and_path) => authority_and_path
-      .split_once('/')
-      .is_some_and(|(host, _)| host.is_empty() || host.eq_ignore_ascii_case("localhost")),
+    Some(authority_and_path) => {
+      authority_and_path
+        .split_once('/')
+        .is_some_and(|(host, _)| match host {
+          "" => true,
+          name => name.eq_ignore_ascii_case("localhost"),
+        })
+    }
     None => rest.starts_with('/'),
   };
   Ok(absolute.then_some(rest))
@@ -159,20 +163,6 @@ pub(crate) fn encode(
   Ok((length <= MAX_BYTES).then_some(text))
 }
 
-enum SavedAddress {
-  Restorable,
-  Blocked,
-}
-
-impl From<bool> for SavedAddress {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Restorable,
-      false => Self::Blocked,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -190,7 +180,8 @@ mod tests {
       "https://example.org/?sig=secret&fbclid=x",
     ] {
       let Ok(saved) = encode(Renderer::Servo, 1, vec![(1, Renderer::WebKit, location)]);
-      assert!(saved.is_some_and(|text| text.contains(BLANK) && !text.contains("secret")));
+      assert!(saved.as_ref().is_some_and(|text| text.contains(BLANK)));
+      assert!(saved.is_some_and(|text| !text.contains("secret")));
       let old = json!({
         "active": 0, "default": "Servo",
         "tabs": [{"engine":"WebKit","address":location}]
@@ -205,9 +196,12 @@ mod tests {
   fn redirect_tracking_is_removed_without_rewriting_normal_page_data() {
     let url = "https://example.org/search?q=first&%75tm_source=x&q=a%2fb#code";
     let Ok(saved) = encode(Renderer::Chromium, 1, vec![(1, Renderer::Servo, url)]);
-    assert!(saved.is_some_and(|text| {
-      text.contains("https://example.org/search?q=first&q=a%2fb#code") && !text.contains("source")
-    }));
+    assert!(
+      saved
+        .as_ref()
+        .is_some_and(|text| text.contains("https://example.org/search?q=first&q=a%2fb#code"))
+    );
+    assert!(saved.is_some_and(|text| !text.contains("source")));
 
     for address in [
       "https://example.org/docs?next=user@example.org#section",

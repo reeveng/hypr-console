@@ -1,10 +1,10 @@
 //! A selector matches one element by following its ancestors and siblings.
 //! Implementations yield ancestors nearest first and compare elements by node identity.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 
 use alloc::collections::BTreeSet;
 
@@ -45,9 +45,19 @@ impl AttributeOperator<'_> {
         Matching::from(value.split(' ').any(|word| word == wanted))
       }
       AttributeOperator::StartsWith(wanted) => match value.strip_prefix(wanted) {
-        Some(tail) => Matching::from(tail.is_empty() || tail.starts_with('-')),
+        Some(tail) => {
+          let Ok(matching) = Self::matches_tail(tail);
+          matching
+        }
         None => Matching::No,
       },
+    })
+  }
+
+  fn matches_tail(tail: &str) -> Result<Matching, Never> {
+    Ok(match Matching::from(tail.is_empty()) {
+      Matching::Yes => Matching::Yes,
+      Matching::No => Matching::from(tail.starts_with('-')),
     })
   }
 }
@@ -216,10 +226,7 @@ fn ancestors_of<'e, E: Element + 'e>(
 }
 
 fn accepts<E: Element>(simple: &SimpleSelector<'_>, element: &E) -> Result<Matching, Never> {
-  let named = match simple.kind {
-    Kind::Type(name) => element.has_local_name(name),
-    Kind::Universal => Matching::Yes,
-  };
+  let Ok(named) = accepts_named(simple, element);
 
   Ok(match named {
     Matching::No => Matching::No,
@@ -231,6 +238,16 @@ fn accepts<E: Element>(simple: &SimpleSelector<'_>, element: &E) -> Result<Match
 
       matched == Matching::Yes
     })),
+  })
+}
+
+fn accepts_named<E: Element>(
+  simple: &SimpleSelector<'_>,
+  element: &E,
+) -> Result<Matching, Never> {
+  Ok(match simple.kind {
+    Kind::Type(name) => element.has_local_name(name),
+    Kind::Universal => Matching::Yes,
   })
 }
 
@@ -382,7 +399,7 @@ impl<'a> Parsing<'a> {
 
   fn pseudo(&mut self, s: &mut Stream<'a>) -> Result<Flow, Error> {
     self.expecting = Expecting::Continuation;
-    s.bump()?;
+    let Ok(()) = s.bump();
 
     let name = s.consume_ident()?;
     let class = match name {
@@ -408,7 +425,7 @@ impl<'a> Parsing<'a> {
       _unsupported => return Err(Error::UnsupportedPseudoClass),
     };
 
-    self.refine(SubSelector::PseudoClass(class))?;
+    let Ok(()) = self.refine(SubSelector::PseudoClass(class));
 
     Ok(Flow::Continue)
   }
@@ -434,31 +451,40 @@ impl<'a> Parsing<'a> {
       Expecting::Continuation => {
         let bound = s.budget()?;
 
-        for _comment in 0..=bound {
-          let Ok(first) = s.first();
+        let first = Self::spaced_for_continuation(s, bound)?;
 
-          match first {
-            Some(b'/') => {
-              s.skip_comment()?;
-              s.skip_spaces()?;
-            }
-            Some(_) | None => break,
-          }
-        }
-
-        let Ok(first) = s.first();
-
-        match first {
-          None | Some(b'>' | b'+' | b',' | b'{') => {}
-          Some(_other) => {
-            self.expecting = Expecting::Selector;
-            self.combinator = Combinator::Descendant;
-          }
-        }
-
-        Ok(Flow::Continue)
+        self.spaced_on_continuation(first)
       }
     }
+  }
+
+  fn spaced_for_continuation(s: &mut Stream<'a>, bound: u32) -> Result<Option<u8>, Error> {
+    for _comment in 0..=bound {
+      let Ok(first) = s.first();
+
+      match first {
+        Some(b'/') => {
+          s.skip_comment()?;
+          s.skip_spaces()?;
+        }
+        Some(_) | None => break,
+      }
+    }
+
+    let Ok(first) = s.first();
+    Ok(first)
+  }
+
+  fn spaced_on_continuation(&mut self, first: Option<u8>) -> Result<Flow, Error> {
+    match first {
+      None | Some(b'>' | b'+' | b',' | b'{') => {}
+      Some(_other) => {
+        self.expecting = Expecting::Selector;
+        self.combinator = Combinator::Descendant;
+      }
+    }
+
+    Ok(Flow::Continue)
   }
 
   fn slashed(&mut self, s: &mut Stream<'a>) -> Result<Flow, Error> {
@@ -493,31 +519,48 @@ fn attribute_operator<'a>(s: &mut Stream<'a>) -> Result<AttributeOperator<'a>, E
   let Ok(first) = s.first();
   let byte = first.ok_or(Error::UnexpectedEnd)?;
 
+  attribute_operator_with_byte(s, byte)
+}
+
+fn attribute_operator_with_byte<'a>(
+  s: &mut Stream<'a>,
+  byte: u8,
+) -> Result<AttributeOperator<'a>, Error> {
   match byte {
     b']' => Ok(AttributeOperator::Exists),
-    b'=' => {
-      s.bump()?;
-
-      let wanted = s.consume_string()?;
-
-      Ok(AttributeOperator::Matches(wanted))
-    }
-    b'~' => {
-      s.bump()?;
-      s.consume("=")?;
-
-      let wanted = s.consume_string()?;
-
-      Ok(AttributeOperator::Contains(wanted))
-    }
-    b'|' => {
-      s.bump()?;
-      s.consume("=")?;
-
-      let wanted = s.consume_string()?;
-
-      Ok(AttributeOperator::StartsWith(wanted))
-    }
+    b'=' => attribute_operator_bump(s),
+    b'~' => attribute_operator_consume_string(s),
+    b'|' => attribute_operator_for_consume_string(s),
     _other => Err(Error::InvalidAttributeSelector),
   }
+}
+
+fn attribute_operator_bump<'a>(s: &mut Stream<'a>) -> Result<AttributeOperator<'a>, Error> {
+  s.bump()?;
+
+  let wanted = s.consume_string()?;
+
+  Ok(AttributeOperator::Matches(wanted))
+}
+
+fn attribute_operator_consume_string<'a>(
+  s: &mut Stream<'a>,
+) -> Result<AttributeOperator<'a>, Error> {
+  s.bump()?;
+  s.consume("=")?;
+
+  let wanted = s.consume_string()?;
+
+  Ok(AttributeOperator::Contains(wanted))
+}
+
+fn attribute_operator_for_consume_string<'a>(
+  s: &mut Stream<'a>,
+) -> Result<AttributeOperator<'a>, Error> {
+  s.bump()?;
+  s.consume("=")?;
+
+  let wanted = s.consume_string()?;
+
+  Ok(AttributeOperator::StartsWith(wanted))
 }

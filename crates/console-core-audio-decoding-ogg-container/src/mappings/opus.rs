@@ -178,6 +178,14 @@ pub fn packet_duration(packet: &[u8]) -> Certain<u64> {
     None => return Ok(0),
   };
 
+  packet_duration_with_frame_duration(toc, following, frame_duration)
+}
+
+fn packet_duration_with_frame_duration(
+  toc: u8,
+  following: Option<u8>,
+  frame_duration: u64,
+) -> Certain<u64> {
   let frames = match toc & 0b11 {
     0 => 1,
     1 | 2 => 2,
@@ -198,27 +206,29 @@ impl OpusMapper {
 
         Ok(MapResult::Audio { dur })
       }
-      Expecting::Comment => {
-        let Ok(mut reader) = BufReader::new(packet);
-        let mut signature = [0u8; 8];
+      Expecting::Comment => self.map_packet_for_comment(packet),
+    }
+  }
 
-        reader.read_buf_exact(&mut signature)?;
+  fn map_packet_for_comment(&mut self, packet: &[u8]) -> Result<MapResult> {
+    let Ok(mut reader) = BufReader::new(packet);
+    let mut signature = [0u8; 8];
 
-        match signature {
-          OGG_OPUS_COMMENT_SIGNATURE => {
-            let Ok(mut builder) = MetadataBuilder::new();
+    reader.read_buf_exact(&mut signature)?;
 
-            vorbis::read_comment_no_framing(&mut reader, &mut builder)?;
+    match signature {
+      OGG_OPUS_COMMENT_SIGNATURE => {
+        let Ok(mut builder) = MetadataBuilder::new();
 
-            self.expecting = Expecting::Audio;
+        vorbis::read_comment_no_framing(&mut reader, &mut builder)?;
 
-            let Ok(value_1) = builder.metadata();
+        self.expecting = Expecting::Audio;
 
-            Ok(MapResult::Metadata(value_1))
-          }
-          _mismatch => Ok(MapResult::Skipped),
-        }
+        let Ok(value_1) = builder.metadata();
+
+        Ok(MapResult::Metadata(value_1))
       }
+      _mismatch => Ok(MapResult::Skipped),
     }
   }
 }

@@ -9,38 +9,15 @@ impl Context {
   ) -> core::result::Result<Option<EthernetPacket<'frame>>, console_core_never::Never> {
     let eth_frame = check!(EthernetFrame::new_checked(frame));
 
-    {
-      let match_value = {
-        let Ok(dst_addr) = eth_frame.dst_addr();
+    let Ok(destination) = eth_frame.dst_addr();
+    let Ok(unicast) = destination.is_unicast();
 
-        let Ok(is_broadcast) = dst_addr.is_broadcast();
-
-        crate::explicit_answers::Flag::from(
-          !matches!(is_broadcast, crate::explicit_answers::Broadcast::Broadcast)
-            && !matches!(
-              {
-                let Ok(explicit_value) = {
-                  let Ok(explicit_value) = eth_frame.dst_addr();
-                  explicit_value
-                }
-                .is_multicast();
-                explicit_value
-              },
-              crate::explicit_answers::Multicast::Multicast
-            )
-            && HardwareAddress::Ethernet({
-              let Ok(explicit_value) = eth_frame.dst_addr();
-              explicit_value
-            }) != self.hardware_address,
-        )
-      };
-
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
-          return Ok(None);
-        }
-        crate::explicit_answers::Flag::Clear => {}
-      }
+    match (
+      unicast,
+      HardwareAddress::Ethernet(destination) == self.hardware_address,
+    ) {
+      (crate::explicit_answers::Unicast::Unicast, false) => return Ok(None),
+      _ => {}
     }
 
     let Ok(ethertype) = eth_frame.ethertype();

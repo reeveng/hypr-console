@@ -160,6 +160,15 @@ fn adpcm(
     _ => (),
   }
 
+  adpcm_with_extra_size(reader, fields, codec, extra_size)
+}
+
+fn adpcm_with_extra_size(
+  reader: &mut MediaSourceStream,
+  fields: &Fields,
+  codec: CodecType,
+  extra_size: u16,
+) -> Result<Encoding> {
   reader.ignore_bytes(u64::from(extra_size))?;
 
   let channels = channels_for(fields.channels)?;
@@ -188,6 +197,10 @@ fn ieee_float(reader: &mut MediaSourceStream, fields: &Fields, len: u32) -> Resu
     _ => return decode_error("wav: malformed fmt_ieee chunk"),
   }
 
+  ieee_float_channels_for(fields)
+}
+
+fn ieee_float_channels_for(fields: &Fields) -> Result<Encoding> {
   let codec = match fields.bits {
     32 => CODEC_TYPE_PCM_F32LE,
     64 => CODEC_TYPE_PCM_F64LE,
@@ -215,17 +228,21 @@ fn companded(
     (_, _) => return decode_error("wav: malformed fmt_mulaw chunk"),
   }
 
-  let extra_size = reader.read_u16()?;
-
-  reader.ignore_bytes(u64::from(extra_size))?;
-
-  let channels = channels_for(fields.channels)?;
+  let channels = companded_channels(reader, fields)?;
 
   Ok(Encoding {
     codec,
     channels,
     bits: None,
   })
+}
+
+fn companded_channels(reader: &mut MediaSourceStream, fields: &Fields) -> Result<Channels> {
+  let extra_size = reader.read_u16()?;
+
+  reader.ignore_bytes(u64::from(extra_size))?;
+
+  channels_for(fields.channels)
 }
 
 fn extensible_codec(guid: [u8; 16], bits: &Bits) -> Result<CodecType> {
@@ -309,18 +326,7 @@ impl WaveFormat {
     at_least(len, &FORMAT_CHUNK)?;
 
     let format = reader.read_u16()?;
-    let channels = reader.read_u16()?;
-    let sample_rate = reader.read_u32()?;
-
-    reader.read_u32()?;
-
-    let block_align = reader.read_u16()?;
-    let bits = reader.read_u16()?;
-    let fields = Fields {
-      channels,
-      block_align,
-      bits,
-    };
+    let (sample_rate, fields) = Self::parse_sample_rate(reader)?;
     let encoding = match format {
       PCM => pcm(reader, &fields, len),
       ADPCM => adpcm(reader, &fields, len, CODEC_TYPE_ADPCM_MS),
@@ -339,6 +345,22 @@ impl WaveFormat {
       encoding: parsed,
       fields,
     })
+  }
+
+  fn parse_sample_rate(reader: &mut MediaSourceStream) -> Result<(u32, Fields)> {
+    let channels = reader.read_u16()?;
+    let sample_rate = reader.read_u32()?;
+
+    reader.read_u32()?;
+
+    let block_align = reader.read_u16()?;
+    let bits = reader.read_u16()?;
+    let fields = Fields {
+      channels,
+      block_align,
+      bits,
+    };
+    Ok((sample_rate, fields))
   }
 
   fn adpcm_frames_per_block(&self, layout: &AdpcmLayout) -> Result<u64> {

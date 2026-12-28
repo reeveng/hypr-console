@@ -135,43 +135,66 @@ fn luma_sample(
     (x, 0) => {
       let Ok(half) = horizontal_half(h2, column);
 
-      match x {
-        2 => Ok(half),
-        _ => {
-          let Ok(offset) = horizontal_slot(x);
-          let Ok(whole) = sample(row2, column.wrapping_add(offset));
-          average([half, whole])
-        }
-      }
+      luma_sample_with_half(column, row2, x, half)
     }
     (0, y) => {
       let position = column.wrapping_add(2);
-      let Ok(half) = vertical_half(source, position);
-
-      match y {
-        2 => Ok(half),
-        _ => {
-          let row = match y {
-            1 => row2,
-            _ => row3,
-          };
-          let Ok(whole) = sample(row, position);
-          average([half, whole])
-        }
-      }
+      luma_sample_with_row(source, row2, row3, y, position)
     }
     (2, _) | (_, 2) => diagonal_half(source, horizontal, fraction, column),
     (x, y) => {
-      let taps = match y {
-        1 => h2,
-        _ => h3,
-      };
-      let Ok(h) = horizontal_half(taps, column);
+      let Ok(h) = luma_sample_horizontal_half(column, h2, h3, y);
       let Ok(offset) = horizontal_slot(x);
       let Ok(v) = vertical_half(source, column.wrapping_add(offset));
       average([h, v])
     }
   }
+}
+
+fn luma_sample_with_half(column: u64, row2: &[u8], x: u32, half: u8) -> Result<u8, Never> {
+  match x {
+    2 => Ok(half),
+    _ => {
+      let Ok(offset) = horizontal_slot(x);
+      let Ok(whole) = sample(row2, column.wrapping_add(offset));
+      average([half, whole])
+    }
+  }
+}
+
+fn luma_sample_with_row(
+  source: [&[u8]; 6],
+  row2: &[u8],
+  row3: &[u8],
+  y: u32,
+  position: u64,
+) -> Result<u8, Never> {
+  let Ok(half) = vertical_half(source, position);
+
+  match y {
+    2 => Ok(half),
+    _ => {
+      let row = match y {
+        1 => row2,
+        _ => row3,
+      };
+      let Ok(whole) = sample(row, position);
+      average([half, whole])
+    }
+  }
+}
+
+fn luma_sample_horizontal_half(
+  column: u64,
+  h2: &[i32; 16],
+  h3: &[i32; 16],
+  y: u32,
+) -> Result<u8, Never> {
+  let taps = match y {
+    1 => h2,
+    _ => h3,
+  };
+  horizontal_half(taps, column)
 }
 
 fn diagonal_half(
@@ -245,14 +268,7 @@ pub fn mc_luma_win(
     *samples = stripe;
   }
 
-  match fraction.x {
-    0 => {}
-    _ => {
-      for (stripe, values) in sample_rows.iter().zip(&mut horizontal) {
-        let Ok(()) = horizontal_taps(stripe, values, layout.size.width);
-      }
-    }
-  }
+  let Ok(()) = mc_luma_win_layout(layout, fraction, sample_rows, &mut horizontal);
 
   for (row, (samples, filtered)) in
     (0..layout.size.height).zip(sample_rows.windows(6).zip(horizontal.windows(6)))
@@ -270,6 +286,24 @@ pub fn mc_luma_win(
     for (column, pixel) in (0..layout.size.width).zip(line) {
       let Ok(value) = luma_sample(stripes, taps, fraction, column);
       *pixel = value;
+    }
+  }
+
+  Ok(())
+}
+
+fn mc_luma_win_layout(
+  layout: BlockLayout,
+  fraction: Point<u32>,
+  sample_rows: [&[u8]; 21],
+  horizontal: &mut [[i32; 16]; 21],
+) -> Result<(), Never> {
+  match fraction.x {
+    0 => {}
+    _ => {
+      for (stripe, values) in sample_rows.iter().zip(horizontal) {
+        let Ok(()) = horizontal_taps(stripe, values, layout.size.width);
+      }
     }
   }
 
@@ -305,9 +339,7 @@ pub fn mc_chroma_win(
 
     match (x, y) {
       (0, 0) => {
-        for (pixel, &value) in line.iter_mut().zip(first) {
-          *pixel = value;
-        }
+        let Ok(()) = mc_chroma_win_for_row(first, line);
       }
       _ => {
         let Ok(next) = plane_row(
@@ -336,6 +368,14 @@ pub fn mc_chroma_win(
         }
       }
     }
+  }
+
+  Ok(())
+}
+
+fn mc_chroma_win_for_row(first: &[u8], line: &mut [u8]) -> Result<(), Never> {
+  for (pixel, &value) in line.iter_mut().zip(first) {
+    *pixel = value;
   }
 
   Ok(())
@@ -515,8 +555,8 @@ fn weight_one(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   #[derive(Clone, Copy)]
   struct Plane<'a> {

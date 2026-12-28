@@ -165,30 +165,7 @@ mod tests {
       let Ok(explicit_value) = FontData::new(&table_data);
       explicit_value
     })?;
-    let horiz = crate::test_support::fixture_value(
-      match trak.horiz() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
-        }
-      },
-      "fixture value",
-    )?;
-    let size_table = match horiz.size_table({
-      let Ok(explicit_value) = trak.offset_data();
-      explicit_value
-    }) {
-      ::core::result::Result::Ok(read_value) => read_value,
-      ::core::result::Result::Err(read_error) => {
-        return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
-      }
-    }
-    .iter()
-    .map(|v| {
-      let Ok(value) = v.get();
-      value
-    })
-    .collect::<Vec<_>>();
+    let size_table = parse_size_table(&trak)?;
     let expected_sizes = [
       {
         let Ok(value) = Fixed::from_i32(12);
@@ -201,6 +178,38 @@ mod tests {
     ];
     assert_eq!(size_table, expected_sizes);
     ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn parse_size_table(
+    trak: &Trak<'_>,
+  ) -> ::core::result::Result<Vec<Fixed>, crate::test_support::Failure> {
+    let horiz = crate::test_support::fixture_value(
+      match trak.horiz() {
+        ::core::result::Result::Ok(read_value) => read_value,
+        ::core::result::Result::Err(read_error) => {
+          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        }
+      },
+      "fixture value",
+    )?;
+    Ok(
+      match horiz.size_table({
+        let Ok(explicit_value) = trak.offset_data();
+        explicit_value
+      }) {
+        ::core::result::Result::Ok(read_value) => read_value,
+        ::core::result::Result::Err(read_error) => {
+          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        }
+      }
+      .iter()
+      .map(|v| {
+        let Ok(value) = v.get();
+        value
+      })
+      .collect::<Vec<_>>(),
+    )
   }
 
   #[test]
@@ -222,19 +231,18 @@ mod tests {
     let expected_per_size_tracking_values = [Some([-15i16, -7]), None, Some([50, 20])];
 
     for (track, expected_values) in track_table.iter().zip(expected_per_size_tracking_values) {
-      let values = (match track.per_size_values(
-        {
-          let Ok(explicit_value) = trak.offset_data();
-          explicit_value
-        },
-        {
-          let Ok(explicit_value) = horiz.n_sizes();
-          explicit_value
-        },
-      ) {
-        Ok(value) => Some(value),
-        Err(_invalid_track_values) => None,
-      })
+      let values = (track
+        .per_size_values(
+          {
+            let Ok(explicit_value) = trak.offset_data();
+            explicit_value
+          },
+          {
+            let Ok(explicit_value) = horiz.n_sizes();
+            explicit_value
+          },
+        )
+        .map_or_else(|_invalid_track_values| None, Some))
       .map(|values| {
         values
           .iter()
@@ -265,8 +273,15 @@ mod tests {
         ));
       }
     } = 255;
+    bad_offset_with_table_data(&table_data)
+  }
+
+  #[cfg(test)]
+  fn bad_offset_with_table_data(
+    table_data: &[u8],
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let trak = Trak::read({
-      let Ok(explicit_value) = FontData::new(&table_data);
+      let Ok(explicit_value) = FontData::new(table_data);
       explicit_value
     })?;
     let horiz = crate::test_support::fixture_value(

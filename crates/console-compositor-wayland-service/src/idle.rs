@@ -1,10 +1,10 @@
 //! Seat inactivity notifications and inhibitors attached to visible surfaces.
 
-use console_core_time::DurationArithmetic;
 use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext};
 use console_core_never::Never;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system::wayland::protocols::ext::idle_notify::v1::server::{
   ext_idle_notification_v1, ext_idle_notifier_v1,
 };
@@ -156,6 +156,14 @@ impl Notification {
       Inhibition::Clear => {}
     }
 
+    self.advance_deadline(now, activity)
+  }
+
+  fn advance_deadline(
+    &mut self,
+    now: Duration,
+    activity: Activity,
+  ) -> core::result::Result<Option<Duration>, console_core_never::Never> {
     let deadline = match (&self.phase, activity) {
       (Phase::Starting, _) | (_, Activity::Observed) => now.within_limits_add(self.timeout),
       (Phase::Waiting(deadline), Activity::None) => *deadline,

@@ -366,7 +366,8 @@ mod tests {
       *right = true;
     }
 
-    assert!(a.iter().all(|&x| x) && b.iter().all(|&x| x));
+    assert!(a.iter().all(|&x| x));
+    assert!(b.iter().all(|&x| x));
     Ok(())
   }
 

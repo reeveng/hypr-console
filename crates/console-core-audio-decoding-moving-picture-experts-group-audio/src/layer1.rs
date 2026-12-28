@@ -96,7 +96,8 @@ fn sample(bs: &mut BitReaderLtr<'_>, bits: u32) -> Result<f32> {
   let Ok(centered) = layer12::centered([raw, bits]);
   let whole = 1u16.wrapping_shl(bits);
   let half = 1u16.wrapping_shl(bits.within_limits_subtract(1));
-  let factor = (f32::from(whole) / f32::from(whole.within_limits_subtract(1))) * f32::from(half).recip();
+  let factor =
+    (f32::from(whole) / f32::from(whole.within_limits_subtract(1))) * f32::from(half).recip();
 
   Ok(factor * f32::from(centered.within_limits_add(1)))
 }

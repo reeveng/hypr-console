@@ -10,8 +10,8 @@
 
 use console_core_never::Never;
 use wayland_protocols::wp::viewporter::server::{wp_viewport, wp_viewporter};
-use wayland_server::protocol::wl_surface;
 use wayland_server::New;
+use wayland_server::protocol::wl_surface;
 
 pub enum Viewporter {
   GetViewport {
@@ -39,7 +39,9 @@ pub enum Viewport {
 pub fn viewporter(request: wp_viewporter::Request) -> Result<Viewporter, Never> {
   Ok(match request {
     wp_viewporter::Request::Destroy => Viewporter::Other,
-    wp_viewporter::Request::GetViewport { id, surface } => Viewporter::GetViewport { id, surface },
+    wp_viewporter::Request::GetViewport { id, surface } => {
+      Viewporter::GetViewport { id, surface }
+    }
     _ => Viewporter::Other,
   })
 }

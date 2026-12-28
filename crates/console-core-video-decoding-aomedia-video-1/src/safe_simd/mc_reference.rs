@@ -23,7 +23,7 @@ use crate::src::error::{Rav1dError, Rav1dResult};
 use console_core_aomedia_video_1_digital_signal_processing::FilterFootprint;
 #[cfg(target_arch = "x86_64")]
 use console_core_geometry::Size;
-use console_core_number_conversion::{checked_offset, fixed_index, fixed_offset, index, indices};
+use console_core_number_conversion::{checked_offset, fixed_index, index, indices};
 use console_core_pixel_buffers::RowLayout;
 
 #[cfg(target_arch = "x86_64")]
@@ -100,9 +100,7 @@ pub(crate) fn footprint_guard<BD: BitDepth>(
   footprint: FilterFootprint,
 ) -> Rav1dResult<(SourceGuard<'_, BD>, u64)> {
   let Ok(origin) = fixed_index(src.offset);
-  let Ok(stride) = fixed_offset(match src.data.pixel_stride::<BD>() {
-    Ok(pixel_stride) => pixel_stride,
-  });
+  let Ok(stride) = src.data.fixed_pixel_stride::<BD>();
   let top_left = footprint
     .start(origin, stride)
     .map_err(|_| Rav1dError::EINVAL)?;
@@ -124,14 +122,17 @@ pub(crate) fn footprint_guard<BD: BitDepth>(
   let Ok(range) = indices(span);
   let guard = src.data.dm().slice_as::<_, BD::Pixel>(range);
   guard.probe_declare_rows(
-    match index(first_byte) {
-      Ok(byte_index) => byte_index,
+    {
+      let Ok(byte_index) = index(first_byte);
+      byte_index
     },
-    match index(visible_bytes) {
-      Ok(byte_count) => byte_count,
+    {
+      let Ok(byte_count) = index(visible_bytes);
+      byte_count
     },
-    match index(rows) {
-      Ok(row_count) => row_count,
+    {
+      let Ok(row_count) = index(rows);
+      row_count
     },
     match checked_offset(byte_stride) {
       Ok(row_offset) => row_offset,
@@ -216,7 +217,7 @@ mod tests {
         for x in -3_i64..12 {
           let delta = y.wrapping_mul(pitch).wrapping_add(x);
           let index = origin.checked_add_signed(delta).ok_or(Rav1dError::EINVAL)?;
-          assert!(start <= index && index < end);
+          assert!((start..end).contains(&index));
         }
       }
 
@@ -480,7 +481,8 @@ mod tests {
       },
     );
     let [avx2_tested, avx512_tested] = tested.get();
-    assert!(report.permutations_run > 0 && (avx2_tested || avx512_tested));
+    assert!(report.permutations_run > 0);
+    assert!([avx2_tested, avx512_tested].contains(&true));
   }
 
   const FIXTURE_PIXEL_STRIDE: u32 = 192;

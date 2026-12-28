@@ -127,13 +127,30 @@ pub fn map_pipeline(
     1..=u32::MAX => {}
   }
 
+  let start = map_pipeline_inputs(&first, following, active)?;
+  map_pipeline_arena_words(target, &first, following, start)
+}
+
+fn map_pipeline_inputs(
+  first: &Map<'_>,
+  following: &[MapStage<'_>],
+  active: u32,
+) -> io::Result<u32> {
   let inputs = length(first.input)?;
-  let start = match following {
+  Ok(match following {
     [] => inputs,
     [_, ..] => inputs.max(active),
-  };
+  })
+}
+
+fn map_pipeline_arena_words(
+  target: Target<'_>,
+  first: &Map<'_>,
+  following: &[MapStage<'_>],
+  start: u32,
+) -> io::Result<Vec<u32>> {
   let mut plan = Plan::default();
-  let mut output = plan.map(&first, start)?;
+  let mut output = plan.map(first, start)?;
   let arena_words = output.end;
   let mut destination = 0;
 
@@ -241,6 +258,12 @@ pub fn reject(target: Target<'_>, predicate: Map<'_>) -> io::Result<Vec<u32>> {
   }
 
   let flags = map(target, predicate)?;
+  let Ok(survivors) = reject_survivors(input, flags);
+
+  Ok(survivors)
+}
+
+fn reject_survivors(input: &[u32], flags: Vec<u32>) -> core::result::Result<Vec<u32>, Never> {
   let mut survivors = Vec::new();
 
   for (&word, flag) in input.iter().zip(flags) {
@@ -446,6 +469,11 @@ mod tests {
     let initial = map_reduce(gpu, work(&inputs, 0), difference)?;
     assert!(no_items.is_empty());
     assert_eq!(initial, 17);
+    check_gpu(difference, gpu)
+  }
+
+  #[cfg(test)]
+  fn check_gpu(difference: Reduction<'_>, gpu: Target<'_>) -> io::Result<()> {
     let empty = reduce(gpu, &[], difference)?;
     let single = reduce(gpu, &[100], difference)?;
     assert_eq!(empty, 17);

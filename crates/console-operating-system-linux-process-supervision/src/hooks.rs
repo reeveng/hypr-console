@@ -19,12 +19,46 @@
 
 use std::cmp::Ordering;
 use std::io;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use console_core_never::Never;
 use rustix::io::Errno;
 use rustix::process::{Signal, getpid, getppid, set_parent_process_death_signal};
+
+impl super::BoundToParent {
+  #[doc = "Keep the descriptor private in the parent and pass it only to this command. Drop the command after spawning to release its copy."]
+  #[cfg_attr(
+    dylint_lib = "explicit090_no_raw_descriptor",
+    expect(
+      explicit090_no_raw_descriptor,
+      reason = "The child needs its descriptor number in its command arguments. The pre-exec hook owns the descriptor for the command's lifetime."
+    )
+  )]
+  #[cfg_attr(
+    dylint_lib = "explicit058_contain_unsafe",
+    expect(
+      explicit058_contain_unsafe,
+      reason = "only the forked child may enable inheritance for this descriptor before exec, using a single allocation-free fcntl"
+    )
+  )]
+  pub fn inherit(command: &mut Command, descriptor: OwnedFd) -> io::Result<RawFd> {
+    let number = descriptor.as_raw_fd();
+    (number >= 3).then_some(()).ok_or(Errno::INVAL)?;
+
+    // SAFETY: the closure owns the descriptor. Only the child changes its
+    // close-on-exec flag, using async-signal-safe fcntl without allocation.
+    unsafe {
+      command.pre_exec(move || {
+        rustix::io::fcntl_setfd(&descriptor, rustix::io::FdFlags::empty())?;
+        Ok(())
+      });
+    }
+
+    Ok(number)
+  }
+}
 
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
@@ -77,6 +111,26 @@ mod tests {
     stdout_bytes: 64 * 1024,
     stderr_bytes: 64 * 1024,
   };
+
+  #[test]
+  fn inheritance_is_limited_to_the_selected_command() -> Result<(), Box<dyn std::error::Error>> {
+    use console_core_atomic_writes::{LocalFiles, filesystem};
+    let file = LocalFiles::run(filesystem::open_read_only(std::path::Path::new(
+      "/dev/zero",
+    )))?;
+    let Ok(mut selected) = console_core_external_programs::command_for("test");
+    let number = crate::BoundToParent::inherit(&mut selected, OwnedFd::from(file))?;
+    let descriptor = format!("/proc/self/fd/{number}");
+    let Ok(mut unrelated) = console_core_external_programs::command_for("test");
+
+    for (command, expected) in [(&mut selected, true), (&mut unrelated, false)] {
+      command.args([descriptor.as_str(), "-ef", "/dev/zero"]);
+      let output = crate::Effect::run(capture_command(FIXTURE_CAPTURE), command)?;
+      assert_eq!(output.status.code(), Some(i32::from(!expected)));
+    }
+
+    Ok(())
+  }
 
   #[test]
   #[cfg_attr(

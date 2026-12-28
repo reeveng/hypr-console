@@ -73,25 +73,7 @@ pub fn tags_from_script_and_language(
         GlyphMatch::Matched
       );
 
-      let needs_language = !matches!(
-        {
-          let Ok(explicit_value) = parse_private_use_subtag(
-            private_use_subtag,
-            b"-hbot",
-            u8::to_ascii_uppercase,
-            &mut languages,
-          );
-          explicit_value
-        },
-        GlyphMatch::Matched
-      );
-
-      match Flag::from(needs_language) {
-        Flag::Set => {
-          let Ok(()) = append_language(prefix, &mut languages);
-        }
-        Flag::Clear => {}
-      }
+      let Ok(()) = prepare_needs_language(&mut languages, prefix, private_use_subtag);
     }
     None => {}
   }
@@ -104,6 +86,34 @@ pub fn tags_from_script_and_language(
   }
 
   Ok((scripts, languages))
+}
+
+fn prepare_needs_language(
+  languages: &mut Vec<Tag>,
+  prefix: &[u8],
+  private_use_subtag: Option<&[u8]>,
+) -> Result<(), Never> {
+  let needs_language = !matches!(
+    {
+      let Ok(explicit_value) = parse_private_use_subtag(
+        private_use_subtag,
+        b"-hbot",
+        u8::to_ascii_uppercase,
+        &mut *languages,
+      );
+      explicit_value
+    },
+    GlyphMatch::Matched
+  );
+
+  match Flag::from(needs_language) {
+    Flag::Set => {
+      let Ok(()) = append_language(prefix, languages);
+    }
+    Flag::Clear => {}
+  }
+
+  Ok(())
 }
 
 fn parse_private_use_subtag(
@@ -141,6 +151,10 @@ fn parse_private_use_subtag(
     }
   }
 
+  parse_tag(tags, &tag)
+}
+
+fn parse_tag(tags: &mut ThreeTags, tag: &Vec<u8>) -> Result<GlyphMatch, Never> {
   match Emptiness::from(tag.is_empty()) {
     Emptiness::Empty => {
       return Ok(GlyphMatch::from(false));
@@ -168,13 +182,13 @@ fn parse_private_use_subtag(
 #[must_use]
 fn lang_cmp(s1: &[u8], s2: &[u8]) -> Result<core::cmp::Ordering, Never> {
   let Ok(first) = console_core_number_conversion::fixed_index(
-    match s1.iter().position(|&c| c == b'-' || c == b'\0') {
+    match s1.iter().position(|&c| matches!(c, b'-' | b'\0')) {
       Some(found_value) => found_value,
       None => s1.len(),
     },
   );
   let Ok(second) = console_core_number_conversion::fixed_index(
-    match s2.iter().position(|&c| c == b'-' || c == b'\0') {
+    match s2.iter().position(|&c| matches!(c, b'-' | b'\0')) {
       Some(found_value) => found_value,
       None => s2.len(),
     },
@@ -230,15 +244,22 @@ pub(super) fn lang_matches(
   match crate::explicit_answers::PatternMatch::from(language_2.starts_with(spec_2)) {
     crate::explicit_answers::PatternMatch::Matched => {
       let Ok(fixed_index) = console_core_number_conversion::fixed_index(language_2.len());
-      return Ok(TagMatch::from(
-        fixed_index == {
-          let Ok(length) = console_core_number_conversion::fixed_index(spec_2.len());
-          length
-        } || language_2.get({
-          let Ok(position) = console_core_number_conversion::index(spec_2.len());
-          position
-        }) == Some(&b'-'),
-      ));
+      return Ok(
+        match TagMatch::from(
+          fixed_index == {
+            let Ok(length) = console_core_number_conversion::fixed_index(spec_2.len());
+            length
+          },
+        ) {
+          TagMatch::Matched => TagMatch::Matched,
+          TagMatch::Mismatched => TagMatch::from(
+            language_2.get({
+              let Ok(position) = console_core_number_conversion::index(spec_2.len());
+              position
+            }) == Some(&b'-'),
+          ),
+        },
+      );
     }
     crate::explicit_answers::PatternMatch::Mismatched => {}
   }
@@ -299,9 +320,13 @@ fn tags_from_language(language: &Language, tags: &mut ThreeTags) -> Result<(), N
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => break,
     }
 
-    match Flag::from(
-      entry.tag.is_null() == crate::explicit_answers::NullTag::Null || tags.len() >= 3,
-    ) {
+    let is_null_flag =
+      match Flag::from(entry.tag.is_null() == crate::explicit_answers::NullTag::Null) {
+        Flag::Set => Flag::Set,
+        Flag::Clear => Flag::from(tags.len() >= 3),
+      };
+
+    match is_null_flag {
       Flag::Set => return Ok(()),
       Flag::Clear => tags.push(entry.tag),
     }
@@ -331,23 +356,17 @@ fn all_tags_from_script(script: Option<Script>, tags: &mut ThreeTags) -> Result<
   };
   let Ok(modern) = new_tag_from_script(selected);
 
+  all_tags_from_script_with_modern(tags, selected, modern)
+}
+
+fn all_tags_from_script_with_modern(
+  tags: &mut ThreeTags,
+  selected: Script,
+  modern: Option<Tag>,
+) -> Result<(), Never> {
   match modern {
     Some(tag) => {
-      let Ok(myanmar) = Tag::new(b"mym2");
-
-      match Equality::from(tag == myanmar) {
-        Equality::Equal => {}
-        Equality::Unequal => {
-          let Ok([first, second, third, _]) = tag.to_be_bytes();
-          let Ok(version_three) = Tag::new(&[first, second, third, b'3']);
-          tags.push(version_three);
-        }
-      }
-
-      match LowerBound::from(tags.len() < 3) {
-        LowerBound::Below => tags.push(tag),
-        LowerBound::NotBelow => {}
-      }
+      let Ok(()) = all_tags_from_script_for_tag(tags, tag);
     }
     None => {}
   }
@@ -357,6 +376,26 @@ fn all_tags_from_script(script: Option<Script>, tags: &mut ThreeTags) -> Result<
       let Ok(legacy) = old_tag_from_script(selected);
       tags.push(legacy);
     }
+    LowerBound::NotBelow => {}
+  }
+
+  Ok(())
+}
+
+fn all_tags_from_script_for_tag(tags: &mut ThreeTags, tag: Tag) -> Result<(), Never> {
+  let Ok(myanmar) = Tag::new(b"mym2");
+
+  match Equality::from(tag == myanmar) {
+    Equality::Equal => {}
+    Equality::Unequal => {
+      let Ok([first, second, third, _]) = tag.to_be_bytes();
+      let Ok(version_three) = Tag::new(&[first, second, third, b'3']);
+      tags.push(version_three);
+    }
+  }
+
+  match LowerBound::from(tags.len() < 3) {
+    LowerBound::Below => tags.push(tag),
     LowerBound::NotBelow => {}
   }
 
@@ -508,32 +547,36 @@ mod tests {
     let Ok(mut bytes) = tag.to_be_bytes();
 
     match Equality::from(
-      (match bytes {
-        [_, _, _explicit_element, ..] => _explicit_element,
+      ({
+        let [_, _, element, ..] = bytes;
+        element
       }) == b' ',
     ) {
       Equality::Equal => {
         *{
           let [_, _, _explicit_part, ..] = &mut (bytes);
           _explicit_part
-        } = match bytes {
-          [_, _explicit_element, ..] => _explicit_element,
+        } = {
+          let [_, element, ..] = bytes;
+          element
         };
       }
       Equality::Unequal => {}
     }
 
     match Equality::from(
-      (match bytes {
-        [_, _, _, _explicit_element, ..] => _explicit_element,
+      ({
+        let [_, _, _, element, ..] = bytes;
+        element
       }) == b' ',
     ) {
       Equality::Equal => {
         *{
           let [_, _, _, _explicit_part, ..] = &mut (bytes);
           _explicit_part
-        } = match bytes {
-          [_, _, _explicit_element, ..] => _explicit_element,
+        } = {
+          let [_, _, element, ..] = bytes;
+          element
         };
       }
       Equality::Unequal => {}
@@ -542,8 +585,9 @@ mod tests {
     *{
       let [_explicit_part, ..] = &mut (bytes);
       _explicit_part
-    } = (*match &(bytes) {
-      [element, ..] => element,
+    } = (*{
+      let [element, ..] = &(bytes);
+      element
     })
     .to_ascii_uppercase();
 
@@ -557,14 +601,22 @@ mod tests {
   fn tag_to_script(tag: Tag) -> Result<Option<Script>, Never> {
     let Ok(bytes) = tag.to_be_bytes();
 
-    match crate::explicit_answers::Alternatives::from(
-      (match bytes {
-        [_, _, _, _explicit_element, ..] => _explicit_element,
-      }) == b'2'
-        || (match bytes {
-          [_, _, _, _explicit_element, ..] => _explicit_element,
-        }) == b'3',
+    let alternatives = match crate::explicit_answers::Alternatives::from(
+      ({
+        let [_, _, _, element, ..] = bytes;
+        element
+      }) == b'2',
     ) {
+      crate::explicit_answers::Alternatives::Any => crate::explicit_answers::Alternatives::Any,
+      crate::explicit_answers::Alternatives::None => crate::explicit_answers::Alternatives::from(
+        ({
+          let [_, _, _, element, ..] = bytes;
+          element
+        }) == b'3',
+      ),
+    };
+
+    match alternatives {
       crate::explicit_answers::Alternatives::Any => {
         let mut tag2 = bytes;
         *{

@@ -74,18 +74,7 @@ impl AatCache {
 
     let kern = match font.kern() {
       Ok(kern) => {
-        let mut entries = Vec::new();
-
-        for subtable in kern.subtables() {
-          let subtable_5 = match subtable {
-            Ok(subtable_4) => subtable_4,
-            Err(_invalid_subtable) => continue,
-          };
-          entries.push({
-            let Ok(explicit_value) = KernSubtableCache::new(&subtable_5, num_glyphs);
-            explicit_value
-          });
-        }
+        let Ok(entries) = Self::from_kern(num_glyphs, &kern);
 
         entries
       }
@@ -96,19 +85,7 @@ impl AatCache {
       Ok(kerx) => {
         let mut entries = Vec::new();
 
-        let Ok(array) = kerx.subtables();
-        let Ok(subtables) = array.iter();
-
-        for subtable in subtables {
-          let subtable_7 = match subtable {
-            Ok(subtable_6) => subtable_6,
-            Err(_invalid_subtable) => continue,
-          };
-          entries.push({
-            let Ok(explicit_value) = KerxSubtableCache::new(&subtable_7, num_glyphs);
-            explicit_value
-          });
-        }
+        let Ok(()) = Self::from_kerx(num_glyphs, &kerx, &mut entries);
 
         entries
       }
@@ -116,6 +93,45 @@ impl AatCache {
     };
 
     Ok(Self { morx, kern, kerx })
+  }
+
+  fn from_kern(num_glyphs: u32, kern: &Kern<'_>) -> Result<Vec<KernSubtableCache>, Never> {
+    let mut entries = Vec::new();
+
+    for subtable in kern.subtables() {
+      let subtable_5 = match subtable {
+        Ok(subtable_4) => subtable_4,
+        Err(_invalid_subtable) => continue,
+      };
+      entries.push({
+        let Ok(explicit_value) = KernSubtableCache::new(&subtable_5, num_glyphs);
+        explicit_value
+      });
+    }
+
+    Ok(entries)
+  }
+
+  fn from_kerx(
+    num_glyphs: u32,
+    kerx: &Kerx<'_>,
+    entries: &mut Vec<KerxSubtableCache>,
+  ) -> Result<(), Never> {
+    let Ok(array) = kerx.subtables();
+    let Ok(subtables) = array.iter();
+
+    for subtable in subtables {
+      let subtable_7 = match subtable {
+        Ok(subtable_6) => subtable_6,
+        Err(_invalid_subtable) => continue,
+      };
+      entries.push({
+        let Ok(explicit_value) = KerxSubtableCache::new(&subtable_7, num_glyphs);
+        explicit_value
+      });
+    }
+
+    Ok(())
   }
 }
 
@@ -261,28 +277,17 @@ impl<'a> AatTables<'a> {
       }
       Err(_missing_morph_table) => None,
     };
-    let ankr = match font.ankr() {
-      Ok(value) => Some(value),
-      Err(_missing_ankr_table) => None,
-    };
-    let kern = match font.kern() {
-      Ok(value) => Some(value),
-      Err(_missing_kern_table) => None,
-    }
-    .map(|table| (table, cache.kern.as_slice()));
-    let kerx = match font.kerx() {
-      Ok(value) => Some(value),
-      Err(_missing_kerx_table) => None,
-    }
-    .map(|table| (table, cache.kerx.as_slice()));
-    let trak = match font.trak() {
-      Ok(value) => Some(value),
-      Err(_missing_trak_table) => None,
-    };
-    let feat = match font.feat() {
-      Ok(value) => Some(value),
-      Err(_missing_feat_table) => None,
-    };
+    let ankr = font.ankr().map_or_else(|_missing_ankr_table| None, Some);
+    let kern = font
+      .kern()
+      .map_or_else(|_missing_kern_table| None, Some)
+      .map(|table| (table, cache.kern.as_slice()));
+    let kerx = font
+      .kerx()
+      .map_or_else(|_missing_kerx_table| None, Some)
+      .map(|table| (table, cache.kerx.as_slice()));
+    let trak = font.trak().map_or_else(|_missing_trak_table| None, Some);
+    let feat = font.feat().map_or_else(|_missing_feat_table| None, Some);
 
     Ok(Self {
       morx,

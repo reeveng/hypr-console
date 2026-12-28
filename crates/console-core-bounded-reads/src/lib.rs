@@ -85,22 +85,14 @@ impl Line {
       (false, _, _) => {}
     }
 
-    let (incoming, part) = match available.iter().position(|byte| *byte == b'\n') {
-      Some(end) => {
-        let Ok(size) = fixed_index(end);
-
-        (size, LinePart::Complete)
-      }
-      None => {
-        let Ok(size) = fixed_index(available.len());
-
-        (size, LinePart::Partial)
-      }
-    };
+    let Ok((incoming, part)) = Self::read_incoming(available);
     let Ok(total) = fixed_index(self.bytes.len());
     let too_long = ReadError::TooLong { limit: self.limit };
 
-    match total.within_limits_add(incoming).cmp(&u64::from(self.limit)) {
+    match total
+      .within_limits_add(incoming)
+      .cmp(&u64::from(self.limit))
+    {
       std::cmp::Ordering::Less => {}
       std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => return Err(too_long),
     }
@@ -115,6 +107,21 @@ impl Line {
     }
 
     Ok(part)
+  }
+
+  fn read_incoming(available: &[u8]) -> core::result::Result<(u64, LinePart), Never> {
+    Ok(match available.iter().position(|byte| *byte == b'\n') {
+      Some(end) => {
+        let Ok(size) = fixed_index(end);
+
+        (size, LinePart::Complete)
+      }
+      None => {
+        let Ok(size) = fixed_index(available.len());
+
+        (size, LinePart::Partial)
+      }
+    })
   }
 
   pub fn read<Reader: BufRead + ?Sized>(
@@ -170,10 +177,7 @@ impl<Reader: BufRead> Iterator for TextLines<Reader> {
 
     match self.line.read_line(input) {
       Ok(Some(bytes)) => {
-        let line = match bytes.strip_suffix(b"\r") {
-          Some(content) => content,
-          None => bytes,
-        };
+        let Ok(line) = Self::next_line(bytes);
         Some(
           std::str::from_utf8(line)
             .map(str::to_owned)
@@ -189,6 +193,15 @@ impl<Reader: BufRead> Iterator for TextLines<Reader> {
         Some(Err(io::Error::from(fault)))
       }
     }
+  }
+}
+
+impl<Reader: BufRead> TextLines<Reader> {
+  fn next_line(bytes: &[u8]) -> core::result::Result<&[u8], Never> {
+    Ok(match bytes.strip_suffix(b"\r") {
+      Some(content) => content,
+      None => bytes,
+    })
   }
 }
 
@@ -400,14 +413,7 @@ mod tests {
   struct Failing;
 
   impl Read for Failing {
-    #[cfg_attr(
-      dylint_lib = "explicit051_no_machine_width",
-      allow(
-        explicit051_no_machine_width,
-        reason = "the Read trait requires its byte count to be usize"
-      )
-    )]
-    fn read(&mut self, _into: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, _into: &mut [u8]) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize> {
       Err(io::Error::from(io::ErrorKind::PermissionDenied))
     }
   }

@@ -9,7 +9,7 @@ fn destroying_a_touch_surface_or_its_root_selects_the_captured_contact() {
   let target: u8 = kani::any();
   let root: u8 = kani::any();
   let replacement: u8 = kani::any();
-  kani::assume(target != replacement && root != replacement);
+  kani::assume(![&target, &root].contains(&&replacement));
 
   assert_eq!(
     Cancel::Surface(&target).targets(first, &target, &root),

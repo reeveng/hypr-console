@@ -6,14 +6,14 @@
 //! The linking stage associates pairs of segments to form stems and
 //! identifies serifs with a post-process pass.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::explicit_answers::{
-  Alternatives, AxisComparison, CurvePosition, Flag, LowerBound, Minimum, PatternMatch,
+  AxisComparison, CurvePosition, DirectionRelation, Flag, LowerBound, Minimum, PatternMatch,
   Requirements, SegmentBuild, UpperBound,
 };
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::super::{
@@ -89,10 +89,7 @@ fn link_segments_default(
   axis: &mut Axis,
   max_width: Option<i32>,
 ) -> core::result::Result<(), Never> {
-  let max_width_2 = match max_width {
-    Some(present) => present,
-    None => 0,
-  };
+  let Ok(max_width_2) = link_segments_default_max_width(max_width);
 
   let Ok(length) = derived_constant(crate::arguments::DesignConstant {
     units_per_em: outline.units_per_em,
@@ -139,14 +136,9 @@ fn link_segments_default(
 
       let Ok(is_opposite) = seg1_2.dir.is_opposite(seg2.dir);
 
-      match Requirements::from(
-        matches!(
-          is_opposite,
-          crate::explicit_answers::DirectionRelation::Opposite
-        ) && pos2 > pos1,
-      ) {
-        Requirements::Unmet => continue 'candidates,
-        Requirements::Met => {}
+      match (is_opposite, pos2 > pos1) {
+        (DirectionRelation::Opposite, true) => {}
+        _ => continue 'candidates,
       }
 
       let Ok(min) =
@@ -248,6 +240,13 @@ fn link_segments_default(
   Ok(())
 }
 
+fn link_segments_default_max_width(max_width: Option<i32>) -> Result<i32, Never> {
+  Ok(match max_width {
+    Some(present) => present,
+    None => 0,
+  })
+}
+
 #[doc = " Link segments to form stems and serifs for the CJK script group."]
 #[doc = ""]
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.c#L848>"]
@@ -294,18 +293,11 @@ fn link_segments_cjk(
         Err(_out_of_bounds) => return Ok(()),
       };
 
-      match Alternatives::from(
-        ix1 == ix2
-          || !matches!(
-            {
-              let Ok(explicit_value) = seg1_2.dir.is_opposite(seg2.dir);
-              explicit_value
-            },
-            crate::explicit_answers::DirectionRelation::Opposite
-          ),
-      ) {
-        Alternatives::Any => continue 'over_ix2_2,
-        Alternatives::None => {}
+      let Ok(relation) = seg1_2.dir.is_opposite(seg2.dir);
+
+      match (ix1 == ix2, relation) {
+        (false, DirectionRelation::Opposite) => {}
+        _ => continue 'over_ix2_2,
       }
 
       let Ok(pos2) = console_core_number_conversion::wrapped::<_, i32>(seg2.pos);
@@ -329,8 +321,16 @@ fn link_segments_cjk(
       }
 
       let check_seg = |seg: &Segment| {
-        (i32::wrapping_mul(dist, 8) < i32::wrapping_mul(seg.score, 9))
-          && (i32::wrapping_mul(dist, 8) < i32::wrapping_mul(seg.score, 7) || seg.len < len)
+        let distance = dist.wrapping_mul(8);
+
+        matches!(
+          (
+            distance < seg.score.wrapping_mul(9),
+            distance < seg.score.wrapping_mul(7),
+            seg.len < len
+          ),
+          (true, true, _) | (true, _, true)
+        )
       };
 
       match PatternMatch::from(check_seg(&seg1_2)) {
@@ -559,7 +559,7 @@ fn _detect_round_segments_cjk(
       Err(_out_of_bounds) => return Ok(()),
     };
     let Ok(first_point_is_on_curve) = first_point.is_on_curve();
-    let mut is_prev_on_curve = matches!(first_point_is_on_curve, CurvePosition::OnCurve);
+    let mut previous_curve = first_point_is_on_curve;
     point_ix = {
       let Ok(explicit_value) = first_point.next();
       explicit_value
@@ -573,14 +573,12 @@ fn _detect_round_segments_cjk(
         Err(_out_of_bounds) => return Ok(()),
       };
       let Ok(point_is_on_curve) = point.is_on_curve();
-      let is_on_curve = matches!(point_is_on_curve, CurvePosition::OnCurve);
 
-      match Requirements::from(is_prev_on_curve && is_on_curve) {
-        Requirements::Met => break 'inner_loop_2,
-        Requirements::Unmet => {}
+      match (previous_curve, point_is_on_curve) {
+        (CurvePosition::OnCurve, CurvePosition::OnCurve) => break 'inner_loop_2,
+        _ => previous_curve = point_is_on_curve,
       }
 
-      is_prev_on_curve = is_on_curve;
       point_ix = {
         let Ok(explicit_value) = point.next();
         explicit_value
@@ -649,19 +647,20 @@ impl State {
       migrated_value
     };
 
-    match Requirements::from(
-      (!matches!(
-        self.min_flags.curve_membership(),
-        console_core_font_reading::tables::glyf::CurveMembership::OnCurve
-      ) || !matches!(
-        self.max_flags.curve_membership(),
-        console_core_font_reading::tables::glyf::CurveMembership::OnCurve
-      )) && i32::wrapping_sub(self.max_on_coord, self.min_on_coord) < flat_threshold,
+    let span = self.max_on_coord.wrapping_sub(self.min_on_coord);
+
+    match (
+      self.min_flags.curve_membership(),
+      self.max_flags.curve_membership(),
+      span < flat_threshold,
     ) {
-      Requirements::Met => {
-        segment.flags |= TopoFlags::ROUND;
-      }
-      Requirements::Unmet => {}
+      (
+        console_core_font_reading::tables::glyf::CurveMembership::OnCurve,
+        console_core_font_reading::tables::glyf::CurveMembership::OnCurve,
+        _,
+      ) => {}
+      (_, _, true) => segment.flags |= TopoFlags::ROUND,
+      _ => {}
     }
 
     segment.min_coord = {
@@ -714,9 +713,9 @@ fn resolve_cjk_serifs(segments: &mut [Segment], dist_threshold: i32) -> Result<(
 
     let Ok(ix1_u16_2) = console_core_number_conversion::wrapped::<_, u16>(ix1);
 
-    match Alternatives::from(link1.link_ix != Some(ix1_u16_2) || link1.pos <= seg1.pos) {
-      Alternatives::Any => continue,
-      Alternatives::None => {}
+    match (link1.link_ix == Some(ix1_u16_2), link1.pos > seg1.pos) {
+      (true, true) => {}
+      _ => continue,
     }
 
     let Ok(ix2_limit) = console_core_number_conversion::fixed_index(segments.len());
@@ -727,9 +726,9 @@ fn resolve_cjk_serifs(segments: &mut [Segment], dist_threshold: i32) -> Result<(
         Err(_out_of_bounds) => return Ok(()),
       };
 
-      match Alternatives::from(seg2.pos > seg1.pos || ix1 == ix2) {
-        Alternatives::Any => continue 'over_ix2_2,
-        Alternatives::None => {}
+      match (seg2.pos <= seg1.pos, ix1 != ix2) {
+        (true, true) => {}
+        _ => continue 'over_ix2_2,
       }
 
       let Ok(seg2_link) = seg2.link(segments);
@@ -740,21 +739,22 @@ fn resolve_cjk_serifs(segments: &mut [Segment], dist_threshold: i32) -> Result<(
 
       let Ok(ix2_u16_2) = console_core_number_conversion::wrapped::<_, u16>(ix2);
 
-      match Alternatives::from(link2.link_ix != Some(ix2_u16_2) || link2.pos < link1.pos) {
-        Alternatives::Any => continue 'over_ix2_2,
-        Alternatives::None => {}
+      match (link2.link_ix == Some(ix2_u16_2), link2.pos >= link1.pos) {
+        (true, true) => {}
+        _ => continue 'over_ix2_2,
       }
 
-      match Requirements::from(seg1.pos == seg2.pos && link1.pos == link2.pos) {
+      match Requirements::from((&seg1.pos, &link1.pos) == (&seg2.pos, &link2.pos)) {
         Requirements::Met => continue 'over_ix2_2,
         Requirements::Unmet => {}
       }
 
-      match Alternatives::from(
-        seg2.score <= seg1.score || i32::wrapping_mul(seg1.score, 4) <= seg2.score,
+      match (
+        seg2.score > seg1.score,
+        seg2.score < seg1.score.wrapping_mul(4),
       ) {
-        Alternatives::Any => continue 'over_ix2_2,
-        Alternatives::None => {}
+        (true, true) => {}
+        _ => continue 'over_ix2_2,
       }
 
       match Minimum::from(seg1.len >= i32::wrapping_mul(seg2.len, 3)) {
@@ -810,17 +810,18 @@ fn resolve_cjk_serifs(segments: &mut [Segment], dist_threshold: i32) -> Result<(
     }
     .link_ix = None;
 
-    match Alternatives::from(
-      seg2.score < dist_threshold || seg1.score < i32::wrapping_mul(seg2.score, 4),
+    match (
+      seg2.score < dist_threshold,
+      seg1.score < seg2.score.wrapping_mul(4),
     ) {
-      Alternatives::Any => {
+      (true, _) | (_, true) => {
         match segments.font_record_mut(ix1) {
           Ok(element) => element,
           Err(_out_of_bounds) => return Ok(()),
         }
         .serif_ix = seg2.link_ix;
       }
-      Alternatives::None => {}
+      (false, false) => {}
     }
   }
 
@@ -861,7 +862,7 @@ fn remap_serifs(
   Ok(())
 }
 
-use super::super::outline::{Contour, Direction, Point};
+use super::super::outline::{Contour, Direction, HintPoint};
 use console_core_font_reading::ReadError;
 
 struct SegmentBuilder {
@@ -877,7 +878,7 @@ impl SegmentBuilder {
   fn build(
     &mut self,
     axis: &mut Axis,
-    points: &[Point],
+    points: &[HintPoint],
     contour: &Contour,
     major_dir: Direction,
   ) -> Result<(), ReadError> {
@@ -896,12 +897,12 @@ impl SegmentBuilder {
           let Ok(()) = self.include(point);
           let at_start = point_ix == start;
 
-          match Alternatives::from(at_start || point.out_dir != self.segment_dir) {
-            Alternatives::Any => {
+          match (at_start, point.out_dir == self.segment_dir) {
+            (false, true) => {}
+            _ => {
               self.finish(axis, points, point, point_ix)?;
               on_edge = Flag::Clear;
             }
-            Alternatives::None => {}
           }
         }
         Flag::Clear => {}
@@ -917,15 +918,12 @@ impl SegmentBuilder {
 
       let Ok(same) = point.out_dir.is_same_axis(major_dir);
 
-      match Requirements::from(
-        matches!(on_edge, Flag::Clear)
-          && (matches!(same, AxisComparison::Same) || matches!(single, Flag::Set)),
-      ) {
-        Requirements::Met => {
+      match (on_edge, same, single) {
+        (Flag::Clear, AxisComparison::Same, _) | (Flag::Clear, _, Flag::Set) => {
           let checked_value = self.start(axis, point, point_ix, single)?;
           on_edge = checked_value;
         }
-        Requirements::Unmet => {}
+        _ => {}
       }
 
       let Ok(next) = contour.next(point_ix);
@@ -935,7 +933,7 @@ impl SegmentBuilder {
     Ok(())
   }
 
-  fn include(&mut self, point: &Point) -> Result<(), Never> {
+  fn include(&mut self, point: &HintPoint) -> Result<(), Never> {
     self.state.min_pos = self.state.min_pos.min(point.u);
     self.state.max_pos = self.state.max_pos.max(point.u);
 
@@ -949,15 +947,7 @@ impl SegmentBuilder {
       LowerBound::NotBelow => {}
     }
 
-    match UpperBound::from(v > self.state.max_coord) {
-      UpperBound::Above => {
-        self.state.max_coord = v;
-        self.state.max_flags = point.flags;
-      }
-      UpperBound::NotAbove => {}
-    }
-
-    let Ok(is_on_curve) = point.is_on_curve();
+    let Ok(is_on_curve) = self.include_is_on_curve(point, v);
 
     match is_on_curve {
       CurvePosition::OnCurve => {
@@ -970,10 +960,22 @@ impl SegmentBuilder {
     Ok(())
   }
 
+  fn include_is_on_curve(&mut self, point: &HintPoint, v: i32) -> Result<CurvePosition, Never> {
+    match UpperBound::from(v > self.state.max_coord) {
+      UpperBound::Above => {
+        self.state.max_coord = v;
+        self.state.max_flags = point.flags;
+      }
+      UpperBound::NotAbove => {}
+    }
+
+    point.is_on_curve()
+  }
+
   fn start(
     &mut self,
     axis: &mut Axis,
-    point: &Point,
+    point: &HintPoint,
     point_ix: u64,
     single: Flag,
   ) -> Result<Flag, ReadError> {
@@ -1019,6 +1021,18 @@ impl SegmentBuilder {
       }
     }
 
+    let Ok(on_edge) = self.start_on_edge(point, single, &mut segment);
+
+    axis.segments.push(segment);
+    Ok(on_edge)
+  }
+
+  fn start_on_edge(
+    &mut self,
+    point: &HintPoint,
+    single: Flag,
+    segment: &mut Segment,
+  ) -> Result<Flag, Never> {
     let mut on_edge = Flag::Set;
 
     match single {
@@ -1046,22 +1060,17 @@ impl SegmentBuilder {
       Flag::Clear => {}
     }
 
-    axis.segments.push(segment);
     Ok(on_edge)
   }
 
   fn finish(
     &mut self,
     axis: &mut Axis,
-    points: &[Point],
-    point: &Point,
+    points: &[HintPoint],
+    point: &HintPoint,
     point_ix: u64,
   ) -> Result<(), ReadError> {
-    let Ok(position) = console_core_number_conversion::index(self.segment_ix);
-    let first_ix = match axis.segments.get(position) {
-      Some(item) => item.first_ix,
-      None => return Err(ReadError::OutOfBounds),
-    };
+    let first_ix = self.finish_first_ix(axis)?;
     self.prev_segment_ix = self.prev_segment_ix.reject(|idx| {
       let Ok(previous) = console_core_number_conversion::index(*idx);
       !axis
@@ -1088,45 +1097,32 @@ impl SegmentBuilder {
     Ok(())
   }
 
+  fn finish_first_ix(&mut self, axis: &mut Axis) -> Result<u16, ReadError> {
+    let Ok(position) = console_core_number_conversion::index(self.segment_ix);
+    Ok(match axis.segments.get(position) {
+      Some(item) => item.first_ix,
+      None => return Err(ReadError::OutOfBounds),
+    })
+  }
+
   fn merge(
     &mut self,
     axis: &mut Axis,
-    points: &[Point],
-    (point_ix, point): (u64, &Point),
+    points: &[HintPoint],
+    (point_ix, point): (u64, &HintPoint),
     prev_segment_ix_2: u64,
   ) -> Result<(), ReadError> {
     let prev_segment = axis.segments.font_record_mut(prev_segment_ix_2)?;
 
     let Ok(previous) = prev_segment.last_point(points);
-    let previous_point = match previous {
-      Some(last) => last,
-      None => return Err(ReadError::OutOfBounds),
-    };
+    let previous_point = previous.ok_or(ReadError::OutOfBounds)?;
 
     match Equality::from(previous_point.in_dir == point.in_dir) {
       Equality::Equal => {
         self.state.min_pos = self.prev_state.min_pos.min(self.state.min_pos);
         self.state.max_pos = self.prev_state.max_pos.max(self.state.max_pos);
 
-        match LowerBound::from(self.prev_state.min_coord < self.state.min_coord) {
-          LowerBound::Below => {
-            self.state.min_coord = self.prev_state.min_coord;
-            self.state.min_flags = self.prev_state.min_flags;
-          }
-          LowerBound::NotBelow => {}
-        }
-
-        match UpperBound::from(self.prev_state.max_coord > self.state.max_coord) {
-          UpperBound::Above => {
-            self.state.max_coord = self.prev_state.max_coord;
-            self.state.max_flags = self.prev_state.max_flags;
-          }
-          UpperBound::NotAbove => {}
-        }
-
-        self.state.min_on_coord = self.prev_state.min_on_coord.min(self.state.min_on_coord);
-        self.state.max_on_coord = self.prev_state.max_on_coord.max(self.state.max_on_coord);
-        let Ok(point_ix_u16) = console_core_number_conversion::wrapped::<_, u16>(point_ix);
+        let Ok(point_ix_u16) = self.point_ix_u(point_ix);
         prev_segment.last_ix = point_ix_u16;
         let Ok(()) = self
           .state
@@ -1179,10 +1175,32 @@ impl SegmentBuilder {
 
     Ok(())
   }
+
+  fn point_ix_u(&mut self, point_ix: u64) -> Result<u16, Never> {
+    match LowerBound::from(self.prev_state.min_coord < self.state.min_coord) {
+      LowerBound::Below => {
+        self.state.min_coord = self.prev_state.min_coord;
+        self.state.min_flags = self.prev_state.min_flags;
+      }
+      LowerBound::NotBelow => {}
+    }
+
+    match UpperBound::from(self.prev_state.max_coord > self.state.max_coord) {
+      UpperBound::Above => {
+        self.state.max_coord = self.prev_state.max_coord;
+        self.state.max_flags = self.prev_state.max_flags;
+      }
+      UpperBound::NotAbove => {}
+    }
+
+    self.state.min_on_coord = self.prev_state.min_on_coord.min(self.state.min_on_coord);
+    self.state.max_on_coord = self.prev_state.max_on_coord.max(self.state.max_on_coord);
+    console_core_number_conversion::wrapped::<_, u16>(point_ix)
+  }
 }
 
 fn contour_start(
-  points: &[Point],
+  points: &[HintPoint],
   contour: &Contour,
   major_dir: Direction,
 ) -> Result<u64, ReadError> {

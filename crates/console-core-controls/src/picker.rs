@@ -89,7 +89,11 @@ enum Points {
 struct Sixteenths(i32);
 
 fn part(side: i32, sixteenths: Sixteenths) -> Result<i32, Never> {
-  Ok(side.within_limits_multiply(sixteenths.0).within_limits_divide(16))
+  Ok(
+    side
+      .within_limits_multiply(sixteenths.0)
+      .within_limits_divide(16),
+  )
 }
 
 impl Picker<'_> {
@@ -129,10 +133,7 @@ impl Picker<'_> {
     let Ok(counted) = self.many();
     let Ok(segment_width) = self.segment(edges.tall);
 
-    let shared = match counted {
-      Some(many) => edges.wide.checked_div(many.get()),
-      None => None,
-    };
+    let Ok(shared) = Self::form_shared(edges, counted);
 
     Ok(match (shared, segment_width) {
       (Some(share), Some(segment)) => {
@@ -142,6 +143,16 @@ impl Picker<'_> {
         }
       }
       (None, _) | (_, None) => Form::Wheel,
+    })
+  }
+
+  fn form_shared(
+    edges: Edges,
+    counted: Option<std::num::NonZero<u32>>,
+  ) -> Result<Option<u32>, Never> {
+    Ok(match counted {
+      Some(many) => edges.wide.checked_div(many.get()),
+      None => None,
     })
   }
 
@@ -163,7 +174,9 @@ impl Picker<'_> {
       (0..many.get())
         .map(|at| {
           let Ok(steps) = whole(at);
-          let left = edges.left.within_limits_add(steps.within_limits_multiply(each_across));
+          let left = edges
+            .left
+            .within_limits_add(steps.within_limits_multiply(each_across));
 
           let right = match Equality::from(at == last) {
             Equality::Equal => edges.right,
@@ -213,7 +226,9 @@ impl Picker<'_> {
 
     let went = match points {
       Points::Back => standing.within_limits_subtract(1),
-      Points::On => standing.within_limits_add(1).min(many.get().within_limits_subtract(1)),
+      Points::On => standing
+        .within_limits_add(1)
+        .min(many.get().within_limits_subtract(1)),
     };
 
     toward(standing, went)
@@ -243,12 +258,16 @@ impl Picker<'_> {
       (Inside::Yes, Form::Wheel) => {
         let Ok(zone) = zone(frame, at.x);
 
-        match zone {
-          Zone::Before => self.stepped(Points::Back),
-          Zone::After => self.stepped(Points::On),
-          Zone::Middle => Ok(Answer::Passes),
-        }
+        self.tapped_for_wheel(zone)
       }
+    }
+  }
+
+  fn tapped_for_wheel(&self, zone: Zone) -> Result<Answer<u32>, Never> {
+    match zone {
+      Zone::Before => self.stepped(Points::Back),
+      Zone::After => self.stepped(Points::On),
+      Zone::Middle => Ok(Answer::Passes),
     }
   }
 
@@ -265,14 +284,20 @@ impl Picker<'_> {
       Press::Toward(heading) => self.moved(heading),
       Press::Select | Press::Hover(_) => Ok(Answer::Passes),
       Press::Tap(at) => self.tapped(frame, at),
-      Press::Drag(at) => {
-        let Ok(form) = self.form(frame);
+      Press::Drag(at) => self.pressed_for_drag(frame, at),
+    }
+  }
 
-        match form {
-          Form::Segmented => self.picked(frame, at.x),
-          Form::Wheel => Ok(Answer::Passes),
-        }
-      }
+  fn pressed_for_drag(
+    &self,
+    frame: Rectangle<i32>,
+    at: Point<i32>,
+  ) -> Result<Answer<u32>, Never> {
+    let Ok(form) = self.form(frame);
+
+    match form {
+      Form::Segmented => self.picked(frame, at.x),
+      Form::Wheel => Ok(Answer::Passes),
     }
   }
 
@@ -339,10 +364,7 @@ impl Picker<'_> {
   ) -> Result<Vec<Shape>, Never> {
     let Ok(edges) = edges(frame);
     let Ok(counted) = self.many();
-    let last = match counted {
-      Some(many) => many.get().within_limits_subtract(1),
-      None => 0,
-    };
+    let last = counted.map_or(0, |many| many.get().within_limits_subtract(1));
 
     let before = match standing {
       0 => inks.quiet,
@@ -459,12 +481,18 @@ fn centred(
 
   Ok(Text {
     at: Point {
-      x: edges
-        .left
-        .within_limits_add(room.within_limits_subtract(said_wide).max(0).within_limits_divide(2)),
-      y: edges
-        .top
-        .within_limits_add(tall.within_limits_subtract(said_tall).max(0).within_limits_divide(2)),
+      x: edges.left.within_limits_add(
+        room
+          .within_limits_subtract(said_wide)
+          .max(0)
+          .within_limits_divide(2),
+      ),
+      y: edges.top.within_limits_add(
+        tall
+          .within_limits_subtract(said_tall)
+          .max(0)
+          .within_limits_divide(2),
+      ),
     },
     width: choice.wide.within_limits_add(2).min(edges.wide),
     said: choice.said.to_string(),
@@ -521,8 +549,8 @@ fn chevron(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   use std::error::Error;
 

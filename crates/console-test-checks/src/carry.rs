@@ -67,7 +67,9 @@ fn carry_back(stage: &mut Device, shifted: &Shifted) -> CheckResult {
   let () = stage.trigger("r2", TriggerTravel(0.0))?;
   let () = stage.trigger("l2", TriggerTravel(0.0))?;
   let Ok(_) = stage.changed(Device::workspace, &shifted.there, PATIENCE);
-  let () = not_same(&shifted.there, &shifted.where_, || "it did not move".to_string())?;
+  let () = not_same(&shifted.there, &shifted.where_, || {
+    "it did not move".to_string()
+  })?;
 
   same(&shifted.arrived, &shifted.set_out, || {
     format!(

@@ -561,6 +561,22 @@ where
     glyph: U16Or24,
     offsets: Range<Offset32>,
   ) -> Result<(GlyphId, &'a [u8]), ReadError> {
+    let glyph_id = self.read_glyph_id(glyph)?;
+
+    let Ok(start) = offsets.start.to_u32();
+    let Ok(end) = offsets.end.to_u32();
+    let count = end.checked_sub(start).ok_or(ReadError::MalformedData(
+      "glyph data offsets are not ascending.",
+    ))?;
+    let length = u64::from(count);
+    let glyph_data: GlyphData<'a> = self.patches.resolve_offset(offsets.start)?;
+    let Ok(bytes) = glyph_data.data.as_bytes();
+    let Ok(indices) = console_core_number_conversion::indices_to(..length);
+    let data = bytes.get(indices).ok_or(ReadError::OutOfBounds)?;
+    Ok((glyph_id, data))
+  }
+
+  fn read_glyph_id(&self, glyph: U16Or24) -> Result<GlyphId, ReadError> {
     let Ok(glyph_id) = GlyphId::new(glyph.get());
 
     match self.state {
@@ -575,17 +591,7 @@ where
       GlyphPatchIteration::First | GlyphPatchIteration::Failed => {}
     }
 
-    let Ok(start) = offsets.start.to_u32();
-    let Ok(end) = offsets.end.to_u32();
-    let count = end.checked_sub(start).ok_or(ReadError::MalformedData(
-      "glyph data offsets are not ascending.",
-    ))?;
-    let length = u64::from(count);
-    let glyph_data: GlyphData<'a> = self.patches.resolve_offset(offsets.start)?;
-    let Ok(bytes) = glyph_data.data.as_bytes();
-    let Ok(indices) = console_core_number_conversion::indices_to(..length);
-    let data = bytes.get(indices).ok_or(ReadError::OutOfBounds)?;
-    Ok((glyph_id, data))
+    Ok(glyph_id)
   }
 }
 
@@ -723,30 +729,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let map = match table {
-      Ift::Format1(matched_map) => matched_map,
-      crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from("Not format 1."));
-      }
-    };
-
-    let feature_map = {
-      let outcome_feature_map = map.feature_map();
-
-      match outcome_feature_map {
-        Ok(Some(matched_feature_map)) => matched_feature_map,
-        Ok(None) => {
-          return Err(crate::test_support::Failure::from(
-            "should have a non null feature map.",
-          ));
-        }
-        Err(_unreadable_feature_map) => {
-          return Err(crate::test_support::Failure::from(
-            "should have a non null feature map.",
-          ));
-        }
-      }
-    };
+    let feature_map = format_1_feature_map_table(table)?;
 
     assert_eq!(
       {
@@ -787,6 +770,37 @@ mod tests {
     assert_eq!(*fr1_entry_map_count, U8Or16(0x02));
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn format_1_feature_map_table(
+    table: Ift<'_>,
+  ) -> ::core::result::Result<FeatureMap<'_>, crate::test_support::Failure> {
+    let map = match table {
+      Ift::Format1(matched_map) => matched_map,
+      crate::tables::ift::Ift::Format2(..) => {
+        return Err(crate::test_support::Failure::from("Not format 1."));
+      }
+    };
+
+    let feature_map = {
+      let outcome_feature_map = map.feature_map();
+
+      match outcome_feature_map {
+        Ok(Some(matched_feature_map)) => matched_feature_map,
+        Ok(None) => {
+          return Err(crate::test_support::Failure::from(
+            "should have a non null feature map.",
+          ));
+        }
+        Err(_unreadable_feature_map) => {
+          return Err(crate::test_support::Failure::from(
+            "should have a non null feature map.",
+          ));
+        }
+      }
+    };
+    Ok(feature_map)
   }
 
   #[test]
@@ -1279,19 +1293,7 @@ mod tests {
   #[test]
   fn glyph_keyed_glyph_data_for_one_table_non_ascending_offsets()
   -> ::core::result::Result<(), crate::test_support::Failure> {
-    let mut builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
-    let gid_13 = {
-      let offset_for = builder.offset_for("gid_13_data")?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset_for);
-      migrated_value
-    };
-    let gid_9 = {
-      let offset_for = builder.offset_for("gid_8_and_9_data")?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset_for);
-      migrated_value
-    };
-    builder.write_at("gid_13_offset", gid_9)?;
-    builder.write_at("gid_9_offset", gid_13)?;
+    let builder = prepare_builder()?;
 
     let table = crate::test_support::fixture_value(
       GlyphPatches::read(
@@ -1339,6 +1341,27 @@ mod tests {
     assert_eq!(table.glyph_data_for_table(1).collect::<Vec<_>>(), vec![]);
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_builder() -> ::core::result::Result<
+    console_core_font_fixtures::bebuffer::BeBuffer,
+    crate::test_support::Failure,
+  > {
+    let mut builder = console_core_font_fixtures::ift::glyf_u16_glyph_patches()?;
+    let gid_13 = {
+      let offset_for = builder.offset_for("gid_13_data")?;
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset_for);
+      migrated_value
+    };
+    let gid_9 = {
+      let offset_for = builder.offset_for("gid_8_and_9_data")?;
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset_for);
+      migrated_value
+    };
+    builder.write_at("gid_13_offset", gid_9)?;
+    builder.write_at("gid_9_offset", gid_13)?;
+    Ok(builder)
   }
 
   #[test]

@@ -79,25 +79,21 @@ pub(super) fn render_node(
   target: &mut PixmapMut<'_>,
 ) -> Result<(), Never> {
   let Ok(descendant) = context.descend();
-  let context_3 = match descendant {
-    Some(context_2) => context_2,
-    None => return Ok(()),
-  };
 
-  match node {
-    Node::Group(group) => {
-      let Ok(_layer) = render_group(group, &context_3, transform, target);
+  match (descendant, node) {
+    (None, _) => {}
+    (Some(child), Node::Group(group)) => {
+      let Ok(_layer) = render_group(group, &child, transform, target);
     }
-    Node::Path(path) => {
-      let Ok(()) =
-        crate::path::render(path, BlendMode::SourceOver, &context_3, transform, target);
+    (Some(child), Node::Path(path)) => {
+      let Ok(()) = crate::path::render(path, BlendMode::SourceOver, &child, transform, target);
     }
-    Node::Image(image) => {
-      let Ok(()) = crate::image::render(image, &context_3, transform, target);
+    (Some(child), Node::Image(image)) => {
+      let Ok(()) = crate::image::render(image, &child, transform, target);
     }
-    Node::Text(text) => {
+    (Some(child), Node::Text(text)) => {
       let Ok(outlines) = text.flattened();
-      let Ok(_layer) = render_group(outlines, &context_3, transform, target);
+      let Ok(_layer) = render_group(outlines, &child, transform, target);
     }
   }
 

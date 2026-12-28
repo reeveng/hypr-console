@@ -31,17 +31,17 @@
 //! EXPLICIT047 is about. The halves are three lines apart in one function body,
 //! and what `ended` hands back is what `Going` keeps for the line.
 
-use console_core_time::ElapsedTime;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Instant;
 
 use console_core_never::Never;
 use console_core_time::{MonotonicClock, monotonic_time};
-use console_operating_system_wall_clock::wall_time;
 use console_operating_system::wall_clock::SystemWallClock;
+use console_operating_system_wall_clock::wall_time;
 use console_response_times::LocalTiming;
 use console_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
 use console_response_times::measuring::{self, Measuring};
@@ -155,12 +155,7 @@ pub fn timing<Value, Dependency: ConfirmationServices>(
     let Ok(began) = started().run(services);
     let done = work();
     let Ok(finished) = started().run(services);
-    let Ok(()) = printed(
-      asked,
-      doing,
-      finished.time_since_or_zero(began),
-      services,
-    );
+    let Ok(()) = printed(asked, doing, finished.time_since_or_zero(began), services);
 
     Ok(done)
   }
@@ -319,8 +314,8 @@ fn record_with(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::cell::Cell;
 
   #[test]

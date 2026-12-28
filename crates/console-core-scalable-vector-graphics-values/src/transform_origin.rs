@@ -138,28 +138,37 @@ impl core::str::FromStr for TransformOrigin {
       crate::End::Pending => {
         let Ok(()) = stream.skip_spaces();
         let Ok(()) = stream.parse_list_separator();
-        let second = parse_part(&mut stream)?;
-        let Ok(tail) = stream.at_end();
-        let depth = match tail {
-          crate::End::Reached => None,
-          crate::End::Pending => {
-            let Ok(()) = stream.skip_spaces();
-            let Ok(()) = stream.parse_list_separator();
-            let length = stream
-              .parse_length()
-              .map_err(|_invalid_depth| TransformOriginError::InvalidParameters)?;
-
-            Some(length)
-          }
-        };
-        let Ok(()) = stream.skip_spaces();
-        stream
-          .require_end()
-          .map_err(|_trailing_data| TransformOriginError::InvalidParameters)?;
-
-        pair(first, second, depth)
+        Self::from_pending(&mut stream, first)
       }
     }
+  }
+}
+
+impl TransformOrigin {
+  fn from_pending(
+    stream: &mut Stream<'_>,
+    first: Position,
+  ) -> Result<Self, TransformOriginError> {
+    let second = parse_part(stream)?;
+    let Ok(tail) = stream.at_end();
+    let depth = match tail {
+      crate::End::Reached => None,
+      crate::End::Pending => {
+        let Ok(()) = stream.skip_spaces();
+        let Ok(()) = stream.parse_list_separator();
+        let length = stream
+          .parse_length()
+          .map_err(|_invalid_depth| TransformOriginError::InvalidParameters)?;
+
+        Some(length)
+      }
+    };
+    let Ok(()) = stream.skip_spaces();
+    stream
+      .require_end()
+      .map_err(|_trailing_data| TransformOriginError::InvalidParameters)?;
+
+    pair(first, second, depth)
   }
 }
 
@@ -192,17 +201,7 @@ fn pair(
   second: Position,
   depth: Option<Length>,
 ) -> Result<TransformOrigin, TransformOriginError> {
-  let z = match depth {
-    Some(depth_2) => match Equality::from(depth_2.unit == LengthUnit::Percent) {
-      Equality::Equal => return Err(TransformOriginError::ZIndexIsPercentage),
-      Equality::Unequal => depth_2,
-    },
-    None => {
-      let Ok(default) = Length::new(0.0, LengthUnit::Px);
-
-      default
-    }
-  };
+  let z = pair_depth(depth)?;
   let Ok(horizontal) = first.is_horizontal();
   let Ok(vertical) = second.is_vertical();
   let (x, y) = match (first, second, horizontal, vertical) {
@@ -230,75 +229,314 @@ fn pair(
   Ok(origin)
 }
 
-#[rustfmt::skip]
+fn pair_depth(depth: Option<Length>) -> Result<Length, TransformOriginError> {
+  Ok(match depth {
+    Some(depth_2) => match Equality::from(depth_2.unit == LengthUnit::Percent) {
+      Equality::Equal => return Err(TransformOriginError::ZIndexIsPercentage),
+      Equality::Unequal => depth_2,
+    },
+    None => {
+      let Ok(default) = Length::new(0.0, LengthUnit::Px);
+
+      default
+    }
+  })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloc::string::ToString;
-    use core::str::FromStr;
+  use super::*;
+  use alloc::string::ToString;
+  use core::str::FromStr;
 
-    #[test]
-    fn malformed_first_components_return_a_typed_error() {
-        for text in ["not-an-origin", " ", "#"] {
-            assert!(matches!(TransformOrigin::from_str(text), Err(TransformOriginError::InvalidParameters)));
-        }
+  #[test]
+  fn malformed_first_components_return_a_typed_error() {
+    for text in ["not-an-origin", " ", "#"] {
+      assert!(matches!(
+        TransformOrigin::from_str(text),
+        Err(TransformOriginError::InvalidParameters)
+      ));
     }
+  }
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() -> Result<(), TransformOriginError> {
-                let parsed = TransformOrigin::from_str($text)?;
-                assert_eq!(parsed, $result);
+  parse_case!(
+    parse_1,
+    TransformOrigin::from_str("center").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_2,
+    TransformOrigin::from_str("left").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_3,
+    TransformOrigin::from_str("right").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 100.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_4,
+    TransformOrigin::from_str("top").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_5,
+    TransformOrigin::from_str("bottom").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 100.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_6,
+    TransformOrigin::from_str("30px").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 30.0,
+        unit: LengthUnit::Px
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
 
-                Ok(())
-            }
-        )
-    }
+  parse_case!(
+    parse_7,
+    TransformOrigin::from_str("center left").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_8,
+    TransformOrigin::from_str("left center").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_9,
+    TransformOrigin::from_str("center bottom").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 100.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_10,
+    TransformOrigin::from_str("bottom center").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 100.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_11,
+    TransformOrigin::from_str("30%, center").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 30.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_12,
+    TransformOrigin::from_str(" center, 30%").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 30.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
+  parse_case!(
+    parse_13,
+    TransformOrigin::from_str("left top").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 0.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
 
-    test!(parse_1, "center", TransformOrigin { x_offset: Length { number: 50.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_2, "left", TransformOrigin { x_offset: Length { number: 0.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_3, "right", TransformOrigin { x_offset: Length { number: 100.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_4, "top", TransformOrigin { x_offset: Length { number: 50.0, unit: LengthUnit::Percent }, y_offset: Length { number: 0.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_5, "bottom", TransformOrigin { x_offset: Length { number: 50.0, unit: LengthUnit::Percent }, y_offset: Length { number: 100.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_6, "30px", TransformOrigin { x_offset: Length { number: 30.0, unit: LengthUnit::Px }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
+  parse_case!(
+    parse_14,
+    TransformOrigin::from_str("center right 3px").map_err(|fault| fault.to_string()),
+    Ok(TransformOrigin {
+      x_offset: Length {
+        number: 100.0,
+        unit: LengthUnit::Percent
+      },
+      y_offset: Length {
+        number: 50.0,
+        unit: LengthUnit::Percent
+      },
+      z_offset: Length {
+        number: 3.0,
+        unit: LengthUnit::Px
+      }
+    })
+  );
 
-    test!(parse_7, "center left", TransformOrigin { x_offset: Length { number: 0.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_8, "left center", TransformOrigin { x_offset: Length { number: 0.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_9, "center bottom", TransformOrigin { x_offset: Length { number: 50.0, unit: LengthUnit::Percent }, y_offset: Length { number: 100.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_10, "bottom center", TransformOrigin { x_offset: Length { number: 50.0, unit: LengthUnit::Percent }, y_offset: Length { number: 100.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_11, "30%, center", TransformOrigin { x_offset: Length { number: 30.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_12, " center, 30%", TransformOrigin { x_offset: Length { number: 50.0, unit: LengthUnit::Percent }, y_offset: Length { number: 30.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-    test!(parse_13, "left top", TransformOrigin { x_offset: Length { number: 0.0, unit: LengthUnit::Percent }, y_offset: Length { number: 0.0, unit: LengthUnit::Percent }, z_offset: Length { number: 0.0, unit: LengthUnit::Px } });
-
-    test!(parse_14, "center right 3px", TransformOrigin { x_offset: Length { number: 100.0, unit: LengthUnit::Percent }, y_offset: Length { number: 50.0, unit: LengthUnit::Percent }, z_offset: Length { number: 3.0, unit: LengthUnit::Px } });
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_err {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(TransformOrigin::from_str($text).map_err(|fault| fault.to_string()), Err($result.to_string()));
-            }
-        )
-    }
-
-    test_err!(parse_err_1, "", "transform origin doesn't have enough parameters");
-    test_err!(parse_err_2, "some", "transform origin has invalid parameters");
-    test_err!(parse_err_3, "center some", "transform origin has invalid parameters");
-    test_err!(parse_err_4, "left right", "transform origin has invalid parameters");
-    test_err!(parse_err_5, "left top 3%", "z-index cannot be a percentage");
+  parse_case!(
+    parse_err_1,
+    TransformOrigin::from_str("").map_err(|fault| fault.to_string()),
+    Err("transform origin doesn't have enough parameters".to_string())
+  );
+  parse_case!(
+    parse_err_2,
+    TransformOrigin::from_str("some").map_err(|fault| fault.to_string()),
+    Err("transform origin has invalid parameters".to_string())
+  );
+  parse_case!(
+    parse_err_3,
+    TransformOrigin::from_str("center some").map_err(|fault| fault.to_string()),
+    Err("transform origin has invalid parameters".to_string())
+  );
+  parse_case!(
+    parse_err_4,
+    TransformOrigin::from_str("left right").map_err(|fault| fault.to_string()),
+    Err("transform origin has invalid parameters".to_string())
+  );
+  parse_case!(
+    parse_err_5,
+    TransformOrigin::from_str("left top 3%").map_err(|fault| fault.to_string()),
+    Err("z-index cannot be a percentage".to_string())
+  );
 }

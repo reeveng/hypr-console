@@ -126,12 +126,16 @@ pub(crate) fn log2_frac(
           .wrapping_shr(15);
       }
 
-      Ok(match held.cmp(&0x8000) {
-        Ordering::Greater => log.wrapping_add(1),
-        Ordering::Less | Ordering::Equal => log,
-      })
+      log2_frac_for_not_a_power(held, log)
     }
   }
+}
+
+fn log2_frac_for_not_a_power(held: u32, log: i32) -> Result<i32, Never> {
+  Ok(match held.cmp(&0x8000) {
+    Ordering::Greater => log.wrapping_add(1),
+    Ordering::Less | Ordering::Equal => log,
+  })
 }
 
 pub(crate) fn pvq_v(
@@ -161,12 +165,16 @@ pub(crate) fn pvq_v(
         }
       }
 
-      Ok(match row.last() {
-        Some(count) => *count,
-        None => 1,
-      })
+      pvq_v_with_row(&row)
     }
   }
+}
+
+fn pvq_v_with_row(row: &[u128]) -> Result<u128, Never> {
+  Ok(match row.last() {
+    Some(count) => *count,
+    None => 1,
+  })
 }
 
 pub(crate) struct Mode {
@@ -265,14 +273,7 @@ impl Mode {
       }
     }
 
-    let low_bits = match low {
-      0 => -1,
-      _some => {
-        let Ok(cost) = cached(cache, low);
-
-        cost
-      }
-    };
+    let Ok(low_bits) = Self::bits2pulses_low_bits(cache, low);
     let Ok(high_bits) = cached(cache, high);
 
     Ok(
@@ -284,6 +285,17 @@ impl Mode {
         Ordering::Greater => high,
       },
     )
+  }
+
+  fn bits2pulses_low_bits(cache: &[u8], low: i32) -> Result<i32, Never> {
+    Ok(match low {
+      0 => -1,
+      _some => {
+        let Ok(cost) = cached(cache, low);
+
+        cost
+      }
+    })
   }
 
   pub(crate) fn pulses2bits(
@@ -385,19 +397,7 @@ fn compute_pulse_cache() -> Result<(Vec<Option<u32>>, Vec<u8>), Never> {
         crate::quantities::CacheRow(row),
       );
 
-      let entry = match (first.get(&size), size) {
-        (Some(shared), _) => *shared,
-        (None, 0) => None,
-        (None, _) => {
-          let Ok(most) = pseudo_pulses(size);
-          let start = next;
-
-          entries.push((size, most, start));
-          next = next.wrapping_add(most.wrapping_add(1).cast_unsigned());
-
-          Some(start)
-        }
-      };
+      let Ok(entry) = compute_pulse_cache_for_band(&first, &mut entries, &mut next, size);
 
       first.entry(size).or_insert(entry);
       index_of.push(entry);
@@ -417,6 +417,27 @@ fn compute_pulse_cache() -> Result<(Vec<Option<u32>>, Vec<u8>), Never> {
   }
 
   Ok((index_of, bits))
+}
+
+fn compute_pulse_cache_for_band(
+  first: &BTreeMap<u32, Option<u32>>,
+  entries: &mut Vec<(u32, i32, u32)>,
+  next: &mut u32,
+  size: u32,
+) -> Result<Option<u32>, Never> {
+  Ok(match (first.get(&size), size) {
+    (Some(shared), _) => *shared,
+    (None, 0) => None,
+    (None, _) => {
+      let Ok(most) = pseudo_pulses(size);
+      let start = *next;
+
+      entries.push((size, most, start));
+      *next = next.wrapping_add(most.wrapping_add(1).cast_unsigned());
+
+      Some(start)
+    }
+  })
 }
 
 fn fill_cache(
@@ -570,15 +591,7 @@ fn max_bits(mode: &Mode, shape: Shape) -> Result<i32, Never> {
         .wrapping_shl(BITRES),
     ),
     _wider => {
-      let (start_lm, size) = match (span.cmp(&2), span.cmp(&1)) {
-        (Ordering::Greater, _) => (-1, span.wrapping_shr(1)),
-        (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {
-          let start_lm = shape.lm.min(1);
-
-          (start_lm, span.wrapping_shl(start_lm.cast_unsigned()))
-        }
-        (Ordering::Less | Ordering::Equal, Ordering::Greater) => (0, span),
-      };
+      let Ok((start_lm, size)) = max_bits_on_wider(shape, span);
       let Ok((bits, size_2)) = split_bits(
         mode,
         shape,
@@ -599,20 +612,14 @@ fn max_bits(mode: &Mode, shape: Shape) -> Result<i32, Never> {
         }
         _mono => bits,
       };
-      let extra = match (shape.channels, size_2.cmp(&2)) {
-        (2, Ordering::Greater) => 1,
-        (_, _) => 0,
-      };
+      let Ok(extra) = max_bits_for_wider(shape, size_2);
       let degrees = shape.channels.wrapping_mul(size_2).wrapping_add(extra);
       let mut offset = log_n
         .wrapping_add(shape.lm.wrapping_shl(BITRES))
         .wrapping_shr(1)
         .wrapping_sub(FINE_OFFSET);
 
-      match size_2 {
-        2 => offset = offset.wrapping_add(ONE_BIT.wrapping_shr(2)),
-        _other => {}
-      }
+      let Ok(()) = max_bits_size(size_2, &mut offset);
 
       let numerator = degrees.wrapping_mul(offset).wrapping_add(bits_2);
       let denominator = degrees.wrapping_sub(1).wrapping_shl(BITRES);
@@ -631,6 +638,34 @@ fn max_bits(mode: &Mode, shape: Shape) -> Result<i32, Never> {
       )
     }
   }
+}
+
+fn max_bits_on_wider(shape: Shape, span: i32) -> Result<(i32, i32), Never> {
+  Ok(match (span.cmp(&2), span.cmp(&1)) {
+    (Ordering::Greater, _) => (-1, span.wrapping_shr(1)),
+    (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {
+      let start_lm = shape.lm.min(1);
+
+      (start_lm, span.wrapping_shl(start_lm.cast_unsigned()))
+    }
+    (Ordering::Less | Ordering::Equal, Ordering::Greater) => (0, span),
+  })
+}
+
+fn max_bits_for_wider(shape: Shape, size_2: i32) -> Result<i32, Never> {
+  Ok(match (shape.channels, size_2.cmp(&2)) {
+    (2, Ordering::Greater) => 1,
+    (_, _) => 0,
+  })
+}
+
+fn max_bits_size(size_2: i32, offset: &mut i32) -> Result<(), Never> {
+  match size_2 {
+    2 => *offset = offset.wrapping_add(ONE_BIT.wrapping_shr(2)),
+    _other => {}
+  }
+
+  Ok(())
 }
 
 fn compute_caps(mode: &Mode) -> Result<Vec<u8>, Never> {
@@ -704,30 +739,20 @@ struct Interpolated {
 
 fn reserved(request: &Request<'_>) -> Result<Reserve, Never> {
   let mut total = request.total.max(0);
-  let skip = match total.cmp(&ONE_BIT) {
-    Ordering::Equal | Ordering::Greater => ONE_BIT,
-    Ordering::Less => 0,
-  };
+  let Ok(skip) = reserved_skip(total);
 
   total = total.wrapping_sub(skip);
 
   let (intensity, dual_stereo) = match request.channels {
     2 => {
-      let Ok(at) = index(request.end.wrapping_sub(request.start));
-      let wanted = match LOG2_FRAC_TABLE.get(at) {
-        Some(bits) => *bits,
-        None => 0,
-      };
+      let Ok(wanted) = reserved_wanted(request);
 
       match wanted.cmp(&total) {
         Ordering::Greater => (0, 0),
         Ordering::Less | Ordering::Equal => {
           total = total.wrapping_sub(wanted);
 
-          let dual = match total.cmp(&ONE_BIT) {
-            Ordering::Equal | Ordering::Greater => ONE_BIT,
-            Ordering::Less => 0,
-          };
+          let Ok(dual) = reserved_dual(total);
 
           total = total.wrapping_sub(dual);
 
@@ -743,6 +768,28 @@ fn reserved(request: &Request<'_>) -> Result<Reserve, Never> {
     skip,
     intensity,
     dual_stereo,
+  })
+}
+
+fn reserved_skip(total: i32) -> Result<i32, Never> {
+  Ok(match total.cmp(&ONE_BIT) {
+    Ordering::Equal | Ordering::Greater => ONE_BIT,
+    Ordering::Less => 0,
+  })
+}
+
+fn reserved_wanted(request: &Request<'_>) -> Result<i32, Never> {
+  let Ok(at) = index(request.end.wrapping_sub(request.start));
+  Ok(match LOG2_FRAC_TABLE.get(at) {
+    Some(bits) => *bits,
+    None => 0,
+  })
+}
+
+fn reserved_dual(total: i32) -> Result<i32, Never> {
+  Ok(match total.cmp(&ONE_BIT) {
+    Ordering::Equal | Ordering::Greater => ONE_BIT,
+    Ordering::Less => 0,
   })
 }
 
@@ -868,23 +915,7 @@ fn interpolated(
 
   for band in request.start..request.end {
     let Ok(lower) = band_bits(request, limits, low, band);
-    let Ok(cap) = of(request.cap, band);
-    let Ok(offset) = of(request.offsets, band);
-    let upper = match high.cmp(&11) {
-      Ordering::Equal | Ordering::Greater => match cap.cmp(&0) {
-        Ordering::Greater => {
-          let Ok(trim) = of(&limits.trim_offset, band);
-
-          cap.wrapping_add(trim).max(0)
-        }
-        Ordering::Less | Ordering::Equal => cap,
-      },
-      Ordering::Less => {
-        let Ok(upper) = band_bits(request, limits, high, band);
-
-        upper
-      }
-    };
+    let Ok((offset, upper)) = interpolated_for_band(request, limits, high, band);
     let lower_2 = match low.cmp(&0) {
       Ordering::Greater => lower.wrapping_add(offset),
       Ordering::Less | Ordering::Equal => lower,
@@ -905,6 +936,32 @@ fn interpolated(
     bits1,
     bits2,
   })
+}
+
+fn interpolated_for_band(
+  request: &Request<'_>,
+  limits: &Limits,
+  high: i32,
+  band: u32,
+) -> Result<(i32, i32), Never> {
+  let Ok(cap) = of(request.cap, band);
+  let Ok(offset) = of(request.offsets, band);
+  let upper = match high.cmp(&11) {
+    Ordering::Equal | Ordering::Greater => match cap.cmp(&0) {
+      Ordering::Greater => {
+        let Ok(trim) = of(&limits.trim_offset, band);
+
+        cap.wrapping_add(trim).max(0)
+      }
+      Ordering::Less | Ordering::Equal => cap,
+    },
+    Ordering::Less => {
+      let Ok(upper) = band_bits(request, limits, high, band);
+
+      upper
+    }
+  };
+  Ok((offset, upper))
 }
 
 pub(crate) fn compute_allocation(
@@ -970,23 +1027,7 @@ fn first_bits(
   shares: &Shares,
   floor: i32,
 ) -> Result<([i32; 21], i32), Never> {
-  let mut low = 0i32;
-  let mut high = 1i32.wrapping_shl(ALLOC_STEPS);
-
-  for _step in 0..ALLOC_STEPS {
-    let middle = low.wrapping_add(high).wrapping_shr(1);
-    let Ok(sum) = step_sum(
-      request,
-      shares,
-      crate::quantities::AllocationStep(middle),
-      crate::quantities::AllocationFloor(floor),
-    );
-
-    match sum.cmp(&shares.reserve.total) {
-      Ordering::Greater => high = middle,
-      Ordering::Less | Ordering::Equal => low = middle,
-    }
-  }
+  let Ok(low) = first_bits_low(request, shares, floor);
 
   let mut bits = [0i32; 21];
   let mut sum = 0i32;
@@ -1017,6 +1058,28 @@ fn first_bits(
   }
 
   Ok((bits, sum))
+}
+
+fn first_bits_low(request: &Request<'_>, shares: &Shares, floor: i32) -> Result<i32, Never> {
+  let mut low = 0i32;
+  let mut high = 1i32.wrapping_shl(ALLOC_STEPS);
+
+  for _step in 0..ALLOC_STEPS {
+    let middle = low.wrapping_add(high).wrapping_shr(1);
+    let Ok(sum) = step_sum(
+      request,
+      shares,
+      crate::quantities::AllocationStep(middle),
+      crate::quantities::AllocationFloor(floor),
+    );
+
+    match sum.cmp(&shares.reserve.total) {
+      Ordering::Greater => high = middle,
+      Ordering::Less | Ordering::Equal => low = middle,
+    }
+  }
+
+  Ok(low)
 }
 
 struct Skipping {
@@ -1090,17 +1153,7 @@ fn skip_bands(
 
     held.sum = held.sum.wrapping_sub(bits.wrapping_add(held.intensity_rsv));
 
-    match held.intensity_rsv.cmp(&0) {
-      Ordering::Greater => {
-        let Ok(at) = index(band.wrapping_sub(request.start));
-
-        held.intensity_rsv = match LOG2_FRAC_TABLE.get(at) {
-          Some(bits_2) => *bits_2,
-          None => 0,
-        };
-      }
-      Ordering::Less | Ordering::Equal => {}
-    }
+    let Ok(()) = skip_band(request, held, band);
 
     held.sum = held.sum.wrapping_add(held.intensity_rsv);
 
@@ -1114,6 +1167,22 @@ fn skip_bands(
     let Ok(()) = set(&mut held.bits, band, kept);
 
     held.coded_bands = band;
+  }
+
+  Ok(())
+}
+
+fn skip_band(request: &Request<'_>, held: &mut Skipping, band: u32) -> Result<(), Never> {
+  match held.intensity_rsv.cmp(&0) {
+    Ordering::Greater => {
+      let Ok(at) = index(band.wrapping_sub(request.start));
+
+      held.intensity_rsv = match LOG2_FRAC_TABLE.get(at) {
+        Some(bits_2) => *bits_2,
+        None => 0,
+      };
+    }
+    Ordering::Less | Ordering::Equal => {}
   }
 
   Ok(())
@@ -1155,14 +1224,7 @@ fn interp_bits2pulses(
     Ordering::Greater => {}
   }
 
-  let dual_stereo = match dual_stereo_rsv.cmp(&0) {
-    Ordering::Greater => {
-      let Ok(bit) = dec.bit_logp(1);
-
-      bit
-    }
-    Ordering::Less | Ordering::Equal => Bit::Zero,
-  };
+  let Ok(dual_stereo) = interp_bits2pulses_dual_stereo(dec, dual_stereo_rsv);
   let Ok(()) = spread_left(request, &mut held);
   let placed = Placed {
     coded_bands: held.coded_bands,
@@ -1179,6 +1241,20 @@ fn interp_bits2pulses(
     pulses: held.bits,
     fine_quant,
     fine_priority,
+  })
+}
+
+fn interp_bits2pulses_dual_stereo(
+  dec: &mut RangeDecoder<'_>,
+  dual_stereo_rsv: i32,
+) -> Result<Bit, Never> {
+  Ok(match dual_stereo_rsv.cmp(&0) {
+    Ordering::Greater => {
+      let Ok(bit) = dec.bit_logp(1);
+
+      bit
+    }
+    Ordering::Less | Ordering::Equal => Bit::Zero,
   })
 }
 
@@ -1265,10 +1341,7 @@ fn fine_band(
 ) -> Result<Fine, Never> {
   let Ok(wide) = fitted::<u32, i32>(request.channels);
   let Ok(lm) = fitted::<u32, i32>(request.lm);
-  let stereo = match request.channels.cmp(&1) {
-    Ordering::Greater => 1u32,
-    Ordering::Less | Ordering::Equal => 0,
-  };
+  let Ok(stereo) = stereo_allocation_bit(request);
   let Ok(span) = width(band);
   let Ok(cap) = of(request.cap, band);
   let size = span.wrapping_shl(request.lm);
@@ -1277,15 +1350,7 @@ fn fine_band(
     Ordering::Greater => {
       let excess = bits.wrapping_sub(cap).max(0);
       let bits_2 = bits.wrapping_sub(excess);
-      let extra = match (
-        request.channels,
-        size.cmp(&2),
-        placed.dual_stereo,
-        band.cmp(&placed.intensity),
-      ) {
-        (2, Ordering::Greater, Bit::Zero, Ordering::Less) => 1,
-        (_, _, _, _) => 0,
-      };
+      let Ok(extra) = fine_band_extra(request, placed, band, size);
       let degrees = wide.wrapping_mul(size).wrapping_add(extra);
       let Ok(log_n) = of(&mode.log_n, band);
       let nclogn = degrees.wrapping_mul(log_n.wrapping_add(lm.wrapping_shl(BITRES)));
@@ -1338,6 +1403,32 @@ fn fine_band(
   }
 }
 
+fn stereo_allocation_bit(request: &Request<'_>) -> Result<u32, Never> {
+  Ok(match request.channels.cmp(&1) {
+    Ordering::Greater => 1u32,
+    Ordering::Less | Ordering::Equal => 0,
+  })
+}
+
+fn fine_band_extra(
+  request: &Request<'_>,
+  placed: &Placed,
+  band: u32,
+  size: i32,
+) -> Result<i32, Never> {
+  Ok(
+    match (
+      request.channels,
+      size.cmp(&2),
+      placed.dual_stereo,
+      band.cmp(&placed.intensity),
+    ) {
+      (2, Ordering::Greater, Bit::Zero, Ordering::Less) => 1,
+      (_, _, _, _) => 0,
+    },
+  )
+}
+
 fn fine(
   mode: &Mode,
   request: &Request<'_>,
@@ -1345,10 +1436,7 @@ fn fine(
   bits: &mut [i32; 21],
 ) -> Result<([i32; 21], [i32; 21], i32), Never> {
   let Ok(wide) = fitted::<u32, i32>(request.channels);
-  let stereo = match request.channels.cmp(&1) {
-    Ordering::Greater => 1u32,
-    Ordering::Less | Ordering::Equal => 0,
-  };
+  let Ok(stereo) = stereo_allocation_bit(request);
   let mut fine_quant = [0i32; 21];
   let mut fine_priority = [0i32; 21];
   let mut balance = 0i32;
@@ -1387,15 +1475,19 @@ fn fine(
     let fine = held.wrapping_shr(stereo).wrapping_shr(BITRES);
     let Ok(()) = set(&mut fine_quant, band, fine);
     let Ok(()) = set(bits, band, 0);
-    let Ok(()) = set(
-      &mut fine_priority,
-      band,
-      match fine.cmp(&1) {
-        Ordering::Less => 1,
-        Ordering::Equal | Ordering::Greater => 0,
-      },
-    );
+    let Ok(()) = fine_for_band(&mut fine_priority, band, fine);
   }
 
   Ok((fine_quant, fine_priority, balance))
+}
+
+fn fine_for_band(fine_priority: &mut [i32; 21], band: u32, fine: i32) -> Result<(), Never> {
+  set(
+    fine_priority,
+    band,
+    match fine.cmp(&1) {
+      Ordering::Less => 1,
+      Ordering::Equal | Ordering::Greater => 0,
+    },
+  )
 }

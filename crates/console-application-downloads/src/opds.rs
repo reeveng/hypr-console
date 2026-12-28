@@ -85,23 +85,7 @@ pub fn found_in(
   for token in tokens {
     match token {
       Token::StartTag { name, attributes } => {
-        field = match name.as_str() {
-          "entry" => {
-            entry = Some(Entry::default());
-
-            Field::Elsewhere
-          }
-          "link" => {
-            let Ok(()) = picture_link(entry.as_mut(), &attributes);
-
-            Field::Elsewhere
-          }
-          other => {
-            let Ok(field_2) = tag(other, byline);
-
-            field_2
-          }
-        };
+        let Ok(()) = found_in_for_start_tag(byline, &mut entry, &mut field, &name, &attributes);
       }
       Token::EndTag { name } => {
         field = Field::Elsewhere;
@@ -127,6 +111,33 @@ pub fn found_in(
   found.truncate(many);
 
   Ok(found)
+}
+
+fn found_in_for_start_tag(
+  byline: Byline,
+  entry: &mut Option<Entry>,
+  field: &mut Field,
+  name: &String,
+  attributes: &[(String, String)],
+) -> Result<(), Never> {
+  *field = match name.as_str() {
+    "entry" => {
+      *entry = Some(Entry::default());
+
+      Field::Elsewhere
+    }
+    "link" => {
+      let Ok(()) = picture_link(entry.as_mut(), attributes);
+
+      Field::Elsewhere
+    }
+    other => {
+      let Ok(field_2) = tag(other, byline);
+
+      field_2
+    }
+  };
+  Ok(())
 }
 
 fn picture_link(entry: Option<&mut Entry>, attributes: &[(String, String)]) -> Result<(), Never> {

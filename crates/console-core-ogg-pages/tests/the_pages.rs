@@ -63,8 +63,7 @@ fn pages(bytes: &[u8]) -> Result<Vec<Page>, Failure> {
   let mut read = Vec::new();
 
   for _page in bytes {
-    let at = reader.stream_position()?;
-    let end = u64::try_from(bytes.len())?;
+    let (at, end) = pages_for_page(bytes, &mut reader)?;
 
     match at.cmp(&end) {
       Ordering::Equal => break,
@@ -77,6 +76,12 @@ fn pages(bytes: &[u8]) -> Result<Vec<Page>, Failure> {
   }
 
   Ok(read)
+}
+
+fn pages_for_page(bytes: &[u8], reader: &mut Cursor<&[u8]>) -> Result<(u64, u64), Failure> {
+  let at = reader.stream_position()?;
+  let end = u64::try_from(bytes.len())?;
+  Ok((at, end))
 }
 
 fn segments(page: &Page) -> Result<Vec<u8>, Never> {
@@ -232,7 +237,9 @@ fn a_long_packet_is_cut_into_numbered_pages_that_say_it_goes_on() -> Result<(), 
 
 #[test]
 fn a_packet_that_fills_its_pages_exactly_is_ended_by_an_empty_one() -> Result<(), Failure> {
-  let packet = (0..WRITTEN_PAGE.within_limits_multiply(20)).map(|_| 0).collect();
+  let packet = (0..WRITTEN_PAGE.within_limits_multiply(20))
+    .map(|_| 0)
+    .collect();
   let bytes = written(vec![packet], Placement::InsideStream)?;
   let read = pages(&bytes)?;
 
@@ -247,9 +254,9 @@ fn a_packet_that_fills_its_pages_exactly_is_ended_by_an_empty_one() -> Result<()
   for page in &read {
     let Ok(laced) = segments(page);
 
-    total = laced
-      .into_iter()
-      .fold(total, |sum, segment| sum.within_limits_add(u64::from(segment)));
+    total = laced.into_iter().fold(total, |sum, segment| {
+      sum.within_limits_add(u64::from(segment))
+    });
   }
 
   assert_eq!(total, WRITTEN_PAGE.within_limits_multiply(20));

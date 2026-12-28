@@ -110,8 +110,11 @@ pub fn collect_child(
 
   match collect_with_exit(
     &mut child,
-    exit,
-    (stdout, stderr),
+    ChildDescriptors {
+      exit,
+      stdout,
+      stderr,
+    },
     Child::try_wait,
     budget,
     report,
@@ -159,33 +162,33 @@ pub fn collect<P>(
   budget: CaptureBudget,
   report: &mut impl OutputReport,
 ) -> io::Result<Output> {
-  collect_with_exit(child, None, streams, try_wait, budget, report)
+  let (stdout, stderr) = streams;
+  let descriptors = ChildDescriptors {
+    exit: None,
+    stdout,
+    stderr,
+  };
+  collect_with_exit(child, descriptors, try_wait, budget, report)
+}
+
+struct ChildDescriptors {
+  exit: Option<OwnedFd>,
+  stdout: Option<ChildStdout>,
+  stderr: Option<ChildStderr>,
 }
 
 fn collect_with_exit<P>(
   child: &mut P,
-  exit: Option<OwnedFd>,
-  (printing, complaints): (Option<ChildStdout>, Option<ChildStderr>),
+  descriptors: ChildDescriptors,
   try_wait: CheckExit<P>,
   budget: CaptureBudget,
   report: &mut impl OutputReport,
 ) -> io::Result<Output> {
   let Ok(started) = monotonic_now();
-  let output = printing
-    .map(|pipe| LocalPipes::run(TimedReadPipe::new(OwnedFd::from(pipe))))
-    .transpose()?;
-  let errors = complaints
-    .map(|pipe| LocalPipes::run(TimedReadPipe::new(OwnedFd::from(pipe))))
-    .transpose()?;
-  let capture = Capture {
-    printing: output,
-    complaints: errors,
-    stdout: Vec::new(),
-    stderr: Vec::new(),
-  };
+  let capture = Capture::open(descriptors.stdout, descriptors.stderr)?;
   let reading = Reading {
     child,
-    exit,
+    exit: descriptors.exit,
     capture,
     report,
     phase: ChildPhase::Running,
@@ -204,10 +207,7 @@ fn collect_with_exit<P>(
     })
   });
 
-  match drained {
-    Ok(captured) => captured,
-    Err(fault) => Err(io::Error::other(fault)),
-  }
+  drained.map_err(io::Error::other)?
 }
 
 enum Drain {
@@ -228,6 +228,10 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
       }
       ChildPhase::Exited { status, passes } => (status, passes),
     };
+    self.drain_exited(status, passes)
+  }
+
+  fn drain_exited(&mut self, status: ExitStatus, passes: u32) -> io::Result<Drain> {
     self.phase = ChildPhase::Exited {
       status,
       passes: passes.within_limits_subtract(1),
@@ -246,18 +250,11 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
   }
 
   fn read_while_running(&mut self) -> io::Result<Drain> {
-    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(self.started);
-    let remaining = self.budget.time.within_limits_subtract(elapsed);
-
-    match remaining {
-      Duration::ZERO => {
-        return Err(io::Error::new(
-          io::ErrorKind::TimedOut,
-          "the command exceeded its deadline",
-        ));
-      }
-      _remaining => {}
-    }
+    let remaining = time_left(
+      self.started,
+      self.budget.time,
+      "the command exceeded its deadline",
+    )?;
 
     match (&self.capture.printing, &self.capture.complaints) {
       (None, None) => {
@@ -279,55 +276,52 @@ enum Progress {
   Read,
 }
 
+#[derive(Default)]
 struct ReadWait {
   stdout: Option<Duration>,
   stderr: Option<Duration>,
 }
 
-impl Capture {
-  fn available(&self, wait: Duration) -> io::Result<ReadWait> {
-    let ready = match (&self.printing, &self.complaints) {
-      (Some(output), Some(errors)) => LocalPipes::run(output.ready_with(errors, wait)),
-      (Some(_), None) => {
-        return Ok(ReadWait {
-          stdout: Some(wait),
-          stderr: None,
-        });
-      }
-      (None, Some(_)) => {
-        return Ok(ReadWait {
-          stdout: None,
-          stderr: Some(wait),
-        });
-      }
-      (None, None) => {
-        return Ok(ReadWait {
-          stdout: None,
-          stderr: None,
-        });
-      }
-    };
-    let [stdout, stderr] = match ready {
-      Ok(readable) => readable,
-      Err(fault) => match pipe_fault(&fault) {
-        Ok(PipeFault::NotReady) => {
-          return Ok(ReadWait {
-            stdout: None,
-            stderr: None,
-          });
-        }
-        Ok(PipeFault::Failed) => return Err(fault),
-      },
-    };
-    let ready_now = |readable| match readable {
+impl ReadWait {
+  fn pair(ready: [PipeReady; 2]) -> Result<Self, Never> {
+    let [stdout, stderr] = ready.map(|state| match state {
       PipeReady::Readable => Some(Duration::ZERO),
       PipeReady::Pending => None,
-    };
+    });
+    Ok(Self { stdout, stderr })
+  }
+}
 
-    Ok(ReadWait {
-      stdout: ready_now(stdout),
-      stderr: ready_now(stderr),
+impl Capture {
+  fn open(stdout: Option<ChildStdout>, stderr: Option<ChildStderr>) -> io::Result<Self> {
+    let printing = stdout
+      .map(|pipe| LocalPipes::run(TimedReadPipe::new(OwnedFd::from(pipe))))
+      .transpose()?;
+    let complaints = stderr
+      .map(|pipe| LocalPipes::run(TimedReadPipe::new(OwnedFd::from(pipe))))
+      .transpose()?;
+    Ok(Self {
+      printing,
+      complaints,
+      stdout: Vec::new(),
+      stderr: Vec::new(),
     })
+  }
+
+  fn available(&self, wait: Duration) -> io::Result<ReadWait> {
+    match (&self.printing, &self.complaints) {
+      (Some(output), Some(errors)) => {
+        let ready = pipe_observation(LocalPipes::run(output.ready_with(errors, wait)))?;
+        Ok(ready.map_or_else(ReadWait::default, |pair| {
+          let Ok(waits) = ReadWait::pair(pair);
+          waits
+        }))
+      }
+      (stdout, stderr) => Ok(ReadWait {
+        stdout: stdout.as_ref().map(|_| wait),
+        stderr: stderr.as_ref().map(|_| wait),
+      }),
+    }
   }
 
   fn drain(
@@ -338,40 +332,49 @@ impl Capture {
   ) -> io::Result<Progress> {
     let available = self.available(wait)?;
     let mut buffer = [0u8; 8192];
-    let mut progress = Progress::Pending;
+    let stdout = self.read_stdout(available.stdout, &mut buffer, budget.stdout_bytes, report)?;
+    let stderr = self.read_stderr(available.stderr, &mut buffer, budget.stderr_bytes)?;
 
-    match available.stdout {
-      Some(ready) => {
-        let pending = read_pipe(&mut self.printing, &mut buffer, ready)?;
+    Ok(match (stdout, stderr) {
+      (Progress::Pending, Progress::Pending) => Progress::Pending,
+      (Progress::Read, _) | (_, Progress::Read) => Progress::Read,
+    })
+  }
 
-        match pending {
-          Some(bytes) => {
-            Self::append(&mut self.stdout, bytes, budget.stdout_bytes, "stdout")?;
-            report.wrote(bytes)?;
-            progress = Progress::Read;
-          }
-          None => {}
-        }
+  fn read_stdout(
+    &mut self,
+    wait: Option<Duration>,
+    buffer: &mut [u8],
+    limit: u64,
+    report: &mut impl OutputReport,
+  ) -> io::Result<Progress> {
+    let pending = read_pipe(&mut self.printing, buffer, wait)?;
+
+    match pending {
+      Some(bytes) => {
+        Self::append(&mut self.stdout, bytes, limit, "stdout")?;
+        report.wrote(bytes)?;
+        Ok(Progress::Read)
       }
-      None => {}
+      None => Ok(Progress::Pending),
     }
+  }
 
-    match available.stderr {
-      Some(ready) => {
-        let pending = read_pipe(&mut self.complaints, &mut buffer, ready)?;
+  fn read_stderr(
+    &mut self,
+    wait: Option<Duration>,
+    buffer: &mut [u8],
+    limit: u64,
+  ) -> io::Result<Progress> {
+    let pending = read_pipe(&mut self.complaints, buffer, wait)?;
 
-        match pending {
-          Some(bytes) => {
-            Self::append(&mut self.stderr, bytes, budget.stderr_bytes, "stderr")?;
-            progress = Progress::Read;
-          }
-          None => {}
-        }
+    match pending {
+      Some(bytes) => {
+        Self::append(&mut self.stderr, bytes, limit, "stderr")?;
+        Ok(Progress::Read)
       }
-      None => {}
+      None => Ok(Progress::Pending),
     }
-
-    Ok(progress)
   }
 
   fn append(
@@ -418,35 +421,47 @@ fn pipe_fault(fault: &io::Error) -> Result<PipeFault, Never> {
   )))
 }
 
-fn read_pipe<'a>(
-  pipe: &mut Option<TimedReadPipe>,
-  buffer: &'a mut [u8],
-  wait: Duration,
-) -> io::Result<Option<&'a [u8]>> {
-  let source = match pipe.as_ref() {
-    Some(ready) => ready,
-    None => return Ok(None),
-  };
-  let read = match LocalPipes::run(source.read_some(buffer, wait)) {
-    Ok(length) => length,
+fn pipe_observation<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+  match result {
+    Ok(value) => Ok(Some(value)),
     Err(fault) => {
       let Ok(outcome) = pipe_fault(&fault);
 
-      return match outcome {
+      match outcome {
         PipeFault::NotReady => Ok(None),
         PipeFault::Failed => Err(fault),
-      };
+      }
     }
-  };
+  }
+}
 
+fn read_pipe<'a>(
+  pipe: &mut Option<TimedReadPipe>,
+  buffer: &'a mut [u8],
+  wait: Option<Duration>,
+) -> io::Result<Option<&'a [u8]>> {
+  let (source, duration) = match pipe.as_ref().zip(wait) {
+    Some(ready) => ready,
+    None => return Ok(None),
+  };
+  let read = pipe_observation(LocalPipes::run(source.read_some(buffer, duration)))?;
+  received_bytes(pipe, buffer, read)
+}
+
+fn received_bytes<'a>(
+  pipe: &mut Option<TimedReadPipe>,
+  buffer: &'a [u8],
+  read: Option<u32>,
+) -> io::Result<Option<&'a [u8]>> {
   match read {
-    0 => {
+    None => Ok(None),
+    Some(0) => {
       *pipe = None;
 
       Ok(None)
     }
-    _ => {
-      let Ok(length) = console_core_number_conversion::index(read);
+    Some(count) => {
+      let Ok(length) = console_core_number_conversion::index(count);
 
       buffer
         .get(..length)
@@ -460,30 +475,40 @@ pub fn wait_child(child: &mut Child, time: Duration) -> io::Result<ExitStatus> {
   let Ok(started) = monotonic_now();
   let Ok(exit) = exit_descriptor(child);
   let waited = iterate(child, |pending| {
-    match crate::exit_observation(pending.try_wait()) {
-      Ok(Some(status)) => return Ok(Step::Halt(Ok(status))),
-      Err(fault) => return Ok(Step::Halt(Err(fault))),
-      Ok(None) => {}
-    }
-
-    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
-    let remaining = time.within_limits_subtract(elapsed);
-
-    match remaining {
-      Duration::ZERO => Ok(Step::Halt(Err(io::Error::new(
-        io::ErrorKind::TimedOut,
-        "the child exceeded its deadline",
-      )))),
-      _remaining => Ok(match wait_for_exit(exit.as_ref(), remaining) {
-        Ok(()) => Step::Again(pending),
-        Err(fault) => Step::Halt(Err(fault)),
-      }),
-    }
+    Ok(match observe_child(pending, exit.as_ref(), started, time) {
+      Ok(Some(status)) => Step::Halt(Ok(status)),
+      Ok(None) => Step::Again(pending),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
   });
 
-  match waited {
-    Ok(status) => status,
-    Err(fault) => Err(io::Error::other(fault)),
+  waited.map_err(io::Error::other)?
+}
+
+fn observe_child(
+  child: &mut Child,
+  exit: Option<&OwnedFd>,
+  started: Instant,
+  time: Duration,
+) -> io::Result<Option<ExitStatus>> {
+  let observed = crate::exit_observation(child.try_wait())?;
+
+  match observed {
+    Some(status) => Ok(Some(status)),
+    None => {
+      let remaining = time_left(started, time, "the child exceeded its deadline")?;
+      wait_for_exit(exit, remaining)?;
+      Ok(None)
+    }
+  }
+}
+
+fn time_left(started: Instant, time: Duration, message: &'static str) -> io::Result<Duration> {
+  let Ok(elapsed) = SystemMonotonicClock::elapsed_since(started);
+
+  match time.within_limits_subtract(elapsed) {
+    Duration::ZERO => Err(io::Error::new(io::ErrorKind::TimedOut, message)),
+    remaining => Ok(remaining),
   }
 }
 
@@ -534,14 +559,20 @@ pub fn kill_and_reap(child: &mut Child) -> Result<(), Never> {
       Ok(_status) => {}
       Err(fault) => console_core_logging::warn!("could not reap child {}: {fault}", child.id()),
     },
-    Err(fault) => match child.try_wait() {
-      Ok(Some(_ended)) => return Ok(()),
-      Ok(None) => console_core_logging::warn!("could not stop child {}: {fault}", child.id()),
-      Err(check) => console_core_logging::warn!(
-        "could not stop child {}: {fault}; checking: {check}",
-        child.id()
-      ),
-    },
+    Err(fault) => return check_after_failed_kill(child, fault),
+  }
+
+  Ok(())
+}
+
+fn check_after_failed_kill(child: &mut Child, fault: io::Error) -> Result<(), Never> {
+  match child.try_wait() {
+    Ok(Some(_ended)) => return Ok(()),
+    Ok(None) => console_core_logging::warn!("could not stop child {}: {fault}", child.id()),
+    Err(check) => console_core_logging::warn!(
+      "could not stop child {}: {fault}; checking: {check}",
+      child.id()
+    ),
   }
 
   Ok(())

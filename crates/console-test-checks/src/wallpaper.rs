@@ -6,10 +6,10 @@
 //! shows. `console-wallpaper` then paints a picture over it, which is what the
 //! device shows and what the nested desktop has nothing to show.
 //!
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_atomic_writes::LocalFiles;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_test_stages::Error;
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, expect_ready, same};
@@ -54,10 +54,11 @@ pub fn picture_names() -> Result<Vec<String>, Unchecked> {
 pub fn ground() -> Result<String, Unchecked> {
   let Ok(colors) = console_test_stages::palette::palette();
 
-  colors
-    .get("night")
-    .cloned()
-    .ok_or_else(|| Unchecked::NoGround(std::path::PathBuf::from(console_test_stages::palette::SPENT)))
+  colors.get("night").cloned().ok_or_else(|| {
+    Unchecked::NoGround(std::path::PathBuf::from(
+      console_test_stages::palette::SPENT,
+    ))
+  })
 }
 
 pub trait Viewport {
@@ -118,12 +119,12 @@ pub fn near(shades: Shades<'_>) -> Result<Shade, Never> {
 
     i32::from_str_radix(two, 16)
   };
-  let alike = (0..3u32).map(|band_2| band_2.within_limits_multiply(2)).all(|at| {
-    match (band(one, at), band(other, at)) {
+  let alike = (0..3u32)
+    .map(|band_2| band_2.within_limits_multiply(2))
+    .all(|at| match (band(one, at), band(other, at)) {
       (Ok(one_2), Ok(other_2)) => one_2.within_limits_subtract(other_2).abs() <= WITHIN,
       _ => false,
-    }
-  });
+    });
 
   Ok(Shade::from(alike))
 }
@@ -188,9 +189,7 @@ fn desktop(stage: &mut Desktop) -> CheckResult {
 }
 
 fn device(stage: &mut Device) -> CheckResult {
-  let names = picture_names()?;
-  let said = stage.wallpaper()?;
-  let picture = showing_a_picture(&said, &names)?;
+  let picture = device_picture(stage)?;
   let clear = empty_workspace(stage)?;
   let () = expect_ready(clear, || {
     "could not get to a workspace with nothing on it".to_string()
@@ -208,6 +207,13 @@ fn device(stage: &mut Device) -> CheckResult {
              is the color the unit fills it with before anything is chosen."
     )
   })
+}
+
+fn device_picture(stage: &mut Device) -> core::result::Result<String, Why> {
+  let names = picture_names()?;
+  let said = stage.wallpaper()?;
+  let picture = showing_a_picture(&said, &names)?;
+  Ok(picture)
 }
 
 fn empty_workspace(stage: &mut Device) -> Result<Ready, Why> {

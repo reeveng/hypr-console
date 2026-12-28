@@ -60,7 +60,10 @@ impl<C: Copy, N: Copy> SingleEffectMachine for Prompt<C, N> {
 
   fn handle(state: Self::State, answer: Self::Request) -> Result<Turn<C, N>, Never> {
     match state {
-      State::Chosen(_) | State::Cancelled | State::Ended => Ok(Turn { state, effect: None }),
+      State::Chosen(_) | State::Cancelled | State::Ended => Ok(Turn {
+        state,
+        effect: None,
+      }),
       State::Asking | State::Revising(_) => settle(answer),
     }
   }
@@ -68,9 +71,18 @@ impl<C: Copy, N: Copy> SingleEffectMachine for Prompt<C, N> {
 
 fn settle<C, N: Copy>(answer: Answer<C, N>) -> Result<Turn<C, N>, Never> {
   Ok(match answer {
-    Answer::Chosen(choice) => Turn { state: State::Chosen(choice), effect: None },
-    Answer::Cancelled => Turn { state: State::Cancelled, effect: None },
-    Answer::Ended => Turn { state: State::Ended, effect: None },
+    Answer::Chosen(choice) => Turn {
+      state: State::Chosen(choice),
+      effect: None,
+    },
+    Answer::Cancelled => Turn {
+      state: State::Cancelled,
+      effect: None,
+    },
+    Answer::Ended => Turn {
+      state: State::Ended,
+      effect: None,
+    },
     Answer::Corrected(note) => Turn {
       state: State::Revising(note),
       effect: Some(Action::Show(note)),
@@ -87,7 +99,8 @@ mod tests {
     let Ok(open) = Prompt::<u8, &str>::initialize(&(), None);
     assert_eq!(open.state, State::Asking);
     assert_eq!(open.effect, None);
-    let Ok(revised) = Prompt::<u8, &str>::handle(open.state, Answer::Corrected("use the other disk"));
+    let Ok(revised) =
+      Prompt::<u8, &str>::handle(open.state, Answer::Corrected("use the other disk"));
     assert_eq!(revised.state, State::Revising("use the other disk"));
     assert_eq!(revised.effect, Some(Action::Show("use the other disk")));
     let Ok(settled) = Prompt::<u8, &str>::handle(revised.state, Answer::Chosen(1));
@@ -100,7 +113,8 @@ mod tests {
 
   #[test]
   fn restoring_a_correction_does_not_show_it_again() {
-    let Ok(restored) = Prompt::<u8, &str>::initialize(&(), Some(State::Revising("use the other disk")));
+    let Ok(restored) =
+      Prompt::<u8, &str>::initialize(&(), Some(State::Revising("use the other disk")));
     assert_eq!(restored.state, State::Revising("use the other disk"));
     assert_eq!(restored.effect, None);
     let Ok(ended) = Prompt::<u8, &str>::handle(State::Asking, Answer::Ended);

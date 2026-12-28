@@ -17,6 +17,7 @@ name = "console-bluetooth"
 path = "src/bin/console-bluetooth.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
 console-bluetooth-client.workspace = true
@@ -25,7 +26,7 @@ console-core-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-media-access-control-addresses.workspace = true
 console-core-never.workspace = true
-console-core-randomness.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
 console-core-state-machine.workspace = true
 console-notifications-client.workspace = true
 console-program-contract.workspace = true

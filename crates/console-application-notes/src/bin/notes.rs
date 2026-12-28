@@ -34,10 +34,10 @@
 //! one-line questions: a panel's question is one line long, and that was the
 //! only text a panel could take.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   SignedChange, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 #[path = "notes/sketch.rs"]
 mod sketch;
 
@@ -48,8 +48,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 
-use console_panel_user_interface::reading::appearance::{self, Appearance, READING_EDGE};
-use console_panel_user_interface::reading::Style;
 use console_application_notes::diagrams::{self, DiagramError};
 use console_application_notes::folder::{self, Destination, Leave, Note, OnDisk, Record};
 use console_application_notes::pages;
@@ -72,6 +70,8 @@ use console_input_text::area::row_at;
 use console_panel_user_interface::keys::{Driving, Meaning, meaning};
 use console_panel_user_interface::notes::{self, LocalNotes};
 use console_panel_user_interface::page::ActionOutcome;
+use console_panel_user_interface::reading::Style;
+use console_panel_user_interface::reading::appearance::{self, Appearance, READING_EDGE};
 use console_panel_user_interface::ui::canvas::{
   self, Area, AreaLayout, Canvas, Interaction, ROW_RADIUS, RowTone,
 };
@@ -1200,7 +1200,9 @@ impl App {
 
   fn after_menu(&mut self, press: KeyPress, room: Size<u32>) -> Result<Update, Never> {
     match press.key {
-      Keysym::F5 | Keysym::F18 | Keysym::XF86Launch9 => self.control(Control::Note(NoteCommand::ToggleDiagrams)),
+      Keysym::F5 | Keysym::F18 | Keysym::XF86Launch9 => {
+        self.control(Control::Note(NoteCommand::ToggleDiagrams))
+      }
       _ => self.escape_or_type(press, room),
     }
   }
@@ -1348,11 +1350,7 @@ impl App {
     }
   }
 
-  fn drawing_press(
-    &self,
-    event: PointerEvent,
-    room: Size<u32>,
-  ) -> Result<DrawingPress, Never> {
+  fn drawing_press(&self, event: PointerEvent, room: Size<u32>) -> Result<DrawingPress, Never> {
     match &self.view {
       View::Page(note) => match &note.mode {
         PageMode::Drawing(drawing) => {
@@ -1375,9 +1373,9 @@ impl App {
 
         Ok(Update::None)
       }
-      PointerEvent::Down { .. } | PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. } => {
-        self.pointer_down(event, room)
-      }
+      PointerEvent::Down { .. }
+      | PointerEvent::Scrolled { .. }
+      | PointerEvent::Pinched { .. } => self.pointer_down(event, room),
     }
   }
 
@@ -2319,7 +2317,13 @@ impl List {
     let Ok(area) = row_area(header, slot);
     let Ok(contains) = area.contains_point(Point::from(at));
 
-    Ok((slot < shown && row <= last && contains == Containment::Inside).then_some(row))
+    Ok(
+      (matches!(
+        (slot < shown, row <= last, contains),
+        (true, true, Containment::Inside)
+      ))
+      .then_some(row),
+    )
   }
 
   fn stand_on(&mut self, row: u32, shown: Visible) -> Result<(), Never> {
@@ -2332,7 +2336,9 @@ impl List {
       row.cmp(&self.first.within_limits_add(shown_2)),
     ) {
       (Ordering::Less, _) => row.max(1),
-      (_, Ordering::Equal | Ordering::Greater) => row.within_limits_add(1).within_limits_subtract(shown_2),
+      (_, Ordering::Equal | Ordering::Greater) => {
+        row.within_limits_add(1).within_limits_subtract(shown_2)
+      }
       (_, Ordering::Less) => self.first,
     };
 
@@ -2388,8 +2394,8 @@ impl List {
 
 #[cfg(test)]
 mod navigation_tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
   use console_core_color::palette::PaletteError;
 
   const ROOM: Size<u32> = Size {
@@ -2669,16 +2675,13 @@ mod navigation_tests {
 
     let second = LocalFiles::run(read_text(path))?;
     assert_eq!(second.matches("```excalidraw").count(), 1);
-    assert!(second.contains("freedraw") && second.contains("rectangle"));
+    assert!(second.contains("freedraw"));
+    assert!(second.contains("rectangle"));
 
     Ok(second)
   }
 
-  fn grouped(
-    app: &mut App,
-    path: &Path,
-    second: &str,
-  ) -> Result<(), Box<dyn std::error::Error>> {
+  fn grouped(app: &mut App, path: &Path, second: &str) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(select) = KeyPress::with_modifiers(Keysym::a, KeyPress::CONTROL);
     let Ok(_) = app.key_pressed_with_modifiers(select, ROOM);
     let selected = LocalFiles::run(read_text(path))?;
@@ -3102,8 +3105,14 @@ impl App {
   fn toolbar(&self, mut bar: Toolbar<'_>) -> Result<(), Never> {
     match &self.view {
       View::List(_) => {
-        let Ok((title, command)) = toolbar_areas(bar.header, bar.close, EM.within_limits_multiply(4));
-        let Ok(()) = strip::title(&mut bar.canvas.frame.shapes, title, Self::TITLE, &self.wearing);
+        let Ok((title, command)) =
+          toolbar_areas(bar.header, bar.close, EM.within_limits_multiply(4));
+        let Ok(()) = strip::title(
+          &mut bar.canvas.frame.shapes,
+          title,
+          Self::TITLE,
+          &self.wearing,
+        );
         let Ok(()) = strip::Button::Ready(Control::Note(NoteCommand::NewNote)).place(
           bar.canvas,
           command,
@@ -3247,7 +3256,9 @@ fn row_area(header: Area, slot: u32) -> Result<Area, Never> {
   Ok(Area {
     origin: Point { y, ..header.origin },
     size: Size {
-      height: ROW.within_limits_subtract(strip::GAP.unsigned_abs()).cast_signed(),
+      height: ROW
+        .within_limits_subtract(strip::GAP.unsigned_abs())
+        .cast_signed(),
       ..header.size
     },
   })
@@ -3310,7 +3321,10 @@ fn note_row(
       ..area.origin
     },
     size: Size {
-      width: area.size.width.within_limits_subtract(inset.within_limits_multiply(2)),
+      width: area
+        .size
+        .width
+        .within_limits_subtract(inset.within_limits_multiply(2)),
       ..area.size
     },
   };
@@ -3406,12 +3420,19 @@ fn place_diagram(
       let Ok(width) = whole_u32(f64::from(pixels.width) * scale);
       let Ok(height) = whole_u32(f64::from(pixels.height) * scale);
       let Ok(x) = fitted::<u32, i32>(
-        column
-          .left
-          .within_limits_add(column.width.within_limits_subtract(width).within_limits_divide(2)),
+        column.left.within_limits_add(
+          column
+            .width
+            .within_limits_subtract(width)
+            .within_limits_divide(2),
+        ),
       );
       let Ok(y) = fitted::<u32, i32>(
-        HEADER.within_limits_add(available.within_limits_subtract(height).within_limits_divide(2)),
+        HEADER.within_limits_add(
+          available
+            .within_limits_subtract(height)
+            .within_limits_divide(2),
+        ),
       );
       let at = Point { x, y };
       let size = Size {
@@ -3464,7 +3485,10 @@ fn diagram_shapes(
   let Ok(chrome) = toolbar_background(room, wearing);
   let mut shapes = vec![ground, chrome];
   let Ok(column) = appearance::column(room);
-  let available = room.height.within_limits_subtract(HEADER.within_limits_multiply(2)).max(1);
+  let available = room
+    .height
+    .within_limits_subtract(HEADER.within_limits_multiply(2))
+    .max(1);
   let Ok(()) = place_diagram(&mut shapes, preview, &column, available, ink);
   let Ok(count) = fitted::<_, u32>(preview.sources.len());
 
@@ -3472,13 +3496,19 @@ fn diagram_shapes(
     (1.., HEADER..) => {
       let folio = format!("{} of {count}", preview.selected.within_limits_add(1));
       let Ok(wide) = small_width(&folio);
-      let across = room.width.within_limits_subtract(wide).within_limits_divide(2);
-      let foot = room.height.within_limits_subtract(HEADER).within_limits_add(
-        strip::HEIGHT
-          .unsigned_abs()
-          .within_limits_subtract(SMALL)
-          .within_limits_divide(2),
-      );
+      let across = room
+        .width
+        .within_limits_subtract(wide)
+        .within_limits_divide(2);
+      let foot = room
+        .height
+        .within_limits_subtract(HEADER)
+        .within_limits_add(
+          strip::HEIGHT
+            .unsigned_abs()
+            .within_limits_subtract(SMALL)
+            .within_limits_divide(2),
+        );
       let Ok(number) = words(&folio, (across, foot), (SMALL, Weight::Plain), (wide, ink));
 
       shapes.push(number);

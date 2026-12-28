@@ -124,41 +124,38 @@ mod tests {
 
   fn improvement(here: &Network, other: &Network) -> Result<Option<Why>, Never> {
     let stronger = other.signal.within_limits_subtract(here.signal) >= CLEARLY;
-    let more_reach = here.band == Band::FiveGigahertz
-      && other.band == Band::TwoPointFourGigahertz
-      && other.signal >= here.signal;
-    let weak = here.signal < WEAK;
+    let more_reach = matches!(
+      (here.band, other.band, other.signal >= here.signal),
+      (Band::FiveGigahertz, Band::TwoPointFourGigahertz, true)
+    );
 
-    Ok((weak && (stronger || more_reach)).then_some(Why::Weak))
+    Ok(match (here.signal, stronger, more_reach) {
+      (..WEAK, true, _) | (..WEAK, _, true) => Some(Why::Weak),
+      _ => None,
+    })
   }
 
   fn nearer(here: &Network, other: &Network) -> Result<Option<Why>, Never> {
-    let change = here.signal >= WEAK
-      && here.band == Band::TwoPointFourGigahertz
-      && other.band == Band::FiveGigahertz
-      && other.signal >= NEAR;
-    Ok(change.then_some(Why::Near))
+    Ok(match (here.band, other.band, here.signal, other.signal) {
+      (Band::TwoPointFourGigahertz, Band::FiveGigahertz, WEAK.., NEAR..) => Some(Why::Near),
+      _ => None,
+    })
   }
 
   fn allowed(here: &Network, link: Receiving, other: &Network) -> Result<Option<Why>, Never> {
     let Ok(improved) = improvement(here, other);
     let Ok(near) = nearer(here, other);
-    let slow = link == Receiving::Slowest;
-    let rules = [
-      (
-        slow && (improved == Some(Why::Weak) || other.signal >= WEAK),
-        Why::Slow,
-      ),
-      (!slow && improved == Some(Why::Weak), Why::Weak),
-      (!slow && near == Some(Why::Near), Why::Near),
-    ];
-
-    let mut matching = rules
-      .into_iter()
-      .flat_map(|(applies, why)| applies.then_some(why));
-    let reason = matching.next();
-    assert_eq!(matching.next(), None, "{here:?} {link:?} {other:?}");
-    Ok(reason)
+    assert!(
+      !matches!((improved, near), (Some(_), Some(_))),
+      "{here:?} {link:?} {other:?}"
+    );
+    Ok(match (link, improved, other.signal) {
+      (Receiving::Slowest, Some(Why::Weak), _) | (Receiving::Slowest, _, WEAK..) => {
+        Some(Why::Slow)
+      }
+      (Receiving::Slowest, _, _) => None,
+      (Receiving::Faster | Receiving::Unknown, _, _) => improved.or(near),
+    })
   }
 
   fn network(association: Association) -> Result<Network, Never> {

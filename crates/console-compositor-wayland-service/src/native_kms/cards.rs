@@ -10,9 +10,7 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_operating_system::Effect;
 use console_operating_system::descriptor_wait::LocalPolling;
-use console_operating_system::kms::{
-  self, PresentationClock, Scanout, Session, Submission,
-};
+use console_operating_system::kms::{self, PresentationClock, Scanout, Session, Submission};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;

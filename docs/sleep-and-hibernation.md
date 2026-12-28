@@ -81,3 +81,24 @@ The disk checksum detects accidental damage. The experiment has no
 encryption or authentication. It is confined to test data. Whole-session
 support still needs task and resource freezing, persistent device state
 or reconnection, protected storage, lid events and platform power control.
+
+
+## Whole VM checkpoint
+
+`just consoleos-checkpoint` saves a disposable Q35 guest after the guest
+has locked the session and parked the applications. QEMU writes RAM, CPU
+and device state to a private temporary directory and exits. A new QEMU
+process uses the same firmware variables and disk. It restores the stopped
+machine before the test presses the power button.
+
+The test rejects a different account key and compares the entire scrolled
+browser image after unlock. It types into the still-focused field, checks
+both unsaved drafts and their placement, resumes the original blocked
+child once and fetches changed data over the isolated network. A second
+child start or a fresh kernel boot in the destination fails the check.
+
+This is host-assisted recovery for test data. The VM state contains
+unencrypted private information and is removed with the fixture. The
+kernel still needs its own protected checkpoint and device recovery for
+a physical system. The separate cold-start test restores only saved view
+positions and scroll. It never resumes or replays a child.

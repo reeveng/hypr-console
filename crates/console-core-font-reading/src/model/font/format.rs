@@ -31,7 +31,7 @@ impl FontFormat {
         let Ok(answer) = standalone_format(data);
 
         answer
-      },
+      }
     }
   }
 
@@ -155,6 +155,13 @@ mod tests {
             (console_core_font_fixtures::ttc::TTC, Sfnt(2)),
             (console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA, Type1),
         ];
+    check_pairs(pairs)
+  }
+
+  #[cfg(test)]
+  fn check_pairs(
+    pairs: [(&[u8], FontFormat); 5],
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     for (data, expected_format) in pairs {
       let fixture_value =
         crate::test_support::fixture_value(FontFormat::new(data), "fixture value")?;

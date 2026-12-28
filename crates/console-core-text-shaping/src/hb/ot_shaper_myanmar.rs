@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{ConsonantClass, GlyphChange, Requirements};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -463,9 +463,10 @@ fn position_myanmar_marks(
       Equality::Unequal => {}
     }
 
-    match Requirements::from(
-      pos == ot_position_t::POS_AFTER_MAIN && category == ot_category_t::OT_VBlw,
-    ) {
+    match Requirements::from(matches!(
+      (pos, category),
+      (ot_position_t::POS_AFTER_MAIN, ot_category_t::OT_VBlw)
+    )) {
       Requirements::Met => {
         pos = ot_position_t::POS_BELOW_C;
         let glyph_i_2_8 = buffer.info.glyph_record_mut(i_2)?;
@@ -475,8 +476,10 @@ fn position_myanmar_marks(
       Requirements::Unmet => {}
     }
 
-    match Requirements::from(pos == ot_position_t::POS_BELOW_C && category == ot_category_t::OT_A)
-    {
+    match Requirements::from(matches!(
+      (pos, category),
+      (ot_position_t::POS_BELOW_C, ot_category_t::OT_A)
+    )) {
       Requirements::Met => {
         let glyph_i_2_9 = buffer.info.glyph_record_mut(i_2)?;
         glyph_i_2_9.shaper_auxiliary = ot_position_t::POS_BEFORE_SUB;
@@ -485,9 +488,10 @@ fn position_myanmar_marks(
       Requirements::Unmet => {}
     }
 
-    match Requirements::from(
-      pos == ot_position_t::POS_BELOW_C && category == ot_category_t::OT_VBlw,
-    ) {
+    match Requirements::from(matches!(
+      (pos, category),
+      (ot_position_t::POS_BELOW_C, ot_category_t::OT_VBlw)
+    )) {
       Requirements::Met => {
         let glyph_i_2_10 = buffer.info.glyph_record_mut(i_2)?;
         glyph_i_2_10.shaper_auxiliary = pos;
@@ -496,15 +500,17 @@ fn position_myanmar_marks(
       Requirements::Unmet => {}
     }
 
-    match Requirements::from(pos == ot_position_t::POS_BELOW_C && category != ot_category_t::OT_A)
-    {
-      Requirements::Met => {
+    match (
+      Requirements::from(pos == ot_position_t::POS_BELOW_C),
+      Requirements::from(category != ot_category_t::OT_A),
+    ) {
+      (Requirements::Met, Requirements::Met) => {
         pos = ot_position_t::POS_AFTER_SUB;
         let glyph_i_2_11 = buffer.info.glyph_record_mut(i_2)?;
         glyph_i_2_11.shaper_auxiliary = pos;
         continue;
       }
-      Requirements::Unmet => {}
+      (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
     }
 
     let glyph_i_2_12 = buffer.info.glyph_record_mut(i_2)?;

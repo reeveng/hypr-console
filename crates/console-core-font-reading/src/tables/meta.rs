@@ -103,7 +103,7 @@ impl<'a> FontRead<'a> for ScriptLangTag<'a> {
 
     core::str::from_utf8(value_3)
       .map_err(|_| ReadError::MalformedData("LangScriptTag must be utf8"))
-      .map(|s| ScriptLangTag(s.trim_matches(|c| c == ' ' || c == ',')))
+      .map(|s| ScriptLangTag(s.trim_matches(|c| matches!(c, ' ' | ','))))
   }
 }
 
@@ -169,6 +169,15 @@ mod tests {
       })
     );
     let Ok(offset_data) = table.offset_data();
+    parse_offset_data(rec1, rec2, offset_data)
+  }
+
+  #[cfg(test)]
+  fn parse_offset_data(
+    rec1: crate::tables::meta::DataMapRecord,
+    rec2: crate::tables::meta::DataMapRecord,
+    offset_data: FontData<'_>,
+  ) -> ::core::result::Result<(), crate::read::ReadError> {
     let design_languages = rec1.data(offset_data)?;
     let supported_languages = rec2.data(offset_data)?;
     check_script_lang_tags(design_languages, &["en-latn", "latn"])?;

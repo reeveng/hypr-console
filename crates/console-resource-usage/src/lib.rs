@@ -3,8 +3,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -201,29 +201,9 @@ pub fn serialize(moment: &Moment) -> Result<String, EncodingError> {
   let Seconds(slept) = moment.slept;
   text.push_str(&format!(",\"slept\":{slept:.1}"));
 
-  match moment.energy {
-    Some(WattHours(energy)) => text.push_str(&format!(",\"energy\":{energy:.3}")),
-    None => {}
-  }
+  let Ok(()) = serialize_energy(moment, &mut text);
 
-  match moment.draw {
-    Some(draw) => text.push_str(&format!(",\"draw\":{draw:.2}")),
-    None => {}
-  }
-
-  match moment.gpu {
-    Some(gpu) => text.push_str(&format!(",\"gpu\":{gpu:.2}")),
-    None => {}
-  }
-
-  match moment.percent {
-    Some(percent) => text.push_str(&format!(",\"percent\":{percent}")),
-    None => {}
-  }
-
-  let encoded_power = (moment.power != Power::default())
-    .then(|| serde_json::to_string(&moment.power))
-    .transpose()?;
+  let encoded_power = serialize_encoded_power(moment, &mut text)?;
 
   match encoded_power {
     Some(power) => text.push_str(&format!(",\"power\":{power}")),
@@ -240,6 +220,39 @@ pub fn serialize(moment: &Moment) -> Result<String, EncodingError> {
   ));
 
   Ok(text)
+}
+
+fn serialize_energy(moment: &Moment, text: &mut String) -> Result<(), Never> {
+  match moment.energy {
+    Some(WattHours(energy)) => text.push_str(&format!(",\"energy\":{energy:.3}")),
+    None => {}
+  }
+
+  match moment.draw {
+    Some(draw) => text.push_str(&format!(",\"draw\":{draw:.2}")),
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn serialize_encoded_power(
+  moment: &Moment,
+  text: &mut String,
+) -> Result<Option<String>, EncodingError> {
+  match moment.gpu {
+    Some(gpu) => text.push_str(&format!(",\"gpu\":{gpu:.2}")),
+    None => {}
+  }
+
+  match moment.percent {
+    Some(percent) => text.push_str(&format!(",\"percent\":{percent}")),
+    None => {}
+  }
+
+  (moment.power != Power::default())
+    .then(|| serde_json::to_string(&moment.power))
+    .transpose()
 }
 
 fn object(named: &[(String, f64)], places: u32) -> Result<String, Never> {
@@ -326,13 +339,19 @@ fn account_windows(moments: &[Moment], used: &mut Used) -> Result<Option<f64>, N
 
     let Ok(()) = account_window(used, before, after, went);
 
-    match after.gpu {
-      Some(watts) => drawn = (drawn.0 + watts, drawn.1 + 1.0),
-      None => {}
-    }
+    let Ok(()) = account_windows_for_pair(&mut drawn, after);
   }
 
   Ok((drawn.1 > NONE).then(|| drawn.0 / drawn.1))
+}
+
+fn account_windows_for_pair(drawn: &mut (f64, f64), after: &Moment) -> Result<(), Never> {
+  match after.gpu {
+    Some(watts) => *drawn = (drawn.0 + watts, drawn.1 + 1.0),
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn elapsed(before: &Moment, after: &Moment) -> Result<Option<Seconds>, Never> {
@@ -528,6 +547,12 @@ fn grew(moments: &[Moment]) -> Result<Vec<(String, f64)>, Never> {
     (Some(first), Some(last)) => (first, last),
     (None, _) | (_, None) => return Ok(Vec::new()),
   };
+  let Ok(grown) = grew_grown(first, last);
+
+  largest(grown)
+}
+
+fn grew_grown(first: &Moment, last: &Moment) -> Result<BTreeMap<String, f64>, Never> {
   let earlier: BTreeMap<&str, f64> = first
     .held
     .iter()
@@ -549,7 +574,7 @@ fn grew(moments: &[Moment]) -> Result<Vec<(String, f64)>, Never> {
     }
   }
 
-  largest(grown)
+  Ok(grown)
 }
 
 pub fn watts(used: &Used) -> Result<Option<f64>, Never> {
@@ -601,31 +626,7 @@ pub fn summarize(used: &Used) -> Result<String, Never> {
       .push_str("never awake off the cable for a whole reading, so nothing says what it draws\n"),
   }
 
-  match used.gpu {
-    Some(gpu) => text.push_str(&format!("the graphics drew {gpu:.1} W\n")),
-    None => {}
-  }
-
-  match used.worst_sleep {
-    Some(slept) => {
-      let Ok(asleep_2) = stretch(slept.asleep);
-      let Ok(at_most) = slept.at_most();
-
-      text.push_str(&format!(
-                "the worst sleep drew at most {at_most:.2} W: {:.1} Wh over {asleep} asleep, woken at {}\n",
-                slept.watthours.0, slept.woke
-            , asleep = asleep_2));
-    }
-    None => {}
-  }
-
-  text.push_str("\nwhat spent the time awake\n");
-
-  for (named, seconds) in &used.busy {
-    let share = seconds / used.awake.0 * WHOLE;
-
-    text.push_str(&format!("  {named:<24}{share:>6.1} % of a core\n"));
-  }
+  let Ok(()) = summarize_push_str(used, &mut text);
 
   match used.grew.len() {
     0 => {}
@@ -642,4 +643,34 @@ pub fn summarize(used: &Used) -> Result<String, Never> {
   let Ok(()) = counts(&mut text, "what dumped core", &used.crashed);
 
   Ok(text)
+}
+
+fn summarize_push_str(used: &Used, text: &mut String) -> Result<(), Never> {
+  match used.gpu {
+    Some(gpu) => text.push_str(&format!("the graphics drew {gpu:.1} W\n")),
+    None => {}
+  }
+
+  match used.worst_sleep {
+    Some(slept) => {
+      let Ok(asleep_2) = stretch(slept.asleep);
+      let Ok(at_most) = slept.at_most();
+
+      text.push_str(&format!(
+                  "the worst sleep drew at most {at_most:.2} W: {:.1} Wh over {asleep} asleep, woken at {}\n",
+                  slept.watthours.0, slept.woke
+              , asleep = asleep_2));
+    }
+    None => {}
+  }
+
+  text.push_str("\nwhat spent the time awake\n");
+
+  for (named, seconds) in &used.busy {
+    let share = seconds / used.awake.0 * WHOLE;
+
+    text.push_str(&format!("  {named:<24}{share:>6.1} % of a core\n"));
+  }
+
+  Ok(())
 }

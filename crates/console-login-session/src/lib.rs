@@ -35,7 +35,6 @@ mod pam;
 
 use std::cell::Cell;
 use std::ffi::{CStr, CString, OsString, c_char, c_int, c_void};
-use std::fmt;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
@@ -110,31 +109,16 @@ pub enum Stage {
   OpeningSession,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoginError {
-  WrongSecret,
-  UnknownPerson,
-  Expired,
-  NotAllowed,
-  ContainsNul(Stage),
-  PamFailure { stage: Stage, code: i32 },
-}
-
-impl fmt::Display for LoginError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      LoginError::WrongSecret => write!(to, "that is not the pattern"),
-      LoginError::UnknownPerson => write!(to, "nobody by that name is on this machine"),
-      LoginError::Expired => write!(to, "the account or its password has expired"),
-      LoginError::NotAllowed => write!(to, "that account may not log in here"),
-      LoginError::ContainsNul(stage) => write!(
-        to,
-        "a word with a NUL in it cannot be handed to PAM while {stage:?}"
-      ),
-      LoginError::PamFailure { stage, code } => {
-        write!(to, "PAM failed while {stage:?}, with {code}")
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum LoginError {
+    WrongSecret => "that is not the pattern",
+    UnknownPerson => "nobody by that name is on this machine",
+    Expired => "the account or its password has expired",
+    NotAllowed => "that account may not log in here",
+    ContainsNul(stage: Stage) =>
+      "a word with a NUL in it cannot be handed to PAM while {stage:?}",
+    PamFailure { stage: Stage, code: i32 } => "PAM failed while {stage:?}, with {code}",
   }
 }
 
@@ -234,13 +218,7 @@ fn begun(request: Request<'_>, secret: PamSecret) -> Result<Transaction, LoginEr
   let service_2 = service?;
   let Ok(person) = c_string(request.person, Stage::Starting);
   let person_2 = person?;
-  let rules = match request.rules {
-    Rules::System => None,
-    Rules::Directory(folder) => match CString::new(folder.as_os_str().as_bytes()) {
-      Ok(folder_2) => Some(folder_2),
-      Err(_) => return Err(LoginError::ContainsNul(Stage::Starting)),
-    },
-  };
+  let rules = begun_rules(request)?;
   let state = Box::new(ConversationState {
     secret,
     person: person_2,
@@ -253,10 +231,7 @@ fn begun(request: Request<'_>, secret: PamSecret) -> Result<Transaction, LoginEr
       .cast::<c_void>(),
   };
   let mut handle: *mut pam::Handle = std::ptr::null_mut();
-  let rules_at = match &rules {
-    Some(rules_2) => rules_2.as_ptr(),
-    None => std::ptr::null(),
-  };
+  let Ok(rules_at) = begun_rules_at(&rules);
 
   // SAFETY: every string is a live CString; libpam copies the conversation
   // struct, and the state its data points at is boxed and moves into the
@@ -284,6 +259,23 @@ fn begun(request: Request<'_>, secret: PamSecret) -> Result<Transaction, LoginEr
     handle,
     state,
     last: pam::SUCCESS,
+  })
+}
+
+fn begun_rules(request: Request<'_>) -> Result<Option<CString>, LoginError> {
+  Ok(match request.rules {
+    Rules::System => None,
+    Rules::Directory(folder) => match CString::new(folder.as_os_str().as_bytes()) {
+      Ok(folder_2) => Some(folder_2),
+      Err(_) => return Err(LoginError::ContainsNul(Stage::Starting)),
+    },
+  })
+}
+
+fn begun_rules_at(rules: &Option<CString>) -> Result<*const i8, Never> {
+  Ok(match rules {
+    Some(rules_2) => rules_2.as_ptr(),
+    None => std::ptr::null(),
   })
 }
 
@@ -340,7 +332,7 @@ impl Transaction {
     )
   )]
   fn open(
-    mut self,
+    self,
     terminal: &str,
     environment: &[(&str, &str)],
     credentials: Credentials,
@@ -352,6 +344,22 @@ impl Transaction {
     // SAFETY: a live handle and a CString libpam copies before returning.
     let code = unsafe { pam::pam_set_item(self.handle, pam::TTY, item) };
 
+    Self::check_environment_setting(code)?;
+
+    for (name, value) in environment {
+      let Ok(pair) = c_string(&format!("{name}={value}"), Stage::SettingEnvironment);
+      let pair_2 = pair?;
+
+      // SAFETY: a live handle and a CString libpam copies before returning.
+      let code_3 = unsafe { pam::pam_putenv(self.handle, pair_2.as_ptr()) };
+
+      Self::check_environment_setting(code_3)?;
+    }
+
+    self.open_credentials(credentials)
+  }
+
+  fn check_environment_setting(code: i32) -> Result<(), LoginError> {
     match code {
       pam::SUCCESS => {}
       code_2 => {
@@ -361,23 +369,10 @@ impl Transaction {
       }
     }
 
-    for (name, value) in environment {
-      let Ok(pair) = c_string(&format!("{name}={value}"), Stage::SettingEnvironment);
-      let pair_2 = pair?;
+    Ok(())
+  }
 
-      // SAFETY: a live handle and a CString libpam copies before returning.
-      let code_3 = unsafe { pam::pam_putenv(self.handle, pair_2.as_ptr()) };
-
-      match code_3 {
-        pam::SUCCESS => {}
-        code_4 => {
-          let Ok(error) = login_error(Stage::SettingEnvironment, code_4);
-
-          return Err(error);
-        }
-      }
-    }
-
+  fn open_credentials(mut self, credentials: Credentials) -> Result<Session, LoginError> {
     match credentials {
       Credentials::Establish => {
         self.step(Stage::Credentials, pam::pam_setcred, pam::ESTABLISH_CRED)?

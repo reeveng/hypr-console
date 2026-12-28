@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 
 use console_core_facsimile_images::Color;
 use console_core_geometry::Size;
@@ -82,19 +82,21 @@ fn referred_count(reader: &mut Reader<'_>, byte: u8) -> Result<u32, DecodeError>
 
   match short {
     5 | 6 => Err(DecodeError::InvalidReferredCount),
-    7 => {
-      let rest = reader.bytes(3)?;
-      let count = match rest {
-        [a, b, c] => u32::from_be_bytes([byte & 0x1F, *a, *b, *c]),
-        _ => return Err(DecodeError::EndOfData),
-      };
-
-      reader.skip(count.within_limits_add(1).div_ceil(8))?;
-
-      Ok(count)
-    }
+    7 => referred_count_reader(reader, byte),
     count => Ok(u32::from(count)),
   }
+}
+
+fn referred_count_reader(reader: &mut Reader<'_>, byte: u8) -> Result<u32, DecodeError> {
+  let rest = reader.bytes(3)?;
+  let count = match rest {
+    [a, b, c] => u32::from_be_bytes([byte & 0x1F, *a, *b, *c]),
+    _ => return Err(DecodeError::EndOfData),
+  };
+
+  reader.skip(count.within_limits_add(1).div_ceil(8))?;
+
+  Ok(count)
 }
 
 fn referred(reader: &mut Reader<'_>, number: u32) -> Result<u32, DecodeError> {
@@ -116,9 +118,7 @@ fn referred(reader: &mut Reader<'_>, number: u32) -> Result<u32, DecodeError> {
 fn parse_header(reader: &mut Reader<'_>) -> Result<Header, DecodeError> {
   let number = reader.u32()?;
   let flags = reader.byte()?;
-  let kind = Kind::from_value(flags & 0x3F)?;
-  let byte = reader.byte()?;
-  let count = referred_count(reader, byte)?;
+  let (kind, count) = parse_kind(reader, flags)?;
   let mut refers = Vec::new();
 
   for _referred in 0..count {
@@ -132,20 +132,7 @@ fn parse_header(reader: &mut Reader<'_>) -> Result<Header, DecodeError> {
     }
   }
 
-  match flags & 0x40 {
-    0 => {
-      let _association = reader.byte()?;
-    }
-    _ => {
-      let _association = reader.u32()?;
-    }
-  }
-
-  let raw = reader.u32()?;
-  let length = match raw {
-    0xFFFF_FFFF => Length::Unknown,
-    known => Length::Known(known),
-  };
+  let length = parse_segment_length(reader, flags)?;
 
   Ok(Header {
     number,
@@ -155,13 +142,38 @@ fn parse_header(reader: &mut Reader<'_>) -> Result<Header, DecodeError> {
   })
 }
 
+fn parse_segment_length(reader: &mut Reader<'_>, flags: u8) -> Result<Length, DecodeError> {
+  let raw = parse_flags(reader, flags)?;
+  Ok(match raw {
+    0xFFFF_FFFF => Length::Unknown,
+    known => Length::Known(known),
+  })
+}
+
+fn parse_kind(reader: &mut Reader<'_>, flags: u8) -> Result<(Kind, u32), DecodeError> {
+  let kind = Kind::from_value(flags & 0x3F)?;
+  let byte = reader.byte()?;
+  let count = referred_count(reader, byte)?;
+  Ok((kind, count))
+}
+
+fn parse_flags(reader: &mut Reader<'_>, flags: u8) -> Result<u32, DecodeError> {
+  match flags & 0x40 {
+    0 => {
+      let _association = reader.byte()?;
+    }
+    _ => {
+      let _association = reader.u32()?;
+    }
+  }
+
+  reader.u32()
+}
+
 fn unknown_length(reader: &Reader<'_>) -> Result<u32, DecodeError> {
   let tail = reader.tail()?;
   let flags = tail.get(17).copied().ok_or(DecodeError::EndOfData)?;
-  let marker: [u8; 2] = match flags & 1 {
-    0 => [0xFF, 0xAC],
-    _ => [0x00, 0x00],
-  };
+  let Ok(marker) = unknown_length_marker(flags);
   let scanned = tail.get(18..).ok_or(DecodeError::EndOfData)?;
   let found = scanned
     .windows(6)
@@ -170,6 +182,14 @@ fn unknown_length(reader: &Reader<'_>) -> Result<u32, DecodeError> {
   let (_window, at) = found.ok_or(DecodeError::MissingEndMarker)?;
 
   Ok(at.within_limits_add(18).within_limits_add(6))
+}
+
+fn unknown_length_marker(flags: u8) -> Result<[u8; 2], console_core_never::Never> {
+  let marker: [u8; 2] = match flags & 1 {
+    0 => [0xFF, 0xAC],
+    _ => [0x00, 0x00],
+  };
+  Ok(marker)
 }
 
 pub(crate) fn parse_all<'a>(
@@ -188,10 +208,7 @@ pub(crate) fn parse_all<'a>(
     }
 
     let header = parse_header(&mut reader)?;
-    let length = match header.length {
-      Length::Known(length) => length,
-      Length::Unknown => unknown_length(&reader)?,
-    };
+    let length = parse_segment(&reader, &header)?;
     let body = reader.bytes(length)?;
     let kind = header.kind;
 
@@ -218,6 +235,13 @@ pub(crate) fn parse_all<'a>(
   Ok(())
 }
 
+fn parse_segment(reader: &Reader<'_>, header: &Header) -> Result<u32, DecodeError> {
+  Ok(match header.length {
+    Length::Known(length) => length,
+    Length::Unknown => unknown_length(reader)?,
+  })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Page {
   pub(crate) size: Size<u32>,
@@ -229,16 +253,20 @@ pub(crate) fn parse_page(data: &[u8]) -> Result<Page, DecodeError> {
   let width = reader.u32()?;
   let height = reader.u32()?;
   let _horizontal_resolution = reader.u32()?;
-  let _vertical_resolution = reader.u32()?;
-  let flags = reader.byte()?;
-  let _striping = reader.u16()?;
-  let default_pixel = match flags.wrapping_shr(2) & 1 {
-    0 => Color::White,
-    _ => Color::Black,
-  };
+  let default_pixel = parse_default_pixel(&mut reader)?;
 
   Ok(Page {
     size: Size { width, height },
     default_pixel,
+  })
+}
+
+fn parse_default_pixel(reader: &mut Reader<'_>) -> Result<Color, DecodeError> {
+  let _vertical_resolution = reader.u32()?;
+  let flags = reader.byte()?;
+  let _striping = reader.u16()?;
+  Ok(match flags.wrapping_shr(2) & 1 {
+    0 => Color::White,
+    _ => Color::Black,
   })
 }

@@ -98,7 +98,7 @@ fn probe_and_retry_backoff_stays_within_the_cap_without_wrapping() {
   let first: u64 = kani::any();
   let maximum: u64 = kani::any();
   let turn: u64 = kani::any();
-  kani::assume(first != 0 && maximum != 0);
+  kani::assume(![&first, &maximum].contains(&&0));
   let policy = RoutingPolicy {
     probe_every: NonZeroU64::new(first).unwrap(),
     max_probe_interval: NonZeroU64::new(maximum).unwrap(),

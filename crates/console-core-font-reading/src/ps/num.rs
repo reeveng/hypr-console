@@ -1,8 +1,8 @@
 //! Various types of number parsers.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::error::Error;
 use crate::Cursor;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_font_types::Fixed;
 
 #[inline]
@@ -12,7 +12,7 @@ pub(crate) fn parse_int(cursor: &mut Cursor, b0: u8) -> Result<i32, Error> {
       let Ok(answer) = parse_int_small(b0);
 
       Ok(answer)
-    },
+    }
     247..=250 => parse_int_positive_pair(cursor, b0),
     251..=254 => parse_int_negative_pair(cursor, b0),
     28 => parse_int_i16(cursor),
@@ -38,10 +38,7 @@ fn parse_int_positive_pair(cursor: &mut Cursor, b0: u8) -> Result<i32, Error> {
 
   Ok(::core::primitive::i32::wrapping_add(
     ::core::primitive::i32::wrapping_add(
-      ::core::primitive::i32::wrapping_mul(
-        ::core::primitive::i32::wrapping_sub(first, 247),
-        256,
-      ),
+      ::core::primitive::i32::wrapping_mul(::core::primitive::i32::wrapping_sub(first, 247), 256),
       second,
     ),
     108,
@@ -148,12 +145,16 @@ impl BcdComponents {
       }
     }
 
+    Self::parse_phase(phase, &mut value)
+  }
+
+  fn parse_phase(phase: BcdPhase, value: &mut BcdComponents) -> Result<Self, Error> {
     match phase {
       BcdPhase::NegativeExponent => value.exponent = value.exponent.wrapping_neg(),
       BcdPhase::Integer | BcdPhase::Fraction | BcdPhase::PositiveExponent => {}
     }
 
-    Ok(value)
+    Ok(*value)
   }
 
   fn read_nibble(
@@ -287,10 +288,7 @@ impl BcdComponents {
       _ => {}
     }
 
-    let scale_exponent = match scale {
-      BcdValueScale::BlueScale => 3,
-      BcdValueScale::Plain => 0,
-    };
+    let Ok(scale_exponent) = Self::value_scale_exponent(scale);
     let exponent = self
       .exponent
       .wrapping_add(self.exponent_add.wrapping_add(scale_exponent));
@@ -440,21 +438,36 @@ impl BcdComponents {
       }
     };
 
+    self.value_with_scale(scale, &mut result)
+  }
+
+  fn value_scale_exponent(
+    scale: BcdValueScale,
+  ) -> core::result::Result<i32, console_core_never::Never> {
+    Ok(match scale {
+      BcdValueScale::BlueScale => 3,
+      BcdValueScale::Plain => 0,
+    })
+  }
+
+  fn value_with_scale(
+    &self,
+    scale: BcdValueScale,
+    result: &mut i32,
+  ) -> core::result::Result<Fixed, console_core_never::Never> {
     match scale {
       BcdValueScale::BlueScale => {
-        let Ok(value_3) = Fixed::from_bits(result);
+        let Ok(value_3) = Fixed::from_bits(*result);
         let Ok(value_4) = Fixed::from_i32(1000);
 
         let Ok(value_19) = (value_3 / value_4).to_bits();
 
-        result = value_19;
+        *result = value_19;
       }
       BcdValueScale::Plain => {}
     }
 
-    let Ok(value_5) = Fixed::from_bits(::core::primitive::i32::wrapping_mul(result, self.sign));
-
-    Ok(value_5)
+    Fixed::from_bits(::core::primitive::i32::wrapping_mul(*result, self.sign))
   }
 
   #[must_use]
@@ -471,6 +484,10 @@ impl BcdComponents {
       _nonzero => {}
     }
 
+    self.finish_to_bits()
+  }
+
+  fn finish_to_bits(&self) -> Result<(Fixed, i32), console_core_never::Never> {
     let magnitude = BcdMagnitude {
       digits: self.number,
       exponent: self
@@ -625,24 +642,7 @@ pub(crate) fn parse_fixed_dynamic(cursor: &mut Cursor) -> Result<(Fixed, i32), E
           const MIN_SCALE_DIGITS: u32 = 5;
           let digits = num.ilog10().within_limits_add(1).max(MIN_SCALE_DIGITS);
           let initial_exponent = digits.within_limits_subtract(MIN_SCALE_DIGITS);
-          let Ok(index) = console_core_number_conversion::index(initial_exponent);
-          let base_divisor = BCD_POWER_TENS
-            .get(index)
-            .copied()
-            .ok_or(Error::InvalidNumber)?;
-          let exponent = match num.wrapping_sub(base_divisor).cmp(&BCD_INTEGER_LIMIT) {
-            core::cmp::Ordering::Greater => initial_exponent.within_limits_add(1),
-            core::cmp::Ordering::Equal | core::cmp::Ordering::Less => initial_exponent,
-          };
-          let Ok(scale_index) = console_core_number_conversion::index(exponent);
-          let divisor = BCD_POWER_TENS
-            .get(scale_index)
-            .copied()
-            .ok_or(Error::InvalidNumber)?;
-          let Ok(fixed) = Fixed::from_bits(num);
-          let Ok(scale) = Fixed::from_bits(divisor);
-          let Ok(signed_exponent) = console_core_number_conversion::wrapped::<_, i32>(exponent);
-          Ok((fixed / scale, signed_exponent))
+          parse_initial_exponent(num, initial_exponent)
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
           let Ok(value_16) = Fixed::from_bits(::core::primitive::i32::wrapping_shl(num, 16_u32));
@@ -653,6 +653,27 @@ pub(crate) fn parse_fixed_dynamic(cursor: &mut Cursor) -> Result<(Fixed, i32), E
     }
     _ => Err(Error::InvalidNumber),
   }
+}
+
+fn parse_initial_exponent(num: i32, initial_exponent: u32) -> Result<(Fixed, i32), Error> {
+  let Ok(index) = console_core_number_conversion::index(initial_exponent);
+  let base_divisor = BCD_POWER_TENS
+    .get(index)
+    .copied()
+    .ok_or(Error::InvalidNumber)?;
+  let exponent = match num.wrapping_sub(base_divisor).cmp(&BCD_INTEGER_LIMIT) {
+    core::cmp::Ordering::Greater => initial_exponent.within_limits_add(1),
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Less => initial_exponent,
+  };
+  let Ok(scale_index) = console_core_number_conversion::index(exponent);
+  let divisor = BCD_POWER_TENS
+    .get(scale_index)
+    .copied()
+    .ok_or(Error::InvalidNumber)?;
+  let Ok(fixed) = Fixed::from_bits(num);
+  let Ok(scale) = Fixed::from_bits(divisor);
+  let Ok(signed_exponent) = console_core_number_conversion::wrapped::<_, i32>(exponent);
+  Ok((fixed / scale, signed_exponent))
 }
 
 #[cfg(test)]
@@ -666,21 +687,7 @@ mod tests {
     let Ok(min_byte) = FontData::new(&[0]);
     let Ok(max_byte) = FontData::new(&[255]);
 
-    let asserted_value = parse_int(
-      &mut ({
-        let Ok(value) = empty.cursor();
-        value
-      }),
-      32,
-    )?;
-    assert_eq!(asserted_value, -107);
-    let asserted_value_2 = parse_int(
-      &mut ({
-        let Ok(value) = empty.cursor();
-        value
-      }),
-      246,
-    )?;
+    let asserted_value_2 = int_operands_asserted_value(empty)?;
     assert_eq!(asserted_value_2, 107);
 
     let asserted_value_3 = parse_int(
@@ -717,6 +724,27 @@ mod tests {
     )?;
     assert_eq!(asserted_value_6, -1131);
     ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn int_operands_asserted_value(
+    empty: FontData<'_>,
+  ) -> ::core::result::Result<i32, crate::ps::error::Error> {
+    let asserted_value = parse_int(
+      &mut ({
+        let Ok(value) = empty.cursor();
+        value
+      }),
+      32,
+    )?;
+    assert_eq!(asserted_value, -107);
+    parse_int(
+      &mut ({
+        let Ok(value) = empty.cursor();
+        value
+      }),
+      246,
+    )
   }
 
   #[test]

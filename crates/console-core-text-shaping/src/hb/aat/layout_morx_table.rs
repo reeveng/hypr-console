@@ -1,9 +1,9 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::explicit_answers::{
-  ActionReadiness, ActionStart, AdvancePermission, Alternatives, Flag, LowerBound, Maximum,
-  PatternMatch, Requirements, UpdateMode, UpperBound,
+  ActionReadiness, ActionStart, AdvancePermission, Flag, LowerBound, Maximum, Orientation,
+  PatternMatch, Presence, Requirements, UpdateMode, UpperBound,
 };
 use crate::hb::buffer::GlyphSlice;
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -12,7 +12,8 @@ use super::map::{AatMap, AatMapBuilder, RangeFlags};
 use crate::U32Set;
 use crate::hb::Shaper;
 use crate::hb::aat::layout_common::{
-  AatApplyContext, ClassCache, START_OF_TEXT, TypedCollectGlyphs, get_class,
+  AatApplyContext, ClassCache, START_OF_TEXT, StateTransition, TypedCollectGlyphs, get_class,
+  mark_boundary,
 };
 use crate::hb::buffer::BufferState;
 use crate::hb::ot_layout::MAX_CONTEXT_LENGTH;
@@ -74,17 +75,21 @@ pub fn compile_flags(
         console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LETTER_CASE);
       let Ok(lower_case) =
         console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LOWER_CASE);
-      let selected = has_feature(feature_type, feature_settings)
-        || (feature_type == letter_case
-          && feature_settings == u16::from(FEATURE_SELECTOR_SMALL_CAPS)
-          && has_feature(
-            lower_case,
-            u16::from(FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS),
-          ));
+      let small_caps = (letter_case, u16::from(FEATURE_SELECTOR_SMALL_CAPS));
 
-      match Requirements::from(selected) {
-        Requirements::Met => {}
-        Requirements::Unmet => continue 'over_feature_2,
+      match (
+        has_feature(feature_type, feature_settings),
+        (feature_type, feature_settings) == small_caps,
+      ) {
+        (true, _) => {}
+        (false, false) => continue 'over_feature_2,
+        (false, true) => match Flag::from(has_feature(
+          lower_case,
+          u16::from(FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS),
+        )) {
+          Flag::Set => {}
+          Flag::Clear => continue 'over_feature_2,
+        },
       }
 
       let Ok(disable) = feature.disable_flags();
@@ -174,18 +179,17 @@ pub fn apply<'a>(
         Flag::Clear => {}
       }
 
-      match Requirements::from(
-        !subtable_3.is_all_directions()
-          && matches!(
-            {
-              let Ok(explicit_value) = c.buffer.direction.is_vertical();
-              explicit_value
-            },
-            crate::explicit_answers::Orientation::Vertical
-          ) != subtable_3.is_vertical(),
+      let Ok(orientation) = c.buffer.direction.is_vertical();
+
+      match (
+        subtable_3.is_all_directions(),
+        orientation,
+        subtable_3.is_vertical(),
       ) {
-        Requirements::Met => continue 'over_subtable_2,
-        Requirements::Unmet => {}
+        (false, Orientation::Vertical, false) | (false, Orientation::Horizontal, true) => {
+          continue 'over_subtable_2;
+        }
+        _ => {}
       }
 
       let Ok(sub_feature_flags) = subtable_3.sub_feature_flags();
@@ -259,13 +263,13 @@ where
       migrated_value
     }) {
       Ok(entry) => {
-        match Requirements::from(
-          entry.new_state == START_OF_TEXT
-            && (Ctx::is_action_initiable(&entry) == ActionStart::Blocked)
-            && (Ctx::is_actionable(&entry) == ActionReadiness::Blocked),
+        match (
+          entry.new_state,
+          Ctx::is_action_initiable(&entry),
+          Ctx::is_actionable(&entry),
         ) {
-          Requirements::Met => continue,
-          Requirements::Unmet => {}
+          (START_OF_TEXT, ActionStart::Blocked, ActionReadiness::Blocked) => continue,
+          _ => {}
         }
 
         let Ok(_) = classes.insert({
@@ -402,9 +406,9 @@ fn drive_checked<
       PatternMatch::Mismatched => {
         let Ok(status) = ac.buffer.state();
 
-        match Alternatives::from(ac.buffer.idx == ac.buffer.len || status != BufferState::Ready) {
-          Alternatives::Any => break,
-          Alternatives::None => {}
+        match (ac.buffer.idx == ac.buffer.len, status) {
+          (false, BufferState::Ready) => {}
+          _ => break,
         }
 
         state = START_OF_TEXT;
@@ -436,67 +440,34 @@ fn drive_checked<
 
     let next_state = entry.new_state;
 
-    let is_safe_to_break = (Ctx::is_actionable(&entry) == ActionReadiness::Blocked)
-      && (state == START_OF_TEXT
-        || ((Ctx::can_advance(&entry) == AdvancePermission::Denied)
-          && next_state == START_OF_TEXT)
-        || {
-          match machine.entry(START_OF_TEXT, class) {
-            Ok(wouldbe_entry) => {
-              (Ctx::is_actionable(&wouldbe_entry) == ActionReadiness::Blocked)
-                && (next_state == wouldbe_entry.new_state
-                  && Ctx::can_advance(&entry) == Ctx::can_advance(&wouldbe_entry))
-            }
-            Err(_invalid_state_entry) => false,
-          }
-        })
-      && (match LowerBound::from(state < 64) {
-        LowerBound::Below => {
-          let Ok(state_u32) = console_core_number_conversion::wrapped::<_, u32>(state);
-          (ac.start_end_safe_to_break & u64::wrapping_shl(1, state_u32)) != 0
-        }
-        LowerBound::NotBelow => match machine.entry(state, u16::from(aat::class::END_OF_TEXT)) {
-          Ok(end_entry) => Ctx::is_actionable(&end_entry) == ActionReadiness::Blocked,
-          Err(_invalid_state_entry) => false,
-        },
-      });
-
-    match Requirements::from(
-      !is_safe_to_break
-        && ({
-          let Ok(explicit_value) = ac.buffer.backtrack_len();
-          explicit_value
-        }) > 0
-        && ac.buffer.idx < ac.buffer.len,
-    ) {
-      Requirements::Met => {
-        let Ok(()) = ac.buffer.unsafe_to_break_from_outbuffer(
-          Some(
-            ({
-              let Ok(explicit_value) = ac.buffer.backtrack_len();
-              explicit_value
-            })
-            .wrapping_sub(1),
-          ),
-          Some(ac.buffer.idx.wrapping_add(1)),
-        );
-      }
-      Requirements::Unmet => {}
-    }
+    let transition = |item: &StateEntry<T>| StateTransition {
+      action: Ctx::is_actionable(item),
+      next_state: item.new_state,
+      advance: Presence::from(Ctx::can_advance(item) == AdvancePermission::Allowed),
+    };
+    let Ok(safety) = transition(&entry).break_safety(
+      state,
+      ac.start_end_safe_to_break,
+      || match machine.entry(START_OF_TEXT, class) {
+        Ok(initial) => Some(transition(&initial)),
+        Err(_invalid_state_entry) => None,
+      },
+      || match machine.entry(state, u16::from(aat::class::END_OF_TEXT)) {
+        Ok(final_entry) => Some(Ctx::is_actionable(&final_entry)),
+        Err(_invalid_state_entry) => None,
+      },
+    );
+    let Ok(()) = mark_boundary(ac.buffer, safety);
 
     c.transition(&entry, ac);
 
     state = next_state;
 
-    match Alternatives::from(
-      ac.buffer.idx >= ac.buffer.len
-        || ({
-          let Ok(explicit_value) = ac.buffer.state();
-          explicit_value
-        }) != BufferState::Ready,
-    ) {
-      Alternatives::Any => break,
-      Alternatives::None => {}
+    let Ok(status) = ac.buffer.state();
+
+    match (ac.buffer.idx < ac.buffer.len, status) {
+      (true, BufferState::Ready) => {}
+      _ => break,
     }
 
     match PatternMatch::from(Ctx::can_advance(&entry) == AdvancePermission::Allowed) {
@@ -659,9 +630,9 @@ impl DriverContext<NoPayload> for RearrangementCtx {
       Equality::Equal => {}
     }
 
-    match Requirements::from(flags & Self::VERB != 0 && self.start < self.end) {
-      Requirements::Unmet => return Some(()),
-      Requirements::Met => {}
+    match (flags & Self::VERB, self.start < self.end) {
+      (0, _) | (_, false) => return Some(()),
+      (_, true) => {}
     }
 
     let Ok(action) = rearrangement(flags & Self::VERB);
@@ -674,8 +645,7 @@ impl DriverContext<NoPayload> for RearrangementCtx {
     } = motion;
 
     match Requirements::from(
-      (self.end.wrapping_sub(self.start) >= l.wrapping_add(r))
-        && (self.end.wrapping_sub(self.start) <= MAX_CONTEXT_LENGTH),
+      (l.wrapping_add(r)..=MAX_CONTEXT_LENGTH).contains(&self.end.wrapping_sub(self.start)),
     ) {
       Requirements::Unmet => return Some(()),
       Requirements::Met => {}
@@ -747,16 +717,9 @@ impl DriverContext<ContextualEntryData> for ContextualCtx<'_> {
   }
 
   fn is_actionable(entry: &StateEntry<ContextualEntryData>) -> ActionReadiness {
-    ActionReadiness::from(
-      ({
-        let Ok(value) = entry.payload.mark_index.get();
-        value
-      }) != 0xFFFF
-        || ({
-          let Ok(value) = entry.payload.current_index.get();
-          value
-        }) != 0xFFFF,
-    )
+    let Ok(mark) = entry.payload.mark_index.get();
+    let Ok(current) = entry.payload.current_index.get();
+    ActionReadiness::from((mark, current) != (u16::MAX, u16::MAX))
   }
 
   #[inline(always)]
@@ -765,11 +728,9 @@ impl DriverContext<ContextualEntryData> for ContextualCtx<'_> {
     entry: &StateEntry<ContextualEntryData>,
     ac: &mut AatApplyContext,
   ) -> Option<()> {
-    match Requirements::from(ac.buffer.idx == ac.buffer.len && !self.mark_set) {
-      Requirements::Met => {
-        return Some(());
-      }
-      Requirements::Unmet => {}
+    match (ac.buffer.idx == ac.buffer.len, self.mark_set) {
+      (true, false) => return Some(()),
+      _ => {}
     }
 
     let mut replacement = None;
@@ -917,17 +878,14 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
   }
 
   fn is_actionable(entry: &StateEntry<InsertionEntryData>) -> ActionReadiness {
-    ActionReadiness::from(
-      (entry.flags & (Self::CURRENT_INSERT_COUNT | Self::MARKED_INSERT_COUNT) != 0)
-        && (({
-          let Ok(value) = entry.payload.current_insert_index.get();
-          value
-        }) != 0xFFFF
-          || ({
-            let Ok(value) = entry.payload.marked_insert_index.get();
-            value
-          }) != 0xFFFF),
-    )
+    match entry.flags & (Self::CURRENT_INSERT_COUNT | Self::MARKED_INSERT_COUNT) {
+      0 => ActionReadiness::Blocked,
+      _ => {
+        let Ok(current) = entry.payload.current_insert_index.get();
+        let Ok(marked) = entry.payload.marked_insert_index.get();
+        ActionReadiness::from((current, marked) != (u16::MAX, u16::MAX))
+      }
+    }
   }
 
   #[inline(always)]
@@ -974,11 +932,11 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
           Ok(()) => {}
         }
 
-        match Requirements::from(ac.buffer.idx < ac.buffer.len && !before) {
-          Requirements::Met => {
+        match (ac.buffer.idx < ac.buffer.len, before) {
+          (true, false) => {
             let Ok(()) = ac.buffer.copy_glyph();
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
 
         for i in 0..count {
@@ -996,11 +954,11 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
           }));
         }
 
-        match Requirements::from(ac.buffer.idx < ac.buffer.len && !before) {
-          Requirements::Met => {
+        match (ac.buffer.idx < ac.buffer.len, before) {
+          (true, false) => {
             let Ok(()) = ac.buffer.skip_glyph();
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
 
         let Ok(fitted_2) = console_core_number_conversion::fitted::<_, u64>(count);
@@ -1058,11 +1016,11 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
         let before = flags & Self::CURRENT_INSERT_BEFORE != 0;
         let end = ac.buffer.out_len;
 
-        match Requirements::from(ac.buffer.idx < ac.buffer.len && !before) {
-          Requirements::Met => {
+        match (ac.buffer.idx < ac.buffer.len, before) {
+          (true, false) => {
             let Ok(()) = ac.buffer.copy_glyph();
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
 
         for i in 0..count {
@@ -1080,11 +1038,11 @@ impl DriverContext<InsertionEntryData> for InsertionCtx<'_> {
           }));
         }
 
-        match Requirements::from(ac.buffer.idx < ac.buffer.len && !before) {
-          Requirements::Met => {
+        match (ac.buffer.idx < ac.buffer.len, before) {
+          (true, false) => {
             let Ok(()) = ac.buffer.skip_glyph();
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
 
         match ac

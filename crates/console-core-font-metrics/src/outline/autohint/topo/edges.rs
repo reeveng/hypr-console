@@ -7,7 +7,7 @@
 //! serif, links) and then associate them with blue zones.
 
 use crate::explicit_answers::{
-  Alternatives, Flag, HintDirection, LowerBound, Minimum, Requirements, UpperBound,
+  Flag, HintDirection, LowerBound, Minimum, Requirements, UpperBound,
 };
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
@@ -32,28 +32,11 @@ pub(crate) fn compute_edges(
   y_scale: i32,
   group: ScriptGroup,
 ) -> Result<(), Never> {
-  let top_to_bottom_hinting = matches!(hint_direction, HintDirection::Descending);
-
   axis.edges.clear();
   let scale = metrics.scale;
 
-  let top_to_bottom_hinting_2 = match Alternatives::from(
-    axis.dim == Dimension::Horizontal || group != ScriptGroup::Default,
-  ) {
-    Alternatives::Any => false,
-    Alternatives::None => top_to_bottom_hinting,
-  };
-
-  let segment_length_threshold = match Equality::from(axis.dim == Dimension::Horizontal) {
-    Equality::Equal => {
-      let Ok(explicit_value) = fixed_div(crate::arguments::FixedQuotient {
-        numerator: 64,
-        denominator: y_scale,
-      });
-      explicit_value
-    }
-    Equality::Unequal => 0,
-  };
+  let Ok((order, segment_length_threshold)) =
+    compute_edges_order(axis, hint_direction, y_scale, group);
 
   let Ok(segment_width_threshold) = fixed_div(crate::arguments::FixedQuotient {
     numerator: 32,
@@ -99,29 +82,22 @@ pub(crate) fn compute_edges(
       Equality::Equal => {
         let Ok(height_i32) = console_core_number_conversion::wrapped::<_, i32>(segment.height);
 
-        match Alternatives::from(
-          height_i32 < segment_length_threshold
-            || (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(segment.delta);
-              migrated_value
-            }) > segment_width_threshold)
-            || segment.dir == Direction::None,
+        let Ok(delta) = console_core_number_conversion::wrapped::<_, i32>(segment.delta);
+
+        match (
+          height_i32 < segment_length_threshold,
+          delta > segment_width_threshold,
+          segment.dir,
         ) {
-          Alternatives::Any => continue,
-          Alternatives::None => {}
+          (true, ..) | (_, true, _) | (_, _, Direction::None) => continue,
+          _ => {}
         }
 
-        match Requirements::from(
-          segment.serif_ix.is_some()
-            && i32::wrapping_mul(2, {
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(segment.height);
-              migrated_value
-            }) < i32::wrapping_mul(3, segment_length_threshold),
-        ) {
-          Requirements::Met => continue,
-          Requirements::Unmet => {}
+        let short = height_i32.wrapping_mul(2) < segment_length_threshold.wrapping_mul(3);
+
+        match (segment.serif_ix, short) {
+          (Some(_), true) => continue,
+          _ => {}
         }
       }
       Equality::Unequal => {}
@@ -141,11 +117,12 @@ pub(crate) fn compute_edges(
       let Ok(fpos_i32) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
       let dist = i32::wrapping_sub(pos_i32, fpos_i32).abs();
 
-      match Requirements::from(
-        dist < edge_distance_threshold && edge.dir == segment.dir && dist < best_dist,
+      match (
+        dist < edge_distance_threshold.min(best_dist),
+        edge.dir == segment.dir,
       ) {
-        Requirements::Unmet => continue 'over_edge_ix_2,
-        Requirements::Met => {}
+        (true, true) => {}
+        _ => continue 'over_edge_ix_2,
       }
 
       match Equality::from(group == ScriptGroup::Default) {
@@ -196,7 +173,7 @@ pub(crate) fn compute_edges(
           last_ix: segment_ix_u16_2,
           ..Default::default()
         };
-        let Ok(()) = axis.insert_edge(edge, HintDirection::from(top_to_bottom_hinting_2));
+        let Ok(()) = axis.insert_edge(edge, order);
         let Ok(segment_ix_u16_3) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
         match axis.segments.font_record_mut(segment_ix) {
           Ok(element) => element,
@@ -254,6 +231,30 @@ pub(crate) fn compute_edges(
   Ok(())
 }
 
+fn compute_edges_order(
+  axis: &mut Axis,
+  hint_direction: HintDirection,
+  y_scale: i32,
+  group: ScriptGroup,
+) -> Result<(HintDirection, i32), Never> {
+  let order = match (axis.dim, group) {
+    (Dimension::Vertical, ScriptGroup::Default) => hint_direction,
+    _ => HintDirection::Ascending,
+  };
+
+  let segment_length_threshold = match Equality::from(axis.dim == Dimension::Horizontal) {
+    Equality::Equal => {
+      let Ok(explicit_value) = fixed_div(crate::arguments::FixedQuotient {
+        numerator: 64,
+        denominator: y_scale,
+      });
+      explicit_value
+    }
+    Equality::Unequal => 0,
+  };
+  Ok((order, segment_length_threshold))
+}
+
 #[doc = " Edges get reordered as they're built so we need to assign edge indices to"]
 #[doc = " segments in a second pass."]
 fn link_segments_to_edges(axis: &mut Axis) -> Result<(), Never> {
@@ -281,16 +282,25 @@ fn link_segments_to_edges(axis: &mut Axis) -> Result<(), Never> {
         Equality::Unequal => {}
       }
 
-      ix = match segment.edge_next_ix.map(|ix_2| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix_2);
-        migrated_value
-      }) {
-        Some(present) => present,
-        None => last_ix,
-      };
+      let Ok(()) = link_segments_to_edges_for_edges_element(&mut ix, last_ix, segment);
     }
   }
 
+  Ok(())
+}
+
+fn link_segments_to_edges_for_edges_element(
+  ix: &mut u64,
+  last_ix: u64,
+  segment: &mut crate::outline::autohint::topo::Segment,
+) -> Result<(), Never> {
+  *ix = match segment.edge_next_ix.map(|ix_2| {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix_2);
+    migrated_value
+  }) {
+    Some(present) => present,
+    None => last_ix,
+  };
   Ok(())
 }
 
@@ -340,29 +350,20 @@ fn compute_edge_properties(axis: &mut Axis) -> Result<(), Never> {
             Ok(element) => element,
             Err(_out_of_bounds) => return Ok(()),
           };
-          serif.edge_ix.is_some()
-            && serif.edge_ix
-              != Some({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, u16>(edge_ix);
-                migrated_value
-              })
+          let Ok(current) = console_core_number_conversion::wrapped::<_, u16>(edge_ix);
+          serif.edge_ix.is_some_and(|other| other != current)
         }
         None => false,
       };
 
       let Ok(linked) = segment.link(segments);
 
-      match Alternatives::from(
-        is_serif || linked.and_then(|candidate| candidate.edge_ix).is_some(),
-      ) {
-        Alternatives::Any => {
-          match set_edge_link(edges, segments, edge_ix, segment, Flag::from(is_serif)) {
-            Ok(()) => (),
-            Err(_out_of_bounds) => return Ok(()),
-          }
-        }
-        Alternatives::None => {}
+      match (is_serif, linked.and_then(|candidate| candidate.edge_ix)) {
+        (false, None) => {}
+        _ => match set_edge_link(edges, segments, edge_ix, segment, Flag::from(is_serif)) {
+          Ok(()) => (),
+          Err(_out_of_bounds) => return Ok(()),
+        },
       }
 
       match Equality::from(segment_ix == last_segment_ix) {
@@ -370,13 +371,7 @@ fn compute_edge_properties(axis: &mut Axis) -> Result<(), Never> {
         Equality::Unequal => {}
       }
 
-      segment_ix = match next_segment_ix.map(|ix| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix);
-        migrated_value
-      }) {
-        Some(present) => present,
-        None => last_segment_ix,
-      };
+      let Ok(()) = prepare_segment_ix(&mut segment_ix, last_segment_ix, next_segment_ix);
     }
 
     let edge_3 = match edges.font_record_mut(edge_ix) {
@@ -385,19 +380,43 @@ fn compute_edge_properties(axis: &mut Axis) -> Result<(), Never> {
     };
     edge_3.flags = TopoFlags::NORMAL;
 
-    match Requirements::from(roundness > 0 && roundness >= straightness) {
-      Requirements::Met => {
+    match (roundness, roundness >= straightness) {
+      (1.., true) => {
         edge_3.flags |= TopoFlags::ROUND;
       }
-      Requirements::Unmet => {}
+      _ => {}
     }
 
-    match Requirements::from(edge_3.serif_ix.is_some() && edge_3.link_ix.is_some()) {
-      Requirements::Met => {
-        edge_3.serif_ix = None;
-      }
-      Requirements::Unmet => {}
+    let Ok(()) = prepare_edge_ix(edge_3);
+  }
+
+  Ok(())
+}
+
+fn prepare_segment_ix(
+  segment_ix: &mut u64,
+  last_segment_ix: u64,
+  next_segment_ix: Option<u16>,
+) -> Result<(), Never> {
+  *segment_ix = match next_segment_ix.map(|ix| {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix);
+    migrated_value
+  }) {
+    Some(present) => present,
+    None => last_segment_ix,
+  };
+  Ok(())
+}
+
+fn prepare_edge_ix(edge_3: &mut Edge) -> Result<(), Never> {
+  match Requirements::from(matches!(
+    (&edge_3.serif_ix, &edge_3.link_ix),
+    (Some(_), Some(_))
+  )) {
+    Requirements::Met => {
+      edge_3.serif_ix = None;
     }
+    Requirements::Unmet => {}
   }
 
   Ok(())
@@ -415,9 +434,9 @@ pub(crate) fn compute_blue_edges(
   blues: &[ScaledBlue],
   group: ScriptGroup,
 ) -> Result<(), Never> {
-  match Requirements::from(axis.dim != Dimension::Vertical && group == ScriptGroup::Default) {
-    Requirements::Met => return Ok(()),
-    Requirements::Unmet => {}
+  match (axis.dim, group) {
+    (Dimension::Horizontal, ScriptGroup::Default) => return Ok(()),
+    _ => {}
   }
 
   let axis_scale = match Equality::from(axis.dim == Dimension::Horizontal) {
@@ -453,9 +472,9 @@ pub(crate) fn compute_blue_edges(
       );
       let is_major_dir = edge.dir == axis.major_dir;
 
-      match Alternatives::from(is_top ^ is_major_dir || is_neutral) {
-        Alternatives::None => continue 'inner_for_2,
-        Alternatives::Any => {}
+      match (is_top == is_major_dir, is_neutral) {
+        (true, false) => continue 'inner_for_2,
+        _ => {}
       }
 
       let (ref_pos, matching_blue) = match Equality::from(group == ScriptGroup::Default) {
@@ -494,13 +513,11 @@ pub(crate) fn compute_blue_edges(
 
       let Ok(contains) = edge.flags.contains(TopoFlags::ROUND);
 
-      match Requirements::from(
-        matches!(contains, crate::explicit_answers::Membership::Included)
-          && dist != 0
-          && !is_neutral,
-      ) {
-        Requirements::Unmet => continue 'inner_for_2,
-        Requirements::Met => {}
+      match (contains, dist, is_neutral) {
+        (crate::explicit_answers::Membership::Excluded, ..) | (_, 0, _) | (_, _, true) => {
+          continue 'inner_for_2;
+        }
+        _ => {}
       }
 
       let Ok(fpos_i32_3) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
@@ -612,10 +629,7 @@ fn set_edge_link(
   serif: Flag,
 ) -> Result<(), console_core_font_reading::ReadError> {
   let current = edges.font_record(edge_ix)?;
-  let (edge_link, segment_link) = match serif {
-    Flag::Set => (current.serif_ix, segment.serif_ix),
-    Flag::Clear => (current.link_ix, segment.link_ix),
-  };
+  let Ok((edge_link, segment_link)) = set_segment_link(segment, serif, current);
   let target = match (edge_link, segment_link) {
     (Some(edge), Some(other)) => {
       let linked = edges.font_record(edge)?;
@@ -638,6 +652,26 @@ fn set_edge_link(
     }
     (_, None) => edge_link,
   };
+  set_font_record_mut(edges, edge_ix, serif, target)
+}
+
+fn set_segment_link(
+  segment: &super::Segment,
+  serif: Flag,
+  current: &Edge,
+) -> Result<(Option<u16>, Option<u16>), Never> {
+  Ok(match serif {
+    Flag::Set => (current.serif_ix, segment.serif_ix),
+    Flag::Clear => (current.link_ix, segment.link_ix),
+  })
+}
+
+fn set_font_record_mut(
+  edges: &mut [Edge],
+  edge_ix: u64,
+  serif: Flag,
+  target: Option<u16>,
+) -> Result<(), console_core_font_reading::ReadError> {
   let edge = edges.font_record_mut(edge_ix)?;
 
   match serif {
@@ -760,8 +794,9 @@ mod tests {
         axis,
         scaled,
         HintDirection::from(class.script.hint_top_to_bottom),
-        match &scaled_metrics.axes {
-          [_, element, ..] => element,
+        {
+          let [_, element, ..] = &scaled_metrics.axes;
+          element
         }
         .scale,
         class.script.group,

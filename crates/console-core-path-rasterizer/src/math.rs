@@ -29,18 +29,21 @@ pub fn approx_powf(
     _ => {}
   }
 
-  let e = (match ::console_core_number_conversion::nearest_f32_from_u64(
-    <::core::primitive::u64 as ::core::convert::From<::core::primitive::u32>>::from(x.to_bits()),
-  ) {
-    ::core::result::Result::Ok(_converted_number) => _converted_number,
-  }) * (1.0f32
-    / match ::console_core_number_conversion::nearest_f32_from_i64(
+  let e = ({
+    let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_u64(
+      <::core::primitive::u64 as ::core::convert::From<::core::primitive::u32>>::from(
+        x.to_bits(),
+      ),
+    );
+    _converted_number
+  }) * (1.0f32 / {
+    let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
       <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
         i32::wrapping_shl(1, 23_u32),
       ),
-    ) {
-      ::core::result::Result::Ok(_converted_number) => _converted_number,
-    });
+    );
+    _converted_number
+  });
   let m = f32::from_bits((x.to_bits() & 0x007fffff) | 0x3f000000);
 
   let log2_x = e - 124.225_52_f32 - 1.498_030_3_f32 * m - 1.725_88_f32 / (0.352_088_72_f32 + m);
@@ -52,23 +55,25 @@ pub fn approx_powf(
   let mut a = x_2 + 121.274_055_f32;
   a -= f * 1.490_129_1_f32;
   a += 27.728_024_f32 / (4.842_525_5_f32 - f);
-  a *= match ::console_core_number_conversion::nearest_f32_from_i64(
-    <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-      i32::wrapping_shl(1, 23_u32),
-    ),
-  ) {
-    ::core::result::Result::Ok(_converted_number) => _converted_number,
+  a *= {
+    let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+      <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+        i32::wrapping_shl(1, 23_u32),
+      ),
+    );
+    _converted_number
   };
 
   Ok(
     match ::core::cmp::PartialOrd::partial_cmp(
       &(a),
-      &(match ::console_core_number_conversion::nearest_f32_from_u64(
-        <::core::primitive::u64 as ::core::convert::From<::core::primitive::u32>>::from(
-          f32::INFINITY.to_bits(),
-        ),
-      ) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+      &({
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_u64(
+          <::core::primitive::u64 as ::core::convert::From<::core::primitive::u32>>::from(
+            f32::INFINITY.to_bits(),
+          ),
+        );
+        _converted_number
       }),
     ) {
       Some(::core::cmp::Ordering::Less) => {

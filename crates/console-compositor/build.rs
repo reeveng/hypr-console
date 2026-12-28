@@ -48,15 +48,30 @@ fn main() -> io::Result<()> {
       let target = env::var("TARGET").map_err(io::Error::other)?;
       let host = env::var("HOST").map_err(io::Error::other)?;
       let Ok(compiler) = cxx_compiler(env::var_os("CXX"));
-      let kind = PluginTarget::from(
-        host == target && target.starts_with("x86_64-") && target.contains("-linux-"),
-      );
+      let native = PluginTarget::from(host == target);
 
-      match kind {
-        PluginTarget::LocalLinux => build_with_local_sdk(compiler, &output),
-        PluginTarget::Unavailable => omit_plugin(&output),
-      }
+      build_cursor_plugin(&output, compiler, &target, native)
     }
+  }
+}
+
+fn build_cursor_plugin(
+  output: &Path,
+  compiler: OsString,
+  target: &str,
+  native: PluginTarget,
+) -> io::Result<()> {
+  let supported = match native {
+    PluginTarget::LocalLinux => match PluginTarget::from(target.starts_with("x86_64-")) {
+      PluginTarget::LocalLinux => PluginTarget::from(target.contains("-linux-")),
+      PluginTarget::Unavailable => PluginTarget::Unavailable,
+    },
+    PluginTarget::Unavailable => PluginTarget::Unavailable,
+  };
+
+  match supported {
+    PluginTarget::LocalLinux => build_with_local_sdk(compiler, output),
+    PluginTarget::Unavailable => omit_plugin(output),
   }
 }
 

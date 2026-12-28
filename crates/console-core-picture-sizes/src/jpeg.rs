@@ -43,10 +43,7 @@ pub(crate) fn begins(head: &[u8]) -> Result<Signature, Never> {
 pub(crate) fn size(head: &[u8]) -> Result<Size<u32>, SizeError> {
   let Ok(bound) = fitted::<_, u64>(head.len());
 
-  let mut rest = match head.get(2..) {
-    Some(segments) => segments,
-    None => return Err(SizeError::Truncated),
-  };
+  let mut rest = head.get(2..).ok_or(SizeError::Truncated)?;
 
   for _segment in 0..=bound {
     match rest {

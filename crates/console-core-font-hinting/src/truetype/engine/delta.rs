@@ -55,8 +55,13 @@ impl Engine<'_> {
       },
     );
     let back_compat = gs.backward_compatibility;
-    let did_iup = matches!(gs.did_iup_x, crate::InterpolationProgress::Applied)
-      && matches!(gs.did_iup_y, crate::InterpolationProgress::Applied);
+    let did_iup = matches!(
+      (gs.did_iup_x, gs.did_iup_y),
+      (
+        crate::InterpolationProgress::Applied,
+        crate::InterpolationProgress::Applied
+      )
+    );
 
     for _ in 0..n_2 {
       let point_ix = self.value_stack.pop_index()?;
@@ -109,8 +114,10 @@ impl Engine<'_> {
           );
           let Ok(distance) = F26Dot6::from_bits(b);
 
-          let composite_vertical =
-            matches!(gs.glyph_kind, crate::GlyphKind::Composite) && gs.freedom_vector.y != 0;
+          let composite_vertical = matches!(
+            (gs.glyph_kind, gs.freedom_vector.y),
+            (crate::GlyphKind::Composite, ..=-1 | 1..)
+          );
           let movement = match (back_compat, did_iup, composite_vertical) {
             (crate::BackwardCompatibility::Disabled, _, _)
             | (crate::BackwardCompatibility::Enabled, false, true) => DeltaMovement::Move,
@@ -260,8 +267,9 @@ mod tests {
 
       engine.value_stack.push(1).required()?;
       engine.op_deltap(*opcode).required()?;
-      let point = (*match &engine.graphics.zones {
-        [_, element, ..] => element,
+      let point = (*{
+        let [_, element, ..] = &engine.graphics.zones;
+        element
       })
       .point({
         let Ok(value) = console_core_number_conversion::fitted::<_, u64>(point_ix);

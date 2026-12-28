@@ -6,7 +6,7 @@ use console_core_bounded_reads::{Effect, text};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_operating_system_files::transactions::{
+use console_operating_system_files_local::transactions::{
   descriptor_metadata, open_read_write_at_no_follow,
 };
 use rustix::fs::{CWD, FileType};
@@ -44,7 +44,22 @@ pub struct Framebuffer {
 impl Framebuffer {
   pub fn open(path: &Path) -> io::Result<Self> {
     let file = open_read_write_at_no_follow(CWD, path)?;
-    let stat = descriptor_metadata(&file)?;
+    let mode = Self::open_descriptor_metadata(&file)?;
+    let bytes = u64::from(mode.pitch).within_limits_multiply(u64::from(mode.size.height));
+    let mut previous = framebuffer_buffer(bytes)?;
+    file.read_exact_at(&mut previous, 0)?;
+    let pixels = framebuffer_buffer(bytes)?;
+
+    Ok(Self {
+      file,
+      mode,
+      pixels,
+      previous,
+    })
+  }
+
+  fn open_descriptor_metadata(file: &File) -> io::Result<OutputMode> {
+    let stat = descriptor_metadata(file)?;
 
     match (
       FileType::from_raw_mode(stat.st_mode),
@@ -61,32 +76,13 @@ impl Framebuffer {
 
     let number = rustix::fs::minor(stat.st_rdev);
     let metadata = format!("/sys/class/graphics/fb{number}");
-    let mode = Self::mode_from(Path::new(&metadata))?;
-    let bytes = u64::from(mode.pitch).within_limits_multiply(u64::from(mode.size.height));
-    let mut previous = framebuffer_buffer(bytes)?;
-    file.read_exact_at(&mut previous, 0)?;
-    let pixels = framebuffer_buffer(bytes)?;
-
-    Ok(Self {
-      file,
-      mode,
-      pixels,
-      previous,
-    })
+    Self::mode_from(Path::new(&metadata))
   }
 
   fn mode_from(directory: &Path) -> io::Result<OutputMode> {
-    let name = property(directory, FramebufferField::Name)?;
-    let bits = property(directory, FramebufferField::BitsPerPixel)?;
-    let bits_per_pixel = number(&bits)?;
-    let pan = property(directory, FramebufferField::Pan)?;
-    let offset = pair(&pan)?;
-    let rotate = property(directory, FramebufferField::Rotate)?;
-    let rotation = number(&rotate)?;
-    let stride = property(directory, FramebufferField::Stride)?;
-    let pitch = number(&stride)?;
-    let size = property(directory, FramebufferField::VirtualSize)?;
-    let dimensions = pair(&size)?;
+    let (name, bits_per_pixel) = Self::mode_from_bits_per_pixel(directory)?;
+    let (offset, rotation) = Self::mode_from_offset(directory)?;
+    let (pitch, dimensions) = Self::mode_from_pitch(directory)?;
 
     match (
       cfg!(target_endian = "little"),
@@ -103,6 +99,14 @@ impl Framebuffer {
       }
     }
 
+    Self::mode_from_with_dimensions(directory, pitch, dimensions)
+  }
+
+  fn mode_from_with_dimensions(
+    directory: &Path,
+    pitch: u32,
+    dimensions: (u32, u32),
+  ) -> io::Result<OutputMode> {
     let (width, height) = dimensions;
     let bytes = u64::from(pitch).within_limits_multiply(u64::from(height));
     let fits = pitch >= width.within_limits_multiply(4) && bytes <= MAX_FRAMEBUFFER_BYTES;
@@ -116,19 +120,46 @@ impl Framebuffer {
       }
     }
 
-    let mode = property(directory, FramebufferField::Mode)?;
-    let refresh_millihertz = match mode.trim().rsplit_once('-') {
-      Some((_, hz)) => {
-        let refresh_hz = number(hz)?;
-        refresh_hz.within_limits_multiply(1000)
-      }
-      None => 0,
-    };
+    let refresh_millihertz = Self::mode_from_refresh_millihertz(directory)?;
 
     Ok(OutputMode {
       size: Size { width, height },
       pitch,
       refresh_millihertz,
+    })
+  }
+
+  fn mode_from_bits_per_pixel(directory: &Path) -> io::Result<(String, u32)> {
+    let name = property(directory, FramebufferField::Name)?;
+    let bits = property(directory, FramebufferField::BitsPerPixel)?;
+    let bits_per_pixel = number(&bits)?;
+    Ok((name, bits_per_pixel))
+  }
+
+  fn mode_from_offset(directory: &Path) -> io::Result<((u32, u32), u32)> {
+    let pan = property(directory, FramebufferField::Pan)?;
+    let offset = pair(&pan)?;
+    let rotate = property(directory, FramebufferField::Rotate)?;
+    let rotation = number(&rotate)?;
+    Ok((offset, rotation))
+  }
+
+  fn mode_from_pitch(directory: &Path) -> io::Result<(u32, (u32, u32))> {
+    let stride = property(directory, FramebufferField::Stride)?;
+    let pitch = number(&stride)?;
+    let size = property(directory, FramebufferField::VirtualSize)?;
+    let dimensions = pair(&size)?;
+    Ok((pitch, dimensions))
+  }
+
+  fn mode_from_refresh_millihertz(directory: &Path) -> io::Result<u32> {
+    let mode = property(directory, FramebufferField::Mode)?;
+    Ok(match mode.trim().rsplit_once('-') {
+      Some((_, hz)) => {
+        let refresh_hz = number(hz)?;
+        refresh_hz.within_limits_multiply(1000)
+      }
+      None => 0,
     })
   }
 
@@ -190,7 +221,23 @@ pub enum TerminalActivity {
 impl Terminal {
   pub fn claim() -> io::Result<Self> {
     let tty = std::io::stdin().as_fd().try_clone_to_owned()?;
-    let stat = descriptor_metadata(&tty)?;
+    let tty_number = Self::claim_tty_number(&tty)?;
+
+    let active = console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::open_read_only(Path::new(ACTIVE_TTY)),
+    )?;
+    let previous = tcgetattr(&tty)?;
+    let terminal = Self {
+      tty,
+      number: tty_number,
+      active,
+      previous,
+    };
+    Self::claim_with_terminal(terminal)
+  }
+
+  fn claim_tty_number(tty: &OwnedFd) -> io::Result<u32> {
+    let stat = descriptor_metadata(tty)?;
     let tty_number = rustix::fs::minor(stat.st_rdev);
     let device_type = FileType::from_raw_mode(stat.st_mode);
     let major = rustix::fs::major(stat.st_rdev);
@@ -203,21 +250,14 @@ impl Terminal {
       _ => return Err(wrong_terminal()),
     }
 
-    let foreground = tcgetpgrp(&tty)?;
+    let foreground = tcgetpgrp(tty)?;
     (foreground == rustix::process::getpgrp())
       .then_some(())
       .ok_or_else(wrong_terminal)?;
+    Ok(tty_number)
+  }
 
-    let active = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(Path::new(ACTIVE_TTY)),
-    )?;
-    let previous = tcgetattr(&tty)?;
-    let terminal = Self {
-      tty,
-      number: tty_number,
-      active,
-      previous,
-    };
+  fn claim_with_terminal(terminal: Terminal) -> io::Result<Self> {
     let activity = terminal.activity()?;
 
     match activity {
@@ -244,17 +284,21 @@ impl Terminal {
     let bytes = value
       .get(..end)
       .ok_or_else(|| io::Error::other("invalid active VT name"))?;
-    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
-    let tty = text
-      .trim()
-      .strip_prefix("tty")
-      .ok_or_else(|| io::Error::other("invalid active VT name"))?;
-    let selected = number(tty)?;
+    let selected = Self::activity_from_utf(bytes)?;
 
     Ok(match selected.cmp(&self.number) {
       std::cmp::Ordering::Equal => TerminalActivity::Active,
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => TerminalActivity::Inactive,
     })
+  }
+
+  fn activity_from_utf(bytes: &[u8]) -> io::Result<u32> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    let tty = text
+      .trim()
+      .strip_prefix("tty")
+      .ok_or_else(|| io::Error::other("invalid active VT name"))?;
+    number(tty)
   }
 
   pub fn input(&self) -> Result<BorrowedFd<'_>, Never> {
@@ -347,6 +391,20 @@ mod tests {
       previous: vec![7; 24],
     };
 
+    let mut observed = prepare_observed(&mut surface)?;
+    surface.file.read_exact_at(&mut observed, 0)?;
+    assert_eq!(
+      observed,
+      [
+        10, 10, 10, 10, 10, 10, 10, 10, 0, 0, 0, 0, 20, 20, 20, 20, 20, 20, 20, 20, 0, 0, 0, 0
+      ]
+    );
+
+    check_observed(&mut surface, &mut observed)
+  }
+
+  #[cfg(test)]
+  fn prepare_observed(surface: &mut Framebuffer) -> io::Result<[u8; 24]> {
     surface.present(|pixels, frame_mode| {
       assert_eq!(frame_mode.pitch, 12);
 
@@ -357,15 +415,12 @@ mod tests {
         }
       }
     })?;
-    let mut observed = [0; 24];
-    surface.file.read_exact_at(&mut observed, 0)?;
-    assert_eq!(
-      observed,
-      [
-        10, 10, 10, 10, 10, 10, 10, 10, 0, 0, 0, 0, 20, 20, 20, 20, 20, 20, 20, 20, 0, 0, 0, 0
-      ]
-    );
+    let observed = [0; 24];
+    Ok(observed)
+  }
 
+  #[cfg(test)]
+  fn check_observed(surface: &mut Framebuffer, observed: &mut [u8; 24]) -> io::Result<()> {
     let failed = surface.try_present(|pixels, _| {
       pixels.fill(99);
       Err(io::Error::other("could not paint the rotated picture"))
@@ -378,11 +433,11 @@ mod tests {
 
     let mut after_failure = [0; 24];
     surface.file.read_exact_at(&mut after_failure, 0)?;
-    assert_eq!(after_failure, observed);
+    assert_eq!(after_failure, *observed);
 
     surface.restore()?;
-    surface.file.read_exact_at(&mut observed, 0)?;
-    assert_eq!(observed, [7; 24]);
+    surface.file.read_exact_at(observed, 0)?;
+    assert_eq!(*observed, [7; 24]);
 
     Ok(())
   }

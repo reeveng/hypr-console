@@ -462,7 +462,18 @@ mod tests {
     };
     let buf = make_index(options, count)?;
     let index = Index::new(&buf, version)?;
-    let built_off_size = match &index {
+    let Ok(built_off_size) = test_built_off_size(&index);
+    assert_eq!(built_off_size, offset_size);
+    let expected_count = u32::try_from(count)?;
+    assert_eq!(index.count(), expected_count);
+
+    test_ordinal(count, &index)
+  }
+
+  fn test_built_off_size(
+    index: &Index<'_>,
+  ) -> core::result::Result<u8, console_core_never::Never> {
+    Ok(match index {
       Index::Empty => 0,
       Index::Format1(v1) => {
         let Ok(size) = v1.off_size();
@@ -472,11 +483,10 @@ mod tests {
         let Ok(size) = v2.off_size();
         size
       }
-    };
-    assert_eq!(built_off_size, offset_size);
-    let expected_count = u32::try_from(count)?;
-    assert_eq!(index.count(), expected_count);
+    })
+  }
 
+  fn test_ordinal(count: u64, index: &Index<'_>) -> Result<(), crate::test_support::Failure> {
     for ordinal in 0..count {
       let object = index.get(ordinal)?;
       let Ok(byte) = console_core_number_conversion::wrapped::<_, u8>(ordinal);
@@ -495,18 +505,7 @@ mod tests {
     }: MakeIndexArguments,
     count: u64,
   ) -> Result<BeBuffer, crate::test_support::Failure> {
-    let mut buf = BeBuffer::default();
-
-    match version {
-      CffVersion::Cff1 => {
-        let value = u16::try_from(count)?;
-        buf.extend([value]);
-      }
-      CffVersion::Cff2 => {
-        let value = u32::try_from(count)?;
-        buf.extend([value]);
-      }
-    }
+    let mut buf = make_buf(version, count)?;
 
     match count {
       0 => return Ok(buf),
@@ -552,6 +551,23 @@ mod tests {
       let Ok(length) =
         console_core_number_conversion::index(ordinal.wrapping_add(1).wrapping_mul(10));
       buf.extend(core::iter::repeat_n(byte, length));
+    }
+
+    Ok(buf)
+  }
+
+  fn make_buf(version: CffVersion, count: u64) -> Result<BeBuffer, crate::test_support::Failure> {
+    let mut buf = BeBuffer::default();
+
+    match version {
+      CffVersion::Cff1 => {
+        let value = u16::try_from(count)?;
+        buf.extend([value]);
+      }
+      CffVersion::Cff2 => {
+        let value = u32::try_from(count)?;
+        buf.extend([value]);
+      }
     }
 
     Ok(buf)

@@ -4,8 +4,9 @@
 //! A subscription may wait between messages. The remaining fragments of a
 //! started message share a deadline. An exchange can also cap the first wait.
 
-use console_core_time::ElapsedTime;
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::io::{self, BufReader, IoSlice, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::BorrowedFd;
@@ -151,16 +152,9 @@ pub fn write_available<'socket>(bytes: &[u8]) -> impl Effect<(), io::Error, &'so
 
 #[doc = "Write one batch to a nonblocking stream and return the bytes accepted."]
 #[must_use = "this effect does nothing until it is run"]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the accepted byte count is a native index into the caller's buffers"
-  )
-)]
 pub fn write_vectored_available<'socket>(
   bytes: &[IoSlice<'_>],
-) -> impl Effect<usize, io::Error, &'socket UnixStream> {
+) -> impl Effect<NativeSize, io::Error, &'socket UnixStream> {
   move |socket: &mut &'socket UnixStream| socket.write_vectored(bytes)
 }
 
@@ -173,10 +167,7 @@ pub fn close_direction<'socket>(
 
 impl Connector for LocalSocket {
   fn connect(&mut self, address: Address<'_>, mode: Mode) -> io::Result<UnixStream> {
-    let socket_address = match address {
-      Address::Path(path) => SocketAddrUnix::new(path),
-      Address::Abstract(name) => SocketAddrUnix::new_abstract_name(name),
-    }?;
+    let socket_address = Self::connect_socket_address(address)?;
     let stream = connect_address(&socket_address)?;
 
     match mode {
@@ -185,6 +176,16 @@ impl Connector for LocalSocket {
     }
 
     Ok(stream)
+  }
+}
+
+impl LocalSocket {
+  fn connect_socket_address(address: Address<'_>) -> io::Result<SocketAddrUnix> {
+    let socket_address = match address {
+      Address::Path(path) => SocketAddrUnix::new(path),
+      Address::Abstract(name) => SocketAddrUnix::new_abstract_name(name),
+    }?;
+    Ok(socket_address)
   }
 }
 
@@ -252,20 +253,13 @@ impl<'a> Within<'a> {
 
 impl Read for Within<'_> {
   #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "the Read trait uses usize for byte counts"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit057_no_unbounded_wait",
     expect(
       explicit057_no_unbounded_wait,
       reason = "the remaining absolute deadline is set as the kernel read timeout before every read"
     )
   )]
-  fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+  fn read(&mut self, bytes: &mut [u8]) -> io::Result<NativeSize> {
     let remaining = time_left(self.deadline)?;
     self.stream.set_read_timeout(Some(remaining))?;
 
@@ -274,14 +268,7 @@ impl Read for Within<'_> {
 }
 
 impl Write for Within<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "the Write trait uses usize for byte counts"
-    )
-  )]
-  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<NativeSize> {
     let remaining = time_left(self.deadline)?;
     self.stream.set_write_timeout(Some(remaining))?;
 

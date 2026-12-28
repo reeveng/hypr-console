@@ -214,6 +214,16 @@ impl Standing {
       None => {}
     }
 
+    let Ok(()) = self.problem_midway(&mut lines);
+
+    let Ok(()) = self.problem_cramped(&mut lines);
+
+    let Ok(summary) = self.problem_summary(&mut lines);
+
+    Ok(Some((summary, lines.join("\n\n"))))
+  }
+
+  fn problem_midway(&self, lines: &mut Vec<String>) -> Result<(), Never> {
     match self.midway.len() {
       1.. => {
         lines.push(format!(
@@ -234,6 +244,10 @@ impl Standing {
       0 => {}
     }
 
+    Ok(())
+  }
+
+  fn problem_cramped(&self, lines: &mut Vec<String>) -> Result<(), Never> {
     match &self.cramped {
       Some(said) => lines.push(said.clone()),
       None => {}
@@ -249,6 +263,10 @@ impl Standing {
       0 => {}
     }
 
+    Ok(())
+  }
+
+  fn problem_summary(&self, lines: &mut Vec<String>) -> Result<String, Never> {
     match self.failing.len() {
       1.. => {
         let Ok(named) = self
@@ -285,9 +303,7 @@ impl Standing {
       0 => {}
     }
 
-    let Ok(summary) = self.summary();
-
-    Ok(Some((summary, lines.join("\n\n"))))
+    self.summary()
   }
 
   fn summary(&self) -> Result<String, Never> {
@@ -299,7 +315,7 @@ impl Standing {
     Self::summary_continued(self)
   }
 
-  fn summary_continued(&self, ) -> Result<String, Never> {
+  fn summary_continued(&self) -> Result<String, Never> {
     match self.midway.len() {
       1.. => return Ok("Update stopped halfway".to_string()),
       0 => {}
@@ -308,7 +324,7 @@ impl Standing {
     Self::summary_continued_continued(self)
   }
 
-  fn summary_continued_continued(&self, ) -> Result<String, Never> {
+  fn summary_continued_continued(&self) -> Result<String, Never> {
     match self.leftovers.len() {
       1.. => return Ok("Update didn't finish".to_string()),
       0 => {}
@@ -317,7 +333,7 @@ impl Standing {
     Self::summary_continued_continued_continued(self)
   }
 
-  fn summary_continued_continued_continued(&self, ) -> Result<String, Never> {
+  fn summary_continued_continued_continued(&self) -> Result<String, Never> {
     match DiskSpace::from(self.cramped.is_some()) {
       DiskSpace::Cramped => return Ok("Running out of room".to_string()),
       DiskSpace::Enough => {}
@@ -326,7 +342,7 @@ impl Standing {
     Self::summary_continued_continued_continued_continued(self)
   }
 
-  fn summary_continued_continued_continued_continued(&self, ) -> Result<String, Never> {
+  fn summary_continued_continued_continued_continued(&self) -> Result<String, Never> {
     match self.adrift.len() {
       1.. => return Ok("Files have changed".to_string()),
       0 => {}
@@ -563,6 +579,11 @@ mod tests {
       leftovers: vec!["/usr/local/bin/launcher".to_string()],
       ..also_cramped
     };
+    check_also_left(also_left)
+  }
+
+  #[cfg(test)]
+  fn check_also_left(also_left: Standing) -> Result<(), Failure> {
     let (summary_5, _) = card(&also_left)?;
     assert_eq!(summary_5, "Update didn't finish");
 

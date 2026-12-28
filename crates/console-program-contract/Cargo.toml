@@ -18,6 +18,7 @@ std = [
 ]
 
 [dependencies]
+console-core-universally-unique-identifiers.workspace = true
 console-core-effect.workspace = true
 console-core-fixed-capacity-vectors.workspace = true
 console-core-computer-concepts.workspace = true

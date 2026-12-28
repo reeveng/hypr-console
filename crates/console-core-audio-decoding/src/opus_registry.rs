@@ -113,8 +113,8 @@ impl Decoder for OpusDecoder {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   #[test]
   fn registered_opus_obeys_start_and_seek_pre_skip() -> Result<()> {

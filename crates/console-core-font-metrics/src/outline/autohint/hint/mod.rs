@@ -11,7 +11,7 @@ use super::{
   style::{GlyphStyle, ScriptGroup},
   topo::{self, Axis, Dimension},
 };
-use crate::explicit_answers::{Alternatives, Presence, Requirements};
+use crate::explicit_answers::{GlyphRole, Presence};
 
 #[doc = " Captures adjusted horizontal scale and outer edge positions to be used"]
 #[doc = " for horizontal metrics adjustments."]
@@ -95,14 +95,14 @@ fn hint_outline_impl(
 
   let [_, vertical] = &scaled_metrics.axes;
 
-  match Requirements::from(group == ScriptGroup::Default && vertical.blues.is_empty()) {
-    Requirements::Met => {
+  match (group, vertical.blues.is_empty()) {
+    (ScriptGroup::Default, true) => {
       return Ok(HintedPlan {
         hinted_metrics,
         axes,
       });
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   for (((dim, scaled), unscaled), recorded_axis) in [Dimension::Horizontal, Dimension::Vertical]
@@ -134,27 +134,23 @@ fn hint_outline_impl(
 
     match console_core_computer_concepts::Equality::from(dim == Dimension::Vertical) {
       console_core_computer_concepts::Equality::Equal => {
-        match Alternatives::from(
-          group != ScriptGroup::Default
-            || match glyph_style.map(|style| {
-              let Ok(is_non_base) = style.is_non_base();
+        let role = glyph_style.map(|style| {
+          let Ok(role) = style.is_non_base();
+          role
+        });
 
-              !matches!(is_non_base, crate::explicit_answers::GlyphRole::Other)
-            }) {
-              Some(present) => present,
-              None => true,
-            },
-        ) {
-          Alternatives::Any => {
+        match (group, role) {
+          (ScriptGroup::Default, Some(GlyphRole::Other)) => {}
+          _ => {
             let Ok(()) =
               topo::compute_blue_edges(&mut axis, scale_2, &unscaled.blues, &scaled.blues, group);
           }
-          Alternatives::None => {}
         }
       }
       console_core_computer_concepts::Equality::Unequal => {
-        hinted_metrics.x_scale = match &scaled_metrics.axes {
-          [element, ..] => element,
+        hinted_metrics.x_scale = {
+          let [element, ..] = &scaled_metrics.axes;
+          element
         }
         .scale;
       }

@@ -13,6 +13,6 @@ pub struct StandardLibraryProcessorBudget;
 
 impl ProcessorBudget for StandardLibraryProcessorBudget {
   fn worker_limit(&self) -> Result<NonZeroU32, Never> {
-    HostWorkers.parallelism()
+    HostWorkers::default().parallelism()
   }
 }

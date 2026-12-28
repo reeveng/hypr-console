@@ -1,8 +1,8 @@
 //! Wayland subsurface relationships and the parent-owned stacking state.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -106,22 +106,7 @@ impl Stack {
     order: Order,
   ) -> Result<(), ()> {
     let Ok(entries) = self.staged();
-    let moving = entries
-      .iter()
-      .position(|entry| entry.surface == *child)
-      .map(fixed_index)
-      .ok_or(())?;
-    let neighbor = entries
-      .iter()
-      .position(|entry| entry.surface == *sibling)
-      .map(fixed_index)
-      .ok_or(())?;
-    let Ok(source) = moving;
-    let Ok(target) = neighbor;
-    let (beginning, end) = match order {
-      Order::Above => (source, target.within_limits_add(1)),
-      Order::Below => (source, target),
-    };
+    let (beginning, end) = Self::restack_beginning(child, sibling, order, entries)?;
 
     let Ok(beginning_index) = index(beginning);
     let Ok(end_index) = index(end);
@@ -139,6 +124,30 @@ impl Stack {
     }
 
     Ok(())
+  }
+
+  fn restack_beginning(
+    child: &ObjectId,
+    sibling: &ObjectId,
+    order: Order,
+    entries: &mut Vec<Placement>,
+  ) -> Result<(u64, u64), ()> {
+    let moving = entries
+      .iter()
+      .position(|entry| entry.surface == *child)
+      .map(fixed_index)
+      .ok_or(())?;
+    let neighbor = entries
+      .iter()
+      .position(|entry| entry.surface == *sibling)
+      .map(fixed_index)
+      .ok_or(())?;
+    let Ok(source) = moving;
+    let Ok(target) = neighbor;
+    Ok(match order {
+      Order::Above => (source, target.within_limits_add(1)),
+      Order::Below => (source, target),
+    })
   }
 
   pub fn commit(&mut self) -> Result<(), Never> {
@@ -265,14 +274,7 @@ impl HandleRequest<wl_subsurface::WlSubsurface, ObjectId> for Desktop {
       }
     };
 
-    match changed {
-      Err(fault) => {
-        resource.post_error(wl_subsurface::Error::BadSurface, format!("{fault:?}"));
-      }
-      ::core::result::Result::Ok(_) => {}
-    }
-
-    Ok(())
+    Self::request_with_changed(resource, changed)
   }
 
   fn destroyed(
@@ -282,6 +284,22 @@ impl HandleRequest<wl_subsurface::WlSubsurface, ObjectId> for Desktop {
     child: &ObjectId,
   ) -> Result<(), Never> {
     let Ok(()) = state.remove_subsurface(child, &resource.id());
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_with_changed(
+    resource: &wl_subsurface::WlSubsurface,
+    changed: Result<(), crate::desktop::Rejected>,
+  ) -> Result<(), Never> {
+    match changed {
+      Err(fault) => {
+        resource.post_error(wl_subsurface::Error::BadSurface, format!("{fault:?}"));
+      }
+      ::core::result::Result::Ok(_) => {}
+    }
 
     Ok(())
   }

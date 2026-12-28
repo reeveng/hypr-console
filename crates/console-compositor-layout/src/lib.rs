@@ -90,10 +90,16 @@ impl Split {
   pub fn tiles(self, area: Rectangle<f64>) -> Result<Tiles, LayoutError> {
     let largest_extent = f64::from(f32::MAX);
     let Ok(end) = area.end();
-    let valid = end.x.is_finite()
-      && end.y.is_finite()
-      && (0.0..=largest_extent).contains(&area.size.width)
-      && (0.0..=largest_extent).contains(&area.size.height);
+    let valid = match [end.x, end.y]
+      .into_iter()
+      .all(|coordinate| coordinate.is_finite())
+      .then_some(area.size)
+    {
+      Some(size) => [size.width, size.height]
+        .into_iter()
+        .all(|extent| (0.0..=largest_extent).contains(&extent)),
+      None => false,
+    };
     let work_area = valid.then_some(area).ok_or(LayoutError::InvalidWorkArea)?;
     let Ok(tiles) = self.split(work_area);
 

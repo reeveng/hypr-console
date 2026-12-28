@@ -29,15 +29,24 @@ impl LevelScale {
     }
 
     for (matrix, scales) in m.m8.iter().zip(&mut s.ls8) {
-      for (remainder, coefficients) in (0_u8..6).zip(scales) {
-        for ((position, &weight), level) in (0_u8..64).zip(matrix).zip(coefficients) {
-          let Ok(norm) = norm_adjust8(QuantizerRemainder(remainder), position);
-          *level = i32::from(weight).wrapping_mul(i32::from(norm));
-        }
-      }
+      let Ok(()) = Self::from_scales(matrix, scales);
     }
 
     Ok(s)
+  }
+
+  fn from_scales(
+    matrix: &[u8; 64],
+    scales: &mut [[i32; 64]; 6],
+  ) -> core::result::Result<(), Never> {
+    for (remainder, coefficients) in (0_u8..6).zip(scales) {
+      for ((position, &weight), level) in (0_u8..64).zip(matrix).zip(coefficients) {
+        let Ok(norm) = norm_adjust8(QuantizerRemainder(remainder), position);
+        *level = i32::from(weight).wrapping_mul(i32::from(norm));
+      }
+    }
+
+    Ok(())
   }
 }
 
@@ -391,12 +400,7 @@ mod tests {
     let mut rng = 0x1234_5678_9abc_def1_u64;
 
     for iteration in 0_u32..5000 {
-      let magnitude = match iteration.wrapping_rem(4) {
-        0 => 64,
-        1 => 1024,
-        2 => 8192,
-        _ => 32_768,
-      };
+      let Ok(magnitude) = check_iteration(iteration);
       let Ok(d4) = random_coefficients::<16>(&mut rng, magnitude);
       let Ok(d8) = random_coefficients::<64>(&mut rng, magnitude);
       let mut base = [0; 192];
@@ -423,6 +427,16 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_iteration(iteration: u32) -> core::result::Result<u64, Never> {
+    Ok(match iteration.wrapping_rem(4) {
+      0 => 64,
+      1 => 1024,
+      2 => 8192,
+      _ => 32_768,
+    })
   }
 
   #[test]

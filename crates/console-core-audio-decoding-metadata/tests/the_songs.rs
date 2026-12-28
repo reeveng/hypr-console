@@ -261,12 +261,18 @@ fn opened(path: &Path, into: &mut String) -> Result<Option<TaggedFile>, Failure>
 
   let Ok(primary) = file.primary_tag();
 
+  opened_primary(into, primary)?;
+
+  Ok(Some(file))
+}
+
+fn opened_primary(into: &mut String, primary: Option<&Tag>) -> Result<(), Failure> {
   match primary {
     Some(primary_2) => writeln!(into, "primary {:?}", primary_2.tag_type)?,
     None => writeln!(into, "primary none")?,
   }
 
-  Ok(Some(file))
+  Ok(())
 }
 
 fn read(path: &Path, into: &mut String) -> Result<(), Failure> {
@@ -369,29 +375,44 @@ fn every_write() -> Result<String, Failure> {
 
   for song in WRITTEN_INTO {
     let at = fixture_path(&scratch, song)?;
-    let fixture = fixture_path(&folder, song)?;
-    let original = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(fixture),
-    )?;
-
-    LocalFiles::run(console_core_atomic_writes::whole(&at, &original))?;
+    let original = every_write_on_song(&folder, song, &at)?;
 
     writeln!(said, "== written into {song}")?;
 
-    match console_core_audio_decoding_metadata::tagged_wave(&original, &tag) {
-      Ok(changed) => LocalFiles::run(console_core_atomic_writes::whole(&at, &changed))?,
-      Err(fault) => writeln!(said, "unwritten: {fault}")?,
-    }
-
-    let after = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&at),
-    )?;
+    let after = check_song(&tag, &mut said, &at, &original)?;
 
     writeln!(said, "bytes {}", after.len())?;
     read_in_any_order(&at, &mut said)?;
   }
 
   Ok(said)
+}
+
+fn every_write_on_song(folder: &PathBuf, song: &str, at: &PathBuf) -> Result<Vec<u8>, Failure> {
+  let fixture = fixture_path(folder, song)?;
+  let original = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(fixture),
+  )?;
+
+  LocalFiles::run(console_core_atomic_writes::whole(at, &original))?;
+  Ok(original)
+}
+
+fn check_song(
+  tag: &Tag,
+  said: &mut String,
+  at: &PathBuf,
+  original: &[u8],
+) -> Result<Vec<u8>, Failure> {
+  match console_core_audio_decoding_metadata::tagged_wave(original, tag) {
+    Ok(changed) => LocalFiles::run(console_core_atomic_writes::whole(at, &changed))?,
+    Err(fault) => writeln!(said, "unwritten: {fault}")?,
+  }
+
+  let after = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read(at),
+  )?;
+  Ok(after)
 }
 
 #[test]

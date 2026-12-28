@@ -36,23 +36,18 @@ impl Type2 {
       None => vec![1.0],
     };
     let Ok(explicit_value_3) = Clamper::new(dict);
-    let clamper = match explicit_value_3 {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(explicit_value_4) = dict.get::<Number>(N);
-    let exponent = match explicit_value_4 {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let Ok(wide) = exponent.as_f64();
-    let Ok(n) = console_core_number_conversion::narrow_f32(wide);
+    Ok(explicit_value_3.and_then(|clamper| {
+      let Ok(explicit_value_4) = dict.get::<Number>(N);
+      let exponent = explicit_value_4?;
+      let Ok(wide) = exponent.as_f64();
+      let Ok(n) = console_core_number_conversion::narrow_f32(wide);
 
-    Ok(Some(Self {
-      c0,
-      c1,
-      clamper,
-      n: Exponent(n),
+      Some(Self {
+        c0,
+        c1,
+        clamper,
+        n: Exponent(n),
+      })
     }))
   }
 

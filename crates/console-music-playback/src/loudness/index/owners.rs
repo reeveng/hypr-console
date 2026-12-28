@@ -140,7 +140,7 @@ fn cached_owner(
   source: &Source,
   stamp: &Revision,
 ) -> Result<Option<Measurement>, Never> {
-  match (held.path == source.path && held.file == source.file).then_some(measurement) {
+  match ((&held.path, &held.file) == (&source.path, &source.file)).then_some(measurement) {
     Some(payload) => cached(payload, stamp),
     None => Ok(None),
   }

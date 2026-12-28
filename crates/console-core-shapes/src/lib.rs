@@ -138,7 +138,9 @@ pub fn hover_indicator(
   let Ok(wide) = width(size.width);
   let Ok(tall) = width(size.height);
   let inset = 6.min(wide.within_limits_divide(4));
-  let y = at.y.within_limits_add(tall.within_limits_subtract(4).max(0));
+  let y = at
+    .y
+    .within_limits_add(tall.within_limits_subtract(4).max(0));
   let from = Point {
     x: at.x.within_limits_add(inset),
     y,
@@ -255,7 +257,9 @@ pub fn panels(shapes: &[Shape]) -> Result<Vec<Panel>, Never> {
 pub fn text_runs(shapes: &[Shape]) -> Result<impl Iterator<Item = &Text>, Never> {
   Ok(shapes.iter().flat_map(|shape| match shape {
     Shape::Text(text) => Some(text),
-    Shape::Panel(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => None,
+    Shape::Panel(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => {
+      None
+    }
   }))
 }
 

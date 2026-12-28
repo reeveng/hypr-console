@@ -2384,9 +2384,9 @@ pub fn mct_prep_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod compound_parity {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::include::common::bitdepth::{BitDepth, BitDepth8, BitDepth16};
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::cmp;
 
   #[doc = r###"xorshift64*, so a failure reproduces from its seed."###]
@@ -2660,9 +2660,8 @@ away at both ends."###]
   }
 
   #[test]
-  fn compound_8bpc_matches_scalar() {
-    let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-    let token = Arm64::summon().expect("NEON is mandatory on aarch64");
+  fn compound_8bpc_matches_scalar() -> Result<(), &'static str> {
+    let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
     let mut rep = Report::default();
 
     for &(w, h) in SIZES {
@@ -2840,6 +2839,7 @@ away at both ends."###]
     }
 
     rep.finish("aarch64 8bpc compound kernels", 150);
+    Ok(())
   }
 
   #[must_use]
@@ -2917,9 +2917,8 @@ Returns the modal step, which is robust to the clamped ends."###]
   }
 
   #[test]
-  fn compound_16bpc_shift_tracks_bitdepth() {
-    let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-    let token = Arm64::summon().expect("NEON is mandatory on aarch64");
+  fn compound_16bpc_shift_tracks_bitdepth() -> Result<(), &'static str> {
+    let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
     let mut rep = Report::default();
 
     for &bitdepth in &[10u8, 12] {
@@ -3016,6 +3015,7 @@ Returns the modal step, which is robust to the clamped ends."###]
     }
 
     rep.finish("aarch64 16bpc compound shift", 6);
+    Ok(())
   }
 
   fn word_mask_case(
@@ -3160,9 +3160,8 @@ the only one a decoder that falls back to `prep_8tap_rust` for uncovered
 shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
 `BitDepth16::PREP_BIAS` in place."###]
   #[test]
-  fn compound_16bpc_values_match_scalar() {
-    let Ok(_lock) = crate::src::safe_simd::token_test_lock();
-    let token = Arm64::summon().expect("NEON is mandatory on aarch64");
+  fn compound_16bpc_values_match_scalar() -> Result<(), &'static str> {
+    let (_lock, token) = crate::src::safe_simd::neon_fixture()?;
     let mut rep = Report::default();
 
     const T16_LO: i32 = -20602 - 8192;
@@ -3412,6 +3411,7 @@ shapes can survive — so the oracle is simply `src/mc.rs`'s formulas with
     }
 
     rep.finish("aarch64 16bpc compound values", 300);
+    Ok(())
   }
 
   #[doc = r###"The oracles' own check: their constants must come from `BitDepth`, not

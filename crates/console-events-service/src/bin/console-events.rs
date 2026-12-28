@@ -202,7 +202,7 @@ fn stop(pid: &str) -> io::Result<()> {
   stop_continued(pid)
 }
 
-fn stop_continued(pid: &str, ) -> io::Result<()> {
+fn stop_continued(pid: &str) -> io::Result<()> {
   let number = pid.parse::<u32>().map_err(io::Error::other)?;
   let raw = i32::try_from(number).map_err(io::Error::other)?;
   let main = std::num::NonZeroI32::new(raw).ok_or(io::ErrorKind::InvalidInput)?;

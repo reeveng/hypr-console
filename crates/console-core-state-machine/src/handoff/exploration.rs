@@ -38,7 +38,7 @@ impl Model for Transfer {
   fn initial(&self) -> Result<Self::State, Failure> {
     let Ok(start) = Machine::initialize(self, None);
     let expected = Action::Apply(Step::Commit(*self));
-    (start.effect == Some(expected) && start.state == State::Pending(expected))
+    ((start.effect, start.state) == (Some(expected), State::Pending(expected)))
       .then_some(start.state)
       .ok_or(Failure::EarlyRelease)
   }
@@ -52,7 +52,7 @@ impl Model for Transfer {
 
     match ReplyFit::from(*before == State::Pending(reply.action)) {
       ReplyFit::ThisStep => self.check_reply(reply, turn),
-      ReplyFit::AnotherStep => (turn.state == *before && turn.effect.is_none())
+      ReplyFit::AnotherStep => ((turn.state, turn.effect) == (*before, None))
         .then_some(turn.state)
         .ok_or(Failure::StaleReply),
     }
@@ -60,7 +60,11 @@ impl Model for Transfer {
 }
 
 impl Transfer {
-  fn check_reply(&self, reply: Reply<Self, ()>, turn: Turn<Self>) -> Result<State<Self, ()>, Failure> {
+  fn check_reply(
+    &self,
+    reply: Reply<Self, ()>,
+    turn: Turn<Self>,
+  ) -> Result<State<Self, ()>, Failure> {
     match reply.action {
       Action::Apply(Step::Commit(_)) | Action::Inspect(Step::Commit(_)) => {
         self.check_commit(reply.outcome, &turn)?;
@@ -75,23 +79,24 @@ impl Transfer {
     let released = Action::Apply(Step::Release(*self));
 
     match outcome {
-      Outcome::Confirmed => {
-        (turn.effect == Some(released) && turn.state == State::Pending(released))
-          .then_some(())
-          .ok_or(Failure::EarlyRelease)
-      }
+      Outcome::Confirmed => ((turn.effect, turn.state)
+        == (Some(released), State::Pending(released)))
+        .then_some(())
+        .ok_or(Failure::EarlyRelease),
       Outcome::Refused(()) | Outcome::Unknown | Outcome::NotApplied => Self::unreleased(turn),
     }
   }
 
   fn unreleased(turn: &Turn<Self>) -> Result<(), Failure> {
     let committed = matches!(
-      turn.effect,
-      Some(Action::Apply(Step::Release(_)) | Action::Inspect(Step::Release(_)))
-    ) || matches!(
-      turn.state,
-      State::Pending(Action::Apply(Step::Release(_)) | Action::Inspect(Step::Release(_)))
-        | State::Complete(_)
+      (turn.effect, turn.state),
+      (
+        Some(Action::Apply(Step::Release(_)) | Action::Inspect(Step::Release(_))),
+        _
+      ) | (
+        _,
+        State::Pending(Action::Apply(Step::Release(_)) | Action::Inspect(Step::Release(_)))
+      ) | (_, State::Complete(_))
     );
     (!committed).then_some(()).ok_or(Failure::EarlyRelease)
   }

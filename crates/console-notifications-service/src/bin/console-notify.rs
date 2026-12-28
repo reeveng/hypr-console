@@ -72,10 +72,10 @@
 //! over a shared buffer is all there ever was behind the card, and it is what
 //! is written here.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimits;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
+use console_core_time::ElapsedTime;
 #[path = "console-notify/host.rs"]
 mod host;
 
@@ -109,10 +109,11 @@ use console_draw_surface::layer_focus::Selection;
 use console_draw_surface::scale::Scale;
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
 use console_draw_surface::{
-  SurfaceProvider, KeyboardEvent, LocalSurfaces, PointerCursor, PointerEvent, Surface, SurfaceError,
+  KeyboardEvent, LocalSurfaces, PointerCursor, PointerEvent, Surface, SurfaceError,
+  SurfaceProvider,
 };
-use console_notifications_service::activation::{Opened, Origin};
 use console_notifications_client::saying::Expiry;
+use console_notifications_service::activation::{Opened, Origin};
 use console_notifications_service::serving::{
   self, Armed, Holding, Modified, Target, Turn, Why, closed_signals,
 };
@@ -204,7 +205,7 @@ fn main() -> ExitCode {
       bus: LocalBus,
       colors: LocalPalette,
       surfaces: LocalSurfaces,
-      workers: HostWorkers,
+      workers: HostWorkers::default(),
       desktop: LocalDesktop::default(),
     })
   };
@@ -1153,11 +1154,11 @@ fn say_ran_out(
 
 fn pause_hovered(running: &mut Running<'_, impl Desktop>, now: Instant) -> Result<(), Never> {
   let mut hovered = std::collections::BTreeSet::new();
-  let Ok(visible) = running.holding.visible();
+  let Ok(visible) = running.holding.newest_first();
 
   match running.hover.as_ref() {
     Some(hover) => {
-      hovered.extend(visible.iter().flat_map(|active| {
+      hovered.extend(visible.flat_map(|active| {
         let Ok(name) = showing::application(active);
 
         (name == Some(hover.application.as_str()))
@@ -1231,12 +1232,12 @@ fn clipped(words: Text<'_>) -> Result<Clipped, Never> {
 }
 
 fn shown(holding: &Holding, wearing: &Wearing, hover: Option<&Hover>) -> Result<Stack, Never> {
-  let Ok(showing) = holding.visible();
+  let Ok(showing) = holding.newest_first();
   let (expanded, offset) = match hover {
     Some(open) => (Some(open.application.as_str()), open.offset),
     None => (None, 0),
   };
-  let Ok(banners) = showing::banners(&showing, expanded, offset);
+  let Ok(banners) = showing::banners_from(showing, expanded, offset);
   let Ok(said) = clip_banners(&banners);
   let Ok(cards) = card_rows(&banners, &said);
 
@@ -1508,11 +1509,8 @@ fn show_pointer(
 
 fn hovered(running: &mut Running<'_, impl Desktop>, hit: Option<Target>) -> Result<(), Never> {
   let active = hit.and_then(|target| {
-    running
-      .holding
-      .waiting
-      .iter()
-      .find(|active| active.notification.id == target.id && active.raised == target.raised)
+    let Ok(notice) = running.holding.current(target.id, target.raised);
+    notice
   });
   let application = match active {
     Some(notice) => {
@@ -1548,10 +1546,9 @@ fn scroll_group(
     Some(hover) => hover,
     None => return Ok(()),
   };
+  let Ok(waiting) = running.holding.waiting();
   let Ok(count) = console_core_number_conversion::fitted::<_, u32>(
-    running
-      .holding
-      .waiting
+    waiting
       .iter()
       .reject(|active| {
         let Ok(application) = showing::application(active);
@@ -1597,8 +1594,8 @@ fn persist_inbox(holding: &Holding, desktop: &mut impl Desktop) -> Result<(), Ne
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
   const SCREEN_TALL: u32 = 480;
 
@@ -1612,7 +1609,11 @@ mod tests {
         .within_limits_add(showing::IN),
     );
 
-    Ok(tall.within_limits_multiply(showing::MOST).within_limits_add(gaps))
+    Ok(
+      tall
+        .within_limits_multiply(showing::MOST)
+        .within_limits_add(gaps),
+    )
   }
 
   #[test]

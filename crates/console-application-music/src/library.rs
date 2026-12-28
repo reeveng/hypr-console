@@ -37,7 +37,7 @@ fn read_folder(folder: &Path, files: &mut impl FileSystem) -> Result<Vec<Thing>,
   let mut things: Vec<Thing> = Vec::new();
 
   for entry in reading.flatten() {
-    let about = about(&entry, files)?;
+    let Ok(about) = about(&entry, files);
 
     match about {
       Some(thing) => things.push(thing),
@@ -93,9 +93,17 @@ fn about(entry: &DirectoryEntry, files: &mut impl FileSystem) -> Result<Option<T
     other @ (EntryKind::Directory | EntryKind::File | EntryKind::Other) => other,
   };
 
+  about_with_path(&called, path, source)
+}
+
+fn about_with_path(
+  called: &std::ffi::OsString,
+  path: PathBuf,
+  source: EntryKind,
+) -> Result<Option<Thing>, Never> {
   match source {
     EntryKind::File => {
-      let Ok(name) = visible_name(&called);
+      let Ok(name) = visible_name(called);
       let Ok(title) = console_core_file_names::title(&name);
 
       Ok(Some(Thing {
@@ -155,13 +163,7 @@ mod tests {
   #[test]
   fn music_follows_track_links_and_leaves_directory_links_alone()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("music-library-entry-types"),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-      &root.join("track.flac"),
-      &[],
-    ))?;
+    let root = prepare_root()?;
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_directory(root.join("albums")),
     )?;
@@ -187,6 +189,18 @@ mod tests {
     assert_eq!(paths, ["albums", "copy.flac", "track.flac"]);
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("music-library-entry-types"),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      &root.join("track.flac"),
+      &[],
+    ))?;
+    Ok(root)
   }
 
   #[test]

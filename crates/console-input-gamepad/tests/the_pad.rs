@@ -250,7 +250,7 @@ fn the_touchpad_is_not_in_the_profile_loop_at_all() -> Result<(), Box<dyn Error>
   assert!(
     touched
       .iter()
-      .any(|w| w.kind == EventType::ABSOLUTE && w.value == 300)
+      .any(|w| matches!((w.kind, w.value), (EventType::ABSOLUTE, 300)))
   );
 
   Ok(())
@@ -285,7 +285,12 @@ fn a_profile_nothing_has_says_which_there_are() -> Result<(), Box<dyn Error>> {
     Err(fault) => {
       let said = fault.to_string();
 
-      assert!(said.contains("router") && said.contains("gaming"), "{said}");
+      assert!(
+        ["router", "gaming"]
+          .into_iter()
+          .all(|needle| said.contains(needle)),
+        "{said}"
+      );
 
       Ok(())
     }

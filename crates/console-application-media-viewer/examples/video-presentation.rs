@@ -1,8 +1,8 @@
 //! Compare the viewer's two frame preparation and Wayland presentation paths.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::cmp::Ordering;
 use std::os::fd::AsFd;
@@ -82,6 +82,10 @@ impl Backend<'_> {
       }
     };
 
+    Self::submit_with_visible(visible)
+  }
+
+  fn submit_with_visible(visible: Visible) -> Result<(), Failure> {
     match visible {
       Visible::Yes => Ok(()),
       Visible::NotYet => Err(Failure::from(
@@ -183,9 +187,7 @@ fn warm_up(
   frame: Duration,
 ) -> Result<(), Failure> {
   for _ in 0..24_u8 {
-    let next = Pictures::next_picture().run(pictures)?;
-    let picture = next.ok_or("clip is too short to warm up")?;
-    backend.submit(surface, part, &picture, cores)?;
+    warm_up_next_picture(surface, pictures, part, backend, cores)?;
     let Ok(now) = SystemMonotonicClock::observe();
     let until = deadline(now, frame)?;
     wait_until(surface, until)?;
@@ -196,16 +198,26 @@ fn warm_up(
   wait_until(surface, settle)
 }
 
+fn warm_up_next_picture(
+  surface: &mut Surface,
+  pictures: &mut Pictures,
+  part: Part,
+  backend: Backend<'_>,
+  cores: Cores,
+) -> Result<(), Failure> {
+  let next = Pictures::next_picture().run(pictures)?;
+  let picture = next.ok_or("clip is too short to warm up")?;
+  backend.submit(surface, part, &picture, cores)?;
+  Ok(())
+}
+
 fn run(
   surface: &mut Surface,
   clip: &Path,
   part: Part,
   backend: Backend<'_>,
 ) -> Result<(), Failure> {
-  let opened = console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip))?;
-  let film = opened.ok_or("unsupported clip")?;
-  let Ok(timing) = film.facts();
-  let facts = timing.ok_or("clip has no timing")?;
+  let (film, facts) = run_film(clip)?;
   let frame = Duration::try_from_secs_f64(1.0 / facts.rate.0)?;
   let Ok(cores) = SystemProcessorBudget::run(cores());
   let video = film.pictures(Seconds(0.0), &cores)?;
@@ -263,10 +275,7 @@ fn run(
   let discarded = after.discarded.within_limits_subtract(before.discarded);
   let unconfirmed = committed.within_limits_subtract(presented.within_limits_add(discarded));
   let (median, p95) = percentiles(&mut ready)?;
-  let name = match backend {
-    Backend::Cpu => "CPU / shared memory",
-    Backend::Vulkan(..) => "Vulkan / DMA-BUF",
-  };
+  let Ok(name) = run_backend(backend);
   println!(
     "{name:<21} ready p50 {:6.2} ms  p95 {:6.2} ms  scheduled {:3}  presented {:3}  late {:3}  discarded {:3}  unconfirmed {:3}",
     median.as_secs_f64() * 1000.0,
@@ -287,6 +296,23 @@ fn run(
       "the compositor left presentation feedback pending",
     )),
   }
+}
+
+fn run_film(
+  clip: &Path,
+) -> Result<(console_film_decoding::Film, console_film_decoding::Facts), Failure> {
+  let opened = console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip))?;
+  let film = opened.ok_or("unsupported clip")?;
+  let Ok(timing) = film.facts();
+  let facts = timing.ok_or("clip has no timing")?;
+  Ok((film, facts))
+}
+
+fn run_backend(backend: Backend<'_>) -> Result<&str, Never> {
+  Ok(match backend {
+    Backend::Cpu => "CPU / shared memory",
+    Backend::Vulkan(..) => "Vulkan / DMA-BUF",
+  })
 }
 
 fn percentiles(ready: &mut [Duration]) -> Result<(Duration, Duration), Failure> {
@@ -318,6 +344,33 @@ fn main() -> Result<(), Failure> {
     _ => return Err(Failure::from(USAGE)),
   };
   let clip_path = Path::new(clip);
+  main_with_clip_path(worker, shader, clip_path)
+}
+
+fn main_with_clip_path(
+  worker: &std::ffi::OsString,
+  shader: &std::ffi::OsString,
+  clip_path: &Path,
+) -> Result<(), Failure> {
+  let (facts, mut surface) = main_facts(clip_path)?;
+  surface.perform(Surface::draw(|pixels, _, _| {
+    pixels.fill(0);
+    Ok(())
+  }))?;
+  let Ok(logical) = surface.logical();
+  let room = logical.ok_or("benchmark window did not configure")?;
+  let size = facts.size;
+  let part = main_part(room, size)?;
+  main_wait_until(&mut surface)?;
+
+  println!("{}×{} at {:.2} fps", size.width, size.height, facts.rate.0);
+  let Ok(device) = Vulkan::new(PathBuf::from(worker));
+  let gpu = Backend::Vulkan(&device, Path::new(shader));
+
+  main_with_gpu(clip_path, &mut surface, part, gpu)
+}
+
+fn main_facts(clip_path: &Path) -> Result<(console_film_decoding::Facts, Surface), Failure> {
   let opened =
     console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip_path))?;
   let film = opened.ok_or("unsupported clip")?;
@@ -333,13 +386,13 @@ fn main() -> Result<(), Failure> {
     room: Room::Over,
     under: Under::None,
   }))?;
-  surface.perform(Surface::draw(|pixels, _, _| {
-    pixels.fill(0);
-    Ok(())
-  }))?;
-  let Ok(logical) = surface.logical();
-  let room = logical.ok_or("benchmark window did not configure")?;
-  let size = facts.size;
+  Ok((facts, surface))
+}
+
+fn main_part(
+  room: console_core_geometry::Size<u32>,
+  size: console_core_geometry::Size<u32>,
+) -> Result<Part, Failure> {
   let (margin_width, margin_height) = match (
     room.width.checked_sub(size.width),
     room.height.checked_sub(size.height),
@@ -354,10 +407,13 @@ fn main() -> Result<(), Failure> {
   };
   let x = i32::try_from(margin_width.within_limits_divide(2))?;
   let y = i32::try_from(margin_height.within_limits_divide(2))?;
-  let part = Part {
+  Ok(Part {
     at: Point { x, y },
     size,
-  };
+  })
+}
+
+fn main_wait_until(surface: &mut Surface) -> Result<(), Failure> {
   let until = deadline(
     {
       let Ok(now) =
@@ -366,7 +422,7 @@ fn main() -> Result<(), Failure> {
     },
     Duration::from_millis(250),
   )?;
-  wait_until(&mut surface, until)?;
+  wait_until(surface, until)?;
   let Ok(support) = surface.dma_buf_support();
 
   match support {
@@ -378,12 +434,17 @@ fn main() -> Result<(), Failure> {
     }
   }
 
-  println!("{}×{} at {:.2} fps", size.width, size.height, facts.rate.0);
-  let Ok(device) = Vulkan::new(PathBuf::from(worker));
-  let gpu = Backend::Vulkan(&device, Path::new(shader));
+  Ok(())
+}
 
+fn main_with_gpu(
+  clip_path: &Path,
+  surface: &mut Surface,
+  part: Part,
+  gpu: Backend<'_>,
+) -> Result<(), Failure> {
   for backend in [Backend::Cpu, gpu, gpu, Backend::Cpu] {
-    run(&mut surface, clip_path, part, backend)?;
+    run(surface, clip_path, part, backend)?;
   }
 
   Ok(())

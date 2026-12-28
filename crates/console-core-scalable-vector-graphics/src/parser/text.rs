@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_paths::StrictNum;
 use std::sync::Arc;
@@ -117,19 +117,9 @@ pub(crate) fn convert(
   let Ok(chunks) = collect_text_chunks(text_node, &pos_list, state, cache);
 
   let Ok(find_attribute) = text_node.find_attribute(AId::TextRendering);
-  let rendering_mode = match find_attribute {
-    Some(mode) => mode,
-    None => state.opt.text_rendering,
-  };
+  let Ok(rendering_mode) = convert_rendering_mode(state, find_attribute);
 
-  let id = match state.parent_markers.len() {
-    0 => {
-      let Ok(element_id) = text_node.element_id();
-
-      element_id.to_string()
-    }
-    1.. => String::new(),
-  };
+  let Ok(id) = convert_parent_markers(text_node, state);
 
   let Ok(rect) = FloatRectangle::from_xywh(0.0, 0.0, 0.0, 0.0);
   let dummy = match rect {
@@ -137,23 +127,12 @@ pub(crate) fn convert(
     None => return Ok(()),
   };
 
+  let Ok((dx, dy)) = character_offsets(&pos_list);
   let mut text = Text {
     id,
     rendering_mode,
-    dx: pos_list
-      .iter()
-      .map(|v| match v.dx {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => 0.0,
-      })
-      .collect(),
-    dy: pos_list
-      .iter()
-      .map(|v| match v.dy {
-        ::core::option::Option::Some(option_value) => option_value,
-        ::core::option::Option::None => 0.0,
-      })
-      .collect(),
+    dx,
+    dy,
     rotate: rotate_list,
     writing_mode,
     chunks,
@@ -178,6 +157,47 @@ pub(crate) fn convert(
   parent.children.push(Node::Text(Box::new(text)));
 
   Ok(())
+}
+
+fn convert_rendering_mode(
+  state: &converter::State,
+  find_attribute: Option<crate::tree::TextRendering>,
+) -> Result<crate::tree::TextRendering, Never> {
+  Ok(match find_attribute {
+    Some(mode) => mode,
+    None => state.opt.text_rendering,
+  })
+}
+
+fn convert_parent_markers(text_node: SvgNode, state: &converter::State) -> Result<String, Never> {
+  Ok(match state.parent_markers.len() {
+    0 => {
+      let Ok(element_id) = text_node.element_id();
+
+      element_id.to_string()
+    }
+    1.. => String::new(),
+  })
+}
+
+fn character_offsets(positions: &[CharacterPosition]) -> Result<(Vec<f32>, Vec<f32>), Never> {
+  Ok(
+    positions
+      .iter()
+      .map(|position| {
+        let dx = match position.dx {
+          Some(value) => value,
+          None => 0.0,
+        };
+        let dy = match position.dy {
+          Some(value) => value,
+          None => 0.0,
+        };
+
+        (dx, dy)
+      })
+      .unzip(),
+  )
 }
 
 struct IterState {
@@ -304,10 +324,7 @@ fn collect_child_chunks(
   match tag {
     Some(EId::TextPath) => {
       let Ok(parent_tag) = parent.tag_name();
-      let Ok(flow) = match parent_tag {
-        Some(EId::Text) => resolve_text_flow(child, state),
-        Some(_) | None => Ok(None),
-      };
+      let Ok(flow) = collect_child_chunks_for_text_path(child, state, parent_tag);
 
       match flow {
         Some(flow_2) => {
@@ -328,6 +345,21 @@ fn collect_child_chunks(
   let Ok(()) = collect_text_chunks_impl(child, positions, state, cache, iter);
   iter.text_flow = TextFlow::Linear;
 
+  collect_child_chunks_with_tag(iter, tag)
+}
+
+fn collect_child_chunks_for_text_path(
+  child: SvgNode,
+  state: &converter::State,
+  parent_tag: Option<EId>,
+) -> Result<Option<TextFlow>, Never> {
+  match parent_tag {
+    Some(EId::Text) => resolve_text_flow(child, state),
+    Some(_) | None => Ok(None),
+  }
+}
+
+fn collect_child_chunks_with_tag(iter: &mut IterState, tag: Option<EId>) -> Result<(), Never> {
   match tag {
     Some(EId::TextPath) => iter.split_chunk = true,
     Some(_) | None => {}
@@ -436,14 +468,18 @@ fn resolve_dominant_baseline(node: SvgNode) -> Result<DominantBaseline, Never> {
         None => None,
       };
 
-      Ok(match inherited {
-        Some(inherited_2) => inherited_2,
-        None => DominantBaseline::Auto,
-      })
+      resolve_no_change(inherited)
     }
     Some(baseline_3) => Ok(baseline_3),
     None => Ok(DominantBaseline::Auto),
   }
+}
+
+fn resolve_no_change(inherited: Option<DominantBaseline>) -> Result<DominantBaseline, Never> {
+  Ok(match inherited {
+    Some(inherited_2) => inherited_2,
+    None => DominantBaseline::Auto,
+  })
 }
 
 fn resolve_kerning(
@@ -469,16 +505,19 @@ fn append_span_characters(
   let mut position_in_span = SpanCharacter::First;
 
   for character in text.chars() {
-    let Ok(index) = console_core_number_conversion::wrapped_index(iter.chars_count);
-    let position = match positions.get(index) {
-      Some(position) => *position,
-      None => CharacterPosition::default(),
+    let Ok(position) = append_span_character(positions, iter);
+    let update = match (
+      position.x,
+      position.y,
+      iter.split_chunk,
+      iter.chunks.is_empty(),
+    ) {
+      (None, None, false, false) => ChunkUpdate::Extend,
+      _ => ChunkUpdate::Start,
     };
-    let new_chunk =
-      position.x.is_some() || position.y.is_some() || iter.split_chunk || iter.chunks.is_empty();
     iter.split_chunk = false;
 
-    match ChunkUpdate::from(new_chunk) {
+    match update {
       ChunkUpdate::Start => {
         let Ok(length) = console_core_number_conversion::fixed_index(character.len_utf8());
         let mut initial_span = span.clone();
@@ -507,18 +546,20 @@ fn append_span_characters(
   Ok(())
 }
 
+fn append_span_character(
+  positions: &[CharacterPosition],
+  iter: &mut IterState,
+) -> Result<CharacterPosition, Never> {
+  let Ok(index) = console_core_number_conversion::wrapped_index(iter.chars_count);
+  Ok(match positions.get(index) {
+    Some(position) => *position,
+    None => CharacterPosition::default(),
+  })
+}
+
 enum ChunkUpdate {
   Start,
   Extend,
-}
-
-impl From<bool> for ChunkUpdate {
-  fn from(starts_chunk: bool) -> Self {
-    match starts_chunk {
-      true => Self::Start,
-      false => Self::Extend,
-    }
-  }
 }
 
 #[derive(Clone, Copy)]
@@ -561,79 +602,69 @@ fn extend_text_chunk(
 )]
 fn resolve_text_flow(node: SvgNode, state: &converter::State) -> Result<Option<TextFlow>, Never> {
   let Ok(attribute) = node.attribute::<SvgNode>(AId::Href);
-  let linked_node = match attribute {
-    Some(linked_node) => linked_node,
-    None => return Ok(None),
-  };
-  let Ok(convert) = super::shapes::convert(linked_node, state);
-  let path = match convert {
-    Some(path) => path,
-    None => return Ok(None),
-  };
+  Ok(attribute.and_then(|linked_node| {
+    let Ok(convert) = super::shapes::convert(linked_node, state);
+    let path = convert?;
 
-  let Ok(transform) = linked_node.resolve_transform(AId::Transform, state);
-  let Ok(is_identity) = transform.is_identity();
-  let positioned_path = match is_identity {
-    console_core_paths::IsIdentityAnswer::Yes => path,
-    console_core_paths::IsIdentityAnswer::No => {
-      let Ok(transformed) = path.transform(transform);
+    let Ok(transform) = linked_node.resolve_transform(AId::Transform, state);
+    let Ok(is_identity) = transform.is_identity();
+    let positioned_path = match is_identity {
+      console_core_paths::IsIdentityAnswer::Yes => path,
+      console_core_paths::IsIdentityAnswer::No => {
+        let Ok(transformed) = path.transform(transform);
 
-      match transformed {
-        Some(path_2) => path_2,
-        None => return Ok(None),
+        match transformed {
+          Some(path_2) => path_2,
+          None => return None,
+        }
       }
-    }
-  };
+    };
 
-  let Ok(node_attribute) = node.attribute(AId::StartOffset);
-  let start_offset = match node_attribute {
-    Some(offset) => offset,
-    None => {
-      let Ok(zero) = Length::zero();
+    let Ok(node_attribute) = node.attribute(AId::StartOffset);
+    let start_offset = match node_attribute {
+      Some(offset) => offset,
+      None => {
+        let Ok(zero) = Length::zero();
 
-      zero
-    }
-  };
-  let start_offset_2 = match Equality::from(start_offset.unit == LengthUnit::Percent) {
-    Equality::Equal => {
-      let path_len = {
-        let Ok(length) = path_length(&positioned_path);
-        length.0
-      };
-
-      match ::console_core_number_conversion::nearest_f32_from_f64(
-        path_len * (start_offset.number / 100.0),
-      ) {
-        ::core::result::Result::Ok(_converted_number) => _converted_number,
+        zero
       }
-    }
-    Equality::Unequal => {
-      let Ok(resolve_length) =
-        node.resolve_length(AId::StartOffset, state, crate::UserLength(0.0));
+    };
+    let start_offset_2 = match Equality::from(start_offset.unit == LengthUnit::Percent) {
+      Equality::Equal => {
+        let path_len = {
+          let Ok(length) = path_length(&positioned_path);
+          length.0
+        };
 
-      resolve_length
-    }
-  };
+        {
+          let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(
+            path_len * (start_offset.number / 100.0),
+          );
+          _converted_number
+        }
+      }
+      Equality::Unequal => {
+        let Ok(resolve_length) =
+          node.resolve_length(AId::StartOffset, state, crate::UserLength(0.0));
 
-  let Ok(element_id) = linked_node.element_id();
-  let Ok(non_empty_string) = NonEmptyString::new(element_id.to_string());
-  let id = match non_empty_string {
-    Some(id) => id,
-    None => return Ok(None),
-  };
-  Ok(Some(TextFlow::Path(Arc::new(TextPath {
-    id,
-    start_offset: crate::UserLength(start_offset_2),
-    path: Arc::new(positioned_path),
-  }))))
+        resolve_length
+      }
+    };
+
+    let Ok(element_id) = linked_node.element_id();
+    let Ok(non_empty_string) = NonEmptyString::new(element_id.to_string());
+    let id = non_empty_string?;
+    Some(TextFlow::Path(Arc::new(TextPath {
+      id,
+      start_offset: crate::UserLength(start_offset_2),
+      path: Arc::new(positioned_path),
+    })))
+  }))
 }
 
 fn convert_font(node: SvgNode, state: &converter::State) -> Result<Font, Never> {
   let Ok(attribute) = node.find_attribute(AId::FontStyle);
-  let style = match attribute {
-    Some(style) => style,
-    None => FontStyle::Normal,
-  };
+  let Ok(style) = convert_style(attribute);
   let Ok(stretch) = convert_font_stretch(node);
   let Ok(weight) = resolve_font_weight(node);
   let Ok(mut variations) = parse_font_variation_settings(node);
@@ -655,16 +686,7 @@ fn convert_font(node: SvgNode, state: &converter::State) -> Result<Font, Never> 
     (*b"ital", (style == FontStyle::Italic).then_some(1.0)),
     (*b"slnt", (style == FontStyle::Oblique).then_some(-12.0)),
   ] {
-    match (
-      default,
-      variations.iter().any(|variation| variation.tag == tag),
-    ) {
-      (Some(value), false) => {
-        let Ok(axis) = FontVariation::new(tag, value);
-        variations.push(axis);
-      }
-      (Some(_), true) | (None, _) => {}
-    }
+    let Ok(()) = convert_tag(&mut variations, tag, default);
   }
 
   let Ok(families) = resolve_font_families(node, state);
@@ -678,15 +700,38 @@ fn convert_font(node: SvgNode, state: &converter::State) -> Result<Font, Never> 
   })
 }
 
+fn convert_style(attribute: Option<FontStyle>) -> Result<FontStyle, Never> {
+  Ok(match attribute {
+    Some(style) => style,
+    None => FontStyle::Normal,
+  })
+}
+
+fn convert_tag(
+  variations: &mut Vec<FontVariation>,
+  tag: [u8; 4],
+  default: Option<f32>,
+) -> Result<(), Never> {
+  match (
+    default,
+    variations.iter().any(|variation| variation.tag == tag),
+  ) {
+    (Some(value), false) => {
+      let Ok(axis) = FontVariation::new(tag, value);
+      variations.push(axis);
+    }
+    (Some(_), true) | (None, _) => {}
+  }
+
+  Ok(())
+}
+
 fn resolve_font_families(
   node: SvgNode,
   state: &converter::State,
 ) -> Result<Vec<FontFamily>, Never> {
   let Ok(attribute) = authored_ancestor_text(node, AId::FontFamily);
-  let family_list = match attribute {
-    Some(list) => list,
-    None => "",
-  };
+  let Ok(family_list) = resolve_family_list(attribute);
   let mut families = match parse_font_families(family_list) {
     Ok(families) => families,
     Err(problem) => {
@@ -705,6 +750,13 @@ fn resolve_font_families(
   }
 
   Ok(families)
+}
+
+fn resolve_family_list(attribute: Option<&str>) -> Result<&str, Never> {
+  Ok(match attribute {
+    Some(list) => list,
+    None => "",
+  })
 }
 
 fn authored_ancestor_text<'a>(node: SvgNode<'a, '_>, id: AId) -> Result<Option<&'a str>, Never> {
@@ -750,6 +802,13 @@ fn parse_variation_setting(declaration: &str) -> Result<Option<FontVariation>, N
     Some(quote @ ('"' | '\'')) => quote,
     Some(_) | None => return Ok(None),
   };
+  parse_quote(characters, quote)
+}
+
+fn parse_quote(
+  characters: std::str::Chars<'_>,
+  quote: char,
+) -> Result<Option<FontVariation>, Never> {
   let (tag_name, value) = match characters.as_str().split_once(quote) {
     Some((name, value)) => (name, value.trim()),
     None => return Ok(None),
@@ -763,6 +822,10 @@ fn parse_variation_setting(declaration: &str) -> Result<Option<FontVariation>, N
       return Ok(None);
     }
   };
+  parse_tag(value, tag)
+}
+
+fn parse_tag(value: &str, tag: [u8; 4]) -> Result<Option<FontVariation>, Never> {
   let parsed = match value.parse::<f32>() {
     Ok(value_2) => value_2,
     Err(problem) => {
@@ -816,10 +879,7 @@ fn resolve_font_weight(node: SvgNode) -> Result<u16, Never> {
         weight.within_limits_add(step).min(900)
       }
       Some("lighter") => {
-        let step = match weight {
-          400 => 200,
-          _ => 100,
-        };
+        let Ok(step) = resolve_node(weight);
         weight.within_limits_subtract(step).max(100)
       }
       Some(_) | None => weight,
@@ -827,6 +887,13 @@ fn resolve_font_weight(node: SvgNode) -> Result<u16, Never> {
   }
 
   Ok(weight)
+}
+
+fn resolve_node(weight: u16) -> Result<u16, Never> {
+  Ok(match weight {
+    400 => 200,
+    _ => 100,
+  })
 }
 
 #[cfg_attr(
@@ -860,32 +927,44 @@ fn resolve_positions_list(
   let Ok(descendants) = text_node.descendants();
 
   for child in descendants {
-    let Ok(tag) = child.tag_name();
-    let Ok(is_text) = child.is_text();
-
-    match (tag, is_text) {
-      (Some(EId::Text | EId::Tspan), _) => {
-        let Ok(count) = count_chars(child);
-        let Ok(start) = console_core_number_conversion::wrapped_index(offset);
-        let Ok(end) = console_core_number_conversion::wrapped_index(offset.within_limits_add(count));
-
-        match positions.get_mut(start..end) {
-          Some(targets) => {
-            let Ok(()) = positions_from_element(child, state, targets);
-          }
-          None => {}
-        }
-      }
-      (_, crate::NodeMatch::Matches) => {
-        let Ok(text) = child.text();
-        let Ok(count) = console_core_number_conversion::fixed_index(text.chars().count());
-        offset = offset.within_limits_add(count);
-      }
-      (_, crate::NodeMatch::Different) => {}
-    }
+    let Ok(()) = resolve_child(state, &mut positions, &mut offset, child);
   }
 
   Ok(positions)
+}
+
+fn resolve_child(
+  state: &converter::State,
+  positions: &mut Vec<CharacterPosition>,
+  offset: &mut u64,
+  child: SvgNode<'_, '_>,
+) -> Result<(), Never> {
+  let Ok(tag) = child.tag_name();
+  let Ok(is_text) = child.is_text();
+
+  match (tag, is_text) {
+    (Some(EId::Text | EId::Tspan), _) => {
+      let Ok(count) = count_chars(child);
+      let Ok(start) = console_core_number_conversion::wrapped_index(*offset);
+      let Ok(end) =
+        console_core_number_conversion::wrapped_index(offset.within_limits_add(count));
+
+      match positions.get_mut(start..end) {
+        Some(targets) => {
+          let Ok(()) = positions_from_element(child, state, targets);
+        }
+        None => {}
+      }
+    }
+    (_, crate::NodeMatch::Matches) => {
+      let Ok(text) = child.text();
+      let Ok(count) = console_core_number_conversion::fixed_index(text.chars().count());
+      *offset = offset.within_limits_add(count);
+    }
+    (_, crate::NodeMatch::Different) => {}
+  }
+
+  Ok(())
 }
 
 fn positions_from_element(
@@ -1035,6 +1114,19 @@ fn convert_baseline_shift(
   node: SvgNode,
   state: &converter::State,
 ) -> Result<Vec<BaselineShift>, Never> {
+  let Ok(shifts) = convert_shifts(node, state);
+
+  let adjusted = shifts
+    .iter()
+    .any(|shift| !matches!(shift, BaselineShift::Baseline));
+
+  match crate::Presence::from(adjusted) {
+    crate::Presence::Present => Ok(shifts),
+    crate::Presence::Absent => Ok(Vec::new()),
+  }
+}
+
+fn convert_shifts(node: SvgNode, state: &converter::State) -> Result<Vec<BaselineShift>, Never> {
   let mut shifts = Vec::new();
   let Ok(ancestors) = node.ancestors();
 
@@ -1054,14 +1146,7 @@ fn convert_baseline_shift(
     }
   }
 
-  let adjusted = shifts
-    .iter()
-    .any(|shift| !matches!(shift, BaselineShift::Baseline));
-
-  match crate::Presence::from(adjusted) {
-    crate::Presence::Present => Ok(shifts),
-    crate::Presence::Absent => Ok(Vec::new()),
-  }
+  Ok(shifts)
 }
 
 fn baseline_shift_for(
@@ -1130,9 +1215,9 @@ fn convert_writing_mode(text_node: SvgNode) -> Result<WritingMode, Never> {
       Some(n) => {
         let Ok(attribute) = n.attribute(AId::WritingMode);
 
-        match match attribute {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => "lr-tb",
+        match {
+          let Ok(selected_attribute) = convert_attribute(attribute);
+          selected_attribute
         } {
           "tb" | "tb-rl" | "vertical-rl" | "vertical-lr" => WritingMode::TopToBottom,
           _ => WritingMode::LeftToRight,
@@ -1141,6 +1226,13 @@ fn convert_writing_mode(text_node: SvgNode) -> Result<WritingMode, Never> {
       None => WritingMode::LeftToRight,
     },
   )
+}
+
+fn convert_attribute(attribute: Option<&str>) -> Result<&str, Never> {
+  Ok(match attribute {
+    ::core::option::Option::Some(option_value) => option_value,
+    ::core::option::Option::None => "lr-tb",
+  })
 }
 
 #[cfg_attr(

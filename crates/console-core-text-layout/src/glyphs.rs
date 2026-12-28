@@ -8,8 +8,10 @@
 //! letter sits on a rule drawn by the other one.
 //!
 //! So an outline is walked out of the font by the metrics reader, hinted by it
-//! the way swash asked it to, and handed to the path rasterizer as a path. A
-//! glyph that is a picture, which is every emoji in the font this desktop
+//! the way swash asked it to, and handed to the path rasterizer as a path.
+//! [`Slant::path_point`] applies the shear using the glyph's upward Y axis
+//! before switching to the rasterizer's downward Y axis.
+//! A glyph that is a picture, which is every emoji in the font this desktop
 //! carries, is the nearest strike the font holds, read by the PNG reader and
 //! brought to size by the picture scaler.
 //!
@@ -23,12 +25,13 @@
 use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_metrics::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
+use console_core_font_metrics::console_core_font_reading::types::Point;
 use console_core_font_metrics::outline::{
   DrawSettings, HintingInstance, HintingMode, LcdLayout, LinearMetrics, OutlinePen,
 };
 use console_core_font_metrics::prelude::{FontRef, GlyphId, LocationRef, Size};
 use console_core_font_metrics::{MetadataProvider, Tag};
-use console_core_geometry::{Point, Rectangle};
+use console_core_geometry::Rectangle;
 use console_core_never::Never;
 use console_core_number_conversion::{narrow_f32, toward_zero_i32, toward_zero_u32};
 use console_core_path_rasterizer::{FillRule, Mask, Path, PathBuilder, Transform};
@@ -227,6 +230,15 @@ impl fmt::Debug for GlyphCache {
 )]
 struct Slant(f32);
 
+impl Slant {
+  fn path_point(&self, glyph: Point<f32>) -> Result<console_core_path_rasterizer::Point, Never> {
+    Ok(console_core_path_rasterizer::Point {
+      x: glyph.x + self.0 * glyph.y,
+      y: -glyph.y,
+    })
+  }
+}
+
 struct Rendered {
   path: PathBuilder,
   slant: Slant,
@@ -234,29 +246,39 @@ struct Rendered {
 
 impl OutlinePen for Rendered {
   fn move_to(&mut self, x: f32, y: f32) {
-    let ::core::result::Result::Ok(()) = self.path.move_to(x + self.slant.0 * y, -y);
+    let Ok(point) = self.slant.path_point(Point { x, y });
+    let Ok(()) = self.path.move_to_pt(point);
   }
 
   fn line_to(&mut self, x: f32, y: f32) {
-    let ::core::result::Result::Ok(()) = self.path.line_to(x + self.slant.0 * y, -y);
+    let Ok(point) = self.slant.path_point(Point { x, y });
+    let Ok(()) = self.path.line_to_pt(point);
   }
 
   fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
-    let ::core::result::Result::Ok(()) =
-      self
-        .path
-        .quad_to(cx0 + self.slant.0 * cy0, -cy0, x + self.slant.0 * y, -y);
+    let Ok(control) = self.slant.path_point(Point { x: cx0, y: cy0 });
+    let Ok(end) = self.slant.path_point(Point { x, y });
+    let Ok(()) = self.path.quad_to_pt(control, end);
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
-    let ::core::result::Result::Ok(()) = self.path.cubic_to(
-      cx0 + self.slant.0 * cy0,
-      -cy0,
-      cx1 + self.slant.0 * cy1,
-      -cy1,
-      x + self.slant.0 * y,
-      -y,
-    );
+  console_core_font_metrics::console_core_font_reading::font_curve_coordinates!(
+    curve_to_points,
+    f32,
+    Point
+  );
+
+  fn curve_to_points(
+    &mut self,
+    first: Point<f32>,
+    second: Point<f32>,
+    end: Point<f32>,
+  ) -> Result<(), Never> {
+    let Ok(first_control) = self.slant.path_point(first);
+    let Ok(second_control) = self.slant.path_point(second);
+    let Ok(endpoint) = self.slant.path_point(end);
+    self
+      .path
+      .cubic_to_pt(first_control, second_control, endpoint)
   }
 
   fn close(&mut self) {
@@ -516,7 +538,7 @@ fn sized(
   ));
   let Ok(height) = toward_zero_u32(f64::from((source_height * scale).round().max(1.0)));
   let whole_picture = Rectangle {
-    origin: Point { x: 0, y: 0 },
+    origin: console_core_geometry::Point { x: 0, y: 0 },
     size: picture.size,
   };
   let Ok(data) = console_core_picture_scaling::scaled(
@@ -572,7 +594,9 @@ impl GlyphCache {
     Ok(Self {
       image_cache: HashMap::default(),
       stretched_images: HashMap::default(),
-      rasterizer: Rasterizer { hinting: HashMap::default() },
+      rasterizer: Rasterizer {
+        hinting: HashMap::default(),
+      },
     })
   }
 
@@ -581,7 +605,9 @@ impl GlyphCache {
     font_system: &mut FontSystem,
     cache_key: CacheKey,
   ) -> Result<Option<GlyphImage>, Never> {
-    self.rasterizer.rasterize(font_system, cache_key, GlyphStretch::ONE)
+    self
+      .rasterizer
+      .rasterize(font_system, cache_key, GlyphStretch::ONE)
   }
 
   pub fn get_stretched_image_uncached(
@@ -666,18 +692,20 @@ impl Rasterizer {
 
     match unhinted {
       crate::Presence::Present => Ok(None),
-      crate::Presence::Absent => Ok(match self.hinting.entry((
-        cache_key.font_id,
-        cache_key.font_weight,
-        cache_key.font_size_bits,
-      )) {
-        std::collections::hash_map::Entry::Occupied(held) => held.into_mut().as_ref(),
-        std::collections::hash_map::Entry::Vacant(room) => {
-          let Ok(made) = hinting(face, cache_key);
+      crate::Presence::Absent => Ok(
+        match self.hinting.entry((
+          cache_key.font_id,
+          cache_key.font_weight,
+          cache_key.font_size_bits,
+        )) {
+          std::collections::hash_map::Entry::Occupied(held) => held.into_mut().as_ref(),
+          std::collections::hash_map::Entry::Vacant(room) => {
+            let Ok(made) = hinting(face, cache_key);
 
-          room.insert(made).as_ref()
-        }
-      }),
+            room.insert(made).as_ref()
+          }
+        },
+      ),
     }
   }
 }
@@ -719,7 +747,9 @@ impl GlyphCache {
     Ok(match self.image_cache.entry(cache_key) {
       std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
       std::collections::hash_map::Entry::Vacant(slot) => {
-        let Ok(image) = self.rasterizer.rasterize(font_system, cache_key, GlyphStretch::ONE);
+        let Ok(image) = self
+          .rasterizer
+          .rasterize(font_system, cache_key, GlyphStretch::ONE);
 
         slot.insert(image)
       }
@@ -744,5 +774,40 @@ impl GlyphCache {
     };
 
     paint_pixels(image, base, state, &mut each)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{OutlinePen, PathBuilder, Rendered, Slant};
+  use console_core_path_rasterizer::Point;
+
+  #[test]
+  fn italic_shear_uses_glyph_height_for_every_control_point_and_endpoint() {
+    let Ok(builder) = PathBuilder::new();
+    let mut pen = Rendered {
+      path: builder,
+      slant: Slant(0.25),
+    };
+    pen.move_to(1.0, 4.0);
+    pen.line_to(2.0, -4.0);
+    pen.quad_to(3.0, 8.0, 4.0, 0.0);
+    pen.curve_to(5.0, -8.0, 6.0, 4.0, 7.0, 8.0);
+
+    let Ok(path) = pen.path.finish();
+    let points = path.as_ref().map(|outline| {
+      let Ok(coordinates) = outline.points();
+      coordinates
+    });
+    let expected = [
+      Point { x: 2.0, y: -4.0 },
+      Point { x: 1.0, y: 4.0 },
+      Point { x: 5.0, y: -8.0 },
+      Point { x: 4.0, y: 0.0 },
+      Point { x: 3.0, y: 8.0 },
+      Point { x: 7.0, y: -4.0 },
+      Point { x: 9.0, y: -8.0 },
+    ];
+    assert_eq!(points, Some(expected.as_slice()));
   }
 }

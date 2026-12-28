@@ -9,9 +9,9 @@
 //! UTF-16 is not a character, and a terminated text that is empty is empty
 //! whatever its encoding says it should have begun with.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::ByteOrder;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 
@@ -87,23 +87,7 @@ pub(crate) fn terminated<'a>(
 ) -> Result<&'a [u8], Never> {
   let Ok(rest) = reader.rest();
 
-  let text_length = match encoding {
-    Encoding::Latin1 | Encoding::Utf8 => {
-      let before = rest.split(|byte| *byte == 0).next();
-
-      match before {
-        Some(text) => length(text),
-        None => Ok(0),
-      }
-    }
-    Encoding::Utf16 | Encoding::Utf16BigEndian => {
-      let (pairs, _odd_byte) = rest.as_chunks::<2>();
-      let Ok(pairs_2) =
-        fitted::<_, u64>(pairs.iter().take_while(|pair| **pair != [0, 0]).count());
-
-      Ok(pairs_2.within_limits_multiply(2))
-    }
-  };
+  let Ok(text_length) = terminated_text_length(encoding, rest);
 
   let Ok(text_length_2) = text_length;
 
@@ -121,6 +105,26 @@ pub(crate) fn terminated<'a>(
   Ok(match taken.get(..end) {
     Some(text) => text,
     None => taken,
+  })
+}
+
+fn terminated_text_length(encoding: Encoding, rest: &[u8]) -> Result<Result<u64, Never>, Never> {
+  Ok(match encoding {
+    Encoding::Latin1 | Encoding::Utf8 => {
+      let before = rest.split(|byte| *byte == 0).next();
+
+      match before {
+        Some(text) => length(text),
+        None => Ok(0),
+      }
+    }
+    Encoding::Utf16 | Encoding::Utf16BigEndian => {
+      let (pairs, _odd_byte) = rest.as_chunks::<2>();
+      let Ok(pairs_2) =
+        fitted::<_, u64>(pairs.iter().take_while(|pair| **pair != [0, 0]).count());
+
+      Ok(pairs_2.within_limits_multiply(2))
+    }
   })
 }
 
@@ -186,24 +190,28 @@ fn marked(raw: &[u8]) -> Result<Decoded, Malformed> {
   }
 
   match raw {
-    [0xFE, 0xFF, ..] => {
-      let value_3 = utf16(raw, ByteOrder::Big)?;
-
-      Ok(Decoded {
-        text: value_3,
-        mark: [0xFE, 0xFF],
-      })
-    }
-    [0xFF, 0xFE, ..] => {
-      let value_4 = utf16(raw, ByteOrder::Little)?;
-
-      Ok(Decoded {
-        text: value_4,
-        mark: [0xFF, 0xFE],
-      })
-    }
+    [0xFE, 0xFF, ..] => marked_utf(raw),
+    [0xFF, 0xFE, ..] => marked_for_utf(raw),
     _unmarked => Err(Malformed::Text),
   }
+}
+
+fn marked_utf(raw: &[u8]) -> Result<Decoded, Malformed> {
+  let value_3 = utf16(raw, ByteOrder::Big)?;
+
+  Ok(Decoded {
+    text: value_3,
+    mark: [0xFE, 0xFF],
+  })
+}
+
+fn marked_for_utf(raw: &[u8]) -> Result<Decoded, Malformed> {
+  let value_4 = utf16(raw, ByteOrder::Little)?;
+
+  Ok(Decoded {
+    text: value_4,
+    mark: [0xFF, 0xFE],
+  })
 }
 
 pub(crate) fn order_of(mark: [u8; 2]) -> Result<Option<ByteOrder>, Never> {

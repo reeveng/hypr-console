@@ -1,223 +1,363 @@
-import * as Match from "effect/Match"
-import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
-import { pipe } from "effect/Function"
-
-import { reject, rejectSome, when } from "../decision"
+import { match } from "effect/Boolean";
+import { constant, constNull, constUndefined, untupled } from "effect/Function";
+import { type, when, exhaustive } from "effect/Match";
+import { isUnknown, isNotNullish } from "effect/Predicate";
+import { perform } from "../decision.ts";
 import {
-  Command, type Bookmark, type BookmarkNode, type BrowserApi, type CommandOutcome,
-  type Completion, type Message, type Sender, type Tab,
-} from "./api"
+  Command,
+  type Bookmark,
+  type BookmarkNode,
+  type BrowserApi,
+  type Message,
+  type Tab,
+  type Sender,
+  type MessageOf,
+} from "./api.ts";
 
-declare const browser: BrowserApi
+type OpenName = "open";
+type GoName = "go";
+type FindName = "find";
+type ShowName = "show";
+type AskName = "ask";
+declare const browser: BrowserApi;
+const ZERO = 0;
+const SAID = 0;
+const FROM = 1;
 
-const acknowledge = <A, E>(operation: Effect.Effect<A, E>) => pipe(
-  operation,
-  Effect.as(Command.completed),
-  Effect.orElseSucceed(() => Command.failed),
-)
-const request = <A>(work: () => Promise<A>) => Effect.tryPromise(work)
-const requestCommand = (work: () => Promise<CommandOutcome>) => pipe(
-  request(work),
-  Effect.orElseSucceed(() => Command.failed),
-)
-const inTab = <A, E, B>(from: Sender, work: (tab: Tab) => Effect.Effect<A, E>, absent: B) =>
-  pipe(Option.fromNullishOr(from.tab), Option.match({
-    onNone: () => Effect.succeed<A | B>(absent),
-    onSome: work,
-  }))
-
-const host = (url: string | undefined) => pipe(
-  Option.fromNullishOr(url),
-  Option.flatMap((address) => Option.liftThrowable(() => new URL(address).host)()),
-  Option.getOrElse(() => ""),
-)
-
-// The extension asks the browser for its active engines, tabs, and find state.
-const answer = (said: Message | null, from: Sender) => Match.value(said).pipe(
-  Match.when({ say: "engines" }, () => pipe(
-    request(() => browser.search.get()),
-    Effect.map((all) => all.map((engine) => ({
-      name: engine.name,
-      here: Boolean(engine.isDefault),
-    })).sort((one, two) => Number(two.here) - Number(one.here))),
-  )),
-  Match.when({ say: "ask" }, ({ query, engine }) => acknowledge(request(() =>
-    browser.search.search({
-      query,
-      ...pipe(Option.fromNullishOr(engine), rejectSome((name) => name.length === 0),
-        Option.map((name) => ({ engine: name })), Option.getOrElse(() => ({}))),
-    })
-  ))),
-  Match.when({ say: "find" }, ({ query }) => inTab(from, (tab) => pipe(
-    request(() => browser.find.find(query, { tabId: tab.id })),
-    Effect.map((result) => ({ many: result?.count ?? 0 })),
-  ), null)),
-  Match.when({ say: "show" }, ({ at }) => inTab(from, (tab) => acknowledge(request(() =>
-    browser.find.highlightResults({ tabId: tab.id, rangeIndex: at })
-  )), Command.unavailable)),
-  Match.when({ say: "unfind" }, () => acknowledge(request(() => browser.find.removeHighlighting()))),
-  Match.when({ say: "tabs" }, () => pipe(
-    request(() => browser.tabs.query({ currentWindow: true })),
-    Effect.map((all) => all.map((tab) => ({
-      id: tab.id,
-      title: tab.title,
-      host: host(tab.url),
-      here: pipe(Option.fromNullishOr(from.tab), Option.match({
-        onSome: (sender) => tab.id === sender.id,
-        onNone: () => tab.active,
-      })),
-    }))),
-  )),
-  Match.when({ say: "go" }, ({ id }) => acknowledge(request(() => browser.tabs.update(id, { active: true })))),
-  Match.when({ say: "new" }, () => acknowledge(request(() => browser.tabs.create({})))),
-  Match.when({ say: "close" }, () =>
-    inTab(from, (tab) => acknowledge(request(() => browser.tabs.remove(tab.id))), Command.alreadyClosed)),
-  Match.when({ say: "reopen" }, () => acknowledge(request(() => browser.sessions.restore()))),
-  Match.when({ say: "open" }, ({ url }) => acknowledge(request(() => browser.tabs.create({ url, active: false })))),
-  Match.when({ say: "address" }, () => requestCommand(() => browser.around.address())),
-  Match.when({ say: "menu" }, () => requestCommand(() => browser.around.menu())),
-  Match.when({ say: "keyboard" }, () => requestCommand(() => browser.around.keyboard())),
-  Match.orElse(() => undefined),
-)
-
-browser.runtime.onMessage.addListener((said, from) => pipe(
-  Option.fromNullishOr(answer(said, from)),
-  Option.map((operation) => Effect.runPromise(Effect.orElseSucceed(operation, () => null))),
-  Option.getOrUndefined,
-))
-
-// The desktop bookmark index reads lines from the extension's privileged API.
-const under = (nodes: readonly BookmarkNode[]): Bookmark[] => nodes.flatMap((node) => pipe(
-  Option.fromNullishOr(node.children),
-  Option.match({
-    onSome: under,
-    onNone: () => pipe(
-      Option.fromNullishOr(node.url),
-      rejectSome((url) => url.length === 0),
-      Option.map((url) => ({
-        id: node.id,
-        url,
-        title: (node.title ?? "").replace(/\s+/gu, " ").trim(),
-      })),
-      Option.toArray,
-    ),
-  }),
-))
-
-// Events arriving during a write request one more pass.
-type IndexState = "unindexed" | "indexing" | "refresh-queued" | "indexed" | "failed"
-type IndexRequest = { type: "changed" } | { type: "finished"; outcome: Completion }
-type IndexTurn =
-  | { state: IndexState }
-  | { state: "indexing"; effect: "index-bookmarks" }
-
-function indexTransition(state: IndexState, request: IndexRequest): IndexTurn {
-  switch (request.type) {
-    case "changed":
-      switch (state) {
-        case "unindexed":
-        case "indexed":
-        case "failed":
-          return { state: "indexing", effect: "index-bookmarks" }
-        case "indexing":
-        case "refresh-queued":
-          return { state: "refresh-queued" }
-      }
-    case "finished":
-      switch (state) {
-        case "unindexed":
-        case "indexed":
-        case "failed":
-          return { state }
-        case "indexing":
-          switch (request.outcome.state) {
-            case "completed": return { state: "indexed" }
-            case "failed": return { state: "failed" }
-          }
-        case "refresh-queued":
-          return { state: "indexing", effect: "index-bookmarks" }
-      }
+function host({ url = "" }: { url?: string }) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
   }
 }
 
-let indexing: IndexState = "unindexed"
+function engine({ name, isDefault }: { name: string; isDefault?: boolean }) {
+  return { here: Boolean(isDefault), name };
+}
 
-function dispatchIndex(requested: IndexRequest): void {
-  const turn = indexTransition(indexing, requested)
-  indexing = turn.state
-  if ("effect" in turn) {
-    Effect.runFork(pipe(
-      request(() => browser.bookmarks.getTree()),
-      Effect.flatMap((tree) => request(() => browser.around.bookmarks(under(tree)))),
-      Effect.orElseSucceed(() => Command.failed),
-      Effect.tap((outcome) => Effect.sync(() => dispatchIndex({ type: "finished", outcome }))),
-    ))
+async function engines() {
+  const all = await browser.search.get();
+
+  const preferred: ReturnType<typeof engine>[] = [];
+  const others: ReturnType<typeof engine>[] = [];
+
+  for (const entry of all.map(engine)) {
+    const list = match(entry.here, { onFalse: constant(others), onTrue: constant(preferred) });
+
+    list.push(entry);
+  }
+
+  return [...preferred, ...others];
+}
+
+async function ask({ said: { query, engine: name } }: { said: MessageOf<AskName> }) {
+  const options = match(Boolean(name), {
+    onFalse: constant({ query }),
+    onTrue: constant({ engine: name, query }),
+  });
+
+  await browser.search.search(options);
+
+  return Command.completed;
+}
+
+async function find({ said: { query }, from }: { said: MessageOf<FindName>; from: Sender }) {
+  const lookup = browser.find.find.bind(browser.find);
+  const result = await lookup(query, { tabId: from.tab!.id });
+
+  return { many: (result && result.count) ?? ZERO };
+}
+
+function show({ said: { at }, from }: { said: MessageOf<ShowName>; from: Sender }) {
+  return match(Boolean(from.tab), {
+    onFalse: constant(Command.unavailable),
+    onTrue: highlight.bind(globalThis, { at, from }),
+  });
+}
+
+async function highlight({ at, from }: { at: number; from: Sender }) {
+  await browser.find.highlightResults({ rangeIndex: at, tabId: from.tab!.id });
+
+  return Command.completed;
+}
+
+async function unfind() {
+  await browser.find.removeHighlighting();
+
+  return Command.completed;
+}
+
+function tabInfo(this: Sender, { id, title, url, active }: Tab) {
+  const here = match(Boolean(this.tab), {
+    onFalse: constant(active),
+    onTrue: constant(Boolean(this.tab && id === this.tab.id)),
+  });
+
+  return { here, host: host({ url }), id, title };
+}
+
+async function tabs({ from }: { from: Sender }) {
+  const all = await browser.tabs.query({ currentWindow: true });
+
+  return all.map(tabInfo.bind(from));
+}
+
+async function go({ said: { id } }: { said: MessageOf<GoName> }) {
+  await browser.tabs.update(id, { active: true });
+
+  return Command.completed;
+}
+
+async function create() {
+  await browser.tabs.create({});
+
+  return Command.completed;
+}
+
+async function remove({ tab }: Sender) {
+  await browser.tabs.remove(tab!.id);
+
+  return Command.completed;
+}
+
+function close({ from }: { from: Sender }) {
+  return match(Boolean(from.tab), {
+    onFalse: constant(Command.alreadyClosed),
+    onTrue: remove.bind(globalThis, from),
+  });
+}
+
+async function reopen() {
+  await browser.sessions.restore();
+
+  return Command.completed;
+}
+
+async function open({ said: { url } }: { said: MessageOf<OpenName> }) {
+  await browser.tabs.create({ active: false, url });
+
+  return Command.completed;
+}
+
+function address() {
+  return browser.around.address();
+}
+
+function menu() {
+  return browser.around.menu();
+}
+
+function keyboard() {
+  return browser.around.keyboard();
+}
+
+type Request = { said: Message | null; from: Sender };
+const route = type<Request>().pipe(
+  when({ said: { say: "engines" } }, engines),
+  when({ said: { say: "ask" } }, ask),
+  when({ said: { say: "find" } }, find),
+  when({ said: { say: "show" } }, show),
+  when({ said: { say: "unfind" } }, unfind),
+  when({ said: { say: "tabs" } }, tabs),
+  when({ said: { say: "go" } }, go),
+  when({ said: { say: "new" } }, create),
+  when({ said: { say: "close" } }, close),
+  when({ said: { say: "reopen" } }, reopen),
+  when({ said: { say: "open" } }, open),
+  when({ said: { say: "address" } }, address),
+  when({ said: { say: "menu" } }, menu),
+  when({ said: { say: "keyboard" } }, keyboard),
+  when(isUnknown, constUndefined),
+  exhaustive,
+);
+
+function failure({ said }: Request) {
+  return match(Boolean(said && ["engines", "tabs", "find"].includes(said.say)), {
+    onFalse: constant(Command.failed),
+    onTrue: constNull,
+  });
+}
+
+/** Firefox must receive a synchronous undefined when a message belongs to another listener. */
+function receive({ [SAID]: said, [FROM]: from }: [Message | null, Sender]) {
+  const request = { from, said };
+
+  try {
+    const result = route(request);
+
+    return match(isNotNullish(result), {
+      onFalse: constUndefined,
+      onTrue: respond.bind(globalThis, { request, result }),
+    });
+  } catch {
+    return Promise.resolve(failure(request));
   }
 }
 
-function tell(): void {
-  dispatchIndex({ type: "changed" })
+async function respond({
+  result,
+  request,
+}: {
+  result: ReturnType<typeof route>;
+  request: Request;
+}) {
+  try {
+    return await result;
+  } catch {
+    return failure(request);
+  }
 }
 
-browser.bookmarks.onCreated.addListener(tell)
-browser.bookmarks.onChanged.addListener(tell)
-browser.bookmarks.onRemoved.addListener(tell)
-tell()
+browser.runtime.onMessage.addListener(untupled(receive));
 
-const ONCE = "once"
-const DEFAULT_STORE = "firefox-default"
+function under({ children, url, title, id }: BookmarkNode): Bookmark[] {
+  const leaf = match(Boolean(url), {
+    onFalse: constant([]),
+    onTrue: constant([{ id, title: (title ?? "").replaceAll(/\s+/gu, " ").trim(), url: url! }]),
+  });
 
-const apart = (tab: Tab, url: string) => Effect.gen(function* () {
-  const where = host(url)
-  const identity = yield* request(() => browser.contextualIdentities.create({
-    name: pipe(when(where.length > 0), Option.match({
-      onSome: () => `${ONCE}: ${where}`,
-      onNone: () => ONCE,
-    })),
+  return match(Boolean(children), {
+    onFalse: constant(leaf),
+    onTrue: descend.bind(globalThis, { children: children! }),
+  });
+}
+
+function descend({ children }: { children: readonly BookmarkNode[] }): Bookmark[] {
+  return children.flatMap(under);
+}
+
+type IndexState = "idle" | "indexing" | "queued";
+let indexing: IndexState = "idle";
+
+function queue() {
+  indexing = "queued";
+}
+
+async function writeIndex() {
+  try {
+    const tree = await browser.bookmarks.getTree();
+
+    return await browser.around.bookmarks(tree.flatMap(under));
+  } catch {
+    return Command.failed;
+  }
+}
+
+/** Coalesce changes during a write into one more pass. */
+async function refresh() {
+  indexing = "indexing";
+  await writeIndex();
+  finish();
+}
+
+function finish() {
+  const again = indexing === "queued";
+
+  indexing = "idle";
+  perform({ condition: again, run: tell });
+}
+
+function start() {
+  void refresh();
+}
+
+function tell() {
+  match(indexing === "idle", { onFalse: queue, onTrue: start });
+}
+
+browser.bookmarks.onCreated.addListener(tell);
+browser.bookmarks.onChanged.addListener(tell);
+browser.bookmarks.onRemoved.addListener(tell);
+tell();
+
+const ONCE = "once";
+const DEFAULT_STORE = "firefox-default";
+
+type Navigation = { tabId: number; url: string };
+
+async function apart({ tab, url }: { tab: Tab; url: string }) {
+  const where = host({ url });
+  const name = match(Boolean(where), {
+    onFalse: constant(ONCE),
+    onTrue: constant(`${ONCE}: ${where}`),
+  });
+  const { cookieStoreId } = await browser.contextualIdentities.create({
     color: "pink",
     icon: "fingerprint",
-  }))
-  yield* request(() => browser.tabs.create({
-    url,
-    cookieStoreId: identity.cookieStoreId,
-    index: tab.index,
+    name,
+  });
+
+  await browser.tabs.create({
     active: tab.active,
+    cookieStoreId,
+    index: tab.index,
+    url,
     windowId: tab.windowId,
-  }))
-  yield* request(() => browser.tabs.remove(tab.id))
-  return { cancel: true }
-})
+  });
+  await browser.tabs.remove(tab.id);
 
-// Cancel the original request only after its replacement tab is open.
+  return { cancel: true };
+}
+
+async function redirect({ tabId, url }: Navigation) {
+  try {
+    const tab = await browser.tabs.get(tabId);
+
+    return await match(tab.cookieStoreId === DEFAULT_STORE, {
+      onFalse: constant({}),
+      onTrue: apart.bind(globalThis, { tab, url }),
+    });
+  } catch {
+    return {};
+  }
+}
+
+function navigate({ ...request }: Navigation) {
+  return match(request.tabId >= ZERO, {
+    onFalse: constant({}),
+    onTrue: redirect.bind(globalThis, request),
+  });
+}
+
 browser.webRequest.onBeforeRequest.addListener(
-  ({ tabId, url }) => pipe(when(tabId >= 0), Option.match({
-    onNone: () => ({}),
-    onSome: () => Effect.runPromise(pipe(
-      request(() => browser.tabs.get(tabId)),
-      Effect.flatMap((tab) => Match.value(tab.cookieStoreId).pipe(
-        Match.when(DEFAULT_STORE, () => apart(tab, url)),
-        Match.orElse(() => Effect.succeed({})),
-      )),
-      Effect.orElseSucceed(() => ({})),
-    )),
-  })),
-  { urls: ["<all_urls>"], types: ["main_frame"] },
+  navigate,
+  { types: ["main_frame"], urls: ["<all_urls>"] },
   ["blocking"],
-)
+);
 
-const sweep = Effect.gen(function* () {
-  const identities = yield* request(() => browser.contextualIdentities.query({}))
-  const tabs = yield* request(() => browser.tabs.query({}))
-  const held = new Set(tabs.map((tab) => tab.cookieStoreId))
-  const empty = reject(identities, (identity) =>
-    !identity.name.startsWith(ONCE) || held.has(identity.cookieStoreId)
-  )
-  yield* Effect.forEach(empty, (identity) =>
-    request(() => browser.contextualIdentities.remove(identity.cookieStoreId)),
-  { discard: true })
-})
+function store({ cookieStoreId }: Tab) {
+  return cookieStoreId;
+}
 
-browser.tabs.onRemoved.addListener(() => {
-  Effect.runFork(Effect.ignore(sweep))
-})
+async function sweep() {
+  try {
+    const identities = await browser.contextualIdentities.query({});
+    const openTabs = await browser.tabs.query({});
+    const held = new Set(openTabs.map(store));
+    const unused: Promise<unknown>[] = [];
+
+    for (const { name, cookieStoreId } of identities) {
+      perform({
+        condition: name.startsWith(ONCE) && !held.has(cookieStoreId),
+        run: discard.bind(globalThis, { cookieStoreId, unused }),
+      });
+    }
+
+    await Promise.all(unused);
+
+    return Command.completed;
+  } catch {
+    return Command.failed;
+  }
+}
+
+function discard({ unused, cookieStoreId }: { unused: Promise<unknown>[]; cookieStoreId: string }) {
+  unused.push(browser.contextualIdentities.remove(cookieStoreId));
+}
+
+function removed() {
+  void sweep();
+}
+
+browser.tabs.onRemoved.addListener(removed);

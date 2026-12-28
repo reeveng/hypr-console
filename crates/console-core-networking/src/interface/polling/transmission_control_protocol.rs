@@ -17,18 +17,19 @@ impl Context {
       let match_value = {
         let Ok(is_unspecified) = src_addr.is_unspecified();
 
-        crate::explicit_answers::Flag::from(
-          matches!(
-            is_unspecified,
-            crate::explicit_answers::Specification::Unspecified
-          ) || matches!(
+        match crate::explicit_answers::Flag::from(matches!(
+          is_unspecified,
+          crate::explicit_answers::Specification::Unspecified
+        )) {
+          crate::explicit_answers::Flag::Set => crate::explicit_answers::Flag::Set,
+          crate::explicit_answers::Flag::Clear => crate::explicit_answers::Flag::from(matches!(
             {
               let Ok(explicit_value) = dst_addr.is_unspecified();
               explicit_value
             },
             crate::explicit_answers::Specification::Unspecified
-          ),
-        )
+          )),
+        }
       };
 
       match match_value {
@@ -72,48 +73,38 @@ impl Context {
       }
     }
 
-    Ok(
-      match crate::explicit_answers::Flag::from(
-        tcp_repr.control == TransmissionControlProtocolControl::Rst
-          || matches!(
-            {
-              let Ok(explicit_value) = {
-                let Ok(explicit_value) = ip_repr.dst_addr();
-                explicit_value
-              }
-              .is_unspecified();
-              explicit_value
-            },
-            crate::explicit_answers::Specification::Unspecified
-          )
-          || matches!(
-            {
-              let Ok(explicit_value) = {
-                let Ok(explicit_value) = ip_repr.src_addr();
-                explicit_value
-              }
-              .is_unspecified();
-              explicit_value
-            },
-            crate::explicit_answers::Specification::Unspecified
-          )
-          || matches!(
-            handled_by_raw_socket,
-            crate::explicit_answers::RawSocket::Handled
-          ),
-      ) {
-        crate::explicit_answers::Flag::Set => None,
-        crate::explicit_answers::Flag::Clear => {
-          let Ok((internet_protocol, transmission_control_protocol)) =
-            transmission_control_protocol::Socket::rst_reply(&ip_repr, &tcp_repr);
-          let Ok(packet) = Packet::new(
-            internet_protocol,
-            InternetPayload::TransmissionControlProtocol(transmission_control_protocol),
-          );
+    Self::process_tcp_repr(handled_by_raw_socket, &ip_repr, tcp_repr)
+  }
 
-          Some(packet)
-        }
-      },
-    )
+  fn process_tcp_repr<'frame>(
+    handled_by_raw_socket: crate::explicit_answers::RawSocket,
+    ip_repr: &InternetRepresentation,
+    tcp_repr: TransmissionControlProtocolRepresentation<'_>,
+  ) -> core::result::Result<Option<Packet<'frame>>, console_core_never::Never> {
+    use crate::explicit_answers::{RawSocket, Specification};
+
+    match (tcp_repr.control, handled_by_raw_socket) {
+      (TransmissionControlProtocolControl::Rst, _) | (_, RawSocket::Handled) => return Ok(None),
+      _ => {}
+    }
+
+    let Ok(destination) = ip_repr.dst_addr();
+    let Ok(source) = ip_repr.src_addr();
+    let Ok(destination_specification) = destination.is_unspecified();
+    let Ok(source_specification) = source.is_unspecified();
+
+    Ok(match (destination_specification, source_specification) {
+      (Specification::Unspecified, _) | (_, Specification::Unspecified) => None,
+      (Specification::Specified, Specification::Specified) => {
+        let Ok((internet_protocol, transmission_control_protocol)) =
+          transmission_control_protocol::Socket::rst_reply(ip_repr, &tcp_repr);
+        let Ok(packet) = Packet::new(
+          internet_protocol,
+          InternetPayload::TransmissionControlProtocol(transmission_control_protocol),
+        );
+
+        Some(packet)
+      }
+    })
   }
 }

@@ -306,8 +306,13 @@ pub fn nearest_f32_from_u64(value: u64) -> Result<f32, Never> {
       let retained = value.wrapping_shr(shift);
       let remainder = value & 1u64.wrapping_shl(shift).wrapping_sub(1);
       let halfway = 1u64.wrapping_shl(shift.wrapping_sub(1));
-      let rounding =
-        Rounding::from(remainder > halfway || (remainder == halfway && retained & 1 != 0));
+      let rounding = match Rounding::from(remainder > halfway) {
+        Rounding::Increment => Rounding::Increment,
+        Rounding::Retain => match Rounding::from(remainder == halfway) {
+          Rounding::Increment => Rounding::from(retained & 1 != 0),
+          Rounding::Retain => Rounding::Retain,
+        },
+      };
       let increment = match rounding {
         Rounding::Increment => 1,
         Rounding::Retain => 0,
@@ -317,16 +322,23 @@ pub fn nearest_f32_from_u64(value: u64) -> Result<f32, Never> {
     }
     0..=23 => value.wrapping_shl(23u32.wrapping_sub(exponent)),
   };
-  let normalized = match significand {
-    0x100_0000 => {
-      biased_exponent = biased_exponent.wrapping_add(1);
-
-      significand.wrapping_shr(1)
-    }
-    remaining => remaining,
-  };
+  let Ok(normalized) = nearest_f32_from_u64_normalized(&mut biased_exponent, significand);
   let representation = u64::from(biased_exponent).wrapping_shl(23) | (normalized & 0x7f_ffff);
   let Ok(bits) = wrapped::<u64, u32>(representation);
 
   Ok(f32::from_bits(bits))
+}
+
+fn nearest_f32_from_u64_normalized(
+  biased_exponent: &mut u32,
+  significand: u64,
+) -> Result<u64, Never> {
+  Ok(match significand {
+    0x100_0000 => {
+      *biased_exponent = biased_exponent.wrapping_add(1);
+
+      significand.wrapping_shr(1)
+    }
+    remaining => remaining,
+  })
 }

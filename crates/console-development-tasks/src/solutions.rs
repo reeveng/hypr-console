@@ -74,7 +74,12 @@ fn search(query: &str) -> Result<String, LookupError> {
   use console_core_iteration::Reject;
   let found = TOPICS
     .iter()
-    .reject(|topic| !topic.name.contains(query) && !topic.body.to_lowercase().contains(query))
+    .reject(|topic| {
+      let fields = [topic.name, topic.body];
+      !fields
+        .iter()
+        .any(|field| field.to_lowercase().contains(query))
+    })
     .map(describe)
     .collect::<Result<Vec<_>, _>>()?;
 

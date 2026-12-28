@@ -1,7 +1,7 @@
 //! TrueType style outline to path conversion.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::pen::{OutlinePen, PathStyle};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_font_reading::{
   tables::glyf::{CurveMembership, PointControl, PointCoord, PointFlags},
   types::Point,
@@ -81,18 +81,11 @@ pub(crate) fn to_path<C: PointCoord>(
       migrated_value
     };
 
-    match crate::explicit_answers::Alternatives::from(
-      (end_ix) < start_ix
-        || (end_ix) >= {
-          let Ok(length) = console_core_number_conversion::fixed_index(points.len());
-          length
-        },
-    ) {
-      crate::explicit_answers::Alternatives::Any => {
-        return Err(ToPathError::ContourOrder(contour_ix));
-      }
-      crate::explicit_answers::Alternatives::None => {}
-    }
+    let Ok(length) = console_core_number_conversion::fixed_index(points.len());
+    (start_ix..length)
+      .contains(&end_ix)
+      .then_some(())
+      .ok_or(ToPathError::ContourOrder(contour_ix))?;
 
     let Ok(indices_inclusive) =
       console_core_number_conversion::indices_inclusive(start_ix..=end_ix);
@@ -392,14 +385,14 @@ where
           explicit_value
         })
         .point_f32();
-        pen.curve_to(c0.x, c0.y, c1.x, c1.y, p.x, p.y);
+        let Ok(()) = pen.curve_to_points(c0, c1, p);
         *self = Self::PendingCubic(point);
       }
       (Self::TwoPendingCubics(cubic0, cubic1), PointControl::None) => {
         let Ok(c0) = cubic0.point_f32();
         let Ok(c1) = cubic1.point_f32();
         let Ok(p) = point.point_f32();
-        pen.curve_to(c0.x, c0.y, c1.x, c1.y, p.x, p.y);
+        let Ok(()) = pen.curve_to_points(c0, c1, p);
         *self = Self::Empty;
       }
     }

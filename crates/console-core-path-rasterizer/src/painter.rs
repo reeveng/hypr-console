@@ -1,6 +1,6 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::*;
 use alloc::borrow::Cow;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{
@@ -359,14 +359,24 @@ impl PixmapMut<'_> {
       None => {
         let Ok(candidate) = geometry.stroke(stroke, resolution);
 
-        match candidate {
-          Some(outline) => self.fill_path(&outline, paint, FillRule::Winding, transform, mask),
-          None => {
-            console_core_logging::warn!("path stroking failed");
+        self.stroke_path_with_candidate(paint, transform, mask, candidate)
+      }
+    }
+  }
 
-            Ok(())
-          }
-        }
+  fn stroke_path_with_candidate(
+    &mut self,
+    paint: &Paint,
+    transform: Transform,
+    mask: Option<&Mask>,
+    candidate: Option<Path>,
+  ) -> Result<(), Never> {
+    match candidate {
+      Some(outline) => self.fill_path(&outline, paint, FillRule::Winding, transform, mask),
+      None => {
+        console_core_logging::warn!("path stroking failed");
+
+        Ok(())
       }
     }
   }
@@ -509,15 +519,17 @@ impl PixmapMut<'_> {
 
     let patt_transform = {
       let Ok(explicit_value) = Transform::from_translation(::console_core_paths::Point {
-        x: match ::console_core_number_conversion::nearest_f32_from_i64(
-          <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(x),
-        ) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
+        x: {
+          let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+            <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(x),
+          );
+          _converted_number
         },
-        y: match ::console_core_number_conversion::nearest_f32_from_i64(
-          <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(y),
-        ) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
+        y: {
+          let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+            <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(y),
+          );
+          _converted_number
         },
       });
       explicit_value
@@ -588,6 +600,13 @@ impl PixmapMut<'_> {
       Equality::Equal => {}
     }
 
+    self.apply_from_bytes(mask)
+  }
+
+  fn apply_from_bytes(
+    &mut self,
+    mask: &Mask,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(source) = PixmapRef::from_bytes(&[0, 0, 0, 0], 1, 1);
     let pixmap_src = match source {
       Some(pixmap) => pixmap,
@@ -686,15 +705,23 @@ impl PathPaint {
       None => return Ok(()),
     };
 
+    self.draw_blitter(path, paint, clip, &mut blitter)
+  }
+
+  fn draw_blitter(
+    &self,
+    path: &Path,
+    paint: &Paint,
+    clip: ScreenIntRect,
+    blitter: &mut RasterPipelineBlitter<'_, '_>,
+  ) -> Result<(), Never> {
     match (self, paint.coverage) {
-      (PathPaint::Fill(rule), _) => {
-        scan::fill_path(path, *rule, paint.coverage, &clip, &mut blitter)
-      }
+      (PathPaint::Fill(rule), _) => scan::fill_path(path, *rule, paint.coverage, &clip, blitter),
       (PathPaint::Hairline(cap), CoverageMode::Antialiased) => {
-        scan::hairline_aa::stroke_path(path, *cap, &clip, &mut blitter)
+        scan::hairline_aa::stroke_path(path, *cap, &clip, blitter)
       }
       (PathPaint::Hairline(cap), CoverageMode::Binary) => {
-        scan::hairline::stroke_path(path, *cap, &clip, &mut blitter)
+        scan::hairline::stroke_path(path, *cap, &clip, blitter)
       }
     }
   }
@@ -744,6 +771,13 @@ pub(crate) fn filled_path(
 
   let Ok(oversized) = is_too_big_for_math(&geometry);
 
+  filled_path_with_oversized(geometry, oversized)
+}
+
+fn filled_path_with_oversized(
+  geometry: Cow<'_, Path>,
+  oversized: IsTooBigForMathAnswer,
+) -> Result<Option<Cow<'_, Path>>, Never> {
   match oversized {
     crate::IsTooBigForMathAnswer::Yes => {
       console_core_logging::warn!("path coordinates are too big");
@@ -822,14 +856,16 @@ fn treat_as_hairline(
   });
 
   let len0 = {
-    let Ok(explicit_value) = fast_len(match points {
-      [_explicit_element, ..] => _explicit_element,
+    let Ok(explicit_value) = fast_len({
+      let [element, ..] = points;
+      element
     });
     explicit_value
   };
   let len1 = {
-    let Ok(explicit_value) = fast_len(match points {
-      [_, _explicit_element, ..] => _explicit_element,
+    let Ok(explicit_value) = fast_len({
+      let [_, element, ..] = points;
+      element
     });
     explicit_value
   };
@@ -845,34 +881,17 @@ fn treat_as_hairline(
 pub(crate) fn is_too_big_for_math(
   path: &Path,
 ) -> core::result::Result<crate::IsTooBigForMathAnswer, console_core_never::Never> {
-  let decided = {
-    const SCALE_DOWN_TO_ALLOW_FOR_SMALL_MULTIPLIES: f32 = 0.25;
-    const MAX: f32 = SCALAR_MAX * SCALE_DOWN_TO_ALLOW_FOR_SMALL_MULTIPLIES;
-
-    let b = {
-      let Ok(explicit_value) = path.bounds();
-      explicit_value
-    };
-
-    !(({
-      let Ok(explicit_value) = b.left();
-      explicit_value
-    }) >= -MAX
-      && ({
-        let Ok(explicit_value) = b.top();
-        explicit_value
-      }) >= -MAX
-      && ({
-        let Ok(explicit_value) = b.right();
-        explicit_value
-      }) <= MAX
-      && ({
-        let Ok(explicit_value) = b.bottom();
-        explicit_value
-      }) <= MAX)
-  };
-
-  Ok(crate::IsTooBigForMathAnswer::from(decided))
+  const SCALE_DOWN_TO_ALLOW_FOR_SMALL_MULTIPLIES: f32 = 0.25;
+  const MAX: f32 = SCALAR_MAX * SCALE_DOWN_TO_ALLOW_FOR_SMALL_MULTIPLIES;
+  let Ok(bounds) = path.bounds();
+  let Ok(left) = bounds.left();
+  let Ok(top) = bounds.top();
+  let Ok(right) = bounds.right();
+  let Ok(bottom) = bounds.bottom();
+  let safe = [left, top, right, bottom]
+    .into_iter()
+    .all(|coordinate| (-MAX..=MAX).contains(&coordinate));
+  Ok(crate::IsTooBigForMathAnswer::from(!safe))
 }
 
 pub(crate) struct DrawTiler {

@@ -24,6 +24,23 @@ pub enum Intent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartDenied {
+  Suspended,
+  RequiresAttention,
+}
+
+impl Intent {
+  #[doc = "Check durable permission before consulting a worker, network or input file."]
+  pub fn permit_start(self) -> Result<(), StartDenied> {
+    match self {
+      Self::Ready | Self::Retry | Self::LastAttempt => Ok(()),
+      Self::Paused | Self::Removed => Err(StartDenied::Suspended),
+      Self::Failed => Err(StartDenied::RequiresAttention),
+    }
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
   Recover(Activity),
   Manage(Control),
@@ -94,10 +111,9 @@ fn fault(state: Intent, request: Request) -> Result<Turn, Never> {
   match request {
     Request::RequiresAttention => attention(state),
     Request::Failed => failed(state),
-    Request::Succeeded
-    | Request::Interrupted
-    | Request::Manage(_)
-    | Request::Recover(_) => stay(state),
+    Request::Succeeded | Request::Interrupted | Request::Manage(_) | Request::Recover(_) => {
+      stay(state)
+    }
   }
 }
 
@@ -129,13 +145,12 @@ fn cancel(state: Intent) -> Result<Turn, Never> {
 }
 
 fn pause(state: Intent) -> Result<Turn, Never> {
-  match state {
-    Intent::Removed => stay(Intent::Removed),
-    Intent::Ready | Intent::Retry | Intent::LastAttempt => Ok(Turn {
+  match state.permit_start() {
+    Ok(()) => Ok(Turn {
       state: Intent::Paused,
       effect: Some(Operation::Stop),
     }),
-    Intent::Paused | Intent::Failed => stay(state),
+    Err(StartDenied::Suspended | StartDenied::RequiresAttention) => stay(state),
   }
 }
 
@@ -151,22 +166,20 @@ fn resume(state: Intent) -> Result<Turn, Never> {
 }
 
 fn recover(state: Intent, activity: Activity) -> Result<Turn, Never> {
-  match (state, activity) {
-    (Intent::Removed, Activity::Idle | Activity::Running) => stay(Intent::Removed),
-    (Intent::Ready | Intent::Retry | Intent::LastAttempt, Activity::Idle) => Ok(Turn {
+  match (state.permit_start(), activity) {
+    (Ok(()), Activity::Idle) => Ok(Turn {
       state,
       effect: Some(Operation::Start),
     }),
-    (Intent::Ready | Intent::Retry | Intent::LastAttempt, Activity::Running) => stay(state),
-    (Intent::Paused | Intent::Failed, Activity::Idle | Activity::Running) => stay(state),
+    (Err(StartDenied::Suspended | StartDenied::RequiresAttention), _)
+    | (Ok(()), Activity::Running) => stay(state),
   }
 }
 
 fn attention(state: Intent) -> Result<Turn, Never> {
-  match state {
-    Intent::Removed => stay(Intent::Removed),
-    Intent::Ready | Intent::Retry | Intent::LastAttempt => stay(Intent::Failed),
-    Intent::Paused | Intent::Failed => stay(state),
+  match state.permit_start() {
+    Ok(()) => stay(Intent::Failed),
+    Err(StartDenied::Suspended | StartDenied::RequiresAttention) => stay(state),
   }
 }
 

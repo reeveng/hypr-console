@@ -18,9 +18,9 @@
 //! pixels nearest above and to the left, so it is a place on the plane, not a
 //! count back; the rest are a count back less a hundred and twenty.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 #[cfg(not(any(feature = "std", test)))]
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
 use core::cmp::Ordering;
 
@@ -304,13 +304,7 @@ fn transforms(bits: &mut Bits<'_>, size: Size<u32>) -> Result<(Vec<Transform>, u
       _ => return Ok((transforms, width)),
     }
 
-    let kind = bits.take(2)?;
-    let flag = 1u32.wrapping_shl(kind);
-
-    match seen & flag {
-      0 => seen |= flag,
-      _ => return Err(WebpError::Corrupt),
-    }
+    let kind = transforms_for_each_kind_once_and_the_end(bits, &mut seen)?;
 
     let here = Size {
       width,
@@ -342,6 +336,21 @@ fn transforms(bits: &mut Bits<'_>, size: Size<u32>) -> Result<(Vec<Transform>, u
   }
 
   Err(WebpError::Corrupt)
+}
+
+fn transforms_for_each_kind_once_and_the_end(
+  bits: &mut Bits<'_>,
+  seen: &mut u32,
+) -> Result<u32, WebpError> {
+  let kind = bits.take(2)?;
+  let flag = 1u32.wrapping_shl(kind);
+
+  match *seen & flag {
+    0 => *seen |= flag,
+    _ => return Err(WebpError::Corrupt),
+  }
+
+  Ok(kind)
 }
 
 fn blocks(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Blocks, WebpError> {
@@ -387,17 +396,21 @@ fn palette(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Palette, WebpError> {
 
   colours.resize(256, 0);
 
-  let packing = match count_2 {
-    0..=2 => 3,
-    3..=4 => 2,
-    5..=16 => 1,
-    17.. => 0,
-  };
+  let Ok(packing) = palette_packing(count_2);
 
   Ok(Palette {
     bits: packing,
     size,
     colours,
+  })
+}
+
+fn palette_packing(count_2: u32) -> core::result::Result<u32, Never> {
+  Ok(match count_2 {
+    0..=2 => 3,
+    3..=4 => 2,
+    5..=16 => 1,
+    17.. => 0,
   })
 }
 
@@ -411,6 +424,10 @@ fn cache_bits(bits: &mut Bits<'_>) -> Result<u32, WebpError> {
 
   let cached_2 = bits.take(4)?;
 
+  cache_bits_with_cached(cached_2)
+}
+
+fn cache_bits_with_cached(cached_2: u32) -> Result<u32, WebpError> {
   match cached_2 {
     1..=MOST_CACHED => Ok(cached_2),
     _ => Err(WebpError::Corrupt),
@@ -418,28 +435,9 @@ fn cache_bits(bits: &mut Bits<'_>) -> Result<u32, WebpError> {
 }
 
 fn spatially_coded(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Vec<u32>, WebpError> {
-  let cached = cache_bits(bits)?;
+  let (cached, chosen) = spatially_coded_cached(bits, size)?;
 
-  let entropy = bits.take(1)?;
-
-  let chosen = match entropy {
-    1 => {
-      let chosen = chosen(bits, size)?;
-
-      Some(chosen)
-    }
-    _ => None,
-  };
-
-  let most = match &chosen {
-    Some(chosen_2) => chosen_2.groups.iter().copied().max(),
-    None => None,
-  };
-
-  let count = match most {
-    Some(most_2) => most_2.within_limits_add(1),
-    None => 1,
-  };
+  let Ok(count) = spatially_coded_most(&chosen);
 
   let area = u64::from(size.width)
     .within_limits_multiply(u64::from(size.height))
@@ -463,6 +461,37 @@ fn spatially_coded(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Vec<u32>, Web
   }
 
   pixels(bits, size, cached, (&groups, chosen.as_ref()))
+}
+
+fn spatially_coded_cached(
+  bits: &mut Bits<'_>,
+  size: Size<u32>,
+) -> Result<(u32, Option<Chosen>), WebpError> {
+  let cached = cache_bits(bits)?;
+
+  let entropy = bits.take(1)?;
+
+  let chosen = match entropy {
+    1 => {
+      let chosen = chosen(bits, size)?;
+
+      Some(chosen)
+    }
+    _ => None,
+  };
+  Ok((cached, chosen))
+}
+
+fn spatially_coded_most(chosen: &Option<Chosen>) -> core::result::Result<u32, Never> {
+  let most = match chosen {
+    Some(chosen_2) => chosen_2.groups.iter().copied().max(),
+    None => None,
+  };
+
+  Ok(match most {
+    Some(most_2) => most_2.within_limits_add(1),
+    None => 1,
+  })
 }
 
 fn chosen(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Chosen, WebpError> {
@@ -497,10 +526,7 @@ fn entropy_coded(bits: &mut Bits<'_>, size: Size<u32>) -> Result<Vec<u32>, WebpE
 }
 
 fn group(bits: &mut Bits<'_>, cached: u32) -> Result<Group, WebpError> {
-  let cache = match cached {
-    0 => 0,
-    _ => 1u32.wrapping_shl(cached),
-  };
+  let Ok(cache) = group_cache(cached);
 
   let green = prefix::read(bits, CODES.within_limits_add(cache))?;
   let red = prefix::read(bits, LITERALS)?;
@@ -516,6 +542,13 @@ fn group(bits: &mut Bits<'_>, cached: u32) -> Result<Group, WebpError> {
     blue,
     alpha,
     distance,
+  })
+}
+
+fn group_cache(cached: u32) -> core::result::Result<u32, Never> {
+  Ok(match cached {
+    0 => 0,
+    _ => 1u32.wrapping_shl(cached),
   })
 }
 
@@ -541,23 +574,14 @@ fn pixels(
 ) -> Result<Vec<u32>, WebpError> {
   let (groups, chosen) = coded;
 
-  let first = match groups.first() {
-    Some(first) => first,
-    None => return Err(WebpError::Corrupt),
-  };
+  let first = groups.first().ok_or(WebpError::Corrupt)?;
 
   let total = size.width.within_limits_multiply(size.height);
-  let entries = u64::from(1u32.wrapping_shl(cached));
+  let colours = pixels_colours(cached)?;
 
-  let colours = match cached {
-    0 => Vec::new(),
-    1.. => crate::filled(entries, 0u32)?,
-  };
-
-  let mask = match chosen {
-    Some(chosen_2) => 1u32.wrapping_shl(chosen_2.shift).wrapping_sub(1),
-    None => u32::MAX,
-  };
+  let mask = chosen.map_or(u32::MAX, |chosen_2| {
+    1u32.wrapping_shl(chosen_2.shift).wrapping_sub(1)
+  });
 
   let pixels = crate::reserved(u64::from(total))?;
   let mut decoding = Decoding {
@@ -578,26 +602,49 @@ fn pixels(
     group: first,
   };
 
+  let decoded = pixels_decoded(&mut decoding)?;
+
+  pixels_for_decoded(&decoding, decoded)?;
+
+  Ok(decoding.pixels)
+}
+
+fn pixels_colours(cached: u32) -> Result<Vec<u32>, WebpError> {
+  let entries = u64::from(1u32.wrapping_shl(cached));
+
+  Ok(match cached {
+    0 => Vec::new(),
+    1.. => crate::filled(entries, 0u32)?,
+  })
+}
+
+fn pixels_decoded(
+  decoding: &mut Decoding<'_, '_>,
+) -> Result<core::result::Result<core::result::Result<(), WebpError>, Endless>, WebpError> {
   let group = decoding.grouped()?;
 
   decoding.group = group;
 
-  let decoded = iterate(&mut decoding, |decoding_2| {
+  Ok(iterate(decoding, |decoding_2| {
     Ok(match decoding_2.step() {
       Ok(Progress::Going) => Step::Again(decoding_2),
       Ok(Progress::Finished) => Step::Halt(Ok(())),
       Err(fault) => Step::Halt(Err(fault)),
     })
-  });
+  }))
+}
 
+fn pixels_for_decoded(
+  decoding: &Decoding<'_, '_>,
+  decoded: core::result::Result<core::result::Result<(), WebpError>, Endless>,
+) -> Result<(), WebpError> {
   match decoded {
     Ok(decoded_2) => decoded_2?,
     Err(Endless) => return Err(WebpError::Corrupt),
   }
 
   decoding.bits.within()?;
-
-  Ok(decoding.pixels)
+  Ok(())
 }
 
 impl<'b> Decoding<'_, 'b> {
@@ -616,17 +663,7 @@ impl<'b> Decoding<'_, 'b> {
     match (green_2, group.literal) {
       (0..LITERALS, Some(literal)) => self.pushed(literal | green_2.wrapping_shl(8))?,
       (0..LITERALS, None) => {
-        let red = group.red.decoded(self.bits)?;
-        let red_2 = u32::from(red);
-        let blue = group.blue.decoded(self.bits)?;
-        let blue_2 = u32::from(blue);
-        let Ok(()) = self.bits.fill();
-        let alpha = group.alpha.decoded(self.bits)?;
-        let alpha_2 = u32::from(alpha);
-        let argb =
-          alpha_2.wrapping_shl(24) | red_2.wrapping_shl(16) | green_2.wrapping_shl(8) | blue_2;
-
-        self.pushed(argb)?;
+        self.step_red(group, green_2)?;
       }
       (LITERALS..CODES, _) => {
         let Ok(long) = extra(self.bits, green_2.within_limits_subtract(LITERALS));
@@ -638,18 +675,40 @@ impl<'b> Decoding<'_, 'b> {
         self.copied((back, long))?;
       }
       (CODES.., _) => {
-        let Ok(key) = index(green_2.within_limits_subtract(CODES));
-
-        let argb = match self.cache.colours.get(key) {
-          Some(argb) => *argb,
-          None => return Err(WebpError::Corrupt),
-        };
-
-        self.pushed(argb)?;
+        self.step_key(green_2)?;
       }
     }
 
     Ok(Progress::Going)
+  }
+
+  #[inline(always)]
+  fn step_red(&mut self, group: &Group, green_2: u32) -> Result<(), WebpError> {
+    let red = group.red.decoded(self.bits)?;
+    let red_2 = u32::from(red);
+    let blue = group.blue.decoded(self.bits)?;
+    let blue_2 = u32::from(blue);
+    let Ok(()) = self.bits.fill();
+    let alpha = group.alpha.decoded(self.bits)?;
+    let alpha_2 = u32::from(alpha);
+    let argb =
+      alpha_2.wrapping_shl(24) | red_2.wrapping_shl(16) | green_2.wrapping_shl(8) | blue_2;
+
+    self.pushed(argb)?;
+    Ok(())
+  }
+
+  #[inline(always)]
+  fn step_key(&mut self, green_2: u32) -> Result<(), WebpError> {
+    let Ok(key) = index(green_2.within_limits_subtract(CODES));
+
+    let argb = match self.cache.colours.get(key) {
+      Some(argb) => *argb,
+      None => return Err(WebpError::Corrupt),
+    };
+
+    self.pushed(argb)?;
+    Ok(())
   }
 
   #[inline(always)]
@@ -685,20 +744,9 @@ impl<'b> Decoding<'_, 'b> {
   fn copied(&mut self, reference: (u32, u32)) -> Result<(), WebpError> {
     let (back, long) = reference;
 
-    let from = match self.at.checked_sub(back) {
-      Some(from) => from,
-      None => return Err(WebpError::Corrupt),
-    };
+    let from = self.at.checked_sub(back).ok_or(WebpError::Corrupt)?;
 
-    let past = match self.at.checked_add(long) {
-      Some(past) => past,
-      None => return Err(WebpError::Corrupt),
-    };
-
-    match past.cmp(&self.total) {
-      Ordering::Less | Ordering::Equal => {}
-      Ordering::Greater => return Err(WebpError::Corrupt),
-    }
+    let past = self.copied_past(long)?;
 
     let Ok(start) = index(from);
     let Ok(end) = index(from.within_limits_add(long));
@@ -707,12 +755,7 @@ impl<'b> Decoding<'_, 'b> {
     match (back.cmp(&long), back) {
       (Ordering::Equal | Ordering::Greater, _) => self.pixels.extend_from_within(start..end),
       (Ordering::Less, 1) => {
-        let last = match self.pixels.last() {
-          Some(last) => *last,
-          None => return Err(WebpError::Corrupt),
-        };
-
-        crate::resized(&mut self.pixels, u64::from(past), last)?;
+        self.copied_pixels(past)?;
       }
       (Ordering::Less, _) => {
         for step in start..end {
@@ -758,9 +801,42 @@ impl<'b> Decoding<'_, 'b> {
     Ok(())
   }
 
+  fn copied_past(&mut self, long: u32) -> Result<u32, WebpError> {
+    let past = self.at.checked_add(long).ok_or(WebpError::Corrupt)?;
+
+    match past.cmp(&self.total) {
+      Ordering::Less | Ordering::Equal => {}
+      Ordering::Greater => return Err(WebpError::Corrupt),
+    }
+
+    Ok(past)
+  }
+
+  fn copied_pixels(&mut self, past: u32) -> Result<(), WebpError> {
+    let last = match self.pixels.last() {
+      Some(last) => *last,
+      None => return Err(WebpError::Corrupt),
+    };
+
+    crate::resized(&mut self.pixels, u64::from(past), last)?;
+    Ok(())
+  }
+
   #[inline(always)]
   fn grouped(&self) -> Result<&'b Group, WebpError> {
-    let named = match self.chosen {
+    let named = self.grouped_named()?;
+
+    let Ok(named_2) = index(named);
+
+    match self.groups.get(named_2) {
+      Some(group) => Ok(group),
+      None => Err(WebpError::Corrupt),
+    }
+  }
+
+  #[inline(always)]
+  fn grouped_named(&self) -> Result<u32, WebpError> {
+    Ok(match self.chosen {
       Some(chosen) => {
         let row = self
           .y
@@ -774,14 +850,7 @@ impl<'b> Decoding<'_, 'b> {
         }
       }
       None => 0,
-    };
-
-    let Ok(named_2) = index(named);
-
-    match self.groups.get(named_2) {
-      Some(group) => Ok(group),
-      None => Err(WebpError::Corrupt),
-    }
+    })
   }
 }
 

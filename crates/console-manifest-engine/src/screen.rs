@@ -91,6 +91,14 @@ pub fn wrote(home: &Path) -> Result<Option<String>, Never> {
     None => return Ok(None),
   };
 
+  wrote_with_holding(&at, &block, holding)
+}
+
+fn wrote_with_holding(
+  at: &std::path::PathBuf,
+  block: &str,
+  holding: &Path,
+) -> Result<Option<String>, Never> {
   match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
     holding,
   )) {
@@ -105,7 +113,7 @@ pub fn wrote(home: &Path) -> Result<Option<String>, Never> {
   let Ok(()) = handed_over(holding);
 
   match LocalFiles::run(console_core_atomic_writes::write_and_sync(
-    &at,
+    at,
     block.as_bytes(),
   )) {
     Ok(()) => {}
@@ -116,7 +124,7 @@ pub fn wrote(home: &Path) -> Result<Option<String>, Never> {
     }
   }
 
-  let Ok(()) = handed_over(&at);
+  let Ok(()) = handed_over(at);
 
   Ok(Some(at.display().to_string()))
 }

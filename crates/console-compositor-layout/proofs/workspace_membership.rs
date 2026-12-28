@@ -1,7 +1,7 @@
+use super::*;
+use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(kani)]
 use console_core_iteration::RejectSome;
-use console_core_arithmetic::WithinLimitsAdd;
-use super::*;
 
 #[cfg(kani)]
 #[kani::proof]
@@ -38,6 +38,12 @@ fn moving_switching_and_reconnecting_preserve_workspace_membership() -> Result<(
 {
   let Ok(numbered) = WorkspaceId::numbered(2);
   let regular = numbered.ok_or(FixtureProblem::InvalidWorkspaceNumber)?;
+  check_regular(&regular)
+}
+
+#[cfg(test)]
+#[cfg(test)]
+fn check_regular(regular: &WorkspaceId) -> Result<(), FixtureProblem> {
   let special = WorkspaceId::Special(SpecialWorkspace::Default);
   let area = Rectangle {
     origin: Point { x: 8, y: 12 },
@@ -49,9 +55,9 @@ fn moving_switching_and_reconnecting_preserve_workspace_membership() -> Result<(
 
   for window in [1, 2] {
     for visit in [Visit::Stay, Visit::Switch] {
-      for destination in [&regular, &special] {
+      for destination in [regular, &special] {
         for placement in [WindowPlacement::Tiled, WindowPlacement::Floating(area)] {
-          transfer(window, visit, destination, placement, [&regular, &special])?;
+          transfer(window, visit, destination, placement, [regular, &special])?;
         }
       }
     }

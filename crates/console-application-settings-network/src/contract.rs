@@ -1,10 +1,10 @@
 use crate::wifi;
 use console_application_settings_controls::Reading;
+use console_bluetooth_client::command::Action;
 use console_bluetooth_client::{
   adapter::{Discovery, Power},
   device::Device,
 };
-use console_bluetooth_client::command::Action;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Row, Watch};
 use console_program_contract::Command;
@@ -18,7 +18,7 @@ pub trait WifiSettings: 'static {
 
   fn connect(name: &str, known: wifi::Known) -> Result<Command, Never>;
 
-  fn connect_with(name: &str, password: wifi::Password<'_>) -> Result<Command, Never>;
+  fn connect_with_password(name: &str) -> Result<Command, Never>;
 
   fn share(network: &wifi::Network) -> Result<Vec<Row>, Never>;
 

@@ -57,13 +57,12 @@ where
     let Ok(position) = console_core_number_conversion::index(self.depth);
     let Ok(ancestor) = console_core_number_conversion::index(self.depth.wrapping_div(2));
 
-    match crate::explicit_answers::Requirements::from(
-      position > 0 && position < D && self.node_ids.get(ancestor) == Some(&node_id),
+    match (
+      (1..D).contains(&position),
+      self.node_ids.get(ancestor) == Some(&node_id),
     ) {
-      crate::explicit_answers::Requirements::Met => {
-        return Err(DecyclerError::CycleDetected);
-      }
-      crate::explicit_answers::Requirements::Unmet => {}
+      (true, true) => return Err(DecyclerError::CycleDetected),
+      _ => {}
     }
 
     let slot = self

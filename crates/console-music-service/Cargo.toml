@@ -31,7 +31,7 @@ console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
-console-core-randomness.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
 console-core-atomic-writes.workspace = true
 console-core-initialization-files.workspace = true
 console-response-times.workspace = true

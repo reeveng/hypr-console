@@ -39,7 +39,8 @@ fn dispatched_items_read_only_their_block_and_have_distinct_output_slots() {
   let input = item * WORDS + word;
   let output = input_end + item;
   assert!(input < input_end);
-  assert!(output >= input_end && output < input_end + count);
+  assert!(output >= input_end);
+  assert!(output < input_end + count);
   assert_eq!(output == input_end + other, item == other);
   assert_eq!(input / WORDS, item);
 }
@@ -69,7 +70,8 @@ fn the_backend_plan_reaches_one_publication_after_all_required_joins() {
     }
   }
 
-  assert!(published && joins <= 16);
+  assert!(published);
+  assert!(joins <= 16);
   assert_eq!(plan.next(), None);
   kani::cover!(joins == 16);
   kani::cover!(blocks == 0);
@@ -95,7 +97,8 @@ fn join_lanes_stay_in_disjoint_gpu_ranges_for_either_scratch_rotation() {
   kani::assume((2..=capacity).contains(&inputs));
   let parents = (inputs + 1) / 2;
   let groups = parents.div_ceil(WORKGROUP);
-  assert!(groups * WORKGROUP >= parents && (groups - 1) * WORKGROUP < parents);
+  assert!(groups * WORKGROUP >= parents);
+  assert!((groups - 1) * WORKGROUP < parents);
 
   let parent: u32 = kani::any();
   let other: u32 = kani::any();
@@ -109,7 +112,8 @@ fn join_lanes_stay_in_disjoint_gpu_ranges_for_either_scratch_rotation() {
   assert!(source + left < source + capacity);
   assert!(right < inputs || right == inputs && inputs % 2 == 1);
   assert!(child / 2 < parents);
-  assert!(output < destination + destination_capacity && output < end);
+  assert!(output < destination + destination_capacity);
+  assert!(output < end);
   assert!(output < source || output >= source + capacity);
   assert_eq!(output == destination + other, parent == other);
   if parent < other {

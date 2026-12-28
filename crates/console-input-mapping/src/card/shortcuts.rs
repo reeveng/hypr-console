@@ -89,7 +89,7 @@ fn manifest(name: &str) -> Result<Option<Manifest<'_>>, Never> {
     && !name.starts_with('.')
     && name
       .bytes()
-      .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'));
+      .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_'));
 
   Ok(safe.then(|| Manifest {
     name,

@@ -105,44 +105,74 @@ impl Stream<'_> {
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use alloc::string::ToString;
-    use core::str::FromStr;
+  use super::*;
+  use alloc::string::ToString;
+  use core::str::FromStr;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_p {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(Angle::from_str($text), Ok($result));
-            }
-        )
-    }
+  parse_case!(
+    parse_1,
+    Angle::from_str("1"),
+    Ok(Angle {
+      number: 1.0,
+      unit: AngleUnit::Degrees
+    })
+  );
+  parse_case!(
+    parse_2,
+    Angle::from_str("1deg"),
+    Ok(Angle {
+      number: 1.0,
+      unit: AngleUnit::Degrees
+    })
+  );
+  parse_case!(
+    parse_3,
+    Angle::from_str("1grad"),
+    Ok(Angle {
+      number: 1.0,
+      unit: AngleUnit::Gradians
+    })
+  );
+  parse_case!(
+    parse_4,
+    Angle::from_str("1rad"),
+    Ok(Angle {
+      number: 1.0,
+      unit: AngleUnit::Radians
+    })
+  );
+  parse_case!(
+    parse_5,
+    Angle::from_str("1turn"),
+    Ok(Angle {
+      number: 1.0,
+      unit: AngleUnit::Turns
+    })
+  );
 
-    test_p!(parse_1,  "1",   Angle { number: 1.0, unit: AngleUnit::Degrees });
-    test_p!(parse_2,  "1deg", Angle { number: 1.0, unit: AngleUnit::Degrees });
-    test_p!(parse_3,  "1grad", Angle { number: 1.0, unit: AngleUnit::Gradians });
-    test_p!(parse_4,  "1rad", Angle { number: 1.0, unit: AngleUnit::Radians });
-    test_p!(parse_5,  "1turn", Angle { number: 1.0, unit: AngleUnit::Turns });
+  #[test]
+  fn err_1() {
+    let mut s = Stream::from("1q");
+    assert_eq!(
+      s.parse_angle(),
+      Ok(Angle {
+        number: 1.0,
+        unit: AngleUnit::Degrees
+      })
+    );
+    assert_eq!(
+      s.parse_angle().map_err(|fault| fault.to_string()),
+      Err("invalid number at position 2".to_string())
+    );
+  }
 
-    #[test]
-    fn err_1() {
-        let mut s = Stream::from("1q");
-        assert_eq!(s.parse_angle(), Ok(Angle { number: 1.0, unit: AngleUnit::Degrees }));
-        assert_eq!(s.parse_angle().map_err(|fault| fault.to_string()), Err("invalid number at position 2".to_string()));
-    }
-
-    #[test]
-    fn err_2() {
-        assert_eq!(Angle::from_str("1degq").map_err(|fault| fault.to_string()), Err("unexpected data at position 5".to_string()));
-    }
+  #[test]
+  fn err_2() {
+    assert_eq!(
+      Angle::from_str("1degq").map_err(|fault| fault.to_string()),
+      Err("unexpected data at position 5".to_string())
+    );
+  }
 }

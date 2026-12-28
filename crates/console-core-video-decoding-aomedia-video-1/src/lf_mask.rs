@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::include::common::intops::clip;
 use crate::include::common::intops::iclip;
 use crate::include::dav1d::headers::Rav1dFrameHeader;
@@ -14,6 +13,7 @@ use crate::src::levels::SegmentId;
 use crate::src::levels::TxfmSize;
 use crate::src::relaxed_atomic::RelaxedAtomic;
 use crate::src::tables::{TxfmInfo, dav1d_txfm_dimensions};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, index, wrapped};
@@ -116,30 +116,14 @@ fn decomp_tx(
       return Ok(());
     }
   };
-  let &[root, child] = masks;
-  let split = match (&depth, size) {
-    (TransformSplitDepth::Leaf, _) | (_, TxfmSize::S4x4) => None,
-    (TransformSplitDepth::Root, _) => Some((root, TransformSplitDepth::Subblock)),
-    (TransformSplitDepth::Subblock, _) => Some((child, TransformSplitDepth::Leaf)),
-  };
-  let bit = u32::from(offsets.y_off)
-    .wrapping_mul(4)
-    .wrapping_add(u32::from(offsets.x_off));
-  let next = match split {
-    Some((mask, depth_2)) => match (mask.wrapping_shr(bit) & 1).cmp(&0) {
-      core::cmp::Ordering::Greater => depth_2,
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Less => {
-        return write_transform_leaf(map, offsets, dimensions);
-      }
-    },
+  let Ok(split) = transform_split_mask(size, depth, masks);
+  let Ok(child_depth) = split_at_offset(&offsets, split);
+  let next = match child_depth {
+    Some(next) => next,
     None => return write_transform_leaf(map, offsets, dimensions),
   };
 
-  let quadrants: &[(u8, u8)] = match dimensions.w.cmp(&dimensions.h) {
-    core::cmp::Ordering::Equal => &[(0, 0), (0, 1), (1, 0), (1, 1)],
-    core::cmp::Ordering::Greater => &[(0, 0), (0, 1)],
-    core::cmp::Ordering::Less => &[(0, 0), (1, 0)],
-  };
+  let Ok(quadrants) = transform_children(dimensions);
 
   for &(y, x) in quadrants {
     let child_offsets = DecompTxArguments {
@@ -150,6 +134,46 @@ fn decomp_tx(
   }
 
   Ok(())
+}
+
+fn split_at_offset(
+  offsets: &DecompTxArguments,
+  split: Option<(u16, TransformSplitDepth)>,
+) -> Result<Option<TransformSplitDepth>, Never> {
+  let (mask, depth) = match split {
+    Some(value) => value,
+    None => return Ok(None),
+  };
+  let bit = u32::from(offsets.y_off)
+    .wrapping_mul(4)
+    .wrapping_add(u32::from(offsets.x_off));
+
+  Ok(match mask.wrapping_shr(bit) & 1 {
+    0 => None,
+    _ => Some(depth),
+  })
+}
+
+fn transform_split_mask(
+  size: TxfmSize,
+  depth: TransformSplitDepth,
+  masks: &[u16; 2],
+) -> core::result::Result<Option<(u16, TransformSplitDepth)>, Never> {
+  let &[root, child] = masks;
+  Ok(match (&depth, size) {
+    (TransformSplitDepth::Leaf, _) | (_, TxfmSize::S4x4) => None,
+    (TransformSplitDepth::Root, _) => Some((root, TransformSplitDepth::Subblock)),
+    (TransformSplitDepth::Subblock, _) => Some((child, TransformSplitDepth::Leaf)),
+  })
+}
+
+fn transform_children(dimensions: &TxfmInfo) -> core::result::Result<&[(u8, u8)], Never> {
+  let quadrants: &[(u8, u8)] = match dimensions.w.cmp(&dimensions.h) {
+    core::cmp::Ordering::Equal => &[(0, 0), (0, 1), (1, 0), (1, 1)],
+    core::cmp::Ordering::Greater => &[(0, 0), (0, 1)],
+    core::cmp::Ordering::Less => &[(0, 0), (1, 0)],
+  };
+  Ok(quadrants)
 }
 
 fn write_transform_leaf(
@@ -204,6 +228,13 @@ fn write_transform_leaf(
     .get_mut(first_y)
     .and_then(|row| row.get_mut(first_x..last_x));
 
+  write_first_row(dimensions, first_row)
+}
+
+fn write_first_row(
+  dimensions: &TxfmInfo,
+  first_row: Option<&mut [u8]>,
+) -> Result<(), console_core_never::Never> {
   match first_row {
     Some(edge) => edge.fill(dimensions.h),
     None => {}
@@ -348,12 +379,25 @@ impl EdgeAxis {
       EdgeScan::Boundary => return Ok(()),
       EdgeScan::AllTransforms => transform.step,
     };
+    self.set_wrapping_shl(masks, transform, step)
+  }
+
+  fn set_wrapping_shl<const WIDTHS: usize>(
+    self,
+    masks: &DirectionMask<WIDTHS>,
+    transform: UniformTransform,
+    step: std::num::NonZero<u32>,
+  ) -> Result<(), FilterMaskError> {
     let bits = 1u64
       .wrapping_shl(self.along.length)
       .wrapping_sub(1)
       .wrapping_shl(self.along.start);
     let Ok(line_bits) = wrapped::<_, u32>(bits);
-    let interior_edges = self.cross.length.within_limits_subtract(1).wrapping_div(step.get());
+    let interior_edges = self
+      .cross
+      .length
+      .within_limits_subtract(1)
+      .wrapping_div(step.get());
 
     for edge in 1..=interior_edges {
       let offset = edge.wrapping_mul(step.get());
@@ -465,12 +509,7 @@ impl InterTransforms<'_> {
     bit: u32,
   ) -> Result<(), FilterMaskError> {
     for _ in 0..axis.cross.length {
-      let step = self.direction.sample(self.steps, *cell)?;
-
-      match step {
-        0 => return Err(FilterMaskError::Transform),
-        _ => cell.x = cell.x.wrapping_add(u32::from(step)),
-      }
+      self.set_sample(cell)?;
 
       match cell.x.cmp(&axis.cross.length) {
         core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => return Ok(()),
@@ -491,6 +530,17 @@ impl InterTransforms<'_> {
 
     Err(FilterMaskError::Transform)
   }
+
+  fn set_sample(&self, cell: &mut Point<u32>) -> Result<(), FilterMaskError> {
+    let step = self.direction.sample(self.steps, *cell)?;
+
+    match step {
+      0 => return Err(FilterMaskError::Transform),
+      _ => cell.x = cell.x.wrapping_add(u32::from(step)),
+    }
+
+    Ok(())
+  }
 }
 
 fn inter_transform_map(
@@ -499,11 +549,7 @@ fn inter_transform_map(
   masks: &[u16; 2],
 ) -> Result<TransformMap, FilterMaskError> {
   let Ok(info) = transform_dimensions(size);
-  let dimensions = info.ok_or(FilterMaskError::Transform)?;
-  let horizontal_step =
-    NonZeroU32::new(u32::from(dimensions.w)).ok_or(FilterMaskError::Transform)?;
-  let vertical_step =
-    NonZeroU32::new(u32::from(dimensions.h)).ok_or(FilterMaskError::Transform)?;
+  let (horizontal_step, vertical_step) = inter_transform_map_horizontal_step(info)?;
   let mut map = [[[[0u8; 32]; 32]; 2]; 2];
   let rows = region.y.length.div_ceil(vertical_step.get());
   let columns = region.x.length.div_ceil(horizontal_step.get());
@@ -524,6 +570,17 @@ fn inter_transform_map(
   }
 
   Ok(map)
+}
+
+fn inter_transform_map_horizontal_step(
+  info: Option<&TxfmInfo>,
+) -> Result<(std::num::NonZero<u32>, std::num::NonZero<u32>), FilterMaskError> {
+  let dimensions = info.ok_or(FilterMaskError::Transform)?;
+  let horizontal_step =
+    NonZeroU32::new(u32::from(dimensions.w)).ok_or(FilterMaskError::Transform)?;
+  let vertical_step =
+    NonZeroU32::new(u32::from(dimensions.h)).ok_or(FilterMaskError::Transform)?;
+  Ok((horizontal_step, vertical_step))
 }
 
 fn mask_edges_inter(
@@ -762,10 +819,14 @@ impl FilterMaskGeometry {
     let frame_height = self.frame.height.within_limits_add(ry).wrapping_shr(sy);
     let block_width = self.block.width.within_limits_add(rx).wrapping_shr(sx);
     let block_height = self.block.height.within_limits_add(ry).wrapping_shr(sy);
-    let width = frame_width.within_limits_subtract(origin.x).min(block_width);
-    let height = frame_height.within_limits_subtract(origin.y).min(block_height);
+    let width = frame_width
+      .within_limits_subtract(origin.x)
+      .min(block_width);
+    let height = frame_height
+      .within_limits_subtract(origin.y)
+      .min(block_height);
 
-    Ok((width != 0 && height != 0).then_some(Rectangle {
+    Ok((![&width, &height].contains(&&0)).then_some(Rectangle {
       origin,
       size: Size { width, height },
     }))
@@ -786,16 +847,20 @@ impl LevelCache<'_> {
   fn fill(&self, rect: Rectangle<u32>, levels: CachedLevels) -> Result<(), FilterMaskError> {
     let Rectangle { origin, size } = rect;
     let row_end = u64::from(origin.x).within_limits_add(u64::from(size.width));
-    let last_row = u64::from(origin.y).within_limits_add(u64::from(size.height.within_limits_subtract(1)));
+    let last_row =
+      u64::from(origin.y).within_limits_add(u64::from(size.height.within_limits_subtract(1)));
     let end = self.row_start(last_row)?;
     let full_end = end
       .checked_add(row_end.wrapping_mul(4))
       .ok_or(FilterMaskError::Cache)?;
     let full_limit = checked_index(full_end).map_err(|_| FilterMaskError::Cache)?;
 
-    (row_end <= self.cell_stride && full_limit <= self.cells.len())
+    (row_end <= self.cell_stride)
       .then_some(())
-      .ok_or_else(|| FilterMaskError::Cache)?;
+      .ok_or(FilterMaskError::Cache)?;
+    (full_limit <= self.cells.len())
+      .then_some(())
+      .ok_or(FilterMaskError::Cache)?;
 
     let start_column = u64::from(origin.x).wrapping_mul(4);
     let end_column = row_end.wrapping_mul(4);
@@ -918,10 +983,7 @@ pub(crate) fn create_lf_mask(
     Some(rect) => rect,
     None => return Ok(()),
   };
-  let scan = match prediction {
-    FilterMaskPrediction::Intra => EdgeScan::AllTransforms,
-    FilterMaskPrediction::Inter { scan, .. } => scan,
-  };
+  let Ok(scan) = create_scan(prediction);
   cache.fill(rect, CachedLevels::Chroma { u, v })?;
   let Ok(local) = local_rectangle(rect, subsampling);
 
@@ -933,6 +995,14 @@ pub(crate) fn create_lf_mask(
     EdgeNeighbors { above, left },
     block.layout,
   )
+}
+
+#[inline(never)]
+fn create_scan(prediction: FilterMaskPrediction<'_>) -> core::result::Result<EdgeScan, Never> {
+  Ok(match prediction {
+    FilterMaskPrediction::Intra => EdgeScan::AllTransforms,
+    FilterMaskPrediction::Inter { scan, .. } => scan,
+  })
 }
 
 #[cfg(test)]
@@ -1106,11 +1176,7 @@ pub(crate) fn rav1d_calc_lf_values(
   ];
   let mode_ref =
     (header.loopfilter.mode_ref_delta_enabled != 0).then_some(&header.loopfilter.mode_ref_deltas);
-  let &[common, ..] = block_deltas;
-  let deltas = match header.delta.lf.multi {
-    0 => [common; 4],
-    _ => *block_deltas,
-  };
+  let Ok(deltas) = rav1d_calc_lf_values_deltas(header, block_deltas);
   let segments = levels
     .iter_mut()
     .zip(&header.segmentation.seg_data.d)
@@ -1130,15 +1196,7 @@ pub(crate) fn rav1d_calc_lf_values(
       (_, _) => {}
     }
 
-    let segment_deltas = match header.segmentation.enabled {
-      0 => [0; 4],
-      _ => [
-        segment.delta_lf_y_v,
-        segment.delta_lf_y_h,
-        segment.delta_lf_u,
-        segment.delta_lf_v,
-      ],
-    };
+    let Ok(segment_deltas) = rav1d_calc_lf_values_for_ordinal(header, segment);
 
     for ((plane, base_level), (block, segment_delta)) in output
       .iter_mut()
@@ -1158,4 +1216,30 @@ pub(crate) fn rav1d_calc_lf_values(
   }
 
   Ok(())
+}
+
+fn rav1d_calc_lf_values_deltas(
+  header: &Rav1dFrameHeader,
+  block_deltas: &[i8; 4],
+) -> Result<[i8; 4], Never> {
+  let &[common, ..] = block_deltas;
+  Ok(match header.delta.lf.multi {
+    0 => [common; 4],
+    _ => *block_deltas,
+  })
+}
+
+fn rav1d_calc_lf_values_for_ordinal(
+  header: &Rav1dFrameHeader,
+  segment: &crate::include::dav1d::headers::Rav1dSegmentationData,
+) -> Result<[i8; 4], Never> {
+  Ok(match header.segmentation.enabled {
+    0 => [0; 4],
+    _ => [
+      segment.delta_lf_y_v,
+      segment.delta_lf_y_h,
+      segment.delta_lf_u,
+      segment.delta_lf_v,
+    ],
+  })
 }

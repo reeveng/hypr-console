@@ -20,10 +20,10 @@
 //! component in a scan of its own holds every plane whole, because the first
 //! component is finished before the last one starts.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
 use core::cmp::Ordering;
 use core::num::NonZeroU32;
@@ -224,6 +224,16 @@ pub(crate) fn image(
     }
   }
 
+  image_with_gathered(frame, orientation, packing, geometry, gathered)
+}
+
+fn image_with_gathered(
+  frame: Frame,
+  orientation: Orientation,
+  packing: assembly::Packing,
+  geometry: crate::frame::Geometry,
+  gathered: Vec<Vec<[i16; 64]>>,
+) -> Result<Image, JpegError> {
   let store = match frame.process {
     Process::Sequential => Store::Straight,
     Process::Progressive => Store::Gathering(gathered),
@@ -281,7 +291,12 @@ fn planes(image: &mut Image, holding: Holding) -> Result<(), Never> {
 }
 
 fn strip_rows(layout: Layout) -> Result<u32, Never> {
-  Ok(layout.sampling.height.within_limits_multiply(layout.drawn.height))
+  Ok(
+    layout
+      .sampling
+      .height
+      .within_limits_multiply(layout.drawn.height),
+  )
 }
 
 fn drawn_rows(image: &Image, units: u32) -> Result<Vec<u32>, Never> {
@@ -319,10 +334,14 @@ fn slid(image: &mut Image, ready: &[u32]) -> Result<(), JpegError> {
       (Holding::Rolling, Ordering::Equal | Ordering::Greater) | (Holding::Whole, _) => continue,
     };
 
-    let Ok(from) =
-      index(u64::from(keep.within_limits_subtract(plane.top)).within_limits_multiply(u64::from(size.width)));
-    let Ok(to) =
-      index(u64::from(ready_2.within_limits_subtract(plane.top)).within_limits_multiply(u64::from(size.width)));
+    let Ok(from) = index(
+      u64::from(keep.within_limits_subtract(plane.top))
+        .within_limits_multiply(u64::from(size.width)),
+    );
+    let Ok(to) = index(
+      u64::from(ready_2.within_limits_subtract(plane.top))
+        .within_limits_multiply(u64::from(size.width)),
+    );
     let rows = ready_2
       .within_limits_subtract(keep)
       .within_limits_add(ROUND.within_limits_multiply(strip))
@@ -367,6 +386,10 @@ pub(crate) fn scan(payload: &[u8], frame: &Frame) -> Result<Scan, JpegError> {
     (_, _) => return Err(JpegError::Corrupt),
   };
 
+  scan_with_tail(frame, pairs, tail)
+}
+
+fn scan_with_tail(frame: &Frame, pairs: &[u8], tail: &[u8]) -> Result<Scan, JpegError> {
   let (start, end, approximation) = match tail {
     [start, end, approximation, ..] => (u32::from(*start), u32::from(*end), *approximation),
     _ => return Err(JpegError::Truncated),
@@ -392,16 +415,7 @@ pub(crate) fn scan(payload: &[u8], frame: &Frame) -> Result<Scan, JpegError> {
 }
 
 fn members(pairs: &[u8], frame: &Frame) -> Result<Vec<Member>, JpegError> {
-  let mut by_id: [Option<u32>; 256] = [None; 256];
-
-  for (at, component) in (0u32..).zip(&frame.components) {
-    let Ok(id) = index(component.id);
-
-    match by_id.get_mut(id) {
-      Some(slot) => *slot = Some(at),
-      None => return Err(JpegError::Corrupt),
-    }
-  }
+  let by_id = members_by_id(frame)?;
 
   let mut members = Vec::new();
 
@@ -420,6 +434,21 @@ fn members(pairs: &[u8], frame: &Frame) -> Result<Vec<Member>, JpegError> {
   }
 
   Ok(members)
+}
+
+fn members_by_id(frame: &Frame) -> Result<[Option<u32>; 256], JpegError> {
+  let mut by_id: [Option<u32>; 256] = [None; 256];
+
+  for (at, component) in (0u32..).zip(&frame.components) {
+    let Ok(id) = index(component.id);
+
+    match by_id.get_mut(id) {
+      Some(slot) => *slot = Some(at),
+      None => return Err(JpegError::Corrupt),
+    }
+  }
+
+  Ok(by_id)
 }
 
 fn pass(
@@ -530,15 +559,9 @@ pub(crate) fn decode(
     members.push(one);
   }
 
-  let units = match members.as_slice() {
-    [only] => only.layout.filled,
-    _ => image.geometry.units,
-  };
+  let Ok(units) = decode_units(image, &members);
 
-  let colors = match scan.pass {
-    Pass::Sequential => held(image, &members, source.adobe)?,
-    Pass::DcFirst | Pass::DcRefine | Pass::AcFirst | Pass::AcRefine => None,
-  };
+  let colors = decode_colors(source, image, scan, &members)?;
 
   let Ok(bits) = Bits::new(source.bytes, source.at);
   let walk = Walk {
@@ -564,6 +587,25 @@ pub(crate) fn decode(
   Ok(at)
 }
 
+fn decode_units(image: &mut Image, members: &Vec<Ready<'_>>) -> Result<Size<u32>, Never> {
+  Ok(match members.as_slice() {
+    [only] => only.layout.filled,
+    _ => image.geometry.units,
+  })
+}
+
+fn decode_colors(
+  source: &Source<'_>,
+  image: &mut Image,
+  scan: &Scan,
+  members: &[Ready<'_>],
+) -> Result<Option<ColorSpace>, JpegError> {
+  Ok(match scan.pass {
+    Pass::Sequential => held(image, members, source.adobe)?,
+    Pass::DcFirst | Pass::DcRefine | Pass::AcFirst | Pass::AcRefine => None,
+  })
+}
+
 fn held(
   image: &mut Image,
   members: &[Ready<'_>],
@@ -577,14 +619,19 @@ fn held(
   let Ok(()) = planes(image, holding);
 
   match (image.planes.first().map(|plane| plane.holding), holding) {
-    (Some(Holding::Rolling), Holding::Rolling) => {
-      let colors = assembly::colors(&image.frame, adobe)?;
-
-      Ok(Some(colors))
-    }
+    (Some(Holding::Rolling), Holding::Rolling) => held_for_rolling(image, adobe),
     (Some(Holding::Rolling), Holding::Whole) => Err(JpegError::Corrupt),
     (Some(Holding::Whole) | None, Holding::Rolling | Holding::Whole) => Ok(None),
   }
+}
+
+fn held_for_rolling(
+  image: &mut Image,
+  adobe: Option<u8>,
+) -> Result<Option<ColorSpace>, JpegError> {
+  let colors = assembly::colors(&image.frame, adobe)?;
+
+  Ok(Some(colors))
 }
 
 fn painted_round(
@@ -739,6 +786,16 @@ fn drawn_beside(
 
   drop(tasks);
 
+  drawn_beside_with_painted_through(&meanwhile, spread, geometry, painting, painted_through)
+}
+
+fn drawn_beside_with_painted_through(
+  meanwhile: &Meanwhile<'_>,
+  spread: Spread<'_>,
+  geometry: &mut crate::frame::Geometry,
+  painting: &mut Painting,
+  painted_through: Option<u32>,
+) -> Result<(), JpegError> {
   match painted_through {
     Some(row) => assembly::set_down(painting, (meanwhile.band, geometry.output), row, spread),
     None => Ok(()),
@@ -804,18 +861,24 @@ fn walked(walking: &mut Walking<'_, '_, '_>, rows: &mut Vec<Row>) -> Result<(), 
       read.values.resize(blocks.within_limits_multiply(count), 0);
     }
 
-    for _across in 0..walking.units.width {
-      let Ok(()) = restarted(&mut walking.walk, walking.restart, walking.counted);
-
-      straight_unit(&mut walking.walk, walking.members, &mut row)?;
-
-      walking.counted = walking.counted.within_limits_add(1);
-    }
+    walked_for_down(walking, &mut row)?;
 
     rows.push(row);
   }
 
   walking.reached = until;
+
+  Ok(())
+}
+
+fn walked_for_down(walking: &mut Walking<'_, '_, '_>, row: &mut Row) -> Result<(), JpegError> {
+  for _across in 0..walking.units.width {
+    let Ok(()) = restarted(&mut walking.walk, walking.restart, walking.counted);
+
+    straight_unit(&mut walking.walk, walking.members, row)?;
+
+    walking.counted = walking.counted.within_limits_add(1);
+  }
 
   Ok(())
 }
@@ -915,8 +978,14 @@ fn unit(
     for down in 0..each.height {
       for across in 0..each.width {
         let block = Point {
-          x: at.x.within_limits_multiply(each.width).within_limits_add(across),
-          y: at.y.within_limits_multiply(each.height).within_limits_add(down),
+          x: at
+            .x
+            .within_limits_multiply(each.width)
+            .within_limits_add(across),
+          y: at
+            .y
+            .within_limits_multiply(each.height)
+            .within_limits_add(down),
         };
 
         one_block(walk, scanning, image, (ready, block))?;
@@ -999,10 +1068,10 @@ fn sequential(
   let Ok(done) = fitted::<_, u32>(read.marks.len());
   let Ok(from) = index(done.within_limits_multiply(kept.count));
 
-  let values = match read.values.get_mut(from..from.within_limits_add(count)) {
-    Some(values) => values,
-    None => return Err(JpegError::Corrupt),
-  };
+  let values = read
+    .values
+    .get_mut(from..from.within_limits_add(count))
+    .ok_or(JpegError::Corrupt)?;
 
   let mut bits = walk.bits;
   let category = codes.dc.decode(&mut bits)?;
@@ -1094,13 +1163,19 @@ fn passed(walk: &mut Walk<'_>, ac: &Huffman, from: u32) -> Result<(), JpegError>
 
     zigzag = zigzag.within_limits_add(advance);
 
-    match (value, zigzag.within_limits_subtract(1).cmp(&LAST)) {
-      (0, _) | (_, Ordering::Less | Ordering::Equal) => {}
-      (_, Ordering::Greater) => return Err(JpegError::Corrupt),
-    }
+    passed_for_symbol(zigzag, value)?;
   }
 
   walk.bits = bits;
+
+  Ok(())
+}
+
+fn passed_for_symbol(zigzag: u32, value: i32) -> Result<(), JpegError> {
+  match (value, zigzag.within_limits_subtract(1).cmp(&LAST)) {
+    (0, _) | (_, Ordering::Less | Ordering::Equal) => {}
+    (_, Ordering::Greater) => return Err(JpegError::Corrupt),
+  }
 
   Ok(())
 }
@@ -1258,9 +1333,9 @@ fn refined(
       (_, _) => {
         let Ok(sign) = walk.bits.take(1);
 
-        Some(match sign {
-          0 => positive.wrapping_neg(),
-          _ => positive,
+        Some({
+          let Ok(selected_sign) = refined_sign(positive, sign);
+          selected_sign
         })
       }
     };
@@ -1269,23 +1344,40 @@ fn refined(
 
     zigzag = reached;
 
-    match fresh {
-      Some(value) => {
-        let Ok(at) = index(zigzag);
-        let Ok(value_2) = fitted::<i32, i16>(value);
-
-        match coefficients.get_mut(at) {
-          Some(coefficient) => *coefficient = value_2,
-          None => return Err(JpegError::Corrupt),
-        }
-      }
-      None => {}
-    }
+    refined_for_symbol(coefficients, zigzag, fresh)?;
 
     zigzag = zigzag.within_limits_add(1);
   }
 
   Ok(zigzag)
+}
+
+fn refined_sign(positive: i32, sign: u32) -> Result<i32, Never> {
+  Ok(match sign {
+    0 => positive.wrapping_neg(),
+    _ => positive,
+  })
+}
+
+fn refined_for_symbol(
+  coefficients: &mut [i16; 64],
+  zigzag: u32,
+  fresh: Option<i32>,
+) -> Result<(), JpegError> {
+  match fresh {
+    Some(value) => {
+      let Ok(at) = index(zigzag);
+      let Ok(value_2) = fitted::<i32, i16>(value);
+
+      match coefficients.get_mut(at) {
+        Some(coefficient) => *coefficient = value_2,
+        None => return Err(JpegError::Corrupt),
+      }
+    }
+    None => {}
+  }
+
+  Ok(())
 }
 
 fn advanced(
@@ -1427,26 +1519,7 @@ fn drawn_gathered(
   colors: ColorSpace,
   spread: Spread<'_>,
 ) -> Result<(), JpegError> {
-  let mut drawings = Vec::new();
-
-  for ((at, component), layout) in (0u32..)
-    .zip(&image.frame.components)
-    .zip(&image.geometry.layouts)
-  {
-    let quantization = quantization(tables, component.quantization)?;
-    let Ok(prepared) = kept::prepared(quantization, layout.drawn);
-    let each = Size {
-      width: 1,
-      height: 1,
-    };
-
-    drawings.push(Drawing {
-      component: at,
-      layout: *layout,
-      each,
-      prepared,
-    });
-  }
+  let drawings = drawn_gathered_drawings(image, tables)?;
 
   let Ok(()) = planes(image, Holding::Rolling);
   let units = image.geometry.units.height;
@@ -1468,4 +1541,32 @@ fn drawn_gathered(
   }
 
   Ok(())
+}
+
+fn drawn_gathered_drawings(
+  image: &mut Image,
+  tables: &Tables,
+) -> Result<Vec<Drawing>, JpegError> {
+  let mut drawings = Vec::new();
+
+  for ((at, component), layout) in (0u32..)
+    .zip(&image.frame.components)
+    .zip(&image.geometry.layouts)
+  {
+    let quantization = quantization(tables, component.quantization)?;
+    let Ok(prepared) = kept::prepared(quantization, layout.drawn);
+    let each = Size {
+      width: 1,
+      height: 1,
+    };
+
+    drawings.push(Drawing {
+      component: at,
+      layout: *layout,
+      each,
+      prepared,
+    });
+  }
+
+  Ok(drawings)
 }

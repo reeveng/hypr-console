@@ -1,13 +1,15 @@
+//! One synchronous panel write per round. Its result returns before the next
+//! sensor poll, so the round itself scopes the confirmation.
+
 use super::{ASKING, Band, Duration, Moved};
+use console_core_state_machine::confirmed::{self, Confirmed, Outcome};
+use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum State {
-  Watching(Option<Band>),
-  Applying { previous: Option<Band>, band: Band },
-}
+pub(super) type State = confirmed::State<(), Band>;
+type Setting = Confirmed<(), Band, Work>;
 
 pub(super) enum Request {
   Observed(Band),
@@ -42,7 +44,7 @@ impl SingleEffectMachine for FollowingLight {
     _previous: Option<Self::State>,
   ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
     Ok(SingleTransition {
-      state: State::Watching(*input),
+      state: input.map_or(State::Unknown, State::Current),
       effect: None,
     })
   }
@@ -51,37 +53,41 @@ impl SingleEffectMachine for FollowingLight {
     state: Self::State,
     request: Self::Request,
   ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
-    let (next_state, effect) = match (state, request) {
-      (State::Watching(previous), Request::Observed(band)) => {
-        let Ok(step) = watched(state, previous, band);
+    match request {
+      Request::Observed(band) => {
+        let work = Tagged {
+          id: (),
+          value: Work::Apply(band),
+        };
+        let Ok(next) = Setting::handle(state, confirmed::Request::Offer { key: band, work });
 
-        step
+        Ok(SingleTransition {
+          state: next.state,
+          effect: next.effect.map(|job| job.value),
+        })
       }
-      (State::Applying { band, .. }, Request::Applied(Some(Moved::Yes))) => {
-        (State::Watching(Some(band)), None)
-      }
-      (State::Applying { previous, .. }, Request::Applied(Some(Moved::No) | None)) => {
-        (State::Watching(previous), Some(Work::RetryAfter(ASKING)))
-      }
-      _ => (state, None),
-    };
-    Ok(SingleTransition {
-      state: next_state,
-      effect,
-    })
+      Request::Applied(result) => applied(state, result),
+    }
   }
 }
 
-fn watched(
-  state: State,
-  previous: Option<Band>,
-  band: Band,
-) -> Result<(State, Option<Work>), Never> {
-  Ok(match previous.cmp(&Some(band)) {
-    std::cmp::Ordering::Equal => (state, None),
-    std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-      (State::Applying { previous, band }, Some(Work::Apply(band)))
-    }
+fn applied(
+  mut state: State,
+  result: Option<Moved>,
+) -> Result<SingleTransition<State, Work>, Never> {
+  let (outcome, effect) = match result {
+    Some(Moved::Yes) => (Outcome::Applied, None),
+    Some(Moved::No) | None => (Outcome::Rejected, Some(Work::RetryAfter(ASKING))),
+  };
+  let retry = match state {
+    State::Applying { .. } => effect,
+    State::Current(_) | State::Unknown | State::Invalidated(_) => None,
+  };
+  let Ok(_) = Setting::apply_to(&mut state, confirmed::Request::Finished { id: (), outcome });
+
+  Ok(SingleTransition {
+    state,
+    effect: retry,
   })
 }
 
@@ -91,7 +97,7 @@ mod tests {
 
   #[test]
   fn a_rejected_level_retries_after_the_poll_interval() {
-    let previous = State::Watching(Some(Band(1)));
+    let previous = State::Current(Band(1));
     let Ok(first) = FollowingLight::handle(previous, Request::Observed(Band(2)));
     let Ok(failed) = FollowingLight::handle(first.state, Request::Applied(Some(Moved::No)));
     assert_eq!(failed.state, previous);

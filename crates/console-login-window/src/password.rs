@@ -4,10 +4,10 @@
 //! The user manager starts `passwd --status` and PAM verification separately
 //! so the confined lock screen never needs access to the shadow file.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::fs::File;
@@ -30,10 +30,10 @@ use console_core_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_text_boundaries::previous_word_start;
 use console_core_time::{Effect, MonotonicClock};
 use console_login_session::{BorrowedSecret, Request, Rules, authenticate};
-use console_operating_system_files::transactions;
+use console_operating_system::files::transactions;
+use console_operating_system::files::transactions::EntryKind;
 use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 use console_operating_system::shared_memory::LocalMemory;
-use console_operating_system_files::transactions::EntryKind;
 
 use crate::authentication::{AuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
 use crate::fingerprint::{Worker, session_account};
@@ -96,10 +96,9 @@ impl Password {
     let mut encoded = [0; 4];
     let text = key.encode_utf8(&mut encoded);
     let Ok(incoming) = fitted::<_, u32>(text.len());
-    let Ok(entered) = fitted::<_, u32>(self.bytes.len());
+    let Ok(overflow_length) = self.push_overflow_length(incoming);
 
-    match Length::from(self.overflow == 0 && incoming <= u32::from(LIMIT).within_limits_subtract(entered))
-    {
+    match overflow_length {
       Length::Accepted => {
         self.bytes.extend_from_slice(text.as_bytes());
       }
@@ -112,6 +111,17 @@ impl Password {
     Ok(())
   }
 
+  fn push_overflow_length(&mut self, incoming: u32) -> Result<Length, Never> {
+    let Ok(entered) = fitted::<_, u32>(self.bytes.len());
+
+    Ok(match Length::from(self.overflow == 0) {
+      Length::Accepted => {
+        Length::from(incoming <= u32::from(LIMIT).within_limits_subtract(entered))
+      }
+      Length::OutsideLimit => Length::OutsideLimit,
+    })
+  }
+
   pub fn erase(&mut self) -> Result<(), Never> {
     match self.overflow {
       0 => {}
@@ -121,6 +131,10 @@ impl Password {
       }
     }
 
+    self.erase_utf8_text()
+  }
+
+  fn erase_utf8_text(&mut self) -> Result<(), Never> {
     let text = match std::str::from_utf8(&self.bytes) {
       Ok(text) => text,
       Err(_invalid_text) => return Ok(()),
@@ -419,6 +433,30 @@ pub fn configured_for_session<Files: AuthenticationFiles>()
 
 fn account_password_status() -> io::Result<Availability> {
   let passwd = LocalPrograms::run(Program::Passwd.provide())?;
+  let mut command = prepare_command()?;
+
+  command
+    .args(["--setenv=LC_ALL=C", "--"])
+    .arg(passwd.get_program())
+    .arg("--status")
+    .stdin(Stdio::null());
+  let output =
+    console_operating_system::Effect::run(capture_command(PASSWORD_STATUS_BUDGET), &mut command)?;
+
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
+      let Ok(reason) = prepare_reason(&output);
+
+      return Err(io::Error::other(reason));
+    }
+  }
+
+  let Ok(availability) = password_status(&output.stdout);
+  Ok(availability)
+}
+
+fn prepare_command() -> io::Result<Command> {
   let mut command = transient_worker("RuntimeMaxSec=1500ms")?;
   command.env_clear();
 
@@ -443,30 +481,14 @@ fn account_password_status() -> io::Result<Availability> {
     None => {}
   }
 
-  command
-    .args(["--setenv=LC_ALL=C", "--"])
-    .arg(passwd.get_program())
-    .arg("--status")
-    .stdin(Stdio::null());
-  let output = console_operating_system::Effect::run(
-    capture_command(PASSWORD_STATUS_BUDGET),
-    &mut command,
-  )?;
+  Ok(command)
+}
 
-  match output.status.code() {
-    Some(0) => {}
-    Some(_) | None => {
-      let reason = match std::str::from_utf8(&output.stderr) {
-        Ok(message) => format!("{}: {}", output.status, message.trim()),
-        Err(fault) => format!("{}: unreadable error output ({fault})", output.status),
-      };
-
-      return Err(io::Error::other(reason));
-    }
-  }
-
-  let Ok(availability) = password_status(&output.stdout);
-  Ok(availability)
+fn prepare_reason(output: &std::process::Output) -> core::result::Result<String, Never> {
+  Ok(match std::str::from_utf8(&output.stderr) {
+    Ok(message) => format!("{}: {}", output.status, message.trim()),
+    Err(fault) => format!("{}: unreadable error output ({fault})", output.status),
+  })
 }
 
 fn password_status(output: &[u8]) -> Result<Availability, Never> {
@@ -508,13 +530,15 @@ enum Protection {
 }
 
 fn protect_process() -> Result<Protection, Never> {
-  Ok(match console_operating_system_descriptors::restrict_process_dumps() {
-    Ok(()) => Protection::Protected,
-    Err(fault) => {
-      console_core_logging::warn!("cannot protect password memory: {fault}");
-      Protection::Unavailable
-    }
-  })
+  Ok(
+    match console_operating_system_descriptors::restrict_process_dumps() {
+      Ok(()) => Protection::Protected,
+      Err(fault) => {
+        console_core_logging::warn!("cannot protect password memory: {fault}");
+        Protection::Unavailable
+      }
+    },
+  )
 }
 
 #[must_use = "this effect does nothing until it is run"]

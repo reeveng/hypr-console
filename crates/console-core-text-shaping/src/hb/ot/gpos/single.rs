@@ -19,12 +19,9 @@ impl Apply for SinglePosFormat1<'_> {
       explicit_value
     })
     .as_glyph();
-    (match (match match self.coverage() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    (match (match self.coverage() {
+      ::core::result::Result::Ok(value__) => value__,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     })
     .get(glyph)
     {
@@ -68,12 +65,9 @@ impl Apply for SinglePosFormat2<'_> {
     })
     .as_glyph();
     let Ok(index) = console_core_number_conversion::wrapped::<_, u64>(
-      match (match match self.coverage() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      match (match self.coverage() {
+        ::core::result::Result::Ok(value__) => value__,
+        ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
       })
       .get(glyph)
       {

@@ -2,8 +2,8 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 mod catalogue;
 mod detail_view;
 mod footprint;
@@ -199,8 +199,11 @@ fn notify(
   summary: &str,
   body: Option<&str>,
 ) -> Result<(), Infallible> {
-  let effect =
-    console_notifications_client::notify(console_notifications_client::Application(TITLE), summary, body);
+  let effect = console_notifications_client::notify(
+    console_notifications_client::Application(TITLE),
+    summary,
+    body,
+  );
   let Ok(()) = console_notifications_client::saying::Effect::run(effect, delivery);
   Ok(())
 }
@@ -445,15 +448,21 @@ impl Shop {
 
   fn can_change(&self, source: &Source) -> Result<Availability, Infallible> {
     let Ok(pending) = self.maintenance.pending();
-    let synchronizing = self.change_feedback.as_ref().is_some_and(|feedback| {
-      feedback.source == *source && matches!(feedback.status, ChangeStatus::Synchronizing(_))
-    });
+    let synchronizing = matches!(
+      &self.change_feedback,
+      Some(ChangeFeedback { source: changing, status: ChangeStatus::Synchronizing(_) })
+        if changing == source
+    );
 
     match (pending, synchronizing) {
       (None, false) => {}
       (Some(_), _) | (None, true) => return Ok(Availability::Busy),
     }
 
+    self.can_change_supported(source)
+  }
+
+  fn can_change_supported(&self, source: &Source) -> Result<Availability, Infallible> {
     let supported = match source {
       Source::Nix(_) => self.nix_available,
       Source::Pacman(_) => self.pacman_changes,
@@ -461,6 +470,10 @@ impl Shop {
       Source::Flatpak(_) | Source::Mise { .. } => Installed::Yes,
     };
 
+    Self::can_change_with_supported(supported)
+  }
+
+  fn can_change_with_supported(supported: Installed) -> Result<Availability, Infallible> {
     Ok(match supported {
       Installed::Yes => Availability::Ready,
       Installed::No => Availability::Absent,
@@ -600,6 +613,12 @@ impl Shop {
       })
     });
 
+    Self::maintain_with_handled(handled)
+  }
+
+  fn maintain_with_handled(
+    handled: core::result::Result<(), console_core_iteration::Endless>,
+  ) -> Result<(), Infallible> {
     match handled {
       Ok(()) => {}
       Err(fault) => {
@@ -956,6 +975,14 @@ impl Shop {
       Some(_) | None => {}
     }
 
+    self.present_search_manager(manager, result)
+  }
+
+  fn present_search_manager(
+    &mut self,
+    manager: Manager,
+    result: Result<Matches, search::Failure>,
+  ) -> Result<(), Infallible> {
     match result {
       Ok(found) => {
         let _previous = self.results.insert(manager, found);
@@ -1377,8 +1404,9 @@ impl Shop {
       .find_map(|(row, (action, _))| (Some(*action) == self.focus).then_some(row));
     let entry = match current {
       Some(row) => {
-        let Ok(last) =
-          console_core_number_conversion::fitted::<_, i32>(frame.entries.len().within_limits_subtract(1));
+        let Ok(last) = console_core_number_conversion::fitted::<_, i32>(
+          frame.entries.len().within_limits_subtract(1),
+        );
         let Ok(next) = console_core_number_conversion::fitted::<_, u32>(
           row.within_limits_add(step).clamp(0, last),
         );
@@ -1391,12 +1419,23 @@ impl Shop {
       }
       None => first,
     };
+    self.step_row_scroll_by(frame, entry)
+  }
+
+  fn step_row_scroll_by(
+    &mut self,
+    frame: &Frame,
+    entry: &(Action, console_core_geometry::Rectangle<i32>),
+  ) -> Result<(), Infallible> {
     let (action, area) = *entry;
     self.preedit = None;
     let Ok(bottom) = area.bottom();
     let Ok(view_bottom) = frame.scroll_area.bottom();
     let needed = match area.origin.y.cmp(&frame.scroll_area.origin.y) {
-      Ordering::Less => area.origin.y.within_limits_subtract(frame.scroll_area.origin.y),
+      Ordering::Less => area
+        .origin
+        .y
+        .within_limits_subtract(frame.scroll_area.origin.y),
       Ordering::Equal | Ordering::Greater => bottom.within_limits_subtract(view_bottom).max(0),
     };
     self.focus = Some(action);
@@ -1449,6 +1488,10 @@ impl Shop {
 
     let Ok(typed) = self.query.typed_press(press);
 
+    self.type_search_with_typed(typed)
+  }
+
+  fn type_search_with_typed(&mut self, typed: Typed) -> Result<(), Infallible> {
     match typed {
       Typed::Edited => self.edit_query(),
       Typed::Moved | Typed::None => Ok(()),
@@ -1653,6 +1696,10 @@ fn open() -> Result<(), Box<dyn std::error::Error>> {
     content: WindowContent::Catalogue,
   };
 
+  open_initial(initial)
+}
+
+fn open_initial(initial: StoreWindow) -> Result<(), Box<dyn std::error::Error>> {
   iterate(initial, |mut window| {
     Ok(match window.turn() {
       Ok(WindowFlow::Stay) => Step::Again(window),
@@ -1725,14 +1772,7 @@ impl StoreWindow {
       WindowContent::Closing => {
         let Ok(activity) = self.shop.maintenance.package_change();
 
-        return match activity {
-          PackageChange::Idle => Ok(WindowFlow::Close),
-          PackageChange::Pending => {
-            self.surface.perform(Surface::wait(&[], Some(UI_WAIT)))?;
-
-            Ok(WindowFlow::Stay)
-          }
-        };
+        return self.turn_for_closing(activity);
       }
       WindowContent::Details(details) => {
         let Ok(()) = details.update(advance);
@@ -1760,18 +1800,36 @@ impl StoreWindow {
         let Ok(_context) = self.surface.context_presses();
         details.events(&mut self.surface, &mut self.shop, &self.theme)?;
 
-        match self.shop.detail {
-          Some(DetailPage::Package(_) | DetailPage::Remove(_) | DetailPage::Error { .. }) => {}
-          None => {
-            let Ok(()) = self.return_to_catalogue();
-          }
-        }
-
-        Ok(WindowFlow::Stay)
+        self.turn_for_details()
       }
       WindowContent::Catalogue => self.catalogue_events(),
       WindowContent::Closing => Ok(WindowFlow::Stay),
     }
+  }
+
+  fn turn_for_closing(
+    &mut self,
+    activity: PackageChange,
+  ) -> Result<WindowFlow, Box<dyn std::error::Error>> {
+    match activity {
+      PackageChange::Idle => Ok(WindowFlow::Close),
+      PackageChange::Pending => {
+        self.surface.perform(Surface::wait(&[], Some(UI_WAIT)))?;
+
+        Ok(WindowFlow::Stay)
+      }
+    }
+  }
+
+  fn turn_for_details(&mut self) -> Result<WindowFlow, Box<dyn std::error::Error>> {
+    match self.shop.detail {
+      Some(DetailPage::Package(_) | DetailPage::Remove(_) | DetailPage::Error { .. }) => {}
+      None => {
+        let Ok(()) = self.return_to_catalogue();
+      }
+    }
+
+    Ok(WindowFlow::Stay)
   }
 
   fn menu_edited(&mut self, typed: Typed) -> Result<(), Infallible> {
@@ -1856,22 +1914,15 @@ impl StoreWindow {
       }
     }
 
+    self.catalogue_events_keyboard_focus()
+  }
+
+  fn catalogue_events_keyboard_focus(
+    &mut self,
+  ) -> Result<WindowFlow, Box<dyn std::error::Error>> {
     let Ok(focus) = self.surface.keyboard_focus();
 
-    match focus {
-      KeyboardFocus::Elsewhere => self.shop.navigation = Navigation::Ready,
-      KeyboardFocus::Here => {}
-    }
-
-    let committed = self.surface.text_input_changes()?;
-
-    for change in committed {
-      let Ok(()) = self.edit_menu.cancel();
-      let Ok(()) = self.shop.input(change);
-      self.drawing = Drawing::Pending;
-    }
-
-    let pointers = self.surface.pointer_events()?;
+    let pointers = self.catalogue_events_pointers(focus)?;
 
     for event in pointers {
       let result = self.pointer(event)?;
@@ -1886,6 +1937,34 @@ impl StoreWindow {
     let Ok(target) = self.frame.canvas.targets.under_pointer(&self.surface);
     let Ok(feedback) = self.shop.hover.observe(target);
 
+    self.catalogue_events_with_feedback(feedback)
+  }
+
+  fn catalogue_events_pointers(
+    &mut self,
+    focus: KeyboardFocus,
+  ) -> Result<Vec<PointerEvent>, Box<dyn std::error::Error>> {
+    match focus {
+      KeyboardFocus::Elsewhere => self.shop.navigation = Navigation::Ready,
+      KeyboardFocus::Here => {}
+    }
+
+    let committed = self.surface.text_input_changes()?;
+
+    for change in committed {
+      let Ok(()) = self.edit_menu.cancel();
+      let Ok(()) = self.shop.input(change);
+      self.drawing = Drawing::Pending;
+    }
+
+    let pointers = self.surface.pointer_events()?;
+    Ok(pointers)
+  }
+
+  fn catalogue_events_with_feedback(
+    &mut self,
+    feedback: Option<RepaintHover>,
+  ) -> Result<WindowFlow, Box<dyn std::error::Error>> {
     match feedback {
       Some(RepaintHover) => self.drawing = Drawing::Pending,
       None => {}
@@ -1935,6 +2014,14 @@ impl StoreWindow {
     }
 
     let Ok(()) = self.layout(room);
+    self.paint_drawing(room, drawing)
+  }
+
+  fn paint_drawing(
+    &mut self,
+    room: Size<u32>,
+    drawing: Drawing,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(target) = self.frame.canvas.targets.under_pointer(&self.surface);
     let Ok(feedback) = self.shop.hover.observe(target);
 
@@ -2045,6 +2132,13 @@ impl StoreWindow {
       None => {}
     }
 
+    self.pointer_down_gesture(point)
+  }
+
+  fn pointer_down_gesture(
+    &mut self,
+    point: Point<f64>,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(target) = self.frame.canvas.targets.action(point);
     self.gesture = Some(Gesture {
       start: point,
@@ -2198,8 +2292,8 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimits, WithinLimitsAdd};
   use super::*;
+  use console_core_arithmetic::{WithinLimits, WithinLimitsAdd};
   use std::path::{Component, Path, PathBuf};
 
   use console_core_places::{Base, LocalPlaces};
@@ -2611,7 +2705,7 @@ mod tests {
     assert_eq!(search, Some(Action::Search));
     assert_eq!(clear, Some(Action::ClearSearch));
     assert!(frame.canvas.shapes.iter().any(|shape| matches!(shape,
-      Shape::Text(label) if label.said == console_panel_user_interface::marks::SHUT && label.at.y >= 64
+      Shape::Text(label) if matches!((label.said.as_str(), label.at.y), (console_panel_user_interface::marks::SHUT, 64..))
     )));
     assert!(frame.canvas.shapes.iter().any(|shape| matches!(shape,
       Shape::Text(label) if label.said == "/"
@@ -2651,6 +2745,10 @@ mod tests {
     )?;
     let (rgba, _) = pixels.as_chunks::<4>();
     assert!(rgba.iter().all(|[_, _, _, alpha]| *alpha == 255));
+    save_screenshot(&mut pixels)
+  }
+
+  fn save_screenshot(pixels: &mut Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(destination) = screenshot_destination();
 
     match destination {
@@ -2661,8 +2759,7 @@ mod tests {
           std::mem::swap(blue, red);
         }
 
-        let encoded =
-          console_core_portable_network_graphics_files::encoded_rgba(WINDOW, &pixels)?;
+        let encoded = console_core_portable_network_graphics_files::encoded_rgba(WINDOW, pixels)?;
         console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
           &path, &encoded,
         ))?;
@@ -2725,11 +2822,7 @@ mod tests {
   #[test]
   #[ignore = "requires an isolated local Nix store and test catalogue"]
   fn searches_installs_opens_and_removes_using_nix() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = NixFixture::configured()?;
-    let Ok(()) = fixture.ensure_isolation();
-    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
-    assert_eq!(shop.nix_available, Installed::Yes);
-    wait_for(&mut shop, FixtureWait::Profile)?;
+    let mut shop = prepare_shop()?;
     assert!(shop.profile_available == ProfileAvailability::Ready);
     let Ok(featured) = catalogue::featured();
     let studio = featured
@@ -2754,8 +2847,27 @@ mod tests {
       .ok_or("Missing OBS Studio search result")?;
     let Ok(()) = shop.show(DetailPage::Package(search_result.clone()));
     let Ok(_install) = shop.action(Action::Install);
-    wait_for(&mut shop, FixtureWait::Change)?;
-    let Ok(observed) = shop.local(&search_result);
+    check_search_result(&mut shop, studio, &search_result)
+  }
+
+  #[cfg(test)]
+  fn prepare_shop() -> Result<Shop, Box<dyn std::error::Error>> {
+    let fixture = NixFixture::configured()?;
+    let Ok(()) = fixture.ensure_isolation();
+    let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
+    assert_eq!(shop.nix_available, Installed::Yes);
+    wait_for(&mut shop, FixtureWait::Profile)?;
+    Ok(shop)
+  }
+
+  #[cfg(test)]
+  fn check_search_result(
+    shop: &mut Shop,
+    studio: Package,
+    search_result: &Package,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    wait_for(shop, FixtureWait::Change)?;
+    let Ok(observed) = shop.local(search_result);
     let installed = observed.ok_or("OBS Studio was not installed")?;
     assert_eq!(installed.package.title, "OBS Studio");
     assert!(shop.change_feedback.is_none());
@@ -2763,13 +2875,13 @@ mod tests {
     assert_eq!(launch_label, Some("Open"));
 
     let Ok(_installed_page) = shop.action(Action::Page(Page::Installed));
-    wait_for(&mut shop, FixtureWait::Profile)?;
+    wait_for(shop, FixtureWait::Profile)?;
     let Ok(_open) = shop.action(Action::Open);
-    wait_for(&mut shop, FixtureWait::Launch)?;
+    wait_for(shop, FixtureWait::Launch)?;
 
     let Ok(_remove) = shop.action(Action::Remove);
     let Ok(_confirm) = shop.action(Action::ConfirmRemove);
-    wait_for(&mut shop, FixtureWait::Change)?;
+    wait_for(shop, FixtureWait::Change)?;
     assert!(shop.profile_available == ProfileAvailability::Ready);
     assert!(shop.local(&studio).is_ok_and(|local| local.is_none()));
     Ok(())
@@ -2791,13 +2903,13 @@ mod tests {
         let settled = match event {
           FixtureWait::Profile => fixture.maintenance.reading() == Ok(InventoryRead::Idle),
           FixtureWait::Search => fixture.searching() == Ok(SearchStatus::Ready),
-          FixtureWait::Change => {
-            fixture
-              .maintenance
-              .pending()
-              .is_ok_and(|pending| pending.is_none())
-              && fixture.maintenance.reading() == Ok(InventoryRead::Idle)
-          }
+          FixtureWait::Change => matches!(
+            (
+              fixture.maintenance.package_change(),
+              fixture.maintenance.reading()
+            ),
+            (Ok(PackageChange::Idle), Ok(InventoryRead::Idle))
+          ),
           FixtureWait::Launch => fixture.launching == LaunchStatus::Idle,
         };
         Ok(Ready::from(settled))

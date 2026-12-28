@@ -31,10 +31,10 @@
 //!
 //! `console_panel_user_interface::pictures` is the file's shape, who reads it and why.
 
-use console_core_iteration::reject::*;
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
 use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_geometry::Size;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
@@ -118,6 +118,12 @@ fn request(
     Ok(line) => line,
     Err(refusal) => return Ok(Err(refusal)),
   };
+  request_with_line(&line)
+}
+
+fn request_with_line(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+) -> Result<Result<(pictures::Side, Vec<String>), ValidationError>, Never> {
   let Ok(rows) = fitted::<i32, u32>(PICTURE);
 
   let side = match line.parsed::<u32>(pictures::SIDE) {
@@ -145,13 +151,17 @@ fn hold_store() -> Result<Option<File>, Never> {
     None => return Ok(None),
   };
 
+  hold_store_opened(&at)
+}
+
+fn hold_store_opened(at: &std::path::PathBuf) -> Result<Option<File>, Never> {
   let opened = at
     .parent()
     .map(|parent| LocalFiles::run(filesystem::create_folders(parent)))
     .transpose()
     .and_then(|_| {
       LocalFiles::run(filesystem::open_lock_record(
-        &at,
+        at,
         filesystem::LockRecord::CreateIfMissing,
       ))
     });
@@ -269,6 +279,14 @@ fn save_store(pictures: &[Picture]) -> Result<Written, Never> {
     None => return Ok(Written::No),
   };
 
+  save_serialize(pictures, &at_3, above)
+}
+
+fn save_serialize(
+  pictures: &[Picture],
+  at_3: &std::path::PathBuf,
+  above: &Path,
+) -> Result<Written, Never> {
   match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
     above,
   )) {
@@ -283,7 +301,7 @@ fn save_store(pictures: &[Picture]) -> Result<Written, Never> {
   let Ok(said) = pictures::serialize(pictures);
 
   Ok(
-    match LocalFiles::run(console_core_atomic_writes::whole(&at_3, &said)) {
+    match LocalFiles::run(console_core_atomic_writes::whole(at_3, &said)) {
       Ok(()) => Written::Yes,
 
       Err(fault) => {

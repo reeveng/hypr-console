@@ -187,7 +187,7 @@ fn draw_package_edges(
 ) -> Result<(), Never> {
   let Ok(package_dependencies) = normal_dependencies(package);
   let targets: BTreeSet<_> = package_dependencies
-    .reject(|name| !SHARED.contains(name) && !platforms.contains_key(*name))
+    .reject(|name| (SHARED.contains(name), platforms.contains_key(*name)) == (false, false))
     .collect();
 
   for target in targets {
@@ -206,10 +206,16 @@ fn platform_packages<'workspace>(
     .iter()
     .reject(|(name, package)| {
       let Ok(mut dependencies) = normal_dependencies(package);
-      !name.starts_with(PLATFORM_PREFIX)
-        || SHARED.contains(name)
-        || !(TARGET_ROUTERS.contains(name)
-          || dependencies.any(|dependency| SHARED.contains(&dependency)))
+
+      match (
+        name.starts_with(PLATFORM_PREFIX),
+        SHARED.contains(name),
+        TARGET_ROUTERS.contains(name),
+      ) {
+        (true, false, true) => false,
+        (true, false, false) => !dependencies.any(|dependency| SHARED.contains(&dependency)),
+        _ => true,
+      }
     })
     .map(|(&name, &package)| (name, package))
     .collect();
@@ -225,7 +231,9 @@ fn platform_packages<'workspace>(
             let Ok(dependencies) = normal_dependencies(package);
             dependencies
           })
-          .reject(|name| !name.starts_with(PLATFORM_PREFIX) || SHARED.contains(name))
+          .reject(|name| {
+            (name.starts_with(PLATFORM_PREFIX), SHARED.contains(name)) != (true, false)
+          })
           .flat_map(|name| packages.get(name).map(|&package| (name, package))),
       )
       .collect(),

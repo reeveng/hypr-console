@@ -7,9 +7,9 @@
 //! others, and a value that never changes after it is written cannot be read
 //! at the wrong moment.
 
-use console_core_iteration::reject::*;
 use console_core_color::{Floor, Short};
 use console_core_iteration::Step;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use indexmap::IndexMap;
 
@@ -463,7 +463,9 @@ mod tests {
 
     let fault = resolve(&two).expect_err("neither can go first");
     assert!(
-      fault.0.contains("one") && fault.0.contains("two"),
+      ["one", "two"]
+        .into_iter()
+        .all(|needle| fault.0.contains(needle)),
       "{}",
       fault.0
     );

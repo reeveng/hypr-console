@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use console_music_client::player::{self, Sound};
 use console_battery::alert_settings::levels;
 use console_battery_alert_settings::LocalAlertSettings;
 use console_bus::connection::{Connector, LocalBus};
@@ -21,17 +20,18 @@ use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
 use console_core_time::MonotonicClock;
 use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
-use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_draw_surface::{LocalSurfaces, SurfaceProvider};
 use console_events_client::ipc::{self, LocalEvents, Watch};
 use console_events_client::subscription::{CallbackService, LocalSubscriptions};
+use console_music_client::player::{self, Sound};
 use console_onscreen::focus;
-use console_operating_system_battery::charge;
+use console_operating_system::Effect;
 use console_operating_system::battery::LocalBattery;
 use console_operating_system::file_changes::{Directories, LocalWatches};
-use console_operating_system::Effect;
 use console_operating_system::latch::{LocalWakeups, Wakeups};
 use console_operating_system::program_runtime::commands::pressed_here;
 use console_operating_system::resource_usage::LinuxUsage;
+use console_operating_system_battery::charge;
 use console_operating_system_resource_usage::{self, Usage};
 use console_panel_user_interface::handoff;
 use console_panel_user_interface::ui::theme::{LocalPalette, current_settings, spent_with};
@@ -149,7 +149,6 @@ pub(super) struct LocalHost {
   wall_clock: LocalClock,
   wakeups: LocalWakeups,
   workers: HostWorkers,
-  threads: LocalThreads,
 }
 
 impl Default for LocalHost {
@@ -163,8 +162,7 @@ impl Default for LocalHost {
       focus: focus::LocalFocus::default(),
       wall_clock: LocalClock,
       wakeups: LocalWakeups,
-      workers: HostWorkers,
-      threads: LocalThreads,
+      workers: HostWorkers::default(),
     }
   }
 }
@@ -183,7 +181,7 @@ impl WorkerServices for LocalHost {
   }
 
   fn threads(&mut self) -> &mut Self::Threads {
-    &mut self.threads
+    &mut self.workers
   }
 
   fn fonts(&mut self) -> Result<FontCatalog, Never> {
@@ -259,7 +257,9 @@ impl Services for LocalHost {
   }
 
   fn directories(&mut self) -> std::io::Result<Directories> {
-    console_operating_system_file_watching::open().run(&mut LocalWatches).map_err(std::io::Error::from)
+    console_operating_system_file_watching::open()
+      .run(&mut LocalWatches)
+      .map_err(std::io::Error::from)
   }
 
   fn preferred_path(&mut self) -> Result<Option<PathBuf>, Never> {
@@ -374,9 +374,10 @@ pub(super) fn load_content(
   paths: &ContentPaths,
   preferences: &Preferences,
 ) -> Result<Content, Never> {
-  let Ok(applets) = applets::discover(&paths.manifests, &paths.applications);
-  let Ok(slots) = applets::arranged_slots(&applets, preferences, paths.live.as_deref());
+  let Ok(applets) = applets::enabled(&paths.manifests, &paths.applications, preferences);
+  let Ok(arranged) = applets::arranged_slots(&applets, preferences, paths.live.as_deref());
 
+  let Ok(slots) = console_status_bar::retained::AppletSlots::new(arranged, preferences);
   Ok(Content {
     preferences: preferences.clone(),
     applets,
@@ -420,8 +421,9 @@ impl Readings for LocalReadings {
   }
 
   fn progress(&mut self) -> Result<Filling, Never> {
-    let Ok(current) =
-      console_notifications_client::LocalNotifications::run(console_notifications_client::updating::progress());
+    let Ok(current) = console_notifications_client::LocalNotifications::run(
+      console_notifications_client::updating::progress(),
+    );
 
     Ok(match current {
       Some(update) => Filling::At(update.permille),

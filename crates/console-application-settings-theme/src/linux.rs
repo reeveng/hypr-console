@@ -60,11 +60,13 @@ fn apply_window_borders(note: &str) -> Result<(), Never> {
     Ok(borders) => borders,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: reading theme borders: {fault}");
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        "Theme saved",
-        Some("Could not load the window border colors."),
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          "Theme saved",
+          Some("Could not load the window border colors."),
+        ),
+      );
       return Ok(());
     }
   };
@@ -72,19 +74,23 @@ fn apply_window_borders(note: &str) -> Result<(), Never> {
 
   match result {
     DispatchResult::Success => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        note,
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          note,
+          None,
+        ),
+      );
     }
     DispatchResult::Failure(fault) => {
       console_core_logging::warn!("settings-panel: applying theme borders: {fault}");
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        "Theme saved",
-        Some("Window borders will update when Console reloads."),
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          "Theme saved",
+          Some("Window borders will update when Console reloads."),
+        ),
+      );
     }
   }
 

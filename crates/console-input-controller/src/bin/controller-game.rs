@@ -10,8 +10,8 @@
 //! finding one is not: a profile switch destroys the pad and builds another, so
 //! an empty moment is the ordinary state of things rather than a fault.
 
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 use std::process::ExitCode;
 
 use console_core_never::Never;
@@ -28,9 +28,10 @@ use console_program_contract::{Elapsed, Event, Timer};
 fn main() -> ExitCode {
   use console_operating_system::Effect;
 
-  let Ok(code) = console_operating_system::program_runtime::run::<Return, Pad>("controller-game", &())
-    .provide_default()
-    .run(&mut ());
+  let Ok(code) =
+    console_operating_system::program_runtime::run::<Return, Pad>("controller-game", &())
+      .provide_default()
+      .run(&mut ());
 
   code
 }
@@ -73,7 +74,9 @@ impl Pad {
   fn find(&mut self, since: Elapsed) -> Result<(), Never> {
     let Ok(again) = again();
 
-    let since_hunt = self.hunted.map(|was| since.within_limits_subtract(was).cmp(&again));
+    let since_hunt = self
+      .hunted
+      .map(|was| since.within_limits_subtract(was).cmp(&again));
 
     match (&self.held, since_hunt) {
       (Some(_), _) | (None, Some(core::cmp::Ordering::Less)) => return Ok(()),

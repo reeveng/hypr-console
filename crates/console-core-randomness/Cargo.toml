@@ -5,8 +5,26 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = []
+host = ["dep:console-core-never", "dep:console-core-synchronization", "dep:console-operating-system-randomness"]
+
 [dependencies]
-console-operating-system-randomness.workspace = true
+console-core-never = { workspace = true, optional = true }
+console-core-synchronization = { workspace = true, optional = true }
+console-core-universally-unique-identifiers.workspace = true
+console-operating-system-randomness = { workspace = true, optional = true }
+
+[dev-dependencies]
+criterion.workspace = true
+# Benchmark the stream selection used by Redox randd, with current crates.
+rand_chacha = { version = "=0.10.1", default-features = false }
+rand_core = { version = "=0.10.1", default-features = false }
+
+[[bench]]
+name = "issuance"
+harness = false
+required-features = ["host"]
 
 [lints]
 workspace = true

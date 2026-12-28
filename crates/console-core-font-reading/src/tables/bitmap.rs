@@ -198,24 +198,7 @@ impl BitmapSize {
           location.format = image_format;
           let Ok(records) = st.glyph_array();
           let Ok(number) = glyph_id.to_u32();
-          let Ok(array_index) = console_core_number_conversion::fixed_index(
-            match records.binary_search_by(|record_2| {
-              let Ok(glyph) = record_2.glyph_id();
-              let Ok(record_number) = glyph.to_u32();
-              record_number.cmp(&number)
-            }) {
-              Ok(index) => index,
-              Err(_missing_glyph) => return Err(ReadError::InvalidCollectionIndex(number)),
-            },
-          );
-          let Ok(start_position) = console_core_number_conversion::index(array_index);
-          let Ok(end_position) =
-            console_core_number_conversion::index(array_index.wrapping_add(1));
-          let first = records.get(start_position).ok_or(ReadError::OutOfBounds)?;
-          let last = records.get(end_position).ok_or(ReadError::OutOfBounds)?;
-          let Ok(start) = first.sbit_offset();
-          let Ok(end) = last.sbit_offset();
-          let size = end.checked_sub(start).ok_or(ReadError::OutOfBounds)?;
+          let (start, size) = Self::location_for_format(records, number)?;
           location.data_offset = u64::from(start);
           location.data_size = u64::from(size);
         }
@@ -252,8 +235,9 @@ impl BitmapSize {
           let Ok(value_25) = console_core_number_conversion::index(data_size);
 
           let Ok(value_19) = console_core_number_conversion::fitted::<_, u64>(
-            (::core::num::Wrapping(match ::console_core_number_conversion::index(array_ix) {
-              ::core::result::Result::Ok(native_position) => native_position,
+            (::core::num::Wrapping({
+              let Ok(native_position) = ::console_core_number_conversion::index(array_ix);
+              native_position
             }) * ::core::num::Wrapping(value_25))
             .0,
           );
@@ -281,6 +265,30 @@ impl BitmapSize {
     }
 
     Err(ReadError::OutOfBounds)
+  }
+
+  fn location_for_format(
+    records: &[crate::tables::bitmap::GlyphIdOffsetPair],
+    number: u32,
+  ) -> Result<(u16, u16), ReadError> {
+    let Ok(array_index) = console_core_number_conversion::fixed_index(
+      match records.binary_search_by(|record_2| {
+        let Ok(glyph) = record_2.glyph_id();
+        let Ok(record_number) = glyph.to_u32();
+        record_number.cmp(&number)
+      }) {
+        Ok(index) => index,
+        Err(_missing_glyph) => return Err(ReadError::InvalidCollectionIndex(number)),
+      },
+    );
+    let Ok(start_position) = console_core_number_conversion::index(array_index);
+    let Ok(end_position) = console_core_number_conversion::index(array_index.wrapping_add(1));
+    let first = records.get(start_position).ok_or(ReadError::OutOfBounds)?;
+    let last = records.get(end_position).ok_or(ReadError::OutOfBounds)?;
+    let Ok(start) = first.sbit_offset();
+    let Ok(end) = last.sbit_offset();
+    let size = end.checked_sub(start).ok_or(ReadError::OutOfBounds)?;
+    Ok((start, size))
   }
 
   pub fn index_subtable_list<'a>(

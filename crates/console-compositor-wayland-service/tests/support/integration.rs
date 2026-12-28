@@ -1,9 +1,10 @@
 //! Exercise the wire paths used by Console's desktop tools.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_core_arithmetic::WithinLimitsAdd;
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::client::{Proxy, event_created_child};
 use console_operating_system::wayland::protocols::ext::data_control::v1::client::{
   ext_data_control_device_v1::ExtDataControlDeviceV1,
@@ -74,20 +75,7 @@ fn desktop_tools_type_click_and_follow_the_clipboard() -> Result<()> {
   keyboard.keymap(1, file.as_fd(), length);
   keyboard.key(1, 30, 1);
   keyboard.key(2, 30, 0);
-  let pointer: ZwlrVirtualPointerManagerV1 = tools.globals.bind(&hand, 2..=2, ())?;
-  let wire = pointer.create_virtual_pointer_with_output(Some(&tools.seat), None, &hand, ());
-  wire.motion_absolute(3, 80, 40, 800, 480);
-  wire.button(4, 272, wl_pointer::ButtonState::Pressed);
-  wire.button(5, 272, wl_pointer::ButtonState::Released);
-  wire.frame();
-  let history: ExtDataControlManagerV1 = tools.globals.bind(&hand, 1..=1, ())?;
-  let device = history.get_data_device(&tools.seat, &hand, ());
-  let source = history.create_data_source(&hand, ());
-  source.offer("text/plain".to_owned());
-  device.set_selection(Some(&source));
-  tools.roundtrip()?;
-  tools.roundtrip()?;
-  app.roundtrip()?;
+  let source = check_create_virtual_pointer_with_output(&mut app, &mut tools, &hand)?;
   assert_eq!(app.events.keyboard_focus, Some(window.surface));
   assert_eq!(app.events.keymap, layout);
   assert_eq!(
@@ -100,6 +88,34 @@ fn desktop_tools_type_click_and_follow_the_clipboard() -> Result<()> {
   assert_eq!(app.events.clicks.len(), 1);
   assert!(tools.events.selection.is_some());
   source.destroy();
+  check_roundtrip(&mut server, &mut tools)
+}
+
+#[cfg(test)]
+fn check_create_virtual_pointer_with_output(
+  app: &mut Client,
+  tools: &mut Client,
+  hand: &QueueHandle<Events>,
+) -> Result<ExtDataControlSourceV1> {
+  let pointer: ZwlrVirtualPointerManagerV1 = tools.globals.bind(hand, 2..=2, ())?;
+  let wire = pointer.create_virtual_pointer_with_output(Some(&tools.seat), None, hand, ());
+  wire.motion_absolute(3, 80, 40, 800, 480);
+  wire.button(4, 272, wl_pointer::ButtonState::Pressed);
+  wire.button(5, 272, wl_pointer::ButtonState::Released);
+  wire.frame();
+  let history: ExtDataControlManagerV1 = tools.globals.bind(hand, 1..=1, ())?;
+  let device = history.get_data_device(&tools.seat, hand, ());
+  let source = history.create_data_source(hand, ());
+  source.offer("text/plain".to_owned());
+  device.set_selection(Some(&source));
+  tools.roundtrip()?;
+  tools.roundtrip()?;
+  app.roundtrip()?;
+  Ok(source)
+}
+
+#[cfg(test)]
+fn check_roundtrip(server: &mut Server, tools: &mut Client) -> Result<()> {
   tools.roundtrip()?;
   tools.roundtrip()?;
   assert!(tools.events.selection.is_none());
@@ -363,8 +379,11 @@ fn check_column_moves(server: &Server, desktop: &mut ConsoleClient) -> Result<()
     (left, swapped),
   ] {
     let outcome = Action::Tile(change).dispatch().run(desktop)?;
-    assert_eq!(outcome, DispatchResult::Success);
-    server.tiles(&expected)?;
+
+    match outcome {
+      DispatchResult::Success => server.tiles(&expected)?,
+      DispatchResult::Failure(reason) => return Err(Failure::from(reason)),
+    }
   }
 
   Ok(())
@@ -496,6 +515,14 @@ pub(super) fn check_virtual_lock(locker: &mut Client, observer: &mut Client) -> 
   file.write_all_at(host::KEYMAP, 0)?;
   let length = u32::try_from(host::KEYMAP.len())?;
   keyboard.keymap(1, file.as_fd(), length);
+  check_keyboard(locker, observer, &keyboard)
+}
+
+fn check_keyboard(
+  locker: &mut Client,
+  observer: &mut Client,
+  keyboard: &ZwpVirtualKeyboardV1,
+) -> Result<()> {
   let before = locker.events.keys.clone();
   keyboard.key(1, 30, 1);
   keyboard.key(2, 30, 0);
@@ -596,9 +623,11 @@ fn pins_follow_regular_workspaces_until_the_window_is_tiled() -> Result<()> {
   let pinned = all.first().ok_or("missing pin")?;
   assert_eq!((pinned.workspace, pinned.pinned), (2, Pinned::Yes));
   assert_eq!(all.len(), 1);
-  let apply_run = change(WindowChange::Toggle(console_compositor::WindowToggle::Floating))
-    .apply()
-    .run(&mut desktop)?;
+  let apply_run = change(WindowChange::Toggle(
+    console_compositor::WindowToggle::Floating,
+  ))
+  .apply()
+  .run(&mut desktop)?;
   assert_eq!(apply_run, DispatchResult::Success);
   let switched = Operation::FocusWorkspace("1").apply().run(&mut desktop)?;
   assert_eq!(switched, DispatchResult::Success);
@@ -667,13 +696,7 @@ fn mirror_does_not_consume_a_workspace_and_survives_bad_reload_and_source_loss()
   let before_reload = names()?;
   assert_eq!(before_reload, ["CONSOLE-1", "CONSOLE-3"]);
   let (_client, _surface) = Client::with_window(&server, "notes")?;
-  write_configuration(
-    &config,
-    &json!({
-      "version":1, "outputs":{"CONSOLE-1":{"mirror":"CONSOLE-1"}}
-    }),
-  )?;
-  let status: ControlStatus = server.request(json!({"action":"reload_configuration"}))?;
+  let status = reload_self_mirror(&config, &server)?;
   assert!(matches!(status, ControlStatus::ConfigurationFailed { .. }));
   let rejected_reload = names()?;
   assert_eq!(rejected_reload, ["CONSOLE-1", "CONSOLE-3"]);
@@ -694,6 +717,17 @@ fn mirror_does_not_consume_a_workspace_and_survives_bad_reload_and_source_loss()
   let windows = server.windows()?;
   assert_eq!(windows.len(), 1);
   server.stop()
+}
+
+#[cfg(test)]
+fn reload_self_mirror(config: &std::path::Path, server: &Server) -> Result<ControlStatus> {
+  write_configuration(
+    config,
+    &json!({
+      "version":1, "outputs":{"CONSOLE-1":{"mirror":"CONSOLE-1"}}
+    }),
+  )?;
+  server.request(json!({"action":"reload_configuration"}))
 }
 
 #[test]
@@ -791,13 +825,24 @@ fn pq_clients_are_converted_on_sdr_and_can_return_to_srgb() -> Result<()> {
   image.destroy();
   let gray = [150, 150, 150, 255];
   app.draw_color(&window.surface, 1, gray)?;
+  check_gray(&mut server, &mut app, &window, &surface, gray)
+}
+
+#[cfg(test)]
+fn check_gray(
+  server: &mut Server,
+  app: &mut Client,
+  window: &Window,
+  surface: &WpColorManagementSurfaceV1,
+  gray: [u8; 4],
+) -> Result<()> {
   app.roundtrip()?;
-  let white = desktop_shell::capture_pixel(&mut app, [100, 100])?;
+  let white = desktop_shell::capture_pixel(app, [100, 100])?;
   assert_eq!(white, [255; 4]);
   surface.unset_image_description();
   app.draw_color(&window.surface, 2, gray)?;
   app.roundtrip()?;
-  let restored = desktop_shell::capture_pixel(&mut app, [100, 100])?;
+  let restored = desktop_shell::capture_pixel(app, [100, 100])?;
   assert_eq!(restored, gray);
   server.stop()
 }
@@ -808,10 +853,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 
 fn x11_connection(display: &str, authority: &Path) -> Result<RustConnection> {
-  let digits = display.strip_prefix(':').ok_or("invalid local display")?;
-  let number: u16 = digits.parse()?;
-  let socket = format!("/tmp/.X11-unix/X{number}");
-  let peer = LocalSocket::run(unix_stream::connect(Path::new(&socket)))?;
+  let peer = x11_connection_peer(display)?;
   let (stream, _) = DefaultStream::from_unix_stream(peer)?;
   let bytes = LocalFiles::run(console_core_atomic_writes::read_bounded_bytes(
     authority, 4096,
@@ -826,6 +868,14 @@ fn x11_connection(display: &str, authority: &Path) -> Result<RustConnection> {
     secret.to_vec(),
   )?;
   Ok(x)
+}
+
+fn x11_connection_peer(display: &str) -> Result<std::os::unix::net::UnixStream> {
+  let digits = display.strip_prefix(':').ok_or("invalid local display")?;
+  let number: u16 = digits.parse()?;
+  let socket = format!("/tmp/.X11-unix/X{number}");
+  let peer = LocalSocket::run(unix_stream::connect(Path::new(&socket)))?;
+  Ok(peer)
 }
 
 fn atom(x: &RustConnection, name: &[u8]) -> Result<u32> {
@@ -856,9 +906,16 @@ fn focus_second(server: &Server, x: &RustConnection) -> Result<(u64, u64, u32)> 
     .iter()
     .find(|entry| entry.title.as_ref() == "second")
     .ok_or("missing second title")?;
-  (one.id != two.id && one.identifier != two.identifier && one.app_id.as_ref() == "Xmessage")
+  (one.id != two.id)
     .then_some(())
-    .ok_or("X11 windows must keep distinct identities and the expected class")?;
+    .ok_or("X11 windows share an ID")?;
+  (one.identifier != two.identifier)
+    .then_some(())
+    .ok_or("X11 windows share an identifier")?;
+  (one.app_id.as_ref() == "Xmessage")
+    .then_some(())
+    .ok_or("unexpected X11 window class")?;
+
   applied(server, json!({"action":"focus_window","id":two.id}))?;
   applied(server, json!({"action":"toggle_fullscreen","id":two.id}))?;
   until(
@@ -867,7 +924,7 @@ fn focus_second(server: &Server, x: &RustConnection) -> Result<(u64, u64, u32)> 
       Ok(
         snapshot
           .iter()
-          .any(|entry| entry.id == two.id && entry.width == 800 && entry.height == 480),
+          .any(|entry| (&entry.id, &entry.width, &entry.height) == (&two.id, &800, &480)),
       )
     },
     "X11 window did not fill the output",
@@ -913,7 +970,7 @@ fn rename_x11(server: &Server, x: &RustConnection, focused: u32, id: u64) -> Res
       Ok(
         snapshot
           .iter()
-          .any(|entry| entry.id == id && entry.title.as_ref() == "renamed"),
+          .any(|entry| (entry.id, entry.title.as_ref()) == (id, "renamed")),
       )
     },
     "X11 title update did not reach the shell",
@@ -956,7 +1013,7 @@ fn exit_fullscreen(x: &RustConnection, focused: u32) -> Result<()> {
     || {
       let current = states()?;
       let area = geometry(x, focused)?;
-      Ok(current == [hint] && area.width < 800)
+      Ok((current.as_slice(), area.width < 800) == ([hint].as_slice(), true))
     },
     "client fullscreen exit did not restore tiling and retain the other X11 hint",
   )?;

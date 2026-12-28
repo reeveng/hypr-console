@@ -25,8 +25,8 @@ pub struct AddressResolutionProtocolPacket<T: AsRef<[u8]>> {
 }
 
 mod field {
-  use console_core_arithmetic::WithinLimitsAdd;
   use crate::wire::field::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   pub const HTYPE: Field = 0..2;
   pub const PTYPE: Field = 2..4;

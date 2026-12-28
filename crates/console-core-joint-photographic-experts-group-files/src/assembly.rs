@@ -31,9 +31,9 @@
 //! photograph held some other way up, into a band that is then set down where
 //! the orientation puts it. So the picture is never made twice.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
 use alloc::borrow::Cow;
 use core::cmp::Ordering;
@@ -304,13 +304,18 @@ pub(crate) fn coloring<'a>(
   let Ok(placing) = orientation.placing();
 
   let rows = match placing {
-    Placing::Straight => match rgba.get_mut(start.within_limits_multiply(line)..end.within_limits_multiply(line))
-    {
-      Some(rows) => rows,
-      None => return Err(JpegError::Corrupt),
-    },
+    Placing::Straight => {
+      match rgba.get_mut(start.within_limits_multiply(line)..end.within_limits_multiply(line)) {
+        Some(rows) => rows,
+        None => return Err(JpegError::Corrupt),
+      }
+    }
     Placing::Turned => {
-      let Ok(length) = index(end.within_limits_subtract(start).within_limits_multiply(line));
+      let Ok(length) = index(
+        end
+          .within_limits_subtract(start)
+          .within_limits_multiply(line),
+      );
       let window = rgba.get(..length).ok_or(JpegError::Corrupt)?;
 
       band.clear();
@@ -402,7 +407,9 @@ fn colored_rows<'a>(
   let Ok(band_2) = index(band);
 
   for (at, strip) in (0u32..).zip(rows.chunks_mut(band_2.max(1))) {
-    let first = coloring.first.within_limits_add(at.within_limits_multiply(BAND_ROWS));
+    let first = coloring
+      .first
+      .within_limits_add(at.within_limits_multiply(BAND_ROWS));
     let Ok(one) = strips::task(strip, Work::Colored(Coloring { first, ..coloring }));
 
     tasks.push(one);
@@ -429,7 +436,10 @@ fn turned(
   let (rows, columns) = match orientation {
     Orientation::AsStored | Orientation::Mirrored => ((from, through), (0, upright.width)),
     Orientation::HalfTurn | Orientation::Flipped => (
-      (height.within_limits_subtract(through), height.within_limits_subtract(from)),
+      (
+        height.within_limits_subtract(through),
+        height.within_limits_subtract(from),
+      ),
       (0, upright.width),
     ),
     Orientation::Transposed | Orientation::QuarterTurnCounterclockwise => {
@@ -437,7 +447,10 @@ fn turned(
     }
     Orientation::QuarterTurnClockwise | Orientation::Transversed => (
       (0, upright.height),
-      (height.within_limits_subtract(through), height.within_limits_subtract(from)),
+      (
+        height.within_limits_subtract(through),
+        height.within_limits_subtract(from),
+      ),
     ),
   };
 
@@ -447,15 +460,16 @@ fn turned(
   let band = band(upright, RGBA)?;
   let Ok(band_2) = index(band);
 
-  let touched = match rgba.get_mut(start.within_limits_multiply(line)..end.within_limits_multiply(line)) {
-    Some(touched) => touched,
-    None => return Err(JpegError::Corrupt),
-  };
+  let touched = rgba
+    .get_mut(start.within_limits_multiply(line)..end.within_limits_multiply(line))
+    .ok_or(JpegError::Corrupt)?;
 
   let mut tasks = Vec::new();
 
   for (at, strip) in (0u32..).zip(touched.chunks_mut(band_2.max(1))) {
-    let first = rows.0.within_limits_add(at.within_limits_multiply(BAND_ROWS));
+    let first = rows
+      .0
+      .within_limits_add(at.within_limits_multiply(BAND_ROWS));
     let Ok(one) = strips::task(
       strip,
       Work::Turned(Turning {
@@ -493,17 +507,27 @@ pub(crate) fn colored(strip: &mut [u8], coloring: &Coloring<'_>) -> Result<(), J
   for (down, pixels) in (coloring.first..).zip(strip.chunks_mut(line.max(1))) {
     let rows = rows_at(coloring, down)?;
 
-    match coloring.packing {
-      Packing::Rgba => row(pixels, coloring.colors, &rows)?,
-      Packing::Components(count) => {
-        let Ok(stride) = index(count);
+    colored_for_pixels(coloring, pixels, &rows)?;
+  }
 
-        for (component, source) in rows.iter().enumerate() {
-          let column = pixels.iter_mut().skip(component).step_by(stride.max(1));
+  Ok(())
+}
 
-          for (sample, original) in column.zip(source.iter()) {
-            *sample = *original;
-          }
+fn colored_for_pixels(
+  coloring: &Coloring<'_>,
+  pixels: &mut [u8],
+  rows: &[Cow<'_, [u8]>],
+) -> Result<(), JpegError> {
+  match coloring.packing {
+    Packing::Rgba => row(pixels, coloring.colors, rows)?,
+    Packing::Components(count) => {
+      let Ok(stride) = index(count);
+
+      for (component, source) in rows.iter().enumerate() {
+        let column = pixels.iter_mut().skip(component).step_by(stride.max(1));
+
+        for (sample, original) in column.zip(source.iter()) {
+          *sample = *original;
         }
       }
     }
@@ -539,22 +563,30 @@ pub(crate) fn turned_into(strip: &mut [u8], turning: &Turning<'_>) -> Result<(),
         .orientation
         .source(Point { x: across, y: down }, turning.stored);
 
-      let row = match from.y.checked_sub(turning.from) {
-        Some(row) => row,
-        None => return Err(JpegError::Corrupt),
-      };
-
-      let Ok(at) = index(
-        u64::from(row)
-          .within_limits_multiply(u64::from(turning.stored.width))
-          .within_limits_add(u64::from(from.x)),
-      );
-
-      match stored.get(at) {
-        Some(source) => *pixel = *source,
-        None => return Err(JpegError::Corrupt),
-      }
+      turned_into_for_pixel(turning, stored, pixel, from)?;
     }
+  }
+
+  Ok(())
+}
+
+fn turned_into_for_pixel(
+  turning: &Turning<'_>,
+  stored: &[[u8; 4]],
+  pixel: &mut [u8; 4],
+  from: Point<u32>,
+) -> Result<(), JpegError> {
+  let row = from.y.checked_sub(turning.from).ok_or(JpegError::Corrupt)?;
+
+  let Ok(at) = index(
+    u64::from(row)
+      .within_limits_multiply(u64::from(turning.stored.width))
+      .within_limits_add(u64::from(from.x)),
+  );
+
+  match stored.get(at) {
+    Some(source) => *pixel = *source,
+    None => return Err(JpegError::Corrupt),
   }
 
   Ok(())
@@ -703,14 +735,7 @@ fn line<'p>(
     .collect();
 
   let mut stretched = Vec::with_capacity(columns.len());
-  let half = 1u32.wrapping_shl(WEIGHT_BITS.within_limits_multiply(2).within_limits_subtract(1));
-  let biases = match (layout.stretched.width, layout.stretched.height) {
-    (1, 0) => [half.within_limits_subtract(1), half],
-    (0, 1) => [half.within_limits_subtract(u32::from(down & 1 == 0)); 2],
-    (_, _) => [half; 2],
-  };
-
-  let rounding = core::iter::repeat_n(biases, columns.len().div_ceil(2)).flatten();
+  let Ok(rounding) = line_rounding(layout, columns, down);
 
   for (tapped, bias) in columns.iter().zip(rounding) {
     let Ok(near_3) = index(tapped.near);
@@ -734,6 +759,25 @@ fn line<'p>(
   }
 
   Ok(Cow::Owned(stretched))
+}
+
+fn line_rounding(
+  layout: Layout,
+  columns: &[Taps],
+  down: u32,
+) -> Result<std::iter::Flatten<std::iter::RepeatN<[u32; 2]>>, Never> {
+  let half = 1u32.wrapping_shl(
+    WEIGHT_BITS
+      .within_limits_multiply(2)
+      .within_limits_subtract(1),
+  );
+  let biases = match (layout.stretched.width, layout.stretched.height) {
+    (1, 0) => [half.within_limits_subtract(1), half],
+    (0, 1) => [half.within_limits_subtract(u32::from(down & 1 == 0)); 2],
+    (_, _) => [half; 2],
+  };
+
+  Ok(core::iter::repeat_n(biases, columns.len().div_ceil(2)).flatten())
 }
 
 fn row(pixels: &mut [u8], colors: ColorSpace, rows: &[Cow<'_, [u8]>]) -> Result<(), JpegError> {
@@ -777,7 +821,10 @@ fn row(pixels: &mut [u8], colors: ColorSpace, rows: &[Cow<'_, [u8]>]) -> Result<
         .zip(red.iter().zip(black.iter()))
         .map(|((luma_3, blue_4), (red_4, black_3))| {
           let Ok(inked) = converted([*luma_3, *blue_4, *red_4]);
-          let Ok(rgb) = under_black(inked.map(|level| u8::MAX.within_limits_subtract(level)), *black_3);
+          let Ok(rgb) = under_black(
+            inked.map(|level| u8::MAX.within_limits_subtract(level)),
+            *black_3,
+          );
 
           rgb
         }),

@@ -4,8 +4,8 @@
 #![forbid(unsafe_code)]
 
 use console_core_never::Never;
-use console_operating_system_wall_clock::{UnixTime, WallClock};
 pub use console_operating_system_standard_library_wall_clock::from_system_time;
+use console_operating_system_wall_clock::{UnixTime, WallClock};
 
 #[derive(Clone, Copy)]
 pub struct SystemWallClock;

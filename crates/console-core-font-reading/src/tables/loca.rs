@@ -2,12 +2,12 @@
 //!
 //! [loca]: https://docs.microsoft.com/en-us/typography/opentype/spec/loca
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::{
   Emptiness, FontData,
   read::{FontRead, FontReadWithArgs, ReadArgs, ReadError},
   table_provider::TopLevelTable,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_types::{BigEndian, GlyphId, Tag};
 #[cfg(feature = "experimental_traverse")]
 use console_core_never::Never;

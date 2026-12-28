@@ -109,12 +109,13 @@ fn speed_row(at: &Path) -> Result<Row, Never> {
         );
       }
       Err(InvalidSpeed) => {
-        let Ok(()) =
-          console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+        let Ok(()) = console_notifications_client::LocalNotifications::run(
+          console_notifications_client::notify(
             console_notifications_client::Application("Settings"),
             "Enter a whole number from -100 to +100",
             None,
-          ));
+          ),
+        );
       }
     });
     showing.ask_aloud("Pointer speed (%)", Initial(&initial), respond);
@@ -124,12 +125,7 @@ fn speed_row(at: &Path) -> Result<Row, Never> {
 }
 
 fn profile_row(at: &Path) -> Result<Row, Never> {
-  let Ok(raw) = preference(at);
-  let chosen = match raw.as_str() {
-    "adaptive" => 1,
-    "flat" => 2,
-    _ => 0,
-  };
+  let Ok(chosen) = profile_row_preference(at);
   let names = Profile::ALL
     .into_iter()
     .map(|profile| {
@@ -156,6 +152,15 @@ fn profile_row(at: &Path) -> Result<Row, Never> {
   });
 
   Row::picking("Pointer acceleration", control)
+}
+
+fn profile_row_preference(at: &Path) -> Result<u32, Never> {
+  let Ok(raw) = preference(at);
+  Ok(match raw.as_str() {
+    "adaptive" => 1,
+    "flat" => 2,
+    _ => 0,
+  })
 }
 
 struct Preference<'a> {
@@ -194,23 +199,26 @@ fn save(
         DispatchResult::Success => {}
         DispatchResult::Failure(fault) => {
           console_core_logging::warn!("settings-panel: applying pointer setting: {fault}");
-          let Ok(()) =
-            console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+          let Ok(()) = console_notifications_client::LocalNotifications::run(
+            console_notifications_client::notify(
               console_notifications_client::Application("Settings"),
               "Pointer setting saved",
               Some("It will apply when Console reloads."),
-            ));
+            ),
+          );
         }
       }
 
       showing.refresh();
     }
     Err(fault) => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Settings"),
-        "Could not save pointer setting",
-        Some(&fault.to_string()),
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Settings"),
+          "Could not save pointer setting",
+          Some(&fault.to_string()),
+        ),
+      );
     }
   }
 

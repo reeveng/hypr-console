@@ -1,7 +1,6 @@
 //! CABAC slice data and macroblock layer parsing (7.3.4, 7.3.5 with 9.3 binarisations and context
 //! index derivations).
 
-use console_core_iteration::reject::*;
 use super::{CoefficientRange, MbCur, PredictionList, SliceDecoder};
 use crate::cabac::Cabac;
 use crate::error::{Error, Result, ensure, invalid};
@@ -14,6 +13,7 @@ use console_core_adaptive_arithmetic_decoding::Exhaustion;
 use console_core_computer_concepts::Equality;
 use console_core_computer_concepts::{BitPosition, BytePosition};
 use console_core_geometry::{Point, Rectangle};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
 
@@ -113,6 +113,15 @@ fn coefficient_magnitude(
   }
 
   history.larger_count = history.larger_count.wrapping_add(1);
+  coefficient_magnitude_wrapping_add(cabac, context, category, history)
+}
+
+fn coefficient_magnitude_wrapping_add(
+  cabac: &mut Cabac,
+  context: u16,
+  category: ResidualCategory,
+  history: &mut CoefficientHistory,
+) -> core::result::Result<i32, Never> {
   let cap = match category {
     ResidualCategory::ChromaDc => 3,
     ResidualCategory::LumaDc
@@ -192,6 +201,15 @@ fn residual_block_cabac(
     None => {}
   }
 
+  residual_block_cabac_with_contexts(cabac, coefficients, category, contexts)
+}
+
+fn residual_block_cabac_with_contexts(
+  cabac: &mut Cabac,
+  coefficients: &mut [i32],
+  category: ResidualCategory,
+  contexts: ResidualContexts,
+) -> core::result::Result<u8, Never> {
   let Ok(length) = fixed_index(coefficients.len());
   let limit = match u8::try_from(length) {
     Ok(bounded @ 1..=64) => bounded,
@@ -199,6 +217,18 @@ fn residual_block_cabac(
     Err(_unsupported_length) => return Ok(0),
   };
   let implicit_last = limit.wrapping_sub(1);
+  let Ok(mut positions) =
+    residual_block_cabac_positions(cabac, category, contexts, implicit_last);
+
+  residual_block_cabac_with_positions(cabac, coefficients, category, contexts, &mut positions)
+}
+
+fn residual_block_cabac_positions(
+  cabac: &mut Cabac,
+  category: ResidualCategory,
+  contexts: ResidualContexts,
+  implicit_last: u8,
+) -> core::result::Result<u64, Never> {
   let mut positions = 1u64.wrapping_shl(u32::from(implicit_last));
 
   for position in 0..implicit_last {
@@ -224,12 +254,22 @@ fn residual_block_cabac(
     }
   }
 
+  Ok(positions)
+}
+
+fn residual_block_cabac_with_positions(
+  cabac: &mut Cabac,
+  coefficients: &mut [i32],
+  category: ResidualCategory,
+  contexts: ResidualContexts,
+  positions: &mut u64,
+) -> core::result::Result<u8, Never> {
   let mut history = CoefficientHistory::default();
   let mut count = 0u8;
 
   for _ in 0..positions.count_ones() {
     let highest = 63u32.wrapping_sub(positions.leading_zeros());
-    positions &= !1u64.wrapping_shl(highest);
+    *positions &= !1u64.wrapping_shl(highest);
     let Ok(position) = index(highest);
     let coefficient = match coefficients.get_mut(position) {
       Some(coefficient) => coefficient,
@@ -353,9 +393,9 @@ fn cbp_chroma_context(
       | MbKind::Inter => {
         let chroma = state.cbp.wrapping_shr(4);
 
-        match residual {
-          ChromaResidual::Dc => u16::from(chroma != 0),
-          ChromaResidual::Ac => u16::from(chroma == 2),
+        {
+          let Ok(selected_residual) = cbp_chroma_context_residual(residual, chroma);
+          selected_residual
         }
       }
     },
@@ -364,13 +404,20 @@ fn cbp_chroma_context(
   Ok(increment)
 }
 
+fn cbp_chroma_context_residual(
+  residual: ChromaResidual,
+  chroma: u8,
+) -> core::result::Result<u16, Never> {
+  Ok(match residual {
+    ChromaResidual::Dc => u16::from(chroma != 0),
+    ChromaResidual::Ac => u16::from(chroma == 2),
+  })
+}
+
 impl SliceDecoder<'_> {
   pub fn decode_cabac(&mut self, rbsp: &[u8]) -> Result<()> {
     let Ok(header_bits) = fixed_index(self.sh.header_bits);
-    let init = match self.sh.slice_type {
-      SliceType::I | SliceType::Si => 3,
-      SliceType::P | SliceType::Sp | SliceType::B => self.sh.cabac_init_idc,
-    };
+    let Ok(init) = self.decode_slice_type();
     let Ok(qp) = self.sh.qp(self.pps);
     let Ok(start) = BitPosition(header_bits).byte_position_rounded_up();
     let mut cabac = Cabac::new(rbsp, start, qp, init)?;
@@ -379,18 +426,7 @@ impl SliceDecoder<'_> {
 
     for address in first..count {
       self.start_mb(address)?;
-      let syntax = match self.sh.slice_type {
-        SliceType::I | SliceType::Si => MacroblockSyntax::Coded,
-        SliceType::P | SliceType::Sp | SliceType::B => {
-          let Ok(syntax) = self.decode_macroblock_syntax(&mut cabac);
-          syntax
-        }
-      };
-
-      let decoded = match syntax {
-        MacroblockSyntax::Skip => self.decode_skip(),
-        MacroblockSyntax::Coded => self.decode_mb_cabac(&mut cabac),
-      };
+      let Ok(decoded) = self.decode_decoded(&mut cabac);
       self.finish_mb(decoded)?;
       let Ok(exhaustion) = cabac.exhaustion();
       ensure(
@@ -409,6 +445,31 @@ impl SliceDecoder<'_> {
 
     let outside = first.max(count);
     invalid(format!("macroblock address {outside} out of range"))
+  }
+
+  fn decode_slice_type(&mut self) -> core::result::Result<u32, Never> {
+    Ok(match self.sh.slice_type {
+      SliceType::I | SliceType::Si => 3,
+      SliceType::P | SliceType::Sp | SliceType::B => self.sh.cabac_init_idc,
+    })
+  }
+
+  fn decode_decoded(
+    &mut self,
+    cabac: &mut Cabac<'_>,
+  ) -> core::result::Result<core::result::Result<(), Error>, Never> {
+    let syntax = match self.sh.slice_type {
+      SliceType::I | SliceType::Si => MacroblockSyntax::Coded,
+      SliceType::P | SliceType::Sp | SliceType::B => {
+        let Ok(syntax) = self.decode_macroblock_syntax(cabac);
+        syntax
+      }
+    };
+
+    Ok(match syntax {
+      MacroblockSyntax::Skip => self.decode_skip(),
+      MacroblockSyntax::Coded => self.decode_mb_cabac(cabac),
+    })
   }
 
   fn neighboring_states(&self) -> core::result::Result<[Option<&MbState>; 2], Never> {
@@ -448,19 +509,7 @@ impl SliceDecoder<'_> {
     cabac: &mut Cabac,
     contexts: IntraContexts,
   ) -> core::result::Result<u32, Never> {
-    let base = match contexts {
-      IntraContexts::Intra => {
-        let Ok(kinds) = self.neighboring_kinds();
-        let [left, top] = kinds.map(|neighbor| {
-          u16::from(
-            matches!(neighbor, Some(kind) if !matches!(kind, MbKind::I4x4 | MbKind::I8x8)),
-          )
-        });
-        3u16.wrapping_add(left).wrapping_add(top)
-      }
-      IntraContexts::Predictive => 17,
-      IntraContexts::Bidirectional => 32,
-    };
+    let Ok(base) = self.decode_base(contexts);
     let Ok(kind) = cabac.decode_context(base);
 
     match kind {
@@ -479,6 +528,29 @@ impl SliceDecoder<'_> {
       _ => {}
     }
 
+    Self::decode_intra_prediction_mode(cabac, contexts)
+  }
+
+  fn decode_base(&self, contexts: IntraContexts) -> core::result::Result<u16, Never> {
+    Ok(match contexts {
+      IntraContexts::Intra => {
+        let Ok(kinds) = self.neighboring_kinds();
+        let [left, top] = kinds.map(|neighbor| {
+          u16::from(
+            matches!(neighbor, Some(kind) if !matches!(kind, MbKind::I4x4 | MbKind::I8x8)),
+          )
+        });
+        3u16.wrapping_add(left).wrapping_add(top)
+      }
+      IntraContexts::Predictive => 17,
+      IntraContexts::Bidirectional => 32,
+    })
+  }
+
+  fn decode_intra_prediction_mode(
+    cabac: &mut Cabac,
+    contexts: IntraContexts,
+  ) -> core::result::Result<u32, Never> {
     let [luma_ctx, chroma_ctx, chroma_second, pred_first, pred_second] = match contexts {
       IntraContexts::Intra => [6, 7, 8, 9, 10],
       IntraContexts::Predictive => [18, 19, 19, 20, 20],
@@ -566,6 +638,14 @@ impl SliceDecoder<'_> {
     let Ok(b5) = cabac.decode_context(32);
     let code = b2.wrapping_shl(3) | b3.wrapping_shl(2) | b4.wrapping_shl(1) | b5;
 
+    self.decode_code(cabac, code)
+  }
+
+  fn decode_code(
+    &self,
+    cabac: &mut Cabac,
+    code: u32,
+  ) -> core::result::Result<Option<MbTypeInfo>, Never> {
     match code {
       0b1101 => {
         let Ok(kind) = self.decode_mb_type_i(cabac, IntraContexts::Bidirectional);
@@ -619,6 +699,10 @@ impl SliceDecoder<'_> {
 
     let Ok(small) = cabac.decode_context(38);
 
+    Self::b_sub_mb_code_with_small(cabac, small)
+  }
+
+  fn b_sub_mb_code_with_small(cabac: &mut Cabac, small: u32) -> core::result::Result<u32, Never> {
     match small {
       1 => {
         let Ok(square) = cabac.decode_context(39);
@@ -777,6 +861,10 @@ impl SliceDecoder<'_> {
       _ => {}
     }
 
+    Self::decode_reference(cabac)
+  }
+
+  fn decode_reference(cabac: &mut Cabac) -> core::result::Result<u32, Never> {
     for reference in 2..=32 {
       let Ok(extension) = cabac.decode_context(59);
 
@@ -804,15 +892,23 @@ impl SliceDecoder<'_> {
     };
     let raster = position.y.wrapping_mul(4) | position.x;
     let Ok(vectors) = list.entry(&state.mvd);
+    let Ok(amount) = Self::neighboring_mvd_amount(component, raster, vectors);
+    Ok(u16::from(amount))
+  }
+
+  fn neighboring_mvd_amount(
+    component: MotionComponent,
+    raster: u8,
+    vectors: &[[u8; 2]; 16],
+  ) -> core::result::Result<u8, Never> {
     let Ok(offset) = index(raster);
-    let amount = match vectors.get(offset) {
+    Ok(match vectors.get(offset) {
       Some(&[horizontal, vertical]) => match component {
         MotionComponent::Horizontal => horizontal,
         MotionComponent::Vertical => vertical,
       },
       None => 0,
-    };
-    Ok(u16::from(amount))
+    })
   }
 
   fn decode_mvd_component(
@@ -830,6 +926,32 @@ impl SliceDecoder<'_> {
         y: point.y,
       },
     );
+    let Ok((context, base)) = self.decode_neighboring_mvd(list, component, point, left);
+    let Ok(first) = cabac.decode_context(base.wrapping_add(context));
+
+    match first {
+      0 => {
+        return Ok(0);
+      }
+      _ => {}
+    }
+
+    let Ok(magnitude) = Self::decode_magnitude(cabac, base);
+
+    let Ok(sign) = cabac.decode_bypass();
+    Ok(match sign {
+      1 => magnitude.wrapping_neg(),
+      _ => magnitude,
+    })
+  }
+
+  fn decode_neighboring_mvd(
+    &self,
+    list: PredictionList,
+    component: MotionComponent,
+    point: Point<i8>,
+    left: u16,
+  ) -> core::result::Result<(u16, u16), Never> {
     let Ok(top) = self.neighboring_mvd(
       list,
       component,
@@ -847,15 +969,10 @@ impl SliceDecoder<'_> {
       MotionComponent::Horizontal => 40u16,
       MotionComponent::Vertical => 47,
     };
-    let Ok(first) = cabac.decode_context(base.wrapping_add(context));
+    Ok((context, base))
+  }
 
-    match first {
-      0 => {
-        return Ok(0);
-      }
-      _ => {}
-    }
-
+  fn decode_magnitude(cabac: &mut Cabac, base: u16) -> core::result::Result<i32, Never> {
     let mut magnitude = 9i32;
 
     for prefix in 1u16..9 {
@@ -878,11 +995,7 @@ impl SliceDecoder<'_> {
       _ => {}
     }
 
-    let Ok(sign) = cabac.decode_bypass();
-    Ok(match sign {
-      1 => magnitude.wrapping_neg(),
-      _ => magnitude,
-    })
+    Ok(magnitude)
   }
 
   fn decode_mvd(
@@ -1032,6 +1145,10 @@ impl SliceDecoder<'_> {
       _ => {}
     }
 
+    Self::decode_qp_delta_for_code(cabac)
+  }
+
+  fn decode_qp_delta_for_code(cabac: &mut Cabac) -> Result<i32> {
     let mut context = 62;
 
     for code in 1u16..=128 {
@@ -1061,9 +1178,12 @@ impl SliceDecoder<'_> {
   ) -> core::result::Result<u16, Never> {
     let Ok(neighbors) = self.neighboring_states();
     let [left, top] = neighbors.map(|neighbor| match neighbor {
-      Some(state) => {
-        u16::from(state.kind == MbKind::IPcm || state.cbf_dc & 1u8.wrapping_shl(bit) != 0)
-      }
+      Some(state) => u16::from(
+        (
+          state.kind == MbKind::IPcm,
+          state.cbf_dc & 1u8.wrapping_shl(bit),
+        ) != (false, 0),
+      ),
       None => u16::from(prediction == MacroblockPrediction::Intra),
     });
     Ok(left.wrapping_add(top.wrapping_mul(2)))
@@ -1157,22 +1277,7 @@ impl SliceDecoder<'_> {
       let Ok(point) = motion_point(coordinate);
       let Ok(context) = self.coefficient_context(CoefficientPlane::Luma, point, prediction);
       let mut levels = [0; 16];
-      let Ok(count) = match kind {
-        MbKind::I16x16 => {
-          let [_, ac @ ..] = &mut levels;
-          residual_block_cabac(cabac, ac, ResidualCategory::LumaAc, context)
-        }
-        MbKind::None
-        | MbKind::I4x4
-        | MbKind::I8x8
-        | MbKind::IPcm
-        | MbKind::PSkip
-        | MbKind::BSkip
-        | MbKind::BDirect16x16
-        | MbKind::Inter => {
-          residual_block_cabac(cabac, &mut levels, ResidualCategory::Luma4x4, context)
-        }
-      };
+      let Ok(count) = Self::residual_luma_4x4_for_dy(cabac, kind, context, &mut levels);
       let raster = coordinate.y.wrapping_mul(4) | coordinate.x;
       let Ok(position) = index(raster);
       let Ok(state) = self.mb_mut();
@@ -1192,6 +1297,28 @@ impl SliceDecoder<'_> {
     }
 
     Ok(())
+  }
+
+  fn residual_luma_4x4_for_dy(
+    cabac: &mut Cabac,
+    kind: MbKind,
+    context: u16,
+    levels: &mut [i32; 16],
+  ) -> core::result::Result<u8, Never> {
+    match kind {
+      MbKind::I16x16 => {
+        let [_, ac @ ..] = levels;
+        residual_block_cabac(cabac, ac, ResidualCategory::LumaAc, context)
+      }
+      MbKind::None
+      | MbKind::I4x4
+      | MbKind::I8x8
+      | MbKind::IPcm
+      | MbKind::PSkip
+      | MbKind::BSkip
+      | MbKind::BDirect16x16
+      | MbKind::Inter => residual_block_cabac(cabac, levels, ResidualCategory::Luma4x4, context),
+    }
   }
 
   fn residual_chroma_dc(
@@ -1227,30 +1354,42 @@ impl SliceDecoder<'_> {
       (ChromaPlane::Cb, CoefficientPlane::Cb),
       (ChromaPlane::Cr, CoefficientPlane::Cr),
     ] {
-      for block in 0u8..4 {
-        let location = Point {
-          x: block & 1,
-          y: block.wrapping_shr(1),
-        };
-        let Ok(point) = motion_point(location);
-        let Ok(context) = self.coefficient_context(plane, point, prediction);
-        let mut levels = [0; 16];
-        let [_, ac @ ..] = &mut levels;
-        let Ok(count) = residual_block_cabac(cabac, ac, ResidualCategory::ChromaAc, context);
-        let Ok(state) = self.mb_mut();
-        let positions = plane.chroma_counts(state)?;
-        let Ok(position) = index(block);
-        let slot = positions.get_mut(position).ok_or_else(|| {
-          let Ok(error) = coefficient_position_error();
-          error
-        })?;
+      self.residual_chroma_ac_for_plane(cabac, prediction, component, plane)?;
+    }
 
-        *slot = count;
-        match count {
-          0 => {}
-          _ => {
-            let Ok(()) = self.put_chroma_ac(component, block, &levels);
-          }
+    Ok(())
+  }
+
+  fn residual_chroma_ac_for_plane(
+    &mut self,
+    cabac: &mut Cabac,
+    prediction: MacroblockPrediction,
+    component: ChromaPlane,
+    plane: CoefficientPlane,
+  ) -> Result<()> {
+    for block in 0u8..4 {
+      let location = Point {
+        x: block & 1,
+        y: block.wrapping_shr(1),
+      };
+      let Ok(point) = motion_point(location);
+      let Ok(context) = self.coefficient_context(plane, point, prediction);
+      let mut levels = [0; 16];
+      let [_, ac @ ..] = &mut levels;
+      let Ok(count) = residual_block_cabac(cabac, ac, ResidualCategory::ChromaAc, context);
+      let Ok(state) = self.mb_mut();
+      let positions = plane.chroma_counts(state)?;
+      let Ok(position) = index(block);
+      let slot = positions.get_mut(position).ok_or_else(|| {
+        let Ok(error) = coefficient_position_error();
+        error
+      })?;
+
+      *slot = count;
+      match count {
+        0 => {}
+        _ => {
+          let Ok(()) = self.put_chroma_ac(component, block, &levels);
         }
       }
     }
@@ -1262,14 +1401,7 @@ impl SliceDecoder<'_> {
     let Ok(state) = self.mb();
     let kind = state.kind;
     let transform_size = state.transform_size;
-    let prediction = MacroblockPrediction::from(kind);
-
-    match Equality::from(kind == MbKind::I16x16) {
-      Equality::Equal => {
-        let Ok(()) = self.residual_luma_dc(cabac, prediction);
-      }
-      Equality::Unequal => {}
-    }
+    let Ok(prediction) = self.residual_cabac_prediction(cabac, kind);
 
     for block in 0u8..4 {
       match cbp & 1u8.wrapping_shl(u32::from(block)) {
@@ -1287,6 +1419,32 @@ impl SliceDecoder<'_> {
 
     let chroma = cbp.wrapping_shr(4);
 
+    self.residual_cabac_with_chroma(cabac, prediction, chroma)
+  }
+
+  fn residual_cabac_prediction(
+    &mut self,
+    cabac: &mut Cabac,
+    kind: MbKind,
+  ) -> core::result::Result<MacroblockPrediction, Never> {
+    let prediction = MacroblockPrediction::from(kind);
+
+    match Equality::from(kind == MbKind::I16x16) {
+      Equality::Equal => {
+        let Ok(()) = self.residual_luma_dc(cabac, prediction);
+      }
+      Equality::Unequal => {}
+    }
+
+    Ok(prediction)
+  }
+
+  fn residual_cabac_with_chroma(
+    &mut self,
+    cabac: &mut Cabac,
+    prediction: MacroblockPrediction,
+    chroma: u8,
+  ) -> Result<()> {
     match chroma {
       0 => {}
       _ => {
@@ -1446,6 +1604,16 @@ impl SliceDecoder<'_> {
       direct_mask |= u8::from(direct).wrapping_shl(bit);
     }
 
+    self.decode_direct_mask(cabac, info, subtypes, direct_mask)
+  }
+
+  fn decode_direct_mask(
+    &mut self,
+    cabac: &mut Cabac,
+    info: MbTypeInfo,
+    subtypes: [crate::mbtypes::SubMbInfo; 4],
+    direct_mask: u8,
+  ) -> Result<()> {
     let Ok(state) = self.mb_mut();
     state.direct8x8 = direct_mask;
     self.decode_subpart_refs_cabac(cabac, info, subtypes)?;
@@ -1517,23 +1685,7 @@ impl SliceDecoder<'_> {
   fn macroblock_prediction_cabac(&mut self, cabac: &mut Cabac, info: MbTypeInfo) -> Result<()> {
     match info.kind {
       MbKind::I4x4 | MbKind::I8x8 | MbKind::I16x16 => {
-        match info.kind {
-          MbKind::I4x4 | MbKind::I8x8 => {
-            let size = TransformSize::from(info.kind == MbKind::I8x8);
-            let Ok(()) = self.decode_intra_modes_cabac(cabac, size);
-          }
-          MbKind::None
-          | MbKind::I16x16
-          | MbKind::IPcm
-          | MbKind::PSkip
-          | MbKind::BSkip
-          | MbKind::BDirect16x16
-          | MbKind::Inter => {}
-        }
-
-        let Ok(mode) = self.decode_chroma_mode(cabac);
-        let Ok(state) = self.mb_mut();
-        state.intra_chroma_mode = mode;
+        let Ok(()) = self.prepare_decode_chroma_mode(cabac, info);
       }
       MbKind::BDirect16x16 => {
         let Ok(state) = self.mb_mut();
@@ -1550,6 +1702,31 @@ impl SliceDecoder<'_> {
     Ok(())
   }
 
+  fn prepare_decode_chroma_mode(
+    &mut self,
+    cabac: &mut Cabac,
+    info: MbTypeInfo,
+  ) -> core::result::Result<(), Never> {
+    match info.kind {
+      MbKind::I4x4 | MbKind::I8x8 => {
+        let size = TransformSize::from(info.kind == MbKind::I8x8);
+        let Ok(()) = self.decode_intra_modes_cabac(cabac, size);
+      }
+      MbKind::None
+      | MbKind::I16x16
+      | MbKind::IPcm
+      | MbKind::PSkip
+      | MbKind::BSkip
+      | MbKind::BDirect16x16
+      | MbKind::Inter => {}
+    }
+
+    let Ok(mode) = self.decode_chroma_mode(cabac);
+    let Ok(state) = self.mb_mut();
+    state.intra_chroma_mode = mode;
+    Ok(())
+  }
+
   fn complete_mb_cabac(&mut self, cabac: &mut Cabac, info: MbTypeInfo, cbp: u8) -> Result<()> {
     let prediction = MacroblockPrediction::from(info.kind);
     self.cur.cbp = cbp;
@@ -1559,21 +1736,37 @@ impl SliceDecoder<'_> {
     match prediction {
       MacroblockPrediction::Intra => {}
       MacroblockPrediction::Inter => {
-        let Ok(field) = self.inter_transform_field(cbp);
-
-        match field {
-          SyntaxField::Present => {
-            let Ok(size) = self.decode_transform_size(cabac);
-            let Ok(updated) = self.mb_mut();
-            updated.transform_size = size;
-          }
-          SyntaxField::Absent => {}
-        }
-
-        self.derive_inter_motion()?;
+        self.complete_mb_cabac_for_inter(cabac, cbp)?;
       }
     }
 
+    self.complete_mb_cabac_store_qp(cabac, info, cbp)?;
+
+    self.complete_mb_cabac_with_prediction(prediction)
+  }
+
+  fn complete_mb_cabac_for_inter(&mut self, cabac: &mut Cabac, cbp: u8) -> Result<()> {
+    let Ok(field) = self.inter_transform_field(cbp);
+
+    match field {
+      SyntaxField::Present => {
+        let Ok(size) = self.decode_transform_size(cabac);
+        let Ok(updated) = self.mb_mut();
+        updated.transform_size = size;
+      }
+      SyntaxField::Absent => {}
+    }
+
+    self.derive_inter_motion()?;
+    Ok(())
+  }
+
+  fn complete_mb_cabac_store_qp(
+    &mut self,
+    cabac: &mut Cabac,
+    info: MbTypeInfo,
+    cbp: u8,
+  ) -> Result<()> {
     self.prev_qp_delta_nz = match (cbp, info.kind) {
       (1.., _) | (0, MbKind::I16x16) => {
         let delta = self.decode_qp_delta(cabac)?;
@@ -1585,7 +1778,13 @@ impl SliceDecoder<'_> {
 
     let Ok(()) = self.store_qp();
     self.residual_cabac(cabac, cbp)?;
+    Ok(())
+  }
 
+  fn complete_mb_cabac_with_prediction(
+    &mut self,
+    prediction: MacroblockPrediction,
+  ) -> Result<()> {
     match prediction {
       MacroblockPrediction::Intra => {
         let Ok(()) = self.reconstruct_intra();
@@ -1613,6 +1812,12 @@ impl SliceDecoder<'_> {
       Equality::Unequal => {}
     }
 
+    self.decode_mb_mut(cabac, &mut info)?;
+    let Ok(cbp) = self.decode_mb_cabac_for_cbp(cabac, info);
+    self.complete_mb_cabac(cabac, info, cbp)
+  }
+
+  fn decode_mb_mut(&mut self, cabac: &mut Cabac, info: &mut MbTypeInfo) -> Result<()> {
     match (info.kind, self.pps.transform_8x8_mode) {
       (MbKind::I4x4, true) => {
         let Ok(size) = self.decode_transform_size(cabac);
@@ -1632,8 +1837,16 @@ impl SliceDecoder<'_> {
 
     let Ok(state) = self.mb_mut();
     state.kind = info.kind;
-    self.macroblock_prediction_cabac(cabac, info)?;
-    let cbp = match info.kind {
+    self.macroblock_prediction_cabac(cabac, *info)?;
+    Ok(())
+  }
+
+  fn decode_mb_cabac_for_cbp(
+    &mut self,
+    cabac: &mut Cabac,
+    info: MbTypeInfo,
+  ) -> core::result::Result<u8, Never> {
+    Ok(match info.kind {
       MbKind::I16x16 => info.i16_cbp,
       MbKind::None
       | MbKind::I4x4
@@ -1646,8 +1859,7 @@ impl SliceDecoder<'_> {
         let Ok(pattern) = self.decode_cbp(cabac);
         pattern
       }
-    };
-    self.complete_mb_cabac(cabac, info, cbp)
+    })
   }
 
   fn decode_transform_size(
@@ -1668,9 +1880,14 @@ impl SliceDecoder<'_> {
   fn decode_chroma_mode(&self, cabac: &mut Cabac) -> core::result::Result<u8, Never> {
     let Ok(neighbors) = self.neighboring_states();
     let [left, top] = neighbors.map(|state| {
-      u16::from(matches!(state, Some(mb)
-        if MacroblockPrediction::from(mb.kind) == MacroblockPrediction::Intra
-        && mb.kind != MbKind::IPcm && mb.intra_chroma_mode != 0))
+      u16::from(matches!(
+        state,
+        Some(MbState {
+          kind: MbKind::I4x4 | MbKind::I8x8 | MbKind::I16x16,
+          intra_chroma_mode: 1..,
+          ..
+        })
+      ))
     });
     let Ok(first) = cabac.decode_context(64u16.wrapping_add(left).wrapping_add(top));
 

@@ -77,7 +77,9 @@ impl<'a> Name<'a> {
   pub fn new(data: &'a [u8]) -> core::result::Result<Option<Self>, console_core_never::Never> {
     match data.iter().find(|byte| **byte == b'#') {
       Some(b'#') => Self::new_escaped(data),
-      ::core::option::Option::None | ::core::option::Option::Some(_) => Self::new_unescaped(data).map(Some),
+      ::core::option::Option::None | ::core::option::Option::Some(_) => {
+        Self::new_unescaped(data).map(Some)
+      }
     }
   }
 

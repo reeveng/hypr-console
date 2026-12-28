@@ -63,10 +63,7 @@ impl Login {
       ],
     );
     let current = Bus::call(&read_inhibitors).run(&mut query)?;
-    let Ok(reported) = match current.values.as_slice() {
-      [value] => inhibition(value),
-      _ => Ok(None),
-    };
+    let Ok(reported) = Self::connect_with_reported(&current);
     let idle_inhibition = reported.ok_or_else(|| {
       io::Error::other(format!(
         "logind could not read idle inhibitors: {current:?}"
@@ -82,6 +79,13 @@ impl Login {
       },
       idle_inhibition,
     ))
+  }
+
+  fn connect_with_reported(current: &Message) -> core::result::Result<Option<Inhibition>, Never> {
+    match current.values.as_slice() {
+      [value] => inhibition(value),
+      _ => Ok(None),
+    }
   }
 
   pub fn next(&mut self) -> Result<Option<Request>> {
@@ -214,7 +218,15 @@ impl ScreenSaver {
       Some(message) => message,
       None => return Ok(None),
     };
-    let Ok(turn) = self.state.handle(&message, session);
+    self.next_with_message(session, &message)
+  }
+
+  fn next_with_message(
+    &mut self,
+    session: Session,
+    message: &Message,
+  ) -> Result<Option<Request>> {
+    let Ok(turn) = self.state.handle(message, session);
 
     match turn.reply {
       Some(reply) => {
@@ -322,12 +334,7 @@ impl Inhibitors {
         [Value::Unsigned32(cookie)],
         Some(client),
       ) => {
-        match Equality::from(self.cookies.get(cookie).map(String::as_str) == Some(client)) {
-          Equality::Equal => {
-            let _removed = self.cookies.remove(cookie);
-          }
-          Equality::Unequal => {}
-        }
+        let Ok(()) = self.reply_for_client(cookie, client);
 
         message.answering()
       }
@@ -373,6 +380,17 @@ impl Inhibitors {
     };
 
     answered.map(Some)
+  }
+
+  fn reply_for_client(&mut self, cookie: &u32, client: &str) -> core::result::Result<(), Never> {
+    match Equality::from(self.cookies.get(cookie).map(String::as_str) == Some(client)) {
+      Equality::Equal => {
+        let _removed = self.cookies.remove(cookie);
+      }
+      Equality::Unequal => {}
+    }
+
+    Ok(())
   }
 }
 

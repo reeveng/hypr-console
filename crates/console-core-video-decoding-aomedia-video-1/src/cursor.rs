@@ -101,15 +101,7 @@ mod tests {
   fn reborrow_moves_independently_and_preserves_checked_storage() -> Rav1dResult {
     let mut samples = [0, 1, 2, 3];
     let mut cursor = CursorMut::new(&mut samples, 2)?;
-    let predecessor = cursor.get(-1)?;
-    assert_eq!(predecessor, 1);
-    assert!(matches!(cursor.get(-3), Err(Rav1dError::ERANGE)));
-    assert!(matches!(cursor.set(2, 8), Err(Rav1dError::EINVAL)));
-
-    let mut earlier = cursor.reborrow(-1)?;
-    earlier.set(-1, 7)?;
-    earlier.advance(1)?;
-    let shared_current = earlier.get(0)?;
+    let shared_current = prepare_shared_current(&mut cursor)?;
     let updated = cursor.get(-2)?;
     let original_current = cursor.get(0)?;
     assert_eq!(shared_current, 2);
@@ -119,6 +111,24 @@ mod tests {
     cursor.advance(2)?;
     assert!(matches!(cursor.advance(1), Err(Rav1dError::EINVAL)));
     assert!(matches!(cursor.get(0), Err(Rav1dError::EINVAL)));
+    check_cursor(cursor)
+  }
+
+  #[cfg(test)]
+  fn prepare_shared_current(cursor: &mut CursorMut<'_, i32>) -> Rav1dResult<i32> {
+    let predecessor = cursor.get(-1)?;
+    assert_eq!(predecessor, 1);
+    assert!(matches!(cursor.get(-3), Err(Rav1dError::ERANGE)));
+    assert!(matches!(cursor.set(2, 8), Err(Rav1dError::EINVAL)));
+
+    let mut earlier = cursor.reborrow(-1)?;
+    earlier.set(-1, 7)?;
+    earlier.advance(1)?;
+    earlier.get(0)
+  }
+
+  #[cfg(test)]
+  fn check_cursor(cursor: CursorMut<'_, i32>) -> Rav1dResult {
     let final_sample = cursor.get(-1)?;
     assert_eq!(final_sample, 3);
     Ok(())

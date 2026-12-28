@@ -7,8 +7,8 @@
 //! the keyboard tab order. `Targets::focus_scroll` gives the offset that
 //! brings a keyboard target into its viewport.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_core_color::Oklch;
@@ -89,13 +89,18 @@ impl AreaLayout for Area {
       ),
     );
 
-    Ok((w > 0 && h > 0).then_some(Area {
-      origin: Point { x, y },
-      size: Size {
-        width: w,
-        height: h,
-      },
-    }))
+    Ok(
+      [w, h]
+        .into_iter()
+        .all(|component| component > 0)
+        .then_some(Area {
+          origin: Point { x, y },
+          size: Size {
+            width: w,
+            height: h,
+          },
+        }),
+    )
   }
 }
 
@@ -346,8 +351,9 @@ impl<A: Copy + PartialEq> Frame<A> {
     let layers = self
       .shapes
       .split_at_checked(boundary)
-      .reject(|(backdrop, _)| {
-        backdrop.is_empty() || backdrop.iter().any(|shape| matches!(shape, Shape::Clip(_)))
+      .reject(|(backdrop, _)| match *backdrop {
+        [] => true,
+        _ => backdrop.iter().any(|shape| matches!(shape, Shape::Clip(_))),
       });
     let (background, foreground) = match layers {
       Some(parts) => parts,
@@ -358,6 +364,15 @@ impl<A: Copy + PartialEq> Frame<A> {
         return Ok(pixels);
       }
     };
+    Self::render_foreground(frame, cache, background, foreground)
+  }
+
+  fn render_foreground(
+    frame: console_draw_painting::Frame,
+    cache: &mut PaintCache,
+    background: &[Shape],
+    foreground: &[Shape],
+  ) -> std::io::Result<Vec<u8>> {
     let raster = cache.background(frame, background)?;
     let mut pixels = Vec::new();
     pixels
@@ -407,7 +422,7 @@ impl PaintCache {
     let matching = self
       .background
       .take()
-      .reject(|painted| painted.frame != frame || painted.shapes != shapes);
+      .reject(|painted| (&painted.frame, painted.shapes.as_slice()) != (&frame, shapes));
     let painting = match matching {
       Some(painted) => painted,
       None => {
@@ -467,6 +482,12 @@ fn paint_frame(
     Err(fault) => Err(fault),
   };
 
+  paint_after_hover(after_hover)
+}
+
+fn paint_after_hover(
+  after_hover: Result<(), console_draw_painting::Cannot>,
+) -> Result<(), Never> {
   match after_hover {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("Console canvas: {fault}"),
@@ -756,10 +777,7 @@ impl<A: Copy + PartialEq> Canvas<A> {
     };
     let top = match layout.lines {
       Lines(1) => {
-        let measured_height = match i32::try_from(measured.height) {
-          Ok(value) => value,
-          Err(_outside_the_viewport_range) => i32::MAX,
-        };
+        let Ok(measured_height) = Self::draw_lines(measured);
         area
           .size
           .height
@@ -781,6 +799,13 @@ impl<A: Copy + PartialEq> Canvas<A> {
       ink,
     }));
     Ok(())
+  }
+
+  fn draw_lines(measured: Size<u32>) -> Result<i32, Never> {
+    Ok(match i32::try_from(measured.height) {
+      Ok(value) => value,
+      Err(_outside_the_viewport_range) => i32::MAX,
+    })
   }
 
   pub fn hit(
@@ -815,13 +840,12 @@ impl<A: Copy + PartialEq> Canvas<A> {
 
       let interactive = button != Button::Unavailable;
 
-      let background = (interactive && (button == Button::Selected || hover || focus))
-        .then_some((colors.lifted, 8, focus.then_some(colors.accent)));
-      let ink = match button {
-        Button::Selected => colors.ink,
-        Button::Unselected => colors.quiet,
-        Button::Unavailable => colors.disabled,
-      };
+      let background = (matches!(
+        (interactive, button, hover, focus),
+        (true, Button::Selected, _, _) | (true, _, true, _) | (true, _, _, true)
+      ))
+      .then_some((colors.lifted, 8, focus.then_some(colors.accent)));
+      let Ok(ink) = Self::button_ink(button, colors);
       let look = ControlStyle {
         background,
         label_area: area,
@@ -833,6 +857,14 @@ impl<A: Copy + PartialEq> Canvas<A> {
     };
 
     Ok(())
+  }
+
+  fn button_ink(button: Button, colors: Style) -> Result<Oklch, Never> {
+    Ok(match button {
+      Button::Selected => colors.ink,
+      Button::Unselected => colors.quiet,
+      Button::Unavailable => colors.disabled,
+    })
   }
 
   #[doc(hidden)]
@@ -872,6 +904,10 @@ impl<A: Copy + PartialEq> Canvas<A> {
       ),
     };
 
+    self.control_area(area, action)
+  }
+
+  fn control_area(&mut self, area: Area, action: Option<A>) -> Result<(), Never> {
     match action {
       Some(activated) => self.hit(area, activated),
       None => Ok(()),

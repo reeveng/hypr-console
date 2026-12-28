@@ -18,15 +18,9 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   let beginning = source.at()?;
   let Ok(length) = source.length();
   let id3v1 = crate::id3v1::trailer(&mut source, length)?;
-  let audio_end = match &id3v1 {
-    Some((_tag, start)) => *start,
-    None => length,
-  };
+  let Ok(audio_end) = read_audio_end(length, &id3v1);
   let ape = crate::ape::trailer(&mut source, audio_end)?;
-  let audio_end_2 = match &ape {
-    Some((_tag, start)) => *start,
-    None => audio_end,
-  };
+  let Ok(audio_end_2) = read_for_audio_end(audio_end, &ape);
   let mut first = None;
 
   'headers: for offset in beginning..audio_end_2.within_limits_subtract(3) {
@@ -93,6 +87,26 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
   })
 }
 
+fn read_audio_end(
+  length: u64,
+  id3v1: &Option<(crate::tag::Tag, u64)>,
+) -> Result<u64, console_core_never::Never> {
+  Ok(match id3v1 {
+    Some((_tag, start)) => *start,
+    None => length,
+  })
+}
+
+fn read_for_audio_end(
+  audio_end: u64,
+  ape: &Option<(crate::tag::Tag, u64)>,
+) -> Result<u64, console_core_never::Never> {
+  Ok(match ape {
+    Some((_tag, start)) => *start,
+    None => audio_end,
+  })
+}
+
 fn estimated<R: Read + Seek>(
   source: &mut Source<'_, R>,
   first: FrameTiming,
@@ -101,10 +115,7 @@ fn estimated<R: Read + Seek>(
   let mut end = range.start.within_limits_add(u64::from(first.bytes));
 
   'headers: for offset in (range.start..range.end.within_limits_subtract(3)).rev() {
-    source.seek_to(offset)?;
-
-    let word = source.array::<4>()?;
-    let candidate = frame_timing(&word).map_err(|_invalid| Malformed::Frame)?;
+    let candidate = estimated_for_offset(source, offset)?;
 
     match candidate {
       Some(candidate_2) => match candidate_2.stream.cmp(&first.stream) {
@@ -121,6 +132,13 @@ fn estimated<R: Read + Seek>(
 
   let bytes = end.within_limits_subtract(range.start);
   let bits = bytes.within_limits_multiply(8);
+  estimated_with_bits(first, bits)
+}
+
+fn estimated_with_bits(
+  first: FrameTiming,
+  bits: u64,
+) -> Result<console_core_time::Duration, ParseError> {
   let rate = u64::from(first.bitrate).wrapping_div(1000);
   let milliseconds = bits
     .within_limits_add(rate.wrapping_div(2))
@@ -128,4 +146,15 @@ fn estimated<R: Read + Seek>(
     .ok_or(Malformed::Properties)?;
 
   Ok(console_core_time::Duration::from_millis(milliseconds))
+}
+
+fn estimated_for_offset<R: Read + Seek>(
+  source: &mut Source<'_, R>,
+  offset: u64,
+) -> Result<Option<FrameTiming>, ParseError> {
+  source.seek_to(offset)?;
+
+  let word = source.array::<4>()?;
+  let candidate = frame_timing(&word).map_err(|_invalid| Malformed::Frame)?;
+  Ok(candidate)
 }

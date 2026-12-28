@@ -391,24 +391,20 @@ where
 
 impl OrdAdjacency for u32 {
   fn are_adjacent(self, rhs: u32) -> bool {
-    matches!(self.checked_add(1).map(|r| r == rhs), Some(true))
-      || matches!(rhs.checked_add(1).map(|r| r == self), Some(true))
+    self.abs_diff(rhs) == 1
   }
 }
 
 impl OrdAdjacency for u16 {
   fn are_adjacent(self, rhs: u16) -> bool {
-    matches!(self.checked_add(1).map(|r| r == rhs), Some(true))
-      || matches!(rhs.checked_add(1).map(|r| r == self), Some(true))
+    self.abs_diff(rhs) == 1
   }
 }
 
 impl OrdAdjacency for Fixed {
   fn are_adjacent(self, rhs: Fixed) -> bool {
-    let Ok(forward) = self.checked_add(Fixed::EPSILON);
-    let Ok(backward) = rhs.checked_add(Fixed::EPSILON);
-
-    forward == Some(rhs) || backward == Some(self)
+    let Ok(next) = self.min(rhs).checked_add(Fixed::EPSILON);
+    next == Some(self.max(rhs))
   }
 }
 
@@ -457,16 +453,18 @@ fn ranges_overlap_or_adjacent<T>(
 where
   T: Ord + OrdAdjacency,
 {
-  Ok(
-    match crate::Presence::from(
-      (a_start <= b_end && b_start <= a_end)
-        || a_end.are_adjacent(b_start)
-        || b_end.are_adjacent(a_start),
-    ) {
-      crate::Presence::Present => MergeDecision::Merge,
-      crate::Presence::Absent => MergeDecision::KeepSeparate,
-    },
-  )
+  match (a_start <= b_end, b_start <= a_end) {
+    (true, true) => return Ok(MergeDecision::Merge),
+    _ => {}
+  }
+
+  let adjacent = [(a_end, b_start), (b_end, a_start)]
+    .into_iter()
+    .any(|(end, start)| end.are_adjacent(start));
+  Ok(match crate::Presence::from(adjacent) {
+    crate::Presence::Present => MergeDecision::Merge,
+    crate::Presence::Absent => MergeDecision::KeepSeparate,
+  })
 }
 
 fn range_is_subset<T: Ord>(
@@ -475,12 +473,10 @@ fn range_is_subset<T: Ord>(
   b_start: T,
   b_end: T,
 ) -> Result<Containment, console_core_never::Never> {
-  Ok(
-    match crate::Presence::from(a_start >= b_start && a_end <= b_end) {
-      crate::Presence::Present => Containment::Subset,
-      crate::Presence::Absent => Containment::Outside,
-    },
-  )
+  Ok(match (a_start >= b_start, a_end <= b_end) {
+    (true, true) => Containment::Subset,
+    _ => Containment::Outside,
+  })
 }
 
 #[cfg(test)]

@@ -80,10 +80,7 @@ fn naming(held: Option<&Value>, wanted: &str) -> Result<Worth, Never> {
 }
 
 fn changed(message: &Message) -> Result<Worth, Never> {
-  let Ok(about) = match message.values.first() {
-    Some(interface) => interface.text(),
-    None => Ok(None),
-  };
+  let Ok(about) = changed_about(message);
 
   let wanted = match about {
     Some(adapter::INTERFACE) => adapter::POWERED,
@@ -92,6 +89,17 @@ fn changed(message: &Message) -> Result<Worth, Never> {
     None => return Ok(Worth::Ignoring),
   };
 
+  changed_with_wanted(message, wanted)
+}
+
+fn changed_about(message: &Message) -> Result<Option<&str>, Never> {
+  match message.values.first() {
+    Some(interface) => interface.text(),
+    None => Ok(None),
+  }
+}
+
+fn changed_with_wanted(message: &Message, wanted: &str) -> Result<Worth, Never> {
   let Ok(set) = match message.values.get(1) {
     Some(changes) => changes.keyed(wanted),
     None => Ok(None),
@@ -137,10 +145,7 @@ pub fn worth(message: &Message) -> Result<Worth, Never> {
 }
 
 fn line(message: &Message) -> Result<String, Never> {
-  let path = match &message.path {
-    Some(path) => path.as_str(),
-    None => "",
-  };
+  let Ok(path) = line_path(message);
   let interface = match &message.interface {
     Some(interface) => interface.as_str(),
     None => "",
@@ -150,12 +155,19 @@ fn line(message: &Message) -> Result<String, Never> {
     Some(member) => {
       let member_2 = member.as_str();
       Ok(format!("{path}: {interface}.{member}", member = member_2))
-    },
+    }
     None => {
       let member = "";
       Ok(format!("{path}: {interface}.{member}"))
-    },
+    }
   }
+}
+
+fn line_path(message: &Message) -> Result<&str, Never> {
+  Ok(match &message.path {
+    Some(path) => path.as_str(),
+    None => "",
+  })
 }
 
 fn listening(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
@@ -398,7 +410,9 @@ mod tests {
 
     assert_eq!(signals, "type='signal',sender='org.bluez'");
     assert!(
-      name.contains("member='NameOwnerChanged'") && name.contains("arg0='org.bluez'"),
+      ["member='NameOwnerChanged'", "arg0='org.bluez'"]
+        .into_iter()
+        .all(|needle| name.contains(needle)),
       "{name}"
     );
   }

@@ -335,10 +335,7 @@ fn format14_subtable(subtable: CmapSubtable<'_>) -> Result<Option<Cmap14<'_>>, N
   })
 }
 
-fn charmap_from_cmap<'a>(
-  index: &MappingIndex,
-  cmap: &Cmap<'a>,
-) -> Result<Charmap<'a>, Never> {
+fn charmap_from_cmap<'a>(index: &MappingIndex, cmap: &Cmap<'a>) -> Result<Charmap<'a>, Never> {
   let Ok(records) = cmap.encoding_records();
   let Ok(data) = cmap.offset_data();
   let codepoint_subtable = match index.codepoint_subtable {
@@ -398,14 +395,12 @@ impl CodepointSubtable<'_> {
         let Ok(explicit_value) = self.map_impl(codepoint);
         explicit_value
       })
-      .or_else(|| {
-        match crate::explicit_answers::Requirements::from(self.is_symbol && codepoint <= 0x00FF) {
-          crate::explicit_answers::Requirements::Met => {
-            let Ok(explicit_value) = self.map_impl(u32::wrapping_add(codepoint, 0xF000));
-            explicit_value
-          }
-          crate::explicit_answers::Requirements::Unmet => None,
+      .or_else(|| match (self.is_symbol, codepoint) {
+        (true, ..=0x00FF) => {
+          let Ok(explicit_value) = self.map_impl(u32::wrapping_add(codepoint, 0xF000));
+          explicit_value
         }
+        _ => None,
       }),
     )
   }
@@ -571,13 +566,9 @@ fn consider_variant_record<'a>(
 ) -> Result<(), Never> {
   match crate::explicit_answers::Presence::from(variant_subtable.is_some()) {
     crate::explicit_answers::Presence::Present => Ok(()),
-    crate::explicit_answers::Presence::Absent => read_variant_record(
-      cmap,
-      record,
-      index,
-      mapping_index,
-      variant_subtable,
-    ),
+    crate::explicit_answers::Presence::Absent => {
+      read_variant_record(cmap, record, index, mapping_index, variant_subtable)
+    }
   }
 }
 

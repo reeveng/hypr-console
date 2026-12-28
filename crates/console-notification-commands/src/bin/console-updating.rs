@@ -112,7 +112,8 @@ fn main() -> std::process::ExitCode {
 
   let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("updating"));
   let Ok(notification) = notification(step);
-  let Ok(()) = console_notifications_client::LocalNotifications::run(raise_kept(notification, &kept));
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(raise_kept(notification, &kept));
   let Ok(goes_on) = goes_on(step);
 
   match goes_on {

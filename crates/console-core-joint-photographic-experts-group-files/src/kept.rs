@@ -65,7 +65,9 @@ pub(crate) fn kept(drawn: Size<u32>) -> Result<Retained, Never> {
         let Ok(()) = placed(
           &mut kept,
           (zigzag, natural),
-          down.within_limits_multiply(drawn.width).within_limits_add(across),
+          down
+            .within_limits_multiply(drawn.width)
+            .within_limits_add(across),
         );
       }
       (Ordering::Equal | Ordering::Greater, _) | (_, Ordering::Equal | Ordering::Greater) => {}
@@ -82,10 +84,7 @@ fn placed(kept: &mut Retained, frequency: (u32, u8), slot: u32) -> Result<(), Ne
   let Ok(short_slot) = fitted::<u32, u8>(slot);
   let Ok(short_zigzag) = fitted::<u32, u8>(zigzag);
 
-  let detail = match zigzag {
-    0 => 0,
-    _ => DETAILED,
-  };
+  let Ok(detail) = placed_detail(zigzag);
 
   match (kept.slots.get_mut(at), kept.marks.get_mut(at)) {
     (Some(slot_2), Some(mark)) => {
@@ -104,6 +103,13 @@ fn placed(kept: &mut Retained, frequency: (u32, u8), slot: u32) -> Result<(), Ne
   kept.reach = zigzag;
 
   Ok(())
+}
+
+fn placed_detail(zigzag: u32) -> Result<u16, Never> {
+  Ok(match zigzag {
+    0 => 0,
+    _ => DETAILED,
+  })
 }
 
 pub(crate) fn prepared(quantization: &[u16; 64], drawn: Size<u32>) -> Result<Prepared, Never> {
@@ -125,8 +131,8 @@ pub(crate) fn prepared(quantization: &[u16; 64], drawn: Size<u32>) -> Result<Pre
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   #[test]
   fn an_eighth_keeps_the_average_alone() {

@@ -1,7 +1,7 @@
 //! Lua values and commands sent to Hyprland.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 mod monitor;
 

@@ -8,9 +8,7 @@ use std::path::Path;
 use std::process::{Command, ExitStatus};
 
 use console_core_processes::pipe::TimedPipe;
-use console_operating_system::program_lifetime::{
-  BoundToParent, alongside, terminate_and_wait,
-};
+use console_operating_system::program_lifetime::{BoundToParent, alongside, terminate_and_wait};
 
 use super::{LocalAudio, Output, media_properties, playback, recording};
 use crate::{Effect, Pcm};

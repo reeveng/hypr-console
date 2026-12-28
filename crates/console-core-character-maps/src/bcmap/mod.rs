@@ -9,8 +9,8 @@
 //! A cmap that names another with `usecmap` is read as its own file and the
 //! name is handed back, so no file reads another from inside itself.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 mod embedded;
 mod huffman;
@@ -120,6 +120,15 @@ impl Cursor {
 
 fn frame(data: &[u8]) -> Result<&[u8], ParseError> {
   let Ok(mut head) = Reader::new(data);
+  let length = frame_magic(&mut head)?;
+  let body = length
+    .checked_sub(FILE_HEADER)
+    .ok_or(ParseError::Truncated)?;
+
+  head.take(body)
+}
+
+fn frame_magic(head: &mut Reader<'_>) -> Result<u32, ParseError> {
   let magic = head.take(5)?;
   let version = head.u8()?;
 
@@ -128,12 +137,7 @@ fn frame(data: &[u8]) -> Result<&[u8], ParseError> {
     (_other_magic, _other_version) => return Err(ParseError::BadSegment),
   }
 
-  let length = head.u32()?;
-  let body = length
-    .checked_sub(FILE_HEADER)
-    .ok_or(ParseError::Truncated)?;
-
-  head.take(body)
+  head.u32()
 }
 
 fn decoded(
@@ -245,19 +249,24 @@ impl Reading {
     let entries = reader.u16()?;
 
     for _entry in 0..entries {
-      let start = reader.n_bytes(width)?;
-      let end = reader.n_bytes(width)?;
-      let cid = reader.u16()?;
-      let Ok(()) = self.layer.add_notdef(
-        width,
-        Span {
-          start,
-          end,
-          value: u32::from(cid),
-        },
-      );
+      self.notdef_n_bytes(&mut reader, width)?;
     }
 
+    Ok(())
+  }
+
+  fn notdef_n_bytes(&mut self, reader: &mut Reader<'_>, width: u8) -> Result<(), ParseError> {
+    let start = reader.n_bytes(width)?;
+    let end = reader.n_bytes(width)?;
+    let cid = reader.u16()?;
+    let Ok(()) = self.layer.add_notdef(
+      width,
+      Span {
+        start,
+        end,
+        value: u32::from(cid),
+      },
+    );
     Ok(())
   }
 
@@ -277,16 +286,22 @@ impl Reading {
     }
 
     let columns = columns(&mut reader, entries, shape, tables)?;
+    self.cids_with_columns(width, &mut reader, &columns)
+  }
+
+  fn cids_with_columns(
+    &mut self,
+    width: u8,
+    reader: &mut Reader<'_>,
+    columns: &[Column],
+  ) -> Result<(), ParseError> {
     let mut cursor = Cursor::default();
     let mut previous = None;
 
-    for column in &columns {
+    for column in columns {
       let raw = reader.u16()?;
       let (start, end) = cursor.advance(column)?;
-      let cid = match raw {
-        0 => consecutive(previous)?,
-        given => u32::from(given),
-      };
+      let cid = Self::cids_for_column(previous, raw)?;
       let Ok(()) = self.layer.add_cid(
         width,
         Span {
@@ -305,6 +320,13 @@ impl Reading {
     Ok(())
   }
 
+  fn cids_for_column(previous: Option<Previous>, raw: u16) -> Result<u32, ParseError> {
+    Ok(match raw {
+      0 => consecutive(previous)?,
+      given => u32::from(given),
+    })
+  }
+
   fn strings(
     &mut self,
     payload: &[u8],
@@ -318,21 +340,7 @@ impl Reading {
     let mut cursor = Cursor::default();
 
     for column in &columns {
-      let length = match units {
-        Units::Fixed(length) => length,
-        Units::Prefixed => {
-          let prefix = reader.u8()?;
-
-          u32::from(prefix)
-        }
-      };
-      let mut destination = Vec::new();
-
-      for _unit in 0..length {
-        let unit = reader.u16()?;
-
-        destination.push(unit);
-      }
+      let destination = Self::strings_for_column(units, &mut reader)?;
 
       let (start, end) = cursor.advance(column)?;
       let Ok(()) = self.layer.add_bf(Span {
@@ -343,6 +351,26 @@ impl Reading {
     }
 
     Ok(())
+  }
+
+  fn strings_for_column(units: Units, reader: &mut Reader<'_>) -> Result<Vec<u16>, ParseError> {
+    let length = match units {
+      Units::Fixed(length) => length,
+      Units::Prefixed => {
+        let prefix = reader.u8()?;
+
+        u32::from(prefix)
+      }
+    };
+    let mut destination = Vec::new();
+
+    for _unit in 0..length {
+      let unit = reader.u16()?;
+
+      destination.push(unit);
+    }
+
+    Ok(destination)
   }
 
   fn segment(&mut self, kind: u8, payload: &[u8], tables: &Tables) -> Result<(), ParseError> {
@@ -397,14 +425,7 @@ fn read_with(data: &[u8], tables: &Tables) -> Result<Layered, ParseError> {
       Remaining::Present => {}
     }
 
-    let kind = segments.u8()?;
-    let length = segments.u32()?;
-    let payload_length = length
-      .checked_sub(SEGMENT_HEADER)
-      .ok_or(ParseError::Truncated)?;
-    let payload = segments.take(payload_length)?;
-
-    reading.segment(kind, payload, tables)?;
+    read_segment(tables, &mut segments, &mut reading)?;
   }
 
   let Ok(()) = reading.layer.sort();
@@ -417,4 +438,20 @@ fn read_with(data: &[u8], tables: &Tables) -> Result<Layered, ParseError> {
     layer: reading.layer,
     base: reading.base,
   })
+}
+
+fn read_segment(
+  tables: &Tables,
+  segments: &mut Reader<'_>,
+  reading: &mut Reading,
+) -> Result<(), ParseError> {
+  let kind = segments.u8()?;
+  let length = segments.u32()?;
+  let payload_length = length
+    .checked_sub(SEGMENT_HEADER)
+    .ok_or(ParseError::Truncated)?;
+  let payload = segments.take(payload_length)?;
+
+  reading.segment(kind, payload, tables)?;
+  Ok(())
 }

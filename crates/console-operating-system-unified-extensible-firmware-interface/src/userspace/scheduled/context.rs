@@ -22,7 +22,7 @@ pub(super) struct RestrictedExecution {
   processor: PhantomData<*mut ()>,
 }
 
-#[must_use]
+#[must_use = "run on the bootstrap processor"]
 pub(super) fn processor_controls() -> impl Effect<u64, Never, BootstrapProcessor> {
   |_: &mut BootstrapProcessor| read_processor_controls()
 }
@@ -46,7 +46,7 @@ fn read_processor_controls() -> Result<u64, Never> {
 }
 
 impl RestrictedExecution {
-  #[must_use]
+  #[must_use = "run on the bootstrap processor"]
   pub(super) fn acquire() -> impl Effect<Self, Never, BootstrapProcessor> {
     |_: &mut BootstrapProcessor| Self::restrict_on_processor()
   }

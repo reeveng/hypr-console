@@ -2,11 +2,11 @@
 //! messages remain charged until their last user releases them. Closing a
 //! channel settles every outstanding receipt as delivered or withdrawn.
 
-use core::num::NonZeroU32;
 use console_core_computer_concepts::{ByteCount, BytePosition};
+use console_core_effect::portable::Effect;
 use console_core_state_machine::identity::{Context, Grant, Operation, Program};
 use console_core_time::Duration;
-use console_core_effect::portable::Effect;
+use core::num::NonZeroU32;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Fault {
@@ -155,7 +155,10 @@ pub fn spawn<P: Scheduler>(launch: Launch<'_>) -> impl Effect<Context, Fault, P>
 }
 
 #[must_use = "apply the scheduling decision"]
-pub fn schedule<P: Scheduler>(context: Context, request: Scheduling) -> impl Effect<Status, Fault, P> {
+pub fn schedule<P: Scheduler>(
+  context: Context,
+  request: Scheduling,
+) -> impl Effect<Status, Fault, P> {
   move |provider: &mut P| provider.schedule(context, request)
 }
 
@@ -229,17 +232,26 @@ pub fn receive<P: Channels>(receiver: Grant) -> impl Effect<Option<Message>, Fau
 }
 
 #[must_use = "reply to the sender of this live operation"]
-pub fn reply<P: Channels>(receiver: Grant, response: Message) -> impl Effect<Admission, Fault, P> {
+pub fn reply<P: Channels>(
+  receiver: Grant,
+  response: Message,
+) -> impl Effect<Admission, Fault, P> {
   move |provider: &mut P| provider.reply(receiver, response)
 }
 
 #[must_use = "observe readiness or register the operation for wakeup atomically"]
-pub fn readiness<P: Channels>(endpoint: Grant, operation: Operation) -> impl Effect<Readiness, Fault, P> {
+pub fn readiness<P: Channels>(
+  endpoint: Grant,
+  operation: Operation,
+) -> impl Effect<Readiness, Fault, P> {
   move |provider: &mut P| provider.readiness(endpoint, operation)
 }
 
 #[must_use = "settle the race between delivery and withdrawal"]
-pub fn withdraw<P: Channels>(sender: Grant, operation: Operation) -> impl Effect<Settlement, Fault, P> {
+pub fn withdraw<P: Channels>(
+  sender: Grant,
+  operation: Operation,
+) -> impl Effect<Settlement, Fault, P> {
   move |provider: &mut P| provider.withdraw(sender, operation)
 }
 

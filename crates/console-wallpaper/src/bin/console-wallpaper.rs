@@ -268,7 +268,9 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
 
   fn paint(&mut self, picture: &Path, motion: Motion) -> Result<WallpaperEvent, Never> {
     let displayed = match self.host.absolute(picture) {
-      Ok(path) => console_paper_client::ask(&Request::Show(path, motion)).run(self.host.renderer()),
+      Ok(path) => {
+        console_paper_client::ask(&Request::Show(path, motion)).run(self.host.renderer())
+      }
       Err(fault) => Err(fault),
     };
 

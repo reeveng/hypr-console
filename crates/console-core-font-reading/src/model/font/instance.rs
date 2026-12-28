@@ -574,28 +574,32 @@ fn inline_coords(
   coords: &[NormalizedCoord; INLINE_COORDINATES.len()],
   len: u8,
 ) -> Result<&[NormalizedCoord], console_core_never::Never> {
-  Ok(match coords.get(
-    ..match ::console_core_number_conversion::index::<::core::primitive::u8>(len) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
+  Ok(
+    match coords.get(
+      ..match ::console_core_number_conversion::index::<::core::primitive::u8>(len) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      },
+    ) {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => &[],
     },
-  ) {
-    ::core::option::Option::Some(option_value) => option_value,
-    ::core::option::Option::None => &[],
-  })
+  )
 }
 
 fn inline_coords_mut(
   coords: &mut [NormalizedCoord; INLINE_COORDINATES.len()],
   len: u8,
 ) -> Result<&mut [NormalizedCoord], console_core_never::Never> {
-  Ok(match coords.get_mut(
-    ..match ::console_core_number_conversion::index::<::core::primitive::u8>(len) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
+  Ok(
+    match coords.get_mut(
+      ..match ::console_core_number_conversion::index::<::core::primitive::u8>(len) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      },
+    ) {
+      ::core::option::Option::Some(option_value) => option_value,
+      ::core::option::Option::None => &mut [],
     },
-  ) {
-    ::core::option::Option::Some(option_value) => option_value,
-    ::core::option::Option::None => &mut [],
-  })
+  )
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
@@ -744,17 +748,19 @@ impl FeatureVarsStorage {
     &self,
     status: u32,
   ) -> Result<FontFeatureVariations, console_core_never::Never> {
-    Ok(match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(status),
-      &::core::convert::identity(Self::BOTH_ABSENT),
-    ) {
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-        let Ok(answer) = present_feature_variations(self, status);
+    Ok(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(status),
+        &::core::convert::identity(Self::BOTH_ABSENT),
+      ) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          let Ok(answer) = present_feature_variations(self, status);
 
-        answer
-      }
-      ::core::cmp::Ordering::Equal => FontFeatureVariations::default(),
-    })
+          answer
+        }
+        ::core::cmp::Ordering::Equal => FontFeatureVariations::default(),
+      },
+    )
   }
 }
 
@@ -907,8 +913,8 @@ fn present_feature_variations(
   status: u32,
 ) -> Result<FontFeatureVariations, console_core_never::Never> {
   let gsub_status = status & 0xFFFF;
-  let gpos_status = ::core::primitive::u32::wrapping_shr(status, FeatureVarsStorage::GPOS_SHIFT)
-    & 0xFFFF;
+  let gpos_status =
+    ::core::primitive::u32::wrapping_shr(status, FeatureVarsStorage::GPOS_SHIFT) & 0xFFFF;
 
   Ok(FontFeatureVariations {
     gsub: (gsub_status == FeatureVarsStorage::PRESENT)

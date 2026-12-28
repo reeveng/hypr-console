@@ -43,12 +43,14 @@ pub(crate) struct RelativePath<'a>(&'a Path);
 
 impl<'a> RelativePath<'a> {
   pub(crate) fn new(path: &'a Path) -> Result<Self, InvalidName> {
-    let inside = path
+    path
       .components()
       .all(|part| matches!(part, Component::Normal(_)))
-      && !path.as_os_str().as_encoded_bytes().contains(&0);
-
-    inside.then_some(Self(path)).ok_or(InvalidName)
+      .then_some(())
+      .ok_or(InvalidName)?;
+    (!path.as_os_str().as_encoded_bytes().contains(&0))
+      .then_some(Self(path))
+      .ok_or(InvalidName)
   }
 }
 

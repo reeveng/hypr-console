@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use crate::*;
 use console_core_extensible_markup::Node;
+use console_core_iteration::reject::*;
 
 pub fn parse_config<'a>(
   xml_doc: &'a console_core_extensible_markup::Document,
@@ -148,10 +148,7 @@ fn parse_config_part(child: Node) -> Result<Option<ConfigPart>> {
           "ignore_missing" => ignore_missing,
       });
 
-      dir.ignore_missing = match ignore_missing.as_str() {
-        "yes" => IncludeFailure::Ignore,
-        _ => IncludeFailure::Report,
-      };
+      let Ok(()) = parse_ignore_missing(&mut dir, &ignore_missing);
       let content = required_text(child)?;
       dir.path = String::from(content);
 
@@ -178,6 +175,17 @@ fn parse_config_part(child: Node) -> Result<Option<ConfigPart>> {
   };
 
   Ok(Some(part))
+}
+
+fn parse_ignore_missing(
+  dir: &mut Include,
+  ignore_missing: &String,
+) -> core::result::Result<(), console_core_never::Never> {
+  dir.ignore_missing = match ignore_missing.as_str() {
+    "yes" => IncludeFailure::Ignore,
+    _ => IncludeFailure::Report,
+  };
+  Ok(())
 }
 
 fn parsed_match(node: Node) -> Result<Match> {
@@ -360,20 +368,26 @@ fn parse_int_or_range(node: Node) -> Result<IntOrRange> {
   let Ok(node_name) = node_tag.name();
 
   match node_name {
-    "int" => {
-      let content = required_text(node)?;
-      let value = content.parse()?;
-      Ok(IntOrRange::Int(value))
-    }
+    "int" => parse_required_text(node),
     "range" => {
       let first_text = required_next(&mut texts, "Expect int")?;
       let first = first_text.parse()?;
       let last_text = required_next(&mut texts, "Expect int")?;
-      let last = last_text.parse()?;
-      Ok(IntOrRange::Range(first, last))
+      parse_last_text(first, last_text)
     }
     _ => Err(Error::InvalidFormat(String::from("Expect IntOrRange"))),
   }
+}
+
+fn parse_last_text(first: u32, last_text: &str) -> Result<IntOrRange> {
+  let last = last_text.parse()?;
+  Ok(IntOrRange::Range(first, last))
+}
+
+fn parse_required_text(node: Node) -> Result<IntOrRange> {
+  let content = required_text(node)?;
+  let value = content.parse()?;
+  Ok(IntOrRange::Int(value))
 }
 
 fn parse_expr(node: Node) -> Result<Expression> {
@@ -446,26 +460,10 @@ fn parse_one_expr(
 
       Ok(Expression::from(Value::LangSet(String::from(content))))
     }
-    "double" => {
-      let content = required_text(node)?;
-      let value = content.parse()?;
-      Ok(Expression::from(Value::Double(value)))
-    }
-    "int" => {
-      let content = required_text(node)?;
-      let value = content.parse()?;
-      Ok(Expression::from(Value::Int(value)))
-    }
-    "bool" => {
-      let content = required_text(node)?;
-      let value = content.parse()?;
-      Ok(Expression::from(Value::Bool(value)))
-    }
-    "const" => {
-      let content = required_text(node)?;
-      let value = content.parse()?;
-      Ok(Expression::from(Value::Constant(value)))
-    }
+    "double" => parse_one_expr_for_content(node),
+    "int" => parse_one_expr_for_required_text(node),
+    "bool" => parse_content(node),
+    "const" => parse_node(node),
     "matrix" => {
       let first = next_expression(&mut exprs)?;
       let second = next_expression(&mut exprs)?;
@@ -473,19 +471,7 @@ fn parse_one_expr(
       let fourth = next_expression(&mut exprs)?;
       Ok(Expression::Matrix(Box::new([first, second, third, fourth])))
     }
-    "charset" => {
-      let charset = ({
-        let Ok(explicit_value) = node.children();
-        explicit_value
-      })
-      .flat_map(|child| match parse_int_or_range(child) {
-        Ok(range) => Some(range),
-        Err(_invalid_range) => None,
-      })
-      .collect();
-
-      Ok(Expression::from(Value::CharSet(charset)))
-    }
+    "charset" => parse_flat_map(node),
     "range" => {
       let first_text = required_next(&mut texts, "Expect expression")?;
       let first = first_text.parse()?;
@@ -493,18 +479,58 @@ fn parse_one_expr(
       let last = last_text.parse()?;
       Ok(Expression::from(Value::Range(first, last)))
     }
-    "name" => {
-      let mut target = PropertyTarget::default();
-      parse_attrs!(node, {
-          "target" => target,
-      });
-      let content = required_text(node)?;
-      let kind = content.parse()?;
-
-      Ok(Expression::from(Value::Property(target, kind)))
-    }
+    "name" => parse_one_expr_for_node(node),
     name => parse_operator(node, name, exprs),
   }
+}
+
+fn parse_one_expr_for_node(node: Node) -> Result<Expression> {
+  let mut target = PropertyTarget::default();
+  parse_attrs!(node, {
+      "target" => target,
+  });
+  let content = required_text(node)?;
+  let kind = content.parse()?;
+
+  Ok(Expression::from(Value::Property(target, kind)))
+}
+
+fn parse_one_expr_for_content(node: Node) -> Result<Expression> {
+  let content = required_text(node)?;
+  let value = content.parse()?;
+  Ok(Expression::from(Value::Double(value)))
+}
+
+fn parse_one_expr_for_required_text(node: Node) -> Result<Expression> {
+  let content = required_text(node)?;
+  let value = content.parse()?;
+  Ok(Expression::from(Value::Int(value)))
+}
+
+fn parse_content(node: Node) -> Result<Expression> {
+  let content = required_text(node)?;
+  let value = content.parse()?;
+  Ok(Expression::from(Value::Bool(value)))
+}
+
+fn parse_node(node: Node) -> Result<Expression> {
+  let content = required_text(node)?;
+  let value = content.parse()?;
+  Ok(Expression::from(Value::Constant(value)))
+}
+
+fn parse_flat_map(node: Node) -> Result<Expression> {
+  let charset = ({
+    let Ok(explicit_value) = node.children();
+    explicit_value
+  })
+  .flat_map(|child| match parse_int_or_range(child) {
+    Ok(range) => Some(range),
+    Err(_invalid_range) => None,
+  })
+  .collect();
+
+  Ok(Expression::from(Value::CharSet(charset)))
 }
 
 fn parse_operator(

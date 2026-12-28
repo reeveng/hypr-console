@@ -250,5 +250,4 @@ mod tests {
       Some(Handler::Run(_) | Handler::AfterClose(_)) | None => Err(Missing::Mute),
     }
   }
-
 }

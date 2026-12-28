@@ -68,7 +68,9 @@ pub fn release_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Neve
     let observed = filesystem::metadata(installed.join(".git")).run(files);
 
     Ok(
-      match CheckoutMarker::from(observed.is_ok_and(|entry| entry.is_dir() || entry.is_file())) {
+      match CheckoutMarker::from(
+        observed.is_ok_and(|entry| (entry.is_dir(), entry.is_file()) != (false, false)),
+      ) {
         CheckoutMarker::Present => installed,
         CheckoutMarker::Absent => Path::new(RELEASE_ROOT),
       },

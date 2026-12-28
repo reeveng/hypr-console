@@ -196,16 +196,9 @@ impl HandleRequest<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> f
 
         state.request_frame(surface, bound)
       }
-      (REQ_SET_BUFFER_SCALE_SINCE.., Request::SetBufferScale { scale }) => match scale {
-        1.. => state.buffer_scale(surface, scale.cast_unsigned()),
-        ..=0 => {
-          surface.post_error(
-            wl_surface::Error::InvalidScale,
-            "buffer scale must be positive",
-          );
-          Ok(())
-        }
-      },
+      (REQ_SET_BUFFER_SCALE_SINCE.., Request::SetBufferScale { scale }) => {
+        Self::request_scale(state, surface, scale)
+      }
       (REQ_SET_INPUT_REGION_SINCE.., Request::SetInputRegion { region }) => {
         let Ok(input) = state.regions.snapshot(region.as_ref());
         state.input_region(surface, input)
@@ -213,16 +206,7 @@ impl HandleRequest<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> f
       (REQ_SET_BUFFER_TRANSFORM_SINCE.., Request::SetBufferTransform { transform }) => {
         let Ok(parsed) = buffer_transform(transform);
 
-        match parsed {
-          Some(orientation) => state.buffer_transform(surface, orientation),
-          None => {
-            surface.post_error(
-              wl_surface::Error::InvalidTransform,
-              "unknown buffer transform",
-            );
-            Ok(())
-          }
-        }
+        Self::request_parsed(state, surface, parsed)
       }
       (
         REQ_DAMAGE_SINCE..,
@@ -263,15 +247,7 @@ impl HandleRequest<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> f
       }
     };
 
-    match accepted {
-      Ok(()) => {}
-      Err(fault) => surface.post_error(
-        wl_surface::Error::InvalidSize,
-        format!("surface request rejected: {fault:?}"),
-      ),
-    }
-
-    Ok(())
+    Self::request_with_accepted(surface, accepted)
   }
 
   fn destroyed(
@@ -281,6 +257,57 @@ impl HandleRequest<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> f
     _: &crate::desktop::color::SurfaceColor,
   ) -> Result<(), Never> {
     let Ok(()) = state.forget_surface(surface.id());
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_scale(
+    state: &mut Self,
+    surface: &wl_surface::WlSurface,
+    scale: i32,
+  ) -> core::result::Result<(), crate::desktop::Rejected> {
+    match scale {
+      1.. => state.buffer_scale(surface, scale.cast_unsigned()),
+      ..=0 => {
+        surface.post_error(
+          wl_surface::Error::InvalidScale,
+          "buffer scale must be positive",
+        );
+        Ok(())
+      }
+    }
+  }
+
+  fn request_parsed(
+    state: &mut Self,
+    surface: &wl_surface::WlSurface,
+    parsed: Option<PictureTransform>,
+  ) -> core::result::Result<(), crate::desktop::Rejected> {
+    match parsed {
+      Some(orientation) => state.buffer_transform(surface, orientation),
+      None => {
+        surface.post_error(
+          wl_surface::Error::InvalidTransform,
+          "unknown buffer transform",
+        );
+        Ok(())
+      }
+    }
+  }
+
+  fn request_with_accepted(
+    surface: &wl_surface::WlSurface,
+    accepted: core::result::Result<(), crate::desktop::Rejected>,
+  ) -> Result<(), Never> {
+    match accepted {
+      Ok(()) => {}
+      Err(fault) => surface.post_error(
+        wl_surface::Error::InvalidSize,
+        format!("surface request rejected: {fault:?}"),
+      ),
+    }
 
     Ok(())
   }

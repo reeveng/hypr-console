@@ -12,10 +12,12 @@ use console_concurrency::Latest;
 use console_core_atomic_writes::Reader;
 use console_core_effect::{Cause, Exit, Fiber, ScopeStatus};
 use console_core_places::Locations;
+use console_core_state_machine::identity::Tagged;
+use console_core_state_machine::latest::{self, State};
 pub(super) use console_core_state_machine::refresh::Publish;
 use console_core_state_machine::refresh::{self, Refresh};
 use console_core_state_machine::{
-  EffectDependencies, Machine, Never, Queue, Service, Transition,
+  EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine,
 };
 use console_events_client::ipc::Watch;
 use console_operating_system::{Effect, latch};
@@ -201,67 +203,78 @@ impl EffectDependencies for Work {
   }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum State {
-  #[default]
-  Idle,
-  Reading,
-  RefreshPending,
-  SwitchPending(i64),
+type Job = Tagged<u64, Work>;
+type Response = Tagged<u64, Reply>;
+type Listing = Option<Vec<Workspace>>;
+type Jobs = latest::Latest<u64, Work, Listing>;
+
+#[derive(Default)]
+struct Requests {
+  issued: u64,
+  state: State<u64, Work>,
 }
 
-enum Request {
-  Refresh,
-  Switch(i64),
-  Response,
-  Unavailable,
-}
-
-impl State {
-  fn start(work: Work, effects: &mut Queue<Work>) -> Result<Self, Never> {
-    let Ok(()) = effects.offer(work);
-
-    Ok(Self::Reading)
-  }
-}
-
-#[doc = "Reject unknown services."]
-impl Machine for State {
-  type Input = ();
-  type State = Self;
-  type Request = Request;
-  type Effect = Work;
-
-  fn initialize(
-    _input: &(),
-    _previous: Option<Self>,
-    effects: &mut Queue<Work>,
-  ) -> Result<Self, Never> {
-    Self::start(Work::Read, effects)
-  }
-
-  fn handle(state: Self, request: Request, effects: &mut Queue<Work>) -> Result<Self, Never> {
-    match (state, request) {
-      (Self::Idle, Request::Refresh) => Self::start(Work::Read, effects),
-      (Self::Reading | Self::RefreshPending, Request::Refresh) => Ok(Self::RefreshPending),
-      (Self::SwitchPending(_), Request::Refresh) => Ok(state),
-      (Self::Idle, Request::Switch(id)) => Self::start(Work::Switch(id), effects),
-      (Self::Reading | Self::RefreshPending | Self::SwitchPending(_), Request::Switch(id)) => {
-        Ok(Self::SwitchPending(id))
-      }
-      (Self::RefreshPending, Request::Response) => Self::start(Work::Read, effects),
-      (Self::SwitchPending(id), Request::Response) => Self::start(Work::Switch(id), effects),
-      (Self::Idle | Self::Reading, Request::Response) | (_, Request::Unavailable) => {
-        Ok(Self::Idle)
-      }
+impl Requests {
+  fn submit(&mut self, work: Work) -> Result<Option<Job>, Never> {
+    match (work, self.state) {
+      (
+        Work::Read,
+        State::Running {
+          pending: Some(_), ..
+        },
+      ) => return Ok(None),
+      (Work::Read, State::Idle | State::Running { pending: None, .. } | State::Stopped)
+      | (Work::Switch(_), _) => {}
     }
+
+    self.issued = self.issued.wrapping_add(1);
+    let job = Tagged {
+      id: self.issued,
+      value: work,
+    };
+    let Ok(effect) = Jobs::apply_to(&mut self.state, latest::Request::Submit(job));
+
+    Ok(match effect {
+      Some(latest::Effect::Start(start)) => Some(start),
+      None | Some(latest::Effect::Ready(_)) => None,
+    })
+  }
+
+  fn complete(
+    &mut self,
+    id: u64,
+    value: Listing,
+  ) -> Result<Option<latest::Effect<u64, Work, Listing>>, Never> {
+    Jobs::apply_to(
+      &mut self.state,
+      latest::Request::Completed(Tagged { id, value }),
+    )
+  }
+
+  fn focus(&self, id: u64, front: Option<Workspace>) -> Result<FocusUpdate, Never> {
+    let active = match self.state {
+      State::Running {
+        active,
+        pending: None,
+      } => active,
+      State::Running {
+        pending: Some(_), ..
+      }
+      | State::Idle
+      | State::Stopped => return Ok(FocusUpdate::Unchanged),
+    };
+
+    Ok(match active.cmp(&id) {
+      std::cmp::Ordering::Equal => front.map_or(FocusUpdate::NoWorkspace, FocusUpdate::Workspace),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => FocusUpdate::Unchanged,
+    })
   }
 }
 
 pub(super) struct Worker {
-  state: State,
-  asking: SyncSender<Work>,
-  answers: Receiver<Reply>,
+  requests: Requests,
+  asking: SyncSender<Job>,
+  answers: Receiver<Response>,
   waking: WorkspaceWake,
   source: WorkspaceSource,
 }
@@ -281,7 +294,7 @@ enum WorkspaceSource {
 #[doc = "Dropping the stop signal precedes dropping the last request sender, which wakes an idle worker."]
 struct Stop {
   _signal: SyncSender<()>,
-  _requests: SyncSender<Work>,
+  _requests: SyncSender<Job>,
 }
 
 pub(super) struct Direct {
@@ -309,7 +322,7 @@ impl Direct {
     saying: File,
     workspace: Option<&Watch>,
     threads: &mut impl ThreadService,
-    work: impl FnMut(Work, &SyncSender<Reply>, &File, &Receiver<()>) -> Result<(), Cause<io::Error>>
+    work: impl FnMut(Job, &SyncSender<Response>, &File, &Receiver<()>) -> Result<(), Cause<io::Error>>
     + Send
     + 'static,
   ) -> io::Result<Self> {
@@ -326,14 +339,13 @@ impl Direct {
       .as_ref()
       .map_or(WorkspaceWake::Direct, |_| WorkspaceWake::Feed);
     let mut worker = Worker {
-      state: State::Idle,
+      requests: Requests::default(),
       asking,
       answers,
       waking,
       source: WorkspaceSource::Direct,
     };
-    let Ok(initial) = State::initial_transition(&(), None);
-    let Ok(()) = worker.perform(initial);
+    let Ok(()) = worker.refresh();
 
     Ok(Self { worker, running })
   }
@@ -362,13 +374,13 @@ impl Direct {
 impl Worker {
   pub(super) fn refresh(&mut self) -> Result<(), Never> {
     match self.source {
-      WorkspaceSource::Direct => self.request(Request::Refresh),
+      WorkspaceSource::Direct => self.request(Work::Read),
       WorkspaceSource::Snapshot => Ok(()),
     }
   }
 
   pub(super) fn switch(&mut self, id: i64) -> Result<(), Never> {
-    self.request(Request::Switch(id))
+    self.request(Work::Switch(id))
   }
 
   pub(super) fn wake<'a>(&self, waiting: &'a OwnedFd) -> Result<Option<BorrowedFd<'a>>, Never> {
@@ -393,6 +405,17 @@ impl Worker {
 
     let Ok(()) = latch::drain(waiting).run(wakeups);
 
+    let Ok(()) = self.drain_direct(feed, &mut observed);
+    let Ok(()) = self.read_feed(feed, &mut observed);
+
+    Ok(observed)
+  }
+
+  fn drain_direct(
+    &mut self,
+    feed: Option<&Watch>,
+    observed: &mut Observations,
+  ) -> Result<(), Never> {
     for _ in 0..2 {
       let answer = match self.answers.try_recv() {
         Ok(answer) => answer,
@@ -403,33 +426,25 @@ impl Worker {
           break;
         }
       };
-      let fresh = matches!(
-        (self.state, self.source),
-        (State::Reading, WorkspaceSource::Direct)
-      )
-      .then_some(());
-
-      match answer {
-        Reply::Focus(front) => match (fresh, front) {
-          (Some(()), Some(workspace)) => observed.front = FocusUpdate::Workspace(workspace),
-          (Some(()), None) => observed.front = FocusUpdate::NoWorkspace,
-          (None, _) => {}
-        },
-        Reply::Workspaces(workspaces) => {
-          observed.workspaces = fresh.and(workspaces);
-          let Ok(()) = self.request(Request::Response);
-        }
-      }
+      let Ok(()) = self.receive(answer, observed);
     }
 
+    Ok(())
+  }
+
+  fn read_feed(
+    &mut self,
+    feed: Option<&Watch>,
+    observed: &mut Observations,
+  ) -> Result<(), Never> {
     let update = feed.and_then(|watch| {
       let Ok(update) = watch.take();
 
       update
     });
 
-    match update {
-      Some(console_events_client::ipc::Workspace::Fresh { snapshot, .. }) => {
+    match (update, self.source) {
+      (Some(console_events_client::ipc::Workspace::Fresh { snapshot, .. }), _) => {
         self.source = WorkspaceSource::Snapshot;
         observed.front = match snapshot.front {
           Some(workspace) => FocusUpdate::Workspace(workspace),
@@ -437,23 +452,62 @@ impl Worker {
         };
         observed.workspaces = Some(snapshot.workspaces);
       }
-      Some(console_events_client::ipc::Workspace::Stale) => match self.source {
-        WorkspaceSource::Snapshot => {
-          self.source = WorkspaceSource::Direct;
-          let Ok(()) = self.refresh();
-        }
-        WorkspaceSource::Direct => {}
-      },
-      None => {}
+      (Some(console_events_client::ipc::Workspace::Stale), WorkspaceSource::Snapshot) => {
+        self.source = WorkspaceSource::Direct;
+        let Ok(()) = self.refresh();
+      }
+      (Some(console_events_client::ipc::Workspace::Stale), WorkspaceSource::Direct)
+      | (None, _) => {}
     }
 
-    Ok(observed)
+    Ok(())
   }
 
-  fn request(&mut self, request: Request) -> Result<(), Never> {
-    let Ok(transition) = State::transition(self.state, request);
+  fn receive(&mut self, answer: Response, observed: &mut Observations) -> Result<(), Never> {
+    match answer.value {
+      Reply::Focus(front) => {
+        let Ok(update) = self.requests.focus(answer.id, front);
 
-    self.perform(transition)
+        match (self.source, update) {
+          (
+            WorkspaceSource::Direct,
+            focus @ (FocusUpdate::Workspace(_) | FocusUpdate::NoWorkspace),
+          ) => observed.front = focus,
+          (WorkspaceSource::Snapshot, _) | (_, FocusUpdate::Unchanged) => {}
+        }
+      }
+      Reply::Workspaces(workspaces) => return self.finish(answer.id, workspaces, observed),
+    }
+
+    Ok(())
+  }
+
+  fn finish(
+    &mut self,
+    id: u64,
+    workspaces: Listing,
+    observed: &mut Observations,
+  ) -> Result<(), Never> {
+    let Ok(effect) = self.requests.complete(id, workspaces);
+
+    match (effect, self.source) {
+      (Some(latest::Effect::Start(job)), _) => return self.send(job),
+      (Some(latest::Effect::Ready(reply)), WorkspaceSource::Direct) => {
+        observed.workspaces = reply.value
+      }
+      (Some(latest::Effect::Ready(_)), WorkspaceSource::Snapshot) | (None, _) => {}
+    }
+
+    Ok(())
+  }
+
+  fn request(&mut self, work: Work) -> Result<(), Never> {
+    let Ok(job) = self.requests.submit(work);
+
+    match job {
+      Some(start) => self.send(start),
+      None => Ok(()),
+    }
   }
 
   fn direct_stopped(&mut self, feed: Option<&Watch>) -> Result<(), Never> {
@@ -464,23 +518,18 @@ impl Worker {
       }
     }
 
-    self.request(Request::Unavailable)
+    let Ok(_) = Jobs::apply_to(&mut self.requests.state, latest::Request::Stop);
+    Ok(())
   }
 
-  fn perform(&mut self, transition: Transition<State, Work>) -> Result<(), Never> {
-    self.state = transition.state;
-
-    for work in transition.effects {
-      match self.asking.try_send(work) {
-        Ok(()) => {}
-        Err(fault) => {
-          console_core_logging::warn!(
-            "console-bar: could not request a compositor refresh: {fault}"
-          );
-          let Ok(reset) = State::transition(self.state, Request::Unavailable);
-
-          self.state = reset.state;
-        }
+  fn send(&mut self, job: Job) -> Result<(), Never> {
+    match self.asking.try_send(job) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!(
+          "console-bar: could not request a compositor refresh: {fault}"
+        );
+        let Ok(_) = Jobs::apply_to(&mut self.requests.state, latest::Request::Rejected(job.id));
       }
     }
 
@@ -497,13 +546,13 @@ impl Worker {
   )
 )]
 fn serve(
-  asked: Receiver<Work>,
-  replies: SyncSender<Reply>,
+  asked: Receiver<Job>,
+  replies: SyncSender<Response>,
   waking: File,
   stopped: Receiver<()>,
   mut perform: impl FnMut(
-    Work,
-    &SyncSender<Reply>,
+    Job,
+    &SyncSender<Response>,
     &File,
     &Receiver<()>,
   ) -> Result<(), Cause<io::Error>>,
@@ -516,18 +565,23 @@ fn serve(
 
     match perform(work, &replies, &waking, &stopped) {
       Ok(()) => {}
-      Err(cause @ Cause::Interrupt) => return Exit::Failure(cause),
-      Err(cause) => {
-        console_core_logging::debug!(
-          "console-bar: compositor observation was not delivered: {cause}"
-        );
-
-        return Exit::Failure(cause);
-      }
+      Err(cause) => return delivery_failed(cause),
     }
   }
 
   Exit::Failure(Cause::Interrupt)
+}
+
+#[must_use]
+fn delivery_failed(cause: Cause<io::Error>) -> Exit<(), io::Error> {
+  match cause {
+    Cause::Interrupt => {}
+    Cause::Fail(_) | Cause::Die(_) | Cause::Sequential(_, _) => console_core_logging::debug!(
+      "console-bar: compositor observation was not delivered: {cause}"
+    ),
+  }
+
+  Exit::Failure(cause)
 }
 
 fn check_stop(stopped: &Receiver<()>) -> Result<(), Cause<io::Error>> {
@@ -538,12 +592,29 @@ fn check_stop(stopped: &Receiver<()>) -> Result<(), Cause<io::Error>> {
 }
 
 fn observe(
-  work: Work,
-  replies: &SyncSender<Reply>,
+  job: Job,
+  replies: &SyncSender<Response>,
   waking: &File,
   stopped: &Receiver<()>,
   compositor: &mut impl console_compositor::socket::Connection,
 ) -> Result<(), Cause<io::Error>> {
+  let reply = |value| deliver(Tagged { id: job.id, value }, replies, waking).map_err(Cause::Fail);
+
+  let Ok(()) = apply_switch(job.value, compositor);
+  check_stop(stopped)?;
+  let Ok(native) = compositor.native_control();
+  let workspaces = match native {
+    Some(at) => native_listing(&at, stopped, &reply)?,
+    None => direct_listing(compositor, stopped, &reply)?,
+  };
+
+  reply(Reply::Workspaces(workspaces))
+}
+
+fn apply_switch(
+  work: Work,
+  compositor: &mut impl console_compositor::socket::Connection,
+) -> Result<(), Never> {
   match work {
     Work::Read => {}
     Work::Switch(id) => {
@@ -563,35 +634,41 @@ fn observe(
     }
   }
 
-  check_stop(stopped)?;
-  let Ok(native) = compositor.native_control();
+  Ok(())
+}
 
-  match native {
-    Some(at) => {
-      let observed = match console_compositor::native::LocalDatagrams::run(
-        console_compositor::native::workspace_state(&at),
-      ) {
-        Ok(state) => {
-          deliver(Reply::Focus(state.active), replies, waking).map_err(Cause::Fail)?;
-          Some(state.numbered)
-        }
-        Err(fault) => {
-          console_core_logging::warn!("console-bar: {fault}");
-          None
-        }
-      };
-
-      check_stop(stopped)?;
-      return deliver(Reply::Workspaces(observed), replies, waking).map_err(Cause::Fail);
+fn native_listing(
+  at: &std::path::Path,
+  stopped: &Receiver<()>,
+  reply: &impl Fn(Reply) -> Result<(), Cause<io::Error>>,
+) -> Result<Listing, Cause<io::Error>> {
+  let observed = match console_compositor::native::LocalDatagrams::run(
+    console_compositor::native::workspace_state(at),
+  ) {
+    Ok(state) => {
+      reply(Reply::Focus(state.active))?;
+      Some(state.numbered)
     }
-    ::core::option::Option::None => {}
-  }
+    Err(fault) => {
+      console_core_logging::warn!("console-bar: {fault}");
+      None
+    }
+  };
 
+  check_stop(stopped)?;
+  Ok(observed)
+}
+
+fn direct_listing(
+  compositor: &mut impl console_compositor::socket::Connection,
+  stopped: &Receiver<()>,
+  reply: &impl Fn(Reply) -> Result<(), Cause<io::Error>>,
+) -> Result<Listing, Cause<io::Error>> {
   let Ok(front) = reading(console_compositor::ActiveWorkspace, compositor);
 
   match front {
     Some(answer) => {
-      deliver(Reply::Focus(answer), replies, waking).map_err(Cause::Fail)?;
+      reply(Reply::Focus(answer))?;
     }
     None => {}
   }
@@ -599,7 +676,7 @@ fn observe(
   check_stop(stopped)?;
   let Ok(workspaces) = reading(console_compositor::Workspaces, compositor);
 
-  deliver(Reply::Workspaces(workspaces), replies, waking).map_err(Cause::Fail)
+  Ok(workspaces)
 }
 
 fn deliver<T>(observation: T, replies: &SyncSender<T>, waking: &File) -> io::Result<()> {
@@ -636,10 +713,10 @@ mod tests {
   use crate::{Cannot, host::LocalHost, workspace_feed};
   use console_core_effect::{Runtime, async_effect::TestClock};
   use console_core_state_machine::SingleEffectMachine;
+  use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
   use console_program_lifetime::threads::LocalThreads;
   use console_status_bar::panels::{self, Panel, PanelEvent, Panels};
   use console_status_bar::showing::Lit;
-  use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
   const STARTUP_DEADLINE: console_core_time::Duration = console_core_time::Duration::new(5, 0);
 
@@ -693,7 +770,7 @@ mod tests {
         Direct::start_with(
           direct.saying,
           workspace.as_ref(),
-          &mut LocalThreads,
+          &mut LocalThreads::default(),
           move |_, _, wake, stopped| {
             waking::pulse(wake)
               .map_err(io::Error::from)
@@ -702,8 +779,8 @@ mod tests {
               stopped.recv_timeout(Duration::from_secs(5)),
               Err(RecvTimeoutError::Disconnected)
             );
-            let flags =
-              wake_flags(&feed_during_close, &console_core_time::Duration::default()).map_err(Cause::Fail)?;
+            let flags = wake_flags(&feed_during_close, &console_core_time::Duration::default())
+              .map_err(Cause::Fail)?;
             assert!(
               flags & Conditions::CLOSED != Conditions::CLOSED,
               "the feed must still be alive while the dependent worker stops"
@@ -747,9 +824,9 @@ mod tests {
     let mut direct = Direct::start_with(
       pipe.saying,
       None,
-      &mut LocalThreads,
+      &mut LocalThreads::default(),
       move |work, _, _, stopped| {
-        assert_eq!(work, Work::Read);
+        assert_eq!(work.value, Work::Read);
         assert_eq!(started.try_send(()), Ok(()));
         assert_eq!(
           stopped.recv_timeout(Duration::from_secs(5)),
@@ -761,7 +838,10 @@ mod tests {
     )?;
     ready.recv_timeout(Duration::from_secs(5))?;
     let Ok(worker) = direct.worker();
-    worker.asking.try_send(Work::Switch(9))?;
+    worker.asking.try_send(Tagged {
+      id: 2,
+      value: Work::Switch(9),
+    })?;
 
     assert!(matches!(direct.close(), Ok(())));
 
@@ -804,7 +884,14 @@ mod tests {
     let Ok(discarded) = worker.observed(&mut latch::LocalWakeups);
     assert!(discarded.is_none());
 
-    wait_for_layers(&worker)?;
+    check_worker(&mut worker)
+  }
+
+  #[cfg(test)]
+  fn check_worker(
+    worker: &mut Observer<PanelSnapshot>,
+  ) -> Result<(), Box<dyn std::error::Error>> {
+    wait_for_layers(worker)?;
     let Ok(fresh) = worker.observed(&mut latch::LocalWakeups);
     let closed = fresh.ok_or("missing coalesced panel observation")?;
     let Ok(up) = panels::on_screen(&closed.layers, None);
@@ -812,7 +899,7 @@ mod tests {
     assert_eq!(clocked.state.lit(Panel::Calendar), Ok(Lit::No));
 
     let Ok(()) = worker.refresh();
-    wait_for_layers(&worker)?;
+    wait_for_layers(worker)?;
     let Ok(reopened) = worker.observed(&mut latch::LocalWakeups);
     let opened = reopened.ok_or("missing reopened calendar")?;
     let Ok(visible) = panels::on_screen(&opened.layers, None);
@@ -830,19 +917,54 @@ mod tests {
 
   #[test]
   fn a_burst_during_an_observation_requests_one_follow_up() {
-    let Ok(initial) = State::initial_transition(&(), None);
-    assert_eq!(initial.effects, [Work::Read]);
+    let mut requests = Requests::default();
+    let Ok(initial) = requests.submit(Work::Read);
+    assert_eq!(
+      initial,
+      Some(Tagged {
+        id: 1,
+        value: Work::Read
+      })
+    );
+    assert_eq!(requests.submit(Work::Read), Ok(None));
+    assert_eq!(requests.submit(Work::Read), Ok(None));
+    let Ok(checked) = requests.complete(1, None);
+    assert!(matches!(
+      checked,
+      Some(latest::Effect::Start(Tagged {
+        id: 2,
+        value: Work::Read
+      }))
+    ));
+    assert_eq!(requests.focus(1, None), Ok(FocusUpdate::Unchanged));
+    let Ok(stale) = requests.complete(1, Some(Vec::new()));
+    assert!(stale.is_none());
+    let Ok(settled) = requests.complete(2, None);
+    assert!(matches!(settled, Some(latest::Effect::Ready(_))));
+    assert_eq!(requests.state, State::Idle);
+  }
 
-    let Ok(first) = State::transition(initial.state, Request::Refresh);
-    let Ok(second) = State::transition(first.state, Request::Refresh);
-    assert!(first.effects.is_empty());
-    assert!(second.effects.is_empty());
-
-    let Ok(checked) = State::transition(second.state, Request::Response);
-    assert_eq!(checked.effects, [Work::Read]);
-    let Ok(settled) = State::transition(checked.state, Request::Response);
-    assert_eq!(settled.state, State::Idle);
-    assert!(settled.effects.is_empty());
+  fn deliver_empty_snapshot(
+    id: u64,
+    replies: &SyncSender<Response>,
+    wake: &File,
+  ) -> io::Result<()> {
+    deliver(
+      Tagged {
+        id,
+        value: Reply::Focus(None),
+      },
+      replies,
+      wake,
+    )?;
+    deliver(
+      Tagged {
+        id,
+        value: Reply::Workspaces(Some(Vec::new())),
+      },
+      replies,
+      wake,
+    )
   }
 
   #[test]
@@ -851,29 +973,38 @@ mod tests {
     let (asking, jobs) = sync_channel(1);
     let (replies, answers) = sync_channel(2);
     let mut worker = Worker {
-      state: State::Reading,
+      requests: Requests::default(),
       asking,
       answers,
       waking: WorkspaceWake::Direct,
       source: WorkspaceSource::Direct,
     };
+    let Ok(()) = worker.refresh();
+    let initial = jobs.try_recv()?;
     let Ok(()) = worker.switch(2);
     let Ok(()) = worker.switch(9);
     let Ok(()) = worker.refresh();
 
-    deliver(Reply::Focus(None), &replies, &pipe.saying)?;
-    deliver(Reply::Workspaces(Some(Vec::new())), &replies, &pipe.saying)?;
+    deliver_empty_snapshot(initial.id, &replies, &pipe.saying)?;
     let Ok(superseded) = worker.observed(&pipe.waiting, None, &mut latch::LocalWakeups);
     assert_eq!(superseded.front, FocusUpdate::Unchanged);
     assert!(superseded.workspaces.is_none());
-    assert_eq!(jobs.try_recv(), Ok(Work::Switch(9)));
+    let switch = jobs.try_recv()?;
+    assert_eq!(switch.value, Work::Switch(9));
 
     let front = Workspace {
       id: 9,
       named: "9".to_owned(),
       windows: Some(0),
     };
-    deliver(Reply::Focus(Some(front.clone())), &replies, &pipe.saying)?;
+    deliver(
+      Tagged {
+        id: switch.id,
+        value: Reply::Focus(Some(front.clone())),
+      },
+      &replies,
+      &pipe.saying,
+    )?;
     let Ok(focused) = worker.observed(&pipe.waiting, None, &mut latch::LocalWakeups);
     assert_eq!(focused.front, FocusUpdate::Workspace(front));
     assert!(

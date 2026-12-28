@@ -34,11 +34,11 @@
 //! lines come from a track in the film or a file beside it, read by
 //! `console_core_subtitle_files`.
 
-use console_core_iteration::reject::*;
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -103,21 +103,18 @@ fn facts_with(film: &Path, files: &mut impl FilmFiles) -> Result<Option<Facts>, 
 
   let Ok(facts) = opened_3.facts();
 
-  let facts_3 = match facts {
-    Some(facts_2) => facts_2,
-    None => return Ok(None),
-  };
+  Ok(facts.map(|facts_3| {
+    let Ok(words) = fitted::<_, u32>(facts_3.subtitles.len());
 
-  let Ok(words) = fitted::<_, u32>(facts_3.subtitles.len());
-
-  Ok(Some(Facts {
-    rate: FramesPerSecond(match facts_3.rate.0.partial_cmp(&0.0) {
-      Some(Ordering::Greater) => facts_3.rate.0.min(FASTEST_RATE),
-      Some(Ordering::Equal) | Some(Ordering::Less) | None => ORDINARY_RATE,
-    }),
-    seconds: Seconds(facts_3.seconds.0.max(0.0)),
-    sound: facts_3.sound,
-    words,
+    Facts {
+      rate: FramesPerSecond(match facts_3.rate.0.partial_cmp(&0.0) {
+        Some(Ordering::Greater) => facts_3.rate.0.min(FASTEST_RATE),
+        Some(Ordering::Equal) | Some(Ordering::Less) | None => ORDINARY_RATE,
+      }),
+      seconds: Seconds(facts_3.seconds.0.max(0.0)),
+      sound: facts_3.sound,
+      words,
+    }
   }))
 }
 
@@ -155,10 +152,17 @@ pub fn next(
     (Some(_), None) => Next::Stop,
     (None, Some(_)) => Next::Start,
     (Some(playing_2), Some(wanted_2)) => {
-      let same = playing_2.film == wanted_2.film
-        && playing_2.speed == wanted_2.speed
-        && playing_2.captions == wanted_2.captions
-        && playing_2.sought == wanted_2.sought;
+      let same = (
+        &playing_2.film,
+        &playing_2.speed,
+        &playing_2.captions,
+        &playing_2.sought,
+      ) == (
+        &wanted_2.film,
+        &wanted_2.speed,
+        &wanted_2.captions,
+        &wanted_2.sought,
+      );
 
       Next::from(same)
     }
@@ -346,11 +350,11 @@ impl Workers for LocalVideoPlayback {
   type StartError = std::io::Error;
 
   fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
-    HostWorkers.parallelism()
+    HostWorkers::default().parallelism()
   }
 
   fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> std::io::Result<Worker> {
-    HostWorkers.start(name, work)
+    HostWorkers::default().start(name, work)
   }
 }
 
@@ -479,12 +483,7 @@ impl Film {
   fn stop_worker(&mut self, workers: &impl Workers) -> Result<(), Never> {
     drop(self.cancel.take());
 
-    match &self.sound {
-      Some(sound) => {
-        let Ok(()) = LocalPlayback::run(sound.wanting(Wanted::Stopped));
-      }
-      None => {}
-    }
+    let Ok(()) = self.stop_worker_sound();
 
     match self.pictures.take() {
       Some(worker) => match workers.join(worker) {
@@ -496,11 +495,22 @@ impl Film {
 
     Ok(())
   }
+
+  fn stop_worker_sound(&mut self) -> Result<(), Never> {
+    match &self.sound {
+      Some(sound) => {
+        let Ok(()) = LocalPlayback::run(sound.wanting(Wanted::Stopped));
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
 }
 
 impl Drop for Film {
   fn drop(&mut self) {
-    let Ok(()) = self.stop_worker(&HostWorkers);
+    let Ok(()) = self.stop_worker(&HostWorkers::default());
   }
 }
 
@@ -671,7 +681,13 @@ fn shown(
     }
   };
 
-  match &terminal {
+  let Ok(()) = shown_terminal(skipped, &terminal);
+
+  shown_with_terminal(control, terminal)
+}
+
+fn shown_terminal(skipped: u64, terminal: &Stop) -> Result<(), Never> {
+  match terminal {
     Stop::DecodeFailed(fault) => {
       console_core_logging::warn!(
         "video decoding stopped after skipping {skipped} late frames: {fault}"
@@ -683,6 +699,10 @@ fn shown(
     },
   }
 
+  Ok(())
+}
+
+fn shown_with_terminal(control: &Control, terminal: Stop) -> Result<(), Never> {
   match terminal {
     Stop::TurnedOff => Ok(()),
     Stop::FilmOver | Stop::DecodeFailed(_) => ended(control),
@@ -857,6 +877,12 @@ fn until_due(
     })
   });
 
+  until_due_with_waited(waited)
+}
+
+fn until_due_with_waited(
+  waited: core::result::Result<Going, console_core_iteration::Endless>,
+) -> Result<Going, Never> {
   Ok(match waited {
     Ok(going) => going,
     Err(_endless) => Going::On,
@@ -1107,8 +1133,9 @@ mod tests {
       seen.len()
     );
     assert!(
-      heard.contains(&vec![String::from("Red, at first")])
-        && heard.contains(&vec![String::from("then blue")]),
+      ["Red, at first", "then blue"]
+        .into_iter()
+        .all(|caption| heard.contains(&vec![String::from(caption)])),
       "the subtitles were not said over the film: {heard:?}"
     );
     assert!(heard_at > 0.5, "the film's clock stood still at {heard_at}");

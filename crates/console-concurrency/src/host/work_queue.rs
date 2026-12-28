@@ -136,7 +136,7 @@ impl<Job> Drop for WorkQueue<Job> {
     }
 
     let _closed = console_core_state_machine::portable::run_on_drop(
-      |queue: &mut Self| queue.lifecycle.drain(&super::HostWorkers),
+      |queue: &mut Self| queue.lifecycle.drain(&super::HostWorkers::default()),
       self,
       "a queue dropped without close still owns the accepted jobs and must drain and reap its workers",
     );
@@ -145,10 +145,10 @@ impl<Job> Drop for WorkQueue<Job> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::HostWorkers;
+  use console_core_arithmetic::WithinLimitsAdd;
+  use console_core_iteration::reject::*;
   use console_core_time::Duration;
   use std::sync::mpsc::{Receiver, SyncSender};
 
@@ -174,7 +174,7 @@ mod tests {
       fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
         match self.fail_at.as_ref().reject(|at| **at != name) {
           Some(failed) => Err(io::Error::other(failed.clone())),
-          None => HostWorkers.start(name, work),
+          None => HostWorkers::default().start(name, work),
         }
       }
 
@@ -201,7 +201,12 @@ mod tests {
       joins: Cell::new(0),
       fail_at: Some(String::from("partial-2")),
     };
-    let start = WorkQueue::start("partial", width.within_limits_add(1), NonZeroU32::MIN, |()| {});
+    let start = WorkQueue::start(
+      "partial",
+      width.within_limits_add(1),
+      NonZeroU32::MIN,
+      |()| {},
+    );
 
     match start.run(&mut partial) {
       Err(fault) => assert_eq!(fault.to_string(), "partial-2"),

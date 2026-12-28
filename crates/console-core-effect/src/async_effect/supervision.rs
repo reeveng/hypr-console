@@ -72,7 +72,9 @@ impl Supervisor {
 
           let Ok(()) = state.lock().begin();
           let ended = attempt.run(context.clone()).await;
-          let Ok(next) = state.lock().ended(&ended, || context.clock.elapsed(), report.as_ref());
+          let Ok(next) = state
+            .lock()
+            .ended(&ended, || context.clock.elapsed(), report.as_ref());
 
           match next {
             Next::Retry(gap) => {

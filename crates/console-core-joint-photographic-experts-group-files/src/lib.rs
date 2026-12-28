@@ -71,61 +71,29 @@ use console_core_never::Never;
 pub use crate::strips::{Spread, Task};
 pub use assembly::ColorSpace;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JpegError {
-  NotAJpeg,
-  Truncated,
-  Corrupt,
-  TooLarge,
-  Unsupported(Unsupported),
-  Mismatched,
-  TaskBusy,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unsupported {
-  ArithmeticCoding,
-  Lossless,
-  Hierarchical,
-  TwelveBits,
-  Components(u8),
-  Sampling,
-  HeightAfterwards,
-}
-
-impl core::fmt::Display for JpegError {
-  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      JpegError::NotAJpeg => write!(to, "this is not a JPEG"),
-      JpegError::Truncated => write!(to, "the file ends before the picture in it begins"),
-      JpegError::Corrupt => write!(to, "the picture in here is damaged"),
-      JpegError::TooLarge => write!(
-        to,
-        "this picture would take more memory than any photograph"
-      ),
-      JpegError::Unsupported(how) => {
-        write!(to, "this JPEG is written {how}, which is not read here")
-      }
-      JpegError::Mismatched => write!(
-        to,
-        "the pixels handed over are not the picture their size says"
-      ),
-      JpegError::TaskBusy => write!(to, "the JPEG executor started the same task concurrently"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum JpegError {
+    NotAJpeg => "this is not a JPEG",
+    Truncated => "the file ends before the picture in it begins",
+    Corrupt => "the picture in here is damaged",
+    TooLarge => "this picture would take more memory than any photograph",
+    Unsupported(how: Unsupported) => "this JPEG is written {how}, which is not read here",
+    Mismatched => "the pixels handed over are not the picture their size says",
+    TaskBusy => "the JPEG executor started the same task concurrently",
   }
 }
 
-impl core::fmt::Display for Unsupported {
-  fn fmt(&self, to: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      Unsupported::ArithmeticCoding => write!(to, "with arithmetic coding"),
-      Unsupported::Lossless => write!(to, "losslessly"),
-      Unsupported::Hierarchical => write!(to, "hierarchically"),
-      Unsupported::TwelveBits => write!(to, "at twelve bits a sample"),
-      Unsupported::Components(count) => write!(to, "with {count} components"),
-      Unsupported::Sampling => write!(to, "with sampling factors that do not divide each other"),
-      Unsupported::HeightAfterwards => write!(to, "with its height after the first scan"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum Unsupported {
+    ArithmeticCoding => "with arithmetic coding",
+    Lossless => "losslessly",
+    Hierarchical => "hierarchically",
+    TwelveBits => "at twelve bits a sample",
+    Components(count: u8) => "with {count} components",
+    Sampling => "with sampling factors that do not divide each other",
+    HeightAfterwards => "with its height after the first scan",
   }
 }
 

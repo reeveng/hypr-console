@@ -15,6 +15,7 @@ default = ["std"]
 std = ["console-core-byte-sources/std"]
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true

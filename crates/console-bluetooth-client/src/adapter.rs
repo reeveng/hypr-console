@@ -63,24 +63,21 @@ pub struct Adapter {
 pub fn of(object: &Value) -> Result<Option<Adapter>, Never> {
   let Ok(holding) = objects::holding(object, InterfaceName(INTERFACE));
 
-  let (path, properties) = match holding {
-    Some(both) => both,
-    None => return Ok(None),
-  };
+  Ok(holding.map(|(path, properties)| {
+    let Ok(powered) = objects::property(properties, PropertyName(POWERED), Value::truth);
+    let Ok(discovering) = objects::property(properties, PropertyName(DISCOVERING), Value::truth);
 
-  let Ok(powered) = objects::property(properties, PropertyName(POWERED), Value::truth);
-  let Ok(discovering) = objects::property(properties, PropertyName(DISCOVERING), Value::truth);
-
-  Ok(Some(Adapter {
-    path: path.to_string(),
-    power: match powered {
-      Some(Truth::Yes) => Power::On,
-      Some(Truth::No) | None => Power::Off,
-    },
-    discovery: match discovering {
-      Some(Truth::Yes) => Discovery::Searching,
-      Some(Truth::No) | None => Discovery::NotSearching,
-    },
+    Adapter {
+      path: path.to_string(),
+      power: match powered {
+        Some(Truth::Yes) => Power::On,
+        Some(Truth::No) | None => Power::Off,
+      },
+      discovery: match discovering {
+        Some(Truth::Yes) => Discovery::Searching,
+        Some(Truth::No) | None => Discovery::NotSearching,
+      },
+    }
   }))
 }
 

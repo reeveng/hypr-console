@@ -134,9 +134,12 @@ impl Dpb {
   }
 
   fn remove_unused(&mut self) -> core::result::Result<(), Never> {
-    self
-      .entries
-      .retain(|entry| entry.output == OutputSelection::Queue || entry.marking != Marking::Unused);
+    self.entries.retain(|entry| {
+      !matches!(
+        (entry.output, entry.marking),
+        (OutputSelection::Suppress, Marking::Unused)
+      )
+    });
     Ok(())
   }
 
@@ -146,10 +149,10 @@ impl Dpb {
       .iter()
       .reject(|entry| entry.output != OutputSelection::Queue);
     let Ok(count) = fixed_index(queued.clone().count());
-    let latency = self.max_latency != 0
-      && queued
-        .clone()
-        .any(|entry| entry.latency >= self.max_latency);
+    let latency = match self.max_latency {
+      0 => false,
+      limit => queued.clone().any(|entry| entry.latency >= limit),
+    };
     Ok(
       match (latency, count.cmp(&u64::from(self.max_num_reorder))) {
         (true, _) | (_, core::cmp::Ordering::Greater) => BufferLimit::Emit,
@@ -231,6 +234,14 @@ impl Dpb {
 
     let Ok(queued_limit) = fixed_index(self.entries.len());
 
+    self.insert_with_queued_limit(outs, queued_limit)
+  }
+
+  fn insert_with_queued_limit(
+    &mut self,
+    outs: &mut Vec<Output>,
+    queued_limit: u64,
+  ) -> core::result::Result<(), Never> {
     for _ in 0..queued_limit {
       let Ok(limit) = self.limit(BufferLimit::Hold);
 
@@ -534,11 +545,7 @@ fn reference_list(
   count: u64,
   positions: Option<&[u32]>,
 ) -> Result<Vec<RefPic>> {
-  let (first, second) = match order {
-    ListOrder::Forward => (&rps.st_curr_before, &rps.st_curr_after),
-    ListOrder::Backward => (&rps.st_curr_after, &rps.st_curr_before),
-  };
-  let candidates: Vec<&RefPic> = first.iter().chain(second).chain(&rps.lt_curr).collect();
+  let Ok(candidates) = reference_list_candidates(rps, order);
   let Ok(candidate_count) = fixed_index(candidates.len());
 
   let total = {
@@ -550,21 +557,21 @@ fn reference_list(
     }
   };
 
+  let references = reference_list_references(count, positions, &candidates, total)?;
+
+  Ok(references)
+}
+
+fn reference_list_references(
+  count: u64,
+  positions: Option<&[u32]>,
+  candidates: &[&RefPic],
+  total: std::num::NonZero<u64>,
+) -> Result<Vec<RefPic>> {
   let mut references = Vec::new();
 
   for ordinal in 0..count {
-    let position = match positions {
-      Some(positions_2) => {
-        let Ok(at) = index(ordinal);
-        let checked_value = positions_2.get(at).ok_or_else(|| {
-          Error::Invalid(<::std::string::String as ::core::convert::From<
-            &::core::primitive::str,
-          >>::from("index or range outside the buffer"))
-        })?;
-        u64::from(*checked_value)
-      }
-      None => ordinal,
-    };
+    let position = reference_list_for_ordinal(positions, ordinal)?;
     ensure(
       position < total.get().max(count),
       || "list_entry out of range",
@@ -581,10 +588,39 @@ fn reference_list(
   Ok(references)
 }
 
+fn reference_list_candidates(
+  rps: &RefPicSet,
+  order: ListOrder,
+) -> core::result::Result<Vec<&RefPic>, Never> {
+  let (first, second) = match order {
+    ListOrder::Forward => (&rps.st_curr_before, &rps.st_curr_after),
+    ListOrder::Backward => (&rps.st_curr_after, &rps.st_curr_before),
+  };
+  let candidates: Vec<&RefPic> = first.iter().chain(second).chain(&rps.lt_curr).collect();
+  Ok(candidates)
+}
+
+fn reference_list_for_ordinal(positions: Option<&[u32]>, ordinal: u64) -> Result<u64> {
+  Ok(match positions {
+    Some(positions_2) => {
+      let Ok(at) = index(ordinal);
+      let checked_value = positions_2.get(at).ok_or_else(|| {
+        Error::Invalid(<::std::string::String as ::core::convert::From<
+          &::core::primitive::str,
+        >>::from("index or range outside the buffer"))
+      })?;
+      u64::from(*checked_value)
+    }
+    None => ordinal,
+  })
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct PocState {
   prev_tid0_poc: i32,
 }
+
+struct PocLsb(i32);
 
 impl PocState {
   pub fn compute(
@@ -594,18 +630,36 @@ impl PocState {
     irap_no_rasl: RaslPolicy,
   ) -> core::result::Result<PictureOrder, Never> {
     let Ok(lsb) = wrapped::<_, i32>(sh.poc_lsb);
-    let reset =
-      matches!(sh.nal.kind(), NalKind::RandomAccess(_)) && irap_no_rasl == RaslPolicy::Skip;
+
+    match (sh.nal.kind(), irap_no_rasl) {
+      (NalKind::RandomAccess(_), RaslPolicy::Skip) => Ok(PictureOrder {
+        value: lsb,
+        lsb_modulus,
+      }),
+      _ => self.extend_lsb(PocLsb(lsb), lsb_modulus),
+    }
+  }
+
+  fn extend_lsb(
+    &self,
+    PocLsb(lsb): PocLsb,
+    lsb_modulus: i32,
+  ) -> core::result::Result<PictureOrder, Never> {
+    use core::cmp::Ordering;
+
     let prev_lsb = self.prev_tid0_poc & lsb_modulus.wrapping_sub(1);
     let prev_msb = self.prev_tid0_poc.wrapping_sub(prev_lsb);
     let half = lsb_modulus.wrapping_div(2);
-    let rise = lsb < prev_lsb && prev_lsb.wrapping_sub(lsb) >= half;
-    let fall = lsb > prev_lsb && lsb.wrapping_sub(prev_lsb) > half;
-    let msb = match (reset, rise, fall) {
-      (true, _, _) => 0,
-      (false, true, _) => prev_msb.wrapping_add(lsb_modulus),
-      (false, false, true) => prev_msb.wrapping_sub(lsb_modulus),
-      (false, false, false) => prev_msb,
+    let msb = match lsb.cmp(&prev_lsb) {
+      Ordering::Equal => prev_msb,
+      Ordering::Less => match prev_lsb.wrapping_sub(lsb).cmp(&half) {
+        Ordering::Less => prev_msb,
+        Ordering::Equal | Ordering::Greater => prev_msb.wrapping_add(lsb_modulus),
+      },
+      Ordering::Greater => match lsb.wrapping_sub(prev_lsb).cmp(&half) {
+        Ordering::Greater => prev_msb.wrapping_sub(lsb_modulus),
+        Ordering::Less | Ordering::Equal => prev_msb,
+      },
     };
 
     Ok(PictureOrder {
@@ -631,5 +685,25 @@ impl PocState {
     }
 
     Ok(())
+  }
+}
+
+#[test]
+fn picture_order_breaks_half_cycle_ties_in_the_forward_direction() {
+  for (previous, low, expected) in [
+    (8, 1, 1),
+    (8, 0, 16),
+    (9, 0, 16),
+    (0, 8, 8),
+    (0, 9, -7),
+    (16, 15, 15),
+    (-1, 0, 0),
+    (19, 3, 19),
+  ] {
+    let state = PocState {
+      prev_tid0_poc: previous,
+    };
+    let Ok(order) = state.extend_lsb(PocLsb(low), 16);
+    assert_eq!(order.value, expected);
   }
 }

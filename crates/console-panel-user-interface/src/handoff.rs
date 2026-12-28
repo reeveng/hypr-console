@@ -78,7 +78,7 @@ pub fn resident_panel(
     let Ok(name) = internal.name();
     let Ok(path) = internal.path();
 
-    program == name || program == path
+    [&name, &path].contains(&&program)
   });
   let (internal, who) = match route {
     Some(route_2) => route_2,
@@ -339,10 +339,7 @@ pub fn serialize(asked: &Request) -> Result<String, Never> {
   said.push(' ');
   said.push_str(&asked.exec.as_nanos().to_string());
 
-  let tells = match asked.tells.clone() {
-    Some(tells) => tells,
-    None => NOTHING.to_string(),
-  };
+  let Ok(tells) = serialize_tells(asked);
   let Ok(tells_2) = escaped(&tells);
 
   said.push(' ');
@@ -356,6 +353,13 @@ pub fn serialize(asked: &Request) -> Result<String, Never> {
   }
 
   Ok(said)
+}
+
+fn serialize_tells(asked: &Request) -> Result<String, Never> {
+  Ok(match asked.tells.clone() {
+    Some(tells) => tells,
+    None => NOTHING.to_string(),
+  })
 }
 
 pub fn read(line: &str) -> Result<Option<Request>, Never> {
@@ -434,6 +438,15 @@ fn took(said: &str) -> Result<Duration, Never> {
 }
 
 fn escaped(said: &str) -> Result<String, Never> {
+  let Ok(written) = escaped_with_capacity(said);
+
+  match written.len() {
+    0 => Ok(NOTHING.to_string()),
+    1.. => Ok(written),
+  }
+}
+
+fn escaped_with_capacity(said: &str) -> Result<String, Never> {
   let mut written = String::with_capacity(said.len());
 
   for letter in said.chars() {
@@ -445,10 +458,7 @@ fn escaped(said: &str) -> Result<String, Never> {
     }
   }
 
-  match written.len() {
-    0 => Ok(NOTHING.to_string()),
-    1.. => Ok(written),
-  }
+  Ok(written)
 }
 
 fn plain(said: &str) -> Result<String, Never> {
@@ -756,6 +766,10 @@ fn read_reply(
     }
   }
 
+  read_reply_with_host(who, host)
+}
+
+fn read_reply_with_host(who: &str, host: HostReply) -> Result<DrawnBy, Never> {
   Ok(match host {
     HostReply::Visible | HostReply::Closing => DrawnBy::ByTheHost,
     HostReply::Waiting | HostReply::Accepted => {

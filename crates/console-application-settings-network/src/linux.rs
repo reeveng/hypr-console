@@ -58,11 +58,8 @@ fn remembered_wifi() -> Result<(String, String, String), Never> {
 
 impl WifiSettings for Linux {
   fn wifi(reading: Reading) -> Result<Networks, Never> {
-    let Ok((freshness, (radio, known, in_range))) = reading.snapshot(
-      "Wi-Fi",
-      read_wifi,
-      remembered_wifi,
-    );
+    let Ok((freshness, (radio, known, in_range))) =
+      reading.snapshot("Wi-Fi", read_wifi, remembered_wifi);
     let Ok(enabled) = wifi::on(&radio);
     let Ok(saved) = wifi::saved(&known);
     let Ok(available) = wifi::networks(&in_range);
@@ -90,8 +87,8 @@ impl WifiSettings for Linux {
     wifi::joining(name, known)
   }
 
-  fn connect_with(name: &str, password: wifi::Password<'_>) -> Result<Command, Never> {
-    wifi::joining_with(name, password)
+  fn connect_with_password(name: &str) -> Result<Command, Never> {
+    wifi::joining_with_password(name)
   }
 
   fn share(network: &wifi::Network) -> Result<Vec<Row>, Never> {

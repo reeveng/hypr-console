@@ -13,9 +13,9 @@ impl WouldApply for ReverseChainSingleSubstFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
 
-    GlyphMatch::from(
-      fixed_index == 1
-        && match self.coverage() {
+    match GlyphMatch::from(fixed_index == 1) {
+      GlyphMatch::Matched => GlyphMatch::from(
+        match self.coverage() {
           Ok(value) => Some(value),
           Err(_invalid_coverage) => None,
         }
@@ -24,7 +24,9 @@ impl WouldApply for ReverseChainSingleSubstFormat1<'_> {
           coverage.get(*first)
         })
         .is_some(),
-    )
+      ),
+      GlyphMatch::Mismatched => GlyphMatch::Mismatched,
+    }
   }
 }
 
@@ -52,12 +54,9 @@ impl Apply for ReverseChainSingleSubstFormat1<'_> {
       explicit_value
     })
     .as_glyph();
-    let coverage = match match self.coverage() {
-      Ok(value_) => Some(value_),
-      Err(_unreadable_font_data) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let coverage = match self.coverage() {
+      Ok(value_) => value_,
+      Err(_unreadable_font_data) => return Ok(None),
     };
     let index = {
       let checked_value = match coverage.get(glyph) {
@@ -90,22 +89,20 @@ impl Apply for ReverseChainSingleSubstFormat1<'_> {
 
     let f1 = |info: &mut GlyphInfo, index_2| {
       let Ok(index_2_u64) = console_core_number_conversion::wrapped::<_, u64>(index_2);
-      match backtrack_coverages.get(index_2_u64) {
-        Ok(value) => Some(value),
-        Err(_invalid_context_coverage) => None,
-      }
-      .and_then(|coverage_2| coverage_2.get(info.glyph_id))
-      .is_some()
+      backtrack_coverages
+        .get(index_2_u64)
+        .map_or_else(|_invalid_context_coverage| None, Some)
+        .and_then(|coverage_2| coverage_2.get(info.glyph_id))
+        .is_some()
     };
 
     let f2 = |info: &mut GlyphInfo, index_3| {
       let Ok(index_3_u64) = console_core_number_conversion::wrapped::<_, u64>(index_3);
-      match lookahead_coverages.get(index_3_u64) {
-        Ok(value) => Some(value),
-        Err(_invalid_context_coverage) => None,
-      }
-      .and_then(|coverage_3| coverage_3.get(info.glyph_id))
-      .is_some()
+      lookahead_coverages
+        .get(index_3_u64)
+        .map_or_else(|_invalid_context_coverage| None, Some)
+        .and_then(|coverage_3| coverage_3.get(info.glyph_id))
+        .is_some()
     };
 
     let mut start_index = 0;

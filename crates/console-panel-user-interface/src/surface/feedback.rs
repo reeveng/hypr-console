@@ -1,9 +1,9 @@
 //! Save just the marker background until the same panel needs another full draw.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::page::Same;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_shapes::Shape;
@@ -54,6 +54,25 @@ impl Place {
 }
 
 impl Backdrop {
+  #[doc = "A skipped submission preserves pixels only while the marker boundary"]
+  #[doc = "is unchanged. Never manufacture a background for an unpainted scene."]
+  pub(super) fn prepare(
+    &mut self,
+    paint: Option<&crate::frame_target::Paint>,
+    next: Option<u32>,
+  ) -> Result<(), Never> {
+    let Ok(previous) = self.reusable_marker();
+
+    match (paint, previous) {
+      (Some(_), _) => self.scene(next),
+      (None, None) => Ok(()),
+      (None, Some(start)) => match Same::from(Some(start) == next) {
+        Same::Yes => Ok(()),
+        Same::No => self.scene(next),
+      },
+    }
+  }
+
   pub(super) fn scene(&mut self, marker: Option<u32>) -> Result<(), Never> {
     self.scene = match marker {
       Some(start) => Scene::Pending(start),
@@ -87,7 +106,7 @@ impl Backdrop {
         place: at,
         under,
         ..
-      } => (marker, (old == frame && at == place).then_some(under)),
+      } => (marker, ((&old, &at) == (&frame, &place)).then_some(under)),
     };
     let Ok(offset) = index(start);
     let (base, marker) = match shapes.split_at_checked(offset) {
@@ -141,10 +160,7 @@ impl Backdrop {
       }
     };
 
-    match marker {
-      [] => {}
-      [_, ..] => over_region(output, frame, marker, origin)?,
-    }
+    Self::paint_marker(output, frame, origin, marker)?;
 
     match saved {
       Some(under) => {
@@ -157,6 +173,20 @@ impl Backdrop {
         }
       }
       None => self.scene = Scene::Uncached,
+    }
+
+    Ok(())
+  }
+
+  fn paint_marker(
+    output: &mut [u8],
+    frame: Frame,
+    origin: Point<i32>,
+    marker: &[Shape],
+  ) -> Result<(), Cannot> {
+    match marker {
+      [] => {}
+      [_, ..] => over_region(output, frame, marker, origin)?,
     }
 
     Ok(())
@@ -211,25 +241,34 @@ impl Backdrop {
 
       match affected {
         Some(area) => {
-          let padded = Area {
-            left: area.left.within_limits_subtract(1),
-            top: area.top.within_limits_subtract(1),
-            right: area.right.within_limits_add(1).min(frame.device.width),
-            bottom: area.bottom.within_limits_add(1).min(frame.device.height),
-          };
-          bounds = Some(match bounds {
-            Some(before) => {
-              let Ok(union) = before.union(padded);
-              union
-            }
-            None => padded,
-          });
+          let Ok(()) = Self::bounds_for_area(frame, &mut bounds, area);
         }
         None => {}
       }
     }
 
     Ok(bounds)
+  }
+
+  fn bounds_for_area(
+    frame: Frame,
+    bounds: &mut Option<Area>,
+    area: Area,
+  ) -> core::result::Result<(), Never> {
+    let padded = Area {
+      left: area.left.within_limits_subtract(1),
+      top: area.top.within_limits_subtract(1),
+      right: area.right.within_limits_add(1).min(frame.device.width),
+      bottom: area.bottom.within_limits_add(1).min(frame.device.height),
+    };
+    *bounds = Some(match *bounds {
+      Some(before) => {
+        let Ok(union) = before.union(padded);
+        union
+      }
+      None => padded,
+    });
+    Ok(())
   }
 
   pub(super) fn update(
@@ -324,10 +363,7 @@ impl Backdrop {
         None => {}
       },
       Background::Indicator(saved) => {
-        match saved {
-          Some(patch) => patch.apply(frame.device, output)?,
-          None => {}
-        }
+        Self::paint_indicator(output, frame, saved)?;
 
         let moved = next.reject(|&area| Some(area) == *covered);
 
@@ -347,6 +383,19 @@ impl Backdrop {
 
     *covered = next;
     over_region(output, frame, marker, origin).map_err(io::Error::other)
+  }
+
+  fn paint_indicator(
+    output: &mut [u8],
+    frame: Frame,
+    saved: &mut Option<Patch>,
+  ) -> io::Result<()> {
+    match saved {
+      Some(patch) => patch.apply(frame.device, output)?,
+      None => {}
+    }
+
+    Ok(())
   }
 }
 
@@ -390,6 +439,9 @@ mod tests {
     let mut shapes = vec![Shape::Panel(back)];
     cached.paint(&mut observed, frame, place, &shapes)?;
 
+    let Ok(()) = cached.prepare(None, Some(1));
+    assert_eq!(cached.reusable_marker(), Ok(Some(1)));
+
     for (x, y) in [(7, 7), (15, 14), (3, 15), (18, 19)] {
       let at = Point { x, y };
       let size = Size {
@@ -422,8 +474,10 @@ mod tests {
     cached.paint_damage(&mut observed, None, &[])?;
     assert_eq!(observed, reference);
 
-    let Ok(()) = cached.scene(Some(1));
+    let Ok(()) = cached.prepare(None, Some(2));
     assert_eq!(cached.reusable_marker(), Ok(None));
+    let paint = crate::frame_target::Paint(crate::frame_target::Target::EXAMPLE);
+    let Ok(()) = cached.prepare(Some(&paint), Some(1));
     let changed = [Shape::Panel(Panel {
       fill: Oklch::WHITE,
       ..back

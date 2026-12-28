@@ -26,17 +26,13 @@ pub(crate) struct Jp2Box<'a> {
 pub(crate) fn read<'a>(
   reader: &mut BitReader<'a>,
 ) -> core::result::Result<Option<Jp2Box<'a>>, console_core_never::Never> {
-  let l_box = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let l_box = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
-  let t_box = match match reader.read_u32() {
-    Ok(value) => value,
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+  let t_box = match reader.read_u32() {
+    Ok(Some(value)) => value,
+    Ok(None) => return Ok(None),
   };
 
   let data = match l_box {
@@ -51,11 +47,9 @@ pub(crate) fn read<'a>(
     }
 
     1 => {
-      let xl_box = match (match match reader.read_u64() {
-        Ok(value) => value,
-      } {
-        Some(value) => value,
-        None => return Ok(None),
+      let xl_box = match (match reader.read_u64() {
+        Ok(Some(value)) => value,
+        Ok(None) => return Ok(None),
       })
       .checked_sub(16)
       {

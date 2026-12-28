@@ -1,6 +1,5 @@
 //! Instance state for TrueType hinting.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::{
   FontProgram, HintOutline, PointFlags, Target,
   cow_slice::CowSlice,
@@ -13,6 +12,7 @@ use super::{
   zone::Zone,
 };
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_font_reading::{
   TableProvider,
   types::{F2Dot14, F26Dot6, Fixed, Point},
@@ -123,11 +123,20 @@ impl HintInstance {
       kind: HintErrorKind::InvalidOutlineBufferLength,
     };
 
-    (!(outline.twilight_original_scaled.len() != self.twilight_original_scaled.len()
-      || outline.twilight_scaled.len() != self.twilight_scaled.len()
-      || outline.twilight_flags.len() != self.twilight_flags.len()
-      || outline.phantom.len() < 4))
-      .then_some(())
+    ([
+      outline.twilight_original_scaled.len(),
+      outline.twilight_scaled.len(),
+      outline.twilight_flags.len(),
+    ] == [
+      self.twilight_original_scaled.len(),
+      self.twilight_scaled.len(),
+      self.twilight_flags.len(),
+    ])
+    .then_some(())
+    .ok_or_else(buffer_error)?;
+    outline
+      .phantom
+      .first_chunk::<4>()
       .ok_or_else(buffer_error)?;
 
     let Ok(phantom_start) = console_core_number_conversion::fitted::<_, u64>(
@@ -224,6 +233,15 @@ impl HintInstance {
 
     let Ok(compatibility) = engine.backward_compatibility();
 
+    Self::hint_with_compatibility(outline, buffer_error, phantom_start, compatibility)
+  }
+
+  fn hint_with_compatibility(
+    outline: &mut HintOutline,
+    buffer_error: HintError,
+    phantom_start: u64,
+    compatibility: crate::choices::BackwardCompatibility,
+  ) -> Result<(), HintError> {
     match compatibility {
       crate::BackwardCompatibility::Disabled => {
         let phantom_points = match outline.scaled.get({

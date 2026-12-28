@@ -41,12 +41,7 @@ fn calculator_keypad(criterion: &mut Criterion) -> Result<(), FixtureError> {
   let page = build().pop().ok_or(FixtureError::MissingPage)?;
   let Ok(rows) = page.rows.read();
 
-  for digit in ["1", "2", "3"] {
-    let button = key(&rows, digit)?;
-    let _ = (button.does)(&Nowhere);
-  }
-
-  let sign = key(&rows, "\u{b1}")?;
+  let sign = calculator_keypad_sign(&rows)?;
   let _ = (sign.does)(&Nowhere);
   let Ok(updated) = page.rows.read();
   let display = updated
@@ -70,6 +65,15 @@ fn calculator_keypad(criterion: &mut Criterion) -> Result<(), FixtureError> {
   let Ok(()) = done();
 
   Ok(())
+}
+
+fn calculator_keypad_sign(rows: &std::vec::Vec<Row>) -> Result<ButtonPress, FixtureError> {
+  for digit in ["1", "2", "3"] {
+    let button = key(rows, digit)?;
+    let _ = (button.does)(&Nowhere);
+  }
+
+  key(rows, "\u{b1}")
 }
 
 fn main() -> Result<(), FixtureError> {

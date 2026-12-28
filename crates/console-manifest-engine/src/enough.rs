@@ -21,8 +21,8 @@
 //! someone chose, the way everything else in this crate that decides something
 //! is handed what it decides about.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use console_battery::{Cable, Charge, Levels, NEVER, Step};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 
 pub const MARGIN: i32 = 15;
@@ -55,7 +55,7 @@ pub fn enough(charge: Charge, levels: Levels) -> Result<Enough, Never> {
   enough_continued(charge, levels)
 }
 
-fn enough_continued(charge: Charge, levels: Levels, ) -> Result<Enough, Never> {
+fn enough_continued(charge: Charge, levels: Levels) -> Result<Enough, Never> {
   let percent = match charge.percent {
     Some(percent) => percent,
     None => return Ok(Enough::Yes),

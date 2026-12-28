@@ -14,12 +14,12 @@ use console_core_time::{Duration, MonotonicClock};
 use console_input_controller::clock::{self, LocalTime};
 use console_input_controller::mode::WakeState;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
+use console_operating_system::file_changes::notifications;
 use console_operating_system::input::{self, LocalInput};
 use console_operating_system::latch::{self, Activity, LocalWakeups, Wakeups};
 use console_operating_system::run_shared;
-use console_waiting::clock::SystemMonotonicClock;
 use console_operating_system_descriptors::WatchSource;
-use console_operating_system::file_changes::notifications;
+use console_waiting::clock::SystemMonotonicClock;
 
 pub(super) trait Notifications: Polling {
   fn drain(&mut self, from: &OwnedFd) -> Result<Activity, Never>;
@@ -167,10 +167,7 @@ impl Host for LocalHost {
   }
 }
 
-fn watch_bindings(
-  listening: &OwnedFd,
-  folder: Option<&Path>,
-) -> Result<(), Never> {
+fn watch_bindings(listening: &OwnedFd, folder: Option<&Path>) -> Result<(), Never> {
   match folder.map(|directory| {
     (
       directory,

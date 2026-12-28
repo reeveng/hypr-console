@@ -659,6 +659,10 @@ fn dct32(x: &[f32; 32]) -> Result<[f32; 32], Never> {
   split(&mut work, 8, &COS_4)?;
   split(&mut work, 4, &COS_2)?;
 
+  dct32_with_work(&mut work)
+}
+
+fn dct32_with_work(work: &mut [f32; 32]) -> Result<[f32; 32], Never> {
   for [front, back] in work.as_chunks_mut::<2>().0.iter_mut() {
     let (a, b) = (*front, *back);
 
@@ -666,12 +670,12 @@ fn dct32(x: &[f32; 32]) -> Result<[f32; 32], Never> {
     *back = (a - b) * COS_1;
   }
 
-  join(&mut work, 4)?;
-  join(&mut work, 8)?;
-  join(&mut work, 16)?;
-  join(&mut work, 32)?;
+  join(work, 4)?;
+  join(work, 8)?;
+  join(work, 16)?;
+  join(work, 32)?;
 
-  Ok(work)
+  Ok(*work)
 }
 
 fn next_vector(d: &[f32; 32]) -> Result<[f32; 64], Never> {
@@ -729,29 +733,7 @@ pub fn synthesis(
 
     state.v_vec.rotate_right(1);
 
-    for newest in state.v_vec.first_mut().into_iter() {
-      *newest = vector;
-    }
-
-    let mut accumulated = [0f32; 32];
-
-    let windows = SYNTHESIS_D.as_chunks::<64>().0.iter();
-
-    for (pair, window) in state.v_vec.as_chunks::<2>().0.iter().zip(windows) {
-      let [near, far] = pair;
-
-      for ((sum, v), d) in accumulated.iter_mut().zip(near.iter()).zip(window.iter()) {
-        *sum += v * d;
-      }
-
-      for ((sum, v), d) in accumulated
-        .iter_mut()
-        .zip(far.iter().skip(32))
-        .zip(window.iter().skip(32))
-      {
-        *sum += v * d;
-      }
-    }
+    let Ok(accumulated) = synthesis_for_block(state, vector);
 
     for (slot, sum) in block.iter_mut().zip(accumulated) {
       *slot = sum.clamp(-1.0, 1.0);
@@ -759,6 +741,37 @@ pub fn synthesis(
   }
 
   Ok(())
+}
+
+fn synthesis_for_block(
+  state: &mut SynthesisState,
+  vector: [f32; 64],
+) -> Result<[f32; 32], Never> {
+  for newest in state.v_vec.first_mut().into_iter() {
+    *newest = vector;
+  }
+
+  let mut accumulated = [0f32; 32];
+
+  let windows = SYNTHESIS_D.as_chunks::<64>().0.iter();
+
+  for (pair, window) in state.v_vec.as_chunks::<2>().0.iter().zip(windows) {
+    let [near, far] = pair;
+
+    for ((sum, v), d) in accumulated.iter_mut().zip(near.iter()).zip(window.iter()) {
+      *sum += v * d;
+    }
+
+    for ((sum, v), d) in accumulated
+      .iter_mut()
+      .zip(far.iter().skip(32))
+      .zip(window.iter().skip(32))
+    {
+      *sum += v * d;
+    }
+  }
+
+  Ok(accumulated)
 }
 
 #[cfg(test)]

@@ -14,8 +14,8 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#Reordering_Resolved_Levels>
 
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 use core::ops::Range;
 
@@ -51,10 +51,7 @@ pub(crate) fn line_levels(
 
     match found {
       Some(BidiClass::B | BidiClass::S) => {
-        let from = match reset_from {
-          Some(from) => from,
-          None => position,
-        };
+        let Ok(from) = line_levels_for_character(reset_from, position);
         let Ok(()) = filled(levels, from..after, line.paragraph_level);
 
         reset_from = None;
@@ -91,12 +88,33 @@ pub(crate) fn line_levels(
 
     let Ok(now) = at(levels, position);
 
-    match now {
-      Some(level) => previous = level,
-      None => {}
-    }
+    let Ok(()) = line_levels_on_character(&mut previous, now);
   }
 
+  line_levels_with_reset_from(levels, line, reset_from)
+}
+
+fn line_levels_for_character(reset_from: Option<u32>, position: u32) -> Result<u32, Never> {
+  Ok(match reset_from {
+    Some(from) => from,
+    None => position,
+  })
+}
+
+fn line_levels_on_character(previous: &mut Level, now: Option<Level>) -> Result<(), Never> {
+  match now {
+    Some(level) => *previous = level,
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn line_levels_with_reset_from(
+  levels: &mut [Level],
+  line: &Line<'_>,
+  reset_from: Option<u32>,
+) -> Result<(), Never> {
   match reset_from {
     Some(from) => filled(levels, from..line.range.end, line.paragraph_level),
     None => Ok(()),
@@ -117,19 +135,7 @@ pub(crate) fn runs(levels: &[Level], line: Range<u32>) -> Result<Vec<LevelRun>, 
         },
       };
 
-      for (position, &level) in (line.start..).zip(within).skip(1) {
-        match level.cmp(&run.1) {
-          Ordering::Equal => {}
-          Ordering::Less | Ordering::Greater => {
-            let Ok(depth) = run.1.number();
-
-            found.push((run.0..position, depth));
-            run = (position, level);
-          }
-        }
-      }
-
-      let Ok(depth) = run.1.number();
+      let Ok(depth) = runs_depth(&line, &mut found, &mut run, within);
 
       found.push((run.0..line.end, depth));
 
@@ -139,6 +145,27 @@ pub(crate) fn runs(levels: &[Level], line: Range<u32>) -> Result<Vec<LevelRun>, 
     }
     None => Vec::new(),
   })
+}
+
+fn runs_depth(
+  line: &Range<u32>,
+  found: &mut Vec<(Range<u32>, u8)>,
+  run: &mut (u32, Level),
+  within: &[Level],
+) -> Result<u8, Never> {
+  for (position, &level) in (line.start..).zip(within).skip(1) {
+    match level.cmp(&run.1) {
+      Ordering::Equal => {}
+      Ordering::Less | Ordering::Greater => {
+        let Ok(depth) = run.1.number();
+
+        found.push((run.0..position, depth));
+        *run = (position, level);
+      }
+    }
+  }
+
+  run.1.number()
 }
 
 pub(crate) fn visual_order(levels: &[Level]) -> Result<Vec<u32>, Never> {
@@ -163,11 +190,17 @@ fn reversed<T>(held: &mut [(T, u8)]) -> Result<(), Never> {
   };
 
   for depth in (first_odd..=deepest).rev() {
-    for stretch in held.chunk_by_mut(|left, right| (left.1 >= depth) == (right.1 >= depth)) {
-      match stretch.first().map(|&(_, held_2)| held_2.cmp(&depth)) {
-        Some(Ordering::Equal | Ordering::Greater) => stretch.reverse(),
-        Some(Ordering::Less) | None => {}
-      }
+    let Ok(()) = reversed_for_depth(held, depth);
+  }
+
+  Ok(())
+}
+
+fn reversed_for_depth<T>(held: &mut [(T, u8)], depth: u8) -> Result<(), Never> {
+  for stretch in held.chunk_by_mut(|left, right| (left.1 >= depth) == (right.1 >= depth)) {
+    match stretch.first().map(|&(_, held_2)| held_2.cmp(&depth)) {
+      Some(Ordering::Equal | Ordering::Greater) => stretch.reverse(),
+      Some(Ordering::Less) | None => {}
     }
   }
 

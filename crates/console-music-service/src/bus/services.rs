@@ -21,7 +21,7 @@ use super::Effect;
 pub trait PlayerServices: BookmarkStorage<Files: FileSystem> {
   type Timing: TimingSources + Journal;
   type Playback: Inhibitor;
-  type Entropy: Randomness;
+  type Entropy: Randomness<Error = io::Error>;
 
   fn paths(&mut self) -> &mut (Self::Places, Self::Files);
 
@@ -46,11 +46,11 @@ pub struct LocalPlayer {
 }
 
 impl LocalPlayer {
-  pub const fn new() -> Result<Self, Never> {
+  pub fn new() -> Result<Self, Never> {
     Ok(Self {
       paths: (LocalPlaces, LocalFiles),
       timing: LocalTiming,
-      playback: LocalPlayback,
+      playback: LocalPlayback::default(),
       randomness: SystemRandomness,
     })
   }

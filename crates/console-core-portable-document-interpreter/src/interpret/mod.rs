@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use crate::color::ColorSpace;
 use crate::context::Context;
 use crate::convert::{convert_line_cap, convert_line_join};
@@ -19,6 +18,7 @@ use crate::x_object::{
 };
 use crate::{BlendMode, FillRule};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_portable_document_syntax::content::TypedIter;
 use console_core_portable_document_syntax::content::ops::TypedInstruction;
@@ -298,13 +298,14 @@ fn draw_highlight_without_appearance<'a>(
         })
         .collect()
     };
-    let quad_points =
-      match numbers(QUADPOINTS).reject(|q| q.is_empty() || q.len().wrapping_rem(8) != 0) {
-        Some(quad_points) => quad_points,
-        None => {
-          return Ok(());
-        }
-      };
+    let quad_points = match numbers(QUADPOINTS)
+      .reject(|q| !matches!((q.len(), q.len().wrapping_rem(8)), (1.., 0)))
+    {
+      Some(quad_points) => quad_points,
+      None => {
+        return Ok(());
+      }
+    };
     let (color_space, color) = match numbers(C).as_deref() {
       Some(&[g]) => {
         let Ok(device_gray) = ColorSpace::device_gray();
@@ -344,13 +345,7 @@ fn draw_highlight_without_appearance<'a>(
     state.non_stroke_color = color;
     state.non_stroke_pattern = None;
     let Ok(opacity_entry) = annot.get::<f32>(CA);
-    state.non_stroke_alpha = Opacity(
-      match opacity_entry {
-        ::core::option::Option::Some(present) => present,
-        ::core::option::Option::None => 1.0,
-      }
-      .clamp(0.0, 1.0),
-    );
+    let Ok(()) = draw_non_stroke_alpha(state, opacity_entry);
     state.soft_mask = None;
     state.blend_mode = BlendMode::Multiply;
     context.path = path;
@@ -358,6 +353,20 @@ fn draw_highlight_without_appearance<'a>(
     let Ok(()) = context.restore_state(device);
   };
 
+  Ok(())
+}
+
+fn draw_non_stroke_alpha(
+  state: &mut crate::interpret::state::GraphicsState<'_>,
+  opacity_entry: Option<f32>,
+) -> Result<(), Never> {
+  state.non_stroke_alpha = Opacity(
+    match opacity_entry {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => 1.0,
+    }
+    .clamp(0.0, 1.0),
+  );
   Ok(())
 }
 
@@ -1401,11 +1410,10 @@ fn execute_operation<'a>(
         explicit_value
       })
       .text_state
-      .leading = TextSpace(
-        match ::console_core_number_conversion::nearest_f32_from_f64(-ty) {
-          ::core::result::Result::Ok(_converted_number) => _converted_number,
-        },
-      );
+      .leading = TextSpace({
+        let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_f64(-ty);
+        _converted_number
+      });
       let Ok(()) = text::next_line(context, kurbo::Vec2::new(tx, ty));
     }
     TypedInstruction::ShapeGlyph(_) => {}

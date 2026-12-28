@@ -148,8 +148,12 @@ impl ScalingMatrices {
     )
   )]
   pub fn weights(&self) -> ScalingWeights {
-    let flat = self.m4.iter().flatten().all(|&weight| weight == 16)
-      && self.m8.iter().flatten().all(|&weight| weight == 16);
+    let flat = self
+      .m4
+      .iter()
+      .flatten()
+      .chain(self.m8.iter().flatten())
+      .all(|&weight| weight == 16);
 
     ScalingWeights::from(flat)
   }
@@ -282,10 +286,7 @@ fn parse_scaling_lists(
   let Ok(mut out) = ZzLists::flat();
 
   for slot in 0_u8..6 {
-    let default = match slot {
-      0..=2 => DEFAULT_4X4_INTRA,
-      _ => DEFAULT_4X4_INTER,
-    };
+    let Ok(default) = parse_slot(slot);
     let flag = scaling_flag(reader, [slot, count])?;
     let values = match flag {
       Bit::One => match { parse_scaling_list::<16>(reader)? } {
@@ -311,10 +312,7 @@ fn parse_scaling_lists(
       Some(::core::cmp::Ordering::Less) | None => {}
     }
 
-    let default = match slot.wrapping_rem(2) {
-      0 => DEFAULT_8X8_INTRA,
-      _ => DEFAULT_8X8_INTER,
-    };
+    let Ok(default) = parse_wrapping_rem(slot);
     let flag = scaling_flag(reader, [position, count])?;
     let values = match flag {
       Bit::One => match { parse_scaling_list::<64>(reader)? } {
@@ -342,6 +340,20 @@ fn parse_scaling_lists(
   }
 
   Ok(out)
+}
+
+fn parse_slot(slot: u8) -> core::result::Result<[u8; 16], Never> {
+  Ok(match slot {
+    0..=2 => DEFAULT_4X4_INTRA,
+    _ => DEFAULT_4X4_INTER,
+  })
+}
+
+fn parse_wrapping_rem(slot: u8) -> core::result::Result<[u8; 64], Never> {
+  Ok(match slot.wrapping_rem(2) {
+    0 => DEFAULT_8X8_INTRA,
+    _ => DEFAULT_8X8_INTER,
+  })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -665,32 +677,11 @@ fn parse_sequence_format(reader: &mut BitReader, profile: u8) -> Result<Sequence
     }
   }
 
-  let chroma_format_idc = reader.read_ue()?;
-  ensure(chroma_format_idc <= 3, || "chroma_format_idc out of range")?;
-  let separate_colour_plane = match chroma_format_idc {
-    3 => reader.read_flag()?,
-    _ => Bit::Zero,
-  };
-  let luma_depth_encoded = reader.read_ue()?;
-  let chroma_depth_encoded = reader.read_ue()?;
-  let bit_depth_luma = luma_depth_encoded.wrapping_add(8);
-  let bit_depth_chroma = chroma_depth_encoded.wrapping_add(8);
-  ensure(
-    bit_depth_luma <= 14 && bit_depth_chroma <= 14,
-    || "bit depth out of range",
-  )?;
+  let (chroma_format_idc, separate_colour_plane) = parse_chroma_format_idc(reader)?;
+  let (bit_depth_luma, bit_depth_chroma) = parse_bit_depth_luma(reader)?;
   let bypass = reader.read_flag()?;
   let matrices = reader.read_flag()?;
-  let scaling_lists = match matrices {
-    Bit::One => {
-      let count = match chroma_format_idc {
-        3 => 12,
-        _ => 8,
-      };
-      parse_scaling_lists(reader, count, None)?
-    }
-    Bit::Zero => flat,
-  };
+  let scaling_lists = parse_flat(reader, flat, chroma_format_idc, matrices)?;
   Ok(SequenceFormat {
     chroma_format_idc,
     separate_colour_plane,
@@ -699,6 +690,46 @@ fn parse_sequence_format(reader: &mut BitReader, profile: u8) -> Result<Sequence
     bypass,
     seq_scaling_matrix_present: matrices,
     scaling_lists,
+  })
+}
+
+fn parse_chroma_format_idc(reader: &mut BitReader) -> Result<(u32, Bit)> {
+  let chroma_format_idc = reader.read_ue()?;
+  ensure(chroma_format_idc <= 3, || "chroma_format_idc out of range")?;
+  let separate_colour_plane = match chroma_format_idc {
+    3 => reader.read_flag()?,
+    _ => Bit::Zero,
+  };
+  Ok((chroma_format_idc, separate_colour_plane))
+}
+
+fn parse_bit_depth_luma(reader: &mut BitReader) -> Result<(u32, u32)> {
+  let luma_depth_encoded = reader.read_ue()?;
+  let chroma_depth_encoded = reader.read_ue()?;
+  let bit_depth_luma = luma_depth_encoded.wrapping_add(8);
+  let bit_depth_chroma = chroma_depth_encoded.wrapping_add(8);
+  ensure(
+    matches!((bit_depth_luma, bit_depth_chroma), (..=14, ..=14)),
+    || "bit depth out of range",
+  )?;
+  Ok((bit_depth_luma, bit_depth_chroma))
+}
+
+fn parse_flat(
+  reader: &mut BitReader,
+  flat: ZzLists,
+  chroma_format_idc: u32,
+  matrices: Bit,
+) -> Result<ZzLists> {
+  Ok(match matrices {
+    Bit::One => {
+      let count = match chroma_format_idc {
+        3 => 12,
+        _ => 8,
+      };
+      parse_scaling_lists(reader, count, None)?
+    }
+    Bit::Zero => flat,
   })
 }
 
@@ -729,17 +760,7 @@ fn read_poc_syntax(reader: &mut BitReader) -> Result<PocSyntax> {
       )?;
     }
     1 => {
-      let always_zero = reader.read_flag()?;
-      poc.always_zero = always_zero == Bit::One;
-      let checked_value = reader.read_se()?;
-      poc.non_reference = checked_value;
-      let checked_value_2 = reader.read_se()?;
-      poc.top_to_bottom = checked_value_2;
-      let cycle = reader.read_ue()?;
-      ensure(
-        cycle <= 255,
-        || "num_ref_frames_in_pic_order_cnt_cycle out of range",
-      )?;
+      let cycle = read_cycle(reader, &mut poc)?;
 
       for _ in 0..cycle {
         let offset = reader.read_se()?;
@@ -753,6 +774,21 @@ fn read_poc_syntax(reader: &mut BitReader) -> Result<PocSyntax> {
   Ok(poc)
 }
 
+fn read_cycle(reader: &mut BitReader, poc: &mut PocSyntax) -> Result<u32> {
+  let always_zero = reader.read_flag()?;
+  poc.always_zero = always_zero == Bit::One;
+  let checked_value = reader.read_se()?;
+  poc.non_reference = checked_value;
+  let checked_value_2 = reader.read_se()?;
+  poc.top_to_bottom = checked_value_2;
+  let cycle = reader.read_ue()?;
+  ensure(
+    cycle <= 255,
+    || "num_ref_frames_in_pic_order_cnt_cycle out of range",
+  )?;
+  Ok(cycle)
+}
+
 struct SequenceGeometry {
   columns: u32,
   rows: u32,
@@ -763,17 +799,10 @@ struct SequenceGeometry {
 }
 
 fn read_sequence_geometry(reader: &mut BitReader) -> Result<SequenceGeometry> {
-  let width = reader.read_ue()?;
-  let height = reader.read_ue()?;
-  let columns = width.wrapping_add(1);
-  let rows = height.wrapping_add(1);
-  ensure(columns <= 1024 && rows <= 1024, || "picture too large")?;
+  let (columns, rows) = read_columns(reader)?;
   let frame_mode = reader.read_flag()?;
   let coding = FrameCoding::from(frame_mode);
-  let adaptive = match coding {
-    FrameCoding::FrameOrField => reader.read_flag()?,
-    FrameCoding::FrameOnly => Bit::Zero,
-  };
+  let adaptive = read_adaptive(reader, coding)?;
   let direct = reader.read_flag()?;
   let inference = DirectInference::from(direct);
   let checked_value = reader.read_flag()?;
@@ -797,6 +826,25 @@ fn read_sequence_geometry(reader: &mut BitReader) -> Result<SequenceGeometry> {
   })
 }
 
+fn read_columns(reader: &mut BitReader) -> Result<(u32, u32)> {
+  let width = reader.read_ue()?;
+  let height = reader.read_ue()?;
+  let columns = width.wrapping_add(1);
+  let rows = height.wrapping_add(1);
+  ensure(
+    matches!((columns, rows), (..=1024, ..=1024)),
+    || "picture too large",
+  )?;
+  Ok((columns, rows))
+}
+
+fn read_adaptive(reader: &mut BitReader, coding: FrameCoding) -> Result<Bit> {
+  Ok(match coding {
+    FrameCoding::FrameOrField => reader.read_flag()?,
+    FrameCoding::FrameOnly => Bit::Zero,
+  })
+}
+
 fn validate_crop(sps: &Sps) -> Result<()> {
   match sps.frame_crop {
     Some((left, right, top, bottom)) => {
@@ -804,8 +852,12 @@ fn validate_crop(sps: &Sps) -> Result<()> {
       let Ok(width) = sps.width();
       let Ok(height) = sps.height();
       ensure(
-        left.wrapping_add(right).wrapping_mul(x) < width
-          && top.wrapping_add(bottom).wrapping_mul(y) < height,
+        [
+          (left.wrapping_add(right).wrapping_mul(x), width),
+          (top.wrapping_add(bottom).wrapping_mul(y), height),
+        ]
+        .into_iter()
+        .all(|(crop, extent)| crop < extent),
         || "frame cropping exceeds picture size",
       )?;
     }
@@ -820,44 +872,15 @@ impl Sps {
     let Ok(mut reader) = BitReader::new(rbsp);
     let profile_idc = reader.read_byte()?;
     let constraint_flags = reader.read_byte()?;
-    let level_idc = reader.read_byte()?;
-    let id = reader.read_ue()?;
-    ensure(id < 32, || {
-      format!("seq_parameter_set_id {id} out of range")
-    })?;
+    let (level_idc, id) = Self::parse_level_idc(&mut reader)?;
     let format = parse_sequence_format(&mut reader, profile_idc)?;
     let frame_bits = reader.read_ue()?;
     let log2_max_frame_num = frame_bits.wrapping_add(4);
-    ensure(
-      log2_max_frame_num <= 16,
-      || "log2_max_frame_num out of range",
-    )?;
-    let poc = read_poc_syntax(&mut reader)?;
-    let max_num_ref_frames = reader.read_ue()?;
-    ensure(
-      max_num_ref_frames <= 16,
-      || "max_num_ref_frames out of range",
-    )?;
+    let (poc, max_num_ref_frames) = Self::parse_poc(&mut reader, log2_max_frame_num)?;
     let gaps = reader.read_flag()?;
     let geometry = read_sequence_geometry(&mut reader)?;
-    let checked_value = reader.read_flag()?;
-    let vui = match checked_value {
-      Bit::One => {
-        let parsed = parse_video_usability_information(&mut reader)?;
-        Some(parsed)
-      }
-      Bit::Zero => None,
-    };
-    let scaling = match format.seq_scaling_matrix_present {
-      Bit::One => {
-        let Ok(matrices) = format.scaling_lists.to_matrices();
-        matrices
-      }
-      Bit::Zero => {
-        let Ok(flat) = ScalingMatrices::flat();
-        flat
-      }
-    };
+    let vui = Self::parse_vui(&mut reader)?;
+    let Ok(scaling) = Self::parse_scaling(&format);
     let sps = Self {
       profile_idc,
       constraint_flags,
@@ -890,6 +913,53 @@ impl Sps {
     };
     validate_crop(&sps)?;
     Ok(sps)
+  }
+
+  fn parse_level_idc(reader: &mut BitReader<'_>) -> Result<(u8, u32)> {
+    let level_idc = reader.read_byte()?;
+    let id = reader.read_ue()?;
+    ensure(id < 32, || {
+      format!("seq_parameter_set_id {id} out of range")
+    })?;
+    Ok((level_idc, id))
+  }
+
+  fn parse_poc(reader: &mut BitReader<'_>, log2_max_frame_num: u32) -> Result<(PocSyntax, u32)> {
+    ensure(
+      log2_max_frame_num <= 16,
+      || "log2_max_frame_num out of range",
+    )?;
+    let poc = read_poc_syntax(reader)?;
+    let max_num_ref_frames = reader.read_ue()?;
+    ensure(
+      max_num_ref_frames <= 16,
+      || "max_num_ref_frames out of range",
+    )?;
+    Ok((poc, max_num_ref_frames))
+  }
+
+  fn parse_vui(reader: &mut BitReader<'_>) -> Result<Option<Vui>> {
+    let checked_value = reader.read_flag()?;
+    Ok(match checked_value {
+      Bit::One => {
+        let parsed = parse_video_usability_information(reader)?;
+        Some(parsed)
+      }
+      Bit::Zero => None,
+    })
+  }
+
+  fn parse_scaling(format: &SequenceFormat) -> core::result::Result<ScalingMatrices, Never> {
+    Ok(match format.seq_scaling_matrix_present {
+      Bit::One => {
+        let Ok(matrices) = format.scaling_lists.to_matrices();
+        matrices
+      }
+      Bit::Zero => {
+        let Ok(flat) = ScalingMatrices::flat();
+        flat
+      }
+    })
   }
 
   pub fn chroma_array_type(&self) -> core::result::Result<u32, console_core_never::Never> {
@@ -988,83 +1058,89 @@ impl Sps {
     })
   }
 
+  fn level_buffer_capacity(&self) -> core::result::Result<u32, Never> {
+    const LEVEL_LIMITS: &[(core::ops::RangeInclusive<u8>, u32)] = &[
+      (9..=10, 396),
+      (12..=13, 2376),
+      (20..=20, 2376),
+      (21..=21, 4752),
+      (22..=22, 8100),
+      (30..=30, 8100),
+      (31..=31, 18000),
+      (32..=32, 20480),
+      (40..=41, 32768),
+      (42..=42, 34816),
+      (50..=50, 110400),
+      (51..=52, 184320),
+      (60..=62, 696320),
+    ];
+
+    match (
+      self.level_idc,
+      self.constraint_flags & 0x10,
+      self.profile_idc,
+    ) {
+      (11, 0, _) | (11, _, 100 | 110 | 122 | 244 | 44) => Ok(900),
+      (11, _, _) => Ok(396),
+      _ => match LEVEL_LIMITS
+        .iter()
+        .find(|(levels, _)| levels.contains(&self.level_idc))
+      {
+        Some((_, limit)) => Ok(*limit),
+        None => Ok(184320),
+      },
+    }
+  }
+
+  pub(crate) fn dpb_capacity(&self) -> core::result::Result<u32, Never> {
+    let count = match self
+      .vui
+      .as_ref()
+      .and_then(|vui| vui.bitstream_restriction.as_ref())
+    {
+      Some(restrictions) => restrictions.max_dec_frame_buffering.min(16),
+      None => {
+        let Ok(maximum) = self.level_buffer_capacity();
+        let Ok(height) = self.frame_height_in_mbs();
+        let frame_mbs = self.pic_width_in_mbs.wrapping_mul(height);
+        maximum.wrapping_div(frame_mbs.max(1)).clamp(1, 16)
+      }
+    };
+    Ok(count.max(self.max_num_ref_frames).max(1))
+  }
+
   pub fn max_dpb_frames(
     &self,
   ) -> core::result::Result<
     ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
+    Never,
   > {
-    let max_dpb_mbs: u32 = match self.level_idc {
-      9 => 396,
-      10 => 396,
-      11 => match (self.constraint_flags & 0x10, self.profile_idc) {
-        (0, _) | (_, 100 | 110 | 122 | 244 | 44) => 900,
-        (_, _) => 396,
-      },
-      12 | 13 | 20 => 2376,
-      21 => 4752,
-      22 | 30 => 8100,
-      31 => 18000,
-      32 => 20480,
-      40 | 41 => 32768,
-      42 => 34816,
-      50 => 110400,
-      51 | 52 => 184320,
-      60..=62 => 696320,
-      _ => 184320,
-    };
-    let frame_mbs = u32::wrapping_mul(self.pic_width_in_mbs, {
-      let Ok(explicit_value) = self.frame_height_in_mbs();
-      explicit_value
-    });
-    let Ok(mut n) = console_core_number_conversion::wrapped_index(
-      ::core::primitive::u32::wrapping_div(max_dpb_mbs, frame_mbs.max(1)).clamp(1, 16),
-    );
+    let Ok(capacity) = self.dpb_capacity();
+    console_core_number_conversion::wrapped_index(capacity)
+  }
 
+  pub(crate) fn reorder_depth(&self) -> core::result::Result<u32, Never> {
     match self
       .vui
       .as_ref()
-      .and_then(|v| v.bitstream_restriction.as_ref())
+      .and_then(|vui| vui.bitstream_restriction.as_ref())
     {
-      Some(br) => {
-        let Ok(max_dec_frame_buffering) =
-          console_core_number_conversion::wrapped_index(br.max_dec_frame_buffering);
-        n = max_dec_frame_buffering.min(16);
-      }
-      None => {}
+      Some(restrictions) => Ok(restrictions.max_num_reorder_frames),
+      None => match (self.profile_idc, self.constraint_flags & 0x10) {
+        (44 | 86 | 100 | 110 | 122 | 244, 0x10) => Ok(0),
+        _ => self.dpb_capacity(),
+      },
     }
-
-    let Ok(max_num_ref_frames) =
-      console_core_number_conversion::wrapped_index(self.max_num_ref_frames);
-
-    Ok(n.max(max_num_ref_frames).max(1))
   }
 
   pub fn max_num_reorder_frames(
     &self,
   ) -> core::result::Result<
     ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
+    Never,
   > {
-    match self
-      .vui
-      .as_ref()
-      .and_then(|v| v.bitstream_restriction.as_ref())
-    {
-      Some(br) => {
-        let Ok(max_num_reorder_frames) =
-          console_core_number_conversion::wrapped_index(br.max_num_reorder_frames);
-        return Ok(max_num_reorder_frames);
-      }
-      None => {}
-    }
-
-    match (self.profile_idc, self.constraint_flags & 0x10) {
-      (44 | 86 | 100 | 110 | 122 | 244, 0x10) => return Ok(0),
-      (_, _) => {}
-    }
-
-    self.max_dpb_frames()
+    let Ok(depth) = self.reorder_depth();
+    console_core_number_conversion::wrapped_index(depth)
   }
 
   pub fn check_supported(&self) -> Result<()> {
@@ -1087,6 +1163,10 @@ impl Sps {
       }
     }
 
+    self.check_qpprime_y_zero_transform_bypass()
+  }
+
+  fn check_qpprime_y_zero_transform_bypass(&self) -> Result<()> {
     match (self.bit_depth_luma, self.bit_depth_chroma) {
       (8, 8) => {}
       (_, _) => {
@@ -1155,27 +1235,39 @@ fn read_slice_group_map(reader: &mut BitReader, groups: u32) -> Result<u32> {
       }
     }
     2 => {
-      for _ in 0..groups.wrapping_sub(1) {
-        reader.read_ue()?;
-        reader.read_ue()?;
-      }
+      read_reader(reader, groups)?;
     }
     3..=5 => {
       reader.read_flag()?;
       reader.read_ue()?;
     }
     6 => {
-      let count = reader.read_ue()?;
-      let bits = u32::BITS.wrapping_sub(groups.wrapping_sub(1).leading_zeros());
-
-      for _ in 0..count.wrapping_add(1) {
-        reader.read_bits(bits)?;
-      }
+      read_groups(reader, groups)?;
     }
     _ => {}
   }
 
   Ok(map)
+}
+
+fn read_reader(reader: &mut BitReader, groups: u32) -> Result<()> {
+  for _ in 0..groups.wrapping_sub(1) {
+    reader.read_ue()?;
+    reader.read_ue()?;
+  }
+
+  Ok(())
+}
+
+fn read_groups(reader: &mut BitReader, groups: u32) -> Result<()> {
+  let count = reader.read_ue()?;
+  let bits = u32::BITS.wrapping_sub(groups.wrapping_sub(1).leading_zeros());
+
+  for _ in 0..count.wrapping_add(1) {
+    reader.read_bits(bits)?;
+  }
+
+  Ok(())
 }
 
 struct PictureExtensions {
@@ -1209,21 +1301,34 @@ fn read_picture_extensions(
   let scaling = match matrix_flag {
     Bit::Zero => sps.scaling.clone(),
     Bit::One => {
-      let count = match (mode, sps.chroma_format_idc) {
-        (Bit::Zero, _) => 6,
-        (Bit::One, 3) => 12,
-        (Bit::One, _) => 8,
-      };
-      let fallback = sps
-        .seq_scaling_matrix_present
-        .then_some(())
-        .map(|()| &sps.scaling_lists);
-      let lists = parse_scaling_lists(reader, count, fallback)?;
+      let lists = read_lists(reader, sps, mode)?;
       let Ok(matrices) = lists.to_matrices();
       matrices
     }
   };
 
+  read_scaling(reader, mode, matrix_flag, scaling)
+}
+
+fn read_lists(reader: &mut BitReader, sps: &Sps, mode: Bit) -> Result<ZzLists> {
+  let count = match (mode, sps.chroma_format_idc) {
+    (Bit::Zero, _) => 6,
+    (Bit::One, 3) => 12,
+    (Bit::One, _) => 8,
+  };
+  let fallback = sps
+    .seq_scaling_matrix_present
+    .then_some(())
+    .map(|()| &sps.scaling_lists);
+  parse_scaling_lists(reader, count, fallback)
+}
+
+fn read_scaling(
+  reader: &mut BitReader,
+  mode: Bit,
+  matrix_flag: Bit,
+  scaling: ScalingMatrices,
+) -> Result<PictureExtensions> {
   let second_chroma_qp_index_offset = reader.read_se()?;
   ensure(
     (-12..=12).contains(&second_chroma_qp_index_offset),
@@ -1248,14 +1353,7 @@ struct PictureDefaults {
 }
 
 fn read_picture_defaults(reader: &mut BitReader) -> Result<PictureDefaults> {
-  let l0 = reader.read_ue()?;
-  let l1 = reader.read_ue()?;
-  let ref_l0 = l0.wrapping_add(1);
-  let ref_l1 = l1.wrapping_add(1);
-  ensure(
-    ref_l0 <= 32 && ref_l1 <= 32,
-    || "num_ref_idx_default_active out of range",
-  )?;
+  let (ref_l0, ref_l1) = read_ref_l(reader)?;
   let weighted = reader.read_flag()?;
   let weighting = PredictionWeighting::from(weighted);
   let bipred = reader.read_bits(2)?;
@@ -1279,13 +1377,22 @@ fn read_picture_defaults(reader: &mut BitReader) -> Result<PictureDefaults> {
   })
 }
 
+fn read_ref_l(reader: &mut BitReader) -> Result<(u32, u32)> {
+  let l0 = reader.read_ue()?;
+  let l1 = reader.read_ue()?;
+  let ref_l0 = l0.wrapping_add(1);
+  let ref_l1 = l1.wrapping_add(1);
+  ensure(
+    matches!((ref_l0, ref_l1), (..=32, ..=32)),
+    || "num_ref_idx_default_active out of range",
+  )?;
+  Ok((ref_l0, ref_l1))
+}
+
 impl Pps {
   pub fn parse(rbsp: &[u8], spss: &[Option<Sps>]) -> Result<Pps> {
     let Ok(mut r) = BitReader::new(rbsp);
-    let id = r.read_ue()?;
-    ensure(id < 256, || "pic_parameter_set_id out of range")?;
-    let sps_id = r.read_ue()?;
-    ensure(sps_id < 32, || "seq_parameter_set_id out of range")?;
+    let (id, sps_id) = Self::parse_sps_id(&mut r)?;
     let sps = spss
       .get({
         let Ok(numeric_value) = console_core_number_conversion::wrapped_index(sps_id);
@@ -1297,10 +1404,7 @@ impl Pps {
     let entropy_coding_mode = EntropyCoding::from(checked_value_4);
     let checked_value_5 = r.read_flag()?;
     let bottom_field_pic_order_in_frame_present = SyntaxField::from(checked_value_5);
-    let ue = r.read_ue()?;
-    let num_slice_groups = u32::wrapping_add(ue, 1);
-    ensure(num_slice_groups <= 8, || "num_slice_groups out of range")?;
-    let slice_group_map_type = read_slice_group_map(&mut r, num_slice_groups)?;
+    let (num_slice_groups, slice_group_map_type) = Self::parse_num_slice_groups(&mut r)?;
 
     let defaults = read_picture_defaults(&mut r)?;
     let checked_value_7 = r.read_flag()?;
@@ -1338,6 +1442,22 @@ impl Pps {
       second_chroma_qp_index_offset,
       scaling,
     })
+  }
+
+  fn parse_sps_id(r: &mut BitReader<'_>) -> Result<(u32, u32)> {
+    let id = r.read_ue()?;
+    ensure(id < 256, || "pic_parameter_set_id out of range")?;
+    let sps_id = r.read_ue()?;
+    ensure(sps_id < 32, || "seq_parameter_set_id out of range")?;
+    Ok((id, sps_id))
+  }
+
+  fn parse_num_slice_groups(r: &mut BitReader<'_>) -> Result<(u32, u32)> {
+    let ue = r.read_ue()?;
+    let num_slice_groups = u32::wrapping_add(ue, 1);
+    ensure(num_slice_groups <= 8, || "num_slice_groups out of range")?;
+    let slice_group_map_type = read_slice_group_map(r, num_slice_groups)?;
+    Ok((num_slice_groups, slice_group_map_type))
   }
 }
 
@@ -1405,13 +1525,23 @@ mod tests {
     let Ok(()) = w.write_bits(Field { value: 0, width: 1 });
     let Ok(()) = w.rbsp_trailing();
     let Ok(b) = w.finish();
-    let sps = Sps::parse(&b)?;
+    let mut sps = Sps::parse(&b)?;
     let Ok(width) = sps.width();
     let Ok(height) = sps.height();
     assert_eq!((width, height), (176, 144));
     assert_eq!(sps.pic_order_cnt_type, 2);
     let Ok(crop_rect) = sps.crop_rect();
     assert_eq!(crop_rect, (0, 0, 176, 144));
+    assert_eq!(sps.max_dpb_frames(), Ok(16));
+    assert_eq!(sps.max_num_reorder_frames(), Ok(16));
+
+    sps.level_idc = 11;
+    assert_eq!(sps.max_dpb_frames(), Ok(9));
+    sps.constraint_flags |= 0x10;
+    assert_eq!(sps.max_dpb_frames(), Ok(4));
+    sps.profile_idc = 100;
+    assert_eq!(sps.max_dpb_frames(), Ok(9));
+    assert_eq!(sps.max_num_reorder_frames(), Ok(0));
     ::core::result::Result::Ok(())
   }
 }

@@ -1,9 +1,9 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::xkb::code::Code;
 use crate::xkb::span::Span;
 use crate::xkb::span::SpanUnit;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::index;
@@ -174,7 +174,10 @@ impl CodeMap {
   }
 }
 
-fn code_info<'a>(range: &'a CodeRange, owner: &'a CodeRange) -> Result<Option<CodeInfo<'a>>, Never> {
+fn code_info<'a>(
+  range: &'a CodeRange,
+  owner: &'a CodeRange,
+) -> Result<Option<CodeInfo<'a>>, Never> {
   Ok(match &owner.source {
     Source::Original { code, file, lines } => {
       let lines_2 = lines.get_or_init(|| {

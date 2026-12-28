@@ -159,6 +159,10 @@ fn pivot(rows: &mut [Vec<f64>], column: u32) -> Result<(), Never> {
     None => &mut [],
   };
 
+  pivot_with_largest(largest, rest)
+}
+
+fn pivot_with_largest(largest: u32, rest: &mut [Vec<f64>]) -> Result<(), Never> {
   match (largest.checked_sub(1), rest.split_first_mut()) {
     (Some(further), Some((first, others))) => {
       let Ok(at) = index(further);
@@ -261,14 +265,7 @@ impl Resampler {
       crate::quantities::InputRate(input_rate),
       crate::quantities::OutputRate(OUTPUT_RATE),
     );
-    let cycle = match OUTPUT_RATE.checked_div(divisor) {
-      Some(cycle) => cycle,
-      None => 1,
-    };
-    let period = match NonZeroU64::new(u64::from(cycle)) {
-      Some(period) => period,
-      None => NonZeroU64::MIN,
-    };
+    let Ok((cycle, period)) = Self::prepare_cycle(divisor);
     let mut phases = Vec::new();
 
     for step in 0..i64::from(cycle) {
@@ -288,10 +285,7 @@ impl Resampler {
     let kept = PAST.wrapping_add(future).wrapping_add(GUARD);
     let Ok(length) = index(kept);
     let scaled = i64::from(input_rate).wrapping_mul(i64::from(cycle));
-    let advance = match scaled.checked_div(i64::from(OUTPUT_RATE)) {
-      Some(advance) => advance,
-      None => 0,
-    };
+    let Ok(advance) = Self::prepare_advance(scaled);
 
     Ok(Resampler {
       input_rate,
@@ -303,6 +297,25 @@ impl Resampler {
       history_start: kept.wrapping_neg(),
       taken: 0,
       made: 0,
+    })
+  }
+
+  fn prepare_cycle(divisor: u32) -> Result<(u32, std::num::NonZero<u64>), Never> {
+    let cycle = match OUTPUT_RATE.checked_div(divisor) {
+      Some(cycle) => cycle,
+      None => 1,
+    };
+    let period = match NonZeroU64::new(u64::from(cycle)) {
+      Some(period) => period,
+      None => NonZeroU64::MIN,
+    };
+    Ok((cycle, period))
+  }
+
+  fn prepare_advance(scaled: i64) -> Result<i64, Never> {
+    Ok(match scaled.checked_div(i64::from(OUTPUT_RATE)) {
+      Some(advance) => advance,
+      None => 0,
     })
   }
 
@@ -329,6 +342,22 @@ impl Resampler {
       .wrapping_mul(u64::from(OUTPUT_RATE))
       / rate;
 
+    let Ok(keep_from) = self.process_keep_from(out, total);
+
+    match keep_from.cmp(&self.history_start) {
+      Ordering::Greater => {
+        let Ok(dropped) = index(keep_from.wrapping_sub(self.history_start));
+
+        self.history.drain(..dropped.min(self.history.len()));
+        self.history_start = keep_from;
+      }
+      Ordering::Less | Ordering::Equal => {}
+    }
+
+    Ok(())
+  }
+
+  fn process_keep_from(&mut self, out: &mut Vec<f32>, total: u64) -> Result<i64, Never> {
     for moment in self.made..total {
       let Ok(cycle) = fitted::<u64, i64>(moment / self.period);
       let Ok(slot) = index(moment % self.period);
@@ -359,20 +388,10 @@ impl Resampler {
 
     self.made = self.made.max(total);
 
-    let keep_from = self
-      .taken
-      .wrapping_sub(PAST.wrapping_add(self.future).wrapping_add(GUARD));
-
-    match keep_from.cmp(&self.history_start) {
-      Ordering::Greater => {
-        let Ok(dropped) = index(keep_from.wrapping_sub(self.history_start));
-
-        self.history.drain(..dropped.min(self.history.len()));
-        self.history_start = keep_from;
-      }
-      Ordering::Less | Ordering::Equal => {}
-    }
-
-    Ok(())
+    Ok(
+      self
+        .taken
+        .wrapping_sub(PAST.wrapping_add(self.future).wrapping_add(GUARD)),
+    )
   }
 }

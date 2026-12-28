@@ -61,11 +61,11 @@
 //! machine and is drawn the same way, as shapes placed by arithmetic that
 //! `console_application_books::grid` does with no screen in the room.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   Percent, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeMap;
@@ -78,9 +78,6 @@ use std::time::SystemTime;
 use console_application_books::annotating::{
   Annotating, AnnotationEffect, AnnotationEvent, Annotations, Gesture, Made, RAIL, Rail, Target,
   Tool, Touch, Typed, Typing, Visible, VisibleLine,
-};
-use console_panel_user_interface::reading::appearance::{
-  self, Appearance, READING_EDGE, TextScale, TextSize,
 };
 use console_application_books::flow::{self, Block, Relative};
 use console_application_books::grid::{self, Direction, Grid, ScrollOffset, Selection};
@@ -108,6 +105,9 @@ use console_input_text::{InputDeletion, TextField};
 use console_operating_system::program_lifetime::BoundToParent;
 use console_panel_user_interface::page::ActionOutcome;
 use console_panel_user_interface::pictures::{self, Side};
+use console_panel_user_interface::reading::appearance::{
+  self, Appearance, READING_EDGE, TextScale, TextSize,
+};
 use console_panel_user_interface::ui::canvas::{Area, AreaLayout, Canvas, Interaction};
 use console_panel_user_interface::ui::painting::Run;
 use console_panel_user_interface::ui::shapes::{
@@ -359,9 +359,11 @@ const AT: Flag = Flag {
 fn saved_location(text: &str) -> Result<Option<Location>, Never> {
   let mut fields = text.split(':');
   let saved = match (fields.next(), fields.next(), fields.next(), fields.next()) {
-    (Some(section), Some(fraction), Some(percent), None) => {
-      SavedLocation { section, fraction, percent }
-    }
+    (Some(section), Some(fraction), Some(percent), None) => SavedLocation {
+      section,
+      fraction,
+      percent,
+    },
     _ => return Ok(None),
   };
 
@@ -793,10 +795,7 @@ impl App {
 
     match LocalFiles::run(console_core_atomic_writes::read_bytes(&open)) {
       Ok(previous) => {
-        let named = match std::str::from_utf8(&previous) {
-          Ok(text) => OsStr::new(text.trim_end()),
-          Err(_path_is_not_utf8) => OsStr::from_bytes(&previous),
-        };
+        let Ok(named) = Self::resume_open_book_named(&previous);
         self.open_path(Path::new(named))
       }
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -807,6 +806,13 @@ impl App {
         }
       },
     }
+  }
+
+  fn resume_open_book_named(previous: &[u8]) -> Result<&OsStr, Never> {
+    Ok(match std::str::from_utf8(previous) {
+      Ok(text) => OsStr::new(text.trim_end()),
+      Err(_path_is_not_utf8) => OsStr::from_bytes(previous),
+    })
   }
 
   fn open_path(&mut self, at: &Path) -> Result<(), Never> {
@@ -899,8 +905,12 @@ impl App {
 
     self.view = View::Library;
 
+    Self::put_open(&open)
+  }
+
+  fn put_open(open: &PathBuf) -> Result<Update, Never> {
     match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&open),
+      console_core_atomic_writes::filesystem::remove_file(open),
     ) {
       Ok(()) => {}
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -955,10 +965,7 @@ impl App {
       }
       (Keysym::Escape, _, _, _) => return Ok(Update::None),
       (Keysym::BackSpace, true, false, KeyPressKind::Initial) => {
-        return Ok(match press.modifiers & KeyPress::CONTROL {
-          1.. => Update::None,
-          0 => Update::Exit,
-        });
+        return Self::library_key_pressed_for_initial(press);
       }
 
       (Keysym::BackSpace, true, false, KeyPressKind::Repeated) => return Ok(Update::None),
@@ -968,6 +975,22 @@ impl App {
 
     let Ok(motion) = direction(key);
 
+    self.library_key_pressed_with_motion(press, room, motion)
+  }
+
+  fn library_key_pressed_for_initial(press: KeyPress) -> Result<Update, Never> {
+    Ok(match press.modifiers & KeyPress::CONTROL {
+      1.. => Update::None,
+      0 => Update::Exit,
+    })
+  }
+
+  fn library_key_pressed_with_motion(
+    &mut self,
+    press: KeyPress,
+    room: Size<u32>,
+    motion: Option<Direction>,
+  ) -> Result<Update, Never> {
     match motion {
       Some(direction) => {
         self.library.search_focus = SearchFocus::Covers;
@@ -1008,13 +1031,7 @@ impl App {
   }
 
   fn search_menu(&mut self, surface: &mut Surface, room: Size<u32>) -> Result<Update, Never> {
-    let place = match self.view {
-      View::Library => {
-        let Ok(area) = search_field(room);
-        Some((area, room))
-      }
-      View::Reader(_) => None,
-    };
+    let Ok(place) = self.search_menu_place(room);
     let Ok(update) = self
       .library
       .edit_menu
@@ -1030,6 +1047,19 @@ impl App {
       field::menu::Update::Edited => self.menu_edited(console_input_text::Typed::Edited),
       field::menu::Update::None => Ok(Update::None),
     }
+  }
+
+  fn search_menu_place(
+    &mut self,
+    room: Size<u32>,
+  ) -> Result<Option<(console_core_geometry::Rectangle<i32>, Size<u32>)>, Never> {
+    Ok(match self.view {
+      View::Library => {
+        let Ok(area) = search_field(room);
+        Some((area, room))
+      }
+      View::Reader(_) => None,
+    })
   }
 
   fn search_input(&mut self, surface: &mut Surface) -> Result<Update, Never> {
@@ -1139,20 +1169,7 @@ impl App {
     let key = press.key;
     let Ok(turn) = turn_of(key);
 
-    let Ok(meant) = console_panel_user_interface::keys::meaning(
-      key,
-      console_panel_user_interface::keys::Driving::Panel,
-    );
-    let key_2 = match meant {
-      console_panel_user_interface::keys::Meaning::More => Keysym::Tab,
-      console_panel_user_interface::keys::Meaning::Abandon
-      | console_panel_user_interface::keys::Meaning::Choose
-      | console_panel_user_interface::keys::Meaning::None
-      | console_panel_user_interface::keys::Meaning::Nudge(_)
-      | console_panel_user_interface::keys::Meaning::Close
-      | console_panel_user_interface::keys::Meaning::Step(_)
-      | console_panel_user_interface::keys::Meaning::Tab(_) => key,
-    };
+    let Ok(key_2) = Self::reader_key_pressed_meant(key);
 
     match (self.annotations.tool, key_2, turn) {
       (_, Keysym::Tab, _) => self.annotate(AnnotationEvent::Walked),
@@ -1164,24 +1181,43 @@ impl App {
       (_, _, Some(turn_2)) => {
         self.reader_action(Activation::Focused, Some(Control::Turn(turn_2)), room)
       }
-      (_, Keysym::Escape | Keysym::BackSpace, None) => {
-        let Ok(page) = self.visible();
-
-        match page {
-          Some(page_2) => self.annotate(AnnotationEvent::Backed(page_2)),
-          None => self.close_book(),
-        }
-      }
+      (_, Keysym::Escape | Keysym::BackSpace, None) => self.reader_key_pressed_page(),
       (_, _, None) => Ok(Update::None),
+    }
+  }
+
+  fn reader_key_pressed_meant(key: Keysym) -> Result<Keysym, Never> {
+    let Ok(meant) = console_panel_user_interface::keys::meaning(
+      key,
+      console_panel_user_interface::keys::Driving::Panel,
+    );
+    Ok(match meant {
+      console_panel_user_interface::keys::Meaning::More => Keysym::Tab,
+      console_panel_user_interface::keys::Meaning::Abandon
+      | console_panel_user_interface::keys::Meaning::Choose
+      | console_panel_user_interface::keys::Meaning::None
+      | console_panel_user_interface::keys::Meaning::Nudge(_)
+      | console_panel_user_interface::keys::Meaning::Close
+      | console_panel_user_interface::keys::Meaning::Step(_)
+      | console_panel_user_interface::keys::Meaning::Tab(_) => key,
+    })
+  }
+
+  fn reader_key_pressed_page(&mut self) -> Result<Update, Never> {
+    let Ok(page) = self.visible();
+
+    match page {
+      Some(page_2) => self.annotate(AnnotationEvent::Backed(page_2)),
+      None => self.close_book(),
     }
   }
 
   fn write_key(&mut self, press: KeyPress) -> Result<Update, Never> {
     let typed = match press.key {
       Keysym::Escape => Some(Typed::Finished),
-      Keysym::BackSpace => Some(match press.modifiers & KeyPress::CONTROL {
-        1.. => Typed::BackspaceWord,
-        0 => Typed::Backspace,
+      Keysym::BackSpace => Some({
+        let Ok(selected_modifiers) = Self::write_modifiers(press);
+        selected_modifiers
       }),
       Keysym::Return | Keysym::KP_Enter => Some(Typed::Newline),
       key_2 => {
@@ -1193,6 +1229,17 @@ impl App {
       }
     };
 
+    self.write_typed(typed)
+  }
+
+  fn write_modifiers(press: KeyPress) -> Result<Typed, Never> {
+    Ok(match press.modifiers & KeyPress::CONTROL {
+      1.. => Typed::BackspaceWord,
+      0 => Typed::Backspace,
+    })
+  }
+
+  fn write_typed(&mut self, typed: Option<Typed>) -> Result<Update, Never> {
     match typed {
       Some(typed_2) => self.annotate(AnnotationEvent::Typed(typed_2)),
       None => Ok(Update::None),
@@ -1545,6 +1592,10 @@ impl App {
       (Gesture::Erasing, _) => Ok(None),
     };
 
+    self.finish_made(made)
+  }
+
+  fn finish_made(&mut self, made: Option<Made>) -> Result<Option<Update>, Never> {
     let event = match made {
       Some(made_2) => AnnotationEvent::Made(made_2),
       None => AnnotationEvent::Dropped,
@@ -1626,20 +1677,7 @@ impl Responder for App {
       PointerEvent::Down { at } => {
         let Ok(at_2) = point_of(at);
 
-        let Ok(handled) = self.library.edit_menu.click(&mut self.library.search, at_2);
-
-        match handled {
-          Some(typed) => {
-            self.pointer_down = None;
-            return self.menu_edited(typed);
-          }
-          None => {}
-        }
-
-        self.pointer_down = Some(at_2);
-        self.pointer_at = Some(at_2);
-
-        self.begin_marking(at_2, room)
+        self.pointer_event_for_down(room, at_2)
       }
       PointerEvent::Moved { at } => {
         let Ok(at_3) = point_of(at);
@@ -1658,15 +1696,7 @@ impl Responder for App {
       PointerEvent::Up => {
         self.pinch = None;
 
-        let Ok(finished) = self.finish_marking(room);
-        let lifted = (self.pointer_down.take(), self.pointer_at.take());
-
-        match (finished, lifted) {
-          (Some(update), _) => Ok(update),
-          (None, (Some(from), Some(to))) => self.lifted(from, to, room),
-          (None, (Some(from), None)) => self.tap(from, room),
-          (None, (None, _)) => Ok(Update::None),
-        }
+        self.pointer_event_for_up(room)
       }
       PointerEvent::Cancelled | PointerEvent::Left => {
         self.pointer_down = None;
@@ -1678,6 +1708,41 @@ impl Responder for App {
         Ok(Update::Redraw)
       }
       PointerEvent::Scrolled { .. } => Ok(Update::None),
+    }
+  }
+}
+
+impl App {
+  fn pointer_event_for_down(
+    &mut self,
+    room: Size<u32>,
+    at_2: Point<i32>,
+  ) -> Result<Update, Never> {
+    let Ok(handled) = self.library.edit_menu.click(&mut self.library.search, at_2);
+
+    match handled {
+      Some(typed) => {
+        self.pointer_down = None;
+        return self.menu_edited(typed);
+      }
+      None => {}
+    }
+
+    self.pointer_down = Some(at_2);
+    self.pointer_at = Some(at_2);
+
+    self.begin_marking(at_2, room)
+  }
+
+  fn pointer_event_for_up(&mut self, room: Size<u32>) -> Result<Update, Never> {
+    let Ok(finished) = self.finish_marking(room);
+    let lifted = (self.pointer_down.take(), self.pointer_at.take());
+
+    match (finished, lifted) {
+      (Some(update), _) => Ok(update),
+      (None, (Some(from), Some(to))) => self.lifted(from, to, room),
+      (None, (Some(from), None)) => self.tap(from, room),
+      (None, (None, _)) => Ok(Update::None),
     }
   }
 }
@@ -1760,19 +1825,7 @@ fn control_at(at: Point<i32>, room: Size<u32>) -> Result<Option<Control>, Never>
     Ok(console_core_geometry::Containment::Outside) => {}
   }
 
-  let mut controls = Vec::new();
-
-  for (index, rail) in (0_u32..).zip(RAIL) {
-    let Ok(button) = rail_button(room, index);
-
-    controls.push((button, Control::Rail(rail)));
-  }
-
-  for turn in [Turn::Back, Turn::Forward] {
-    let Ok(target) = turn_target(room, turn);
-
-    controls.push((target, Control::Turn(turn)));
-  }
+  let Ok(mut controls) = control_at_controls(room);
 
   for zoom in [Zoom::ZoomedOut, Zoom::ZoomedIn] {
     let Ok(button) = zoom_button(zoom);
@@ -1790,11 +1843,35 @@ fn control_at(at: Point<i32>, room: Size<u32>) -> Result<Option<Control>, Never>
   )
 }
 
+fn control_at_controls(room: Size<u32>) -> Result<Vec<(Panel, Control)>, Never> {
+  let mut controls = Vec::new();
+
+  for (index, rail) in (0_u32..).zip(RAIL) {
+    let Ok(button) = rail_button(room, index);
+
+    controls.push((button, Control::Rail(rail)));
+  }
+
+  for turn in [Turn::Back, Turn::Forward] {
+    let Ok(target) = turn_target(room, turn);
+
+    controls.push((target, Control::Turn(turn)));
+  }
+
+  Ok(controls)
+}
+
 fn rail_button(room: Size<u32>, index: u32) -> Result<Panel, Never> {
   let Ok(column) = appearance::column(room);
-  let Ok(across) = fitted::<u32, i32>(column.left.within_limits_subtract(RAIL_BUTTON).within_limits_divide(2));
+  let Ok(across) = fitted::<u32, i32>(
+    column
+      .left
+      .within_limits_subtract(RAIL_BUTTON)
+      .within_limits_divide(2),
+  );
   let Ok(down) = fitted::<u32, i32>(
-    RAIL_TOP.within_limits_add(index.within_limits_multiply(RAIL_BUTTON.within_limits_add(RAIL_GAP))),
+    RAIL_TOP
+      .within_limits_add(index.within_limits_multiply(RAIL_BUTTON.within_limits_add(RAIL_GAP))),
   );
 
   Ok(Panel {
@@ -1830,7 +1907,10 @@ fn zoom_button(zoom: Zoom) -> Result<Panel, Never> {
 
 fn turn_bar(room: Size<u32>, turn: Turn) -> Result<Panel, Never> {
   let Ok(column) = appearance::column(room);
-  let inset = column.left.within_limits_subtract(TURN_BAR.width).within_limits_divide(2);
+  let inset = column
+    .left
+    .within_limits_subtract(TURN_BAR.width)
+    .within_limits_divide(2);
   let across = match turn {
     Turn::Back => inset,
     Turn::Forward => room
@@ -1878,7 +1958,10 @@ fn turn_target(room: Size<u32>, turn: Turn) -> Result<Panel, Never> {
       y: bar.at.y.within_limits_subtract(lift),
     },
     size: Size {
-      width: room.width.within_limits_subtract(column.width).within_limits_divide(2),
+      width: room
+        .width
+        .within_limits_subtract(column.width)
+        .within_limits_divide(2),
       height: tall,
     },
     ..bar
@@ -2266,7 +2349,9 @@ fn centered_lines(
       },
       &font,
     );
-    let left = box_wide.within_limits_subtract(measured.width).within_limits_divide(2);
+    let left = box_wide
+      .within_limits_subtract(measured.width)
+      .within_limits_divide(2);
     let Ok(at) = offset(
       box_at,
       Point {
@@ -2338,16 +2423,7 @@ fn cover_shapes(
   side: Side,
   colors: &Wearing,
 ) -> Result<Vec<Shape>, Never> {
-  let mut shapes = Vec::new();
-
-  match drawing.highlight {
-    Highlight::On => {
-      let Ok(shape) = highlight_shape(grid, drawing.at, colors.pink);
-
-      shapes.push(shape)
-    }
-    Highlight::Off => {}
-  }
+  let Ok(mut shapes) = cover_shapes_drawing(drawing, grid, colors);
 
   let pixels = match &drawing.book.cover {
     Some(cover) => {
@@ -2384,6 +2460,25 @@ fn cover_shapes(
   Ok(shapes)
 }
 
+fn cover_shapes_drawing(
+  drawing: &CoverItem<'_>,
+  grid: Grid,
+  colors: &Wearing,
+) -> Result<Vec<Shape>, Never> {
+  let mut shapes = Vec::new();
+
+  match drawing.highlight {
+    Highlight::On => {
+      let Ok(shape) = highlight_shape(grid, drawing.at, colors.pink);
+
+      shapes.push(shape)
+    }
+    Highlight::Off => {}
+  }
+
+  Ok(shapes)
+}
+
 fn title_band(
   drawing: &CoverItem<'_>,
   grid: Grid,
@@ -2396,7 +2491,9 @@ fn title_band(
   };
   let Ok(font) = font(SANS, style.size);
   let Ok(line) = line_height_of(&font, style.weight);
-  let band = line.within_limits_multiply(TITLE_LINES).within_limits_add(12);
+  let band = line
+    .within_limits_multiply(TITLE_LINES)
+    .within_limits_add(12);
   let Ok(band_at) = offset(
     drawing.at,
     Point {
@@ -2582,10 +2679,7 @@ impl Library {
 
   fn search_shapes(&self, room: Size<u32>, colors: &Wearing) -> Result<Vec<Shape>, Never> {
     let Ok(area) = search_field(room);
-    let preedit = match &self.search_focus {
-      SearchFocus::Field(preedit) => preedit.as_ref(),
-      SearchFocus::Covers => None,
-    };
+    let Ok(preedit) = self.search_shapes_preedit();
     let Ok(draft) = self.search_draft(preedit);
     let content = match draft.text.as_str() {
       "" => field::Content::Placeholder(SEARCH),
@@ -2605,6 +2699,13 @@ impl Library {
     }
     .paint(&mut shapes, colors);
     Ok(shapes)
+  }
+
+  fn search_shapes_preedit(&self) -> Result<Option<&Composition>, Never> {
+    Ok(match &self.search_focus {
+      SearchFocus::Field(preedit) => preedit.as_ref(),
+      SearchFocus::Covers => None,
+    })
   }
 
   fn search_input_state(&self, room: Size<u32>) -> Result<Option<TextInputState>, Never> {
@@ -2745,11 +2846,14 @@ fn decode_image(
     }
   }
 
+  decode_cores(within, &at)
+}
+
+fn decode_cores(within: Size<u32>, at: &PathBuf) -> Result<Option<Pixels>, Never> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
   Ok(
-    match console_pictures::LocalPictureSources::run(console_pictures::decoded(
-      cores, &at, within,
-    )) {
+    match console_pictures::LocalPictureSources::run(console_pictures::decoded(cores, at, within))
+    {
       Ok(pixels) => pixels,
       Err(fault) => {
         eprintln!("books: {fault}");
@@ -2957,8 +3061,18 @@ impl Reader {
       },
       room,
     );
-    let Ok(across) = fitted::<u32, i32>(room.width.within_limits_subtract(size.width).within_limits_divide(2));
-    let Ok(down) = fitted::<u32, i32>(room.height.within_limits_subtract(size.height).within_limits_divide(2));
+    let Ok(across) = fitted::<u32, i32>(
+      room
+        .width
+        .within_limits_subtract(size.width)
+        .within_limits_divide(2),
+    );
+    let Ok(down) = fitted::<u32, i32>(
+      room
+        .height
+        .within_limits_subtract(size.height)
+        .within_limits_divide(2),
+    );
 
     Ok(Some(Panel {
       at: Point { x: across, y: down },
@@ -2973,8 +3087,10 @@ impl Reader {
     let Ok(frame) = self.picture_frame(room);
 
     Ok(frame.map(|frame_2| Point {
-      x: f64::from(at.x.within_limits_subtract(frame_2.at.x)) / f64::from(frame_2.size.width.max(1)),
-      y: f64::from(at.y.within_limits_subtract(frame_2.at.y)) / f64::from(frame_2.size.height.max(1)),
+      x: f64::from(at.x.within_limits_subtract(frame_2.at.x))
+        / f64::from(frame_2.size.width.max(1)),
+      y: f64::from(at.y.within_limits_subtract(frame_2.at.y))
+        / f64::from(frame_2.size.height.max(1)),
     }))
   }
 
@@ -2982,15 +3098,22 @@ impl Reader {
     let number = self.section.within_limits_add(1);
 
     Ok(match &self.content {
-      Content::Publication { blocks, .. } => match blocks.iter().find_map(|block| match block {
-        Block::Heading(text) => Some(text.replace('\n', " ")),
-        Block::Paragraph(_) | Block::Picture(_) => None,
-      }) {
+      Content::Publication { blocks, .. } => match {
+        let Ok(selected_find_map) = Self::heading_find_map(blocks);
+        selected_find_map
+      } {
         Some(heading) => heading,
         None => format!("Chapter {number}"),
       },
       Content::PortableDocument { .. } | Content::Comic(_) => format!("Page {number}"),
     })
+  }
+
+  fn heading_find_map(blocks: &[Block]) -> Result<Option<String>, Never> {
+    Ok(blocks.iter().find_map(|block| match block {
+      Block::Heading(text) => Some(text.replace('\n', " ")),
+      Block::Paragraph(_) | Block::Picture(_) => None,
+    }))
   }
 
   fn spot_at(&self, at: Point<i32>, room: Size<u32>) -> Result<Option<Spot>, Never> {
@@ -3010,7 +3133,11 @@ impl Reader {
     };
 
     let Ok(origin) = line_origin(line_3, room);
-    let Ok(letter) = letter_at(line_3, at.x.within_limits_subtract(origin.x), self.appearance);
+    let Ok(letter) = letter_at(
+      line_3,
+      at.x.within_limits_subtract(origin.x),
+      self.appearance,
+    );
 
     Ok(Some(Spot {
       section: self.section,
@@ -3080,11 +3207,7 @@ impl Reader {
       None => return Ok(None),
     };
 
-    let Ok(end) = match to.block.cmp(&from.block) {
-      std::cmp::Ordering::Equal => Ok(to.start),
-      std::cmp::Ordering::Greater => length(&text_3),
-      std::cmp::Ordering::Less => Ok(0),
-    };
+    let Ok(end) = Self::made_block(from, to, &text_3);
 
     let tapped = (end == from.start).then_some(from);
     let Ok(run) = self.widen(from.block, from.start..end);
@@ -3117,6 +3240,14 @@ impl Reader {
       })),
       Tool::Read | Tool::Pen | Tool::Eraser => None,
     })
+  }
+
+  fn made_block(from: Spot, to: Spot, text_3: &str) -> Result<u32, Never> {
+    match to.block.cmp(&from.block) {
+      std::cmp::Ordering::Equal => Ok(to.start),
+      std::cmp::Ordering::Greater => length(text_3),
+      std::cmp::Ordering::Less => Ok(0),
+    }
   }
 
   fn widen(&self, block: u32, run: std::ops::Range<u32>) -> Result<std::ops::Range<u32>, Never> {
@@ -3234,7 +3365,7 @@ impl Reader {
       match (
         origin,
         stroke.0.first(),
-        spot.section == self.section && was == scope,
+        (&spot.section, &was) == (&self.section, &scope),
       ) {
         (Some(origin_2), Some(first), true) => (first
           .x
@@ -3276,44 +3407,47 @@ impl Reader {
       Content::Publication { .. } => {}
     }
 
+    self.anchor_page_lines(scope, room, first)
+  }
+
+  fn anchor_page_lines(
+    &self,
+    scope: Scope,
+    room: Size<u32>,
+    first: Point<i32>,
+  ) -> Result<Option<Placement>, Never> {
     let Ok(lines) = self.page_lines();
     let Ok(near) = self.spot_at(first, room);
 
-    let near_3 = match near {
-      Some(near_2) => near_2,
-      None => return Ok(None),
-    };
+    Ok(near.and_then(|near_3| {
+      let Ok(paragraph) = self.block_text(near_3.block);
+      let Ok(word) = match paragraph {
+        Some(text) => notes::widen(text, near_3.start..near_3.start),
+        None => Ok(near_3.start..near_3.start),
+      };
+      let spot = Spot {
+        start: word.start,
+        ..near_3
+      };
+      let Ok(origin) = self.origin_on_page(spot, room);
 
-    let Ok(paragraph) = self.block_text(near_3.block);
-    let Ok(word) = match paragraph {
-      Some(text) => notes::widen(text, near_3.start..near_3.start),
-      None => Ok(near_3.start..near_3.start),
-    };
-    let spot = Spot {
-      start: word.start,
-      ..near_3
-    };
-    let Ok(origin) = self.origin_on_page(spot, room);
+      let origin_3 = origin?;
 
-    let origin_3 = match origin {
-      Some(origin_2) => origin_2,
-      None => return Ok(None),
-    };
+      let context = match (scope, paragraph) {
+        (Scope::Paragraph, Some(text)) => text.to_string(),
+        (Scope::Paragraph, None) | (Scope::Page, _) => {
+          let Ok(page) = page_text(&lines);
 
-    let context = match (scope, paragraph) {
-      (Scope::Paragraph, Some(text)) => text.to_string(),
-      (Scope::Paragraph, None) | (Scope::Page, _) => {
-        let Ok(page) = page_text(&lines);
+          page
+        }
+      };
 
-        page
-      }
-    };
-
-    Ok(Some(Placement {
-      spot,
-      origin: origin_3,
-      context,
-      scope,
+      Some(Placement {
+        spot,
+        origin: origin_3,
+        context,
+        scope,
+      })
     }))
   }
 
@@ -3328,34 +3462,40 @@ impl Reader {
       (Content::Publication { .. }, true) => {}
     }
 
+    self.origin_on_page_lines(spot, room)
+  }
+
+  fn origin_on_page_lines(
+    &self,
+    spot: Spot,
+    room: Size<u32>,
+  ) -> Result<Option<Point<i32>>, Never> {
     let Ok(lines) = self.page_lines();
     let found = lines.iter().find(|line| {
       let Ok(wide) = length(&line.text);
 
-      line.block == spot.block
-        && line.start <= spot.start
-        && spot.start
-          < line
-            .start
-            .within_limits_add(wide)
-            .max(line.start.within_limits_add(1))
+      {
+        let end = line
+          .start
+          .within_limits_add(wide)
+          .max(line.start.within_limits_add(1));
+        (line.block, (line.start..end).contains(&spot.start)) == (spot.block, true)
+      }
     });
 
-    let line = match found {
-      Some(line) => line,
-      None => return Ok(None),
-    };
+    Ok(found.map(|line| {
+      let Ok(into) =
+        console_core_number_conversion::index(spot.start.within_limits_subtract(line.start));
+      let before = match line.text.get(..into) {
+        Some(before) => before,
+        None => "",
+      };
+      let Ok(across) = width_of(before, line.style, self.appearance);
+      let Ok(origin) = line_origin(line, room);
+      let Ok(at) = offset(origin, Point { x: across, y: 0 });
 
-    let Ok(into) = console_core_number_conversion::index(spot.start.within_limits_subtract(line.start));
-    let before = match line.text.get(..into) {
-      Some(before) => before,
-      None => "",
-    };
-    let Ok(across) = width_of(before, line.style, self.appearance);
-    let Ok(origin) = line_origin(line, room);
-    let Ok(at) = offset(origin, Point { x: across, y: 0 });
-
-    Ok(Some(at))
+      at
+    }))
   }
 }
 
@@ -3409,25 +3549,31 @@ impl Reader {
           start: found_2.start,
         }))
       }
-      Content::Publication { .. } => {
-        let Ok(lines) = self.page_lines();
-        let Ok(line) = nearest_line(&lines, at, room, self.appearance);
-        let Ok(on_it) = match line {
-          Some(line_2) => {
-            let Ok(origin) = line_origin(line_2, room);
-            let Ok(tall) = self.appearance.line_height(line_2.style);
-            let Ok(tall_2) = fitted::<u32, i32>(tall);
+      Content::Publication { .. } => self.letter_under_for_publication(at, room),
+    }
+  }
 
-            Ok::<bool, Never>(origin.y <= at.y && at.y <= origin.y.within_limits_add(tall_2))
-          }
-          None => Ok(false),
-        };
+  fn letter_under_for_publication(
+    &self,
+    at: Point<i32>,
+    room: Size<u32>,
+  ) -> Result<Option<Spot>, Never> {
+    let Ok(lines) = self.page_lines();
+    let Ok(line) = nearest_line(&lines, at, room, self.appearance);
+    let Ok(on_it) = match line {
+      Some(line_2) => {
+        let Ok(origin) = line_origin(line_2, room);
+        let Ok(tall) = self.appearance.line_height(line_2.style);
+        let Ok(tall_2) = fitted::<u32, i32>(tall);
 
-        match TextHit::from(on_it) {
-          TextHit::Inside => self.spot_at(at, room),
-          TextHit::Outside => Ok(None),
-        }
+        Ok::<bool, Never>((origin.y..=origin.y.within_limits_add(tall_2)).contains(&at.y))
       }
+      None => Ok(false),
+    };
+
+    match TextHit::from(on_it) {
+      TextHit::Inside => self.spot_at(at, room),
+      TextHit::Outside => Ok(None),
     }
   }
 
@@ -3523,9 +3669,11 @@ impl Reader {
           .reject(|line| {
             let Ok(wide) = length(&line.text);
 
-            line.block != spot.block
-              || !(spot.start < line.start.within_limits_add(wide))
-              || !(line.start < end)
+            (
+              line.block,
+              spot.start < line.start.within_limits_add(wide),
+              line.start < end,
+            ) != (spot.block, true, true)
           })
           .collect();
 
@@ -3630,7 +3778,31 @@ impl Reader {
       None => return Ok(None),
     };
 
-    let (block, context) = match (scope, near, paragraphs) {
+    let Ok((block, context)) = Self::anchor_on_the_picture_block(scope, paragraphs, near);
+
+    let (scope_3, context_3) = match (scope, context) {
+      (scope_2, Some(context_2)) => (scope_2, context_2),
+      (Scope::Page | Scope::Paragraph, None) => (Scope::Page, String::new()),
+    };
+
+    Ok(Some(Placement {
+      spot: Spot {
+        section: self.section,
+        block,
+        start: 0,
+      },
+      origin,
+      context: context_3,
+      scope: scope_3,
+    }))
+  }
+
+  fn anchor_on_the_picture_block(
+    scope: Scope,
+    paragraphs: Option<&[Paragraph]>,
+    near: Option<Spot>,
+  ) -> Result<(u32, Option<String>), Never> {
+    Ok(match (scope, near, paragraphs) {
       (Scope::Paragraph, Some(near_2), Some(paragraphs_2)) => {
         let Ok(at) = console_core_number_conversion::index(near_2.block);
 
@@ -3650,29 +3822,15 @@ impl Reader {
         ),
       ),
       (Scope::Paragraph, None, Some(_)) | (_, _, None) => (0, None),
-    };
-
-    let (scope_3, context_3) = match (scope, context) {
-      (scope_2, Some(context_2)) => (scope_2, context_2),
-      (Scope::Page | Scope::Paragraph, None) => (Scope::Page, String::new()),
-    };
-
-    Ok(Some(Placement {
-      spot: Spot {
-        section: self.section,
-        block,
-        start: 0,
-      },
-      origin,
-      context: context_3,
-      scope: scope_3,
-    }))
+    })
   }
 
   fn ask_live_text(&mut self, tool: Tool, notes: &[Note]) -> Result<(), Never> {
     let marked_here = notes.iter().any(|note| {
-      note.spot.section == self.section
-        && matches!(note.mark, Mark::Highlight { .. } | Mark::Text { .. })
+      matches!(
+        (note.spot.section == self.section, &note.mark),
+        (true, Mark::Highlight { .. } | Mark::Text { .. })
+      )
     });
     let asked_here = match &self.live {
       LiveText::Read { section, .. } | LiveText::Recognizing { section, .. } => {
@@ -3723,10 +3881,16 @@ impl Reader {
       Err(fault) => eprintln!("books: {}: {fault}", out.display()),
     }
 
-    let Ok(layered) = match &self.content {
-      Content::PortableDocument { .. } => LocalFiles::run(text_layer(&self.book.path, wanted)),
-      Content::Publication { .. } | Content::Comic(_) => Ok(Vec::new()),
-    };
+    self.ask_live_text_with_base(wanted, base, out)
+  }
+
+  fn ask_live_text_with_base(
+    &mut self,
+    wanted: u32,
+    base: PathBuf,
+    out: PathBuf,
+  ) -> Result<(), Never> {
+    let Ok(layered) = self.ask_live_text_layered(wanted);
 
     match layered.len() {
       1.. => {
@@ -3754,6 +3918,23 @@ impl Reader {
       }
     };
 
+    self.ask_live_text_with_picture(wanted, base, out, picture_3)
+  }
+
+  fn ask_live_text_layered(&mut self, wanted: u32) -> Result<Vec<Paragraph>, Never> {
+    match &self.content {
+      Content::PortableDocument { .. } => LocalFiles::run(text_layer(&self.book.path, wanted)),
+      Content::Publication { .. } | Content::Comic(_) => Ok(Vec::new()),
+    }
+  }
+
+  fn ask_live_text_with_picture(
+    &mut self,
+    wanted: u32,
+    base: PathBuf,
+    out: PathBuf,
+    picture_3: PathBuf,
+  ) -> Result<(), Never> {
     let Ok(started) = match &self.languages {
       Some(languages) => LocalRecognition::run(recognize(Recognition::Transcript {
         picture: &picture_3,
@@ -3809,69 +3990,75 @@ impl Reader {
     let Ok(section) = console_core_number_conversion::index(self.section);
 
     match &self.content {
-      Content::PortableDocument { .. } => {
-        let Ok(at) = beside(base, "png");
-        let png =
-          console_core_atomic_writes::LocalFiles::run(portable_document::opened(&self.book.path))
-            .and_then(|document| {
-              document.png(
-                self.section,
-                portable_document::Scale::DotsPerInch(RECOGNIZED_AT),
-              )
-            });
-
-        Ok(
-          match png.map(|png_2| {
-            png_2.map(|png_3| LocalFiles::run(console_core_atomic_writes::whole(&at, &png_3)))
-          }) {
-            Ok(Some(Ok(()))) => Some(at),
-            Ok(Some(Err(fault))) => {
-              eprintln!("books: {fault}");
-
-              None
-            }
-            Ok(None) => None,
-            Err(fault) => {
-              eprintln!(
-                "books: {}: drawing the page for reading: {fault}",
-                self.book.path.display()
-              );
-
-              None
-            }
-          },
-        )
-      }
+      Content::PortableDocument { .. } => self.finish_portable_document(base),
       Content::Comic(comic) => {
         let named = match comic.pages.get(section) {
           Some(named) => named,
           None => return Ok(None),
         };
-        let Ok(ending) = open::extension(named);
-        let Ok(at) = beside(base, &ending);
-
-        Ok(
-          match comic
-            .archive
-            .extract(named)
-            .map(|bytes| LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)))
-          {
-            Ok(Ok(())) => Some(at),
-            Ok(Err(fault)) => {
-              eprintln!("books: {fault}");
-
-              None
-            }
-            Err(fault) => {
-              eprintln!("books: {fault}");
-
-              None
-            }
-          },
-        )
+        Self::finish_comic(base, comic, named)
       }
       Content::Publication { .. } => Ok(None),
     }
+  }
+
+  fn finish_portable_document(&self, base: &Path) -> Result<Option<PathBuf>, Never> {
+    let Ok(at) = beside(base, "png");
+    let png =
+      console_core_atomic_writes::LocalFiles::run(portable_document::opened(&self.book.path))
+        .and_then(|document| {
+          document.png(
+            self.section,
+            portable_document::Scale::DotsPerInch(RECOGNIZED_AT),
+          )
+        });
+
+    Ok(
+      match png.map(|png_2| {
+        png_2.map(|png_3| LocalFiles::run(console_core_atomic_writes::whole(&at, &png_3)))
+      }) {
+        Ok(Some(Ok(()))) => Some(at),
+        Ok(Some(Err(fault))) => {
+          eprintln!("books: {fault}");
+
+          None
+        }
+        Ok(None) => None,
+        Err(fault) => {
+          eprintln!(
+            "books: {}: drawing the page for reading: {fault}",
+            self.book.path.display()
+          );
+
+          None
+        }
+      },
+    )
+  }
+
+  fn finish_comic(base: &Path, comic: &Comic, named: &str) -> Result<Option<PathBuf>, Never> {
+    let Ok(ending) = open::extension(named);
+    let Ok(at) = beside(base, &ending);
+
+    Ok(
+      match comic
+        .archive
+        .extract(named)
+        .map(|bytes| LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)))
+      {
+        Ok(Ok(())) => Some(at),
+        Ok(Err(fault)) => {
+          eprintln!("books: {fault}");
+
+          None
+        }
+        Err(fault) => {
+          eprintln!("books: {fault}");
+
+          None
+        }
+      },
+    )
   }
 
   fn poll_live_text(&mut self) -> Result<Update, Never> {
@@ -3905,9 +4092,20 @@ impl Reader {
       LiveText::Unasked | LiveText::Read { .. } => return Ok(Update::None),
     };
 
-    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(&out));
+    let Ok(paragraphs) = Self::poll_live_text_paragraphs(&out);
 
-    let paragraphs = match kept.text() {
+    self.live = LiveText::Read {
+      section,
+      paragraphs,
+    };
+
+    Ok(Update::Redraw)
+  }
+
+  fn poll_live_text_paragraphs(out: &PathBuf) -> Result<Vec<Paragraph>, Never> {
+    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(out));
+
+    Ok(match kept.text() {
       Ok(Some(table)) => {
         let Ok(paragraphs) = live_text::from_recognition(&table);
 
@@ -3919,14 +4117,7 @@ impl Reader {
 
         Vec::new()
       }
-    };
-
-    self.live = LiveText::Read {
-      section,
-      paragraphs,
-    };
-
-    Ok(Update::Redraw)
+    })
   }
 }
 
@@ -4217,8 +4408,18 @@ fn centered_picture(pixels: Pixels, area: Size<u32>) -> Result<Shape, Never> {
     },
     area,
   );
-  let Ok(across) = fitted::<u32, i32>(area.width.within_limits_subtract(size.width).within_limits_divide(2));
-  let Ok(down) = fitted::<u32, i32>(area.height.within_limits_subtract(size.height).within_limits_divide(2));
+  let Ok(across) = fitted::<u32, i32>(
+    area
+      .width
+      .within_limits_subtract(size.width)
+      .within_limits_divide(2),
+  );
+  let Ok(down) = fitted::<u32, i32>(
+    area
+      .height
+      .within_limits_subtract(size.height)
+      .within_limits_divide(2),
+  );
 
   let Ok(picture) = Picture::rectangular(Point { x: across, y: down }, size, pixels);
   Ok(Shape::Picture(picture))
@@ -4336,11 +4537,7 @@ fn highlight_runs(
   match annotations.gesture {
     Gesture::Selecting { from, to } => {
       let Ok(text) = reader.block_text(from.block);
-      let Ok(end) = match (to.block.cmp(&from.block), text) {
-        (std::cmp::Ordering::Equal, _) => Ok(to.start),
-        (std::cmp::Ordering::Greater, Some(text_2)) => length(text_2),
-        (std::cmp::Ordering::Greater, None) | (std::cmp::Ordering::Less, _) => Ok(0),
-      };
+      let Ok(end) = highlight_runs_for_selecting(from, to, text);
       let Ok(run) = text.map_or_else(
         || Ok(from.start..end),
         |_| reader.widen(from.block, from.start..end),
@@ -4352,6 +4549,14 @@ fn highlight_runs(
   }
 
   Ok(runs)
+}
+
+fn highlight_runs_for_selecting(from: Spot, to: Spot, text: Option<&str>) -> Result<u32, Never> {
+  match (to.block.cmp(&from.block), text) {
+    (std::cmp::Ordering::Equal, _) => Ok(to.start),
+    (std::cmp::Ordering::Greater, Some(text_2)) => length(text_2),
+    (std::cmp::Ordering::Greater, None) | (std::cmp::Ordering::Less, _) => Ok(0),
+  }
 }
 
 fn highlight_shapes(
@@ -4372,8 +4577,9 @@ fn highlight_shapes(
       let Ok(from) = console_core_number_conversion::index(
         run.start.max(ends.start).within_limits_subtract(line.start),
       );
-      let Ok(to) =
-        console_core_number_conversion::index(run.end.min(ends.end).within_limits_subtract(line.start));
+      let Ok(to) = console_core_number_conversion::index(
+        run.end.min(ends.end).within_limits_subtract(line.start),
+      );
 
       match (from < to, line.text.get(..from), line.text.get(..to)) {
         (true, Some(before), Some(through)) => {
@@ -4598,24 +4804,7 @@ fn stroke_shapes(
       Mark::Highlight { .. } | Mark::Text { .. } => Ok(None),
     };
 
-    match (&note.mark, origin, measured) {
-      (Mark::Handwriting { strokes, size, .. }, Some(origin_2), Some(now)) => {
-        for stroke in strokes {
-          let Ok(grown) = relative(
-            stroke,
-            Point { x: 0, y: 0 },
-            Scale {
-              written: *size,
-              now,
-            },
-          );
-          let Ok(drawn) = segments(&grown, origin_2, look.pen);
-
-          shapes.extend(drawn);
-        }
-      }
-      (Mark::Handwriting { .. } | Mark::Highlight { .. } | Mark::Text { .. }, _, _) => {}
-    }
+    let Ok(()) = stroke_shapes_for_note(look, measured, &mut shapes, note, origin);
   }
 
   match &annotations.gesture {
@@ -4628,6 +4817,35 @@ fn stroke_shapes(
   }
 
   Ok(shapes)
+}
+
+fn stroke_shapes_for_note(
+  look: Look,
+  measured: Option<u32>,
+  shapes: &mut Vec<Shape>,
+  note: &Note,
+  origin: Option<Point<i32>>,
+) -> Result<(), Never> {
+  match (&note.mark, origin, measured) {
+    (Mark::Handwriting { strokes, size, .. }, Some(origin_2), Some(now)) => {
+      for stroke in strokes {
+        let Ok(grown) = relative(
+          stroke,
+          Point { x: 0, y: 0 },
+          Scale {
+            written: *size,
+            now,
+          },
+        );
+        let Ok(drawn) = segments(&grown, origin_2, look.pen);
+
+        shapes.extend(drawn);
+      }
+    }
+    (Mark::Handwriting { .. } | Mark::Highlight { .. } | Mark::Text { .. }, _, _) => {}
+  }
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4706,23 +4924,7 @@ fn note_frames(
       (None, Typing::No) => continue,
     };
 
-    let shown = match (popup, writing) {
-      (Popup::Closed, Typing::No) => Shown::Icon(Panel {
-        at: place.icon,
-        size: Size {
-          width: NOTE_ICON,
-          height: NOTE_ICON,
-        },
-        round: Round(NOTE_ICON.within_limits_divide(2)),
-        fill: Oklch::BLACK,
-        edge: Edge::None,
-      }),
-      (Popup::Open, _) | (Popup::Closed, Typing::Yes) => {
-        let Ok(card) = card(text, writing, place, room);
-
-        card
-      }
-    };
+    let Ok(shown) = note_frames_shown(room, text, popup, writing, place);
 
     frames.push(NoteFrame {
       at: note.spot,
@@ -4733,8 +4935,38 @@ fn note_frames(
   Ok(frames)
 }
 
+fn note_frames_shown(
+  room: Size<u32>,
+  text: &str,
+  popup: Popup,
+  writing: Typing,
+  place: RunPlace,
+) -> Result<Shown, Never> {
+  Ok(match (popup, writing) {
+    (Popup::Closed, Typing::No) => Shown::Icon(Panel {
+      at: place.icon,
+      size: Size {
+        width: NOTE_ICON,
+        height: NOTE_ICON,
+      },
+      round: Round(NOTE_ICON.within_limits_divide(2)),
+      fill: Oklch::BLACK,
+      edge: Edge::None,
+    }),
+    (Popup::Open, _) | (Popup::Closed, Typing::Yes) => {
+      let Ok(card) = card(text, writing, place, room);
+
+      card
+    }
+  })
+}
+
 fn card(text: &str, writing: Typing, place: RunPlace, room: Size<u32>) -> Result<Shown, Never> {
-  let wide = NOTE_WIDE.min(room.width.within_limits_subtract(READING_EDGE.within_limits_multiply(2)));
+  let wide = NOTE_WIDE.min(
+    room
+      .width
+      .within_limits_subtract(READING_EDGE.within_limits_multiply(2)),
+  );
   let close = NOTE_ICON.within_limits_add(4);
   let Ok(lines) = card_lines(
     text,
@@ -4754,7 +4986,11 @@ fn card(text: &str, writing: Typing, place: RunPlace, room: Size<u32>) -> Result
   let below = place.bottom.within_limits_add(6);
   let down = match below.within_limits_add(high).cmp(&floor) {
     core::cmp::Ordering::Less | core::cmp::Ordering::Equal => below,
-    core::cmp::Ordering::Greater => place.top.within_limits_subtract(6).within_limits_subtract(high).max(0),
+    core::cmp::Ordering::Greater => place
+      .top
+      .within_limits_subtract(6)
+      .within_limits_subtract(high)
+      .max(0),
   };
   let at = Point {
     x: place.left.min(across).max(0),
@@ -4836,8 +5072,12 @@ fn note_shapes(frames: &[NoteFrame], look: Look) -> Result<Vec<Shape>, Never> {
         let Ok(at) = offset(
           icon.at,
           Point {
-            x: NOTE_ICON.within_limits_subtract(measured.width).within_limits_divide(2),
-            y: NOTE_ICON.within_limits_subtract(measured.height).within_limits_divide(2),
+            x: NOTE_ICON
+              .within_limits_subtract(measured.width)
+              .within_limits_divide(2),
+            y: NOTE_ICON
+              .within_limits_subtract(measured.height)
+              .within_limits_divide(2),
           },
         );
 
@@ -4961,7 +5201,9 @@ fn rail_shapes(tools: Tools, room: Size<u32>, look: Look) -> Result<Vec<Shape>, 
     let Ok(at) = offset(
       button.at,
       Point {
-        x: RAIL_BUTTON.within_limits_subtract(measured.width).within_limits_divide(2),
+        x: RAIL_BUTTON
+          .within_limits_subtract(measured.width)
+          .within_limits_divide(2),
         y: RAIL_BUTTON
           .within_limits_subtract(measured.height)
           .within_limits_divide(2),
@@ -4994,13 +5236,7 @@ fn footer(reader: &Reader, room: Size<u32>, look: Look) -> Result<Vec<Shape>, Ne
   let Ok(column) = appearance::column(room);
   let Ok(left) = fitted::<u32, i32>(column.left);
   let Ok(down) = fitted::<u32, i32>(room.height.within_limits_subtract(34));
-  let reading = match &reader.live {
-    LiveText::Recognizing { section, .. } => match section.cmp(&reader.section) {
-      core::cmp::Ordering::Equal => "    Reading the page\u{2026}",
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => "",
-    },
-    LiveText::Unasked | LiveText::Read { .. } => "",
-  };
+  let Ok(reading) = footer_reading(reader);
   let text = format!("{}    {}%{reading}", reader.book.title, location.percent);
   let style = TextStyle {
     size: 13,
@@ -5035,6 +5271,16 @@ fn footer(reader: &Reader, room: Size<u32>, look: Look) -> Result<Vec<Shape>, Ne
   }
 
   Ok(shapes)
+}
+
+fn footer_reading(reader: &Reader) -> Result<&str, Never> {
+  Ok(match &reader.live {
+    LiveText::Recognizing { section, .. } => match section.cmp(&reader.section) {
+      core::cmp::Ordering::Equal => "    Reading the page\u{2026}",
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => "",
+    },
+    LiveText::Unasked | LiveText::Read { .. } => "",
+  })
 }
 
 fn turn_bar_shapes(bar: Panel, turn: Turn, look: Look) -> Result<Vec<Shape>, Never> {
@@ -5108,8 +5354,12 @@ fn zoom_shapes(look: Look) -> Result<Vec<Shape>, Never> {
     let Ok(at) = offset(
       button.at,
       Point {
-        x: CORNER.within_limits_subtract(measured.width).within_limits_divide(2),
-        y: CORNER.within_limits_subtract(measured.height).within_limits_divide(2),
+        x: CORNER
+          .within_limits_subtract(measured.width)
+          .within_limits_divide(2),
+        y: CORNER
+          .within_limits_subtract(measured.height)
+          .within_limits_divide(2),
       },
     );
     let Ok(letter) = text_shape(LETTER, at, style, look.ink);
@@ -5141,7 +5391,9 @@ fn look(wearing: &Wearing, appearance: Appearance) -> Result<Look, Never> {
   let highlight = match appearance.background {
     appearance::Paint::Desktop => wearing.fill,
     appearance::Paint::Chosen(_) => {
-      let Ok(tint) = wearing.fill.at(ground.lightness * 0.8 + wearing.fill.lightness * 0.2);
+      let Ok(tint) = wearing
+        .fill
+        .at(ground.lightness * 0.8 + wearing.fill.lightness * 0.2);
       tint
     }
   };
@@ -5214,8 +5466,8 @@ fn draw(app: &mut App, surface: &mut Surface) -> Result<(), SurfaceError> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
   use console_panel_user_interface::reading::appearance::Paint;
 
   #[test]
@@ -5352,8 +5604,11 @@ mod tests {
     let Ok(forward) = turn_target(room, Turn::Forward);
     let Ok(left) = fitted::<u32, i32>(column.left);
     let Ok(middle) = fitted::<u32, i32>(room.height.within_limits_divide(2));
-    let Ok(page_middle) =
-      fitted::<u32, i32>(column.left.within_limits_add(column.width.within_limits_divide(2)));
+    let Ok(page_middle) = fitted::<u32, i32>(
+      column
+        .left
+        .within_limits_add(column.width.within_limits_divide(2)),
+    );
     let Ok(right_edge) = fitted::<u32, i32>(room.width.within_limits_subtract(4));
     let Ok(back_bar) = turn_bar(room, Turn::Back);
     let Ok(half) = fitted::<u32, i32>(TURN_BAR.height.within_limits_divide(2));
@@ -5618,11 +5873,7 @@ mod tests {
     let from = letter_on_the_page(&app, "years")?;
     let to = letter_on_the_page(&app, "precisely")?;
     let Ok(()) = drag(&mut app, from, to);
-    let reader = reader(&app)?;
-
-    assert_eq!(app.annotations.notes, Vec::new());
-    assert_eq!(reader.page, 0, "a drag down the words is not a swipe");
-    let path = reader.notes_at.as_ref().ok_or("the notes have a file")?;
+    let path = prepare_path(&app)?;
     let notes = LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(path));
     assert!(
       matches!(notes, Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
@@ -5636,27 +5887,22 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(test)]
+  fn prepare_path(app: &App) -> Result<&PathBuf, Error> {
+    let reader = reader(app)?;
+
+    assert_eq!(app.annotations.notes, Vec::new());
+    assert_eq!(reader.page, 0, "a drag down the words is not a swipe");
+    let path = reader.notes_at.as_ref().ok_or("the notes have a file")?;
+    Ok(path)
+  }
+
   #[test]
   fn the_marker_highlights_whole_words_into_the_file_and_a_tap_takes_it_off() -> Result<(), Error>
   {
     let (mut app, home) = reading("books-marker")?;
     let Ok(_update) = app.press(Rail::Tool(Tool::Highlight), ROOM);
-    let from = letter_on_the_page(&app, "ars ago")?;
-    let to = letter_on_the_page(&app, "mind")?;
-    let Ok(()) = drag(&mut app, from, to);
-    let highlighted = kept(&app)?;
-
-    assert!(
-      highlighted.contains("> Some ==years ago, never mind== how long"),
-      "{highlighted}"
-    );
-    assert!(
-      highlighted.contains("## Loomings"),
-      "the note says which chapter it is in"
-    );
-
-    let Ok(()) = drag(&mut app, from, from);
-    let taken_off = kept(&app)?;
+    let taken_off = prepare_taken_off(&mut app)?;
 
     assert_eq!(
       app.annotations.notes,
@@ -5670,6 +5916,26 @@ mod tests {
     ))?;
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_taken_off(app: &mut App) -> Result<String, Error> {
+    let from = letter_on_the_page(app, "ars ago")?;
+    let to = letter_on_the_page(app, "mind")?;
+    let Ok(()) = drag(app, from, to);
+    let highlighted = kept(app)?;
+
+    assert!(
+      highlighted.contains("> Some ==years ago, never mind== how long"),
+      "{highlighted}"
+    );
+    assert!(
+      highlighted.contains("## Loomings"),
+      "the note says which chapter it is in"
+    );
+
+    let Ok(()) = drag(app, from, from);
+    kept(app)
   }
 
   #[test]
@@ -5771,7 +6037,18 @@ mod tests {
     let Ok(was) = before.origin_on_page(spot, ROOM);
     let was_2 = was.ok_or("the word it was written beside is on the page")?;
     let Ok(()) = resize(&mut app, TextSize(33));
-    let after = reader(&app)?;
+    check_note_position_after_resize(&app, &home, from, spot, was_2)
+  }
+
+  #[cfg(test)]
+  fn check_note_position_after_resize(
+    app: &App,
+    home: &Path,
+    from: Point<i32>,
+    spot: Spot,
+    was_2: Point<i32>,
+  ) -> Result<(), Error> {
+    let after = reader(app)?;
     let Ok(now) = after.origin_on_page(spot, ROOM);
     let now_2 = now.ok_or("the word is still on the page at the new size")?;
     let look = Look {
@@ -5811,7 +6088,7 @@ mod tests {
     );
 
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
+      home,
     ))?;
 
     Ok(())
@@ -6026,12 +6303,7 @@ mod tests {
   fn annotation_save_failures_need_confirmation_until_saved() -> Result<(), Error> {
     let (mut app, home) = reading("books-unsaved")?;
     let Ok(_update) = app.press(Rail::Tool(Tool::Text), ROOM);
-    let at = letter_on_the_page(&app, "Ishmael")?;
-    let Ok(()) = drag(&mut app, at, at);
-    let path = match &mut app.view {
-      View::Reader(open) => open.notes_at.take(),
-      View::Library => return Err(Error::NotFound("the book closed")),
-    };
+    let path = check_letter_on_the_page(&mut app)?;
     let Ok(_) = app.key_pressed(Keysym::a, ROOM);
     assert_eq!(app.edits(), Ok(Edits::Unsaved));
 
@@ -6048,6 +6320,16 @@ mod tests {
     Ok(())
   }
 
+  #[cfg(test)]
+  fn check_letter_on_the_page(app: &mut App) -> Result<Option<PathBuf>, Error> {
+    let at = letter_on_the_page(app, "Ishmael")?;
+    let Ok(()) = drag(app, at, at);
+    Ok(match &mut app.view {
+      View::Reader(open) => open.notes_at.take(),
+      View::Library => return Err(Error::NotFound("the book closed")),
+    })
+  }
+
   #[test]
   fn a_typed_note_is_written_under_its_words_and_closed_to_its_icon() -> Result<(), Error> {
     let (mut app, home) = reading("books-typed")?;
@@ -6055,6 +6337,27 @@ mod tests {
     let at = letter_on_the_page(&app, "Ishmael")?;
     let Ok(()) = drag(&mut app, at, at);
 
+    let cross = prepare_cross(&mut app, at)?;
+    let Ok(()) = drag(&mut app, cross, cross);
+    let opened_frames = prepare_opened_frames(&mut app)?;
+
+    assert!(
+      matches!(
+        opened_frames.as_slice(),
+        [NoteFrame {
+          shown: Shown::Card { .. },
+          ..
+        }]
+      ),
+      "a tap on the icon opens it, whatever is in the hand"
+    );
+
+    let Ok(_update) = app.key_pressed(Keysym::Escape, ROOM);
+    check_note_frames_now(&mut app, &home)
+  }
+
+  #[cfg(test)]
+  fn prepare_cross(app: &mut App, at: Point<i32>) -> Result<Point<i32>, Error> {
     for key in [
       Keysym::W,
       Keysym::h,
@@ -6067,7 +6370,7 @@ mod tests {
       let Ok(_update) = app.key_pressed(key, ROOM);
     }
 
-    let written = kept(&app)?;
+    let written = kept(app)?;
 
     assert!(
       written.contains("> Call me ==Ishmael.==\n\nWho?\n"),
@@ -6075,7 +6378,7 @@ mod tests {
     );
     assert!(written.contains("<!-- books text open "), "{written}");
 
-    let frames = note_frames_now(&app)?;
+    let frames = note_frames_now(app)?;
     let (card, close) = match frames.as_slice() {
       [
         NoteFrame {
@@ -6097,12 +6400,16 @@ mod tests {
     assert!(card.at.y > at.y, "the card is under the words it is about");
 
     let Ok(cross) = middle(close);
-    let Ok(()) = drag(&mut app, cross, cross);
-    let closed = kept(&app)?;
+    Ok(cross)
+  }
+
+  #[cfg(test)]
+  fn prepare_opened_frames(app: &mut App) -> Result<Vec<NoteFrame>, Error> {
+    let closed = kept(app)?;
 
     assert!(closed.contains("<!-- books text closed "), "{closed}");
 
-    let closed_frames = note_frames_now(&app)?;
+    let closed_frames = note_frames_now(app)?;
     let icon = match closed_frames.as_slice() {
       [
         NoteFrame {
@@ -6114,22 +6421,13 @@ mod tests {
     };
     let Ok(_update) = app.press(Rail::Tool(Tool::Read), ROOM);
     let Ok(tapped) = middle(icon);
-    let Ok(()) = drag(&mut app, tapped, tapped);
-    let opened_frames = note_frames_now(&app)?;
+    let Ok(()) = drag(app, tapped, tapped);
+    note_frames_now(app)
+  }
 
-    assert!(
-      matches!(
-        opened_frames.as_slice(),
-        [NoteFrame {
-          shown: Shown::Card { .. },
-          ..
-        }]
-      ),
-      "a tap on the icon opens it, whatever is in the hand"
-    );
-
-    let Ok(_update) = app.key_pressed(Keysym::Escape, ROOM);
-    let escaped_frames = note_frames_now(&app)?;
+  #[cfg(test)]
+  fn check_note_frames_now(app: &mut App, home: &PathBuf) -> Result<(), Error> {
+    let escaped_frames = note_frames_now(app)?;
 
     assert!(
       matches!(
@@ -6147,7 +6445,7 @@ mod tests {
     assert!(matches!(app.view, View::Library), "and then the book");
 
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
+      home,
     ))?;
 
     Ok(())
@@ -6210,10 +6508,7 @@ mod tests {
     let fixture =
       FileName::new("a-page.pdf").map_err(|_invalid| Error::NotFound("book fixture name"))?;
     let (mut app, home) = opening("books-pdf", fixture)?;
-    let from = word_on_the_picture(&app, "years")?;
-    let to = word_on_the_picture(&app, "mind")?;
-    let Ok(()) = drag(&mut app, from, to);
-    let highlighted = kept(&app)?;
+    let highlighted = check_word_on_the_picture(&mut app)?;
 
     assert!(highlighted.contains("## Page 1"), "{highlighted}");
     assert!(
@@ -6226,6 +6521,14 @@ mod tests {
     ))?;
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_word_on_the_picture(app: &mut App) -> Result<String, Error> {
+    let from = word_on_the_picture(app, "years")?;
+    let to = word_on_the_picture(app, "mind")?;
+    let Ok(()) = drag(app, from, to);
+    kept(app)
   }
 
   #[test]
@@ -6258,7 +6561,12 @@ mod tests {
 
     let at = word_on_the_picture(&app, "Ishmael.")?;
     let Ok(()) = drag(&mut app, at, at);
-    let highlighted = kept(&app)?;
+    check_home(&app, &home)
+  }
+
+  #[cfg(test)]
+  fn check_home(app: &App, home: &Path) -> Result<(), Error> {
+    let highlighted = kept(app)?;
 
     assert!(
       highlighted.contains("> Call me ==Ishmael.=="),
@@ -6266,7 +6574,7 @@ mod tests {
     );
 
     LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
+      home,
     ))?;
 
     Ok(())

@@ -3,15 +3,29 @@
 
 #![forbid(unsafe_code)]
 
+pub mod identifiers {
+  pub use console_core_randomness::{
+    Identifiers, SharedRegistry, SystemRandomness, reserve_identifier,
+  };
+  pub use console_core_universally_unique_identifiers::*;
+}
+
 pub use console_core_state_machine::portable::{Effect, run_shared};
 
 #[cfg(target_os = "linux")]
 pub use console_operating_system_linux::{
-  battery, compute_kernel, compute_map, configuration, descriptor_wait, events,
-  file_changes, files, gio, hypertext_transfer, latch, mounts, notification, processes,
-  program_lifetime, program_runtime, resource_usage, screen_capture, shared_memory, sockets,
-  systemd, timer, unix_datagram, unix_stream,
+  battery, compute_kernel, compute_map, configuration, descriptor_wait, events, file_changes,
+  gio, hypertext_transfer, latch, mounts, notification, processes, program_lifetime,
+  program_runtime, resource_usage, screen_capture, shared_memory, sockets, systemd, timer,
+  unix_datagram, unix_stream,
 };
+
+#[cfg(any(unix, windows))]
+pub mod files {
+  pub use console_operating_system_files_local::*;
+  #[cfg(target_os = "linux")]
+  pub use console_operating_system_linux::files::*;
+}
 
 #[cfg(target_os = "macos")]
 pub use console_operating_system_macos::desktop_appearance;

@@ -1,8 +1,8 @@
 //! The maxp prefix supplies the glyph count; TrueType limits are checked on access.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_types::{BigEndian, Compatible, FixedSize, Tag, Version16Dot16};
 use console_core_never::Never;
 use core::ops::Range;

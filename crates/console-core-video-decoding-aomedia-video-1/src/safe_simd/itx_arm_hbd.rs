@@ -73,7 +73,10 @@ pub(crate) enum Kind {
 #[cfg(target_arch = "aarch64")]
 type V = int32x4_t;
 #[cfg(target_arch = "aarch64")]
-const MAXDIM: usize = 16;
+use crate::src::{
+  error::{Rav1dError, Rav1dResult},
+  levels,
+};
 #[cfg(target_arch = "aarch64")]
 #[rite(neon)]
 fn clip4(v: V, min: V, max: V) -> V {
@@ -1408,27 +1411,17 @@ fn transpose4x4(v: [V; 4]) -> [V; 4] {
     vreinterpretq_s32_s64(vtrn2q_s64(b64, d64)),
   ]
 }
-#[cfg(target_arch = "aarch64")]
-#[must_use]
-pub(crate) fn hbd_supported(w: usize, h: usize) -> bool {
-  w <= MAXDIM && h <= MAXDIM
-}
-#[cfg(target_arch = "aarch64")]
 #[rite(neon)]
-fn add_clip4(dst: &mut [u16], off: usize, delta: V, bd_max: V) {
-  let arr = <&[u16; 4]>::try_from(&dst[off..off + 4]).expect("4 pixels");
-  let cur = vreinterpretq_s32_u32(vmovl_u16(aarch64::vld1_u16(arr)));
+fn add_clip4(slot: &mut [u16; 4], delta: V, bd_max: V) {
+  let cur = vreinterpretq_s32_u32(vmovl_u16(aarch64::vld1_u16(slot)));
   let sum = vminq_s32(vmaxq_s32(vaddq_s32(cur, delta), vdupq_n_s32(0)), bd_max);
   let out = vmovn_u32(vreinterpretq_u32_s32(sum));
-  let slot = <&mut [u16; 4]>::try_from(&mut dst[off..off + 4]).expect("4 pixels");
   aarch64::vst1_u16(slot, out);
 }
-#[cfg(target_arch = "aarch64")]
-pub(crate) fn hbd_dc_value(w: usize, h: usize, shift: u32, coeff: &mut [i32]) -> i32 {
+
+fn hbd_dc_value(w: usize, h: usize, shift: u32, mut dc: i32) -> i32 {
   let is_rect2 = w * 2 == h || h * 2 == w;
   let rnd: i32 = ::core::primitive::i32::wrapping_shr(1 << shift, 1_u32);
-  let mut dc = coeff[0];
-  coeff[0] = 0;
 
   match ::core::primitive::bool::then_some(is_rect2, ()) {
     ::core::option::Option::Some(()) => {
@@ -1450,77 +1443,112 @@ pub(crate) fn hbd_dc_value(w: usize, h: usize, shift: u32, coeff: &mut [i32]) ->
     12_u32,
   )
 }
-#[cfg(target_arch = "aarch64")]
 #[arcane]
-pub(crate) fn add_row_hbd_neon(
-  _token: Arm64,
-  dst: &mut [u16],
-  tmp_row: &[i32],
-  w: usize,
-  bitdepth_max: i32,
-) {
-  let bd_max = vdupq_n_s32(bitdepth_max);
+fn add_row(_token: Arm64, dst: &mut [u16], row: &[i32], bitdepth_max: i32) {
+  let limit = vdupq_n_s32(bitdepth_max);
+  let (pixels, _) = dst.as_chunks_mut::<4>();
+  let (residuals, _) = row.as_chunks::<4>();
 
-  for x in (0..w).step_by(4) {
-    let a = <&[i32; 4]>::try_from(&tmp_row[x..x + 4]).expect("4 lanes");
-    let delta = vshrq_n_s32::<4>(vaddq_s32(aarch64::vld1q_s32(a), vdupq_n_s32(8)));
-    add_clip4(dst, x, delta, bd_max);
+  for (slot, values) in pixels.iter_mut().zip(residuals) {
+    let delta = vshrq_n_s32::<4>(vaddq_s32(aarch64::vld1q_s32(values), vdupq_n_s32(8)));
+    add_clip4(slot, delta, limit);
   }
 }
-#[cfg(target_arch = "aarch64")]
-#[arcane]
-pub(crate) fn add_row_dc_hbd_neon(
-  _token: Arm64,
-  dst: &mut [u16],
-  w: usize,
-  dc: i32,
-  bitdepth_max: i32,
-) {
-  let bd_max = vdupq_n_s32(bitdepth_max);
-  let dcv = vdupq_n_s32(dc);
 
-  for x in (0..w).step_by(4) {
-    add_clip4(dst, x, dcv, bd_max);
+#[arcane]
+fn add_dc(_token: Arm64, dst: &mut [u16], dc: i32, bitdepth_max: i32) {
+  let limit = vdupq_n_s32(bitdepth_max);
+  let delta = vdupq_n_s32(dc);
+  let (pixels, _) = dst.as_chunks_mut::<4>();
+
+  for slot in pixels {
+    add_clip4(slot, delta, limit);
   }
 }
-#[cfg(target_arch = "aarch64")]
-#[arcane]
-#[allow(
-  clippy::too_many_arguments,
-  reason = "The NEON dispatcher keeps the two residual buffers and both dimensions explicit at its call boundary"
-)]
-pub(crate) fn inv_txfm_hbd_neon(
-  _token: Arm64,
-  w: usize,
-  h: usize,
-  first: Kind,
-  second: Kind,
-  shift: u32,
-  coeff: &mut [i32],
-  bitdepth_max: i32,
-  tmp: &mut [i32],
-) {
-  let settings = TransformSettings {
-    first,
-    second,
-    shift,
-    bitdepth_max,
-  };
 
-  match (w, h) {
-    (4, 4) => txfm_core::<4, 4>(settings, coeff, tmp),
-    (4, 8) => txfm_core::<4, 8>(settings, coeff, tmp),
-    (4, 16) => txfm_core::<4, 16>(settings, coeff, tmp),
-    (8, 4) => txfm_core::<8, 4>(settings, coeff, tmp),
-    (8, 8) => txfm_core::<8, 8>(settings, coeff, tmp),
-    (8, 16) => txfm_core::<8, 16>(settings, coeff, tmp),
-    (16, 4) => txfm_core::<16, 4>(settings, coeff, tmp),
-    (16, 8) => txfm_core::<16, 8>(settings, coeff, tmp),
-    (16, 16) => txfm_core::<16, 16>(settings, coeff, tmp),
-    _ => unreachable!("itx_arm_hbd: no kernel for {w}x{h}"),
+pub(super) struct Block<'a, 'picture> {
+  pub(super) token: Arm64,
+  pub(super) dst: &'a mut crate::src::owned_recon::ReconDst<'picture>,
+  pub(super) coeff: &'a mut [i32],
+  pub(super) transform: u8,
+  pub(super) eob: i32,
+  pub(super) bitdepth_max: i32,
+}
+
+impl super::itx_block::Kernel for Block<'_, '_> {
+  type Output = ();
+
+  fn apply<const W: usize, const H: usize>(self, shift: u32) -> Rav1dResult {
+    use crate::include::common::bitdepth::BitDepth16;
+    let Self {
+      token,
+      dst,
+      coeff,
+      transform,
+      eob,
+      bitdepth_max,
+    } = self;
+    let settings = TransformSettings::new(transform, shift, bitdepth_max)?;
+    let Ok(width) = console_core_number_conversion::fixed_index(W);
+    let Ok(height) = console_core_number_conversion::fixed_index(H);
+    let size = console_core_geometry::Size { width, height };
+
+    match (transform, eob) {
+      (levels::DCT_DCT, 0) | (_, ..0) => {
+        let first = coeff.first_mut().ok_or(Rav1dError::EINVAL)?;
+        let dc = hbd_dc_value(W, H, shift, *first);
+        dst.for_rows_mut::<BitDepth16, _>(size, |_, pixels| {
+          add_dc(token, pixels, dc, bitdepth_max)
+        })?;
+        *first = 0;
+        Ok(())
+      }
+      _ => {
+        let columns = super::itx_block::columns::<W, H>(coeff)?;
+        let mut tmp = [[0_i32; W]; H];
+        txfm_core(token, settings, columns, &mut tmp)?;
+        dst.for_rows_mut::<BitDepth16, _>(size, |ordinal, pixels| {
+          let Ok(y) = console_core_number_conversion::index(ordinal);
+          add_row(token, pixels, &tmp[y], bitdepth_max)
+        })?;
+        columns.fill([0; H]);
+        Ok(())
+      }
+    }
   }
 }
-#[cfg(target_arch = "aarch64")]
+
+impl TransformSettings {
+  fn new(transform: u8, shift: u32, bitdepth_max: i32) -> Rav1dResult<Self> {
+    let (second, first) = match transform {
+      levels::IDTX => (Kind::Identity, Kind::Identity),
+      levels::DCT_DCT => (Kind::Dct, Kind::Dct),
+      levels::ADST_DCT => (Kind::Adst, Kind::Dct),
+      levels::FLIPADST_DCT => (Kind::FlipAdst, Kind::Dct),
+      levels::H_DCT => (Kind::Identity, Kind::Dct),
+      levels::DCT_ADST => (Kind::Dct, Kind::Adst),
+      levels::ADST_ADST => (Kind::Adst, Kind::Adst),
+      levels::FLIPADST_ADST => (Kind::FlipAdst, Kind::Adst),
+      levels::DCT_FLIPADST => (Kind::Dct, Kind::FlipAdst),
+      levels::ADST_FLIPADST => (Kind::Adst, Kind::FlipAdst),
+      levels::FLIPADST_FLIPADST => (Kind::FlipAdst, Kind::FlipAdst),
+      levels::V_DCT => (Kind::Dct, Kind::Identity),
+      levels::H_ADST => (Kind::Identity, Kind::Adst),
+      levels::H_FLIPADST => (Kind::Identity, Kind::FlipAdst),
+      levels::V_ADST => (Kind::Adst, Kind::Identity),
+      levels::V_FLIPADST => (Kind::FlipAdst, Kind::Identity),
+
+      _ => return Err(Rav1dError::EINVAL),
+    };
+    Ok(Self {
+      first,
+      second,
+      shift,
+      bitdepth_max,
+    })
+  }
+}
+
 struct TransformSettings {
   first: Kind,
   second: Kind,
@@ -1529,21 +1557,22 @@ struct TransformSettings {
 }
 
 #[cfg(target_arch = "aarch64")]
-#[rite(neon)]
+#[arcane]
 fn txfm_core<const W: usize, const H: usize>(
+  _token: Arm64,
   TransformSettings {
     first,
     second,
     shift,
     bitdepth_max,
   }: TransformSettings,
-  coeff: &mut [i32],
-  tmp: &mut [i32],
-) {
-  const { assert!(W % 4 == 0 && H % 4 == 0) };
-
-  let tmp = &mut tmp[..W * H];
-  let coeff = &mut coeff[..W * H];
+  coeff: &[[i32; H]; W],
+  tmp: &mut [[i32; W]; H],
+) -> Rav1dResult {
+  const {
+    assert!(W.is_multiple_of(4));
+    assert!(H.is_multiple_of(4));
+  }
 
   let is_rect2 = W * 2 == H || H * 2 == W;
   let rnd: i32 = ::core::primitive::i32::wrapping_shr(1 << shift, 1_u32);
@@ -1563,14 +1592,17 @@ fn txfm_core<const W: usize, const H: usize>(
     ::core::primitive::u32::cast_signed(shift),
   ));
 
-  let mut y0 = 0usize;
+  let (row_groups, _) = tmp.as_chunks_mut::<4>();
 
-  while y0 < H {
+  for (group, rows) in row_groups.iter_mut().enumerate() {
     let mut v = [vdupq_n_s32(0); W];
 
-    for (x, v_element) in <[_]>::iter_mut(&mut v).enumerate() {
-      let base = y0 + x * H;
-      let a = <&[i32; 4]>::try_from(&coeff[base..base + 4]).expect("4 coeffs");
+    for (v_element, column) in v.iter_mut().zip(coeff) {
+      let a = column
+        .as_chunks::<4>()
+        .0
+        .get(group)
+        .ok_or(Rav1dError::EINVAL)?;
       let t = aarch64::vld1q_s32(a);
       *v_element = match ::core::primitive::bool::then_some(is_rect2, ()) {
         ::core::option::Option::Some(()) => m181(t),
@@ -1588,38 +1620,43 @@ fn txfm_core<const W: usize, const H: usize>(
       );
     }
 
-    for x0 in (0..W).step_by(4) {
-      let t = transpose4x4([v[x0], v[x0 + 1], v[x0 + 2], v[x0 + 3]]);
+    for (index, values) in v.as_chunks::<4>().0.iter().enumerate() {
+      let transposed = transpose4x4(*values);
 
-      for (j, tj) in t.iter().enumerate() {
-        let off = (y0 + j) * W + x0;
-        let slot = <&mut [i32; 4]>::try_from(&mut tmp[off..off + 4]).expect("4 lanes");
-        aarch64::vst1q_s32(slot, *tj);
+      for (row, value) in rows.iter_mut().zip(transposed) {
+        let slot = row
+          .as_chunks_mut::<4>()
+          .0
+          .get_mut(index)
+          .ok_or(Rav1dError::EINVAL)?;
+        aarch64::vst1q_s32(slot, value);
       }
     }
-
-    y0 += 4;
   }
 
-  coeff.fill(0);
-
-  for x0 in (0..W).step_by(4) {
+  for group in 0..W.div_euclid(4) {
     let mut u = [vdupq_n_s32(0); H];
 
-    for (y, u_element) in <[_]>::iter_mut(&mut u).enumerate() {
-      let off = y * W + x0;
-      let a = <&[i32; 4]>::try_from(&tmp[off..off + 4]).expect("4 lanes");
-      *u_element = aarch64::vld1q_s32(a);
+    for (value, row) in u.iter_mut().zip(tmp.iter()) {
+      let a = row
+        .as_chunks::<4>()
+        .0
+        .get(group)
+        .ok_or(Rav1dError::EINVAL)?;
+      *value = aarch64::vld1q_s32(a);
     }
 
     apply1d::<H>(second, &mut u, col_clip_min, col_clip_max);
 
-    for (y, u_element) in <[_]>::iter(&u).enumerate() {
-      let off = y * W + x0;
-      let slot = <&mut [i32; 4]>::try_from(&mut tmp[off..off + 4]).expect("4 lanes");
-      aarch64::vst1q_s32(slot, *u_element);
+    for (value, row) in u.iter().zip(tmp.iter_mut()) {
+      let slot = row
+        .as_chunks_mut::<4>()
+        .0
+        .get_mut(group)
+        .ok_or(Rav1dError::EINVAL)?;
+      aarch64::vst1q_s32(slot, *value);
     }
   }
 
-  let _ = bitdepth_max;
+  Ok(())
 }

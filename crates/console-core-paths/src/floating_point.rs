@@ -224,7 +224,7 @@ impl NormalizedF32Exclusive {
     )
   )]
   pub fn new(value: f32) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    Ok((value > 0.0 && value < 1.0).then_some(Self(value.to_bits())))
+    Ok(((value > 0.0, value < 1.0) == (true, true)).then_some(Self(value.to_bits())))
   }
 
   #[cfg_attr(

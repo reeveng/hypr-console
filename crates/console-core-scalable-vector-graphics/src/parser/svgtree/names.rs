@@ -685,10 +685,7 @@ impl<V: PartialEq> Map<V> {
         };
         let Ok(bucket_index) = console_core_number_conversion::index(index);
 
-        Ok(match self.disps.get(bucket_index) {
-            Some(&displacement) => Some(displacement),
-            None => None,
-        })
+        Ok(self.disps.get(bucket_index).copied())
     }
 
     fn entry_at(

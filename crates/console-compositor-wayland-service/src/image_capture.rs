@@ -1,7 +1,5 @@
 //! Shared-memory display and window sessions for ext-image-copy-capture clients.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsMultiply;
 use crate::buffers::{Buffer, MAX_SIDE, PIXEL_BYTES, frame_pixels};
 use crate::desktop::Desktop;
 use crate::desktop::foreign_toplevels::{self, Mapping};
@@ -11,9 +9,11 @@ use crate::presentation::{Cursor, FrameLayout, paint_toplevel};
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use crate::screencopy::copy_output;
 use console_compositor_core::output::OutputId;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
 use console_core_effect::portable::run_shared;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 use console_core_time::{Duration, MonotonicClock, monotonic_time};
@@ -89,15 +89,15 @@ impl Sessions {
       LockStatus::Locked => return self.stop(),
     }
 
-    match Equality::from(self.0.iter().any(|session| session.frame.is_some())) {
-      Equality::Equal => {
-        let Ok(()) = desktop.resolve_buffers();
-      }
-      Equality::Unequal => {}
-    }
+    let Ok(()) = self.fulfill_desktop(desktop);
 
     self.0.retain_mut(|session| {
-      match Equality::from(session.wire.is_alive() || session.frame.is_some()) {
+      let is_alive_equality = match Equality::from(session.wire.is_alive()) {
+        Equality::Equal => Equality::Equal,
+        Equality::Unequal => Equality::from(session.frame.is_some()),
+      };
+
+      match is_alive_equality {
         Equality::Equal => {}
         Equality::Unequal => return false,
       }
@@ -114,6 +114,17 @@ impl Sessions {
       let Ok(()) = session.fulfill(desktop, target, clock);
       true
     });
+
+    Ok(())
+  }
+
+  fn fulfill_desktop(&mut self, desktop: &mut Desktop) -> Result<(), Never> {
+    match Equality::from(self.0.iter().any(|session| session.frame.is_some())) {
+      Equality::Equal => {
+        let Ok(()) = desktop.resolve_buffers();
+      }
+      Equality::Unequal => {}
+    }
 
     Ok(())
   }
@@ -203,16 +214,7 @@ impl Session {
     target: Target<'_>,
     clock: &impl MonotonicClock<Instant = Duration>,
   ) -> Result<(), Never> {
-    let Ok(size) = target.size();
-
-    match Equality::from(size == self.size) {
-      Equality::Equal => {}
-      Equality::Unequal => {
-        self.size = size;
-        self.delivered = None;
-        let Ok(()) = self.announce_constraints();
-      }
-    }
+    let Ok(size) = self.fulfill_size(&target);
 
     let active = match &mut self.frame {
       Some(frame) => frame,
@@ -251,6 +253,21 @@ impl Session {
     let Ok(_copy) = active.request(frame::Request::Copied(outcome));
 
     Ok(())
+  }
+
+  fn fulfill_size(&mut self, target: &Target<'_>) -> Result<Size<u32>, Never> {
+    let Ok(size) = target.size();
+
+    match Equality::from(size == self.size) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        self.size = size;
+        self.delivered = None;
+        let Ok(()) = self.announce_constraints();
+      }
+    }
+
+    Ok(size)
   }
 
   fn stop(&mut self) -> Result<(), Never> {
@@ -449,10 +466,7 @@ impl Desktop {
       }
     }
 
-    let cursor = match Equality::from(options.contains(Options::PaintCursors)) {
-      Equality::Equal => Cursor::Visible,
-      Equality::Unequal => Cursor::Hidden,
-    };
+    let Ok(cursor) = Self::open_cursor(options);
     let source = requested.data::<Option<Source>>().copied().flatten();
     let supported = source.and_then(|candidate| {
       let Ok(available) = candidate.target(self, cursor);
@@ -463,7 +477,7 @@ impl Desktop {
       });
 
       extent
-        .reject(|size| size.width > MAX_SIDE || size.height > MAX_SIDE)
+        .reject(|size| !matches!((size.width, size.height), (..=MAX_SIDE, ..=MAX_SIDE)))
         .map(|size| (candidate, size))
     });
 
@@ -475,6 +489,15 @@ impl Desktop {
         Ok(())
       }
     }
+  }
+
+  fn open_cursor(options: Options) -> Result<Cursor, Never> {
+    Ok(
+      match Equality::from(options.contains(Options::PaintCursors)) {
+        Equality::Equal => Cursor::Visible,
+        Equality::Unequal => Cursor::Hidden,
+      },
+    )
   }
 }
 

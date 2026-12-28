@@ -9,9 +9,9 @@
 //! the audio, so the fragment is held and the next one is checked as though it continued the
 //! first, and the packet is the run of fragments whose CRC-16 comes out over all of them.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
@@ -212,10 +212,9 @@ impl PacketBuilder {
     let Ok(max_average) = self.max_average_frame_size();
     let Ok(held) = fitted::<_, u32>(self.frags.len());
 
-    drop(self.frags.pop_front_if(|first| {
-      first.running.total_len > max
-        || first.running.total_len > max_average
-        || held >= FRAGMENTS_KEPT
+    drop(self.frags.pop_front_if(|first| match held {
+      FRAGMENTS_KEPT.. => true,
+      _ => first.running.total_len > max.min(max_average),
     }));
 
     self.frags.push_back(frag);
@@ -244,15 +243,7 @@ impl PacketBuilder {
         (header, frag.data)
       }
       Agreement::Differs => {
-        let located =
-          self
-            .frags
-            .iter_mut()
-            .zip(0u32..)
-            .find_map(|(held, at)| match held.update(&frag) {
-              Ok(Agreement::Matches) => Some((at, held.parse_header())),
-              Ok(Agreement::Differs) => None,
-            });
+        let Ok(located) = self.try_differs(&frag);
 
         match located {
           Some((at, header)) => {
@@ -277,6 +268,22 @@ impl PacketBuilder {
     self.last_header = Some(header);
 
     Ok(Some(ParsedPacket { buf: data, sync }))
+  }
+
+  fn try_differs(
+    &mut self,
+    frag: &Fragment,
+  ) -> core::result::Result<Option<(u32, core::result::Result<FrameHeader, Error>)>, Never> {
+    Ok(
+      self
+        .frags
+        .iter_mut()
+        .zip(0u32..)
+        .find_map(|(held, at)| match held.update(frag) {
+          Ok(Agreement::Matches) => Some((at, held.parse_header())),
+          Ok(Agreement::Differs) => None,
+        }),
+    )
   }
 
   fn reset(&mut self) -> Infallible<()> {
@@ -429,13 +436,7 @@ fn hunt_step<'reader, B: ReadBytes + SeekBuffered>(
 
   let frame_pos = reader.pos().within_limits_subtract(2);
 
-  let accepted = match read_frame_header(reader, sync) {
-    Ok(header) => match strict_frame_header_check(info, &header, None) {
-      Ok(Verdict::Accepted) => Some(header),
-      Ok(Verdict::Rejected) => None,
-    },
-    Err(_not_a_header) => None,
-  };
+  let Ok(accepted) = hunt_step_accepted(info, reader, sync);
 
   Ok(match accepted {
     Some(header) => Step::Halt(Ok((header, frame_pos))),
@@ -444,6 +445,20 @@ fn hunt_step<'reader, B: ReadBytes + SeekBuffered>(
 
       Step::Again(reader)
     }
+  })
+}
+
+fn hunt_step_accepted<'reader, B: ReadBytes + SeekBuffered>(
+  info: &StreamInfo,
+  reader: &'reader mut B,
+  sync: u16,
+) -> core::result::Result<Option<FrameHeader>, Never> {
+  Ok(match read_frame_header(reader, sync) {
+    Ok(header) => match strict_frame_header_check(info, &header, None) {
+      Ok(Verdict::Accepted) => Some(header),
+      Ok(Verdict::Rejected) => None,
+    },
+    Err(_not_a_header) => None,
   })
 }
 
@@ -482,6 +497,10 @@ impl PacketParser {
       Ok(Plausible::Header) => (),
     }
 
+    self.frame_at_after_sync(frame_3)
+  }
+
+  fn frame_at_after_sync(&self, frame_3: &[u8]) -> Infallible<Verdict> {
     let (sync, after_sync) = match frame_3.split_first_chunk::<2>() {
       Some((pair, after_sync)) => (u16::from_be_bytes(*pair), after_sync),
       None => return Ok(Verdict::Rejected),
@@ -625,31 +644,44 @@ fn strict_frame_header_check(
   let is_fixed = stream_info.block_len_min == stream_info.block_len_max;
   let within_bounds = header.block_num_samples <= stream_info.block_len_max;
 
-  let last_seq = match last_header {
+  let Ok(last_seq) = prepare_last_seq(last_header);
+
+  let sequence = match (is_fixed, header.block_sequence) {
+    (false, BlockSequence::BySample(sample)) => sample,
+    (true, BlockSequence::ByFrame(frame)) => u64::from(frame),
+    _ => return Ok(Verdict::Rejected),
+  };
+
+  let Ok(num_frame_channels) = prepare_num_frame_channels(header);
+  let Ok(stream_channels) = stream_info.channels.count();
+
+  match (
+    sample_rate_agrees,
+    depth_agrees,
+    within_bounds,
+    num_frame_channels == stream_channels,
+  ) {
+    (true, true, true, true) => Ok(match sequence {
+      0 => Verdict::Accepted,
+      _ => Verdict::from(sequence > last_seq),
+    }),
+    _ => Ok(Verdict::Rejected),
+  }
+}
+
+fn prepare_last_seq(last_header: Option<&FrameHeader>) -> core::result::Result<u64, Never> {
+  Ok(match last_header {
     Some(last) => match last.block_sequence {
       BlockSequence::BySample(sample) => sample,
       BlockSequence::ByFrame(frame) => u64::from(frame),
     },
     None => 0,
-  };
+  })
+}
 
-  let is_monotonic = match header.block_sequence {
-    BlockSequence::BySample(sample) => !is_fixed && (sample > last_seq || sample == 0),
-    BlockSequence::ByFrame(frame) => is_fixed && (u64::from(frame) > last_seq || frame == 0),
-  };
-
-  let num_frame_channels = match header.channel_assignment {
+fn prepare_num_frame_channels(header: &FrameHeader) -> core::result::Result<u32, Never> {
+  Ok(match header.channel_assignment {
     ChannelAssignment::Independent(num) => num,
     ChannelAssignment::LeftSide | ChannelAssignment::MidSide | ChannelAssignment::RightSide => 2,
-  };
-
-  let stream_channels = stream_info.channels.count();
-
-  let consistent = sample_rate_agrees && depth_agrees && within_bounds && is_monotonic && {
-    let Ok(value_2) = stream_channels;
-
-    num_frame_channels == value_2
-  };
-
-  Ok(Verdict::from(consistent))
+  })
 }

@@ -23,7 +23,6 @@ pub mod elements;
 pub mod identifiers;
 
 use alloc::vec::Vec;
-use core::fmt;
 
 use console_core_extensible_binary_meta_language::{read_svint, read_vint};
 use console_core_never::Never;
@@ -31,28 +30,16 @@ use console_core_number_conversion::{fitted, index};
 
 const HEADER_TAIL: u32 = 3;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LacingError {
-  MissingFrameCount,
-  TruncatedXiph,
-  BadEbmlSize,
-  BadEbmlDelta,
-  NegativeEbmlSize,
-  FixedSizeNotDividing,
-  SizesExceedBlock,
-}
-
-impl fmt::Display for LacingError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    to.write_str(match self {
-      LacingError::MissingFrameCount => "laced block without frame count",
-      LacingError::TruncatedXiph => "truncated Xiph lace header",
-      LacingError::BadEbmlSize => "bad EBML lace size",
-      LacingError::BadEbmlDelta => "bad EBML lace delta",
-      LacingError::NegativeEbmlSize => "negative EBML lace size",
-      LacingError::FixedSizeNotDividing => "fixed-size lacing does not divide block",
-      LacingError::SizesExceedBlock => "lace sizes exceed block",
-    })
+console_core_failures::failure! {
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  pub enum LacingError {
+    MissingFrameCount => "laced block without frame count",
+    TruncatedXiph => "truncated Xiph lace header",
+    BadEbmlSize => "bad EBML lace size",
+    BadEbmlDelta => "bad EBML lace delta",
+    NegativeEbmlSize => "negative EBML lace size",
+    FixedSizeNotDividing => "fixed-size lacing does not divide block",
+    SizesExceedBlock => "lace sizes exceed block",
   }
 }
 
@@ -143,7 +130,9 @@ fn xiph_size(data: &[u8], at: u64) -> Result<(u64, u64), LacingError> {
   let Ok(run) = fitted::<_, u64>(rest_2.iter().take_while(|byte| **byte == 255).count());
   let Ok(last) = index(run);
   let last_2 = rest_2.get(last).ok_or(LacingError::TruncatedXiph)?;
-  let size = run.within_limits_multiply(255).within_limits_add(u64::from(*last_2));
+  let size = run
+    .within_limits_multiply(255)
+    .within_limits_add(u64::from(*last_2));
 
   Ok((size, at.within_limits_add(run).within_limits_add(1)))
 }

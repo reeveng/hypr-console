@@ -47,8 +47,8 @@
 //! Off unless asked for. `CONSOLE_PANEL_TELLS` names the file, nothing else
 //! turns it on, and a panel on the device writes nothing.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
+use console_core_iteration::reject::*;
 use std::fmt::Write;
 
 use console_core_atomic_writes::{LocalFiles, filesystem};
@@ -125,8 +125,14 @@ pub enum Scrolls {
 impl Spot {
   pub fn middle(&self) -> Result<(i32, i32), Never> {
     Ok((
-      self.at.0.within_limits_add(self.big.0.within_limits_divide(2)),
-      self.at.1.within_limits_add(self.big.1.within_limits_divide(2)),
+      self
+        .at
+        .0
+        .within_limits_add(self.big.0.within_limits_divide(2)),
+      self
+        .at
+        .1
+        .within_limits_add(self.big.1.within_limits_divide(2)),
     ))
   }
 }
@@ -150,14 +156,18 @@ pub fn reachable(spot: &Spot, room: (i32, i32)) -> Result<Reachable, Never> {
   let right = spot.at.0.within_limits_add(spot.big.0);
   let bottom = spot.at.1.within_limits_add(spot.big.1);
 
-  let across = spot.big.0 > 0 && spot.at.0 >= 0 && right <= room.0;
+  match (spot.big, spot.at.0, right.cmp(&room.0)) {
+    ((1.., 1..), 0.., std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
+    _ => return Ok(Reachable::No),
+  }
 
-  let down = match spot.scrolls {
-    Scrolls::Yes => spot.big.1 > 0,
-    Scrolls::No => spot.big.1 > 0 && spot.at.1 >= 0 && bottom <= room.1,
-  };
-
-  Ok(Reachable::from(across && down))
+  Ok(match spot.scrolls {
+    Scrolls::Yes => Reachable::Yes,
+    Scrolls::No => Reachable::from(matches!(
+      (spot.at.1, bottom.cmp(&room.1)),
+      (0.., std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+    )),
+  })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,11 +288,15 @@ pub fn wrote(told: &Description, where_to: Option<&str>) -> Result<(), Never> {
   let Ok(said) = serialize(told);
   let line = format!("{said}\n");
 
+  append_description(destination, line.as_bytes())
+}
+
+fn append_description(destination: &str, line: &[u8]) -> Result<(), Never> {
   match LocalFiles::run(filesystem::open_append(
     destination,
     filesystem::AppendFile::CreateIfMissing,
   )) {
-    Ok(mut file) => match std::io::Write::write_all(&mut file, line.as_bytes()) {
+    Ok(mut file) => match std::io::Write::write_all(&mut file, line) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("console-panel: {destination}: {fault}"),
     },
@@ -309,10 +323,7 @@ fn spots_said(spots: &[Spot]) -> Result<String, Never> {
         spot.at.1,
         spot.big.0,
         spot.big.1,
-        match spot.scrolls {
-          Scrolls::Yes => "true",
-          Scrolls::No => "false",
-        }
+        spot.scrolls == Scrolls::Yes
       )
     })
     .collect();
@@ -338,18 +349,9 @@ pub fn serialize(told: &Description) -> Result<String, Never> {
         line.at,
         says,
         aside,
-        match line.offers {
-          Offers::Yes => "true",
-          Offers::No => "false",
-        },
-        match line.bare {
-          Bare::Yes => "true",
-          Bare::No => "false",
-        },
-        match line.heading {
-          Heading::Yes => "true",
-          Heading::No => "false",
-        },
+        line.offers == Offers::Yes,
+        line.bare == Bare::Yes,
+        line.heading == Heading::Yes,
         match line.standing {
           Standing::On => "\"on\"",
           Standing::Beside => "\"beside\"",
@@ -370,17 +372,11 @@ pub fn serialize(told: &Description) -> Result<String, Never> {
     "{{\"panel\":{},\"tab\":{},\"out\":{},\"room\":[{},{}],\"presses\":{},\"keyboard\":{},\"spots\":{},\"lines\":[{}]}}",
     panel,
     tab,
-    match told.out {
-      Output::Yes => "true",
-      Output::No => "false",
-    },
+    told.out == Output::Yes,
     told.room.0,
     told.room.1,
     told.presses,
-    match told.keyboard {
-      KeyboardFocus::Here => "true",
-      KeyboardFocus::Elsewhere => "false",
-    },
+    told.keyboard == KeyboardFocus::Here,
     spots,
     lines.join(",")
   );
@@ -388,76 +384,50 @@ pub fn serialize(told: &Description) -> Result<String, Never> {
   Ok(out)
 }
 
-fn number(held: Option<&serde_json::Value>) -> Result<Option<i32>, Never> {
-  let held_3 = match held {
-    Some(held_2) => held_2,
-    None => return Ok(None),
-  };
+fn coordinate(held: Option<&serde_json::Value>) -> Result<Option<i32>, Never> {
+  Ok(held.and_then(serde_json::Value::as_i64).map(|whole| {
+    let Ok(value) = fitted::<i64, i32>(whole);
 
-  let whole = match held_3.as_i64() {
-    Some(whole) => whole,
-    None => return Ok(None),
-  };
-
-  let Ok(whole_2) = fitted::<i64, i32>(whole);
-
-  Ok(Some(whole_2))
+    value
+  }))
 }
 
 fn pair(held: Option<&serde_json::Value>) -> Result<Option<(i32, i32)>, Never> {
-  let named = match held {
-    Some(named) => named,
-    None => return Ok(None),
-  };
+  Ok(
+    held
+      .and_then(serde_json::Value::as_array)
+      .and_then(|values| {
+        let Ok(across) = coordinate(values.first());
+        let Ok(down) = coordinate(values.get(1));
 
-  let every = match named.as_array() {
-    Some(every) => every,
-    None => return Ok(None),
-  };
-
-  let across = match number(every.first()) {
-    Ok(Some(across)) => across,
-    Ok(None) | Err(_) => return Ok(None),
-  };
-
-  let down = match number(every.get(1)) {
-    Ok(Some(down)) => down,
-    Ok(None) | Err(_) => return Ok(None),
-  };
-
-  Ok(Some((across, down)))
+        across.zip(down)
+      }),
+  )
 }
 
 fn spot_of(held: &serde_json::Value) -> Result<Option<Spot>, Never> {
-  let named = match held.get("name") {
-    Some(named) => named,
-    None => return Ok(None),
-  };
+  Ok(held.get("name").and_then(|named| {
+    let name = named.as_str()?;
+    let Ok(position) = pair(held.get("at"));
+    let at = position?;
+    let Ok(size) = pair(held.get("big"));
+    let big = size?;
+    let Ok(scrolls) = report_flag(held, "scrolls", [Scrolls::Yes, Scrolls::No]);
 
-  let name = match named.as_str() {
-    Some(name) => name,
-    None => return Ok(None),
-  };
-
-  let at = match pair(held.get("at")) {
-    Ok(Some(at)) => at,
-    Ok(None) | Err(_) => return Ok(None),
-  };
-
-  let big = match pair(held.get("big")) {
-    Ok(Some(big)) => big,
-    Ok(None) | Err(_) => return Ok(None),
-  };
-
-  Ok(Some(Spot {
-    name: name.to_string(),
-    at,
-    big,
-    scrolls: match held.get("scrolls").and_then(serde_json::Value::as_bool) {
-      Some(true) => Scrolls::Yes,
-      Some(false) | None => Scrolls::No,
-    },
+    Some(Spot {
+      name: name.to_string(),
+      at,
+      big,
+      scrolls,
+    })
   }))
+}
+
+fn report_flag<T>(held: &serde_json::Value, key: &str, [yes, no]: [T; 2]) -> Result<T, Never> {
+  Ok(match held.get(key).and_then(serde_json::Value::as_bool) {
+    Some(true) => yes,
+    Some(false) | None => no,
+  })
 }
 
 #[derive(Debug)]
@@ -506,99 +476,109 @@ impl<'de, T: serde::de::DeserializeOwned> serde::Deserialize<'de> for ReportFiel
   }
 }
 
-pub fn read(said: &str) -> Result<Description, RenderError> {
-  let held: PanelReport =
-    serde_json::from_str(said).map_err(|fault| RenderError::Unparsed(fault, said.to_string()))?;
+impl<T: Default> ReportField<T> {
+  fn value(self) -> Result<T, Never> {
+    Ok(match self.0 {
+      Some(present) => present,
+      None => T::default(),
+    })
+  }
+}
 
-  let Ok(room) = pair(Some(&held.room));
-  let room_2 = room.ok_or(RenderError::NoRoom)?;
-  let lines = held.lines.0.ok_or(RenderError::NoLines)?;
-  let Ok(spots) = spots_in(Some(&held.spots));
+fn report_line(held: &serde_json::Value, position: u32) -> Result<Line, Never> {
+  let at = match held.get("at").and_then(serde_json::Value::as_u64) {
+    Some(reported) => {
+      let Ok(value) = fitted::<u64, u32>(reported);
 
-  Ok(Description {
-    panel: match held.panel.0 {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => ::std::string::String::new(),
-    },
-    tab: match held.tab.0 {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => ::std::string::String::new(),
-    },
-    out: match held.out.0 {
-      Some(true) => Output::Yes,
-      Some(false) | None => Output::No,
-    },
-    room: room_2,
-    presses: match held.presses.0 {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 0,
-    },
-    keyboard: match held.keyboard.0 {
-      Some(true) => KeyboardFocus::Here,
-      Some(false) | None => KeyboardFocus::Elsewhere,
-    },
+      value
+    }
+    None => position,
+  };
+
+  let Ok(says) = word_in(held, "says");
+  let Ok(aside) = word_in(held, "aside");
+  let Ok(offers) = report_flag(held, "offers", [Offers::Yes, Offers::No]);
+  let Ok(bare) = report_flag(held, "bare", [Bare::Yes, Bare::No]);
+  let Ok(heading) = report_flag(held, "heading", [Heading::Yes, Heading::No]);
+
+  let standing = match held.get("standing").and_then(serde_json::Value::as_str) {
+    Some("on") => Standing::On,
+    Some("beside") => Standing::Beside,
+    Some(_) | None => Standing::No,
+  };
+
+  let Ok(spots) = spots_in(held.get("spots"));
+  let Ok(cells) = words_listed(held, "cells");
+  let Ok(drew) = words_listed(held, "drew");
+
+  Ok(Line {
+    at,
+    says,
+    aside,
+    offers,
+    bare,
+    heading,
+    standing,
     spots,
-    lines: lines
+    cells,
+    drew,
+  })
+}
+
+impl PanelReport {
+  fn description(self) -> Result<Description, RenderError> {
+    let Ok(dimensions) = pair(Some(&self.room));
+    let room = dimensions.ok_or(RenderError::NoRoom)?;
+    let Ok((out, keyboard)) = self.report_focus();
+    let records = self.lines.0.ok_or(RenderError::NoLines)?;
+    let Ok(spots) = spots_in(Some(&self.spots));
+    let Ok(panel) = self.panel.value();
+    let Ok(tab) = self.tab.value();
+    let Ok(presses) = self.presses.value();
+
+    let lines = records
       .iter()
       .enumerate()
-      .map(|(at, held_6)| Line {
-        at: match held_6.get("at").and_then(|held_7| held_7.as_u64()) {
-          Some(held_8) => {
-            let Ok(held_9) = fitted::<u64, u32>(held_8);
+      .map(|(index, record)| {
+        let Ok(position) = fitted::<_, u32>(index);
+        let Ok(line) = report_line(record, position);
 
-            held_9
-          }
-          None => {
-            let Ok(at_2) = fitted::<_, u32>(at);
-
-            at_2
-          }
-        },
-        says: {
-          let Ok(says) = word_in(held_6, "says");
-
-          says
-        },
-        aside: {
-          let Ok(aside) = word_in(held_6, "aside");
-
-          aside
-        },
-        offers: match held_6.get("offers").and_then(|held_10| held_10.as_bool()) {
-          Some(true) => Offers::Yes,
-          Some(false) | None => Offers::No,
-        },
-        bare: match held_6.get("bare").and_then(|held_11| held_11.as_bool()) {
-          Some(true) => Bare::Yes,
-          Some(false) | None => Bare::No,
-        },
-        heading: match held_6.get("heading").and_then(|held_12| held_12.as_bool()) {
-          Some(true) => Heading::Yes,
-          Some(false) | None => Heading::No,
-        },
-        standing: match held_6.get("standing").and_then(|held_13| held_13.as_str()) {
-          Some("on") => Standing::On,
-          Some("beside") => Standing::Beside,
-          Some(_) | None => Standing::No,
-        },
-        spots: {
-          let Ok(spots_2) = spots_in(held_6.get("spots"));
-
-          spots_2
-        },
-        cells: {
-          let Ok(cells) = words_listed(held_6, "cells");
-
-          cells
-        },
-        drew: {
-          let Ok(drew) = words_listed(held_6, "drew");
-
-          drew
-        },
+        line
       })
-      .collect(),
-  })
+      .collect();
+
+    Ok(Description {
+      panel,
+      tab,
+      out,
+      room,
+      presses,
+      keyboard,
+      spots,
+      lines,
+    })
+  }
+
+  fn report_focus(&self) -> Result<(Output, KeyboardFocus), Never> {
+    let out = match self.out.0 {
+      Some(true) => Output::Yes,
+      Some(false) | None => Output::No,
+    };
+
+    let keyboard = match self.keyboard.0 {
+      Some(true) => KeyboardFocus::Here,
+      Some(false) | None => KeyboardFocus::Elsewhere,
+    };
+
+    Ok((out, keyboard))
+  }
+}
+
+pub fn read(said: &str) -> Result<Description, RenderError> {
+  let report: PanelReport =
+    serde_json::from_str(said).map_err(|fault| RenderError::Unparsed(fault, said.to_string()))?;
+
+  report.description()
 }
 
 pub fn every(said: &str) -> Result<Vec<Description>, RenderError> {
@@ -802,7 +782,7 @@ mod tests {
     for line in &told.lines {
       let Ok(worn) = line.spot("else");
 
-      let answered = worn.is_some() || line.bare == Bare::Yes;
+      let answered = matches!((worn, line.bare), (Some(_), _) | (None, Bare::Yes));
 
       assert!(
         answered,

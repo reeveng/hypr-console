@@ -353,7 +353,11 @@ fn finish_mix(
       rows.push(row);
     }
     StreamVolume::Default => {
-      let Ok(()) = quiet_mix(rows, Occupied::from(apps.first_key_value().is_some()), outputs);
+      let Ok(()) = quiet_mix(
+        rows,
+        Occupied::from(apps.first_key_value().is_some()),
+        outputs,
+      );
     }
   }
 

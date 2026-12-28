@@ -82,8 +82,7 @@ fn applied_rule(
     }
     ("monitor", Some(name)) => policy.monitor = Some(name.to_owned()),
     ("float", _) => policy.floating = Some(true),
-    ("pin" | "fullscreen" | "fullscreenstate" | "move" | "size", _)
-    | (_, _) => {
+    ("pin" | "fullscreen" | "fullscreenstate" | "move" | "size", _) | (_, _) => {
       let Ok(()) = applied_rule_later(policy, position, size, key, value);
     }
   }

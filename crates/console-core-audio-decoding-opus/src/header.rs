@@ -111,6 +111,18 @@ fn counted(
     _valid => {}
   }
 
+  let mapping = counted_mapping(family, channels, table)?;
+
+  match mapping
+    .iter()
+    .find(|&&place| place != SILENCE && u32::from(place) >= coded_channels)
+  {
+    Some(_out_of_range) => Err(Error::MappingOutOfRange),
+    None => Ok((streams, coupled, mapping.to_vec())),
+  }
+}
+
+fn counted_mapping(family: u8, channels: u32, table: &[u8]) -> Result<&[u8], Error> {
   match (family, channels) {
     (1, 0 | 9..) => return Err(Error::SurroundChannels),
     _valid => {}
@@ -121,14 +133,7 @@ fn counted(
     crate::quantities::StartOffset(0),
     crate::quantities::ByteLength(channels),
   );
-
-  match mapping
-    .iter()
-    .find(|&&place| place != SILENCE && u32::from(place) >= coded_channels)
-  {
-    Some(_out_of_range) => Err(Error::MappingOutOfRange),
-    None => Ok((streams, coupled, mapping.to_vec())),
-  }
+  Ok(mapping)
 }
 
 impl OpusHead {
@@ -142,6 +147,10 @@ impl OpusHead {
       _valid => {}
     }
 
+    Self::parse_channels(&fixed, rest, channels)
+  }
+
+  fn parse_channels(fixed: &Fixed, rest: &[u8], channels: u32) -> Result<OpusHead, Error> {
     let (streams, coupled_streams, mapping) = match fixed.family {
       0 => single_stream(channels)?,
       3 => return Err(Error::ProjectionFamily),

@@ -101,11 +101,10 @@ fn start_host() -> io::Result<console_operating_system::program_lifetime::BoundT
 
 fn await_socket(socket: &Path) -> io::Result<()> {
   let Ok(schedule) = Schedule::asking_every(DEADLINE, POLL);
-  let Ok(listening) = console_waiting::clock::LiveClock::run(until_some_handed(
-    schedule,
-    &mut (),
-    |()| socket_ready(socket),
-  ));
+  let Ok(listening) =
+    console_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
+      socket_ready(socket)
+    }));
   let () = listening
     .ok_or_else(|| io::Error::other(format!("panel host did not bind {}", socket.display())))?;
 
@@ -113,11 +112,13 @@ fn await_socket(socket: &Path) -> io::Result<()> {
 }
 
 fn socket_ready(socket: &Path) -> Result<Option<()>, Never> {
-  Ok(console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(socket),
+  Ok(
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::link_metadata(socket),
+    )
+    .is_ok_and(|file| file.file_type().is_socket())
+    .then_some(()),
   )
-  .is_ok_and(|file| file.file_type().is_socket())
-  .then_some(()))
 }
 
 fn press_each(
@@ -198,9 +199,8 @@ fn seen(completion: &Path, wanted: Progress, word: &str) -> io::Result<Option<()
 
     progress
   });
-  let observed = progress.find(|mark| {
-    *mark == wanted || matches!(mark, Progress::Failed | Progress::Gone)
-  });
+  let observed =
+    progress.find(|mark| *mark == wanted || matches!(mark, Progress::Failed | Progress::Gone));
 
   reported(observed, wanted, word)
 }
@@ -212,11 +212,7 @@ fn unread(cause: io::Error) -> io::Result<Option<()>> {
   }
 }
 
-fn reported(
-  observed: Option<Progress>,
-  wanted: Progress,
-  word: &str,
-) -> io::Result<Option<()>> {
+fn reported(observed: Option<Progress>, wanted: Progress, word: &str) -> io::Result<Option<()>> {
   match observed.map(|mark| (mark, (mark == wanted).then_some(()))) {
     Some((_, Some(()))) => Ok(Some(())),
     Some((mark, None)) => Err(io::Error::other(format!(

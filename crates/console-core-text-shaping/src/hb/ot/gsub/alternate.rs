@@ -47,10 +47,16 @@ impl Apply for AlternateSet<'_> {
       shift,
     );
 
-    match crate::explicit_answers::Requirements::from(
-      alt_index == crate::hb::ot_map::hb_ot_map_t::MAX_VALUE && ctx.random,
+    match (
+      crate::explicit_answers::Requirements::from(
+        alt_index == crate::hb::ot_map::hb_ot_map_t::MAX_VALUE,
+      ),
+      crate::explicit_answers::Requirements::from(ctx.random),
     ) {
-      crate::explicit_answers::Requirements::Met => {
+      (
+        crate::explicit_answers::Requirements::Met,
+        crate::explicit_answers::Requirements::Met,
+      ) => {
         let Ok(()) = ctx.buffer.unsafe_to_break(Some(0), Some(ctx.buffer.len));
         let Ok(random) = ctx.random_number();
         alt_index = match random.checked_rem(u32::from(len)) {
@@ -58,15 +64,13 @@ impl Apply for AlternateSet<'_> {
           None => return Ok(None),
         };
       }
-      crate::explicit_answers::Requirements::Unmet => {}
+      (crate::explicit_answers::Requirements::Unmet, _)
+      | (_, crate::explicit_answers::Requirements::Unmet) => {}
     }
 
-    let idx = match (match match u16::try_from(alt_index) {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let idx = match (match u16::try_from(alt_index) {
+      ::core::result::Result::Ok(value_) => value_,
+      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
     })
     .checked_sub(1)
     {
@@ -94,9 +98,9 @@ impl WouldApply for AlternateSubstFormat1<'_> {
   fn would_apply(&self, ctx: &WouldApplyContext) -> crate::explicit_answers::GlyphMatch {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
 
-    crate::explicit_answers::GlyphMatch::from(
-      fixed_index == 1
-        && match self.coverage() {
+    match crate::explicit_answers::GlyphMatch::from(fixed_index == 1) {
+      crate::explicit_answers::GlyphMatch::Matched => {
+        crate::explicit_answers::GlyphMatch::from(match self.coverage() {
           Ok(cov) => cov
             .get(*match ctx.glyphs.first() {
               Some(element) => element,
@@ -104,8 +108,12 @@ impl WouldApply for AlternateSubstFormat1<'_> {
             })
             .is_some(),
           Err(_invalid_coverage) => false,
-        },
-    )
+        })
+      }
+      crate::explicit_answers::GlyphMatch::Mismatched => {
+        crate::explicit_answers::GlyphMatch::Mismatched
+      }
+    }
   }
 }
 
@@ -126,12 +134,9 @@ impl Apply for AlternateSubstFormat1<'_> {
       explicit_value
     })
     .as_glyph();
-    let index = match (match match self.coverage() {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let index = match (match self.coverage() {
+      ::core::result::Result::Ok(value_) => value_,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     })
     .get(glyph)
     {
@@ -139,15 +144,12 @@ impl Apply for AlternateSubstFormat1<'_> {
       None => return Ok(None),
     };
     let Ok(alternate_sets) = self.alternate_sets();
-    let set = match match alternate_sets.get({
+    let set = match alternate_sets.get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(index);
       migrated_value
     }) {
-      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      ::core::result::Result::Ok(value_) => value_,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     };
 
     set.apply(ctx)

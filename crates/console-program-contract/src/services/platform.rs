@@ -1,6 +1,6 @@
-use console_core_time::{Date, Duration};
-use console_core_effect::portable::Effect;
 use super::identity::{Generation, Grant, Operation, Session};
+use console_core_effect::portable::Effect;
+use console_core_time::{Date, Duration};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Shutdown {
@@ -16,7 +16,10 @@ pub trait ShutdownService {
 }
 
 #[must_use = "request an orderly shutdown after the session is drained"]
-pub fn shutdown<P: ShutdownService>(approval: Grant, mode: Shutdown) -> impl Effect<(), P::Error, P> {
+pub fn shutdown<P: ShutdownService>(
+  approval: Grant,
+  mode: Shutdown,
+) -> impl Effect<(), P::Error, P> {
   move |provider: &mut P| provider.shutdown(approval, mode)
 }
 
@@ -42,7 +45,11 @@ pub trait Calendar {
 
   fn local(&mut self, when: Self::Instant, zone: Self::Zone) -> Result<LocalTime, Self::Error>;
 
-  fn resolve(&mut self, time: LocalTime, zone: Self::Zone) -> Result<Resolution<Self::Instant>, Self::Error>;
+  fn resolve(
+    &mut self,
+    time: LocalTime,
+    zone: Self::Zone,
+  ) -> Result<Resolution<Self::Instant>, Self::Error>;
 }
 
 #[must_use = "observe the civil clock"]
@@ -51,12 +58,18 @@ pub fn wall_time<P: Calendar>() -> impl Effect<P::Instant, P::Error, P> {
 }
 
 #[must_use = "convert an instant in the specified zone"]
-pub fn local<P: Calendar>(when: P::Instant, zone: P::Zone) -> impl Effect<LocalTime, P::Error, P> {
+pub fn local<P: Calendar>(
+  when: P::Instant,
+  zone: P::Zone,
+) -> impl Effect<LocalTime, P::Error, P> {
   move |provider: &mut P| provider.local(when, zone)
 }
 
 #[must_use = "resolve local time including clock changes"]
-pub fn resolve<P: Calendar>(time: LocalTime, zone: P::Zone) -> impl Effect<Resolution<P::Instant>, P::Error, P> {
+pub fn resolve<P: Calendar>(
+  time: LocalTime,
+  zone: P::Zone,
+) -> impl Effect<Resolution<P::Instant>, P::Error, P> {
   move |provider: &mut P| provider.resolve(time, zone)
 }
 
@@ -77,11 +90,8 @@ pub struct Appearance<Locale, Zone, Scale> {
   pub fonts: Grant,
 }
 
-pub type Resolved<P> = Appearance<
-  <P as Preferences>::Locale,
-  <P as Preferences>::Zone,
-  <P as Preferences>::Scale,
->;
+pub type Resolved<P> =
+  Appearance<<P as Preferences>::Locale, <P as Preferences>::Zone, <P as Preferences>::Scale>;
 
 pub trait Preferences {
   type Error;
@@ -93,9 +103,7 @@ pub trait Preferences {
 }
 
 #[must_use = "resolve the session's language and layout resources together"]
-pub fn appearance<P: Preferences>(
-  session: Session,
-) -> impl Effect<Resolved<P>, P::Error, P> {
+pub fn appearance<P: Preferences>(session: Session) -> impl Effect<Resolved<P>, P::Error, P> {
   move |provider: &mut P| provider.appearance(session)
 }
 
@@ -106,7 +114,11 @@ pub trait Diagnostics {
   type Error;
   type Failure;
 
-  fn record(&mut self, operation: Operation, failure: &Self::Failure) -> Result<Incident, Self::Error>;
+  fn record(
+    &mut self,
+    operation: Operation,
+    failure: &Self::Failure,
+  ) -> Result<Incident, Self::Error>;
 
   fn report(&mut self, incident: Incident, permission: Grant) -> Result<Operation, Self::Error>;
 }
@@ -120,6 +132,9 @@ pub fn record<P: Diagnostics>(
 }
 
 #[must_use = "submit the authorized report separately from recording it"]
-pub fn report<P: Diagnostics>(incident: Incident, permission: Grant) -> impl Effect<Operation, P::Error, P> {
+pub fn report<P: Diagnostics>(
+  incident: Incident,
+  permission: Grant,
+) -> impl Effect<Operation, P::Error, P> {
   move |provider: &mut P| provider.report(incident, permission)
 }

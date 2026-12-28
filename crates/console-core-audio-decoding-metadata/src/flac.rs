@@ -12,14 +12,7 @@ use crate::tag::{Tag, TagType};
 const FLAC_SIGNATURE: [u8; 4] = *b"fLaC";
 
 pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseError> {
-  let mut source = Source::new(reader)?;
-  let leading = crate::id3v2::leading(&mut source)?;
-  let signature = source.array::<4>()?;
-
-  match signature {
-    FLAC_SIGNATURE => {}
-    _not_flac => return Err(ParseError::Parse(Malformed::Signature)),
-  }
+  let (mut source, leading) = read_leading(reader)?;
 
   let mut duration = None;
   let mut comments = None;
@@ -57,16 +50,7 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
     }
   }
 
-  let mut tags = Vec::new();
-
-  match leading {
-    Some(id3) => {
-      let Ok(tag) = id3.tag();
-
-      tags.push(tag);
-    }
-    None => {}
-  }
+  let Ok(mut tags) = read_tags(leading);
 
   let comments_4 = match (comments, pictures.as_slice()) {
     (Some(mut comments_2), _) => {
@@ -92,6 +76,38 @@ pub(crate) fn read<R: Read + Seek>(reader: &mut R) -> Result<Contents, ParseErro
     duration: value_4,
     tags,
   })
+}
+
+fn read_leading<R: Read + Seek>(
+  reader: &mut R,
+) -> Result<(Source<'_, R>, Option<crate::id3v2::Id3v2>), ParseError> {
+  let mut source = Source::new(reader)?;
+  let leading = crate::id3v2::leading(&mut source)?;
+  let signature = source.array::<4>()?;
+
+  match signature {
+    FLAC_SIGNATURE => {}
+    _not_flac => return Err(ParseError::Parse(Malformed::Signature)),
+  }
+
+  Ok((source, leading))
+}
+
+fn read_tags(
+  leading: Option<crate::id3v2::Id3v2>,
+) -> Result<Vec<Tag>, console_core_never::Never> {
+  let mut tags = Vec::new();
+
+  match leading {
+    Some(id3) => {
+      let Ok(tag) = id3.tag();
+
+      tags.push(tag);
+    }
+    None => {}
+  }
+
+  Ok(tags)
 }
 
 fn stream_info(bytes: &[u8]) -> Result<Duration, Malformed> {

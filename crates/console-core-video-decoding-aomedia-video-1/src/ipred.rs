@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::include::common::bitdepth::AsPrimitive;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
@@ -9,6 +8,7 @@ use crate::include::dav1d::headers::Rav1dPixelLayoutSubSampled;
 use crate::src::owned_recon::ReconDst;
 use crate::src::owned_recon::ReconSrc;
 use crate::src::strided::Strided;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 use crate::src::cpu::CpuFlags;
 use crate::src::enum_map::EnumMap;
@@ -447,10 +447,7 @@ fn cfl_pred<BD: BitDepth>(
   bd: BD,
 ) -> Rav1dResult {
   let width = u64::try_from(size.width).map_err(|_| Rav1dError::EINVAL)?;
-  let height = u64::try_from(size.height).map_err(|_| Rav1dError::EINVAL)?;
-  let length = width.checked_mul(height).ok_or(Rav1dError::ERANGE)?;
-  let Ok(end) = index(length);
-  let samples = ac.get(..end).ok_or(Rav1dError::EINVAL)?;
+  let samples = cfl_pred_samples(ac, size, width)?;
 
   write_prediction_rows::<BD>(dst, size, |row, output| {
     let first = row.wrapping_mul(width);
@@ -465,6 +462,17 @@ fn cfl_pred<BD: BitDepth>(
 
     Ok(())
   })
+}
+
+fn cfl_pred_samples(
+  ac: &CoefficientScratch<i16>,
+  size: Size<i32>,
+  width: u64,
+) -> Rav1dResult<&[i16]> {
+  let height = u64::try_from(size.height).map_err(|_| Rav1dError::EINVAL)?;
+  let length = width.checked_mul(height).ok_or(Rav1dError::ERANGE)?;
+  let Ok(end) = index(length);
+  ac.get(..end).ok_or(Rav1dError::EINVAL)
 }
 
 #[derive(FromRepr)]
@@ -649,8 +657,9 @@ fn ipred_paeth_rust<BD: BitDepth>(
 
   dst.for_rows_mut::<BD, _>(size, |ordinal, row| {
     let position = size.height.wrapping_sub(1).wrapping_sub(ordinal);
-    let sample = match side.get(match ::console_core_number_conversion::index(position) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    let sample = match side.get({
+      let Ok(native_position) = ::console_core_number_conversion::index(position);
+      native_position
     }) {
       Some(&value) => value,
       None => return,
@@ -706,11 +715,13 @@ fn ipred_smooth_rust<BD: BitDepth>(
   dst.for_rows_mut::<BD, _>(size, |ordinal, row| {
     let coordinate = size.height.wrapping_sub(1).wrapping_sub(ordinal);
     let (side_pixel, scale) = match side
-      .get(match ::console_core_number_conversion::index(coordinate) {
-        ::core::result::Result::Ok(native_position) => native_position,
+      .get({
+        let Ok(native_position) = ::console_core_number_conversion::index(coordinate);
+        native_position
       })
-      .zip(y_weights.get(match index(ordinal) {
-        Ok(position) => position,
+      .zip(y_weights.get({
+        let Ok(position) = index(ordinal);
+        position
       })) {
       Some((&sample, &weight)) => (sample.as_::<i32>(), weight),
       None => return,
@@ -767,8 +778,9 @@ fn ipred_smooth_h_rust<BD: BitDepth>(
 
   dst.for_rows_mut::<BD, _>(size, |ordinal, row| {
     let coordinate = size.height.wrapping_sub(1).wrapping_sub(ordinal);
-    let reference = match side.get(match ::console_core_number_conversion::index(coordinate) {
-      ::core::result::Result::Ok(native_position) => native_position,
+    let reference = match side.get({
+      let Ok(native_position) = ::console_core_number_conversion::index(coordinate);
+      native_position
     }) {
       Some(&value) => value.as_::<i32>(),
       None => return,
@@ -894,19 +906,44 @@ where
   let coefficients = KERNEL.get(strength).ok_or(Rav1dError::EINVAL)?;
 
   for position in (0..start).chain(end..count) {
-    let sample = input.sample(position)?;
-    let Ok(position_index) = wrapped_index(position);
-    let output = out.get_mut(position_index).ok_or(Rav1dError::EINVAL)?;
-    *output = sample;
+    copy_edge_sample(out, &input, position)?;
   }
 
   for position in start..end {
-    let convolution = input.convolve(coefficients, position.wrapping_sub(2))?;
-    let Ok(position_index) = wrapped_index(position);
-    let output = out.get_mut(position_index).ok_or(Rav1dError::EINVAL)?;
-    *output = convolution.as_::<Pixel>();
+    convolve_edge_sample(out, &input, coefficients, position)?;
   }
 
+  Ok(())
+}
+
+fn copy_edge_sample<Pixel>(
+  out: &mut [Pixel],
+  input: &PredictionEdge<'_, Pixel>,
+  position: i32,
+) -> Rav1dResult
+where
+  Pixel: Copy + ToPrimitive<i32> + FromPrimitive<i32>,
+{
+  let sample = input.sample(position)?;
+  let Ok(position_index) = wrapped_index(position);
+  let output = out.get_mut(position_index).ok_or(Rav1dError::EINVAL)?;
+  *output = sample;
+  Ok(())
+}
+
+fn convolve_edge_sample<Pixel>(
+  out: &mut [Pixel],
+  input: &PredictionEdge<'_, Pixel>,
+  coefficients: &[i8; 5],
+  position: i32,
+) -> Rav1dResult
+where
+  Pixel: Copy + ToPrimitive<i32> + FromPrimitive<i32>,
+{
+  let convolution = input.convolve(coefficients, position.wrapping_sub(2))?;
+  let Ok(position_index) = wrapped_index(position);
+  let output = out.get_mut(position_index).ok_or(Rav1dError::EINVAL)?;
+  *output = convolution.as_::<Pixel>();
   Ok(())
 }
 
@@ -942,34 +979,6 @@ where
   Ok(())
 }
 
-enum EdgeInterpolation {
-  Direct,
-  Upsample,
-}
-
-impl From<bool> for EdgeInterpolation {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Upsample,
-      false => Self::Direct,
-    }
-  }
-}
-
-#[inline]
-fn get_upsample(
-  EdgeFilterSelection {
-    length,
-    angle_delta,
-    smoothing,
-  }: EdgeFilterSelection,
-) -> Result<EdgeInterpolation, console_core_never::Never> {
-  let threshold = 16i32.wrapping_shr(u32::from(u8::from(smoothing)));
-  Ok(EdgeInterpolation::from(
-    angle_delta < 40 && length <= threshold,
-  ))
-}
-
 struct PredictionRows {
   extent: Size<u64>,
   base: u64,
@@ -987,21 +996,30 @@ fn check_prediction_rows<BD: BitDepth>(
 
   for row in 0..layout.extent.height {
     let Ok(signed_row) = console_core_number_conversion::wrapped::<_, i64>(row);
-    let byte_offset = layout
-      .base
-      .wrapping_add_signed(signed_row.wrapping_mul(layout.pitch));
-    let first = byte_offset
-      .checked_div(sample_bytes)
-      .ok_or(Rav1dError::EINVAL)?;
-    let last = first
-      .checked_add(layout.extent.width)
-      .ok_or(Rav1dError::EINVAL)?;
+    let (first, last) = check_prediction_row(&layout, sample_bytes, signed_row)?;
     let Ok(columns) = console_core_number_conversion::indices(first..last);
     let window = pixels.get_mut(columns).ok_or(Rav1dError::EINVAL)?;
     write(row, window)?;
   }
 
   Ok(())
+}
+
+fn check_prediction_row(
+  layout: &PredictionRows,
+  sample_bytes: u64,
+  signed_row: i64,
+) -> Rav1dResult<(u64, u64)> {
+  let byte_offset = layout
+    .base
+    .wrapping_add_signed(signed_row.wrapping_mul(layout.pitch));
+  let first = byte_offset
+    .checked_div(sample_bytes)
+    .ok_or(Rav1dError::EINVAL)?;
+  let last = first
+    .checked_add(layout.extent.width)
+    .ok_or(Rav1dError::EINVAL)?;
+  Ok((first, last))
 }
 
 fn write_prediction_rows<BD: BitDepth>(
@@ -1085,16 +1103,7 @@ fn ipred_z1_rust<BD: BitDepth>(
     } = input;
 
     let smoothing = angle.wrapping_shr(9) & 1 != 0;
-    let filtering = match angle.wrapping_shr(10) {
-      0 => EdgeFiltering::Disabled,
-      _ => EdgeFiltering::Enabled,
-    };
-    angle &= 511;
-
-    match angle {
-      ..=89 => {}
-      90.. => return Err(Rav1dError::EINVAL),
-    }
+    let filtering = ipred_z1_rust_filtering(&mut angle)?;
 
     let mut dx = intra_derivative(angle)?;
     let length = width.wrapping_add(height);
@@ -1181,32 +1190,86 @@ fn ipred_z1_rust<BD: BitDepth>(
   }
 }
 
-#[derive(Clone, Copy)]
-enum EdgeMode {
+fn ipred_z1_rust_filtering(angle: &mut i32) -> Rav1dResult<EdgeFiltering> {
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
+  *angle &= 511;
+
+  match *angle {
+    ..=89 => {}
+    90.. => return Err(Rav1dError::EINVAL),
+  }
+
+  Ok(filtering)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EdgeMode {
   Direct,
   Filter(i32),
   Upsample,
 }
 
 #[derive(Clone, Copy)]
-enum EdgeFiltering {
+pub(super) enum EdgeFiltering {
   Disabled,
   Enabled,
 }
 
-fn edge_mode(
+pub(super) fn edge_mode(
   filtering: EdgeFiltering,
   selection: EdgeFilterSelection,
 ) -> Result<EdgeMode, console_core_never::Never> {
   match filtering {
-    EdgeFiltering::Disabled => Ok(EdgeMode::Direct),
-    EdgeFiltering::Enabled => match get_upsample(selection) {
-      Ok(EdgeInterpolation::Upsample) => Ok(EdgeMode::Upsample),
-      Ok(EdgeInterpolation::Direct) => match get_filter_strength(selection) {
-        Ok(0) => Ok(EdgeMode::Direct),
-        Ok(strength) => Ok(EdgeMode::Filter(strength)),
-      },
-    },
+    EdgeFiltering::Disabled => return Ok(EdgeMode::Direct),
+    EdgeFiltering::Enabled => {}
+  }
+
+  let threshold = 16_i32.wrapping_shr(u32::from(selection.smoothing));
+
+  match (selection.angle_delta, selection.length <= threshold) {
+    (..40, true) => Ok(EdgeMode::Upsample),
+    _ => edge_mode_direct(selection),
+  }
+}
+
+fn edge_mode_direct(
+  selection: EdgeFilterSelection,
+) -> Result<EdgeMode, console_core_never::Never> {
+  match get_filter_strength(selection) {
+    Ok(0) => Ok(EdgeMode::Direct),
+    Ok(strength) => Ok(EdgeMode::Filter(strength)),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{EdgeFilterSelection, EdgeFiltering, EdgeMode, edge_mode};
+
+  #[test]
+  fn edge_upsampling_obeys_the_angle_and_neighbor_limits() {
+    for (length, angle_delta, smoothing, expected) in [
+      (8, 39, true, EdgeMode::Upsample),
+      (8, 40, true, EdgeMode::Filter(1)),
+      (12, 39, true, EdgeMode::Filter(1)),
+      (16, 39, false, EdgeMode::Upsample),
+      (16, 40, false, EdgeMode::Filter(1)),
+      (20, 39, false, EdgeMode::Filter(3)),
+      (20, 7, false, EdgeMode::Direct),
+    ] {
+      let selection = EdgeFilterSelection {
+        length,
+        angle_delta,
+        smoothing,
+      };
+      assert_eq!(edge_mode(EdgeFiltering::Enabled, selection), Ok(expected));
+      assert_eq!(
+        edge_mode(EdgeFiltering::Disabled, selection),
+        Ok(EdgeMode::Direct)
+      );
+    }
   }
 }
 
@@ -1241,21 +1304,23 @@ impl<Pixel: Copy + ToPrimitive<i32> + FromPrimitive<i32>> CornerEdge<'_, Pixel> 
           strength,
         },
       ),
-      EdgeMode::Direct => {
-        let count = u64::try_from(self.count).map_err(|_| Rav1dError::EINVAL)?;
-        let first = self.source.origin;
-        let Ok(range) = console_core_number_conversion::indices(first..first.wrapping_add(count));
-        let source = self.source.pixels.get(range).ok_or(Rav1dError::EINVAL)?;
-        let Ok(length) = index(count);
-        let output = destination.get_mut(..length).ok_or(Rav1dError::EINVAL)?;
-
-        for (pixel, &sample) in output.iter_mut().zip(source) {
-          *pixel = sample;
-        }
-
-        Ok(())
-      }
+      EdgeMode::Direct => self.prepare_direct(destination),
     }
+  }
+
+  fn prepare_direct(self, destination: &mut [Pixel]) -> Rav1dResult {
+    let count = u64::try_from(self.count).map_err(|_| Rav1dError::EINVAL)?;
+    let first = self.source.origin;
+    let Ok(range) = console_core_number_conversion::indices(first..first.wrapping_add(count));
+    let source = self.source.pixels.get(range).ok_or(Rav1dError::EINVAL)?;
+    let Ok(length) = index(count);
+    let output = destination.get_mut(..length).ok_or(Rav1dError::EINVAL)?;
+
+    for (pixel, &sample) in output.iter_mut().zip(source) {
+      *pixel = sample;
+    }
+
+    Ok(())
   }
 }
 
@@ -1300,12 +1365,7 @@ impl CornerDirection {
           let vertical = row_index
             .wrapping_shl(self.vertical_shift)
             .wrapping_sub(self.derivative.y.wrapping_mul(column_index.wrapping_add(1)));
-          let base = vertical.wrapping_shr(6);
-
-          match base.cmp(&self.step.height.wrapping_neg()) {
-            cmp::Ordering::Less => return Err(Rav1dError::EINVAL),
-            cmp::Ordering::Equal | cmp::Ordering::Greater => {}
-          }
+          let base = self.write_pixel(vertical)?;
 
           let relative = i64::from(base.wrapping_neg());
           let pair = AdjacentEdgeSamples {
@@ -1320,6 +1380,17 @@ impl CornerDirection {
     }
 
     Ok(())
+  }
+
+  fn write_pixel(&self, vertical: i32) -> Rav1dResult<i32> {
+    let base = vertical.wrapping_shr(6);
+
+    match base.cmp(&self.step.height.wrapping_neg()) {
+      cmp::Ordering::Less => return Err(Rav1dError::EINVAL),
+      cmp::Ordering::Equal | cmp::Ordering::Greater => {}
+    }
+
+    Ok(base)
   }
 }
 
@@ -1420,16 +1491,7 @@ fn ipred_z2_rust<BD: BitDepth>(
   let size = input.size;
   let Size { width, height } = size;
   let smoothing = angle.wrapping_shr(9) & 1 != 0;
-  let filtering = match angle.wrapping_shr(10) {
-    0 => EdgeFiltering::Disabled,
-    _ => EdgeFiltering::Enabled,
-  };
-  angle &= 511;
-
-  match angle {
-    91..=179 => {}
-    ..=90 | 180.. => return Err(Rav1dError::EINVAL),
-  }
+  let filtering = ipred_z2_rust_filtering(&mut angle)?;
 
   let above_delta = angle.wrapping_sub(90);
   let left_delta = 180i32.wrapping_sub(angle);
@@ -1486,6 +1548,21 @@ fn ipred_z2_rust<BD: BitDepth>(
   })
 }
 
+fn ipred_z2_rust_filtering(angle: &mut i32) -> Rav1dResult<EdgeFiltering> {
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
+  *angle &= 511;
+
+  match *angle {
+    91..=179 => {}
+    ..=90 | 180.. => return Err(Rav1dError::EINVAL),
+  }
+
+  Ok(filtering)
+}
+
 fn ipred_z3_rust<BD: BitDepth>(
   dst: &mut ReconDst<'_>,
   direction: ScalarDirection<'_, BD::Pixel>,
@@ -1502,16 +1579,7 @@ fn ipred_z3_rust<BD: BitDepth>(
     } = input;
 
     let smoothing = angle.wrapping_shr(9) & 1 != 0;
-    let filtering = match angle.wrapping_shr(10) {
-      0 => EdgeFiltering::Disabled,
-      _ => EdgeFiltering::Enabled,
-    };
-    angle &= 511;
-
-    match angle {
-      181.. => {}
-      ..=180 => return Err(Rav1dError::EINVAL),
-    }
+    let filtering = ipred_z3_rust_filtering(&mut angle)?;
 
     let mut dy = intra_derivative(270i32.wrapping_sub(angle))?;
     let length = width.wrapping_add(height);
@@ -1604,6 +1672,21 @@ fn ipred_z3_rust<BD: BitDepth>(
   }
 }
 
+fn ipred_z3_rust_filtering(angle: &mut i32) -> Rav1dResult<EdgeFiltering> {
+  let filtering = match angle.wrapping_shr(10) {
+    0 => EdgeFiltering::Disabled,
+    _ => EdgeFiltering::Enabled,
+  };
+  *angle &= 511;
+
+  match *angle {
+    181.. => {}
+    ..=180 => return Err(Rav1dError::EINVAL),
+  }
+
+  Ok(filtering)
+}
+
 fn write_filter_row<BD: BitDepth>(
   dst: &mut ReconDst<'_>,
   position: i64,
@@ -1629,9 +1712,7 @@ fn ipred_filter_rust<BD: BitDepth>(
   let coefficients = dav1d_filter_intra_taps
     .get(tap_index)
     .ok_or(Rav1dError::EINVAL)?;
-  let Ok(pitch) = console_core_number_conversion::fixed_offset(match dst.pixel_stride::<BD>() {
-    Ok(native) => native,
-  });
+  let Ok(pitch) = dst.fixed_pixel_stride::<BD>();
   let Ok(columns) = index(width);
   let mut top_storage = [BD::Pixel::from(0); 64];
   let top = top_storage.get_mut(..columns).ok_or(Rav1dError::EINVAL)?;
@@ -1696,9 +1777,7 @@ fn cfl_ac_rust<BD: BitDepth>(
   extraction: CflAcExtraction,
 ) -> crate::src::error::Rav1dResult {
   use crate::src::error::Rav1dError;
-  use console_core_number_conversion::{
-    fixed_offset, index, indices_to, wrapped, wrapped_offset,
-  };
+  use console_core_number_conversion::{index, indices_to, wrapped, wrapped_offset};
 
   let Ok(selected) = CflAcRegion::from_extraction(extraction);
   let region = selected.ok_or(Rav1dError::EINVAL)?;
@@ -1712,9 +1791,7 @@ fn cfl_ac_rust<BD: BitDepth>(
     Rav1dPixelLayoutSubSampled::I422 => (1, 0),
     Rav1dPixelLayoutSubSampled::I444 => (0, 0),
   };
-  let Ok(stride) = fixed_offset(match y_src.pixel_stride::<BD>() {
-    Ok(samples) => samples,
-  });
+  let Ok(stride) = y_src.fixed_pixel_stride::<BD>();
   let row_advance = stride.wrapping_shl(vertical);
   let Ok(source_width) = index(region.visible.width.wrapping_shl(horizontal));
   let Ok(output_width) = index(width);
@@ -1789,16 +1866,7 @@ fn pal_pred_rust<BD: BitDepth>(
   packed_indices: &[u8],
   size: Size<i32>,
 ) -> Rav1dResult {
-  let width = u64::try_from(size.width).map_err(|_| Rav1dError::EINVAL)?;
-
-  match (width & 1).cmp(&0) {
-    core::cmp::Ordering::Equal => {}
-    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
-  }
-
-  let row_bytes = width.wrapping_shr(1);
-  let height = u64::try_from(size.height).map_err(|_| Rav1dError::EINVAL)?;
-  let required = row_bytes.checked_mul(height).ok_or(Rav1dError::EINVAL)?;
+  let (row_bytes, required) = pal_pred_rust_row_bytes(size)?;
   let Ok(packed_length) = index(required);
   let input = packed_indices
     .get(..packed_length)
@@ -1823,6 +1891,20 @@ fn pal_pred_rust<BD: BitDepth>(
 
     Ok(())
   })
+}
+
+fn pal_pred_rust_row_bytes(size: Size<i32>) -> Rav1dResult<(u64, u64)> {
+  let width = u64::try_from(size.width).map_err(|_| Rav1dError::EINVAL)?;
+
+  match (width & 1).cmp(&0) {
+    core::cmp::Ordering::Equal => {}
+    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => return Err(Rav1dError::EINVAL),
+  }
+
+  let row_bytes = width.wrapping_shr(1);
+  let height = u64::try_from(size.height).map_err(|_| Rav1dError::EINVAL)?;
+  let required = row_bytes.checked_mul(height).ok_or(Rav1dError::EINVAL)?;
+  Ok((row_bytes, required))
 }
 
 impl Rav1dIntraPredDSPContext {

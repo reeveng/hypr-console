@@ -12,7 +12,10 @@ pub struct InvalidWorkspaceName;
 
 impl WorkspaceName {
   pub fn parse(name: &str) -> Result<Self, InvalidWorkspaceName> {
-    let valid = !name.trim().is_empty() && !name.chars().any(char::is_control);
+    let valid = match name.trim() {
+      "" => false,
+      _ => !name.chars().any(char::is_control),
+    };
 
     valid
       .then(|| Self(Box::from(name)))

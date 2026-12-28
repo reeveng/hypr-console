@@ -29,8 +29,8 @@ use console_core_never::Never;
 use console_default_applications::clock::{self, Clock};
 use console_operating_system::Effect;
 use console_operating_system::calendar;
-use console_operating_system_wall_clock::wall_time;
 use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
+use console_operating_system_wall_clock::wall_time;
 
 const ZONE: &str = "/etc/localtime";
 
@@ -129,7 +129,11 @@ pub fn until_the_minute_turns<Dependency: ClockServices>()
   |services: &mut Dependency| {
     let Ok(since) = services.elapsed();
     let seconds = since.as_secs();
-    let into = seconds.within_limits_subtract(seconds.within_limits_divide(MINUTE).within_limits_multiply(MINUTE));
+    let into = seconds.within_limits_subtract(
+      seconds
+        .within_limits_divide(MINUTE)
+        .within_limits_multiply(MINUTE),
+    );
 
     Ok(Duration::from_secs(MINUTE.within_limits_subtract(into)))
   }

@@ -1,5 +1,5 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(feature = "png-format")]
 use console_core_atomic_writes::{Effect, Writer, filesystem};
 

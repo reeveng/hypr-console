@@ -2,9 +2,9 @@
 //! its first commit, and a client can attach pixels after it acknowledges the
 //! initial configure. At most one configure per window is in flight.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::desktop::session_lock::LockStatus;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 
 #[cfg(all(test, feature = "kms"))]
 mod retained_scanout_tests;
@@ -39,12 +39,15 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, toward_zero_i32};
 use console_core_screen_orientation::PictureTransform;
 use console_core_state_machine::SingleEffectMachine;
+use console_core_state_machine::batch::{Batch, Merge};
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system::wayland::protocols::xdg::shell::server::{
   xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
 use console_operating_system::wayland::server::backend::{ClientId, ObjectId};
-use console_operating_system::wayland::server::protocol::{wl_buffer, wl_callback, wl_seat, wl_surface};
+use console_operating_system::wayland::server::protocol::{
+  wl_buffer, wl_callback, wl_seat, wl_surface,
+};
 use console_operating_system::wayland::server::{DisplayHandle, Resource};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -137,7 +140,9 @@ struct Surface {
   pending_input: RegionUpdate,
   cached_input: RegionUpdate,
   input_region: Option<Region>,
-  viewport: Option<console_operating_system::wayland::protocols::wp::viewporter::server::wp_viewport::WpViewport>,
+  viewport: Option<
+    console_operating_system::wayland::protocols::wp::viewporter::server::wp_viewport::WpViewport,
+  >,
   pending_view: viewport::View,
   cached_view: Option<ViewportCommit>,
   view: ViewportCommit,
@@ -323,16 +328,19 @@ impl SceneRevision {
     let Ok(output) = self.same_output(before);
 
     Ok(Equality::from(
-      output == Equality::Equal && self.pictures == before.pictures,
+      (&output, &self.pictures) == (&Equality::Equal, &before.pictures),
     ))
   }
 
   fn same_output(&self, before: &Self) -> Result<Equality, Never> {
     Ok(Equality::from(
-      self.gains == before.gains
-        && self.geometry == before.geometry
-        && self.origin == before.origin
-        && self.protection == before.protection,
+      (&self.gains, &self.geometry, &self.origin, &self.protection)
+        == (
+          &before.gains,
+          &before.geometry,
+          &before.origin,
+          &before.protection,
+        ),
     ))
   }
 
@@ -423,9 +431,14 @@ pub enum Paint {
 #[doc = "Pending work in increasing order. New pixel damage must preserve an outstanding output membership check."]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum SceneChange {
-  Current,
   Pixels,
   Visibility,
+}
+
+impl Merge for SceneChange {
+  fn merge(self, later: Self) -> Result<Self, Never> {
+    Ok(self.max(later))
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -514,7 +527,7 @@ pub struct Desktop {
   arrangement: Arrangement,
   serial: u32,
   next_window: u64,
-  change: SceneChange,
+  change: Batch<SceneChange>,
   pub seat: Option<Seat>,
   pub clipboard: Clipboard,
   pub captures: crate::screencopy::Captures,
@@ -603,7 +616,7 @@ impl Desktop {
       arrangement: Arrangement::Current,
       serial: 0,
       next_window: 0,
-      change: SceneChange::Visibility,
+      change: Batch::Pending(SceneChange::Visibility),
       seat: None,
       clipboard: Clipboard::default(),
       captures: crate::screencopy::Captures::default(),
@@ -618,7 +631,7 @@ impl Desktop {
       Equality::Equal => {}
       Equality::Unequal => {
         self.palette = colors;
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
     }
 
@@ -631,7 +644,7 @@ impl Desktop {
       Equality::Unequal => {
         self.tiling_appearance = appearance;
         self.arrangement = Arrangement::Pending;
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
       }
     }
 
@@ -769,7 +782,7 @@ impl Desktop {
       ::core::option::Option::None => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     Ok(())
   }
@@ -802,7 +815,7 @@ impl Desktop {
       ::core::option::Option::None => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     Ok(())
   }
@@ -920,7 +933,7 @@ impl Desktop {
       None => {}
     }
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     Ok(())
   }
@@ -1325,13 +1338,13 @@ impl Desktop {
 
         #[cfg(feature = "kms")]
         {
-          let lease = match Equality::from(supplied && release_point.is_some()) {
-            Equality::Equal => self
+          let lease = match (supplied, release_point.as_ref()) {
+            (true, Some(_)) => self
               .windows
               .iter_mut()
               .find(|window| window.surface == *surface)
               .and_then(|window| window.scanout.as_mut()),
-            Equality::Unequal => None,
+            _ => None,
           };
 
           match (lease, release_point.take()) {
@@ -1402,9 +1415,9 @@ impl Desktop {
 
     match mapping {
       MappingChange::Mapped => {
-        self.change = SceneChange::Visibility;
         let Ok(()) = window.managed.mapped();
         let Ok(()) = self.foreign_toplevels.mapped(display, window);
+        let Ok(()) = self.request_repaint();
       }
       MappingChange::Unmapped | MappingChange::Unchanged => {}
     }
@@ -1439,7 +1452,7 @@ impl Desktop {
 
     match mapping {
       MappingChange::Unmapped => {
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
         let Ok(()) = self.end_window_mapping(id);
         let detached = surface.id();
         let Ok(()) = self.cancel_touch(Cancel::Surface(&detached));
@@ -1604,7 +1617,7 @@ impl Desktop {
       None => return Ok(Vec::new()),
     };
 
-    self.change = self.change.max(change);
+    let Ok(()) = self.change.accumulate(change);
 
     match lost_buffer {
       Presence::Present => {
@@ -1747,7 +1760,7 @@ impl Desktop {
       (Presence::Present, LockStatus::Locked) | (Presence::Absent, _) => None,
     };
 
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
     let positions = self.workspaces.arrange_outputs(|workspace| {
       let Ok(display) = self.workspace_display(workspace);
       let Ok(bounds) = display.area();
@@ -1953,7 +1966,7 @@ impl Desktop {
     }
 
     self.arrangement = Arrangement::Pending;
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
 
     self.arranged()
   }
@@ -2208,7 +2221,8 @@ impl Desktop {
     let covering = windows
       .iter()
       .rposition(|picture| {
-        picture.frame.format == crate::buffers::PixelFormat::Opaque && picture.area == output_area
+        (&picture.frame.format, &picture.area)
+          == (&crate::buffers::PixelFormat::Opaque, &output_area)
       })
       .map(fixed_index);
     let Ok(hidden) = match covering {
@@ -2256,8 +2270,10 @@ impl Desktop {
     let visible = |window: &Window| {
       let Ok(location) = self.workspaces.workspace_of(window.managed.id);
 
-      location == Some(workspace)
-        && fullscreen.is_none_or(|active| active.managed.id == window.managed.id)
+      match fullscreen {
+        Some(active) => (location, active.managed.id) == (Some(workspace), window.managed.id),
+        None => location == Some(workspace),
+      }
     };
     let tiled = self.windows.iter().reject(|window| {
       let Ok(floating) = self.workspaces.floating(window.managed.id);
@@ -2461,15 +2477,13 @@ impl Desktop {
 
   pub const fn paint(&self) -> Result<Paint, Never> {
     Ok(match self.change {
-      SceneChange::Current => Paint::Current,
-      SceneChange::Pixels | SceneChange::Visibility => Paint::Pending,
+      Batch::Empty => Paint::Current,
+      Batch::Pending(_) => Paint::Pending,
     })
   }
 
   pub fn request_repaint(&mut self) -> Result<(), Never> {
-    self.change = SceneChange::Visibility;
-
-    Ok(())
+    self.change.accumulate(SceneChange::Visibility)
   }
 
   pub fn next_serial(&mut self) -> Result<u32, Never> {
@@ -2527,7 +2541,7 @@ impl Desktop {
     let Ok(()) = self.clipboard.cancel_drag();
     let Ok(_release) = self.floating_drag.handle(floating::Request::Cancel);
     self.pointer = Presence::Absent;
-    self.change = SceneChange::Visibility;
+    let Ok(()) = self.request_repaint();
     self.dismissed_buttons.clear();
     let Ok(serial) = self.next_serial();
 
@@ -2799,13 +2813,18 @@ impl Desktop {
       }
     };
     let Ok(icon) = self.clipboard.drag_icon();
-    let mut candidates = pictures.into_iter().rev().reject(|picture| {
-      let Ok(root) = picture.root.surface();
-      icon == Some(root)
-        || !popup_client
+    let mut candidates = pictures
+      .into_iter()
+      .rev()
+      .reject(|picture| {
+        let Ok(root) = picture.root.surface();
+        icon == Some(root)
+      })
+      .reject(|picture| {
+        popup_client
           .as_ref()
-          .is_none_or(|client| picture.surface.id().same_client_as(client))
-    });
+          .is_some_and(|client| !picture.surface.id().same_client_as(client))
+      });
     let target = candidates.find_map(|picture| {
       let Ok(target) = self.pointer_picture(picture, position, grab);
 
@@ -2829,19 +2848,21 @@ impl Desktop {
     let eligible = match grab {
       Some(surface) => picture.surface == surface,
       None => {
-        let Ok(end) = picture.area.end();
-        let within_bounds =
-          (origin.x..end.x).contains(&position.x) && (origin.y..end.y).contains(&position.y);
-        within_bounds && {
-          let Ok(slot) = self.surface_ref(&picture.surface.id());
-          slot
-            .and_then(|surface| surface.input_region.as_ref())
-            .is_none_or(|region| {
-              matches!(
-                region.contains(local),
-                Ok(console_core_geometry::Containment::Inside)
-              )
-            })
+        let Ok(containment) = picture.area.contains(position);
+
+        match containment {
+          console_core_geometry::Containment::Outside => false,
+          console_core_geometry::Containment::Inside => {
+            let Ok(slot) = self.surface_ref(&picture.surface.id());
+            slot
+              .and_then(|surface| surface.input_region.as_ref())
+              .is_none_or(|region| {
+                matches!(
+                  region.contains(local),
+                  Ok(console_core_geometry::Containment::Inside)
+                )
+              })
+          }
         }
       }
     };
@@ -2891,7 +2912,7 @@ impl Desktop {
     let Ok(lock) = self.lock_status();
     let Ok(drag) = self.clipboard.dragging();
     let Ok(constraints) = self.constraints.focus_refresh();
-    let stable = (self.change != SceneChange::Visibility)
+    let stable = (self.change != Batch::Pending(SceneChange::Visibility))
       & matches!(lock, LockStatus::Unlocked)
       & self.popups.is_empty()
       & self.layers.is_empty()
@@ -2961,11 +2982,15 @@ impl Desktop {
 
     let Ok(grabbed_popup) = self.grabbed_popup();
     let hidden = grabbed_popup.is_some_and(|popup| {
-      matches!(self.lock_status(), Ok(LockStatus::Locked))
-        || !matches!(
+      let Ok(status) = self.lock_status();
+
+      match status {
+        LockStatus::Locked => true,
+        LockStatus::Unlocked => !matches!(
           self.root_visibility(&popup.root),
           Ok(Visibility::Interactive)
-        )
+        ),
+      }
     });
 
     match Presence::from(hidden) {
@@ -2985,12 +3010,7 @@ impl Desktop {
     }
   }
 
-  fn pointer_position_after_grab_validation(&mut self) -> Result<Option<Point<i32>>, Never> {
-    let seat = match self.seat.as_ref() {
-      Some(active) => active,
-      None => return Ok(None),
-    };
-    let Ok(root) = seat.pointer_root();
+  fn hidden_pointer_grab(&self, root: Option<&wl_surface::WlSurface>) -> Result<Presence, Never> {
     let hidden = root.is_some_and(|pointer_root| match self.lock_status() {
       Ok(LockStatus::Locked) => {
         let Ok(lock_picture) = self.lock_picture();
@@ -3002,9 +3022,20 @@ impl Desktop {
         Ok(Visibility::Interactive)
       ),
     });
+
+    Ok(Presence::from(hidden))
+  }
+
+  fn pointer_position_after_grab_validation(&mut self) -> Result<Option<Point<i32>>, Never> {
+    let seat = match self.seat.as_ref() {
+      Some(active) => active,
+      None => return Ok(None),
+    };
+    let Ok(root) = seat.pointer_root();
+    let Ok(hidden) = self.hidden_pointer_grab(root);
     let Ok(position) = seat.position();
 
-    match (&mut self.seat, Presence::from(hidden)) {
+    match (&mut self.seat, hidden) {
       (Some(active), Presence::Present) => {
         let Ok(cancelled) = active.cancel_pointer_grab();
         self.dismissed_buttons.extend(cancelled);
@@ -3241,13 +3272,23 @@ impl Desktop {
       (KeyUse::Client, _) | (KeyUse::DismissPopup, Press::Up) => {}
     }
 
-    match self.seat.as_ref().reject(|_| {
-      self.keyboard != Presence::Present
-        || !(matches!(self.lock_status(), Ok(LockStatus::Locked)) || {
-          let Ok(exclusive) = self.exclusive_layer();
-          exclusive.is_none()
-        })
-    }) {
+    let shortcut_seat = self
+      .seat
+      .as_ref()
+      .reject(|_| self.keyboard != Presence::Present)
+      .reject(|_| {
+        let Ok(status) = self.lock_status();
+
+        match status {
+          LockStatus::Locked => false,
+          LockStatus::Unlocked => {
+            let Ok(exclusive) = self.exclusive_layer();
+            exclusive.is_some()
+          }
+        }
+      });
+
+    match shortcut_seat {
       Some(seat) => {
         let Ok(modifiers) = seat.shortcut_modifiers();
         let Ok(effect) = self.shortcuts.key(
@@ -3289,7 +3330,7 @@ impl Desktop {
     match Presence::from(dragging.is_some()) {
       Presence::Present => {
         let Ok(()) = self.clipboard.cancel_drag();
-        self.change = SceneChange::Visibility;
+        let Ok(()) = self.request_repaint();
         let Ok(()) = self.refresh_focus(time);
         return Ok(Dismissal::Handled);
       }
@@ -3416,7 +3457,7 @@ impl Desktop {
   }
 
   pub fn begin_paint(&mut self) -> Result<(), Never> {
-    self.change = SceneChange::Current;
+    let Ok(_painted) = self.change.flush();
     Ok(())
   }
 
@@ -3692,9 +3733,9 @@ fn clamp_u32(value: i64) -> Result<u32, Never> {
 }
 
 fn clip_signed_damage(area: Rectangle<i32>) -> Result<Option<Rectangle<u32>>, Never> {
-  match Equality::from(area.size.width > 0 && area.size.height > 0) {
-    Equality::Unequal => return Ok(None),
-    Equality::Equal => {}
+  match (area.size.width, area.size.height) {
+    (1.., 1..) => {}
+    _ => return Ok(None),
   }
 
   let left = i64::from(area.origin.x).max(0);
@@ -3702,9 +3743,9 @@ fn clip_signed_damage(area: Rectangle<i32>) -> Result<Option<Rectangle<u32>>, Ne
   let right = i64::from(area.origin.x).within_limits_add(i64::from(area.size.width));
   let bottom = i64::from(area.origin.y).within_limits_add(i64::from(area.size.height));
 
-  match Equality::from(right > left && bottom > top) {
-    Equality::Unequal => return Ok(None),
-    Equality::Equal => {}
+  match (right > left, bottom > top) {
+    (true, true) => {}
+    _ => return Ok(None),
   }
 
   let Ok(clamped_left) = clamp_u32(left);
@@ -3714,15 +3755,15 @@ fn clip_signed_damage(area: Rectangle<i32>) -> Result<Option<Rectangle<u32>>, Ne
   let width = clamped_right.within_limits_subtract(clamped_left);
   let height = clamped_bottom.within_limits_subtract(clamped_top);
 
-  match Equality::from(width > 0 && height > 0) {
-    Equality::Equal => Ok(Some(Rectangle {
+  match (width, height) {
+    (1.., 1..) => Ok(Some(Rectangle {
       origin: Point {
         x: clamped_left,
         y: clamped_top,
       },
       size: Size { width, height },
     })),
-    Equality::Unequal => Ok(None),
+    _ => Ok(None),
   }
 }
 

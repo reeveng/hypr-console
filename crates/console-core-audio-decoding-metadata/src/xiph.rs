@@ -24,11 +24,7 @@ pub(crate) fn comments<R: Fields, Output>(
   output: &mut Output,
   mut visit: impl FnMut(&mut Output, &[u8]) -> Result<(), R::Error>,
 ) -> Result<(), R::Error> {
-  let vendor_length = reader.little_endian()?;
-
-  reader.skip(u64::from(vendor_length))?;
-
-  let count = reader.little_endian()?;
+  let count = comments_little_endian(reader)?;
 
   for _comment in 0..count {
     let length = reader.little_endian()?;
@@ -38,6 +34,14 @@ pub(crate) fn comments<R: Fields, Output>(
   }
 
   Ok(())
+}
+
+fn comments_little_endian<R: Fields>(reader: &mut R) -> Result<u32, R::Error> {
+  let vendor_length = reader.little_endian()?;
+
+  reader.skip(u64::from(vendor_length))?;
+
+  reader.little_endian()
 }
 
 pub(crate) struct Picture<Bytes, MediaType> {

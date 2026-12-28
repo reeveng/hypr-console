@@ -1,7 +1,6 @@
 //! Primary selection is independent of the clipboard. Each focused device gets
 //! a fresh offer, invalidated on focus loss even if the owner stays the same.
 
-use console_core_iteration::reject::*;
 use super::*;
 use crate::protocol::{HandleRequest, RequestContext};
 use console_operating_system::wayland::protocols::wp::primary_selection::zv1::server::{
@@ -20,7 +19,7 @@ pub(super) struct Primary {
 
 struct Recipient {
   wire: ZwpPrimarySelectionDeviceV1,
-  delivered: Delivery<ObjectId>,
+  delivered: Distinct<ObjectId>,
   offer: Option<ObjectId>,
 }
 
@@ -42,32 +41,32 @@ impl Primary {
         (Some(recipient_client), Some(selected)) => (recipient_client, selected),
         (None, _) | (_, None) => {
           match recipient.delivered {
-            Delivery::Current(_) => wire.selection(None),
-            Delivery::Pending => {}
+            Distinct::Current(_) => wire.selection(None),
+            Distinct::Unknown => {}
           }
 
           recipient.offer = None;
-          recipient.delivered = Delivery::Pending;
+          let Ok(()) = recipient.delivered.invalidate();
           continue;
         }
       };
 
-      let Ok(change) = Delivery::handle(
-        std::mem::take(&mut recipient.delivered),
-        DeliveryRequest::Refresh(Some(source.id())),
-      );
-      recipient.delivered = change.state;
-      let id = match change.effect {
+      let Ok(change) = delivery(&mut recipient.delivered, Some(source.id()));
+      let id = match change {
         Some(SendSelection(id)) => id,
         None => continue,
       };
 
-      let contents = match sources.get(&id) {
+      let contents = match sources.get(id) {
         Some(contents) => contents,
         None => continue,
       };
 
-      match client.create_resource::<ZwpPrimarySelectionOfferV1, _, Desktop>(display, 1, id) {
+      match client.create_resource::<ZwpPrimarySelectionOfferV1, _, Desktop>(
+        display,
+        1,
+        id.clone(),
+      ) {
         Ok(offer) => {
           wire.data_offer(&offer);
 
@@ -119,7 +118,7 @@ impl HandleRequest<ZwpPrimarySelectionDeviceManagerV1, ()> for Desktop {
       (REQ_GET_DEVICE_SINCE.., Request::GetDevice { id, seat: _ }) => {
         state.clipboard.primary.devices.push(Recipient {
           wire: data.init(id, ()),
-          delivered: Delivery::Pending,
+          delivered: Distinct::Unknown,
           offer: None,
         });
       }
@@ -259,19 +258,23 @@ impl HandleRequest<ZwpPrimarySelectionOfferV1, ObjectId> for Desktop {
       (REQ_RECEIVE_SINCE.., Request::Receive { mime_type, fd }) => {
         let Ok(focused) = state.clipboard_client();
         let primary = &state.clipboard.primary;
-        let allowed = primary.selected.as_ref().reject(|source| {
-          focused != Some(client.id())
-            || source.id() != *owner
-            || !primary
+        let allowed = primary
+          .selected
+          .as_ref()
+          .reject(|source| (focused, source.id()) != (Some(client.id()), owner.clone()))
+          .reject(|_| {
+            !primary
               .devices
               .iter()
               .any(|device| device.offer.as_ref() == Some(&wire.id()))
-            || !state
+          })
+          .reject(|_| {
+            !state
               .clipboard
               .sources
               .get(owner)
               .is_some_and(|contents| contents.formats.contains(&mime_type))
-        });
+          });
 
         match allowed {
           Some(source) => source.send(mime_type, fd.as_fd()),

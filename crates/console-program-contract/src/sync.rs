@@ -224,10 +224,12 @@ impl SingleEffectMachine for Sync {
   fn initialize(input: &Input, previous: Option<State>) -> Result<Turn, Never> {
     match previous {
       None => current(input.local, input.confirmed, input.peer, Notice::Quiet),
-      Some(saved) => match Fit::from(saved.peer == input.peer && saved.local == input.local) {
-        Fit::Same => restore(saved),
-        Fit::Other => current(input.local, input.confirmed, input.peer, Notice::Quiet),
-      },
+      Some(saved) => {
+        match Fit::from((&saved.peer, &saved.local) == (&input.peer, &input.local)) {
+          Fit::Same => restore(saved),
+          Fit::Other => current(input.local, input.confirmed, input.peer, Notice::Quiet),
+        }
+      }
     }
   }
 
@@ -467,7 +469,8 @@ fn follow(mut head: Lineage, parents: &[Lineage], target: Version) -> Result<Pat
       Path::Incomplete => {}
     }
 
-    let linked = (head.parent, parent.version.file) == (Some(parent.version.revision), target.file);
+    let linked =
+      (head.parent, parent.version.file) == (Some(parent.version.revision), target.file);
 
     match Fit::from(linked) {
       Fit::Same => head = *parent,
@@ -505,11 +508,12 @@ impl History {
   }
 
   fn apply(self, state: State) -> Result<Turn, Never> {
-    match Fit::from(
-      state.peer == self.peer
-        && state.local == self.local
-        && state.phase == Phase::Tracing(self.remote),
-    ) {
+    let fit = match Fit::from((&state.peer, &state.local) == (&self.peer, &self.local)) {
+      Fit::Same => Fit::from(state.phase == Phase::Tracing(self.remote)),
+      Fit::Other => Fit::Other,
+    };
+
+    match fit {
       Fit::Other => stay(state),
       Fit::Same => resolve(state, self.remote, self.relation),
     }

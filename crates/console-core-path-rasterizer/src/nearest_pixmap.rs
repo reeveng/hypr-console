@@ -6,6 +6,10 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimit
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32, toward_zero_u32};
 use console_core_paths::{HasSkewAnswer, IsIdentityAnswer};
+use core::cmp::Ordering;
+
+#[cfg(all(feature = "no-std-float", not(any(feature = "std", test))))]
+use console_core_paths::NoStdFloat;
 
 use crate::fixed_point::{PixelCoordinate, fdot6};
 use crate::geom::{IntSizeExt, PixelPosition};
@@ -41,6 +45,16 @@ pub(super) fn draw(
 
   let Ok(clip) = extent.to_int_rect();
   let Ok(bounds) = device_rect(rect, transform);
+  draw_bounds(target, source, inverse, clip, bounds)
+}
+
+fn draw_bounds(
+  target: &mut PixmapMut<'_>,
+  source: PixmapRef<'_>,
+  inverse: Transform,
+  clip: IntRect,
+  bounds: Option<IntRect>,
+) -> Result<Drawing, Never> {
   let intersection = match bounds {
     Some(rectangle) => rectangle.intersect(&clip)?,
     None => None,
@@ -147,6 +161,15 @@ impl Nearest<'_> {
       size: wide,
       transform: [self.inverse.sx, self.inverse.tx],
     };
+    Self::span_with_horizontal(at, span, source, horizontal)
+  }
+
+  fn span_with_horizontal(
+    at: PixelPosition,
+    span: &mut [[u8; 4]],
+    source: &[[u8; 4]],
+    horizontal: SampleAxis,
+  ) -> Result<(), Never> {
     let Ok(drawn) = translated_span(source, span, at.x, horizontal);
 
     match drawn {
@@ -191,10 +214,10 @@ fn translated_span(
 
   match (
     scale.to_bits(),
-    offset.fract().abs().to_bits(),
+    (offset - offset.trunc()).abs().to_bits(),
     axis.size.cmp(&HALF_PIXEL_COLUMNS),
   ) {
-    (UNIT, 0, std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
+    (UNIT, 0, Ordering::Less | Ordering::Equal) => {}
     _ => return Ok(Drawing::Unsupported),
   }
 
@@ -204,6 +227,14 @@ fn translated_span(
     Ok(column) => column,
     Err(_before_source) => return Ok(Drawing::Unsupported),
   };
+  translated_span_with_column(source, target, column)
+}
+
+fn translated_span_with_column(
+  source: &[[u8; 4]],
+  target: &mut [[u8; 4]],
+  column: u64,
+) -> Result<Drawing, Never> {
   let Ok(start) = index(column);
   let pixels = match source.get(start..start.within_limits_add(target.len())) {
     Some(pixels) => pixels,

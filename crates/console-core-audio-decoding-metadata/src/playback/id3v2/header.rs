@@ -39,6 +39,10 @@ pub(super) fn read_header<B: ReadBytes>(reader: &mut B) -> Result<Header, Error>
     _ => {}
   }
 
+  read_fields(&fields)
+}
+
+fn read_fields(fields: &crate::id3v2_fields::TagFields) -> Result<Header, Error> {
   let version = match fields.version() {
     Ok(version) => version,
     Err(TagVersionError::Unsupported) => {
@@ -82,6 +86,10 @@ fn skip_v3<B: ReadBytes>(reader: &mut B) -> Result<(), Error> {
 
   reader.read_be_u32()?;
 
+  skip_v3_with_flags(reader, size, flags)
+}
+
+fn skip_v3_with_flags<B: ReadBytes>(reader: &mut B, size: u32, flags: u16) -> Result<(), Error> {
   match (size, flags & 0x8000) {
     (6, _) | (10, 0) => Ok(()),
     (10, _) => {
@@ -107,15 +115,28 @@ fn skip_flag_data<B: ReadBytes>(
 }
 
 fn skip_v4<B: ReadBytes>(reader: &mut B) -> Result<(), Error> {
-  read_synchsafe(reader, 28)?;
-
-  let flag_bytes = reader.read_u8()?;
+  let flag_bytes = skip_v4_flag_bytes(reader)?;
 
   match flag_bytes {
     1 => {}
     _ => return decode_error("id3v2: extended flags should have a length of 1"),
   }
 
+  let flags = skip_v4_flags(reader)?;
+
+  skip_v4_for_flags(reader, flags)?;
+
+  skip_v4_with_flags(reader, flags)
+}
+
+fn skip_v4_flag_bytes<B: ReadBytes>(reader: &mut B) -> Result<u8, Error> {
+  read_synchsafe(reader, 28)?;
+
+  let flag_bytes = reader.read_u8()?;
+  Ok(flag_bytes)
+}
+
+fn skip_v4_flags<B: ReadBytes>(reader: &mut B) -> Result<u8, Error> {
   let flags = reader.read_u8()?;
 
   match flags & 0x40 {
@@ -123,6 +144,10 @@ fn skip_v4<B: ReadBytes>(reader: &mut B) -> Result<(), Error> {
     _ => skip_flag_data(reader, 1, "id3v2: is update extended flag has invalid size")?,
   }
 
+  Ok(flags)
+}
+
+fn skip_v4_for_flags<B: ReadBytes>(reader: &mut B, flags: u8) -> Result<(), Error> {
   match flags & 0x20 {
     0 => {}
     _ => {
@@ -131,6 +156,10 @@ fn skip_v4<B: ReadBytes>(reader: &mut B) -> Result<(), Error> {
     }
   }
 
+  Ok(())
+}
+
+fn skip_v4_with_flags<B: ReadBytes>(reader: &mut B, flags: u8) -> Result<(), Error> {
   match flags & 0x10 {
     0 => Ok(()),
     _ => {

@@ -281,10 +281,7 @@ pub(crate) fn quantized(
     };
 
     let Ok(found_2) = i16::try_from(found).map_or(Ok::<i16, Never>(0), Ok);
-    let signed = match coefficient.cmp(&0) {
-      Ordering::Less => found_2.wrapping_neg(),
-      Ordering::Equal | Ordering::Greater => found_2,
-    };
+    let Ok(signed) = quantized_for_place(coefficient, found_2);
     let Ok(stepped) = i16::try_from(step).map_or(Ok::<i16, Never>(0), Ok);
 
     *level = signed;
@@ -298,6 +295,13 @@ pub(crate) fn quantized(
   Ok(Quantized {
     levels,
     dequantized,
+  })
+}
+
+fn quantized_for_place(coefficient: i32, found_2: i16) -> Result<i16, Never> {
+  Ok(match coefficient.cmp(&0) {
+    Ordering::Less => found_2.wrapping_neg(),
+    Ordering::Equal | Ordering::Greater => found_2,
   })
 }
 

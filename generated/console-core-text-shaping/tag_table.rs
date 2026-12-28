@@ -1,5 +1,5 @@
-use crate::explicit_answers::TagMatch;
 use super::tag::{lang_matches, subtag_matches};
+use crate::explicit_answers::TagMatch;
 use alloc::vec::Vec;
 use console_core_font_reading::types::Tag;
 
@@ -1672,7 +1672,6 @@ pub(crate) static OPEN_TYPE_LANGUAGES: &[LangTag] = &[
 
     LangTag { language: *b"zzj\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
 ];
-
 
 enum LanguageRule {
   Subtag(&'static [u8]),

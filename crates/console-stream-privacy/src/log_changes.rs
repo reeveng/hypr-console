@@ -8,7 +8,9 @@ use std::os::fd::{AsFd, OwnedFd};
 
 use console_core_state_machine::Never;
 use console_operating_system::Effect;
-use console_operating_system::file_changes::notifications::{FileChange, notifications, watch_file, read_changes, release};
+use console_operating_system::file_changes::notifications::{
+  FileChange, notifications, read_changes, release, watch_file,
+};
 use console_operating_system::latch::{self, Activity, LocalWakeups, Ready};
 use console_operating_system::program_runtime::{Delivery, Tell};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
@@ -25,8 +27,7 @@ pub(crate) struct LogChanges {
 
 impl LogChanges {
   pub(crate) fn start(tell: Tell<Observation>) -> io::Result<Self> {
-    let descriptor = notifications()?;
-    let reading = descriptor.try_clone()?;
+    let (descriptor, reading) = Self::start_descriptor()?;
     let stop = LocalWakeups::run(latch::pipe())?;
     let acknowledgement = LocalWakeups::run(latch::pipe())?;
     let received = acknowledgement.waiting;
@@ -43,6 +44,12 @@ impl LogChanges {
       acknowledgements: acknowledgement.saying,
       _worker: worker,
     })
+  }
+
+  fn start_descriptor() -> io::Result<(OwnedFd, OwnedFd)> {
+    let descriptor = notifications()?;
+    let reading = descriptor.try_clone()?;
+    Ok((descriptor, reading))
   }
 
   pub(crate) fn observing(&self) -> Result<(), Never> {
@@ -151,13 +158,7 @@ mod tests {
   #[test]
   fn a_writer_wakes_the_observer_while_the_log_is_still_open()
   -> Result<(), Box<dyn std::error::Error>> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("obs-log-change"),
-    )?;
-    let mut file = LocalFiles::run(open_append(
-      directory.join("current.txt"),
-      AppendFile::CreateIfMissing,
-    ))?;
+    let mut file = prepare_file()?;
     let descriptor = notifications()?;
     let _observed = watch_file(&descriptor, &file)?;
     file.write_all(b"==== Streaming Start ====\n")?;
@@ -166,5 +167,17 @@ mod tests {
     assert_eq!(observed, FileChange::Modified);
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_file() -> Result<File, Box<dyn std::error::Error>> {
+    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("obs-log-change"),
+    )?;
+    let file = LocalFiles::run(open_append(
+      directory.join("current.txt"),
+      AppendFile::CreateIfMissing,
+    ))?;
+    Ok(file)
   }
 }

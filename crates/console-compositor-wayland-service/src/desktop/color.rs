@@ -531,20 +531,7 @@ impl HandleRequest<WpImageDescriptionV1, Description> for Desktop {
           info.primaries_named(primaries);
           info.tf_named(transfer);
 
-          match color {
-            Encoding::Srgb => {
-              info.primaries(
-                640000, 330000, 300000, 600000, 150000, 60000, 312700, 329000,
-              );
-              info.luminances(2000, 80, 80);
-            }
-            Encoding::Pq => {
-              info.primaries(
-                708000, 292000, 170000, 797000, 131000, 46000, 312700, 329000,
-              );
-              info.luminances(0, 10000, 203);
-            }
-          }
+          let Ok(()) = Self::request_for_reported(color, &info);
 
           info.done();
         }
@@ -558,6 +545,30 @@ impl HandleRequest<WpImageDescriptionV1, Description> for Desktop {
         ),
       },
       (_, _) => {}
+    }
+
+    Ok(())
+  }
+}
+
+impl Desktop {
+  fn request_for_reported(
+    color: &Encoding,
+    info: &WpImageDescriptionInfoV1,
+  ) -> Result<(), Never> {
+    match color {
+      Encoding::Srgb => {
+        info.primaries(
+          640000, 330000, 300000, 600000, 150000, 60000, 312700, 329000,
+        );
+        info.luminances(2000, 80, 80);
+      }
+      Encoding::Pq => {
+        info.primaries(
+          708000, 292000, 170000, 797000, 131000, 46000, 312700, 329000,
+        );
+        info.luminances(0, 10000, 203);
+      }
     }
 
     Ok(())

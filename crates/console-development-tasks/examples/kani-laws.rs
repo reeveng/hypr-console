@@ -1,11 +1,11 @@
 //! Run Kani harnesses in the workspace packages that own them.
 
-use console_core_iteration::reject::*;
 use cargo_metadata::{Metadata, MetadataCommand, Package, Target};
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_directory_listing::{Descend, LocalDirectories, recursive};
 use console_core_external_programs::Program;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::ffi::OsStr;
 use std::io;
@@ -56,10 +56,10 @@ fn find_proof(directory: &Path) -> io::Result<Proof> {
 
     let source = LocalFiles::run(console_core_atomic_writes::read_text(&path))?;
 
-    let found = source
-      .lines()
-      .map(str::trim)
-      .any(|line| line == "#[kani::proof]" || line.starts_with("#[kani::proof_for_contract("));
+    let found = source.lines().map(str::trim).any(|line| match line {
+      "#[kani::proof]" => true,
+      _ => line.starts_with("#[kani::proof_for_contract("),
+    });
 
     match Proof::from(found) {
       Proof::Found => return Ok(Proof::Found),
@@ -98,14 +98,7 @@ fn proof_packages(metadata: &Metadata) -> Result<Vec<(&Package, ProofTarget<'_>)
       None => continue,
     };
 
-    let directory = package.manifest_path.parent().ok_or_else(|| {
-      io::Error::other(format!("package has no source directory: {}", package.name))
-    })?;
-    let in_source = find_proof(directory.join("src").as_std_path())?;
-    let found = match in_source {
-      Proof::Found => Proof::Found,
-      Proof::NotFound => find_proof(directory.join("proofs").as_std_path())?,
-    };
+    let found = proof_package(package)?;
 
     match found {
       Proof::Found => packages.push((package, target)),
@@ -116,6 +109,17 @@ fn proof_packages(metadata: &Metadata) -> Result<Vec<(&Package, ProofTarget<'_>)
   packages.sort_unstable_by(|(left, _), (right, _)| left.name.cmp(&right.name));
 
   Ok(packages)
+}
+
+fn proof_package(package: &Package) -> Result<Proof, Failure> {
+  let directory = package.manifest_path.parent().ok_or_else(|| {
+    io::Error::other(format!("package has no source directory: {}", package.name))
+  })?;
+  let in_source = find_proof(directory.join("src").as_std_path())?;
+  Ok(match in_source {
+    Proof::Found => Proof::Found,
+    Proof::NotFound => find_proof(directory.join("proofs").as_std_path())?,
+  })
 }
 
 fn run() -> Result<ExitCode, Failure> {

@@ -2,8 +2,8 @@
 
 #![cfg(target_os = "linux")]
 
-use console_core_time::ElapsedTime;
 use console_core_time::Duration;
+use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::io::{self, BufReader};
@@ -79,8 +79,8 @@ impl Device for LocalCamera {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn discover<CameraDevice: Device>() -> impl console_core_effect::portable::Effect<Vec<Source>, io::Error, CameraDevice>
-{
+pub fn discover<CameraDevice: Device>()
+-> impl console_core_effect::portable::Effect<Vec<Source>, io::Error, CameraDevice> {
   CameraDevice::discover
 }
 
@@ -166,6 +166,14 @@ fn query(path: &Path, node: &str) -> io::Result<Option<String>> {
   let caps = unsafe { ioctl(fd, Getter::<QUERY_CAPABILITIES, QueryCapabilities>::new()) }?;
   let Ok(flags) = device_flags(&caps);
 
+  query_with_flags(node, caps, flags)
+}
+
+fn query_with_flags(
+  node: &str,
+  caps: QueryCapabilities,
+  flags: u32,
+) -> io::Result<Option<String>> {
   match (
     flags & STREAMING,
     flags & (VIDEO_CAPTURE | VIDEO_CAPTURE_MPLANE),
@@ -178,14 +186,18 @@ fn query(path: &Path, node: &str) -> io::Result<Option<String>> {
     Some(card) => card,
     None => return Ok(Some(node.to_owned())),
   };
-  let label = match std::str::from_utf8(card) {
+  let Ok(label) = query_label(node, card);
+  Ok(Some(label))
+}
+
+fn query_label(node: &str, card: &[u8]) -> core::result::Result<String, Never> {
+  Ok(match std::str::from_utf8(card) {
     Ok(card_text) => match card_text.trim() {
       "" => node.to_owned(),
       label => format!("{label} ({node})"),
     },
     Err(_card_is_not_text) => node.to_owned(),
-  };
-  Ok(Some(label))
+  })
 }
 
 fn device_flags(caps: &QueryCapabilities) -> Result<u32, Infallible> {
@@ -279,7 +291,9 @@ impl Stream {
 
   #[doc = "Stop the frame inbox before releasing the process and its capture devices."]
   #[must_use = "this effect does nothing until it is run"]
-  pub fn close<CameraDevice: Device>(self) -> impl console_core_effect::portable::Effect<(), Never, CameraDevice> {
+  pub fn close<CameraDevice: Device>(
+    self,
+  ) -> impl console_core_effect::portable::Effect<(), Never, CameraDevice> {
     move |device: &mut CameraDevice| device.close(self)
   }
 
@@ -337,7 +351,9 @@ impl Stream {
   }
 
   #[must_use = "this effect does nothing until it is run"]
-  pub fn frame(now: Instant) -> impl console_core_effect::portable::Effect<Option<StridedPixels>, io::Error, Self> {
+  pub fn frame(
+    now: Instant,
+  ) -> impl console_core_effect::portable::Effect<Option<StridedPixels>, io::Error, Self> {
     move |stream: &mut Self| stream.take_frame(now)
   }
 
@@ -418,6 +434,12 @@ fn read_frames(pipe: impl io::BufRead, inbox: &Actor<Inbox>) -> Result<(), Never
     })
   });
 
+  read_stopped(stopped)
+}
+
+fn read_stopped(
+  stopped: core::result::Result<(), console_core_iteration::Endless>,
+) -> Result<(), Never> {
   match stopped {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("camera frame reader: {fault}"),
@@ -469,6 +491,11 @@ mod tests {
     let last_frame = newest.map_err(io::Error::other)?;
     let ended = terminal.map_err(io::Error::other)?;
 
+    check_last_frame(&last_frame, &ended)
+  }
+
+  #[cfg(test)]
+  fn check_last_frame(last_frame: &Vec<Receipt>, ended: &Vec<Receipt>) -> io::Result<()> {
     match last_frame.as_slice() {
       [Receipt::Frame(pixels)] => assert_eq!(pixels.bytes, [11, 12, 13, 255, 14, 15, 16, 255]),
       _ => return Err(io::Error::other("latest camera frame was lost")),
@@ -517,7 +544,7 @@ mod tests {
     assert!(
       pixels
         .iter()
-        .all(|[red, green, blue, alpha]| { red == green && green == blue && *alpha == 255 })
+        .all(|[red, green, blue, alpha]| { (&red, &green, &(*alpha)) == (&green, &blue, &255) })
     );
     Ok(())
   }

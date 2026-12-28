@@ -1,9 +1,9 @@
 //! Draw update approval with the lock screen's credential controls.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_input_event_devices::presses::ButtonPress;
@@ -204,10 +204,18 @@ impl<'a> Dialog<'a> {
 
   fn credential_press(&mut self, key: KeyPress) -> Result<Outcome, Never> {
     match (&mut self.credential, key.key) {
-      (Credential::Pattern(Pattern { at: Target::Login, .. }), Keysym::Down) => {
-        self.cycle(TabMotion::Next)
-      }
-      (Credential::Pattern(Pattern { at: Target::Dot(0), .. }), Keysym::Up) => self.focus_cancel(),
+      (
+        Credential::Pattern(Pattern {
+          at: Target::Login, ..
+        }),
+        Keysym::Down,
+      ) => self.cycle(TabMotion::Next),
+      (
+        Credential::Pattern(Pattern {
+          at: Target::Dot(0), ..
+        }),
+        Keysym::Up,
+      ) => self.focus_cancel(),
       (Credential::Pattern(pattern), symbol) => {
         let Ok(button) = press(symbol);
 
@@ -328,9 +336,9 @@ fn pattern_press(
 
       Ok(Outcome::AwaitingInput)
     }
-    Some(direction @ (ButtonPress::Up | ButtonPress::Down | ButtonPress::Left | ButtonPress::Right)) => {
-      move_pattern(pattern, direction)
-    }
+    Some(
+      direction @ (ButtonPress::Up | ButtonPress::Down | ButtonPress::Left | ButtonPress::Right),
+    ) => move_pattern(pattern, direction),
     None => Ok(Outcome::AwaitingInput),
   }
 }
@@ -514,12 +522,14 @@ impl Window<'_> {
 
     match acted {
       Some(outcome) => Ok(outcome),
-      None => {
-        self.surface.perform(Surface::wait(&[], None))?;
-
-        Ok(Outcome::AwaitingInput)
-      }
+      None => self.turn_awaiting_input(),
     }
+  }
+
+  fn turn_awaiting_input(&mut self) -> Result<Outcome, DialogError> {
+    self.surface.perform(Surface::wait(&[], None))?;
+
+    Ok(Outcome::AwaitingInput)
   }
 
   fn read_input(
@@ -565,10 +575,7 @@ impl Window<'_> {
     }
   }
 
-  fn keys_outcome(
-    &mut self,
-    keys: Vec<PhysicalKeyPress>,
-  ) -> Result<Option<Outcome>, Never> {
+  fn keys_outcome(&mut self, keys: Vec<PhysicalKeyPress>) -> Result<Option<Outcome>, Never> {
     for key in keys {
       let Ok(outcome) = self.dialog.key(key);
 

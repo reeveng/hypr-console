@@ -23,7 +23,6 @@
 //! press into one, and the guide says them out loud -- and a copy of either in
 //! any of the four would be the copy that drifts.
 
-use std::fmt;
 use std::path::PathBuf;
 
 pub mod active;
@@ -34,51 +33,23 @@ pub mod moved;
 pub use bound::{Binding, Fits, Input, NOTHING, Played};
 pub use moved::{Moved, NAMED, Rebound, Tasks, path_in};
 
-#[derive(Debug)]
-pub enum Unbound {
-  NoSuchKey(String),
-  NoSuchInput(String, String),
-  ATrigger(String, String),
-  NotOnThisMachine(String),
-  AModifier(String, String),
-  AKey(String),
-  Untabled(toml::de::Error),
-  UnderAJob(String, Box<Unbound>),
-  Rootless,
-  Holding(PathBuf, std::io::Error),
-  Writing(console_core_atomic_writes::Unwritten),
-}
-
-impl fmt::Display for Unbound {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Unbound::AModifier(pressed, binding) => write!(
-        to,
-        "{pressed:?} is a modifier, and a modifier is what is held: {binding}"
-      ),
-      Unbound::AKey(word) => write!(
-        to,
-        "{word:?} is a key, and a key is what is pressed rather than held"
-      ),
-      Unbound::Untabled(fault) => {
-        write!(to, "the button table does not parse: {fault}")
-      }
-      Unbound::UnderAJob(job, fault) => write!(to, "{job}: {fault}"),
-      Unbound::NoSuchKey(word) => write!(to, "no key called {word:?}"),
-      Unbound::NoSuchInput(word, said) => {
-        write!(to, "nothing here is called {word:?}, in {said:?}")
-      }
-      Unbound::ATrigger(pressed, binding) => write!(
-        to,
-        "{pressed:?} is a trigger, and a trigger is what is held: {binding}"
-      ),
-      Unbound::NotOnThisMachine(word) => {
-        write!(to, "nothing on this machine is called {word:?}")
-      }
-      Unbound::Rootless => write!(to, "the remembered input has no directory"),
-      Unbound::Holding(under, fault) => write!(to, "{}: {fault}", under.display()),
-      Unbound::Writing(fault) => write!(to, "{fault}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Unbound {
+    NoSuchKey(word: String) => "no key called {word:?}",
+    NoSuchInput(word: String, said: String) =>
+      "nothing here is called {word:?}, in {said:?}",
+    ATrigger(pressed: String, binding: String) =>
+      "{pressed:?} is a trigger, and a trigger is what is held: {binding}",
+    NotOnThisMachine(word: String) => "nothing on this machine is called {word:?}",
+    AModifier(pressed: String, binding: String) =>
+      "{pressed:?} is a modifier, and a modifier is what is held: {binding}",
+    AKey(word: String) => "{word:?} is a key, and a key is what is pressed rather than held",
+    Untabled(fault: toml::de::Error) => "the button table does not parse: {fault}",
+    UnderAJob(job: String, fault: Box<Unbound>) => "{job}: {fault}",
+    Rootless => "the remembered input has no directory",
+    Holding(under: PathBuf, fault: std::io::Error) => ("{}: {fault}", under.display()),
+    Writing(fault: console_core_atomic_writes::Unwritten) => "{fault}",
   }
 }
 

@@ -1,5 +1,5 @@
+use crate::explicit_answers::{ActionReadiness, BreakSafety, Flag, PatternMatch, Presence};
 use console_core_arithmetic::WithinLimitsSubtract;
-use crate::explicit_answers::{Flag, PatternMatch};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -20,6 +20,57 @@ pub const HB_BUFFER_SCRATCH_FLAG_AAT_HAS_DELETED: u32 = HB_BUFFER_SCRATCH_FLAG_S
 
 pub(crate) const START_OF_TEXT: u16 = 0;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StateTransition {
+  pub(crate) action: ActionReadiness,
+  pub(crate) next_state: u16,
+  pub(crate) advance: Presence,
+}
+
+impl StateTransition {
+  pub(crate) fn break_safety(
+    self,
+    state: u16,
+    safe_states: u64,
+    initial: impl FnOnce() -> Option<Self>,
+    end_action: impl FnOnce() -> Option<ActionReadiness>,
+  ) -> Result<BreakSafety, console_core_never::Never> {
+    match (self.action, state, self.advance, self.next_state) {
+      (ActionReadiness::Ready, ..) => return Ok(BreakSafety::Unsafe),
+      (_, START_OF_TEXT, ..) | (_, _, Presence::Absent, START_OF_TEXT) => {}
+      _ => match Equality::from(initial() == Some(self)) {
+        Equality::Unequal => return Ok(BreakSafety::Unsafe),
+        Equality::Equal => {}
+      },
+    }
+
+    Ok(match state {
+      0..64 => match safe_states & 1_u64.wrapping_shl(u32::from(state)) {
+        0 => BreakSafety::Unsafe,
+        _ => BreakSafety::Safe,
+      },
+      _ => match end_action() {
+        Some(ActionReadiness::Blocked) => BreakSafety::Safe,
+        Some(ActionReadiness::Ready) | None => BreakSafety::Unsafe,
+      },
+    })
+  }
+}
+
+pub(crate) fn mark_boundary(
+  buffer: &mut hb_buffer_t,
+  safety: BreakSafety,
+) -> Result<(), console_core_never::Never> {
+  let Ok(backtrack) = buffer.backtrack_len();
+
+  match (safety, backtrack.checked_sub(1), buffer.idx < buffer.len) {
+    (BreakSafety::Unsafe, Some(previous), true) => {
+      buffer.unsafe_to_break_from_outbuffer(Some(previous), Some(buffer.idx.wrapping_add(1)))
+    }
+    _ => Ok(()),
+  }
+}
+
 pub(crate) type ClassCache = MappingCache;
 
 #[must_use]
@@ -38,6 +89,17 @@ pub(crate) fn get_class<T: bytemuck::AnyBitPattern + FixedSize>(
     None => {}
   }
 
+  let Ok(klass) = get_class_klass(machine, glyph_id, cache, key);
+
+  Ok(klass)
+}
+
+fn get_class_klass<T: bytemuck::AnyBitPattern + FixedSize>(
+  machine: &ExtendedStateTable<'_, T>,
+  glyph_id: GlyphId,
+  cache: Option<&ClassCache>,
+  key: u32,
+) -> Result<u16, Never> {
   let klass = match machine.class(glyph_id) {
     Ok(value) => value,
     Err(_unclassified_glyph) => {
@@ -193,12 +255,7 @@ impl<'a> AatApplyContext<'a> {
   }
 
   pub fn output_glyph(&mut self, glyph: u32) -> Result<(), Never> {
-    match Flag::from(self.using_buffer_glyph_set) {
-      Flag::Set => {
-        let Ok(_) = self.buffer.glyph_set.insert(glyph);
-      }
-      Flag::Clear => {}
-    }
+    let Ok(()) = self.output_glyph_using_buffer_glyph_set(glyph);
 
     match Equality::from(glyph == DELETED_GLYPH) {
       Equality::Equal => {
@@ -230,6 +287,17 @@ impl<'a> AatApplyContext<'a> {
     }
 
     let Ok(()) = self.buffer.output_glyph(glyph);
+
+    Ok(())
+  }
+
+  fn output_glyph_using_buffer_glyph_set(&mut self, glyph: u32) -> Result<(), Never> {
+    match Flag::from(self.using_buffer_glyph_set) {
+      Flag::Set => {
+        let Ok(_) = self.buffer.glyph_set.insert(glyph);
+      }
+      Flag::Clear => {}
+    }
 
     Ok(())
   }
@@ -709,8 +777,9 @@ impl CollectGlyphs for Lookup8<'_> {
             migrated_value
           },
           {
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>((n_values).within_limits_subtract(1));
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+              (n_values).within_limits_subtract(1),
+            );
             migrated_value
           },
         ),
@@ -797,8 +866,9 @@ impl CollectGlyphs for Lookup10<'_> {
             migrated_value
           },
           {
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>(n_values.within_limits_subtract(1));
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+              n_values.within_limits_subtract(1),
+            );
             migrated_value
           },
         ),
@@ -856,4 +926,48 @@ impl CollectGlyphs for Lookup10<'_> {
       }
     }
   }
+}
+
+#[test]
+fn breaks_require_equivalent_transitions_and_a_quiet_end() {
+  let step = StateTransition {
+    action: ActionReadiness::Blocked,
+    next_state: 2,
+    advance: Presence::Present,
+  };
+  let different = StateTransition {
+    advance: Presence::Absent,
+    ..step
+  };
+  let active = StateTransition {
+    action: ActionReadiness::Ready,
+    ..step
+  };
+  let Ok(equivalent) = step.break_safety(1, 2, || Some(step), || None);
+  let Ok(mismatch) = step.break_safety(1, 2, || Some(different), || None);
+  let Ok(missing) = step.break_safety(1, 2, || None, || None);
+  let Ok(action) = active.break_safety(1, 2, || Some(active), || None);
+  let Ok(unsafe_end) = step.break_safety(1, 0, || Some(step), || None);
+  assert_eq!(equivalent, BreakSafety::Safe);
+  assert_eq!(mismatch, BreakSafety::Unsafe);
+  assert_eq!(missing, BreakSafety::Unsafe);
+  assert_eq!(action, BreakSafety::Unsafe);
+  assert_eq!(unsafe_end, BreakSafety::Unsafe);
+}
+
+#[test]
+fn breaks_use_the_end_entry_beyond_the_cached_states() {
+  let step = StateTransition {
+    action: ActionReadiness::Blocked,
+    next_state: START_OF_TEXT,
+    advance: Presence::Absent,
+  };
+  let Ok(cached) = step.break_safety(63, 1_u64.wrapping_shl(63), || None, || None);
+  let Ok(quiet) = step.break_safety(64, 0, || None, || Some(ActionReadiness::Blocked));
+  let Ok(active) = step.break_safety(64, u64::MAX, || None, || Some(ActionReadiness::Ready));
+  let Ok(missing) = step.break_safety(64, u64::MAX, || None, || None);
+  assert_eq!(cached, BreakSafety::Safe);
+  assert_eq!(quiet, BreakSafety::Safe);
+  assert_eq!(active, BreakSafety::Unsafe);
+  assert_eq!(missing, BreakSafety::Unsafe);
 }

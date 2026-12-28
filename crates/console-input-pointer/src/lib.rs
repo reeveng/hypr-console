@@ -214,10 +214,7 @@ fn action(
   rest: Vec<Point<u32>>,
 ) -> Result<Result<PointerAction, Reason>, Never> {
   let Ok(words) = line.operands();
-  let extra = match words.get(PLACE.len()) {
-    Some(word) => word.clone(),
-    None => PLACE.join(" "),
-  };
+  let Ok(extra) = action_extra(words);
 
   Ok(match (chosen, notches, rest.as_slice()) {
     (Some(DRAG), _no_notches, [_, ..]) => Ok(PointerAction::Drag(rest)),
@@ -226,6 +223,13 @@ fn action(
     (Some(_click_or_scroll), Some(notches_2), []) => Ok(PointerAction::Scroll(notches_2)),
     (Some(_click), None, []) => Ok(PointerAction::Click),
     (Some(_) | None, _notches, [_, ..]) => Err(Reason::ExtraArgument(extra)),
+  })
+}
+
+fn action_extra(words: &[String]) -> Result<String, Never> {
+  Ok(match words.get(PLACE.len()) {
+    Some(word) => word.clone(),
+    None => PLACE.join(" "),
   })
 }
 
@@ -251,13 +255,19 @@ pub fn from_the_corner(at: Point<u32>, corner: Point<i64>) -> Result<Point<u32>,
 }
 
 pub fn on_the_screen(at: Point<u32>, room: Size<u32>) -> Result<Where, Never> {
-  Ok(Where::from(at.x <= room.width && at.y <= room.height))
+  Ok(Where::from(
+    [(at.x, room.width), (at.y, room.height)]
+      .into_iter()
+      .all(|(lower, upper)| lower <= upper),
+  ))
 }
 
 pub fn approach(at: Point<u32>, room: Size<u32>) -> Result<Point<u32>, Never> {
   let toward = |place: u32, size: u32| match place.within_limits_multiply(2).cmp(&size) {
     core::cmp::Ordering::Less => place.within_limits_add(NUDGE),
-    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => place.within_limits_subtract(NUDGE),
+    core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+      place.within_limits_subtract(NUDGE)
+    }
   };
 
   Ok(Point {
@@ -268,8 +278,8 @@ pub fn approach(at: Point<u32>, room: Size<u32>) -> Result<Point<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   fn parse(said: &str) -> Result<Request, Reason> {
     let words: Vec<&str> = said.split_whitespace().collect();

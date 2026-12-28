@@ -469,11 +469,20 @@ fn a_picture_written_and_read_again_is_as_close_as_its_quality_keeps_it()
 -> Result<(), Box<dyn Error>> {
   let picture = decoded(include_bytes!("pictures/subsampled.jpg"), WHOLE)?;
   let expected = rgb(&picture)?;
+  check_smaller(&picture, &expected)
+}
+
+#[cfg(feature = "std")]
+#[cfg(test)]
+fn check_smaller(
+  picture: &console_core_pixel_buffers::PackedPixels,
+  expected: &[u8],
+) -> Result<(), Box<dyn Error>> {
   let mut smaller = 0u32;
 
   for (percent, within) in [(50, 5.5), (85, 3.5), (95, 2.0)] {
     let Ok(quality) = Quality::percent(percent);
-    let written = encoded(&picture, quality)?;
+    let written = encoded(picture, quality)?;
     let again = decoded(&written, WHOLE)?;
     let long = u32::try_from(written.len())?;
 
@@ -483,7 +492,7 @@ fn a_picture_written_and_read_again_is_as_close_as_its_quality_keeps_it()
       "{percent} is no larger than the quality under it"
     );
 
-    close(&again, &expected, MeanError(within))?;
+    close(&again, expected, MeanError(within))?;
 
     smaller = long;
   }

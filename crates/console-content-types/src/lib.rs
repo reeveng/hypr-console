@@ -99,8 +99,7 @@ impl MimeType {
 
   pub fn parse(written: &str) -> Result<Option<Self>, Never> {
     let parts = written.split_once('/').reject(|(family, subtype)| {
-      family.is_empty()
-        || subtype.is_empty()
+      !matches!((family.len(), subtype.len()), (1.., 1..))
         || !family.bytes().chain(subtype.bytes()).all(|byte| {
           matches!(
             byte,
@@ -254,7 +253,12 @@ impl Table {
     for (ending, found) in &self.ending {
       let Ok(said) = name.as_matched(found.letters);
 
-      match Matched::from(said.len() > ending.len() && said.ends_with(ending.as_str())) {
+      let by_ending_matched = match Matched::from(said.len() > ending.len()) {
+        Matched::Yes => Matched::from(said.ends_with(ending.as_str())),
+        Matched::No => Matched::No,
+      };
+
+      match by_ending_matched {
         Matched::Yes => {}
         Matched::No => continue,
       }
@@ -348,11 +352,7 @@ impl Table {
 
       let kind = parts.next();
       let glob = parts.next();
-      let letters = match parts.next() {
-        Some("cs") => Letters::AsWritten,
-        Some(_another_flag) => Letters::Folded,
-        None => Letters::Folded,
-      };
+      let Ok(letters) = Self::parse_line(&mut parts);
 
       let (kind_3, glob_3) = match (kind, glob) {
         (Some(kind_2), Some(glob_2)) => (kind_2, glob_2),
@@ -389,6 +389,14 @@ impl Table {
     }
 
     Ok(table)
+  }
+
+  fn parse_line(parts: &mut core::str::Split<'_, char>) -> Result<Letters, Never> {
+    Ok(match parts.next() {
+      Some("cs") => Letters::AsWritten,
+      Some(_another_flag) => Letters::Folded,
+      None => Letters::Folded,
+    })
   }
 }
 
@@ -543,10 +551,7 @@ impl<'a> Place<'a> {
         last_any,
       }),
       (Matched::No, Some((after, from))) => {
-        let from_next = match from.split_first() {
-          Some((_, from_next)) => from_next,
-          None => from,
-        };
+        let Ok(from_next) = Self::step_from_next(from);
         let at_3 = (after, from_next);
 
         Step::Again(Place {
@@ -557,6 +562,13 @@ impl<'a> Place<'a> {
       (Matched::No, None) => Step::Halt(Matched::No),
     })
   }
+
+  fn step_from_next(from: &[char]) -> Result<&[char], Never> {
+    Ok(match from.split_first() {
+      Some((_, from_next)) => from_next,
+      None => from,
+    })
+  }
 }
 
 fn one_of(held: &[char], letter: char) -> Result<Matched, Never> {
@@ -565,7 +577,7 @@ fn one_of(held: &[char], letter: char) -> Result<Matched, Never> {
   for _ in held {
     let (matches, after) = match rest {
       [] => break,
-      [first, '-', last, after @ ..] => (*first <= letter && letter <= *last, after),
+      [first, '-', last, after @ ..] => ((*first..=*last).contains(&letter), after),
       [one, after @ ..] => (*one == letter, after),
     };
 

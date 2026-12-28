@@ -530,9 +530,8 @@ impl Desktop {
   }
 
   fn shot_command(&self, shot: &Path) -> Result<std::process::Command, Error> {
-    let Ok(program) = LocalInternalPrograms::run(
-      console_core_internal_programs::beside_this_program(NESTING),
-    );
+    let Ok(program) =
+      LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(NESTING));
     let Ok(mut nesting) = console_core_external_programs::command_for(program);
     nesting.arg("shot").arg(shot);
     nesting.arg("--clients").arg(self.here.join(SEEN));

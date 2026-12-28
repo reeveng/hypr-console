@@ -49,14 +49,14 @@
 //! difference between `[y/N]` and `[Y/n]` and is the only part of the prompt
 //! that decides anything.
 
-use alloc::string::{String, ToString};
 use crate::message_storage::{self, Owned, Words};
+use alloc::string::{String, ToString};
 
 use console_core_bytes::Bytes;
-use console_core_state_machine::portable;
 use console_core_external_programs::Program;
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
+use console_core_state_machine::portable;
 use console_core_state_machine::{EffectDependencies, Service};
 
 use crate::FilePath;
@@ -236,7 +236,9 @@ impl<F> Effect<F> {
 impl<F: EffectDependencies> Effect<F> {
   fn process_services(&self) -> Result<Option<&'static [Service]>, Never> {
     Ok(match self {
-      Self::Run(_) | Self::Fork(_) | Self::Interrupt(_) | Self::Spawn(_) => Some(&[Service::Process]),
+      Self::Run(_) | Self::Fork(_) | Self::Interrupt(_) | Self::Spawn(_) => {
+        Some(&[Service::Process])
+      }
       Self::Stream(_) => Some(&[Service::Process, Service::Console]),
       Self::Prompt(_)
       | Self::Subscribe(_)

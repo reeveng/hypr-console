@@ -105,6 +105,14 @@ impl<'a> Pattern<'a> {
     };
     let Ok(()) = self.sample(filter, builder);
 
+    self.push_expand_stage(color_space, builder)
+  }
+
+  fn push_expand_stage(
+    &self,
+    color_space: ColorSpace,
+    builder: &mut RasterPipelineBuilder,
+  ) -> Result<crate::PushStagesAnswer, Never> {
     match Equality::from(self.opacity == NormalizedF32::ONE) {
       Equality::Unequal => {
         builder.ctx.current_coverage = self.opacity;
@@ -148,17 +156,7 @@ impl<'a> Pattern<'a> {
         builder.ctx.limit_x = horizontal;
         builder.ctx.limit_y = vertical;
 
-        match self.spread_mode {
-          SpreadMode::Pad => {}
-          SpreadMode::Repeat => {
-            let Ok(()) = builder.push(Stage::Repeat);
-          }
-          SpreadMode::Reflect => {
-            let Ok(()) = builder.push(Stage::Reflect);
-          }
-        }
-
-        builder.push(Stage::Gather)
+        self.sample_for_nearest(builder)
       }
       FilterQuality::Bilinear => {
         builder.ctx.sampler = SamplerCtx {
@@ -181,5 +179,19 @@ impl<'a> Pattern<'a> {
         builder.push(Stage::ClampA)
       }
     }
+  }
+
+  fn sample_for_nearest(&self, builder: &mut RasterPipelineBuilder) -> Result<(), Never> {
+    match self.spread_mode {
+      SpreadMode::Pad => {}
+      SpreadMode::Repeat => {
+        let Ok(()) = builder.push(Stage::Repeat);
+      }
+      SpreadMode::Reflect => {
+        let Ok(()) = builder.push(Stage::Reflect);
+      }
+    }
+
+    builder.push(Stage::Gather)
   }
 }

@@ -15,9 +15,20 @@ use console_waiting::{Schedule, clock::LiveClock, until_some};
 type Work = Box<dyn FnOnce() + Send>;
 
 pub(crate) struct ProcessJobs {
+  workers: std::sync::LazyLock<HostWorkers>,
   pub(crate) background: BackgroundTasks,
   pub(crate) commands: BackgroundTasks,
   pub(crate) tasks: BackgroundTasks,
+}
+
+impl ProcessJobs {
+  pub(crate) fn run<Value, Fault>(
+    &'static self,
+    effect: impl Effect<Value, Fault, &'static HostWorkers>,
+  ) -> Result<Value, Fault> {
+    let mut workers = &*self.workers;
+    effect.run(&mut workers)
+  }
 }
 
 #[cfg_attr(
@@ -35,6 +46,7 @@ pub(crate) struct ProcessJobs {
   )
 )]
 pub(crate) static PROCESS_JOBS: ProcessJobs = ProcessJobs {
+  workers: std::sync::LazyLock::new(HostWorkers::default),
   background: BackgroundTasks {
     name: "panel background job",
     queue: Mutex::new(None),
@@ -56,7 +68,7 @@ pub(crate) struct BackgroundTasks {
 
 pub(crate) struct Pool {
   clock: LiveClock,
-  workers: HostWorkers,
+  workers: &'static HostWorkers,
 }
 
 impl Pool {
@@ -73,7 +85,7 @@ impl Pool {
 
       Ok(Self {
         clock,
-        workers: HostWorkers,
+        workers: &PROCESS_JOBS.workers,
       })
     }
   }
@@ -105,14 +117,7 @@ impl BackgroundTasks {
       Some(workers) => workers,
       empty @ None => {
         let name = self.name;
-        let width = match NonZeroU32::new(4) {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => NonZeroU32::MIN,
-        };
-        let capacity = match NonZeroU32::new(16) {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => NonZeroU32::MIN,
-        };
+        let Ok((width, capacity)) = Self::enqueue_width();
         let started =
           WorkQueue::start(name, width, capacity, move |job: Work| {
             match catch_unwind(AssertUnwindSafe(job)) {
@@ -144,5 +149,18 @@ impl BackgroundTasks {
         Err(io::Error::from(io::ErrorKind::BrokenPipe))
       }
     }
+  }
+
+  fn enqueue_width()
+  -> Result<(std::num::NonZero<u32>, std::num::NonZero<u32>), console_core_never::Never> {
+    let width = match NonZeroU32::new(4) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => NonZeroU32::MIN,
+    };
+    let capacity = match NonZeroU32::new(16) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => NonZeroU32::MIN,
+    };
+    Ok((width, capacity))
   }
 }

@@ -192,7 +192,7 @@ impl Simd {
     weight: u16,
     output: &mut [u8],
   ) -> Result<u64, Infallible> {
-    const { assert!(SHIFT == 12 || SHIFT == 16) };
+    const { assert!(matches!(SHIFT, 12 | 16)) };
 
     #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
     let _ = (top, bottom, weight, output);
@@ -217,7 +217,7 @@ impl Simd {
     taps: FilterTaps,
     output: &mut [u16],
   ) -> Result<u64, Infallible> {
-    const { assert!(SHIFT == 6 || SHIFT == 7) };
+    const { assert!(matches!(SHIFT, 6 | 7)) };
 
     #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
     let _ = (source, coefficients, taps, output);
@@ -263,8 +263,8 @@ impl Simd {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::{RgbaCompositing, Simd};
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use console_core_number_conversion::index;
 
   #[derive(Debug)]
@@ -346,17 +346,7 @@ mod tests {
 
       for ((&offset, &weight), pixel) in offsets.iter().zip(&weights).zip(written) {
         let [first, second, third] = input;
-        let [[ar, ag, ab, aa], [br, bg, bb, ba]] = match offset {
-          0 => [first, second],
-          1 => [second, third],
-          _ => return Err(FixtureError::MissingPair),
-        };
-        let mix = |a: u8, b: u8| {
-          let left = u16::from(a).wrapping_mul(256_u16.wrapping_sub(weight));
-          let right = u16::from(b).wrapping_mul(weight);
-          left.wrapping_add(right)
-        };
-        let expected = [mix(ab, bb), mix(ag, bg), mix(ar, br), mix(aa, ba)];
+        let expected = check_pixel(offset, weight, first, second, third)?;
         assert_eq!(*pixel, expected, "{simd:?}");
       }
 
@@ -364,6 +354,28 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_pixel(
+    offset: u32,
+    weight: u16,
+    first: [u8; 4],
+    second: [u8; 4],
+    third: [u8; 4],
+  ) -> Result<[u16; 4], FixtureError> {
+    let [[ar, ag, ab, aa], [br, bg, bb, ba]] = match offset {
+      0 => [first, second],
+      1 => [second, third],
+      _ => return Err(FixtureError::MissingPair),
+    };
+    let mix = |a: u8, b: u8| {
+      let left = u16::from(a).wrapping_mul(256_u16.wrapping_sub(weight));
+      let right = u16::from(b).wrapping_mul(weight);
+      left.wrapping_add(right)
+    };
+    let expected = [mix(ab, bb), mix(ag, bg), mix(ar, br), mix(aa, ba)];
+    Ok(expected)
   }
 
   #[test]
@@ -461,37 +473,44 @@ mod tests {
     let Ok(available) = Simd::available();
 
     for simd in available {
-      for coverage in 0..=255_u8 {
-        let mut actual = base;
-        let Ok(written_count) = simd.source_over_solid_bgra(pixel, coverage, &mut actual);
-        let Ok(count) = index(written_count);
-        let (written, tail) = actual
-          .split_at_checked(count)
-          .ok_or(FixtureError::RowPrefix)?;
-        let alpha = u16::from(coverage);
-        let uncovered = 255_u16.within_limits_subtract(alpha);
+      check_simd(base, pixel, simd)?;
+    }
 
-        for (actual_pixel, original_pixel) in written.iter().zip(&base) {
-          let mut expected = [0_u8; 4];
+    Ok(())
+  }
 
-          for ((out, dst), src) in expected.iter_mut().zip(original_pixel).zip(pixel) {
-            let Ok(blended) = div_255_exact(
-              u16::from(src)
-                .within_limits_multiply(alpha)
-                .within_limits_add(u16::from(*dst).within_limits_multiply(uncovered)),
-            );
-            *out = blended;
-          }
+  #[cfg(test)]
+  fn check_simd(base: [[u8; 4]; 19], pixel: [u8; 4], simd: Simd) -> Result<(), FixtureError> {
+    for coverage in 0..=255_u8 {
+      let mut actual = base;
+      let Ok(written_count) = simd.source_over_solid_bgra(pixel, coverage, &mut actual);
+      let Ok(count) = index(written_count);
+      let (written, tail) = actual
+        .split_at_checked(count)
+        .ok_or(FixtureError::RowPrefix)?;
+      let alpha = u16::from(coverage);
+      let uncovered = 255_u16.within_limits_subtract(alpha);
 
-          assert_eq!(*actual_pixel, expected, "{simd:?} coverage {coverage}");
-        }
+      for (actual_pixel, original_pixel) in written.iter().zip(&base) {
+        let mut expected = [0_u8; 4];
 
-        for (actual_tail, original_tail) in tail.iter().zip(base.iter().skip(count)) {
-          assert_eq!(
-            actual_tail, original_tail,
-            "{simd:?} tail coverage {coverage}"
+        for ((out, dst), src) in expected.iter_mut().zip(original_pixel).zip(pixel) {
+          let Ok(blended) = div_255_exact(
+            u16::from(src)
+              .within_limits_multiply(alpha)
+              .within_limits_add(u16::from(*dst).within_limits_multiply(uncovered)),
           );
+          *out = blended;
         }
+
+        assert_eq!(*actual_pixel, expected, "{simd:?} coverage {coverage}");
+      }
+
+      for (actual_tail, original_tail) in tail.iter().zip(base.iter().skip(count)) {
+        assert_eq!(
+          actual_tail, original_tail,
+          "{simd:?} tail coverage {coverage}"
+        );
       }
     }
 
@@ -527,31 +546,7 @@ mod tests {
   -> Result<(), FixtureError> {
     let mut coverage = [0_u8; 275];
 
-    for (slot, byte) in coverage.iter_mut().take(256).enumerate() {
-      let [low, ..] = slot.to_le_bytes();
-      *byte = low;
-    }
-
-    let zero_block = coverage
-      .get_mut(256..264)
-      .ok_or(FixtureError::ShortOutput)?;
-    zero_block.fill(0);
-    let opaque_block = coverage
-      .get_mut(264..272)
-      .ok_or(FixtureError::ShortOutput)?;
-    opaque_block.fill(255);
-
-    let mut base = [[0_u8; 4]; 275];
-
-    for (position, pixel) in base.iter_mut().enumerate() {
-      let [p, ..] = position.to_le_bytes();
-      *pixel = [
-        p,
-        255_u8.wrapping_sub(p),
-        p.wrapping_mul(37),
-        p.wrapping_mul(19).wrapping_add(5),
-      ];
-    }
+    let base = prepare_base(&mut coverage)?;
 
     let tint = [214, 198, 177, 255];
     let Ok(available) = Simd::available();
@@ -579,5 +574,36 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_base(coverage: &mut [u8; 275]) -> Result<[[u8; 4]; 275], FixtureError> {
+    for (slot, byte) in coverage.iter_mut().take(256).enumerate() {
+      let [low, ..] = slot.to_le_bytes();
+      *byte = low;
+    }
+
+    let zero_block = coverage
+      .get_mut(256..264)
+      .ok_or(FixtureError::ShortOutput)?;
+    zero_block.fill(0);
+    let opaque_block = coverage
+      .get_mut(264..272)
+      .ok_or(FixtureError::ShortOutput)?;
+    opaque_block.fill(255);
+
+    let mut base = [[0_u8; 4]; 275];
+
+    for (position, pixel) in base.iter_mut().enumerate() {
+      let [p, ..] = position.to_le_bytes();
+      *pixel = [
+        p,
+        255_u8.wrapping_sub(p),
+        p.wrapping_mul(37),
+        p.wrapping_mul(19).wrapping_add(5),
+      ];
+    }
+
+    Ok(base)
   }
 }

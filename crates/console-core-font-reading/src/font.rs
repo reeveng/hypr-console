@@ -322,7 +322,20 @@ mod tests {
     }
 
     bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-    let font = FontRef::new(&bytes)?;
+    let font = prepare_font(&bytes)?;
+
+    let Ok(missing) = Tag::new(b"none");
+
+    let absent = font.table_data(missing)?;
+
+    assert!(absent.is_none());
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_font(bytes: &std::vec::Vec<u8>) -> Result<FontRef<'_>, ReadError> {
+    let font = FontRef::new(bytes)?;
 
     for (tag, expected) in [(b"zzzz", [1, 2, 3, 4]), (b"aaaa", [5, 6, 7, 8])] {
       let Ok(tag_2) = Tag::new(tag);
@@ -333,13 +346,7 @@ mod tests {
       assert_eq!(actual, expected);
     }
 
-    let Ok(missing) = Tag::new(b"none");
-
-    let absent = font.table_data(missing)?;
-
-    assert!(absent.is_none());
-
-    Ok(())
+    Ok(font)
   }
 
   #[test]

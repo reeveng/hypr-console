@@ -251,12 +251,9 @@ fn remove_mise<Services: PackageServices>(
   services: &mut Services,
 ) -> io::Result<()> {
   match version {
-    Some(version_2) => {
-      tools::applications::remove(tool, tools::applications::Version(version_2)).run(services.mise())
-    }
-    None => Err(io::Error::other(
-      "No installed mise version was selected.",
-    )),
+    Some(version_2) => tools::applications::remove(tool, tools::applications::Version(version_2))
+      .run(services.mise()),
+    None => Err(io::Error::other("No installed mise version was selected.")),
   }
 }
 
@@ -467,16 +464,14 @@ impl Catalogue {
   pub fn includes(&self, package: &Package) -> Result<Option<()>, Never> {
     let Ok(manager) = package.source.manager();
 
-    Ok(
-      (self.managers.contains(&manager)
-        && match &package.source {
-          Source::Aur(name) => {
-            !self.arch_packages.contains(name) && !self.available.arch_packages.contains(name)
-          }
-          Source::Nix(_) | Source::Pacman(_) | Source::Flatpak(_) | Source::Mise { .. } => true,
-        })
-      .then_some(()),
-    )
+    Ok(self.managers.contains(&manager).then_some(()).reject(|_| {
+      !(match &package.source {
+        Source::Aur(name) => {
+          !self.arch_packages.contains(name) && !self.available.arch_packages.contains(name)
+        }
+        Source::Nix(_) | Source::Pacman(_) | Source::Flatpak(_) | Source::Mise { .. } => true,
+      })
+    }))
   }
 
   fn index(&mut self, package: Package) -> Result<(), Never> {
@@ -575,7 +570,7 @@ fn rank<T: Borrow<Package>>(mut packages: Vec<T>, query: &str) -> Result<Matches
     let title = row.title.to_lowercase();
 
     (
-      title != lower && id != lower,
+      ![&title, &id].contains(&&lower),
       !title.starts_with(&lower) && !id.starts_with(&lower),
       title,
       id,

@@ -14,7 +14,7 @@ vulkan = ["dep:console-operating-system-linux-vulkan"]
 direct-display = [
     "dep:console-core-atomic-writes",
     "dep:console-core-bounded-reads",
-    "dep:console-operating-system-files",
+    "dep:console-operating-system-files-local",
     "dep:rustix",
     "rustix/termios",
 ]
@@ -23,7 +23,7 @@ kms = [
     "dep:console-core-effect",
     "dep:console-core-iteration",
     "dep:console-core-time",
-    "dep:console-operating-system-files",
+    "dep:console-operating-system-files-local",
     "dep:console-operating-system-linux-descriptor-polling",
     "dep:console-operating-system-linux-input",
     "dep:console-waiting",
@@ -44,7 +44,7 @@ console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-time = { workspace = true, optional = true }
-console-operating-system-files = { workspace = true, features = ["transactions"], optional = true }
+console-operating-system-files-local = { workspace = true, features = ["transactions"], optional = true }
 console-operating-system-linux-descriptor-polling = { workspace = true, optional = true }
 console-operating-system-linux-input = { workspace = true, optional = true }
 console-operating-system-linux-vulkan = { workspace = true, optional = true }

@@ -105,14 +105,7 @@ fn words(text: &str) -> Result<String, Never> {
 pub fn query(song: &Song) -> Result<Search, Never> {
   let Ok(path) = crate::review::key(&song.path);
   let Ok(revision) = song.revision();
-  let separated = song
-    .name
-    .split_once(" - ")
-    .or_else(|| song.name.split_once(" — "));
-  let (artist, title) = match separated {
-    Some((artist, title)) => (artist, title),
-    None => ("", song.name.as_str()),
-  };
+  let Ok((artist, title)) = query_artist(song);
   let artist_3 = match song.tags.artist.trim() {
     "" => artist.trim(),
     artist_2 => artist_2,
@@ -126,6 +119,17 @@ pub fn query(song: &Song) -> Result<Search, Never> {
     file: FoundTrack { path, revision },
     title: title_3.to_owned(),
     artist: artist_3.to_owned(),
+  })
+}
+
+fn query_artist(song: &Song) -> Result<(&str, &str), Never> {
+  let separated = song
+    .name
+    .split_once(" - ")
+    .or_else(|| song.name.split_once(" — "));
+  Ok(match separated {
+    Some((artist, title)) => (artist, title),
+    None => ("", song.name.as_str()),
   })
 }
 
@@ -194,26 +198,37 @@ fn local_suggestions(songs: &[Song], audio: &[Option<Audio>]) -> Result<Vec<Prop
 
       by_audio.get(&key)
     });
-    let (candidates, source) = match wave {
-      Some(candidates) => (Some(candidates), Source::Audio),
-      None => {
-        let Ok(artist) = words(&query.artist);
-        let Ok(title) = words(&query.title);
-
-        (by_name.get(&(artist, title)), Source::Filename)
-      }
-    };
-
-    for tags in candidates.into_iter().flatten().take(4) {
-      suggestions.push(Proposal {
-        file: query.file.clone(),
-        tags: tags.clone(),
-        source,
-      });
-    }
+    let Ok(()) = local_suggestions_for_audio(&by_name, &mut suggestions, &query, wave);
   }
 
   Ok(suggestions)
+}
+
+fn local_suggestions_for_audio(
+  by_name: &BTreeMap<(String, String), BTreeSet<Tags>>,
+  suggestions: &mut Vec<Proposal>,
+  query: &Search,
+  wave: Option<&BTreeSet<Tags>>,
+) -> Result<(), Never> {
+  let (candidates, source) = match wave {
+    Some(candidates) => (Some(candidates), Source::Audio),
+    None => {
+      let Ok(artist) = words(&query.artist);
+      let Ok(title) = words(&query.title);
+
+      (by_name.get(&(artist, title)), Source::Filename)
+    }
+  };
+
+  for tags in candidates.into_iter().flatten().take(4) {
+    suggestions.push(Proposal {
+      file: query.file.clone(),
+      tags: tags.clone(),
+      source,
+    });
+  }
+
+  Ok(())
 }
 
 pub struct LocalMetadata;
@@ -226,7 +241,8 @@ impl LocalMetadata {
   }
 
   #[must_use = "acquire the local provider when the program runs"]
-  pub fn acquire<Error>() -> impl Effect<(LocalPlaces, console_core_atomic_writes::LocalFiles), Error, ()> {
+  pub fn acquire<Error>()
+  -> impl Effect<(LocalPlaces, console_core_atomic_writes::LocalFiles), Error, ()> {
     |_: &mut ()| Ok((LocalPlaces, console_core_atomic_writes::LocalFiles))
   }
 }
@@ -530,37 +546,41 @@ fn candidate(recording: Recording, search: &Search) -> Result<Option<Tags>, Neve
   let Ok(search_title) = words(&search.title);
   let Ok(known_artist) = words(&artist);
   let Ok(search_artist) = words(&search.artist);
-  let possible = recording.score >= 90
-    && title == search_title
-    && !artist.is_empty()
-    && (search.artist.is_empty() || known_artist == search_artist);
-
-  let possible_recording = match possible.then_some(recording.releases) {
-    Some(releases) => releases,
-    None => return Ok(None),
-  };
-
-  let releases: BTreeSet<_> = possible_recording
-    .into_iter()
-    .map(|release| release.title)
-    .collect();
-  let album = match releases.len() {
-    1 => match releases.into_iter().next() {
-      Some(title_2) => title_2,
-      None => String::new(),
+  let possible = match (recording.score, title == search_title, artist.is_empty()) {
+    (90.., true, false) => match search.artist.as_str() {
+      "" => true,
+      _ => known_artist == search_artist,
     },
-    _ => String::new(),
+    _ => false,
   };
 
-  Ok(Some(Tags {
-    title: recording.title,
-    artist,
-    album,
-    album_artist: String::new(),
-    release: String::new(),
-    disc: None,
-    track: None,
-  }))
+  Ok(
+    possible
+      .then_some(recording.releases)
+      .map(|possible_recording| {
+        let releases: BTreeSet<_> = possible_recording
+          .into_iter()
+          .map(|release| release.title)
+          .collect();
+        let album = match releases.len() {
+          1 => match releases.into_iter().next() {
+            Some(title_2) => title_2,
+            None => String::new(),
+          },
+          _ => String::new(),
+        };
+
+        Tags {
+          title: recording.title,
+          artist,
+          album,
+          album_artist: String::new(),
+          release: String::new(),
+          disc: None,
+          track: None,
+        }
+      }),
+  )
 }
 
 fn proposals(response: Response, search: &Search) -> Result<Vec<Proposal>, Never> {
@@ -680,6 +700,16 @@ fn lookup(
     "https://musicbrainz.org/ws/2/recording/",
   ])
   .run(&mut services.processes)?;
+  let bytes = lookup_to_vec(search, response)?;
+  let _metadata = lock(&root.join("music"), &mut services.files)?;
+  validate(&search.file, &mut services.files)?;
+
+  console_core_atomic_writes::whole_with_folders(&at, &bytes)
+    .run(&mut services.files)
+    .map_err(io::Error::other)
+}
+
+fn lookup_to_vec(search: &Search, response: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
   let proposals: Vec<_> = match response {
     Some(bytes) => {
       let response_2: Response = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
@@ -689,13 +719,7 @@ fn lookup(
     }
     None => Vec::new(),
   };
-  let bytes = serde_json::to_vec(&proposals).map_err(io::Error::other)?;
-  let _metadata = lock(&root.join("music"), &mut services.files)?;
-  validate(&search.file, &mut services.files)?;
-
-  console_core_atomic_writes::whole_with_folders(&at, &bytes)
-    .run(&mut services.files)
-    .map_err(io::Error::other)
+  serde_json::to_vec(&proposals).map_err(io::Error::other)
 }
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
@@ -704,14 +728,14 @@ use console_core_state_machine::portable::run_shared;
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use super::*;
+  use console_core_time::DurationArithmetic;
 
   #[test]
   fn a_following_lookup_waits_for_the_shared_rate_limit() -> Result<(), Box<dyn std::error::Error>>
   {
-    use console_operating_system_wall_clock::UnixTime;
     use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
+    use console_operating_system_wall_clock::UnixTime;
     use console_waiting::clock::TestClock;
     use std::cell::Cell;
 
@@ -720,7 +744,9 @@ mod tests {
     impl WallClock for Observations {
       fn now(&self) -> Result<UnixTime, Never> {
         let current = self.0.get();
-        self.0.set(current.within_limits_add(Duration::from_secs(1)));
+        self
+          .0
+          .set(current.within_limits_add(Duration::from_secs(1)));
 
         Ok(UnixTime::SinceEpoch(current))
       }

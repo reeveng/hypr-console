@@ -90,7 +90,10 @@ impl PictureTransform {
     let position = match self.reflection {
       Reflection::None => pixel,
       Reflection::AcrossVerticalAxis => Point {
-        x: upright.width.within_limits_subtract(1).within_limits_subtract(pixel.x),
+        x: upright
+          .width
+          .within_limits_subtract(1)
+          .within_limits_subtract(pixel.x),
         y: pixel.y,
       },
     };

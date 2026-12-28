@@ -1,8 +1,8 @@
 //! Resolve EPUB resource links to ZIP entry names.
 
-use console_core_iteration::reject::*;
 use alloc::string::String;
 use alloc::vec::Vec;
+use console_core_iteration::reject::*;
 
 use console_core_never::Never;
 

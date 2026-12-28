@@ -1,8 +1,8 @@
 //! Rootless Xwayland. Native clients and the X server share no inherited
 //! display connection. Only the server receives the private shell global.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::DurationArithmetic;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 mod channel;
 mod manager;
 #[doc = "Uses no services."]
@@ -27,10 +27,10 @@ use console_core_time::Duration;
 use console_operating_system::program_lifetime::{
   BoundToParent, LocalSignals, Shutdown, alongside,
 };
+use console_operating_system::wayland::server::{Display, DisplayHandle, backend::ClientData};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_program_lifetime::Effect;
 use console_program_lifetime::threads::{self, LocalThreads};
-use console_operating_system::wayland::server::{Display, DisplayHandle, backend::ClientData};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 use std::collections::BTreeMap;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -62,12 +62,7 @@ impl Record {
     let Ok(host) = console_operating_system::processes::host_name();
     let mut record = 256_u16.to_be_bytes().to_vec();
 
-    for field in [
-      host.as_slice(),
-      b"",
-      b"MIT-MAGIC-COOKIE-1",
-      &cookie,
-    ] {
+    for field in [host.as_slice(), b"", b"MIT-MAGIC-COOKIE-1", &cookie] {
       let size = u16::try_from(field.len()).map_err(io::Error::other)?;
       record.extend(size.to_be_bytes());
       record.extend(field);
@@ -274,6 +269,14 @@ impl Server {
       }
     }
 
+    self.receive_mapping(desktop, display)
+  }
+
+  fn receive_mapping(
+    &mut self,
+    desktop: &mut Desktop,
+    display: &DisplayHandle,
+  ) -> io::Result<()> {
     for (&xid, mapping) in &mut self.mappings {
       match mapping {
         Mapping::Awaiting {
@@ -319,10 +322,7 @@ impl Server {
 
   pub fn publish(&mut self, desktop: &mut Desktop) -> io::Result<()> {
     let mut focus = None;
-    let Ok(focused) = match desktop.lock_status() {
-      Ok(crate::desktop::session_lock::LockStatus::Unlocked) => desktop.focused_window(),
-      Ok(crate::desktop::session_lock::LockStatus::Locked) => Ok(None),
-    };
+    let Ok(focused) = Self::publish_lock_status(desktop);
 
     for (&xid, mapping) in &mut self.mappings {
       let (window, target, sent) = match mapping {
@@ -358,6 +358,19 @@ impl Server {
       }
     }
 
+    self.publish_focused(focus)?;
+
+    Ok(())
+  }
+
+  fn publish_lock_status(desktop: &mut Desktop) -> Result<Option<u64>, Never> {
+    match desktop.lock_status() {
+      Ok(crate::desktop::session_lock::LockStatus::Unlocked) => desktop.focused_window(),
+      Ok(crate::desktop::session_lock::LockStatus::Locked) => Ok(None),
+    }
+  }
+
+  fn publish_focused(&mut self, focus: Option<Target>) -> io::Result<()> {
     match Equality::from(self.focused == focus) {
       Equality::Equal => {}
       Equality::Unequal => {
@@ -400,47 +413,20 @@ fn initialize(
       Some(&console_core_time::Duration::new(0, 100_000_000)),
     )?;
     let Ok(woke) = clock.elapsed();
-    let Ok(polled) = Startup::handle(turn.state, Request::Polled(woke.within_limits_subtract(start)));
+    let Ok(polled) = Startup::handle(
+      turn.state,
+      Request::Polled(woke.within_limits_subtract(start)),
+    );
     state = polled.state;
 
     match state {
       State::TimedOut => break,
-      State::Both
-      | State::NeedNumber
-      | State::NeedManager(_)
-      | State::Ready(_)
-      | State::UnexpectedClient => {}
+      State::Waiting(_) | State::Ready(_) | State::UnexpectedClient => {}
     }
 
-    let _requests = display.dispatch_clients(desktop)?;
-    display.flush_clients()?;
+    let number = initialize_dispatch_clients(display, desktop, log, &mut line, &turn)?;
 
-    let number = match turn.effect {
-      Some(Work::PollBoth) => read_display(log, &mut line)?,
-      Some(Work::PollManager) | None => None,
-    };
-
-    match number {
-      Some(id) => {
-        let Ok(next) = Startup::handle(state, Request::Number(id));
-        state = next.state;
-      }
-      None => {}
-    }
-
-    let pending = messages.drain()?;
-
-    for message in pending {
-      let reply = match message {
-        Observation::Ready => Request::ManagerReady,
-        Observation::Associate { .. }
-        | Observation::Identity(..)
-        | Observation::Fullscreen(..)
-        | Observation::Unmap(..) => Request::Client,
-      };
-      let Ok(next) = Startup::handle(state, reply);
-      state = next.state;
-    }
+    initialize_messages(messages, &mut state, number)?;
 
     match state {
       State::Ready(number_2) => return Ok(number_2),
@@ -449,12 +435,66 @@ fn initialize(
           "unexpected X client before session startup",
         ));
       }
-      State::Both | State::NeedManager(_) | State::NeedNumber => {}
+      State::Waiting(_) => {}
       State::TimedOut => break,
     }
   }
 
   Err(io::Error::other("timed out waiting for Xwayland"))
+}
+
+fn initialize_messages(
+  messages: &channel::Channel<Instruction, Observation>,
+  state: &mut State,
+  number: Option<u16>,
+) -> io::Result<()> {
+  match number {
+    Some(id) => {
+      let Ok(next) = Startup::handle(*state, Request::Number(id));
+      *state = next.state;
+    }
+    None => {}
+  }
+
+  initialize_pending(messages, state)?;
+  Ok(())
+}
+
+fn initialize_dispatch_clients(
+  display: &mut Display<Desktop>,
+  desktop: &mut Desktop,
+  log: &mut UnixStream,
+  line: &mut Vec<u8>,
+  turn: &console_core_state_machine::SingleTransition<State, Work>,
+) -> io::Result<Option<u16>> {
+  let _requests = display.dispatch_clients(desktop)?;
+  display.flush_clients()?;
+
+  Ok(match turn.effect {
+    Some(Work::PollBoth) => read_display(log, line)?,
+    Some(Work::PollManager) | None => None,
+  })
+}
+
+fn initialize_pending(
+  messages: &channel::Channel<Instruction, Observation>,
+  state: &mut State,
+) -> io::Result<()> {
+  let pending = messages.drain()?;
+
+  for message in pending {
+    let reply = match message {
+      Observation::Ready => Request::ManagerReady,
+      Observation::Associate { .. }
+      | Observation::Identity(..)
+      | Observation::Fullscreen(..)
+      | Observation::Unmap(..) => Request::Client,
+    };
+    let Ok(next) = Startup::handle(*state, reply);
+    *state = next.state;
+  }
+
+  Ok(())
 }
 
 fn read_display(log: &UnixStream, line: &mut Vec<u8>) -> io::Result<Option<u16>> {

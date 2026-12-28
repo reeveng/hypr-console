@@ -36,7 +36,9 @@ impl std::fmt::Display for ThemeSourceError {
   fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       ThemeSourceError::Tree(fault) => write!(to, "{fault}"),
-      ThemeSourceError::Unparsed(fault) => write!(to, "theme/palette.toml does not parse: {fault}"),
+      ThemeSourceError::Unparsed(fault) => {
+        write!(to, "theme/palette.toml does not parse: {fault}")
+      }
       ThemeSourceError::Color(fault) => write!(to, "{fault}"),
       ThemeSourceError::Theme(inner) => write!(to, "{inner}"),
       ThemeSourceError::Home => write!(to, "HOME is unset, so there is no one to wear the theme"),
@@ -114,7 +116,9 @@ pub fn expected(
   system: &Path,
 ) -> Result<Option<Vec<u8>>, WearError> {
   let worn = files(home, system)?;
-  let found = worn.into_iter().find(|written| written.path == Path::new(live));
+  let found = worn
+    .into_iter()
+    .find(|written| written.path == Path::new(live));
 
   match found {
     Some(written) => expected_body(&written, tree).map(Some),
@@ -158,9 +162,9 @@ fn tree() -> Result<PathBuf, WearError> {
 
       match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&declared)) {
         Ok(_) => Ok(installed),
-        Err(_missing) => Err(WearError::Source(ThemeSourceError::Tree(console_repository::NotFound::Outside(
-          installed,
-        )))),
+        Err(_missing) => Err(WearError::Source(ThemeSourceError::Tree(
+          console_repository::NotFound::Outside(installed),
+        ))),
       }
     }
   }
@@ -321,7 +325,8 @@ fn write_file(path: &Path, body: &str) -> Result<(), WearError> {
     None => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::whole(path, body.as_bytes())).map_err(WearError::Writing)
+  LocalFiles::run(console_core_atomic_writes::whole(path, body.as_bytes()))
+    .map_err(WearError::Writing)
 }
 
 fn prepare_holding(holding: &Path) -> Result<(), WearError> {

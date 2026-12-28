@@ -5,8 +5,7 @@ use core::cmp::Ordering;
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
 
-pub mod point64;
-
+pub mod axis;
 pub mod cubic64;
 pub mod line_cubic_intersections;
 mod quad64;
@@ -115,10 +114,15 @@ impl Scalar64 for f64 {
   }
 
   fn approximately_zero_when_compared_to(self, other: Self) -> ScalarProximity {
-    ScalarProximity::from(
-      matches!(self.classify(), core::num::FpCategory::Zero)
-        || self.abs() < (other * f64::from(f32::EPSILON)).abs(),
-    )
+    match self.classify() {
+      core::num::FpCategory::Zero => ScalarProximity::WithinTolerance,
+      core::num::FpCategory::Normal
+      | core::num::FpCategory::Subnormal
+      | core::num::FpCategory::Infinite
+      | core::num::FpCategory::Nan => {
+        ScalarProximity::from(self.abs() < (other * f64::from(f32::EPSILON)).abs())
+      }
+    }
   }
 
   fn approximately_equal(self, other: Self) -> ScalarProximity {

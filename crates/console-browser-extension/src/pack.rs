@@ -111,8 +111,8 @@ fn four(out: &mut Vec<u8>, said: u32) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
   use console_core_number_conversion::index;
   use std::error::Error;
 

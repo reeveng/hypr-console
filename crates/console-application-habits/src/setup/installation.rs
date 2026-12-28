@@ -35,6 +35,14 @@ fn write(paths: &Paths) -> Result<()> {
       &local
     }
   };
+  write_installed(paths, &exe, installed)
+}
+
+fn write_installed(
+  paths: &Paths,
+  exe: &std::path::PathBuf,
+  installed: &std::path::PathBuf,
+) -> Result<()> {
   let command = quoted(installed)?;
   let Ok(data) = xdg(console_core_places::Base::Share, &paths.home);
   let desktop = format!(
@@ -60,7 +68,7 @@ fn write(paths: &Paths) -> Result<()> {
     outcome?;
   }
 
-  browser::update_installed_launcher(paths, installed, &exe)
+  browser::update_installed_launcher(paths, installed, exe)
 }
 
 pub fn install(paths: &Paths) -> Result<()> {

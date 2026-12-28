@@ -1,5 +1,5 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::hours::{self, Place};
+use console_core_arithmetic::WithinLimitsAdd;
 
 use crate::named::{self, Allowed};
 use console_application_settings_controls::rows::{
@@ -212,12 +212,13 @@ pub fn called_row_with<P: crate::General>(name: &str) -> Result<Row, Never> {
           showing_2.run(names);
         }
         Allowed::No => {
-          let Ok(()) =
-            console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+          let Ok(()) = console_notifications_client::LocalNotifications::run(
+            console_notifications_client::notify(
               console_notifications_client::Application("Settings"),
               NOT_A_NAME,
               None,
-            ));
+            ),
+          );
         }
       }
     });

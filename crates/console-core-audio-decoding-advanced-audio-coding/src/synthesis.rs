@@ -148,12 +148,26 @@ impl Dsp {
 
     for (window, source) in (0u32..).zip(sources) {
       let base = window.within_limits_multiply(128);
-      let target = self.pcm_short.between_mut(base..base.within_limits_add(256))?;
+      let target = self
+        .pcm_short
+        .between_mut(base..base.within_limits_add(256))?;
 
-      match window {
-        0 => first_window(target, source, prev_short_win, short_win)?,
-        _ => add_window(target, source, (short_win, short_win))?,
-      }
+      Self::transform_short_for_window(short_win, prev_short_win, window, source, target)?;
+    }
+
+    Ok(())
+  }
+
+  fn transform_short_for_window(
+    short_win: &[f32; 128],
+    prev_short_win: &[f32; 128],
+    window: u32,
+    source: &[f32; 256],
+    target: &mut [f32],
+  ) -> Result<()> {
+    match window {
+      0 => first_window(target, source, prev_short_win, short_win)?,
+      _ => add_window(target, source, (short_win, short_win))?,
     }
 
     Ok(())
@@ -171,34 +185,52 @@ impl Dsp {
       WindowSequence::OnlyLong | WindowSequence::LongStart => {
         let source = self.pcm_long.between(0..1024)?;
 
-        for ((out, held), (pcm, win)) in dst
-          .iter_mut()
-          .zip(delay)
-          .zip(source.iter().zip(prev_long_win))
-        {
-          *out = *held + (*pcm * *win);
-        }
-
-        Ok(())
+        Self::output_win(delay, dst, prev_long_win, source)
       }
       WindowSequence::EightShort => {
-        let head = dst.between_mut(0..SHORT_WIN_POINT0)?;
-        let kept = delay.between(0..SHORT_WIN_POINT0)?;
+        Self::copy_short_window_prefix(delay, dst)?;
 
-        copy(head, kept)?;
-
-        let tail = delay.between(SHORT_WIN_POINT0..1024)?;
-        let pcm = self.pcm_short.between(0..576)?;
-        let out = dst.between_mut(SHORT_WIN_POINT0..1024)?;
-
-        for ((out_2, held), pcm_2) in out.iter_mut().zip(tail).zip(pcm) {
-          *out_2 = *held + *pcm_2;
-        }
-
-        Ok(())
+        self.output_for_eight_short(delay, dst)
       }
       WindowSequence::LongStop => self.output_stop(delay, dst, prev_short_win),
     }
+  }
+
+  fn output_win(
+    delay: &Spectrum,
+    dst: &mut [f32],
+    prev_long_win: &[f32; 1024],
+    source: &[f32],
+  ) -> Result<()> {
+    for ((out, held), (pcm, win)) in dst
+      .iter_mut()
+      .zip(delay)
+      .zip(source.iter().zip(prev_long_win))
+    {
+      *out = *held + (*pcm * *win);
+    }
+
+    Ok(())
+  }
+
+  fn copy_short_window_prefix(delay: &Spectrum, dst: &mut [f32]) -> Result<()> {
+    let head = dst.between_mut(0..SHORT_WIN_POINT0)?;
+    let kept = delay.between(0..SHORT_WIN_POINT0)?;
+
+    copy(head, kept)?;
+    Ok(())
+  }
+
+  fn output_for_eight_short(&self, delay: &Spectrum, dst: &mut [f32]) -> Result<()> {
+    let tail = delay.between(SHORT_WIN_POINT0..1024)?;
+    let pcm = self.pcm_short.between(0..576)?;
+    let out = dst.between_mut(SHORT_WIN_POINT0..1024)?;
+
+    for ((out_2, held), pcm_2) in out.iter_mut().zip(tail).zip(pcm) {
+      *out_2 = *held + *pcm_2;
+    }
+
+    Ok(())
   }
 
   fn output_stop(
@@ -207,10 +239,7 @@ impl Dsp {
     dst: &mut [f32],
     prev_short_win: &[f32; 128],
   ) -> Result<()> {
-    let head = dst.between_mut(0..SHORT_WIN_POINT0)?;
-    let kept = delay.between(0..SHORT_WIN_POINT0)?;
-
-    copy(head, kept)?;
+    Self::copy_short_window_prefix(delay, dst)?;
 
     let sloped = dst.between_mut(SHORT_WIN_POINT0..SHORT_WIN_POINT1)?;
     let held = delay.between(SHORT_WIN_POINT0..SHORT_WIN_POINT1)?;
@@ -224,6 +253,10 @@ impl Dsp {
       *out = *held_2 + *pcm_2 * *win;
     }
 
+    self.output_stop_between_mut(delay, dst)
+  }
+
+  fn output_stop_between_mut(&self, delay: &Spectrum, dst: &mut [f32]) -> Result<()> {
     let flat = dst.between_mut(SHORT_WIN_POINT1..1024)?;
     let held_3 = delay.between(SHORT_WIN_POINT1..1024)?;
     let pcm_3 = self.pcm_long.between(SHORT_WIN_POINT1..1024)?;
@@ -243,50 +276,63 @@ impl Dsp {
     short_win: &[f32; 128],
   ) -> Result<()> {
     match sequence {
-      WindowSequence::OnlyLong | WindowSequence::LongStop => {
-        let pcm = self.pcm_long.between(1024..2048)?;
-
-        for (held, (pcm_2, win)) in delay.iter_mut().zip(pcm.iter().zip(long_win.iter().rev())) {
-          *held = *pcm_2 * *win;
-        }
-
-        Ok(())
-      }
-      WindowSequence::EightShort => {
-        let head = delay.between_mut(0..SHORT_WIN_POINT1)?;
-        let pcm = self.pcm_short.between(SHORT_WIN_POINT1..1152)?;
-
-        copy(head, pcm)?;
-
-        let rest = delay.between_mut(SHORT_WIN_POINT1..1024)?;
-
-        rest.fill(0.0);
-
-        Ok(())
-      }
+      WindowSequence::OnlyLong | WindowSequence::LongStop => self.save_pcm(delay, long_win),
+      WindowSequence::EightShort => self.save_eight_short(delay),
       WindowSequence::LongStart => {
-        let head = delay.between_mut(0..SHORT_WIN_POINT0)?;
-        let pcm = self.pcm_long.between(1024..1472)?;
+        self.save_delay_on_long_start(delay)?;
 
-        copy(head, pcm)?;
-
-        let sloped = delay.between_mut(SHORT_WIN_POINT0..SHORT_WIN_POINT1)?;
-        let pcm_3 = self.pcm_long.between(1472..1600)?;
-
-        for (held, (pcm_4, win)) in sloped
-          .iter_mut()
-          .zip(pcm_3.iter().zip(short_win.iter().rev()))
-        {
-          *held = *pcm_4 * *win;
-        }
-
-        let rest = delay.between_mut(SHORT_WIN_POINT1..1024)?;
-
-        rest.fill(0.0);
-
-        Ok(())
+        self.save_long_start(delay, short_win)
       }
     }
+  }
+
+  fn save_pcm(&self, delay: &mut Spectrum, long_win: &[f32; 1024]) -> Result<()> {
+    let pcm = self.pcm_long.between(1024..2048)?;
+
+    for (held, (pcm_2, win)) in delay.iter_mut().zip(pcm.iter().zip(long_win.iter().rev())) {
+      *held = *pcm_2 * *win;
+    }
+
+    Ok(())
+  }
+
+  fn save_eight_short(&self, delay: &mut Spectrum) -> Result<()> {
+    let head = delay.between_mut(0..SHORT_WIN_POINT1)?;
+    let pcm = self.pcm_short.between(SHORT_WIN_POINT1..1152)?;
+
+    copy(head, pcm)?;
+
+    let rest = delay.between_mut(SHORT_WIN_POINT1..1024)?;
+
+    rest.fill(0.0);
+
+    Ok(())
+  }
+
+  fn save_delay_on_long_start(&self, delay: &mut Spectrum) -> Result<()> {
+    let head = delay.between_mut(0..SHORT_WIN_POINT0)?;
+    let pcm = self.pcm_long.between(1024..1472)?;
+
+    copy(head, pcm)?;
+    Ok(())
+  }
+
+  fn save_long_start(&self, delay: &mut Spectrum, short_win: &[f32; 128]) -> Result<()> {
+    let sloped = delay.between_mut(SHORT_WIN_POINT0..SHORT_WIN_POINT1)?;
+    let pcm_3 = self.pcm_long.between(1472..1600)?;
+
+    for (held, (pcm_4, win)) in sloped
+      .iter_mut()
+      .zip(pcm_3.iter().zip(short_win.iter().rev()))
+    {
+      *held = *pcm_4 * *win;
+    }
+
+    let rest = delay.between_mut(SHORT_WIN_POINT1..1024)?;
+
+    rest.fill(0.0);
+
+    Ok(())
   }
 }
 

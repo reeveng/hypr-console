@@ -1,11 +1,11 @@
 //! Save and restore scene pixels covered by a software cursor.
 
-use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{
   DEFAULT_CURSOR_SIZE, FrameLayout, INVALID_SCANOUT, PIXEL_BYTES, default_cursor_position,
 };
 use crate::desktop::CursorImage;
 use console_compositor_core::output::OutputGeometry;
+use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -86,6 +86,15 @@ impl CursorBackground {
       Some(saved) => saved,
       None => return Ok(()),
     };
+    self.restore_with_region(pixels, picture, region)
+  }
+
+  fn restore_with_region(
+    &mut self,
+    pixels: &mut [u8],
+    picture: FrameLayout,
+    region: Rectangle<u32>,
+  ) -> Result<(), Never> {
     let Ok(size) = byte_size(region);
     let stride = i64::from(region.size.width).within_limits_multiply(i64::from(PIXEL_BYTES));
     let saved = RowLayout::new(size, 0, stride).and_then(|packed| packed.rows(&self.pixels));
@@ -132,7 +141,7 @@ pub(super) fn cursor_area(
           .height
           .min(extent.height.within_limits_subtract(top_left.y));
 
-        (width > 0 && height > 0).then_some(Rectangle {
+        matches!((width, height), (1.., 1..)).then_some(Rectangle {
           origin: top_left,
           size: Size { width, height },
         })
@@ -158,18 +167,27 @@ pub(super) fn picture_rows(
 
   let right = u64::from(end.x).within_limits_multiply(u64::from(PIXEL_BYTES));
 
-  match right.cmp(&u64::from(picture.pitch)) {
-    Ordering::Greater => return Err(RowLayoutError::Stride),
-    Ordering::Equal | Ordering::Less => {}
-  }
-
-  let Ok(size) = byte_size(area);
+  let size = picture_rows_size(picture, area, right)?;
   let top = u64::from(area.origin.y).within_limits_multiply(u64::from(picture.pitch));
   let left = u64::from(area.origin.x).within_limits_multiply(u64::from(PIXEL_BYTES));
   let start = top.checked_add(left).ok_or(RowLayoutError::Bounds)?;
   let layout = RowLayout::new(size, start, i64::from(picture.pitch))?;
 
   layout.rows_mut(pixels)
+}
+
+fn picture_rows_size(
+  picture: FrameLayout,
+  area: Rectangle<u32>,
+  right: u64,
+) -> Result<Size<u64>, RowLayoutError> {
+  match right.cmp(&u64::from(picture.pitch)) {
+    Ordering::Greater => return Err(RowLayoutError::Stride),
+    Ordering::Equal | Ordering::Less => {}
+  }
+
+  let Ok(size) = byte_size(area);
+  Ok(size)
 }
 
 fn byte_size(area: Rectangle<u32>) -> Result<Size<u64>, Never> {

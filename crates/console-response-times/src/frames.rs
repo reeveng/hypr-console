@@ -71,24 +71,21 @@ pub struct EndToEndFeedback {
 impl EndToEndFeedback {
   #[must_use]
   pub fn from_timestamps(timestamps: FeedbackTimestamps) -> Result<Option<Self>, Never> {
-    let delivery = match timestamps.dispatched.checked_sub(timestamps.input) {
-      Some(elapsed) => elapsed,
-      None => return Ok(None),
-    };
-    let client = match timestamps.committed.checked_sub(timestamps.dispatched) {
-      Some(elapsed) => elapsed,
-      None => return Ok(None),
-    };
-    let compositing = match timestamps.output.checked_sub(timestamps.committed) {
-      Some(elapsed) => elapsed,
-      None => return Ok(None),
-    };
+    Ok(
+      timestamps
+        .dispatched
+        .checked_sub(timestamps.input)
+        .and_then(|delivery| {
+          let client = timestamps.committed.checked_sub(timestamps.dispatched)?;
+          let compositing = timestamps.output.checked_sub(timestamps.committed)?;
 
-    Ok(Some(Self {
-      delivery,
-      client,
-      compositing,
-    }))
+          Some(Self {
+            delivery,
+            client,
+            compositing,
+          })
+        }),
+    )
   }
 
   #[must_use]
@@ -553,7 +550,10 @@ impl Frames {
         ("total_response_us".to_string(), Value::Count(response)),
         ("total_handling_us".to_string(), Value::Count(handling)),
         ("total_painting_us".to_string(), Value::Count(painting)),
-        ("total_compositing_us".to_string(), Value::Count(compositing)),
+        (
+          "total_compositing_us".to_string(),
+          Value::Count(compositing),
+        ),
         ("over_50_ms".to_string(), Value::Count(self.over_budget)),
         (
           "input_without_frame".to_string(),

@@ -144,6 +144,13 @@ fn decoded<E: CodebookEntry>(
     },
   );
 
+  decoded_with_stepped(&window, stepped)
+}
+
+fn decoded_with_stepped<E: CodebookEntry>(
+  window: &Window,
+  stepped: Result<Result<(E, u32), std::io::Error>, console_core_iteration::Endless>,
+) -> io::Result<(E::ValueType, u32)> {
   let (found, consumed) = finished(stepped)?;
   let spent = consumed.within_limits_add(found.value_len());
 
@@ -532,7 +539,11 @@ impl<'a> BitReaderLtr<'a> {
 impl FetchBits for BitReaderLtr<'_> {
   #[inline]
   fn fetch_bits_partial(&mut self) -> io::Result<()> {
-    let room = u64::from(u64::BITS.within_limits_subtract(self.n_bits_left).wrapping_shr(3));
+    let room = u64::from(
+      u64::BITS
+        .within_limits_subtract(self.n_bits_left)
+        .wrapping_shr(3),
+    );
     let Ok(taken) = taken_word(self.buf, room);
 
     self.buf = taken.rest;
@@ -609,7 +620,11 @@ impl<'a> BitReaderRtl<'a> {
 impl FetchBits for BitReaderRtl<'_> {
   #[inline]
   fn fetch_bits_partial(&mut self) -> io::Result<()> {
-    let room = u64::from(u64::BITS.within_limits_subtract(self.n_bits_left).wrapping_shr(3));
+    let room = u64::from(
+      u64::BITS
+        .within_limits_subtract(self.n_bits_left)
+        .wrapping_shr(3),
+    );
     let Ok(taken) = taken_word(self.buf, room);
 
     self.buf = taken.rest;

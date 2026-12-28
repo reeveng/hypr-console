@@ -8,12 +8,12 @@ use console_core_never::Never;
 use console_core_state_machine::{SingleEffectMachine, SingleTransition};
 use console_core_time::Duration;
 use console_operating_system::Effect;
-use console_operating_system::program_lifetime::{
-  BoundToParent, LocalSignals, alongside,
+use console_operating_system::program_lifetime::{BoundToParent, LocalSignals, alongside};
+use console_operating_system::wayland::server::DisplayHandle;
+use console_operating_system::wayland::server::backend::{
+  ClientData, ClientId, DisconnectReason,
 };
 use console_program_lifetime::LocalChildren;
-use console_operating_system::wayland::server::DisplayHandle;
-use console_operating_system::wayland::server::backend::{ClientData, ClientId, DisconnectReason};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -74,27 +74,7 @@ impl Recovery {
 
     match effect {
       Some(Work::Launch) => {
-        let launched = match self.launch(display, socket) {
-          Ok(child) => {
-            let Ok(()) = desktop.allow_lock_recovery(child.client.clone());
-
-            Launch::Started(child)
-          }
-          Err(fault) => {
-            console_core_logging::warn!("could not start the lock recovery screen: {fault}");
-            Launch::Failed
-          }
-        };
-        let starting = core::mem::take(&mut self.worker);
-        let Ok(next) = Supervisor::handle(starting, Request::Launched(launched));
-        self.worker = next.state;
-
-        match next.effect {
-          Some(Work::Revoke(child)) => {
-            let Ok(()) = child.revoke(desktop, display);
-          }
-          Some(Work::Launch | Work::Stop(_) | Work::Signal) | None => {}
-        }
+        let Ok(()) = self.advance_for_launch(desktop, display, socket);
       }
       Some(Work::Revoke(child)) => {
         let Ok(()) = child.revoke(desktop, display);
@@ -103,19 +83,56 @@ impl Recovery {
         let Ok(()) = self.stop(reason, desktop, display);
       }
       Some(Work::Signal) => {
-        let Ok(child) = self.worker.child();
-
-        match child {
-          Some(stopping) => {
-            let Ok(()) = stopping.signal();
-          }
-          None => {}
-        }
+        let Ok(()) = self.advance_for_signal();
       }
       None => {}
     }
 
     self.worker.wake_after(now)
+  }
+
+  fn advance_for_launch(
+    &mut self,
+    desktop: &mut Desktop,
+    display: &mut DisplayHandle,
+    socket: &Path,
+  ) -> Result<(), Never> {
+    let launched = match self.launch(display, socket) {
+      Ok(child) => {
+        let Ok(()) = desktop.allow_lock_recovery(child.client.clone());
+
+        Launch::Started(child)
+      }
+      Err(fault) => {
+        console_core_logging::warn!("could not start the lock recovery screen: {fault}");
+        Launch::Failed
+      }
+    };
+    let starting = core::mem::take(&mut self.worker);
+    let Ok(next) = Supervisor::handle(starting, Request::Launched(launched));
+    self.worker = next.state;
+
+    match next.effect {
+      Some(Work::Revoke(child)) => {
+        let Ok(()) = child.revoke(desktop, display);
+      }
+      Some(Work::Launch | Work::Stop(_) | Work::Signal) | None => {}
+    }
+
+    Ok(())
+  }
+
+  fn advance_for_signal(&mut self) -> Result<(), Never> {
+    let Ok(child) = self.worker.child();
+
+    match child {
+      Some(stopping) => {
+        let Ok(()) = stopping.signal();
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   fn observe(&mut self, now: Duration, need: Need) -> Result<Observation, Never> {
@@ -128,19 +145,23 @@ impl Recovery {
       },
       (Need::Unneeded, _) | (Need::OwnedBy(_), None) => policy::Need::Unneeded,
     };
-    let status = match child {
+    let Ok(status) = Self::observe_child(child);
+
+    Ok(Observation {
+      now,
+      need: wanted,
+      status,
+    })
+  }
+
+  fn observe_child(child: Option<&mut RecoveryProcess>) -> Result<ChildStatus, Never> {
+    Ok(match child {
       Some(running) => {
         let Ok(status) = running.observe();
 
         status
       }
       None => ChildStatus::Absent,
-    };
-
-    Ok(Observation {
-      now,
-      need: wanted,
-      status,
     })
   }
 

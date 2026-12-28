@@ -7,7 +7,7 @@ use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 fn folder_listing(criterion: &mut Criterion) -> Result<(), Never> {
   let mut group = criterion.benchmark_group("folder_listing");
 
-  for count in [128_u64, 4096] {
+  for count in [128_u64, 4096, 1_000_000] {
     let entries: Vec<_> = (0..count)
       .flat_map(|index| {
         let number = index.wrapping_mul(53).checked_rem(count)?;
@@ -38,7 +38,7 @@ fn folder_listing(criterion: &mut Criterion) -> Result<(), Never> {
             let Ok(sorted) = listing::sorted(black_box(input));
             sorted
           },
-          BatchSize::LargeInput,
+          BatchSize::PerIteration,
         );
       },
     );

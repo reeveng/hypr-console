@@ -139,16 +139,7 @@ fn run(arguments: &[String]) -> Result<()> {
       println!("{} minute(s)", seconds / 60.0);
       Ok(())
     }
-    ["interval", minutes] => {
-      let interval = seconds(minutes)?;
-      LocalFiles::run(filesystem::create_private_folders(&paths.state))?;
-      LocalFiles::run(whole(
-        &paths.state.join("interval-seconds"),
-        interval.to_string().as_bytes(),
-      ))?;
-      println!("Sampling every {interval} seconds");
-      Ok(())
-    }
+    ["interval", minutes] => run_minutes(&paths, minutes),
     ["export"] => report::export(&paths, 24),
     ["export", written] => {
       let hours = written.parse()?;
@@ -165,6 +156,17 @@ fn run(arguments: &[String]) -> Result<()> {
     ),
     _ => Err(Box::from(format!("unknown arguments\n\n{USAGE}"))),
   }
+}
+
+fn run_minutes(paths: &Paths, minutes: &&str) -> Result<()> {
+  let interval = seconds(minutes)?;
+  LocalFiles::run(filesystem::create_private_folders(&paths.state))?;
+  LocalFiles::run(whole(
+    &paths.state.join("interval-seconds"),
+    interval.to_string().as_bytes(),
+  ))?;
+  println!("Sampling every {interval} seconds");
+  Ok(())
 }
 
 fn main() -> ExitCode {

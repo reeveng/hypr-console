@@ -243,23 +243,33 @@ pub enum ObjectType {
   Process,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HandleError {
-  ProcessNotFound,
-  BadHandle,
-  WrongType(ObjectType),
-  AccessDenied(Right),
-  DeniedByPolicy(Condition),
-  InvalidRights,
-  SelfTransfer,
-  RepeatedHandle,
-  PeerClosed,
-  ShouldWait,
-  ChannelFull,
-  MessageTooLarge,
-  OverBudget,
-  BadState,
-  NoResources,
+console_core_failures::failure! {
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  pub enum HandleError {
+    ProcessNotFound => "there is no such process",
+    BadHandle => "the process holds no such handle",
+    WrongType(kind: ObjectType) => "the handle is not to {kind}",
+    AccessDenied(right: Right) => "the handle does not carry the right to {right}",
+    DeniedByPolicy(condition: Condition) => "its job does not let it {condition}",
+    InvalidRights => "a duplicate cannot carry a right the original does not",
+    SelfTransfer =>
+      "a channel end cannot be written into itself, or into a queue that is on its way into it",
+    RepeatedHandle => "a handle cannot be moved twice in one message",
+    PeerClosed => "nobody holds the other end of the channel",
+    ShouldWait => "no message is waiting",
+    ChannelFull => "the other end has not read what it was already sent",
+    MessageTooLarge => "the message is larger than a channel carries",
+    OverBudget => "its job has no budget left for it",
+    BadState => "the job has been killed, or already has something in it",
+    NoResources => "the kernel has run out of numbers",
+  }
+  fn format_handle_error;
+}
+
+impl fmt::Display for HandleError {
+  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    format_handle_error(self, output)
+  }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -759,9 +769,7 @@ impl Kernel {
       },
     );
 
-    kernel.charge(job, OBJECT_COST.0)?;
-
-    let root = kernel.new_process(job)?;
+    let root = Self::boot_reserved_root(&mut kernel, job)?;
     let resource = kernel.new_object(Object::ExecutableResource, job, OBJECT_COST.0)?;
     let Ok(lendable) = rights(&[Right::Duplicate, Right::Transfer]);
     let executable_resource = kernel.install(root, resource, lendable)?;
@@ -781,31 +789,22 @@ impl Kernel {
     })
   }
 
+  fn boot_reserved_root(kernel: &mut Kernel, job: ObjectId) -> Result<ProcessId, HandleError> {
+    kernel.charge(job, OBJECT_COST.0)?;
+
+    kernel.new_process(job)
+  }
+
   pub fn create_job(
     &mut self,
     by: ProcessId,
     parent: HandleValue,
     share: ByteCount,
   ) -> Result<HandleValue, HandleError> {
-    self.allowed(by, Condition::NewJob)?;
-
-    let above = self.running_job(by, parent)?;
-    let asking = self.process(by)?;
-    let paying = asking.job;
+    let (above, paying) = self.create_paying(by, parent)?;
     let over = self.job(above)?;
     let policy = over.policy;
-    let made = total(&[OBJECT_COST, HANDLE_COST])?;
-
-    self.charge(above, share.0)?;
-
-    match self.afford(paying, made) {
-      Ok(()) => {}
-      Err(fault) => {
-        self.uncharge(above, share.0)?;
-
-        return Err(fault);
-      }
-    }
+    self.create_made(share, above, paying)?;
 
     let Ok(empty) = empty_job(Some(above), policy, share);
     let child = self.new_object(empty, paying, OBJECT_COST.0)?;
@@ -819,6 +818,41 @@ impl Kernel {
     ]);
 
     self.install(by, child, managing)
+  }
+
+  fn create_paying(
+    &mut self,
+    by: ProcessId,
+    parent: HandleValue,
+  ) -> Result<(ObjectId, ObjectId), HandleError> {
+    self.allowed(by, Condition::NewJob)?;
+
+    let above = self.running_job(by, parent)?;
+    let asking = self.process(by)?;
+    let paying = asking.job;
+    Ok((above, paying))
+  }
+
+  fn create_made(
+    &mut self,
+    share: ByteCount,
+    above: ObjectId,
+    paying: ObjectId,
+  ) -> Result<(), HandleError> {
+    let made = total(&[OBJECT_COST, HANDLE_COST])?;
+
+    self.charge(above, share.0)?;
+
+    match self.afford(paying, made) {
+      Ok(()) => {}
+      Err(fault) => {
+        self.uncharge(above, share.0)?;
+
+        return Err(fault);
+      }
+    }
+
+    Ok(())
   }
 
   pub fn set_policy(
@@ -857,12 +891,7 @@ impl Kernel {
     by: ProcessId,
     job: HandleValue,
   ) -> Result<CreatedProcess, HandleError> {
-    self.allowed(by, Condition::NewProcess)?;
-    self.allowed(by, Condition::NewChannel)?;
-
-    let into = self.running_job(by, job)?;
-    let asking = self.process(by)?;
-    let paying = asking.job;
+    let (into, paying) = self.create_process_for_paying(by, job)?;
     let made = total(&[
       OBJECT_COST,
       OBJECT_COST,
@@ -883,11 +912,44 @@ impl Kernel {
       }
     }
 
-    let (near, far) = self.joined_endpoints(paying)?;
+    let (id, channel) = self.create_process_for_channel(by, into, paying)?;
+    self.create_process_with_channel(by, paying, id, channel)
+  }
+
+  fn create_process_for_paying(
+    &mut self,
+    by: ProcessId,
+    job: HandleValue,
+  ) -> Result<(ObjectId, ObjectId), HandleError> {
+    self.allowed(by, Condition::NewProcess)?;
+    self.allowed(by, Condition::NewChannel)?;
+
+    let into = self.running_job(by, job)?;
+    let asking = self.process(by)?;
+    let paying = asking.job;
+    Ok((into, paying))
+  }
+
+  fn create_process_for_channel(
+    &mut self,
+    by: ProcessId,
+    into: ObjectId,
+    paying: ObjectId,
+  ) -> Result<(ProcessId, HandleValue), HandleError> {
+    let endpoints = self.joined_endpoints(paying)?;
     let id = self.new_process(into)?;
-    let Ok(speaking) = rights(&[Right::Read, Right::Write, Right::Transfer]);
-    let channel = self.install(by, near, speaking)?;
-    let _bootstrap = self.install(id, far, speaking)?;
+    let (channel, _bootstrap) = self.install_endpoints(endpoints, by, id)?;
+
+    Ok((id, channel))
+  }
+
+  fn create_process_with_channel(
+    &mut self,
+    by: ProcessId,
+    paying: ObjectId,
+    id: ProcessId,
+    channel: HandleValue,
+  ) -> Result<CreatedProcess, HandleError> {
     let object = self.new_object(Object::Process(id), paying, OBJECT_COST.0)?;
     let Ok(managing) = rights(&[
       Right::Destroy,
@@ -908,6 +970,27 @@ impl Kernel {
     &mut self,
     by: ProcessId,
   ) -> Result<(HandleValue, HandleValue), HandleError> {
+    let paying = self.create_channel_for_paying(by)?;
+
+    let endpoints = self.joined_endpoints(paying)?;
+
+    self.install_endpoints(endpoints, by, by)
+  }
+
+  fn install_endpoints(
+    &mut self,
+    (near, far): (ObjectId, ObjectId),
+    creator: ProcessId,
+    peer: ProcessId,
+  ) -> Result<(HandleValue, HandleValue), HandleError> {
+    let Ok(speaking) = rights(&[Right::Read, Right::Write, Right::Transfer]);
+    let first = self.install(creator, near, speaking)?;
+    let second = self.install(peer, far, speaking)?;
+
+    Ok((first, second))
+  }
+
+  fn create_channel_for_paying(&mut self, by: ProcessId) -> Result<ObjectId, HandleError> {
     self.allowed(by, Condition::NewChannel)?;
 
     let asking = self.process(by)?;
@@ -915,13 +998,7 @@ impl Kernel {
     let made = total(&[OBJECT_COST, OBJECT_COST, HANDLE_COST, HANDLE_COST])?;
 
     self.afford(paying, made)?;
-
-    let (one, other) = self.joined_endpoints(paying)?;
-    let Ok(speaking) = rights(&[Right::Read, Right::Write, Right::Transfer]);
-    let first = self.install(by, one, speaking)?;
-    let second = self.install(by, other, speaking)?;
-
-    Ok((first, second))
+    Ok(paying)
   }
 
   pub fn write(
@@ -933,23 +1010,9 @@ impl Kernel {
   ) -> Result<(), HandleError> {
     let writer = self.process(by)?;
     let paid_by = writer.job;
-    let handle = writer.get(through)?;
+    let (handle, cost) = Self::write_handle(through, bytes, moving, writer)?;
 
-    require(handle, Right::Write)?;
-    let Ok(length) = fixed_index(bytes.len());
-    let Ok(count) = fixed_index(moving.len());
-    let cost = message_cost(MessageSize {
-      bytes: length,
-      handles: count,
-    })?;
-    check_transfer(writer, through, moving)?;
-
-    let peer = self.peer_with_room(handle.object)?;
-
-    match moving {
-      [] => {}
-      [_, ..] => self.check_rests_elsewhere(by, moving, peer)?,
-    }
+    let peer = self.write_peer(by, moving, handle)?;
 
     let message = self.new_message()?;
 
@@ -963,6 +1026,64 @@ impl Kernel {
       }
     };
 
+    let handles = self.write_handles(by, moving, peer, message)?;
+
+    let receiving = self.endpoint(peer)?;
+    let Ok(()) = receiving.waiting.push(
+      message,
+      QueuedMessage {
+        bytes: queued_bytes,
+        handles,
+        paid_by,
+        cost,
+      },
+    );
+
+    Ok(())
+  }
+
+  fn write_handle(
+    through: HandleValue,
+    bytes: &[u8],
+    moving: &[HandleValue],
+    writer: &mut Process,
+  ) -> Result<(Handle, u64), HandleError> {
+    let handle = writer.get(through)?;
+
+    require(handle, Right::Write)?;
+    let Ok(length) = fixed_index(bytes.len());
+    let Ok(count) = fixed_index(moving.len());
+    let cost = message_cost(MessageSize {
+      bytes: length,
+      handles: count,
+    })?;
+    check_transfer(writer, through, moving)?;
+    Ok((handle, cost))
+  }
+
+  fn write_peer(
+    &mut self,
+    by: ProcessId,
+    moving: &[HandleValue],
+    handle: Handle,
+  ) -> Result<ObjectId, HandleError> {
+    let peer = self.peer_with_room(handle.object)?;
+
+    match moving {
+      [] => {}
+      [_, ..] => self.check_rests_elsewhere(by, moving, peer)?,
+    }
+
+    Ok(peer)
+  }
+
+  fn write_handles(
+    &mut self,
+    by: ProcessId,
+    moving: &[HandleValue],
+    peer: ObjectId,
+    message: MessageId,
+  ) -> Result<BTreeMap<Slot, Handle>, HandleError> {
     let handles = match moving {
       [] => Carried::new(),
       [_, ..] => self.lifted(by, moving)?,
@@ -980,18 +1101,7 @@ impl Kernel {
       let Ok(()) = self.travel(moved.object, Some(peer));
     }
 
-    let receiving = self.endpoint(peer)?;
-    let Ok(()) = receiving.waiting.push(
-      message,
-      QueuedMessage {
-        bytes: queued_bytes,
-        handles,
-        paid_by,
-        cost,
-      },
-    );
-
-    Ok(())
+    Ok(handles)
   }
 
   pub fn read(&mut self, by: ProcessId, through: HandleValue) -> Result<Message, HandleError> {
@@ -1031,20 +1141,9 @@ impl Kernel {
     &mut self,
     PacketRoute { writer, reader }: PacketRoute,
   ) -> Result<DirectPacket, HandleError> {
-    let sending = self.process(writer.process)?;
-    let writer_job = sending.job;
-    let writing_handle = sending.get(writer.handle)?;
-    require(writing_handle, Right::Write)?;
-    let peer = self.peer_of(writing_handle.object)?;
+    let (writer_job, peer) = self.admit_direct_packet_writer_job(writer)?;
 
-    let receiving = self.process(reader.process)?;
-    let reader_job = receiving.job;
-    let reading_handle = receiving.get(reader.handle)?;
-    require(reading_handle, Right::Read)?;
-
-    (reading_handle.object == peer)
-      .then_some(())
-      .ok_or(HandleError::BadHandle)?;
+    let reader_job = self.admit_direct_packet_reader_job(reader, peer)?;
 
     let endpoint = self.endpoint(peer)?;
     let Ok(status) = endpoint.waiting.status();
@@ -1054,6 +1153,42 @@ impl Kernel {
       QueueStatus::Empty => {}
     }
 
+    self.admit_direct_packet_with_reader_job(writer_job, reader_job)
+  }
+
+  fn admit_direct_packet_writer_job(
+    &mut self,
+    writer: ChannelHandle,
+  ) -> Result<(ObjectId, ObjectId), HandleError> {
+    let sending = self.process(writer.process)?;
+    let writer_job = sending.job;
+    let writing_handle = sending.get(writer.handle)?;
+    require(writing_handle, Right::Write)?;
+    let peer = self.peer_of(writing_handle.object)?;
+    Ok((writer_job, peer))
+  }
+
+  fn admit_direct_packet_reader_job(
+    &mut self,
+    reader: ChannelHandle,
+    peer: ObjectId,
+  ) -> Result<ObjectId, HandleError> {
+    let receiving = self.process(reader.process)?;
+    let reader_job = receiving.job;
+    let reading_handle = receiving.get(reader.handle)?;
+    require(reading_handle, Right::Read)?;
+
+    (reading_handle.object == peer)
+      .then_some(())
+      .ok_or(HandleError::BadHandle)?;
+    Ok(reader_job)
+  }
+
+  fn admit_direct_packet_with_reader_job(
+    &mut self,
+    writer_job: ObjectId,
+    reader_job: ObjectId,
+  ) -> Result<DirectPacket, HandleError> {
     let Ok(length) = fixed_index(core::mem::size_of::<ChannelPacket>());
     let cost = message_cost(MessageSize {
       bytes: length,
@@ -1075,11 +1210,7 @@ impl Kernel {
     through: HandleValue,
     delivery: Delivery,
   ) -> Result<QueuedMessage, HandleError> {
-    let reader = self.process(by)?;
-    let receiving = reader.job;
-    let handle = reader.get(through)?;
-
-    require(handle, Right::Read)?;
+    let (receiving, handle) = self.take_receiving(by, through)?;
 
     let endpoint = self.endpoint(handle.object)?;
 
@@ -1106,9 +1237,54 @@ impl Kernel {
       (None, None) => return Err(HandleError::PeerClosed),
     };
 
+    let charges = self.take_message_for_charges(receiving, paid_by, cost, carried)?;
+    self.take_handle_count(by, handle_count)?;
+
+    self.take_charges(receiving, paid_by, charges)?;
+
+    self.take_prepared_bytes(handle, prepared_bytes)
+  }
+
+  fn take_message_for_charges(
+    &mut self,
+    receiving: ObjectId,
+    paid_by: ObjectId,
+    cost: u64,
+    carried: Result<u64, HandleError>,
+  ) -> Result<DeliveryCharges, HandleError> {
     let sender_job = self.job(paid_by)?;
     let Ok(sender) = sender_job.budget();
-    let jobs = match Equality::from(paid_by == receiving) {
+    let jobs = self.take_jobs(receiving, paid_by)?;
+    let charge = carried?;
+    delivery_charges(
+      sender,
+      jobs,
+      DeliveryCost {
+        message: cost,
+        handles: charge,
+      },
+    )
+  }
+
+  fn take_receiving(
+    &mut self,
+    by: ProcessId,
+    through: HandleValue,
+  ) -> Result<(ObjectId, Handle), HandleError> {
+    let reader = self.process(by)?;
+    let receiving = reader.job;
+    let handle = reader.get(through)?;
+
+    require(handle, Right::Read)?;
+    Ok((receiving, handle))
+  }
+
+  fn take_jobs(
+    &mut self,
+    receiving: ObjectId,
+    paid_by: ObjectId,
+  ) -> Result<DeliveryJobs, HandleError> {
+    Ok(match Equality::from(paid_by == receiving) {
       Equality::Equal => DeliveryJobs::SameJob,
       Equality::Unequal => {
         let receiver_job = self.job(receiving)?;
@@ -1116,23 +1292,29 @@ impl Kernel {
 
         DeliveryJobs::DifferentJobs(receiver)
       }
-    };
-    let charge = carried?;
-    let charges = delivery_charges(
-      sender,
-      jobs,
-      DeliveryCost {
-        message: cost,
-        handles: charge,
-      },
-    )?;
+    })
+  }
+
+  fn take_handle_count(
+    &mut self,
+    by: ProcessId,
+    handle_count: Result<u64, core::num::TryFromIntError>,
+  ) -> Result<(), HandleError> {
     let count = handle_count.map_err(|_too_many| HandleError::NoResources)?;
     let receiver = self.process(by)?;
     let _next_handle = receiver
       .next_handle
       .checked_add(count)
       .ok_or(HandleError::NoResources)?;
+    Ok(())
+  }
 
+  fn take_charges(
+    &mut self,
+    receiving: ObjectId,
+    paid_by: ObjectId,
+    charges: DeliveryCharges,
+  ) -> Result<(), HandleError> {
     match charges {
       DeliveryCharges::SameJob(charged) => {
         let paying = self.job(paid_by)?;
@@ -1151,6 +1333,14 @@ impl Kernel {
       }
     }
 
+    Ok(())
+  }
+
+  fn take_prepared_bytes(
+    &mut self,
+    handle: Handle,
+    prepared_bytes: Option<Vec<u8>>,
+  ) -> Result<QueuedMessage, HandleError> {
     let emptying = self.endpoint(handle.object)?;
 
     let Ok(arrived) = emptying.waiting.pop();
@@ -1186,17 +1376,21 @@ impl Kernel {
     let target = holder.get(share.target)?;
     Sharing { source, target }.authorize(share.rights)?;
 
+    let recipient = self.share_recipient(target)?;
+
+    self.derive(recipient, source, share.rights)
+  }
+
+  fn share_recipient(&mut self, target: Handle) -> Result<ProcessId, HandleError> {
     let entry = self.entry(target.object)?;
-    let recipient = match entry.object {
+    Ok(match entry.object {
       Object::Process(process) => process,
       Object::Endpoint(_)
       | Object::Memory(_)
       | Object::PhysicalFrame(_)
       | Object::ExecutableResource
       | Object::TaskObj(_) => return Err(HandleError::WrongType(ObjectType::Process)),
-    };
-
-    self.derive(recipient, source, share.rights)
+    })
   }
 
   fn derive(
@@ -1233,6 +1427,15 @@ impl Kernel {
     let _next_local = next_id(asking.next_handle)?;
     let _next_handle = next_id(self.next_handle)?;
     let _next_object = next_id(self.next_object)?;
+    self.create_memory_with_paying(by, size, paying)
+  }
+
+  fn create_memory_with_paying(
+    &mut self,
+    by: ProcessId,
+    size: ByteCount,
+    paying: ObjectId,
+  ) -> Result<HandleValue, HandleError> {
     let cost = total(&[OBJECT_COST, size])?;
     let made = total(&[ByteCount(cost), HANDLE_COST])?;
 
@@ -1265,6 +1468,16 @@ impl Kernel {
   ) -> Result<HandleValue, HandleError> {
     self.allowed(by, Condition::NewMemoryObject)?;
 
+    let paying = self.record_paying(by, address)?;
+    let cost = self.record_cost(paying)?;
+
+    let object = self.new_object(Object::PhysicalFrame(address), paying, cost)?;
+    let Ok(owning) = rights(&[Right::Read, Right::Write, Right::Duplicate, Right::Transfer]);
+
+    self.install(by, object, owning)
+  }
+
+  fn record_paying(&mut self, by: ProcessId, address: u64) -> Result<ObjectId, HandleError> {
     (address != 0 && address & 0x000f_ffff_ffff_f000 == address)
       .then_some(())
       .ok_or(HandleError::BadState)?;
@@ -1280,17 +1493,17 @@ impl Kernel {
     let owner = self.process(by)?;
     let paying = owner.job;
     let _next_local = next_id(owner.next_handle)?;
+    Ok(paying)
+  }
+
+  fn record_cost(&mut self, paying: ObjectId) -> Result<u64, HandleError> {
     let _next_handle = next_id(self.next_handle)?;
     let _next_object = next_id(self.next_object)?;
     let cost = total(&[OBJECT_COST, ByteCount(4096)])?;
     let made = total(&[ByteCount(cost), HANDLE_COST])?;
 
     self.afford(paying, made)?;
-
-    let object = self.new_object(Object::PhysicalFrame(address), paying, cost)?;
-    let Ok(owning) = rights(&[Right::Read, Right::Write, Right::Duplicate, Right::Transfer]);
-
-    self.install(by, object, owning)
+    Ok(cost)
   }
 
   pub fn authorize_mapping(
@@ -1327,10 +1540,29 @@ impl Kernel {
     let handle = holder.get(memory)?;
     let next = holder.next_handle;
 
+    self.replace_as_executable_require_type(granting, handle)?;
+    self.replace_as_executable_with_handle(by, memory, handle, next)
+  }
+
+  fn replace_as_executable_require_type(
+    &mut self,
+    granting: Handle,
+    handle: Handle,
+  ) -> Result<(), HandleError> {
     self.require_type(granting.object, ObjectType::ExecutableResource)?;
     let previous = self.memory_object(handle.object)?;
 
     previous.access.authorize_executable(handle.rights)?;
+    Ok(())
+  }
+
+  fn replace_as_executable_with_handle(
+    &mut self,
+    by: ProcessId,
+    memory: HandleValue,
+    handle: Handle,
+    next: u64,
+  ) -> Result<HandleValue, HandleError> {
     let _next = next_id(next)?;
 
     let Ok(executable) = executable_rights(handle.rights);
@@ -1381,10 +1613,7 @@ impl Kernel {
   }
 
   pub fn kill(&mut self, by: ProcessId, task: HandleValue) -> Result<(), HandleError> {
-    let holder = self.process(by)?;
-    let handle = holder.get(task)?;
-
-    require(handle, Right::Destroy)?;
+    let handle = self.kill_handle(by, task)?;
 
     let entry = self.entry(handle.object)?;
 
@@ -1396,6 +1625,14 @@ impl Kernel {
       | Object::PhysicalFrame(_)
       | Object::ExecutableResource => Err(HandleError::WrongType(ObjectType::Process)),
     }
+  }
+
+  fn kill_handle(&mut self, by: ProcessId, task: HandleValue) -> Result<Handle, HandleError> {
+    let holder = self.process(by)?;
+    let handle = holder.get(task)?;
+
+    require(handle, Right::Destroy)?;
+    Ok(handle)
   }
 
   pub fn exit(&mut self, process: ProcessId) -> Result<(), HandleError> {
@@ -1568,6 +1805,14 @@ impl Kernel {
 
     let sending = self.process(by)?;
 
+    Self::check_sending(moving, &above, sending)
+  }
+
+  fn check_sending(
+    moving: &[HandleValue],
+    above: &BTreeSet<ObjectId>,
+    sending: &mut Process,
+  ) -> Result<(), HandleError> {
     for value in moving {
       let named = sending.get(*value)?;
 
@@ -1686,10 +1931,7 @@ impl Kernel {
   }
 
   fn discard(&mut self, object: ObjectId) -> Result<ObjectId, HandleError> {
-    let gone = match self.objects.remove(&object) {
-      Some(gone) => gone,
-      None => return Err(HandleError::BadHandle),
-    };
+    let gone = self.objects.remove(&object).ok_or(HandleError::BadHandle)?;
 
     match gone.object {
       Object::Memory(memory) => self.backing.release(memory.span)?,
@@ -1724,9 +1966,7 @@ impl Kernel {
 
   fn running_job(&mut self, by: ProcessId, at: HandleValue) -> Result<ObjectId, HandleError> {
     let holder = self.process(by)?;
-    let handle = holder.get(at)?;
-
-    require(handle, Right::ManageJob)?;
+    let handle = Self::running_job_handle(at, holder)?;
 
     let job = self.job(handle.object)?;
 
@@ -1734,6 +1974,13 @@ impl Kernel {
       JobState::Running => Ok(handle.object),
       JobState::Killed => Err(HandleError::BadState),
     }
+  }
+
+  fn running_job_handle(at: HandleValue, holder: &mut Process) -> Result<Handle, HandleError> {
+    let handle = holder.get(at)?;
+
+    require(handle, Right::ManageJob)?;
+    Ok(handle)
   }
 
   fn descendants(&self, of: HandleId) -> Result<BTreeSet<HandleId>, Never> {
@@ -1762,9 +2009,26 @@ impl Kernel {
     let handle = holder.get(from)?;
     let Ok(under) = self.descendants(handle.id);
     let mut steps = 0_u64;
+    let Ok(mut failure) = self.revoked_failure(&under, &mut steps);
+
+    for id in under {
+      let Ok(()) = self.revoked_for_under(&mut failure, id);
+    }
+
+    match failure {
+      Some(fault) => Err(fault),
+      None => Ok(Steps(steps)),
+    }
+  }
+
+  fn revoked_failure(
+    &mut self,
+    under: &BTreeSet<HandleId>,
+    steps: &mut u64,
+  ) -> Result<Option<HandleError>, Never> {
     let mut failure = None;
 
-    for id in &under {
+    for id in under {
       match self.taken(*id) {
         Ok(found) => {
           let Charged {
@@ -1779,7 +2043,7 @@ impl Kernel {
               paid_by,
             },
           );
-          steps = steps.within_limits_add(found.steps);
+          *steps = steps.within_limits_add(found.steps);
         }
         Err(fault) => {
           failure = Some(fault);
@@ -1788,31 +2052,34 @@ impl Kernel {
       }
     }
 
-    for id in under {
-      match self.located.get(&id).copied() {
-        Some(Location::Detached {
-          object,
-          rights,
+    Ok(failure)
+  }
+
+  fn revoked_for_under(
+    &mut self,
+    failure: &mut Option<HandleError>,
+    id: HandleId,
+  ) -> Result<(), Never> {
+    match self.located.get(&id).copied() {
+      Some(Location::Detached {
+        object,
+        rights,
+        paid_by,
+      }) => {
+        let result = self.release(Charged {
+          handle: Handle { id, object, rights },
           paid_by,
-        }) => {
-          let result = self.release(Charged {
-            handle: Handle { id, object, rights },
-            paid_by,
-          });
+        });
 
-          match result {
-            Ok(()) => {}
-            Err(fault) => failure = failure.or(Some(fault)),
-          }
+        match result {
+          Ok(()) => {}
+          Err(fault) => *failure = failure.or(Some(fault)),
         }
-        Some(Location::Table { .. } | Location::Message { .. }) | None => {}
       }
+      Some(Location::Table { .. } | Location::Message { .. }) | None => {}
     }
 
-    match failure {
-      Some(fault) => Err(fault),
-      None => Ok(Steps(steps)),
-    }
+    Ok(())
   }
 
   fn taken(&mut self, id: HandleId) -> Result<Reclaimed, HandleError> {
@@ -1824,15 +2091,7 @@ impl Kernel {
     match location {
       Location::Table { process, value } => {
         let holder = self.process(process)?;
-        let paid_by = holder.job;
-        let selected = holder.get(value)?;
-        check_revocation_target(id, selected.id)?;
-        let handle = holder.remove(value)?;
-
-        Ok(Reclaimed {
-          held: Charged { handle, paid_by },
-          steps: TABLE_STEPS,
-        })
+        Self::taken_for_table(id, value, holder)
       }
       Location::Message {
         endpoint,
@@ -1842,26 +2101,47 @@ impl Kernel {
         let receiving = self.endpoint(endpoint)?;
 
         let Ok(found) = receiving.waiting.get_mut(message);
-        let queued = match found {
-          Some(queued) => queued,
-          None => return Err(HandleError::BadState),
-        };
+        let queued = found.ok_or(HandleError::BadState)?;
 
-        let located = queued.handles.get(&slot).ok_or(HandleError::BadState)?;
-        check_revocation_target(id, located.id)?;
-
-        match queued.handles.remove(&slot) {
-          Some(handle) => Ok(Reclaimed {
-            held: Charged {
-              handle,
-              paid_by: queued.paid_by,
-            },
-            steps: MESSAGE_STEPS,
-          }),
-          None => Err(HandleError::BadState),
-        }
+        Self::taken_for_message(id, slot, queued)
       }
       Location::Detached { .. } => Err(HandleError::BadState),
+    }
+  }
+
+  fn taken_for_table(
+    id: HandleId,
+    value: HandleValue,
+    holder: &mut Process,
+  ) -> Result<Reclaimed, HandleError> {
+    let paid_by = holder.job;
+    let selected = holder.get(value)?;
+    check_revocation_target(id, selected.id)?;
+    let handle = holder.remove(value)?;
+
+    Ok(Reclaimed {
+      held: Charged { handle, paid_by },
+      steps: TABLE_STEPS,
+    })
+  }
+
+  fn taken_for_message(
+    id: HandleId,
+    slot: Slot,
+    queued: &mut QueuedMessage,
+  ) -> Result<Reclaimed, HandleError> {
+    let located = queued.handles.get(&slot).ok_or(HandleError::BadState)?;
+    check_revocation_target(id, located.id)?;
+
+    match queued.handles.remove(&slot) {
+      Some(handle) => Ok(Reclaimed {
+        held: Charged {
+          handle,
+          paid_by: queued.paid_by,
+        },
+        steps: MESSAGE_STEPS,
+      }),
+      None => Err(HandleError::BadState),
     }
   }
 
@@ -1952,10 +2232,7 @@ impl Kernel {
     let _next_local = next_id(asking.next_handle)?;
     let id = HandleId(self.next_handle);
     let next = next_id(self.next_handle)?;
-    let existing = self.entry(object)?;
-    let references = next_id(existing.references)?;
-
-    self.charge(paying, HANDLE_COST.0)?;
+    let references = self.install_references(object, paying)?;
     self.next_handle = next;
 
     let entry = self.entry(object)?;
@@ -1969,6 +2246,18 @@ impl Kernel {
         rights: granted,
       },
     )
+  }
+
+  fn install_references(
+    &mut self,
+    object: ObjectId,
+    paying: ObjectId,
+  ) -> Result<u64, HandleError> {
+    let existing = self.entry(object)?;
+    let references = next_id(existing.references)?;
+
+    self.charge(paying, HANDLE_COST.0)?;
+    Ok(references)
   }
 
   fn release(&mut self, held: Charged) -> Result<(), HandleError> {
@@ -2003,11 +2292,7 @@ impl Kernel {
         | Object::PhysicalFrame(_)
         | Object::ExecutableResource
         | Object::Process(_),
-      ) => {
-        let paid_by = self.discard(object)?;
-
-        self.reap(paid_by)
-      }
+      ) => self.dereferenced_paid_by(object),
       (0, Object::TaskObj(_)) => self.reap(object),
       (
         1..,
@@ -2019,6 +2304,12 @@ impl Kernel {
         | Object::Process(_),
       ) => Ok(()),
     }
+  }
+
+  fn dereferenced_paid_by(&mut self, object: ObjectId) -> Result<(), HandleError> {
+    let paid_by = self.discard(object)?;
+
+    self.reap(paid_by)
   }
 
   fn hung_up(&mut self, object: ObjectId, waiting: &mut Vec<Charged>) -> Result<(), HandleError> {
@@ -2207,6 +2498,10 @@ impl Kernel {
       Object::Process(_) => ObjectType::Process,
     };
 
+    Self::require_type_wanted(wanted, found)
+  }
+
+  fn require_type_wanted(wanted: ObjectType, found: ObjectType) -> Result<(), HandleError> {
     match Equality::from(found == wanted) {
       Equality::Equal => Ok(()),
       Equality::Unequal => Err(HandleError::WrongType(wanted)),
@@ -2248,41 +2543,5 @@ impl fmt::Display for ObjectType {
       ObjectType::TaskObj => "a job",
       ObjectType::Process => "a process",
     })
-  }
-}
-
-impl fmt::Display for HandleError {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      HandleError::ProcessNotFound => to.write_str("there is no such process"),
-      HandleError::BadHandle => to.write_str("the process holds no such handle"),
-      HandleError::WrongType(kind) => write!(to, "the handle is not to {kind}"),
-      HandleError::AccessDenied(right) => {
-        write!(to, "the handle does not carry the right to {right}")
-      }
-      HandleError::DeniedByPolicy(condition) => write!(to, "its job does not let it {condition}"),
-      HandleError::InvalidRights => {
-        to.write_str("a duplicate cannot carry a right the original does not")
-      }
-      HandleError::SelfTransfer => to.write_str(
-        "a channel end cannot be written into itself, or into a queue that is on its way into it",
-      ),
-      HandleError::RepeatedHandle => {
-        to.write_str("a handle cannot be moved twice in one message")
-      }
-      HandleError::PeerClosed => to.write_str("nobody holds the other end of the channel"),
-      HandleError::ShouldWait => to.write_str("no message is waiting"),
-      HandleError::ChannelFull => {
-        to.write_str("the other end has not read what it was already sent")
-      }
-      HandleError::MessageTooLarge => {
-        to.write_str("the message is larger than a channel carries")
-      }
-      HandleError::OverBudget => to.write_str("its job has no budget left for it"),
-      HandleError::BadState => {
-        to.write_str("the job has been killed, or already has something in it")
-      }
-      HandleError::NoResources => to.write_str("the kernel has run out of numbers"),
-    }
   }
 }

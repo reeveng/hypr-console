@@ -1,7 +1,5 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::include::common::intops::apply_sign;
 use crate::include::common::intops::iclip;
 use crate::include::dav1d::headers::Rav1dFrameHeader;
@@ -25,8 +23,10 @@ use crate::src::intra_edge::{EdgeAvailability, EdgeFlags};
 use crate::src::levels::BlockSize;
 use crate::src::levels::Mv;
 use crate::src::wrap_fn_ptr::wrap_fn_ptr;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::cmp;
 use std::mem;
@@ -213,11 +213,12 @@ impl TemporalMvRegion {
     let rows = self.rows.end.checked_sub(self.rows.start).ok_or(EINVAL)?;
 
     match (
-      self.columns.start >= 0 && self.columns.end >= self.columns.start,
-      self.rows.start >= 0 && (0..=16).contains(&rows),
+      (0..=self.columns.end).contains(&self.columns.start),
+      self.rows.start,
+      rows,
     ) {
-      (true, true) => Ok(()),
-      (true, false) | (false, true) | (false, false) => Err(EINVAL),
+      (true, 0.., 0..=16) => Ok(()),
+      _ => Err(EINVAL),
     }
   }
 }
@@ -275,11 +276,7 @@ impl splat_mv::Fn {
       _ => {}
     }
 
-    let x = u64::try_from(origin.x).map_err(|_| EINVAL)?;
-    let ring_start = u64::from(origin.y.cast_unsigned() & 31).wrapping_add(5);
-    let ring_end = ring_start.checked_add(height).ok_or(EINVAL)?;
-    let Ok(selection) = console_core_number_conversion::indices(ring_start..ring_end);
-    let row_offsets = tile.r.get(selection).ok_or(EINVAL)?;
+    let (x, row_offsets) = Self::call_row_offsets(tile, origin, height)?;
     let Ok(capacity) = console_core_number_conversion::fixed_index(frame.r.len());
     let limit = capacity.checked_sub(R_PAD).ok_or(EINVAL)?;
     type Guard<'a> = DisjointMutGuard<'a, AlignedVec64<RefMvsBlock>, [RefMvsBlock]>;
@@ -308,6 +305,15 @@ impl splat_mv::Fn {
     }
 
     Ok(())
+  }
+
+  fn call_row_offsets(tile: &RefmvsTile, origin: Bxy, height: u64) -> Rav1dResult<(u64, &[u64])> {
+    let x = u64::try_from(origin.x).map_err(|_| EINVAL)?;
+    let ring_start = u64::from(origin.y.cast_unsigned() & 31).wrapping_add(5);
+    let ring_end = ring_start.checked_add(height).ok_or(EINVAL)?;
+    let Ok(selection) = console_core_number_conversion::indices(ring_start..ring_end);
+    let row_offsets = tile.r.get(selection).ok_or(EINVAL)?;
+    Ok((x, row_offsets))
   }
 }
 
@@ -351,6 +357,15 @@ fn record_candidate(
     None => {}
   }
 
+  record_vacant(count, candidate, weight, vacant)
+}
+
+fn record_vacant(
+  count: &mut u8,
+  candidate: MotionCandidate,
+  weight: i32,
+  vacant: &mut [RefMvsCandidate],
+) -> Rav1dResult {
   match (*count, vacant) {
     (0..=7, [slot, ..]) => {
       match candidate {
@@ -766,14 +781,7 @@ fn scan_temporal_candidates(
     };
   let w8 = area.visible.width.wrapping_add(1).wrapping_shr(1).min(8);
   let h8 = area.visible.height.wrapping_add(1).wrapping_shr(1).min(8);
-  let horizontal_shift = match area.block.size.width {
-    16.. => 1_u32,
-    _ => 0,
-  };
-  let vertical_shift = match area.block.size.height {
-    16.. => 1_u32,
-    _ => 0,
-  };
+  let Ok((horizontal_shift, vertical_shift)) = prepare_horizontal_shift(&area);
   let positions = |count: i32, shift: u32| {
     let limit = count.wrapping_add(shift.cast_signed()).wrapping_shr(shift);
     (0..limit).map(move |slot| slot.wrapping_shl(shift))
@@ -800,9 +808,16 @@ fn scan_temporal_candidates(
       let has_bottom = origin.y.wrapping_add(bh8) < bottom;
       let has_right = origin.x.wrapping_add(bw8) < right;
       let adjacent = [
-        (has_bottom && origin.x > left).then_some(Point { x: -1, y: bh8 }),
-        (has_bottom && has_right).then_some(Point { x: bw8, y: bh8 }),
-        (has_right && origin.y.wrapping_add(bh8).wrapping_sub(1) < bottom).then_some(Point {
+        matches!((has_bottom, origin.x > left), (true, true)).then_some(Point { x: -1, y: bh8 }),
+        matches!((has_bottom, has_right), (true, true)).then_some(Point { x: bw8, y: bh8 }),
+        matches!(
+          (
+            has_right,
+            origin.y.wrapping_add(bh8).wrapping_sub(1) < bottom
+          ),
+          (true, true)
+        )
+        .then_some(Point {
           x: bw8,
           y: bh8.wrapping_sub(1),
         }),
@@ -816,6 +831,20 @@ fn scan_temporal_candidates(
   }
 
   Ok(())
+}
+
+fn prepare_horizontal_shift(
+  area: &TemporalCandidateArea,
+) -> core::result::Result<(u32, u32), Never> {
+  let horizontal_shift = match area.block.size.width {
+    16.. => 1_u32,
+    _ => 0,
+  };
+  let vertical_shift = match area.block.size.height {
+    16.. => 1_u32,
+    _ => 0,
+  };
+  Ok((horizontal_shift, vertical_shift))
 }
 
 enum CompoundMember {
@@ -1112,14 +1141,7 @@ fn global_motion_candidates(
   block: Rectangle<i32>,
   frame_hdr: &Rav1dFrameHeader,
 ) -> Rav1dResult<GlobalCandidatePair> {
-  let [requested_primary, requested_secondary] = references.r#ref;
-
-  match (requested_primary, requested_secondary) {
-    (0..=7, -1..=7) => {}
-    _ => return Err(EINVAL),
-  }
-
-  let mut gmv = [Mv::INVALID, Mv::ZERO];
+  let mut gmv = prepare_gmv(references)?;
   let mut tgmv = [Mv::ZERO; 2];
 
   for (ordinal, (warped, predicted)) in references
@@ -1132,21 +1154,49 @@ fn global_motion_candidates(
       _ => {}
     }
 
-    let reference = reference_index(ordinal)?;
-    let Ok(position) = console_core_number_conversion::index(reference);
-    let parameters = frame_hdr.gmv.get(position).ok_or(EINVAL)?;
+    let parameters = prepare_parameters(frame_hdr, ordinal)?;
     let Ok(global) = get_gmv_2d(parameters, block, frame_hdr);
     *predicted = global;
-    *warped = match parameters.r#type.cmp(&Rav1dWarpedMotionType::Translation) {
-      cmp::Ordering::Greater => global,
-      cmp::Ordering::Equal | cmp::Ordering::Less => Mv::INVALID,
-    };
+    let Ok(()) = prepare_predicted(warped, parameters, global);
   }
 
   Ok(GlobalCandidatePair {
     warped: gmv,
     by_reference: tgmv,
   })
+}
+
+fn prepare_gmv(references: RefMvsRefPair) -> Rav1dResult<[Mv; 2]> {
+  let [requested_primary, requested_secondary] = references.r#ref;
+
+  match (requested_primary, requested_secondary) {
+    (0..=7, -1..=7) => {}
+    _ => return Err(EINVAL),
+  }
+
+  let gmv = [Mv::INVALID, Mv::ZERO];
+  Ok(gmv)
+}
+
+fn prepare_parameters(
+  frame_hdr: &Rav1dFrameHeader,
+  ordinal: i8,
+) -> Rav1dResult<&crate::include::dav1d::headers::Rav1dWarpedMotionParams> {
+  let reference = reference_index(ordinal)?;
+  let Ok(position) = console_core_number_conversion::index(reference);
+  frame_hdr.gmv.get(position).ok_or(EINVAL)
+}
+
+fn prepare_predicted(
+  warped: &mut Mv,
+  parameters: &crate::include::dav1d::headers::Rav1dWarpedMotionParams,
+  global: Mv,
+) -> core::result::Result<(), Never> {
+  *warped = match parameters.r#type.cmp(&Rav1dWarpedMotionType::Translation) {
+    cmp::Ordering::Greater => global,
+    cmp::Ordering::Equal | cmp::Ordering::Less => Mv::INVALID,
+  };
+  Ok(())
 }
 
 struct MotionSearchArea {
@@ -1181,15 +1231,12 @@ impl MotionSearchArea {
     flags: EdgeFlags,
   ) -> Result<EdgeAvailability, console_core_never::Never> {
     let Size { width, height } = self.block.size;
-    let defined = matches!(
-      flags.availability(EdgeFlags::I444_TOP_HAS_RIGHT),
-      Ok(EdgeAvailability::Present)
-    );
-    Ok(EdgeAvailability::from(
-      defined
-        && cmp::max(width, height) <= 16
-        && width.wrapping_add(self.block.origin.x) < tile.tile_col.end,
-    ))
+    let right = width.wrapping_add(self.block.origin.x);
+
+    match (cmp::max(width, height), right < tile.tile_col.end) {
+      (..=16, true) => flags.availability(EdgeFlags::I444_TOP_HAS_RIGHT),
+      _ => Ok(EdgeAvailability::Absent),
+    }
   }
 }
 
@@ -1292,9 +1339,9 @@ pub(crate) fn rav1d_refmvs_find(
             block_span: bw4,
             visible_span: w4,
             available_perpendicular: maximum,
-            step: match bw4 {
-              16.. => 4,
-              _ => 1,
+            step: {
+              let Ok(selected_bw) = rav1d_refmvs_find_for_bw(bw4);
+              selected_bw
             },
           },
           CandidateSearch {
@@ -1334,9 +1381,9 @@ pub(crate) fn rav1d_refmvs_find(
             block_span: bh4,
             visible_span: h4,
             available_perpendicular: maximum,
-            step: match bh4 {
-              16.. => 4,
-              _ => 1,
+            step: {
+              let Ok(selected_bh) = rav1d_refmvs_find_for_bh(bh4);
+              selected_bh
             },
           },
           CandidateSearch {
@@ -1435,7 +1482,8 @@ pub(crate) fn rav1d_refmvs_find(
   for n in 2..=3 {
     match scanned_rows
       .as_mut()
-      .reject(|scanned| n <= **scanned || n > max_rows)
+      .reject(|scanned| n <= **scanned)
+      .reject(|_| n > max_rows)
     {
       Some(scanned) => {
         let Ok(ordinal) = console_core_number_conversion::wrapped::<_, i32>(n);
@@ -1455,9 +1503,9 @@ pub(crate) fn rav1d_refmvs_find(
             block_span: bw4,
             visible_span: w4,
             available_perpendicular: max_rows.wrapping_add(1).wrapping_sub(n),
-            step: match bw4 {
-              16.. => 4,
-              _ => 2,
+            step: {
+              let Ok(selected_bw) = rav1d_refmvs_find_bw(bw4);
+              selected_bw
             },
           },
           CandidateSearch {
@@ -1478,7 +1526,8 @@ pub(crate) fn rav1d_refmvs_find(
 
     match scanned_columns
       .as_mut()
-      .reject(|scanned| n <= **scanned || n > max_cols)
+      .reject(|scanned| n <= **scanned)
+      .reject(|_| n > max_cols)
     {
       Some(scanned) => {
         let Ok(row_index) =
@@ -1496,9 +1545,9 @@ pub(crate) fn rav1d_refmvs_find(
             block_span: bh4,
             visible_span: h4,
             available_perpendicular: max_cols.wrapping_add(1).wrapping_sub(n),
-            step: match bh4 {
-              16.. => 4,
-              _ => 2,
+            step: {
+              let Ok(selected_bh) = rav1d_refmvs_find_bh(bh4);
+              selected_bh
             },
           },
           CandidateSearch {
@@ -1538,6 +1587,34 @@ pub(crate) fn rav1d_refmvs_find(
   };
   let Ok(contexts) = matches.contexts();
   complete_motion_candidates(mvstack, cnt, ctx, contexts, fallback, motion_bounds)
+}
+
+fn rav1d_refmvs_find_for_bw(bw4: i32) -> core::result::Result<u32, Never> {
+  Ok(match bw4 {
+    16.. => 4,
+    _ => 1,
+  })
+}
+
+fn rav1d_refmvs_find_for_bh(bh4: i32) -> core::result::Result<u32, Never> {
+  Ok(match bh4 {
+    16.. => 4,
+    _ => 1,
+  })
+}
+
+fn rav1d_refmvs_find_bw(bw4: i32) -> core::result::Result<u32, Never> {
+  Ok(match bw4 {
+    16.. => 4,
+    _ => 2,
+  })
+}
+
+fn rav1d_refmvs_find_bh(bh4: i32) -> core::result::Result<u32, Never> {
+  Ok(match bh4 {
+    16.. => 4,
+    _ => 2,
+  })
 }
 
 struct FallbackNeighbors<'a> {
@@ -1606,44 +1683,12 @@ fn complete_motion_candidates(
       let Ok(active) = console_core_number_conversion::index(*count);
       let candidates = mvstack.get_mut(..active).ok_or(EINVAL)?;
 
-      for candidate in candidates {
-        let [first, second] = &mut candidate.mv.mv;
-        let Ok(()) = bounds.clamp(first);
-        let Ok(()) = bounds.clamp(second);
-      }
-
-      *context = match motion.nearest.wrapping_shr(1) {
-        0 => cmp::min(motion.new_motion, 1),
-        1 => 1_i32.wrapping_add(cmp::min(motion.new_motion, 3)),
-        2 => iclip(3_i32.wrapping_add(motion.new_motion), 4, 7),
-        _ => *context,
-      };
+      let Ok(()) = prepare_candidate(context, &motion, &bounds, candidates);
     }
     ..=0 => {
       match (*count, primary) {
         (0..=1, 1..) => {
-          let sign = reference_sign(primary, &fallback.frame.sign_bias)?;
-          let mut state = (&mut *mvstack, &mut *count);
-          scan_extended_edges(
-            &fallback.frame.r,
-            &fallback.edges,
-            fallback.extent,
-            &mut state,
-            |neighbor, (stack, written)| {
-              add_single_extended_candidate(
-                stack,
-                written,
-                neighbor,
-                sign,
-                &fallback.frame.sign_bias,
-              )?;
-
-              match **written {
-                0 | 1 => Ok(ExtendedScan::Continue),
-                _ => Ok(ExtendedScan::Complete),
-              }
-            },
-          )?;
+          prepare_reference_sign(mvstack, count, &fallback, primary)?;
         }
         _ => {}
       }
@@ -1671,6 +1716,52 @@ fn complete_motion_candidates(
   }
 
   Ok(*count)
+}
+
+fn prepare_candidate(
+  context: &mut i32,
+  motion: &MotionContexts,
+  bounds: &ReferenceMotionBounds,
+  candidates: &mut [RefMvsCandidate],
+) -> core::result::Result<(), Never> {
+  for candidate in candidates {
+    let [first, second] = &mut candidate.mv.mv;
+    let Ok(()) = bounds.clamp(first);
+    let Ok(()) = bounds.clamp(second);
+  }
+
+  *context = match motion.nearest.wrapping_shr(1) {
+    0 => cmp::min(motion.new_motion, 1),
+    1 => 1_i32.wrapping_add(cmp::min(motion.new_motion, 3)),
+    2 => iclip(3_i32.wrapping_add(motion.new_motion), 4, 7),
+    _ => *context,
+  };
+  Ok(())
+}
+
+fn prepare_reference_sign(
+  mvstack: &mut [RefMvsCandidate; 8],
+  count: &mut u8,
+  fallback: &MotionFallbackEdges<'_>,
+  primary: i8,
+) -> Rav1dResult<()> {
+  let sign = reference_sign(primary, &fallback.frame.sign_bias)?;
+  let mut state = (&mut *mvstack, &mut *count);
+  scan_extended_edges(
+    &fallback.frame.r,
+    &fallback.edges,
+    fallback.extent,
+    &mut state,
+    |neighbor, (stack, written)| {
+      add_single_extended_candidate(stack, written, neighbor, sign, &fallback.frame.sign_bias)?;
+
+      match **written {
+        0 | 1 => Ok(ExtendedScan::Continue),
+        _ => Ok(ExtendedScan::Complete),
+      }
+    },
+  )?;
+  Ok(())
 }
 
 fn complete_compound_motion(
@@ -1709,6 +1800,10 @@ fn complete_compound_motion(
   )?;
   fill_compound_candidates(state.0, state.1, fallback.global)?;
 
+  finish_stack(stack, count)
+}
+
+fn finish_stack(stack: &mut [RefMvsCandidate; 8], count: &mut u8) -> Rav1dResult {
   let [first, second, third, ..] = stack;
 
   match *count {
@@ -1893,17 +1988,14 @@ fn load_tmvs_rust(
   tile_row: i32,
   TemporalMvRegion { columns, rows }: TemporalMvRegion,
 ) -> Rav1dResult {
-  let projected_tile = match frame.n_tile_threads {
-    1 => 0,
-    _worker_count => u32::try_from(tile_row).map_err(|_negative_tile_row| EINVAL)?,
-  };
+  let projected_tile = load_projected_tile(frame, tile_row)?;
 
   let stride = u64::from(frame.rp_stride);
   let tile_rows = u64::from(projected_tile).wrapping_mul(16);
   let tile_base = tile_rows.checked_mul(stride).ok_or(EINVAL)?;
   let Ok(length) = console_core_number_conversion::fixed_index(frame.rp_proj.len());
-  let scan_columns =
-    columns.start.within_limits_subtract(8).max(0)..columns.end.within_limits_add(8).min(frame.iw8);
+  let scan_columns = columns.start.within_limits_subtract(8).max(0)
+    ..columns.end.within_limits_add(8).min(frame.iw8);
   let plane = ProjectedMotion {
     cells: &frame.rp_proj,
     region: TemporalMvRegion {
@@ -1921,6 +2013,22 @@ fn load_tmvs_rust(
     core::cmp::Ordering::Less => {}
   }
 
+  load_plane(frame, motion, &scan_columns, &plane)
+}
+
+fn load_projected_tile(frame: &RefMvsFrame, tile_row: i32) -> Rav1dResult<u32> {
+  Ok(match frame.n_tile_threads {
+    1 => 0,
+    _worker_count => u32::try_from(tile_row).map_err(|_negative_tile_row| EINVAL)?,
+  })
+}
+
+fn load_plane(
+  frame: &RefMvsFrame,
+  motion: &[Option<DisjointMutArcSlice<RefMvsTemporalBlock>>; 7],
+  scan_columns: &Range<i32>,
+  plane: &ProjectedMotion<'_>,
+) -> Rav1dResult {
   for candidate in frame.temporal_references.iter().flatten() {
     let distance = match candidate.current_distance {
       Some(distance) => distance,
@@ -1931,7 +2039,7 @@ fn load_tmvs_rust(
       .get(reference_index)
       .and_then(Option::as_ref)
       .ok_or(EINVAL)?;
-    project_temporal_rows(&plane, &reference.inner, &scan_columns, candidate, distance)?;
+    project_temporal_rows(plane, &reference.inner, scan_columns, candidate, distance)?;
   }
 
   Ok(())
@@ -1987,13 +2095,16 @@ fn project_temporal_rows(
       let allowed_columns = column_band
         .within_limits_subtract(8)
         .max(plane.region.columns.start)
-        ..column_band.within_limits_add(16).min(plane.region.columns.end);
+        ..column_band
+          .within_limits_add(16)
+          .min(plane.region.columns.end);
 
-      match (allowed_rows.contains(&position_2.y) && allowed_columns.contains(&position_2.x))
-        .then_some(position_2)
-      {
-        Some(inside_tile) => plane.paint(inside_tile, translated)?,
-        None => {}
+      match (
+        allowed_rows.contains(&position_2.y),
+        allowed_columns.contains(&position_2.x),
+      ) {
+        (true, true) => plane.paint(position_2, translated)?,
+        _ => {}
       }
     }
   }
@@ -2013,6 +2124,15 @@ fn project_temporal_block(
   };
   let Ok(slot) = console_core_number_conversion::index(reference);
   let distance_slot = candidate.other_distances.get(slot).ok_or(EINVAL)?;
+  project_temporal_block_with_distance_slot(block, candidate, distance, distance_slot)
+}
+
+fn project_temporal_block_with_distance_slot(
+  block: RefMvsTemporalBlock,
+  candidate: &TemporalReference,
+  distance: i32,
+  distance_slot: &Option<std::num::NonZero<u8>>,
+) -> Rav1dResult<Option<TemporalProjection>> {
   let other_distance = match distance_slot {
     Some(nonzero) => *nonzero,
     None => return Ok(None),
@@ -2153,16 +2273,9 @@ pub(crate) fn rav1d_refmvs_init_frame(
   let height = u32::try_from(frm_hdr.size.height).map_err(|_| EINVAL)?;
   let padded_width = width.checked_next_multiple_of(128).ok_or(EINVAL)?;
   let rp_stride = ::core::primitive::u32::wrapping_shr(padded_width, 3_u32);
-  let tile_rows = match n_tile_threads {
-    0..=1 => 1,
-    _ => u32::from(frm_hdr.tiling.rows),
-  };
+  let Ok(tile_rows) = prepare_tile_rows(frm_hdr, n_tile_threads);
   let n_blocks = rp_stride.checked_mul(tile_rows).ok_or(ENOMEM)?;
-  let sbsz = match seq_hdr.sb128 {
-    0 => 16,
-    1 => 32,
-    _ => return Err(EINVAL),
-  };
+  let sbsz = prepare_sbsz(seq_hdr)?;
   let checked_value = width.checked_add(7).ok_or(EINVAL)?;
   let width_eight = ::core::primitive::u32::wrapping_shr(checked_value, 3_u32);
   let checked_value_2 = height.checked_add(7).ok_or(EINVAL)?;
@@ -2190,10 +2303,7 @@ pub(crate) fn rav1d_refmvs_init_frame(
   match n_blocks.cmp(&rf.n_blocks) {
     cmp::Ordering::Equal => {}
     cmp::Ordering::Less | cmp::Ordering::Greater => {
-      let passes = match n_frame_threads {
-        0..=1 => 1,
-        _ => 2,
-      };
+      let Ok(passes) = prepare_passes(n_frame_threads);
       let cells = u64::from(n_blocks)
         .wrapping_mul(70)
         .wrapping_mul(passes)
@@ -2253,6 +2363,31 @@ pub(crate) fn rav1d_refmvs_init_frame(
   Ok(())
 }
 
+fn prepare_tile_rows(
+  frm_hdr: &Rav1dFrameHeader,
+  n_tile_threads: u32,
+) -> core::result::Result<u32, Never> {
+  Ok(match n_tile_threads {
+    0..=1 => 1,
+    _ => u32::from(frm_hdr.tiling.rows),
+  })
+}
+
+fn prepare_sbsz(seq_hdr: &Rav1dSequenceHeader) -> Rav1dResult<i32> {
+  Ok(match seq_hdr.sb128 {
+    0 => 16,
+    1 => 32,
+    _ => return Err(EINVAL),
+  })
+}
+
+fn prepare_passes(n_frame_threads: u32) -> core::result::Result<u64, Never> {
+  Ok(match n_frame_threads {
+    0..=1 => 1,
+    _ => 2,
+  })
+}
+
 #[derive(Clone, Copy)]
 enum ReferenceUse {
   Include,
@@ -2279,11 +2414,11 @@ fn fill_temporal_references(
   let [last_buffer, ..] = motion;
   let [[.., altref_of_last], ..] = ref_ref_poc;
   let [_, _, _, golden_poc, ..] = ref_poc;
-  let last = ReferenceUse::from(last_buffer.is_some() && altref_of_last != golden_poc);
-  let mut slots = match last {
-    ReferenceUse::Include => temporal_references.iter_mut().take(3),
-    ReferenceUse::Exclude => temporal_references.iter_mut().take(2),
-  };
+  let last = ReferenceUse::from(matches!(
+    (last_buffer, altref_of_last != golden_poc),
+    (Some(_), true)
+  ));
+  let Ok(mut slots) = prepare_slots(temporal_references, last);
 
   for source in [0_u8, 4, 5, 6, 1] {
     let Ok(index) = console_core_number_conversion::index(source);
@@ -2297,12 +2432,7 @@ fn fill_temporal_references(
         origin: current_poc,
       },
     );
-    let selection = match source {
-      0 => last,
-      1 => ReferenceUse::from(motion_buffer.is_some()),
-      4..=6 => ReferenceUse::from(motion_buffer.is_some() && distance > 0),
-      _invalid_slot => return Err(EINVAL),
-    };
+    let selection = prepare_selection(last, source, motion_buffer, distance)?;
 
     match selection {
       ReferenceUse::Include => {}
@@ -2321,9 +2451,9 @@ fn fill_temporal_references(
         let Ok(distances) = temporal_reference_distances(bits, picture_order, other_pocs);
         other_distances = distances;
 
-        Some(match source {
-          0..=3 => distance.wrapping_neg(),
-          4.. => distance,
+        Some({
+          let Ok(resolved) = prepare_wrapping_neg(source, distance);
+          resolved
         })
       }
       _outside_usable_range => None,
@@ -2336,6 +2466,40 @@ fn fill_temporal_references(
   }
 
   Ok(())
+}
+
+fn prepare_slots(
+  temporal_references: &mut [Option<TemporalReference>; 3],
+  last: ReferenceUse,
+) -> core::result::Result<
+  std::iter::Take<std::slice::IterMut<'_, Option<TemporalReference>>>,
+  Never,
+> {
+  Ok(match last {
+    ReferenceUse::Include => temporal_references.iter_mut().take(3),
+    ReferenceUse::Exclude => temporal_references.iter_mut().take(2),
+  })
+}
+
+fn prepare_selection(
+  last: ReferenceUse,
+  source: u8,
+  motion_buffer: &Option<DisjointMutArcSlice<RefMvsTemporalBlock>>,
+  distance: i32,
+) -> Rav1dResult<ReferenceUse> {
+  Ok(match source {
+    0 => last,
+    1 => ReferenceUse::from(motion_buffer.is_some()),
+    4..=6 => ReferenceUse::from(matches!((motion_buffer, distance), (Some(_), 1..))),
+    _invalid_slot => return Err(EINVAL),
+  })
+}
+
+fn prepare_wrapping_neg(source: u8, distance: i32) -> core::result::Result<i32, Never> {
+  Ok(match source {
+    0..=3 => distance.wrapping_neg(),
+    4.. => distance,
+  })
 }
 
 fn temporal_reference_distances(

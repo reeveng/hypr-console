@@ -1,7 +1,7 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{
-  ActionReadiness, Alternatives, LowerBound, Minimum, PatternMatch, Requirements,
+  ActionReadiness, LowerBound, Minimum, PatternMatch, Presence, Requirements,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -15,7 +15,9 @@ use console_core_font_reading::{
   types::{GlyphId, GlyphId16},
 };
 
-use super::aat::layout_common::{AatApplyContext, ClassCache, START_OF_TEXT};
+use super::aat::layout_common::{
+  AatApplyContext, ClassCache, START_OF_TEXT, StateTransition, mark_boundary,
+};
 use super::aat::layout_kerx_table::SimpleKerning;
 use super::buffer::*;
 use super::face::Scale;
@@ -136,13 +138,13 @@ pub fn hb_ot_layout_kern(
     let reverse = matches!(is_backward, crate::explicit_answers::Flow::Backward);
     let is_cross_stream = subtable_3.is_cross_stream();
 
-    match Requirements::from(!seen_cross_stream && is_cross_stream) {
-      Requirements::Met => {
+    match (seen_cross_stream, is_cross_stream) {
+      (false, true) => {
         seen_cross_stream = true;
 
         let Ok(()) = begin_cross_stream(c.buffer);
       }
-      Requirements::Unmet => {}
+      _ => {}
     }
 
     let kind = match subtable_3.kind() {
@@ -344,25 +346,19 @@ fn apply_simple_kerning<T: SimpleKerning>(
     c.buffer,
     c.plan.kern_mask,
     crate::explicit_answers::KerningAxis::from(is_cross_stream),
-    |left, right| match Alternatives::from(
-      !({
-        let Ok(value) = first_set.contains(left);
+    |left, right| {
+      let Ok(first) = first_set.contains(left);
+      let Ok(second) = second_set.contains(right);
 
-        matches!(value, console_core_integer_sets::Presence::Present)
-      }) || !({
-        let Ok(value) = second_set.contains(right);
-
-        matches!(value, console_core_integer_sets::Presence::Present)
-      }),
-    ) {
-      Alternatives::Any => 0,
-      Alternatives::None => match subtable.simple_kerning(
-        <::console_core_font_reading::types::GlyphId as ::core::convert::From<u32>>::from(left),
-        <::console_core_font_reading::types::GlyphId as ::core::convert::From<u32>>::from(right),
-      ) {
-        Some(present) => present,
-        None => 0,
-      },
+      match (first, second) {
+        (
+          console_core_integer_sets::Presence::Present,
+          console_core_integer_sets::Presence::Present,
+        ) => subtable
+          .simple_kerning(GlyphId::from(left), GlyphId::from(right))
+          .map_or(0, |value| value),
+        _ => 0,
+      }
     },
   );
   Ok(())
@@ -433,25 +429,16 @@ fn collect_initial_glyphs(
       migrated_value
     }) {
       Ok(entry) => {
-        match Requirements::from(
-          entry.new_state == START_OF_TEXT
-            && !matches!(
-              {
-                let Ok(explicit_value) = entry.is_action_initiable();
-                explicit_value
-              },
-              crate::explicit_answers::ActionStart::Possible
-            )
-            && !matches!(
-              {
-                let Ok(explicit_value) = entry.is_actionable();
-                explicit_value
-              },
-              ActionReadiness::Ready
-            ),
-        ) {
-          Requirements::Met => continue,
-          Requirements::Unmet => {}
+        let Ok(start) = entry.is_action_initiable();
+        let Ok(action) = entry.is_actionable();
+
+        match (entry.new_state, start, action) {
+          (
+            START_OF_TEXT,
+            crate::explicit_answers::ActionStart::Blocked,
+            ActionReadiness::Blocked,
+          ) => continue,
+          _ => {}
         }
 
         let Ok(_) = classes.insert({
@@ -564,60 +551,35 @@ fn apply_state_machine_kerning(
 
       let Ok(is_actionable) = entry.is_actionable();
       let Ok(advance) = entry.has_advance();
-      let is_safe_to_break = !matches!(is_actionable, ActionReadiness::Ready)
-        && (state == START_OF_TEXT
-          || (matches!(advance, crate::explicit_answers::Presence::Absent)
-            && next_state == START_OF_TEXT)
-          || {
-            match subtable.entry(START_OF_TEXT, class) {
-              Ok(wouldbe_entry) => {
-                let Ok(wouldbe_entry_is_actionable) = wouldbe_entry.is_actionable();
-
-                let Ok(would_advance) = wouldbe_entry.has_advance();
-                !matches!(wouldbe_entry_is_actionable, ActionReadiness::Ready)
-                  && next_state == wouldbe_entry.new_state
-                  && advance == would_advance
-              }
-              Err(_invalid_state_entry) => false,
-            }
-          })
-        && (match LowerBound::from(state < 64) {
-          LowerBound::Below => {
-            let Ok(state_u32) = console_core_number_conversion::wrapped::<_, u32>(state);
-            (c.start_end_safe_to_break & u64::wrapping_shl(1, state_u32)) != 0
+      let transition = StateTransition {
+        action: is_actionable,
+        next_state,
+        advance,
+      };
+      let Ok(safety) = transition.break_safety(
+        state,
+        c.start_end_safe_to_break,
+        || match subtable.entry(START_OF_TEXT, class) {
+          Ok(initial) => {
+            let Ok(action) = initial.is_actionable();
+            let Ok(initial_advance) = initial.has_advance();
+            Some(StateTransition {
+              action,
+              next_state: initial.new_state,
+              advance: initial_advance,
+            })
           }
-          LowerBound::NotBelow => match subtable.entry(state, aat::class::END_OF_TEXT) {
-            Ok(end_entry) => {
-              let Ok(end_entry_is_actionable) = end_entry.is_actionable();
-
-              !matches!(end_entry_is_actionable, ActionReadiness::Ready)
-            }
-            Err(_invalid_state_entry) => false,
-          },
-        });
-
-      match Requirements::from(
-        !is_safe_to_break
-          && ({
-            let Ok(explicit_value) = c.buffer.backtrack_len();
-            explicit_value
-          }) > 0
-          && c.buffer.idx < c.buffer.len,
-      ) {
-        Requirements::Met => {
-          let Ok(()) = c.buffer.unsafe_to_break_from_outbuffer(
-            Some(
-              ({
-                let Ok(explicit_value) = c.buffer.backtrack_len();
-                explicit_value
-              })
-              .wrapping_sub(1),
-            ),
-            Some(c.buffer.idx.wrapping_add(1)),
-          );
-        }
-        Requirements::Unmet => {}
-      }
+          Err(_invalid_state_entry) => None,
+        },
+        || match subtable.entry(state, aat::class::END_OF_TEXT) {
+          Ok(final_entry) => {
+            let Ok(action) = final_entry.is_actionable();
+            Some(action)
+          }
+          Err(_invalid_state_entry) => None,
+        },
+      );
+      let Ok(()) = mark_boundary(c.buffer, safety);
 
       let Ok(()) = state_machine_transition(
         c,
@@ -636,16 +598,11 @@ fn apply_state_machine_kerning(
 
       c.buffer.max_ops = i32::wrapping_sub(c.buffer.max_ops, 1);
 
-      let Ok(has_advance) = entry.has_advance();
-
-      match Alternatives::from(
-        matches!(has_advance, crate::explicit_answers::Presence::Present)
-          || c.buffer.max_ops <= 0,
-      ) {
-        Alternatives::Any => {
+      match (advance, c.buffer.max_ops) {
+        (Presence::Present, _) | (_, ..=0) => {
           let Ok(()) = c.buffer.next_glyph();
         }
-        Alternatives::None => {}
+        (Presence::Absent, 1..) => {}
       }
     }
 
@@ -696,11 +653,9 @@ fn state_machine_transition(
 
   let Ok(has_offset) = entry.has_offset();
 
-  match Requirements::from(
-    matches!(has_offset, crate::explicit_answers::Presence::Present) && driver.depth != 0,
-  ) {
-    Requirements::Unmet => return Ok(()),
-    Requirements::Met => {}
+  match (has_offset, driver.depth) {
+    (Presence::Present, 1..) => {}
+    _ => return Ok(()),
   }
 
   let Ok(mut value_offset) = entry.value_offset();
@@ -720,9 +675,9 @@ fn state_machine_transition(
   let component_steps = 0..driver.depth;
 
   for _component_step in component_steps {
-    match Requirements::from(!last && driver.depth != 0) {
-      Requirements::Met => {}
-      Requirements::Unmet => break,
+    match (last, driver.depth) {
+      (false, 1..) => {}
+      _ => break,
     }
 
     driver.depth = driver.depth.wrapping_sub(1);
@@ -915,16 +870,18 @@ impl SimpleKerning for Subtable3<'_> {
     let Ok(()) = first_set.insert_range(
       0..=({
         let Ok(glyph_count) = self.glyph_count();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(glyph_count.within_limits_subtract(1));
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+          glyph_count.within_limits_subtract(1),
+        );
         migrated_value
       }),
     );
     let Ok(()) = second_set.insert_range(
       0..=({
         let Ok(glyph_count) = self.glyph_count();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(glyph_count.within_limits_subtract(1));
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+          glyph_count.within_limits_subtract(1),
+        );
         migrated_value
       }),
     );

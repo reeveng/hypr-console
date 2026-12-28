@@ -74,7 +74,9 @@ fn make(folder: &str) -> Result<(), Never> {
 }
 
 fn prepare(store: &Path) -> Result<(), Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(store)) {
+  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    store,
+  )) {
     Ok(()) => Ok(()),
     Err(fault) => {
       eprintln!(
@@ -203,7 +205,12 @@ fn make_thumbnail(thing: &Path, kind: &MimeType, store: &Path) -> Result<(), Nev
   write_thumbnail(thing, kind, &address_3, &kept_3)
 }
 
-fn write_thumbnail(thing: &Path, kind: &MimeType, address: &str, kept: &Path) -> Result<(), Never> {
+fn write_thumbnail(
+  thing: &Path,
+  kind: &MimeType,
+  address: &str,
+  kept: &Path,
+) -> Result<(), Never> {
   let Ok(changed) = changed_at(thing);
   let stamp = thumbnails::Stamp {
     address,

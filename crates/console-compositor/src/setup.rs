@@ -1,10 +1,10 @@
 //! Output layout and workspace placement for the desktop's compositor clients.
 //! A display edit holds the same lock that excludes other edits and session snapshots.
 
-use console_core_iteration::reject::*;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_operating_system_files::transactions::open_user_lock_file;
+use console_operating_system::files::transactions::open_user_lock_file;
 use serde_json::Value;
 use std::cmp::Ordering;
 use std::fmt;
@@ -198,7 +198,22 @@ fn ranged_mode(mode: Mode) -> Result<Mode, InvalidMode> {
   let (wide, tall) = mode.size;
   let RefreshHertz(refresh) = mode.refresh;
 
-  match Equality::from(wide > 0 && tall > 0 && refresh.is_finite() && refresh > 0.0) {
+  let equality = match Equality::from(wide > 0) {
+    Equality::Equal => match Equality::from(tall > 0) {
+      Equality::Equal => match Equality::from(refresh.is_finite()) {
+        Equality::Equal => Equality::from(refresh > 0.0),
+        Equality::Unequal => Equality::Unequal,
+      },
+      Equality::Unequal => Equality::Unequal,
+    },
+    Equality::Unequal => Equality::Unequal,
+  };
+
+  ranged_mode_with_equality(mode, equality)
+}
+
+fn ranged_mode_with_equality(mode: Mode, equality: Equality) -> Result<Mode, InvalidMode> {
+  match equality {
     Equality::Equal => Ok(mode),
     Equality::Unequal => Err(InvalidMode),
   }
@@ -312,8 +327,13 @@ impl Question for Outputs {
     listed
       .iter()
       .reject(|output| {
-        output.get("disabled").and_then(Value::as_bool) == Some(true)
-          || output.get("name").and_then(Value::as_str) == Some("FALLBACK")
+        matches!(
+          (
+            output.get("disabled").and_then(Value::as_bool),
+            output.get("name").and_then(Value::as_str)
+          ),
+          (Some(true), _) | (_, Some("FALLBACK"))
+        )
       })
       .map(output)
       .collect()
@@ -450,7 +470,9 @@ fn physical_size(value: &Value) -> Result<Option<(i64, i64)>, Never> {
       .get("physicalWidth")
       .and_then(Value::as_i64)
       .zip(value.get("physicalHeight").and_then(Value::as_i64))
-      .reject(|(physical_width, physical_height)| *physical_width == 0 || *physical_height == 0),
+      .reject(|(physical_width, physical_height)| {
+        [&(*physical_width), &(*physical_height)].contains(&&0)
+      }),
   )
 }
 
@@ -563,7 +585,7 @@ pub fn workspace_selector(id: i64, name: &str) -> Result<String, Never> {
 
 fn regular_selector(id: i64, name: &str) -> Result<String, Never> {
   let number = id.to_string();
-  let named = id < 0 && !name.is_empty() && name != number;
+  let named = matches!((id, name.len(), name != number), (..0, 1.., true));
 
   Ok(match Equality::from(named) {
     Equality::Equal => format!("name:{name}"),

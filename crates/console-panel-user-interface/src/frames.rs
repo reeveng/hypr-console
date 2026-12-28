@@ -48,12 +48,12 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
+use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_shapes::Pixels;
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_waiting::{Schedule, clock::LiveClock};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FrameState {
@@ -137,7 +137,7 @@ impl Resident {
     let worker = match &mut self.worker {
       Some(worker) => worker,
       empty @ None => {
-        let started = HostWorkers::run(LatestValue::start(
+        let started = crate::background_work::PROCESS_JOBS.run(LatestValue::start(
           String::from("panel frame decoder"),
           decode,
         ))?;
@@ -255,7 +255,11 @@ impl WakeReceiver {
             == Conditions::EMPTY
         }
         Err(fault) => {
-          let Ok(()) = report_wake_error("checking a wake socket", fault, std::io::ErrorKind::Interrupted);
+          let Ok(()) = report_wake_error(
+            "checking a wake socket",
+            fault,
+            std::io::ErrorKind::Interrupted,
+          );
           true
         }
       }
@@ -351,8 +355,8 @@ fn signal_ready(byte: u8) -> Result<(), Never> {
 }
 
 fn wake_listeners(registered: &mut Vec<UnixStream>, byte: u8) -> Result<(), Never> {
-  registered.retain(
-    |destination| match console_operating_system::sockets::send_packet(destination, &[byte]) {
+  registered.retain(|destination| {
+    match console_operating_system::sockets::send_packet(destination, &[byte]) {
       Ok(_) => true,
       Err(fault) => {
         use io::ErrorKind::{BrokenPipe, ConnectionReset, NotConnected, WouldBlock};
@@ -367,8 +371,8 @@ fn wake_listeners(registered: &mut Vec<UnixStream>, byte: u8) -> Result<(), Neve
           }
         }
       }
-    },
-  );
+    }
+  });
 
   Ok(())
 }
@@ -381,7 +385,11 @@ fn read_wakes(told: BorrowedFd<'_>) -> Result<WakeState, Never> {
       Ok(0) => None,
       Ok(many) => Some(read.into_iter().take(many)),
       Err(fault) => {
-        let Ok(()) = report_wake_error("reading the wake queue", fault, std::io::ErrorKind::WouldBlock);
+        let Ok(()) = report_wake_error(
+          "reading the wake queue",
+          fault,
+          std::io::ErrorKind::WouldBlock,
+        );
         None
       }
     }
@@ -549,13 +557,15 @@ pub fn sharpened(of: &Path, within: Size<u32>) -> Result<(), Never> {
     None => return Ok(()),
   };
 
-  let larger = within.width > looked.asked.width || within.height > looked.asked.height;
-
-  match (looked.of.as_path() == of, &looked.held, larger) {
-    (true, FrameState::Decoded(_), true) => {}
-    (false, _, _)
-    | (true, FrameState::Decoding | FrameState::Failed, _)
-    | (true, FrameState::Decoded(_), false) => return Ok(()),
+  match (
+    looked.of.as_path() == of,
+    &looked.held,
+    within.width.cmp(&looked.asked.width),
+    within.height.cmp(&looked.asked.height),
+  ) {
+    (true, FrameState::Decoded(_), std::cmp::Ordering::Greater, _)
+    | (true, FrameState::Decoded(_), _, std::cmp::Ordering::Greater) => {}
+    _ => return Ok(()),
   }
 
   looked.asked = within;
@@ -618,15 +628,21 @@ pub fn insert(of: &Path, pixels: Pixels, said: Vec<String>) -> Result<(), Never>
   looked.asked = looked.room;
   looked.said = said;
 
-  match looked.device {
-    DeviceTarget::Frame(_) => looked.device = DeviceTarget::Waiting,
-    DeviceTarget::Inactive | DeviceTarget::Waiting => {}
-  }
+  let Ok(()) = insert_for_device(looked);
 
   let Ok(()) = holding.pending.cancel();
   drop(holding);
 
   tell(Notice::Frame)
+}
+
+fn insert_for_device(looked: &mut Looked) -> Result<(), Never> {
+  match looked.device {
+    DeviceTarget::Frame(_) => looked.device = DeviceTarget::Waiting,
+    DeviceTarget::Inactive | DeviceTarget::Waiting => {}
+  }
+
+  Ok(())
 }
 
 pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Never> {
@@ -644,20 +660,26 @@ pub(crate) fn set_device_target(path: Option<&Path>) -> Result<DeviceRetired, Ne
     &::core::convert::identity(path),
     &::core::convert::identity(Some(looked.of.as_path())),
   ) {
-    ::core::cmp::Ordering::Equal => {
-      match looked.device {
-        DeviceTarget::Inactive => looked.device = DeviceTarget::Waiting,
-        DeviceTarget::Waiting | DeviceTarget::Frame(_) => {}
-      }
-
-      Ok(DeviceRetired::No)
-    }
+    ::core::cmp::Ordering::Equal => set_looked(looked),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-      match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
-        DeviceTarget::Frame(_) => Ok(DeviceRetired::Yes),
-        DeviceTarget::Inactive | DeviceTarget::Waiting => Ok(DeviceRetired::No),
-      }
+      set_device_target_with_looked(looked)
     }
+  }
+}
+
+fn set_looked(looked: &mut Looked) -> Result<DeviceRetired, Never> {
+  match looked.device {
+    DeviceTarget::Inactive => looked.device = DeviceTarget::Waiting,
+    DeviceTarget::Waiting | DeviceTarget::Frame(_) => {}
+  }
+
+  Ok(DeviceRetired::No)
+}
+
+fn set_device_target_with_looked(looked: &mut Looked) -> Result<DeviceRetired, Never> {
+  match std::mem::replace(&mut looked.device, DeviceTarget::Inactive) {
+    DeviceTarget::Frame(_) => Ok(DeviceRetired::Yes),
+    DeviceTarget::Inactive | DeviceTarget::Waiting => Ok(DeviceRetired::No),
   }
 }
 
@@ -667,13 +689,8 @@ pub fn device_room(of: &Path) -> Result<Option<Size<u32>>, Never> {
     resident
       .as_deref()
       .and_then(|store| store.frame.as_ref())
-      .reject(|looked| {
-        looked.of.as_path() != of
-          || !matches!(
-            looked.device,
-            DeviceTarget::Waiting | DeviceTarget::Frame(_)
-          )
-      })
+      .reject(|looked| looked.of.as_path() != of)
+      .reject(|looked| matches!(looked.device, DeviceTarget::Inactive))
       .map(|looked| looked.room),
   )
 }
@@ -868,8 +885,7 @@ mod tests {
   fn a_picture_asked_for_is_decoded_away_from_the_loop_and_the_loop_is_told()
   -> Result<(), Failure> {
     let Ok(_turn) = serial_fixture();
-    let waking = WakeReceiver::open()?;
-    let at = fresh_picture()?;
+    let (waking, at) = prepare_waking()?;
     let space = Size {
       width: 80,
       height: 80,
@@ -902,6 +918,22 @@ mod tests {
 
     assert_eq!((drawn_2.width, drawn_2.height), (80, 60));
 
+    check_heard(&waking, space, told)
+  }
+
+  #[cfg(test)]
+  fn prepare_waking() -> Result<(WakeReceiver, PathBuf), Failure> {
+    let waking = WakeReceiver::open()?;
+    let at = fresh_picture()?;
+    Ok((waking, at))
+  }
+
+  #[cfg(test)]
+  fn check_heard(
+    waking: &WakeReceiver,
+    space: Size<u32>,
+    told: Cell<FrameReceived>,
+  ) -> Result<(), Failure> {
     let Ok(heard) = waking.state();
 
     match heard.card {
@@ -915,7 +947,7 @@ mod tests {
       "the loop was never told the card had changed"
     );
 
-    check_film_frames(&waking, space)
+    check_film_frames(waking, space)
   }
 
   fn check_film_frames(waking: &WakeReceiver, space: Size<u32>) -> Result<(), Failure> {

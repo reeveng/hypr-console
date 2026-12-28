@@ -163,12 +163,9 @@ impl Transform {
 
   pub fn is_finite(&self) -> Result<crate::IsFiniteAnswer, Never> {
     Ok(crate::IsFiniteAnswer::from(
-      self.sx.is_finite()
-        && self.ky.is_finite()
-        && self.kx.is_finite()
-        && self.sy.is_finite()
-        && self.tx.is_finite()
-        && self.ty.is_finite(),
+      [&self.sx, &self.ky, &self.kx, &self.sy, &self.tx, &self.ty]
+        .into_iter()
+        .all(|coordinate| coordinate.is_finite()),
     ))
   }
 
@@ -179,12 +176,13 @@ impl Transform {
       crate::IsFiniteAnswer::Yes => {
         let Ok((sx, sy)) = self.get_scale();
 
-        crate::IsValidAnswer::from(
-          !(sx.is_nearly_zero_within_tolerance(f32::EPSILON)
-            == crate::ScalarProximity::WithinTolerance
-            || sy.is_nearly_zero_within_tolerance(f32::EPSILON)
-              == crate::ScalarProximity::WithinTolerance),
-        )
+        match sx.is_nearly_zero_within_tolerance(f32::EPSILON) {
+          crate::ScalarProximity::WithinTolerance => crate::IsValidAnswer::No,
+          crate::ScalarProximity::OutsideTolerance => crate::IsValidAnswer::from(
+            sy.is_nearly_zero_within_tolerance(f32::EPSILON)
+              == crate::ScalarProximity::OutsideTolerance,
+          ),
+        }
       }
       crate::IsFiniteAnswer::No => crate::IsValidAnswer::No,
     })
@@ -197,122 +195,88 @@ impl Transform {
     })
   }
 
-  pub fn is_scale(&self) -> Result<crate::IsScaleAnswer, Never> {
-    let Ok(has_scale) = self.has_scale();
+  fn components(
+    &self,
+  ) -> Result<
+    (
+      crate::HasScaleAnswer,
+      crate::HasSkewAnswer,
+      crate::HasTranslateAnswer,
+    ),
+    Never,
+  > {
+    let Ok(scale) = self.has_scale();
+    let Ok(skew) = self.has_skew();
+    let Ok(translate) = self.has_translate();
+    Ok((scale, skew, translate))
+  }
 
-    Ok(crate::IsScaleAnswer::from(
-      matches!(has_scale, crate::HasScaleAnswer::Yes)
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.has_skew();
-            explicit_value
-          },
-          crate::HasSkewAnswer::Yes
-        )
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.has_translate();
-            explicit_value
-          },
-          crate::HasTranslateAnswer::Yes
-        ),
-    ))
+  pub fn is_scale(&self) -> Result<crate::IsScaleAnswer, Never> {
+    let Ok(components) = self.components();
+    Ok(crate::IsScaleAnswer::from(matches!(
+      components,
+      (
+        crate::HasScaleAnswer::Yes,
+        crate::HasSkewAnswer::No,
+        crate::HasTranslateAnswer::No
+      )
+    )))
   }
 
   pub fn is_skew(&self) -> Result<crate::IsSkewAnswer, Never> {
-    let Ok(has_scale) = self.has_scale();
-
-    Ok(crate::IsSkewAnswer::from(
-      !matches!(has_scale, crate::HasScaleAnswer::Yes)
-        && matches!(
-          {
-            let Ok(explicit_value) = self.has_skew();
-            explicit_value
-          },
-          crate::HasSkewAnswer::Yes
-        )
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.has_translate();
-            explicit_value
-          },
-          crate::HasTranslateAnswer::Yes
-        ),
-    ))
+    let Ok(components) = self.components();
+    Ok(crate::IsSkewAnswer::from(matches!(
+      components,
+      (
+        crate::HasScaleAnswer::No,
+        crate::HasSkewAnswer::Yes,
+        crate::HasTranslateAnswer::No
+      )
+    )))
   }
 
   pub fn is_translate(&self) -> Result<crate::IsTranslateAnswer, Never> {
-    let Ok(has_scale) = self.has_scale();
-
-    Ok(crate::IsTranslateAnswer::from(
-      !matches!(has_scale, crate::HasScaleAnswer::Yes)
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.has_skew();
-            explicit_value
-          },
-          crate::HasSkewAnswer::Yes
-        )
-        && matches!(
-          {
-            let Ok(explicit_value) = self.has_translate();
-            explicit_value
-          },
-          crate::HasTranslateAnswer::Yes
-        ),
-    ))
+    let Ok(components) = self.components();
+    Ok(crate::IsTranslateAnswer::from(matches!(
+      components,
+      (
+        crate::HasScaleAnswer::No,
+        crate::HasSkewAnswer::No,
+        crate::HasTranslateAnswer::Yes
+      )
+    )))
   }
 
   pub fn is_scale_translate(&self) -> Result<crate::IsScaleTranslateAnswer, Never> {
-    let Ok(has_scale) = self.has_scale();
-
-    Ok(crate::IsScaleTranslateAnswer::from(
-      (matches!(has_scale, crate::HasScaleAnswer::Yes)
-        || matches!(
-          {
-            let Ok(explicit_value) = self.has_translate();
-            explicit_value
-          },
-          crate::HasTranslateAnswer::Yes
-        ))
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.has_skew();
-            explicit_value
-          },
-          crate::HasSkewAnswer::Yes
-        ),
-    ))
+    let Ok(components) = self.components();
+    Ok(crate::IsScaleTranslateAnswer::from(matches!(
+      components,
+      (crate::HasScaleAnswer::Yes, crate::HasSkewAnswer::No, _)
+        | (_, crate::HasSkewAnswer::No, crate::HasTranslateAnswer::Yes)
+    )))
   }
 
   pub fn has_scale(&self) -> Result<crate::HasScaleAnswer, Never> {
     Ok(crate::HasScaleAnswer::from(
-      ::core::primitive::f32::to_bits(self.sx) != ::core::primitive::f32::to_bits(1.0)
-        || ::core::primitive::f32::to_bits(self.sy) != ::core::primitive::f32::to_bits(1.0),
+      [self.sx, self.sy]
+        .into_iter()
+        .any(|factor| factor.to_bits() != 1.0_f32.to_bits()),
     ))
   }
 
   pub fn has_skew(&self) -> Result<crate::HasSkewAnswer, Never> {
     Ok(crate::HasSkewAnswer::from(
-      !::core::matches!(
-        ::core::primitive::f32::classify(self.kx),
-        ::core::num::FpCategory::Zero
-      ) || !::core::matches!(
-        ::core::primitive::f32::classify(self.ky),
-        ::core::num::FpCategory::Zero
-      ),
+      [self.kx, self.ky]
+        .into_iter()
+        .any(|factor| !matches!(factor.classify(), core::num::FpCategory::Zero)),
     ))
   }
 
   pub fn has_translate(&self) -> Result<crate::HasTranslateAnswer, Never> {
     Ok(crate::HasTranslateAnswer::from(
-      !::core::matches!(
-        ::core::primitive::f32::classify(self.tx),
-        ::core::num::FpCategory::Zero
-      ) || !::core::matches!(
-        ::core::primitive::f32::classify(self.ty),
-        ::core::num::FpCategory::Zero
-      ),
+      [self.tx, self.ty]
+        .into_iter()
+        .any(|offset| !matches!(offset.classify(), core::num::FpCategory::Zero)),
     ))
   }
 
@@ -482,16 +446,10 @@ impl Transform {
     match mapping {
       PointMapping::Unchanged => {}
       PointMapping::Translation => {
-        for point in points {
-          point.x += self.tx;
-          point.y += self.ty;
-        }
+        let Ok(()) = self.map_points_for_translation(points);
       }
       PointMapping::ScaleAndTranslation => {
-        for point in points {
-          point.x = point.x * self.sx + self.tx;
-          point.y = point.y * self.sy + self.ty;
-        }
+        let Ok(()) = self.map_points_for_scale_and_translation(points);
       }
       PointMapping::Affine => {
         for point in points {
@@ -501,6 +459,24 @@ impl Transform {
           point.y = y;
         }
       }
+    }
+
+    Ok(())
+  }
+
+  fn map_points_for_translation(&self, points: &mut [Point]) -> Result<(), Never> {
+    for point in points {
+      point.x += self.tx;
+      point.y += self.ty;
+    }
+
+    Ok(())
+  }
+
+  fn map_points_for_scale_and_translation(&self, points: &mut [Point]) -> Result<(), Never> {
+    for point in points {
+      point.x = point.x * self.sx + self.tx;
+      point.y = point.y * self.sy + self.ty;
     }
 
     Ok(())
@@ -520,41 +496,47 @@ impl Transform {
 
     match scale_translation {
       crate::IsScaleTranslateAnswer::Yes => {
-        let Ok(scale) = self.has_scale();
-        let inverse = match scale {
-          crate::HasScaleAnswer::Yes => {
-            let inv_x = self.sx.invert();
-            let inv_y = self.sy.invert();
-            let Ok(transform) =
-              Self::from_row(inv_x, 0.0, 0.0, inv_y, -self.tx * inv_x, -self.ty * inv_y);
-            transform
-          }
-          crate::HasScaleAnswer::No => {
-            let Ok(transform) = Self::from_translation(Point {
-              x: -self.tx,
-              y: -self.ty,
-            });
-            transform
-          }
-        };
+        let Ok(inverse) = self.invert_inverse();
 
         return Ok(Some(inverse));
       }
       crate::IsScaleTranslateAnswer::No => {}
     }
 
-    let Ok(determinant) = inv_determinant(self);
-    let reciprocal = match determinant {
-      Some(reciprocal) => reciprocal,
-      None => return Ok(None),
-    };
-    let Ok(inverse) = compute_inverse(self, reciprocal);
-    let Ok(finite) = inverse.is_finite();
+    self.invert_inv_determinant()
+  }
 
-    Ok(match finite {
-      crate::IsFiniteAnswer::Yes => Some(inverse),
-      crate::IsFiniteAnswer::No => None,
+  fn invert_inverse(&self) -> Result<Transform, Never> {
+    let Ok(scale) = self.has_scale();
+    Ok(match scale {
+      crate::HasScaleAnswer::Yes => {
+        let inv_x = self.sx.invert();
+        let inv_y = self.sy.invert();
+        let Ok(transform) =
+          Self::from_row(inv_x, 0.0, 0.0, inv_y, -self.tx * inv_x, -self.ty * inv_y);
+        transform
+      }
+      crate::HasScaleAnswer::No => {
+        let Ok(transform) = Self::from_translation(Point {
+          x: -self.tx,
+          y: -self.ty,
+        });
+        transform
+      }
     })
+  }
+
+  fn invert_inv_determinant(&self) -> Result<Option<Self>, Never> {
+    let Ok(determinant) = inv_determinant(self);
+    Ok(determinant.and_then(|reciprocal| {
+      let Ok(inverse) = compute_inverse(self, reciprocal);
+      let Ok(finite) = inverse.is_finite();
+
+      match finite {
+        crate::IsFiniteAnswer::Yes => Some(inverse),
+        crate::IsFiniteAnswer::No => None,
+      }
+    }))
   }
 }
 

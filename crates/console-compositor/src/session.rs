@@ -12,7 +12,7 @@ use std::process::Command;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_operating_system_files::transactions::{
+use console_operating_system::files::transactions::{
   open_directory_at_no_follow, open_directory_no_follow, open_nonblocking_read_at,
 };
 
@@ -20,6 +20,59 @@ use console_core_external_programs::Programs;
 
 use crate::socket::{self, Socket};
 use crate::{DispatchResult, Effect, LocalCompositor};
+
+pub use console_compositor_core::session::switching;
+
+#[must_use]
+pub fn protection<Host: Programs>(
+  environment: &str,
+) -> impl Effect<crate::native::Protection, io::Error, Host> {
+  move |programs: &mut Host| {
+    let instance = environment
+      .lines()
+      .flat_map(|line| line.split_once('='))
+      .find(|(name, value)| matches!((*name, value.len()), (SIGNATURE, 1..)))
+      .map(|(_, value)| value);
+    let signature =
+      instance.ok_or_else(|| io::Error::other("the user manager has no Hyprland instance"))?;
+    let Ok(mut command) = control();
+    let output = programs.capture(command.args(["-i", signature, "locked"]))?;
+
+    match output.status.code() {
+      Some(0) => lock_report(&output.stdout),
+      Some(_) | None => Err(io::Error::other(format!(
+        "checking Hyprland protection returned {}",
+        output.status
+      ))),
+    }
+  }
+}
+
+fn lock_report(output: &[u8]) -> io::Result<crate::native::Protection> {
+  match output.trim_ascii() {
+    b"false" => Ok(crate::native::Protection::Unlocked),
+    b"true" => Ok(crate::native::Protection::Locked),
+    _other => Err(io::Error::other("invalid Hyprland lock report")),
+  }
+}
+
+#[cfg(test)]
+mod protection_tests {
+  use super::*;
+  use crate::native::Protection;
+
+  #[test]
+  fn only_an_explicit_false_reports_an_unlocked_session() {
+    assert!(matches!(lock_report(b"false\n"), Ok(Protection::Unlocked)));
+    assert!(matches!(lock_report(b"true"), Ok(Protection::Locked)));
+
+    for flag in ["", "0", "unknown", "false true"] {
+      assert!(
+        matches!(lock_report(flag.as_bytes()), Err(error) if error.kind() == std::io::ErrorKind::Other)
+      );
+    }
+  }
+}
 
 pub const SIGNATURE: &str = "HYPRLAND_INSTANCE_SIGNATURE";
 pub const DISPLAY: &str = "WAYLAND_DISPLAY";
@@ -152,9 +205,7 @@ impl Session {
 
 fn session_root(runtime: &Path) -> io::Result<std::os::fd::OwnedFd> {
   open_directory_no_follow(runtime)
-    .and_then(|runtime_fd| {
-      open_directory_at_no_follow(&runtime_fd, Path::new(socket::DIRECTORY))
-    })
+    .and_then(|runtime_fd| open_directory_at_no_follow(&runtime_fd, Path::new(socket::DIRECTORY)))
     .map_err(|fault| {
       io::Error::new(
         io::Error::from(fault).kind(),
@@ -166,7 +217,9 @@ fn session_root(runtime: &Path) -> io::Result<std::os::fd::OwnedFd> {
     })
 }
 
-fn session_candidates(runtime: &Path) -> io::Result<Vec<(Option<std::time::SystemTime>, String)>> {
+fn session_candidates(
+  runtime: &Path,
+) -> io::Result<Vec<(Option<std::time::SystemTime>, String)>> {
   let mut candidates = Vec::new();
   let entries = LocalFiles::run(filesystem::read_directory(runtime.join(socket::DIRECTORY)))
     .map_err(|fault| {
@@ -301,10 +354,12 @@ fn opened_instance(
   root: &std::os::fd::OwnedFd,
   signature: &str,
 ) -> Result<Option<std::os::fd::OwnedFd>, Never> {
-  Ok(match open_directory_at_no_follow(root, Path::new(signature)) {
-    Ok(instance) => Some(instance),
-    Err(_instance_unavailable) => None,
-  })
+  Ok(
+    match open_directory_at_no_follow(root, Path::new(signature)) {
+      Ok(instance) => Some(instance),
+      Err(_instance_unavailable) => None,
+    },
+  )
 }
 
 fn named_display(

@@ -1,5 +1,3 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::Keysym;
 use crate::ModifierMask;
 use crate::xkb::Keymap;
@@ -32,7 +30,9 @@ use crate::xkb::keymap::actions::RedirectKeyAction;
 use crate::xkb::keymap::actions::SecondLatch;
 use crate::xkb::mod_component::ModComponentMask;
 use crate::xkb::resolved::GroupsRedirect;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use std::fmt;
@@ -144,6 +144,12 @@ impl Format for Keymap {
       f_2.write_newline()?;
       Ok(())
     })?;
+    Self::format_write_nesting(f)
+  }
+}
+
+impl Keymap {
+  fn format_write_nesting(f: &mut Writer<'_, '_>) -> fmt::Result {
     f.write_nesting()?;
     f.write("};")?;
     Ok(())
@@ -181,6 +187,12 @@ impl Format for Keycodes<'_> {
 
       Ok(())
     })?;
+    Self::format_for_write_nesting(f)
+  }
+}
+
+impl Keycodes<'_> {
+  fn format_for_write_nesting(f: &mut Writer<'_, '_>) -> fmt::Result {
     f.write_nesting()?;
     f.write("};")?;
     Ok(())
@@ -211,10 +223,15 @@ impl Format for Compat<'_> {
     f.write_nested(|f_2| {
       let mut blank_line = BlankLine::Omit;
       let indicators = m.indicators.iter().reject(|i| {
-        i.modifier_mask.0 == 0
-          && i.group_mask.0 == 0
-          && i.group_component == GroupComponent::Effective
-          && i.controls == ControlMask::NONE
+        matches!(
+          (
+            i.modifier_mask.0,
+            i.group_mask.0,
+            i.group_component,
+            i.controls
+          ),
+          (0, 0, GroupComponent::Effective, ControlMask::NONE)
+        )
       });
 
       for indicator in indicators {
@@ -254,6 +271,12 @@ impl Format for KeycodeIndicator<'_> {
       IndicatorKind::Physical => {}
     }
 
+    Self::format_write_string(f, i)
+  }
+}
+
+impl KeycodeIndicator<'_> {
+  fn format_write_string(f: &mut Writer<'_, '_>, i: &Indicator) -> fmt::Result {
     f.write("indicator ")?;
     let Ok(index) = i.index.raw();
     write!(f.f, "{}", index)?;
@@ -270,9 +293,7 @@ impl Format for CompatIndicator<'_> {
   fn format(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     let i = self.0;
     f.write_nesting()?;
-    f.write("indicator ")?;
-    f.write_string(&i.name)?;
-    f.write(" {")?;
+    Self::format_for_write_string(f, i)?;
     f.write_nested(|nested| {
       match Equality::from(i.modifier_mask.0 == 0) {
         Equality::Unequal => {
@@ -328,18 +349,34 @@ impl Format for CompatIndicator<'_> {
   }
 }
 
+impl CompatIndicator<'_> {
+  fn format_for_write_string(f: &mut Writer<'_, '_>, i: &Indicator) -> fmt::Result {
+    f.write("indicator ")?;
+    f.write_string(&i.name)?;
+    f.write(" {")?;
+    Ok(())
+  }
+}
+
 struct KeycodeKeys<'a>(&'a Keymap);
 
 impl Format for KeycodeKeys<'_> {
   fn format(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     for k in &self.0.keycodes {
-      f.write_nesting()?;
-      f.write("<")?;
-      f.write(&k.name)?;
-      write!(f.f, "> = {};", k.keycode.0)?;
-      f.write_newline()?;
+      Self::format_for_keycodes(f, k)?;
     }
 
+    Ok(())
+  }
+}
+
+impl KeycodeKeys<'_> {
+  fn format_for_keycodes(f: &mut Writer<'_, '_>, k: &crate::xkb::keymap::Keycode) -> fmt::Result {
+    f.write_nesting()?;
+    f.write("<")?;
+    f.write(&k.name)?;
+    write!(f.f, "> = {};", k.keycode.0)?;
+    f.write_newline()?;
     Ok(())
   }
 }
@@ -351,6 +388,15 @@ impl Format for Types<'_> {
     let m = self.0;
     f.write_nesting()?;
     f.write("xkb_types {")?;
+    Self::format_write_nested(f, m)?;
+    f.write_nesting()?;
+    f.write("};")?;
+    Ok(())
+  }
+}
+
+impl Types<'_> {
+  fn format_write_nested(f: &mut Writer<'_, '_>, m: &Keymap) -> Result<(), std::fmt::Error> {
     f.write_nested(|f_2| {
       VirtualModifiers(m).format(f_2)?;
 
@@ -361,10 +407,7 @@ impl Format for Types<'_> {
       }
 
       Ok(())
-    })?;
-    f.write_nesting()?;
-    f.write("};")?;
-    Ok(())
+    })
   }
 }
 
@@ -425,23 +468,38 @@ impl Format for VirtualModifiers<'_> {
     let m = self.0;
 
     for v in &m.virtual_modifiers {
-      f.write_nesting()?;
-      f.write("virtual_modifiers ")?;
+      Self::format_on_virtual_modifiers(f)?;
       f.write(&v.name)?;
 
-      match v.values.0 {
-        0 => {}
-        _ => {
-          f.write(" = ")?;
-          let Ok(values) = modifier_mask(v.values);
-          write!(f.f, "{}", values)?;
-        }
-      }
-
-      f.write(";")?;
+      Self::format_for_virtual_modifiers(f, v)?;
       f.write_newline()?;
     }
 
+    Ok(())
+  }
+}
+
+impl VirtualModifiers<'_> {
+  fn format_on_virtual_modifiers(f: &mut Writer<'_, '_>) -> fmt::Result {
+    f.write_nesting()?;
+    f.write("virtual_modifiers ")?;
+    Ok(())
+  }
+
+  fn format_for_virtual_modifiers(
+    f: &mut Writer<'_, '_>,
+    v: &crate::xkb::keymap::VirtualModifier,
+  ) -> fmt::Result {
+    match v.values.0 {
+      0 => {}
+      _ => {
+        f.write(" = ")?;
+        let Ok(values) = modifier_mask(v.values);
+        write!(f.f, "{}", values)?;
+      }
+    }
+
+    f.write(";")?;
     Ok(())
   }
 }
@@ -468,6 +526,12 @@ impl Format for ModsSetAction {
     let Ok(modifiers) = modifier_mask(self.modifiers);
     write!(f.f, "modifiers = {}", modifiers)?;
 
+    self.format_clear_locks(f)
+  }
+}
+
+impl ModsSetAction {
+  fn format_clear_locks(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     match self.clear_locks {
       ClearLocks::Cleared => {
         f.write(", clearLocks")?;
@@ -493,6 +557,12 @@ impl Format for ModsLatchAction {
       ClearLocks::Retained => {}
     }
 
+    self.format_latch_to_lock(f)
+  }
+}
+
+impl ModsLatchAction {
+  fn format_latch_to_lock(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     match self.latch_to_lock {
       SecondLatch::Locks => {
         f.write(", latchToLock")?;
@@ -519,6 +589,12 @@ impl Format for GroupSetAction {
     let Ok(group) = group_change(self.group);
     write!(f.f, "group = {}", group)?;
 
+    self.format_for_clear_locks(f)
+  }
+}
+
+impl GroupSetAction {
+  fn format_for_clear_locks(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     match self.clear_locks {
       ClearLocks::Cleared => {
         f.write(", clearLocks")?;
@@ -544,6 +620,12 @@ impl Format for GroupLatchAction {
       ClearLocks::Retained => {}
     }
 
+    self.format_for_latch_to_lock(f)
+  }
+}
+
+impl GroupLatchAction {
+  fn format_for_latch_to_lock(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     match self.latch_to_lock {
       SecondLatch::Locks => {
         f.write(", latchToLock")?;
@@ -657,21 +739,38 @@ impl Format for Keys<'_> {
   fn format(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     let m = self.0;
     f.write_nesting()?;
+    Self::format_write_newline(f)?;
+
+    for key in m.keys.values() {
+      Self::format_on_key(f, key)?;
+      Self::format_for_key(f, m, key)?;
+    }
+
+    Ok(())
+  }
+}
+
+impl Keys<'_> {
+  fn format_write_newline(f: &mut Writer<'_, '_>) -> fmt::Result {
     f.write("key.repeat = true;")?;
     f.write_newline()?;
     f.write_newline()?;
+    Ok(())
+  }
 
-    for key in m.keys.values() {
-      f.write_nesting()?;
-      f.write("key <")?;
-      f.write(&key.key_name)?;
-      f.write("> {")?;
-      f.write_nested(|f_2| write_key(f_2, key, &m.types))?;
-      f.write_nesting()?;
-      f.write("};")?;
-      f.write_newline()?;
-    }
+  fn format_on_key(f: &mut Writer<'_, '_>, key: &Key) -> fmt::Result {
+    f.write_nesting()?;
+    f.write("key <")?;
+    f.write(&key.key_name)?;
+    Ok(())
+  }
 
+  fn format_for_key(f: &mut Writer<'_, '_>, m: &Keymap, key: &Key) -> fmt::Result {
+    f.write("> {")?;
+    f.write_nested(|f_2| write_key(f_2, key, &m.types))?;
+    f.write_nesting()?;
+    f.write("};")?;
+    f.write_newline()?;
     Ok(())
   }
 }
@@ -682,6 +781,71 @@ enum KeyFields {
 }
 
 fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Result {
+  let mut fields = write_key_for_fields(f, key)?;
+
+  write_key_for_behavior(f, key, &mut fields)?;
+
+  match key.redirect {
+    GroupsRedirect::Wrap => {}
+    GroupsRedirect::Clamp => {
+      write_clamp(f, &mut fields)?;
+    }
+    GroupsRedirect::Redirect(n) => {
+      write_redirect(f, &mut fields, n)?;
+    }
+  }
+
+  for (group, idx) in key.groups.iter().zip(1u32..) {
+    write_key_for_group(f, types, &mut fields, group, idx)?;
+  }
+
+  write_group(f, key, &mut fields)?;
+
+  write_fields(f, fields)
+}
+
+fn write_clamp(f: &mut Writer<'_, '_>, fields: &mut KeyFields) -> fmt::Result {
+  separate_fields(fields, f)?;
+  f.write_nesting()?;
+  f.write("groupsClamp = true")?;
+  *fields = KeyFields::Written;
+  Ok(())
+}
+
+fn write_redirect(
+  f: &mut Writer<'_, '_>,
+  fields: &mut KeyFields,
+  n: crate::xkb::group::GroupIdx,
+) -> fmt::Result {
+  separate_fields(fields, f)?;
+  f.write_nesting()?;
+  let Ok(group) = n.raw();
+  write!(f.f, "groupsRedirect = Group{}", group)?;
+  *fields = KeyFields::Written;
+  Ok(())
+}
+
+fn write_key_for_group(
+  f: &mut Writer<'_, '_>,
+  types: &[KeyType],
+  fields: &mut KeyFields,
+  group: &Option<KeyGroup>,
+  idx: u32,
+) -> fmt::Result {
+  match group {
+    Some(group_2) => match group_2.levels.len() {
+      0 => {}
+      1.. => {
+        write_key_on_group(f, types, fields, idx, group_2)?;
+      }
+    },
+    None => {}
+  }
+
+  Ok(())
+}
+
+fn write_key_for_fields(f: &mut Writer<'_, '_>, key: &Key) -> Result<KeyFields, std::fmt::Error> {
   let mut fields = KeyFields::Empty;
 
   match key.repeat {
@@ -693,61 +857,59 @@ fn write_key(f: &mut Writer<'_, '_>, key: &Key, types: &[KeyType]) -> fmt::Resul
     }
   }
 
+  Ok(fields)
+}
+
+fn write_key_for_behavior(
+  f: &mut Writer<'_, '_>,
+  key: &Key,
+  fields: &mut KeyFields,
+) -> fmt::Result {
   match &key.behavior {
     Some(behavior) => {
-      separate_fields(&mut fields, f)?;
+      separate_fields(fields, f)?;
       f.write_nesting()?;
-      write_behavior(f, behavior, &mut fields)?;
-      fields = KeyFields::Written;
+      write_behavior(f, behavior, fields)?;
+      *fields = KeyFields::Written;
     }
     None => {}
   }
 
-  match key.redirect {
-    GroupsRedirect::Wrap => {}
-    GroupsRedirect::Clamp => {
-      separate_fields(&mut fields, f)?;
-      f.write_nesting()?;
-      f.write("groupsClamp = true")?;
-      fields = KeyFields::Written;
-    }
-    GroupsRedirect::Redirect(n) => {
-      separate_fields(&mut fields, f)?;
-      f.write_nesting()?;
-      let Ok(group) = n.raw();
-      write!(f.f, "groupsRedirect = Group{}", group)?;
-      fields = KeyFields::Written;
-    }
-  }
+  Ok(())
+}
 
-  for (group, idx) in key.groups.iter().zip(1u32..) {
-    match group {
-      Some(group_2) => match group_2.levels.len() {
-        0 => {}
-        1.. => {
-          separate_fields(&mut fields, f)?;
-          f.write_nesting()?;
-          write!(f.f, "type[Group{idx}] = ")?;
-          let Ok(at) = index(group_2.key_type.0);
-          let ty = types.get(at).ok_or(fmt::Error)?;
-          f.write_string(&ty.name)?;
-          fields = KeyFields::Written;
-        }
-      },
-      None => {}
-    }
-  }
+fn write_key_on_group(
+  f: &mut Writer<'_, '_>,
+  types: &[KeyType],
+  fields: &mut KeyFields,
+  idx: u32,
+  group_2: &KeyGroup,
+) -> fmt::Result {
+  separate_fields(fields, f)?;
+  f.write_nesting()?;
+  write!(f.f, "type[Group{idx}] = ")?;
+  let Ok(at) = index(group_2.key_type.0);
+  let ty = types.get(at).ok_or(fmt::Error)?;
+  f.write_string(&ty.name)?;
+  *fields = KeyFields::Written;
+  Ok(())
+}
 
+fn write_group(f: &mut Writer<'_, '_>, key: &Key, fields: &mut KeyFields) -> fmt::Result {
   for (group, idx) in key.groups.iter().zip(1u32..) {
     match group {
       Some(group_3) => {
-        write_levels::<Keysym>(&mut fields, idx, group_3, f)?;
-        write_levels::<Action>(&mut fields, idx, group_3, f)?;
+        write_levels::<Keysym>(fields, idx, group_3, f)?;
+        write_levels::<Action>(fields, idx, group_3, f)?;
       }
       None => {}
     }
   }
 
+  Ok(())
+}
+
+fn write_fields(f: &mut Writer<'_, '_>, fields: KeyFields) -> fmt::Result {
   match fields {
     KeyFields::Written => {}
     KeyFields::Empty => {
@@ -771,31 +933,58 @@ fn write_behavior(
     }
     KeyBehavior::Overlay(b) => {
       let Ok(overlay) = b.overlay();
-      let idx = match overlay {
-        KeyOverlay::Overlay1 => 1,
-        KeyOverlay::Overlay2 => 2,
-      };
-      write!(f.f, "overlay{idx} = <")?;
-      f.write(&b.key_name)?;
-      f.write(">")?;
+      write_overlay(f, b, overlay)?;
     }
     KeyBehavior::RadioGroup(g) => {
-      match g.selection {
-        RadioSelection::Optional => {
-          write!(f.f, "allownone")?;
-          *fields = KeyFields::Written;
-          separate_fields(fields, f)?;
-          f.write_nesting()?;
-        }
-        RadioSelection::Required => {}
-      }
-
-      let Ok(radio_group) = g.radio_group.raw();
-      write!(f.f, "radiogroup = {}", radio_group)?;
+      write_behavior_on_radio_group(f, fields, g)?;
     }
   }
 
   Ok(())
+}
+
+fn write_behavior_on_radio_group(
+  f: &mut Writer<'_, '_>,
+  fields: &mut KeyFields,
+  g: &crate::xkb::keymap::RadioGroupBehavior,
+) -> fmt::Result {
+  let radio_group = write_radio_group(f, fields, g)?;
+  write!(f.f, "radiogroup = {}", radio_group)?;
+  Ok(())
+}
+
+fn write_overlay(
+  f: &mut Writer<'_, '_>,
+  b: &crate::xkb::keymap::OverlayBehavior,
+  overlay: KeyOverlay,
+) -> fmt::Result {
+  let idx = match overlay {
+    KeyOverlay::Overlay1 => 1,
+    KeyOverlay::Overlay2 => 2,
+  };
+  write!(f.f, "overlay{idx} = <")?;
+  f.write(&b.key_name)?;
+  f.write(">")?;
+  Ok(())
+}
+
+fn write_radio_group(
+  f: &mut Writer<'_, '_>,
+  fields: &mut KeyFields,
+  g: &crate::xkb::keymap::RadioGroupBehavior,
+) -> Result<u32, std::fmt::Error> {
+  match g.selection {
+    RadioSelection::Optional => {
+      write!(f.f, "allownone")?;
+      *fields = KeyFields::Written;
+      separate_fields(fields, f)?;
+      f.write_nesting()?;
+    }
+    RadioSelection::Required => {}
+  }
+
+  let Ok(radio_group) = g.radio_group.raw();
+  Ok(radio_group)
 }
 
 fn separate_fields(fields: &mut KeyFields, f: &mut Writer<'_, '_>) -> fmt::Result {
@@ -920,9 +1109,7 @@ impl Format for ModMaps<'_> {
           write!(f.f, " // <{}>", kc.key_name)?;
         }
         None => {
-          f.write("<")?;
-          f.write(&kc.key_name)?;
-          f.write("> };")?;
+          Self::format_for_kc(f, kc)?;
         }
       }
 
@@ -933,19 +1120,39 @@ impl Format for ModMaps<'_> {
   }
 }
 
+impl ModMaps<'_> {
+  fn format_for_kc(f: &mut Writer<'_, '_>, kc: &crate::xkb::keymap::ModMapValue) -> fmt::Result {
+    f.write("<")?;
+    f.write(&kc.key_name)?;
+    f.write("> };")?;
+    Ok(())
+  }
+}
+
 struct GroupNames<'a>(&'a Keymap);
 
 impl Format for GroupNames<'_> {
   fn format(&self, f: &mut Writer<'_, '_>) -> fmt::Result {
     for (idx, kc) in &self.0.group_names {
-      f.write_nesting()?;
-      let Ok(group) = idx.raw();
-      write!(f.f, "name[Group{}] = ", group)?;
-      f.write_string(kc)?;
-      f.write(";")?;
-      f.write_newline()?;
+      Self::format_on_kc(f, idx, kc)?;
     }
 
+    Ok(())
+  }
+}
+
+impl GroupNames<'_> {
+  fn format_on_kc(
+    f: &mut Writer<'_, '_>,
+    idx: &crate::xkb::group::GroupIdx,
+    kc: &str,
+  ) -> fmt::Result {
+    f.write_nesting()?;
+    let Ok(group) = idx.raw();
+    write!(f.f, "name[Group{}] = ", group)?;
+    f.write_string(kc)?;
+    f.write(";")?;
+    f.write_newline()?;
     Ok(())
   }
 }

@@ -185,10 +185,9 @@ fn decide_set_custom(
 ) -> Result<Decision, Never> {
   match heard {
     MappingEvent::Requested(part) => requested(state, part),
-    MappingEvent::Restore => Transition::new(
-      state.clone(),
-      vec![Effect::Custom(MappingEffect::Sure)],
-    ),
+    MappingEvent::Restore => {
+      Transition::new(state.clone(), vec![Effect::Custom(MappingEffect::Sure)])
+    }
     MappingEvent::Sure => sure_write(at, state),
     MappingEvent::AddSpecialWorkspace => Transition::new(
       Setting::NamingSpecialWorkspace { at: at.clone() },
@@ -235,11 +234,7 @@ fn decide_naming(
   }
 }
 
-fn named_event(
-  at: &FilePath,
-  state: &Setting,
-  heard: &MappingEvent,
-) -> Result<Decision, Never> {
+fn named_event(at: &FilePath, state: &Setting, heard: &MappingEvent) -> Result<Decision, Never> {
   match heard {
     MappingEvent::SpecialWorkspaceNamed(name) => named_workspace(at, name),
     MappingEvent::Requested(_)

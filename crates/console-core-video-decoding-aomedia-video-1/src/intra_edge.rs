@@ -60,6 +60,7 @@ impl EdgeFlags {
   }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum EdgeAvailability {
   Present,
   Absent,

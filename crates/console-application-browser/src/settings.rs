@@ -437,9 +437,10 @@ impl Settings {
       let Ok(position) = fitted(index);
       let Ok(activity) = control.activity(status);
       let Ok(caption) = control.caption(engine_label);
-      let edge = ControlEdge::from(
-        self.focus == Some(position) || matches!(activity, ControlActivity::Active),
-      );
+      let edge = match activity {
+        ControlActivity::Active => ControlEdge::Highlighted,
+        ControlActivity::Inactive => ControlEdge::from(self.focus == Some(position)),
+      };
       let Ok(()) = style.button(shapes, *area, activity, edge);
       let Ok(()) = caption.paint(shapes, *area, style);
     }

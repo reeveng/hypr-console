@@ -181,8 +181,8 @@ pub fn convert(source: &str) -> Result<Value, Error> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
   #[test]
 
   fn flowchart_preserves_quoted_arrows_and_routed_links() -> Result<(), Box<dyn std::error::Error>>

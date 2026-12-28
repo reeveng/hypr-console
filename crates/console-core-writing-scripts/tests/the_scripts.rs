@@ -22,7 +22,7 @@ const LAST_CODE_POINT: u32 = 0x10FFFF;
 
 enum Error {
   Read { line: u32, reading: Reading },
-  Misread(Vec<Misread>),
+  ScriptDifference(Vec<ScriptDifference>),
   Misnamed(Vec<Misnamed>),
   Unnamed(Vec<Script>),
   Unclaimed(Vec<&'static str>),
@@ -48,7 +48,7 @@ enum Reading {
   NoSuchScript,
 }
 
-struct Misread {
+struct ScriptDifference {
   code: u32,
   wanted: Script,
   seen: Script,
@@ -66,31 +66,40 @@ impl std::fmt::Debug for Error {
       Error::Read { line, reading } => {
         write!(to, "line {line} cannot be read: {reading:?}")
       }
-      Error::Misread(wrong) => {
-        for one in wrong {
-          writeln!(
-            to,
-            "U+{:04X} wanted {:?}, seen {:?}",
-            one.code, one.wanted, one.seen
-          )?;
-        }
-
-        Ok(())
-      }
-      Error::Misnamed(wrong) => {
-        for one in wrong {
-          writeln!(
-            to,
-            "{:?} wanted {}, seen {}",
-            one.script, one.wanted, one.seen
-          )?;
-        }
-
-        Ok(())
-      }
+      Error::ScriptDifference(wrong) => Self::fmt_for_script_difference(to, wrong),
+      Error::Misnamed(wrong) => Self::fmt_for_misnamed(to, wrong),
       Error::Unnamed(scripts) => write!(to, "no alias names {scripts:?}"),
       Error::Unclaimed(names) => write!(to, "no script answers to {names:?}"),
     }
+  }
+}
+
+impl Error {
+  fn fmt_for_script_difference(
+    to: &mut std::fmt::Formatter<'_>,
+    wrong: &[ScriptDifference],
+  ) -> std::fmt::Result {
+    for one in wrong {
+      writeln!(
+        to,
+        "U+{:04X} wanted {:?}, seen {:?}",
+        one.code, one.wanted, one.seen
+      )?;
+    }
+
+    Ok(())
+  }
+
+  fn fmt_for_misnamed(to: &mut std::fmt::Formatter<'_>, wrong: &[Misnamed]) -> std::fmt::Result {
+    for one in wrong {
+      writeln!(
+        to,
+        "{:?} wanted {}, seen {}",
+        one.script, one.wanted, one.seen
+      )?;
+    }
+
+    Ok(())
   }
 }
 
@@ -148,29 +157,7 @@ fn wanted() -> Result<Vec<Script>, Error> {
 
     match found {
       Some(body) => {
-        let (span, name) = body.split_once(';').ok_or(Error::Read {
-          line,
-          reading: Reading::Fields,
-        })?;
-        let codes = code_points(span.trim()).map_err(|reading| Error::Read { line, reading })?;
-        let Ok(script) = named(name.trim());
-        let claimed = script.ok_or(Error::Read {
-          line,
-          reading: Reading::NoSuchScript,
-        })?;
-        let part = match indices_inclusive(codes) {
-          Ok(span_2) => each.get_mut(span_2),
-        };
-
-        match part {
-          Some(part_2) => part_2.fill(claimed),
-          None => {
-            return Err(Error::Read {
-              line,
-              reading: Reading::Fields,
-            });
-          }
-        }
+        wanted_on_text(&mut each, line, body)?;
       }
       None => {}
     }
@@ -179,19 +166,65 @@ fn wanted() -> Result<Vec<Script>, Error> {
   Ok(each)
 }
 
+fn wanted_on_text(each: &mut Vec<Script>, line: u32, body: &str) -> Result<(), Error> {
+  let (codes, claimed) = wanted_for_text(line, body)?;
+  let part = match indices_inclusive(codes) {
+    Ok(span_2) => each.get_mut(span_2),
+  };
+
+  match part {
+    Some(part_2) => part_2.fill(claimed),
+    None => {
+      return Err(Error::Read {
+        line,
+        reading: Reading::Fields,
+      });
+    }
+  }
+
+  Ok(())
+}
+
+fn wanted_for_text(
+  line: u32,
+  body: &str,
+) -> Result<(std::ops::RangeInclusive<u32>, Script), Error> {
+  let (span, name) = body.split_once(';').ok_or(Error::Read {
+    line,
+    reading: Reading::Fields,
+  })?;
+  let codes = code_points(span.trim()).map_err(|reading| Error::Read { line, reading })?;
+  let Ok(script) = named(name.trim());
+  let claimed = script.ok_or(Error::Read {
+    line,
+    reading: Reading::NoSuchScript,
+  })?;
+  Ok((codes, claimed))
+}
+
 #[test]
 fn every_character_has_the_script_scripts_txt_gives_it() -> Result<(), Error> {
   let each = wanted()?;
+  let Ok(wrong) = compare_scripts(&each);
+
+  match wrong.as_slice() {
+    [] => Ok(()),
+    [_, ..] => Err(Error::ScriptDifference(wrong)),
+  }
+}
+
+#[cfg(test)]
+fn compare_scripts(each: &[Script]) -> Result<Vec<ScriptDifference>, Never> {
   let mut wrong = Vec::new();
 
-  for (code, &script) in (0_u32..=LAST_CODE_POINT).zip(&each) {
+  for (code, &script) in (0_u32..=LAST_CODE_POINT).zip(each) {
     match char::from_u32(code) {
       Some(character) => {
         let Ok(seen) = character.script();
 
         match FixtureAgreement::from(seen == script) {
           FixtureAgreement::Matches => {}
-          FixtureAgreement::Differs => wrong.push(Misread {
+          FixtureAgreement::Differs => wrong.push(ScriptDifference {
             code,
             wanted: script,
             seen,
@@ -202,10 +235,7 @@ fn every_character_has_the_script_scripts_txt_gives_it() -> Result<(), Error> {
     }
   }
 
-  match wrong.as_slice() {
-    [] => Ok(()),
-    [_, ..] => Err(Error::Misread(wrong)),
-  }
+  Ok(wrong)
 }
 
 #[test]

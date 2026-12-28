@@ -54,15 +54,7 @@ fn parsed(reader: &mut MediaSourceStream) -> Result<Option<(FrameHeader, u32)>> 
 }
 
 pub fn read_mpeg_frame(reader: &mut MediaSourceStream) -> Result<(FrameHeader, Vec<u8>)> {
-  let found = iterate(&mut *reader, |reader_2| {
-    Ok(match parsed(reader_2) {
-      Err(fault) => Step::Halt(Err(fault)),
-      Ok(None) => Step::Again(reader_2),
-      Ok(Some(found)) => Step::Halt(Ok(found)),
-    })
-  });
-
-  let (header, word) = finished(found)?;
+  let (header, word) = read_until_accepted(reader, parsed)?;
 
   match ::core::cmp::PartialOrd::partial_cmp(
     &(u64::from(header.frame_size).within_limits_add(u64::from(MPEG_HEADER_LEN))),
@@ -93,6 +85,21 @@ pub fn read_mpeg_frame(reader: &mut MediaSourceStream) -> Result<(FrameHeader, V
   Ok((header, packet))
 }
 
+fn read_until_accepted<Frame>(
+  reader: &mut MediaSourceStream,
+  attempt: fn(&mut MediaSourceStream) -> Result<Option<Frame>>,
+) -> Result<Frame> {
+  let found = iterate(reader, |stream| {
+    Ok(match attempt(stream) {
+      Err(fault) => Step::Halt(Err(fault)),
+      Ok(None) => Step::Again(stream),
+      Ok(Some(frame)) => Step::Halt(Ok(frame)),
+    })
+  });
+
+  finished(found)
+}
+
 fn following(header: &FrameHeader, word: u32) -> Result<Following> {
   let Ok(found) = synced(word);
 
@@ -103,10 +110,17 @@ fn following(header: &FrameHeader, word: u32) -> Result<Following> {
 
   Ok(match candidate {
     Some(candidate_2) => {
-      let similar = header.version == candidate_2.version
-        && header.layer == candidate_2.layer
-        && header.sample_rate == candidate_2.sample_rate
-        && header.channels == candidate_2.channels;
+      let similar = (
+        &header.version,
+        &header.layer,
+        &header.sample_rate,
+        &header.channels,
+      ) == (
+        &candidate_2.version,
+        &candidate_2.layer,
+        &candidate_2.sample_rate,
+        &candidate_2.channels,
+      );
 
       Following::from(similar)
     }
@@ -118,10 +132,7 @@ fn strict_attempt(reader: &mut MediaSourceStream) -> Result<Option<(FrameHeader,
   let (header, packet) = read_mpeg_frame(reader)?;
   let pos = reader.pos();
 
-  let verdict = match read_frame_header_word_no_sync(reader) {
-    Ok(word) => following(&header, word),
-    Err(_ended) => Ok(Following::Similar),
-  };
+  let Ok(verdict) = strict_attempt_verdict(reader, &header);
 
   let verdict_2 = verdict?;
 
@@ -144,16 +155,18 @@ fn strict_attempt(reader: &mut MediaSourceStream) -> Result<Option<(FrameHeader,
   }
 }
 
-pub fn read_mpeg_frame_strict(reader: &mut MediaSourceStream) -> Result<(FrameHeader, Vec<u8>)> {
-  let accepted = iterate(&mut *reader, |reader_2| {
-    Ok(match strict_attempt(reader_2) {
-      Err(fault) => Step::Halt(Err(fault)),
-      Ok(None) => Step::Again(reader_2),
-      Ok(Some(frame)) => Step::Halt(Ok(frame)),
-    })
-  });
+fn strict_attempt_verdict(
+  reader: &mut MediaSourceStream,
+  header: &FrameHeader,
+) -> core::result::Result<core::result::Result<Following, Error>, console_core_never::Never> {
+  Ok(match read_frame_header_word_no_sync(reader) {
+    Ok(word) => following(header, word),
+    Err(_ended) => Ok(Following::Similar),
+  })
+}
 
-  finished(accepted)
+pub fn read_mpeg_frame_strict(reader: &mut MediaSourceStream) -> Result<(FrameHeader, Vec<u8>)> {
+  read_until_accepted(reader, strict_attempt)
 }
 
 pub fn read_main_data_begin<B: ReadBytes>(reader: &mut B, header: &FrameHeader) -> Result<u16> {
@@ -178,32 +191,19 @@ fn tabulated(reader: &mut MediaSourceStream) -> Result<u64> {
 
   reader.ignore_bytes(u64::from(header.frame_size))?;
 
-  Ok(u64::from(header.frame_size.within_limits_add(MPEG_HEADER_LEN)))
+  Ok(u64::from(
+    header.frame_size.within_limits_add(MPEG_HEADER_LEN),
+  ))
 }
 
 pub fn estimate_num_mpeg_frames(reader: &mut MediaSourceStream) -> Infallible<Option<u64>> {
   let start_pos = reader.pos();
 
-  let total_len = reader.byte_len().map(|len| len.within_limits_subtract(start_pos));
+  let total_len = reader
+    .byte_len()
+    .map(|len| len.within_limits_subtract(start_pos));
 
-  let counted = iterate((&mut *reader, Tally::default()), |(reader_2, tally)| {
-    Ok(match tabulated(reader_2) {
-      Err(_unreadable) => Step::Halt(None),
-      Ok(frame_len) => {
-        let tally_2 = Tally {
-          len: tally.len.within_limits_add(frame_len),
-          frames: tally.frames.within_limits_add(1),
-        };
-
-        match (tally_2.frames.cmp(&MAX_FRAMES), tally_2.len.cmp(&MAX_LEN)) {
-          (Ordering::Greater, _) | (_, Ordering::Greater) => Step::Halt(Some(tally_2)),
-          (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {
-            Step::Again((reader_2, tally_2))
-          }
-        }
-      }
-    })
-  });
+  let Ok(counted) = prepare_counted(reader);
 
   let back = reader.pos().within_limits_subtract(start_pos);
   let Ok(()) = reader.seek_buffered_rev(back);
@@ -219,4 +219,31 @@ pub fn estimate_num_mpeg_frames(reader: &mut MediaSourceStream) -> Infallible<Op
     }
     (Ok(None) | Err(Endless), _) | (Ok(Some(_)), None) => None,
   })
+}
+
+fn prepare_counted(
+  reader: &mut MediaSourceStream,
+) -> core::result::Result<core::result::Result<Option<Tally>, Endless>, console_core_never::Never>
+{
+  Ok(iterate(
+    (&mut *reader, Tally::default()),
+    |(reader_2, tally)| {
+      Ok(match tabulated(reader_2) {
+        Err(_unreadable) => Step::Halt(None),
+        Ok(frame_len) => {
+          let tally_2 = Tally {
+            len: tally.len.within_limits_add(frame_len),
+            frames: tally.frames.within_limits_add(1),
+          };
+
+          match (tally_2.frames.cmp(&MAX_FRAMES), tally_2.len.cmp(&MAX_LEN)) {
+            (Ordering::Greater, _) | (_, Ordering::Greater) => Step::Halt(Some(tally_2)),
+            (Ordering::Less | Ordering::Equal, Ordering::Less | Ordering::Equal) => {
+              Step::Again((reader_2, tally_2))
+            }
+          }
+        }
+      })
+    },
+  ))
 }

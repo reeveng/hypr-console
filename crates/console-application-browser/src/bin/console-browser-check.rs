@@ -2,7 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_places::LocalPlaces;
@@ -22,9 +21,9 @@ use console_core_number_conversion::fitted;
 use console_core_time::MonotonicClock;
 use console_operating_system::gio::Gio;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_repository::RelativePath;
 use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 const PASSED: &str = "CONSOLE_BROWSER_CHECK=passed";
 const VM_COMMANDS: &str =
@@ -58,7 +57,7 @@ const PAGE: &[u8] = br#"<!doctype html>
     <p>This page reloads after the content process is replaced.</p>
     <input aria-label="Browser test input">
     <a href="/download/first?utm_source=fixture&amp;gclid=discard">Download report</a>
-    <script src="/check"></script>
+    <script src="/first-party-check"></script>
   </body>
 </html>
 "#;
@@ -76,7 +75,11 @@ fn deadline(now: Instant, duration: Duration) -> io::Result<Instant> {
     .ok_or_else(|| io::Error::other("browser fixture interval is too large"))
 }
 
-fn timeout(until: Instant, now: Instant, action: &str) -> io::Result<console_core_time::Duration> {
+fn timeout(
+  until: Instant,
+  now: Instant,
+  action: &str,
+) -> io::Result<console_core_time::Duration> {
   let Ok(expired) = timed_out(action);
   let time = until.checked_duration_since(now).ok_or(expired)?;
 
@@ -92,6 +95,38 @@ enum Visit {
 struct PageRequest {
   path: String,
   language: String,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+enum Marker {
+  #[default]
+  Absent,
+  Present,
+}
+
+impl Marker {
+  fn observe(&mut self, content: &str) -> Result<(), Never> {
+    for pair in content.split(';') {
+      match pair.trim() {
+        "console_http=1" => *self = Self::Present,
+        _ => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn check(&self, path: &str) -> io::Result<()> {
+    match (path, self) {
+      ("/start" | "/page" | "/allowed" | "/check", Self::Present) => Err(io::Error::other(
+        "HTTP-only cookie escaped its original page",
+      )),
+      ("/first-party-check", Self::Absent) => Err(io::Error::other(
+        "missing first-party HTTP-only cookie control",
+      )),
+      _ => Ok(()),
+    }
+  }
 }
 
 impl PageRequest {
@@ -115,18 +150,26 @@ impl PageRequest {
     lines: impl Iterator<Item = io::Result<String>>,
   ) -> io::Result<Option<Self>> {
     let mut language = String::new();
+    let mut cookie = Marker::Absent;
 
     for next in lines {
       let line = next?;
 
       match line.as_str() {
-        "" => return Ok(Some(Self { path, language })),
-        header => {
-          let value = header
-            .split_once(':')
-            .reject(|(name, _)| !name.eq_ignore_ascii_case("Accept-Language"));
-          language = value.map_or(language, |(_, content)| content.trim().to_owned());
+        "" => {
+          cookie.check(&path)?;
+          return Ok(Some(Self { path, language }));
         }
+        header => match header.split_once(':') {
+          Some((name, content)) => match name.to_ascii_lowercase().as_str() {
+            "accept-language" => language = content.trim().to_owned(),
+            "cookie" => {
+              let Ok(()) = cookie.observe(content);
+            }
+            _ => {}
+          },
+          None => {}
+        },
       }
     }
 
@@ -150,8 +193,25 @@ impl PageRequest {
       .ok_or_else(|| {
         io::Error::other(format!("unexpected Accept-Language {:?}", self.language))
       })?;
-    body(connection, "text/html; charset=utf-8", PAGE)?;
-    Ok((self.path == "/page").then_some(Visit::Page))
+
+    match self.path.as_str() {
+      "/page" => {
+        body(
+          connection,
+          "text/html; charset=utf-8\r\nSet-Cookie: console_http=1; HttpOnly; Path=/",
+          PAGE,
+        )?;
+        Ok(Some(Visit::Page))
+      }
+      _ => {
+        body(
+          connection,
+          "text/html; charset=utf-8",
+          br#"<!doctype html><script src="/check"></script>"#,
+        )?;
+        Ok(None)
+      }
+    }
   }
 }
 
@@ -164,6 +224,39 @@ fn request_path(line: &str) -> io::Result<Option<String>> {
     )),
     (Some("GET"), Some(path), Some(_version)) => Ok(Some(path.to_owned())),
     _ => Ok(None),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn request(path: &str, headers: &[&str]) -> io::Result<Option<PageRequest>> {
+    let lines = headers.iter().map(|line| Ok((*line).to_owned()));
+    PageRequest::headers(path.to_owned(), lines)
+  }
+
+  #[test]
+  fn detect_replayed_http_only_cookies_even_in_additional_headers() {
+    let headers = ["Cookie: other=1", "cOoKiE: x=y; console_http=1; z=3", ""];
+
+    for path in ["/start", "/page", "/allowed", "/check"] {
+      assert!(
+        matches!(request(path, &headers), Err(fault) if fault.to_string() == "HTTP-only cookie escaped its original page")
+      );
+      assert!(matches!(
+        request(path, &["Cookie: console_http=10", ""]),
+        Ok(Some(_))
+      ));
+    }
+
+    assert!(matches!(
+      request("/first-party-check", &headers),
+      Ok(Some(_))
+    ));
+    assert!(
+      matches!(request("/first-party-check", &[""]), Err(fault) if fault.to_string() == "missing first-party HTTP-only cookie control")
+    );
   }
 }
 
@@ -188,7 +281,7 @@ fn resource(connection: &mut TcpStream, path: &str) -> io::Result<Option<Visit>>
     "application/octet-stream\r\nContent-Disposition: attachment; filename=report.txt";
 
   match path {
-    "/check" => body(
+    "/check" | "/first-party-check" => body(
       connection,
       "text/javascript; charset=utf-8",
       check::SCRIPT.as_bytes(),
@@ -224,8 +317,8 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
 fn process_descriptor(child: &BoundToParent) -> io::Result<OwnedFd> {
   let Ok(id) = child.id();
   let native = i32::try_from(id).map_err(io::Error::other)?;
-  let pid =
-    std::num::NonZeroI32::new(native).ok_or_else(|| io::Error::other("the fixture process has no PID"))?;
+  let pid = std::num::NonZeroI32::new(native)
+    .ok_or_else(|| io::Error::other("the fixture process has no PID"))?;
 
   console_operating_system::processes::observe_exit(pid)
 }
@@ -407,7 +500,7 @@ impl BrowserRun {
 
     self.verify_visits(pages)?;
     println!(
-      "The redirected URL reopened with fresh first-party storage in a new worker and tab."
+      "First-party storage and HTTP-only cookies worked and stayed isolated across workers, standard and private tabs."
     );
     println!("Tracker requests were blocked and a lookalike domain loaded.");
     Ok(())
@@ -419,7 +512,10 @@ impl BrowserRun {
       [Visit::Start, pages @ ..] => {
         let Ok(count) = fitted::<_, u32>(pages.len());
 
-        count == expected && pages.iter().all(|visit| *visit == Visit::Page)
+        match count.cmp(&expected) {
+          std::cmp::Ordering::Equal => pages.iter().all(|visit| *visit == Visit::Page),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => false,
+        }
       }
       _ => false,
     };
@@ -509,7 +605,8 @@ fn compare_reports(mut contents: Vec<Vec<u8>>) -> io::Result<()> {
   contents.sort_unstable();
 
   match contents.as_slice() {
-    [first, second] => (first == FIRST_DOWNLOAD && second == SECOND_DOWNLOAD)
+    [first, second] => ((first.as_slice(), second.as_slice())
+      == (FIRST_DOWNLOAD, SECOND_DOWNLOAD))
       .then_some(())
       .ok_or_else(|| io::Error::other("expected two separate downloads named report.txt")),
     [] | [_] | [_, _, _, ..] => Err(io::Error::other(
@@ -610,7 +707,9 @@ impl BrowserRun {
       Ok(_) => {}
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::Interrupted) {
         std::cmp::Ordering::Equal => return Ok(()),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(io::Error::from(fault)),
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          return Err(io::Error::from(fault));
+        }
       },
     }
 
@@ -629,10 +728,12 @@ impl BrowserRun {
         != Conditions::EMPTY,
     ) {
       BrowserChild::Exited => Ok(()),
-      BrowserChild::Running => match FixtureListener::from(connection & Conditions::READABLE == Conditions::READABLE) {
-        FixtureListener::Ready => self.record(listener),
-        FixtureListener::Idle => Ok(()),
-      },
+      BrowserChild::Running => {
+        match FixtureListener::from(connection & Conditions::READABLE == Conditions::READABLE) {
+          FixtureListener::Ready => self.record(listener),
+          FixtureListener::Idle => Ok(()),
+        }
+      }
     }
   }
 
@@ -727,12 +828,12 @@ fn check_guest(
 ) -> io::Result<()> {
   let custom;
   let (arguments, pages, seconds): (&[&str], u32, u64) = match renderer {
-    GuestRenderer::WebKit => (&["--webkit-test"], 4, 175),
-    GuestRenderer::Chromium => (&["--smoke-test"], 3, 125),
-    GuestRenderer::Servo(None) => (&["--servo-test"], 4, 175),
+    GuestRenderer::WebKit => (&["--webkit-test"], 5, 205),
+    GuestRenderer::Chromium => (&["--smoke-test"], 4, 155),
+    GuestRenderer::Servo(None) => (&["--servo-test"], 5, 205),
     GuestRenderer::Servo(Some(worker)) => {
       custom = ["--servo-test", "--servo-worker", worker];
-      (&custom, 4, 175)
+      (&custom, 5, 205)
     }
   };
 

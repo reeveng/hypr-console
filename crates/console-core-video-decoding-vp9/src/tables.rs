@@ -259,10 +259,7 @@ pub fn neighbours(transform: Transform, position: u64) -> Result<Neighbours, Nev
   let above = position.wrapping_sub(1_u64.wrapping_shl(log2));
   let left = position.wrapping_sub(1);
 
-  let kind = match transform.size {
-    TX_32X32 => DCT_DCT,
-    _smaller => transform.kind,
-  };
+  let Ok(kind) = neighbours_kind(transform);
 
   Ok(match (line, column, kind) {
     (0, _any, _kind) => Neighbours { above: left, left },
@@ -273,11 +270,18 @@ pub fn neighbours(transform: Transform, position: u64) -> Result<Neighbours, Nev
   })
 }
 
+fn neighbours_kind(transform: Transform) -> Result<u8, Never> {
+  Ok(match transform.size {
+    TX_32X32 => DCT_DCT,
+    _smaller => transform.kind,
+  })
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::places::span;
+  use console_core_iteration::reject::*;
 
   fn leaves(tree: &[i8]) -> Result<Vec<i8>, Never> {
     let mut found: Vec<i8> = tree

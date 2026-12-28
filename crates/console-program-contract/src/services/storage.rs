@@ -3,9 +3,9 @@
 
 use console_core_computer_concepts::{ByteCount, BytePosition};
 
-use console_core_effect::portable::Effect;
-use crate::replication::{File, Operation, Version};
 use super::Grant;
+use crate::replication::{File, Operation, Version};
+use console_core_effect::portable::Effect;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Block(pub u64);
@@ -29,10 +29,7 @@ pub fn read_blocks<P: BlockDevice>(
 }
 
 #[must_use = "run the effect to write blocks"]
-pub fn write_blocks<P: BlockDevice>(
-  start: Block,
-  bytes: &[u8],
-) -> impl Effect<(), P::Error, P> {
+pub fn write_blocks<P: BlockDevice>(start: Block, bytes: &[u8]) -> impl Effect<(), P::Error, P> {
   move |device: &mut P| device.write_blocks(start, bytes)
 }
 

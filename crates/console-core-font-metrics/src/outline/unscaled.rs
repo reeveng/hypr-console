@@ -1,6 +1,6 @@
 //! Compact representation of an unscaled, unhinted outline.
 
-use crate::explicit_answers::{Alternatives, Emptiness, Flag, FlushReason, PointLocation};
+use crate::explicit_answers::{Emptiness, Flag, FlushReason, PointLocation};
 use alloc::vec::Vec;
 use console_core_never::Never;
 
@@ -193,6 +193,13 @@ impl UnscaledOutlineRef<'_> {
       Flag::Clear => {}
     }
 
+    Self::find_best_point(best_contour, best_point)
+  }
+
+  fn find_best_point(
+    best_contour: Range<u64>,
+    best_point: u64,
+  ) -> Result<Option<(Range<u64>, u64)>, Never> {
     Ok(match Emptiness::from(best_contour.is_empty()) {
       Emptiness::NonEmpty => Some((best_contour, best_point)),
       Emptiness::Empty => None,
@@ -280,15 +287,15 @@ where
           }
         };
 
-        match Alternatives::from(!for_close || self.last_start != Some((x, y))) {
-          Alternatives::Any => {
+        match (for_close, self.last_start == Some((x, y))) {
+          (true, true) => {}
+          _ => {
             let Ok(()) = self.push(
               console_core_font_reading::types::Point { x, y },
               PointFlags::on_curve(),
               PointLocation::Continuation,
             );
           }
-          Alternatives::None => {}
         }
       }
       None => {}
@@ -332,9 +339,17 @@ impl<T: UnscaledOutlineSink> super::OutlinePen for UnscaledPenAdapter<'_, T> {
     );
   }
 
-  fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+  console_core_font_reading::font_curve_coordinates!(curve_to_points, f32, Point);
+
+  fn curve_to_points(
+    &mut self,
+    Point { x: cx0, y: cy0 }: Point<f32>,
+    Point { x: cx1, y: cy1 }: Point<f32>,
+    Point { x, y }: Point<f32>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     let Ok(()) = self.flush_pending(FlushReason::Continue);
     self.pending = Some(PendingElement::Cubic([cx0, cy0, cx1, cy1, x, y]));
+    Ok(())
   }
 
   fn close(&mut self) {
@@ -345,6 +360,7 @@ impl<T: UnscaledOutlineSink> super::OutlinePen for UnscaledPenAdapter<'_, T> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::explicit_answers::Alternatives;
   use crate::{MetadataProvider, outline::OutlinePen, prelude::LocationRef};
   use console_core_font_reading::{FontRef, types::GlyphId};
 
@@ -481,24 +497,13 @@ mod tests {
   #[test]
   fn find_vertical_extrema() -> Result<(), crate::outline::error::DrawError> {
     let font = FontRef::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET)?;
-    let glyph = ({
-      let Ok(explicit_value) = font.outline_glyphs().get({
-        let Ok(value) = GlyphId::new(5);
-        value
-      });
-      explicit_value
-    })
-    .ok_or(console_core_font_reading::ReadError::MalformedData(
-      "fixture has no outline for the glyph",
-    ))?;
-    let Ok(mut outline) = UnscaledOutlineBuf::new();
-    glyph.draw_unscaled(LocationRef::default(), None, &mut outline)?;
+    let outline = find_outline_glyphs(&font)?;
     let Ok(outline_2) = outline.as_ref();
 
     let mut top_y = None;
     let (top_contour, top_point_ix) = ({
       let Ok(explicit_value) = outline_2.find_last_contour(&mut top_y, |best, point| {
-        match Alternatives::from(best.is_none() || Some(point.y) > *best) {
+        match Alternatives::from(best.is_none_or(|current| point.y > current)) {
           Alternatives::Any => {
             *best = Some(point.y);
             true
@@ -515,10 +520,36 @@ mod tests {
     assert_eq!(top_point_ix, 5);
     assert_eq!(top_y, Some(880));
 
+    find_outline(outline_2)
+  }
+
+  #[cfg(test)]
+  fn find_outline_glyphs(
+    font: &FontRef<'_>,
+  ) -> Result<UnscaledOutlineBuf, crate::outline::error::DrawError> {
+    let glyph = ({
+      let Ok(explicit_value) = font.outline_glyphs().get({
+        let Ok(value) = GlyphId::new(5);
+        value
+      });
+      explicit_value
+    })
+    .ok_or(console_core_font_reading::ReadError::MalformedData(
+      "fixture has no outline for the glyph",
+    ))?;
+    let Ok(mut outline) = UnscaledOutlineBuf::new();
+    glyph.draw_unscaled(LocationRef::default(), None, &mut outline)?;
+    Ok(outline)
+  }
+
+  #[cfg(test)]
+  fn find_outline(
+    outline_2: UnscaledOutlineRef<'_>,
+  ) -> Result<(), crate::outline::error::DrawError> {
     let mut bottom_y = None;
     let (bottom_contour, bottom_point_ix) = ({
       let Ok(explicit_value) = outline_2.find_last_contour(&mut bottom_y, |best, point| {
-        match Alternatives::from(best.is_none() || Some(point.y) < *best) {
+        match Alternatives::from(best.is_none_or(|current| point.y < current)) {
           Alternatives::Any => {
             *best = Some(point.y);
             true

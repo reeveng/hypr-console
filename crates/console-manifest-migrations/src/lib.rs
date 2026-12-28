@@ -182,8 +182,8 @@ pub enum Recorded {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsSubtract;
   use super::*;
+  use console_core_arithmetic::WithinLimitsSubtract;
 
   fn ever(entries: &[(Section, &str)]) -> Result<BTreeMap<String, Section>, Never> {
     Ok(

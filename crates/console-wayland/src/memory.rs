@@ -35,7 +35,8 @@ impl LocalSharedMemory {
 
 impl SharedMemory for LocalSharedMemory {
   fn allocate(&mut self, length: u64) -> io::Result<File> {
-    let held = console_operating_system_descriptors::memory::fixed_size("console-draw-surface", length)?;
+    let held =
+      console_operating_system_descriptors::memory::fixed_size("console-draw-surface", length)?;
     Ok(File::from(held))
   }
 

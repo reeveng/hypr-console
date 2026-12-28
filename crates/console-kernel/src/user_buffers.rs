@@ -3,8 +3,8 @@
 //! Copy-in stages bytes through the caller's fault-aware loader and leaves
 //! the destination untouched until the whole read succeeds.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::frame_mappings::{Access, FrameAccess, user_access};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
 const PAGE: u64 = 4096;
 const USER_END: u64 = 1 << 47;
@@ -35,13 +35,12 @@ pub struct UserBuffer<'table> {
 
 impl<'table> UserWindow<'table> {
   pub fn new(base: u64, entries: &'table [u64; 2]) -> Result<Self, BufferError> {
-    (!(base == 0
-      || base & PAGE.within_limits_subtract(1) != 0
-      || base > USER_END.within_limits_subtract(PAGE.within_limits_multiply(2))))
-    .then_some(())
-    .ok_or(BufferError::Range)?;
+    let last = USER_END.within_limits_subtract(PAGE.within_limits_multiply(2));
 
-    Ok(Self { base, entries })
+    match (base, base.is_multiple_of(PAGE), base <= last) {
+      (1.., true, true) => Ok(Self { base, entries }),
+      _ => Err(BufferError::Range),
+    }
   }
 
   pub fn authorize(
@@ -53,9 +52,14 @@ impl<'table> UserWindow<'table> {
     let end = start.checked_add(length).ok_or(BufferError::Range)?;
     let middle = self.base.within_limits_add(PAGE);
 
-    (!(length == 0 || start < self.base || end > middle.within_limits_add(PAGE)))
-      .then_some(())
-      .ok_or(BufferError::Range)?;
+    match (
+      length,
+      start >= self.base,
+      end <= middle.within_limits_add(PAGE),
+    ) {
+      (1.., true, true) => {}
+      _ => return Err(BufferError::Range),
+    }
 
     let [first, second] = *self.entries;
     let Ok(low) = user_access(first, access);
@@ -76,10 +80,10 @@ fn check_extent(
   low: Access,
   high: Access,
 ) -> Result<(), BufferError> {
-  (!((start < middle && low == Access::Denied) || (end > middle && high == Access::Denied)))
-    .then_some(())
-    .ok_or(BufferError::Permission)?;
-  Ok(())
+  match (start < middle, end > middle, low, high) {
+    (true, _, Access::Denied, _) | (_, true, _, Access::Denied) => Err(BufferError::Permission),
+    _ => Ok(()),
+  }
 }
 
 impl UserBuffer<'_> {
@@ -88,7 +92,7 @@ impl UserBuffer<'_> {
     mut load: impl FnMut(u64) -> Result<u8, BufferError>,
     destination: &mut [u8; N],
   ) -> Result<(), BufferError> {
-    (!(u64::try_from(N) != Ok(self.end.within_limits_subtract(self.start))))
+    (u64::try_from(N) == Ok(self.end.within_limits_subtract(self.start)))
       .then_some(())
       .ok_or(BufferError::Length)?;
 

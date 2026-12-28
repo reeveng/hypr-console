@@ -106,10 +106,7 @@ impl<'a> Image<'a> {
       .find(|segment| segment.header.kind == Kind::PageInformation)
       .ok_or(DecodeError::MissingPageInformation)?;
     let page = segments::parse_page(information.data)?;
-    let height = match page.size.height {
-      0xFFFF_FFFF => stripes.ok_or(DecodeError::UnknownPageHeight)?,
-      known => known,
-    };
+    let height = Self::from_height(stripes, page)?;
 
     match (page.size.width, height) {
       (0, _) | (_, 0) => Err(DecodeError::EmptyPage),
@@ -122,6 +119,13 @@ impl<'a> Image<'a> {
         default_pixel: page.default_pixel,
       }),
     }
+  }
+
+  fn from_height(stripes: Option<u32>, page: crate::segments::Page) -> Result<u32, DecodeError> {
+    Ok(match page.size.height {
+      0xFFFF_FFFF => stripes.ok_or(DecodeError::UnknownPageHeight)?,
+      known => known,
+    })
   }
 
   pub fn size(&self) -> Result<Size<u32>, Never> {

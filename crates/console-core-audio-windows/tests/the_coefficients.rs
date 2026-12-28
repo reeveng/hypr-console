@@ -3,11 +3,11 @@
 //! generators before they were rewritten under the workspace's rules, so a
 //! rewrite that moves one coefficient by one bit is red here.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_audio_windows::{
   Extent, Gain, KaiserAlpha, WindowType, generate_window, vorbis_half,
 };
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 

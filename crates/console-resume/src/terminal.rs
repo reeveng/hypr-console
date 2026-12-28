@@ -2,8 +2,8 @@
 //! terminal's PTY, scrollback, history and running jobs. Never turn foreground
 //! argv or an old terminal launch command into work to be performed again.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};

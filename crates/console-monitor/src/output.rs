@@ -1,10 +1,10 @@
 //! Logical display geometry and projection onto a physical pixel grid.
 
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use alloc::collections::BTreeMap;
-use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
@@ -106,10 +106,14 @@ impl Bounds {
 
   fn intersection(self, other: Self) -> Result<Intersection, Never> {
     Ok(Intersection::from(
-      self.left < other.right
-        && other.left < self.right
-        && self.top < other.bottom
-        && other.top < self.bottom,
+      [
+        (self.left, other.right),
+        (other.left, self.right),
+        (self.top, other.bottom),
+        (other.top, self.bottom),
+      ]
+      .into_iter()
+      .all(|(lower, upper)| lower < upper),
     ))
   }
 }
@@ -133,6 +137,14 @@ impl Reservations {
     };
     let Ok(bounds) = Bounds::at(position, output.size);
 
+    self.reserve_with_bounds(position, bounds)
+  }
+
+  fn reserve_with_bounds(
+    &mut self,
+    position: Point<i32>,
+    bounds: Bounds,
+  ) -> Result<PlacementDecision, Never> {
     match bounds.right.max(bounds.bottom).cmp(&i64::from(i32::MAX)) {
       Ordering::Greater => {
         return Ok(PlacementDecision::Automatic(Some(
@@ -175,7 +187,11 @@ impl Reservations {
       .range((Excluded(candidate.left), Unbounded))
       .flat_map(|(_, column)| column.range((Excluded(candidate.top), Unbounded)))
       .flat_map(|(_, origins)| origins)
-      .any(|origin| origin.x < candidate.right && origin.y < candidate.bottom);
+      .any(|origin| {
+        [(origin.x, candidate.right), (origin.y, candidate.bottom)]
+          .into_iter()
+          .all(|(lower, upper)| lower < upper)
+      });
 
     Ok(Intersection::from(overlap))
   }
@@ -254,8 +270,12 @@ pub fn nearest_point(
 
     match (area.origin.x.cmp(&end.x), area.origin.y.cmp(&end.y)) {
       (Ordering::Less, Ordering::Less) => Some(Point {
-        x: position.x.clamp(area.origin.x, end.x.within_limits_subtract(1)),
-        y: position.y.clamp(area.origin.y, end.y.within_limits_subtract(1)),
+        x: position
+          .x
+          .clamp(area.origin.x, end.x.within_limits_subtract(1)),
+        y: position
+          .y
+          .clamp(area.origin.y, end.y.within_limits_subtract(1)),
       }),
       (Ordering::Equal | Ordering::Greater, _)
       | (Ordering::Less, Ordering::Equal | Ordering::Greater) => None,
@@ -266,7 +286,8 @@ pub fn nearest_point(
     let x = u64::from(point.x.abs_diff(position.x));
     let y = u64::from(point.y.abs_diff(position.y));
 
-    x.within_limits_multiply(x).within_limits_add(y.within_limits_multiply(y))
+    x.within_limits_multiply(x)
+      .within_limits_add(y.within_limits_multiply(y))
   }))
 }
 

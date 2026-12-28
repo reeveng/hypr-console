@@ -99,7 +99,7 @@ fn providing_a_symlink_keeps_its_name_and_checks_platform_access() -> Result<(),
     console_core_temporary_directories::fresh("program-symlink"),
   )?;
   let link = folder.join("shell");
-  console_operating_system_files::transactions::symbolic_link(
+  console_operating_system_files_local::transactions::symbolic_link(
     std::path::Path::new("/bin/sh"),
     &link,
   )?;

@@ -100,10 +100,7 @@ fn convert_mask(
   build_mask(node, state, object_bbox, cache, defined)
 }
 
-fn defined_mask(
-  node: SvgNode,
-  cache: &mut converter::Cache,
-) -> Result<DefinedMask, Never> {
+fn defined_mask(node: SvgNode, cache: &mut converter::Cache) -> Result<DefinedMask, Never> {
   let Ok(authored_units) = node.attribute(AId::MaskUnits);
   let units = match authored_units {
     Some(units) => units,
@@ -115,7 +112,14 @@ fn defined_mask(
     None => Units::UserSpaceOnUse,
   };
 
-  cached_mask(node, cache, MaskAxes { units, content_units })
+  cached_mask(
+    node,
+    cache,
+    MaskAxes {
+      units,
+      content_units,
+    },
+  )
 }
 
 fn cached_mask(
@@ -177,10 +181,7 @@ fn build_mask(
   )
 }
 
-fn mask_id(
-  node: SvgNode,
-  cache: &mut converter::Cache,
-) -> Result<Option<NonEmptyString>, Never> {
+fn mask_id(node: SvgNode, cache: &mut converter::Cache) -> Result<Option<NonEmptyString>, Never> {
   let Ok(authored_id) = node.element_id();
   let existing = cache.masks.get(authored_id);
   let Ok(source_id) = NonEmptyString::new(authored_id.to_owned());
@@ -319,7 +320,7 @@ fn classify_mask_region(
       let Ok(answer) = mapped_mask_region(region, bounds);
 
       answer
-    },
+    }
   })
 }
 

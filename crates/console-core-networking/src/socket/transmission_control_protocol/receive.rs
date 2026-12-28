@@ -1,7 +1,7 @@
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::*;
+use crate::explicit_answers::{Acceptance, Emptiness, ZeroWindowProbeTimer};
 use crate::storage::BufferRegion;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 struct Acknowledged {
   bytes: u32,
@@ -88,9 +88,10 @@ impl Socket<'_> {
       None => TransmissionControlProtocolSeqNumber(0),
     };
 
-    match crate::explicit_answers::Flag::from(
-      repr.control == TransmissionControlProtocolControl::Syn && repr.ack_number.is_none(),
-    ) {
+    match crate::explicit_answers::Flag::from(matches!(
+      (repr.control, &repr.ack_number),
+      (TransmissionControlProtocolControl::Syn, None)
+    )) {
       crate::explicit_answers::Flag::Set => {
         reply_repr.ack_number = Some(repr.seq_number + ({ repr.segment_len()? }));
       }
@@ -151,15 +152,16 @@ impl Socket<'_> {
               _explicit_part
             } = iter_data
               .map(|(left, right)| (ack + left, ack + right))
-              .find(|&(left, right)| left <= last_seg_seq && right >= last_seg_seq)
+              .find(|&(left, right)| (left..=right).contains(&last_seg_seq))
               .map(|(left, right)| (i32::cast_unsigned(left.0), i32::cast_unsigned(right.0)));
           }
           None => {}
         }
 
         match crate::explicit_answers::Flag::from(
-          (*match &reply_repr.sack_ranges {
-            [element, ..] => element,
+          (*{
+            let [element, ..] = &reply_repr.sack_ranges;
+            element
           })
           .is_none(),
         ) {
@@ -229,50 +231,41 @@ impl Socket<'_> {
     ip_repr: &InternetRepresentation,
     repr: &TransmissionControlProtocolRepresentation,
   ) -> core::result::Result<crate::explicit_answers::Acceptance, console_core_never::Never> {
-    Ok(crate::explicit_answers::Acceptance::from({
-      match crate::explicit_answers::Flag::from(self.state == State::Closed) {
-        crate::explicit_answers::Flag::Set => {
-          return Ok(crate::explicit_answers::Acceptance::Rejected);
-        }
-        crate::explicit_answers::Flag::Clear => {}
+    match (self.state, repr.ack_number, repr.control) {
+      (State::Closed, _, _)
+      | (State::PassiveOpen, Some(_), _)
+      | (State::PassiveOpen, _, TransmissionControlProtocolControl::Rst) => {
+        return Ok(Acceptance::Rejected);
       }
+      _ => {}
+    }
 
-      match crate::explicit_answers::Flag::from(
-        self.state == State::PassiveOpen
-          && (repr.ack_number.is_some()
-            || repr.control == TransmissionControlProtocolControl::Rst),
-      ) {
-        crate::explicit_answers::Flag::Set => {
-          return Ok(crate::explicit_answers::Acceptance::Rejected);
-        }
-        crate::explicit_answers::Flag::Clear => {}
+    let Ok(destination) = ip_repr.dst_addr();
+
+    Ok(match &self.tuple {
+      Some(tuple) => {
+        let Ok(source) = ip_repr.src_addr();
+
+        Acceptance::from(
+          (destination, repr.dst_port, source, repr.src_port)
+            == (
+              tuple.local.addr,
+              tuple.local.port,
+              tuple.remote.addr,
+              tuple.remote.port,
+            ),
+        )
       }
-
-      match &self.tuple {
-        Some(tuple) => {
-          let Ok(dst_addr) = ip_repr.dst_addr();
-
-          dst_addr == tuple.local.addr
-            && repr.dst_port == tuple.local.port
-            && {
-              let Ok(explicit_value) = ip_repr.src_addr();
-              explicit_value
-            } == tuple.remote.addr
-            && repr.src_port == tuple.remote.port
-        }
-        None => {
-          let destination_matches = match self.listen_endpoint.addr {
-            Some(addr) => {
-              let Ok(dst_addr) = ip_repr.dst_addr();
-
-              dst_addr == addr
-            }
-            None => true,
-          };
-          destination_matches && repr.dst_port != 0 && repr.dst_port == self.listen_endpoint.port
-        }
-      }
-    }))
+      None => match (repr.dst_port, self.listen_endpoint.port == repr.dst_port) {
+        (0, _) | (_, false) => Acceptance::Rejected,
+        _ => Acceptance::from(
+          self
+            .listen_endpoint
+            .addr
+            .is_none_or(|address| address == destination),
+        ),
+      },
+    })
   }
 
   fn out_of_window(
@@ -305,23 +298,18 @@ impl Socket<'_> {
       crate::explicit_answers::Flag::Clear => {}
     }
 
-    match crate::explicit_answers::Flag::from(
-      !repr.payload.is_empty()
-        && matches!(
-          repr.control,
-          TransmissionControlProtocolControl::None
-            | TransmissionControlProtocolControl::Psh
-            | TransmissionControlProtocolControl::Fin
-        ),
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        let Ok(ack_reply) = self.ack_reply(ip_repr, repr);
-        return Ok(Some(ack_reply));
+    match (repr.payload, repr.control) {
+      (
+        [_, ..],
+        TransmissionControlProtocolControl::None
+        | TransmissionControlProtocolControl::Psh
+        | TransmissionControlProtocolControl::Fin,
+      ) => {
+        let Ok(reply) = self.ack_reply(ip_repr, repr);
+        Ok(Some(reply))
       }
-      crate::explicit_answers::Flag::Clear => {}
+      _ => self.challenge_ack_reply(cx, ip_repr, repr),
     }
-
-    self.challenge_ack_reply(cx, ip_repr, repr)
   }
 
   fn acknowledged_data(
@@ -340,11 +328,20 @@ impl Socket<'_> {
       crate::explicit_answers::Flag::Set => {
         let length = acknowledged - start;
         let Ok(queued) = self.tx_buffer.len();
-        let fin = matches!(
-          self.state,
-          State::FinWait1 | State::LastAck | State::Closing
-        ) && queued.wrapping_add(1) == length;
-        let fin_flag = crate::explicit_answers::Flag::from(fin);
+        let fin_flag = match self.state {
+          State::FinWait1 | State::LastAck | State::Closing => {
+            crate::explicit_answers::Flag::from(queued.wrapping_add(1) == length)
+          }
+          State::Closed
+          | State::PassiveOpen
+          | State::SynSent
+          | State::SynReceived
+          | State::Established
+          | State::FinWait2
+          | State::CloseWait
+          | State::TimeWait => crate::explicit_answers::Flag::Clear,
+        };
+
         let bytes = match fin_flag {
           crate::explicit_answers::Flag::Set => {
             net_trace!("received ACK of FIN");
@@ -436,17 +433,16 @@ impl Socket<'_> {
       None => return Ok(()),
     };
 
-    match self.local_rx_last_ack.reject(|&last_rx_ack| {
-      !repr.payload.is_empty()
-        || last_rx_ack != ack_number
-        || !(ack_number < self.remote_last_seq)
-        || is_window_update
-    }) {
-      Some(_duplicate) => {
+    match (
+      repr.payload,
+      self.local_rx_last_ack == Some(ack_number),
+      ack_number < self.remote_last_seq,
+      is_window_update,
+    ) {
+      ([], true, true, false) => {
         let Ok(()) = self.duplicate_ack(now, ack_number);
       }
-
-      None => {
+      _ => {
         match self.local_rx_dup_acks {
           1.. => {
             self.local_rx_dup_acks = 0;
@@ -487,13 +483,10 @@ impl Socket<'_> {
     console_core_never::Never,
   > {
     let sent_syn = matches!(self.state, State::SynSent | State::SynReceived);
-    let control_len = u32::from(
-      sent_syn
-        || matches!(
-          self.state,
-          State::FinWait1 | State::LastAck | State::Closing
-        ),
-    );
+    let control_len = u32::from(matches!(
+      self.state,
+      State::SynSent | State::SynReceived | State::FinWait1 | State::LastAck | State::Closing
+    ));
 
     match (self.state, repr.control, repr.ack_number) {
       (State::SynSent, TransmissionControlProtocolControl::Rst, None) => {
@@ -641,12 +634,16 @@ impl Socket<'_> {
       | State::TimeWait => {
         let segment_in_window = match (segment_start == segment_end, window_start == window_end) {
           (true, true) => segment_start == window_start,
-          (true, false) => window_start <= segment_start && segment_start < window_end,
+          (true, false) => (window_start..window_end).contains(&segment_start),
           (false, true) => false,
-          (false, false) => {
-            (window_start <= segment_start && segment_start < window_end)
-              || (window_start < segment_end && segment_end <= window_end)
-          }
+          (false, false) => matches!(
+            (
+              (window_start..window_end).contains(&segment_start),
+              window_start < segment_end,
+              segment_end <= window_end
+            ),
+            (true, _, _) | (_, true, true)
+          ),
         };
 
         match crate::explicit_answers::Flag::from(segment_in_window) {
@@ -680,10 +677,8 @@ impl Socket<'_> {
     let Ok(quash_psh) = control.quash_psh();
     control = quash_psh;
 
-    match crate::explicit_answers::Flag::from(
-      control == TransmissionControlProtocolControl::Fin && window_start < segment_start,
-    ) {
-      crate::explicit_answers::Flag::Set => {
+    match (control, window_start < segment_start) {
+      (TransmissionControlProtocolControl::Fin, true) => {
         net_trace!(
           "ignoring FIN because we don't have full data yet. window_start={} segment_start={}",
           window_start,
@@ -691,7 +686,7 @@ impl Socket<'_> {
         );
         control = TransmissionControlProtocolControl::None;
       }
-      crate::explicit_answers::Flag::Clear => {}
+      _ => {}
     }
 
     match (self.state, control) {
@@ -949,49 +944,40 @@ impl Socket<'_> {
       Timer::ZeroWindowProbe { .. } | Timer::Close { .. } => {}
     }
 
-    match crate::explicit_answers::Flag::from(
-      self.remote_win_len == 0
-        && !matches!(
-          {
-            let Ok(explicit_value) = self.tx_buffer.is_empty();
-            explicit_value
-          },
-          crate::explicit_answers::Emptiness::Empty
-        )
-        && (matches!(
-          {
-            let Ok(explicit_value) = self.timer.is_idle();
-            explicit_value
-          },
-          crate::explicit_answers::TimerIdle::Idle
-        ) || ack.bytes > 0),
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        let Ok(delay) = self.rtte.retransmission_timeout();
-        net_trace!("starting zero-window-probe timer for t+{}", delay);
-        let Ok(()) = self.timer.set_for_zero_window_probe(now, delay);
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-
-    match crate::explicit_answers::Flag::from(
-      self.remote_win_len != 0
-        && matches!(
-          {
-            let Ok(explicit_value) = self.timer.is_zero_window_probe();
-            explicit_value
-          },
-          crate::explicit_answers::ZeroWindowProbeTimer::Probe
-        ),
-    ) {
-      crate::explicit_answers::Flag::Set => {
-        net_trace!("stopping zero-window-probe timer");
-        let Ok(()) = self.timer.set_for_idle(now, self.keep_alive);
-      }
-      crate::explicit_answers::Flag::Clear => {}
-    }
-
+    let Ok(()) = self.update_probe_timer(now, ack.bytes);
     self.receive_payload(cx, ip_repr, repr, payload, payload_offset)
+  }
+
+  fn update_probe_timer(
+    &mut self,
+    now: Instant,
+    acknowledged: u32,
+  ) -> Result<(), console_core_never::Never> {
+    match self.remote_win_len {
+      0 => {
+        let Ok(queued) = self.tx_buffer.is_empty();
+
+        match (queued, self.timer, acknowledged) {
+          (Emptiness::NonEmpty, Timer::Idle { .. }, _) | (Emptiness::NonEmpty, _, 1..) => {
+            let Ok(delay) = self.rtte.retransmission_timeout();
+            net_trace!("starting zero-window-probe timer for t+{}", delay);
+            self.timer.set_for_zero_window_probe(now, delay)
+          }
+          _ => Ok(()),
+        }
+      }
+      _ => {
+        let Ok(probe) = self.timer.is_zero_window_probe();
+
+        match probe {
+          ZeroWindowProbeTimer::Probe => {
+            net_trace!("stopping zero-window-probe timer");
+            self.timer.set_for_idle(now, self.keep_alive)
+          }
+          ZeroWindowProbeTimer::Other => Ok(()),
+        }
+      }
+    }
   }
 
   fn update_ack_delay(&mut self, cx: &Context) -> Result<(), console_core_never::Never> {
@@ -1062,8 +1048,7 @@ impl Socket<'_> {
       _ => {}
     }
 
-    let Ok(is_empty) = self.assembler.is_empty();
-    let assembler_was_empty = matches!(is_empty, crate::explicit_answers::Emptiness::Empty);
+    let Ok(before) = self.assembler.is_empty();
 
     let contig_len = match self.assembler.add_then_remove_front(BufferRegion {
       offset: payload_offset,
@@ -1103,37 +1088,24 @@ impl Socket<'_> {
       }
     }
 
-    {
-      let Ok(own_is_empty) = self.assembler.is_empty();
+    let Ok(after) = self.assembler.is_empty();
 
-      match own_is_empty {
-        crate::explicit_answers::Emptiness::NonEmpty => {
-          net_trace!("assembler: {}", self.assembler);
-        }
-        crate::explicit_answers::Emptiness::Empty => {}
+    match after {
+      Emptiness::NonEmpty => {
+        net_trace!("assembler: {}", self.assembler);
       }
+      Emptiness::Empty => {}
     }
 
     let Ok(()) = self.update_ack_delay(cx);
 
-    Ok({
-      let match_value = {
-        let Ok(own_is_empty) = self.assembler.is_empty();
+    Ok(match (before, after) {
+      (Emptiness::Empty, Emptiness::Empty) => None,
+      _ => {
+        net_trace!("ACKing incoming segment");
+        let Ok(reply) = self.ack_reply(ip_repr, repr);
 
-        crate::explicit_answers::Flag::from(
-          !matches!(own_is_empty, crate::explicit_answers::Emptiness::Empty)
-            || !assembler_was_empty,
-        )
-      };
-
-      match match_value {
-        crate::explicit_answers::Flag::Set => {
-          net_trace!("ACKing incoming segment");
-          let Ok(ack_reply) = self.ack_reply(ip_repr, repr);
-
-          Some(ack_reply)
-        }
-        crate::explicit_answers::Flag::Clear => None,
+        Some(reply)
       }
     })
   }

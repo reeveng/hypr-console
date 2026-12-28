@@ -1,11 +1,11 @@
 //! Exercise the public Wayland and scripting sockets on a private display.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::{ByteOrder, Equality};
 use console_core_external_programs::{LocalPrograms, Program, command_for, provide};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_places::{LocalPlaces, Locations};
@@ -15,21 +15,25 @@ use console_input_event_devices::keys::KeyCode;
 use console_operating_system::run_shared;
 use console_operating_system::unix_datagram::{self, LocalDatagrams, Timeouts};
 use console_operating_system::unix_stream::{self, LocalSocket};
-use console_program_lifetime::{Detached, LocalChildren, let_go};
-use console_waiting::clock::LiveClock;
-use console_waiting::{Effect, Schedule, until_some_handed_result};
-use console_operating_system::wayland::client::globals::{GlobalList, GlobalListContents, registry_queue_init};
+use console_operating_system::wayland::client::globals::{
+  GlobalList, GlobalListContents, registry_queue_init,
+};
 use console_operating_system::wayland::client::protocol::{
   wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
   wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
-use console_operating_system::wayland::client::{Connection, EventQueue, QueueHandle, WEnum, delegate_noop};
+use console_operating_system::wayland::client::{
+  Connection, EventQueue, QueueHandle, WEnum, delegate_noop,
+};
 use console_operating_system::wayland::client::{
   EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch,
 };
 use console_operating_system::wayland::protocols::xdg::shell::client::{
   xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
+use console_program_lifetime::{Detached, LocalChildren, let_go};
+use console_waiting::clock::LiveClock;
+use console_waiting::{Effect, Schedule, until_some_handed_result};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -495,13 +499,19 @@ impl Server {
     Ok(layers)
   }
 
-  fn drawing(&self) -> Result<(console_operating_system::wayland::surface::Surface, Connection)> {
+  fn drawing(
+    &self,
+  ) -> Result<(
+    console_operating_system::wayland::surface::Surface,
+    Connection,
+  )> {
     struct PrivateDisplay(Connection);
 
     impl console_operating_system::wayland::Connections for PrivateDisplay {
       fn connect(
         &mut self,
-      ) -> std::result::Result<Connection, console_operating_system::wayland::client::ConnectError> {
+      ) -> std::result::Result<Connection, console_operating_system::wayland::client::ConnectError>
+      {
         Ok(self.0.clone())
       }
     }
@@ -522,19 +532,18 @@ impl Server {
         let windows = self.windows()?;
 
         Ok(
-          windows.len() == expected.len()
-            && windows
-              .iter()
-              .zip(expected)
-              .all(|(window, &(name, x, y, width, height))| {
-                (
-                  window.app_id.as_ref(),
-                  window.x,
-                  window.y,
-                  window.width,
-                  window.height,
-                ) == (name, x, y, width, height)
-              }),
+          windows
+            .iter()
+            .map(|window| {
+              (
+                window.app_id.as_ref(),
+                window.x,
+                window.y,
+                window.width,
+                window.height,
+              )
+            })
+            .eq(expected.iter().copied()),
         )
       },
       &format!("expected tiles {expected:?}"),
@@ -928,11 +937,11 @@ fn read_keymap(descriptor: OwnedFd, size: u32) -> io::Result<Vec<u8>> {
   let file = File::from(descriptor);
   let metadata = run_shared(filesystem::file_metadata(), &file)?;
 
-  match Equality::from(
-    metadata.is_file() && size <= MAX_KEYMAP_BYTES && u64::from(size) <= metadata.len(),
-  ) {
-    Equality::Equal => {}
-    Equality::Unequal => {
+  let limit = metadata.len().min(u64::from(MAX_KEYMAP_BYTES));
+
+  match (metadata.is_file(), u64::from(size) <= limit) {
+    (true, true) => {}
+    _ => {
       return Err(io::Error::other(
         "keymap extent is outside the file or byte limit",
       ));
@@ -1147,7 +1156,8 @@ impl Client {
 
   fn pixel_buffer(&self, bytes: &[u8]) -> Result<wl_buffer::WlBuffer> {
     let handle = self.queue.handle();
-    let descriptor = console_operating_system_descriptors::memory::anonymous("console-compositor-test")?;
+    let descriptor =
+      console_operating_system_descriptors::memory::anonymous("console-compositor-test")?;
     let mut pixels = File::from(descriptor);
     pixels.write_all(bytes)?;
     let pool = self.shared.create_pool(pixels.as_fd(), 16_384, &handle, ());
@@ -1607,7 +1617,9 @@ fn expect_host_scene(
       };
 
       match frame.samples {
-        host::PixelSamples::Captured(pixels) => Ok(bounds_match && pixels == expected_pixels),
+        host::PixelSamples::Captured(pixels) => {
+          Ok((bounds_match, pixels.as_slice()) == (true, expected_pixels.as_slice()))
+        }
         host::PixelSamples::Waiting => Ok(false),
         host::PixelSamples::Failed(fault) => Err(Failure::from(fault)),
       }
@@ -1634,7 +1646,12 @@ fn expect_nested_click_and_key(
   host.send(host::Event::Key)?;
   host.send(host::Event::Click)?;
   client.wait_for(
-    |observed| Ok(observed.events.clicks.len() == 1 && observed.events.keys.len() == 2),
+    |observed| {
+      Ok(matches!(
+        (observed.events.clicks.len(), observed.events.keys.len()),
+        (1, 2)
+      ))
+    },
     "nested client did not receive host click and keystroke",
   )?;
   let events = &client.events;
@@ -1643,17 +1660,34 @@ fn expect_nested_click_and_key(
     (30, WEnum::Value(wl_keyboard::KeyState::Released)),
   ];
 
+  match (
+    events.keymap.as_slice(),
+    events.repeat,
+    events.keyboard_focus.as_ref(),
+  ) {
+    (host::KEYMAP, Some((19, 470)), Some(focus)) => match Equality::from(focus == root) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        return Err(Failure::from(
+          "nested keyboard focus moved to another surface",
+        ));
+      }
+    },
+    _ => {
+      return Err(Failure::from(
+        "nested input lost the keymap, repeat settings, or keyboard focus",
+      ));
+    }
+  }
+
   match Equality::from(
-    events.keymap == host::KEYMAP
-      && events.repeat == Some((19, 470))
-      && events.keyboard_focus.as_ref() == Some(root)
-      && events.pointer_at == Some((120.0, 82.0))
-      && events.keys == expected_keys,
+    (events.pointer_at, events.keys.as_slice())
+      == (Some((120.0, 82.0)), expected_keys.as_slice()),
   ) {
     Equality::Equal => {}
     Equality::Unequal => {
       return Err(Failure::from(
-        "nested input did not preserve the keymap, focus, motion, and key edges",
+        "nested input lost pointer motion or key edges",
       ));
     }
   }
@@ -1722,7 +1756,13 @@ fn nested_mode_forwards_host_input_and_dismisses_a_grabbed_menu() -> Result<()> 
   host.send(host::Event::Leave)?;
   client.wait_for(
     |observed| {
-      Ok(observed.events.keyboard_focus.is_none() && observed.events.pointer_focus.is_none())
+      Ok(matches!(
+        (
+          &observed.events.keyboard_focus,
+          &observed.events.pointer_focus
+        ),
+        (None, None)
+      ))
     },
     "client kept focus after the outer window lost it",
   )?;
@@ -2165,12 +2205,17 @@ fn expect_active_workspace(server: &Server, workspace: u32) -> Result<()> {
     || {
       let workspaces = server.workspaces()?;
 
-      Ok(workspaces.iter().any(|entry| {
-        matches!(
-          entry.presentation,
-          WorkspacePresentation::Selected(_) | WorkspacePresentation::Parked
-        ) && matches!(entry.id, ControlWorkspaceId::Number(number) if number.get() == workspace)
-      }))
+      Ok(
+        workspaces
+          .iter()
+          .any(|entry| match (&entry.presentation, &entry.id) {
+            (
+              WorkspacePresentation::Selected(_) | WorkspacePresentation::Parked,
+              ControlWorkspaceId::Number(number),
+            ) => number.get() == workspace,
+            _ => false,
+          }),
+      )
     },
     "key binding did not switch to the configured workspace",
   )
@@ -2200,6 +2245,17 @@ impl console_compositor::socket::Connection for ConsoleClient {
 
   fn native_control(&mut self) -> std::result::Result<Option<PathBuf>, Never> {
     Ok(Some(self.at.clone()))
+  }
+
+  fn stop_when_unlocked(
+    &mut self,
+    at: &Path,
+  ) -> std::result::Result<
+    console_compositor::native::GuardedStop,
+    console_compositor::native::Error,
+  > {
+    use console_compositor::native;
+    native::LocalDatagrams::run(native::stop_when_unlocked(at))
   }
 }
 
@@ -2288,19 +2344,22 @@ fn expect_bar_window_snapshot(bar: &mut ConsoleClient) -> Result<()> {
   let focused = ask(ActiveWindow).run(bar)?;
   let front = focused.ok_or("missing focused window")?;
 
-  match Equality::from(
-    front.pid == i64::from(std::process::id())
-      && windows.as_slice() == std::slice::from_ref(&front)
-      && front.address.starts_with("console-"),
+  match (
+    front.pid == i64::from(std::process::id()),
+    front.address.starts_with("console-"),
+    windows.as_slice(),
   ) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(Failure::from("bar did not report the focused test window")),
+    (true, true, [only]) => match Equality::from(only == &front) {
+      Equality::Equal => {}
+      Equality::Unequal => return Err(Failure::from("bar focus disagrees with its window list")),
+    },
+    _ => return Err(Failure::from("bar did not report the focused test window")),
   }
 
   let snapshot = capture_with(QueryPlan::Batch).run(bar)?;
 
   match Equality::from(
-    snapshot.clients == windows && snapshot.front == workspace && snapshot.monitors.len() == 1,
+    (&snapshot.clients, &snapshot.front, &snapshot.monitors.len()) == (&windows, &workspace, &1),
   ) {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(Failure::from("bar snapshot disagrees with desktop state")),
@@ -2314,15 +2373,17 @@ fn expect_initial_desktop_state(bar: &mut ConsoleClient) -> Result<()> {
   let monitors = ask(Monitors).run(bar)?;
   let layers = ask(Layers).run(bar)?;
 
-  match Equality::from(
-    active.map(|workspace| workspace.id) == Some(1)
-      && monitors
-        .iter()
-        .any(|monitor| monitor.size == Some((800, 480)))
-      && layers.is_empty(),
+  let monitor = monitors
+    .iter()
+    .any(|monitor| monitor.size == Some((800, 480)));
+
+  match (
+    active.map(|workspace| workspace.id),
+    monitor,
+    layers.is_empty(),
   ) {
-    Equality::Equal => Ok(()),
-    Equality::Unequal => Err(Failure::from(
+    (Some(1), true, true) => Ok(()),
+    _ => Err(Failure::from(
       "expected workspace 1, an 800×480 monitor, and no layers on startup",
     )),
   }
@@ -2367,14 +2428,7 @@ fn a_named_special_workspace_overlays_the_regular_workspace_and_takes_keyboard_f
   assert_eq!(margin, [0x33, 0x66, 0xaa, 0xff]);
 
   let workspaces = server.workspaces()?;
-  assert!(workspaces.iter().any(|entry| {
-    matches!(entry.presentation, WorkspacePresentation::Selected(_))
-      && matches!(&entry.id, ControlWorkspaceId::Name(name) if name.as_ref() == "name:Quick Notes")
-  }));
-  assert!(workspaces.iter().any(|entry| {
-    matches!(entry.presentation, WorkspacePresentation::Selected(_) | WorkspacePresentation::Visible(_))
-      && matches!(&entry.id, ControlWorkspaceId::Name(name) if name.as_ref() == "special:Quick Notes")
-  }));
+  expect_named_overlay(&workspaces)?;
 
   host.send(host::Event::Key)?;
   expect_keyboard_focus(&mut base, &regular_window)?;
@@ -2397,6 +2451,33 @@ fn a_named_special_workspace_overlays_the_regular_workspace_and_takes_keyboard_f
   LocalFiles::run(filesystem::remove_folder_tree(directory))?;
 
   Ok(())
+}
+
+fn expect_named_overlay(workspaces: &[ControlWorkspace]) -> Result<()> {
+  let selected = workspaces
+    .iter()
+    .any(|entry| match (&entry.presentation, &entry.id) {
+      (WorkspacePresentation::Selected(_), ControlWorkspaceId::Name(name)) => {
+        name.as_ref() == "name:Quick Notes"
+      }
+      _ => false,
+    });
+  selected
+    .then_some(())
+    .ok_or("the named workspace lost its selection")?;
+
+  let shown = workspaces
+    .iter()
+    .any(|entry| match (&entry.presentation, &entry.id) {
+      (
+        WorkspacePresentation::Selected(_) | WorkspacePresentation::Visible(_),
+        ControlWorkspaceId::Name(name),
+      ) => name.as_ref() == "special:Quick Notes",
+      _ => false,
+    });
+  shown
+    .then_some(())
+    .ok_or_else(|| Failure::from("the special workspace is not visible"))
 }
 
 fn write_overlay_configuration(config: &Path) -> Result<()> {
@@ -2483,7 +2564,11 @@ fn nested_popups_flip_at_the_output_edge_and_dismiss_with_their_parent() -> Resu
   client.draw(&submenu.surface, 2)?;
   client.wait_for(
     |observed| {
-      Ok(observed.events.callbacks.contains(&1) && observed.events.callbacks.contains(&2))
+      Ok(
+        [1, 2]
+          .iter()
+          .all(|id| observed.events.callbacks.contains(id)),
+      )
     },
     "popup buffers were never shown",
   )?;
@@ -2953,7 +3038,11 @@ fn synchronized_descendants_present_with_their_toplevel_commit() -> Result<()> {
   root.surface.commit();
   client.wait_for(
     |observed| {
-      Ok(observed.events.callbacks.contains(&1) && observed.events.callbacks.contains(&2))
+      Ok(
+        [1, 2]
+          .iter()
+          .all(|id| observed.events.callbacks.contains(id)),
+      )
     },
     "synchronized frame callbacks missed the parent commit",
   )?;

@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 use console_core_iteration::{Endless, Step, iterate};
-use console_core_schedules::{Attempt, RetryDelay, GapPolicy, Recovery, Schedule};
+use console_core_schedules::{Attempt, GapPolicy, Recovery, RetryDelay, Schedule};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };

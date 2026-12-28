@@ -98,6 +98,10 @@ fn category(character: char) -> Result<Category, Never> {
     '\u{80}'.. => {}
   }
 
+  category_partition_point(character)
+}
+
+fn category_partition_point(character: char) -> Result<Category, Never> {
   let range = properties::GRAPHEME
     .partition_point(|&(first, _, _)| first <= character)
     .checked_sub(1)
@@ -137,6 +141,10 @@ fn indic(character: char, category: Category) -> Result<Indic, Never> {
     | Category::Joiner => {}
   }
 
+  indic_character(character)
+}
+
+fn indic_character(character: char) -> Result<Indic, Never> {
   match character {
     '\u{94D}' | '\u{9CD}' | '\u{ACD}' | '\u{B4D}' | '\u{C4D}' | '\u{D4D}' | '\u{1039}'
     | '\u{17D2}' | '\u{1A60}' | '\u{1B44}' | '\u{1BAB}' | '\u{A9C0}' | '\u{AAF6}'
@@ -145,6 +153,10 @@ fn indic(character: char, category: Category) -> Result<Indic, Never> {
     _ => {}
   }
 
+  indic_partition_point(character)
+}
+
+fn indic_partition_point(character: char) -> Result<Indic, Never> {
   let range = properties::INDIC_EXTEND
     .partition_point(|&(first, _)| first <= character)
     .checked_sub(1)
@@ -180,18 +192,27 @@ impl Context {
   }
 
   fn push(&mut self, next: &Properties) -> Result<(), Never> {
-    self.conjunct = match (next.indic, self.conjunct) {
-      (Indic::Consonant, _) => Conjunct::Consonant,
-      (Indic::Linker, Conjunct::Consonant | Conjunct::Linked) => Conjunct::Linked,
-      (Indic::Extend, held) => held,
-      (Indic::Linker, Conjunct::None) | (Indic::Other, _) => Conjunct::None,
-    };
+    let Ok(()) = self.push_conjunct(next);
     self.emoji = match (next.category, self.emoji) {
       (Category::Pictograph, _) => Emoji::Pictograph,
       (Category::Extend, Emoji::Pictograph) => Emoji::Pictograph,
       (Category::Joiner, Emoji::Pictograph) => Emoji::Joined,
       (_, Emoji::None | Emoji::Joined | Emoji::Pictograph) => Emoji::None,
     };
+    self.push_regional(next)
+  }
+
+  fn push_conjunct(&mut self, next: &Properties) -> Result<(), Never> {
+    self.conjunct = match (next.indic, self.conjunct) {
+      (Indic::Consonant, _) => Conjunct::Consonant,
+      (Indic::Linker, Conjunct::Consonant | Conjunct::Linked) => Conjunct::Linked,
+      (Indic::Extend, held) => held,
+      (Indic::Linker, Conjunct::None) | (Indic::Other, _) => Conjunct::None,
+    };
+    Ok(())
+  }
+
+  fn push_regional(&mut self, next: &Properties) -> Result<(), Never> {
     self.regional = match (next.category, self.regional) {
       (Category::Regional, Parity::Even) => Parity::Odd,
       (Category::Regional, Parity::Odd) | (_, Parity::Even | Parity::Odd) => Parity::Even,
@@ -213,24 +234,52 @@ impl Context {
       | (Syllable | Vowel, Vowel | Trailing)
       | (CompleteSyllable | Trailing, Trailing)
       | (_, Extend | Joiner) => Boundary::Continue,
-      (_, SpacingMark) | (Prepend, _) => match kind {
-        ClusterKind::Extended => Boundary::Continue,
-        ClusterKind::Legacy => Boundary::Break,
-      },
-      (_, Consonant) => match (kind, self.conjunct) {
-        (ClusterKind::Extended, Conjunct::Linked) => Boundary::Continue,
-        (ClusterKind::Legacy, _)
-        | (ClusterKind::Extended, Conjunct::None | Conjunct::Consonant) => Boundary::Break,
-      },
-      (Joiner, Pictograph) => match self.emoji {
-        Emoji::Joined => Boundary::Continue,
-        Emoji::None | Emoji::Pictograph => Boundary::Break,
-      },
-      (Regional, Regional) => match self.regional {
-        Parity::Odd => Boundary::Continue,
-        Parity::Even => Boundary::Break,
-      },
+      (_, SpacingMark) | (Prepend, _) => {
+        let Ok(selected_kind) = Self::boundary_kind(kind);
+        selected_kind
+      }
+      (_, Consonant) => {
+        let Ok(selected) = self.boundary_for_consonant(kind);
+        selected
+      }
+      (Joiner, Pictograph) => {
+        let Ok(selected_emoji) = self.boundary_emoji();
+        selected_emoji
+      }
+      (Regional, Regional) => {
+        let Ok(selected_regional) = self.boundary_regional();
+        selected_regional
+      }
       (_, _) => Boundary::Break,
+    })
+  }
+
+  fn boundary_kind(kind: ClusterKind) -> Result<Boundary, Never> {
+    Ok(match kind {
+      ClusterKind::Extended => Boundary::Continue,
+      ClusterKind::Legacy => Boundary::Break,
+    })
+  }
+
+  fn boundary_for_consonant(&self, kind: ClusterKind) -> Result<Boundary, Never> {
+    Ok(match (kind, self.conjunct) {
+      (ClusterKind::Extended, Conjunct::Linked) => Boundary::Continue,
+      (ClusterKind::Legacy, _)
+      | (ClusterKind::Extended, Conjunct::None | Conjunct::Consonant) => Boundary::Break,
+    })
+  }
+
+  fn boundary_emoji(&self) -> Result<Boundary, Never> {
+    Ok(match self.emoji {
+      Emoji::Joined => Boundary::Continue,
+      Emoji::None | Emoji::Pictograph => Boundary::Break,
+    })
+  }
+
+  fn boundary_regional(&self) -> Result<Boundary, Never> {
+    Ok(match self.regional {
+      Parity::Odd => Boundary::Continue,
+      Parity::Even => Boundary::Break,
     })
   }
 }

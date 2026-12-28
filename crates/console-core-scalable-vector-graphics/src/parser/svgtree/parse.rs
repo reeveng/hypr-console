@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::collections::HashMap;
 
 use console_core_cascading_style_sheets::{
@@ -32,6 +32,15 @@ impl<'input> Document<'input> {
 
     let Ok(count) = console_core_number_conversion::fixed_index(self.nodes.len());
     let new_child = NodeId::for_new_slot(count)?;
+    self.append_new_child(parent_id, kind, new_child)
+  }
+
+  fn append_new_child(
+    &mut self,
+    parent_id: NodeId,
+    kind: NodeKind,
+    new_child: NodeId,
+  ) -> Result<NodeId, Error> {
     let Ok(parent_index) = parent_id.get();
     let Ok(slot) = console_core_number_conversion::index(parent_index);
     let parent = self.nodes.get(slot).ok_or(Error::NoRootNode)?;
@@ -481,16 +490,27 @@ impl<'input> ElementAttributes<'_, 'input> {
       name => {
         let Ok(attribute) = AId::from_str(name);
 
-        match attribute {
-          Some(attribute_2) => match attribute_2.is_presentation() {
-            Ok(crate::IsPresentationAnswer::Yes) => {
-              let Ok(()) = self.insert_style(attribute_2, value, importance);
-            }
-            Ok(crate::IsPresentationAnswer::No) => {}
-          },
-          None => {}
-        }
+        let Ok(()) = self.write_attribute(importance, value, attribute);
       }
+    }
+
+    Ok(())
+  }
+
+  fn write_attribute(
+    &mut self,
+    importance: DeclarationImportance,
+    value: &str,
+    attribute: Option<AId>,
+  ) -> Result<(), Never> {
+    match attribute {
+      Some(attribute_2) => match attribute_2.is_presentation() {
+        Ok(crate::IsPresentationAnswer::Yes) => {
+          let Ok(()) = self.insert_style(attribute_2, value, importance);
+        }
+        Ok(crate::IsPresentationAnswer::No) => {}
+      },
+      None => {}
     }
 
     Ok(())
@@ -526,6 +546,14 @@ impl<'input> ElementAttributes<'_, 'input> {
       let Ok(()) = self.insert_style(attribute, fallback, importance);
     }
 
+    self.write_authored(importance, &shorthand)
+  }
+
+  fn write_authored(
+    &mut self,
+    importance: DeclarationImportance,
+    shorthand: &FontShorthand<'_>,
+  ) -> Result<(), Never> {
     for (attribute, authored) in [
       (AId::FontStretch, shorthand.font_stretch),
       (AId::FontWeight, shorthand.font_weight),
@@ -607,6 +635,16 @@ fn append_attribute<'input>(
     (_, _) => {}
   }
 
+  append_allows_inherit_value(parent_id, aid, value, importance, doc)
+}
+
+fn append_allows_inherit_value<'input>(
+  parent_id: NodeId,
+  aid: AId,
+  value: console_core_extensible_markup::StringStorage<'input>,
+  importance: DeclarationImportance,
+  doc: &mut Document<'input>,
+) -> core::result::Result<crate::AppendAttributeAnswer, console_core_never::Never> {
   let Ok(allows_inherit_value) = aid.allows_inherit_value();
 
   match (allows_inherit_value, &*value) {
@@ -649,16 +687,13 @@ fn resolve_inherit(
     }
     crate::IsInheritableAnswer::No => Some(parent),
   };
-  let inherited = match source {
-    Some(node) => {
-      let Ok(attributes) = node.attributes();
-      attributes
-        .iter()
-        .find(|attribute| attribute.name == aid)
-        .cloned()
-    }
-    None => None,
-  };
+  let inherited = source.and_then(|node| {
+    let Ok(attributes) = node.attributes();
+    attributes
+      .iter()
+      .find(|attribute| attribute.name == aid)
+      .cloned()
+  });
 
   match inherited {
     Some(attribute) => {
@@ -737,12 +772,8 @@ fn resolve_href<'a, 'input: 'a>(
     .find(|a| {
       let Ok(name) = a.name();
 
-      name == "href"
-        && ({
-          let Ok(explicit_value) = a.namespace();
-          explicit_value
-        })
-        .is_none()
+      let Ok(namespace) = a.namespace();
+      (name, namespace) == ("href", None)
     })
     .or_else(|| {
       let Ok(mut node_attributes) = node.attributes();
@@ -750,11 +781,8 @@ fn resolve_href<'a, 'input: 'a>(
       node_attributes.find(|a| {
         let Ok(name) = a.name();
 
-        name == "href"
-          && ({
-            let Ok(explicit_value) = a.namespace();
-            explicit_value
-          }) == Some(XLINK_NS)
+        let Ok(namespace) = a.namespace();
+        (name, namespace) == ("href", Some(XLINK_NS))
       })
     })
     .map(|a| {
@@ -765,6 +793,16 @@ fn resolve_href<'a, 'input: 'a>(
     None => return Ok(None),
   };
 
+  resolve_link_value(id_map, link_value)
+}
+
+fn resolve_link_value<'a, 'input: 'a>(
+  id_map: &HashMap<&str, console_core_extensible_markup::Node<'a, 'input>>,
+  link_value: &str,
+) -> core::result::Result<
+  Option<console_core_extensible_markup::Node<'a, 'input>>,
+  console_core_never::Never,
+> {
   let link_id = match console_core_scalable_vector_graphics_values::IRI::from_str(link_value) {
     Ok(value) => value.0,
     Err(problem) => {
@@ -795,7 +833,7 @@ fn resolve_svg_use_target<'a, 'input: 'a>(
   let Ok(tag_name) = parse_tag_name(link);
   let Ok(descendants) = link.descendants();
 
-  match HrefCycle::from(link == node || link == origin) {
+  match HrefCycle::from([&node, &origin].contains(&&link)) {
     HrefCycle::Cyclic => {
       let Ok(()) = log_recursive_use(node);
       return Ok(None);
@@ -816,7 +854,7 @@ fn resolve_svg_use_target<'a, 'input: 'a>(
       console_core_extensible_markup::NodeMatch::Matches => {
         let Ok(target) = resolve_href(child, id_map);
 
-        matches!(target, Some(target_2) if target_2 == node || target_2 == link)
+        target.is_some_and(|resolved| [node, link].contains(&resolved))
       }
     }
   });
@@ -1029,34 +1067,29 @@ fn pattern_reference(
   doc: &Document,
 ) -> Result<Option<NodeId>, console_core_never::Never> {
   let Ok(reference) = paint_reference(node, attribute);
-  let link = match reference {
-    Some(link) => link,
-    None => return Ok(None),
-  };
-  let Ok(pattern_id) = pattern.element_id();
+  Ok(reference.and_then(|link| {
+    let Ok(pattern_id) = pattern.element_id();
 
-  match link.cmp(pattern_id) {
-    core::cmp::Ordering::Equal => return Ok(Some(node.id)),
-    core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
-  }
-
-  let Ok(target) = doc.element_by_id(link);
-  let linked = match target {
-    Some(target_node) => target_node,
-    None => return Ok(None),
-  };
-  let Ok(descendants) = linked.descendants();
-
-  for descendant in descendants {
-    let Ok(back_reference) = paint_reference(descendant, attribute);
-
-    match back_reference.map(|target_id| target_id.cmp(pattern_id)) {
-      Some(core::cmp::Ordering::Equal) => return Ok(Some(descendant.id)),
-      Some(core::cmp::Ordering::Less | core::cmp::Ordering::Greater) | None => {}
+    match link.cmp(pattern_id) {
+      core::cmp::Ordering::Equal => return Some(node.id),
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
     }
-  }
 
-  Ok(None)
+    let Ok(target) = doc.element_by_id(link);
+    let linked = target?;
+    let Ok(descendants) = linked.descendants();
+
+    for descendant in descendants {
+      let Ok(back_reference) = paint_reference(descendant, attribute);
+
+      match back_reference.map(|target_id| target_id.cmp(pattern_id)) {
+        Some(core::cmp::Ordering::Equal) => return Some(descendant.id),
+        Some(core::cmp::Ordering::Less | core::cmp::Ordering::Greater) | None => {}
+      }
+    }
+
+    None
+  }))
 }
 
 fn find_recursive_pattern(

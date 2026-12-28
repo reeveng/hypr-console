@@ -104,6 +104,14 @@ pub fn read_blocks(packet: &[u8], channels: u8) -> Result<Vec<Block>> {
 
   reader.read_buf_exact(&mut packet_sig_buf)?;
 
+  read_packet_sig_buf(channels, &mut reader, packet_sig_buf)
+}
+
+fn read_packet_sig_buf(
+  channels: u8,
+  reader: &mut BufReader<'_>,
+  packet_sig_buf: [u8; 6],
+) -> Result<Vec<Block>> {
   match packet_sig_buf {
     VORBIS_HEADER_PACKET_SIGNATURE => {}
     _other => return decode_error("ogg (vorbis): invalid setup header signature"),
@@ -112,13 +120,22 @@ pub fn read_blocks(packet: &[u8], channels: u8) -> Result<Vec<Block>> {
   let Ok(available) = reader.read_buf_bytes_available_ref();
   let Ok(mut bs) = BitReaderRtl::new(available);
 
-  skip_codebooks(&mut bs)?;
-  skip_time_domain_transforms(&mut bs)?;
-  skip_floors(&mut bs)?;
-  skip_residues(&mut bs)?;
-  skip_mappings(&mut bs, channels)?;
+  read_skip_codebooks(&mut bs)?;
+  read_bs(channels, &mut bs)
+}
 
-  let blocks = read_modes(&mut bs)?;
+fn read_skip_codebooks(bs: &mut BitReaderRtl<'_>) -> Result<()> {
+  skip_codebooks(bs)?;
+  skip_time_domain_transforms(bs)?;
+  skip_floors(bs)?;
+  skip_residues(bs)?;
+  Ok(())
+}
+
+fn read_bs(channels: u8, bs: &mut BitReaderRtl<'_>) -> Result<Vec<Block>> {
+  skip_mappings(bs, channels)?;
+
+  let blocks = read_modes(bs)?;
   let framing = bs.read_flag()?;
 
   match framing {
@@ -211,14 +228,20 @@ fn skip_lookup_table(bs: &mut BitReaderRtl<'_>, entries: u32, dimensions: u16) -
 
   match lookup_type & 0xf {
     0 => Ok(()),
-    1 => {
-      let values = lookup1_values(entries, dimensions)?;
-
-      skip_multiplicands(bs, values)
-    }
+    1 => skip_lookup_table_lookup1_values(bs, entries, dimensions),
     2 => skip_multiplicands(bs, entries.within_limits_multiply(u32::from(dimensions))),
     _invalid => decode_error("ogg (vorbis): invalid codeword lookup type"),
   }
+}
+
+fn skip_lookup_table_lookup1_values(
+  bs: &mut BitReaderRtl<'_>,
+  entries: u32,
+  dimensions: u16,
+) -> Result<()> {
+  let values = lookup1_values(entries, dimensions)?;
+
+  skip_multiplicands(bs, values)
 }
 
 fn skip_multiplicands(bs: &mut BitReaderRtl<'_>, lookup_values: u32) -> Result<()> {
@@ -242,6 +265,14 @@ fn skip_codebook(bs: &mut BitReaderRtl<'_>) -> Result<()> {
   let dimensions = bs.read_bits_leq32(16)?;
   let Ok(codebook_dimensions) = fitted::<u32, u16>(dimensions);
   let codebook_entries = bs.read_bits_leq32(24)?;
+  skip_codebook_with_codebook_entries(bs, codebook_dimensions, codebook_entries)
+}
+
+fn skip_codebook_with_codebook_entries(
+  bs: &mut BitReaderRtl<'_>,
+  codebook_dimensions: u16,
+  codebook_entries: u32,
+) -> Result<()> {
   let order = bs.read_flag().map(CodebookOrder::from)?;
 
   match order {
@@ -304,17 +335,7 @@ fn skip_floor1_classes(bs: &mut BitReaderRtl<'_>, num_classes: u32) -> Result<Ve
   let mut dimensions = Vec::new();
 
   for _ in 0..num_classes {
-    let class_dimensions = count_of(bs, 3)?;
-    let subclass_bits = bs.read_bits_leq32(2)?;
-
-    dimensions.push(class_dimensions);
-
-    match subclass_bits {
-      0 => {}
-      _subclassed => {
-        let _main_book = bs.read_bits_leq32(8)?;
-      }
-    }
+    let subclass_bits = skip_floor1_classes_subclass_bits(bs, &mut dimensions)?;
 
     bs.ignore_bits(1u32.wrapping_shl(subclass_bits).within_limits_multiply(8))?;
   }
@@ -322,7 +343,39 @@ fn skip_floor1_classes(bs: &mut BitReaderRtl<'_>, num_classes: u32) -> Result<Ve
   Ok(dimensions)
 }
 
+fn skip_floor1_classes_subclass_bits(
+  bs: &mut BitReaderRtl<'_>,
+  dimensions: &mut Vec<u32>,
+) -> Result<u32> {
+  let class_dimensions = count_of(bs, 3)?;
+  let subclass_bits = bs.read_bits_leq32(2)?;
+
+  dimensions.push(class_dimensions);
+
+  match subclass_bits {
+    0 => {}
+    _subclassed => {
+      let _main_book = bs.read_bits_leq32(8)?;
+    }
+  }
+
+  Ok(subclass_bits)
+}
+
 fn skip_floor1_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
+  let partition_classes = skip_floor1_setup_partition_classes(bs)?;
+
+  let num_classes = match partition_classes.iter().max() {
+    Some(max_class) => max_class.within_limits_add(1),
+    None => 0,
+  };
+
+  let classes_dimensions = skip_floor1_classes(bs, num_classes)?;
+  let _floor1_multiplier = bs.read_bits_leq32(2)?;
+  skip_floor1_setup_with_classes_dimensions(bs, partition_classes, &classes_dimensions)
+}
+
+fn skip_floor1_setup_partition_classes(bs: &mut BitReaderRtl<'_>) -> Result<Vec<u32>> {
   let floor1_partitions = bs.read_bits_leq32(5)?;
   let mut partition_classes = Vec::new();
 
@@ -332,13 +385,14 @@ fn skip_floor1_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
     partition_classes.push(class);
   }
 
-  let num_classes = match partition_classes.iter().max() {
-    Some(max_class) => max_class.within_limits_add(1),
-    None => 0,
-  };
+  Ok(partition_classes)
+}
 
-  let classes_dimensions = skip_floor1_classes(bs, num_classes)?;
-  let _floor1_multiplier = bs.read_bits_leq32(2)?;
+fn skip_floor1_setup_with_classes_dimensions(
+  bs: &mut BitReaderRtl<'_>,
+  partition_classes: Vec<u32>,
+  classes_dimensions: &[u32],
+) -> Result<()> {
   let rangebits = bs.read_bits_leq32(4)?;
 
   for class in partition_classes {
@@ -377,11 +431,7 @@ fn high_bits(bs: &mut BitReaderRtl<'_>) -> Result<u32> {
 }
 
 fn skip_residue_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
-  bs.ignore_bits(RESIDUE_FIXED_BITS)?;
-
-  let residue_classifications = count_of(bs, 6)?;
-
-  bs.ignore_bits(8)?;
+  let residue_classifications = skip_residue_setup_residue_classifications(bs)?;
 
   let mut num_codebooks = 0u32;
 
@@ -395,6 +445,15 @@ fn skip_residue_setup(bs: &mut BitReaderRtl<'_>) -> Result<()> {
 
   bs.ignore_bits(num_codebooks.within_limits_multiply(8))
     .map_err(Error::from)
+}
+
+fn skip_residue_setup_residue_classifications(bs: &mut BitReaderRtl<'_>) -> Result<u32> {
+  bs.ignore_bits(RESIDUE_FIXED_BITS)?;
+
+  let residue_classifications = count_of(bs, 6)?;
+
+  bs.ignore_bits(8)?;
+  Ok(residue_classifications)
 }
 
 fn skip_mappings(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Result<()> {
@@ -429,13 +488,28 @@ fn skip_couplings(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Result<()> {
 }
 
 fn skip_mapping_type0_setup(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Result<()> {
+  let num_submaps = prepare_num_submaps(bs)?;
+
+  let reserved = prepare_reserved(bs, audio_channels)?;
+
+  match reserved {
+    0 => {}
+    _set => return decode_error("ogg (vorbis): reserved mapping bits non-zero"),
+  }
+
+  finish_num_submaps(bs, audio_channels, num_submaps)
+}
+
+fn prepare_num_submaps(bs: &mut BitReaderRtl<'_>) -> Result<u32> {
   let submap_count = bs.read_flag().map(OptionalField::from)?;
 
-  let num_submaps = match submap_count {
+  Ok(match submap_count {
     OptionalField::Encoded => count_of(bs, 4)?,
     OptionalField::Omitted => 1,
-  };
+  })
+}
 
+fn prepare_reserved(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Result<u32> {
   let couplings = bs.read_flag().map(OptionalField::from)?;
 
   match couplings {
@@ -446,12 +520,14 @@ fn skip_mapping_type0_setup(bs: &mut BitReaderRtl<'_>, audio_channels: u8) -> Re
   }
 
   let reserved = bs.read_bits_leq32(2)?;
+  Ok(reserved)
+}
 
-  match reserved {
-    0 => {}
-    _set => return decode_error("ogg (vorbis): reserved mapping bits non-zero"),
-  }
-
+fn finish_num_submaps(
+  bs: &mut BitReaderRtl<'_>,
+  audio_channels: u8,
+  num_submaps: u32,
+) -> Result<()> {
   match num_submaps {
     0 | 1 => {}
     _several => {
@@ -479,14 +555,23 @@ fn read_modes(bs: &mut BitReaderRtl<'_>) -> Result<Vec<Block>> {
 fn read_mode(bs: &mut BitReaderRtl<'_>) -> Result<Block> {
   let block = bs.read_flag().map(Block::from)?;
   let window_type = bs.read_bits_leq32(16)?;
-  let transform_type = bs.read_bits_leq32(16)?;
-  let _mapping = bs.read_bits_leq32(8)?;
+  let transform_type = read_mode_for_transform_type(bs)?;
 
   match window_type {
     0 => {}
     _other => return decode_error("ogg (vorbis): invalid window type for mode"),
   }
 
+  read_transform_type(block, transform_type)
+}
+
+fn read_mode_for_transform_type(bs: &mut BitReaderRtl<'_>) -> Result<u32> {
+  let transform_type = bs.read_bits_leq32(16)?;
+  let _mapping = bs.read_bits_leq32(8)?;
+  Ok(transform_type)
+}
+
+fn read_transform_type(block: Block, transform_type: u32) -> Result<Block> {
   match transform_type {
     0 => {}
     _other => return decode_error("ogg (vorbis): invalid transform type for mode"),

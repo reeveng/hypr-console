@@ -180,7 +180,10 @@ fn zram_partition(line: &str) -> Result<Option<&str>, Never> {
     )
     .and_then(|name| name.to_str())
     .and_then(|name| name.strip_prefix("zram"))
-    .reject(|number| number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()));
+    .reject(|number| match number.as_bytes() {
+      [] => true,
+      _ => !number.bytes().all(|byte| byte.is_ascii_digit()),
+    });
 
   Ok(match (zram, fields.next()) {
     (Some(number), Some("partition")) => Some(number),

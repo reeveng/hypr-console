@@ -1,8 +1,8 @@
 //! Dash phase follows the entire polyline. Endpoint decorations always use
 //! solid ink. Limit subdivision on adversarial or extremely long paths.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use crate::{Path, outline::rounded};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Point;
 use console_core_number_conversion::{fitted, index, whole_u32};
 use console_core_state_machine::Never;
@@ -127,7 +127,9 @@ impl Path {
 
           match side {
             0 => self.points.get(..length),
-            _ => self.points.get(self.points.len().within_limits_subtract(length)..),
+            _ => self
+              .points
+              .get(self.points.len().within_limits_subtract(length)..),
           }
         }),
     )
@@ -208,6 +210,28 @@ mod tests {
       {"type":"arrow","id":"a","x":0,"y":0,"width":5,"height":20,"points":[[0,0],[5,0],[5,20]],"endArrowhead":null,"strokeStyle":"dashed"},
       {"type":"arrow","id":"b","x":0,"y":40,"width":80,"height":0,"points":[[0,0],[80,0]],"startArrowhead":"bar","endArrowhead":"triangle","strokeStyle":"dotted"}
     ]}"#;
+    let mut editor = prepare_editor(source)?;
+    let effect = editor.send(crate::Request::Selection(crate::Selection::EndArrowhead(
+      Some(Arrowhead::DiamondOutline),
+    )))?;
+    assert_eq!(effect, Some(crate::Effect::Save));
+    let scene = editor.scene()?;
+    assert_eq!(
+      scene.matches(r#""endArrowhead":"diamond_outline""#).count(),
+      2
+    );
+    let reopened = Editor::open(&scene)?;
+    let Ok(updated) = reopened.paths();
+    assert!(
+      updated
+        .into_iter()
+        .all(|path| matches!(path.decorations, [_, Decoration::Open(4)]))
+    );
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_editor(source: &str) -> Result<Editor, serde_json::Error> {
     let mut editor = Editor::open(source)?;
     let Ok(paths) = editor.paths();
     let shapes: Vec<_> = paths.collect();
@@ -236,22 +260,6 @@ mod tests {
     }
 
     let _ = editor.send(crate::Request::Selection(crate::Selection::All))?;
-    let effect = editor.send(crate::Request::Selection(crate::Selection::EndArrowhead(
-      Some(Arrowhead::DiamondOutline),
-    )))?;
-    assert_eq!(effect, Some(crate::Effect::Save));
-    let scene = editor.scene()?;
-    assert_eq!(
-      scene.matches(r#""endArrowhead":"diamond_outline""#).count(),
-      2
-    );
-    let reopened = Editor::open(&scene)?;
-    let Ok(updated) = reopened.paths();
-    assert!(
-      updated
-        .into_iter()
-        .all(|path| matches!(path.decorations, [_, Decoration::Open(4)]))
-    );
-    Ok(())
+    Ok(editor)
   }
 }

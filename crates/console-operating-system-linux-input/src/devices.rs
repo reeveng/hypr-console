@@ -196,11 +196,7 @@ impl Devices {
       let timed_out = poll(&mut waiting, timeout.as_ref()).map(|ready| ready == 0)?;
       let mut waiting_2 = waiting.into_iter();
       let plugged = Ready::from(waiting_2.next().is_some_and(|fd| !fd.revents().is_empty()));
-      let also_poll = match also {
-        Some(_descriptor) => waiting_2.next(),
-        None => None,
-      };
-      let also_ready = Ready::from(also_poll.is_some_and(|fd| !fd.revents().is_empty()));
+      let Ok(also_ready) = Self::waited_also_ready(also, &mut waiting_2);
       let readable = (0..)
         .zip(waiting_2)
         .flat_map(|(index, fd)| (!fd.revents().is_empty()).then_some(index))
@@ -220,7 +216,29 @@ impl Devices {
       (false, _) | (true, None) => {}
     }
 
-    let Ok((presses, touches)) = self.read(&readable);
+    self.waited_with_readable(plugged, also_ready, &readable)
+  }
+
+  fn waited_also_ready(
+    also: Option<BorrowedFd<'_>>,
+    waiting_2: &mut std::vec::IntoIter<PollFd<'_>>,
+  ) -> core::result::Result<Ready, Never> {
+    let also_poll = match also {
+      Some(_descriptor) => waiting_2.next(),
+      None => None,
+    };
+    Ok(Ready::from(
+      also_poll.is_some_and(|fd| !fd.revents().is_empty()),
+    ))
+  }
+
+  fn waited_with_readable(
+    &mut self,
+    plugged: Ready,
+    also_ready: Ready,
+    readable: &HashSet<u32>,
+  ) -> io::Result<Option<Woke>> {
+    let Ok((presses, touches)) = self.read(readable);
 
     match plugged {
       Ready::Yes => {
@@ -335,6 +353,10 @@ fn touchscreen(device: &Device) -> Result<Option<Touchscreen>, Never> {
     (false, _) | (true, false) => return Ok(None),
   }
 
+  touchscreen_axes(device)
+}
+
+fn touchscreen_axes(device: &Device) -> Result<Option<Touchscreen>, Never> {
   let axes = match crate::run_shared(Device::absolute(), device) {
     Ok(axes) => axes,
     Err(_no_absolute_axes) => return Ok(None),

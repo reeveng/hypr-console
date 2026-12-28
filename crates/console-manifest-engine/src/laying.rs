@@ -135,7 +135,7 @@ impl Deploy {
     Self::swap_continued(self, lays)
   }
 
-  fn swap_continued(&mut self, lays: &mut impl Lays, ) -> Result<Vec<Undone>, Unapplied> {
+  fn swap_continued(&mut self, lays: &mut impl Lays) -> Result<Vec<Undone>, Unapplied> {
     for live in std::mem::take(&mut self.staged) {
       match lays.swap(&live) {
         Ok(back) => self.laid.push(Install { at: live, back }),
@@ -196,8 +196,8 @@ impl Deploy {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
+  use console_core_iteration::reject::*;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -474,9 +474,8 @@ mod tests {
     }
   }
 
-impl Paper {
-
-    fn swap_continued_2(&mut self, live: &str, ) -> Result<Back, Unapplied> {
+  impl Paper {
+    fn swap_continued_2(&mut self, live: &str) -> Result<Back, Unapplied> {
       let coming = match self.waiting.remove(live) {
         Some(coming) => coming,
         None => {
@@ -498,8 +497,7 @@ impl Paper {
 
       Ok(back)
     }
-}
-
+  }
 
   fn machine_with(held: &[(&str, &str)]) -> Result<Paper, Never> {
     Ok(Paper {

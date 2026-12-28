@@ -187,6 +187,38 @@ fn transcript(file: &[u8], source: Source, gapless: GaplessPlayback) -> Result<S
 
 fn seeks(file: &[u8], gapless: GaplessPlayback) -> Result<String, Error> {
   let mut text = String::new();
+  let mut reader = seeks_reader(file, gapless, &mut text)?;
+
+  for seconds in [0.0f64, 0.25, 0.5, 3.5, 9.0] {
+    let found = reader.seek(
+      SeekMode::Coarse,
+      SeekTo::Time {
+        time: Time::from(seconds),
+        track_id: None,
+      },
+    );
+
+    writeln!(text, "seek {seconds} s -> {found:?}")?;
+  }
+
+  let missing = reader.seek(
+    SeekMode::Accurate,
+    SeekTo::TimeStamp {
+      ts: 0,
+      track_id: 0xdead,
+    },
+  );
+
+  writeln!(text, "seek on no track -> {missing:?}")?;
+
+  Ok(text)
+}
+
+fn seeks_reader(
+  file: &[u8],
+  gapless: GaplessPlayback,
+  text: &mut String,
+) -> Result<OggReader, Error> {
   let mut reader = open(file, Source::Seekable, gapless)?;
   let Ok(value_11) = reader.tracks();
 
@@ -216,32 +248,19 @@ fn seeks(file: &[u8], gapless: GaplessPlayback) -> Result<String, Error> {
     }
   }
 
-  for seconds in [0.0f64, 0.25, 0.5, 3.5, 9.0] {
-    let found = reader.seek(
-      SeekMode::Coarse,
-      SeekTo::Time {
-        time: Time::from(seconds),
-        track_id: None,
-      },
-    );
-
-    writeln!(text, "seek {seconds} s -> {found:?}")?;
-  }
-
-  let missing = reader.seek(
-    SeekMode::Accurate,
-    SeekTo::TimeStamp {
-      ts: 0,
-      track_id: 0xdead,
-    },
-  );
-
-  writeln!(text, "seek on no track -> {missing:?}")?;
-
-  Ok(text)
+  Ok(reader)
 }
 
 fn everything(name: &str, file: &[u8]) -> Result<String, Error> {
+  let mut all = everything_gapless(name, file)?;
+  let forward = transcript(file, Source::Forward, GaplessPlayback::Disabled)?;
+
+  all.push_str(&forward);
+
+  Ok(all)
+}
+
+fn everything_gapless(name: &str, file: &[u8]) -> Result<String, Error> {
   let mut all = format!("== {name}\n");
 
   for gapless in [GaplessPlayback::Disabled, GaplessPlayback::Enabled] {
@@ -254,10 +273,6 @@ fn everything(name: &str, file: &[u8]) -> Result<String, Error> {
   }
 
   writeln!(all, "-- forward only")?;
-  let forward = transcript(file, Source::Forward, GaplessPlayback::Disabled)?;
-
-  all.push_str(&forward);
-
   Ok(all)
 }
 
@@ -398,24 +413,36 @@ fn a_stream_cut_short_is_refused_or_ends() -> Result<(), Error> {
   let mut found = String::new();
 
   for length in [0u32, 10, 27, 58, 500, 2000, 4000] {
-    let Ok(end) = index(length);
-    let cut = match file.get(..end) {
-      Some(cut) => cut,
-      None => return Err(Error(String::from("a cut past the end"))),
-    };
+    let cut = check_file(file, length)?;
 
-    match open(cut, Source::Seekable, GaplessPlayback::Disabled) {
-      Ok(reader) => {
-        let count = iterate((reader, 0u32), counting_step)?;
-
-        writeln!(found, "{length}: opened, {count} packets")?;
-      }
-      Err(fault) => writeln!(found, "{length}: {}", fault.0)?,
-    }
+    check_open(&mut found, length, cut)?;
   }
 
   match found.as_str().cmp(include_str!("goldens/cut.txt")) {
     Ordering::Equal => Ok(()),
     Ordering::Less | Ordering::Greater => Err(Error(format!("cuts changed:\n{found}"))),
   }
+}
+
+#[cfg(test)]
+fn check_file(file: &[u8; 5913], length: u32) -> Result<&[u8], Error> {
+  let Ok(end) = index(length);
+  Ok(match file.get(..end) {
+    Some(cut) => cut,
+    None => return Err(Error(String::from("a cut past the end"))),
+  })
+}
+
+#[cfg(test)]
+fn check_open(found: &mut String, length: u32, cut: &[u8]) -> Result<(), Error> {
+  match open(cut, Source::Seekable, GaplessPlayback::Disabled) {
+    Ok(reader) => {
+      let count = iterate((reader, 0u32), counting_step)?;
+
+      writeln!(found, "{length}: opened, {count} packets")?;
+    }
+    Err(fault) => writeln!(found, "{length}: {}", fault.0)?,
+  }
+
+  Ok(())
 }

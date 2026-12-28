@@ -1,7 +1,7 @@
 //! Decode the palette indices required for a GIF frame.
 
-use console_core_arithmetic::WithinLimitsMultiply;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsMultiply;
 
 use console_core_geometry::Size;
 use console_core_lempel_ziv_welch::{BitOrder, End, Parameters, WidthGrowth};

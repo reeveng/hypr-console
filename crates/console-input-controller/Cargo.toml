@@ -26,6 +26,7 @@ path = "src/bin/controller-profile.rs"
 
 [dependencies]
 console-core-arithmetic.workspace = true
+console-core-failures.workspace = true
 console-waiting.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }

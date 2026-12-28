@@ -65,24 +65,38 @@ impl Stream<'_> {
 
   fn parse_number_impl(&mut self) -> Result<f64, Error> {
     let Ok(start) = self.pos();
-    let opening = self.curr_byte()?;
-    let first = match opening {
-      b'+' | b'-' => {
-        let Ok(()) = self.advance(1);
+    self.parse_mantissa()?;
+    self.parse_exponent()?;
+    let Ok(token) = self.slice_back(start);
+    let value = f64::from_str(token).map_err(|_syntax| Error::InvalidNumber(0))?;
 
-        self.curr_byte()?
-      }
-      byte => byte,
-    };
+    value
+      .is_finite()
+      .then_some(value)
+      .ok_or(Error::InvalidNumber(0))
+  }
+
+  fn after_sign(&mut self) -> Result<u8, Error> {
+    let first = self.curr_byte()?;
 
     match first {
-      b'0'..=b'9' => {
-        let Ok(()) = self.skip_digits();
+      b'+' | b'-' => {
+        let Ok(()) = self.advance(1);
+        self.curr_byte()
       }
-      b'.' => {}
+      byte => Ok(byte),
+    }
+  }
+
+  fn parse_mantissa(&mut self) -> Result<(), Error> {
+    let first = self.after_sign()?;
+
+    match first {
+      b'0'..=b'9' | b'.' => {}
       _ => return Err(Error::InvalidNumber(0)),
     }
 
+    let Ok(()) = self.skip_digits();
     let Ok(dot) = self.is_curr_byte_eq(b'.');
 
     match dot {
@@ -93,46 +107,43 @@ impl Stream<'_> {
       crate::IsCurrByteEqAnswer::No => {}
     }
 
-    self.parse_exponent()?;
-    let Ok(token) = self.slice_back(start);
-
-    match f64::from_str(token) {
-      Ok(value) => value
-        .is_finite()
-        .then_some(value)
-        .ok_or(Error::InvalidNumber(0)),
-      Err(_invalid_float_token) => Err(Error::InvalidNumber(0)),
-    }
+    Ok(())
   }
 
+  #[doc = "Leave em and ex units for the length parser. An exponent requires digits after its optional sign."]
   fn parse_exponent(&mut self) -> Result<(), Error> {
-    match self.curr_byte() {
-      Ok(b'e' | b'E') => {}
-      Ok(_) => return Ok(()),
-      Err(_token_ended) => return Ok(()),
+    let Ok(tail) = self.slice_tail();
+
+    match tail.as_bytes() {
+      [b'e' | b'E', b'm' | b'x', ..] => return Ok(()),
+      [b'e' | b'E'] => return Err(Error::UnexpectedEndOfStream),
+      [b'e' | b'E', ..] => {}
+      _ => return Ok(()),
     }
 
-    let after = self.next_byte()?;
+    self.exponent_digits()
+  }
 
-    match after {
-      b'm' | b'x' => return Ok(()),
-      _ => {}
-    }
-
+  fn exponent_digits(&mut self) -> Result<(), Error> {
     let Ok(()) = self.advance(1);
-    let exponent = self.curr_byte()?;
+    let first = self.after_sign()?;
+    first
+      .is_ascii_digit()
+      .then_some(())
+      .ok_or(Error::InvalidNumber(0))?;
+    let Ok(()) = self.skip_digits();
+    Ok(())
+  }
 
-    match exponent {
-      b'+' | b'-' => {
-        let Ok(()) = self.advance(1);
-      }
-      b'0'..=b'9' => {}
-      _ => return Err(Error::InvalidNumber(0)),
+  pub(crate) fn parse_numbers<const N: usize>(&mut self) -> Result<[f64; N], Error> {
+    let mut numbers = [0.0; N];
+
+    for slot in &mut numbers {
+      let number = self.parse_list_number()?;
+      *slot = number;
     }
 
-    let Ok(()) = self.skip_digits();
-
-    Ok(())
+    Ok(numbers)
   }
 
   pub fn parse_list_number(&mut self) -> Result<f64, Error> {
@@ -186,76 +197,105 @@ impl Iterator for NumberListParser<'_> {
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use alloc::string::ToString;
-    use crate::Stream;
+  use crate::Stream;
+  use alloc::string::ToString;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_p {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                let mut s = Stream::from($text);
-                assert_eq!(s.parse_number(), Ok($result));
-            }
-        )
-    }
+  parse_case!(parse_1, Stream::from("0").parse_number(), Ok(0.0));
+  parse_case!(parse_2, Stream::from("1").parse_number(), Ok(1.0));
+  parse_case!(parse_3, Stream::from("-1").parse_number(), Ok(-1.0));
+  parse_case!(parse_4, Stream::from(" -1 ").parse_number(), Ok(-1.0));
+  parse_case!(parse_5, Stream::from("  1  ").parse_number(), Ok(1.0));
+  parse_case!(parse_6, Stream::from(".4").parse_number(), Ok(0.4));
+  parse_case!(parse_7, Stream::from("-.4").parse_number(), Ok(-0.4));
+  parse_case!(parse_8, Stream::from("-.4text").parse_number(), Ok(-0.4));
+  parse_case!(parse_9, Stream::from("-.01 text").parse_number(), Ok(-0.01));
+  parse_case!(parse_10, Stream::from("-.01 4").parse_number(), Ok(-0.01));
+  parse_case!(
+    parse_11,
+    Stream::from(".0000000000008").parse_number(),
+    Ok(0.0000000000008)
+  );
+  parse_case!(
+    parse_12,
+    Stream::from("1000000000000").parse_number(),
+    Ok(1000000000000.0)
+  );
+  parse_case!(
+    parse_13,
+    Stream::from("123456.123456").parse_number(),
+    Ok(123456.123456)
+  );
+  parse_case!(parse_14, Stream::from("+10").parse_number(), Ok(10.0));
+  parse_case!(parse_15, Stream::from("1e2").parse_number(), Ok(100.0));
+  parse_case!(parse_16, Stream::from("1e+2").parse_number(), Ok(100.0));
+  parse_case!(parse_17, Stream::from("1E2").parse_number(), Ok(100.0));
+  parse_case!(parse_18, Stream::from("1e-2").parse_number(), Ok(0.01));
+  parse_case!(parse_19, Stream::from("1ex").parse_number(), Ok(1.0));
+  parse_case!(parse_20, Stream::from("1em").parse_number(), Ok(1.0));
+  parse_case!(
+    parse_21,
+    Stream::from("12345678901234567890").parse_number(),
+    Ok(12345678901234567000.0)
+  );
+  parse_case!(parse_22, Stream::from("0.").parse_number(), Ok(0.0));
+  parse_case!(parse_23, Stream::from("1.3e-2").parse_number(), Ok(0.013));
 
-    test_p!(parse_1,  "0", 0.0);
-    test_p!(parse_2,  "1", 1.0);
-    test_p!(parse_3,  "-1", -1.0);
-    test_p!(parse_4,  " -1 ", -1.0);
-    test_p!(parse_5,  "  1  ", 1.0);
-    test_p!(parse_6,  ".4", 0.4);
-    test_p!(parse_7,  "-.4", -0.4);
-    test_p!(parse_8,  "-.4text", -0.4);
-    test_p!(parse_9,  "-.01 text", -0.01);
-    test_p!(parse_10, "-.01 4", -0.01);
-    test_p!(parse_11, ".0000000000008", 0.0000000000008);
-    test_p!(parse_12, "1000000000000", 1000000000000.0);
-    test_p!(parse_13, "123456.123456", 123456.123456);
-    test_p!(parse_14, "+10", 10.0);
-    test_p!(parse_15, "1e2", 100.0);
-    test_p!(parse_16, "1e+2", 100.0);
-    test_p!(parse_17, "1E2", 100.0);
-    test_p!(parse_18, "1e-2", 0.01);
-    test_p!(parse_19, "1ex", 1.0);
-    test_p!(parse_20, "1em", 1.0);
-    test_p!(parse_21, "12345678901234567890", 12345678901234567000.0);
-    test_p!(parse_22, "0.", 0.0);
-    test_p!(parse_23, "1.3e-2", 0.013);
-
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test_p_err {
-        ($name:ident, $text:expr) => (
-            #[test]
-            fn $name() {
-                let mut s = Stream::from($text);
-                assert_eq!(s.parse_number().map_err(|fault| fault.to_string()), Err("invalid number at position 1".to_string()));
-            }
-        )
-    }
-
-    test_p_err!(parse_err_1, "q");
-    test_p_err!(parse_err_2, "");
-    test_p_err!(parse_err_3, "-");
-    test_p_err!(parse_err_4, "+");
-    test_p_err!(parse_err_5, "-q");
-    test_p_err!(parse_err_6, ".");
-    test_p_err!(parse_err_7, "99999999e99999999");
-    test_p_err!(parse_err_8, "-99999999e99999999");
+  parse_case!(
+    parse_err_1,
+    Stream::from("q")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_2,
+    Stream::from("")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_3,
+    Stream::from("-")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_4,
+    Stream::from("+")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_5,
+    Stream::from("-q")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_6,
+    Stream::from(".")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_7,
+    Stream::from("99999999e99999999")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
+  parse_case!(
+    parse_err_8,
+    Stream::from("-99999999e99999999")
+      .parse_number()
+      .map_err(|fault| fault.to_string()),
+    Err("invalid number at position 1".to_string())
+  );
 }

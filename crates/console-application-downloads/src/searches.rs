@@ -7,8 +7,8 @@ use console_concurrency::{Failed, HostWorkers, Worker};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::Machine;
-use console_operating_system::program_runtime::commands::{self, Linux, Timing};
 use console_operating_system::program_lifetime::{Forked, ProcessIdentity};
+use console_operating_system::program_runtime::commands::{self, Linux, Timing};
 use console_program_contract::{Command, Effect, Event, ExitStatus};
 use console_program_lifetime::Insistence;
 use console_program_runtime::commands::{Completion, Streams};
@@ -137,7 +137,7 @@ impl SearchOwner {
 impl Drop for SearchOwner {
   fn drop(&mut self) {
     let Ok(()) = console_core_state_machine::portable::run_on_drop(
-      |owner: &mut Self| owner.stop_worker(&HostWorkers),
+      |owner: &mut Self| owner.stop_worker(&HostWorkers::default()),
       self,
       "fallback shutdown must stop and join the search supervisor if the card did not close explicitly",
     );
@@ -237,6 +237,12 @@ fn drive(
       Ok(Step::Halt(turn.state))
     });
 
+  drive_with_driven(driven)
+}
+
+fn drive_with_driven(
+  driven: core::result::Result<State, console_core_iteration::Endless>,
+) -> Result<State, Never> {
   Ok(match driven {
     Ok(next) => next,
     Err(_endless) => State::Closed,
@@ -345,7 +351,7 @@ impl Workers {
           "the search worker stopped without an answer".to_string(),
         )),
       };
-      let Ok(()) = joined(job.worker, &HostWorkers);
+      let Ok(()) = joined(job.worker, &HostWorkers::default());
       reports.push(lifecycle::Request::Finished {
         key: job.key,
         result,
@@ -361,7 +367,7 @@ impl Workers {
     }
 
     for job in std::mem::take(&mut self.jobs) {
-      let Ok(()) = joined(job.worker, &HostWorkers);
+      let Ok(()) = joined(job.worker, &HostWorkers::default());
     }
 
     Ok(())
@@ -427,11 +433,15 @@ fn reviewed(
     ExitStatus::Failure(_) | ExitStatus::Interrupt => {
       let detail = completed.error_output.trim();
 
-      match detail.len() {
-        0 => Err(SearchFailure::Process("the finder stopped".to_string())),
-        1.. => Err(SearchFailure::Process(detail.to_string())),
-      }
+      reviewed_with_detail(detail)
     }
+  }
+}
+
+fn reviewed_with_detail(detail: &str) -> Result<Looked, SearchFailure> {
+  match detail.len() {
+    0 => Err(SearchFailure::Process("the finder stopped".to_string())),
+    1.. => Err(SearchFailure::Process(detail.to_string())),
   }
 }
 
@@ -451,6 +461,10 @@ fn publish(
     }
   };
 
+  publish_with_effects(kind, effects)
+}
+
+fn publish_with_effects(kind: Kind, effects: Vec<Effect<DownloadsEffect>>) -> Result<(), Never> {
   for effect in effects {
     match effect {
       Effect::Custom(DownloadsEffect::Retain(looked)) => {
@@ -512,11 +526,18 @@ mod tests {
     let Ok(mut command) = Program::Sleep.command();
     command.arg("5");
     let child = console_operating_system::Effect::run(forked(), &mut command)?;
+    waiting_with_child(key, child)
+  }
+
+  fn waiting_with_child(
+    key: Key,
+    child: Forked,
+  ) -> std::io::Result<(Task, Receiver<ExitStatus>)> {
     let Ok(identity) = child.identity();
     let (send, receive) = sync_channel(1);
     let (_unused, received) = sync_channel(1);
     let worker = console_concurrency::Workers::start(
-      &HostWorkers,
+      &HostWorkers::default(),
       "downloads cancellation fixture".to_owned(),
       move || match commands::finished(child, None) {
         Ok(done) => match send.send(done.status) {
@@ -542,6 +563,13 @@ mod tests {
   fn cancellation_is_exact_and_closing_reaps_the_other_searches()
   -> Result<(), Box<dyn std::error::Error>> {
     let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
+    check_search_cancellation(&booted)
+  }
+
+  #[cfg(test)]
+  fn check_search_cancellation(
+    booted: &console_actor::Booted<Downloads>,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let first_key = Key {
       tab: 0,
       id: SearchId(1),
@@ -598,6 +626,14 @@ mod tests {
     let Ok(closed) = drive(cancelling, lifecycle::Request::Close, &mut workers, &wake);
     assert!(matches!(closed, State::Closed));
     assert!(workers.jobs.is_empty());
+    check_heard_other(&heard_fresh, &heard_other)
+  }
+
+  #[cfg(test)]
+  fn check_heard_other(
+    heard_fresh: &Receiver<ExitStatus>,
+    heard_other: &Receiver<ExitStatus>,
+  ) -> Result<(), Box<dyn std::error::Error>> {
     let followed = heard_fresh.try_recv()?;
     let independent = heard_other.try_recv()?;
 

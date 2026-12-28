@@ -53,7 +53,10 @@ impl Subcommand for Asked {
 enum Request {
   Get,
   Set(Theme),
-  Color { role: ColorRole, color: Option<Rgba> },
+  Color {
+    role: ColorRole,
+    color: Option<Rgba>,
+  },
   Reset,
 }
 
@@ -106,6 +109,14 @@ fn request(words: &[String]) -> Result<Request, ValidationError> {
   let asked = line.require_subcommand()?;
   let Ok(operands) = line.operands();
 
+  request_with_operands(&line, asked, operands)
+}
+
+fn request_with_operands(
+  line: &console_core_arguments::CommandLine<Asked>,
+  asked: Asked,
+  operands: &[String],
+) -> Result<Request, ValidationError> {
   match asked {
     Asked::Get => line.exactly([]).map(|[]| Request::Get),
     Asked::Set => {
@@ -245,10 +256,9 @@ mod tests {
 
         key == "text"
       }
-      Request::Get
-      | Request::Set(_)
-      | Request::Color { color: Some(_), .. }
-      | Request::Reset => false,
+      Request::Get | Request::Set(_) | Request::Color { color: Some(_), .. } | Request::Reset => {
+        false
+      }
     };
 
     assert!(cleared);

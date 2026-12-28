@@ -35,10 +35,7 @@ fn shown_name(selected: &Output) -> Result<&str, Never> {
 
 fn chosen_output(outputs: &[Output], selected: &Output) -> Result<u32, Never> {
   fitted(
-    match outputs
-      .iter()
-      .position(|output| output.id == selected.id)
-    {
+    match outputs.iter().position(|output| output.id == selected.id) {
       Some(position) => position,
       None => 0,
     },
@@ -65,11 +62,16 @@ pub(crate) fn selector(
   choose: impl Fn(&dyn Showing, String) + Send + Sync + 'static,
 ) -> Result<Row, Never> {
   match outputs {
-    [] | [_] => return Row::naming({
-      let Ok(returned) = shown_name(selected);
+    [] | [_] => {
+      return Row::naming(
+        {
+          let Ok(returned) = shown_name(selected);
 
-      returned
-    }, Aside("")),
+          returned
+        },
+        Aside(""),
+      );
+    }
     [_, _, ..] => {}
   }
 
@@ -139,7 +141,8 @@ impl Choice {
 
 pub(crate) fn display_task(runs: Command) -> Result<Task, Never> {
   let Ok(task) = Task::of(runs);
-  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
+  let Ok(attributed) =
+    task.from_application(console_notifications_client::Application("Settings"));
   attributed.then(|answer| {
     let summary = match answer.status {
       ExitStatus::Success => match answer.output.trim() {
@@ -159,10 +162,7 @@ pub(crate) fn display_task(runs: Command) -> Result<Task, Never> {
 
 fn current_choice(offered: &[Choice]) -> Result<u32, Never> {
   fitted(
-    match offered
-      .iter()
-      .position(|choice| choice.command.is_none())
-    {
+    match offered.iter().position(|choice| choice.command.is_none()) {
       Some(position) => position,
       None => 0,
     },
@@ -273,7 +273,10 @@ fn offered_place(
       let Ok(direction) = side.word();
       let Ok(choice) = Choice::new(
         format!("{direction} of {}", anchor.connector),
-        Selection::from(display.position == at && display.mirror.is_none()),
+        match Selection::from(display.position == at) {
+          Selection::Current => Selection::from(display.mirror.is_none()),
+          Selection::Available => Selection::Available,
+        },
         display,
         &["place", &anchor.connector, direction],
       );
@@ -284,23 +287,25 @@ fn offered_place(
 }
 
 fn note_current(display: &Output, offered: &mut Vec<Choice>) -> Result<(), Never> {
-  Ok(match Selection::from(offered.iter().any(|choice| choice.command.is_none())) {
-    Selection::Available => {
-      let label = match display.mirror {
-        Some(_source) => "Mirrored",
-        None => "Current position",
-      };
+  Ok(
+    match Selection::from(offered.iter().any(|choice| choice.command.is_none())) {
+      Selection::Available => {
+        let label = match display.mirror {
+          Some(_source) => "Mirrored",
+          None => "Current position",
+        };
 
-      offered.insert(
-        0,
-        Choice {
-          label: label.to_owned(),
-          command: None,
-        },
-      );
-    }
-    Selection::Current => {}
-  })
+        offered.insert(
+          0,
+          Choice {
+            label: label.to_owned(),
+            command: None,
+          },
+        );
+      }
+      Selection::Current => {}
+    },
+  )
 }
 
 fn position(display: &Output, outputs: &[Output]) -> Result<Row, Never> {

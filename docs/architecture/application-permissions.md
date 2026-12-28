@@ -1,4 +1,46 @@
-# Application file permissions
+# Application permissions
+
+## Open a disposable app on Linux
+
+Choose **Settings → Security → Open a Disposable App**, select a windowed
+program and review the command. **Open offline** isolates the network.
+**Request network** uses a saved approval or records a request and stops.
+Review the program in **Security → Disposable Apps** and repeat the launch
+after approving it. You can also use an absolute executable path directly.
+
+```sh
+console-security disposable offline /usr/bin/sh -i
+console-security disposable offline --wayland /usr/bin/foot
+console-security disposable online /usr/bin/curl --version
+console-security permissions application
+```
+
+Each launch gets a fresh home, temporary storage and an empty writable
+`/work`. They disappear when the sandbox exits. The program can read the
+system runtimes. No personal folder is mounted. Arguments and standard
+streams can still carry data. The menu and `--wayland` share the selected
+Wayland socket, which can expose clipboard data and other services offered
+by the compositor. Omit the flag for a command without display access.
+Programs that need a session bus, GPU devices, host configuration or
+additional namespaces may fail to start. The sandbox omits the host account
+database, so Foot falls back to `sh` unless you specify a command.
+
+An online grant shares the host network, including local services, and
+provides resolver and certificate files. It covers the executable with
+**any arguments and all its children**. A grant to a shell, interpreter or
+wrapper can therefore cover many different programs. Prefer **Next launch**
+when the scope is broad. Offline launches leave one-time network grants
+untouched. **Forget All Network Permissions** and **Forget All Folder
+Permissions** are independent. Changes apply to future launches.
+Ordinary desktop launches keep their existing access.
+
+Run `just privacy-check` to test the Linux launcher, permissions, browser
+and process snapshots locally. The launcher checks use private test settings,
+two successive disposable homes, a local TCP listener and a stand-in display
+socket. The tests require Bash, Bubblewrap, Chromium, user namespaces,
+procfs and loopback. Look for the `CONSOLE_PRIVACY_REPORT` lines for the
+Chromium measurements and the disposable app checks that passed. A failed
+assertion fails the command. These reports go to standard output.
 
 ## Running a restricted command on Linux
 
@@ -82,7 +124,11 @@ Press one key at the kernel prompt without pressing Enter.
 | Allow visible files under `Documents` until the editor exits | `D` | `E` |
 | Deny and exit the editor | `n` | `n` |
 
-Unexpected input or a timeout denies access. Read and write are independent.
+After approving a read, press `c` to let the queued request reach the service
+or `x` to revoke it. Revocation removes the exact queued packet, cancels
+the request and returns its credit. The guest checks that the result cannot
+be collected twice. Unexpected input or a timeout denies access. Read and
+write are independent.
 The demonstration deliberately crashes and restarts the storage service.
 A retry needs another decision after a one-time approval. An approval until
 exit survives service restarts and ends when the editor exits. Denying a
@@ -95,10 +141,29 @@ request on the storage channel. The service must receive that request before
 it can use the approval, and can use it only once.
 
 This [native session](../../os_design.md#a-native-session-with-an-installed-rust-service)
-has one editor and one eight-byte document. It trusts the host serial console
+has an editor, a separate reader without document access and one eight-byte document. It trusts the host serial console
 and pauses the guest scheduler while waiting for input. Anyone controlling
 that console can answer. Native decisions are independent of Linux settings.
 Run `just kernel-session` for the automated permission and recovery tests.
+
+### Installed ConsoleOS disk
+
+On the [installed image](../../crates/console-operating-system-consoleos/README.md),
+F4 requests one editor write. F3 in Reader requests one read while the
+editor has no pending result. Answer Y or N. Enter consumes the queued
+read, X revokes it and F8 discards old authority on reopen. Reader cannot
+write the draft. The tests check exact visible bytes and stale requests.
+The editor, reader and storage process have separate ring-3 code and stack
+mappings. The [supervisor](../../crates/console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/desktop.rs)
+checks each command and copies bounded data. It retains text for repainting
+and owns the disk queue. F8 faults the storage process and reaps it before
+replacement. The supervisor, driver and built-in process images are trusted.
+
+The optional two-account disk maps each key to separate records. Lock
+refuses home access until the same user returns. Signing out clears live
+views, child tasks, captures and clipboard state. The host can inspect
+the unencrypted disk, serial output and guest RAM. The local test keys
+grant access only within this demonstration.
 
 ### Comparing native permissions with Bubblewrap
 

@@ -1,5 +1,5 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use crate::{socket::transmission_control_protocol::RoundTripTimeEstimator, time::Instant};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
 use super::Controller;
 
@@ -62,17 +62,13 @@ impl Controller for Reno {
       Recovery::Normal | Recovery::Timeout => {}
     }
 
-    let inc = match self.cwnd.cmp(&self.ssthresh) {
-      core::cmp::Ordering::Less => len.min(self.mss),
-      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
-        match self.mss.within_limits_multiply(self.mss).checked_div(self.cwnd) {
-          Some(increment) => increment.max(1),
-          None => self.mss,
-        }
-      }
-    };
+    let Ok(inc) = self.on_ack_inc(len);
 
-    self.cwnd = self.cwnd.within_limits_add(inc).min(self.rwnd).max(self.mss);
+    self.cwnd = self
+      .cwnd
+      .within_limits_add(inc)
+      .min(self.rwnd)
+      .max(self.mss);
     Ok(())
   }
 
@@ -83,7 +79,11 @@ impl Controller for Reno {
   ) -> core::result::Result<(), console_core_never::Never> {
     match self.recovery {
       Recovery::Fast => {
-        self.cwnd = self.cwnd.within_limits_add(len).min(self.rwnd).max(self.mss);
+        self.cwnd = self
+          .cwnd
+          .within_limits_add(len)
+          .min(self.rwnd)
+          .max(self.mss);
       }
       Recovery::Normal | Recovery::Timeout => {}
     }
@@ -147,6 +147,24 @@ impl Controller for Reno {
     }
 
     Ok(())
+  }
+}
+
+impl Reno {
+  fn on_ack_inc(&mut self, len: u32) -> core::result::Result<u32, console_core_never::Never> {
+    Ok(match self.cwnd.cmp(&self.ssthresh) {
+      core::cmp::Ordering::Less => len.min(self.mss),
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => {
+        match self
+          .mss
+          .within_limits_multiply(self.mss)
+          .checked_div(self.cwnd)
+        {
+          Some(increment) => increment.max(1),
+          None => self.mss,
+        }
+      }
+    })
   }
 }
 

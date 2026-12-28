@@ -45,7 +45,7 @@ impl From<console_core_font_database::Stretch> for FontStretch {
         let Ok(answer) = font_stretch_from_normal(stretch);
 
         answer
-      },
+      }
     }
   }
 }
@@ -63,7 +63,9 @@ fn font_stretch_from_normal(
     | console_core_font_database::Stretch::UltraCondensed
     | console_core_font_database::Stretch::ExtraCondensed
     | console_core_font_database::Stretch::Condensed
-    | console_core_font_database::Stretch::SemiCondensed => font_stretch_from_ultra_expanded(stretch),
+    | console_core_font_database::Stretch::SemiCondensed => {
+      font_stretch_from_ultra_expanded(stretch)
+    }
   }
 }
 
@@ -118,13 +120,15 @@ fn font_stretch_from_condensed(
 ) -> Result<FontStretch, console_core_never::Never> {
   use crate::Presence;
 
-  Ok(match Presence::from(matches!(
-    stretch,
-    console_core_font_database::Stretch::Condensed
-  )) {
-    Presence::Present => FontStretch::Condensed,
-    Presence::Absent => FontStretch::SemiCondensed,
-  })
+  Ok(
+    match Presence::from(matches!(
+      stretch,
+      console_core_font_database::Stretch::Condensed
+    )) {
+      Presence::Present => FontStretch::Condensed,
+      Presence::Absent => FontStretch::SemiCondensed,
+    },
+  )
 }
 
 #[cfg(feature = "text")]
@@ -143,7 +147,7 @@ impl From<FontStretch> for console_core_font_database::Stretch {
         let Ok(answer) = database_stretch_from_normal(stretch);
 
         answer
-      },
+      }
     }
   }
 }
@@ -207,10 +211,12 @@ fn database_stretch_from_condensed(
 ) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
   use crate::Presence;
 
-  Ok(match Presence::from(matches!(stretch, FontStretch::Condensed)) {
-    Presence::Present => console_core_font_database::Stretch::Condensed,
-    Presence::Absent => console_core_font_database::Stretch::SemiCondensed,
-  })
+  Ok(
+    match Presence::from(matches!(stretch, FontStretch::Condensed)) {
+      Presence::Present => console_core_font_database::Stretch::Condensed,
+      Presence::Absent => console_core_font_database::Stretch::SemiCondensed,
+    },
+  )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -252,7 +258,7 @@ impl FontVariation {
 
 impl PartialEq for FontVariation {
   fn eq(&self, other: &Self) -> bool {
-    self.tag == other.tag && self.value.to_bits() == other.value.to_bits()
+    (&self.tag, &self.value.to_bits()) == (&other.tag, &other.value.to_bits())
   }
 }
 

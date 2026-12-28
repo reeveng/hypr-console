@@ -14,6 +14,7 @@ default = ["std"]
 std = ["console-core-logging/std"]
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-never.workspace = true

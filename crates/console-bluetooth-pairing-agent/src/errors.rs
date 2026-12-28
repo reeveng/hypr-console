@@ -20,41 +20,18 @@ use std::fmt;
 use console_bluetooth_client::adapter::Power;
 use console_core_never::Never;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reason {
-  OutOfRange,
-  TimedOut,
-  RadioOff,
-  NoRadio,
-  NotAccepted,
-  Declined,
-  InProgress,
-  NeedsPin,
-  Message(String),
-}
-
-impl fmt::Display for Reason {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Reason::OutOfRange => write!(to, "Make sure it is turned on, in pairing mode and nearby."),
-      Reason::TimedOut => write!(to, "It stopped answering before pairing finished."),
-      Reason::RadioOff => write!(to, "Bluetooth is turned off."),
-      Reason::NoRadio => write!(
-        to,
-        "This machine has no Bluetooth radio that bluez can see."
-      ),
-      Reason::NotAccepted => write!(
-        to,
-        "It did not accept the pairing. If a code was shown, type it exactly."
-      ),
-      Reason::Declined => write!(to, "It turned the pairing down."),
-      Reason::InProgress => write!(to, "It is already pairing."),
-      Reason::NeedsPin => write!(
-        to,
-        "It asks for a PIN. Pair it again and type the one from its box or manual."
-      ),
-      Reason::Message(said) => write!(to, "{said}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Reason {
+    OutOfRange => "Make sure it is turned on, in pairing mode and nearby.",
+    TimedOut => "It stopped answering before pairing finished.",
+    RadioOff => "Bluetooth is turned off.",
+    NoRadio => "This machine has no Bluetooth radio that bluez can see.",
+    NotAccepted => "It did not accept the pairing. If a code was shown, type it exactly.",
+    Declined => "It turned the pairing down.",
+    InProgress => "It is already pairing.",
+    NeedsPin => "It asks for a PIN. Pair it again and type the one from its box or manual.",
+    Message(said: String) => "{said}",
   }
 }
 

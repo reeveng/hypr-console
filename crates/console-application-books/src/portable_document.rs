@@ -363,11 +363,15 @@ fn paragraphs(text: &PageText, sheet: Sheet) -> Result<Vec<Paragraph>, Never> {
     let new_line = reading.line.map(|(at, _corners)| at) != Some(*line);
     let blank = glyph.text.trim().is_empty();
 
-    let Ok(()) = match WordFlow::from(
-      new_line || matches!(space_before, GlyphSpacing::WordBreak) || blank,
+    let Ok(()) = match (
+      WordFlow::from(new_line),
+      WordFlow::from(matches!(space_before, GlyphSpacing::WordBreak)),
+      WordFlow::from(blank),
     ) {
-      WordFlow::Finished => reading.finish_word(sheet),
-      WordFlow::Continued => Ok(()),
+      (WordFlow::Finished, _, _) | (_, WordFlow::Finished, _) | (_, _, WordFlow::Finished) => {
+        reading.finish_word(sheet)
+      }
+      (WordFlow::Continued, WordFlow::Continued, WordFlow::Continued) => Ok(()),
     };
 
     let Ok(()) = match LineFlow::from(new_line) {
@@ -406,9 +410,8 @@ fn paragraphs(text: &PageText, sheet: Sheet) -> Result<Vec<Paragraph>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   fn a_page_saying(said: &str) -> Result<Vec<u8>, Never> {
     let content = format!("BT /F1 24 Tf 20 50 Td ({said}) Tj ET");
@@ -564,8 +567,9 @@ mod tests {
       "the first word starts at {}",
       first.area.left.0
     );
+    assert!(first.area.top.0 > 0.2);
     assert!(
-      first.area.top.0 > 0.2 && first.area.top.0 < 0.5,
+      first.area.top.0 < 0.5,
       "the first word's top is at {}",
       first.area.top.0
     );

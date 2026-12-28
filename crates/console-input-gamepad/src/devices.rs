@@ -145,7 +145,8 @@ impl<S: Sink> Devices<S> {
     let axis = self.axis(role, code)?;
 
     let Ok(along) = whole_i32(
-      f64::from(axis.minimum) + amount.0 * f64::from(axis.maximum.within_limits_subtract(axis.minimum)),
+      f64::from(axis.minimum)
+        + amount.0 * f64::from(axis.maximum.within_limits_subtract(axis.minimum)),
     );
 
     Ok(along)
@@ -174,10 +175,10 @@ pub struct TriggerTravel(pub f64);
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::SignedValue;
   use super::*;
   use crate::capture::load_capture;
   use crate::world::World;
+  use console_core_arithmetic::SignedValue;
 
   fn devices() -> Result<Devices<World>, GamepadError> {
     let seen = load_capture()?;

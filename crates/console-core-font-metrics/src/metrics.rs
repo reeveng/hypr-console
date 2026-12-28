@@ -239,10 +239,7 @@ impl Metrics {
       Err(_missing_horizontal_header) => {}
     }
 
-    let os2 = match font.os2() {
-      Ok(value) => Some(value),
-      Err(_missing_os2_table) => None,
-    };
+    let os2 = font.os2().map_or_else(|_missing_os2_table| None, Some);
     let mut used_typo_metrics = false;
 
     match &os2 {
@@ -310,18 +307,12 @@ impl Metrics {
           }
         }
 
-        let missing = crate::explicit_answers::Requirements::from(
-          ::core::matches!(
-            f32::classify(metrics.ascent.0),
-            ::core::num::FpCategory::Zero
-          ) && ::core::matches!(
-            f32::classify(metrics.descent.0),
-            ::core::num::FpCategory::Zero
-          ),
-        );
-
-        match (missing, &os2) {
-          (crate::explicit_answers::Requirements::Met, Some(os2_table)) => {
+        match (
+          metrics.ascent.0.classify(),
+          metrics.descent.0.classify(),
+          &os2,
+        ) {
+          (core::num::FpCategory::Zero, core::num::FpCategory::Zero, Some(os2_table)) => {
             let Ok(()) = use_fallback_metrics(&mut metrics, os2_table, size);
           }
           _ => {}
@@ -456,14 +447,8 @@ impl<'a> GlyphMetrics<'a> {
       Ok(value) => value,
       Err(_missing_hmtx_table) => Default::default(),
     };
-    let hvar = match font.hvar() {
-      Ok(value) => Some(value),
-      Err(_missing_hvar_table) => None,
-    };
-    let gvar = match font.gvar() {
-      Ok(value) => Some(value),
-      Err(_missing_gvar_table) => None,
-    };
+    let hvar = font.hvar().map_or_else(|_missing_hvar_table| None, Some);
+    let gvar = font.gvar().map_or_else(|_missing_gvar_table| None, Some);
     let loca_glyf = match (font.loca(None), font.glyf()) {
       (Ok(loca), Ok(glyf)) => Some((loca, glyf)),
       _ => None,
@@ -545,24 +530,31 @@ impl<'a> GlyphMetrics<'a> {
         i32::from(value)
       }
       (HorizontalMetric::LeftSideBearing, None) => {
-        match self.lsbs.get({
-          let Ok(position) = console_core_number_conversion::index(index.within_limits_subtract({
-            let Ok(length) = console_core_number_conversion::fixed_index(self.h_metrics.len());
-            length
-          }));
-          position
-        }) {
-          Some(entry) => {
-            let Ok(value) = entry.get();
-            i32::from(value)
-          }
-          None => 0,
-        }
+        let Ok(selected_lsbs) = self.horizontal_metric_lsbs(index);
+        selected_lsbs
       }
     };
     let Ok(delta) = self.horizontal_delta(glyph_id, metric);
     let Ok(scaled) = self.fixed_scale.apply(base.wrapping_add(delta));
     Ok(Some(scaled))
+  }
+
+  fn horizontal_metric_lsbs(&self, index: u64) -> Result<i32, Never> {
+    Ok(
+      match self.lsbs.get({
+        let Ok(position) = console_core_number_conversion::index(index.within_limits_subtract({
+          let Ok(length) = console_core_number_conversion::fixed_index(self.h_metrics.len());
+          length
+        }));
+        position
+      }) {
+        Some(entry) => {
+          let Ok(value) = entry.get();
+          i32::from(value)
+        }
+        None => 0,
+      },
+    )
   }
 
   fn horizontal_delta(&self, glyph_id: GlyphId, metric: HorizontalMetric) -> Result<i32, Never> {
@@ -577,6 +569,15 @@ impl<'a> GlyphMetrics<'a> {
         });
       }
     };
+    self.horizontal_delta_with_hvar(glyph_id, metric, hvar)
+  }
+
+  fn horizontal_delta_with_hvar(
+    &self,
+    glyph_id: GlyphId,
+    metric: HorizontalMetric,
+    hvar: &Hvar<'_>,
+  ) -> Result<i32, Never> {
     let delta = match metric {
       HorizontalMetric::AdvanceWidth => hvar.advance_width_delta(glyph_id, self.coords),
       HorizontalMetric::LeftSideBearing => hvar.lsb_delta(glyph_id, self.coords),
@@ -597,37 +598,43 @@ impl<'a> GlyphMetrics<'a> {
   #[doc = " data is invalid."]
   #[must_use]
   pub fn bounds(&self, glyph_id: GlyphId) -> Result<Option<BoundingBox>, Never> {
-    match crate::explicit_answers::Alternatives::from(
-      self.gvar.is_some()
-        || match self.font.cff() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .is_some()
-        || match self.font.cff2() {
-          Ok(value_) => Some(value_),
-          Err(_unreadable_font_data) => None,
-        }
-        .is_some(),
-    ) {
-      crate::explicit_answers::Alternatives::Any => {
-        return self.bounds_from_outline(glyph_id);
-      }
-      crate::explicit_answers::Alternatives::None => {}
+    match crate::explicit_answers::Presence::from(self.gvar.is_some()) {
+      crate::explicit_answers::Presence::Present => return self.bounds_from_outline(glyph_id),
+      crate::explicit_answers::Presence::Absent => {}
     }
 
+    match self.font.cff() {
+      Ok(_) => self.bounds_from_outline(glyph_id),
+      Err(_missing_cff) => self.bounds_for_missing_cff(glyph_id),
+    }
+  }
+
+  fn bounds_for_missing_cff(&self, glyph_id: GlyphId) -> Result<Option<BoundingBox>, Never> {
+    match self.font.cff2() {
+      Ok(_) => self.bounds_from_outline(glyph_id),
+      Err(_missing_cff2) => self.bounds_from_glyf(glyph_id),
+    }
+  }
+
+  fn bounds_from_glyf(&self, glyph_id: GlyphId) -> Result<Option<BoundingBox>, Never> {
     let (loca, glyf) = match self.loca_glyf.as_ref() {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
 
+    self.bounds_from_glyf_get_glyf(glyph_id, loca, glyf)
+  }
+
+  fn bounds_from_glyf_get_glyf(
+    &self,
+    glyph_id: GlyphId,
+    loca: &Loca<'_>,
+    glyf: &Glyf<'_>,
+  ) -> Result<Option<BoundingBox>, Never> {
     Ok(Some(
-      match match match loca.get_glyf(glyph_id, glyf) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+      match match loca.get_glyf(glyph_id, glyf) {
+        Ok(value_) => value_,
+        Err(_unreadable_font_data) => return Ok(None),
       } {
         Some(glyph) => BoundingBox {
           x_min: ({
@@ -673,31 +680,22 @@ impl<'a> GlyphMetrics<'a> {
 impl GlyphMetrics<'_> {
   #[must_use]
   fn metric_deltas_from_gvar(&self, glyph_id: GlyphId) -> Result<Option<[i32; 2]>, Never> {
-    let (loca, glyf) = match self.loca_glyf.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let checked_value = match self.gvar.as_ref() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let mut deltas =
-      match match checked_value.phantom_point_deltas(glyf, loca, self.coords, glyph_id) {
-        Ok(value) => Some(value),
-        Err(_missing_phantom_deltas) => None,
-      }
-      .flatten()
-      {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      };
-    let [first, second, ..] = &mut deltas;
-    *second -= *first;
+    Ok(self.loca_glyf.as_ref().and_then(|(loca, glyf)| {
+      let checked_value = self.gvar.as_ref()?;
+      let mut deltas =
+        match checked_value.phantom_point_deltas(glyf, loca, self.coords, glyph_id) {
+          Ok(value) => Some(value),
+          Err(_missing_phantom_deltas) => None,
+        }
+        .flatten()?;
+      let [first, second, ..] = &mut deltas;
+      *second -= *first;
 
-    Ok(Some([*first, *second].map(|delta| {
-      let Ok(value) = delta.x.to_i32();
-      value
-    })))
+      Some([*first, *second].map(|delta| {
+        let Ok(value) = delta.x.to_i32();
+        value
+      }))
+    }))
   }
 
   #[must_use]
@@ -708,12 +706,9 @@ impl GlyphMetrics<'_> {
       Some(outline) => {
         let Ok(settings) = DrawSettings::unhinted(self.size, self.coords);
         let mut pen = ControlBoundsPen::default();
-        (match match outline.draw(settings, &mut pen) {
-          Ok(value) => Some(value),
-          Err(_unreadable_outline) => None,
-        } {
-          Some(explicit_value_3) => explicit_value_3,
-          None => return Ok(None),
+        (match outline.draw(settings, &mut pen) {
+          Ok(value) => value,
+          Err(_unreadable_outline) => return Ok(None),
         });
         pen.bounding_box()
       }

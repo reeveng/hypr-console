@@ -1,8 +1,8 @@
 //! Validate CBOR-wrapped authenticator data before sending it to the relying party.
 //! The relying party still verifies the challenge, origin and signature.
 
-use console_core_arithmetic::WithinLimitsAdd;
 use crate::{Challenge, Register, Registration, Verification};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_core_checksums::sha256;
 use console_core_number_conversion::{fixed_index, index};
 use std::io;

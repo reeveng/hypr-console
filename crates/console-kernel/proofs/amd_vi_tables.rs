@@ -11,8 +11,7 @@ fn a_window_requires_complete_pages_inside_the_physical_and_bus_address_limits()
 
   assert_eq!(
     admitted.is_ok(),
-    base != 0
-      && base != 0x1_0000
+    !matches!(base, 0 | 0x1_0000)
       && base % 4096 == 0
       && bytes % 4096 == 0
       && bytes > 0
@@ -20,7 +19,7 @@ fn a_window_requires_complete_pages_inside_the_physical_and_bus_address_limits()
       && end <= 1_u128 << 52
   );
   kani::cover!(admitted.is_ok() && end == 1_u128 << 52);
-  kani::cover!(admitted.is_ok() && bytes == 0x1f_0000);
+  kani::cover!(matches!((&admitted, bytes), (Ok(_), 0x1f_0000)));
 }
 
 #[kani::proof]

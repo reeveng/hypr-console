@@ -28,11 +28,11 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 
-use console_music_client::player;
 use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, ValidationError};
 use console_core_iteration::Step;
 use console_core_never::Never;
+use console_music_client::player;
 use console_panel_user_interface::door::{Up, is_open};
 use console_program_contract::EventGroup;
 use console_waiting::clock::{Clock, LiveClock};
@@ -154,15 +154,7 @@ fn subscribe<Provider: console_events_client::subscription::CallbackService>()
 fn line(icon: &str) -> Result<String, Never> {
   let asked = player::LocalPlayer::run(player::playing())?;
 
-  let playing = match asked {
-    Some(playing) => playing,
-    None => player::Playing::default(),
-  };
-  let (mark, class) = match playing.sound {
-    player::Sound::Stopped => (icon.to_string(), "stopped"),
-    player::Sound::Paused => (PAUSE.to_string(), "paused"),
-    player::Sound::Playing => (icon.to_string(), "playing"),
-  };
+  let Ok((mark, class)) = line_mark(icon, asked);
   let lit = match LocalCompositor::run(is_open(PANEL)) {
     Ok(Up::OnScreen) => Some("open"),
     Ok(Up::NotThere) => None,
@@ -179,6 +171,21 @@ fn line(icon: &str) -> Result<String, Never> {
     quoted,
     serde_json::Value::from(worn)
   ))
+}
+
+fn line_mark(
+  icon: &str,
+  asked: Option<console_music_client::player::Playing>,
+) -> Result<(String, &str), Never> {
+  let playing = match asked {
+    Some(playing) => playing,
+    None => player::Playing::default(),
+  };
+  Ok(match playing.sound {
+    player::Sound::Stopped => (icon.to_string(), "stopped"),
+    player::Sound::Paused => (PAUSE.to_string(), "paused"),
+    player::Sound::Playing => (icon.to_string(), "playing"),
+  })
 }
 
 fn json_string(said: &str) -> Result<String, Never> {

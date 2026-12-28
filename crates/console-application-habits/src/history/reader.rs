@@ -1,10 +1,10 @@
 //! Read SQLite using the desktop's existing system tool. A private snapshot
 //! lets a browser keep its exclusive SQLite lock while still recording visits.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fmt;
@@ -232,13 +232,17 @@ fn run(
           .into_iter()
           .find(|word| diagnostic.contains(*word));
 
-        match reason {
-          Some("locked" | "readonly") => Err(Failure::Locked),
-          Some(_) | None => Err(Failure::Query),
-        }
+        run_diagnostic(reason)
       }
       Err(_unreadable) => Err(Failure::Query),
     },
+  }
+}
+
+fn run_diagnostic(reason: Option<&str>) -> Result<Vec<Count>, Failure> {
+  match reason {
+    Some("locked" | "readonly") => Err(Failure::Locked),
+    Some(_) | None => Err(Failure::Query),
   }
 }
 
@@ -420,29 +424,7 @@ mod tests {
     console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::create_folders(&nested),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&chromium),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&broken),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &wolf.join("profiles.ini"),
-      b"[InstallSomething]\nPath=bad\n[Profile0]\nIsRelative=1\nPath=nested/profile\n",
-    ))
-    .map_err(io::Error::other)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(
-        &chromium,
-        config.join("chromium/Duplicate"),
-      ),
-    )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &broken.join("History"),
-      b"unreadable database",
-    ))
-    .map_err(io::Error::other)?;
-    let wolf_db = nested.join("places.sqlite");
+    let wolf_db = prepare_wolf_db(&wolf, &nested, &config, &chromium, &broken)?;
     let chrome_db = chromium.join("History");
     let original = [(wolf_db, GECKO_SETUP), (chrome_db, CHROMIUM_SETUP)];
 
@@ -493,6 +475,39 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_wolf_db(
+    wolf: &PathBuf,
+    nested: &PathBuf,
+    config: &PathBuf,
+    chromium: &PathBuf,
+    broken: &PathBuf,
+  ) -> io::Result<PathBuf> {
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(chromium),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::create_folders(broken),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &wolf.join("profiles.ini"),
+      b"[InstallSomething]\nPath=bad\n[Profile0]\nIsRelative=1\nPath=nested/profile\n",
+    ))
+    .map_err(io::Error::other)?;
+    console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::symbolic_link(
+        chromium,
+        config.join("chromium/Duplicate"),
+      ),
+    )?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &broken.join("History"),
+      b"unreadable database",
+    ))
+    .map_err(io::Error::other)?;
+    Ok(nested.join("places.sqlite"))
   }
 
   #[test]

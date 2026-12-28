@@ -1,7 +1,7 @@
-use console_core_arithmetic::WithinLimitsAdd;
 use super::*;
 use crate::capacity::INTERFACE_ADDRESS_CAPACITY;
 use crate::wire::{InternetRepresentation, InternetSubnet};
+use console_core_arithmetic::WithinLimitsAdd;
 use std::ops::{Deref, DerefMut};
 use std::vec::Vec;
 

@@ -10,8 +10,8 @@ use std::process::{Command, ExitStatus, Output, Stdio};
 use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 pub use console_operating_system::Effect;
-use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
+use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 
 pub mod applications;
 mod progress;
@@ -292,10 +292,7 @@ fn read_query(output: &Output) -> Result<Ownership, Never> {
 
   match text {
     OwnerText::Unknown => Ok(Ownership::Unknown),
-    OwnerText::Read { stdout, stderr } => classified(
-      output,
-      Said { stdout, stderr },
-    ),
+    OwnerText::Read { stdout, stderr } => classified(output, Said { stdout, stderr }),
   }
 }
 

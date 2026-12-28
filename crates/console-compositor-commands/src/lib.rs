@@ -10,6 +10,7 @@ pub mod workspace;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use console_compositor_core::output::Power;
+use console_compositor_core::session::Protection;
 use console_compositor_layout::workspaces::{Direction, Visit};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -22,6 +23,35 @@ use workspace::{AbsoluteWorkspace, ControlWorkspace, ToggleSpecialWorkspace};
 pub const VERSION: u16 = 1;
 pub const CONTROL_ENV: &str = "CONSOLE_COMPOSITOR_CONTROL";
 pub const REQUEST_BYTES: u32 = 65_536;
+
+#[doc = "Shared wire representation for protection queries and refused stops."]
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProtectionSnapshot {
+  Unlocked,
+  Securing,
+  Locked,
+}
+
+impl From<Protection> for ProtectionSnapshot {
+  fn from(state: Protection) -> Self {
+    match state {
+      Protection::Unlocked => Self::Unlocked,
+      Protection::Securing => Self::Securing,
+      Protection::Locked => Self::Locked,
+    }
+  }
+}
+
+impl From<ProtectionSnapshot> for Protection {
+  fn from(state: ProtectionSnapshot) -> Self {
+    match state {
+      ProtectionSnapshot::Unlocked => Self::Unlocked,
+      ProtectionSnapshot::Securing => Self::Securing,
+      ProtectionSnapshot::Locked => Self::Locked,
+    }
+  }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

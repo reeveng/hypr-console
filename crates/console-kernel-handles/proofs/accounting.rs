@@ -76,7 +76,8 @@ fn receipt_releases_message_bytes_and_transfers_only_the_handle_charge() {
 
   match delivery_charges(sending, jobs, DeliveryCost { message, handles }) {
     Ok(DeliveryCharges::SameJob(after)) => {
-      assert!(same_job && queued <= u128::from(sender));
+      assert!(same_job);
+      assert!(queued <= u128::from(sender));
       assert!(after <= sender_share);
       assert_eq!(u128::from(after) + u128::from(message), u128::from(sender));
     }
@@ -84,8 +85,10 @@ fn receipt_releases_message_bytes_and_transfers_only_the_handle_charge() {
       sending: left,
       receiving: right,
     }) => {
-      assert!(!same_job && queued <= u128::from(sender));
-      assert!(left <= sender_share && right <= receiver_share);
+      assert!(!same_job);
+      assert!(queued <= u128::from(sender));
+      assert!(left <= sender_share);
+      assert!(right <= receiver_share);
       assert_eq!(u128::from(left) + queued, u128::from(sender));
       assert_eq!(u128::from(right), destination);
       assert_eq!(

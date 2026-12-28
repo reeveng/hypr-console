@@ -36,10 +36,10 @@
 //! machine would mark every migration done on a machine holding everything
 //! they sweep.
 
-use console_core_iteration::reject::*;
 use crate::Undone;
 use crate::sweeping::{Migration, Moment};
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

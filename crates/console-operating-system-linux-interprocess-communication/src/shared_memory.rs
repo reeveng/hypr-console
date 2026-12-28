@@ -28,10 +28,7 @@ impl SealedMemoryProvider for LocalMemory {
     let mut length = 0_u64;
 
     for bytes in chunks {
-      let size = u64::try_from(bytes.len()).map_err(|_too_large| io::ErrorKind::FileTooLarge)?;
-      let end = length
-        .checked_add(size)
-        .ok_or(io::ErrorKind::FileTooLarge)?;
+      let end = Self::seal_for_chunks(length, bytes)?;
 
       file.write_all_at(bytes, length)?;
       length = end;
@@ -41,5 +38,15 @@ impl SealedMemoryProvider for LocalMemory {
     fcntl_add_seals(&file, seals)?;
 
     Ok(SealedMemory { file, length })
+  }
+}
+
+impl LocalMemory {
+  fn seal_for_chunks(length: u64, bytes: &&[u8]) -> io::Result<u64> {
+    let size = u64::try_from(bytes.len()).map_err(|_too_large| io::ErrorKind::FileTooLarge)?;
+    let end = length
+      .checked_add(size)
+      .ok_or(io::ErrorKind::FileTooLarge)?;
+    Ok(end)
   }
 }

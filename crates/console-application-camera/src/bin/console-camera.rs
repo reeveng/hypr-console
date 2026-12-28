@@ -179,7 +179,12 @@ impl Camera {
   fn select_source(&mut self, source: u32) -> Result<(), Infallible> {
     let Ok(index) = index(source);
 
-    match SourceSelection::from(self.selected != source && self.sources.get(index).is_some()) {
+    let selected_source_selection = match SourceSelection::from(self.selected != source) {
+      SourceSelection::Switch => SourceSelection::from(self.sources.get(index).is_some()),
+      SourceSelection::Retain => SourceSelection::Retain,
+    };
+
+    match selected_source_selection {
       SourceSelection::Switch => {
         self.selected = source;
         self.start()
@@ -224,19 +229,7 @@ fn main() -> ExitCode {
 fn open() -> Result<(), Box<dyn Error>> {
   let mut surface = Surface::run(Surface::connect())?;
   let Ok(name) = InternalProgram::Camera.name();
-  surface.perform(Surface::request_window_sized(
-    &Window {
-      app_id: name.to_owned(),
-      title: "Camera".to_owned(),
-    },
-    Size {
-      width: 780,
-      height: 560,
-    },
-  ))?;
-
-  let wearing = theme::LocalPalette::run(theme::current())?;
-  surface.perform(Surface::configured())?;
+  let wearing = open_wearing(&mut surface, name)?;
   let mut camera = Camera {
     sources: Vec::new(),
     selected: 0,
@@ -260,6 +253,23 @@ fn open() -> Result<(), Box<dyn Error>> {
   let Ok(()) = camera.stop();
 
   outcome
+}
+
+fn open_wearing(surface: &mut Surface, name: &str) -> Result<Wearing, Box<dyn Error>> {
+  surface.perform(Surface::request_window_sized(
+    &Window {
+      app_id: name.to_owned(),
+      title: "Camera".to_owned(),
+    },
+    Size {
+      width: 780,
+      height: 560,
+    },
+  ))?;
+
+  let wearing = theme::LocalPalette::run(theme::current())?;
+  surface.perform(Surface::configured())?;
+  Ok(wearing)
 }
 
 fn run(
@@ -336,37 +346,7 @@ impl WindowState {
       None => self.layout = None,
     }
 
-    match &self.layout {
-      Some(visible) => {
-        let Ok(pointer) = surface.pointer_position();
-        let target = pointer.and_then(|point| {
-          let Ok(hit) = visible.hit(point, camera);
-
-          hit
-        });
-        let Ok(feedback) = self.hover.observe(target);
-        let cursor = target.map_or(PointerCursor::Default, |_| PointerCursor::Hand);
-        let Ok(()) = surface.set_pointer_cursor(cursor);
-        let current = Drawing::Ready {
-          points: visible.points,
-          scale,
-        };
-
-        match ((self.shown != current).then_some(()), feedback) {
-          (Some(()), _) | (None, Some(RepaintHover)) => {
-            view::paint(
-              surface,
-              visible,
-              camera,
-              (wearing, target.map(|(area, _)| area)),
-            )?;
-            self.shown = current;
-          }
-          (None, None) => {}
-        }
-      }
-      None => {}
-    }
+    self.turn_layout(surface, camera, wearing, scale)?;
 
     let wait = camera.stream.as_ref().map(|_| Duration::from_millis(33));
     surface.perform(Surface::wait(&[], wait))?;
@@ -412,6 +392,52 @@ impl WindowState {
     let Ok(now) = monotonic_time().run(&mut clock);
     let Ok(refresh) = camera.poll(now);
 
+    self.turn_with_refresh(refresh)
+  }
+
+  fn turn_layout(
+    &mut self,
+    surface: &mut Surface,
+    camera: &mut Camera,
+    wearing: &Wearing,
+    scale: Scale,
+  ) -> Result<(), SurfaceError> {
+    match &self.layout {
+      Some(visible) => {
+        let Ok(pointer) = surface.pointer_position();
+        let target = pointer.and_then(|point| {
+          let Ok(hit) = visible.hit(point, camera);
+
+          hit
+        });
+        let Ok(feedback) = self.hover.observe(target);
+        let cursor = target.map_or(PointerCursor::Default, |_| PointerCursor::Hand);
+        let Ok(()) = surface.set_pointer_cursor(cursor);
+        let current = Drawing::Ready {
+          points: visible.points,
+          scale,
+        };
+
+        match ((self.shown != current).then_some(()), feedback) {
+          (Some(()), _) | (None, Some(RepaintHover)) => {
+            view::paint(
+              surface,
+              visible,
+              camera,
+              (wearing, target.map(|(area, _)| area)),
+            )?;
+            self.shown = current;
+          }
+          (None, None) => {}
+        }
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+
+  fn turn_with_refresh(&mut self, refresh: Refresh) -> Result<WindowChange, SurfaceError> {
     match refresh {
       Refresh::Modified => self.shown = Drawing::Pending,
       Refresh::Unchanged => {}

@@ -1,10 +1,10 @@
 //! Forward relative motion to pointers on the focused seat and client.
 
-use console_core_iteration::reject::*;
 use super::{Desktop, Seat, wl_pointer, wl_seat};
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::input::RelativeMotion;
 use console_core_computer_concepts::Bit;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_operating_system::wayland::protocols::wp::relative_pointer::zv1::server::{
@@ -50,11 +50,13 @@ impl Seat {
     let Ok(high) = fitted::<u64, u32>(motion.microseconds.wrapping_shr(u32::BITS));
     let Ok(low) = fitted::<u64, u32>(motion.microseconds & u64::from(u32::MAX));
 
-    for pointer in self.relative_pointers.iter().reject(|pointer| {
-      !pointer.wire.is_alive()
-        || !pointer.parent.is_alive()
-        || !pointer.wire.id().same_client_as(&focused)
-    }) {
+    for pointer in self
+      .relative_pointers
+      .iter()
+      .reject(|pointer| !pointer.wire.is_alive())
+      .reject(|pointer| !pointer.parent.is_alive())
+      .reject(|pointer| !pointer.wire.id().same_client_as(&focused))
+    {
       pointer.wire.relative_motion(
         high,
         low,

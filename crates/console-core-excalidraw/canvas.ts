@@ -1,212 +1,554 @@
+import { match } from "effect/Boolean";
+import { ensure, withInput } from "./inputs.ts";
+import { type, when, exhaustive } from "effect/Match";
+import { isUnknown } from "effect/Predicate";
+import { fromNullishOr, match as optionMatch } from "effect/Option";
+import { constant, constVoid, constUndefined } from "effect/Function";
+import { applyPaint, resizeCanvas } from "./painting.ts";
 import type { Images, Item, Pair, Point } from "./types.ts";
-import { reject } from "./reject.ts";
-import { font, loadFont } from "./text.ts";
-import { center } from "./geometry.ts";
+import { differentType, reject } from "./reject.ts";
+import { DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT, font, loadFont } from "./text.ts";
+import { HALF, UNIT_SCALE, NO_ROTATION, ORIGIN, FULL_TURN, center } from "./geometry.ts";
 import { drawable } from "./scene.ts";
-export function bounds(items: Item[]) {
-  let left = Infinity,
-    top = Infinity,
-    right = -Infinity,
-    bottom = -Infinity;
-  for (const e of items) {
-    const { x, y, width: w, height: h } = e;
-    const points = e.points ?? [
-      [0, 0],
-      [w, 0],
-      [0, h],
-      [w, h],
+
+const EMPTY = 0;
+const DASH_LENGTH = 9;
+const DASH_GAP = 7;
+const DOT_LENGTH = 1;
+const DOT_GAP = 5;
+
+export const DOTTED = [DOT_LENGTH, DOT_GAP];
+export const DASHED = [DASH_LENGTH, DASH_GAP];
+
+const ARROW_HALF_WIDTH_RATIO = 0.45;
+const ARROW_LENGTH_RATIO = 0.35;
+const CORNER_DIVISOR = 4;
+const DEFAULT_STROKE = 1;
+const DIAMETER_FACTOR = 2;
+const DIAMOND_BACK = -2;
+const DOT_RADIUS = 4;
+const EXPORT_INSET = 16;
+const EXPORT_PADDING = EXPORT_INSET + EXPORT_INSET;
+const FIRST = 0;
+const FRAME_LABEL_Y = -6;
+
+export const FULL_OPACITY = 100;
+const HATCH_SPACING = 9;
+const LAST = -1;
+const BAR_RADIUS = 6;
+const MAX_ARROW_LENGTH = 14;
+const MAX_CORNER_RADIUS = 20;
+const MAX_EXPORT_SIDE = 8192;
+const MIN_PIXEL = 1;
+const PENULTIMATE = -2;
+const SECOND = 1;
+const SINGLE = 1;
+
+export function bounds({ items }: { items: Item[] }) {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+
+  for (const item of items) {
+    const { x, y, width: itemWidth, height: itemHeight } = item;
+    const points = item.points ?? [
+      [ORIGIN, ORIGIN],
+      [itemWidth, ORIGIN],
+      [ORIGIN, itemHeight],
+      [itemWidth, itemHeight],
     ];
-    const a = e.angle || 0,
-      c = Math.cos(a),
-      s = Math.sin(a);
-    const [cx, cy] = center(e);
+    const rotation = item.angle || NO_ROTATION;
+    const cosine = Math.cos(rotation);
+    const sine = Math.sin(rotation);
+    const [cx, cy] = center({ item });
+
     for (const [px, py] of points) {
-      const dx = px - cx,
-        dy = py - cy;
-      const rx = x + cx + dx * c - dy * s,
-        ry = y + cy + dx * s + dy * c;
+      const dx = px - cx;
+      const dy = py - cy;
+      const rx = x + cx + dx * cosine - dy * sine;
+      const ry = y + cy + dx * sine + dy * cosine;
+
       left = Math.min(left, rx);
       right = Math.max(right, rx);
       top = Math.min(top, ry);
       bottom = Math.max(bottom, ry);
     }
   }
-  if (![left, top, right, bottom].every(Number.isFinite)) return { x: 0, y: 0, w: 1, h: 1 };
-  return { x: left, y: top, w: Math.max(1, right - left), h: Math.max(1, bottom - top) };
+
+  return match([left, top, right, bottom].every(Number.isFinite), {
+    onFalse: constant({ height: 1, width: 1, x: 0, y: 0 }),
+    onTrue: constant({
+      height: Math.max(MIN_PIXEL, bottom - top),
+      width: Math.max(MIN_PIXEL, right - left),
+      x: left,
+      y: top,
+    }),
+  });
 }
 
-function outline(e: Item) {
-  const shape = new Path2D();
-  const { width: w, height: h } = e;
-  if (e.points?.length) {
-    shape.moveTo(...e.points[0]);
-    for (const p of e.points.slice(1)) shape.lineTo(...p);
-  } else if (e.type === "ellipse") {
-    shape.ellipse(w / 2, h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
-  } else if (e.type === "diamond") {
-    shape.moveTo(w / 2, 0);
-    shape.lineTo(w, h / 2);
-    shape.lineTo(w / 2, h);
-    shape.lineTo(0, h / 2);
-    shape.closePath();
-  } else {
-    shape.roundRect(0, 0, w, h, e.roundness ? Math.min(20, Math.abs(w) / 4, Math.abs(h) / 4) : 0);
+type Outline = { shape: Path2D; item: Item; line: boolean; kind: string };
+
+function polyline({ shape, item }: Outline) {
+  const [first, ...rest] = item.points!;
+
+  shape.moveTo(...first);
+
+  for (const point of rest) {
+    shape.lineTo(...point);
   }
+}
+
+function ellipse({ shape, item: { width, height } }: Outline) {
+  shape.ellipse(
+    width * HALF,
+    height * HALF,
+    Math.abs(width * HALF),
+    Math.abs(height * HALF),
+    ORIGIN,
+    ORIGIN,
+    FULL_TURN,
+  );
+}
+
+function diamond({ shape, item: { width, height } }: Outline) {
+  shape.moveTo(width * HALF, ORIGIN);
+  shape.lineTo(width, height * HALF);
+  shape.lineTo(width * HALF, height);
+  shape.lineTo(ORIGIN, height * HALF);
+  shape.closePath();
+}
+
+function rectangle({ shape, item: { width, height, roundness } }: Outline) {
+  const radius = Math.min(
+    MAX_CORNER_RADIUS,
+    Math.abs(width) / CORNER_DIVISOR,
+    Math.abs(height) / CORNER_DIVISOR,
+  );
+
+  shape.roundRect(
+    ORIGIN,
+    ORIGIN,
+    width,
+    height,
+    match(Boolean(roundness), { onFalse: constant(ORIGIN), onTrue: constant(radius) }),
+  );
+}
+
+const trace = type<Outline>().pipe(
+  when({ line: true }, polyline),
+  when({ kind: "ellipse" }, ellipse),
+  when({ kind: "diamond" }, diamond),
+  when(isUnknown, rectangle),
+  exhaustive,
+);
+
+function outline({ item }: { item: Item }) {
+  const shape = new Path2D();
+
+  trace({ item, kind: item.type, line: (item.points ?? []).length > EMPTY, shape });
+
   return shape;
 }
 
-export function hit(ctx: CanvasRenderingContext2D, e: Item, point: Point, margin: number) {
-  const a = e.angle || 0,
-    c = Math.cos(a),
-    s = Math.sin(a);
-  const [cx, cy] = center(e);
-  const dx = point.x - e.x - cx,
-    dy = point.y - e.y - cy;
-  const x = cx + dx * c + dy * s,
-    y = cy + dy * c - dx * s;
-  const path = outline(e);
+export function hit({
+  ctx,
+  item,
+  point,
+  margin,
+}: {
+  ctx: CanvasRenderingContext2D;
+  item: Item;
+  point: Point;
+  margin: number;
+}) {
+  const rotation = item.angle || NO_ROTATION;
+  const cosine = Math.cos(rotation);
+  const sine = Math.sin(rotation);
+  const [cx, cy] = center({ item });
+  const dx = point.x - item.x - cx;
+  const dy = point.y - item.y - cy;
+  const x = cx + dx * cosine + dy * sine;
+  const y = cy + dy * cosine - dx * sine;
+  const path = outline({ item });
+
   ctx.save();
   ctx.resetTransform();
-  ctx.lineWidth = (e.strokeWidth || 1) + margin * 2;
+  applyPaint({
+    ctx,
+    paint: { lineWidth: (item.strokeWidth ?? DEFAULT_STROKE) + margin * DIAMETER_FACTOR },
+  });
   const inside =
     ctx.isPointInStroke(path, x, y) ||
-    (!e.points && e.type !== "frame" && ctx.isPointInPath(path, x, y));
+    (!item.points && item.type !== "frame" && ctx.isPointInPath(path, x, y));
+
   ctx.restore();
-  return inside;
+
+  return match(inside, { onFalse: constUndefined, onTrue: constant(item) });
 }
 
-export function head(ctx: CanvasRenderingContext2D, type: string | null | undefined, tip: Pair, previous?: Pair) {
-  if (!type || !previous) return;
-  const angle = Math.atan2(tip[1] - previous[1], tip[0] - previous[0]);
+const drawMarker = type<Marker>().pipe(
+  when({ type: "dot" }, dot),
+  when({ type: "circle" }, dot),
+  when({ type: "circle_outline" }, dot),
+  when({ type: "bar" }, bar),
+  when(isUnknown, arrowhead),
+  exhaustive,
+);
+
+export function head({
+  ctx,
+  type: marker,
+  tip,
+  previous,
+}: {
+  ctx: CanvasRenderingContext2D;
+  type: string | null | undefined;
+  tip: Pair;
+  previous?: Pair;
+}) {
+  match(Boolean(marker && previous), {
+    onFalse: constVoid,
+    onTrue: drawHead.bind(globalThis, { ctx, previous: previous!, tip, type: marker! }),
+  });
+}
+
+type Context = CanvasRenderingContext2D;
+
+function drawHead({
+  ctx,
+  previous,
+  tip,
+  type: marker,
+}: {
+  ctx: Context;
+  previous: Pair;
+  tip: Pair;
+  type: string;
+}) {
+  const dx = tip[FIRST] - previous[FIRST];
+  const dy = tip[SECOND] - previous[SECOND];
+  const angle = Math.atan2(dy, dx);
+
   ctx.save();
   ctx.translate(...tip);
   ctx.rotate(angle);
   ctx.setLineDash([]);
-  ctx.fillStyle = ctx.strokeStyle;
+  applyPaint({ ctx, paint: { fillStyle: ctx.strokeStyle } });
   ctx.beginPath();
-  const length = Math.min(14, 0.35 * Math.hypot(tip[0] - previous[0], tip[1] - previous[1]));
-  const half = length * 0.45;
-  if (type === "dot" || type === "circle" || type === "circle_outline") {
-    ctx.arc(-4, 0, 4, 0, Math.PI * 2);
-    if (type !== "circle_outline") ctx.fill();
-  } else if (type === "bar") {
-    ctx.moveTo(0, -6);
-    ctx.lineTo(0, 6);
-  } else {
-    ctx.moveTo(-length, -half);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(-length, half);
-    if (type === "diamond" || type === "diamond_outline") ctx.lineTo(-2 * length, 0);
-    if (["triangle", "triangle_outline", "diamond", "diamond_outline"].includes(type))
-      ctx.closePath();
-    if (type === "triangle" || type === "diamond") ctx.fill();
-  }
+  const length = Math.min(MAX_ARROW_LENGTH, ARROW_LENGTH_RATIO * Math.hypot(dx, dy));
+  const half = length * ARROW_HALF_WIDTH_RATIO;
+
+  drawMarker({ ctx, half, length, type: marker });
   ctx.stroke();
   ctx.restore();
 }
 
-function draw(ctx: CanvasRenderingContext2D, e: Item, images: Images) {
-  const { width: w, height: h } = e;
-  const [cx, cy] = center(e);
-  ctx.translate(e.x + cx, e.y + cy);
-  ctx.rotate(e.angle || 0);
+type Marker = { ctx: Context; half: number; length: number; type: string };
+
+function dot({ ctx, type: marker }: Marker) {
+  ctx.arc(-DOT_RADIUS, ORIGIN, DOT_RADIUS, ORIGIN, FULL_TURN);
+  match(marker !== "circle_outline", {
+    onFalse: constVoid,
+    onTrue: fillMarker.bind(globalThis, { ctx }),
+  });
+}
+
+function fillMarker({ ctx }: { ctx: Context }) {
+  ctx.fill();
+}
+
+function bar({ ctx }: Marker) {
+  ctx.moveTo(ORIGIN, -BAR_RADIUS);
+  ctx.lineTo(ORIGIN, BAR_RADIUS);
+}
+
+function arrowhead({ ctx, half, length, type: marker }: Marker) {
+  ctx.moveTo(-length, -half);
+  ctx.lineTo(ORIGIN, ORIGIN);
+  ctx.lineTo(-length, half);
+  match(marker === "diamond" || marker === "diamond_outline", {
+    onFalse: constVoid,
+    onTrue: ctx.lineTo.bind(ctx, DIAMOND_BACK * length, ORIGIN),
+  });
+  match(["triangle", "triangle_outline", "diamond", "diamond_outline"].includes(marker), {
+    onFalse: constVoid,
+    onTrue: ctx.closePath.bind(ctx),
+  });
+  match(marker === "triangle" || marker === "diamond", {
+    onFalse: constVoid,
+    onTrue: fillMarker.bind(globalThis, { ctx }),
+  });
+}
+
+type PaintItem = { ctx: Context; images: Images; item: Item };
+const dashStyles = new Map([
+  ["dashed", DASHED],
+  ["dotted", DOTTED],
+]);
+const textPositions = new Map<CanvasTextAlign, number>([
+  ["center", HALF],
+  ["right", UNIT_SCALE],
+]);
+const drawContent = type<PaintItem>().pipe(
+  when({ item: { type: "text" } }, drawText),
+  when({ item: { type: "image" } }, drawImage),
+  when(isUnknown, drawShape),
+  exhaustive,
+);
+
+function draw({ ctx, images, item }: PaintItem) {
+  const [cx, cy] = center({ item });
+
+  ctx.translate(item.x + cx, item.y + cy);
+  ctx.rotate(item.angle || NO_ROTATION);
   ctx.translate(-cx, -cy);
-  ctx.globalAlpha = (e.opacity ?? 100) / 100;
-  ctx.strokeStyle = e.strokeColor ?? "#1e1e1e";
-  ctx.lineWidth = e.strokeWidth || 1;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  if (e.strokeStyle === "dashed") ctx.setLineDash([9, 7]);
-  if (e.strokeStyle === "dotted") ctx.setLineDash([1, 5]);
-  if (e.type === "text") {
-    ctx.fillStyle = ctx.strokeStyle;
-    const size = e.fontSize || 20;
-    ctx.font = font(e);
-    ctx.textBaseline = "top";
-    ctx.textAlign = e.textAlign ?? "left";
-    const x = ctx.textAlign === "center" ? w / 2 : ctx.textAlign === "right" ? w : 0;
-    const lines = String(e.text ?? "").split("\n");
-    lines.forEach((s, i) => ctx.fillText(s, x, i * size * (e.lineHeight ?? 1.25), w));
-  } else if (e.type === "image") {
-    const image = images.get(e.fileId!);
-    if (image?.naturalWidth) {
-      const [sx, sy] = e.scale ?? [1, 1];
-      ctx.translate(sx < 0 ? w : 0, sy < 0 ? h : 0);
-      ctx.scale(sx, sy);
-      const crop = e.crop;
-      if (crop) ctx.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, w, h);
-      else ctx.drawImage(image, 0, 0, w, h);
-    } else {
-      ctx.strokeStyle = "#888";
-      ctx.strokeRect(0, 0, w, h);
-    }
-  } else {
-    const shape = outline(e);
-    if (e.backgroundColor && e.backgroundColor !== "transparent") {
-      ctx.fillStyle = e.backgroundColor;
-      if (e.fillStyle === "solid") ctx.fill(shape);
-      else {
-        const tile = document.createElement("canvas");
-        tile.width = tile.height = 9;
-        const ink = tile.getContext("2d")!;
-        ink.strokeStyle = e.backgroundColor;
-        ink.lineWidth = 2;
-        ink.moveTo(0, 9);
-        ink.lineTo(9, 0);
-        if (e.fillStyle === "cross-hatch") {
-          ink.moveTo(0, 0);
-          ink.lineTo(9, 9);
-        }
-        ink.stroke();
-        ctx.fillStyle = ctx.createPattern(tile, "repeat")!;
-        ctx.fill(shape);
-      }
-    }
-    if (e.type === "frame") {
-      ctx.fillStyle = ctx.strokeStyle = "#868e96";
-      ctx.fillText(e.name ?? "Frame", 0, -6);
-    }
-    ctx.stroke(shape);
-    if (e.points && e.points.length > 1) {
-      head(ctx, e.startArrowhead, e.points[0], e.points[1]);
-      head(ctx, e.endArrowhead, e.points.at(-1)!, e.points.at(-2));
-    }
+  applyPaint({
+    ctx,
+    paint: {
+      globalAlpha: (item.opacity ?? FULL_OPACITY) / FULL_OPACITY,
+      lineCap: "round",
+      lineJoin: "round",
+      lineWidth: item.strokeWidth ?? DEFAULT_STROKE,
+      strokeStyle: item.strokeColor ?? "#1e1e1e",
+    },
+  });
+
+  optionMatch(fromNullishOr(dashStyles.get(item.strokeStyle ?? "")), {
+    onNone: constVoid,
+    onSome: ctx.setLineDash.bind(ctx),
+  });
+  drawContent({ ctx, images, item });
+}
+
+function drawText({ ctx, item }: PaintItem) {
+  const itemWidth = item.width;
+
+  applyPaint({ ctx, paint: { fillStyle: ctx.strokeStyle } });
+  const size = item.fontSize ?? DEFAULT_FONT_SIZE;
+
+  applyPaint({
+    ctx,
+    paint: { font: font({ item }), textAlign: item.textAlign ?? "left", textBaseline: "top" },
+  });
+  const x = (textPositions.get(ctx.textAlign) ?? ORIGIN) * itemWidth;
+  const lines = (item.text ?? "").split("\n");
+
+  for (const [index, line] of lines.entries()) {
+    ctx.fillText(line, x, index * size * (item.lineHeight ?? DEFAULT_LINE_HEIGHT), itemWidth);
   }
 }
 
-export function paint(ctx: CanvasRenderingContext2D, items: Item[], images: Images) {
-  const frames = new Map(reject(items, (e) => e.type !== "frame").map((e) => [e.id, e]));
+function drawImage({ ctx, images, item }: PaintItem) {
+  const image = images.get(item.fileId!);
+
+  match(Boolean(image && image.naturalWidth > ORIGIN), {
+    onFalse: placeholder.bind(globalThis, { ctx, item }),
+    onTrue: paintImage.bind(globalThis, { ctx, image: image!, item }),
+  });
+}
+
+function placeholder({ ctx, item }: { ctx: Context; item: Item }) {
+  applyPaint({ ctx, paint: { strokeStyle: "#888" } });
+  ctx.strokeRect(ORIGIN, ORIGIN, item.width, item.height);
+}
+
+function paintImage({ ctx, image, item }: { ctx: Context; image: HTMLImageElement; item: Item }) {
+  const { width: itemWidth, height: itemHeight } = item;
+  const [sx, sy] = item.scale ?? [UNIT_SCALE, UNIT_SCALE];
+
+  ctx.translate(
+    match(sx < ORIGIN, { onFalse: constant(ORIGIN), onTrue: constant(itemWidth) }),
+    match(sy < ORIGIN, { onFalse: constant(ORIGIN), onTrue: constant(itemHeight) }),
+  );
+  ctx.scale(sx, sy);
+  const crop = item.crop ?? {
+    height: image.naturalHeight,
+    width: image.naturalWidth,
+    x: ORIGIN,
+    y: ORIGIN,
+  };
+
+  ctx.drawImage(
+    image,
+    crop.x,
+    crop.y,
+    crop.width,
+    crop.height,
+    ORIGIN,
+    ORIGIN,
+    itemWidth,
+    itemHeight,
+  );
+}
+
+function crossHatch({ ink }: { ink: Context }) {
+  ink.moveTo(ORIGIN, ORIGIN);
+  ink.lineTo(HATCH_SPACING, HATCH_SPACING);
+}
+
+function hatch({ ctx, item }: PaintItem) {
+  const tile = document.createElement("canvas");
+
+  resizeCanvas({ canvas: tile, height: HATCH_SPACING, width: HATCH_SPACING });
+  const ink = tile.getContext("2d")!;
+
+  applyPaint({ ctx: ink, paint: { lineWidth: 2, strokeStyle: item.backgroundColor } });
+  ink.moveTo(ORIGIN, HATCH_SPACING);
+  ink.lineTo(HATCH_SPACING, ORIGIN);
+
+  match(item.fillStyle === "cross-hatch", {
+    onFalse: constVoid,
+    onTrue: crossHatch.bind(globalThis, { ink }),
+  });
+  ink.stroke();
+
+  return ctx.createPattern(tile, "repeat")!;
+}
+
+function fillShape({ ctx, item, shape, images }: PaintItem & { shape: Path2D }) {
+  const fillStyle = match(item.fillStyle === "solid", {
+    onFalse: hatch.bind(globalThis, { ctx, images, item }),
+    onTrue: constant(item.backgroundColor!),
+  });
+
+  applyPaint({ ctx, paint: { fillStyle } });
+  ctx.fill(shape);
+}
+
+function frameTitle({ ctx, item }: PaintItem) {
+  applyPaint({ ctx, paint: { fillStyle: "#868e96", strokeStyle: "#868e96" } });
+  ctx.fillText(item.name ?? "Frame", ORIGIN, FRAME_LABEL_Y);
+}
+
+function ends({ ctx, item }: PaintItem) {
+  const { points = [] } = item;
+
+  head({ ctx, previous: points[SECOND], tip: points[FIRST], type: item.startArrowhead });
+  head({ ctx, previous: points.at(PENULTIMATE), tip: points.at(LAST)!, type: item.endArrowhead });
+}
+
+function drawShape({ ctx, item, images }: PaintItem) {
+  const shape = outline({ item });
+  const params = { ctx, images, item };
+
+  match(Boolean(item.backgroundColor) && item.backgroundColor !== "transparent", {
+    onFalse: constVoid,
+    onTrue: fillShape.bind(globalThis, { ...params, shape }),
+  });
+  match(item.type === "frame", { onFalse: constVoid, onTrue: frameTitle.bind(globalThis, params) });
+  ctx.stroke(shape);
+  match((item.points ?? []).length > SINGLE, {
+    onFalse: constVoid,
+    onTrue: ends.bind(globalThis, params),
+  });
+}
+
+function frameEntry(item: Item): [string, Item] {
+  return [item.id, item];
+}
+
+function clip(this: Context, { x, y, width, height }: Item) {
+  this.beginPath();
+  this.rect(x, y, width, height);
+  this.clip();
+}
+
+export function paint({
+  ctx,
+  items,
+  images,
+}: {
+  ctx: CanvasRenderingContext2D;
+  items: Item[];
+  images: Images;
+}) {
+  const frames = new Map(
+    reject({
+      discard: differentType({ type: "frame" }),
+      items,
+    }).map(frameEntry),
+  );
+  const onSome = clip.bind(ctx);
+
   for (const item of items) {
     ctx.save();
-    const frame = frames.get(item.frameId!);
-    if (frame) {
-      ctx.beginPath();
-      ctx.rect(frame.x, frame.y, frame.width, frame.height);
-      ctx.clip();
-    }
-    draw(ctx, item, images);
+    optionMatch(fromNullishOr(frames.get(item.frameId!)), { onNone: constVoid, onSome });
+    draw({ ctx, images, item });
     ctx.restore();
   }
 }
 
-export async function picture(items: Item[], images: Images, background: string, side = 8192) {
-  if (!items.every(drawable)) throw new Error("Cannot export every element in this drawing");
-  const box = bounds(items);
-  const w = box.w + 32,
-    h = box.h + 32;
-  const scale = Math.min(1, Math.max(1, Math.min(8192, side)) / Math.max(w, h));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.floor(w * scale));
-  canvas.height = Math.max(1, Math.floor(h * scale));
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.scale(scale, scale);
-  ctx.translate(16 - box.x, 16 - box.y);
-  await Promise.all(
-    reject(items, (e) => e.type !== "image").map((e) => images.get(e.fileId!)?.decode()),
+function decode({ image }: { image: HTMLImageElement }) {
+  return image.decode();
+}
+
+type Resource = { images: Images; item: Item };
+
+function imageReady({ images, item }: Resource) {
+  return optionMatch(fromNullishOr(images.get(item.fileId!)), {
+    onNone: constUndefined,
+    onSome: withInput({ key: "image", run: decode }),
+  });
+}
+
+function fontReady({ item }: Resource) {
+  return loadFont({ id: item.fontFamily });
+}
+
+const resource = type<Resource>().pipe(
+  when({ item: { type: "image" } }, imageReady),
+  when({ item: { type: "text" } }, fontReady),
+  when(isUnknown, constUndefined),
+  exhaustive,
+);
+
+export async function picture({
+  items,
+  images,
+  background,
+  side = MAX_EXPORT_SIDE,
+}: {
+  items: Item[];
+  images: Images;
+  background: string;
+  side?: number;
+}) {
+  ensure({
+    condition: items.every(drawable),
+    message: "Cannot export every element in this drawing",
+  });
+  const box = bounds({ items });
+  const itemWidth = box.width + EXPORT_PADDING;
+  const itemHeight = box.height + EXPORT_PADDING;
+  const scale = Math.min(
+    MIN_PIXEL,
+    Math.max(MIN_PIXEL, Math.min(MAX_EXPORT_SIDE, side)) / Math.max(itemWidth, itemHeight),
   );
-  await Promise.all(reject(items, (e) => e.type !== "text").map((e) => loadFont(e.fontFamily)));
-  paint(ctx, items, images);
+  const canvas = document.createElement("canvas");
+
+  resizeCanvas({
+    canvas,
+    height: Math.max(MIN_PIXEL, Math.floor(itemHeight * scale)),
+    width: Math.max(MIN_PIXEL, Math.floor(itemWidth * scale)),
+  });
+  const ctx = canvas.getContext("2d")!;
+
+  applyPaint({ ctx, paint: { fillStyle: background } });
+  ctx.fillRect(ORIGIN, ORIGIN, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
+  ctx.translate(EXPORT_INSET - box.x, EXPORT_INSET - box.y);
+  const resources: Promise<void>[] = [];
+
+  for (const item of items) {
+    optionMatch(fromNullishOr(resource({ images, item })), {
+      onNone: constVoid,
+      onSome: resources.push.bind(resources),
+    });
+  }
+
+  await Promise.all(resources);
+  paint({ ctx, images, items });
+
   return canvas;
 }

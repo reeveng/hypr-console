@@ -125,15 +125,25 @@ struct BandPlane {
 }
 
 impl BandPlane {
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "checked stride and extent arithmetic computes the allocation layout before reserving an exact number of aligned chunks"
-    )
-  )]
   fn prepare(&mut self, geometry: PlaneGeometry) -> Rav1dResult {
     let Size { width, height } = geometry.rectangle.size;
+    let (sample_size, stride) = Self::row_layout(&geometry)?;
+    let row_bytes = width.checked_mul(sample_size).ok_or(Rav1dError::ERANGE)?;
+    let chunks_per_row = stride.wrapping_div(CHUNK_BYTES);
+    let target_chunks = height
+      .checked_mul(chunks_per_row)
+      .ok_or(Rav1dError::ERANGE)?;
+    self.ensure_storage(target_chunks)?;
+
+    self.rectangle = geometry.rectangle;
+    self.stride = stride;
+    self.row_bytes = row_bytes;
+    self.live_rows = height;
+    Ok(())
+  }
+
+  fn row_layout(geometry: &PlaneGeometry) -> Rav1dResult<(u64, u64)> {
+    let width = geometry.rectangle.size.width;
     let aligned_width = match geometry.superblock_width {
       0 => width,
       alignment => width
@@ -147,11 +157,17 @@ impl BandPlane {
     let stride = padded_bytes
       .checked_next_multiple_of(CHUNK_BYTES)
       .ok_or(Rav1dError::ERANGE)?;
-    let row_bytes = width.checked_mul(sample_size).ok_or(Rav1dError::ERANGE)?;
-    let chunks_per_row = stride.wrapping_div(CHUNK_BYTES);
-    let target_chunks = height
-      .checked_mul(chunks_per_row)
-      .ok_or(Rav1dError::ERANGE)?;
+    Ok((sample_size, stride))
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit088_no_arriving_length",
+    expect(
+      explicit088_no_arriving_length,
+      reason = "checked stride and extent arithmetic computes the allocation layout before reserving an exact number of aligned chunks"
+    )
+  )]
+  fn ensure_storage(&mut self, target_chunks: u64) -> Rav1dResult {
     let Ok(available_chunks) = fixed_index(self.storage.len());
 
     match target_chunks.checked_sub(available_chunks) {
@@ -174,10 +190,6 @@ impl BandPlane {
       Some(0) | None => {}
     }
 
-    self.rectangle = geometry.rectangle;
-    self.stride = stride;
-    self.row_bytes = row_bytes;
-    self.live_rows = height;
     Ok(())
   }
 
@@ -941,11 +953,13 @@ pub(crate) fn frame_setup(
 
   let [luma, chroma_u, chroma_v] = &picture.data;
   let plane_is_available =
-    |plane: &Rav1dPictureDataComponent| plane.stride() > 0 && plane.byte_len() != 0;
+    |plane: &Rav1dPictureDataComponent| matches!((plane.stride(), plane.byte_len()), (1.., 1..));
   let available = match f.cur.p.layout {
     Rav1dPixelLayout::I400 => plane_is_available(luma),
     Rav1dPixelLayout::I420 | Rav1dPixelLayout::I422 | Rav1dPixelLayout::I444 => {
-      plane_is_available(luma) && plane_is_available(chroma_u) && plane_is_available(chroma_v)
+      [luma, chroma_u, chroma_v]
+        .into_iter()
+        .all(plane_is_available)
     }
   };
 
@@ -958,12 +972,7 @@ fn band_geometry(
   tile: &Rav1dTileStateTiling,
   row: i32,
 ) -> Rav1dResult<BandGeometry> {
-  let column_count = tile
-    .col_end
-    .checked_sub(tile.col_start)
-    .ok_or(Rav1dError::ERANGE)?;
-  let stride_blocks = u64::try_from(f.sb_step).map_err(|_bad_step| Rav1dError::EINVAL)?;
-  let block_columns = u64::try_from(column_count).map_err(|_bad_width| Rav1dError::EINVAL)?;
+  let (stride_blocks, block_columns) = band_geometry_stride_blocks(f, tile)?;
   let start_column = u64::try_from(tile.col_start).map_err(|_bad_column| Rav1dError::EINVAL)?;
   let start_row = u64::try_from(row).map_err(|_bad_row| Rav1dError::EINVAL)?;
   let superblock_size = stride_blocks.wrapping_mul(4);
@@ -986,7 +995,29 @@ fn band_geometry(
     },
   };
 
-  let chroma = match f.cur.p.layout {
+  let Ok(chroma) = band_geometry_chroma(f, luma);
+
+  Ok(BandGeometry { luma, chroma })
+}
+
+fn band_geometry_stride_blocks(
+  f: &Rav1dFrameData,
+  tile: &Rav1dTileStateTiling,
+) -> Rav1dResult<(u64, u64)> {
+  let column_count = tile
+    .col_end
+    .checked_sub(tile.col_start)
+    .ok_or(Rav1dError::ERANGE)?;
+  let stride_blocks = u64::try_from(f.sb_step).map_err(|_bad_step| Rav1dError::EINVAL)?;
+  let block_columns = u64::try_from(column_count).map_err(|_bad_width| Rav1dError::EINVAL)?;
+  Ok((stride_blocks, block_columns))
+}
+
+fn band_geometry_chroma(
+  f: &Rav1dFrameData,
+  luma: PlaneGeometry,
+) -> core::result::Result<Option<PlaneGeometry>, Never> {
+  Ok(match f.cur.p.layout {
     Rav1dPixelLayout::I400 => None,
     Rav1dPixelLayout::I420 => {
       let Ok(chroma) = luma.subsampled(Point { x: 1, y: 1 });
@@ -997,9 +1028,7 @@ fn band_geometry(
       Some(chroma)
     }
     Rav1dPixelLayout::I444 => Some(luma),
-  };
-
-  Ok(BandGeometry { luma, chroma })
+  })
 }
 
 pub(crate) fn arm_sbrow(f: &Rav1dFrameData, t: &mut Rav1dTaskContext) -> Rav1dResult {
@@ -1020,6 +1049,15 @@ pub(crate) fn arm_sbrow(f: &Rav1dFrameData, t: &mut Rav1dTaskContext) -> Rav1dRe
 
   let row_end = t.b.y.checked_add(f.sb_step).ok_or(Rav1dError::ERANGE)?;
   let visible_end = row_end.min(tiling.row_end);
+  arm_sbrow_with_visible_end(f, t, tiling, visible_end)
+}
+
+fn arm_sbrow_with_visible_end(
+  f: &Rav1dFrameData,
+  t: &mut Rav1dTaskContext,
+  tiling: &Rav1dTileStateTiling,
+  visible_end: i32,
+) -> Rav1dResult {
   let row_count = visible_end.checked_sub(t.b.y).ok_or(Rav1dError::ERANGE)?;
   let live = match row_count {
     1.. => {
@@ -1032,6 +1070,15 @@ pub(crate) fn arm_sbrow(f: &Rav1dFrameData, t: &mut Rav1dTaskContext) -> Rav1dRe
 
   let geometry = band_geometry(f, tiling, t.b.y)?;
 
+  arm_sbrow_with_geometry(f, t, live, geometry)
+}
+
+fn arm_sbrow_with_geometry(
+  f: &Rav1dFrameData,
+  t: &mut Rav1dTaskContext,
+  live: u64,
+  geometry: BandGeometry,
+) -> Rav1dResult {
   match t.recon_band.arm(geometry) {
     Ok(()) => {}
     Err(Rav1dError::ENOMEM) => return Ok(()),
@@ -1092,15 +1139,21 @@ pub(crate) fn stitch_sbrow<BD: BitDepth>(
       let mut destination_row = destination.slice_mut::<BD, _>((offset.., ..columns));
       let destination_bytes = zerocopy::IntoBytes::as_mut_bytes(&mut *destination_row);
 
-      match destination_bytes.len().cmp(&source.len()) {
-        Ordering::Equal => {
-          for (target, &byte) in destination_bytes.iter_mut().zip(source) {
-            *target = byte;
-          }
-        }
-        Ordering::Less | Ordering::Greater => return Err(Rav1dError::EINVAL),
+      stitch_sbrow_for_row(source, destination_bytes)?;
+    }
+  }
+
+  Ok(())
+}
+
+fn stitch_sbrow_for_row(source: &[u8], destination_bytes: &mut [u8]) -> Rav1dResult {
+  match destination_bytes.len().cmp(&source.len()) {
+    Ordering::Equal => {
+      for (target, &byte) in destination_bytes.iter_mut().zip(source) {
+        *target = byte;
       }
     }
+    Ordering::Less | Ordering::Greater => return Err(Rav1dError::EINVAL),
   }
 
   Ok(())
@@ -1133,6 +1186,18 @@ mod tests {
 
   #[test]
   fn translation_is_plane_coordinates_minus_origin() -> Rav1dResult {
+    let band = prepare_band()?;
+
+    let [luma, ..] = &band.planes;
+    let first_row = luma.row_bytes(0)?;
+    let next_row = luma.row_bytes(1)?;
+    assert_eq!(first_row.first(), Some(&7));
+    assert_eq!(next_row.get(2), Some(&9));
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_band() -> core::result::Result<ReconBand, Rav1dError> {
     let mut band = band_of(Size {
       width: 96,
       height: 8,
@@ -1141,13 +1206,7 @@ mod tests {
     first.set::<BitDepth8>(7)?;
     let mut other = dst_at(&mut band, Point { x: 34, y: 17 })?;
     other.set::<BitDepth8>(9)?;
-
-    let [luma, ..] = &band.planes;
-    let first_row = luma.row_bytes(0)?;
-    let next_row = luma.row_bytes(1)?;
-    assert_eq!(first_row.first(), Some(&7));
-    assert_eq!(next_row.get(2), Some(&9));
-    Ok(())
+    Ok(band)
   }
 
   #[test]

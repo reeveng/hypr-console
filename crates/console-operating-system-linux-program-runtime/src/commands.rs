@@ -22,14 +22,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use console_operating_system_linux_systemd::{Wrapped, command_in_a_scope_of_its_own};
 use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
+use console_core_processes::PrivateLine;
 use console_core_processes::commands;
 pub use console_core_processes::commands::{
   COMMAND_BUDGET, CaptureBudget, capture_command, capture_stdout, command_status,
 };
 use console_core_time::monotonic_time;
+use console_operating_system_linux_systemd::{Wrapped, command_in_a_scope_of_its_own};
 use console_operating_system_process_supervision_local::{
   BoundToParent, Forked, LocalSupervision, start_command_in_own_session,
 };
@@ -74,7 +75,15 @@ pub fn alongside_process(
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn fork(invocation: &Invocation, streams: Streams) -> impl Effect<Forked, io::Error, Linux> {
-  move |platform: &mut Linux| platform.fork(invocation, streams)
+  move |platform: &mut Linux| platform.fork(invocation, streams, None)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn fork_private(
+  invocation: &Invocation,
+  input: PrivateLine,
+) -> impl Effect<Forked, io::Error, Linux> {
+  move |platform: &mut Linux| platform.fork(invocation, Streams::QUIET, Some(input))
 }
 
 pub fn invocation(words: &[String]) -> Result<Option<Invocation>, Never> {
@@ -130,10 +139,20 @@ impl Linux {
     self.executables.launched(&invocation.program, launched)
   }
 
-  fn fork(&mut self, invocation: &Invocation, streams: Streams) -> io::Result<Forked> {
+  fn fork(
+    &mut self,
+    invocation: &Invocation,
+    streams: Streams,
+    input: Option<PrivateLine>,
+  ) -> io::Result<Forked> {
     let Ok(mut command) = self.prepare(invocation, streams);
 
-    command.stdin(Stdio::null());
+    match input {
+      Some(line) => line.attach(&mut command)?,
+      None => {
+        command.stdin(Stdio::null());
+      }
+    }
 
     let launched = LocalSupervision::run(supervision::in_group(&mut command));
 
@@ -186,14 +205,7 @@ impl Platform for Linux {
     streams: Streams,
     report: Option<Report<'_>>,
   ) -> io::Result<Completion> {
-    let Ok(mut command) = self.prepare(invocation, streams);
-
-    match streams.stdout {
-      Stream::Capture => {
-        command.stdin(Stdio::null());
-      }
-      Stream::Inherit | Stream::Discard => {}
-    }
+    let Ok(mut command) = self.run_command(invocation, streams);
 
     let budget = match self.query_timeout {
       Some(time) => {
@@ -237,19 +249,7 @@ impl Platform for Linux {
         command
       }
       Launch::Application => {
-        let Ok((wrapped, mut command)) = command_in_a_scope_of_its_own(
-          None,
-          invocation.program.as_os_str(),
-          &invocation.arguments,
-        )
-        .run(&mut self.systemd);
-
-        match wrapped {
-          Wrapped::InAScope => {}
-          Wrapped::AsItWasHandedIn => {
-            let Ok(()) = start_command_in_own_session().run(&mut command);
-          }
-        }
+        let Ok(mut command) = self.spawn_for_application(invocation);
 
         let Ok(()) = self.configure(&mut command, streams);
 
@@ -263,6 +263,36 @@ impl Platform for Linux {
     let Ok(()) = reap_in_background(started);
 
     Ok(())
+  }
+}
+
+impl Linux {
+  fn run_command(&mut self, invocation: &Invocation, streams: Streams) -> Result<Command, Never> {
+    let Ok(mut command) = self.prepare(invocation, streams);
+
+    match streams.stdout {
+      Stream::Capture => {
+        command.stdin(Stdio::null());
+      }
+      Stream::Inherit | Stream::Discard => {}
+    }
+
+    Ok(command)
+  }
+
+  fn spawn_for_application(&mut self, invocation: &Invocation) -> Result<Command, Never> {
+    let Ok((wrapped, mut command)) =
+      command_in_a_scope_of_its_own(None, invocation.program.as_os_str(), &invocation.arguments)
+        .run(&mut self.systemd);
+
+    match wrapped {
+      Wrapped::InAScope => {}
+      Wrapped::AsItWasHandedIn => {
+        let Ok(()) = start_command_in_own_session().run(&mut command);
+      }
+    }
+
+    Ok(command)
   }
 }
 

@@ -157,41 +157,48 @@ fn identify() -> Result<(), Unidentified> {
   };
 
   println!("Press a button. Ctrl-C to stop.\n");
-  let Ok(ink) = ink();
-  let Ok(initial_clock) = LiveClock::started();
-
-  let listened = iterate((claim, initial_clock), |(mut controller, mut clock)| {
-    let Ok(heard) = controller.receive();
-
-    'over_presses: for (which, event) in heard.events {
-      let Ok(description) = describe_event(which, event.kind, event.code, event.value);
-
-      let said = match description {
-        Some(text) => text,
-        None => continue 'over_presses,
-      };
-
-      println!("  {}{said}{}", ink.bold, ink.off);
-    }
-
-    match heard.unplugged.len() {
-      0 => {}
-      1.. => {
-        eprintln!("console-buttons: the controller was unplugged");
-
-        return Ok(Step::Halt(()));
-      }
-    }
-
-    let Ok(()) = clock.pause(WAIT);
-
-    Ok(Step::Again((controller, clock)))
-  });
+  let Ok(listened) = identify_listened(claim);
 
   match listened {
     Ok(()) => Ok(()),
     Err(Endless) => Ok(()),
   }
+}
+
+fn identify_listened(claim: Claim) -> Result<Result<(), Endless>, Never> {
+  let Ok(ink) = ink();
+  let Ok(initial_clock) = LiveClock::started();
+
+  Ok(iterate(
+    (claim, initial_clock),
+    |(mut controller, mut clock)| {
+      let Ok(heard) = controller.receive();
+
+      'over_presses: for (which, event) in heard.events {
+        let Ok(description) = describe_event(which, event.kind, event.code, event.value);
+
+        let said = match description {
+          Some(text) => text,
+          None => continue 'over_presses,
+        };
+
+        println!("  {}{said}{}", ink.bold, ink.off);
+      }
+
+      match heard.unplugged.len() {
+        0 => {}
+        1.. => {
+          eprintln!("console-buttons: the controller was unplugged");
+
+          return Ok(Step::Halt(()));
+        }
+      }
+
+      let Ok(()) = clock.pause(WAIT);
+
+      Ok(Step::Again((controller, clock)))
+    },
+  ))
 }
 
 fn describe_event(
@@ -202,10 +209,7 @@ fn describe_event(
 ) -> Result<Option<String>, Never> {
   let Ok(device) = which.said();
 
-  let raw = match kind {
-    EventType::KEY => format!("code {code}, {:?}, on the {device}", KeyCode(code)),
-    _ => format!("axis {code} at {value}, on the {device}"),
-  };
+  let Ok(raw) = describe_event_kind(kind, code, value, device);
 
   let Ok(said) = console_input_focus::translate(which, kind, code, value);
 
@@ -222,11 +226,7 @@ fn describe_event(
       trigger,
       direction: Direction::Down,
     } => {
-      let Ok(trigger_name) = trigger_spoken(trigger);
-      let held = match trigger_name {
-        Some(spoken) => spoken,
-        None => trigger,
-      };
+      let Ok(held) = describe_event_for_trigger(trigger);
 
       Some(format!("{held}  ({raw})"))
     }
@@ -266,6 +266,26 @@ fn describe_event(
       value: _,
     }
     | InputEvent::None => None,
+  })
+}
+
+fn describe_event_kind(
+  kind: EventType,
+  code: u16,
+  value: i32,
+  device: &str,
+) -> Result<String, Never> {
+  Ok(match kind {
+    EventType::KEY => format!("code {code}, {:?}, on the {device}", KeyCode(code)),
+    _ => format!("axis {code} at {value}, on the {device}"),
+  })
+}
+
+fn describe_event_for_trigger(trigger: &str) -> Result<&str, Never> {
+  let Ok(trigger_name) = trigger_spoken(trigger);
+  Ok(match trigger_name {
+    Some(spoken) => spoken,
+    None => trigger,
   })
 }
 

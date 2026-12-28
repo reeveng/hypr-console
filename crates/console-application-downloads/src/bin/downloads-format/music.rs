@@ -35,11 +35,13 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
       Err(fault) => Exit::Failure(Cause::Fail(fault)),
     },
     Claim::Busy => {
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        APPLICATION,
-        "Music Library conversion is already running",
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          APPLICATION,
+          "Music Library conversion is already running",
+          None,
+        ),
+      );
 
       Exit::Success(())
     }
@@ -49,11 +51,13 @@ pub(super) fn format(folder: &Path) -> Result<ExitCode, Never> {
     Exit::Success(()) => ExitCode::SUCCESS,
     Exit::Failure(fault) => {
       console_core_logging::warn!("Music Library conversion could not finish: {fault}");
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        APPLICATION,
-        "Music Library conversion could not finish",
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          APPLICATION,
+          "Music Library conversion could not finish",
+          None,
+        ),
+      );
 
       ExitCode::FAILURE
     }
@@ -147,16 +151,10 @@ impl SingleEffectMachine for Conversion {
           state: State::Converting(converted),
           effect: Some(Effect::Convert(batch)),
         },
-        [] => match converted.made {
-          0 => Turn {
-            state: State::Notifying,
-            effect: Some(Effect::Notify(converted)),
-          },
-          _ => Turn {
-            state: State::Refreshing(converted),
-            effect: Some(Effect::Refresh),
-          },
-        },
+        [] => {
+          let Ok(single_transition) = Self::handle_made(converted);
+          single_transition
+        }
       },
       (State::Converting(mut converted), Request::Converted(batch)) => {
         for result in batch.into_iter().flatten() {
@@ -179,6 +177,21 @@ impl SingleEffectMachine for Conversion {
       (unchanged, _) => Turn {
         state: unchanged,
         effect: None,
+      },
+    })
+  }
+}
+
+impl Conversion {
+  fn handle_made(converted: Converted) -> Result<SingleTransition<State, Effect>, Never> {
+    Ok(match converted.made {
+      0 => Turn {
+        state: State::Notifying,
+        effect: Some(Effect::Notify(converted)),
+      },
+      _ => Turn {
+        state: State::Refreshing(converted),
+        effect: Some(Effect::Refresh),
       },
     })
   }

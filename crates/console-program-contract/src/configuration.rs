@@ -53,7 +53,9 @@ pub enum Reply<const N: usize> {
   Replaced(Result<(), Error>),
 }
 
-impl<F: File, const N: usize> console_core_effect::portable::Effect<Reply<N>, Never, F> for Effect<N> {
+impl<F: File, const N: usize> console_core_effect::portable::Effect<Reply<N>, Never, F>
+  for Effect<N>
+{
   fn run(self, record: &mut F) -> Result<Reply<N>, Never> {
     Ok(match self {
       Effect::Read => Reply::Read(record.read()),

@@ -19,7 +19,7 @@ console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-atomic-writes.workspace = true
 console-core-checksums.workspace = true
 console-core-places.workspace = true
-console-core-randomness.workspace = true
+console-core-randomness = { workspace = true, features = ["host"] }
 console-core-time.workspace = true
 console-waiting.workspace = true
 rustix.workspace = true

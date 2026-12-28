@@ -1,5 +1,6 @@
 use console_core_computer_concepts::Equality;
 use console_core_fixed_capacity_vectors::FixedVec;
+use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_paths::ScalarProximity;
 use core::cmp::Ordering;
@@ -7,7 +8,7 @@ use core::f64::consts::PI;
 use core::num::FpCategory;
 use kurbo::{CubicBez, bezier};
 
-use super::point64::{AxisIntercept, Point64, SearchAxis};
+use super::axis::{AxisIntercept, SearchAxis};
 use super::quad64::{self, Parameters, RealRoot, RealRoots};
 use super::{BoundsCheck, CubeRootArgument, Parameter, Scalar64, cube_root};
 
@@ -15,23 +16,23 @@ use super::{BoundsCheck, CubeRootArgument, Parameter, Scalar64, cube_root};
 use console_core_paths::NoStdFloat;
 
 pub struct Cubic64 {
-  points: [Point64; 4],
+  points: [Point<f64>; 4],
 }
 
 impl Cubic64 {
-  pub fn new(points: [Point64; 4]) -> Result<Self, Never> {
+  pub fn new(points: [Point<f64>; 4]) -> Result<Self, Never> {
     Ok(Self { points })
   }
 
   pub fn axis_coordinates(&self, axis: SearchAxis) -> Result<[f64; 4], Never> {
     Ok(self.points.map(|point| {
-      let Ok(value) = point.axis_coord(axis);
+      let Ok(value) = axis.coordinate(point);
 
       value
     }))
   }
 
-  pub fn point_at(&self, Parameter(t): Parameter) -> Result<Point64, Never> {
+  pub fn point_at(&self, Parameter(t): Parameter) -> Result<Point<f64>, Never> {
     let [start, first, second, end] = self.points;
 
     match (t.classify(), t.to_bits() == 1.0_f64.to_bits()) {
@@ -40,17 +41,8 @@ impl Cubic64 {
       _ => {}
     }
 
-    let curve = CubicBez::new(
-      (start.x, start.y),
-      (first.x, first.y),
-      (second.x, second.y),
-      (end.x, end.y),
-    );
-    let point = bezier::evaluate_cubic_bernstein(curve, t);
-    Ok(Point64 {
-      x: point.x,
-      y: point.y,
-    })
+    let curve = CubicBez::new(start, first, second, end);
+    Ok(Point::from(bezier::evaluate_cubic_bernstein(curve, t)))
   }
 
   pub fn search_roots(&self, intercept: AxisIntercept) -> Result<Parameters, Never> {
@@ -62,13 +54,7 @@ impl Cubic64 {
     samples.extend(extrema);
     samples.extend(inflections);
     samples.push(Parameter(0.0));
-    samples.sort_by(|left, right| match left.0.partial_cmp(&right.0) {
-      Some(order) => order,
-      None => Ordering::Equal,
-    });
-    samples.push(Parameter(1.0));
-
-    let mut roots = Parameters::new();
+    let Ok(mut roots) = Self::search_roots_sort_by(&mut samples);
 
     for &[min, max] in samples.array_windows::<2>() {
       match min.0.partial_cmp(&max.0) {
@@ -90,6 +76,18 @@ impl Cubic64 {
     Ok(roots)
   }
 
+  fn search_roots_sort_by(
+    samples: &mut FixedVec<Parameter, 6>,
+  ) -> Result<FixedVec<Parameter, 3>, Never> {
+    samples.sort_by(|left, right| match left.0.partial_cmp(&right.0) {
+      Some(order) => order,
+      None => Ordering::Equal,
+    });
+    samples.push(Parameter(1.0));
+
+    Ok(Parameters::new())
+  }
+
   fn inflections(&self) -> Result<Parameters, Never> {
     let Ok(x) = self.axis_coordinates(SearchAxis::X);
     let Ok(y) = self.axis_coordinates(SearchAxis::Y);
@@ -105,21 +103,21 @@ impl Cubic64 {
     let mut t = (min + max) / 2.0;
     let mut step = (t - min) / 2.0;
     let Ok(mut point) = self.point_at(Parameter(t));
-    let Ok(position) = point.axis_coord(intercept.axis);
+    let Ok(position) = intercept.axis.coordinate(point);
     let mut distance = position - intercept.position;
 
     for _ in 0..1076 {
       let previous = min.max(t - step);
       let Ok(earlier) = self.point_at(Parameter(previous));
 
-      let Ok(proximity) = earlier.near(point);
+      let Ok(proximity) = proximity([earlier, point]);
 
       match proximity {
         ScalarProximity::WithinTolerance => return Ok(None),
         ScalarProximity::OutsideTolerance => {}
       }
 
-      let Ok(earlier_position) = earlier.axis_coord(intercept.axis);
+      let Ok(earlier_position) = intercept.axis.coordinate(earlier);
       let earlier_distance = earlier_position - intercept.position;
       let prior_step = step;
       step /= 2.0;
@@ -147,7 +145,7 @@ impl Cubic64 {
 
       let Ok(sample) = self.point_at(Parameter(t));
       point = sample;
-      let Ok(current) = point.axis_coord(intercept.axis);
+      let Ok(current) = intercept.axis.coordinate(point);
       distance = current - intercept.position;
 
       match current.approximately_equal(intercept.position) {
@@ -169,7 +167,7 @@ impl Cubic64 {
   fn try_later(
     &self,
     [next, max]: [Parameter; 2],
-    current: Point64,
+    current: Point<f64>,
     intercept: AxisIntercept,
     distance: f64,
   ) -> Result<SearchMove, Never> {
@@ -180,14 +178,14 @@ impl Cubic64 {
 
     let Ok(later) = self.point_at(next);
 
-    let Ok(proximity) = later.near(current);
+    let Ok(proximity) = proximity([later, current]);
 
     match proximity {
       ScalarProximity::WithinTolerance => return Ok(SearchMove::Unreachable),
       ScalarProximity::OutsideTolerance => {}
     }
 
-    let Ok(position) = later.axis_coord(intercept.axis);
+    let Ok(position) = intercept.axis.coordinate(later);
     let later_distance = position - intercept.position;
     Ok(
       match (
@@ -204,19 +202,26 @@ impl Cubic64 {
     )
   }
 
-  pub fn chop_at(&self, parameter: Parameter) -> Result<[Point64; 7], Never> {
+  pub fn chop_at(&self, parameter: Parameter) -> Result<[Point<f64>; 7], Never> {
     let Ok(x) = self.axis_coordinates(SearchAxis::X);
     let Ok(y) = self.axis_coordinates(SearchAxis::Y);
     let Ok(columns) = split_coordinates(x, parameter);
     let Ok(rows) = split_coordinates(y, parameter);
-    let mut points = [Point64::default(); 7];
+    let mut points = [Point::default(); 7];
 
     for (point, (column, row)) in points.iter_mut().zip(columns.into_iter().zip(rows)) {
-      *point = Point64 { x: column, y: row };
+      *point = Point { x: column, y: row };
     }
 
     Ok(points)
   }
+}
+
+fn proximity([first, second]: [Point<f64>; 2]) -> Result<ScalarProximity, Never> {
+  Ok(match first.x.approximately_equal_half(second.x) {
+    ScalarProximity::WithinTolerance => first.y.approximately_equal_half(second.y),
+    ScalarProximity::OutsideTolerance => ScalarProximity::OutsideTolerance,
+  })
 }
 
 enum SearchMove {
@@ -238,18 +243,22 @@ pub(super) fn unit_roots(coefficients: [f64; 4]) -> Result<Parameters, Never> {
 
   for &RealRoot(value) in &candidates {
     match (
-      value.approximately_one_or_less() != BoundsCheck::Within
-        && value.between([1.0, 1.00005]) == BoundsCheck::Within,
-      value.approximately_zero_or_more() != BoundsCheck::Within
-        && value.between([-0.00005, 0.0]) == BoundsCheck::Within,
+      value.approximately_one_or_less(),
+      value.approximately_zero_or_more(),
     ) {
-      (true, _) => {
-        let Ok(()) = quad64::add_parameter(&mut roots, Parameter(1.0));
-      }
-      (false, true) => {
-        let Ok(()) = quad64::add_parameter(&mut roots, Parameter(0.0));
-      }
-      (false, false) => {}
+      (BoundsCheck::Outside, _) => match value.between([1.0, 1.00005]) {
+        BoundsCheck::Within => {
+          let Ok(()) = quad64::add_parameter(&mut roots, Parameter(1.0));
+        }
+        BoundsCheck::Outside => {}
+      },
+      (_, BoundsCheck::Outside) => match value.between([-0.00005, 0.0]) {
+        BoundsCheck::Within => {
+          let Ok(()) = quad64::add_parameter(&mut roots, Parameter(0.0));
+        }
+        BoundsCheck::Outside => {}
+      },
+      _ => {}
     }
   }
 
@@ -285,14 +294,7 @@ fn roots_real([a, b, c, d]: [f64; 4]) -> Result<RealRoots, Never> {
       ScalarProximity::WithinTolerance,
     ] => {
       let Ok(mut roots) = quad64::roots_real([a, b, c]);
-      let already_present = roots
-        .iter()
-        .any(|root| root.0.approximately_zero() == ScalarProximity::WithinTolerance);
-
-      match ScalarProximity::from(already_present) {
-        ScalarProximity::WithinTolerance => {}
-        ScalarProximity::OutsideTolerance => roots.push(RealRoot(0.0)),
-      }
+      let Ok(()) = roots_real_already_present(&mut roots);
 
       return Ok(roots);
     }
@@ -312,6 +314,19 @@ fn roots_real([a, b, c, d]: [f64; 4]) -> Result<RealRoots, Never> {
       solve_normalized([b * inv_a, c * inv_a, d * inv_a])
     }
   }
+}
+
+fn roots_real_already_present(roots: &mut FixedVec<RealRoot, 3>) -> Result<(), Never> {
+  let already_present = roots
+    .iter()
+    .any(|root| root.0.approximately_zero() == ScalarProximity::WithinTolerance);
+
+  match ScalarProximity::from(already_present) {
+    ScalarProximity::WithinTolerance => {}
+    ScalarProximity::OutsideTolerance => roots.push(RealRoot(0.0)),
+  }
+
+  Ok(())
 }
 
 fn solve_normalized([a, b, c]: [f64; 3]) -> Result<RealRoots, Never> {

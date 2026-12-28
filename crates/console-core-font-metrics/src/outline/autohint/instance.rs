@@ -11,7 +11,7 @@ use super::{
   shape::{Shaper, ShaperMode},
   style::{GlyphStyle, GlyphStyleMap},
 };
-use crate::explicit_answers::{LowerBound, Requirements};
+use crate::explicit_answers::{DigitClass, LowerBound};
 use crate::{MetadataProvider, attribute::Style, prelude::Size};
 use alloc::sync::Arc;
 use console_core_font_reading::{
@@ -207,23 +207,18 @@ impl Instance {
       }
     }
 
-    let advance = match Requirements::from(
-      !is_light
-        && (self.is_fixed_width
-          || (metrics.digits_have_same_width
-            && matches!(
-              {
-                let Ok(explicit_value) = style.is_digit();
-                explicit_value
-              },
-              crate::explicit_answers::DigitClass::Digit
-            ))),
+    let Ok(digit) = style.is_digit();
+    let advance = match (
+      is_light,
+      self.is_fixed_width,
+      metrics.digits_have_same_width,
+      digit,
     ) {
-      Requirements::Met => {
+      (false, true, ..) | (false, _, true, DigitClass::Digit) => {
         let Ok(explicit_value) = fixed_mul(h_advance, scale.x_scale);
         explicit_value
       }
-      Requirements::Unmet => match h_advance {
+      _ => match h_advance {
         0 => 0,
         _ => i32::wrapping_sub(pp2x, pp1x),
       },
@@ -282,18 +277,18 @@ fn edge_advances(
   let Ok(pix_round_3) = pix_round(pp2x_uh);
   pp2x = pix_round_3;
 
-  match Requirements::from(pp1x >= new_lsb && old_lsb > 0) {
-    Requirements::Met => {
+  match (pp1x >= new_lsb, old_lsb) {
+    (true, 1..) => {
       pp1x = i32::wrapping_sub(pp1x, 64);
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
-  match Requirements::from(pp2x <= edge_metrics.right_pos && old_rsb > 0) {
-    Requirements::Met => {
+  match (pp2x <= edge_metrics.right_pos, old_rsb) {
+    (true, 1..) => {
       pp2x = i32::wrapping_add(pp2x, 64);
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   Ok((pp1x, pp2x))

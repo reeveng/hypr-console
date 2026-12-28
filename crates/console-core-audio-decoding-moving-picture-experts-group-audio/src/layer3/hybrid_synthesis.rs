@@ -31,6 +31,14 @@ pub fn reorder(
     BlockType::Long | BlockType::Start | BlockType::End => return Ok(()),
   };
 
+  reorder_with_bands(channel, buf, bands)
+}
+
+fn reorder_with_bands(
+  channel: &mut GranuleChannel,
+  buf: &mut Spectrum,
+  bands: &[u32],
+) -> Result<(), Never> {
   let start = match bands.first() {
     Some(&start) => start,
     None => return Ok(()),
@@ -93,23 +101,34 @@ pub fn antialias(
 
   let sb_rzero = channel.rzero.div_euclid(18);
 
-  channel.rzero = 18u32.within_limits_multiply(sb_limit.min(sb_rzero.within_limits_add(2)).min(32));
+  channel.rzero =
+    18u32.within_limits_multiply(sb_limit.min(sb_rzero.within_limits_add(2)).min(32));
 
   let Ok(antialias) = computed.antialias();
 
   for boundary in (18..channel.rzero).step_by(18) {
-    let Ok(at) = index(boundary);
+    let Ok(()) = antialias_for_boundary(samples, antialias, boundary);
+  }
 
-    for (lower_half, upper_half) in samples.split_at_mut_checked(at).into_iter() {
-      let lower = lower_half.iter_mut().rev();
-      let upper = upper_half.iter_mut();
+  Ok(())
+}
 
-      for ((l, u), (cs, ca)) in lower.zip(upper).zip(antialias.iter()) {
-        let (lower_value, upper_value) = (*l, *u);
+fn antialias_for_boundary(
+  samples: &mut Spectrum,
+  antialias: &[(f32, f32); 8],
+  boundary: u32,
+) -> Result<(), Never> {
+  let Ok(at) = index(boundary);
 
-        *l = lower_value * cs - upper_value * ca;
-        *u = upper_value * cs + lower_value * ca;
-      }
+  for (lower_half, upper_half) in samples.split_at_mut_checked(at).into_iter() {
+    let lower = lower_half.iter_mut().rev();
+    let upper = upper_half.iter_mut();
+
+    for ((l, u), (cs, ca)) in lower.zip(upper).zip(antialias.iter()) {
+      let (lower_value, upper_value) = (*l, *u);
+
+      *l = lower_value * cs - upper_value * ca;
+      *u = upper_value * cs + lower_value * ca;
     }
   }
 

@@ -192,7 +192,8 @@ fn warmth() -> Result<NightShift, Never> {
   use console_core_atomic_writes::Effect;
   use console_night_light_client::Standing;
 
-  let Ok(preference) = console_night_light_client::load_for_user().run(&mut (LocalPlaces, LocalFiles));
+  let Ok(preference) =
+    console_night_light_client::load_for_user().run(&mut (LocalPlaces, LocalFiles));
 
   match preference {
     Some((_home, Standing::Loaded(warmth))) => Ok(warmth),

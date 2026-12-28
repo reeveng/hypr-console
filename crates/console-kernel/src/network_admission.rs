@@ -168,7 +168,7 @@ impl<const SLOTS: usize> Admission<SLOTS> {
       let same_phase = candidate.phase == request.phase;
       total = total.within_limits_add(u64::from(same_phase));
       listener = listener.within_limits_add(u64::from(
-        same_phase && candidate.listener == request.listener,
+        (candidate.phase, candidate.listener) == (request.phase, request.listener),
       ));
     }
 

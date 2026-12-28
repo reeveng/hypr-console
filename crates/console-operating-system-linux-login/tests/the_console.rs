@@ -22,8 +22,8 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
+use console_operating_system_files_local::transactions::open_read_write;
 use console_operating_system_linux_login::system;
-use console_operating_system_files::transactions::open_read_write;
 use rustix::{pty, termios};
 
 const OPENING: &str = "CONSOLE_TEST_OPENING";
@@ -94,14 +94,24 @@ fn a_session_leader_that_opens_the_console() -> Result<(), Box<dyn Error>> {
   let terminal = std::env::var(TERMINAL)?;
   let at = PathBuf::from(terminal);
 
-  let _new_session = rustix::process::setsid()?;
-
-  let terminal_2 = match how.as_str() {
-    THE_WINDOW => system::LocalLoginResources::run(system::console(&at))?,
-    _ => open_read_write(&at)?,
-  };
+  let terminal_2 = prepare_terminal(&how, &at)?;
   let Ok(owned) = owned(&terminal_2);
 
+  check_owned(owned)
+}
+
+#[cfg(test)]
+fn prepare_terminal(how: &std::string::String, at: &PathBuf) -> Result<File, Box<dyn Error>> {
+  let _new_session = rustix::process::setsid()?;
+
+  Ok(match how.as_str() {
+    THE_WINDOW => system::LocalLoginResources::run(system::console(at))?,
+    _ => open_read_write(at)?,
+  })
+}
+
+#[cfg(test)]
+fn check_owned(owned: Owned) -> Result<(), Box<dyn Error>> {
   match owned {
     Owned::ByNobody => Ok(()),
     Owned::BySomebody => Err(Box::from("the terminal was taken")),

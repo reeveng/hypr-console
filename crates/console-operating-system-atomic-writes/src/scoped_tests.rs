@@ -7,20 +7,37 @@ const NEW: &[u8; 6] = b"CALC\x01S";
 
 #[test]
 fn a_scoped_file_retains_its_directory_and_refuses_symlinks() -> Result<(), Failure> {
+  let owner = fixture()?;
+  let directory = owner.join("calculator");
+  let at = directory.join("number-format");
+  let mut file = LocalFiles::run(ScopedFile::open(&at))?;
+  ScopedFile::replace(OLD).run(&mut file)?;
+  redirect(&directory, &owner.join("moved"))?;
+  check_scoped_file(file, &at)?;
+  owner.remove().map_err(Failure::from)
+}
+
+fn fixture() -> Result<filesystem::TemporaryPath, Failure> {
   let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::private("calculator-scope"),
   )?;
   let folder = fixture_directory(&temporary)?;
-  let directory = folder.join("calculator");
-  let at = directory.join("number-format");
-  let mut file = LocalFiles::run(ScopedFile::open(&at))?;
-  ScopedFile::replace(OLD).run(&mut file)?;
-  let moved = folder.join("moved");
-  LocalFiles::run(rename_without_overwriting(&directory, &moved))?;
-  mkdir(&directory)?;
-  let original = moved.join("number-format");
-  symlink(&original, &at)?;
-  let mut other = LocalFiles::run(ScopedFile::open(&at))?;
+  let Ok(owner) = filesystem::TemporaryPath::directory(folder, |_, fault| eprintln!("{fault}"));
+  Ok(owner)
+}
+
+fn redirect(directory: &Path, moved: &Path) -> Result<(), Failure> {
+  LocalFiles::run(rename_without_overwriting(directory, moved))?;
+  mkdir(directory)?;
+  symlink(
+    &moved.join("number-format"),
+    &directory.join("number-format"),
+  )?;
+  Ok(())
+}
+
+fn check_scoped_file(mut file: ScopedFile, at: &Path) -> Result<(), Failure> {
+  let mut other = LocalFiles::run(ScopedFile::open(at))?;
   assert!(matches!(
     ScopedFile::read::<6>().run(&mut other),
     Err(_symlink)
@@ -34,25 +51,9 @@ fn a_scoped_file_retains_its_directory_and_refuses_symlinks() -> Result<(), Fail
 
   ScopedFile::replace(NEW).run(&mut file)?;
   let after = ScopedFile::read().run(&mut file)?;
-  let linked = metadata(&at)?;
+  let linked = metadata(at)?;
   assert_eq!(after, Some(*NEW));
   assert_eq!(FileType::from_raw_mode(linked.st_mode), FileType::Symlink);
 
-  LocalFiles::run(gone(&at))?;
-  LocalFiles::run(gone(&original))?;
-  remove_directory(&directory)?;
-  remove_directory(&moved)?;
-  remove_directory(&folder)?;
   Ok(())
-}
-
-fn remove_directory(at: &Path) -> io::Result<()> {
-  let target = Location::new(at)?;
-
-  rustix::fs::unlinkat(
-    &target.directory,
-    &target.name,
-    rustix::fs::AtFlags::REMOVEDIR,
-  )
-  .map_err(io::Error::from)
 }

@@ -27,8 +27,8 @@
 //! slice a width is taken from. What may be absent comes back as `Result<Option<_>, Never>`.
 #![no_std]
 #![forbid(unsafe_code)]
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use console_core_never::Never;
@@ -319,13 +319,7 @@ impl<'a> Children<'a> {
       None => return self.damaged(),
     };
     let Ok(available) = fitted::<_, u64>(body.len());
-    let (wanted, extent) = match size {
-      Size::Known(declared) => match declared.cmp(&available) {
-        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => (declared, Extent::Declared),
-        core::cmp::Ordering::Greater => (available, Extent::Truncated),
-      },
-      Size::Unknown => (available, Extent::Unknown),
-    };
+    let Ok((wanted, extent)) = Self::element_wanted(size, available);
     let Ok(len) = index(wanted);
     let data = match body.get(..len) {
       Some(data) => data,
@@ -344,6 +338,16 @@ impl<'a> Children<'a> {
       data,
       extent,
     }))
+  }
+
+  fn element_wanted(size: Size, available: u64) -> Result<(u64, Extent), Never> {
+    Ok(match size {
+      Size::Known(declared) => match declared.cmp(&available) {
+        core::cmp::Ordering::Less | core::cmp::Ordering::Equal => (declared, Extent::Declared),
+        core::cmp::Ordering::Greater => (available, Extent::Truncated),
+      },
+      Size::Unknown => (available, Extent::Unknown),
+    })
   }
 }
 

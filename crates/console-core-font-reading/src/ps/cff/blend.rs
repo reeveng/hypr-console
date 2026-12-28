@@ -138,8 +138,7 @@ mod test {
       let Ok(coordinate) = F2Dot14::from_f32(coord);
       let coordinates = [coordinate];
       let blender = BlendState::new(store, &coordinates, 0)?;
-      let scalars = blender.scalars()?;
-      let actual = scalars.collect::<Result<Vec<_>, _>>()?;
+      let actual = example_blends_for_coord(&blender)?;
       let expected_scalars = expected.map(|value| {
         let Ok(scalar) = Fixed::from_f64(value);
         scalar
@@ -148,5 +147,14 @@ mod test {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn example_blends_for_coord(
+    blender: &BlendState<'_>,
+  ) -> Result<Vec<Fixed>, crate::test_support::Failure> {
+    let scalars = blender.scalars()?;
+    let actual = scalars.collect::<Result<Vec<_>, _>>()?;
+    Ok(actual)
   }
 }

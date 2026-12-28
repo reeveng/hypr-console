@@ -1,7 +1,7 @@
 //! Inactivity preferences shared by Settings and the idle service.
 
-use console_core_arithmetic::WithinLimitsMultiply;
 use console_battery::PowerSource;
+use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_atomic_writes::Effect;
 use console_core_never::Never;
 use console_defaults::{Setting, Store};
@@ -62,12 +62,23 @@ impl Delay {
       Some(hours) => (hours, 3600),
       None => match trimmed.strip_suffix('m') {
         Some(minutes) => (minutes, 60),
-        None => match trimmed.strip_suffix('s') {
-          Some(seconds) => (seconds, 1),
-          None => (trimmed, 1),
-        },
+        None => {
+          let Ok(stru) = Self::custom_strip_suffix(trimmed);
+          stru
+        }
       },
     };
+    Self::custom_with_factor(amount, factor)
+  }
+
+  fn custom_strip_suffix(trimmed: &str) -> core::result::Result<(&str, u32), Never> {
+    Ok(match trimmed.strip_suffix('s') {
+      Some(seconds) => (seconds, 1),
+      None => (trimmed, 1),
+    })
+  }
+
+  fn custom_with_factor(amount: &str, factor: u32) -> Result<Self, InvalidDelay> {
     let amount_2 = amount.trim_end().parse::<u32>().map_err(|_| InvalidDelay)?;
     let seconds = amount_2.checked_mul(factor).ok_or(InvalidDelay)?;
     let Ok(delay) = Self::from_seconds(seconds);

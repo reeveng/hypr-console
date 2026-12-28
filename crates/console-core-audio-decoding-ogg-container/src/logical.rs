@@ -125,6 +125,13 @@ impl LogicalStream {
 
     let Ok(partial) = iter.partial_packet();
 
+    let after = self.read_partial(partial)?;
+    let Ok(()) = self.assign_timestamps(&page.header, after.within_limits_subtract(before));
+
+    Ok(side_data)
+  }
+
+  fn read_partial(&mut self, partial: Option<&[u8]>) -> Result<u32> {
     match partial {
       Some(buf) => {
         self.save_partial_packet(buf)?;
@@ -133,9 +140,7 @@ impl LogicalStream {
     }
 
     let Ok(after) = fitted::<_, u32>(self.packets.len());
-    let Ok(()) = self.assign_timestamps(&page.header, after.within_limits_subtract(before));
-
-    Ok(side_data)
+    Ok(after)
   }
 
   pub fn peek_packet(&self) -> Certain<Option<&Packet>> {
@@ -173,6 +178,10 @@ impl LogicalStream {
     };
 
     let Ok(page_dur) = page_duration(&mut parser, page);
+    self.inspect_start_page_with_page_dur(page, page_dur)
+  }
+
+  fn inspect_start_page_with_page_dur(&mut self, page: &Page<'_>, page_dur: u64) -> Certain<()> {
     let page_end_ts = page.header.absgp;
 
     let bound = match page_end_ts.checked_sub(page_dur) {
@@ -229,9 +238,10 @@ impl LogicalStream {
     let Ok(page_dur) = page_duration(&mut parser, page);
 
     let end_delay = match (page.header.stream_end, state.bound) {
-      (StreamEnd::Final, Some(last)) => {
-        last.ts.within_limits_add(page_dur).within_limits_subtract(page_end_ts)
-      }
+      (StreamEnd::Final, Some(last)) => last
+        .ts
+        .within_limits_add(page_dur)
+        .within_limits_subtract(page_end_ts),
       (StreamEnd::Final, None) | (StreamEnd::MorePages, _) => 0,
     };
 
@@ -265,14 +275,7 @@ impl LogicalStream {
       None => 0,
     };
 
-    let end_delay = match page.header.stream_end {
-      StreamEnd::Final => {
-        let Ok(delay) = self.end_delay();
-
-        delay
-      }
-      StreamEnd::MorePages => 0,
-    };
+    let Ok(end_delay) = self.inspect_page_end_delay(page);
 
     let Ok(start_delay) = self.start_delay();
     let delay = start_delay.within_limits_add(end_delay);
@@ -285,6 +288,20 @@ impl LogicalStream {
         page_start_ts.within_limits_subtract(delay),
         page_end_ts.within_limits_subtract(delay),
       ),
+    })
+  }
+
+  fn inspect_page_end_delay(
+    &self,
+    page: &Page<'_>,
+  ) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(match page.header.stream_end {
+      StreamEnd::Final => {
+        let Ok(delay) = self.end_delay();
+
+        delay
+      }
+      StreamEnd::MorePages => 0,
     })
   }
 
@@ -326,14 +343,7 @@ impl LogicalStream {
     let Ok(newest) = index(count);
     let Ok(start_delay) = self.start_delay();
 
-    let ending = match header.stream_end {
-      StreamEnd::Final => {
-        let Ok(delay) = self.end_delay();
-
-        delay
-      }
-      StreamEnd::MorePages => 0,
-    };
+    let Ok(ending) = self.assign_timestamps_ending(header);
 
     let page_end_ts = header
       .absgp
@@ -359,6 +369,20 @@ impl LogicalStream {
     }
 
     Ok(())
+  }
+
+  fn assign_timestamps_ending(
+    &mut self,
+    header: &PageHeader,
+  ) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(match header.stream_end {
+      StreamEnd::Final => {
+        let Ok(delay) = self.end_delay();
+
+        delay
+      }
+      StreamEnd::MorePages => 0,
+    })
   }
 
   fn finish_end(&mut self, bound: Bound) -> Certain<()> {

@@ -224,19 +224,7 @@ pub fn unregister(agent: ObjectPath<'_>) -> Result<Message, Never> {
 }
 
 pub fn request(asked: &Message) -> Result<Request, RequestError> {
-  let interface = match &asked.interface {
-    Some(interface) => interface.as_str(),
-    None => "",
-  };
-
-  let member = match &asked.member {
-    Some(member) => member.as_str(),
-    None => "",
-  };
-
-  (interface == INTERFACE)
-    .then_some(())
-    .ok_or_else(|| RequestError::UnknownInterface(interface.to_string()))?;
+  let member = request_member(asked)?;
 
   let Ok(named) = Method::from_name(member);
 
@@ -251,6 +239,23 @@ pub fn request(asked: &Message) -> Result<Request, RequestError> {
     Some(request) => Ok(request),
     None => Err(RequestError::InvalidArgs(member.to_string())),
   }
+}
+
+fn request_member(asked: &Message) -> Result<&str, RequestError> {
+  let interface = match &asked.interface {
+    Some(interface) => interface.as_str(),
+    None => "",
+  };
+
+  let member = match &asked.member {
+    Some(member) => member.as_str(),
+    None => "",
+  };
+
+  (interface == INTERFACE)
+    .then_some(())
+    .ok_or_else(|| RequestError::UnknownInterface(interface.to_string()))?;
+  Ok(member)
 }
 
 fn arguments(method: Method, values: &[Value]) -> Result<Option<Request>, Never> {
@@ -323,10 +328,7 @@ fn text(value: Option<&Value>) -> Result<Option<String>, Never> {
 }
 
 fn number<Wanted: TryFrom<i64>>(value: Option<&Value>) -> Result<Option<Wanted>, Never> {
-  let Ok(counted) = match value {
-    Some(held) => held.counted(),
-    None => Ok(None),
-  };
+  let Ok(counted) = number_counted(value);
 
   Ok(match counted {
     Some(whole) => match Wanted::try_from(whole) {
@@ -335,6 +337,13 @@ fn number<Wanted: TryFrom<i64>>(value: Option<&Value>) -> Result<Option<Wanted>,
     },
     None => None,
   })
+}
+
+fn number_counted(value: Option<&Value>) -> Result<Option<i64>, Never> {
+  match value {
+    Some(held) => held.counted(),
+    None => Ok(None),
+  }
 }
 
 pub fn accepted(asked: &Message) -> Result<Message, Never> {
@@ -559,8 +568,7 @@ pub enum PinEntry {
 pub fn pin_entry(device: &device::Device) -> Result<PinEntry, Never> {
   Ok(match (device.pairs_with, device.category) {
     (device::PairingMethod::Pin, device::Category::Other) => PinEntry::Typed,
-    (device::PairingMethod::Pin, device::Category::Keyboard | device::Category::Audio) | (device::PairingMethod::Simple, _) => {
-      PinEntry::NotTyped
-    }
+    (device::PairingMethod::Pin, device::Category::Keyboard | device::Category::Audio)
+    | (device::PairingMethod::Simple, _) => PinEntry::NotTyped,
   })
 }

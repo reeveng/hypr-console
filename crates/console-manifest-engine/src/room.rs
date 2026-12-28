@@ -89,10 +89,7 @@ pub fn words(bytes: u64) -> Result<String, Never> {
 }
 
 fn where_it_went(went: &[Place]) -> Result<String, Never> {
-  let mut biggest: Vec<&Place> = went
-    .iter()
-    .reject(|place| place.bytes < GIGABYTE)
-    .collect();
+  let mut biggest: Vec<&Place> = went.iter().reject(|place| place.bytes < GIGABYTE).collect();
   biggest.sort_by_key(|place| std::cmp::Reverse(place.bytes));
 
   let Ok(most) = console_core_number_conversion::index(NAMED);
@@ -229,8 +226,8 @@ pub fn on_a_machine_standing(free: u64, went: &[Place]) -> Result<Room, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -319,7 +316,10 @@ mod tests {
   fn only_the_few_worth_naming_are_named() -> Result<(), Failure> {
     let went: Vec<Place> = (1..8u64)
       .map(|which| {
-        let Ok(place) = place(&format!("place{which}"), which.within_limits_multiply(GIGABYTE));
+        let Ok(place) = place(
+          &format!("place{which}"),
+          which.within_limits_multiply(GIGABYTE),
+        );
 
         place
       })

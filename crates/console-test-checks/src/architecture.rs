@@ -277,7 +277,8 @@ pub fn subscribers(facts: &[Fact]) -> Result<BTreeSet<String>, Never> {
 
   for fact in facts
     .iter()
-    .reject(|fact| fact.kind != Kind::Builds || fact.target == LIBRARY)
+    .reject(|fact| fact.kind != Kind::Builds)
+    .reject(|fact| fact.target == LIBRARY)
   {
     let Ok(target) = fact.of();
     let Ok(said) = subscribes(facts, &target);
@@ -336,7 +337,8 @@ fn units_compared(architecture: &Architecture, seen: &Seen) -> Result<Vec<Differ
   for unit in seen
     .units
     .iter()
-    .reject(|unit| !unit.starts_with(PREFIX) || mapped.contains(unit))
+    .reject(|unit| !unit.starts_with(PREFIX))
+    .reject(|unit| mapped.contains(unit))
   {
     found.push(Difference::Unmapped(unit.clone()));
   }

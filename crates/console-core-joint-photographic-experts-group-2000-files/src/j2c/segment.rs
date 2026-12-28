@@ -83,16 +83,7 @@ fn parse_inner<'a>(
 
     let Ok(body) = tile_part.body();
     let Ok(sop) = info.coding_style.flags.may_use_sop_markers();
-    let Ok(peek) = body.peek_marker();
-
-    match (sop, peek) {
-      (SopMarkers::Permitted, Some(SOP)) => {
-        body.read_marker()?;
-        let Ok(skipped) = body.skip_bytes(4);
-        skipped.ok_or(DecodingError::UnexpectedEof)?;
-      }
-      _ => {}
-    }
+    parse_peek_marker(body, sop)?;
 
     let Ok(reader_3) = tile_part.header();
     let present = read_packet_bits(reader_3, 1)?;
@@ -109,17 +100,7 @@ fn parse_inner<'a>(
     let Ok(()) = reader_3.align();
     let Ok(eph) = info.coding_style.flags.uses_eph_marker();
 
-    match eph {
-      EphMarkers::Absent => {}
-      EphMarkers::Required => {
-        let marker = reader_3.read_marker()?;
-
-        match marker {
-          EPH => {}
-          _ => return Err(DecodeError::Marker(MarkerError::Expected("EPH"))),
-        }
-      }
-    }
+    parse_eph(reader_3, eph)?;
 
     match present {
       0 => {}
@@ -129,6 +110,37 @@ fn parse_inner<'a>(
         for band in bands {
           read_segments(band, &packet, body_2, storage)?;
         }
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn parse_peek_marker(body: &mut BitReader<'_>, sop: SopMarkers) -> Result<()> {
+  let Ok(peek) = body.peek_marker();
+
+  match (sop, peek) {
+    (SopMarkers::Permitted, Some(SOP)) => {
+      body.read_marker()?;
+      let Ok(skipped) = body.skip_bytes(4);
+      skipped.ok_or(DecodingError::UnexpectedEof)?;
+    }
+    _ => {}
+  }
+
+  Ok(())
+}
+
+fn parse_eph(reader_3: &mut BitReader<'_>, eph: EphMarkers) -> Result<()> {
+  match eph {
+    EphMarkers::Absent => {}
+    EphMarkers::Required => {
+      let marker = reader_3.read_marker()?;
+
+      match marker {
+        EPH => {}
+        _ => return Err(DecodeError::Marker(MarkerError::Expected("EPH"))),
       }
     }
   }
@@ -294,23 +306,7 @@ fn resolve_layer<'a>(
 ) -> Result<()> {
   let added_passes = read_coding_passes(reader)?;
   let Ok(()) = crate::log::trace(format_args!("number of coding passes: {added_passes}"));
-  let increase = read_length_increase(reader)?;
-  let checked_value = block
-    .l_block
-    .checked_add(increase)
-    .ok_or(DecodingError::InvalidPrecinct)?;
-  block.l_block = checked_value;
-  let previous_passes = block.number_of_coding_passes;
-  let cumulative = previous_passes
-    .checked_add(added_passes)
-    .ok_or(DecodingError::TooManyCodingPasses)?;
-
-  match ::core::cmp::PartialOrd::partial_cmp(&(cumulative), &(MAX_CODING_PASSES)) {
-    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
-    Some(::core::cmp::Ordering::Greater) | None => {
-      return Err(DecodeError::Decoding(DecodingError::TooManyCodingPasses));
-    }
-  }
+  let (previous_passes, cumulative) = resolve_previous_passes(block, reader, added_passes)?;
 
   let mode = match (
     style.termination_on_each_pass,
@@ -367,6 +363,32 @@ fn resolve_layer<'a>(
   Ok(())
 }
 
+fn resolve_previous_passes(
+  block: &mut CodeBlock,
+  reader: &mut BitReader<'_>,
+  added_passes: u8,
+) -> Result<(u8, u8)> {
+  let increase = read_length_increase(reader)?;
+  let checked_value = block
+    .l_block
+    .checked_add(increase)
+    .ok_or(DecodingError::InvalidPrecinct)?;
+  block.l_block = checked_value;
+  let previous_passes = block.number_of_coding_passes;
+  let cumulative = previous_passes
+    .checked_add(added_passes)
+    .ok_or(DecodingError::TooManyCodingPasses)?;
+
+  match ::core::cmp::PartialOrd::partial_cmp(&(cumulative), &(MAX_CODING_PASSES)) {
+    Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
+    Some(::core::cmp::Ordering::Greater) | None => {
+      return Err(DecodeError::Decoding(DecodingError::TooManyCodingPasses));
+    }
+  }
+
+  Ok((previous_passes, cumulative))
+}
+
 fn read_packet_bits(reader: &mut BitReader<'_>, length: u8) -> Result<u32> {
   let Ok(bits) = reader.read_bits_with_stuffing(length);
   let value = bits.ok_or(DecodingError::UnexpectedEof)?;
@@ -383,6 +405,10 @@ fn read_coding_passes(reader: &mut BitReader<'_>) -> Result<u8> {
 
   let second = read_packet_bits(reader, 1)?;
 
+  read_additional_passes(reader, second)
+}
+
+fn read_additional_passes(reader: &mut BitReader<'_>, second: u32) -> Result<u8> {
   match second {
     0 => return Ok(2),
     _ => {}
@@ -398,6 +424,10 @@ fn read_coding_passes(reader: &mut BitReader<'_>) -> Result<u8> {
     }
   }
 
+  read_extended_coding_passes(reader)
+}
+
+fn read_extended_coding_passes(reader: &mut BitReader<'_>) -> Result<u8> {
   let medium_suffix = read_packet_bits(reader, 5)?;
 
   match medium_suffix {

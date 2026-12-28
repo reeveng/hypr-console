@@ -18,8 +18,8 @@
 //! the private tree and leaves no `target` there at all, which is why that
 //! went unseen for as long as it did.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
+use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -42,40 +42,21 @@ fn main() -> ExitCode {
   code
 }
 
-#[derive(Debug)]
-enum Unpublished {
-  Rootless(console_repository::NotFound),
-  Read(PathBuf, std::io::Error),
-  Uncleared(PathBuf, std::io::Error),
-  Holding(PathBuf, std::io::Error),
-  Unwritten(console_core_atomic_writes::Unwritten),
-  NotAName(PathBuf),
-  InvalidPath(InvalidRelativePath),
-  Untracked(Untracked),
-  PrivacyCheckIncomplete,
-}
-
-impl std::fmt::Display for Unpublished {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unpublished::Rootless(fault) => write!(to, "{fault}"),
-      Unpublished::Read(at, fault) => {
-        write!(to, "{} could not be read: {fault}", at.display())
-      }
-      Unpublished::Uncleared(at, fault) => {
-        write!(to, "{} could not be cleared: {fault}", at.display())
-      }
-      Unpublished::Holding(at, fault) => {
-        write!(to, "{} could not be made: {fault}", at.display())
-      }
-      Unpublished::InvalidPath(why) => write!(to, "{why}"),
-      Unpublished::Untracked(why) => write!(to, "{why}"),
-      Unpublished::Unwritten(why) => write!(to, "{why}"),
-      Unpublished::NotAName(at) => write!(to, "{} is not a name git can be given", at.display()),
-      Unpublished::PrivacyCheckIncomplete => {
-        to.write_str("The export privacy check did not finish.")
-      }
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Unpublished {
+    Rootless(fault: console_repository::NotFound) => "{fault}",
+    Read(at: PathBuf, fault: std::io::Error) =>
+      ("{} could not be read: {fault}", at.display()),
+    Uncleared(at: PathBuf, fault: std::io::Error) =>
+      ("{} could not be cleared: {fault}", at.display()),
+    Holding(at: PathBuf, fault: std::io::Error) =>
+      ("{} could not be made: {fault}", at.display()),
+    Unwritten(why: console_core_atomic_writes::Unwritten) => "{why}",
+    NotAName(at: PathBuf) => ("{} is not a name git can be given", at.display()),
+    InvalidPath(why: InvalidRelativePath) => "{why}",
+    Untracked(why: Untracked) => "{why}",
+    PrivacyCheckIncomplete => "The export privacy check did not finish.",
   }
 }
 
@@ -192,9 +173,9 @@ fn delete_path(
     .map_err(|fault| Unpublished::Read(path.clone(), fault))?;
 
   match DirectoryKind::from(what.is_dir()) {
-    DirectoryKind::Directory => {
-      LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(&path))
-    }
+    DirectoryKind::Directory => LocalFiles::run(
+      console_core_atomic_writes::filesystem::remove_folder_tree(&path),
+    ),
     DirectoryKind::Other => console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_file(&path),
     ),
@@ -208,9 +189,7 @@ fn remove_entry(
 ) -> Result<(), Unpublished> {
   let entry_2 = entry.map_err(|fault| Unpublished::Read(where_.to_path_buf(), fault))?;
   let name = entry_2.file_name();
-  let kept = KEPT
-    .iter()
-    .any(|keep| std::ffi::OsStr::new(keep) == name);
+  let kept = KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name);
 
   match EntryDisposition::from(kept) {
     EntryDisposition::Retained => Ok(()),
@@ -456,16 +435,19 @@ fn ran(
 
 fn descend(where_: &Path, holding: &Path) -> Result<Descend, Never> {
   let at_the_copy = holding.parent() == Some(where_);
-  let kept_name = holding.file_name().is_some_and(|name| {
-    KEPT
-      .iter()
-      .any(|keep| std::ffi::OsStr::new(keep) == name)
-  });
+  let kept_name = holding
+    .file_name()
+    .is_some_and(|name| KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name));
 
-  Ok(match EntryDisposition::from(at_the_copy && kept_name) {
-    EntryDisposition::Retained => Descend::Past,
-    EntryDisposition::Exported => Descend::Into,
-  })
+  Ok(
+    match (
+      EntryDisposition::from(at_the_copy),
+      EntryDisposition::from(kept_name),
+    ) {
+      (EntryDisposition::Retained, EntryDisposition::Retained) => Descend::Past,
+      (EntryDisposition::Exported, _) | (_, EntryDisposition::Exported) => Descend::Into,
+    },
+  )
 }
 
 fn note_path(
@@ -489,9 +471,9 @@ fn note_path(
 }
 
 fn readable(path: &Path) -> Result<Option<Vec<u8>>, Unpublished> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(path),
-  ) {
+  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    path,
+  )) {
     Ok(bytes) => Ok(Some(bytes)),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::IsADirectory) {
       ::core::cmp::Ordering::Equal => Ok(None),
@@ -648,6 +630,11 @@ mod tests {
 
     assert_eq!(said, vec!["Ada-things", "Ada-things/empty", "picture.png"]);
 
+    check_parent(&copy)
+  }
+
+  #[cfg(test)]
+  fn check_parent(copy: &PathBuf) -> Result<(), Box<dyn Error>> {
     let above = copy
       .parent()
       .and_then(Path::parent)

@@ -109,36 +109,52 @@ impl Touchscreen {
 
   pub fn advance(&mut self, event: InputEvent) -> Result<Option<ScreenTouch>, Never> {
     match (event.kind, event.code) {
-      (EventType::ABSOLUTE, code) => {
-        match AbsoluteAxisCode(code) {
-          AbsoluteAxisCode::ABS_X => {
-            self.at.x = event.value;
-            self.moved = Moved::Yes;
-          }
-          AbsoluteAxisCode::ABS_Y => {
-            self.at.y = event.value;
-            self.moved = Moved::Yes;
-          }
-          _ => {}
-        }
-
-        Ok(None)
-      }
-      (EventType::KEY, code) => {
-        match (KeyCode(code), event.value) {
-          (KeyCode::BTN_TOUCH, DOWN) => self.went = Went::Down,
-          (KeyCode::BTN_TOUCH, UP) => self.went = Went::Up,
-          _ => {}
-        }
-
-        Ok(None)
-      }
-      (EventType::SYNCHRONIZATION, code) => match SynchronizationCode(code) {
-        SynchronizationCode::SYN_REPORT => self.take_report(),
-        _ => Ok(None),
-      },
+      (EventType::ABSOLUTE, code) => self.advance_on_code(event, code),
+      (EventType::KEY, code) => self.advance_for_code(event, code),
+      (EventType::SYNCHRONIZATION, code) => self.advance_with_code(code),
       _ => Ok(None),
     }
+  }
+
+  fn advance_with_code(&mut self, code: u16) -> Result<Option<ScreenTouch>, Never> {
+    match SynchronizationCode(code) {
+      SynchronizationCode::SYN_REPORT => self.take_report(),
+      _ => Ok(None),
+    }
+  }
+
+  fn advance_on_code(
+    &mut self,
+    event: InputEvent,
+    code: u16,
+  ) -> Result<Option<ScreenTouch>, Never> {
+    match AbsoluteAxisCode(code) {
+      AbsoluteAxisCode::ABS_X => {
+        self.at.x = event.value;
+        self.moved = Moved::Yes;
+      }
+      AbsoluteAxisCode::ABS_Y => {
+        self.at.y = event.value;
+        self.moved = Moved::Yes;
+      }
+      _ => {}
+    }
+
+    Ok(None)
+  }
+
+  fn advance_for_code(
+    &mut self,
+    event: InputEvent,
+    code: u16,
+  ) -> Result<Option<ScreenTouch>, Never> {
+    match (KeyCode(code), event.value) {
+      (KeyCode::BTN_TOUCH, DOWN) => self.went = Went::Down,
+      (KeyCode::BTN_TOUCH, UP) => self.went = Went::Up,
+      _ => {}
+    }
+
+    Ok(None)
   }
 
   fn take_report(&mut self) -> Result<Option<ScreenTouch>, Never> {

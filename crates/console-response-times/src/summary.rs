@@ -177,21 +177,7 @@ pub fn summarize(about: &About) -> Result<String, Never> {
 
   for (name, spread) in &about.marks {
     let Ok(middle_2) = milliseconds(spread.middle);
-    let over = match spread.worst.checked_sub(spread.middle) {
-      Some(over) => {
-        let Ok(over_2) = milliseconds(over);
-
-        match ::core::cmp::PartialOrd::partial_cmp(&(over_2), &(1.0)) {
-          Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-            let Ok(worst_2) = milliseconds(spread.worst);
-
-            format!("   worst {worst:.0}ms", worst = worst_2)
-          }
-          Some(::core::cmp::Ordering::Less) | None => String::new(),
-        }
-      }
-      None => String::new(),
-    };
+    let Ok(over) = summarize_for_spread(spread);
 
     said.push_str(&format!(
       "    {name:16} {middle:>8.1}ms{over}\n",
@@ -202,11 +188,29 @@ pub fn summarize(about: &About) -> Result<String, Never> {
   Ok(said)
 }
 
+fn summarize_for_spread(spread: &Spread) -> Result<String, Never> {
+  Ok(match spread.worst.checked_sub(spread.middle) {
+    Some(over) => {
+      let Ok(over_2) = milliseconds(over);
+
+      match ::core::cmp::PartialOrd::partial_cmp(&(over_2), &(1.0)) {
+        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+          let Ok(worst_2) = milliseconds(spread.worst);
+
+          format!("   worst {worst:.0}ms", worst = worst_2)
+        }
+        Some(::core::cmp::Ordering::Less) | None => String::new(),
+      }
+    }
+    None => String::new(),
+  })
+}
+
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
   use crate::line::UptimeSeconds;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   type Opening<'a> = (&'a str, u64, &'a [(&'a str, u64)]);

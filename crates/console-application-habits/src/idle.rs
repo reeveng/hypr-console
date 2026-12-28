@@ -43,7 +43,7 @@ impl MonitorServices for LocalMonitor {
   }
 
   fn start(&mut self, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-    HostWorkers.start("habits-idle".to_owned(), work)
+    HostWorkers::default().start("habits-idle".to_owned(), work)
   }
 }
 

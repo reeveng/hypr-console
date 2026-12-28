@@ -34,8 +34,8 @@ use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use std::path::{Path, PathBuf};
 
-pub use console_operating_system_files::listing::{Described, Entry, Listed, Unlisted};
-use console_operating_system_files::listing::read_directory;
+use console_operating_system_files_local::listing::read_directory;
+pub use console_operating_system_files_local::listing::{Described, Entry, Listed, Unlisted};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Descend {
@@ -207,23 +207,14 @@ fn listed(
 
 #[cfg(test)]
 mod tests {
-  use std::os::unix::ffi::OsStrExt;
   use super::*;
   use console_core_atomic_writes::{LocalFiles, filesystem};
+  use std::os::unix::ffi::OsStrExt;
 
   type Failure = Box<dyn std::error::Error>;
 
   fn tree(named: &str) -> Result<PathBuf, Failure> {
-    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(named),
-    )?;
-
-    LocalFiles::run(filesystem::create_folders(at.join("a/b/c")))?;
-    LocalFiles::run(filesystem::create_folders(at.join("skipped/inside")))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &at.join("top"),
-      b"",
-    ))?;
+    let at = tree_named(named)?;
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &at.join("a/b/c/deep"),
       b"",
@@ -234,6 +225,20 @@ mod tests {
     ))?;
     LocalFiles::run(filesystem::symbolic_link(&at, at.join("a/back-up")))?;
 
+    Ok(at)
+  }
+
+  fn tree_named(named: &str) -> Result<PathBuf, Failure> {
+    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh(named),
+    )?;
+
+    LocalFiles::run(filesystem::create_folders(at.join("a/b/c")))?;
+    LocalFiles::run(filesystem::create_folders(at.join("skipped/inside")))?;
+    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+      &at.join("top"),
+      b"",
+    ))?;
     Ok(at)
   }
 
@@ -348,6 +353,14 @@ mod tests {
       [Ok(_path), Err(_refused_directory)]
     ));
 
+    check_child(child, found)
+  }
+
+  #[cfg(test)]
+  fn check_child(
+    child: PathBuf,
+    found: Vec<core::result::Result<PathBuf, Unlisted>>,
+  ) -> Result<(), Failure> {
     for entry in found {
       match entry {
         Ok(path) => assert_eq!(path, child),

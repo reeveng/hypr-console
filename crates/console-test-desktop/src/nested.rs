@@ -15,11 +15,11 @@
 //! `console-input-keyboard.service` now, so the flags the device types with are
 //! the flags this stage types with, and neither is written down twice.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Size;
 use console_core_initialization_files::{Key, Under, field};
 use console_core_internal_programs::InternalProgram;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
 use console_screen::Screen;
@@ -91,10 +91,7 @@ fn steady_screens(
   let screens = match console_compositor::LocalCompositor::run(console_compositor::ask(
     console_compositor::EveryMonitor,
   )) {
-    Ok(monitors) => monitors
-      .into_iter()
-      .map(|monitor| monitor.named)
-      .collect(),
+    Ok(monitors) => monitors.into_iter().map(|monitor| monitor.named).collect(),
     Err(_compositor_starting) => std::collections::BTreeSet::new(),
   };
   *steady = match (screens.len(), &screens == previous) {
@@ -287,7 +284,8 @@ mod tests {
     let Ok(said) = headless(&GO);
 
     assert!(said.contains("2560x1600@144"), "{said}");
-    assert!(said.contains("HEADLESS-1") && said.contains("HEADLESS-2"));
+    assert!(said.contains("HEADLESS-1"));
+    assert!(said.contains("HEADLESS-2"));
   }
 
   #[test]

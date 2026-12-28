@@ -26,10 +26,11 @@ struct PreferenceName(String);
 
 impl PreferenceName {
   fn for_desktop(desktop: &str) -> Result<Option<Self>, Never> {
-    let valid = !desktop.is_empty()
-      && desktop
+    let valid = desktop.as_bytes().first().is_some_and(|_| {
+      desktop
         .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+        .all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.'))
+    });
 
     Ok(valid.then(|| Self(format!("{}-{PREFERENCES}", desktop.to_ascii_lowercase()))))
   }
@@ -100,26 +101,32 @@ impl Terminal {
 
     match directory {
       Some(at) => {
-        command.current_dir(at);
-
-        match self.directory_flag.as_deref() {
-          Some(flag) => match flag.as_bytes().last() {
-            Some(b'=') => {
-              let mut argument = OsString::from(flag);
-              argument.push(at);
-              command.arg(argument);
-            }
-            Some(_) | None => {
-              command.arg(flag).arg(at);
-            }
-          },
-          None => {}
-        }
+        let Ok(()) = self.command_current_dir(&mut command, at);
       }
       None => {}
     }
 
     Ok(command)
+  }
+
+  fn command_current_dir(&self, command: &mut Command, at: &Path) -> Result<(), Never> {
+    command.current_dir(at);
+
+    match self.directory_flag.as_deref() {
+      Some(flag) => match flag.as_bytes().last() {
+        Some(b'=') => {
+          let mut argument = OsString::from(flag);
+          argument.push(at);
+          command.arg(argument);
+        }
+        Some(_) | None => {
+          command.arg(flag).arg(at);
+        }
+      },
+      None => {}
+    }
+
+    Ok(())
   }
 
   pub fn matches(&self, executable: &Path, class: &str) -> Result<Matches, Never> {
@@ -209,17 +216,32 @@ impl From<bool> for PreferenceRead {
 }
 
 fn configured(preference: &str, roots: &[PathBuf]) -> Result<Option<Terminal>, Never> {
-  let (desktop, action) = match preference.split_once(':') {
-    Some((id, action)) => (id, Some(action)),
-    None => (preference, None),
-  };
+  let Ok((desktop, action)) = configured_desktop(preference);
   let id = match desktop
     .strip_suffix(".desktop")
-    .reject(|id| id.is_empty() || id.starts_with(['#', '+', '-']) || id.contains('/'))
+    .reject(|id| id.is_empty())
+    .reject(|id| id.starts_with(['#', '+', '-']))
+    .reject(|id| id.contains('/'))
   {
     Some(id) => ApplicationId(id),
     None => return Ok(None),
   };
+  configured_with_desktop(roots, desktop, action, id)
+}
+
+fn configured_desktop(preference: &str) -> Result<(&str, Option<&str>), Never> {
+  Ok(match preference.split_once(':') {
+    Some((id, action)) => (id, Some(action)),
+    None => (preference, None),
+  })
+}
+
+fn configured_with_desktop(
+  roots: &[PathBuf],
+  desktop: &str,
+  action: Option<&str>,
+  id: ApplicationId<'_>,
+) -> Result<Option<Terminal>, Never> {
   let at = match roots.iter().find_map(|root| {
     let Ok(at) = find(root, desktop);
 
@@ -297,6 +319,15 @@ fn from_entry(
     TerminalEntry::Skipped => return Ok(None),
   }
 
+  from_command_for(said, &id, action, entry)
+}
+
+fn from_command_for(
+  said: &str,
+  id: &ApplicationId<'_>,
+  action: Option<&str>,
+  entry: DesktopEntry<'_>,
+) -> Result<Option<Terminal>, Never> {
   let command = match action {
     Some(action_id) => {
       let Ok(actions) = field(said, DESKTOP_ENTRY, Key("Actions"));
@@ -334,47 +365,41 @@ fn command_for(
   try_exec: Option<&str>,
   directory_flag: Option<&str>,
 ) -> Result<Option<Terminal>, Never> {
-  let exec = match command {
-    Some(exec) => exec,
-    None => return Ok(None),
-  };
-  let Ok(stripped) = words::without_field_codes(exec);
-  let Ok(parsed) = words::split(&stripped);
-  let (program, arguments) = match parsed.as_deref().and_then(<[String]>::split_first) {
-    Some(words) => words,
-    None => return Ok(None),
-  };
-  let Ok(alacritty) = Program::Alacritty.name();
-  let directory = match directory_flag.reject(|flag| flag.is_empty()) {
-    Some(flag) => Some(flag),
-    None => {
-      (Path::new(program).file_name() == Some(alacritty.as_ref())).then_some(ALACRITTY_DIRECTORY)
-    }
-  };
+  Ok(command.and_then(|exec| {
+    let Ok(stripped) = words::without_field_codes(exec);
+    let Ok(parsed) = words::split(&stripped);
+    let (program, arguments) = parsed.as_deref().and_then(<[String]>::split_first)?;
+    let Ok(alacritty) = Program::Alacritty.name();
+    let directory = match directory_flag.reject(|flag| flag.is_empty()) {
+      Some(flag) => Some(flag),
+      None => (Path::new(program).file_name() == Some(alacritty.as_ref()))
+        .then_some(ALACRITTY_DIRECTORY),
+    };
 
-  match try_exec
-    .map(|required| LocalPrograms::run(provide(required)))
-    .transpose()
-  {
-    Ok(_) => {}
-    Err(fault) => {
-      console_core_logging::debug!("terminal {id}: {fault}");
-      return Ok(None);
+    match try_exec
+      .map(|required| LocalPrograms::run(provide(required)))
+      .transpose()
+    {
+      Ok(_) => {}
+      Err(fault) => {
+        console_core_logging::debug!("terminal {id}: {fault}");
+        return None;
+      }
     }
-  }
 
-  Ok(match LocalPrograms::run(provide(program)) {
-    Ok(executable) => Some(Terminal {
-      executable,
-      arguments: arguments.to_vec(),
-      directory_flag: directory.map(str::to_owned),
-      application_id: Some(id.to_owned()),
-    }),
-    Err(fault) => {
-      console_core_logging::debug!("terminal {id}: {fault}");
-      None
+    match LocalPrograms::run(provide(program)) {
+      Ok(executable) => Some(Terminal {
+        executable,
+        arguments: arguments.to_vec(),
+        directory_flag: directory.map(str::to_owned),
+        application_id: Some(id.to_owned()),
+      }),
+      Err(fault) => {
+        console_core_logging::debug!("terminal {id}: {fault}");
+        None
+      }
     }
-  })
+  }))
 }
 
 #[cfg(test)]

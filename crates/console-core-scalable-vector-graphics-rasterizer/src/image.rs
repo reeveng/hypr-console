@@ -144,13 +144,7 @@ mod raster_images {
       None => return Ok(()),
     };
 
-    let quality = match mode {
-      ImageRendering::OptimizeQuality | ImageRendering::HighQuality => FilterQuality::Bicubic,
-      ImageRendering::Smooth => FilterQuality::Bilinear,
-      ImageRendering::OptimizeSpeed | ImageRendering::CrispEdges | ImageRendering::Pixelated => {
-        FilterQuality::Nearest
-      }
-    };
+    let Ok(quality) = render_quality(mode);
 
     let Ok(pixels) = raster.as_ref();
     let Ok(shader) = Pattern::new(pixels, SpreadMode::Pad, quality, 1.0, Transform::default());
@@ -162,10 +156,28 @@ mod raster_images {
     target.fill_rect(rect, &paint, transform, None)
   }
 
+  fn render_quality(mode: ImageRendering) -> Result<FilterQuality, Never> {
+    Ok(match mode {
+      ImageRendering::OptimizeQuality | ImageRendering::HighQuality => FilterQuality::Bicubic,
+      ImageRendering::Smooth => FilterQuality::Bilinear,
+      ImageRendering::OptimizeSpeed | ImageRendering::CrispEdges | ImageRendering::Pixelated => {
+        FilterQuality::Nearest
+      }
+    })
+  }
+
   #[cfg(test)]
   mod tests {
     use super::{ImageKind, decode_raster};
     use std::sync::Arc;
+
+    #[derive(Debug)]
+    enum FixtureError {
+      Gif,
+      Jpeg,
+      Webp,
+      SourcePixel,
+    }
 
     #[test]
     #[cfg_attr(
@@ -175,7 +187,7 @@ mod raster_images {
         reason = "test fixtures use the same Arc-backed byte storage as embedded SVG images"
       )
     )]
-    fn embedded_images_use_stored_dimensions_and_premultiplied_alpha() -> Result<(), &'static str>
+    fn embedded_images_use_stored_dimensions_and_premultiplied_alpha() -> Result<(), FixtureError>
     {
       let gif_fixture = ImageKind::GIF(Arc::new(
         include_bytes!(
@@ -184,7 +196,7 @@ mod raster_images {
         .to_vec(),
       ));
       let Ok(decoded_gif) = decode_raster(&gif_fixture);
-      let gif = decoded_gif.ok_or("GIF")?;
+      let gif = decoded_gif.ok_or(FixtureError::Gif)?;
       assert_eq!(gif.width(), Ok(10));
       assert_eq!(gif.height(), Ok(6));
 
@@ -195,7 +207,7 @@ mod raster_images {
         .to_vec(),
       ));
       let Ok(decoded_jpeg) = decode_raster(&jpeg_fixture);
-      let jpeg = decoded_jpeg.ok_or("JPEG")?;
+      let jpeg = decoded_jpeg.ok_or(FixtureError::Jpeg)?;
       assert_eq!(jpeg.width(), Ok(75));
       assert_eq!(jpeg.height(), Ok(53));
 
@@ -203,32 +215,33 @@ mod raster_images {
         include_bytes!("../../console-core-webp-files/tests/pictures/alpha.webp").to_vec(),
       ));
       let Ok(decoded_webp) = decode_raster(&webp_fixture);
-      let webp = decoded_webp.ok_or("WEBP")?;
+      let webp = decoded_webp.ok_or(FixtureError::Webp)?;
       let straight = include_bytes!("../../console-core-webp-files/tests/pictures/alpha.rgba");
       let Ok(pixels) = webp.data();
       assert_eq!(pixels.len(), straight.len());
 
       for (pixel, original) in pixels.chunks_exact(4).zip(straight.chunks_exact(4)) {
-        let [red, green, blue, alpha] =
-          <[u8; 4]>::try_from(original).map_err(|_| "source pixel")?;
-        let pixel_2 = <[u8; 4]>::try_from(pixel).map_err(|_| "rendered pixel")?;
-        let premultiplied = [red, green, blue].map(|color| {
-          ::core::primitive::u16::wrapping_div(
-            ::core::primitive::u16::wrapping_add(
-              ::core::primitive::u16::wrapping_mul(u16::from(color), u16::from(alpha)),
-              127,
-            ),
-            255,
-          )
-        });
-        let [red_2, green_2, blue_2] = premultiplied;
-        assert_eq!(
-          pixel_2.map(u16::from),
-          [red_2, green_2, blue_2, u16::from(alpha)]
-        );
+        let expected = premultiplied_pixel(original)?;
+        assert!(pixel.iter().copied().map(u16::from).eq(expected));
       }
 
       Ok(())
+    }
+
+    fn premultiplied_pixel(original: &[u8]) -> Result<[u16; 4], FixtureError> {
+      let [red, green, blue, alpha] =
+        <[u8; 4]>::try_from(original).map_err(|_size| FixtureError::SourcePixel)?;
+      let premultiplied = [red, green, blue].map(|color| {
+        ::core::primitive::u16::wrapping_div(
+          ::core::primitive::u16::wrapping_add(
+            ::core::primitive::u16::wrapping_mul(u16::from(color), u16::from(alpha)),
+            127,
+          ),
+          255,
+        )
+      });
+      let [red_2, green_2, blue_2] = premultiplied;
+      Ok([red_2, green_2, blue_2, u16::from(alpha)])
     }
   }
 }

@@ -44,7 +44,8 @@ pub fn goes_to(
 
   let others: Vec<i64> = open
     .iter()
-    .reject(|window| window.address == closed || window.workspace <= 0)
+    .reject(|window| window.address == closed)
+    .reject(|window| window.workspace <= 0)
     .map(|window| window.workspace)
     .collect();
 
@@ -66,7 +67,6 @@ fn same_front(was_on: Option<i64>, front: Option<i64>) -> Result<Option<i64>, Ne
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
   use super::*;
 
   use console_compositor::{Filling, Floating, Pinned};

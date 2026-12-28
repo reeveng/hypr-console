@@ -74,8 +74,7 @@ fn named_toggle(name: &std::ffi::OsStr) -> Result<ExitCode, Never> {
       return Ok(ExitCode::from(2));
     }
   };
-  let Ok(outcome) =
-    quick_workspace::LocalWorkspace::run(quick_workspace::toggle_named(target));
+  let Ok(outcome) = quick_workspace::LocalWorkspace::run(quick_workspace::toggle_named(target));
   let Ok(status) = report(outcome);
 
   Ok(status)
@@ -100,9 +99,7 @@ fn printed_rules() -> Result<ExitCode, Never> {
       ExitCode::SUCCESS
     }
     Err(fault) => {
-      console_core_logging::warn!(
-        "console-compositor: reading Quick Workspace apps: {fault}"
-      );
+      console_core_logging::warn!("console-compositor: reading Quick Workspace apps: {fault}");
       ExitCode::FAILURE
     }
   })
@@ -135,7 +132,7 @@ fn last_commands(command: Option<(&str, &[std::ffi::OsString])>) -> Result<ExitC
       );
 
       ExitCode::from(2)
-    })
+    }),
   }
 }
 
@@ -225,7 +222,10 @@ fn music(library: &OsStr, panel: &OsStr) -> Result<ExitCode, Never> {
   }
 }
 
-fn music_library(path: Option<std::path::PathBuf>, library: &OsStr) -> Result<Option<ExitCode>, Never> {
+fn music_library(
+  path: Option<std::path::PathBuf>,
+  library: &OsStr,
+) -> Result<Option<ExitCode>, Never> {
   Ok(match (path, library.to_str()) {
     (Some(path_2), Some(command)) => {
       let Ok(opened) = loaded_music(&path_2, command);
@@ -255,18 +255,20 @@ fn configured_music(
   apps: &quick_workspace::Applications,
   command: &str,
 ) -> Result<Option<ExitCode>, Never> {
-  Ok(match console_core_computer_concepts::Equality::from(
-    apps.contains_key(quick_workspace::MUSIC),
-  ) {
-    console_core_computer_concepts::Equality::Equal => {
-      let Ok(outcome) =
-        console_compositor::LocalCompositor::run(quick_workspace::music(command));
-      let Ok(status) = report(outcome);
+  Ok(
+    match console_core_computer_concepts::Equality::from(
+      apps.contains_key(quick_workspace::MUSIC),
+    ) {
+      console_core_computer_concepts::Equality::Equal => {
+        let Ok(outcome) =
+          console_compositor::LocalCompositor::run(quick_workspace::music(command));
+        let Ok(status) = report(outcome);
 
-      Some(status)
-    }
-    console_core_computer_concepts::Equality::Unequal => None,
-  })
+        Some(status)
+      }
+      console_core_computer_concepts::Equality::Unequal => None,
+    },
+  )
 }
 
 fn music_panel(panel: &OsStr) -> Result<ExitCode, Never> {

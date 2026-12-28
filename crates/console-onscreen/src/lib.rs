@@ -21,7 +21,6 @@
 
 use console_core_iteration::reject::*;
 use std::cmp::Ordering;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use console_compositor::events::CompositorEvent;
@@ -38,38 +37,20 @@ pub mod homeward;
 
 pub use homeward::{Hand, PadInput, WakeState, homeward, send_to_home, set_awake, set_hand};
 
-#[derive(Debug)]
-pub enum Error {
-  Sessionless,
-  Compositorless,
-  Query(console_compositor::HyprctlError),
-  Making(PathBuf, std::io::Error),
-  Writing(console_core_atomic_writes::Unwritten),
-  Removing(PathBuf, std::io::Error),
-  Read(PathBuf, String),
-  Unbound(std::io::Error),
-  Sending(PathBuf, std::io::Error),
-}
-
-impl fmt::Display for Error {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Error::Writing(fault) => write!(to, "{fault}"),
-      Error::Removing(at, fault) => write!(to, "{}: removing it: {fault}", at.display()),
-      Error::Read(at, fault) => write!(to, "{}: reading it: {fault}", at.display()),
-      Error::Unbound(fault) => write!(to, "no socket to say it on: {fault}"),
-      Error::Sending(at, fault) => write!(to, "{}: {fault}", at.display()),
-      Error::Sessionless => write!(
-        to,
-        "XDG_RUNTIME_DIR: nothing says where this session keeps what it is holding"
-      ),
-      Error::Compositorless => write!(
-        to,
-        "HYPRLAND_INSTANCE_SIGNATURE: there is no compositor to listen to"
-      ),
-      Error::Query(fault) => write!(to, "{fault}"),
-      Error::Making(at, fault) => write!(to, "{}: making it: {fault}", at.display()),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum Error {
+    Sessionless =>
+      "XDG_RUNTIME_DIR: nothing says where this session keeps what it is holding",
+    Compositorless => "HYPRLAND_INSTANCE_SIGNATURE: there is no compositor to listen to",
+    Query(fault: console_compositor::HyprctlError) => "{fault}",
+    Making(at: PathBuf, fault: std::io::Error) => ("{}: making it: {fault}", at.display()),
+    Writing(fault: console_core_atomic_writes::Unwritten) => "{fault}",
+    Removing(at: PathBuf, fault: std::io::Error) =>
+      ("{}: removing it: {fault}", at.display()),
+    Read(at: PathBuf, fault: String) => ("{}: reading it: {fault}", at.display()),
+    Unbound(fault: std::io::Error) => "no socket to say it on: {fault}",
+    Sending(at: PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
   }
 }
 
@@ -422,9 +403,9 @@ pub fn open_on<'a, CompositorConnection: Connection, Files: Reader>(
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use console_compositor::socket::SocketError;
+  use console_core_arithmetic::WithinLimitsAdd;
   use std::error::Error;
   use std::ffi::OsString;
   use std::io;

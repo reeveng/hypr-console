@@ -104,7 +104,6 @@ fn identity(uid: u32) -> Result<(String, PathBuf)> {
   let Ok(mut lookup) = program(Program::Getent);
   let record = output(lookup.args(["passwd", &uid.to_string()]))?;
   parse_identity(&record, uid)
-
 }
 
 fn parse_identity(record: &str, uid: u32) -> Result<(String, PathBuf)> {
@@ -125,7 +124,7 @@ fn validate_name(name: &str) -> Result<()> {
     .require("Unexpected desktop account")?;
   name
     .bytes()
-    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
+    .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
     .require("Unexpected desktop account")
 }
 
@@ -203,7 +202,6 @@ fn read_answer(input: io::Result<String>, suggested: Choice) -> Result<Option<Ch
   let line = input?;
   let Ok(reply) = answer(&line, suggested);
   Ok(reply)
-
 }
 
 fn admin(action: &str, names: &[String]) -> Result<()> {

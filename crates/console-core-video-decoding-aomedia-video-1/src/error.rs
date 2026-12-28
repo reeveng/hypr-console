@@ -61,9 +61,10 @@ impl Rav1dError {
       #[cfg(feature = "c-ffi")]
       {
         match self {
-          Self::EGeneric => match self.compatibility_errno() {
-            Ok(generic) => generic,
-          },
+          Self::EGeneric => {
+            let Ok(generic) = self.compatibility_errno();
+            generic
+          }
           Self::ENOENT => console_operating_system_error_numbers::ENOENT,
           Self::EIO => console_operating_system_error_numbers::EIO,
           Self::EAGAIN => console_operating_system_error_numbers::EAGAIN,
@@ -77,8 +78,9 @@ impl Rav1dError {
 
       #[cfg(not(feature = "c-ffi"))]
       {
-        match self.compatibility_errno() {
-          Ok(compatible) => compatible,
+        {
+          let Ok(compatible) = self.compatibility_errno();
+          compatible
         }
       }
     })

@@ -62,7 +62,11 @@ impl Router {
         None => continue,
       };
 
-      match RoutedButton::from(button.ends_with("Trigger") || button.ends_with("StickTouch")) {
+      match RoutedButton::from(
+        ["Trigger", "StickTouch"]
+          .into_iter()
+          .any(|suffix| button.ends_with(suffix)),
+      ) {
         RoutedButton::Excluded => continue,
         RoutedButton::Candidate => {}
       }
@@ -134,15 +138,21 @@ impl Router {
     }
 
     for button in &self.buttons {
-      let mapping = routing::mapping_for(button)?;
-
-      match mapping {
-        Some(mapping_2) => said.push_str(&mapping_2),
-        None => {}
-      }
+      Self::yaml_for_button(&mut said, button)?;
     }
 
     Ok(said)
+  }
+
+  fn yaml_for_button(said: &mut String, button: &&str) -> Result<(), Never> {
+    let mapping = routing::mapping_for(button)?;
+
+    match mapping {
+      Some(mapping_2) => said.push_str(&mapping_2),
+      None => {}
+    }
+
+    Ok(())
   }
 }
 

@@ -1,6 +1,5 @@
 //! Monitor declarations and the Lua configuration used to apply them.
 
-use std::fmt;
 
 use console_core_geometry::Size;
 use console_core_never::Never;
@@ -84,32 +83,18 @@ fn declared_transform(block: &str) -> Result<Transform, Undeclared> {
   Transform::of(i64::from(numbered)).map_err(Undeclared::NotATransform)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Undeclared {
-  NoScreen,
-  NoMode,
-  ModeShape,
-  NoRefresh,
-  NoScale,
-  ScaleNotANumber,
-  NoTransform,
-  NotATransform(ParseError),
-  NotAWholeNumber(String),
-}
-
-impl fmt::Display for Undeclared {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      Undeclared::NoScreen => write!(to, "the compositor's file declares no screen"),
-      Undeclared::NoMode => write!(to, "the screen says nothing about its mode"),
-      Undeclared::ModeShape => write!(to, "that mode is not WIDTHxHEIGHT"),
-      Undeclared::NoRefresh => write!(to, "that mode names no refresh"),
-      Undeclared::NoScale => write!(to, "the screen says nothing about its scale"),
-      Undeclared::ScaleNotANumber => write!(to, "that scale is not a number"),
-      Undeclared::NoTransform => write!(to, "the screen says nothing about its transform"),
-      Undeclared::NotATransform(inner) => write!(to, "{inner}"),
-      Undeclared::NotAWholeNumber(said) => write!(to, "{said:?} is not a whole number"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, PartialEq, Eq)]
+  pub enum Undeclared {
+    NoScreen => "the compositor's file declares no screen",
+    NoMode => "the screen says nothing about its mode",
+    ModeShape => "that mode is not WIDTHxHEIGHT",
+    NoRefresh => "that mode names no refresh",
+    NoScale => "the screen says nothing about its scale",
+    ScaleNotANumber => "that scale is not a number",
+    NoTransform => "the screen says nothing about its transform",
+    NotATransform(inner: ParseError) => "{inner}",
+    NotAWholeNumber(said: String) => "{said:?} is not a whole number",
   }
 }
 
@@ -169,7 +154,7 @@ fn field_said(rest: &str) -> Result<String, Never> {
       .collect(),
     None => rest
       .chars()
-      .take_while(|character| character.is_ascii_digit() || *character == '.')
+      .take_while(|character| matches!(*character, '0'..='9' | '.'))
       .collect(),
   })
 }

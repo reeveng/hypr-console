@@ -97,21 +97,29 @@ fn quotient<B: ReadBitsLtr>(bs: &mut B, rice: &Rice, prefix: u32) -> Result<u32,
     1 => Ok(prefix),
     _ => {
       let base = prefix.wrapping_shl(rice.k).wrapping_sub(prefix);
-      let suffix = bs.read_bits_leq32(rice.k.wrapping_sub(1))?;
+      quotient_with_base(bs, rice, base)
+    }
+  }
+}
 
-      match suffix {
-        0 => Ok(base),
-        _ => {
-          let low = bs.read_bit()?;
+fn quotient_with_base<B: ReadBitsLtr>(
+  bs: &mut B,
+  rice: &Rice,
+  base: u32,
+) -> Result<u32, DecodeError> {
+  let suffix = bs.read_bits_leq32(rice.k.wrapping_sub(1))?;
 
-          Ok(
-            base
-              .wrapping_add(suffix.wrapping_shl(1))
-              .wrapping_add(low)
-              .wrapping_sub(1),
-          )
-        }
-      }
+  match suffix {
+    0 => Ok(base),
+    _ => {
+      let low = bs.read_bit()?;
+
+      Ok(
+        base
+          .wrapping_add(suffix.wrapping_shl(1))
+          .wrapping_add(low)
+          .wrapping_sub(1),
+      )
     }
   }
 }
@@ -155,14 +163,7 @@ impl Predictor {
     let scale = bs.read_bits_leq32(3)?;
     let lpc_order = bs.read_bits_leq32(5)?;
     let pb_factor = scale.wrapping_mul(u32::from(config.pb)).wrapping_shr(2);
-    let Ok(taps) = index(lpc_order);
-    let mut lpc_coeffs = [0; 32];
-
-    for coeff in lpc_coeffs.iter_mut().take(taps) {
-      let value = bs.read_bits_leq32_signed(16)?;
-
-      *coeff = value;
-    }
+    let lpc_coeffs = Self::read_lpc_coeffs(bs, lpc_order)?;
 
     Ok(Predictor {
       pred_bits,
@@ -174,6 +175,22 @@ impl Predictor {
       lpc_order,
       lpc_coeffs,
     })
+  }
+
+  fn read_lpc_coeffs<B: ReadBitsLtr>(
+    bs: &mut B,
+    lpc_order: u32,
+  ) -> Result<[i32; 32], DecodeError> {
+    let Ok(taps) = index(lpc_order);
+    let mut lpc_coeffs = [0; 32];
+
+    for coeff in lpc_coeffs.iter_mut().take(taps) {
+      let value = bs.read_bits_leq32_signed(16)?;
+
+      *coeff = value;
+    }
+
+    Ok(lpc_coeffs)
   }
 
   pub(crate) fn read_residuals<B: ReadBitsLtr>(
@@ -196,7 +213,12 @@ impl Predictor {
 
       self.residual(bs, &mut run, sample)?;
 
-      match ZeroRunField::from(run.mb < 128 && position.wrapping_add(1) < count) {
+      let mb_zero_run_field = match ZeroRunField::from(run.mb < 128) {
+        ZeroRunField::Read => ZeroRunField::from(position.wrapping_add(1) < count),
+        ZeroRunField::Absent => ZeroRunField::Absent,
+      };
+
+      match mb_zero_run_field {
         ZeroRunField::Read => self.zero_run(bs, &mut run, position)?,
         ZeroRunField::Absent => {}
       }
@@ -278,11 +300,12 @@ impl Predictor {
       _ => {}
     }
 
+    self.predict_wrapping_sub(out)
+  }
+
+  fn predict_wrapping_sub(&mut self, out: &mut [i32]) -> Result<(), DecodeError> {
     let clip = 32u32.wrapping_sub(self.pred_bits);
-    let (first, rest) = match out.split_first_mut() {
-      Some(parts) => parts,
-      None => return Err(DecodeError::FrameLength),
-    };
+    let (first, rest) = out.split_first_mut().ok_or(DecodeError::FrameLength)?;
 
     match (self.lpc_order, self.mode) {
       (FIRST_ORDER_LPC, _) | (_, FIRST_ORDER_MODE) => {

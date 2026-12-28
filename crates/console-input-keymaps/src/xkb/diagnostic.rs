@@ -501,7 +501,10 @@ impl DiagnosticLocation {
         return Ok((unplaced, None));
       }
     };
-    let lo = span.lo.max(info.span.lo).within_limits_subtract(info.lines_offset);
+    let lo = span
+      .lo
+      .max(info.span.lo)
+      .within_limits_subtract(info.lines_offset);
     let Ok(line_num) = fitted::<_, u32>(info.lines.partition_point(|start| *start <= lo));
     let Ok(lines_before) = index(line_num);
     let in_line_offset = match info.lines.get(..lines_before).and_then(<[SpanUnit]>::last) {

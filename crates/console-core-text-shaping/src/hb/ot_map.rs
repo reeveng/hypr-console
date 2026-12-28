@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use crate::explicit_answers::{Flag, Presence, Requirements};
 use alloc::vec::Vec;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::ops::Range;
 
@@ -517,18 +517,21 @@ impl<'a> hb_ot_map_builder_t<'a> {
     let Ok(()) = self.dedup_feature_infos();
 
     for info in &self.feature_infos {
-      let bits_needed =
-        match Requirements::from(info.flags & F_GLOBAL != 0 && info.max_value == 1) {
-          Requirements::Met => 0,
-          Requirements::Unmet => {
-            let num_bits = u32::BITS.wrapping_sub(info.max_value.leading_zeros());
-            hb_ot_map_t::MAX_BITS.min(num_bits)
+      let Ok(bits_needed) = Self::collect_feature_maps_for_info(info);
+
+      let max_value_alternatives =
+        match crate::explicit_answers::Alternatives::from(info.max_value == 0) {
+          crate::explicit_answers::Alternatives::Any => {
+            crate::explicit_answers::Alternatives::Any
+          }
+          crate::explicit_answers::Alternatives::None => {
+            crate::explicit_answers::Alternatives::from(
+              u32::wrapping_add(next_bit, bits_needed) >= GLOBAL_BIT_SHIFT,
+            )
           }
         };
 
-      match crate::explicit_answers::Alternatives::from(
-        info.max_value == 0 || u32::wrapping_add(next_bit, bits_needed) >= GLOBAL_BIT_SHIFT,
-      ) {
+      match max_value_alternatives {
         crate::explicit_answers::Alternatives::Any => continue,
         crate::explicit_answers::Alternatives::None => {}
       }
@@ -572,7 +575,12 @@ impl<'a> hb_ot_map_builder_t<'a> {
         }
       }
 
-      match Requirements::from(!found && info.flags & F_GLOBAL_SEARCH != 0) {
+      let collect_feature_maps_requirements = match Requirements::from(!found) {
+        Requirements::Met => Requirements::from(info.flags & F_GLOBAL_SEARCH != 0),
+        Requirements::Unmet => Requirements::Unmet,
+      };
+
+      match collect_feature_maps_requirements {
         Requirements::Met => {
           let Ok(face_layout_tables_2) = self.face.layout_tables();
 
@@ -591,25 +599,29 @@ impl<'a> hb_ot_map_builder_t<'a> {
         Requirements::Unmet => {}
       }
 
-      match Requirements::from(!found && !info.flags & F_HAS_FALLBACK != 0) {
+      let combined_requirements = match Requirements::from(!found) {
+        Requirements::Met => Requirements::from(!info.flags & F_HAS_FALLBACK != 0),
+        Requirements::Unmet => Requirements::Unmet,
+      };
+
+      match combined_requirements {
         Requirements::Met => continue,
         Requirements::Unmet => {}
       }
 
-      let (shift, mask) =
-        match Requirements::from(info.flags & F_GLOBAL != 0 && info.max_value == 1) {
-          Requirements::Met => (GLOBAL_BIT_SHIFT, GLOBAL_BIT_MASK),
-          Requirements::Unmet => {
-            let shift = next_bit;
-            let mask = u32::wrapping_sub(
-              u32::wrapping_shl(1, u32::wrapping_add(next_bit, bits_needed)),
-              u32::wrapping_shl(1, next_bit),
-            );
-            next_bit = u32::wrapping_add(next_bit, bits_needed);
-            global_mask |= u32::wrapping_shl(info.default_value, shift) & mask;
-            (shift, mask)
-          }
-        };
+      let (shift, mask) = match (info.flags & F_GLOBAL, info.max_value) {
+        (1.., 1) => (GLOBAL_BIT_SHIFT, GLOBAL_BIT_MASK),
+        _ => {
+          let shift = next_bit;
+          let mask = u32::wrapping_sub(
+            u32::wrapping_shl(1, u32::wrapping_add(next_bit, bits_needed)),
+            u32::wrapping_shl(1, next_bit),
+          );
+          next_bit = u32::wrapping_add(next_bit, bits_needed);
+          global_mask |= u32::wrapping_shl(info.default_value, shift) & mask;
+          (shift, mask)
+        }
+      };
 
       map_features.push(feature_map_t {
         tag: info.tag,
@@ -625,6 +637,30 @@ impl<'a> hb_ot_map_builder_t<'a> {
       });
     }
 
+    let Ok(()) = self.collect_feature_maps_is_simple(&mut map_features);
+
+    Ok((map_features, required_stage, global_mask))
+  }
+
+  fn collect_feature_maps_for_info(info: &feature_info_t) -> Result<u32, Never> {
+    let requirements = match Requirements::from(info.flags & F_GLOBAL != 0) {
+      Requirements::Met => Requirements::from(info.max_value == 1),
+      Requirements::Unmet => Requirements::Unmet,
+    };
+
+    Ok(match requirements {
+      Requirements::Met => 0,
+      Requirements::Unmet => {
+        let num_bits = u32::BITS.wrapping_sub(info.max_value.leading_zeros());
+        hb_ot_map_t::MAX_BITS.min(num_bits)
+      }
+    })
+  }
+
+  fn collect_feature_maps_is_simple(
+    &mut self,
+    map_features: &mut Vec<feature_map_t>,
+  ) -> Result<(), Never> {
     match Flag::from(self.is_simple) {
       Flag::Set => {
         map_features.sort_by_key(|feature| feature.tag);
@@ -632,7 +668,7 @@ impl<'a> hb_ot_map_builder_t<'a> {
       Flag::Clear => {}
     }
 
-    Ok((map_features, required_stage, global_mask))
+    Ok(())
   }
 
   fn dedup_feature_infos(&mut self) -> Result<(), Never> {
@@ -755,33 +791,52 @@ impl<'a> hb_ot_map_builder_t<'a> {
         }
 
         additions.sort();
-        additions.dedup_by(|incoming, retained| {
-          match console_core_computer_concepts::Equality::from(incoming.index == retained.index) {
-            console_core_computer_concepts::Equality::Unequal => false,
-            console_core_computer_concepts::Equality::Equal => {
-              retained.mask |= incoming.mask;
-              retained.auto_zwnj &= incoming.auto_zwnj;
-              retained.auto_zwj &= incoming.auto_zwj;
-              true
-            }
-          }
-        });
+        let Ok(()) = Self::collect_lookup_stage(&mut additions);
         lookups.append(&mut additions);
 
-        match pauses.next_if(|pause| pause.index == stage) {
-          Some(info) => {
-            let Ok(last_lookup) = console_core_number_conversion::fixed_index(lookups.len());
-            output_stages.push(StageMap {
-              last_lookup,
-              pause_func: info.pause_func,
-            });
-          }
-          None => {}
-        }
+        let Ok(()) =
+          Self::collect_lookup_stages_for_stage(lookups, output_stages, &mut pauses, stage);
       }
     }
 
     Ok((map_lookups, map_stages))
+  }
+
+  fn collect_lookup_stage(additions: &mut Vec<lookup_map_t>) -> Result<(), Never> {
+    additions.dedup_by(
+      |incoming, retained| match console_core_computer_concepts::Equality::from(
+        incoming.index == retained.index,
+      ) {
+        console_core_computer_concepts::Equality::Unequal => false,
+        console_core_computer_concepts::Equality::Equal => {
+          retained.mask |= incoming.mask;
+          retained.auto_zwnj &= incoming.auto_zwnj;
+          retained.auto_zwj &= incoming.auto_zwj;
+          true
+        }
+      },
+    );
+    Ok(())
+  }
+
+  fn collect_lookup_stages_for_stage(
+    lookups: &mut Vec<lookup_map_t>,
+    output_stages: &mut Vec<StageMap>,
+    pauses: &mut std::iter::Peekable<std::slice::Iter<'_, stage_info_t>>,
+    stage: u64,
+  ) -> Result<(), Never> {
+    match pauses.next_if(|pause| pause.index == stage) {
+      Some(info) => {
+        let Ok(last_lookup) = console_core_number_conversion::fixed_index(lookups.len());
+        output_stages.push(StageMap {
+          last_lookup,
+          pause_func: info.pause_func,
+        });
+      }
+      None => {}
+    }
+
+    Ok(())
   }
 
   fn add_lookups(

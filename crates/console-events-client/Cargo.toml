@@ -10,6 +10,7 @@ host-services = []
 test-host-services = ["Network"]
 
 [dependencies]
+console-core-failures.workspace = true
 console-events-transport.workspace = true
 console-compositor.workspace = true
 console-core-bounded-reads.workspace = true

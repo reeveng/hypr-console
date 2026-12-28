@@ -171,9 +171,10 @@ pub fn notifications(line: &str) -> Result<Worth, Never> {
 }
 
 pub fn scanned(line: &str) -> Result<Worth, Never> {
-  Ok(Worth::from(
-    line == SCAN_COMPLETE || line.contains("'LastScan'"),
-  ))
+  Ok(match Worth::from(line == SCAN_COMPLETE) {
+    Worth::Querying => Worth::Querying,
+    Worth::Ignoring => Worth::from(line.contains("'LastScan'")),
+  })
 }
 
 fn surfaces(line: &str) -> Result<Worth, Never> {

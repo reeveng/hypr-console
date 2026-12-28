@@ -1,9 +1,9 @@
 //! The default applications on the Configuration tab.
 
-use console_core_iteration::reject::*;
 use console_content_types::MimeType;
 use console_core_atomic_writes::Effect;
 use console_core_external_programs::Programs;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_default_applications::editors::{self, Application, Support};
 use console_default_applications::{browsers, opening};

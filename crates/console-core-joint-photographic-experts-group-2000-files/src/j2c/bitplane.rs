@@ -9,9 +9,9 @@
 //! Some of the references are taken from the
 //! "JPEG2000 Standard for Image Compression" book instead of the specification.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_geometry::Size;
 
 use super::arithmetic_decoder::{ArithmeticDecoder, Context};
@@ -68,23 +68,35 @@ pub(crate) fn decode(
           .combined_layers
           .get(span)
           .ok_or(DecodingError::CodeBlockDecodeFailure)?;
-        let passes = start.passes..end.passes.min(state.max_coding_passes);
-
-        match (
-          style.selective_arithmetic_coding_bypass,
-          start.passes,
-          start.passes.wrapping_rem(3),
-        ) {
-          (SelectiveBypass::Enabled, 10.., 1 | 2) => {
-            let Ok(mut decoder) = BypassDecoder::new(data);
-            handle_coding_passes(passes, state, &mut decoder)?;
-          }
-          _ => {
-            let Ok(mut decoder) = ArithmeticDecoder::new(data);
-            handle_coding_passes(passes, state, &mut decoder)?;
-          }
-        }
+        decode_window(style, state, start, end, data)?;
       }
+    }
+  }
+
+  Ok(())
+}
+
+fn decode_window(
+  style: &CodeBlockStyle,
+  state: &mut BitPlaneDecodeContext,
+  start: &SegmentBoundary,
+  end: &SegmentBoundary,
+  data: &[u8],
+) -> Result<()> {
+  let passes = start.passes..end.passes.min(state.max_coding_passes);
+
+  match (
+    style.selective_arithmetic_coding_bypass,
+    start.passes,
+    start.passes.wrapping_rem(3),
+  ) {
+    (SelectiveBypass::Enabled, 10.., 1 | 2) => {
+      let Ok(mut decoder) = BypassDecoder::new(data);
+      handle_coding_passes(passes, state, &mut decoder)?;
+    }
+    _ => {
+      let Ok(mut decoder) = ArithmeticDecoder::new(data);
+      handle_coding_passes(passes, state, &mut decoder)?;
     }
   }
 
@@ -117,26 +129,44 @@ fn collect_segments(
       .ok_or(DecodingError::CodeBlockDecodeFailure)?;
 
     for segment in segments {
-      match segment.idx.checked_sub(expected_segment) {
-        Some(0) => {}
-        Some(1) => {
-          let Ok(offset) = fixed_index(buffers.combined_layers.len());
-          buffers.boundaries.push(SegmentBoundary { offset, passes });
-          expected_segment = segment.idx;
-        }
-        Some(_) | None => {
-          return Err(DecodeError::Decoding(DecodingError::CodeBlockDecodeFailure));
-        }
-      }
-
-      buffers.combined_layers.extend_from_slice(segment.data);
-      let checked_value = passes
-        .checked_add(segment.coding_pases)
-        .ok_or(DecodingError::TooManyCodingPasses)?;
+      let checked_value = collect_segment(buffers, &mut expected_segment, passes, segment)?;
       passes = checked_value;
     }
   }
 
+  collect_segments_with_passes(code_block, buffers, passes)
+}
+
+fn collect_segment(
+  buffers: &mut BitPlaneDecodeBuffers,
+  expected_segment: &mut u8,
+  passes: u8,
+  segment: &crate::j2c::build::Segment<'_>,
+) -> Result<u8> {
+  match segment.idx.checked_sub(*expected_segment) {
+    Some(0) => {}
+    Some(1) => {
+      let Ok(offset) = fixed_index(buffers.combined_layers.len());
+      buffers.boundaries.push(SegmentBoundary { offset, passes });
+      *expected_segment = segment.idx;
+    }
+    Some(_) | None => {
+      return Err(DecodeError::Decoding(DecodingError::CodeBlockDecodeFailure));
+    }
+  }
+
+  buffers.combined_layers.extend_from_slice(segment.data);
+  let checked_value = passes
+    .checked_add(segment.coding_pases)
+    .ok_or(DecodingError::TooManyCodingPasses)?;
+  Ok(checked_value)
+}
+
+fn collect_segments_with_passes(
+  code_block: &CodeBlock,
+  buffers: &mut BitPlaneDecodeBuffers,
+  passes: u8,
+) -> Result<()> {
   match passes.cmp(&code_block.number_of_coding_passes) {
     core::cmp::Ordering::Equal => {}
     core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
@@ -168,10 +198,16 @@ fn handle_coding_passes(
       _ => magnitude_refinement_pass(ctx, decoder)?,
     }
 
-    match ctx.style.reset_context_probabilities {
-      crate::states::ContextReset::Reset => ctx.reset_contexts()?,
-      crate::states::ContextReset::Retain => {}
-    }
+    handle_pass(ctx)?;
+  }
+
+  Ok(())
+}
+
+fn handle_pass(ctx: &mut BitPlaneDecodeContext) -> Result<()> {
+  match ctx.style.reset_context_probabilities {
+    crate::states::ContextReset::Reset => ctx.reset_contexts()?,
+    crate::states::ContextReset::Retain => {}
   }
 
   Ok(())
@@ -499,8 +535,6 @@ impl BitPlaneDecodeContext {
     total_bitplanes: u8,
     validation: ValidationMode,
   ) -> Result<()> {
-    let strict = matches!(validation, ValidationMode::Strict);
-
     let Ok(code_block_width) = code_block.rect.width();
     let Ok(code_block_height) = code_block.rect.height();
     let (width, height) = (code_block_width, code_block_height);
@@ -514,6 +548,21 @@ impl BitPlaneDecodeContext {
     let count = u64::from(padded_width).wrapping_mul(u64::from(padded_height));
 
     self.coefficients.clear();
+    self.reset_resize_decoder_buffer(count)?;
+
+    self.width = width;
+    self.padded_width = padded_width;
+    self.height = height;
+    self.sub_band_type = sub_band_type;
+    self.style = *code_block_style;
+    self.reset_contexts()?;
+
+    self.reset_bitplanes(code_block, total_bitplanes, validation)?;
+
+    self.reset_max_coding_passes(code_block, validation)
+  }
+
+  fn reset_resize_decoder_buffer(&mut self, count: u64) -> Result<()> {
     crate::resize_decoder_buffer(
       &mut self.coefficients,
       count,
@@ -534,35 +583,42 @@ impl BitPlaneDecodeContext {
       crate::DecoderBuffer::Block,
       CoefficientState::default(),
     )?;
+    Ok(())
+  }
 
-    self.width = width;
-    self.padded_width = padded_width;
-    self.height = height;
-    self.sub_band_type = sub_band_type;
-    self.style = *code_block_style;
-    self.reset_contexts()?;
-
+  fn reset_bitplanes(
+    &mut self,
+    code_block: &CodeBlock,
+    total_bitplanes: u8,
+    validation: ValidationMode,
+  ) -> Result<()> {
     self.bitplanes = match validation {
       ValidationMode::Strict => total_bitplanes
         .checked_sub(code_block.missing_bit_planes)
         .ok_or(DecodingError::InvalidBitplaneCount)?,
-      ValidationMode::Lenient => total_bitplanes.within_limits_subtract(code_block.missing_bit_planes),
+      ValidationMode::Lenient => {
+        total_bitplanes.within_limits_subtract(code_block.missing_bit_planes)
+      }
     };
+    Ok(())
+  }
 
+  fn reset_max_coding_passes(
+    &mut self,
+    code_block: &CodeBlock,
+    validation: ValidationMode,
+  ) -> Result<()> {
     self.max_coding_passes = match self.bitplanes {
       0 => 0,
       _ => u8::wrapping_add(1, u8::wrapping_mul(3, u8::wrapping_sub(self.bitplanes, 1))),
     };
 
-    (!(self.max_coding_passes < code_block.number_of_coding_passes && strict))
-      .then_some(())
-      .ok_or_else(|| {
-        <crate::error::DecodeError as ::core::convert::From<crate::error::DecodingError>>::from(
-          DecodingError::TooManyCodingPasses,
-        )
-      })?;
-
-    Ok(())
+    match validation {
+      ValidationMode::Strict => (self.max_coding_passes >= code_block.number_of_coding_passes)
+        .then_some(())
+        .ok_or_else(|| crate::error::DecodeError::from(DecodingError::TooManyCodingPasses)),
+      ValidationMode::Lenient => Ok(()),
+    }
   }
 
   pub(crate) fn coefficient_rows(
@@ -800,23 +856,7 @@ fn cleanup_cell<T: BitDecoder>(
 
   match (y.wrapping_rem(4), ctx.height.wrapping_sub(y)) {
     (0, 4..) => {
-      run = CleanupRun::FourCoefficients;
-
-      for row in 0..4 {
-        let adjacent = Position {
-          index_x: position.index_x,
-          index_y: position.index_y.wrapping_add(row),
-        };
-        let neighbors = ctx.neighborhood_significance_states(adjacent)?;
-
-        match neighbors {
-          0 => {}
-          _ => {
-            run = CleanupRun::SingleCoefficient;
-            break;
-          }
-        }
-      }
+      cleanup_cell_row(position, ctx, &mut run)?;
     }
     _ => {}
   }
@@ -836,16 +876,60 @@ fn cleanup_cell<T: BitDecoder>(
           return Ok(());
         }
         _ => {
-          let first = read_context_bit(ctx, decoder, 18)?;
-          let second = read_context_bit(ctx, decoder, 18)?;
-          let zeros = first.wrapping_shl(1) | second;
-          clear_run(position, ctx, zeros)?;
+          cleanup_cell_for_four_coefficients(position, ctx, decoder)?;
           1
         }
       }
     }
   };
 
+  cleanup_cell_with_bit(position, ctx, decoder, bit)
+}
+
+fn cleanup_cell_row(
+  position: &mut Position,
+  ctx: &mut BitPlaneDecodeContext,
+  run: &mut CleanupRun,
+) -> Result<()> {
+  *run = CleanupRun::FourCoefficients;
+
+  for row in 0..4 {
+    let adjacent = Position {
+      index_x: position.index_x,
+      index_y: position.index_y.wrapping_add(row),
+    };
+    let neighbors = ctx.neighborhood_significance_states(adjacent)?;
+
+    match neighbors {
+      0 => {}
+      _ => {
+        *run = CleanupRun::SingleCoefficient;
+        break;
+      }
+    }
+  }
+
+  Ok(())
+}
+
+fn cleanup_cell_for_four_coefficients<T: BitDecoder>(
+  position: &mut Position,
+  ctx: &mut BitPlaneDecodeContext,
+  decoder: &mut T,
+) -> Result<()> {
+  let first = read_context_bit(ctx, decoder, 18)?;
+  let second = read_context_bit(ctx, decoder, 18)?;
+  let zeros = first.wrapping_shl(1) | second;
+  clear_run(position, ctx, zeros)?;
+  Ok(())
+}
+
+fn cleanup_cell_with_bit<T: BitDecoder>(
+  position: &mut Position,
+  ctx: &mut BitPlaneDecodeContext,
+  decoder: &mut T,
+  bit: u32,
+) -> Result<()> {
   ctx.push_magnitude_bit(*position, bit)?;
 
   match bit {
@@ -898,9 +982,27 @@ fn propagate_significance<T: BitDecoder>(
     _ => return Ok(()),
   }
 
+  let bit = propagate_significance_bit(position, ctx, decoder)?;
+  propagate_significance_with_bit(position, ctx, decoder, bit)
+}
+
+fn propagate_significance_bit<T: BitDecoder>(
+  position: &mut Position,
+  ctx: &mut BitPlaneDecodeContext,
+  decoder: &mut T,
+) -> Result<u32> {
   let label = context_label_zero_coding(*position, ctx)?;
   let bit = read_context_bit(ctx, decoder, label)?;
   ctx.push_magnitude_bit(*position, bit)?;
+  Ok(bit)
+}
+
+fn propagate_significance_with_bit<T: BitDecoder>(
+  position: &mut Position,
+  ctx: &mut BitPlaneDecodeContext,
+  decoder: &mut T,
+  bit: u32,
+) -> Result<()> {
   ctx.set_zero_coded(*position)?;
 
   match bit {
@@ -935,14 +1037,23 @@ fn refine_magnitude<T: BitDecoder>(
 
   match (significance, coding) {
     (crate::Significance::Significant, crate::ZeroCoding::NotCoded) => {
-      let label = context_label_magnitude_refinement_coding(*position, ctx)?;
-      let bit = read_context_bit(ctx, decoder, label)?;
-      ctx.push_magnitude_bit(*position, bit)?;
-      ctx.set_magnitude_refined(*position)?;
+      refine_magnitude_for_not_coded(position, ctx, decoder)?;
     }
     _ => {}
   }
 
+  Ok(())
+}
+
+fn refine_magnitude_for_not_coded<T: BitDecoder>(
+  position: &mut Position,
+  ctx: &mut BitPlaneDecodeContext,
+  decoder: &mut T,
+) -> Result<()> {
+  let label = context_label_magnitude_refinement_coding(*position, ctx)?;
+  let bit = read_context_bit(ctx, decoder, label)?;
+  ctx.push_magnitude_bit(*position, bit)?;
+  ctx.set_magnitude_refined(*position)?;
   Ok(())
 }
 

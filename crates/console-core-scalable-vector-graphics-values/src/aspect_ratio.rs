@@ -63,70 +63,77 @@ impl core::str::FromStr for AspectRatio {
   type Err = Error;
 
   fn from_str(text: &str) -> Result<Self, Error> {
-    let mut s = Stream::from(text);
-
-    let Ok(()) = s.skip_spaces();
-
-    let Ok(starts_with) = s.starts_with(b"defer");
-    let defer = match starts_with {
-      PrefixMatch::Matches => {
-        let Ok(()) = s.advance(5);
-        s.consume_byte(b' ')?;
-        let Ok(()) = s.skip_spaces();
-        Defer::Specified
-      }
-      PrefixMatch::Different => Defer::Omitted,
-    };
-
-    let Ok(start) = s.pos();
-    let Ok(align) = s.consume_ascii_ident();
-    let align_2 = match align {
-      "none" => Align::None,
-      "xMinYMin" => Align::XMinYMin,
-      "xMidYMin" => Align::XMidYMin,
-      "xMaxYMin" => Align::XMaxYMin,
-      "xMinYMid" => Align::XMinYMid,
-      "xMidYMid" => Align::XMidYMid,
-      "xMaxYMid" => Align::XMaxYMid,
-      "xMinYMax" => Align::XMinYMax,
-      "xMidYMax" => Align::XMidYMax,
-      "xMaxYMax" => Align::XMaxYMax,
-      _ => {
-        let Ok(calc_char_pos_at) = s.calc_char_pos_at(start);
-
-        return Err(Error::UnexpectedData(calc_char_pos_at));
-      }
-    };
-
-    let Ok(()) = s.skip_spaces();
-
-    let mut slice = false;
-    let Ok(at_end) = s.at_end();
-
-    match at_end {
-      crate::End::Pending => {
-        let Ok(start_2) = s.pos();
-        let Ok(v) = s.consume_ascii_ident();
-
-        match v {
-          "meet" => {}
-          "slice" => slice = true,
-          "" => {}
-          _ => {
-            let Ok(calc_char_pos_at) = s.calc_char_pos_at(start_2);
-
-            return Err(Error::UnexpectedData(calc_char_pos_at));
-          }
-        };
-      }
-      crate::End::Reached => {}
-    }
+    let mut stream = Stream::from(text);
+    let Ok(()) = stream.skip_spaces();
+    let defer = Defer::parse(&mut stream)?;
+    let align = Align::parse(&mut stream)?;
+    let Ok(()) = stream.skip_spaces();
+    let fit = AspectFit::parse(&mut stream)?;
 
     Ok(Self {
       defer,
-      align: align_2,
-      slice,
+      align,
+      slice: fit == AspectFit::Slice,
     })
+  }
+}
+
+impl Defer {
+  fn parse(stream: &mut Stream<'_>) -> Result<Self, Error> {
+    let Ok(prefix) = stream.starts_with(b"defer");
+
+    match prefix {
+      PrefixMatch::Different => Ok(Self::Omitted),
+      PrefixMatch::Matches => {
+        let Ok(()) = stream.advance(5);
+        stream.consume_byte(b' ')?;
+        let Ok(()) = stream.skip_spaces();
+        Ok(Self::Specified)
+      }
+    }
+  }
+}
+
+impl Align {
+  fn parse(stream: &mut Stream<'_>) -> Result<Self, Error> {
+    const ALIGNMENTS: [(&str, Align); 10] = [
+      ("none", Align::None),
+      ("xMinYMin", Align::XMinYMin),
+      ("xMidYMin", Align::XMidYMin),
+      ("xMaxYMin", Align::XMaxYMin),
+      ("xMinYMid", Align::XMinYMid),
+      ("xMidYMid", Align::XMidYMid),
+      ("xMaxYMid", Align::XMaxYMid),
+      ("xMinYMax", Align::XMinYMax),
+      ("xMidYMax", Align::XMidYMax),
+      ("xMaxYMax", Align::XMaxYMax),
+    ];
+    let Ok(start) = stream.pos();
+    let Ok(name) = stream.consume_ascii_ident();
+    ALIGNMENTS
+      .into_iter()
+      .find(|(key, _)| *key == name)
+      .map(|(_, align)| align)
+      .ok_or_else(|| {
+        let Ok(position) = stream.calc_char_pos_at(start);
+        Error::UnexpectedData(position)
+      })
+  }
+}
+
+impl AspectFit {
+  fn parse(stream: &mut Stream<'_>) -> Result<Self, Error> {
+    let Ok(start) = stream.pos();
+    let Ok(name) = stream.consume_ascii_ident();
+
+    match name {
+      "meet" | "" => Ok(Self::Meet),
+      "slice" => Ok(Self::Slice),
+      _ => {
+        let Ok(position) = stream.calc_char_pos_at(start);
+        Err(Error::UnexpectedData(position))
+      }
+    }
   }
 }
 
@@ -141,55 +148,58 @@ impl Default for AspectRatio {
   }
 }
 
-#[rustfmt::skip]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use core::str::FromStr;
+  use super::*;
+  use core::str::FromStr;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "each compact upstream fixture generates a separately named test with its own input and expected SVG value"
-      )
-    )]
-    macro_rules! test {
-        ($name:ident, $text:expr, $result:expr) => (
-            #[test]
-            fn $name() {
-                assert_eq!(AspectRatio::from_str($text), Ok($result));
-            }
-        )
-    }
+  parse_case!(
+    parse_1,
+    AspectRatio::from_str("none"),
+    Ok(AspectRatio {
+      defer: Defer::Omitted,
+      align: Align::None,
+      slice: false,
+    })
+  );
 
-    test!(parse_1, "none", AspectRatio {
-        defer: Defer::Omitted,
-        align: Align::None,
-        slice: false,
-    });
+  parse_case!(
+    parse_2,
+    AspectRatio::from_str("defer none"),
+    Ok(AspectRatio {
+      defer: Defer::Specified,
+      align: Align::None,
+      slice: false,
+    })
+  );
 
-    test!(parse_2, "defer none", AspectRatio {
-        defer: Defer::Specified,
-        align: Align::None,
-        slice: false,
-    });
+  parse_case!(
+    parse_3,
+    AspectRatio::from_str("xMinYMid"),
+    Ok(AspectRatio {
+      defer: Defer::Omitted,
+      align: Align::XMinYMid,
+      slice: false,
+    })
+  );
 
-    test!(parse_3, "xMinYMid", AspectRatio {
-        defer: Defer::Omitted,
-        align: Align::XMinYMid,
-        slice: false,
-    });
+  parse_case!(
+    parse_4,
+    AspectRatio::from_str("xMinYMid slice"),
+    Ok(AspectRatio {
+      defer: Defer::Omitted,
+      align: Align::XMinYMid,
+      slice: true,
+    })
+  );
 
-    test!(parse_4, "xMinYMid slice", AspectRatio {
-        defer: Defer::Omitted,
-        align: Align::XMinYMid,
-        slice: true,
-    });
-
-    test!(parse_5, "xMinYMid meet", AspectRatio {
-        defer: Defer::Omitted,
-        align: Align::XMinYMid,
-        slice: false,
-    });
+  parse_case!(
+    parse_5,
+    AspectRatio::from_str("xMinYMid meet"),
+    Ok(AspectRatio {
+      defer: Defer::Omitted,
+      align: Align::XMinYMid,
+      slice: false,
+    })
+  );
 }

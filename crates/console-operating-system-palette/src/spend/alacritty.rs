@@ -45,10 +45,10 @@ pub fn spend(terminal: &Terminal) -> Result<String, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::spend::tests::{blossom, declared_palette};
+  use console_core_arithmetic::WithinLimitsAdd;
+  use console_core_iteration::reject::*;
   use std::error::Error;
 
   fn alacritty_config() -> Result<String, Box<dyn Error>> {
@@ -88,12 +88,17 @@ mod tests {
     for line in toml.lines().reject(|line| !line.contains(" = ")) {
       let (_, value) = line.split_once(" = ").ok_or("an assignment")?;
       assert!(
-        value.starts_with("\"0x") && value.ends_with('"'),
+        value
+          .strip_prefix("\"0x")
+          .is_some_and(|_| value.ends_with('"')),
         "{line:?}"
       );
       assert_eq!(
         value.len(),
-        "\"0x".len().within_limits_add(6).within_limits_add("\"".len()),
+        "\"0x"
+          .len()
+          .within_limits_add(6)
+          .within_limits_add("\"".len()),
         "{line:?}"
       );
     }

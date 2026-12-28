@@ -1,7 +1,8 @@
 //! Bounded UEFI memory-map and boot-services handoff.
 
-use console_core_iteration::reject::*;
 use alloc::vec::Vec;
+use console_core_iteration::reject::*;
+use console_core_number_conversion::{checked_index, fixed_index};
 use core::fmt;
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
@@ -38,24 +39,6 @@ pub(super) enum MapReply {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the buffer the firmware writes the map into is a slice, measured in `usize`, and `console-core-number-conversion`, where the width is otherwise met, links `std` and so cannot be linked into a kernel"
-  )
-)]
-
-fn checked_length(buffer: &[u8], size: u64) -> Result<usize, FirmwareError> {
-  let read_length =
-    usize::try_from(size).map_err(|_too_wide| FirmwareError::Memory(MemoryError::Overflow))?;
-  let _reported_bytes = buffer
-    .get(..read_length)
-    .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
-
-  Ok(read_length)
-}
-
-#[cfg_attr(
   dylint_lib = "explicit059_no_unchecked_api",
   allow(
     explicit059_no_unchecked_api,
@@ -69,20 +52,17 @@ fn checked_length(buffer: &[u8], size: u64) -> Result<usize, FirmwareError> {
     reason = "the Release clears the firmware table for the Acquire loads in the global allocator"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the buffer the firmware writes the map into is a slice, measured in `usize`, and `console-core-number-conversion`, where the width is otherwise met, links `std` and so cannot be linked into a kernel"
-  )
-)]
 fn leave<T>(
   services: &AtomicPtr<T>,
   buffer: &mut Vec<u8>,
   reading: Reading,
   exit: &mut impl FnMut(u64) -> Status,
 ) -> Result<Option<MemoryMap<'static>>, FirmwareError> {
-  let read_length = checked_length(buffer, reading.size)?;
+  let read_length = checked_index(reading.size)
+    .map_err(|_too_wide| FirmwareError::Memory(MemoryError::Overflow))?;
+  buffer
+    .get(..read_length)
+    .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
   let status = exit(reading.key);
 
   match status {
@@ -90,9 +70,9 @@ fn leave<T>(
       services.store(ptr::null_mut(), Ordering::Release);
       buffer.truncate(read_length);
       let held = core::mem::take(buffer);
-      let bytes_2 = held.leak();
+      let bytes = held.leak();
 
-      MemoryMap::new(bytes_2, reading.descriptor_size)
+      MemoryMap::new(bytes, reading.descriptor_size)
         .map(Some)
         .map_err(FirmwareError::Memory)
     }
@@ -148,13 +128,6 @@ pub(super) fn finish<T>(
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the checked firmware buffer requirement becomes a Rust vector capacity"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit088_no_arriving_length",
   expect(
     explicit088_no_arriving_length,
@@ -166,11 +139,14 @@ fn grow_map_buffer(buffer: &mut Vec<u8>, needed: u64) -> Result<(), FirmwareErro
     .checked_add(PAGE)
     .ok_or(FirmwareError::Memory(MemoryError::Overflow))?;
   let capacity =
-    usize::try_from(wanted).map_err(|_wide| FirmwareError::Memory(MemoryError::Overflow))?;
-  let additional = capacity
-    .checked_sub(buffer.len())
+    checked_index(wanted).map_err(|_wide| FirmwareError::Memory(MemoryError::Overflow))?;
+  let Ok(current) = fixed_index(buffer.len());
+  let growth = wanted
+    .checked_sub(current)
     .reject(|additional| *additional == 0)
     .ok_or(FirmwareError::MemoryMap(BUFFER_TOO_SMALL))?;
+  let additional =
+    checked_index(growth).map_err(|_wide| FirmwareError::Memory(MemoryError::Overflow))?;
   buffer
     .try_reserve_exact(additional)
     .map_err(|_error| FirmwareError::MapBufferAllocation)?;
@@ -202,8 +178,8 @@ impl fmt::Display for FirmwareError {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
   use core::cell::Cell;
 
   fn read_attempt(buffer: &mut [u8], next: u32) -> Result<MapReply, FirmwareError> {

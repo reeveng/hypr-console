@@ -58,14 +58,20 @@ pub(crate) trait IsValidLength {
 impl IsValidLength for f32 {
   #[inline]
   fn length_validity(&self) -> LengthValidity {
-    LengthValidity::from(*self > 0.0 && self.is_finite())
+    match LengthValidity::from(*self > 0.0) {
+      LengthValidity::Valid => LengthValidity::from(self.is_finite()),
+      LengthValidity::Invalid => LengthValidity::Invalid,
+    }
   }
 }
 
 impl IsValidLength for f64 {
   #[inline]
   fn length_validity(&self) -> LengthValidity {
-    LengthValidity::from(*self > 0.0 && self.is_finite())
+    match LengthValidity::from(*self > 0.0) {
+      LengthValidity::Valid => LengthValidity::from(self.is_finite()),
+      LengthValidity::Invalid => LengthValidity::Invalid,
+    }
   }
 }
 
@@ -188,10 +194,12 @@ impl BBox {
     let min = f32::MIN.to_bits();
 
     Ok(crate::IsDefaultAnswer::from(
-      self.minimum.x.to_bits() == max
-        && self.minimum.y.to_bits() == max
-        && self.maximum.x.to_bits() == min
-        && self.maximum.y.to_bits() == min,
+      (
+        &self.minimum.x.to_bits(),
+        &self.minimum.y.to_bits(),
+        &self.maximum.x.to_bits(),
+        &self.maximum.y.to_bits(),
+      ) == (&max, &max, &min, &min),
     ))
   }
 
@@ -281,12 +289,16 @@ fn aligned_lower(align: Align, origin: Point, spare: Point) -> Result<Point, Nev
       x: x + width / 2.0,
       y: y + height,
     },
-    Align::XMaxYMax | Align::None | Align::XMinYMin | Align::XMidYMin | Align::XMaxYMin
+    Align::XMaxYMax
+    | Align::None
+    | Align::XMinYMin
+    | Align::XMidYMin
+    | Align::XMaxYMin
     | Align::XMinYMid => {
       let Ok(answer) = aligned_bottom(align, origin, spare);
 
       answer
-    },
+    }
   })
 }
 
@@ -300,7 +312,10 @@ fn aligned_bottom(align: Align, origin: Point, spare: Point) -> Result<Point, Ne
   } = spare;
 
   match Presence::from(matches!(align, Align::XMaxYMax)) {
-    Presence::Present => Ok(Point { x: x + width, y: y + height }),
+    Presence::Present => Ok(Point {
+      x: x + width,
+      y: y + height,
+    }),
     Presence::Absent => aligned_known(align, origin, spare),
   }
 }

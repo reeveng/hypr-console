@@ -1,7 +1,7 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use super::buffer::hb_buffer_t;
 use super::{GlyphInfo, Script, script};
 use crate::BufferFlags;
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 
 enum VowelConstraint {

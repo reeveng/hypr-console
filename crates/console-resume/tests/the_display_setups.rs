@@ -366,7 +366,9 @@ fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io:
     let mut current = lock_desktop(desktop)?;
     assert_eq!(current.workspace_output, "DP-3");
     assert!(current.applied.iter().any(|script| {
-      script.contains(r#"output = "DP-3""#) && script.contains(r#"position = "-1920x0""#)
+      [r#"output = "DP-3""#, r#"position = "-1920x0""#]
+        .into_iter()
+        .all(|needle| script.contains(needle))
     }));
     assert!(
       current

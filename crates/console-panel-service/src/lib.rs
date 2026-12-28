@@ -17,10 +17,10 @@
 //! closes. Closing waits for the drawing thread before calling its finalizer.
 //! A surface that outlives the close deadline keeps its finalizer uncalled.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 use console_core_time::{Duration, MonotonicClock, monotonic_time};
 use console_operating_system::descriptor_wait::{self, Polling, Wake};
 use console_operating_system::unix_stream::{self, Connector, Listeners};
@@ -36,7 +36,7 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Instant;
 
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 
 use console_concurrency::{Worker, Workers};
 use console_core_arguments::{Command, Operands};
@@ -214,17 +214,19 @@ impl Owner {
     match self {
       Self::StandIn { writer, .. } => say(writer, progress),
       Self::Resident { lease, door } => match progress {
-        Progress::Visible => {
-          match lease.visible(&door.name) {
-            Ok(()) => {}
-            Err(fault) => console_core_logging::warn!("recording the resident picker: {fault}"),
-          }
-
-          Ok(())
-        }
+        Progress::Visible => Self::report_for_visible(lease, door),
         Progress::Accepted | Progress::Gone | Progress::Failed => Ok(()),
       },
     }
+  }
+
+  fn report_for_visible(lease: &mut ResidentLease, door: &mut Door) -> Result<(), Never> {
+    match lease.visible(&door.name) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("recording the resident picker: {fault}"),
+    }
+
+    Ok(())
   }
 }
 
@@ -395,15 +397,7 @@ fn serve_with(
     }
   };
   let Ok(fonts) = surface::LocalFontEnvironment::run(surface::prepare_fonts());
-  let record_worker = match left_open::LocalNotes::run(Journal::start()) {
-    Ok(journal) => Some(journal),
-    Err(fault) => {
-      console_core_logging::warn!(
-        "console-panels: could not start the panel record worker: {fault}"
-      );
-      None
-    }
-  };
+  let Ok(record_worker) = serve_record_worker();
   let Ok(next_fonts) = fonts.for_draw_thread();
   let Ok(startup_fonts) = fonts.for_draw_thread();
   let startup_tasks = kept.actor.clone();
@@ -482,10 +476,7 @@ fn serve_with(
     },
   );
 
-  match held_until_stopped {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::warn!("the panel listener ended unexpectedly: {fault}"),
-  }
+  let Ok(()) = serve_held_until_stopped(held_until_stopped);
 
   let Ok(()) = clean_socket(&at, files);
 
@@ -504,6 +495,29 @@ fn serve_with(
   }
 
   kept.scope.close().run(resources.host.workers())
+}
+
+fn serve_record_worker() -> Result<Option<Journal>, Never> {
+  Ok(match left_open::LocalNotes::run(Journal::start()) {
+    Ok(journal) => Some(journal),
+    Err(fault) => {
+      console_core_logging::warn!(
+        "console-panels: could not start the panel record worker: {fault}"
+      );
+      None
+    }
+  })
+}
+
+fn serve_held_until_stopped(
+  held_until_stopped: core::result::Result<(), console_core_iteration::Endless>,
+) -> Result<(), Never> {
+  match held_until_stopped {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::warn!("the panel listener ended unexpectedly: {fault}"),
+  }
+
+  Ok(())
 }
 
 fn listen_for_resident(
@@ -918,9 +932,10 @@ fn incoming_frame(reader: &mut impl BufRead, frame: &mut Line) -> Result<Frame, 
       Ok(LinePart::Complete) => Frame::Ready,
       Ok(LinePart::Partial) => Frame::Waiting,
       Ok(LinePart::End) => Frame::Closed,
-      Err(ReadError::Io(fault)) => Frame::from(
-        fault.kind() == io::ErrorKind::WouldBlock || fault.kind() == io::ErrorKind::Interrupted,
-      ),
+      Err(ReadError::Io(fault)) => Frame::from(matches!(
+        fault.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+      )),
       Err(ReadError::TooLong { .. } | ReadError::NotUtf8(_)) => Frame::Closed,
     },
   )
@@ -1320,6 +1335,10 @@ fn a_word(up: &mut Option<Up>) -> Result<Word, Never> {
     None => return Ok(Word::None),
   };
 
+  check_up(up_3)
+}
+
+fn check_up(up_3: &mut Up) -> Result<Word, Never> {
   let (reader, closing) = match &mut up_3.owner {
     Owner::StandIn {
       reader, closing, ..
@@ -1333,18 +1352,22 @@ fn a_word(up: &mut Option<Up>) -> Result<Word, Never> {
     Frame::Closed => Word::Closed,
     Frame::Waiting => Word::None,
     Frame::Ready => {
-      let Ok(bytes) = closing.bytes();
-      let word = match std::str::from_utf8(bytes) {
-        Ok(line) => match Equality::from(line.trim() == CLOSE) {
-          Equality::Equal => Word::Close,
-          Equality::Unequal => Word::None,
-        },
-        Err(_invalid_utf8) => Word::Closed,
-      };
+      let Ok(word) = check_closing(closing);
       let Ok(()) = closing.clear();
 
       word
     }
+  })
+}
+
+fn check_closing(closing: &mut Line) -> Result<Word, Never> {
+  let Ok(bytes) = closing.bytes();
+  Ok(match std::str::from_utf8(bytes) {
+    Ok(line) => match Equality::from(line.trim() == CLOSE) {
+      Equality::Equal => Word::Close,
+      Equality::Unequal => Word::None,
+    },
+    Err(_invalid_utf8) => Word::Closed,
   })
 }
 
@@ -1446,6 +1469,10 @@ fn finish(up: Up, finished: Finish, host: &mut impl Host) -> Result<(), Never> {
 
   let Ok(()) = LocalTiming::run(closing.finish());
 
+  finish_owner(finished, &mut owner)
+}
+
+fn finish_owner(finished: Finish, owner: &mut Owner) -> Result<(), Never> {
   match finished {
     Finish::Presented => owner.report(Progress::Gone),
     Finish::Unpresented(fault) => {
@@ -1575,14 +1602,19 @@ mod tests {
     let occupied = no_one_is_there(&socket, &mut LocalSocket, &mut LocalFiles)?;
     assert_eq!(occupied, Free::Occupied);
     drop(listening);
-    remove_socket(&socket, &mut LocalFiles)?;
+    check_remove_socket(&socket)
+  }
+
+  #[cfg(test)]
+  fn check_remove_socket(socket: &Path) -> Result<(), Box<dyn Error>> {
+    remove_socket(socket, &mut LocalFiles)?;
 
     LocalFiles::run(console_core_atomic_writes::whole_without_overwriting(
-      &socket, b"other",
+      socket, b"other",
     ))
     .map_err(io::Error::other)?;
-    let refused = no_one_is_there(&socket, &mut LocalSocket, &mut LocalFiles);
-    let metadata = LocalFiles::run(filesystem::link_metadata(&socket))?;
+    let refused = no_one_is_there(socket, &mut LocalSocket, &mut LocalFiles);
+    let metadata = LocalFiles::run(filesystem::link_metadata(socket))?;
 
     assert!(matches!(refused, Err(_not_a_socket)));
     assert!(metadata.is_file());
@@ -1675,6 +1707,11 @@ mod tests {
     let _another_open = console_operating_system::unix_stream::LocalSocket::run(
       console_operating_system::unix_stream::connect(at.as_ref()),
     )?;
+    check_listening(&listening)
+  }
+
+  #[cfg(test)]
+  fn check_listening(listening: &UnixListener) -> Result<(), Box<dyn Error>> {
     let (asked_by, mut asker) = UnixStream::pair()?;
 
     asker.write_all(b"open launcher\nclose\n")?;
@@ -1687,7 +1724,7 @@ mod tests {
 
     let (while_it_is_up, _still_up) = console_operating_system_descriptors::transfer_pipe()?;
     let heard = wait_for_request(
-      (&listening, None),
+      (listening, None),
       None,
       Some(Descriptors {
         panel: Some(reader.get_ref().as_fd()),
@@ -1934,12 +1971,7 @@ mod tests {
     drop(monitor);
     console_operating_system_descriptors::nonblocking(&drawing)?;
 
-    let mut said = [0_u8; 1];
-    let heard = match console_operating_system_descriptors::read_available(&drawing, &mut said) {
-      Ok(0) => "put away",
-      Ok(_a_byte) => "told something",
-      Err(_still_open) => "nothing yet",
-    };
+    let Ok(heard) = prepare_heard(&drawing);
 
     let Ok(input) = started.take_stdin();
     drop(input);
@@ -1956,5 +1988,17 @@ mod tests {
     );
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_heard(drawing: &OwnedFd) -> core::result::Result<&str, Never> {
+    let mut said = [0_u8; 1];
+    Ok(
+      match console_operating_system_descriptors::read_available(drawing, &mut said) {
+        Ok(0) => "put away",
+        Ok(_a_byte) => "told something",
+        Err(_still_open) => "nothing yet",
+      },
+    )
   }
 }

@@ -129,7 +129,11 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
   Ok(found)
 }
 
-fn note_process(found: &mut Vec<String>, at: std::path::PathBuf, mark: &[u8]) -> Result<(), Never> {
+fn note_process(
+  found: &mut Vec<String>,
+  at: std::path::PathBuf,
+  mark: &[u8],
+) -> Result<(), Never> {
   let Ok(line) = process_line(&at, mark);
 
   match line {

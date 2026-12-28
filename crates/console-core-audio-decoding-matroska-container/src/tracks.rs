@@ -74,6 +74,21 @@ fn build_track(
 ) -> Result<Track, DecodeError> {
   let id = track_id(&element)?;
   let Ok(codec) = codec_id_to_type(&element);
+  let Ok(mut parameters) = build_parameters(info, time_base);
+
+  match &element.audio {
+    Some(audio) => describe_audio(&mut parameters, &element, audio, codec)?,
+    None => {}
+  }
+
+  Ok(Track {
+    id,
+    codec_params: parameters,
+    language: element.language,
+  })
+}
+
+fn build_parameters(info: &InfoElement, time_base: TimeBase) -> Result<CodecParameters, Never> {
   let Ok(mut parameters) = CodecParameters::new();
 
   let Ok(_configured_with_time_base) = parameters.with_time_base(time_base);
@@ -87,16 +102,7 @@ fn build_track(
     None => {}
   }
 
-  match &element.audio {
-    Some(audio) => describe_audio(&mut parameters, &element, audio, codec)?,
-    None => {}
-  }
-
-  Ok(Track {
-    id,
-    codec_params: parameters,
-    language: element.language,
-  })
+  Ok(parameters)
 }
 
 fn layout(channels: u64) -> Result<Option<Layout>, Never> {
@@ -146,6 +152,15 @@ fn describe_audio(
     None => {}
   }
 
+  describe_audio_with_channel_layout(parameters, element, codec, channel_layout)
+}
+
+fn describe_audio_with_channel_layout(
+  parameters: &mut CodecParameters,
+  element: &TrackElement,
+  codec: Option<CodecType>,
+  channel_layout: Option<Layout>,
+) -> Result<(), DecodeError> {
   match channel_layout {
     Some(channel_layout_2) => {
       let Ok(_configured_with_channel_layout) = parameters.with_channel_layout(channel_layout_2);
@@ -167,17 +182,23 @@ fn describe_codec(
   let Ok(_configured_for_codec) = parameters.for_codec(codec);
 
   match &element.codec_private {
-    Some(private) => {
-      let extra = match codec {
-        CODEC_TYPE_VORBIS => vorbis_extra_data(private)?,
-        CODEC_TYPE_FLAC => flac_extra_data(private)?,
-        _ => private.clone(),
-      };
-
-      let Ok(_configured_with_extra_data) = parameters.with_extra_data(extra);
-
-      Ok(())
-    }
+    Some(private) => describe_codec_for_private(parameters, codec, private),
     None => Ok(()),
   }
+}
+
+fn describe_codec_for_private(
+  parameters: &mut CodecParameters,
+  codec: CodecType,
+  private: &std::boxed::Box<[u8]>,
+) -> Result<(), DecodeError> {
+  let extra = match codec {
+    CODEC_TYPE_VORBIS => vorbis_extra_data(private)?,
+    CODEC_TYPE_FLAC => flac_extra_data(private)?,
+    _ => private.clone(),
+  };
+
+  let Ok(_configured_with_extra_data) = parameters.with_extra_data(extra);
+
+  Ok(())
 }

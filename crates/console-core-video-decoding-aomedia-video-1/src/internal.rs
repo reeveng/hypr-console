@@ -1,4 +1,3 @@
-use console_core_iteration::reject::*;
 use crate::include::common::bitdepth::BPC;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::common::bitdepth::BitDepth8;
@@ -92,6 +91,7 @@ use atomig::Atom;
 use atomig::Atomic;
 use console_core_aomedia_video_1_digital_signal_processing::{MotionCompensation, MotionScratch};
 use console_core_geometry::{Point, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::{Mutex, RwLock, RwLockReadGuard};
 use std::ffi::c_int;
@@ -1302,14 +1302,16 @@ fn chroma_neighbor_prediction(
   first_reference: i8,
   vector: Mv,
 ) -> Result<Option<ChromaNeighborPrediction>, Never> {
-  Ok(match u8::try_from(i16::from(first_reference).wrapping_sub(1)) {
-    ::core::result::Result::Ok(reference) => Some(ChromaNeighborPrediction {
-      position: neighbor,
-      vector,
-      reference,
-    }),
-    ::core::result::Result::Err(_outside_integer_range) => None,
-  })
+  Ok(
+    match u8::try_from(i16::from(first_reference).wrapping_sub(1)) {
+      ::core::result::Result::Ok(reference) => Some(ChromaNeighborPrediction {
+        position: neighbor,
+        vector,
+        reference,
+      }),
+      ::core::result::Result::Err(_outside_integer_range) => None,
+    },
+  )
 }
 
 #[derive(Clone, Copy)]
@@ -1484,6 +1486,14 @@ impl Rav1dFrameData {
     let above = ChromaSideNeed::from(needs_above);
     let neighbors = self.read_chroma_neighbor_set(task, left, above)?;
 
+    Self::finish_chroma_neighbors_complete(left, above, neighbors)
+  }
+
+  fn finish_chroma_neighbors_complete(
+    left: ChromaSideNeed,
+    above: ChromaSideNeed,
+    neighbors: ChromaMotionNeighbors,
+  ) -> Rav1dResult<Option<ChromaMotionNeighbors>> {
     match chroma_neighbors_complete(left, above, &neighbors) {
       Ok(ChromaNeighborsUse::Ready) => Ok(Some(neighbors)),
       Ok(ChromaNeighborsUse::Missing) => Ok(None),
@@ -1925,6 +1935,98 @@ pub(crate) struct Rav1dTaskContextTaskThread {
   pub cond: Condvar,
   pub flushed: RelaxedAtomic<bool>,
   pub die: RelaxedAtomic<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlockPlanes {
+  LumaOnly,
+  LumaAndChroma,
+}
+
+impl BlockPlanes {
+  pub(crate) fn chroma<Value>(
+    self,
+    value: Value,
+  ) -> Result<Option<Value>, console_core_never::Never> {
+    Ok(match self {
+      Self::LumaOnly => None,
+      Self::LumaAndChroma => Some(value),
+    })
+  }
+
+  pub(crate) fn for_block(
+    layout: Rav1dPixelLayout,
+    origin: Bxy,
+    size: Size<i32>,
+  ) -> Result<Self, console_core_never::Never> {
+    use core::cmp::Ordering::{Equal, Less};
+
+    let Ok(shifts) = layout.chroma_shifts();
+    let horizontal = shifts.x.cast_signed();
+    let vertical = shifts.y.cast_signed();
+    let across = (size.width.cmp(&horizontal), origin.x & 1);
+    let down = (size.height.cmp(&vertical), origin.y & 1);
+
+    Ok(match (layout, across, down) {
+      (Rav1dPixelLayout::I400, _, _) | (_, (Less | Equal, 0), _) | (_, _, (Less | Equal, 0)) => {
+        Self::LumaOnly
+      }
+      (Rav1dPixelLayout::I420 | Rav1dPixelLayout::I422 | Rav1dPixelLayout::I444, _, _) => {
+        Self::LumaAndChroma
+      }
+    })
+  }
+}
+
+#[cfg(test)]
+mod block_planes {
+  use super::{BlockPlanes, Bxy, Rav1dPixelLayout, Size};
+  use BlockPlanes::{LumaAndChroma, LumaOnly};
+  use Rav1dPixelLayout::{I400, I420, I422, I444};
+
+  #[test]
+  fn a_single_cell_uses_the_last_block_in_each_subsampled_direction() {
+    let single = Size {
+      width: 1,
+      height: 1,
+    };
+    let first = Bxy { x: 0, y: 0 };
+    let right = Bxy { x: 1, y: 0 };
+    let bottom = Bxy { x: 0, y: 1 };
+    let last = Bxy { x: 1, y: 1 };
+
+    assert_eq!(BlockPlanes::for_block(I400, last, single), Ok(LumaOnly));
+    assert_eq!(
+      BlockPlanes::for_block(I444, first, single),
+      Ok(LumaAndChroma)
+    );
+    assert_eq!(BlockPlanes::for_block(I422, first, single), Ok(LumaOnly));
+    assert_eq!(
+      BlockPlanes::for_block(I422, right, single),
+      Ok(LumaAndChroma)
+    );
+    assert_eq!(BlockPlanes::for_block(I420, right, single), Ok(LumaOnly));
+    assert_eq!(BlockPlanes::for_block(I420, bottom, single), Ok(LumaOnly));
+    assert_eq!(
+      BlockPlanes::for_block(I420, last, single),
+      Ok(LumaAndChroma)
+    );
+  }
+
+  #[test]
+  fn a_block_spanning_the_subsampling_group_carries_chroma() {
+    let group = Size {
+      width: 2,
+      height: 2,
+    };
+    let first = Bxy { x: 0, y: 0 };
+
+    assert_eq!(
+      BlockPlanes::for_block(I420, first, group),
+      Ok(LumaAndChroma)
+    );
+    assert_eq!(BlockPlanes::for_block(I400, first, group), Ok(LumaOnly));
+  }
 }
 
 #[derive(Clone, Copy, Default)]

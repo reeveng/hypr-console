@@ -70,44 +70,21 @@ pub trait VarSize {
   }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ReadError {
-  OutOfBounds,
-  InvalidFormat(i64),
-  InvalidSfnt(u32),
-  InvalidTtc(Tag),
-  InvalidCollectionIndex(u32),
-  InvalidArrayLen,
-  InvalidArrayIndex(u64),
-  ValidationError,
-  NullOffset,
-  TableIsMissing(Tag),
-  MetricIsMissing(Tag),
-  MalformedData(&'static str),
-}
-
-impl core::fmt::Display for ReadError {
-  fn fmt(&self, output: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    match self {
-      Self::InvalidCollectionIndex(index) => {
-        write!(output, "Invalid index {index} for font collection")
-      }
-      Self::InvalidArrayIndex(position) => {
-        write!(output, "array index {position} is out of bounds")
-      }
-      Self::InvalidArrayLen => {
-        output.write_str("Specified array length not a multiple of item size")
-      }
-      Self::ValidationError => output.write_str("A validation error occurred"),
-      Self::NullOffset => output.write_str("An offset was unexpectedly null"),
-      Self::TableIsMissing(tag) => write!(output, "the {tag} table is missing"),
-      Self::MetricIsMissing(tag) => write!(output, "the {tag} metric is missing"),
-      Self::MalformedData(message) => write!(output, "Malformed data: '{message}'"),
-      Self::OutOfBounds => output.write_str("An offset was out of bounds"),
-      Self::InvalidFormat(format) => write!(output, "Invalid format '{format}'"),
-      Self::InvalidSfnt(version) => write!(output, "Invalid sfnt version 0x{version:08X}"),
-      Self::InvalidTtc(tag) => write!(output, "Invalid ttc tag {tag}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug, Clone, PartialEq)]
+  pub enum ReadError {
+    OutOfBounds => "An offset was out of bounds",
+    InvalidFormat(format: i64) => "Invalid format '{format}'",
+    InvalidSfnt(version: u32) => "Invalid sfnt version 0x{version:08X}",
+    InvalidTtc(tag: Tag) => "Invalid ttc tag {tag}",
+    InvalidCollectionIndex(index: u32) => "Invalid index {index} for font collection",
+    InvalidArrayLen => "Specified array length not a multiple of item size",
+    InvalidArrayIndex(position: u64) => "array index {position} is out of bounds",
+    ValidationError => "A validation error occurred",
+    NullOffset => "An offset was unexpectedly null",
+    TableIsMissing(tag: Tag) => "the {tag} table is missing",
+    MetricIsMissing(tag: Tag) => "the {tag} metric is missing",
+    MalformedData(message: &'static str) => "Malformed data: '{message}'",
   }
 }
 

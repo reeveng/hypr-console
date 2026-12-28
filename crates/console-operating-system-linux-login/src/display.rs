@@ -26,7 +26,7 @@ use std::path::Path;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_operating_system_files::transactions;
+use console_operating_system_files_local::transactions;
 
 const CARDS: &str = "/dev/dri";
 
@@ -446,15 +446,25 @@ fn select_output(card: &File) -> Result<(u32, Mode, u32), Unshown> {
     encoder,
     ..Encoder::default()
   };
+  select_output_with_asked_encoder(card, &controllers, connector, mode, &mut asked_encoder)
+}
+
+fn select_output_with_asked_encoder(
+  card: &File,
+  controllers: &[u32],
+  connector: u32,
+  mode: Mode,
+  asked_encoder: &mut Encoder,
+) -> Result<(u32, Mode, u32), Unshown> {
   let controller = match ioctl_query(
     card,
     GET_ENCODER,
-    &mut asked_encoder,
+    asked_encoder,
     "say which encoder drives the screen",
   ) {
     Ok(()) => match asked_encoder.controller {
       0 => {
-        let Ok(first) = first_possible(&controllers, asked_encoder.possible_controllers);
+        let Ok(first) = first_possible(controllers, asked_encoder.possible_controllers);
 
         first
       }
@@ -540,11 +550,20 @@ fn describe_connector(card: &File, connector: u32) -> Result<Option<(u32, Mode, 
     Ok(modes) => modes,
     Err(_unusable_connector) => return Ok(None),
   };
+  describe_connector_with_modes(card, connector, asked_once, &mut modes)
+}
+
+fn describe_connector_with_modes(
+  card: &File,
+  connector: u32,
+  asked_once: Connector,
+  modes: &mut Vec<Mode>,
+) -> Result<Option<(u32, Mode, u32)>, Never> {
   let mut encoders = match query_entries(asked_once.count_encoders, 0_u32) {
     Ok(encoders) => encoders,
     Err(_unusable_connector) => return Ok(None),
   };
-  let Ok(modes_at) = address(&mut modes);
+  let Ok(modes_at) = address(modes);
   let Ok(encoders_at) = address(&mut encoders);
   let mut described = Connector {
     connector,
@@ -560,7 +579,16 @@ fn describe_connector(card: &File, connector: u32) -> Result<Option<(u32, Mode, 
     Err(_the_card_would_not_say) => return Ok(None),
   }
 
-  let Ok(preferred) = preferred(&modes);
+  let Ok(preferred) = preferred(modes);
+  describe_connector_with_preferred(connector, &encoders, &described, preferred)
+}
+
+fn describe_connector_with_preferred(
+  connector: u32,
+  encoders: &[u32],
+  described: &Connector,
+  preferred: Option<Mode>,
+) -> Result<Option<(u32, Mode, u32)>, Never> {
   let encoder = match described.encoder {
     0 => encoders.first().copied(),
     encoder => Some(encoder),

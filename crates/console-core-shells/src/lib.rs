@@ -23,7 +23,7 @@ pub fn quote(word: &str) -> Result<String, Never> {
 }
 
 pub fn quote_word(word: &str) -> Result<String, Never> {
-  let safe = |letter: char| letter.is_ascii_alphanumeric() || "-_./:=@+,".contains(letter);
+  let safe = |letter: char| matches!(letter, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '/' | ':' | '=' | '@' | '+' | ',');
 
   match (word, word.chars().find(|letter| !safe(*letter))) {
     ("", _) | (_, Some(_)) => quote(word),
@@ -36,10 +36,7 @@ pub fn join(words: impl IntoIterator<Item = impl AsRef<str>>) -> Result<String, 
     .into_iter()
     .map(|word| {
       let text = word.as_ref();
-      let bare = !text.is_empty()
-        && text
-          .bytes()
-          .all(|byte| byte.is_ascii_alphanumeric() || b"._-/+".contains(&byte));
+      let bare = match text { "" => false, _ => text.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/' | b'+')), };
 
       match bare.then_some(text) {
         Some(unquoted) => unquoted.to_owned(),

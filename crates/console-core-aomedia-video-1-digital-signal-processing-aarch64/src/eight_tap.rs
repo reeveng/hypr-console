@@ -682,23 +682,19 @@ see the DotProd/I8MM section in this module). Runs on real aarch64 in CI;
 the host (x86) cross-compiles but cannot execute it."###]
   #[test]
   #[cfg(all(target_arch = "aarch64", any(rav1d_arm_dotprod, rav1d_arm_i8mm)))]
-  fn test_arm_h_filter_8tap_matches_neon() {
+  fn test_arm_h_filter_8tap_matches_neon() -> Result<(), &'static str> {
     use super::{SCRATCH_COLUMNS, h_filter_8tap_8bpc_neon};
     use archmage::{Arm64, SimdToken};
 
-    let token = Arm64::summon().expect("NEON always available on aarch64");
     use console_core_aomedia_video_1_digital_signal_processing_scalar::{TapTable, taps};
 
+    let token = Arm64::summon().ok_or("the filter comparison requires NEON")?;
     let filters = [
       (TapTable::Regular, 1),
       (TapTable::Sharp, 8),
       (TapTable::Smooth, 6),
       (TapTable::NarrowRegular, 12),
-    ]
-    .map(|(table, phase)| {
-      let Ok(taps) = taps(table, phase);
-      *taps.expect("fractional phase")
-    });
+    ];
     let mut rng: u64 = 0xdead_beef_cafe_0001;
     let mut next = || {
       rng ^= rng << 13;
@@ -708,7 +704,9 @@ the host (x86) cross-compiles but cannot execute it."###]
     };
 
     for &w in &[4usize, 8, 16, 32, 64, 128] {
-      for f in &filters {
+      for (table, phase) in filters {
+        let Ok(coefficients) = taps(table, phase);
+        let f = coefficients.ok_or("the filter comparison requires a fractional phase")?;
         let src_len = w + 7 + 8;
         let src: Vec<u8> = (0..src_len).map(|_| next()).collect();
         let sh = 2u8;
@@ -744,6 +742,7 @@ the host (x86) cross-compiles but cannot execute it."###]
         }
       }
     }
+    Ok(())
   }
 }
 

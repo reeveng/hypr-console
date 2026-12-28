@@ -70,7 +70,7 @@ fn two_planes_are_lent_in_the_order_they_were_asked() -> Result<(), Error> {
 
   let (same, other) = value_10;
 
-  assert!(same.is_empty() && other.is_empty());
+  assert!(matches!((same.len(), other.len()), (0, 0)));
 
   Ok(())
 }

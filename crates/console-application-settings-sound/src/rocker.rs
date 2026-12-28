@@ -77,11 +77,7 @@ fn command_words(arguments: &[&str]) -> Result<Vec<String>, Never> {
   Ok(arguments.iter().map(|word| (*word).to_string()).collect())
 }
 
-fn stepped_volume(
-  device: &str,
-  current: i32,
-  step: Step,
-) -> Result<Vec<Vec<String>>, Never> {
+fn stepped_volume(device: &str, current: i32, step: Step) -> Result<Vec<Vec<String>>, Never> {
   let Ok(change) = VolumeStep::adjust(current, step);
 
   match change {

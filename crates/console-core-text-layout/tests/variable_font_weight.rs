@@ -21,10 +21,15 @@ fn variable_font_all_weights_match() -> Result<(), Box<dyn std::error::Error>> {
     },
   );
 
+  check_font_system(&mut font_system)
+}
+
+#[cfg(test)]
+fn check_font_system(font_system: &mut FontSystem) -> Result<(), Box<dyn std::error::Error>> {
   for w in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
     let Ok(metrics) = Metrics::new(16.0, console_core_text_layout::LineHeight(20.0));
-    let Ok(mut buffer) = Buffer::new(&mut font_system, metrics);
-    let glyph_font_ids = weight_glyph_fonts(&mut buffer, &mut font_system, w)?;
+    let Ok(mut buffer) = Buffer::new(font_system, metrics);
+    let glyph_font_ids = weight_glyph_fonts(&mut buffer, font_system, w)?;
 
     assert!(!glyph_font_ids.is_empty(), "Weight {w}: no glyphs produced");
 

@@ -14,6 +14,27 @@ pub(super) struct Motion {
 
 impl WindowBenchmark<'_> {
   pub(super) fn prepare_partial_damage(&mut self) -> Result<()> {
+    let (width, height) = Self::prepare_width()?;
+
+    let size = Size { width, height };
+    let (_, dark) = desktop_shell::pixels(self.client, size)?;
+    let (file, light) = desktop_shell::pixels(self.client, size)?;
+    let columns = u64::try_from(width)?;
+    let stride = columns.within_limits_multiply(4);
+
+    Self::prepare_row(&file, stride)?;
+
+    self.dark = dark;
+    self.light = light;
+    let surface = &self.window.surface;
+    surface.attach(Some(&self.dark), 0, 0);
+    surface.damage(0, 0, width, height);
+    let _callback = surface.frame(&self.client.queue.handle(), 0);
+    surface.commit();
+    wait_for_frame(self.client, 0)
+  }
+
+  fn prepare_width() -> Result<(i32, i32)> {
     let [_, _, width, height] = capture_area()?;
 
     match (width, height) {
@@ -25,24 +46,15 @@ impl WindowBenchmark<'_> {
       }
     }
 
-    let size = Size { width, height };
-    let (_, dark) = desktop_shell::pixels(self.client, size)?;
-    let (file, light) = desktop_shell::pixels(self.client, size)?;
-    let columns = u64::try_from(width)?;
-    let stride = columns.within_limits_multiply(4);
+    Ok((width, height))
+  }
 
+  fn prepare_row(file: &std::fs::File, stride: u64) -> Result<()> {
     for row in 0..64 {
       file.write_all_at(&[0xff; 256], stride.within_limits_multiply(row))?;
     }
 
-    self.dark = dark;
-    self.light = light;
-    let surface = &self.window.surface;
-    surface.attach(Some(&self.dark), 0, 0);
-    surface.damage(0, 0, width, height);
-    let _callback = surface.frame(&self.client.queue.handle(), 0);
-    surface.commit();
-    wait_for_frame(self.client, 0)
+    Ok(())
   }
 
   pub(super) fn virtual_pointer(&mut self) -> Result<ZwlrVirtualPointerV1> {
@@ -74,10 +86,7 @@ impl WindowBenchmark<'_> {
       let Ok(()) = commit(&self.window, buffer);
     }
 
-    let x = match ordinal.wrapping_rem(2) {
-      0 => 60,
-      _ => 40,
-    };
+    let Ok(x) = Self::motion_wrapping_rem(ordinal);
     self.client.events.pointer_at = None;
     let Ok(start) = SystemMonotonicClock::observe();
     wire.motion_absolute(ordinal.within_limits_add(2), x, 50, 100, 100);
@@ -86,11 +95,11 @@ impl WindowBenchmark<'_> {
       self.client,
       Duration::from_secs(3),
       "pointer motion",
-      |events| {
-        Receipt::from(
-          events.pointer_at.is_some()
-            && events.pointer_focus.as_ref() == Some(&self.window.surface),
-        )
+      |events| match Receipt::from(events.pointer_at.is_some()) {
+        Receipt::Received => {
+          Receipt::from(events.pointer_focus.as_ref() == Some(&self.window.surface))
+        }
+        Receipt::Pending => Receipt::Pending,
       },
     )?;
     let Ok(elapsed) = SystemMonotonicClock::elapsed_since(start);
@@ -98,24 +107,36 @@ impl WindowBenchmark<'_> {
     Ok(elapsed)
   }
 
+  fn motion_wrapping_rem(ordinal: u32) -> core::result::Result<u32, console_core_never::Never> {
+    Ok(match ordinal.wrapping_rem(2) {
+      0 => 60,
+      _ => 40,
+    })
+  }
+
   pub(super) fn pointer(&mut self) -> Result<()> {
     let wire = self.virtual_pointer()?;
 
     for backlog in [0, 32] {
-      let mut samples = Vec::new();
-
-      for ordinal in 0_u32..272 {
-        let elapsed = self.motion(&wire, Motion { backlog, ordinal })?;
-
-        match ordinal {
-          0..=15 => {}
-          16.. => samples.push(elapsed),
-        }
-      }
-
-      report(&format!("pointer behind {backlog} commits"), &mut samples)?;
+      self.pointer_for_backlog(&wire, backlog)?;
     }
 
+    Ok(())
+  }
+
+  fn pointer_for_backlog(&mut self, wire: &ZwlrVirtualPointerV1, backlog: u32) -> Result<()> {
+    let mut samples = Vec::new();
+
+    for ordinal in 0_u32..272 {
+      let elapsed = self.motion(wire, Motion { backlog, ordinal })?;
+
+      match ordinal {
+        0..=15 => {}
+        16.. => samples.push(elapsed),
+      }
+    }
+
+    report(&format!("pointer behind {backlog} commits"), &mut samples)?;
     Ok(())
   }
 }

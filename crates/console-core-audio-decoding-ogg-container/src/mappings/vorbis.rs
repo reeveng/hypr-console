@@ -89,6 +89,10 @@ impl VorbisPacketParser {
       Err(_unreadable) => return Ok(0),
     };
 
+    self.parse_mode_num(mode_num)
+  }
+
+  fn parse_mode_num(&mut self, mode_num: u32) -> Certain<u64> {
     let cur_bs_exp = match mode_num.cmp(&u32::from(self.num_modes)) {
       Ordering::Less => match self.modes_block_flags.wrapping_shr(mode_num) & 1 {
         1 => self.bs1_exp,
@@ -97,6 +101,10 @@ impl VorbisPacketParser {
       Ordering::Equal | Ordering::Greater => return Ok(0),
     };
 
+    self.parse_cur_bs_exp(cur_bs_exp)
+  }
+
+  fn parse_cur_bs_exp(&mut self, cur_bs_exp: u8) -> Certain<u64> {
     let dur = match self.prev_bs_exp {
       Some(prev_bs_exp) => {
         let Ok(previous) = quarter_window(prev_bs_exp);
@@ -164,10 +172,7 @@ fn read_ident_header<B: ReadBytes>(reader: &mut B) -> Result<IdentHeader> {
     _present => {}
   }
 
-  let _bitrate_max = reader.read_u32()?;
-  let _bitrate_nom = reader.read_u32()?;
-  let _bitrate_min = reader.read_u32()?;
-  let block_sizes = reader.read_u8()?;
+  let block_sizes = read_block_sizes(reader)?;
   let bs0_exp = block_sizes & 0x0f;
   let bs1_exp = block_sizes.wrapping_shr(4);
 
@@ -201,6 +206,14 @@ fn read_ident_header<B: ReadBytes>(reader: &mut B) -> Result<IdentHeader> {
   })
 }
 
+fn read_block_sizes<B: ReadBytes>(reader: &mut B) -> Result<u8> {
+  let _bitrate_max = reader.read_u32()?;
+  let _bitrate_nom = reader.read_u32()?;
+  let _bitrate_min = reader.read_u32()?;
+  let block_sizes = reader.read_u8()?;
+  Ok(block_sizes)
+}
+
 pub fn detect(buf: &[u8]) -> Result<Option<VorbisMapper>> {
   let Ok(len) = fitted::<_, u32>(buf.len());
 
@@ -215,6 +228,16 @@ pub fn detect(buf: &[u8]) -> Result<Option<VorbisMapper>> {
     Err(_unreadable) => return Ok(None),
   };
 
+  let codec_params = detect_codec_params(buf, &ident)?;
+
+  Ok(Some(VorbisMapper {
+    codec_params,
+    ident,
+    parser: None,
+  }))
+}
+
+fn detect_codec_params(buf: &[u8], ident: &IdentHeader) -> Result<CodecParameters> {
   let time_base = TimeBase::new(1, ident.sample_rate)?;
   let Ok(mut codec_params) = CodecParameters::new();
 
@@ -227,12 +250,7 @@ pub fn detect(buf: &[u8]) -> Result<Option<VorbisMapper>> {
     Ok(channels) => Some(channels),
     Err(_unmapped_layout) => None,
   };
-
-  Ok(Some(VorbisMapper {
-    codec_params,
-    ident,
-    parser: None,
-  }))
+  Ok(codec_params)
 }
 
 impl VorbisMapper {
@@ -290,6 +308,15 @@ impl VorbisMapper {
       _other => return decode_error("ogg (vorbis): header packet signature invalid"),
     }
 
+    self.map_header_packet_type(reader, packet, packet_type)
+  }
+
+  fn map_header_packet_type(
+    &mut self,
+    reader: &mut BufReader<'_>,
+    packet: &[u8],
+    packet_type: u8,
+  ) -> Result<MapResult> {
     match packet_type {
       VORBIS_PACKET_TYPE_COMMENT => {
         let Ok(mut builder) = MetadataBuilder::new();
@@ -321,14 +348,7 @@ impl VorbisMapper {
       Err(_malformed) => return Ok(MapResult::Skipped),
     };
     let Ok(num_modes) = fitted::<_, u8>(blocks.len());
-    let mut modes_block_flags = 0u64;
-
-    for (mode, block) in (0u32..).zip(&blocks) {
-      match block {
-        Block::Long => modes_block_flags |= 1u64.wrapping_shl(mode),
-        Block::Short => {}
-      }
-    }
+    let Ok(modes_block_flags) = Self::map_setup_modes_block_flags(&blocks);
 
     self.parser = Some(VorbisPacketParser {
       modes_block_flags,
@@ -339,5 +359,20 @@ impl VorbisMapper {
     });
 
     Ok(MapResult::Skipped)
+  }
+
+  fn map_setup_modes_block_flags(
+    blocks: &std::vec::Vec<Block>,
+  ) -> core::result::Result<u64, console_core_never::Never> {
+    let mut modes_block_flags = 0u64;
+
+    for (mode, block) in (0u32..).zip(blocks) {
+      match block {
+        Block::Long => modes_block_flags |= 1u64.wrapping_shl(mode),
+        Block::Short => {}
+      }
+    }
+
+    Ok(modes_block_flags)
   }
 }

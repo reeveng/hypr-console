@@ -217,8 +217,19 @@ fn stale_duplicate_and_failed_completions_cannot_write_the_cache() -> Result<(),
   let stale = [old.clone(), old];
   let input = typed(0, "song")?;
 
+  check_stale(&start, current, failed, &stale, &input)
+}
+
+#[cfg(test)]
+fn check_stale(
+  start: &Event<DownloadsEvent>,
+  current: Event<DownloadsEvent>,
+  failed: Event<DownloadsEvent>,
+  stale: &[Event<DownloadsEvent>; 2],
+  input: &Event<DownloadsEvent>,
+) -> Result<(), Box<dyn Error>> {
   for replies in [[current.clone(), failed.clone()], [failed, current]] {
-    let schedules = interleavings(&[&stale, &replies], 6)?;
+    let schedules = interleavings(&[stale, &replies], 6)?;
 
     for delivery in schedules {
       let mut requests = vec![input.clone(), start.clone(), start.clone()];
@@ -240,33 +251,33 @@ fn a_stale_attempt_cannot_complete_or_replace_a_repeated_search() -> Result<(), 
   let Ok(stale) = landed(0, SearchId(1), "song");
   let Ok(current) = landed(0, SearchId(2), "song");
   let prefix = [typed, search.clone(), search];
-  let started = run::<Downloads>(&(), &prefix)?;
-  let effects = started.effects()?;
+  let Ok(started) = run::<Downloads>(&(), &prefix);
+  let Ok(effects) = started.effects();
   assert!(effects.contains(&Effect::Custom(DownloadsEffect::Cancel {
     tab: 0,
     id: SearchId(1)
   })));
 
-  let late = run_from::<Downloads>(started.state, std::slice::from_ref(&stale))?;
-  let tab = late.state.at(0)?;
+  let Ok(late) = run_from::<Downloads>(started.state, std::slice::from_ref(&stale));
+  let Ok(tab) = late.state.at(0);
   assert_eq!(tab.asking.map(|query| query.id), Some(SearchId(2)));
   assert_eq!(tab.result, None);
-  let late_effects = late.effects()?;
+  let Ok(late_effects) = late.effects();
   assert!(late_effects.is_empty());
 
-  let completed = run_from::<Downloads>(late.state, &[current])?;
-  let done = completed.state.at(0)?;
+  let Ok(completed) = run_from::<Downloads>(late.state, &[current]);
+  let Ok(done) = completed.state.at(0);
   assert_eq!(done.asking, None);
-  let completed_effects = completed.effects()?;
+  let Ok(completed_effects) = completed.effects();
   assert!(
     completed_effects
       .iter()
       .any(|effect| matches!(effect, Effect::Custom(DownloadsEffect::Retain(_))))
   );
 
-  let duplicate = run_from::<Downloads>(completed.state.clone(), &[stale])?;
+  let Ok(duplicate) = run_from::<Downloads>(completed.state.clone(), &[stale]);
   assert_eq!(duplicate.state, completed.state);
-  let duplicate_effects = duplicate.effects()?;
+  let Ok(duplicate_effects) = duplicate.effects();
   assert!(duplicate_effects.is_empty());
 
   Ok(())
@@ -332,7 +343,7 @@ fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
       .args(args),
     )
   };
-  let cached = console_application_downloads::store::found_at(&cache, Kind::Sound)?;
+  let Ok(cached) = console_application_downloads::store::found_at(&cache, Kind::Sound);
   let old = output(&["--audio", "--", "old"])?;
   assert!(old.status.success());
   let before = console_core_atomic_writes::LocalFiles::run(
@@ -347,7 +358,16 @@ fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
   let result = output(&["--audio", "--report", scratch_2, "--", "new"])?;
   assert!(result.status.success(), "{result:?}");
   let stdout = String::from_utf8(result.stdout)?;
-  let looked = console_application_downloads::looking::parse(&stdout)?;
+  check_scoped_result(cached, before, &stdout)
+}
+
+#[cfg(test)]
+fn check_scoped_result(
+  cached: std::path::PathBuf,
+  before: String,
+  stdout: &str,
+) -> Result<(), Box<dyn Error>> {
+  let looked = console_application_downloads::looking::parse(stdout)?;
   assert_eq!(looked.asked, "new");
   let after = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::read_text(cached),

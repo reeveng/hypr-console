@@ -1,7 +1,7 @@
 //! OpenType font variations common tables.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 include!("../../../../generated/console-core-font-reading/generated_variations.rs");
 
 use super::{
@@ -568,18 +568,25 @@ impl<'a> PackedPointNumbers<'a> {
           1,
         ),
         _ => {
-          let count = (match self.data.read_at::<u16>(0) {
-            Ok(value) => value,
-            Err(_truncated_variation_data) => Default::default(),
-          }) & 0x7FFF;
-
-          match count {
-            0 => (0, 2),
-            _ => (count & 0x7FFF, 2),
-          }
+          let Ok(u16u) = self.count_read_at();
+          u16u
         }
       },
     )
+  }
+
+  fn count_read_at(&self) -> core::result::Result<(u16, u64), Never> {
+    Ok({
+      let count = (match self.data.read_at::<u16>(0) {
+        Ok(value) => value,
+        Err(_truncated_variation_data) => Default::default(),
+      }) & 0x7FFF;
+
+      match count {
+        0 => (0, 2),
+        _ => (count & 0x7FFF, 2),
+      }
+    })
   }
 
   #[inline(never)]
@@ -600,16 +607,21 @@ impl<'a> PackedPointNumbers<'a> {
         Ok(Some(data)) => data,
         Ok(None) => break,
       };
-      let payload = match format {
-        PointDeltaSize::Byte => u64::from(count),
-        PointDeltaSize::Word => u64::from(count).wrapping_mul(2),
-      };
+      let Ok(payload) = Self::total_len_payload(count, format);
       byte_count = byte_count.wrapping_add(payload).wrapping_add(1);
       let Ok(()) = cursor.advance_by(payload);
       points_seen = points_seen.wrapping_add(u16::from(count));
     }
 
     Ok(byte_count)
+  }
+
+  #[inline(never)]
+  fn total_len_payload(count: u8, format: PointDeltaSize) -> core::result::Result<u64, Never> {
+    Ok(match format {
+      PointDeltaSize::Byte => u64::from(count),
+      PointDeltaSize::Word => u64::from(count).wrapping_mul(2),
+    })
   }
 
   #[must_use]
@@ -688,10 +700,7 @@ impl Iterator for PointRunIter<'_> {
       PointDeltaSize::Word => self.cursor.read::<u16>(),
     };
 
-    match delta {
-      Ok(value) => Some(value),
-      Err(_truncated_point_delta) => None,
-    }
+    delta.map_or_else(|_truncated_point_delta| None, Some)
   }
 }
 
@@ -974,21 +983,7 @@ impl<'a> PackedDeltaFetcher<'a> {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
     }
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(self.end)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        return Err(ReadError::OutOfBounds);
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
-    let Ok(value_54) = console_core_number_conversion::index(self.pos);
-
-    let control = *match <[_]>::get(self.data, value_54) {
-      ::core::option::Option::Some(indexed_value) => indexed_value,
-      ::core::option::Option::None => {
-        return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
-      }
-    };
+    let control = self.ensure_run_control()?;
 
     {
       let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
@@ -1021,6 +1016,26 @@ impl<'a> PackedDeltaFetcher<'a> {
     }
 
     Ok(())
+  }
+
+  #[inline(always)]
+  fn ensure_run_control(&mut self) -> Result<u8, ReadError> {
+    match ::core::cmp::PartialOrd::partial_cmp(&(self.pos), &(self.end)) {
+      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
+        return Err(ReadError::OutOfBounds);
+      }
+      Some(::core::cmp::Ordering::Less) | None => {}
+    }
+
+    let Ok(value_54) = console_core_number_conversion::index(self.pos);
+
+    let control = *match <[_]>::get(self.data, value_54) {
+      ::core::option::Option::Some(indexed_value) => indexed_value,
+      ::core::option::Option::None => {
+        return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
+      }
+    };
+    Ok(control)
   }
 
   pub fn skip(&mut self, mut n: u64) -> Result<(), ReadError> {
@@ -1093,31 +1108,7 @@ impl<'a> PackedDeltaFetcher<'a> {
 
     let mut remaining = value_55;
 
-    match self.remaining_total {
-      Some(remaining_total) => {
-        let Ok(value_56) = console_core_number_conversion::index(remaining_total);
-
-        let Ok(value_90) = console_core_number_conversion::fitted::<_, u64>(value_56);
-
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(remaining),
-          &::core::convert::identity(value_90),
-        ) {
-          ::core::cmp::Ordering::Greater => {
-            return Err(ReadError::OutOfBounds);
-          }
-          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
-        }
-
-        self.remaining_total = Some(::core::primitive::u64::wrapping_sub(
-          remaining_total,
-          remaining,
-        ));
-      }
-      None => {}
-    }
-
-    let mut idx = 0u64;
+    let mut idx = self.add_remaining_total(remaining)?;
 
     let max_runs = remaining;
 
@@ -1265,6 +1256,34 @@ impl<'a> PackedDeltaFetcher<'a> {
 
     Ok(())
   }
+
+  fn add_remaining_total(&mut self, remaining: u64) -> Result<u64, ReadError> {
+    match self.remaining_total {
+      Some(remaining_total) => {
+        let Ok(value_56) = console_core_number_conversion::index(remaining_total);
+
+        let Ok(value_90) = console_core_number_conversion::fitted::<_, u64>(value_56);
+
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(remaining),
+          &::core::convert::identity(value_90),
+        ) {
+          ::core::cmp::Ordering::Greater => {
+            return Err(ReadError::OutOfBounds);
+          }
+          ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+        }
+
+        self.remaining_total = Some(::core::primitive::u64::wrapping_sub(
+          remaining_total,
+          remaining,
+        ));
+      }
+      None => {}
+    }
+
+    Ok(0u64)
+  }
 }
 
 #[must_use]
@@ -1365,6 +1384,13 @@ impl<'a> DeltaRunIter<'a> {
 
     let Ok(remaining_bytes) = self.cursor.remaining_bytes();
 
+    self.end_with_remaining_bytes(remaining_bytes)
+  }
+
+  fn end_with_remaining_bytes(
+    mut self,
+    remaining_bytes: u64,
+  ) -> core::result::Result<Cursor<'a>, console_core_never::Never> {
     for _ in 0..=remaining_bytes {
       match self.read_next_control() {
         Ok(Some(())) => {}
@@ -1546,26 +1572,26 @@ impl Iterator for DeltaRunIter<'_> {
 
     match self.value_type {
       DeltaRunType::Zero => Some(0),
-      DeltaRunType::I8 => match self.cursor.read::<i8>() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }
-      .map(|v| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(v);
-        migrated_value
-      }),
-      DeltaRunType::I16 => match self.cursor.read::<i16>() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }
-      .map(|v| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(v);
-        migrated_value
-      }),
-      DeltaRunType::I32 => match self.cursor.read::<i32>() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      },
+      DeltaRunType::I8 => self
+        .cursor
+        .read::<i8>()
+        .map_or_else(|_unreadable_font_data| None, Some)
+        .map(|v| {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(v);
+          migrated_value
+        }),
+      DeltaRunType::I16 => self
+        .cursor
+        .read::<i16>()
+        .map_or_else(|_unreadable_font_data| None, Some)
+        .map(|v| {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(v);
+          migrated_value
+        }),
+      DeltaRunType::I32 => self
+        .cursor
+        .read::<i32>()
+        .map_or_else(|_unreadable_font_data| None, Some),
     }
   }
 }
@@ -1745,42 +1771,22 @@ where
       Equality::Unequal => {}
     }
 
-    {
-      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.current);
-      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-        *explicit_arithmetic_place,
-        explicit_arithmetic_amount,
-      )
-    };
+    self.current = self.current.wrapping_add(1);
 
-    let next = match self.header_iter.next() {
-      Some(explicit_value) => explicit_value,
+    let header = match self.header_iter.next() {
+      Some(Ok(header)) => header,
+      Some(Err(_unreadable_font_data)) => return Ok(None),
       None => return Ok(None),
     };
-    let header = match match next {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let data_len = {
-      let Ok(variation_data_size) = header.variation_data_size();
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u64>(variation_data_size);
-      migrated_value
-    };
-    let Ok(var_data) = self.serialized_data.take_up_to(data_len);
-    let var_data_2 = match var_data {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+    let Ok(data_size) = header.variation_data_size();
+    let Ok(data_len) = console_core_number_conversion::wrapped::<_, u64>(data_size);
+    let Ok(data) = self.serialized_data.take_up_to(data_len);
 
-    Ok(Some(TupleVariation {
+    Ok(data.map(|serialized_data| TupleVariation {
       axis_count: self.parent.axis_count,
       header,
       shared_tuples: self.parent.shared_tuples.clone(),
-      serialized_data: var_data_2,
+      serialized_data,
       shared_point_numbers: self.parent.shared_point_numbers.clone(),
       _marker: core::marker::PhantomData,
     }))
@@ -1820,10 +1826,7 @@ where
   fn next(&mut self) -> Option<Self::Item> {
     for _ in self.header_iter.current..self.header_iter.n_headers {
       let next = self.header_iter.next()?;
-      let header = match next {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
+      let header = next.map_or_else(|_unreadable_font_data| None, Some)?;
       let data_len = {
         let Ok(variation_data_size) = header.variation_data_size();
         let Ok(migrated_value) =
@@ -2045,22 +2048,14 @@ where
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(i);
         migrated_value
       };
-      let Ok(value_66) = console_core_number_conversion::index(i_2);
-
-      let coordinate_10 = match coords.get(value_66).copied() {
-        Some(coordinate) => coordinate,
-        None => F2Dot14::ZERO,
-      };
+      let Ok(coordinate_10) = Self::compute_scalar_f32_coordinate(coords, i_2);
       let Ok(value_10) = coordinate_10.to_bits();
 
       let coord = {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_10);
         migrated_value
       };
-      let coordinate_11 = match peak.get(i_2) {
-        Some(coordinate) => coordinate,
-        None => F2Dot14::ZERO,
-      };
+      let Ok(coordinate_11) = Self::compute_scalar_f32_for_coordinate(&peak, i_2);
       let Ok(value_11) = coordinate_11.to_bits();
 
       let peak_2 = {
@@ -2068,7 +2063,7 @@ where
         migrated_value
       };
 
-      match AxisEffect::from(peak_2 == 0 || peak_2 == coord) {
+      match AxisEffect::from([&0, &coord].contains(&&peak_2)) {
         AxisEffect::Neutral => {
           continue;
         }
@@ -2084,20 +2079,8 @@ where
 
       match (&inter_start, &inter_end) {
         (Some(inter_start_2), Some(inter_end_2)) => {
-          let coordinate_12 = match inter_start_2.get(i_2) {
-            Some(coordinate) => coordinate,
-            None => F2Dot14::ZERO,
-          };
-          let Ok(value_12) = coordinate_12.to_bits();
-
-          let start = {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_12);
-            migrated_value
-          };
-          let coordinate_13 = match inter_end_2.get(i_2) {
-            Some(coordinate) => coordinate,
-            None => F2Dot14::ZERO,
-          };
+          let Ok((start, coordinate_13)) =
+            Self::compute_scalar_f32_for_inter_end(i_2, inter_start_2, inter_end_2);
           let Ok(value_13) = coordinate_13.to_bits();
 
           let end = {
@@ -2105,16 +2088,19 @@ where
             migrated_value
           };
 
-          match AxisBounds::from(
-            start > peak_2 || peak_2 > end || (start < 0 && end > 0 && peak_2 != 0),
-          ) {
+          let axis_bounds = match (start, end, peak_2 != 0) {
+            (..0, 1.., true) => AxisBounds::Invalid,
+            _ => AxisBounds::from(!(start..=end).contains(&peak_2)),
+          };
+
+          match axis_bounds {
             AxisBounds::Invalid => {
               continue;
             }
             AxisBounds::Usable => {}
           }
 
-          match RegionPosition::from(coord < start || coord > end) {
+          match RegionPosition::from(!(start..=end).contains(&coord)) {
             RegionPosition::Outside => {
               return None;
             }
@@ -2140,31 +2126,77 @@ where
           scalar *= distance / extent;
         }
         (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {
-          match RegionPosition::from(coord < peak_2.min(0) || coord > peak_2.max(0)) {
+          match RegionPosition::from(!(peak_2.min(0)..=peak_2.max(0)).contains(&coord)) {
             RegionPosition::Outside => {
               return None;
             }
             RegionPosition::Within => {}
           }
 
-          scalar *= (match ::console_core_number_conversion::nearest_f32_from_i64(
-            <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-              coord,
-            ),
-          ) {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
-          }) / match ::console_core_number_conversion::nearest_f32_from_i64(
-            <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
-              peak_2,
-            ),
-          ) {
-            ::core::result::Result::Ok(_converted_number) => _converted_number,
+          scalar *= ({
+            let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+              <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+                coord,
+              ),
+            );
+            _converted_number
+          }) / {
+            let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+              <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+                peak_2,
+              ),
+            );
+            _converted_number
           };
         }
       }
     }
 
     Some(scalar)
+  }
+
+  fn compute_scalar_f32_coordinate(
+    coords: &[F2Dot14],
+    i_2: u64,
+  ) -> core::result::Result<F2Dot14, Never> {
+    let Ok(value_66) = console_core_number_conversion::index(i_2);
+
+    Ok(match coords.get(value_66).copied() {
+      Some(coordinate) => coordinate,
+      None => F2Dot14::ZERO,
+    })
+  }
+
+  fn compute_scalar_f32_for_coordinate(
+    peak: &Tuple<'_>,
+    i_2: u64,
+  ) -> core::result::Result<F2Dot14, Never> {
+    Ok(match peak.get(i_2) {
+      Some(coordinate) => coordinate,
+      None => F2Dot14::ZERO,
+    })
+  }
+
+  fn compute_scalar_f32_for_inter_end(
+    i_2: u64,
+    inter_start_2: &Tuple<'_>,
+    inter_end_2: &Tuple<'_>,
+  ) -> core::result::Result<(i32, F2Dot14), Never> {
+    let coordinate_12 = match inter_start_2.get(i_2) {
+      Some(coordinate) => coordinate,
+      None => F2Dot14::ZERO,
+    };
+    let Ok(value_12) = coordinate_12.to_bits();
+
+    let start = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_12);
+      migrated_value
+    };
+    let coordinate_13 = match inter_end_2.get(i_2) {
+      Some(coordinate) => coordinate,
+      None => F2Dot14::ZERO,
+    };
+    Ok((start, coordinate_13))
   }
 
   #[must_use]
@@ -2230,12 +2262,7 @@ impl TupleVariation<'_, GlyphDelta> {
 
     match Equality::from(scalar == Fixed::ONE) {
       Equality::Equal => {
-        read_dense_deltas(&mut cursor, deltas, |delta, new_delta| {
-          delta.x += D::from_i32(new_delta);
-        })?;
-        read_dense_deltas(&mut cursor, deltas, |delta, new_delta| {
-          delta.y += D::from_i32(new_delta);
-        })?;
+        Self::prepare_read_dense_deltas(deltas, &mut cursor)?;
       }
       Equality::Unequal => {
         read_dense_deltas(&mut cursor, deltas, |delta, new_delta| {
@@ -2251,6 +2278,19 @@ impl TupleVariation<'_, GlyphDelta> {
       }
     }
 
+    Ok(())
+  }
+
+  fn prepare_read_dense_deltas<D: PointCoord>(
+    deltas: &mut [Point<D>],
+    cursor: &mut Cursor<'_>,
+  ) -> Result<(), ReadError> {
+    read_dense_deltas(cursor, deltas, |delta, new_delta| {
+      delta.x += D::from_i32(new_delta);
+    })?;
+    read_dense_deltas(cursor, deltas, |delta, new_delta| {
+      delta.y += D::from_i32(new_delta);
+    })?;
     Ok(())
   }
 
@@ -2511,7 +2551,7 @@ fn compute_scalar<'a>(
   let mut scalar = Fixed::ONE;
   let Ok(tuple_idx) = header.tuple_index();
   let peak = match tuple_idx.tuple_records_index() {
-    Some(shared_index) => match match {
+    Some(shared_index) => match {
       match shared_tuples.as_ref() {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
@@ -2521,11 +2561,8 @@ fn compute_scalar<'a>(
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(shared_index);
       migrated_value
     }) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      ::core::result::Result::Ok(value__) => value__,
+      ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     },
     None => match header.peak_tuple() {
       Some(explicit_value) => explicit_value,
@@ -2578,18 +2615,15 @@ fn compute_scalar<'a>(
       Some((inter_start, inter_end)) => {
         let Ok(value_75) = console_core_number_conversion::fitted::<_, u64>(i);
 
-        let start = match inter_start.get(value_75) {
-          Some(coordinate) => coordinate,
-          None => F2Dot14::ZERO,
-        };
+        let Ok(start) = compute_scalar_on_inter_end(inter_start, value_75);
         let Ok(value_76) = console_core_number_conversion::fitted::<_, u64>(i);
 
-        let end = match inter_end.get(value_76) {
-          Some(coordinate) => coordinate,
-          None => F2Dot14::ZERO,
-        };
+        let Ok(end) = compute_scalar_for_inter_end(inter_end, value_76);
 
-        match RegionPosition::from(coord <= start || coord >= end) {
+        match RegionPosition::from(!matches!(
+          (start.cmp(&coord), coord.cmp(&end)),
+          (core::cmp::Ordering::Less, core::cmp::Ordering::Less)
+        )) {
           RegionPosition::Outside => {
             return Ok(None);
           }
@@ -2621,7 +2655,7 @@ fn compute_scalar<'a>(
       }
       ::core::option::Option::None => {
         match RegionPosition::from(
-          coord < peak_4.min(F2Dot14::ZERO) || coord > peak_4.max(F2Dot14::ZERO),
+          !(peak_4.min(F2Dot14::ZERO)..=peak_4.max(F2Dot14::ZERO)).contains(&coord),
         ) {
           RegionPosition::Outside => {
             return Ok(None);
@@ -2641,6 +2675,28 @@ fn compute_scalar<'a>(
   }
 
   Ok((scalar != Fixed::ZERO).then_some(scalar))
+}
+
+#[inline(always)]
+fn compute_scalar_on_inter_end(
+  inter_start: &Tuple<'_>,
+  value_75: u64,
+) -> core::result::Result<F2Dot14, Never> {
+  Ok(match inter_start.get(value_75) {
+    Some(coordinate) => coordinate,
+    None => F2Dot14::ZERO,
+  })
+}
+
+#[inline(always)]
+fn compute_scalar_for_inter_end(
+  inter_end: &Tuple<'_>,
+  value_76: u64,
+) -> core::result::Result<F2Dot14, Never> {
+  Ok(match inter_end.get(value_76) {
+    Some(coordinate) => coordinate,
+    None => F2Dot14::ZERO,
+  })
 }
 
 #[derive(Clone, Debug)]
@@ -2717,13 +2773,7 @@ where
   type Item = T;
 
   fn next(&mut self) -> Option<Self::Item> {
-    let remaining = match &self.points {
-      Some(points) => match points.count {
-        0 => u16::MAX.within_limits_subtract(points.last_val),
-        count => count.within_limits_subtract(points.seen),
-      },
-      None => 0,
-    };
+    let Ok(remaining) = self.next_points();
 
     for _ in 0..=remaining {
       let position = match &mut self.points {
@@ -2766,6 +2816,21 @@ where
     }
 
     None
+  }
+}
+
+impl<T> TupleDeltaIter<'_, T>
+where
+  T: TupleDelta,
+{
+  fn next_points(&mut self) -> core::result::Result<u16, Never> {
+    Ok(match &self.points {
+      Some(points) => match points.count {
+        0 => u16::MAX.within_limits_subtract(points.last_val),
+        count => count.within_limits_subtract(points.seen),
+      },
+      None => 0,
+    })
   }
 }
 
@@ -2827,21 +2892,9 @@ impl EntryFormat {
 
 impl DeltaSetIndexMap<'_> {
   pub fn get(&self, index: u32) -> Result<DeltaSetIndex, ReadError> {
-    let (entry_format, map_count, data) = match self {
-      Self::Format0(fmt) => {
-        let Ok(entry_format) = fmt.entry_format();
-        let Ok(map_count) = fmt.map_count();
-        let Ok(map_data) = fmt.map_data();
-
-        (entry_format, u32::from(map_count), map_data)
-      }
-      Self::Format1(fmt) => {
-        let Ok(entry_format) = fmt.entry_format();
-        let Ok(map_count) = fmt.map_count();
-        let Ok(map_data) = fmt.map_data();
-
-        (entry_format, map_count, map_data)
-      }
+    let (entry_format, map_count, data) = {
+      let Ok(entry_formatu32u) = self.get_entry_format();
+      entry_formatu32u
     };
 
     match map_count {
@@ -2921,6 +2974,25 @@ impl DeltaSetIndexMap<'_> {
       }),
     })
   }
+
+  fn get_entry_format(&self) -> core::result::Result<(EntryFormat, u32, &[u8]), Never> {
+    Ok(match self {
+      Self::Format0(fmt) => {
+        let Ok(entry_format) = fmt.entry_format();
+        let Ok(map_count) = fmt.map_count();
+        let Ok(map_data) = fmt.map_data();
+
+        (entry_format, u32::from(map_count), map_data)
+      }
+      Self::Format1(fmt) => {
+        let Ok(entry_format) = fmt.entry_format();
+        let Ok(map_count) = fmt.map_count();
+        let Ok(map_data) = fmt.map_data();
+
+        (entry_format, map_count, map_data)
+      }
+    })
+  }
 }
 
 impl ItemVariationStore<'_> {
@@ -2941,6 +3013,15 @@ impl ItemVariationStore<'_> {
       Some(data_2) => data_2,
       None => return Ok(0),
     };
+    self.compute_delta_region_indexes(index, coords, data_3)
+  }
+
+  fn compute_delta_region_indexes(
+    &self,
+    index: DeltaSetIndex,
+    coords: &[F2Dot14],
+    data_3: ItemVariationData<'_>,
+  ) -> Result<i32, ReadError> {
     let regions = {
       let variation_region_list = self.variation_region_list()?;
       let Ok(explicit_value) = variation_region_list.variation_regions();
@@ -3016,6 +3097,15 @@ impl ItemVariationStore<'_> {
       Some(data_2) => data_2,
       None => return Ok(FloatItemDelta::ZERO),
     };
+    self.compute_float_delta_region_indexes(index, coords, data_3)
+  }
+
+  fn compute_float_delta_region_indexes(
+    &self,
+    index: DeltaSetIndex,
+    coords: &[F2Dot14],
+    data_3: ItemVariationData<'_>,
+  ) -> Result<FloatItemDelta, ReadError> {
     let regions = {
       let variation_region_list = self.variation_region_list()?;
       let Ok(explicit_value) = variation_region_list.variation_regions();
@@ -3161,11 +3251,9 @@ impl<'a> VariationRegion<'a> {
 
       let Ok(end) = value_31.to_fixed();
 
-      match AxisBounds::from(start > peak_2 || peak_2 > end || (start < ZERO && end > ZERO)) {
-        AxisBounds::Invalid => {
-          continue;
-        }
-        AxisBounds::Usable => {}
+      match ((start..=end).contains(&peak_2), start < ZERO, end > ZERO) {
+        (false, ..) | (_, true, true) => continue,
+        _ => {}
       }
 
       let Ok(value_77) = console_core_number_conversion::index(i);
@@ -3179,7 +3267,7 @@ impl<'a> VariationRegion<'a> {
         ::core::option::Option::None => ZERO,
       };
 
-      match RegionPosition::from(coord < start || coord > end) {
+      match RegionPosition::from(!(start..=end).contains(&coord)) {
         RegionPosition::Outside => return ZERO,
         RegionPosition::Within => {}
       }
@@ -3225,11 +3313,9 @@ impl<'a> VariationRegion<'a> {
 
       let Ok(end) = value_35.to_f32();
 
-      match AxisBounds::from(start > peak_2 || peak_2 > end || (start < 0.0 && end > 0.0)) {
-        AxisBounds::Invalid => {
-          continue;
-        }
-        AxisBounds::Usable => {}
+      match ((start..=end).contains(&peak_2), start < 0.0, end > 0.0) {
+        (false, ..) | (_, true, true) => continue,
+        _ => {}
       }
 
       let Ok(value_78) = console_core_number_conversion::index(i);
@@ -3243,7 +3329,7 @@ impl<'a> VariationRegion<'a> {
         ::core::option::Option::None => 0.0,
       };
 
-      match RegionPosition::from(coord < start || coord > end) {
+      match RegionPosition::from(!(start..=end).contains(&coord)) {
         RegionPosition::Outside => return 0.0,
         RegionPosition::Within => {}
       }
@@ -3269,25 +3355,20 @@ impl<'a> VariationRegion<'a> {
   > {
     let Ok(region_axes) = self.region_axes();
 
-    Ok(
-      region_axes
-        .iter()
-        .enumerate()
-        .flat_map(|(i, axis_coords)| {
-          let Ok(peak) = axis_coords.peak_coord();
+    Ok(region_axes.iter().enumerate().flat_map(|(i, axis_coords)| {
+      let Ok(peak) = axis_coords.peak_coord();
 
-          match ::core::cmp::Ord::cmp(
-            &::core::convert::identity(peak),
-            &::core::convert::identity(F2Dot14::ZERO),
-          ) {
-            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-              let Ok(axis_index) = console_core_number_conversion::fitted::<_, u64>(i);
-              Some((axis_index, peak, axis_coords))
-            }
-            ::core::cmp::Ordering::Equal => None,
-          }
-        }),
-    )
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(peak),
+        &::core::convert::identity(F2Dot14::ZERO),
+      ) {
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+          let Ok(axis_index) = console_core_number_conversion::fitted::<_, u64>(i);
+          Some((axis_index, peak, axis_coords))
+        }
+        ::core::cmp::Ordering::Equal => None,
+      }
+    }))
   }
 }
 
@@ -3440,25 +3521,25 @@ impl Iterator for ItemDeltas<'_> {
 
     let value = match (pos >= self.word_delta_count, self.long_words) {
       (true, true) | (false, false) => {
-        let read = match self.cursor.read::<i16>() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let read = self
+          .cursor
+          .read::<i16>()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
         migrated_value
       }
       (true, false) => {
-        let read = match self.cursor.read::<i8>() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let read = self
+          .cursor
+          .read::<i8>()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(read);
         migrated_value
       }
-      (false, true) => match self.cursor.read::<i32>() {
-        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?,
+      (false, true) => self
+        .cursor
+        .read::<i32>()
+        .map_or_else(|_unreadable_font_data| None, Some)?,
     };
     Some(value)
   }
@@ -3545,10 +3626,9 @@ pub(crate) fn item_delta(
 #[cfg(test)]
 mod tests {
 
-  use console_core_iteration::reject::*;
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
   use crate::{FontRef, TableProvider};
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[test]
   fn ivs_regions() -> ::core::result::Result<(), crate::test_support::Failure> {
@@ -4057,32 +4137,7 @@ mod tests {
       let skip = u64::from(seed).wrapping_mul(7).wrapping_rem(cycle);
       crate::test_support::fixture_value(fetcher.skip(skip), "fixture value")?;
 
-      let scale = match ::core::primitive::u32::wrapping_rem(seed, 2) {
-        0 => 0.25,
-        _ => -0.5,
-      };
-      let Ok(skipped) = console_core_number_conversion::index(skip);
-      let expected_suffix = crate::test_support::fixture_value(
-        expected.get(skipped..),
-        "expected packed delta suffix",
-      )?;
-      let mut out = vec![10.0f32; expected_suffix.len()];
-      crate::test_support::fixture_value(
-        fetcher.add_to_f32_scaled(&mut out, scale),
-        "fixture value",
-      )?;
-
-      for (i, (&got, &delta)) in out.iter().zip(expected_suffix).enumerate() {
-        let Ok(expected_delta) =
-          console_core_number_conversion::nearest_f32_from_i64(i64::from(delta));
-        let want = 10.0 + expected_delta * scale;
-        assert!(
-          (got - want).abs() <= 1e-6,
-          "seed={seed} i={i} got={got} want={want}"
-        );
-      }
-
-      let mut extra = [0.0f32; 1];
+      let mut extra = check_seed(seed, &expected, &mut fetcher, skip)?;
       assert!(matches!(
         fetcher.add_to_f32_scaled(&mut extra, 1.0),
         Err(ReadError::OutOfBounds)
@@ -4090,6 +4145,42 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_seed(
+    seed: u32,
+    expected: &[i32],
+    fetcher: &mut PackedDeltaFetcher<'_>,
+    skip: u64,
+  ) -> ::core::result::Result<[f32; 1], crate::test_support::Failure> {
+    let scale = match ::core::primitive::u32::wrapping_rem(seed, 2) {
+      0 => 0.25,
+      _ => -0.5,
+    };
+    let Ok(skipped) = console_core_number_conversion::index(skip);
+    let expected_suffix = crate::test_support::fixture_value(
+      expected.get(skipped..),
+      "expected packed delta suffix",
+    )?;
+    let mut out = vec![10.0f32; expected_suffix.len()];
+    crate::test_support::fixture_value(
+      fetcher.add_to_f32_scaled(&mut out, scale),
+      "fixture value",
+    )?;
+
+    for (i, (&got, &delta)) in out.iter().zip(expected_suffix).enumerate() {
+      let Ok(expected_delta) =
+        console_core_number_conversion::nearest_f32_from_i64(i64::from(delta));
+      let want = 10.0 + expected_delta * scale;
+      assert!(
+        (got - want).abs() <= 1e-6,
+        "seed={seed} i={i} got={got} want={want}"
+      );
+    }
+
+    let extra = [0.0f32; 1];
+    Ok(extra)
   }
 
   #[test]
@@ -4197,7 +4288,7 @@ mod tests {
   fn verify_float_delta(expected: i32, delta: FloatItemDelta) -> Result<(), Never> {
     let Ok(rounded) = console_core_number_conversion::toward_zero_i32(delta.0.round());
     let Ok(truncated) = console_core_number_conversion::toward_zero_i32(delta.0.trunc());
-    assert!(expected == rounded || expected == truncated);
+    assert!([&rounded, &truncated].contains(&&expected));
 
     const EPSILON: f32 = 1e12;
     let fixed = Fixed::ZERO.apply_float_delta(delta);
@@ -4292,6 +4383,13 @@ mod tests {
       },
       "fixture value",
     )?;
+    accumulate_dense_with_gvar_data(gvar_data)
+  }
+
+  #[cfg(test)]
+  fn accumulate_dense_with_gvar_data(
+    gvar_data: TupleVariationData<'_, GlyphDelta>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let mut count = 0u64;
 
     for tuple in gvar_data

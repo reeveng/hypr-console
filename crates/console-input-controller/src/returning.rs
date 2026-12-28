@@ -24,9 +24,9 @@
 //! Leaving is `Effect::Spawn` and not `Effect::Run`, because a daemon that waited
 //! to hear how it went would be holding a session open to watch it end.
 
-use console_core_time::DurationArithmetic;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 
 use console_input_event_devices::{EventType, KeyCode};
 
@@ -239,7 +239,10 @@ fn ticked(
   mut held: Coming,
   since: Elapsed,
 ) -> Result<Transition<Coming, console_program_contract::Effect<Never>>, Never> {
-  match held.woke.map(|was| since.within_limits_subtract(was).cmp(&AWAY)) {
+  match held
+    .woke
+    .map(|was| since.within_limits_subtract(was).cmp(&AWAY))
+  {
     Some(core::cmp::Ordering::Greater) => {
       let Ok(()) = held.returning.loosed();
     }
@@ -281,17 +284,14 @@ fn way_out(effect: &Effect) -> Result<Vec<console_program_contract::Effect<Never
         Equality::Unequal => Vec::new(),
       }
     }
-    Effect::Dispatch(_)
-    | Effect::Frame(_)
-    | Effect::Tell(_)
-    | Effect::Input(_) => Vec::new(),
+    Effect::Dispatch(_) | Effect::Frame(_) | Effect::Tell(_) | Effect::Input(_) => Vec::new(),
   })
 }
 
 #[cfg(test)]
 mod tests {
-  use console_core_time::DurationArithmetic;
   use console_core_state_machine::run;
+  use console_core_time::DurationArithmetic;
 
   use super::*;
 

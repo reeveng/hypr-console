@@ -210,7 +210,11 @@ impl From<bool> for Under {
   }
 }
 
-fn assemble(place: PathBuf, root: PathBuf, rest: Option<(i32, Option<String>)>) -> Result<Option<(PathBuf, Tab)>, Never> {
+fn assemble(
+  place: PathBuf,
+  root: PathBuf,
+  rest: Option<(i32, Option<String>)>,
+) -> Result<Option<(PathBuf, Tab)>, Never> {
   let (scroll, key) = match rest {
     Some(pair) => pair,
     None => return Ok(None),

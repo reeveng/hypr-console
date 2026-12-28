@@ -6,6 +6,8 @@ mod clients;
 mod device;
 mod dhcp;
 mod host;
+mod protocol;
+mod resolver;
 mod ring;
 mod supervision;
 
@@ -16,7 +18,9 @@ use crate::{amd_vi, timer};
 use console_core_effect::portable::Effect;
 use console_core_never::Never;
 use console_core_time::Duration;
-use host::Attempt;
+use protocol::Attempt;
+#[cfg(feature = "consoleos")]
+pub(crate) use protocol::Resource;
 pub(super) use supervision::Error;
 use supervision::{Stage, Transport};
 
@@ -79,12 +83,71 @@ impl Ethernet {
   }
 }
 
-#[must_use]
+#[must_use = "provide the local network interface to run the check"]
 pub(super) fn check() -> impl Effect<[u8; 4], Error, LocalNetwork> {
   |_: &mut LocalNetwork| {
     let _timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
       .map_err(|_| Error::Timeout)?;
-    let first = amd_vi::reserve(device::PAIR.within_limits_multiply(2)).map_err(|_| Error::Allocation)?;
+    let first =
+      amd_vi::reserve(device::PAIR.within_limits_multiply(2)).map_err(|_| Error::Allocation)?;
     supervision::check().run(&mut Ethernet { first })
+  }
+}
+
+#[cfg(feature = "consoleos")]
+pub(crate) enum Link {
+  New,
+  Ready { base: u64, port: u16 },
+  Retired,
+}
+
+#[cfg(feature = "consoleos")]
+impl Link {
+  pub(crate) fn fetch(&mut self) -> Result<[u8; 4], Error> {
+    let response = self.request(Resource::Token)?;
+
+    match response {
+      protocol::Response::Value(token) => Ok(token),
+      protocol::Response::Part(_) => Err(Error::Frame),
+    }
+  }
+
+  pub(crate) fn part(&mut self, resource: Resource) -> Result<[u8; 40], Error> {
+    let response = self.request(resource)?;
+
+    match response {
+      protocol::Response::Part(bytes) => Ok(bytes),
+      protocol::Response::Value(_) => Err(Error::Frame),
+    }
+  }
+
+  fn request(&mut self, resource: Resource) -> Result<protocol::Response, Error> {
+    let _timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
+      .map_err(|_| Error::Timeout)?;
+    let (base, port) = self.begin()?;
+    let result = host::download(base, Attempt::Fetch(port, resource));
+
+    let Ok(next) = protocol::next_port(port, &result);
+    *self = match next {
+      Some(next_port) => Self::Ready {
+        base,
+        port: next_port,
+      },
+      None => Self::Retired,
+    };
+
+    result
+  }
+
+  #[doc = "Retire the link before lending out its pages. Only a completed attempt may restore it."]
+  fn begin(&mut self) -> Result<(u64, u16), Error> {
+    match core::mem::replace(self, Self::Retired) {
+      Self::New => {
+        let pages = amd_vi::reserve(device::PAIR).map_err(|_allocation| Error::Allocation)?;
+        Ok((pages, 49152))
+      }
+      Self::Ready { base, port } => Ok((base, port)),
+      Self::Retired => Err(Error::Reset),
+    }
   }
 }

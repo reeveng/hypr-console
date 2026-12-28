@@ -82,10 +82,7 @@ pub fn decoded(line: &str) -> Result<Option<Message>, Never> {
       Some(Message::Unsubscribe(requested))
     }
     "publish" => {
-      let (spelled, text) = match rest.split_once(' ') {
-        Some(both) => both,
-        None => (rest, NOTHING_AFTER_IT),
-      };
+      let Ok((spelled, text)) = decoded_spelled(rest);
 
       let requested = match event_group(spelled) {
         Ok(Some(requested)) => requested,
@@ -98,6 +95,13 @@ pub fn decoded(line: &str) -> Result<Option<Message>, Never> {
       }))
     }
     _ => None,
+  })
+}
+
+fn decoded_spelled(rest: &str) -> Result<(&str, &str), Never> {
+  Ok(match rest.split_once(' ') {
+    Some(both) => both,
+    None => (rest, NOTHING_AFTER_IT),
   })
 }
 
@@ -162,7 +166,19 @@ enum Pending {
 
 #[cfg(feature = "std")]
 fn plain(at: &str) -> Result<String, Never> {
-  let (mut plain, pending) = at.chars().fold(
+  let Ok((mut plain, pending)) = plain_pending(at);
+
+  match pending {
+    Pending::Backslash => plain.push('\\'),
+    Pending::None => {}
+  }
+
+  Ok(plain)
+}
+
+#[cfg(feature = "std")]
+fn plain_pending(at: &str) -> Result<(String, Pending), Never> {
+  Ok(at.chars().fold(
     (String::new(), Pending::None),
     |(mut plain, pending), letter| {
       match (pending, letter) {
@@ -178,14 +194,7 @@ fn plain(at: &str) -> Result<String, Never> {
 
       (plain, Pending::None)
     },
-  );
-
-  match pending {
-    Pending::Backslash => plain.push('\\'),
-    Pending::None => {}
-  }
-
-  Ok(plain)
+  ))
 }
 
 #[cfg(test)]

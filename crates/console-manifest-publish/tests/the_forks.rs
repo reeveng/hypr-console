@@ -14,8 +14,8 @@
 //! suite inside it -- so each one says what it means there as well, which is
 //! the opposite: none of it should have arrived.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -86,20 +86,7 @@ fn loose_programs(programs: &[PathBuf]) -> Result<Vec<String>, Box<dyn Error>> {
 
 #[test]
 fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), Box<dyn Error>> {
-  let Ok(under) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::files(&Path::new(ROOT).join("files")),
-  );
-  let programs: Vec<PathBuf> = under
-    .into_iter()
-    .reject(|path| {
-      !match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read(path),
-      ) {
-        Ok(held) => held.starts_with(b"\x7fELF"),
-        Err(_unread) => false,
-      }
-    })
-    .collect();
+  let Ok(programs) = prepare_programs();
   let checkout = checkout()?;
 
   match checkout {
@@ -125,6 +112,23 @@ fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), B
   );
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_programs() -> Result<Vec<PathBuf>, console_core_never::Never> {
+  let Ok(under) = console_core_directory_listing::LocalDirectories::run(
+    console_core_directory_listing::files(&Path::new(ROOT).join("files")),
+  );
+  let programs: Vec<PathBuf> = under
+    .into_iter()
+    .reject(|path| !match console_core_atomic_writes::LocalFiles::run(
+      console_core_atomic_writes::filesystem::read(path),
+    ) {
+      Ok(held) => held.starts_with(b"\x7fELF"),
+      Err(_unread) => false,
+    })
+    .collect();
+  Ok(programs)
 }
 
 fn present(checkout: &Checkout, fork: &str) -> Result<(), Box<dyn Error>> {
@@ -227,17 +231,17 @@ fn the_real_manifest_names_every_fork_in_a_form_the_exporter_recognises()
   check_exported_forks((files, elsewhere))
 }
 
-fn exported_manifest(
-  checkout: Checkout,
-  held: String,
-) -> Result<String, Box<dyn Error>> {
+fn exported_manifest(checkout: Checkout, held: String) -> Result<String, Box<dyn Error>> {
   let published = match checkout {
     Checkout::Published => held,
     Checkout::Private => {
       for fork in FORKS {
-        let _declared = held.lines().find(|line| line.trim() == fork).ok_or_else(|| {
-          format!("desktop.conf needs {fork} on a line of its own for the exporter")
-        })?;
+        let _declared = held
+          .lines()
+          .find(|line| line.trim() == fork)
+          .ok_or_else(|| {
+            format!("desktop.conf needs {fork} on a line of its own for the exporter")
+          })?;
       }
 
       let Ok(written) = manifest(&held);
@@ -254,10 +258,14 @@ fn check_exported_forks((files, elsewhere): (&str, &str)) -> Result<(), Box<dyn 
 
     match (installed, elsewhere.find(fork)) {
       (Some(_), _) => {
-        return Err(Box::from(format!("the published manifest still has {fork} in [files]")));
+        return Err(Box::from(format!(
+          "the published manifest still has {fork} in [files]"
+        )));
       }
       (None, None) => {
-        return Err(Box::from(format!("the published manifest does not say where {fork} went")));
+        return Err(Box::from(format!(
+          "the published manifest does not say where {fork} went"
+        )));
       }
       (None, Some(_)) => {}
     }
@@ -307,7 +315,12 @@ fn nothing_a_fork_owns_survives_being_carried() -> Result<(), Box<dyn Error>> {
     "the exporter rejected a number of files the list does not account for"
   );
 
-  for name in &kept {
+  check_kept(&kept)
+}
+
+#[cfg(test)]
+fn check_kept(kept: &[String]) -> Result<(), Box<dyn Error>> {
+  for name in kept {
     for fork in FORKS {
       assert_ne!(
         name.as_str(),

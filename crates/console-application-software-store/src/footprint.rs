@@ -50,24 +50,8 @@ impl Query {
 
 fn estimate(source: &Source) -> io::Result<Option<String>> {
   match source {
-    Source::Nix(installable) => {
-      let estimate = user::LocalNix::run(installable.estimate())?;
-      Ok(match estimate {
-        user::Estimate::Present => Some(String::from("Estimated extra disk space  0 B")),
-        user::Estimate::Fetch { download, unpacked } => Some(format!(
-          "Estimated extra disk space  {unpacked}, download  {download}"
-        )),
-        user::Estimate::RequiresBuild => Some(String::from(
-          "Install size estimate unavailable. A build is required.",
-        )),
-        user::Estimate::Unavailable => None,
-      })
-    }
-    Source::Pacman(package) => {
-      let sizes = system::LocalPacman::run(system::applications::estimate(package))?;
-      let Ok(text) = package_estimate(&sizes.installed, sizes.download.as_deref());
-      Ok(Some(text))
-    }
+    Source::Nix(installable) => estimate_for_nix(installable),
+    Source::Pacman(package) => estimate_for_pacman(package),
     Source::Flatpak(reference) => {
       let sizes = console_package_manager::flatpak::LocalPrograms::run(reference.estimate())?;
       Ok(sizes.map(|estimate| {
@@ -77,6 +61,28 @@ fn estimate(source: &Source) -> io::Result<Option<String>> {
     }
     Source::Aur(_) | Source::Mise { .. } => Ok(None),
   }
+}
+
+fn estimate_for_nix(
+  installable: &console_package_manager::user::Installable,
+) -> io::Result<Option<String>> {
+  let estimate = user::LocalNix::run(installable.estimate())?;
+  Ok(match estimate {
+    user::Estimate::Present => Some(String::from("Estimated extra disk space  0 B")),
+    user::Estimate::Fetch { download, unpacked } => Some(format!(
+      "Estimated extra disk space  {unpacked}, download  {download}"
+    )),
+    user::Estimate::RequiresBuild => Some(String::from(
+      "Install size estimate unavailable. A build is required.",
+    )),
+    user::Estimate::Unavailable => None,
+  })
+}
+
+fn estimate_for_pacman(package: &str) -> io::Result<Option<String>> {
+  let sizes = system::LocalPacman::run(system::applications::estimate(package))?;
+  let Ok(text) = package_estimate(&sizes.installed, sizes.download.as_deref());
+  Ok(Some(text))
 }
 
 fn installed(source: &Source) -> io::Result<Option<String>> {
@@ -123,7 +129,9 @@ fn formatted(bytes: u64) -> Result<String, Never> {
   };
   let whole = bytes.within_limits_divide(scale);
   let remainder = bytes.within_limits_subtract(whole.within_limits_multiply(scale));
-  let tenth = remainder.within_limits_multiply(10).within_limits_divide(scale);
+  let tenth = remainder
+    .within_limits_multiply(10)
+    .within_limits_divide(scale);
   Ok(format!("{whole}.{tenth} {unit}"))
 }
 
@@ -176,10 +184,7 @@ impl State {
   }
 
   fn select(&mut self, selection: Option<Query>) -> Result<(), Never> {
-    let current = match &self.display {
-      Display::Closed => None,
-      Display::Looking(query) | Display::Ready(query, _) => Some(query),
-    };
+    let Ok(current) = self.select_display();
 
     match Equality::from(current == selection.as_ref()) {
       Equality::Equal => {}
@@ -192,6 +197,13 @@ impl State {
     }
 
     Ok(())
+  }
+
+  fn select_display(&mut self) -> Result<Option<&Query>, Never> {
+    Ok(match &self.display {
+      Display::Closed => None,
+      Display::Looking(query) | Display::Ready(query, _) => Some(query),
+    })
   }
 
   fn next(&mut self) -> Result<Option<Read>, Never> {
@@ -222,11 +234,7 @@ impl State {
   }
 
   fn finished(&mut self, ticket: Ticket, outcome: Option<String>) -> Result<(), Never> {
-    let worker = match ticket.lookup {
-      Lookup::Estimate => &mut self.estimate,
-      Lookup::Installed => &mut self.installed,
-    };
-    let Ok(finished) = worker.remove(ticket.generation, ());
+    let Ok(finished) = self.finished_worker(ticket);
     let completed = match finished {
       Some(query) => query,
       None => return Ok(()),
@@ -250,6 +258,15 @@ impl State {
     }
 
     Ok(())
+  }
+
+  fn finished_worker(&mut self, ticket: Ticket) -> Result<Option<Query>, Never> {
+    let worker = match ticket.lookup {
+      Lookup::Estimate => &mut self.estimate,
+      Lookup::Installed => &mut self.installed,
+    };
+    let Ok(finished) = worker.remove(ticket.generation, ());
+    Ok(finished)
   }
 }
 

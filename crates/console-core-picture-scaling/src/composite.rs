@@ -1,9 +1,9 @@
 //! Nearest-neighbor sampling of packed pixels into part of a strided image.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Bounds, Point, Rectangle, Size};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, indices, toward_zero_u32};
 use console_core_pixel_buffers::{BYTES_PER_PIXEL, PixelTarget, RowLayout, RowLayoutError};
@@ -55,19 +55,7 @@ pub fn composite_nearest(
     0,
     source_stride,
   )?;
-  source_rows.validate_len(source.pixels.len())?;
-
-  let stride = u64::from(target.stride);
-  let bytes = u64::from(BYTES_PER_PIXEL);
-  let target_rows = RowLayout::new(
-    Size {
-      width: u64::from(target.size.width).wrapping_mul(bytes),
-      height: u64::from(target.size.height),
-    },
-    0,
-    i64::from(target.stride),
-  )?;
-  target_rows.validate_len(target.bytes.len())?;
+  let (stride, bytes) = composite_nearest_stride(source, &target, &source_rows)?;
 
   let Ok(left) = fitted::<i64, u64>(visible.x0);
   let Ok(top) = fitted::<i64, u64>(visible.y0);
@@ -121,6 +109,27 @@ pub fn composite_nearest(
   }
 }
 
+fn composite_nearest_stride(
+  source: CompositeSource<'_>,
+  target: &PixelTarget<'_>,
+  source_rows: &RowLayout,
+) -> Result<(u64, u64), RowLayoutError> {
+  source_rows.validate_len(source.pixels.len())?;
+
+  let stride = u64::from(target.stride);
+  let bytes = u64::from(BYTES_PER_PIXEL);
+  let target_rows = RowLayout::new(
+    Size {
+      width: u64::from(target.size.width).wrapping_mul(bytes),
+      height: u64::from(target.size.height),
+    },
+    0,
+    i64::from(target.stride),
+  )?;
+  target_rows.validate_len(target.bytes.len())?;
+  Ok((stride, bytes))
+}
+
 pub struct SamplingAxis {
   pub offset: u64,
   pub length: u64,
@@ -161,11 +170,23 @@ impl SamplingAxis {
       core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
     }
 
-    let exact_stride = match extent.checked_rem(self.length) {
+    let Ok(exact_stride) = self.columns_exact_stride(extent);
+
+    self.columns_with_exact_stride(visible, exact_stride)
+  }
+
+  fn columns_exact_stride(&self, extent: u64) -> Result<Option<u64>, Never> {
+    Ok(match extent.checked_rem(self.length) {
       Some(0) => extent.checked_div(self.length),
       Some(_) | None => None,
-    };
+    })
+  }
 
+  fn columns_with_exact_stride(
+    &self,
+    visible: u64,
+    exact_stride: Option<u64>,
+  ) -> Result<Columns, Never> {
     match exact_stride {
       Some(step @ 2..) => {
         return Ok(Columns::Strided {
@@ -391,28 +412,7 @@ fn over_block(
       None => {}
     },
     (_, _) => {
-      match background {
-        Some(color) => destination.fill(color),
-        None => {}
-      }
-
-      let inverse = source.map(|[_, _, _, alpha]| [u8::MAX.wrapping_sub(alpha); 4]);
-      let mut blended = *destination;
-
-      for ((channel, &front), &weight) in blended
-        .as_flattened_mut()
-        .iter_mut()
-        .zip(source.as_flattened())
-        .zip(inverse.as_flattened())
-      {
-        let product = u16::from(*channel).wrapping_mul(u16::from(weight));
-        let rounded = product.wrapping_add(128);
-        let contribution = rounded
-          .wrapping_add(rounded.wrapping_shr(8))
-          .wrapping_shr(8);
-        let Ok(back) = fitted::<u16, u8>(contribution);
-        *channel = front.within_limits_add(back);
-      }
+      let Ok(mut blended) = over_block_blended(destination, source, background);
 
       match minimum {
         0 => {}
@@ -426,14 +426,57 @@ fn over_block(
         }
       }
 
-      for ((pixel, [first, second, third, _]), [_, _, _, alpha]) in
-        destination.iter_mut().zip(blended).zip(*source)
-      {
-        match alpha {
-          0 => {}
-          1.. => *pixel = [first, second, third, u8::MAX],
-        }
-      }
+      let Ok(()) = over_block_pixel(destination, source, blended);
+    }
+  }
+
+  Ok(())
+}
+
+#[inline(always)]
+fn over_block_blended(
+  destination: &mut [[u8; 4]; 8],
+  source: &[[u8; 4]; 8],
+  background: Option<[u8; 4]>,
+) -> Result<[[u8; 4]; 8], Never> {
+  match background {
+    Some(color) => destination.fill(color),
+    None => {}
+  }
+
+  let inverse = source.map(|[_, _, _, alpha]| [u8::MAX.wrapping_sub(alpha); 4]);
+  let mut blended = *destination;
+
+  for ((channel, &front), &weight) in blended
+    .as_flattened_mut()
+    .iter_mut()
+    .zip(source.as_flattened())
+    .zip(inverse.as_flattened())
+  {
+    let product = u16::from(*channel).wrapping_mul(u16::from(weight));
+    let rounded = product.wrapping_add(128);
+    let contribution = rounded
+      .wrapping_add(rounded.wrapping_shr(8))
+      .wrapping_shr(8);
+    let Ok(back) = fitted::<u16, u8>(contribution);
+    *channel = front.within_limits_add(back);
+  }
+
+  Ok(blended)
+}
+
+#[inline(always)]
+fn over_block_pixel(
+  destination: &mut [[u8; 4]; 8],
+  source: &[[u8; 4]; 8],
+  blended: [[u8; 4]; 8],
+) -> Result<(), Never> {
+  for ((pixel, [first, second, third, _]), [_, _, _, alpha]) in
+    destination.iter_mut().zip(blended).zip(*source)
+  {
+    match alpha {
+      0 => {}
+      1.. => *pixel = [first, second, third, u8::MAX],
     }
   }
 
@@ -540,8 +583,8 @@ fn over(destination: &mut [u8; 4], sample: [u8; 4]) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsMultiply;
   use super::*;
+  use console_core_arithmetic::WithinLimitsMultiply;
   use console_core_screen_orientation::{Reflection, Transform};
 
   const DISPLAY_ORDERS: [(Transform, Reflection, [u8; 6]); 8] = [

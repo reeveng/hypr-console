@@ -61,15 +61,7 @@ fn note<Answer: Debug>(
 }
 
 fn ltr_fields<B: ReadBitsLtr>(bits: &mut B) -> Result<String, Failure> {
-  let mut out = String::new();
-
-  for width in 0..=32 {
-    note(
-      &mut out,
-      &format!("leq32 {width}"),
-      bits.read_bits_leq32(width),
-    )?;
-  }
+  let mut out = ltr_fields_width(bits)?;
 
   for width in 0..=64 {
     note(
@@ -84,6 +76,20 @@ fn ltr_fields<B: ReadBitsLtr>(bits: &mut B) -> Result<String, Failure> {
       &mut out,
       &format!("signed {width}"),
       bits.read_bits_leq32_signed(width),
+    )?;
+  }
+
+  Ok(out)
+}
+
+fn ltr_fields_width<B: ReadBitsLtr>(bits: &mut B) -> Result<String, Failure> {
+  let mut out = String::new();
+
+  for width in 0..=32 {
+    note(
+      &mut out,
+      &format!("leq32 {width}"),
+      bits.read_bits_leq32(width),
     )?;
   }
 
@@ -214,12 +220,21 @@ fn both_left_to_right_readers_read_every_width_alike() -> Result<(), Failure> {
   let Ok(mut streaming) = streamed(&mut source);
 
   let held_fields = ltr_fields(&mut held)?;
-  let streamed_fields = ltr_fields(&mut streaming)?;
-  let held_flags = ltr_flags(&mut held)?;
-  let streamed_flags = ltr_flags(&mut streaming)?;
+  check_held_fields(&mut held, &mut streaming, held_fields)
+}
+
+#[cfg(test)]
+fn check_held_fields(
+  held: &mut BitReaderLtr<'_>,
+  streaming: &mut BitStreamLtr<'_, BufReader<'_>>,
+  held_fields: String,
+) -> Result<(), Failure> {
+  let streamed_fields = ltr_fields(streaming)?;
+  let held_flags = ltr_flags(held)?;
+  let streamed_flags = ltr_flags(streaming)?;
   let held_left = held.bits_left();
-  let held_drained = ltr_drained(&mut held)?;
-  let streamed_drained = ltr_drained(&mut streaming)?;
+  let held_drained = ltr_drained(held)?;
+  let streamed_drained = ltr_drained(streaming)?;
 
   assert_eq!(held_fields, LTR_FIELDS);
   assert_eq!(streamed_fields, LTR_FIELDS);
@@ -345,6 +360,11 @@ fn a_left_to_right_reader_skips_and_reads_single_bits() -> Result<(), Failure> {
 
   let Ok(mut full) = BitReaderLtr::new(&[0xff; 32]);
 
+  check_full(&mut full)
+}
+
+#[cfg(test)]
+fn check_full(full: &mut BitReaderLtr<'_>) -> Result<(), Failure> {
   for width in [64, 64, 32, 32, 64] {
     full.ignore_bits(width)?;
   }
@@ -356,21 +376,7 @@ fn a_left_to_right_reader_skips_and_reads_single_bits() -> Result<(), Failure> {
 
 #[test]
 fn a_right_to_left_reader_skips_and_reads_single_bits() -> Result<(), Failure> {
-  let Ok(mut bits) = BitReaderRtl::new(&[
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    0xff, 0x02, 0x08, 0x00, 0x80, 0x00, 0x00, 0x00, 0x50,
-  ]);
-  let mut seen = Vec::new();
-
-  for (read, skipped) in STEPS {
-    for _ in 0..read {
-      let bit = bits.read_flag()?;
-
-      seen.push(bit);
-    }
-
-    bits.ignore_bits(skipped)?;
-  }
+  let seen = prepare_seen()?;
 
   assert_eq!(
     seen,
@@ -403,6 +409,27 @@ fn a_right_to_left_reader_skips_and_reads_single_bits() -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(test)]
+fn prepare_seen() -> Result<Vec<Bit>, Failure> {
+  let Ok(mut bits) = BitReaderRtl::new(&[
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0x02, 0x08, 0x00, 0x80, 0x00, 0x00, 0x00, 0x50,
+  ]);
+  let mut seen = Vec::new();
+
+  for (read, skipped) in STEPS {
+    for _ in 0..read {
+      let bit = bits.read_flag()?;
+
+      seen.push(bit);
+    }
+
+    bits.ignore_bits(skipped)?;
+  }
+
+  Ok(seen)
+}
+
 #[test]
 fn both_orders_read_the_vectors_symphonia_wrote_for_them() -> Result<(), Failure> {
   let Ok(mut left) = BitReaderLtr::new(&[0b1010_0101, 0b0111_1110, 0b1101_0011]);
@@ -425,6 +452,11 @@ fn both_orders_read_the_vectors_symphonia_wrote_for_them() -> Result<(), Failure
     0x99, 0xaa, 0x55, 0xff, 0xff, 0x55, 0xaa, 0x99, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
     0x88, 0x00, 0x11, 0x22, 0x33, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
   ];
+  check_long(long)
+}
+
+#[cfg(test)]
+fn check_long(long: [u8; 28]) -> Result<(), Failure> {
   let Ok(mut wide_left) = BitReaderLtr::new(&long);
   let Ok(mut wide_right) = BitReaderRtl::new(&long);
   let mut left_fields = Vec::new();
@@ -527,8 +559,7 @@ fn left_to_right_unary_reads_distinguish_the_cap_from_end_of_input() -> Result<(
   let longest_one_run = longest_ones.read_unary_ones()?;
   let first_capped = long_capped.read_unary_ones_capped(144)?;
   let second_capped = long_capped.read_unary_ones_capped(256)?;
-  let under_cap = at_cap.read_unary_ones_capped(8)?;
-  let at_the_cap = at_cap.read_unary_ones_capped(4)?;
+  let (under_cap, at_the_cap) = prepare_under_cap(&mut at_cap)?;
 
   assert_eq!((longest_zero_run, longest_one_run), (63, 63));
   assert_eq!(
@@ -545,6 +576,13 @@ fn left_to_right_unary_reads_distinguish_the_cap_from_end_of_input() -> Result<(
   assert_eq!((under_cap, at_the_cap), (7, 4));
 
   Ok(())
+}
+
+#[cfg(test)]
+fn prepare_under_cap(at_cap: &mut BitReaderLtr<'_>) -> Result<(u32, u32), Failure> {
+  let under_cap = at_cap.read_unary_ones_capped(8)?;
+  let at_the_cap = at_cap.read_unary_ones_capped(4)?;
+  Ok((under_cap, at_the_cap))
 }
 
 const CODE_WORDS: [u32; 25] = [
@@ -625,27 +663,39 @@ fn a_codebook_spells_the_sentence_in_either_order_at_any_block_width() -> Result
     let narrow_left = built::<Entry8x16>(BitOrder::Verbatim, per_read, &VALUES)?;
     let narrow_right = built::<Entry8x16>(BitOrder::Reverse, per_read, &VALUES)?;
     let wide_left = built::<Entry16x16>(BitOrder::Verbatim, per_read, &wide)?;
-    let widest_right = built::<Entry32x32>(BitOrder::Reverse, per_read, &widest)?;
-    let spelled = spoken_left(&narrow_left)?;
-
-    let reversed = spoken_right(&narrow_right)?;
-    let widened = spoken_left(&wide_left)?;
-    let widest_spelled = spoken_right(&widest_right)?;
-
-    assert_eq!(spelled, SPOKEN_TEXT, "{per_read} bits a read");
-    assert_eq!(reversed, spelled, "{per_read} bits a read");
-    assert_eq!(
-      widened.replace(' ', ""),
-      spelled.replace(' ', ""),
-      "{per_read} bits a read"
-    );
-    assert_eq!(
-      widest_spelled.replace(' ', ""),
-      spelled.replace(' ', ""),
-      "{per_read} bits a read"
-    );
+    check_per_read(&widest, per_read, &narrow_left, &narrow_right, &wide_left)?;
   }
 
+  Ok(())
+}
+
+#[cfg(test)]
+fn check_per_read(
+  widest: &[u32],
+  per_read: u8,
+  narrow_left: &Codebook<Entry8x16>,
+  narrow_right: &Codebook<Entry8x16>,
+  wide_left: &Codebook<Entry16x16>,
+) -> Result<(), Failure> {
+  let widest_right = built::<Entry32x32>(BitOrder::Reverse, per_read, widest)?;
+  let spelled = spoken_left(narrow_left)?;
+
+  let reversed = spoken_right(narrow_right)?;
+  let widened = spoken_left(wide_left)?;
+  let widest_spelled = spoken_right(&widest_right)?;
+
+  assert_eq!(spelled, SPOKEN_TEXT, "{per_read} bits a read");
+  assert_eq!(reversed, spelled, "{per_read} bits a read");
+  assert_eq!(
+    widened.replace(' ', ""),
+    spelled.replace(' ', ""),
+    "{per_read} bits a read"
+  );
+  assert_eq!(
+    widest_spelled.replace(' ', ""),
+    spelled.replace(' ', ""),
+    "{per_read} bits a read"
+  );
   Ok(())
 }
 

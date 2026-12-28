@@ -449,9 +449,7 @@ mod tests {
     Ok(())
   }
 
-  fn heard_word(
-    hearing: &std::os::unix::net::UnixDatagram,
-  ) -> Result<String, Failure> {
+  fn heard_word(hearing: &std::os::unix::net::UnixDatagram) -> Result<String, Failure> {
     let mut heard = [0_u8; 16];
     let said = hearing.recv(&mut heard).map(|got| heard.get(..got))?;
     let said_2 = said.ok_or("the socket said it heard more than it was handed")?;

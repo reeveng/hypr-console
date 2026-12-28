@@ -90,12 +90,7 @@ fn decode(
       DecodeMode::Embedded => {
         console_core_joint_photographic_experts_group_files::decoded_as_stored(bytes)
       }
-      DecodeMode::Standalone { covering } => match spreads.jpeg {
-        Some(spread) => console_core_joint_photographic_experts_group_files::decoded_spread(
-          bytes, covering, spread,
-        ),
-        None => console_core_joint_photographic_experts_group_files::decoded(bytes, covering),
-      },
+      DecodeMode::Standalone { covering } => decode_jpeg(bytes, &spreads, covering),
     }
     .map_err(DecodeError::Jpeg),
     Format::Png => {
@@ -116,14 +111,35 @@ fn decode(
       }
     }
     .map_err(DecodeError::Gif),
-    Format::Webp => match (rendering, spreads.webp) {
-      (DecodeMode::Standalone { .. }, Some(spread)) => {
-        console_core_webp_files::decoded_spread(bytes, spread)
-      }
-      (DecodeMode::Embedded, _) | (DecodeMode::Standalone { .. }, None) => {
-        console_core_webp_files::decoded(bytes)
-      }
-    }
-    .map_err(DecodeError::Webp),
+    Format::Webp => decode_webp(bytes, rendering, spreads),
   }
+}
+
+fn decode_jpeg(
+  bytes: &[u8],
+  spreads: &Spreads<'_>,
+  covering: Size<u32>,
+) -> Result<PackedPixels, console_core_joint_photographic_experts_group_files::JpegError> {
+  match spreads.jpeg {
+    Some(spread) => {
+      console_core_joint_photographic_experts_group_files::decoded_spread(bytes, covering, spread)
+    }
+    None => console_core_joint_photographic_experts_group_files::decoded(bytes, covering),
+  }
+}
+
+fn decode_webp(
+  bytes: &[u8],
+  rendering: DecodeMode,
+  spreads: Spreads<'_>,
+) -> Result<PackedPixels, DecodeError> {
+  match (rendering, spreads.webp) {
+    (DecodeMode::Standalone { .. }, Some(spread)) => {
+      console_core_webp_files::decoded_spread(bytes, spread)
+    }
+    (DecodeMode::Embedded, _) | (DecodeMode::Standalone { .. }, None) => {
+      console_core_webp_files::decoded(bytes)
+    }
+  }
+  .map_err(DecodeError::Webp)
 }

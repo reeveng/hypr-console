@@ -8,31 +8,28 @@ use console_kernel::document_store::REVISION;
 use console_kernel::interrupts::USER_SYSCALL;
 use console_kernel::memory::PAGE;
 
-use console_kernel::interprocess_communication::system_call::{
+use console_operating_system_consoleos::interprocess_communication::system_call::{
   CALL, CANCEL, EXIT, HEARTBEAT, RESTART, SUBMIT, TAKE, WAIT_FOR_WITHDRAWAL,
 };
-pub(super) use console_kernel::interprocess_communication::system_call::{
+pub(super) use console_operating_system_consoleos::interprocess_communication::system_call::{
   DOCUMENT_DENIED, MISSING, OK, OPEN_DOCUMENT, PEER_EXITED, REJECTED,
 };
 #[cfg(feature = "native-ipc-benchmark")]
-use console_kernel::interprocess_communication::system_call::{RECEIVE, REPLY_AND_RECEIVE};
+use console_operating_system_consoleos::interprocess_communication::system_call::{
+  RECEIVE, REPLY_AND_RECEIVE,
+};
 
 pub(super) const CANCELLED: u64 = 1;
 pub(super) const STOP: u64 = 4;
 
 pub(super) const SAVE_OPERATION: u64 = 9001;
-pub(super) const DOCUMENT_BYTES: [u8; 8] = *b"Console\n";
+pub(super) const DOCUMENT_BYTES: [u8; 8] = *b"draft-01";
+pub(super) const MARKER: u64 = u64::from_le_bytes(*b"B-only  ");
 
-pub(super) enum Program {
-  Client,
-  Server,
-  Worker,
-  #[cfg(feature = "native-hibernation")]
-  Hibernate,
-  #[cfg(feature = "native-ipc-benchmark")]
-  Benchmark,
-  #[cfg(feature = "native-ipc-benchmark")]
-  BenchmarkExit,
+#[doc = "Only this module can pair the start and end labels of a resident image."]
+pub(super) struct Program {
+  start: *const u8,
+  end: *const u8,
 }
 
 unsafe extern "C" {
@@ -42,6 +39,26 @@ unsafe extern "C" {
   static scheduled_server_end: u8;
   static scheduled_server_stall_start: u8;
   static scheduled_server_stall_end: u8;
+  #[cfg(any(feature = "native-session", feature = "consoleos"))]
+  static scheduled_child_start: u8;
+  #[cfg(any(feature = "native-session", feature = "consoleos"))]
+  static scheduled_child_end: u8;
+  #[cfg(feature = "native-session")]
+  static scheduled_reader_start: u8;
+  #[cfg(feature = "native-session")]
+  static scheduled_reader_end: u8;
+  #[cfg(feature = "consoleos")]
+  static busy_start: u8;
+  #[cfg(feature = "consoleos")]
+  static busy_end: u8;
+  #[cfg(feature = "consoleos")]
+  static field_start: u8;
+  #[cfg(feature = "consoleos")]
+  static field_end: u8;
+  #[cfg(feature = "consoleos")]
+  static draft_start: u8;
+  #[cfg(feature = "consoleos")]
+  static draft_end: u8;
   static scheduled_worker_start: u8;
   static scheduled_worker_end: u8;
 }
@@ -72,43 +89,72 @@ fn instruction_address(label: *const u8, base: u64) -> Result<u64, super::Error>
 }
 
 impl Program {
-  pub(super) fn bytes(self) -> Result<&'static [u8], super::Error> {
-    let (start, end) = match self {
-      Self::Client => (
-        &raw const scheduled_client_start,
-        &raw const scheduled_client_end,
-      ),
-      Self::Server => (
-        &raw const scheduled_server_start,
-        &raw const scheduled_server_end,
-      ),
-      #[cfg(feature = "native-hibernation")]
-      Self::Hibernate => (&raw const sleeping_start, &raw const sleeping_end),
-      Self::Worker => (
-        &raw const scheduled_worker_start,
-        &raw const scheduled_worker_end,
-      ),
-      #[cfg(feature = "native-ipc-benchmark")]
-      Self::Benchmark | Self::BenchmarkExit => return self.benchmark_bytes(),
-    };
-    program_slice(start, end)
-  }
+  pub(super) const CLIENT: Self = Self {
+    start: &raw const scheduled_client_start,
+    end: &raw const scheduled_client_end,
+  };
+
+  pub(super) const SERVER: Self = Self {
+    start: &raw const scheduled_server_start,
+    end: &raw const scheduled_server_end,
+  };
+
+  pub(super) const WORKER: Self = Self {
+    start: &raw const scheduled_worker_start,
+    end: &raw const scheduled_worker_end,
+  };
+
+  #[doc = "Only timer preemption can return control to the seat."]
+  #[cfg(feature = "consoleos")]
+  pub(super) const BUSY: Self = Self {
+    start: &raw const busy_start,
+    end: &raw const busy_end,
+  };
+
+  #[cfg(feature = "consoleos")]
+  pub(super) const FIELD: Self = Self {
+    start: &raw const field_start,
+    end: &raw const field_end,
+  };
+
+  #[cfg(feature = "consoleos")]
+  pub(super) const DRAFT: Self = Self {
+    start: &raw const draft_start,
+    end: &raw const draft_end,
+  };
+
+  #[cfg(feature = "native-session")]
+  pub(super) const READER: Self = Self {
+    start: &raw const scheduled_reader_start,
+    end: &raw const scheduled_reader_end,
+  };
+
+  #[cfg(any(feature = "native-session", feature = "consoleos"))]
+  pub(super) const CHILD: Self = Self {
+    start: &raw const scheduled_child_start,
+    end: &raw const scheduled_child_end,
+  };
+
+  #[cfg(feature = "native-hibernation")]
+  pub(super) const HIBERNATE: Self = Self {
+    start: &raw const sleeping_start,
+    end: &raw const sleeping_end,
+  };
 
   #[cfg(feature = "native-ipc-benchmark")]
-  fn benchmark_bytes(self) -> Result<&'static [u8], super::Error> {
-    let (start, end) = match self {
-      Self::Client | Self::Server | Self::Worker => return Err(super::Error::Program),
-      #[cfg(feature = "native-hibernation")]
-      Self::Hibernate => return Err(super::Error::Program),
-      #[cfg(feature = "native-ipc-benchmark")]
-      Self::Benchmark => (&raw const ipc_benchmark_start, &raw const ipc_benchmark_end),
-      #[cfg(feature = "native-ipc-benchmark")]
-      Self::BenchmarkExit => (
-        &raw const ipc_benchmark_exit_start,
-        &raw const ipc_benchmark_exit_end,
-      ),
-    };
-    program_slice(start, end)
+  pub(super) const BENCHMARK: Self = Self {
+    start: &raw const ipc_benchmark_start,
+    end: &raw const ipc_benchmark_end,
+  };
+
+  #[cfg(feature = "native-ipc-benchmark")]
+  pub(super) const BENCHMARK_EXIT: Self = Self {
+    start: &raw const ipc_benchmark_exit_start,
+    end: &raw const ipc_benchmark_exit_end,
+  };
+
+  pub(super) fn bytes(self) -> Result<&'static [u8], super::Error> {
+    program_slice(self.start, self.end)
   }
 }
 
@@ -160,6 +206,7 @@ global_asm!(
   peer_exited = const PEER_EXITED,
   rejected = const REJECTED,
   stop = const STOP,
+  marker = const MARKER,
   operation = const SAVE_OPERATION,
   open_document = const OPEN_DOCUMENT,
   document_denied = const DOCUMENT_DENIED,
@@ -222,3 +269,15 @@ global_asm!(
   "sleeping_end:",
   syscall = const USER_SYSCALL.0,
 );
+
+#[cfg(feature = "consoleos")]
+global_asm!(
+  ".global busy_start, busy_end",
+  "busy_start:",
+  "inc rax",
+  "jmp busy_start",
+  "busy_end:",
+);
+
+#[cfg(feature = "consoleos")]
+global_asm!(include_str!("desktop.S"),syscall = const USER_SYSCALL.0);

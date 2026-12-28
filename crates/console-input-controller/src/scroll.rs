@@ -90,8 +90,8 @@ fn notches(amount: &mut WheelNotches, code: u16) -> Result<Vec<Output>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   const EITHER_SIDE: Range = Range {
     low: -32767,
@@ -171,7 +171,7 @@ mod tests {
     assert!(
       notches
         .iter()
-        .all(|out| out.value == 1 && out.code == RelativeAxisCode::REL_WHEEL.0)
+        .all(|out| (&out.value, &out.code) == (&1, &RelativeAxisCode::REL_WHEEL.0))
     );
   }
 

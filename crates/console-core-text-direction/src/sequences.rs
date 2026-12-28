@@ -14,9 +14,9 @@
 //!
 //! <https://www.unicode.org/reports/tr9/#BD13>
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -104,21 +104,8 @@ fn joined(
       None => BidiClass::BN,
     };
     let Ok(last) = kept.last_before(run.end);
-    let Ok(last_class) = match last.reject(|&position| position < run.start) {
-      Some(position) => at(paragraph.classes, position),
-      None => Ok(None),
-    };
-    let end_class = match last_class {
-      Some(class) => class,
-      None => start_class,
-    };
-    let mut sequence = match IsolateControl::from(start_class) {
-      IsolateControl::Terminator => match waiting.pop() {
-        Some(pending) => pending,
-        None => Vec::new(),
-      },
-      IsolateControl::Initiator | IsolateControl::Other => Vec::new(),
-    };
+    let Ok(end_class) = joined_on_runs(paragraph, &run, start_class, last);
+    let Ok(mut sequence) = joined_for_runs(&mut waiting, start_class);
 
     sequence.push(run);
 
@@ -131,6 +118,35 @@ fn joined(
   finished.extend(waiting.into_iter().rev());
 
   Ok(finished)
+}
+
+fn joined_on_runs(
+  paragraph: &Paragraph<'_>,
+  run: &core::ops::Range<u32>,
+  start_class: BidiClass,
+  last: Option<u32>,
+) -> Result<BidiClass, Never> {
+  let Ok(last_class) = match last.reject(|&position| position < run.start) {
+    Some(position) => at(paragraph.classes, position),
+    None => Ok(None),
+  };
+  Ok(match last_class {
+    Some(class) => class,
+    None => start_class,
+  })
+}
+
+fn joined_for_runs(
+  waiting: &mut Vec<Vec<core::ops::Range<u32>>>,
+  start_class: BidiClass,
+) -> Result<Vec<core::ops::Range<u32>>, Never> {
+  Ok(match IsolateControl::from(start_class) {
+    IsolateControl::Terminator => match waiting.pop() {
+      Some(pending) => pending,
+      None => Vec::new(),
+    },
+    IsolateControl::Initiator | IsolateControl::Other => Vec::new(),
+  })
 }
 
 fn ended(
@@ -163,28 +179,10 @@ fn ended(
       run: last_run,
     },
   );
-  let own_start_2 = match own_start {
-    Some(position) => position,
-    None => start,
-  };
-  let own_end_2 = match own_end {
-    Some(position) => position,
-    None => end.within_limits_subtract(1),
-  };
+  let Ok(own_start_2) = ended_own_start(start, own_start);
+  let Ok(own_end_2) = ended_own_end(end, own_end);
   let Ok(before) = kept.last_before(start);
-  let Ok(last_kept) = kept.last_before(end);
-  let Ok(last_kept_class) = match last_kept {
-    Some(position) => at(paragraph.classes, position),
-    None => Ok(None),
-  };
-  let after = match last_kept_class {
-    Some(BidiClass::RLI | BidiClass::LRI | BidiClass::FSI) => None,
-    Some(_) | None => {
-      let Ok(first_from) = kept.first_from(end);
-
-      first_from
-    }
-  };
+  let Ok(after) = ended_last_before(paragraph, kept, end);
   let Ok(start_class) = higher(paragraph, own_start_2, before);
   let Ok(end_class) = higher(paragraph, own_end_2, after);
 
@@ -192,6 +190,40 @@ fn ended(
     runs,
     start_class,
     end_class,
+  })
+}
+
+fn ended_own_start(start: u32, own_start: Option<u32>) -> Result<u32, Never> {
+  Ok(match own_start {
+    Some(position) => position,
+    None => start,
+  })
+}
+
+fn ended_own_end(end: u32, own_end: Option<u32>) -> Result<u32, Never> {
+  Ok(match own_end {
+    Some(position) => position,
+    None => end.within_limits_subtract(1),
+  })
+}
+
+fn ended_last_before(
+  paragraph: &Paragraph<'_>,
+  kept: &Retained,
+  end: u32,
+) -> Result<Option<u32>, Never> {
+  let Ok(last_kept) = kept.last_before(end);
+  let Ok(last_kept_class) = match last_kept {
+    Some(position) => at(paragraph.classes, position),
+    None => Ok(None),
+  };
+  Ok(match last_kept_class {
+    Some(BidiClass::RLI | BidiClass::LRI | BidiClass::FSI) => None,
+    Some(_) | None => {
+      let Ok(first_from) = kept.first_from(end);
+
+      first_from
+    }
   })
 }
 
@@ -226,10 +258,7 @@ fn retention_at(paragraph: &Paragraph<'_>, position: u32) -> Result<Retention, N
 
 fn higher(paragraph: &Paragraph<'_>, own: u32, outside: Option<u32>) -> Result<BidiClass, Never> {
   let Ok(held) = at(paragraph.levels, own);
-  let own_level = match held {
-    Some(level) => level,
-    None => paragraph.level,
-  };
+  let Ok(own_level) = higher_own_level(paragraph, held);
   let Ok(beyond) = match outside {
     Some(position) => at(paragraph.levels, position),
     None => Ok(None),
@@ -240,6 +269,13 @@ fn higher(paragraph: &Paragraph<'_>, own: u32, outside: Option<u32>) -> Result<B
   };
 
   own_level.max(outside_level).strong_class()
+}
+
+fn higher_own_level(paragraph: &Paragraph<'_>, held: Option<Level>) -> Result<Level, Never> {
+  Ok(match held {
+    Some(level) => level,
+    None => paragraph.level,
+  })
 }
 
 impl Retained {

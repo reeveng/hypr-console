@@ -20,12 +20,12 @@ use console_core_number_conversion::{fitted, index};
 use console_core_time::Duration;
 use console_night_light_client::NightShift;
 use console_operating_system::descriptor_wait::{self, LocalPolling, Wake};
+use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_operating_system::unix_datagram::{self, LocalDatagrams};
 use console_operating_system::unix_stream::{self, LocalSocket};
-use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 use console_program_lifetime::{Detached, Effect, LocalChildren, let_go};
 use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
-use console_operating_system_descriptors::{WatchSource, Conditions};
 
 type Failure = Box<dyn Error + Send + Sync>;
 const LIMIT: Duration = Duration::from_secs(5);
@@ -302,7 +302,8 @@ impl TestConnection {
       assert_eq!(target, *output);
       assert_eq!([rg, rb, gr, gb, br, bg], [0; 6]);
       assert_eq!(red, 128);
-      assert!((81..95).contains(&green) && (46..63).contains(&blue));
+      assert!((81..95).contains(&green));
+      assert!((46..63).contains(&blue));
     }
 
     let commit = self.receive((manager, 1))?;
@@ -541,10 +542,8 @@ fn refused(child: &mut Detached) -> Result<(), Failure> {
     )
   )]
   report.read_to_string(&mut stderr)?;
-  assert!(
-    !status.success() && stderr.contains("another client controls"),
-    "{stderr}"
-  );
+  assert!(!status.success(), "{stderr}");
+  assert!(stderr.contains("another client controls"), "{stderr}");
 
   Ok(())
 }

@@ -9,7 +9,7 @@ mod segments;
 
 use super::{
   metrics::ScaledWidth,
-  outline::{Direction, Orientation, Point},
+  outline::{Direction, HintPoint, Orientation},
 };
 
 pub(crate) use edges::{compute_blue_edges, compute_edges};
@@ -111,10 +111,8 @@ impl Axis {
     edge: Edge,
     hint_direction: crate::explicit_answers::HintDirection,
   ) -> Result<(), Never> {
-    let top_to_bottom_hinting = matches!(
-      hint_direction,
-      crate::explicit_answers::HintDirection::Descending
-    );
+    use crate::explicit_answers::HintDirection;
+    use core::cmp::Ordering;
 
     self.edges.push(edge);
     let edges = self.edges.as_mut_slice();
@@ -140,16 +138,14 @@ impl Axis {
       }
       .fpos;
 
-      match crate::explicit_answers::Alternatives::from(
-        (top_to_bottom_hinting && prev_fpos > edge.fpos)
-          || (!top_to_bottom_hinting && prev_fpos < edge.fpos),
-      ) {
-        crate::explicit_answers::Alternatives::Any => break,
-        crate::explicit_answers::Alternatives::None => {}
+      match (hint_direction, prev_fpos.cmp(&edge.fpos)) {
+        (HintDirection::Descending, Ordering::Greater)
+        | (HintDirection::Ascending, Ordering::Less) => break,
+        _ => {}
       }
 
       match crate::explicit_answers::Requirements::from(
-        prev_fpos == edge.fpos && edge.dir == self.major_dir,
+        (&prev_fpos, &edge.dir) == (&edge.fpos, &self.major_dir),
       ) {
         crate::explicit_answers::Requirements::Met => break,
         crate::explicit_answers::Requirements::Unmet => {}
@@ -427,7 +423,10 @@ impl Segment {
   }
 
   #[must_use]
-  pub(crate) fn first_point<'a>(&self, points: &'a [Point]) -> Result<Option<&'a Point>, Never> {
+  pub(crate) fn first_point<'a>(
+    &self,
+    points: &'a [HintPoint],
+  ) -> Result<Option<&'a HintPoint>, Never> {
     let Ok(first_self) = console_core_number_conversion::index({
       let Ok(explicit_value) = self.first();
       explicit_value
@@ -444,7 +443,10 @@ impl Segment {
   }
 
   #[must_use]
-  pub(crate) fn last_point<'a>(&self, points: &'a [Point]) -> Result<Option<&'a Point>, Never> {
+  pub(crate) fn last_point<'a>(
+    &self,
+    points: &'a [HintPoint],
+  ) -> Result<Option<&'a HintPoint>, Never> {
     let Ok(last_self) = console_core_number_conversion::index({
       let Ok(explicit_value) = self.last();
       explicit_value

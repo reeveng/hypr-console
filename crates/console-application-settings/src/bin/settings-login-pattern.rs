@@ -164,10 +164,7 @@ fn step_pattern(
   mut rendered: Rendered,
   wearing: &Wearing,
   home: &Path,
-) -> Result<
-  Step<(Surface, Drawing, Rendered), Result<(), LoginPatternError>>,
-  Never,
-> {
+) -> Result<Step<(Surface, Drawing, Rendered), Result<(), LoginPatternError>>, Never> {
   Ok(
     match turn(&mut surface, &mut drawing, &mut rendered, (wearing, home)) {
       Ok(Flow::Continue) => Step::Again((surface, drawing, rendered)),

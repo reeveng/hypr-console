@@ -44,7 +44,7 @@ impl FifoPool {
     let (jobs, receive) = mpsc::sync_channel(capacity);
     let queue = Arc::new(Inbox::new(receive));
 
-    let started = Running::acquire(&HostWorkers, jobs, name, width, || {
+    let started = Running::acquire(&HostWorkers::default(), jobs, name, width, || {
       let worker_queue = Arc::clone(&queue);
       move || match serve(&worker_queue) {
         Ok(()) => {}

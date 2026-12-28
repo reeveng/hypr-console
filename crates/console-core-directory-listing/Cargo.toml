@@ -13,7 +13,7 @@ path = "src/lib.rs"
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-state-machine.workspace = true
-console-operating-system-files = { workspace = true, features = ["transactions"] }
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 
 [dev-dependencies]
 console-core-atomic-writes.workspace = true

@@ -227,6 +227,13 @@ fn string_id_from_ranges<T: CharsetRange>(
   }
 
   gid = ::core::primitive::u32::wrapping_sub(gid, 1);
+  string_id_from_ranges_with_gid(ranges, gid)
+}
+
+fn string_id_from_ranges_with_gid<T: CharsetRange>(
+  ranges: &[T],
+  gid: u32,
+) -> Result<Sid, ReadError> {
   let mut end = 0u32;
 
   for range in ranges {
@@ -497,12 +504,9 @@ where
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    let sid = match match checked_value.try_into() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let sid = match checked_value.try_into() {
+      ::core::result::Result::Ok(value__) => value__,
+      ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
     };
     let Ok(value_12) = GlyphId::new(::core::primitive::u32::wrapping_add(gid, 1));
 
@@ -730,11 +734,7 @@ mod tests {
       let Ok(glyph) = GlyphId::new(id);
       let raw_sid =
         crate::test_support::fixture_value(expected(glyph), "expected CFF string ID")?;
-      let sid = charset.string_id(glyph)?;
-      let Ok(actual) = sid.to_u16();
-      assert_eq!(u32::from(actual), raw_sid);
-      let expected_sid = u16::try_from(raw_sid)?;
-      let round_trip = charset.glyph_id(Sid::new(expected_sid))?;
+      let round_trip = test_round_trip(&charset, glyph, raw_sid)?;
       assert_eq!(round_trip, glyph);
     }
 
@@ -744,6 +744,19 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  fn test_round_trip(
+    charset: &Charset<'_>,
+    glyph: GlyphId,
+    raw_sid: u32,
+  ) -> Result<GlyphId, crate::test_support::Failure> {
+    let sid = charset.string_id(glyph)?;
+    let Ok(actual) = sid.to_u16();
+    assert_eq!(u32::from(actual), raw_sid);
+    let expected_sid = u16::try_from(raw_sid)?;
+    let round_trip = charset.glyph_id(Sid::new(expected_sid))?;
+    Ok(round_trip)
   }
 
   #[test]
@@ -852,17 +865,7 @@ mod tests {
   ) -> Result<(), crate::test_support::Failure> {
     let Ok(table_data) = FontData::new(data);
     let charset = Charset::new(table_data, 4, num_glyphs)?;
-    let mut expected_pairs = Vec::with_capacity(expected_sids.len());
-
-    for (index, &expected_sid) in expected_sids.iter().enumerate() {
-      let id = u32::try_from(index)?;
-      let Ok(glyph) = GlyphId::new(id);
-      let actual = charset.string_id(glyph)?;
-      let Ok(raw_sid) = actual.to_u16();
-      assert_eq!(u32::from(raw_sid), expected_sid);
-      let encoded_sid = u16::try_from(expected_sid)?;
-      expected_pairs.push((glyph, Sid::new(encoded_sid)));
-    }
+    let expected_pairs = test_expected_pairs(expected_sids, &charset)?;
 
     assert!(charset.iter().eq(expected_pairs.iter().copied()));
     let expected_count = ::console_core_number_conversion::checked_index(num_glyphs)?;
@@ -878,5 +881,24 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  fn test_expected_pairs(
+    expected_sids: &[u32],
+    charset: &Charset<'_>,
+  ) -> Result<Vec<(GlyphId, Sid)>, crate::test_support::Failure> {
+    let mut expected_pairs = Vec::with_capacity(expected_sids.len());
+
+    for (index, &expected_sid) in expected_sids.iter().enumerate() {
+      let id = u32::try_from(index)?;
+      let Ok(glyph) = GlyphId::new(id);
+      let actual = charset.string_id(glyph)?;
+      let Ok(raw_sid) = actual.to_u16();
+      assert_eq!(u32::from(raw_sid), expected_sid);
+      let encoded_sid = u16::try_from(expected_sid)?;
+      expected_pairs.push((glyph, Sid::new(encoded_sid)));
+    }
+
+    Ok(expected_pairs)
   }
 }

@@ -1,9 +1,9 @@
 //! Keep an SSH inhibitor observable until the connection's input closes.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
-use console_core_time::ElapsedTime;
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use console_core_never::Never;
 use console_core_time::{Effect, MonotonicClock};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_waiting::clock::SystemMonotonicClock;
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 pub const EVERY: Duration = Duration::from_secs(10);
 pub const COMMAND: &str = "device-inhibit-heartbeat";
@@ -197,21 +197,29 @@ mod tests {
         Err(fault) => return Err(io::Error::from(fault)),
       }
 
-      match console_operating_system_descriptors::read_available(receiving, std::slice::from_mut(pulse)) {
-        Ok(1) => {}
-        Ok(_) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
-        Err(fault) => return Err(io::Error::from(fault)),
-      }
+      received_pulse(receiving, pulse)?;
     }
 
     Ok(pulses)
   }
 
+  fn received_pulse(receiving: &UnixStream, pulse: &mut u8) -> io::Result<()> {
+    match console_operating_system_descriptors::read_available(
+      receiving,
+      std::slice::from_mut(pulse),
+    ) {
+      Ok(1) => {}
+      Ok(_) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+      Err(fault) => return Err(io::Error::from(fault)),
+    }
+
+    Ok(())
+  }
+
   #[test]
   fn periodic_output_stops_when_the_client_closes_input() -> io::Result<()> {
     let (input, client) = UnixStream::pair()?;
-    let (output, receiving) = UnixStream::pair()?;
-    receiving.set_nonblocking(true)?;
+    let (output, receiving) = prepare_receiving()?;
     std::thread::scope(|scope| {
       let (finished, outcome) = sync_channel(1);
       let _worker = scope.spawn(move || {
@@ -228,6 +236,13 @@ mod tests {
       assert_eq!(two, *b"\n\n");
       Ok(())
     })
+  }
+
+  #[cfg(test)]
+  fn prepare_receiving() -> io::Result<(UnixStream, UnixStream)> {
+    let (output, receiving) = UnixStream::pair()?;
+    receiving.set_nonblocking(true)?;
+    Ok((output, receiving))
   }
 
   #[test]

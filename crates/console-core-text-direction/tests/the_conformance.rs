@@ -207,18 +207,22 @@ impl std::fmt::Debug for Error {
         to,
         "the characters standing for {names:?} have other classes"
       ),
-      Error::Wrong(wrong) => {
-        for one in wrong {
-          writeln!(
-            to,
-            "line {} asked at {:?}: wanted {:?}, seen {:?} in a paragraph at {:?}",
-            one.line, one.asked, one.wanted, one.seen, one.paragraph
-          )?;
-        }
-
-        Ok(())
-      }
+      Error::Wrong(wrong) => Self::fmt_for_wrong(to, wrong),
     }
+  }
+}
+
+impl Error {
+  fn fmt_for_wrong(to: &mut std::fmt::Formatter<'_>, wrong: &[Mismatch]) -> std::fmt::Result {
+    for one in wrong {
+      writeln!(
+        to,
+        "line {} asked at {:?}: wanted {:?}, seen {:?} in a paragraph at {:?}",
+        one.line, one.asked, one.wanted, one.seen, one.paragraph
+      )?;
+    }
+
+    Ok(())
   }
 }
 
@@ -367,20 +371,7 @@ fn by_class() -> Result<Vec<Case>, Error> {
         order = Some(read);
       }
       Line::Case(said) => {
-        let wanted = match (&levels, &order) {
-          (Some(levels_2), Some(order_2)) => Shown {
-            levels: levels_2.clone(),
-            order: order_2.clone(),
-          },
-          (None, _) | (_, None) => {
-            return Err(Error::Read {
-              line,
-              reading: Reading::NoLevelsYet,
-            });
-          }
-        };
-        let asked =
-          by_class_at(line, said, &wanted).map_err(|reading| Error::Read { line, reading })?;
+        let asked = by_class_for_text(&levels, &order, line, said)?;
 
         cases.extend(asked);
       }
@@ -388,6 +379,27 @@ fn by_class() -> Result<Vec<Case>, Error> {
   }
 
   some_of(cases)
+}
+
+fn by_class_for_text(
+  levels: &Option<Vec<Option<u8>>>,
+  order: &Option<Vec<u32>>,
+  line: u32,
+  said: &str,
+) -> Result<Vec<Case>, Error> {
+  let wanted = match (levels, order) {
+    (Some(levels_2), Some(order_2)) => Shown {
+      levels: levels_2.clone(),
+      order: order_2.clone(),
+    },
+    (None, _) | (_, None) => {
+      return Err(Error::Read {
+        line,
+        reading: Reading::NoLevelsYet,
+      });
+    }
+  };
+  by_class_at(line, said, &wanted).map_err(|reading| Error::Read { line, reading })
 }
 
 fn by_class_at(line: u32, said: &str, wanted: &Shown) -> Result<Vec<Case>, Reading> {
@@ -448,12 +460,7 @@ fn by_character_at(line: u32, said: &str) -> Result<Case, Reading> {
         .split_whitespace()
         .map(character)
         .collect::<Result<String, Reading>>()?;
-      let asked = match direction.trim() {
-        "0" => Some(Level::LEFT_TO_RIGHT),
-        "1" => Some(Level::RIGHT_TO_LEFT),
-        "2" => None,
-        _ => return Err(Reading::Direction),
-      };
+      let asked = by_character_at_asked(direction)?;
       let number = paragraph.trim().parse::<u8>().map_err(Reading::Number)?;
       let level = Level::new(number).map_err(Reading::Level)?;
       let levels_2 = levels_in(levels)?;
@@ -472,6 +479,15 @@ fn by_character_at(line: u32, said: &str) -> Result<Case, Reading> {
     }
     _ => Err(Reading::Fields),
   }
+}
+
+fn by_character_at_asked(direction: &&str) -> Result<Option<Level>, Reading> {
+  Ok(match direction.trim() {
+    "0" => Some(Level::LEFT_TO_RIGHT),
+    "1" => Some(Level::RIGHT_TO_LEFT),
+    "2" => None,
+    _ => return Err(Reading::Direction),
+  })
 }
 
 fn some_of(cases: Vec<Case>) -> Result<Vec<Case>, Error> {
@@ -501,6 +517,19 @@ fn seen(case: &Case) -> Result<Seen, Error> {
       line: case.line,
       fault,
     })?;
+  let shown = seen_shown(case, &levels, &runs)?;
+
+  Ok(Seen {
+    shown,
+    paragraph: paragraph.level,
+  })
+}
+
+fn seen_shown(
+  case: &Case,
+  levels: &[Level],
+  runs: &[std::ops::Range<u32>],
+) -> Result<Shown, Error> {
   let characters: Vec<Character> = (0_u32..)
     .zip(case.text.char_indices())
     .map(|(number, (offset, _))| match fitted::<_, u32>(offset) {
@@ -509,12 +538,13 @@ fn seen(case: &Case) -> Result<Seen, Error> {
     .collect();
   let each: Vec<Level> = characters
     .iter()
-    .flat_map(|character| match level_at(&levels, character.start) {
-      Ok(level) => level,
+    .flat_map(|character| {
+      let Ok(level) = level_at(levels, character.start);
+      level
     })
     .collect();
   let Ok(reordered) = BidiInfo::reorder_visual(&each);
-  let Ok(walked) = walked(&characters, &levels, &runs);
+  let Ok(walked) = walked(&characters, levels, runs);
 
   match FixtureAgreement::from(reordered == walked) {
     FixtureAgreement::Met => {}
@@ -522,11 +552,7 @@ fn seen(case: &Case) -> Result<Seen, Error> {
   }
 
   let Ok(shown) = shown(&case.wanted, &each, &reordered);
-
-  Ok(Seen {
-    shown,
-    paragraph: paragraph.level,
-  })
+  Ok(shown)
 }
 
 fn walked(
@@ -579,10 +605,7 @@ fn mismatches(cases: &[Case]) -> Result<Vec<Mismatch>, Error> {
 
   for case in cases {
     let found = seen(case)?;
-    let paragraph = match case.paragraph {
-      Paragraph::Specified(level) => FixtureAgreement::from(level == found.paragraph),
-      Paragraph::Unsaid => FixtureAgreement::Met,
-    };
+    let Ok(paragraph) = mismatches_for_cases(case, &found);
 
     match (
       paragraph,
@@ -602,6 +625,13 @@ fn mismatches(cases: &[Case]) -> Result<Vec<Mismatch>, Error> {
   }
 
   Ok(wrong)
+}
+
+fn mismatches_for_cases(case: &Case, found: &Seen) -> Result<FixtureAgreement, Never> {
+  Ok(match case.paragraph {
+    Paragraph::Specified(level) => FixtureAgreement::from(level == found.paragraph),
+    Paragraph::Unsaid => FixtureAgreement::Met,
+  })
 }
 
 fn none_of(wrong: Vec<Mismatch>) -> Result<(), Error> {

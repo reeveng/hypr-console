@@ -4,8 +4,8 @@
 //! https://aa.usno.navy.mil/faq/RST_defs
 //! When dawn overlaps dusk, the lower fraction of warmth determines the color.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_core_atomic_writes::filesystem::FileSystem;

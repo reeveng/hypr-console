@@ -4,7 +4,6 @@
 //! were plain, which is what it always did; the test for it that stood at 0x04
 //! could never be reached, because 0x04 is one of the bits that must be clear.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::id3v2_fields::frame_flags::{
   COMPRESSED, DATA_LENGTH_INDICATOR, ENCRYPTED, GROUPED, UNSYNCHRONISED, normalised, reserved,
 };
@@ -12,6 +11,7 @@ use crate::id3v2_fields::{
   FrameFields, FrameIdentifier, FrameNameValidity, Version, check_frame_name, read_frame_fields,
   read_frame_identifier, read_synchsafe, undo_unsynchronisation,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_audio_decoding_interfaces::errors::{Error, decode_error, unsupported_error};
 use console_core_audio_decoding_interfaces::meta::{StandardTagKey, Tag, Visual};
 use console_core_byte_streams::{BufReader, ReadBytes};
@@ -57,6 +57,14 @@ pub(super) fn read_frame(reader: &mut BufReader<'_>, version: Version) -> Result
     FrameNameValidity::Valid => {}
   }
 
+  read_frame_with_frame_identifier(reader, version, frame_identifier)
+}
+
+fn read_frame_with_frame_identifier(
+  reader: &mut BufReader<'_>,
+  version: Version,
+  frame_identifier: FrameIdentifier,
+) -> Result<Frame, Error> {
   let fields = read_frame_fields(reader, version)?;
 
   match frame_identifier {
@@ -102,10 +110,7 @@ fn read_modern_body(
   }
 
   let Ok(flags_2) = normalised(version, flags);
-  let flags_3 = match version {
-    Version::Three => flags_2 & !ENCRYPTED,
-    Version::Two | Version::Four => flags_2,
-  };
+  let Ok(flags_3) = read_flags(version, flags_2);
   let Ok(found) = kinds::find(id);
   let Ok(name) = name(&id);
 
@@ -117,6 +122,13 @@ fn read_modern_body(
     }
     Some(kind) => read_payload(reader, flags_3, size_2, kind, name),
   }
+}
+
+fn read_flags(version: Version, flags_2: u16) -> Result<u16, Never> {
+  Ok(match version {
+    Version::Three => flags_2 & !ENCRYPTED,
+    Version::Two | Version::Four => flags_2,
+  })
 }
 
 fn refuse_unsupported(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Result<(), Error> {
@@ -136,6 +148,20 @@ fn refuse_unsupported(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Resu
 }
 
 fn skip_prefixes(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Result<u64, Error> {
+  let mut size_2 = skip_prefixes_size(reader, flags, size)?;
+
+  match (size_2, flags & DATA_LENGTH_INDICATOR) {
+    (0..=3, _) | (_, 0) => {}
+    _ => {
+      read_synchsafe(reader, 28)?;
+      size_2 = size_2.within_limits_subtract(4);
+    }
+  }
+
+  Ok(size_2)
+}
+
+fn skip_prefixes_size(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Result<u64, Error> {
   let mut size_2 = size;
 
   match (size_2, flags & GROUPED) {
@@ -143,14 +169,6 @@ fn skip_prefixes(reader: &mut BufReader<'_>, flags: u16, size: u64) -> Result<u6
     _ => {
       reader.read_byte()?;
       size_2 = size_2.within_limits_subtract(1);
-    }
-  }
-
-  match (size_2, flags & DATA_LENGTH_INDICATOR) {
-    (0..=3, _) | (_, 0) => {}
-    _ => {
-      read_synchsafe(reader, 28)?;
-      size_2 = size_2.within_limits_subtract(4);
     }
   }
 
@@ -175,6 +193,16 @@ fn read_payload(
 
   let data = reader.read_buf_bytes_ref(size_2)?;
 
+  read_standard(flags, kind, standard, &name, data)
+}
+
+fn read_standard(
+  flags: u16,
+  kind: Kind,
+  standard: Option<StandardTagKey>,
+  name: &str,
+  data: &[u8],
+) -> Result<Frame, Error> {
   let decoded = match flags & UNSYNCHRONISED {
     0 => None,
     _set => {
@@ -189,7 +217,7 @@ fn read_payload(
   };
   let Ok(mut body) = BufReader::new(bytes);
 
-  parsers::parse(kind, &mut body, standard, &name)
+  parsers::parse(kind, &mut body, standard, name)
 }
 
 #[cfg(test)]

@@ -394,6 +394,10 @@ impl<S: Subcommand> Reading<'_, S> {
       (true, _) | (false, Some(_)) => {}
     }
 
+    self.complete_operands(line)
+  }
+
+  fn complete_operands(&self, line: CommandLine<S>) -> Result<CommandLine<S>, Reason> {
     match self.command.operands {
       Operands::Named(names) => {
         let missing: Vec<&'static str> =
@@ -690,10 +694,7 @@ fn spelling(flag: Flag) -> Result<String, Never> {
 }
 
 fn synopsis(command: &Command, subcommands: &[(String, &'static str)]) -> Result<String, Never> {
-  let subcommand = match subcommands.len() {
-    0 => String::new(),
-    1.. => " [SUBCOMMAND]".to_string(),
-  };
+  let Ok(subcommand) = synopsis_subcommand(subcommands);
   let flags: String = command
     .flags
     .iter()
@@ -714,6 +715,13 @@ fn synopsis(command: &Command, subcommands: &[(String, &'static str)]) -> Result
     "usage: {}{subcommand}{flags}{operands}",
     command.name
   ))
+}
+
+fn synopsis_subcommand(subcommands: &[(String, &'static str)]) -> Result<String, Never> {
+  Ok(match subcommands.len() {
+    0 => String::new(),
+    1.. => " [SUBCOMMAND]".to_string(),
+  })
 }
 
 fn widest<'a>(rows: impl Iterator<Item = &'a (String, &'static str)>) -> Result<u32, Never> {

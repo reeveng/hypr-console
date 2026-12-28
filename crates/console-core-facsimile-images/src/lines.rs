@@ -13,8 +13,8 @@
 //! which only a damaged picture asks for, takes the rest of the line: the fork
 //! subtracted and wrapped to the same answer, and this says it.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -153,10 +153,7 @@ impl DecoderContext {
     let Ok(wanted) = self.color.opposite();
     let Ok(from) = index(self.walked_from);
 
-    let least = match self.decoded {
-      0 => 0,
-      decoded => decoded.within_limits_add(1),
-    };
+    let Ok(least) = self.update_least();
 
     self.b1 = None;
 
@@ -179,6 +176,13 @@ impl DecoderContext {
     }
 
     Ok(())
+  }
+
+  fn update_least(&mut self) -> Result<u32, Never> {
+    Ok(match self.decoded {
+      0 => 0,
+      decoded => decoded.within_limits_add(1),
+    })
   }
 
   pub(crate) fn push_pixels(

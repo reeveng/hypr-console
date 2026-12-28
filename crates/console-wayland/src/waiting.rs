@@ -1,7 +1,7 @@
 //! Wait for Wayland, a caller's file descriptors, or its next deadline.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_time::Duration;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::cmp::Ordering;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -160,10 +160,7 @@ fn wait_for_events<State>(
       return Ok(Activity::General);
     }
   };
-  let interests = match flushed {
-    Flushed::Sent => Conditions::READABLE,
-    Flushed::Pending => Conditions::READABLE | Conditions::WRITABLE,
-  };
+  let Ok(interests) = wait_for_events_interests(flushed);
   let display = WatchSource::from((connection.as_fd(), interests));
   let (ready, source) = poll_display(display, also, until.as_ref())?;
 
@@ -182,6 +179,23 @@ fn wait_for_events<State>(
     (Readiness::Idle, Readiness::Idle) => drop(read),
   }
 
+  wait_for_events_dispatch_pending(connection, queue, state, ready, source)
+}
+
+fn wait_for_events_interests(flushed: Flushed) -> core::result::Result<Conditions, Never> {
+  Ok(match flushed {
+    Flushed::Sent => Conditions::READABLE,
+    Flushed::Pending => Conditions::READABLE | Conditions::WRITABLE,
+  })
+}
+
+fn wait_for_events_dispatch_pending<State>(
+  connection: &Connection,
+  queue: &mut EventQueue<State>,
+  state: &mut State,
+  ready: Conditions,
+  source: Activity,
+) -> Result<Activity, WaitError> {
   match Readiness::from(ready & Conditions::WRITABLE) {
     Readiness::Ready(_) => {
       let _flush = send_pending(connection).map_err(WaitError::Wayland)?;
@@ -238,32 +252,35 @@ fn ready(
   deadline: Option<&console_core_time::Duration>,
 ) -> Result<(Conditions, Activity), WaitError> {
   match classify_io(wait_sources(watched, deadline)) {
-    Ok(count) => {
-      let host = watched
-        .first()
-        .map_or(Conditions::EMPTY, |source| source.observed);
-      let source = match (count, Readiness::from(host)) {
-        (1, Readiness::Ready(_)) => Activity::Host,
-        (1, Readiness::Idle) => {
-          let Ok(sole) = watched
-            .iter()
-            .skip(1)
-            .position(|fd| fd.observed != Conditions::EMPTY)
-            .map(fixed_index)
-            .transpose();
-
-          sole.map_or(Activity::General, Activity::Descriptor)
-        }
-        _ => Activity::General,
-      };
-
-      Ok((host, source))
-    }
-    Err((IoCondition::Interrupted, _interrupted)) => {
-      Ok((Conditions::EMPTY, Activity::General))
-    }
+    Ok(count) => ready_map_or(watched, count),
+    Err((IoCondition::Interrupted, _interrupted)) => Ok((Conditions::EMPTY, Activity::General)),
     Err((_condition, fault)) => Err(WaitError::Poll(fault)),
   }
+}
+
+fn ready_map_or(
+  watched: &mut [WatchSource<'_>],
+  count: u64,
+) -> Result<(Conditions, Activity), WaitError> {
+  let host = watched
+    .first()
+    .map_or(Conditions::EMPTY, |source| source.observed);
+  let source = match (count, Readiness::from(host)) {
+    (1, Readiness::Ready(_)) => Activity::Host,
+    (1, Readiness::Idle) => {
+      let Ok(sole) = watched
+        .iter()
+        .skip(1)
+        .position(|fd| fd.observed != Conditions::EMPTY)
+        .map(fixed_index)
+        .transpose();
+
+      sole.map_or(Activity::General, Activity::Descriptor)
+    }
+    _ => Activity::General,
+  };
+
+  Ok((host, source))
 }
 
 #[cfg(test)]

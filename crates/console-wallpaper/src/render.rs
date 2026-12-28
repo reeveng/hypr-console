@@ -168,7 +168,13 @@ fn each_frame<T>(
   take: impl Fn(&mut T, &[u8]) -> Result<(), Unpainted>,
 ) -> Result<u32, Unpainted> {
   let frame = frame_buffer(decode.size)?;
-  let Ok(mut command) = decoding(decode.source, decode.cube, decode.size, decode.stir, decode.slice);
+  let Ok(mut command) = decoding(
+    decode.source,
+    decode.cube,
+    decode.size,
+    decode.stir,
+    decode.slice,
+  );
   command.stdout(Stdio::piped()).stderr(Stdio::piped());
   let mut child = console_operating_system::Effect::run(alongside(), &mut command)
     .map_err(Unpainted::NoFfmpeg)?;
@@ -232,7 +238,8 @@ fn finish_decode(
   output: &Output,
   count: u32,
 ) -> Result<u32, Unpainted> {
-  let ended = console_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
+  let ended =
+    console_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
 
   accepted(source, output, ended.code(), count)
 }
@@ -309,7 +316,8 @@ fn feed_encoder(
 ) -> Result<(Output, Vec<u8>), Unpainted> {
   let Ok(stdin) = child.take_stdin();
   let input = stdin.ok_or(Unpainted::NoPipeIn)?;
-  let writer = LocalPipes::run(TimedPipe::new(OwnedFd::from(input))).map_err(Unpainted::Untaken)?;
+  let writer =
+    LocalPipes::run(TimedPipe::new(OwnedFd::from(input))).map_err(Unpainted::Untaken)?;
   let mut output = LocalPipes::run(Output::take(child))?;
 
   LocalPipes::run(write_frame(&writer, pixels)).map_err(Unpainted::Untaken)?;

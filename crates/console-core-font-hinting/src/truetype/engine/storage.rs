@@ -9,6 +9,10 @@ use super::{Engine, OpResult};
 impl Engine<'_> {
   pub(super) fn op_rs(&mut self) -> OpResult {
     let location = self.value_stack.pop_index()?;
+    self.op_rs_with_location(location)
+  }
+
+  fn op_rs_with_location(&mut self, location: u64) -> OpResult {
     let maybe_value = self.storage.get(location);
     let value = match self.graphics.is_pedantic {
       crate::Pedantry::Strict => maybe_value?,

@@ -409,6 +409,14 @@ fn link_detector(graph: &mut Graph, path: GainPath, maximum: &str) -> Result<(),
     }
   };
 
+  link_detector_with_peak_input(graph, maximum, peak_input)
+}
+
+fn link_detector_with_peak_input(
+  graph: &mut Graph,
+  maximum: &str,
+  peak_input: Option<&str>,
+) -> Result<(), Never> {
   match peak_input {
     Some(port) => {
       let Ok(()) = graph.delay("peak-delay", STREAM_LOOKAHEAD);

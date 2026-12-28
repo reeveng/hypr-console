@@ -1,4 +1,3 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::{Rav1dMCDSPContext, UnscaledBlock, UnscaledSampling};
 use crate::src::cpu::{CpuFlags, flags_for_mask};
 use crate::src::enum_map::EnumKey;
@@ -7,6 +6,7 @@ use crate::src::levels::Filter2d;
 use console_core_aomedia_video_1_digital_signal_processing::{
   EightTap, MotionCompensation, MotionScratch, PlaneMut, Prediction, read_extent,
 };
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -66,6 +66,10 @@ impl Fixture {
       width: u64::from(sampling.size.width.cast_unsigned()),
       height: u64::from(sampling.size.height.cast_unsigned()),
     };
+    Self::from_size(order, filter, size)
+  }
+
+  fn from_size(order: RowOrder, filter: EightTap, size: Size<u64>) -> Rav1dResult<Self> {
     let Ok(axes) = filter.filtered_axes();
     let footprint = read_extent(size, axes).map_err(|_| EINVAL)?;
     let stride = (footprint.size.width | 1).wrapping_add(4);
@@ -96,12 +100,34 @@ impl Fixture {
       .height
       .within_limits_multiply(stride)
       .within_limits_add(10);
-    let output_length = size.height.within_limits_multiply(output_stride).within_limits_add(12);
+    let output_length = size
+      .height
+      .within_limits_multiply(output_stride)
+      .within_limits_add(12);
     let Ok(first_buffer) = seeded(0x42, input_length);
     let Ok(second_buffer) = seeded(0xa9, input_length);
     let mut input = [first_buffer, second_buffer];
     let [first_input, second_input] = &mut input;
     let input_layout = RowLayout::new(footprint.size, first, pitch).map_err(|_| EINVAL)?;
+    Self::from_rows_mut(first_input, second_input, &input_layout)?;
+
+    Ok(Self {
+      input,
+      origin,
+      pitch,
+      extent: size,
+      filter,
+      output_origin,
+      output_pitch,
+      output_length,
+    })
+  }
+
+  fn from_rows_mut(
+    first_input: &mut Vec<u8>,
+    second_input: &mut Vec<u8>,
+    input_layout: &RowLayout,
+  ) -> Rav1dResult<()> {
     let first_rows = input_layout.rows_mut(first_input).map_err(|_| EINVAL)?;
     let second_rows = input_layout.rows_mut(second_input).map_err(|_| EINVAL)?;
     let mut seed = 0xea06_c541_u32;
@@ -117,16 +143,7 @@ impl Fixture {
       }
     }
 
-    Ok(Self {
-      input,
-      origin,
-      pitch,
-      extent: size,
-      filter,
-      output_origin,
-      output_pitch,
-      output_length,
-    })
+    Ok(())
   }
 
   fn render(
@@ -171,21 +188,14 @@ impl Fixture {
     sampling: UnscaledSampling,
   ) -> Rav1dResult {
     let [input, with_other_padding] = &self.input;
-    let expected = self
-      .render(MotionCompensation::default(), input, scratch)
-      .map_err(|_| EINVAL)?;
-    let Ok(mut active) = seeded(false, self.output_length);
-    let layout =
-      RowLayout::new(self.extent, self.output_origin, self.output_pitch).map_err(|_| EINVAL)?;
-    let active_rows = layout.rows_mut(&mut active).map_err(|_| EINVAL)?;
-
-    for row in active_rows {
-      row.fill(true);
-    }
+    let (expected, active) = self.check_active(scratch, input)?;
 
     assert!(active.iter().zip(expected.0.iter().zip(&expected.1)).all(
       |(&is_active, (&byte, &word))| {
-        is_active || (byte == PIXEL_PADDING && word == PREDICTOR_PADDING)
+        matches!(
+          (is_active, byte, word),
+          (true, ..) | (_, PIXEL_PADDING, PREDICTOR_PADDING)
+        )
       }
     ));
 
@@ -205,6 +215,26 @@ impl Fixture {
     }
 
     Ok(())
+  }
+
+  fn check_active(
+    &self,
+    scratch: &mut MotionScratch,
+    input: &[u8],
+  ) -> Result<((Vec<u8>, Vec<i16>), Vec<bool>), crate::src::error::Rav1dError> {
+    let expected = self
+      .render(MotionCompensation::default(), input, scratch)
+      .map_err(|_| EINVAL)?;
+    let Ok(mut active) = seeded(false, self.output_length);
+    let layout =
+      RowLayout::new(self.extent, self.output_origin, self.output_pitch).map_err(|_| EINVAL)?;
+    let active_rows = layout.rows_mut(&mut active).map_err(|_| EINVAL)?;
+
+    for row in active_rows {
+      row.fill(true);
+    }
+
+    Ok((expected, active))
   }
 }
 

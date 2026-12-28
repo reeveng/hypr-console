@@ -35,17 +35,14 @@ impl Apply for CursivePosFormat1<'_> {
     };
     let Ok(records) = self.entry_exit_record();
     let Ok(offset_data) = self.offset_data();
-    let entry_this = match match match (match records.font_record(index_this) {
+    let entry_this = match match (match records.font_record(index_this) {
       Ok(explicit_value) => explicit_value,
       Err(_out_of_bounds) => return Ok(None),
     })
     .entry_anchor(offset_data)
     {
-      Ok(value) => Some(value),
-      Err(_missing_anchor) => None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(value) => value,
+      Err(_missing_anchor) => return Ok(None),
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -85,11 +82,10 @@ impl Apply for CursivePosFormat1<'_> {
     };
     let Ok(index_prev_index) = console_core_number_conversion::index(index_prev);
     let exit_prev = match records.get(index_prev_index).and_then(|rec| {
-      match rec.exit_anchor(offset_data) {
-        Ok(value_) => Some(value_),
-        Err(_unreadable_font_data) => None,
-      }
-      .flatten()
+      rec
+        .exit_anchor(offset_data)
+        .map_or_else(|_unreadable_font_data| None, Some)
+        .flatten()
     }) {
       Some(exit_prev) => exit_prev,
       None => {

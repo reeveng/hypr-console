@@ -1,4 +1,5 @@
 //! A picture file, read into the pixels this desktop draws.
+//! Sharing uses only in-process raster decoders and checks the pixel budget before decoding.
 //!
 //! Four programs wanted this and every one of them asked gdk-pixbuf: the menu's
 //! icon store, the thumbnails behind a folder, the cover a song is played
@@ -78,7 +79,7 @@
 //! that is not the length this crate worked out, because both of those are the
 //! machine rather than the file.
 
-use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
 mod stills;
 pub mod transcode;
 
@@ -103,34 +104,18 @@ pub const SVG: &str = "svg";
 
 pub const SPREAD_FROM: u32 = 512;
 
-#[derive(Debug)]
-pub enum PictureError {
-  Unread(PathBuf, std::io::Error),
-  Unrendered(PathBuf, console_core_scalable_vector_graphics::Error),
-  Film(FilmError),
-  Query(&'static str, std::io::Error),
-  Unmeasured(PathBuf, String),
-  Short { of: PathBuf, wanted: u64, got: u64 },
-}
-
-impl std::fmt::Display for PictureError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      PictureError::Unread(at, fault) => write!(to, "{}: {fault}", at.display()),
-      PictureError::Unrendered(at, fault) => write!(to, "{}: drawing it: {fault}", at.display()),
-      PictureError::Film(fault) => write!(to, "{fault}"),
-      PictureError::Query(program, fault) => write!(to, "{program}: {fault}"),
-      PictureError::Unmeasured(at, said) => write!(
-        to,
-        "{}: nothing says how big this is: {said:?}",
-        at.display()
-      ),
-      PictureError::Short { of, wanted, got } => write!(
-        to,
-        "{}: {got} bytes of a picture that is {wanted}",
-        of.display()
-      ),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  pub enum PictureError {
+    Unread(at: PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
+    Unrendered(at: PathBuf, fault: console_core_scalable_vector_graphics::Error) =>
+      ("{}: drawing it: {fault}", at.display()),
+    Film(fault: FilmError) => "{fault}",
+    Query(program: &'static str, fault: std::io::Error) => "{program}: {fault}",
+    Unmeasured(at: PathBuf, said: String) =>
+      ("{}: nothing says how big this is: {said:?}", at.display()),
+    Short { of: PathBuf, wanted: u64, got: u64 } =>
+      ("{}: {got} bytes of a picture that is {wanted}", of.display()),
   }
 }
 
@@ -204,12 +189,7 @@ fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
     console_core_atomic_writes::filesystem::metadata(at),
   )?;
 
-  match HeaderSource::from(listed.is_file()) {
-    HeaderSource::RegularFile => {}
-    HeaderSource::Other => {
-      return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-    }
-  }
+  HeaderSource::from(listed.is_file()).require_regular()?;
 
   let mut file = console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::open_read_only(at),
@@ -219,12 +199,7 @@ fn file_header(at: &Path) -> std::io::Result<[u8; 12]> {
     &file,
   )?;
 
-  match HeaderSource::from(opened.is_file()) {
-    HeaderSource::RegularFile => {}
-    HeaderSource::Other => {
-      return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-    }
-  }
+  HeaderSource::from(opened.is_file()).require_regular()?;
 
   let mut opening = [0u8; 12];
 
@@ -323,6 +298,16 @@ fn from_opened(
   let bytes = opened_3.bytes.as_slice();
   let wanted = (covering, shape, made);
 
+  from_wanted(cores, opened_3, made, bytes, wanted)
+}
+
+fn from_wanted(
+  cores: Cores,
+  opened_3: &Opened,
+  made: Size<u32>,
+  bytes: &[u8],
+  wanted: (Size<u32>, Shape, Size<u32>),
+) -> Result<Option<Pixels>, Never> {
   let shrunk = match opened_3.format {
     format @ (Format::Jpeg | Format::Png | Format::Gif) => {
       whole_shrunk(cores, (format, bytes), wanted)
@@ -348,8 +333,14 @@ fn region(had: Size<u32>, shape: Shape) -> Result<Rectangle<u32>, Never> {
     },
     Shape::Squared(_) => Rectangle {
       origin: Point {
-        x: had.width.within_limits_subtract(side).within_limits_divide(2),
-        y: had.height.within_limits_subtract(side).within_limits_divide(2),
+        x: had
+          .width
+          .within_limits_subtract(side)
+          .within_limits_divide(2),
+        y: had
+          .height
+          .within_limits_subtract(side)
+          .within_limits_divide(2),
       },
       size: Size {
         width: side,
@@ -713,15 +704,19 @@ fn read(
   let Ok(had) = picture.size();
   let Ok(made) = fit_within(had, within);
 
-  let Ok(rendering_cores) = match within.width.max(within.height).cmp(&SPREAD_FROM) {
-    Ordering::Greater | Ordering::Equal => Ok(cores),
-    Ordering::Less => Cores::one(),
-  };
+  let Ok(rendering_cores) = read_rendering_cores(cores, within);
 
   let Ok(drawn) = picture.color_pixels_at(made, rendering_cores);
   let Ok(pixels) = drawn.into_strided();
 
   Ok(Some(pixels))
+}
+
+fn read_rendering_cores(cores: Cores, within: Size<u32>) -> core::result::Result<Cores, Never> {
+  match within.width.max(within.height).cmp(&SPREAD_FROM) {
+    Ordering::Greater | Ordering::Equal => Ok(cores),
+    Ordering::Less => Cores::one(),
+  }
 }
 
 pub use console_core_portable_pixmap_files::{
@@ -764,6 +759,20 @@ fn square_with(
   Ok(Some(pixels))
 }
 
+pub fn still_frame(bytes: &[u8], max_pixels: u64) -> io::Result<Bitmap> {
+  let format =
+    console_core_raster_image_decoding::format(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+  let covering = console_core_raster_image_decoding::measured(format, bytes)
+    .map_err(|_| io::ErrorKind::InvalidData)?;
+  let area = u64::from(covering.width).within_limits_multiply(u64::from(covering.height));
+  (area <= max_pixels)
+    .then_some(())
+    .ok_or(io::ErrorKind::FileTooLarge)?;
+
+  console_core_raster_image_decoding::decoded(format, bytes, DecodeMode::Standalone { covering })
+    .map_err(io::Error::other)
+}
+
 #[must_use = "this effect does nothing until it is run"]
 pub fn full_size<Dependency: PictureSources>(
   cores: Cores,
@@ -784,7 +793,11 @@ fn full_size_with(
     None => return Ok(FullSize::Unrecognized),
   };
 
-  let Ok(measured) = measured(&opened_3);
+  measure_opened_picture(cores, &opened_3)
+}
+
+fn measure_opened_picture(cores: Cores, opened_3: &Opened) -> Result<FullSize, Never> {
+  let Ok(measured) = measured(opened_3);
   let format = opened_3.format;
 
   let upright = match measured {
@@ -807,6 +820,15 @@ enum HeaderSource {
   Other,
 }
 
+impl HeaderSource {
+  fn require_regular(self) -> std::io::Result<()> {
+    match self {
+      Self::RegularFile => Ok(()),
+      Self::Other => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+    }
+  }
+}
+
 impl From<bool> for HeaderSource {
   fn from(regular: bool) -> Self {
     match regular {
@@ -818,8 +840,8 @@ impl From<bool> for HeaderSource {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use super::*;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
   use std::error::Error;
   use std::io;
 
@@ -1030,6 +1052,38 @@ mod tests {
   fn what_comes_back_is_the_size_this_crate_said_and_the_colour_that_was_written()
   -> Result<(), Box<dyn Error>> {
     let Ok(cores) = Cores::limited(std::num::NonZeroU32::MIN.within_limits_add(3));
+    let read = check_fixture_path(cores)?;
+
+    let read_2 = read?;
+    let held = read_2.ok_or("the picture just written did not read back")?;
+
+    assert_eq!((held.width, held.height, held.stride), (20, 10, 80));
+    assert_eq!(held.bytes.len(), 800);
+
+    let first = held.bytes.get(0..4).map(<[u8]>::to_vec);
+
+    match first {
+      Some(said) => match said.as_slice() {
+        [red, green, blue, opaque] => {
+          assert!(*red > 200, "red came back as {said:?}");
+          assert!((*green).max(*blue) < 40, "red came back as {said:?}");
+          assert_eq!(*opaque, 255, "red came back as {said:?}");
+
+          Ok(())
+        }
+        _shorter => Err(Box::from(format!("four bytes of red: {said:?}"))),
+      },
+      None => Err(Box::from("no first pixel at all")),
+    }
+  }
+
+  #[cfg(test)]
+  fn check_fixture_path(
+    cores: Cores,
+  ) -> Result<
+    core::result::Result<Option<console_core_pixel_buffers::StridedPixels>, PictureError>,
+    Box<dyn Error>,
+  > {
     let at = fixture_path("png")?;
     make_picture(
       &at,
@@ -1049,28 +1103,7 @@ mod tests {
       },
     ));
     remove_fixture(&at)?;
-
-    let read_2 = read?;
-    let held = read_2.ok_or("the picture just written did not read back")?;
-
-    assert_eq!((held.width, held.height, held.stride), (20, 10, 80));
-    assert_eq!(held.bytes.len(), 800);
-
-    let first = held.bytes.get(0..4).map(<[u8]>::to_vec);
-
-    match first {
-      Some(said) => match said.as_slice() {
-        [red, green, blue, opaque] => {
-          assert!(*red > 200, "red came back as {said:?}");
-          assert!(*green < 40 && *blue < 40, "red came back as {said:?}");
-          assert_eq!(*opaque, 255, "red came back as {said:?}");
-
-          Ok(())
-        }
-        _shorter => Err(Box::from(format!("four bytes of red: {said:?}"))),
-      },
-      None => Err(Box::from("no first pixel at all")),
-    }
+    Ok(read)
   }
 
   #[test]
@@ -1084,16 +1117,21 @@ mod tests {
       include_bytes!("../../console-film-decoding/tests/films/red-then-blue.av1.mkv"),
     ))?;
 
-    let measured = LocalPictureSources::run(measure(&at));
+    check_cores(cores, &at)
+  }
+
+  #[cfg(test)]
+  fn check_cores(cores: Cores, at: &Path) -> Result<(), Box<dyn Error>> {
+    let measured = LocalPictureSources::run(measure(at));
     let read = LocalPictureSources::run(decoded(
       cores,
-      &at,
+      at,
       Size {
         width: 48,
         height: 48,
       },
     ));
-    remove_fixture(&at)?;
+    remove_fixture(at)?;
 
     let measured_2 = measured?;
     let read_2 = read?;
@@ -1109,7 +1147,9 @@ mod tests {
     assert_eq!((held.width, held.height), (48, 32));
     assert_eq!(
       held.bytes.len(),
-      48_usize.within_limits_multiply(32).within_limits_multiply(4)
+      48_usize
+        .within_limits_multiply(32)
+        .within_limits_multiply(4)
     );
 
     let [red, _, blue, _] = held
@@ -1119,7 +1159,7 @@ mod tests {
       .ok_or("no first pixel")?;
 
     assert!(
-      red > 200 && blue < 60,
+      matches!((red, blue), (201.., ..=59)),
       "the first picture is red and came back as {red} red and {blue} blue"
     );
 
@@ -1451,16 +1491,21 @@ mod tests {
       include_bytes!("../../console-core-webp-files/tests/pictures/alpha.webp"),
     ))?;
 
-    let measured = LocalPictureSources::run(measure(&at));
+    check_remove_fixture(cores, &at)
+  }
+
+  #[cfg(test)]
+  fn check_remove_fixture(cores: Cores, at: &Path) -> Result<(), Box<dyn Error>> {
+    let measured = LocalPictureSources::run(measure(at));
     let read = LocalPictureSources::run(decoded(
       cores,
-      &at,
+      at,
       Size {
         width: 53,
         height: 29,
       },
     ));
-    remove_fixture(&at)?;
+    remove_fixture(at)?;
 
     let measured_2 = measured?;
     let read_2 = read?;

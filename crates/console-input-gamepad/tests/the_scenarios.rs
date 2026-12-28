@@ -18,6 +18,10 @@ use console_waiting::clock::TestClock;
 
 fn scenarios() -> Result<Vec<PathBuf>, Box<dyn Error>> {
   let root = console_repository::LocalFiles::run(console_repository::root())?;
+  scenarios_with_root(&root)
+}
+
+fn scenarios_with_root(root: &PathBuf) -> Result<Vec<PathBuf>, Box<dyn Error>> {
   let mut found = Vec::new();
 
   let entries = console_core_atomic_writes::LocalFiles::run(
@@ -55,20 +59,7 @@ fn every_scenario_plays() -> Result<(), Box<dyn Error>> {
   let scenarios = scenarios()?;
 
   for path in scenarios {
-    let seen = load_capture()?;
-    let descriptors = load_capture()?;
-    let Ok(world) = World::of(seen);
-    let Ok(devices) = Devices::new(descriptors, world);
-    let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(&root))?;
-    let mut go = LegionGo::new(
-      profiles,
-      devices,
-      TestClock::default(),
-      console_input_gamepad::router::NAME,
-    )?;
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
-    )?;
+    let (mut go, said) = check_path(&root, &path)?;
     let name = path.display();
 
     play(&mut go, &said).map_err(|fault| format!("{name}: {fault}"))?;
@@ -79,4 +70,26 @@ fn every_scenario_plays() -> Result<(), Box<dyn Error>> {
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+fn check_path(
+  root: &PathBuf,
+  path: &PathBuf,
+) -> Result<(LegionGo<World, TestClock>, std::string::String), Box<dyn Error>> {
+  let seen = load_capture()?;
+  let descriptors = load_capture()?;
+  let Ok(world) = World::of(seen);
+  let Ok(devices) = Devices::new(descriptors, world);
+  let profiles = console_input_gamepad::profile::LocalFiles::run(every_profile(root))?;
+  let go = LegionGo::new(
+    profiles,
+    devices,
+    TestClock::default(),
+    console_input_gamepad::router::NAME,
+  )?;
+  let said = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(path),
+  )?;
+  Ok((go, said))
 }

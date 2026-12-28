@@ -47,6 +47,10 @@ impl Workspaces {
       .iter_mut()
       .find(|item| item.window == window)
       .ok_or(PinError::RequiresRegularFloatingWindow)?;
+    Self::toggle_pin_pinning(entry)
+  }
+
+  fn toggle_pin_pinning(entry: &mut FloatingWindow) -> Result<(), PinError> {
     entry.pinning = match entry.pinning {
       Pinning::Free => Pinning::Pinned,
       Pinning::Pinned => Pinning::Free,

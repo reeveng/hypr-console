@@ -127,7 +127,7 @@ const RISEN: f64 = 6.0;
 
 pub fn sky(at: &Coordinates, unix: impl Into<UnixSeconds>) -> Result<Sky, Never> {
   let when = <_ as ::core::convert::Into<crate::units::UnixSeconds>>::into(unix);
-  let now = height(at, when)?;
+  let Ok(now) = height(at, when);
 
   match (now < TWILIGHT, now > RISEN) {
     (true, _) => return Ok(Sky::Night),
@@ -135,7 +135,7 @@ pub fn sky(at: &Coordinates, unix: impl Into<UnixSeconds>) -> Result<Sky, Never>
     (false, false) => {}
   }
 
-  let before = height(at, UnixSeconds(when.0 - 900.0))?;
+  let Ok(before) = height(at, UnixSeconds(when.0 - 900.0));
   let rising = now > before;
 
   Ok(match (rising, now >= 0.0) {

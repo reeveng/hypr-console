@@ -128,10 +128,7 @@ fn load_edge(
   size: IntraSize,
 ) -> core::result::Result<Edge, Never> {
   let Ok(width) = size.width();
-  let missing = match size {
-    IntraSize::Four | IntraSize::Eight => 128,
-    IntraSize::Sixteen | IntraSize::Chroma => 0,
-  };
+  let Ok(missing) = load_size(size);
   let mut edge = Edge {
     top: [missing; 16],
     left: [missing; 16],
@@ -148,10 +145,7 @@ fn load_edge(
   match NeighborAvailability::from(available.top) {
     NeighborAvailability::Available => {
       let mut last = missing;
-      let limit = match size {
-        IntraSize::Four | IntraSize::Eight => width.wrapping_mul(2),
-        IntraSize::Sixteen | IntraSize::Chroma => width,
-      };
+      let Ok(limit) = load_available(size, width);
 
       for (column, target) in (0..limit).zip(&mut edge.top) {
         match (
@@ -187,6 +181,29 @@ fn load_edge(
     NeighborAvailability::Unavailable => {}
   }
 
+  load_top(plane, &mut edge, available, top)
+}
+
+fn load_size(size: IntraSize) -> Result<i32, Never> {
+  Ok(match size {
+    IntraSize::Four | IntraSize::Eight => 128,
+    IntraSize::Sixteen | IntraSize::Chroma => 0,
+  })
+}
+
+fn load_available(size: IntraSize, width: u64) -> Result<u64, Never> {
+  Ok(match size {
+    IntraSize::Four | IntraSize::Eight => width.wrapping_mul(2),
+    IntraSize::Sixteen | IntraSize::Chroma => width,
+  })
+}
+
+fn load_top(
+  plane: &[u8],
+  edge: &mut Edge,
+  available: Avail,
+  top: u64,
+) -> core::result::Result<Edge, Never> {
   match NeighborAvailability::from(available.top_left) {
     NeighborAvailability::Available => {
       let Ok(value) = neighbor(plane, top.wrapping_sub(1), 128);
@@ -195,7 +212,7 @@ fn load_edge(
     NeighborAvailability::Unavailable => {}
   }
 
-  Ok(edge)
+  Ok(*edge)
 }
 
 #[inline(always)]
@@ -349,10 +366,7 @@ fn pred_nxn(
       }
     }
     2 => {
-      let shift = match n {
-        4 => 2,
-        _ => 3,
-      };
+      let Ok(shift) = pred_nxn_shift(n);
       let st: i32 = (0..n)
         .map(|x| {
           let Ok(explicit_value) = e.t(x);
@@ -389,18 +403,7 @@ fn pred_nxn(
       }
     }
     3 => {
-      let end = n.wrapping_mul(2).wrapping_sub(1);
-
-      for y in 0..n {
-        for x in 0..n {
-          let start = x.wrapping_add(y);
-          let Ok(first) = e.t(start);
-          let Ok(center) = e.t(start.wrapping_add(1));
-          let Ok(last) = e.t(start.wrapping_add(2).min(end));
-          let Ok(value) = smooth([first, center, last]);
-          let Ok(()) = put_sample(out, stride, Point { x, y }, value);
-        }
-      }
+      let Ok(()) = pred_nxn_wrapping_sub(e, n, out, stride);
     }
     4 => {
       for y in 0..n {
@@ -411,25 +414,9 @@ fn pred_nxn(
       }
     }
     5 | 6 => {
-      let references = match mode {
-        5 => *e,
-        _ => Edge {
-          top: e.left,
-          left: e.top,
-          tl: e.tl,
-        },
-      };
+      let Ok(references) = pred_nxn_references(mode, e);
 
-      for y in 0..n {
-        for x in 0..n {
-          let location = match mode {
-            5 => Point { x, y },
-            _ => Point { x: y, y: x },
-          };
-          let Ok(value) = vertical_right(&references, location);
-          let Ok(()) = put_sample(out, stride, Point { x, y }, value);
-        }
-      }
+      let Ok(()) = pred_nxn_stride(mode, n, out, stride, references);
     }
     7 => {
       for y in 0..n {
@@ -440,14 +427,86 @@ fn pred_nxn(
       }
     }
     _ => {
-      for y in 0..n {
-        for x in 0..n {
-          let Ok(v) = horizontal_up(e, Point { x, y }, n);
-          let Ok(()) = put_sample(out, stride, Point { x, y }, v);
-        }
-      }
+      let Ok(()) = pred_nxn_for_stride(e, n, out, stride);
     }
   };
+
+  Ok(())
+}
+
+fn pred_nxn_shift(n: i32) -> core::result::Result<i32, Never> {
+  Ok(match n {
+    4 => 2,
+    _ => 3,
+  })
+}
+
+fn pred_nxn_wrapping_sub(
+  e: &Edge,
+  n: i32,
+  out: &mut [u8],
+  stride: u64,
+) -> core::result::Result<(), Never> {
+  let end = n.wrapping_mul(2).wrapping_sub(1);
+
+  for y in 0..n {
+    for x in 0..n {
+      let start = x.wrapping_add(y);
+      let Ok(first) = e.t(start);
+      let Ok(center) = e.t(start.wrapping_add(1));
+      let Ok(last) = e.t(start.wrapping_add(2).min(end));
+      let Ok(value) = smooth([first, center, last]);
+      let Ok(()) = put_sample(out, stride, Point { x, y }, value);
+    }
+  }
+
+  Ok(())
+}
+
+fn pred_nxn_references(mode: u8, e: &Edge) -> core::result::Result<Edge, Never> {
+  Ok(match mode {
+    5 => *e,
+    _ => Edge {
+      top: e.left,
+      left: e.top,
+      tl: e.tl,
+    },
+  })
+}
+
+fn pred_nxn_stride(
+  mode: u8,
+  n: i32,
+  out: &mut [u8],
+  stride: u64,
+  references: Edge,
+) -> core::result::Result<(), Never> {
+  for y in 0..n {
+    for x in 0..n {
+      let location = match mode {
+        5 => Point { x, y },
+        _ => Point { x: y, y: x },
+      };
+      let Ok(value) = vertical_right(&references, location);
+      let Ok(()) = put_sample(out, stride, Point { x, y }, value);
+    }
+  }
+
+  Ok(())
+}
+
+fn pred_nxn_for_stride(
+  e: &Edge,
+  n: i32,
+  out: &mut [u8],
+  stride: u64,
+) -> core::result::Result<(), Never> {
+  for y in 0..n {
+    for x in 0..n {
+      let Ok(v) = horizontal_up(e, Point { x, y }, n);
+      let Ok(()) = put_sample(out, stride, Point { x, y }, v);
+    }
+  }
 
   Ok(())
 }
@@ -657,19 +716,25 @@ pub fn pred16x16(plane: &mut [u8], block: IntraBlock) -> core::result::Result<()
     1 => fill_block(plane, block, IntraSize::Sixteen, |position| {
       edge.l(position.y)
     }),
-    2 => {
-      let top = edge.top.into_iter().fold(0_i32, i32::wrapping_add);
-      let left = edge.left.into_iter().fold(0_i32, i32::wrapping_add);
-      let dc = match (block.available.top, block.available.left) {
-        (true, true) => top.wrapping_add(left).wrapping_add(16).wrapping_shr(5),
-        (true, false) => top.wrapping_add(8).wrapping_shr(4),
-        (false, true) => left.wrapping_add(8).wrapping_shr(4),
-        (false, false) => 128,
-      };
-      fill_block(plane, block, IntraSize::Sixteen, |_| Ok(dc))
-    }
+    2 => pred16x16_with_edge(plane, block, edge),
     _ => plane_prediction(plane, block, &edge, IntraSize::Sixteen),
   }
+}
+
+fn pred16x16_with_edge(
+  plane: &mut [u8],
+  block: IntraBlock,
+  edge: Edge,
+) -> core::result::Result<(), Never> {
+  let top = edge.top.into_iter().fold(0_i32, i32::wrapping_add);
+  let left = edge.left.into_iter().fold(0_i32, i32::wrapping_add);
+  let dc = match (block.available.top, block.available.left) {
+    (true, true) => top.wrapping_add(left).wrapping_add(16).wrapping_shr(5),
+    (true, false) => top.wrapping_add(8).wrapping_shr(4),
+    (false, true) => left.wrapping_add(8).wrapping_shr(4),
+    (false, false) => 128,
+  };
+  fill_block(plane, block, IntraSize::Sixteen, |_| Ok(dc))
 }
 
 fn chroma_dc(available: Avail, edge: &Edge) -> core::result::Result<[[i32; 2]; 2], Never> {
@@ -687,38 +752,39 @@ fn chroma_dc(available: Avail, edge: &Edge) -> core::result::Result<[[i32; 2]; 2
   let mut prediction = [[128; 2]; 2];
 
   for (y, (line, left_sum)) in (0_u8..2).zip(prediction.iter_mut().zip(left)) {
-    for (x, (output, top_sum)) in (0_u8..2).zip(line.iter_mut().zip(top)) {
-      *output = match (available.top, available.left, x, y) {
-        (true, true, 0, 1) | (false, true, _, _) => left_sum.wrapping_add(2).wrapping_shr(2),
-        (true, true, 1, 0) | (true, false, _, _) => top_sum.wrapping_add(2).wrapping_shr(2),
-        (true, true, _, _) => top_sum
-          .wrapping_add(left_sum)
-          .wrapping_add(4)
-          .wrapping_shr(3),
-        (false, false, _, _) => 128,
-      };
-    }
+    let Ok(()) = chroma_dc_for_left_sum(available, top, y, line, left_sum);
   }
 
   Ok(prediction)
+}
+
+fn chroma_dc_for_left_sum(
+  available: Avail,
+  top: [i32; 2],
+  y: u8,
+  line: &mut [i32; 2],
+  left_sum: i32,
+) -> Result<(), Never> {
+  for (x, (output, top_sum)) in (0_u8..2).zip(line.iter_mut().zip(top)) {
+    *output = match (available.top, available.left, x, y) {
+      (true, true, 0, 1) | (false, true, _, _) => left_sum.wrapping_add(2).wrapping_shr(2),
+      (true, true, 1, 0) | (true, false, _, _) => top_sum.wrapping_add(2).wrapping_shr(2),
+      (true, true, _, _) => top_sum
+        .wrapping_add(left_sum)
+        .wrapping_add(4)
+        .wrapping_shr(3),
+      (false, false, _, _) => 128,
+    };
+  }
+
+  Ok(())
 }
 
 pub fn pred_chroma(plane: &mut [u8], block: IntraBlock) -> core::result::Result<(), Never> {
   let Ok(edge) = load_edge(plane, block, IntraSize::Chroma);
 
   match block.mode {
-    0 => {
-      let Ok([[top_left, top_right], [bottom_left, bottom_right]]) =
-        chroma_dc(block.available, &edge);
-      fill_block(plane, block, IntraSize::Chroma, |position| {
-        Ok(match (position.x, position.y) {
-          (..=3, ..=3) => top_left,
-          (4.., ..=3) => top_right,
-          (..=3, 4..) => bottom_left,
-          (4.., 4..) => bottom_right,
-        })
-      })
-    }
+    0 => pred_chroma_with_edge(plane, block, edge),
     1 => fill_block(plane, block, IntraSize::Chroma, |position| {
       edge.l(position.y)
     }),
@@ -727,6 +793,23 @@ pub fn pred_chroma(plane: &mut [u8], block: IntraBlock) -> core::result::Result<
     }),
     _ => plane_prediction(plane, block, &edge, IntraSize::Chroma),
   }
+}
+
+fn pred_chroma_with_edge(
+  plane: &mut [u8],
+  block: IntraBlock,
+  edge: Edge,
+) -> core::result::Result<(), Never> {
+  let Ok([[top_left, top_right], [bottom_left, bottom_right]]) =
+    chroma_dc(block.available, &edge);
+  fill_block(plane, block, IntraSize::Chroma, |position| {
+    Ok(match (position.x, position.y) {
+      (..=3, ..=3) => top_left,
+      (4.., ..=3) => top_right,
+      (..=3, 4..) => bottom_left,
+      (4.., 4..) => bottom_right,
+    })
+  })
 }
 
 #[cfg(test)]

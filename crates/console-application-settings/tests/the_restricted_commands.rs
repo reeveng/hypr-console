@@ -12,7 +12,8 @@ use console_core_places::{LocalPlaces, Locations};
 use console_core_temporary_directories::{LocalTemporaryDirectories, private};
 use console_operating_system::{
   Effect,
-  files::access::{self, Decision, Permission, Rule},
+  files::access::{self, Admission, Decision, Network, Permission, Rule, Scope},
+  unix_stream::{self, LocalSocket},
 };
 
 fn fixture() -> io::Result<TemporaryPath> {
@@ -50,11 +51,14 @@ fn the_two_views_and_lifetimes_match() -> io::Result<()> {
 #[test]
 #[ignore = "requires Linux user namespaces and Bubblewrap"]
 fn the_restricted_shell_cannot_read_the_owners_secrets() -> io::Result<()> {
+  use std::io::Write;
   let root = fixture()?;
   let mut child = isolated(&root)?;
   child.env("CONSOLE_ACCESS_TEST", "shell");
   check(child)?;
-  root.remove()
+  root.remove()?;
+  let report = r#"{"schema":1,"suite":"disposable","passed":["freshHome","freshWorkspace","offline","approvedLoopback","oneTimeGrant","displaySocketOnly"]}"#;
+  writeln!(io::stdout().lock(), "CONSOLE_PRIVACY_REPORT {report}")
 }
 
 #[test]
@@ -74,12 +78,195 @@ fn exercise(selected: &str) -> io::Result<()> {
   prepare_rules(&folder)?;
 
   let result = match selected {
-    "shell" => check_shell(&folder),
-    "policy" => Ok(()),
+    "shell" => check_shell(&folder).and_then(|()| disposable_shell(&root)),
+    "policy" => network_decisions(&folder),
     _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   };
 
   result.and_then(|()| expire_session(&root))
+}
+
+fn network_decisions(folder: &Path) -> io::Result<()> {
+  check_once()?;
+  deny_network(folder)?;
+  revoke_network()?;
+  check_session()
+}
+
+fn online() -> io::Result<Admission> {
+  access::disposable(Path::new(BASH), Network::Online).run(&mut ())
+}
+
+fn require_review(admission: Admission) -> io::Result<()> {
+  match admission {
+    Admission::Review => Ok(()),
+    Admission::Approved(_) | Admission::Denied => {
+      Err(io::Error::other("expected network review"))
+    }
+  }
+}
+
+fn require_approval(admission: Admission) -> io::Result<()> {
+  match admission {
+    Admission::Approved(_) => Ok(()),
+    Admission::Review | Admission::Denied => Err(io::Error::other("expected network approval")),
+  }
+}
+
+fn change_network(decision: Decision) -> io::Result<()> {
+  let current = access::list().run(&mut ())?;
+  let network = rule(&current, Permission::Network)?;
+
+  match decision {
+    Decision::Once => grant_once(network),
+    Decision::Session | Decision::Deny | Decision::Allow | Decision::Ask => {
+      access::change(network, decision).run(&mut ())
+    }
+  }
+}
+
+fn check_once() -> io::Result<()> {
+  online().and_then(require_review)?;
+  change_network(Decision::Once)?;
+  access::disposable(Path::new("/usr/bin/true"), Network::Online)
+    .run(&mut ())
+    .and_then(require_review)?;
+  access::disposable(Path::new(BASH), Network::Offline)
+    .run(&mut ())
+    .and_then(require_approval)?;
+  online().and_then(require_approval)?;
+  online().and_then(require_review)
+}
+
+fn deny_network(folder: &Path) -> io::Result<()> {
+  change_network(Decision::Deny)?;
+  let denied = online()?;
+  matches!(denied, Admission::Denied)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("network denial was ignored"))?;
+  let invalid = access::request(Path::new(BASH), folder, Permission::Network).run(&mut ());
+
+  matches!(invalid, Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("expected a folder request to reject network permission"))
+}
+
+fn revoke_network() -> io::Result<()> {
+  access::revoke(Scope::Network).run(&mut ())?;
+  let folders = access::list().run(&mut ())?;
+  folders
+    .iter()
+    .all(|item| item.scope() == Ok(Scope::Folders))
+    .then_some(())
+    .ok_or_else(|| io::Error::other("network rule survived revocation"))?;
+  let editor = rule(&folders, Permission::Edit)?;
+
+  (editor.decision == Decision::Session)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("network revocation changed the edit grant"))
+}
+
+fn check_session() -> io::Result<()> {
+  online().and_then(require_review)?;
+  change_network(Decision::Session)?;
+
+  for _ in 0..2 {
+    online().and_then(require_approval)?;
+  }
+
+  Ok(())
+}
+
+fn disposable_command(network: Network, script: &str) -> io::Result<Command> {
+  let mut command = launcher()?;
+  let mode = match network {
+    Network::Offline => "offline",
+    Network::Online => "online",
+  };
+  command
+    .args(["disposable", mode, BASH, "-ec", script])
+    .env("PRIVATE_TEST_VALUE", "must not survive");
+  Ok(command)
+}
+
+fn disposable_shell(root: &Path) -> io::Result<()> {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+  listener.set_nonblocking(true)?;
+  let address = listener.local_addr()?;
+  let port = address.port().to_string();
+  check_offline(&listener, &port)?;
+  check_online(&listener, &port)?;
+  check_display(root)
+}
+
+fn check_offline(listener: &std::net::TcpListener, port: &str) -> io::Result<()> {
+  const CHECK: &str = r#"
+    test "$HOME" = /home/app
+    test "$PWD" = /work
+    test -z "${PRIVATE_TEST_VALUE:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}"
+    test ! -e "$HOME/marker"
+    test ! -e /work/marker
+    test ! -e /work/report
+    echo state > "$HOME/marker"
+    echo state > /work/marker
+    if exec 3<>/dev/tcp/127.0.0.1/$1; then exit 29; fi
+  "#;
+
+  for _ in 0..2 {
+    let mut command = disposable_command(Network::Offline, CHECK)?;
+    command.args(["probe", port]);
+    check(command)?;
+  }
+
+  match listener.accept() {
+    Ok(_) => Err(io::Error::other("offline shell reached loopback")),
+    Err(fault) => (fault.kind() == io::ErrorKind::WouldBlock)
+      .then_some(())
+      .ok_or(fault),
+  }
+}
+
+fn refused_online() -> io::Result<()> {
+  let mut denied = disposable_command(Network::Online, "exit 42")?;
+  let result = LocalPrograms.capture(&mut denied)?;
+  (result.status.code() == Some(1))
+    .then_some(())
+    .ok_or_else(|| io::Error::other(format!("expected online refusal, got {}", result.status)))
+}
+
+fn check_online(listener: &std::net::TcpListener, port: &str) -> io::Result<()> {
+  refused_online()?;
+  let mut permitted = check_permitted()?;
+  permitted.args(["probe", port]);
+  check(permitted)?;
+  let (_connection, peer) = listener.accept()?;
+  peer
+    .ip()
+    .is_loopback()
+    .then_some(())
+    .ok_or_else(|| io::Error::other(format!("expected loopback peer, got {peer}")))?;
+  refused_online()
+}
+
+fn check_permitted() -> io::Result<Command> {
+  change_network(Decision::Once)?;
+  disposable_command(Network::Online, "exec 3<>/dev/tcp/127.0.0.1/$1")
+}
+
+fn check_display(root: &Path) -> io::Result<()> {
+  let runtime = root.join("runtime");
+  let _display = LocalSocket::run(unix_stream::bind(runtime.join("wayland-test")))?;
+  let _other = LocalSocket::run(unix_stream::bind(runtime.join("not-shared")))?;
+  let mut window = launcher()?;
+  window.env("WAYLAND_DISPLAY", "wayland-test").args([
+    "disposable",
+    "offline",
+    "--wayland",
+    BASH,
+    "-ec",
+    r#"test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && test ! -e "$XDG_RUNTIME_DIR/not-shared""#,
+  ]);
+  check(window)
 }
 
 fn prepare_rules(folder: &Path) -> io::Result<()> {
@@ -105,11 +292,14 @@ fn isolated_root() -> io::Result<PathBuf> {
   let Ok(state) = LocalPlaces.variable("XDG_STATE_HOME");
   let name = root.file_name().and_then(|name| name.to_str());
 
-  (name.is_some_and(|leaf| leaf.starts_with("console-restricted-commands-"))
-    && home.as_deref() == Some(root.as_os_str())
-    && state.is_none())
-  .then_some(root)
-  .ok_or_else(|| io::Error::other("expected an isolated owner directory"))
+  (
+    name.is_some_and(|leaf| leaf.starts_with("console-restricted-commands-")),
+    home.as_deref(),
+    state.as_deref(),
+  )
+    .eq(&(true, Some(root.as_os_str()), None))
+    .then_some(root)
+    .ok_or_else(|| io::Error::other("expected an isolated owner directory"))
 }
 
 fn check(mut command: Command) -> io::Result<()> {
@@ -192,9 +382,15 @@ fn check_order(folder: &Path) -> io::Result<()> {
 
 fn check_view(lines: &str, first: &Path) -> io::Result<()> {
   let prefix = first.to_str().ok_or(io::ErrorKind::InvalidData)?;
-  (lines.starts_with(prefix) && lines.contains("This session") && lines.contains("Next launch"))
-    .then_some(())
-    .ok_or_else(|| io::Error::other(format!("unexpected permissions view for {prefix}: {lines}")))
+  [
+    lines.starts_with(prefix),
+    lines.contains("This session"),
+    lines.contains("Next launch"),
+  ]
+  .into_iter()
+  .all(std::convert::identity)
+  .then_some(())
+  .ok_or_else(|| io::Error::other(format!("unexpected permissions view for {prefix}: {lines}")))
 }
 
 fn deny_nested(folder: &Path) -> io::Result<()> {
@@ -270,21 +466,39 @@ fn check_report(folder: &Path, expected: &str) -> io::Result<()> {
 fn check_expiration(folder: &Path) -> io::Result<()> {
   refused(folder, "edit")?;
   let current = access::list().run(&mut ())?;
-  let editor = rule(&current, Permission::Edit)?;
+  let editor = check_editor(&current)?;
   (editor.decision == Decision::Ask)
     .then_some(())
     .ok_or_else(|| io::Error::other("edit permission survived the session"))?;
   check_revocation(folder, &current, editor)
 }
 
+fn check_editor(current: &std::vec::Vec<Rule>) -> io::Result<&Rule> {
+  let network = rule(current, Permission::Network)?;
+  (network.decision == Decision::Ask)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("network permission survived the session"))?;
+  rule(current, Permission::Edit)
+}
+
 fn check_revocation(folder: &Path, current: &[Rule], editor: &Rule) -> io::Result<()> {
   let existing = current
     .iter()
-    .find(|item| item.permission == Permission::Read && Path::new(&item.folder) == folder)
+    .find(|item| (item.permission, Path::new(&item.folder)) == (Permission::Read, folder))
     .ok_or(io::ErrorKind::NotFound)?;
   access::change(editor, Decision::Allow).run(&mut ())?;
   access::change(existing, Decision::Deny).run(&mut ())?;
   expect_denied(folder)?;
+  revoke_folders(current)
+}
+
+fn revoke_folders(current: &[Rule]) -> io::Result<()> {
+  access::revoke(Scope::Folders).run(&mut ())?;
+  let remaining = access::list().run(&mut ())?;
+  let network = rule(current, Permission::Network)?;
+  (remaining.as_slice() == std::slice::from_ref(network))
+    .then_some(())
+    .ok_or_else(|| io::Error::other("expected only the original network rule"))?;
   clear_rules()
 }
 

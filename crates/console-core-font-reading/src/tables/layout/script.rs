@@ -290,8 +290,9 @@ fn old_tag_from_unicode(
       *{
         let [_explicit_part, ..] = &mut bytes;
         _explicit_part
-      } = (*match &bytes {
-        [element, ..] => element,
+      } = (*{
+        let [element, ..] = &bytes;
+        element
       })
       .to_ascii_lowercase();
 
@@ -518,6 +519,25 @@ mod tests {
     }
     .script_list()?;
 
+    let beng = prepare_beng(&gsub_scripts)?;
+    assert_eq!(
+      beng,
+      SelectedScript {
+        tag: ({
+          let Ok(explicit_value) = Tag::new(b"DFLT");
+          explicit_value
+        }),
+        index: 0,
+        is_fallback: true,
+      }
+    );
+    ::core::result::Result::Ok(())
+  }
+
+  #[cfg(test)]
+  fn prepare_beng(
+    gsub_scripts: &ScriptList<'_>,
+  ) -> ::core::result::Result<SelectedScript, crate::test_support::Failure> {
     let hebr = crate::test_support::fixture_value(
       gsub_scripts.select(&ScriptTags::from_unicode({
         let Ok(explicit_value) = Tag::new(b"Hebr");
@@ -544,18 +564,7 @@ mod tests {
       })),
       "fixture value",
     )?;
-    assert_eq!(
-      beng,
-      SelectedScript {
-        tag: ({
-          let Ok(explicit_value) = Tag::new(b"DFLT");
-          explicit_value
-        }),
-        index: 0,
-        is_fallback: true,
-      }
-    );
-    ::core::result::Result::Ok(())
+    Ok(beng)
   }
 
   #[test]
@@ -608,6 +617,14 @@ mod tests {
     )?;
     let gsub = crate::test_support::fixture_value(font.gsub(), "fixture value")?;
     let script_list = crate::test_support::fixture_value(gsub.script_list(), "fixture value")?;
+    feature_index_for_tag_with_script_list(&gsub, &script_list)
+  }
+
+  #[cfg(test)]
+  fn feature_index_for_tag_with_script_list(
+    gsub: &crate::tables::gsub::Gsub<'_>,
+    script_list: &ScriptList<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let feature_list = crate::test_support::fixture_value(gsub.feature_list(), "fixture value")?;
     let fixture_value = crate::test_support::fixture_value(script_list.get(1), "fixture value")?;
     let entry =

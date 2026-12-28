@@ -316,7 +316,7 @@ impl<'a> SimpleGlyph<'a> {
   ) -> Result<(), ReadError> {
     let Ok(count) = console_core_number_conversion::index(self.num_points());
 
-    match crate::Presence::from(points.len() == count && flags.len() == count) {
+    match crate::Presence::from((&points.len(), &flags.len()) == (&count, &count)) {
       crate::Presence::Present => {}
       crate::Presence::Absent => return Err(ReadError::InvalidArrayLen),
     }
@@ -342,12 +342,22 @@ impl<'a> SimpleGlyph<'a> {
     #[cfg(not(feature = "spec_next"))]
     let preserved_flags = PointFlags::ON_CURVE;
 
+    Self::read_preserved_flags(points, flags, &mut cursor, &mut y, preserved_flags)
+  }
+
+  fn read_preserved_flags<C: PointCoord>(
+    points: &mut [Point<C>],
+    flags: &mut [PointFlags],
+    cursor: &mut Cursor<'_>,
+    y: &mut i32,
+    preserved_flags: u8,
+  ) -> Result<(), ReadError> {
     for (point_flags, point) in flags.iter_mut().zip(points.iter_mut()) {
       let Ok(bits) = SimpleGlyphFlags::from_bits_truncate(point_flags.0);
       let Ok(encoding) = CoordinateAxis::Y.encoding(bits);
-      let delta = encoding.read_delta(&mut cursor)?;
-      y = y.wrapping_add(delta);
-      point.y = C::from_i32(y);
+      let delta = encoding.read_delta(cursor)?;
+      *y = y.wrapping_add(delta);
+      point.y = C::from_i32(*y);
       point_flags.0 &= preserved_flags;
     }
 
@@ -383,46 +393,29 @@ impl<'a> SimpleGlyph<'a> {
       let Ok(explicit_value) = self.end_pts_of_contours();
       explicit_value
     };
-    let end_point = match end_points.last() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(value_5) = end_point.get();
+    Ok(end_points.last().and_then(|end_point| {
+      let Ok(value_5) = end_point.get();
 
-    let n_points = match value_5.checked_add(1) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let data = {
-      let Ok(explicit_value) = self.glyph_data();
-      explicit_value
-    };
-    let lens = match match resolve_coords_len(data, n_points) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let Ok(flag_bytes) = console_core_number_conversion::index(lens.flags);
-    let Ok(x_bytes) = console_core_number_conversion::index(lens.x_coords);
-    let Ok(y_bytes) = console_core_number_conversion::index(lens.y_coords);
-    let (flags, coordinates) = match data.split_at_checked(flag_bytes) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let (x_coords, remaining) = match coordinates.split_at_checked(x_bytes) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
-    let y_coords = match remaining.get(..y_bytes) {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
-    };
+      let n_points = value_5.checked_add(1)?;
+      let data = {
+        let Ok(explicit_value) = self.glyph_data();
+        explicit_value
+      };
+      let lens = match resolve_coords_len(data, n_points) {
+        ::core::result::Result::Ok(value__) => value__,
+        ::core::result::Result::Err(_unreadable_font_data) => return None,
+      };
+      let Ok(flag_bytes) = console_core_number_conversion::index(lens.flags);
+      let Ok(x_bytes) = console_core_number_conversion::index(lens.x_coords);
+      let Ok(y_bytes) = console_core_number_conversion::index(lens.y_coords);
+      let (flags, coordinates) = data.split_at_checked(flag_bytes)?;
+      let (x_coords, remaining) = coordinates.split_at_checked(x_bytes)?;
+      let y_coords = remaining.get(..y_bytes)?;
 
-    let Ok(point_iter) = PointIter::new(flags, x_coords, y_coords);
+      let Ok(point_iter) = PointIter::new(flags, x_coords, y_coords);
 
-    Ok(Some(point_iter))
+      Some(point_iter)
+    }))
   }
 }
 
@@ -559,24 +552,14 @@ impl<'a> PointIter<'a> {
     match self.flag_repeats {
       0 => {
         self.cur_flags = {
-          let read = match match self.flags.read() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
+          let read = match self.flags.read() {
+            ::core::result::Result::Ok(value__) => value__,
+            ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
           };
           let Ok(explicit_value) = SimpleGlyphFlags::from_bits_truncate(read);
           explicit_value
         };
-        let Ok(repeat) = self.cur_flags.contains(SimpleGlyphFlags::REPEAT_FLAG);
-        let repeats = match repeat {
-          Presence::Present => match self.flags.read::<u8>() {
-            Ok(repeats) => repeats,
-            Err(_unreadable) => 0,
-          },
-          Presence::Absent => 0,
-        };
+        let Ok(repeats) = self.advance_flags_repeats();
 
         self.flag_repeats = repeats.wrapping_add(1);
       }
@@ -592,6 +575,17 @@ impl<'a> PointIter<'a> {
     };
 
     Ok(Some(()))
+  }
+
+  fn advance_flags_repeats(&mut self) -> core::result::Result<u8, Never> {
+    let Ok(repeat) = self.cur_flags.contains(SimpleGlyphFlags::REPEAT_FLAG);
+    Ok(match repeat {
+      Presence::Present => match self.flags.read::<u8>() {
+        Ok(repeats) => repeats,
+        Err(_unreadable) => 0,
+      },
+      Presence::Absent => 0,
+    })
   }
 
   fn advance_points(&mut self) -> core::result::Result<(), console_core_never::Never> {
@@ -723,6 +717,14 @@ impl CoordinateAxis {
     };
     let Ok(short) = flags.contains(short_vector);
     let Ok(same) = flags.contains(same_or_positive);
+    Self::encoding_with_short(short, same)
+  }
+
+  #[inline]
+  fn encoding_with_short(
+    short: Presence,
+    same: Presence,
+  ) -> Result<CoordinateEncoding, console_core_never::Never> {
     Ok(match (short, same) {
       (Presence::Present, Presence::Present) => CoordinateEncoding::PositiveByte,
       (Presence::Present, Presence::Absent) => CoordinateEncoding::NegativeByte,
@@ -766,34 +768,7 @@ fn resolve_coords_len(data: &[u8], points_total: u16) -> Result<FieldLengths, Re
   let Ok(data_2) = FontData::new(data);
   let Ok(mut cursor) = data_2.cursor();
   let mut flags_left = u32::from(points_total);
-  let mut x_coords = 0u32;
-  let mut y_coords = 0u32;
-
-  for _ in 0..points_total {
-    match flags_left {
-      0 => break,
-      _unread_points => {}
-    }
-
-    let flags: SimpleGlyphFlags = cursor.read()?;
-    let repeats = match flags.contains(SimpleGlyphFlags::REPEAT_FLAG) {
-      Ok(Presence::Present) => {
-        let count: u8 = cursor.read()?;
-        u32::from(count).wrapping_add(1)
-      }
-      Ok(Presence::Absent) => 1,
-    };
-    let checked_value = flags_left
-      .checked_sub(repeats)
-      .ok_or(ReadError::MalformedData("repeat count too large in glyf"))?;
-    flags_left = checked_value;
-    let Ok(x_encoding) = CoordinateAxis::X.encoding(flags);
-    let Ok(y_encoding) = CoordinateAxis::Y.encoding(flags);
-    let Ok(x_width) = x_encoding.byte_width();
-    let Ok(y_width) = y_encoding.byte_width();
-    x_coords = x_coords.wrapping_add(x_width.wrapping_mul(repeats));
-    y_coords = y_coords.wrapping_add(y_width.wrapping_mul(repeats));
-  }
+  let (x_coords, y_coords) = resolve_x_coords(points_total, &mut cursor, &mut flags_left)?;
 
   let position = cursor.position()?;
   let Ok(flags) = console_core_number_conversion::wrapped::<_, u32>(position);
@@ -802,6 +777,48 @@ fn resolve_coords_len(data: &[u8], points_total: u16) -> Result<FieldLengths, Re
     x_coords,
     y_coords,
   })
+}
+
+fn resolve_x_coords(
+  points_total: u16,
+  cursor: &mut Cursor<'_>,
+  flags_left: &mut u32,
+) -> Result<(u32, u32), ReadError> {
+  let mut x_coords = 0u32;
+  let mut y_coords = 0u32;
+
+  for _ in 0..points_total {
+    match *flags_left {
+      0 => break,
+      _unread_points => {}
+    }
+
+    let (flags, repeats) = resolve_flags(cursor)?;
+    let checked_value = flags_left
+      .checked_sub(repeats)
+      .ok_or(ReadError::MalformedData("repeat count too large in glyf"))?;
+    *flags_left = checked_value;
+    let Ok(x_encoding) = CoordinateAxis::X.encoding(flags);
+    let Ok(y_encoding) = CoordinateAxis::Y.encoding(flags);
+    let Ok(x_width) = x_encoding.byte_width();
+    let Ok(y_width) = y_encoding.byte_width();
+    x_coords = x_coords.wrapping_add(x_width.wrapping_mul(repeats));
+    y_coords = y_coords.wrapping_add(y_width.wrapping_mul(repeats));
+  }
+
+  Ok((x_coords, y_coords))
+}
+
+fn resolve_flags(cursor: &mut Cursor<'_>) -> Result<(SimpleGlyphFlags, u32), ReadError> {
+  let flags: SimpleGlyphFlags = cursor.read()?;
+  let repeats = match flags.contains(SimpleGlyphFlags::REPEAT_FLAG) {
+    Ok(Presence::Present) => {
+      let count: u8 = cursor.read()?;
+      u32::from(count).wrapping_add(1)
+    }
+    Ok(Presence::Absent) => 1,
+  };
+  Ok((flags, repeats))
 }
 
 struct FieldLengths {
@@ -940,10 +957,10 @@ impl<'a> CompositeGlyph<'a> {
           Err(_truncated_length) => return (count, None),
         };
 
-        match iter.cursor.read_array(u64::from(length)) {
-          Ok(bytes) => Some(bytes),
-          Err(_truncated_instructions) => None,
-        }
+        iter
+          .cursor
+          .read_array(u64::from(length))
+          .map_or_else(|_truncated_instructions| None, Some)
       }
       Presence::Absent => None,
     };
@@ -979,74 +996,74 @@ impl Iterator for ComponentIter<'_> {
       Presence::Absent => return None,
     }
 
-    let flags: CompositeGlyphFlags = match self.cursor.read() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }?;
+    let flags: CompositeGlyphFlags = self
+      .cursor
+      .read()
+      .map_or_else(|_unreadable_font_data| None, Some)?;
     self.cur_flags = flags;
-    let glyph = match self.cursor.read::<GlyphId16>() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }?;
+    let glyph = self
+      .cursor
+      .read::<GlyphId16>()
+      .map_or_else(|_unreadable_font_data| None, Some)?;
     let Ok(args_are_words) = flags.contains(CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS);
     let Ok(args_are_xy_values) = flags.contains(CompositeGlyphFlags::ARGS_ARE_XY_VALUES);
     let anchor = match (args_are_xy_values, args_are_words) {
       (Presence::Present, Presence::Present) => {
-        let x = match self.cursor.read() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
-        let y = match self.cursor.read() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let x = self
+          .cursor
+          .read()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
+        let y = self
+          .cursor
+          .read()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
 
         Anchor::Offset { x, y }
       }
       (Presence::Present, Presence::Absent) => Anchor::Offset {
         x: ({
-          let read = match self.cursor.read::<i8>() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let read = self
+            .cursor
+            .read::<i8>()
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i16>(read);
           migrated_value
         }),
         y: ({
-          let read = match self.cursor.read::<i8>() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let read = self
+            .cursor
+            .read::<i8>()
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i16>(read);
           migrated_value
         }),
       },
       (Presence::Absent, Presence::Present) => {
-        let base = match self.cursor.read() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
-        let component = match self.cursor.read() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let base = self
+          .cursor
+          .read()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
+        let component = self
+          .cursor
+          .read()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
 
         Anchor::Point { base, component }
       }
       (Presence::Absent, Presence::Absent) => Anchor::Point {
         base: ({
-          let read = match self.cursor.read::<u8>() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let read = self
+            .cursor
+            .read::<u8>()
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(read);
           migrated_value
         }),
         component: ({
-          let read = match self.cursor.read::<u8>() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let read = self
+            .cursor
+            .read::<u8>()
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(read);
           migrated_value
         }),
@@ -1060,47 +1077,47 @@ impl Iterator for ComponentIter<'_> {
 
     match we_have_a_scale_flag {
       Presence::Present => {
-        let read = match self.cursor.read() {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }?;
+        let read = self
+          .cursor
+          .read()
+          .map_or_else(|_unreadable_font_data| None, Some)?;
         transform.xx = read;
         transform.yy = transform.xx;
       }
       Presence::Absent => match we_have_an_x_and_y_scale {
         Presence::Present => {
-          let read = match self.cursor.read() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let read = self
+            .cursor
+            .read()
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           transform.xx = read;
-          let own_read = match self.cursor.read() {
-            ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-          }?;
+          let own_read = self
+            .cursor
+            .read()
+            .map_or_else(|_unreadable_font_data| None, Some)?;
           transform.yy = own_read;
         }
         Presence::Absent => match we_have_a_two_by_two {
           Presence::Present => {
-            let read = match self.cursor.read() {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }?;
+            let read = self
+              .cursor
+              .read()
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             transform.xx = read;
-            let own_read = match self.cursor.read() {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }?;
+            let own_read = self
+              .cursor
+              .read()
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             transform.yx = own_read;
-            let checked_value = match self.cursor.read() {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }?;
+            let checked_value = self
+              .cursor
+              .read()
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             transform.xy = checked_value;
-            let checked_value_2 = match self.cursor.read() {
-              ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-              ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-            }?;
+            let checked_value_2 = self
+              .cursor
+              .read()
+              .map_or_else(|_unreadable_font_data| None, Some)?;
             transform.yy = checked_value_2;
           }
           Presence::Absent => {}
@@ -1137,30 +1154,16 @@ impl Iterator for ComponentGlyphIdFlagsIter<'_> {
       Presence::Absent => return None,
     }
 
-    let flags: CompositeGlyphFlags = match self.cursor.read() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }?;
+    let flags: CompositeGlyphFlags = self
+      .cursor
+      .read()
+      .map_or_else(|_unreadable_font_data| None, Some)?;
     self.cur_flags = flags;
-    let glyph = match self.cursor.read::<GlyphId16>() {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }?;
-    let args_are_words = {
-      let Ok(explicit_value) = flags.contains(CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS);
-      explicit_value
-    };
-
-    match args_are_words {
-      Presence::Present => {
-        let ::core::result::Result::Ok(()) = self.cursor.advance_by(4);
-      }
-      Presence::Absent => {
-        let ::core::result::Result::Ok(()) = self.cursor.advance_by(2);
-      }
-    }
-
-    let Ok(we_have_a_scale) = flags.contains(CompositeGlyphFlags::WE_HAVE_A_SCALE);
+    let glyph = self
+      .cursor
+      .read::<GlyphId16>()
+      .map_or_else(|_unreadable_font_data| None, Some)?;
+    let Ok(we_have_a_scale) = self.next_we_have_a_scale(flags);
     let Ok(we_have_an_x_and_y_scale) =
       flags.contains(CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE);
     let Ok(we_have_a_two_by_two) = flags.contains(CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO);
@@ -1186,6 +1189,29 @@ impl Iterator for ComponentGlyphIdFlagsIter<'_> {
 
     self.remaining = more_components;
     Some((glyph, flags))
+  }
+}
+
+impl ComponentGlyphIdFlagsIter<'_> {
+  fn next_we_have_a_scale(
+    &mut self,
+    flags: CompositeGlyphFlags,
+  ) -> core::result::Result<Presence, Never> {
+    let args_are_words = {
+      let Ok(explicit_value) = flags.contains(CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS);
+      explicit_value
+    };
+
+    match args_are_words {
+      Presence::Present => {
+        let ::core::result::Result::Ok(()) = self.cursor.advance_by(4);
+      }
+      Presence::Absent => {
+        let ::core::result::Result::Ok(()) = self.cursor.advance_by(2);
+      }
+    }
+
+    flags.contains(CompositeGlyphFlags::WE_HAVE_A_SCALE)
   }
 }
 
@@ -1280,7 +1306,7 @@ impl Transform {
     )
   )]
   pub fn compute_flags(&self) -> CompositeGlyphFlags {
-    let skewed = self.yx != F2Dot14::ZERO || self.xy != F2Dot14::ZERO;
+    let skewed = !matches!((self.yx, self.xy), (F2Dot14::ZERO, F2Dot14::ZERO));
     let uneven_scale = self.xx != self.yy;
     let scaled = self.xx != F2Dot14::ONE;
 
@@ -1437,13 +1463,21 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::COLR_GRADIENT_RECT)?;
     let loca = font.loca(None)?;
     let glyf = font.glyf()?;
+    simple_glyph_with_glyf(loca, &glyf)
+  }
+
+  #[cfg(test)]
+  fn simple_glyph_with_glyf(
+    loca: crate::tables::loca::Loca<'_>,
+    glyf: &crate::tables::glyf::Glyf<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let glyph = crate::test_support::fixture_value(
       match loca.get_glyf(
         {
           let Ok(explicit_value) = GlyphId::new(0);
           explicit_value
         },
-        &glyf,
+        glyf,
       ) {
         ::core::result::Result::Ok(read_value) => read_value,
         ::core::result::Result::Err(read_error) => {
@@ -1679,13 +1713,21 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF)?;
     let loca = font.loca(None)?;
     let glyf = font.glyf()?;
+    cubic_glyf_fixture_value(loca, &glyf)
+  }
+
+  #[cfg(test)]
+  fn cubic_glyf_fixture_value(
+    loca: crate::tables::loca::Loca<'_>,
+    glyf: &crate::tables::glyf::Glyf<'_>,
+  ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let glyph = crate::test_support::fixture_value(
       match loca.get_glyf(
         {
           let Ok(explicit_value) = GlyphId::new(2);
           explicit_value
         },
-        &glyf,
+        glyf,
       ) {
         ::core::result::Result::Ok(read_value) => read_value,
         ::core::result::Result::Err(read_error) => {

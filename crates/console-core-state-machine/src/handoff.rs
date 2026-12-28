@@ -86,7 +86,10 @@ impl<P: Plan> crate::RestorableMachine for Handoff<P> {}
 impl<P: Plan> State<P, P::Error> {
   fn restore(self, plan: &P) -> Result<Turn<P>, Never> {
     match self {
-      State::MismatchedPlan => Ok(SingleTransition { state: self, effect: None }),
+      State::MismatchedPlan => Ok(SingleTransition {
+        state: self,
+        effect: None,
+      }),
       State::Pending(_) | State::Complete(_) | State::Refused(..) => restored(self, plan),
     }
   }
@@ -98,7 +101,10 @@ fn restored<P: Plan>(state: State<P, P::Error>, plan: &P) -> Result<Turn<P>, Nev
     State::Complete(owner) | State::Refused(Step::Commit(owner) | Step::Release(owner), _) => {
       restore_settled(state, plan, owner)
     }
-    State::MismatchedPlan => Ok(SingleTransition { state, effect: None }),
+    State::MismatchedPlan => Ok(SingleTransition {
+      state,
+      effect: None,
+    }),
   }
 }
 
@@ -107,7 +113,10 @@ fn restore_pending<P: Plan>(plan: &P, step: Step<P>) -> Result<Turn<P>, Never> {
   let inspect = Action::Inspect(step);
 
   match ReplyFit::from(saved == *plan) {
-    ReplyFit::AnotherStep => Ok(SingleTransition { state: State::MismatchedPlan, effect: None }),
+    ReplyFit::AnotherStep => Ok(SingleTransition {
+      state: State::MismatchedPlan,
+      effect: None,
+    }),
     ReplyFit::ThisStep => Ok(SingleTransition {
       state: State::Pending(inspect),
       effect: Some(inspect),
@@ -121,8 +130,14 @@ fn restore_settled<P: Plan>(
   saved: P,
 ) -> Result<Turn<P>, Never> {
   match ReplyFit::from(saved == *plan) {
-    ReplyFit::AnotherStep => Ok(SingleTransition { state: State::MismatchedPlan, effect: None }),
-    ReplyFit::ThisStep => Ok(SingleTransition { state, effect: None }),
+    ReplyFit::AnotherStep => Ok(SingleTransition {
+      state: State::MismatchedPlan,
+      effect: None,
+    }),
+    ReplyFit::ThisStep => Ok(SingleTransition {
+      state,
+      effect: None,
+    }),
   }
 }
 
@@ -143,7 +158,10 @@ impl<P: Plan> SingleEffectMachine for Handoff<P> {
       Some(saved) => saved.restore(plan),
       None => {
         let action = Action::Apply(Step::Commit(*plan));
-        Ok(SingleTransition { state: State::Pending(action), effect: Some(action) })
+        Ok(SingleTransition {
+          state: State::Pending(action),
+          effect: Some(action),
+        })
       }
     }
   }
@@ -152,12 +170,18 @@ impl<P: Plan> SingleEffectMachine for Handoff<P> {
     let pending = match &state {
       State::Pending(action) => *action,
       State::Complete(_) | State::Refused(..) | State::MismatchedPlan => {
-        return Ok(SingleTransition { state, effect: None });
+        return Ok(SingleTransition {
+          state,
+          effect: None,
+        });
       }
     };
 
     match ReplyFit::from(pending == reply.action) {
-      ReplyFit::AnotherStep => Ok(SingleTransition { state, effect: None }),
+      ReplyFit::AnotherStep => Ok(SingleTransition {
+        state,
+        effect: None,
+      }),
       ReplyFit::ThisStep => apply_reply(state, pending, reply),
     }
   }
@@ -202,7 +226,10 @@ fn unknown_reply<P: Plan>(
         effect: Some(inspect),
       })
     }
-    Action::Inspect(_) => Ok(SingleTransition { state, effect: None }),
+    Action::Inspect(_) => Ok(SingleTransition {
+      state,
+      effect: None,
+    }),
   }
 }
 

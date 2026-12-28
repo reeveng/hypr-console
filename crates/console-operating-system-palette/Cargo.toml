@@ -13,6 +13,7 @@ name = "console-palette"
 path = "src/main.rs"
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-arguments.workspace = true

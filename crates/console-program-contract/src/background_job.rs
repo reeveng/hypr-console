@@ -12,8 +12,10 @@ pub struct Name(pub &'static str);
 
 pub const MUSIC: Name = Name("music-library-conversion");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Id(pub u128);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum JobRun {}
+
+pub type Id = console_core_universally_unique_identifiers::Uuid<JobRun>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -27,6 +29,15 @@ pub enum Status {
   Idle,
   Running(Option<Id>),
   Finished { id: Id, outcome: Outcome },
+}
+
+impl From<Status> for Activity {
+  fn from(status: Status) -> Self {
+    match status {
+      Status::Running(_) => Self::Running,
+      Status::Idle | Status::Finished { .. } => Self::Idle,
+    }
+  }
 }
 
 #[doc = "Only operations with a safe restart strategy can be scheduled across sessions."]
@@ -46,6 +57,28 @@ pub enum Work<Text = OwnedText> {
     package: Text,
     title: Text,
   },
+}
+
+#[doc = "Shared by the panel, scheduler and service exit helper. A running installation cannot be managed, and interrupted file work needs its own worker pool."]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkPolicy {
+  Local,
+  Network,
+  Installation,
+  File,
+}
+
+impl From<&Work> for WorkPolicy {
+  fn from(work: &Work) -> Self {
+    match work {
+      Work::BuiltIn(BuiltInJob::AnalyzeMusic | BuiltInJob::ConvertMusic) => Self::Local,
+      Work::Download(_)
+      | Work::Artwork { .. }
+      | Work::BuiltIn(BuiltInJob::DictationModel | BuiltInJob::DictationEngine) => Self::Network,
+      Work::Install { .. } => Self::Installation,
+      Work::File { .. } => Self::File,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

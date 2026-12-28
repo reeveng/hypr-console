@@ -59,16 +59,7 @@ pub fn under(kind: Kind, of: Size<u32>, bytes: u64, along: Along) -> Result<Stri
     (Kind::Picture, true) => about(of, bytes),
     (Kind::Picture, false) => size(bytes),
     (Kind::Film, _) => {
-      let mut said: Vec<String> = Vec::new();
-
-      match (along.at, along.whole) {
-        (1.., _) | (_, 1..) => {
-          let Ok(playing) = crate::playing::format_position(along);
-
-          said.push(playing);
-        }
-        (0, 0) => {}
-      }
+      let Ok(mut said) = under_for_film(along);
 
       match pixels {
         1.. => {
@@ -86,6 +77,21 @@ pub fn under(kind: Kind, of: Size<u32>, bytes: u64, along: Along) -> Result<Stri
       Ok(said.join(", "))
     }
   }
+}
+
+fn under_for_film(along: Along) -> Result<Vec<String>, Never> {
+  let mut said: Vec<String> = Vec::new();
+
+  match (along.at, along.whole) {
+    (1.., _) | (_, 1..) => {
+      let Ok(playing) = crate::playing::format_position(along);
+
+      said.push(playing);
+    }
+    (0, 0) => {}
+  }
+
+  Ok(said)
 }
 
 pub fn wont_open(name: &str) -> Result<String, Never> {

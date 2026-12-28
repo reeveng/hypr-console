@@ -19,13 +19,13 @@
 //! key starts again from it. Each number is a `FiniteF64`, so that is asked
 //! once, where the answer is made, and never again by what shows it.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 #[cfg(not(any(feature = "desktop", test)))]
 use alloc::{
   format,
   string::{String, ToString},
 };
 use console_application_calculator_configuration::Format;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_state_machine::{Machine, Queue};
@@ -150,10 +150,7 @@ impl Sum {
   }
 
   pub fn press(&self, key: Key) -> Result<Sum, Never> {
-    let from = match self.failed {
-      Failed::Yes => Sum::default(),
-      Failed::No => self.clone(),
-    };
+    let Ok(from) = self.press_failed();
 
     match key {
       Key::Digit(digit) => from.type_digit(&digit.min(9).to_string()),
@@ -165,6 +162,13 @@ impl Sum {
       Key::Percent => from.percent(),
       Key::Backspace => from.rubbed_out(),
     }
+  }
+
+  fn press_failed(&self) -> Result<Sum, Never> {
+    Ok(match self.failed {
+      Failed::Yes => Sum::default(),
+      Failed::No => self.clone(),
+    })
   }
 
   fn type_digit(self, digit: &str) -> Result<Sum, Never> {
@@ -330,17 +334,21 @@ fn apply(
     left: Number(f64::from(held)),
     right: Number(f64::from(entered)),
   };
-  let key = match operator {
-    Operator::Add => b'+',
-    Operator::Subtract => b'-',
-    Operator::Multiply => b'*',
-    Operator::Divide => b'/',
-  };
+  let Ok(key) = apply_key(operator);
 
   match calculate(operands, key) {
     Ok(Number(answer)) => FiniteF64::of(answer),
     Err(UnsupportedOperator) => Ok(None),
   }
+}
+
+fn apply_key(operator: Operator) -> Result<u8, Never> {
+  Ok(match operator {
+    Operator::Add => b'+',
+    Operator::Subtract => b'-',
+    Operator::Multiply => b'*',
+    Operator::Divide => b'/',
+  })
 }
 
 const TRUSTED: i32 = 12;

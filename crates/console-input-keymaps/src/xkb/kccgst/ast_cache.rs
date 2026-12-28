@@ -115,10 +115,7 @@ impl AstCache {
         })
       }
     };
-    let desired_map = match file_map {
-      Some(named) => MapName::Named(named),
-      None => MapName::Default,
-    };
+    let Ok(desired_map) = Self::get_desired_map(file_map);
     let wanted = Wanted {
       key,
       file_map,
@@ -142,6 +139,13 @@ impl AstCache {
 
     let Ok(not_found) = not_found(tables.interner, file, file_map, include_span);
     Err(not_found)
+  }
+
+  fn get_desired_map(file_map: Option<Interned>) -> Result<MapName, Never> {
+    Ok(match file_map {
+      Some(named) => MapName::Named(named),
+      None => MapName::Default,
+    })
   }
 }
 
@@ -201,6 +205,15 @@ fn attempt(
   let Ok(new_span) = tables.map.repeat(entry.span, include_span);
   let delta = new_span.lo.within_limits_subtract(entry.span.lo);
 
+  attempt_with_delta(tables, remaining_runtime, entry, delta)
+}
+
+fn attempt_with_delta(
+  tables: &mut Tables<'_, '_, '_>,
+  remaining_runtime: &mut u64,
+  entry: &mut SeenMap,
+  delta: u32,
+) -> Result<Option<Spanned<Item>>, Never> {
   Ok(match &entry.tokens_or_item {
     TokensOrItem::Invalid => None,
     TokensOrItem::Item(item) => Some(item.clone_with_delta(delta)),
@@ -258,6 +271,14 @@ fn chosen(
 
   let Ok(first) = first_instead(tables, wanted, value, fallback);
 
+  chosen_tables(tables, wanted, first)
+}
+
+fn chosen_tables(
+  tables: &mut Tables<'_, '_, '_>,
+  wanted: Wanted,
+  first: Option<u32>,
+) -> Result<u32, Spanned<AstCacheError>> {
   match first {
     Some(at) => Ok(at),
     None => {
@@ -375,17 +396,23 @@ fn next_map(
   let Ok(at) = fitted::<_, u32>(value.maps.len());
   value.maps.push(seen_map);
   let Ok(()) = remember_default(tables, value, at, default);
-  let map_name = match name {
-    Some(named) => MapName::Named(named.val),
-    None => MapName::Unnamed,
-  };
+  let Ok(map_name) = next_map_for_map_name(tables, value, ty, name, at);
+
+  next_map_with_map_name(wanted, default, at, map_name)
+}
+
+fn next_map_for_map_name(
+  tables: &mut Tables<'_, '_, '_>,
+  value: &mut Value,
+  ty: Spanned<CodeType>,
+  name: Option<Spanned<Interned>>,
+  at: u32,
+) -> Result<MapName, Never> {
+  let Ok(map_name) = next_map_map_name(name);
 
   match value.map_names.entry(map_name) {
     Entry::Occupied(_) => {
-      let span = match name {
-        Some(named) => named.span,
-        None => ty.span,
-      };
+      let Ok(span) = next_map_for_occupied(ty, name);
       let Ok(()) = tables.diagnostics.push(
         tables.map,
         DiagnosticKind::DuplicateItemName,
@@ -397,6 +424,32 @@ fn next_map(
     }
   }
 
+  Ok(map_name)
+}
+
+fn next_map_map_name(name: Option<Spanned<Interned>>) -> Result<MapName, Never> {
+  Ok(match name {
+    Some(named) => MapName::Named(named.val),
+    None => MapName::Unnamed,
+  })
+}
+
+fn next_map_for_occupied(
+  ty: Spanned<CodeType>,
+  name: Option<Spanned<Interned>>,
+) -> Result<Span, Never> {
+  Ok(match name {
+    Some(named) => named.span,
+    None => ty.span,
+  })
+}
+
+fn next_map_with_map_name(
+  wanted: Wanted,
+  default: Option<Span>,
+  at: u32,
+  map_name: MapName,
+) -> Result<ControlFlow<Option<u32>>, Never> {
   Ok(match (default, wanted.desired_map) {
     (Some(_), MapName::Default) => ControlFlow::Break(Some(at)),
     (Some(_) | None, desired) => match Equality::from(desired == map_name) {
@@ -461,6 +514,15 @@ fn first_instead(
     }
   };
 
+  first_instead_fallback(tables, wanted, fallback, at)
+}
+
+fn first_instead_fallback(
+  tables: &mut Tables<'_, '_, '_>,
+  wanted: Wanted,
+  fallback: &mut Fallback,
+  at: u32,
+) -> Result<Option<u32>, Never> {
   match *fallback {
     Fallback::Reported => {}
     Fallback::Unreported => {

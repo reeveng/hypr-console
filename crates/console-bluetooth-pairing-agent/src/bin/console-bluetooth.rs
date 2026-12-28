@@ -68,11 +68,11 @@ use std::process::ExitCode;
 
 use console_bluetooth_client::adapter::{self, Discovery, Power};
 use console_bluetooth_client::agent::PinCode;
+use console_bluetooth_client::command::{self, Action, Once};
 use console_bluetooth_client::objects::{self, Objects};
 use console_bluetooth_pairing_agent::agent::{self, Pins};
 use console_bluetooth_pairing_agent::calls::{self, Calls};
 use console_bluetooth_pairing_agent::cards;
-use console_bluetooth_client::command::{self, Action, Once};
 use console_bluetooth_pairing_agent::errors::Error;
 use console_bluetooth_pairing_agent::introduction::{
   self, Effect, Input, Introduction, Method, Outcome, Request, State,
@@ -174,35 +174,37 @@ fn turn(running: Running) -> Result<Step<Running, Outcome>, Never> {
 
   match ended {
     Some(outcome) => Ok(Step::Halt(outcome)),
-    None => {
-      let Running {
-        mut bus,
-        state: before,
-        lost,
-      } = running;
-
-      let request = match lost {
-        Some(why) => Request::Lost(why),
-        None => match console_bus::connection::Effect::run(Dispatcher::receive(), &mut bus) {
-          Ok(Dispatched::Message(received)) => Request::Received(received),
-          Ok(Dispatched::TimedOut(_method)) => Request::Lost(ConnectionError::TimedOut),
-          Err(disconnected) => Request::Lost(disconnected.reason),
-        },
-      };
-
-      let Ok(Transition { state, effects }) = Introduction::transition(before, request);
-      let Ok(next) = carried(
-        Running {
-          bus,
-          state,
-          lost: None,
-        },
-        effects,
-      );
-
-      Ok(Step::Again(next))
-    }
+    None => turn_running(running),
   }
+}
+
+fn turn_running(running: Running) -> Result<Step<Running, Outcome>, Never> {
+  let Running {
+    mut bus,
+    state: before,
+    lost,
+  } = running;
+
+  let request = match lost {
+    Some(why) => Request::Lost(why),
+    None => match console_bus::connection::Effect::run(Dispatcher::receive(), &mut bus) {
+      Ok(Dispatched::Message(received)) => Request::Received(received),
+      Ok(Dispatched::TimedOut(_method)) => Request::Lost(ConnectionError::TimedOut),
+      Err(disconnected) => Request::Lost(disconnected.reason),
+    },
+  };
+
+  let Ok(Transition { state, effects }) = Introduction::transition(before, request);
+  let Ok(next) = carried(
+    Running {
+      bus,
+      state,
+      lost: None,
+    },
+    effects,
+  );
+
+  Ok(Step::Again(next))
 }
 
 fn introduce(bus: Bus, address: Address, pins: Pins) -> Result<Outcome, Never> {
@@ -291,7 +293,11 @@ fn once_only(mut bus: Bus, once: &Once) -> Result<Outcome, Never> {
     Err(error) => return Ok(Err(error)),
   };
 
-  let Ok(planned) = calls::calls(&objects, once);
+  once_only_with_objects(bus, once, &objects)
+}
+
+fn once_only_with_objects(bus: Bus, once: &Once, objects: &Objects) -> Result<Outcome, Never> {
+  let Ok(planned) = calls::calls(objects, once);
 
   let (name, messages) = match planned {
     Ok(Calls::Needed { name, messages }) => (name, messages),
@@ -349,6 +355,10 @@ fn search(mut bus: Bus) -> Result<Outcome, Never> {
     1.. => {}
   }
 
+  search_with_radios(bus, &radios)
+}
+
+fn search_with_radios(bus: Bus, radios: &[String]) -> Result<Outcome, Never> {
   let started = radios.iter().try_fold(bus, |mut asking, radio| {
     let Ok(starting) = adapter::start_discovery(ObjectPath(radio));
 
@@ -413,7 +423,20 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok(went) = match action {
+  let Ok(went) = main_went(action, bus);
+
+  match went {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(error) => {
+      let Ok(code) = said_wrong(&error);
+
+      code
+    }
+  }
+}
+
+fn main_went(action: Action, bus: Bus) -> Result<Result<(), Error>, Never> {
+  match action {
     Action::Introduce { address, pin } => {
       let Ok(drawn) = chosen();
 
@@ -428,14 +451,5 @@ fn main() -> ExitCode {
     }
     Action::Search => search(bus),
     Action::Once(once) => once_only(bus, &once),
-  };
-
-  match went {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(error) => {
-      let Ok(code) = said_wrong(&error);
-
-      code
-    }
   }
 }

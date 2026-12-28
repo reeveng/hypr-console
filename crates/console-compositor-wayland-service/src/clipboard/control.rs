@@ -46,7 +46,7 @@ impl Selection {
 
 pub(super) struct Watcher {
   device: ExtDataControlDeviceV1,
-  delivered: Delivery<ObjectId>,
+  delivered: Distinct<ObjectId>,
 }
 
 impl Clipboard {
@@ -100,28 +100,23 @@ impl Clipboard {
       let source = match current {
         None => {
           match watcher.delivered {
-            Delivery::Current(_) => device.selection(None),
-            Delivery::Pending => {}
+            Distinct::Current(_) => device.selection(None),
+            Distinct::Unknown => {}
           }
 
-          watcher.delivered = Delivery::Pending;
+          let Ok(()) = watcher.delivered.invalidate();
           continue;
         }
         Some(source) => source,
       };
       let Ok(source_id) = source.id();
-      let Ok(change) = Delivery::handle(
-        std::mem::take(&mut watcher.delivered),
-        DeliveryRequest::Refresh(Some(source_id.clone())),
-      );
-      watcher.delivered = change.state;
-
-      match change.effect {
+      let Ok(change) = delivery(&mut watcher.delivered, Some(source_id));
+      let id = match change {
         None => continue,
-        Some(SendSelection(_)) => {}
-      }
+        Some(SendSelection(id)) => id,
+      };
 
-      let contents = match self.sources.get(&source_id) {
+      let contents = match self.sources.get(id) {
         Some(contents) => contents,
         None => continue,
       };
@@ -174,7 +169,7 @@ impl HandleRequest<ExtDataControlManagerV1, ()> for Desktop {
         device.selection(None);
         state.clipboard.watchers.push(Watcher {
           device,
-          delivered: Delivery::Pending,
+          delivered: Distinct::Unknown,
         });
       }
       (REQ_CREATE_DATA_SOURCE_SINCE.., Request::CreateDataSource { id }) => {
@@ -301,18 +296,18 @@ impl HandleRequest<ExtDataControlOfferV1, Selection> for Desktop {
     match (wire.version(), request, state.lock_status()) {
       (REQ_RECEIVE_SINCE.., Request::Receive { mime_type, fd }, Ok(LockStatus::Unlocked)) => {
         let Ok(source_id) = source.id();
-        let permitted = state.clipboard.selected.as_ref() == Some(source)
-          && state
-            .clipboard
-            .sources
-            .get(&source_id)
-            .is_some_and(|contents| contents.formats.contains(&mime_type));
+        let current = state.clipboard.selected.as_ref() == Some(source);
+        let offered = state
+          .clipboard
+          .sources
+          .get(&source_id)
+          .is_some_and(|contents| contents.formats.contains(&mime_type));
 
-        match console_core_computer_concepts::Equality::from(permitted) {
-          console_core_computer_concepts::Equality::Equal => {
+        match (current, offered) {
+          (true, true) => {
             let Ok(()) = source.send(mime_type, fd.as_fd());
           }
-          console_core_computer_concepts::Equality::Unequal => {}
+          _ => {}
         }
       }
       (_, _, _) => {}

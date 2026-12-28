@@ -118,14 +118,7 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
     scale,
     home,
   } = controls;
-  let level = match &brightness {
-    Some(shown) => {
-      let Ok(said) = console_application_settings_controls::level::said(shown.points, Muted::No);
-
-      said
-    }
-    None => YET.to_string(),
-  };
+  let Ok(level) = screen_rows_with_level(&brightness);
   let Ok(screen_brightness) = LocalLocale::run(text(&Word::Brightness));
   let Ok(bright) = Row::text(&screen_brightness, Aside(&level));
   let Ok(bright_2) = bright.with_level(dim);
@@ -159,6 +152,19 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
   rows.extend(home);
 
   Ok(rows)
+}
+
+fn screen_rows_with_level(
+  brightness: &Option<crate::contract::Shown>,
+) -> Result<std::string::String, Never> {
+  Ok(match brightness {
+    Some(shown) => {
+      let Ok(said) = console_application_settings_controls::level::said(shown.points, Muted::No);
+
+      said
+    }
+    None => YET.to_string(),
+  })
 }
 
 pub struct ScreenScale<'a> {

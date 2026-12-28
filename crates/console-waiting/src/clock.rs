@@ -20,11 +20,11 @@
 //! held is a span to stop for, which is all its own trait used to say, and a
 //! second trait for one method was a second answer to where a thread sleeps.
 
-use console_core_time::ElapsedTime;
-use console_core_time::DurationArithmetic;
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 #[cfg(feature = "std")]
 use console_core_time::{MonotonicClock, monotonic_time};
 #[cfg(feature = "std")]

@@ -6,11 +6,11 @@ use console_bus::connection::{self, LocalBus};
 use console_core_internal_programs::InternalProgram;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_randomness::{Randomness, SystemRandomness};
-use console_music_library::library::AlbumQueue;
 use console_music_client::{
   queue,
   queue::{Edit, Placement, Track},
 };
+use console_music_library::library::AlbumQueue;
 use console_panel_user_interface::page::{SELECT, SHOW_IN_FILES, Subject};
 use std::path::PathBuf;
 
@@ -60,14 +60,16 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
 
       Ok(rows)
     }
-    Some([]) | None => {
-      let playing = player::LocalPlayer::run(player::playing())?;
-      let sound = playing.map(|track| track.sound);
-      let row = fallback(sound, tracks.as_deref(), || offer_music(held))?;
-
-      Ok(vec![row])
-    }
+    Some([]) | None => rows_with_tracks(held, &tracks),
   }
+}
+
+fn rows_with_tracks(held: &Panel, tracks: &Option<Vec<Track>>) -> Result<Vec<Row>, Never> {
+  let playing = player::LocalPlayer::run(player::playing())?;
+  let sound = playing.map(|track| track.sound);
+  let row = fallback(sound, tracks.as_deref(), || offer_music(held))?;
+
+  Ok(vec![row])
 }
 
 fn fallback(
@@ -97,7 +99,7 @@ fn offer_music(held: &Panel) -> Result<Row, Never> {
 fn suggestion(
   held: &Panel,
   paths: &[PathBuf],
-  randomness: &mut impl Randomness,
+  randomness: &mut impl Randomness<Error: std::fmt::Display>,
 ) -> Result<Row, Never> {
   let song = random_song(paths, randomness)?;
 
@@ -113,7 +115,7 @@ fn suggestion(
 
 fn random_song<'a>(
   paths: &'a [PathBuf],
-  randomness: &mut impl Randomness,
+  randomness: &mut impl Randomness<Error: std::fmt::Display>,
 ) -> Result<Option<&'a Path>, Never> {
   match paths {
     [] | [_] => return Ok(paths.first().map(PathBuf::as_path)),
@@ -247,15 +249,21 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
     Edit::Jump(_) | Edit::Remove(_) => {}
   }
 
+  edit_refresh(edit, showing)
+}
+
+fn edit_refresh(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
   match connection::Effect::run(queue::edit(edit), &mut LocalBus) {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!("could not edit the music queue: {fault}");
-      let Ok(()) = console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
-        console_notifications_client::Application("Music"),
-        "Could not update the queue",
-        None,
-      ));
+      let Ok(()) = console_notifications_client::LocalNotifications::run(
+        console_notifications_client::notify(
+          console_notifications_client::Application("Music"),
+          "Could not update the queue",
+          None,
+        ),
+      );
     }
   }
 
@@ -272,6 +280,8 @@ mod tests {
   struct Draw(u8);
 
   impl Randomness for Draw {
+    type Error = std::io::Error;
+
     fn fill(&mut self, bytes: &mut [u8]) -> std::io::Result<()> {
       bytes.fill(self.0);
 

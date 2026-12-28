@@ -1,7 +1,7 @@
 use console_compositor::{LocalCompositor, socket::Connection};
 use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
 use console_core_places::{LocalPlaces, Locations};
-use console_draw_surface::{SurfaceProvider, LocalSurfaces};
+use console_draw_surface::{LocalSurfaces, SurfaceProvider};
 use console_events_client::ipc::{ConnectionService, LocalEvents};
 use console_operating_system::unix_datagram::{Datagrams, LocalDatagrams};
 use console_operating_system_palette::LocalPalette;

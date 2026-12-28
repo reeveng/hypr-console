@@ -11,8 +11,8 @@ use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use console_kernel::interrupts::Address;
 use console_kernel::memory::{Frames, Heap, MEBIBYTE, MemoryMap};
-use console_kernel::screen::Presentation;
 use console_kernel::{ByteCount, Exit};
+use console_operating_system_consoleos::display::Presentation;
 
 use crate::acpi;
 use crate::allocator;
@@ -151,15 +151,16 @@ fn launch(
     firmware::configuration::Calculator,
   ),
 ) -> ! {
-  match generation::CALCULATOR {
-    Some(calculator) => start_generation(
+  match (generation::CALCULATOR, cfg!(feature = "consoleos")) {
+    (Some(calculator), _) => start_generation(
       reserved,
       trap_stack,
       acpi_root,
       calculator,
       calculator_configuration,
     ),
-    None => start_fixture(serial, reserved, trap_stack, owned, acpi_root),
+    (None, true) => stop(format_args!("ConsoleOS requires an approved generation")),
+    (None, false) => start_fixture(serial, reserved, trap_stack, owned, acpi_root),
   }
 }
 
@@ -216,19 +217,58 @@ fn report_memory(
   Ok(owned)
 }
 
+fn admit_calculator(
+  installed: Vec<u8>,
+) -> Result<Option<console_operating_system_consoleos::program_runtime::Application>, Never> {
+  match installed.as_slice() {
+    [] => Ok(None),
+    [_, ..] => match console_operating_system_consoleos::program_runtime::Application::admit(
+      console_core_state_machine::identity::Program(1),
+      "calculator",
+      installed,
+      console_kernel::files::FileId(*b"calculator-prefs"),
+    ) {
+      Ok(application) => Ok(Some(application)),
+      Err(error) => stop(format_args!("Calculator admission failed: {error}")),
+    },
+  }
+}
+
+fn prepare_memory(reserved: &mut Reserved) -> Result<(), Never> {
+  match BootstrapProcessor::run(reserved.prepare()) {
+    Ok(()) => Ok(()),
+    Err(error) => stop(format_args!("could not prepare user memory: {error}")),
+  }
+}
+
 fn start_generation(
   reserved: &mut Reserved,
   trap_stack: Address,
   acpi_root: Option<acpi::Root>,
-  calculator: &'static [u8],
-  calculator_configuration: firmware::configuration::Calculator,
+  approved: &'static [u8],
+  firmware_settings: firmware::configuration::Calculator,
 ) -> ! {
-  match BootstrapProcessor::run(reserved.prepare()) {
-    Ok(()) => {}
-    Err(error) => stop(format_args!("could not prepare user memory: {error}")),
-  }
+  let Ok(()) = prepare_memory(reserved);
 
   let Ok(machine) = machine();
+
+  #[cfg(feature = "consoleos")]
+  let (installed, calculator_configuration, admission) = {
+    let _unused = firmware_settings;
+    let mount = crate::virtio_block::recovery::mount_consoleos(approved);
+
+    match crate::virtio_block::LocalBlockStorage::run(mount) {
+      Ok(volume) => volume,
+      Err(error) => stop(format_args!("ConsoleOS refused the system disk: {error}")),
+    }
+  };
+  #[cfg(not(feature = "consoleos"))]
+  let (installed, calculator_configuration) = (approved.to_vec(), firmware_settings);
+  let Ok(calculator) = admit_calculator(installed);
+  #[cfg(feature = "consoleos")]
+  let Ok(()) = input::line(format_args!(
+    "ConsoleOS opened the installed generation ({admission:?})"
+  ));
 
   match generation::run(
     (acpi_root, machine),
@@ -305,10 +345,7 @@ fn native_session(serial: &Serial, reserved: &mut Reserved, stack: Address) -> !
 
 #[cfg(feature = "native-session")]
 fn run_session(serial: &Serial, reserved: &mut Reserved, stack: Address) -> ! {
-  match BootstrapProcessor::run(reserved.prepare()) {
-    Ok(()) => {}
-    Err(error) => stop(format_args!("could not prepare user memory: {error}")),
-  }
+  let Ok(()) = prepare_memory(reserved);
 
   match userspace::scheduled::check(stack).run(reserved) {
     Ok(()) => {
@@ -504,7 +541,7 @@ fn stop(why: core::fmt::Arguments<'_>) -> ! {
 }
 
 fn own_exceptions(serial: &Serial, trap_stack: Address) -> Result<(), Never> {
-  match exceptions::install(trap_stack) {
+  match BootstrapProcessor::run(exceptions::install(trap_stack)) {
     Ok(()) => {}
     Err(error) => {
       let Ok(()) = say(
@@ -572,21 +609,27 @@ fn count_ticks(serial: &Serial) -> Result<(), Never> {
     reason = "the boot test allocates and frees initialized blocks to verify reuse after ExitBootServices"
   )
 )]
+#[doc = "Installed boots verify a single page. Fixtures stress repeated large allocations."]
 fn heap_check(serial: &Serial) -> Result<(), Never> {
-  let first = core::hint::black_box(alloc::vec![0xa5_u8; 1_048_576]);
+  #[cfg(feature = "consoleos")]
+  let (allocate, repetitions) = (|byte| core::hint::black_box(alloc::vec![byte;4096]), 1);
+  #[cfg(not(feature = "consoleos"))]
+  let (allocate, repetitions) = (
+    |byte| core::hint::black_box(alloc::vec![byte;1_048_576]),
+    16,
+  );
+  let first = allocate(0xa5_u8);
   let address = u64::try_from(first.as_ptr().expose_provenance());
 
   drop(first);
 
-  for _ in 0..16 {
-    let again = core::hint::black_box(alloc::vec![0x3c_u8; 1_048_576]);
+  for _ in 0..repetitions {
+    let again = allocate(0x3c_u8);
+    let reused = u64::try_from(again.as_ptr().expose_provenance()) == address;
 
-    match console_core_computer_concepts::Equality::from(
-      u64::try_from(again.as_ptr().expose_provenance()) == address
-        && again.iter().all(|byte| *byte == 0x3c),
-    ) {
-      console_core_computer_concepts::Equality::Equal => drop(again),
-      console_core_computer_concepts::Equality::Unequal => {
+    match (reused, again.iter().all(|byte| *byte == 0x3c)) {
+      (true, true) => drop(again),
+      _ => {
         let Ok(()) = say(
           serial,
           format_args!("console-kernel: freed heap memory was not reused"),

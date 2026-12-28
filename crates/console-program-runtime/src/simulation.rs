@@ -7,10 +7,10 @@
 //! unexpected effect, an unfinished script, or an exhausted execution limit
 //! is an error. Shutdown discards scheduled replies for jobs still in flight.
 
-use console_core_iteration::reject::*;
-use console_core_arithmetic::WithinLimitsAdd;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use core::fmt;
 
 use console_core_never::Never;
@@ -104,7 +104,7 @@ impl<E, F> Simulation<E, F> {
   }
 
   pub fn finish(&self) -> Result<(), SimulationError> {
-    match ScriptStatus::from(self.expected.is_empty() && self.arrivals.is_empty()) {
+    match ScriptStatus::from(matches!((self.expected.len(), self.arrivals.len()), (0, 0))) {
       ScriptStatus::Complete => Ok(()),
       ScriptStatus::Pending => {
         let effects = u64::try_from(self.expected.len())

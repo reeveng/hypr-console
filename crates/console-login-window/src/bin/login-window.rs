@@ -43,9 +43,9 @@
 //! frame and the desktop worker reports successful launch over stdout.
 //! The desktop itself sends output to the journal.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
 use console_core_iteration::reject::*;
 use console_core_places::LocalPlaces;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
@@ -74,10 +74,10 @@ use console_login_window::system::{self, LocalLoginResources, Person, Terminal};
 use console_login_window::way_in::{Autologin, Before, Ended, FELL, WayIn, way_in};
 use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wake};
 use console_operating_system::program_lifetime::{BoundToParent, LocalSignals, alongside};
-use console_readiness::LocalServiceManager;
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_program_lifetime::LocalChildren;
+use console_readiness::LocalServiceManager;
 use console_session::{LoginBackend, PlasmaLogin};
-use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 
 const CONSOLE: &str = "/dev/tty1";
 
@@ -116,38 +116,19 @@ const DESKTOP_SESSION: &str = "desktop";
 
 const TERMINAL: &str = "getty@tty1.service";
 
-enum LoginWindowError {
-  Nobody(String),
-  Account(String, io::Error),
-  Console(io::Error),
-  Session(LoginError),
-  Starting(io::Error),
-  GreeterLeft,
-  NoDesktop(String),
-  Pattern(PatternStoreError),
-  FellWithNoPattern,
-  Fell,
-}
-
-impl std::fmt::Display for LoginWindowError {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      LoginWindowError::Nobody(name) => write!(to, "{name} is not an account on this machine"),
-      LoginWindowError::Account(name, why) => write!(to, "cannot look {name} up: {why}"),
-      LoginWindowError::Console(why) => write!(to, "cannot hold {CONSOLE}: {why}"),
-      LoginWindowError::Session(why) => write!(to, "{why}"),
-      LoginWindowError::Starting(why) => write!(to, "cannot start: {why}"),
-      LoginWindowError::GreeterLeft => {
-        write!(to, "the greeter went away without anybody logging in")
-      }
-      LoginWindowError::NoDesktop(named) => write!(to, "{named} names no command to run"),
-      LoginWindowError::Pattern(why) => write!(to, "{why}"),
-      LoginWindowError::FellWithNoPattern => write!(
-        to,
-        "the desktop fell, and with no pattern kept there is nothing for the greeter to ask"
-      ),
-      LoginWindowError::Fell => write!(to, "what this session started ended badly"),
-    }
+console_core_failures::failure! {
+  enum LoginWindowError {
+    Nobody(name: String) => "{name} is not an account on this machine",
+    Account(name: String, why: io::Error) => "cannot look {name} up: {why}",
+    Console(why: io::Error) => "cannot hold {CONSOLE}: {why}",
+    Session(why: LoginError) => "{why}",
+    Starting(why: io::Error) => "cannot start: {why}",
+    GreeterLeft => "the greeter went away without anybody logging in",
+    NoDesktop(named: String) => "{named} names no command to run",
+    Pattern(why: PatternStoreError) => "{why}",
+    FellWithNoPattern =>
+      "the desktop fell, and with no pattern kept there is nothing for the greeter to ask",
+    Fell => "what this session started ended badly",
   }
 }
 
@@ -192,12 +173,12 @@ fn main() -> ExitCode {
         input,
         &console_waiting::clock::SystemMonotonicClock,
       )
-        .provide_service((
-          console_core_processes::pipe::LocalPipes,
-          console_login_window::LocalAuthenticationFiles,
-          console_login_session::LocalPam,
-        ))
-        .run(&mut ());
+      .provide_service((
+        console_core_processes::pipe::LocalPipes,
+        console_login_window::LocalAuthenticationFiles,
+        console_login_session::LocalPam,
+      ))
+      .run(&mut ());
       return status;
     }
     Some((fingerprint::WORKER, [operation, person])) => {
@@ -210,7 +191,11 @@ fn main() -> ExitCode {
         console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL));
       let Ok(now) =
         console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      let request = fingerprint::WorkerRequest { operation, person, login_name };
+      let request = fingerprint::WorkerRequest {
+        operation,
+        person,
+        login_name,
+      };
       let Ok(status) = fingerprint::work(request, now)
         .provide_service((fingerprint::LocalBus, console_login_session::LocalPam))
         .run(&mut ());
@@ -238,15 +223,7 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
   let Ok(fell) = line.presence(FELL);
 
   let decided = match session {
-    None => match (autologin, fell) {
-      (Presence::Present, Presence::Absent) => {
-        Ok(Arguments::Window(name.clone(), Autologin::Yes))
-      }
-      (Presence::Absent, Presence::Absent) => Ok(Arguments::Window(name.clone(), Autologin::No)),
-      (Presence::Present | Presence::Absent, Presence::Present) => {
-        Err(Reason::ExtraArgument(FELL.spelling.to_string()))
-      }
-    },
+    None => asked_window(name, autologin, fell),
     Some(kind) => match (autologin, kind, fell) {
       (Presence::Absent, GREETER_SESSION, Presence::Absent) => Ok(Arguments::Worker(
         Worker::Greeter(Before::Boot),
@@ -274,6 +251,27 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
     },
   };
 
+  asked_with_decided(&line, decided)
+}
+
+fn asked_window(
+  name: &String,
+  autologin: Presence,
+  fell: Presence,
+) -> core::result::Result<Arguments, Reason> {
+  match (autologin, fell) {
+    (Presence::Present, Presence::Absent) => Ok(Arguments::Window(name.clone(), Autologin::Yes)),
+    (Presence::Absent, Presence::Absent) => Ok(Arguments::Window(name.clone(), Autologin::No)),
+    (Presence::Present | Presence::Absent, Presence::Present) => {
+      Err(Reason::ExtraArgument(FELL.spelling.to_string()))
+    }
+  }
+}
+
+fn asked_with_decided(
+  line: &console_core_arguments::CommandLine<console_core_arguments::NoSubcommand>,
+  decided: core::result::Result<Arguments, Reason>,
+) -> Result<Arguments, ValidationError> {
   match decided {
     Ok(asked) => Ok(asked),
     Err(reason) => {
@@ -302,12 +300,20 @@ fn looped(name: &str, autologin: Autologin) -> Result<(), LoginWindowError> {
 
   shown.map_err(LoginWindowError::Console)?;
 
+  looped_with_greeter(autologin, &person, &greeter)
+}
+
+fn looped_with_greeter(
+  autologin: Autologin,
+  person: &Person,
+  greeter: &Person,
+) -> Result<(), LoginWindowError> {
   let turned = iterate(Before::Boot, |before| {
     Ok(
       match turn(
         Turn {
-          person: &person,
-          greeter: &greeter,
+          person: person,
+          greeter: greeter,
           autologin,
         },
         before,
@@ -351,6 +357,13 @@ fn turn(around: Turn<'_>, before: Before) -> Result<Step<Before, ()>, LoginWindo
     WayIn::Refuse => return Err(LoginWindowError::FellWithNoPattern),
   };
 
+  turn_with_person(person, choice)
+}
+
+fn turn_with_person(
+  person: &Person,
+  choice: Choice,
+) -> Result<Step<Before, ()>, LoginWindowError> {
   match choice {
     Choice::LoggedIn => {
       let ran = desktop(person);
@@ -397,18 +410,25 @@ fn worker_words(kind: Worker, name: &str) -> Result<Vec<String>, Never> {
 }
 
 fn worked(kind: Worker, name: &str) -> Result<(), LoginWindowError> {
-  let looked = looked_up(name);
-  let person = looked?;
-  let ran = match kind {
-    Worker::Greeter(before) => greeter_session(&person, before),
-    Worker::Desktop => desktop_session(&person, &mut PlasmaLogin),
-  };
+  let ran = worked_ran(kind, name)?;
   let ended = ran?;
 
   match ended {
     Ended::Well => Ok(()),
     Ended::Fell => Err(LoginWindowError::Fell),
   }
+}
+
+fn worked_ran(
+  kind: Worker,
+  name: &str,
+) -> Result<core::result::Result<Ended, LoginWindowError>, LoginWindowError> {
+  let looked = looked_up(name);
+  let person = looked?;
+  Ok(match kind {
+    Worker::Greeter(before) => greeter_session(&person, before),
+    Worker::Desktop => desktop_session(&person, &mut PlasmaLogin),
+  })
 }
 
 fn looked_up(name: &str) -> Result<Person, LoginWindowError> {
@@ -708,7 +728,25 @@ fn greeted(
     fingerprint,
     patterns: PatternAttempts::default(),
   };
-  let ended = iterate(&mut conversation, |current| {
+  let Ok(ended) = greeted_iterate(hash, &mut conversation);
+  let choice = match ended {
+    Ok(outcome) => outcome?,
+    Err(Endless) => return Err(LoginWindowError::GreeterLeft),
+  };
+
+  drop(conversation.fingerprint);
+
+  greeted_with_running(&mut running, choice)
+}
+
+fn greeted_iterate(
+  hash: &Hash,
+  conversation: &mut Conversation,
+) -> core::result::Result<
+  core::result::Result<core::result::Result<Choice, LoginWindowError>, Endless>,
+  Never,
+> {
+  Ok(iterate(conversation, |current| {
     Ok(
       match current.heard(hash, || {
         let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
@@ -719,14 +757,13 @@ fn greeted(
         Err(fault) => Step::Halt(Err(fault)),
       },
     )
-  });
-  let choice = match ended {
-    Ok(outcome) => outcome?,
-    Err(Endless) => return Err(LoginWindowError::GreeterLeft),
-  };
+  }))
+}
 
-  drop(conversation.fingerprint);
-
+fn greeted_with_running(
+  running: &mut BoundToParent,
+  choice: Choice,
+) -> Result<Choice, LoginWindowError> {
   match choice {
     Choice::LoggedIn => {
       let _greeter_exit = console_waiting::clock::LiveClock::run(running.wait())
@@ -768,14 +805,14 @@ impl Conversation {
     clock: impl Fn() -> std::time::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let line = match self.input.read() {
-          Ok(Some(line)) => line,
-          Ok(None) => return Ok(Step::Again(())),
-          Err(fault) => {
-            console_core_logging::debug!("could not read the greeter's request: {fault}");
+      Ok(Some(line)) => line,
+      Ok(None) => return Ok(Step::Again(())),
+      Err(fault) => {
+        console_core_logging::debug!("could not read the greeter's request: {fault}");
 
-            return Err(LoginWindowError::GreeterLeft);
-          }
-        };
+        return Err(LoginWindowError::GreeterLeft);
+      }
+    };
 
     let Ok(request) = from_greeter(&line);
     self.handle_request(request, hash, clock)
@@ -788,21 +825,21 @@ impl Conversation {
     clock: impl Fn() -> std::time::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let reply = match request {
-          Some(FromGreeter::Ready) => return Self::signal_ready(),
-          Some(FromGreeter::Login(secret)) => {
-            let Ok(reply) = self.patterns.check(&secret, hash, clock());
-            Some(reply)
-          }
-          Some(FromGreeter::Fingerprint) => {
-            let Ok(event) = Verifier::scan().run(&mut self.fingerprint);
-            event.map(ToGreeter::from)
-          }
-          Some(FromGreeter::Terminal) => return Ok(Step::Halt(Choice::Terminal)),
-          None => {
-            console_core_logging::warn!("the greeter sent an unknown request");
-            None
-          }
-        };
+      Some(FromGreeter::Ready) => return Self::signal_ready(),
+      Some(FromGreeter::Login(secret)) => {
+        let Ok(reply) = self.patterns.check(&secret, hash, clock());
+        Some(reply)
+      }
+      Some(FromGreeter::Fingerprint) => {
+        let Ok(event) = Verifier::scan().run(&mut self.fingerprint);
+        event.map(ToGreeter::from)
+      }
+      Some(FromGreeter::Terminal) => return Ok(Step::Halt(Choice::Terminal)),
+      None => {
+        console_core_logging::warn!("the greeter sent an unknown request");
+        None
+      }
+    };
 
     self.respond(reply)
   }
@@ -856,15 +893,17 @@ fn listening(reading: &Reader<ChildStdout>, fingerprint: &Verifier) -> io::Resul
 fn wait_for_input(watched: Vec<WatchSource<'_>>) -> io::Result<Ready> {
   const INTERVAL: console_core_time::Duration = console_core_time::Duration::new(30, 0);
   let received = iterate(watched, |mut descriptors| {
-    Ok(match classify_io(wait_sources(&mut descriptors, Some(&INTERVAL))) {
-      Ok(0) | Err((IoCondition::Interrupted, _)) => Step::Again(descriptors),
-      Ok(_ready) => {
-        let greeter = descriptors.first().map(|source| source.observed);
-        let Ok(source) = ready_input(greeter);
-        Step::Halt(Ok(source))
-      }
-      Err((_condition, fault)) => Step::Halt(Err(io::Error::from(fault))),
-    })
+    Ok(
+      match classify_io(wait_sources(&mut descriptors, Some(&INTERVAL))) {
+        Ok(0) | Err((IoCondition::Interrupted, _)) => Step::Again(descriptors),
+        Ok(_ready) => {
+          let greeter = descriptors.first().map(|source| source.observed);
+          let Ok(source) = ready_input(greeter);
+          Step::Halt(Ok(source))
+        }
+        Err((_condition, fault)) => Step::Halt(Err(io::Error::from(fault))),
+      },
+    )
   });
 
   received.map_err(|Endless| io::Error::other("the greeter poll ended without a result"))?
@@ -896,8 +935,8 @@ fn send(writing: &mut impl Write, message: &ToGreeter) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::WithinLimitsAdd;
   use super::*;
+  use console_core_arithmetic::WithinLimitsAdd;
 
   #[derive(Default)]
   struct SessionPoll {

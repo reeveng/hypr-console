@@ -1,10 +1,10 @@
-use console_core_iteration::reject::*;
 use crate::Feature;
 use crate::explicit_answers::Flag;
 use crate::hb::common::{HB_FEATURE_GLOBAL_END, HB_FEATURE_GLOBAL_START};
 use alloc::vec;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::layout::*;
@@ -115,34 +115,14 @@ impl AatMapBuilder {
       Equality::Unequal => {}
     }
 
-    let Ok(idx) = ::console_core_number_conversion::fixed_index(
-      match Ok::<_, Never>(
-        match match feature_mappings.binary_search_by(|map| map.ot_feature_tag.cmp(&feature.tag))
-        {
-          Ok(value_) => Some(value_),
-          Err(_insertion_position) => None,
-        } {
-          Some(explicit_value) => explicit_value,
+    let mapping =
+      match feature_mappings.binary_search_by(|map| map.ot_feature_tag.cmp(&feature.tag)) {
+        Ok(found) => match feature_mappings.get(found) {
+          Some(entry) => entry,
           None => return Ok(None),
         },
-      ) {
-        Ok(idx) => idx,
-      },
-    );
-    let mapping = match feature_mappings.get({
-      let Ok(position) = console_core_number_conversion::index({
-        let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
-          match ::console_core_number_conversion::index(idx) {
-            Ok(native_position_) => native_position_,
-          },
-        );
-        native_position
-      });
-      position
-    }) {
-      Some(element) => element,
-      None => return Ok(None),
-    };
+        Err(_not_mapped) => return Ok(None),
+      };
 
     let mut feature_name = feat.find({
       let Ok(migrated_value) =
@@ -158,10 +138,13 @@ impl AatMapBuilder {
     match feature_name {
       Some(_available) => {}
       None => {
-        match crate::explicit_answers::Requirements::from(
-          mapping.aat_feature_type == FEATURE_TYPE_LOWER_CASE
-            && mapping.selector_to_enable == FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS,
-        ) {
+        match crate::explicit_answers::Requirements::from(matches!(
+          (mapping.aat_feature_type, mapping.selector_to_enable),
+          (
+            FEATURE_TYPE_LOWER_CASE,
+            FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS
+          )
+        )) {
           crate::explicit_answers::Requirements::Met => {
             feature_name = feat.find({
               let Ok(migrated_value) =
@@ -179,12 +162,7 @@ impl AatMapBuilder {
       count == 0
     }) {
       Some(feature_name_2) => {
-        let Ok(setting) = console_core_number_conversion::wrapped::<_, u16>(
-          match Equality::from(feature.value == 0) {
-            Equality::Unequal => mapping.selector_to_enable,
-            Equality::Equal => mapping.selector_to_disable,
-          },
-        );
+        let Ok(setting) = Self::add_feature_name(feature, mapping);
 
         self.features.push(FeatureRange {
           start: feature.start,
@@ -206,7 +184,62 @@ impl AatMapBuilder {
     Ok(Some(()))
   }
 
+  fn add_feature_name(
+    feature: &Feature,
+    mapping: &crate::hb::aat::layout::FeatureMapping,
+  ) -> Result<u16, Never> {
+    console_core_number_conversion::wrapped::<_, u16>(match Equality::from(feature.value == 0) {
+      Equality::Unequal => mapping.selector_to_enable,
+      Equality::Equal => mapping.selector_to_disable,
+    })
+  }
+
   pub fn compile(&mut self, face: &Shaper, m: &mut AatMap) -> Result<(), Never> {
+    let Ok(mut feature_events) = self.compile_feature_events();
+
+    feature_events.sort_by_key(|event| (event.index, event.start));
+
+    feature_events.push(FeatureEvent {
+      index: ({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(u32::MAX);
+        migrated_value
+      }),
+      start: false,
+      feature: FeatureInfo::default(),
+    });
+
+    let mut active_features = vec![];
+    let mut last_index = 0;
+
+    for event in &feature_events {
+      match Equality::from(event.index == last_index) {
+        Equality::Unequal => {
+          self.current_features.clone_from(&active_features);
+          self.range_first = last_index;
+          self.range_last = event.index.wrapping_sub(1);
+
+          let Ok(()) = self.compile_for_feature_events();
+
+          let Ok(_flags) = super::layout_morx_table::compile_flags(face, self, m);
+          last_index = event.index;
+        }
+        Equality::Equal => {}
+      }
+
+      match Flag::from(event.start) {
+        Flag::Set => {
+          active_features.push(event.feature);
+        }
+        Flag::Clear => {
+          let Ok(()) = expire_feature(&mut active_features, event.feature);
+        }
+      }
+    }
+
+    Self::compile_chain_flags(m)
+  }
+
+  fn compile_feature_events(&mut self) -> Result<Vec<FeatureEvent>, Never> {
     let mut feature_events = vec![];
 
     for feature in &self.features {
@@ -235,61 +268,32 @@ impl AatMapBuilder {
       });
     }
 
-    feature_events.sort_by_key(|event| (event.index, event.start));
+    Ok(feature_events)
+  }
 
-    feature_events.push(FeatureEvent {
-      index: ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(u32::MAX);
-        migrated_value
-      }),
-      start: false,
-      feature: FeatureInfo::default(),
-    });
+  fn compile_for_feature_events(&mut self) -> Result<(), Never> {
+    match crate::explicit_answers::Emptiness::from(self.current_features.is_empty()) {
+      crate::explicit_answers::Emptiness::NonEmpty => {
+        let feature_key = |feature: &FeatureInfo| {
+          let selector = match Flag::from(feature.is_exclusive) {
+            Flag::Set => 0,
+            Flag::Clear => feature.setting & !1,
+          };
 
-    let mut active_features = vec![];
-    let mut last_index = 0;
-
-    for event in &feature_events {
-      match Equality::from(event.index == last_index) {
-        Equality::Unequal => {
-          self.current_features.clone_from(&active_features);
-          self.range_first = last_index;
-          self.range_last = event.index.wrapping_sub(1);
-
-          match crate::explicit_answers::Emptiness::from(self.current_features.is_empty()) {
-            crate::explicit_answers::Emptiness::NonEmpty => {
-              let feature_key = |feature: &FeatureInfo| {
-                let selector = match Flag::from(feature.is_exclusive) {
-                  Flag::Set => 0,
-                  Flag::Clear => feature.setting & !1,
-                };
-
-                (feature.kind, selector)
-              };
-              self.current_features.sort_by_key(feature_key);
-              self
-                .current_features
-                .dedup_by_key(|feature| feature_key(feature));
-            }
-            crate::explicit_answers::Emptiness::Empty => {}
-          }
-
-          let Ok(_flags) = super::layout_morx_table::compile_flags(face, self, m);
-          last_index = event.index;
-        }
-        Equality::Equal => {}
+          (feature.kind, selector)
+        };
+        self.current_features.sort_by_key(feature_key);
+        self
+          .current_features
+          .dedup_by_key(|feature| feature_key(feature));
       }
-
-      match Flag::from(event.start) {
-        Flag::Set => {
-          active_features.push(event.feature);
-        }
-        Flag::Clear => {
-          let Ok(()) = expire_feature(&mut active_features, event.feature);
-        }
-      }
+      crate::explicit_answers::Emptiness::Empty => {}
     }
 
+    Ok(())
+  }
+
+  fn compile_chain_flags(m: &mut AatMap) -> Result<(), Never> {
     for chain_flags in &mut m.chain_flags {
       match chain_flags.last_mut() {
         Some(last) => {

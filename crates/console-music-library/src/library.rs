@@ -18,10 +18,10 @@
 //! or of what a person was looking at. What the panel walks for browsing is a
 //! different question with a different answer and it stays where it is.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Reader, read_prefix};
 use console_core_directory_listing::Directories;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_places::{Base, Locations};
 use console_core_state_machine::portable::run_shared;
@@ -64,9 +64,7 @@ pub fn playable(at: &Path) -> Result<Playable, Never> {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn queueable<Files: FileSystem + Reader>(
-  at: &Path,
-) -> impl Effect<Playable, Never, Files> {
+pub fn queueable<Files: FileSystem + Reader>(at: &Path) -> impl Effect<Playable, Never, Files> {
   move |files: &mut Files| {
     let Ok(kind) = playable(at);
 
@@ -153,14 +151,22 @@ fn parent_presence<Files: FileSystem>(
   files: &mut Files,
 ) -> Result<Option<DiskPresence>, io::Error> {
   match filesystem::metadata(parent).run(files) {
-    Ok(directory) => Ok(Some(DiskPresence::from(
-      directory.is_dir() && directory.dev() == device,
-    ))),
+    Ok(directory) => parent_presence_for_directory(device, directory),
     Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
       Ordering::Equal => Ok(None),
       Ordering::Less | Ordering::Greater => Err(fault),
     },
   }
+}
+
+fn parent_presence_for_directory(
+  device: u64,
+  directory: std::fs::Metadata,
+) -> Result<Option<DiskPresence>, io::Error> {
+  Ok(Some(match DiskPresence::from(directory.is_dir()) {
+    DiskPresence::Removed => DiskPresence::from(directory.dev() == device),
+    DiskPresence::Retain => DiskPresence::Retain,
+  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -228,12 +234,10 @@ fn album_queue(tracks: Option<Vec<PathBuf>>, first: u32) -> Result<Option<AlbumQ
   };
   let Ok(at) = console_core_number_conversion::index(first);
 
-  Ok(
-    tracks_3
-      .get(at)
-      .is_some()
-      .then_some(AlbumQueue { tracks: tracks_3, first }),
-  )
+  Ok(tracks_3.get(at).is_some().then_some(AlbumQueue {
+    tracks: tracks_3,
+    first,
+  }))
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -340,7 +344,12 @@ pub fn said_in(file: &str) -> Result<Option<String>, Never> {
     file
       .lines()
       .map(str::trim)
-      .find(|line| !line.is_empty() && !line.starts_with('#'))
+      .find(|line| {
+        line
+          .as_bytes()
+          .first()
+          .is_some_and(|_| !line.starts_with('#'))
+      })
       .map(str::to_string),
   )
 }

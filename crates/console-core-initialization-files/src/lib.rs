@@ -110,7 +110,7 @@ pub fn lines<'a>(said: &'a str, under: Under<'_>) -> Result<Vec<&'a str>, Never>
       })
       .skip(1)
       .take_while(|line| !line.starts_with('['))
-      .reject(|line| line.is_empty() || line.starts_with('#'))
+      .reject(|line| matches!(line.as_bytes(), [] | [b'#', ..]))
       .collect(),
   )
 }

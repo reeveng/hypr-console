@@ -1,6 +1,6 @@
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
 
 use console_kernel_scheduling::{
   Cores, EnergyMode, Frequency, Instant, JobBudget, JobId, Latency, Lavd, Power, RoundRobin,

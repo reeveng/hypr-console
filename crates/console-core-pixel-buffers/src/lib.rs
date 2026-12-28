@@ -9,8 +9,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 extern crate alloc;
 #[cfg(test)]
 use alloc::vec;
@@ -30,6 +30,54 @@ pub use rows::{RowLayout, RowLayoutError, copy_clamped_window};
 pub const BYTES_PER_PIXEL: u32 = 4;
 
 pub type Rgba8 = [u8; 4];
+
+#[derive(Clone, Copy)]
+pub struct LinearLayout {
+  pub size: Size<u32>,
+  pub stride: u32,
+  pub offset: u32,
+}
+
+impl LinearLayout {
+  #[doc = "Validate the first pixel and every row of a four-byte-per-pixel transfer."]
+  pub fn rows(self) -> Result<RowLayout, RowLayoutError> {
+    let Self {
+      size,
+      stride,
+      offset,
+    } = self;
+
+    match (
+      stride.wrapping_rem(BYTES_PER_PIXEL),
+      offset.wrapping_rem(BYTES_PER_PIXEL),
+    ) {
+      (0, 0) => {}
+      _ => return Err(RowLayoutError::Stride),
+    }
+
+    let bytes = Size {
+      width: u64::from(size.width).within_limits_multiply(u64::from(BYTES_PER_PIXEL)),
+      height: u64::from(size.height),
+    };
+    RowLayout::new(bytes, u64::from(offset), i64::from(stride))
+  }
+
+  pub fn transfer(self, source: &[u8], destination: &mut [u8]) -> Result<(), RowLayoutError> {
+    let layout = self.rows()?;
+    let rows = layout.rows(source)?;
+    let packed = layout.packed()?;
+    let output = packed.rows_mut(destination)?;
+
+    for (out, input) in output.zip(rows) {
+      out
+        .iter_mut()
+        .zip(input)
+        .for_each(|(byte, value)| *byte = *value);
+    }
+
+    Ok(())
+  }
+}
 
 pub fn rgba_pixels(bytes: &[u8]) -> Result<&[Rgba8], Never> {
   Ok(bytes.as_chunks().0)
@@ -178,6 +226,73 @@ impl StridedPixels {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn linear_transfers_validate_both_buffers_before_writing() {
+    let source = b"skipabcd----efgh";
+    let layout = LinearLayout {
+      size: Size {
+        width: 1,
+        height: 2,
+      },
+      stride: 8,
+      offset: 4,
+    };
+    let mut output = [0; 9];
+
+    for (invalid, fault) in [
+      (
+        LinearLayout {
+          stride: 0,
+          ..layout
+        },
+        RowLayoutError::Stride,
+      ),
+      (
+        LinearLayout {
+          stride: 5,
+          ..layout
+        },
+        RowLayoutError::Stride,
+      ),
+      (
+        LinearLayout {
+          offset: 2,
+          ..layout
+        },
+        RowLayoutError::Stride,
+      ),
+      (
+        LinearLayout {
+          offset: 8,
+          ..layout
+        },
+        RowLayoutError::Bounds,
+      ),
+      (
+        LinearLayout {
+          size: Size {
+            width: 1,
+            height: 0,
+          },
+          ..layout
+        },
+        RowLayoutError::Empty,
+      ),
+    ] {
+      assert_eq!(invalid.transfer(source, &mut output), Err(fault));
+      assert_eq!(output, [0; 9]);
+    }
+
+    let mut short = [0; 7];
+    assert_eq!(
+      layout.transfer(source, &mut short),
+      Err(RowLayoutError::Bounds)
+    );
+    assert_eq!(short, [0; 7]);
+    assert_eq!(layout.transfer(source, &mut output), Ok(()));
+    assert_eq!(&output, b"abcdefgh\0");
+  }
 
   #[test]
   fn borrowing_rows_skips_padding_even_when_the_final_row_has_none() {

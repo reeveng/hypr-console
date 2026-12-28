@@ -1,7 +1,8 @@
 //! The Unix socket driver used by the scoped compositor and workspace feeds.
 
-use console_operating_system_descriptors::{IoCondition, classify_io};
+use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::DurationArithmetic;
+use console_operating_system_descriptors::{IoCondition, classify_io};
 mod readiness;
 
 use console_core_time::Duration;
@@ -47,12 +48,10 @@ where
   let stopped = Arc::new(stop.waiting);
   let done = latch::LocalWakeups::run(latch::pipe())?;
   let completed = Mutex::new(Some(done.saying));
-  let work = make(Arc::clone(&stopped))
-    .fork_join()
-    .on_exit(move |_| {
-      drop(completed.lock().take());
-      ready(Ok(()))
-    });
+  let work = make(Arc::clone(&stopped)).fork_join().on_exit(move |_| {
+    drop(completed.lock().take());
+    ready(Ok(()))
+  });
 
   let run = move || {
     match check_stop(&stopped) {
@@ -158,7 +157,9 @@ pub async fn write(
       Ordering::Less => {}
     }
 
-    match classify_io(console_operating_system_descriptors::write_available(socket, bytes)) {
+    match classify_io(console_operating_system_descriptors::write_available(
+      socket, bytes,
+    )) {
       Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
       Ok(count) => {
         let remaining = bytes.get(count..).ok_or(io::ErrorKind::Other)?;
@@ -186,14 +187,7 @@ pub enum FrameError {
 struct Reader<'a>(&'a UnixStream);
 
 impl Read for Reader<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the Read trait and the descriptor adapter use the same native width at the borrowed buffer boundary"
-    )
-  )]
-  fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+  fn read(&mut self, bytes: &mut [u8]) -> io::Result<NativeSize> {
     console_operating_system_descriptors::read_available(self.0, bytes)
   }
 }

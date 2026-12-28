@@ -3,8 +3,8 @@
 //! Applications come out in the order you actually use them: the ones you open
 //! most, most often, and everything else alphabetically after them.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsAdd;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::collections::BTreeMap;
 
@@ -60,14 +60,21 @@ pub fn increment(
 }
 
 pub fn order(names: &[String], counts: &BTreeMap<String, u64>) -> Result<Vec<String>, Never> {
-  let installed: std::collections::BTreeSet<&str> = names.iter().map(String::as_str).collect();
+  order_owned(names.to_vec(), counts)
+}
+
+#[doc = "Only renamed labels can transfer usage, so index those names alone."]
+pub fn order_owned(
+  mut names: Vec<String>,
+  counts: &BTreeMap<String, u64>,
+) -> Result<Vec<String>, Never> {
   let previous: BTreeMap<&str, u64> = RENAMED
     .into_iter()
-    .reject(|(old, _)| installed.contains(old))
+    .reject(|(old, _)| !counts.contains_key(*old))
+    .reject(|(old, _)| names.iter().any(|name| name == old))
     .flat_map(|(old, new)| counts.get(old).map(|count| (new, *count)))
     .collect();
-  let mut order: Vec<String> = names.to_vec();
-  order.sort_by_key(|name| {
+  names.sort_by_cached_key(|name| {
     let opened = match counts.get(name).copied() {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => NEVER_OPENED,
@@ -80,7 +87,7 @@ pub fn order(names: &[String], counts: &BTreeMap<String, u64>) -> Result<Vec<Str
     (std::cmp::Reverse(opened_2), name.to_lowercase())
   });
 
-  Ok(order)
+  Ok(names)
 }
 
 #[cfg(test)]

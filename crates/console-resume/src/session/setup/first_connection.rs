@@ -1,6 +1,6 @@
-use console_core_iteration::reject::*;
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputRule, configure_outputs};
 use console_core_arithmetic::WithinLimitsMultiply;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_u32};
 use console_core_state_machine::SingleEffectMachine;
@@ -72,9 +72,10 @@ fn similar_size(
     least >= 0 && first.abs_diff(second).within_limits_multiply(10) <= least.unsigned_abs()
   };
 
-  Ok(Agreement::from(
-    near(wide, other_wide) && near(tall, other_tall),
-  ))
+  Ok(match Agreement::from(near(wide, other_wide)) {
+    Agreement::Same => Agreement::from(near(tall, other_tall)),
+    Agreement::Different => Agreement::Different,
+  })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,7 +212,7 @@ fn settled(
     let changed = live.outputs.iter().any(|(_, output)| {
       let Ok(mode) = output.current_mode();
       let Ok(agreement) = desired.matches_mode_and_scale(mode, output.scale);
-      output.id == id && agreement == ModeMatch::Same
+      (&output.id, &agreement) == (&id, &ModeMatch::Same)
     });
     Ok(console_waiting::Ready::from(changed))
   })

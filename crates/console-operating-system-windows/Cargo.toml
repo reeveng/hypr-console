@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+console-operating-system-windows-files.workspace = true
 console-core-color.workspace = true
 console-core-external-programs.workspace = true
 console-core-logging.workspace = true

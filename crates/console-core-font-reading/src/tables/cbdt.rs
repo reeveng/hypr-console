@@ -31,25 +31,17 @@ mod tests {
     let Ok(bitmap_sizes) = cblc.bitmap_sizes();
     let size = crate::test_support::fixture_value(bitmap_sizes.first(), "first bitmap strike")?;
 
-    assert!(
-      size.hori.ascender() == Ok(101)
-        && size.hori.descender() == Ok(-27)
-        && size.hori.width_max() == Ok(136)
-        && size.vert.ascender() == Ok(101)
-        && size.vert.descender() == Ok(-27)
-        && size.vert.width_max() == Ok(136)
-        && size.start_glyph_index() == {
-          let Ok(value) = GlyphId16::new(4);
-          Ok(value)
-        }
-        && size.end_glyph_index() == {
-          let Ok(value) = GlyphId16::new(4);
-          Ok(value)
-        }
-        && size.ppem_x() == Ok(109)
-        && size.ppem_y() == Ok(109)
-        && size.bit_depth() == Ok(32)
-    );
+    assert_eq!(size.hori.ascender(), Ok(101));
+    assert_eq!(size.hori.descender(), Ok(-27));
+    assert_eq!(size.hori.width_max(), Ok(136));
+    assert_eq!(size.vert.ascender(), Ok(101));
+    assert_eq!(size.vert.descender(), Ok(-27));
+    assert_eq!(size.vert.width_max(), Ok(136));
+    assert_eq!(size.start_glyph_index(), GlyphId16::new(4));
+    assert_eq!(size.end_glyph_index(), GlyphId16::new(4));
+    assert_eq!(size.ppem_x(), Ok(109));
+    assert_eq!(size.ppem_y(), Ok(109));
+    assert_eq!(size.bit_depth(), Ok(32));
 
     let expected: &[(GlyphId, &[u8], SmallGlyphMetrics)] = &[(
       ({

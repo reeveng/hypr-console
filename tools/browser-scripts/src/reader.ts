@@ -1,64 +1,70 @@
-import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
-import { pipe } from "effect/Function"
+import { match } from "effect/Boolean";
+import { constant } from "effect/Function";
+import { isNullish } from "effect/Predicate";
 
-import { rejectSome, when } from "./decision"
+const TEXT_LIMIT = 16_000;
+const BLOCKS = "h1, h2, h3, h4, p, li, blockquote, pre";
+const NESTED = "p, li, blockquote, pre";
+const IGNORED =
+  "nav, aside, footer, form, button, script, style, noscript, [hidden], [aria-hidden=true]";
+const FIRST = 0;
+const BETWEEN = "\n\n";
 
-const TEXT_LIMIT = 16_000
-const BLOCKS = "h1, h2, h3, h4, p, li, blockquote, pre"
-const NESTED = "p, li, blockquote, pre"
-const IGNORED = "nav, aside, footer, form, button, script, style, noscript, [hidden], [aria-hidden=true]"
+function section({ block }: { block: HTMLElement }) {
+  const readable =
+    isNullish(block.closest(IGNORED)) &&
+    block.getClientRects().length > FIRST &&
+    isNullish(block.querySelector(NESTED));
 
-const articleRoot = (document: Document) => pipe(
-  Option.fromNullishOr(document.querySelector<HTMLElement>('main article, [role="main"] article')),
-  Option.orElse(() => Option.fromNullishOr(
-    document.querySelector<HTMLElement>('article, main, [role="main"]'),
-  )),
-  Option.orElse(() => Option.fromNullishOr(document.body)),
-)
+  return match(readable, { onFalse: constant(""), onTrue: words.bind(globalThis, { block }) });
+}
 
-const readable = (block: HTMLElement) =>
-  block.closest(IGNORED) === null &&
-  block.getClientRects().length > 0 &&
-  block.querySelector(NESTED) === null
+function rendered({ element }: { element: HTMLElement }) {
+  // Only rendered text belongs in the article. textContent would expose hidden descendants.
+  // oxlint-disable-next-line unicorn/prefer-dom-node-text-content
+  return element.innerText.trim();
+}
 
-const extract = (root: HTMLElement, body: HTMLElement | null): string => {
-  const sections: string[] = []
+function words({ block }: { block: HTMLElement }) {
+  return rendered({ element: block }).replaceAll(/\s+/gu, " ");
+}
 
-  let remaining = TEXT_LIMIT
+function fallback({ root }: { root: HTMLElement }) {
+  return rendered({ element: root }).slice(FIRST, TEXT_LIMIT);
+}
 
-  const blocks = root.querySelectorAll<HTMLElement>(BLOCKS).values()
+function extract({ root }: { root: HTMLElement }) {
+  const sections: string[] = [];
+  let remaining = TEXT_LIMIT;
+  const blocks = root.querySelectorAll<HTMLElement>(BLOCKS).values();
 
-  for (let block = blocks.next(); !block.done && remaining > 0; block = blocks.next()) {
+  for (let block = blocks.next(); block.done !== true && remaining > FIRST; block = blocks.next()) {
+    const text = section({ block: block.value });
 
-    const text = pipe(
-      Option.liftPredicate(readable)(block.value),
-      Option.map((element) => element.innerText.trim().replace(/\s+/g, " ")),
-      rejectSome((section) => section.length === 0),
-    )
-
-    for (const section of Option.toArray(text)) {
-      sections.push(section.slice(0, remaining))
-      remaining -= section.length + 2
+    for (const content of match(Boolean(text), {
+      onFalse: constant([]),
+      onTrue: constant([text]),
+    })) {
+      sections.push(content.slice(FIRST, remaining));
+      remaining -= content.length + BETWEEN.length;
     }
   }
 
-  return pipe(
-    when(sections.length === 0 && root !== body),
-    Option.match({
-      onSome: () => root.innerText.trim().slice(0, TEXT_LIMIT),
-      onNone: () => sections.join("\n\n"),
-    }),
-  )
+  return match(sections.length === FIRST && root !== document.body, {
+    onFalse: sections.join.bind(sections, BETWEEN),
+    onTrue: fallback.bind(globalThis, { root }),
+  });
 }
 
-export const read = (document: Document): string => pipe(
-  Effect.try(() => pipe(
-    articleRoot(document),
-    Option.map((root) => extract(root, document.body)),
-    Option.getOrElse(() => ""),
-  )),
-  Effect.option,
-  Effect.runSync,
-  Option.getOrElse(() => ""),
-)
+export function read() {
+  try {
+    const root =
+      document.querySelector<HTMLElement>('main article, [role="main"] article') ??
+      document.querySelector<HTMLElement>('article, main, [role="main"]') ??
+      document.body;
+
+    return extract({ root });
+  } catch {
+    return "";
+  }
+}

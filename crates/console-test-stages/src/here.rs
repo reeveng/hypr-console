@@ -8,8 +8,8 @@
 //! arithmetic, and arithmetic has one right answer; reading the machine's clock
 //! would make it a race instead.
 
-use console_core_iteration::reject::*;
 use console_core_geometry::Point;
+use console_core_iteration::reject::*;
 use console_input_controller::actions::Table;
 use console_input_controller::effect::{CompositorAction, Effect, Output};
 use console_input_controller::mode::{Focused, Mode, WakeState};
@@ -221,7 +221,9 @@ impl Here {
   fn apply_turn(&mut self, what: Effect) -> Result<(), Never> {
     match what {
       Effect::Tell(said) => self.hear(said),
-      other @ (Effect::Run(_) | Effect::Dispatch(_) | Effect::Frame(_) | Effect::Input(_)) => self.keep_effect(other),
+      other @ (Effect::Run(_) | Effect::Dispatch(_) | Effect::Frame(_) | Effect::Input(_)) => {
+        self.keep_effect(other)
+      }
     }
   }
 
@@ -292,7 +294,7 @@ impl Here {
       self
         .written
         .iter()
-        .reject(|out| out.kind != kind || out.code != code)
+        .reject(|out| (&out.kind, &out.code) != (&kind, &code))
         .map(|out| out.value)
         .sum(),
     )
@@ -302,7 +304,7 @@ impl Here {
     let found = self
       .written
       .iter()
-      .any(|out| out.kind == kind && out.code == code && out.value == value);
+      .any(|out| (&out.kind, &out.code, &out.value) == (&kind, &code, &value));
 
     Ok(Ready::from(found))
   }

@@ -85,6 +85,13 @@ fn run<Dependency: Host>(
     Session::Unlocked => host.report_login(session).map_err(ServiceError::Host)?,
   }
 
+  run_iterate(host, state)
+}
+
+fn run_iterate<Dependency: Host>(
+  host: &mut Dependency,
+  state: State,
+) -> Result<(), ServiceError<Dependency::Error>> {
   host.ready().map_err(ServiceError::Host)?;
 
   iterate((host, state), |(services, current)| {
@@ -100,9 +107,7 @@ fn next<Dependency: Host>(
   state: State,
   host: &mut Dependency,
 ) -> Result<State, Dependency::Error> {
-  host.wait()?;
-  let login = host.next_login()?;
-  let after_login = observed(state, login, host)?;
+  let after_login = next_after_login(state, host)?;
   let Ok(session) = after_login.session();
   let inhibition = host.next_screen_saver(session)?;
   let after_inhibitors = observed(after_login, inhibition, host)?;
@@ -110,6 +115,15 @@ fn next<Dependency: Host>(
   let after_power = observed(after_inhibitors, power, host)?;
 
   seat_events(after_power, host)
+}
+
+fn next_after_login<Dependency: Host>(
+  state: State,
+  host: &mut Dependency,
+) -> Result<State, Dependency::Error> {
+  host.wait()?;
+  let login = host.next_login()?;
+  observed(state, login, host)
 }
 
 fn seat_events<Dependency: Host>(

@@ -3,9 +3,9 @@
 //! A pixel resize changes the closest ancestor that divides along the
 //! requested axis. The branch stores the first child's share.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::{LayoutError, RatioChange, Split, SplitAxis};
 use alloc::{boxed::Box, vec::Vec};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use core::cmp::Ordering;
@@ -19,8 +19,22 @@ pub struct Tile {
 #[doc = "Inset a tile after rounding its edges, keeping at least one pixel on each axis of a nonempty tile."]
 pub fn inset_tile(tile: Rectangle<i32>, inset: u8) -> Result<Rectangle<i32>, Never> {
   let pixels = i32::from(inset);
-  let x = pixels.min(tile.size.width.within_limits_subtract(1).max(0).wrapping_div(2));
-  let y = pixels.min(tile.size.height.within_limits_subtract(1).max(0).wrapping_div(2));
+  let x = pixels.min(
+    tile
+      .size
+      .width
+      .within_limits_subtract(1)
+      .max(0)
+      .wrapping_div(2),
+  );
+  let y = pixels.min(
+    tile
+      .size
+      .height
+      .within_limits_subtract(1)
+      .max(0)
+      .wrapping_div(2),
+  );
 
   Ok(Rectangle {
     origin: Point {
@@ -28,8 +42,14 @@ pub fn inset_tile(tile: Rectangle<i32>, inset: u8) -> Result<Rectangle<i32>, Nev
       y: tile.origin.y.within_limits_add(y),
     },
     size: Size {
-      width: tile.size.width.within_limits_subtract(x.within_limits_multiply(2)),
-      height: tile.size.height.within_limits_subtract(y.within_limits_multiply(2)),
+      width: tile
+        .size
+        .width
+        .within_limits_subtract(x.within_limits_multiply(2)),
+      height: tile
+        .size
+        .height
+        .within_limits_subtract(y.within_limits_multiply(2)),
     },
   })
 }
@@ -167,6 +187,10 @@ impl Node {
       None => {}
     }
 
+    self.anchor_rightmost()
+  }
+
+  fn anchor_rightmost(&self) -> Result<Option<u64>, Never> {
     let Ok(rightmost) = walk(self, |node, pending| match node {
       Self::Window(id) => Some(*id),
       Self::Split { second, .. } => {
@@ -288,15 +312,24 @@ impl Node {
     let mut tiles = Vec::new();
 
     for node in nodes {
-      let tile = node?;
-
-      match tile {
-        Some(placed) => tiles.push(placed),
-        None => {}
-      }
+      Self::arrange_for_node(&mut tiles, node)?;
     }
 
     Ok(tiles)
+  }
+
+  fn arrange_for_node(
+    tiles: &mut Vec<Tile>,
+    node: Result<Option<Tile>, LayoutError>,
+  ) -> Result<(), LayoutError> {
+    let tile = node?;
+
+    match tile {
+      Some(placed) => tiles.push(placed),
+      None => {}
+    }
+
+    Ok(())
   }
 
   fn resize_axis(
@@ -361,6 +394,12 @@ impl Node {
       nearest = candidate.or(nearest);
     }
 
+    Self::resize_axis_with_nearest(nearest)
+  }
+
+  fn resize_axis_with_nearest(
+    nearest: Option<(&mut Branch, f64, f64)>,
+  ) -> Result<(), LayoutError> {
     match nearest {
       Some((branch, delta, length)) => {
         let Ok(value) = crate::nearest_f32_from_f64(2.0 * delta / length.max(1.0));

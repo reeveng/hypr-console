@@ -26,6 +26,14 @@ impl<'a> Strike<'a> {
     let checked_value = offsets.get(value_7).ok_or(ReadError::OutOfBounds)?;
     let Ok(value_3) = checked_value.get();
 
+    self.glyph_data_offset_data(start, value_3)
+  }
+
+  fn glyph_data_offset_data(
+    &self,
+    start: u64,
+    value_3: u32,
+  ) -> Result<Option<GlyphData<'a>>, ReadError> {
     let end = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_3);
       migrated_value

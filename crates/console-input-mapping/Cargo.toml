@@ -18,6 +18,7 @@ path = "src/bin/console-input-binding-prompt.rs"
 
 [dependencies]
 console-core-arithmetic.workspace = true
+console-core-failures.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }

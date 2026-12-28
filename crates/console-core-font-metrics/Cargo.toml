@@ -119,5 +119,6 @@ path = "../console-core-number-conversion"
 default-features = false
 
 [dependencies]
+console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true

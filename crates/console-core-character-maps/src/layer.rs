@@ -7,9 +7,9 @@
 //! missing answer: a file that decides a code and has nothing to say about it
 //! is not asked again below.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use alloc::string::String;
 use alloc::vec::Vec;
+use console_core_arithmetic::WithinLimitsSubtract;
 
 use core::cmp::Ordering;
 
@@ -93,6 +93,14 @@ fn decoded(units: &[u16]) -> Result<Option<BfString>, Never> {
     None => return Ok(None),
   };
 
+  decoded_with_chars(units, &mut chars, first)
+}
+
+fn decoded_with_chars(
+  units: &[u16],
+  chars: &mut core::char::DecodeUtf16<core::iter::Copied<core::slice::Iter<'_, u16>>>,
+  first: char,
+) -> Result<Option<BfString>, Never> {
   Ok(match chars.next() {
     None => Some(BfString::Char(first)),
     Some(_more) => match String::from_utf16(units) {
@@ -111,18 +119,23 @@ fn string_at(span: &Span<Vec<u16>>, code: u32) -> Result<Option<BfString>, Never
 
   match offset {
     0 => decoded(&span.value),
-    _past_the_start => {
-      let mut units = span.value.clone();
+    _past_the_start => string_at_for_past_the_start(span, offset),
+  }
+}
 
-      match units.pop().and_then(|last| last.checked_add(offset)) {
-        Some(last) => {
-          units.push(last);
+fn string_at_for_past_the_start(
+  span: &Span<Vec<u16>>,
+  offset: u16,
+) -> Result<Option<BfString>, Never> {
+  let mut units = span.value.clone();
 
-          decoded(&units)
-        }
-        None => Ok(None),
-      }
+  match units.pop().and_then(|last| last.checked_add(offset)) {
+    Some(last) => {
+      units.push(last);
+
+      decoded(&units)
     }
+    None => Ok(None),
   }
 }
 
@@ -181,6 +194,14 @@ impl Layer {
 
     let Ok(notdef) = spans_at(&self.notdef, width, code);
 
+    self.cid_code_with_notdef(code, notdef)
+  }
+
+  fn cid_code_with_notdef(
+    &self,
+    code: u32,
+    notdef: Option<&Span<u32>>,
+  ) -> Result<Lookup<Cid>, Never> {
     match notdef {
       Some(span) => return Ok(Lookup::Ready(Some(span.value))),
       None => {}

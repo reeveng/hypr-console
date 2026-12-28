@@ -97,8 +97,9 @@ impl CheckedDownloads {
   ) -> io::Result<[PathBuf; 2]> {
     let first_path = view.file(first)?;
     let second_path = view.file(second)?;
-    let expected = first_path.file_name() == Some(std::ffi::OsStr::new("report.txt"))
-      && second_path.file_name() == first_path.file_name();
+    let expected = [&first_path, &second_path]
+      .iter()
+      .all(|path| path.file_name() == Some(std::ffi::OsStr::new("report.txt")));
 
     expected
       .then_some([first_path, second_path])
@@ -119,7 +120,7 @@ impl CheckedDownloads {
   ) -> io::Result<()> {
     let correct = match action {
       download_view::Action::File { id, action: chosen } => {
-        id == expected && *chosen == operation
+        (&id, &(*chosen)) == (&expected, &operation)
       }
       download_view::Action::Handled
       | download_view::Action::Dismiss
@@ -421,6 +422,8 @@ enum Stage {
   Input(InputCheck),
   Return,
   FreshTab,
+  PrivateTab { previous: u32 },
+  RestoredTab,
   Downloads(DownloadCheck),
 }
 
@@ -431,6 +434,8 @@ impl Stage {
       Self::Input(input) => input.phase(),
       Self::Return => Ok("switching back to Chromium"),
       Self::FreshTab => Ok("checking a fresh tab"),
+      Self::PrivateTab { .. } => Ok("checking a private tab"),
+      Self::RestoredTab => Ok("returning to the standard tab"),
       Self::Downloads(check) => check.phase(),
     }
   }
@@ -515,7 +520,12 @@ impl SmokeCheck {
 
     match &mut self.stage {
       Stage::Downloads(check) => check.advance(browser, self.trash_root.as_deref()),
-      Stage::Initial | Stage::Input(_) | Stage::Return | Stage::FreshTab => self.render(browser),
+      Stage::Initial
+      | Stage::Input(_)
+      | Stage::Return
+      | Stage::FreshTab
+      | Stage::PrivateTab { .. }
+      | Stage::RestoredTab => self.render(browser),
     }
   }
 
@@ -539,7 +549,9 @@ impl SmokeCheck {
     let title = browser.active.title.as_str();
 
     match (
-      title.starts_with("Browser ") || title.starts_with("Chromium exposed "),
+      ["Browser ", "Chromium exposed "]
+        .iter()
+        .any(|prefix| title.starts_with(prefix)),
       &mut self.stage,
       title,
     ) {
@@ -570,9 +582,22 @@ impl SmokeCheck {
         browser.switch(Renderer::Chromium).map(|()| Stage::Return)
       }
       (Stage::Return | Stage::Input(_), _) => Self::fresh_tab(browser),
-      (Stage::FreshTab, _) => DownloadCheck::begin(browser).map(Stage::Downloads),
+      (Stage::FreshTab, _) => Self::start_next_for_fresh_tab(browser),
+      (Stage::PrivateTab { previous }, _) => {
+        let Ok(()) = browser.select_tab(*previous, super::PreviousTab::Close);
+        Ok(Stage::RestoredTab)
+      }
+      (Stage::RestoredTab, _) => DownloadCheck::begin(browser).map(Stage::Downloads),
       (Stage::Downloads(_), _) => Err(invalid("unexpected render during the download check")),
     }
+  }
+
+  fn start_next_for_fresh_tab(browser: &mut Browser) -> io::Result<Stage> {
+    let previous = browser.active.id;
+    let address = browser.active.address.clone();
+    browser.new_tab(NewTab::Private)?;
+    browser.open(&address)?;
+    Ok(Stage::PrivateTab { previous })
   }
 
   fn fresh_tab(browser: &mut Browser) -> io::Result<Stage> {

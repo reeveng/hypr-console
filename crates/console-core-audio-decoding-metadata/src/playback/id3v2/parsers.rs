@@ -137,13 +137,21 @@ fn read_comment(
     None => id.to_string(),
   };
 
-  scan_text(reader, encoding)?;
-
-  let text = scan_text(reader, encoding)?;
+  let text = read_comment_for_text(reader, encoding)?;
 
   let Ok(value_5) = Tag::new(standard, &key, Value::from(text));
 
   Ok(Frame::Tag(value_5))
+}
+
+fn read_comment_for_text(
+  reader: &mut BufReader<'_>,
+  encoding: Encoding,
+) -> Result<String, Error> {
+  scan_text(reader, encoding)?;
+
+  let text = scan_text(reader, encoding)?;
+  Ok(text)
 }
 
 fn read_play_count(

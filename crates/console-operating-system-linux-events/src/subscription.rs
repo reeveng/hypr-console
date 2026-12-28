@@ -48,8 +48,8 @@
 //! to whoever does that half.
 
 use console_core_effect::portable::Effect;
-use console_operating_system_linux_interprocess_communication::unix_stream::LocalSocket;
 use console_core_time::Duration;
+use console_operating_system_linux_interprocess_communication::unix_stream::LocalSocket;
 use std::collections::BTreeSet;
 use std::io::{BufReader, Write};
 use std::net::Shutdown;
@@ -67,8 +67,8 @@ use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
 use console_waiting::clock::{Clock, LiveClock};
 
 use super::place;
-use console_operating_system_linux_interprocess_communication::unix_stream::receive_line;
 use console_events_wire::Message;
+use console_operating_system_linux_interprocess_communication::unix_stream::receive_line;
 
 #[doc = "Uses no services."]
 mod lifecycle;
@@ -114,30 +114,32 @@ impl Wanted {
     let Ok(effect) = self.state.update(request);
 
     match effect {
-      Some(Work::Send(message)) => {
-        let Ok(spelled) = console_events_wire::encoded(&message);
-        let stream = match &mut self.state.connection {
-          Connection::Established(stream) => stream,
-          Connection::Dormant | Connection::Reconnecting | Connection::Closed => return Ok(None),
-        };
-
-        match writeln!(stream, "{spelled}") {
-          Ok(()) => {}
-          Err(fault) => {
-            console_core_logging::debug!("console-events: updating a subscription: {fault}");
-            let Ok(shutdown) = self.state.update(Request::Lost);
-            let Ok(()) = close_connection(shutdown);
-          }
-        }
-
-        Ok(None)
-      }
+      Some(Work::Send(message)) => self.change_send(&message),
       shutdown @ Some(Work::Shutdown(_)) => {
         let Ok(()) = close_connection(shutdown);
         Ok(None)
       }
       other @ (Some(Work::Start | Work::Replay) | None) => Ok(other),
     }
+  }
+
+  fn change_send(&mut self, message: &Message) -> Result<Option<Work<UnixStream>>, Never> {
+    let Ok(spelled) = console_events_wire::encoded(message);
+    let stream = match &mut self.state.connection {
+      Connection::Established(stream) => stream,
+      Connection::Dormant | Connection::Reconnecting | Connection::Closed => return Ok(None),
+    };
+
+    match writeln!(stream, "{spelled}") {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::debug!("console-events: updating a subscription: {fault}");
+        let Ok(shutdown) = self.state.update(Request::Lost);
+        let Ok(()) = close_connection(shutdown);
+      }
+    }
+
+    Ok(None)
   }
 }
 
@@ -430,7 +432,9 @@ fn interest(desired: &Reconnect) -> Result<Interest, Never> {
 }
 
 fn open_connection(socket: &Path) -> std::io::Result<UnixStream> {
-  let stream = console_operating_system_linux_interprocess_communication::unix_stream::connect(socket).run(&mut LocalSocket)?;
+  let stream =
+    console_operating_system_linux_interprocess_communication::unix_stream::connect(socket)
+      .run(&mut LocalSocket)?;
   stream.set_write_timeout(Some(WRITE_DEADLINE))?;
 
   Ok(stream)
@@ -512,6 +516,12 @@ fn deliver(
     })
   });
 
+  deliver_with_delivered(delivered)
+}
+
+fn deliver_with_delivered(
+  delivered: Result<Delivery, console_core_iteration::Endless>,
+) -> Result<Delivery, Never> {
   Ok(match delivered {
     Ok(done) => done,
     Err(fault) => {

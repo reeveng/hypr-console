@@ -88,7 +88,9 @@ fn main() -> ExitCode {
     (Some(SCREENSHOT_AREA_ARGUMENT), None) => Intent::SelectArea,
     _ => Intent::Serve,
   };
-  let Ok(exit) = launch::<host::LocalHost>(intent).provide_default().run(&mut ());
+  let Ok(exit) = launch::<host::LocalHost>(intent)
+    .provide_default()
+    .run(&mut ());
 
   exit
 }
@@ -180,6 +182,10 @@ fn run(
     },
   );
 
+  run_ran(ran)
+}
+
+fn run_ran(ran: core::result::Result<SurfaceError, Endless>) -> Result<(), SurfaceError> {
   match ran {
     Ok(fault) => Err(fault),
     Err(Endless) => Ok(()),
@@ -335,10 +341,7 @@ fn hover_showing(
       hover,
     } => {
       let Ok(over) = cancel_hover(**prompt, *selection, pointer);
-      let target = match over {
-        Covers::Yes => Some(()),
-        Covers::No => None,
-      };
+      let Ok(target) = hover_showing_for_selecting(over);
       let Ok(feedback) = hover.observe(target);
       let Ok(()) = control_cursor(surface, target);
 
@@ -349,6 +352,13 @@ fn hover_showing(
     }
     Showing::Edge { .. } => Ok(()),
   }
+}
+
+fn hover_showing_for_selecting(over: Covers) -> core::result::Result<Option<()>, Never> {
+  Ok(match over {
+    Covers::Yes => Some(()),
+    Covers::No => None,
+  })
 }
 
 fn control_cursor<T>(surface: &mut Surface, target: Option<T>) -> Result<(), Never> {
@@ -387,32 +397,22 @@ fn keyed(showing: &mut Showing, key: Keysym, room: Option<Size<u32>>) -> Result<
   };
 
   let target = match key {
-    Keysym::Left | Keysym::ISO_Left_Tab => match *focused {
-      Tapped::Screenshot | Tapped::Outside => Tapped::TaskManager,
-      Tapped::ScreenshotArea => Tapped::Screenshot,
-      Tapped::CaptureText => Tapped::ScreenshotArea,
-      Tapped::Close => Tapped::CaptureText,
-      Tapped::TaskManager => Tapped::Close,
-    },
-    Keysym::Right | Keysym::Tab => match *focused {
-      Tapped::Screenshot => Tapped::ScreenshotArea,
-      Tapped::ScreenshotArea => Tapped::CaptureText,
-      Tapped::CaptureText => Tapped::Close,
-      Tapped::Close => Tapped::TaskManager,
-      Tapped::Outside | Tapped::TaskManager => Tapped::Screenshot,
-    },
-    Keysym::Up => match *focused {
-      Tapped::Screenshot | Tapped::ScreenshotArea | Tapped::Outside => Tapped::TaskManager,
-      Tapped::CaptureText => Tapped::Screenshot,
-      Tapped::Close => Tapped::ScreenshotArea,
-      Tapped::TaskManager => Tapped::CaptureText,
-    },
-    Keysym::Down => match *focused {
-      Tapped::Screenshot | Tapped::Outside => Tapped::CaptureText,
-      Tapped::ScreenshotArea => Tapped::Close,
-      Tapped::CaptureText | Tapped::Close => Tapped::TaskManager,
-      Tapped::TaskManager => Tapped::Screenshot,
-    },
+    Keysym::Left | Keysym::ISO_Left_Tab => {
+      let Ok(tapped) = keyed_for_focused(focused);
+      tapped
+    }
+    Keysym::Right | Keysym::Tab => {
+      let Ok(tapped) = keyed_focused(focused);
+      tapped
+    }
+    Keysym::Up => {
+      let Ok(tapped) = keyed_for_up(focused);
+      tapped
+    }
+    Keysym::Down => {
+      let Ok(tapped) = keyed_for_down(focused);
+      tapped
+    }
     Keysym::Return | Keysym::KP_Enter | Keysym::space => {
       return activated(sheet, Activation::Focused, *focused);
     }
@@ -422,6 +422,44 @@ fn keyed(showing: &mut Showing, key: Keysym, room: Option<Size<u32>>) -> Result<
 
   *focused = target;
   Ok(Next::Repaint)
+}
+
+fn keyed_for_focused(focused: &mut Tapped) -> Result<Tapped, Never> {
+  Ok(match *focused {
+    Tapped::Screenshot | Tapped::Outside => Tapped::TaskManager,
+    Tapped::ScreenshotArea => Tapped::Screenshot,
+    Tapped::CaptureText => Tapped::ScreenshotArea,
+    Tapped::Close => Tapped::CaptureText,
+    Tapped::TaskManager => Tapped::Close,
+  })
+}
+
+fn keyed_focused(focused: &mut Tapped) -> Result<Tapped, Never> {
+  Ok(match *focused {
+    Tapped::Screenshot => Tapped::ScreenshotArea,
+    Tapped::ScreenshotArea => Tapped::CaptureText,
+    Tapped::CaptureText => Tapped::Close,
+    Tapped::Close => Tapped::TaskManager,
+    Tapped::Outside | Tapped::TaskManager => Tapped::Screenshot,
+  })
+}
+
+fn keyed_for_up(focused: &mut Tapped) -> Result<Tapped, Never> {
+  Ok(match *focused {
+    Tapped::Screenshot | Tapped::ScreenshotArea | Tapped::Outside => Tapped::TaskManager,
+    Tapped::CaptureText => Tapped::Screenshot,
+    Tapped::Close => Tapped::ScreenshotArea,
+    Tapped::TaskManager => Tapped::CaptureText,
+  })
+}
+
+fn keyed_for_down(focused: &mut Tapped) -> Result<Tapped, Never> {
+  Ok(match *focused {
+    Tapped::Screenshot | Tapped::Outside => Tapped::CaptureText,
+    Tapped::ScreenshotArea => Tapped::Close,
+    Tapped::CaptureText | Tapped::Close => Tapped::TaskManager,
+    Tapped::TaskManager => Tapped::Screenshot,
+  })
 }
 
 fn selection_key(
@@ -476,13 +514,7 @@ fn activated(
   activation: Activation<(f64, f64)>,
   focused: Tapped,
 ) -> Result<Next, Never> {
-  let Ok(target) = activation.resolve(
-    || Some(focused),
-    |point| match hit_test(sheet, point) {
-      ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
-      ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
-    },
-  );
+  let Ok(target) = activated_resolve(sheet, activation, focused);
 
   Ok(match target {
     Some(Tapped::Screenshot) => Next::TakeScreenshot,
@@ -493,6 +525,20 @@ fn activated(
     Some(Tapped::Outside) => Next::PutAway,
     None => Next::Stay,
   })
+}
+
+fn activated_resolve(
+  sheet: &Sheet,
+  activation: Activation<(f64, f64)>,
+  focused: Tapped,
+) -> Result<Option<Tapped>, Never> {
+  activation.resolve(
+    || Some(focused),
+    |point| match hit_test(sheet, point) {
+      ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
+      ::core::result::Result::Err(_impossible_variant) => match _impossible_variant {},
+    },
+  )
 }
 
 fn step(
@@ -524,13 +570,9 @@ fn step(
       };
       let Ok(direction) = swipe(start, at, EDGE_SWIPE);
 
-      match direction {
-        Some(Swipe::Down) => {
-          *from = None;
-
-          Next::Open
-        }
-        Some(Swipe::Up | Swipe::Left | Swipe::Right) | None => Next::Stay,
+      {
+        let Ok(selected_direction) = step_for_direction(from, direction);
+        selected_direction
       }
     }
     (Showing::Edge { from }, PointerEvent::Up | PointerEvent::Cancelled | PointerEvent::Left) => {
@@ -563,15 +605,36 @@ fn step(
     (Showing::Sheet { at: Some(from), .. }, PointerEvent::Moved { at }) => {
       let Ok(direction) = swipe(*from, at, EDGE_SWIPE);
 
-      match direction {
-        Some(Swipe::Up) => Next::PutAway,
-        Some(Swipe::Down | Swipe::Left | Swipe::Right) | None => Next::Stay,
+      {
+        let Ok(selected_direction) = step_direction(direction);
+        selected_direction
       }
     }
     (Showing::Sheet { at: None, .. }, PointerEvent::Moved { .. })
     | (Showing::Sheet { .. }, PointerEvent::Scrolled { .. } | PointerEvent::Pinched { .. }) => {
       Next::Stay
     }
+  })
+}
+
+fn step_for_direction(
+  from: &mut Option<(f64, f64)>,
+  direction: Option<Swipe>,
+) -> Result<Next, Never> {
+  Ok(match direction {
+    Some(Swipe::Down) => {
+      *from = None;
+
+      Next::Open
+    }
+    Some(Swipe::Up | Swipe::Left | Swipe::Right) | None => Next::Stay,
+  })
+}
+
+fn step_direction(direction: Option<Swipe>) -> Result<Next, Never> {
+  Ok(match direction {
+    Some(Swipe::Up) => Next::PutAway,
+    Some(Swipe::Down | Swipe::Left | Swipe::Right) | None => Next::Stay,
   })
 }
 
@@ -612,10 +675,9 @@ fn selection_step(
       let Ok(cancel) = prompt.cancels(drag.from);
       let Ok(ended_on_cancel) = prompt.cancels(drag.at);
 
-      match (region, cancel, ended_on_cancel) {
-        (Some(region_2), _, _) => Next::Capture(purpose, region_2),
-        (None, Covers::Yes, Covers::Yes) => Next::PutAway,
-        (None, _, _) => Next::Repaint,
+      {
+        let Ok(selected) = selection_step_for_up(purpose, region, cancel, ended_on_cancel);
+        selected
       }
     }
     PointerEvent::Cancelled | PointerEvent::Left | PointerEvent::Pinched { .. } => {
@@ -628,6 +690,19 @@ fn selection_step(
       }
     }
     PointerEvent::Scrolled { .. } => Next::Stay,
+  })
+}
+
+fn selection_step_for_up(
+  purpose: Purpose,
+  region: Option<Rectangle<i32>>,
+  cancel: Covers,
+  ended_on_cancel: Covers,
+) -> Result<Next, Never> {
+  Ok(match (region, cancel, ended_on_cancel) {
+    (Some(region_2), _, _) => Next::Capture(purpose, region_2),
+    (None, Covers::Yes, Covers::Yes) => Next::PutAway,
+    (None, _, _) => Next::Repaint,
   })
 }
 
@@ -742,6 +817,14 @@ fn open(
   request_overlay(surface, CONTROL_CENTER_PANEL)?;
   let Ok(()) = refresh_colors(wearing, palette);
   surface.perform(Surface::configured())?;
+  open_room(surface, wearing, opening)
+}
+
+fn open_room(
+  surface: &mut Surface,
+  wearing: &mut Wearing,
+  opening: &mut Option<CachedFrame<Wearing>>,
+) -> Result<Showing, SurfaceError> {
   let room = match surface.logical() {
     Ok(Some(room)) => room,
     Ok(None) => return edge(surface),
@@ -790,20 +873,27 @@ fn select(
 
   let Ok(()) = refresh_colors(wearing, palette);
   let Ok(prompt) = selection::prompt(room, wearing);
-  let selection = match start {
-    SelectionStart::AwaitDrag => Selection::Ready,
-    SelectionStart::PickCorners => {
-      let Ok(corners) = Corners::centered(room);
-
-      Selection::Corners(corners)
-    }
-  };
+  let Ok(selection) = select_selection(start, room);
   paint_selection(surface, wearing, purpose, prompt, selection)?;
   Ok(Showing::Selecting {
     purpose,
     prompt: Box::new(prompt),
     selection,
     hover: Hover::default(),
+  })
+}
+
+fn select_selection(
+  start: SelectionStart,
+  room: Size<u32>,
+) -> core::result::Result<Selection, Never> {
+  Ok(match start {
+    SelectionStart::AwaitDrag => Selection::Ready,
+    SelectionStart::PickCorners => {
+      let Ok(corners) = Corners::centered(room);
+
+      Selection::Corners(corners)
+    }
   })
 }
 
@@ -927,6 +1017,21 @@ fn paint_selection(
   let Ok(instruction) = measure_label(said, prompt.instruction.size.width);
   let Ok(cancel) = measure_label(CANCEL, prompt.cancel.size.width);
   let Ok(header) = prompt.shapes(said, instruction, cancel, wearing);
+  let Ok(mut shapes) = paint_shapes(wearing, purpose, prompt, header);
+
+  shapes.extend(guides);
+  let Ok(pointer) = surface.pointer_position();
+  let Ok(hovered) = cancel_hover(prompt, selection, pointer);
+
+  paint_hovered(surface, wearing, prompt, &mut shapes, hovered)
+}
+
+fn paint_shapes(
+  wearing: &Wearing,
+  purpose: Purpose,
+  prompt: Prompt,
+  header: [Shape; 4],
+) -> core::result::Result<Vec<Shape>, Never> {
   let mut shapes = Vec::from(header);
 
   match purpose {
@@ -938,10 +1043,16 @@ fn paint_selection(
     Purpose::Text => {}
   }
 
-  shapes.extend(guides);
-  let Ok(pointer) = surface.pointer_position();
-  let Ok(hovered) = cancel_hover(prompt, selection, pointer);
+  Ok(shapes)
+}
 
+fn paint_hovered(
+  surface: &mut Surface,
+  wearing: &Wearing,
+  prompt: Prompt,
+  shapes: &mut Vec<Shape>,
+  hovered: Covers,
+) -> Result<(), SurfaceError> {
   match hovered {
     Covers::Yes => {
       let Ok(indicator) = hover_indicator(
@@ -954,7 +1065,7 @@ fn paint_selection(
     Covers::No => {}
   }
 
-  paint(surface, &shapes)
+  paint(surface, shapes)
 }
 
 fn measure_label(said: &str, width: u32) -> Result<Size<u32>, Never> {

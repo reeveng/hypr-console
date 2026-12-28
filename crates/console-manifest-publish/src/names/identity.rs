@@ -30,11 +30,11 @@ impl Workers for LocalIdentity {
   type StartError = io::Error;
 
   fn parallelism(&self) -> Result<std::num::NonZeroU32, Never> {
-    HostWorkers.parallelism()
+    HostWorkers::default().parallelism()
   }
 
   fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-    HostWorkers.start(name, work)
+    HostWorkers::default().start(name, work)
   }
 }
 
@@ -196,7 +196,9 @@ impl Probe {
       .current_dir(repository)
       .args(["--kill-after=2s", "3s", name])
       .args(args);
-    let reply = services.capture(&mut timeout).map_err(Unavailable::Launch)?;
+    let reply = services
+      .capture(&mut timeout)
+      .map_err(Unavailable::Launch)?;
 
     self.read_identity(reply)
   }
@@ -210,26 +212,13 @@ impl Probe {
   }
 }
 
-enum Unavailable {
-  Launch(std::io::Error),
-  Output(std::str::Utf8Error),
-  Exit(ExitStatus),
-  Empty,
-  WorkerPanicked,
-  NoWorkerReport(TryRecvError),
-}
-
-impl std::fmt::Display for Unavailable {
-  fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Self::Launch(fault) => write!(out, "Could not start the command. {fault}"),
-      Self::Output(fault) => write!(out, "The command returned invalid UTF-8. {fault}"),
-      Self::Exit(status) => write!(out, "The command reported {status}."),
-      Self::Empty => out.write_str("The command returned an empty identity."),
-      Unavailable::WorkerPanicked => out.write_str("The local identity worker panicked."),
-      Unavailable::NoWorkerReport(why) => {
-        write!(out, "The local identity worker did not report. {why}")
-      }
-    }
+console_core_failures::failure! {
+  enum Unavailable {
+    Launch(fault: std::io::Error) => "Could not start the command. {fault}",
+    Output(fault: std::str::Utf8Error) => "The command returned invalid UTF-8. {fault}",
+    Exit(status: ExitStatus) => "The command reported {status}.",
+    Empty => "The command returned an empty identity.",
+    WorkerPanicked => "The local identity worker panicked.",
+    NoWorkerReport(why: TryRecvError) => "The local identity worker did not report. {why}",
   }
 }

@@ -219,9 +219,11 @@ pub fn ccitt_size_ok(
   const MAX_COLUMNS: u32 = 1 << 20;
   const MAX_PIXELS: u64 = 1 << 28;
 
-  let fits = columns > 0
-    && columns <= MAX_COLUMNS
-    && u64::wrapping_mul(u64::from(columns), u64::from(rows.max(1))) <= MAX_PIXELS;
-
-  Ok(crate::CcittSizeOkAnswer::from(fits))
+  Ok(match columns {
+    1..=MAX_COLUMNS => {
+      let pixels = u64::wrapping_mul(u64::from(columns), u64::from(rows.max(1)));
+      crate::CcittSizeOkAnswer::from(pixels <= MAX_PIXELS)
+    }
+    _ => crate::CcittSizeOkAnswer::No,
+  })
 }

@@ -146,22 +146,15 @@ impl GlyphStyle {
     Ok(crate::explicit_answers::StyleAssignment::from({
       let Ok(style_ix) = console_core_number_conversion::wrapped::<_, u16>(style.index);
 
-      match crate::explicit_answers::Requirements::from(
-        self.0 & Self::FROM_GSUB_OUTPUT != 0
-          && matches!(
-            {
-              let Ok(explicit_value) = self.is_unassigned();
-              explicit_value
-            },
-            crate::explicit_answers::GlyphAssignment::Unassigned
-          ),
-      ) {
-        crate::explicit_answers::Requirements::Met => {
+      let Ok(assignment) = self.is_unassigned();
+
+      match (self.0 & Self::FROM_GSUB_OUTPUT, assignment) {
+        (1.., crate::explicit_answers::GlyphAssignment::Unassigned) => {
           let Ok(()) = self.clear_from_gsub();
           self.0 = (self.0 & !Self::STYLE_INDEX_MASK) | style_ix;
           true
         }
-        crate::explicit_answers::Requirements::Unmet => false,
+        _ => false,
       }
     }))
   }
@@ -601,7 +594,7 @@ include!("../../../../../generated/console-core-font-metrics/generated_autohint_
 
 impl GlyphStyleMap {
   fn assign_ranges(&mut self, shaper: &Shaper) -> Result<(), Never> {
-    let mut last_range: Option<(u64, StyleRange)> = None;
+    let mut last_range: Option<StyleRange> = None;
 
     for (ch, gid) in {
       let Ok(shaper_charmap) = shaper.charmap();
@@ -622,11 +615,11 @@ impl GlyphStyleMap {
 
       match last_range {
         Some(last) => {
-          let Ok(contains) = last.1.contains(ch);
+          let Ok(contains) = last.contains(ch);
 
           match contains {
             crate::explicit_answers::Membership::Included => {
-              let Ok(()) = style.maybe_assign(last.1.style);
+              let Ok(()) = style.maybe_assign(last.style);
               continue;
             }
             crate::explicit_answers::Membership::Excluded => {}
@@ -635,29 +628,11 @@ impl GlyphStyleMap {
         None => {}
       }
 
-      let ::core::result::Result::Ok(ix) = ::console_core_number_conversion::fixed_index(
-        match Ok::<_, console_core_never::Never>(
-          match STYLE_RANGES.binary_search_by(|x| x.first.cmp(&ch)) {
-            Ok(i) => i,
-            Err(i) => i.within_limits_subtract(1),
-          },
-        ) {
-          ::core::result::Result::Ok(ix) => ix,
-        },
-      );
-      let range = match (STYLE_RANGES.get({
-        let Ok(position) = console_core_number_conversion::index({
-          let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
-            match ::console_core_number_conversion::index(ix) {
-              ::core::result::Result::Ok(native_position_) => native_position_,
-            },
-          );
-          native_position
-        });
-        position
-      }))
-      .copied()
-      {
+      let candidate = match STYLE_RANGES.binary_search_by(|range| range.first.cmp(&ch)) {
+        Ok(found) => STYLE_RANGES.get(found),
+        Err(next) => STYLE_RANGES.get(next.within_limits_subtract(1)),
+      };
+      let range = match candidate.copied() {
         Some(range) => range,
         None => continue,
       };
@@ -681,17 +656,7 @@ impl GlyphStyleMap {
         None => {}
       }
 
-      last_range = Some((
-        {
-          let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
-            match ::console_core_number_conversion::index(ix) {
-              ::core::result::Result::Ok(native_position_) => native_position_,
-            },
-          );
-          native_position
-        },
-        range,
-      ));
+      last_range = Some(range);
     }
 
     Ok(())

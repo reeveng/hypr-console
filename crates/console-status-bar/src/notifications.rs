@@ -49,6 +49,10 @@ pub fn notifications(waiting: Waiting) -> Result<Reading, Never> {
     (DoNotDisturb::Off, _) => RINGING,
   };
 
+  notifications_with_bell(waiting, bell)
+}
+
+fn notifications_with_bell(waiting: Waiting, bell: &str) -> Result<Reading, Never> {
   match (waiting.many, waiting.wrong) {
     (0, _) => Reading::new(bell, Tone::Secondary),
     (_, Error::No) => Reading::new(bell, Tone::Plain),

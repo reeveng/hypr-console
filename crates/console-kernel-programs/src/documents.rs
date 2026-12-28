@@ -276,8 +276,7 @@ fn validate(path: &Path) -> Result<(), Fault> {
     None => path.0.as_str(),
   };
   let Ok(visibility) = Visibility::of(name.as_bytes());
-  (visibility == Visibility::Visible
-    && path.0.len() <= 4096
+  (matches!((visibility, path.0.len()), (Visibility::Visible, ..=4096))
     && !name.chars().any(char::is_control)
     && name.split('/').all(|part| !part.is_empty()))
   .then_some(())

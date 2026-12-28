@@ -184,13 +184,21 @@ impl State {
       (Inhibition::Clear, Sleep::Active) => {
         let _inserted = self.due.insert(timer);
 
-        match (timer.profile == self.power).then_some(timer.action) {
-          Some(Action::Dim | Action::Blank) => self.display_due(effects),
-          Some(Action::Lock) => self.lock_due(effects),
-          Some(Action::Suspend) => self.suspend_due(effects),
-          None => Ok(()),
-        }
+        self.timeout_for_active(timer, effects)
       }
+    }
+  }
+
+  fn timeout_for_active(
+    &mut self,
+    timer: Timer,
+    effects: &mut Queue<Effect>,
+  ) -> Result<(), Never> {
+    match (timer.profile == self.power).then_some(timer.action) {
+      Some(Action::Dim | Action::Blank) => self.display_due(effects),
+      Some(Action::Lock) => self.lock_due(effects),
+      Some(Action::Suspend) => self.suspend_due(effects),
+      None => Ok(()),
     }
   }
 

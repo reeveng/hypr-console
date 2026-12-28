@@ -152,20 +152,28 @@ impl Answer {
         touch,
         choosing,
       } => {
-        let same = *laid == task.laid && *front == task.front && frame == Some(task.frame);
+        let same = (&(*laid), &(*front), &frame) == (&task.laid, &task.front, &Some(task.frame));
 
         match Equality::from(same) {
           Equality::Unequal => return Ok(None),
           Equality::Equal => *pictures = ready,
         }
 
-        Ok(match (touch, choosing.as_ref()) {
-          (Touch::Lifted | Touch::Pressed { .. }, Choosing::Untouched) => Some(painted),
-          (Touch::Dragging(_) | Touch::Resizing { .. }, _)
-          | (_, Choosing::Window(_) | Choosing::Carrying(_)) => None,
-        })
+        Self::publish_for_open(painted, touch, choosing)
       }
     }
+  }
+
+  fn publish_for_open(
+    painted: PreparedFrame,
+    touch: &mut Touch,
+    choosing: &mut Box<Choosing>,
+  ) -> Result<Option<PreparedFrame>, Never> {
+    Ok(match (touch, choosing.as_ref()) {
+      (Touch::Lifted | Touch::Pressed { .. }, Choosing::Untouched) => Some(painted),
+      (Touch::Dragging(_) | Touch::Resizing { .. }, _)
+      | (_, Choosing::Window(_) | Choosing::Carrying(_)) => None,
+    })
   }
 }
 
@@ -240,19 +248,7 @@ impl Previews {
     for effect in turn.effects {
       match effect {
         Effect::Read(_) => {
-          let Ok(task) = Task::requested(showing, surface);
-          let submitted = match task {
-            Some(work) => Some(self.worker.submit(work)),
-            None => None,
-          };
-
-          match submitted {
-            Some(Ok(())) => {}
-            Some(Err(WorkerStopped)) | None => {
-              let Ok(rejected) = Reader::transition(self.reader, Request::Rejected);
-              self.reader = rejected.state;
-            }
-          }
+          let Ok(()) = self.advance_for_effect(showing, surface);
         }
         Effect::Publish(_, answer) => {
           let Ok(frame) = geometry(surface);
@@ -262,6 +258,28 @@ impl Previews {
     }
 
     Ok(None)
+  }
+
+  fn advance_for_effect(
+    &mut self,
+    showing: &mut Showing,
+    surface: &Surface,
+  ) -> Result<(), Never> {
+    let Ok(task) = Task::requested(showing, surface);
+    let submitted = match task {
+      Some(work) => self.worker.submit(work),
+      None => Err(WorkerStopped),
+    };
+
+    match submitted {
+      Ok(()) => {}
+      Err(WorkerStopped) => {
+        let Ok(rejected) = Reader::transition(self.reader, Request::Rejected);
+        self.reader = rejected.state;
+      }
+    }
+
+    Ok(())
   }
 }
 
@@ -278,7 +296,10 @@ mod tests {
     assert!(matches!(first.effects.as_slice(), [Effect::Read(_)]));
     let Ok(second) = Reader::transition(first.state, Request::Refresh);
     let Ok(third) = Reader::transition(second.state, Request::Refresh);
-    assert!(second.effects.is_empty() && third.effects.is_empty());
+    assert!(matches!(
+      (second.effects.len(), third.effects.len()),
+      (0, 0)
+    ));
     let Ok(old) = Reader::transition(third.state, Request::Completed(Answer::Unavailable));
     assert!(matches!(old.effects.as_slice(), [Effect::Read(_)]));
     let Ok(rejected) = Reader::transition(old.state, Request::Rejected);
@@ -333,7 +354,7 @@ mod tests {
     let Ok(hidden) = hidden_answer.publish(&mut Showing::Edge { from: None }, Some(frame));
     let idle_answer = answer()?;
     let Ok(idle) = idle_answer.publish(&mut opened(Touch::Lifted), Some(frame));
-    assert!(dragging.is_none() && resized.is_none() && hidden.is_none());
+    assert!(matches!((&dragging, &resized, &hidden), (None, None, None)));
     assert!(idle.is_some());
     Ok(())
   }

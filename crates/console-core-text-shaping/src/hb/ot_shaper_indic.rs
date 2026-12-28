@@ -1,9 +1,9 @@
-use console_core_arithmetic::WithinLimitsSubtract;
 use crate::explicit_answers::{
   Alternatives, ConsonantClass, Flag, GlyphChange, GlyphMatch, HalantClass, IndicSpecification,
   JoinerClass, LigatureKind, LowerBound, Membership, PatternMatch, Requirements,
   SubstitutionContext,
 };
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 
@@ -670,17 +670,19 @@ impl IndicShapePlan {
       None => DEFAULT_INDIC_CONFIG,
     };
 
-    let is_old_spec = config.has_old_spec
-      && ({
-        let Ok(explicit_value) = plan.ot_map.chosen_script(TableIndex::Substitution);
-        explicit_value
-      })
-      .is_none_or(|tag| {
+    let Ok(chosen) = plan.ot_map.chosen_script(TableIndex::Substitution);
+    let is_old_spec = match (config.has_old_spec, chosen) {
+      (false, _) => false,
+      (true, None) => true,
+      (true, Some(tag)) => {
         let Ok([_, _, _, version]) = tag.to_be_bytes();
         version != b'2'
-      });
-
-    let zero_context = is_old_spec && script != Some(script::MALAYALAM);
+      }
+    };
+    let zero_context = matches!(
+      (is_old_spec, script != Some(script::MALAYALAM)),
+      (true, true)
+    );
 
     let mut mask_array = [0; INDIC_FEATURES.len()];
 
@@ -830,7 +832,7 @@ fn compose(
     crate::explicit_answers::MarkClass::Other => {}
   }
 
-  match Requirements::from(a == 0x09AF && b == 0x09BC) {
+  match Requirements::from(matches!((a, b), (0x09AF, 0x09BC))) {
     Requirements::Met => {
       return Ok(Some(0x09DF));
     }
@@ -1078,13 +1080,9 @@ fn initial_reordering_consonant_syllable_checked(
 ) -> Result<(), crate::BufferLimit> {
   let Ok(face) = font_funcs.font();
 
-  match Requirements::from(
-    buffer.script == Some(script::KANNADA) && end.within_limits_subtract(start) >= 3,
-  ) {
-    Requirements::Met => {
-      reorder_kannada_prefix(buffer, start)?;
-    }
-    Requirements::Unmet => {}
+  match (buffer.script, end.within_limits_subtract(start)) {
+    (Some(script::KANNADA), 3..) => reorder_kannada_prefix(buffer, start)?,
+    _ => {}
   }
 
   let length = initial_reph_length(plan, indic_plan, face, buffer, start..end)?;
@@ -1225,28 +1223,19 @@ fn final_reordering_impl_checked(
         .ok_or(crate::BufferLimit::GlyphIndex)?;
 
       for info in glyphs {
-        match Requirements::from(
-          info.glyph_id == (virama_glyph_2)
-            && matches!(
-              {
-                let Ok(explicit_value) = info.ligated();
-                explicit_value
-              },
-              crate::explicit_answers::Ligation::Ligated
-            )
-            && matches!(
-              {
-                let Ok(explicit_value) = info.multiplied();
-                explicit_value
-              },
-              crate::explicit_answers::Multiplication::Multiplied
-            ),
-        ) {
-          Requirements::Met => {
+        let Ok(ligation) = info.ligated();
+        let Ok(multiplication) = info.multiplied();
+
+        match (info.glyph_id == virama_glyph_2, ligation, multiplication) {
+          (
+            true,
+            crate::explicit_answers::Ligation::Ligated,
+            crate::explicit_answers::Multiplication::Multiplied,
+          ) => {
             info.shaper_category = ot_category_t::OT_H;
             let Ok(()) = info.clear_ligated_and_multiplied();
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
       }
     }
@@ -1255,36 +1244,19 @@ fn final_reordering_impl_checked(
 
   let (mut base, try_pref) = base_after_substitution(indic_plan, buffer, start..end)?;
 
-  match Requirements::from(
-    base == end
-      && start < base
-      && matches!(
-        {
-          let Ok(explicit_value) = match buffer.info.get(
-            match console_core_number_conversion::index(base.wrapping_sub(1)) {
-              Ok(range) => range,
-            },
-          ) {
-            Some(part) => part,
-            None => return Err(crate::BufferLimit::GlyphIndex),
-          }
-          .is_one_of({
-            let Ok(explicit_value) = rb_flag({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u32>(ot_category_t::OT_ZWJ);
-              migrated_value
-            });
-            explicit_value
-          });
-          explicit_value
-        },
-        Membership::Included
-      ),
-  ) {
-    Requirements::Met => {
-      base = base.wrapping_sub(1);
+  match (base == end, start < base) {
+    (true, true) => {
+      let previous = base.wrapping_sub(1);
+      let glyph = buffer.info.glyph_record(previous)?;
+      let Ok(joiner) = category_flag(ot_category_t::OT_ZWJ);
+      let Ok(membership) = glyph.is_one_of(joiner);
+
+      match membership {
+        Membership::Included => base = previous,
+        Membership::Excluded => {}
+      }
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   match LowerBound::from(base < end) {
@@ -1306,22 +1278,22 @@ fn final_reordering_impl_checked(
     LowerBound::NotBelow => {}
   }
 
-  match Requirements::from(start.wrapping_add(1) < end && start < base) {
-    Requirements::Met => {
+  match (start.wrapping_add(1) < end, start < base) {
+    (true, true) => {
       let checked_value_3 = move_pre_base_matras(buffer, start..end, base)?;
       base = checked_value_3;
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let after_reph = move_reph(indic_plan, buffer, start..end, base)?;
   base = after_reph;
 
-  match Requirements::from(try_pref && base.wrapping_add(1) < end) {
-    Requirements::Met => {
+  match (try_pref, base.wrapping_add(1) < end) {
+    (true, true) => {
       move_pref_glyph(indic_plan, buffer, start..end, base)?;
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let glyph_start_2 = buffer.info.glyph_record(start)?;
@@ -1383,20 +1355,19 @@ fn initial_reph_length(
 
   let mask = indic_plan.mask_array.glyph_record(indic_feature::RPHF)?;
 
-  match Requirements::from(*mask != 0 && start.wrapping_add(3) <= end) {
-    Requirements::Unmet => return Ok(0),
-    Requirements::Met => {}
+  match (*mask, start.wrapping_add(3) <= end) {
+    (0, _) | (_, false) => return Ok(0),
+    (_, true) => {}
   }
 
   let third = buffer.info.glyph_record(start.wrapping_add(2))?;
   let Ok(joiner) = third.is_joiner();
 
-  match Alternatives::from(
-    (mode == RephMode::Implicit && matches!(joiner, JoinerClass::Joiner))
-      || (mode == RephMode::Explicit && third.shaper_category != ot_category_t::OT_ZWJ),
-  ) {
-    Alternatives::Any => return Ok(0),
-    Alternatives::None => {}
+  match (mode, joiner, third.shaper_category == ot_category_t::OT_ZWJ) {
+    (RephMode::Implicit, JoinerClass::Joiner, _) | (RephMode::Explicit, _, false) => {
+      return Ok(0);
+    }
+    _ => {}
   }
 
   let second = buffer.info.glyph_record(start.wrapping_add(1))?;
@@ -1467,20 +1438,16 @@ fn find_initial_base(
         base = i;
         let position = glyph.shaper_auxiliary;
 
-        match Requirements::from(
-          position != ot_position_t::POS_BELOW_C
-            && (position != ot_position_t::POS_POST_C || seen_below),
-        ) {
-          Requirements::Met => break,
-          Requirements::Unmet => {}
+        match (position, seen_below) {
+          (ot_position_t::POS_BELOW_C, _) => seen_below = true,
+          (ot_position_t::POS_POST_C, false) => {}
+          _ => break,
         }
-
-        seen_below |= position == ot_position_t::POS_BELOW_C;
       }
       ConsonantClass::Other => {
-        match Requirements::from(start < i && glyph.shaper_category == ot_category_t::OT_ZWJ) {
-          Requirements::Unmet => continue,
-          Requirements::Met => {}
+        match (start < i, glyph.shaper_category) {
+          (true, ot_category_t::OT_ZWJ) => {}
+          _ => continue,
         }
 
         let prev = buffer.info.glyph_record(i.wrapping_sub(1))?;
@@ -1493,9 +1460,10 @@ fn find_initial_base(
     }
   }
 
-  let reph = crate::explicit_answers::Presence::from(
-    length != 0 && (base != start || limit.wrapping_sub(base) > 2),
-  );
+  let reph = match (length, base == start, limit.wrapping_sub(base)) {
+    (0, ..) | (_, true, 0..=2) => crate::explicit_answers::Presence::Absent,
+    _ => crate::explicit_answers::Presence::Present,
+  };
 
   Ok((base, reph))
 }
@@ -1520,18 +1488,13 @@ fn move_old_halant(
       let glyph_j = buffer.info.glyph_record(j)?;
       let Ok(is_consonant) = (*glyph_j).is_consonant();
 
-      match Alternatives::from(
-        matches!(is_consonant, ConsonantClass::Consonant)
-          || (disallow_double_halants
-            && ({
-              let adjacent_6 = buffer.info.glyph_record(j)?;
-              adjacent_6
-            })
-            .shaper_category
-              == ot_category_t::OT_H),
+      match (
+        is_consonant,
+        disallow_double_halants,
+        glyph_j.shaper_category,
       ) {
-        Alternatives::Any => break 'last_consonant,
-        Alternatives::None => {}
+        (ConsonantClass::Consonant, ..) | (_, true, ot_category_t::OT_H) => break 'last_consonant,
+        _ => {}
       }
 
       j = (::core::num::Wrapping(j) - ::core::num::Wrapping(1)).0;
@@ -1539,8 +1502,8 @@ fn move_old_halant(
 
     let glyph_j_2 = buffer.info.glyph_record(j)?;
 
-    match Requirements::from(glyph_j_2.shaper_category != ot_category_t::OT_H && j > i) {
-      Requirements::Met => {
+    match (glyph_j_2.shaper_category != ot_category_t::OT_H, j > i) {
+      (true, true) => {
         let glyph_i_7 = buffer.info.glyph_record(i)?;
         let t = *glyph_i_7;
 
@@ -1556,7 +1519,7 @@ fn move_old_halant(
         let glyph_j_3 = buffer.info.glyph_record_mut(j)?;
         *glyph_j_3 = t;
       }
-      Requirements::Unmet => {}
+      _ => {}
     }
 
     break;
@@ -1606,19 +1569,9 @@ fn inherit_mark_positions(
         let glyph_i_9 = buffer.info.glyph_record_mut(i)?;
         glyph_i_9.shaper_auxiliary = last_pos;
 
-        let glyph_i_10 = buffer.info.glyph_record(i)?;
-
-        match Requirements::from(
-          glyph_i_10.shaper_category == ot_category_t::OT_H
-            && ({
-              let adjacent_7 = buffer.info.glyph_record(i)?;
-              adjacent_7
-            })
-            .shaper_auxiliary
-              == ot_position_t::POS_PRE_M,
-        ) {
-          Requirements::Unmet => continue,
-          Requirements::Met => {}
+        match (glyph_i_9.shaper_category, last_pos) {
+          (ot_category_t::OT_H, ot_position_t::POS_PRE_M) => {}
+          _ => continue,
         }
 
         inherit_halant_position(buffer, start..i)?;
@@ -1631,32 +1584,20 @@ fn inherit_mark_positions(
     let glyph_i_12 = buffer.info.glyph_record(i)?;
 
     match Equality::from(glyph_i_12.shaper_auxiliary == ot_position_t::POS_SMVD) {
-      Equality::Unequal => {
-        let glyph_i_13 = buffer.info.glyph_record(i)?;
+      Equality::Equal => continue,
+      Equality::Unequal => last_pos = glyph_i_12.shaper_auxiliary,
+    }
 
-        match Requirements::from(
-          glyph_i_13.shaper_category == ot_category_t::OT_MPst
-            && i > start
-            && ({
-              let adjacent_8 = buffer.info.glyph_record(i.wrapping_sub(1))?;
-              adjacent_8
-            })
-            .shaper_category
-              == ot_category_t::OT_SM,
-        ) {
-          Requirements::Met => {
-            let glyph_i_14 = buffer.info.glyph_record(i)?;
-            let post_matra_position = glyph_i_14.shaper_auxiliary;
-            let glyph_7 = buffer.info.glyph_record_mut(i.wrapping_sub(1))?;
-            glyph_7.shaper_auxiliary = post_matra_position;
-          }
-          Requirements::Unmet => {}
-        }
+    match (glyph_i_12.shaper_category, i > start) {
+      (ot_category_t::OT_MPst, true) => {}
+      _ => continue,
+    }
 
-        let glyph_i_15 = buffer.info.glyph_record(i)?;
-        last_pos = glyph_i_15.shaper_auxiliary;
-      }
-      Equality::Equal => {}
+    let previous = buffer.info.glyph_record_mut(i.wrapping_sub(1))?;
+
+    match Equality::from(previous.shaper_category == ot_category_t::OT_SM) {
+      Equality::Equal => previous.shaper_auxiliary = last_pos,
+      Equality::Unequal => {}
     }
   }
 
@@ -1866,12 +1807,10 @@ fn sort_indic_syllable(
     ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
   }
 
-  match Alternatives::from(indic_plan.is_old_spec || end.wrapping_sub(start) > 127) {
-    Alternatives::Any => {
+  match (indic_plan.is_old_spec, end.wrapping_sub(start)) {
+    (false, 0..=127) => merge_indic_permutations(buffer, start..end, base)?,
+    _ => {
       let Ok(()) = buffer.merge_clusters(base..end);
-    }
-    Alternatives::None => {
-      merge_indic_permutations(buffer, start..end, base)?;
     }
   }
 
@@ -1919,14 +1858,12 @@ fn assign_indic_masks(
     .ok_or(crate::BufferLimit::GlyphIndex)?;
   let mut mask = *glyph_9;
 
-  match Requirements::from(
-    !indic_plan.is_old_spec && indic_plan.config.blwf_mode == BlwfMode::PreAndPost,
-  ) {
-    Requirements::Met => {
+  match (indic_plan.is_old_spec, indic_plan.config.blwf_mode) {
+    (false, BlwfMode::PreAndPost) => {
       let glyph_10 = indic_plan.mask_array.glyph_record(indic_feature::BLWF)?;
       mask |= *glyph_10;
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let Ok(base_range) = console_core_number_conversion::indices(start..base);
@@ -2073,10 +2010,10 @@ fn malayalam_base(
     let candidate = buffer.info.glyph_record_mut(i)?;
     let Ok(consonant) = candidate.is_consonant();
 
-    match Requirements::from(
-      matches!(consonant, ConsonantClass::Consonant)
-        && candidate.shaper_auxiliary == ot_position_t::POS_BELOW_C,
-    ) {
+    match Requirements::from(matches!(
+      (consonant, candidate.shaper_auxiliary),
+      (ConsonantClass::Consonant, ot_position_t::POS_BELOW_C)
+    )) {
       Requirements::Met => {
         base = i;
         candidate.shaper_auxiliary = ot_position_t::POS_BASE_C;
@@ -2136,16 +2073,14 @@ fn pre_base_matra_position(
     let info = buffer.info.glyph_record(new_pos)?;
     let Ok(halant) = info.is_halant();
 
-    match Requirements::from(
-      matches!(halant, HalantClass::Halant) && info.shaper_auxiliary != ot_position_t::POS_PRE_M,
-    ) {
-      Requirements::Unmet => return Ok(start),
-      Requirements::Met => {}
+    match (halant, info.shaper_auxiliary == ot_position_t::POS_PRE_M) {
+      (HalantClass::Halant, false) => {}
+      _ => return Ok(start),
     }
 
-    match Requirements::from(new_pos.wrapping_add(1) < end && new_pos > start) {
-      Requirements::Unmet => break,
-      Requirements::Met => {}
+    match (new_pos.wrapping_add(1) < end, new_pos > start) {
+      (true, true) => {}
+      _ => break,
     }
 
     let next = buffer.info.glyph_record(new_pos.wrapping_add(1))?;
@@ -2167,15 +2102,15 @@ fn move_pre_base_matras(
   let mut base_2 = base;
   let mut new_pos = pre_base_matra_position(buffer, start..end, base_2)?;
 
-  match Requirements::from(
-    start < new_pos
-      && ({
-        let adjacent_13 = buffer.info.glyph_record(new_pos)?;
-        adjacent_13
-      })
-      .shaper_auxiliary
-        != ot_position_t::POS_PRE_M,
-  ) {
+  let motion = match LowerBound::from(start < new_pos) {
+    LowerBound::Below => {
+      let destination = buffer.info.glyph_record(new_pos)?;
+      Requirements::from(destination.shaper_auxiliary != ot_position_t::POS_PRE_M)
+    }
+    LowerBound::NotBelow => Requirements::Unmet,
+  };
+
+  match motion {
     Requirements::Met => {
       for i in (start.wrapping_add(1)..=new_pos).rev() {
         let glyph_3 = buffer.info.glyph_record(u64::wrapping_sub(i, 1))?;
@@ -2187,11 +2122,11 @@ fn move_pre_base_matras(
 
         let old_pos = u64::wrapping_sub(i, 1);
 
-        match Requirements::from((old_pos) < base_2 && base_2 <= new_pos) {
-          Requirements::Met => {
+        match (old_pos < base_2, base_2 <= new_pos) {
+          (true, true) => {
             base_2 = base_2.wrapping_sub(1);
           }
-          Requirements::Unmet => {}
+          _ => {}
         }
 
         let glyph_old_pos = buffer.info.glyph_record(old_pos)?;
@@ -2264,34 +2199,28 @@ fn reph_destination(
 
   let reph_pos = indic_plan.config.reph_pos;
 
-  match Requirements::from(
-    base < end && matches!(reph_pos, RephPosition::AfterMain | RephPosition::AfterSub),
-  ) {
-    Requirements::Met => {
+  match (base < end, reph_pos) {
+    (true, RephPosition::AfterMain | RephPosition::AfterSub) => {
       let mut pos = base;
 
       for i in base.wrapping_add(1)..end {
         let info = buffer.info.glyph_record(i)?;
         let value = info.shaper_auxiliary;
 
-        match Alternatives::from(
-          (reph_pos == RephPosition::AfterMain && value > ot_position_t::POS_AFTER_MAIN)
-            || (reph_pos == RephPosition::AfterSub
-              && matches!(
-                value,
-                ot_position_t::POS_POST_C
-                  | ot_position_t::POS_AFTER_POST
-                  | ot_position_t::POS_SMVD
-              )),
-        ) {
-          Alternatives::Any => break,
-          Alternatives::None => pos = i,
+        match (reph_pos, value, value > ot_position_t::POS_AFTER_MAIN) {
+          (RephPosition::AfterMain, _, true)
+          | (
+            RephPosition::AfterSub,
+            ot_position_t::POS_POST_C | ot_position_t::POS_AFTER_POST | ot_position_t::POS_SMVD,
+            _,
+          ) => break,
+          _ => pos = i,
         }
       }
 
       return Ok(pos);
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   let mut new_reph_pos = end.wrapping_sub(1);
@@ -2344,9 +2273,10 @@ fn pref_destination(
 ) -> Result<u64, crate::BufferLimit> {
   let mut new_pos = base;
 
-  match Requirements::from(
-    buffer.script != Some(script::MALAYALAM) && buffer.script != Some(script::TAMIL),
-  ) {
+  match Requirements::from(!matches!(
+    buffer.script,
+    Some(script::MALAYALAM) | Some(script::TAMIL)
+  )) {
     Requirements::Met => {
       let checked_value = preceding_matra_or_halant(buffer, start..new_pos)?;
       new_pos = match checked_value {
@@ -2357,8 +2287,8 @@ fn pref_destination(
     Requirements::Unmet => {}
   }
 
-  match Requirements::from(new_pos > start && new_pos < end) {
-    Requirements::Met => {
+  match (new_pos > start, new_pos < end) {
+    (true, true) => {
       let prior = buffer.info.glyph_record(new_pos.wrapping_sub(1))?;
       let current = buffer.info.glyph_record(new_pos)?;
       let Ok(halant) = prior.is_halant();
@@ -2369,7 +2299,7 @@ fn pref_destination(
         _ => {}
       }
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   Ok(new_pos)
@@ -2444,8 +2374,8 @@ fn mark_pref_sequence(
     .get(pref)
     .ok_or(crate::BufferLimit::GlyphIndex)?;
 
-  match Requirements::from(*glyph_13 != 0 && start.wrapping_add(pref_len) < end) {
-    Requirements::Met => {
+  match (*glyph_13 != 0, start.wrapping_add(pref_len) < end) {
+    (true, true) => {
       for i in start.wrapping_add(1)..end.wrapping_sub(pref_len).wrapping_add(1) {
         let glyphs = &[
           ({
@@ -2476,7 +2406,7 @@ fn mark_pref_sequence(
         }
       }
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   Ok(())
@@ -2487,40 +2417,40 @@ fn mark_devanagari_below_forms(
   buffer: &mut hb_buffer_t,
   Range { start, end }: Range<u64>,
 ) -> Result<(), crate::BufferLimit> {
-  match Requirements::from(indic_plan.is_old_spec && buffer.script == Some(script::DEVANAGARI)) {
-    Requirements::Met => {
-      for i in start..end.within_limits_subtract(1) {
-        let glyph_i_25 = buffer.info.glyph_record(i)?;
+  match (indic_plan.is_old_spec, buffer.script) {
+    (true, Some(script::DEVANAGARI)) => {}
+    _ => return Ok(()),
+  }
 
-        match Requirements::from(
-          glyph_i_25.shaper_category == ot_category_t::OT_Ra
-            && ({
-              let adjacent_9 = buffer.info.glyph_record(i.wrapping_add(1))?;
-              adjacent_9
-            })
-            .shaper_category
-              == ot_category_t::OT_H
-            && (i.wrapping_add(2) == end
-              || ({
-                let adjacent_10 = buffer.info.glyph_record(i.wrapping_add(2))?;
-                adjacent_10
-              })
-              .shaper_category
-                != ot_category_t::OT_ZWJ),
-        ) {
-          Requirements::Met => {
-            let glyph_i_26 = buffer.info.glyph_record_mut(i)?;
-            let blwf_mask = indic_plan.mask_array.glyph_record(indic_feature::BLWF)?;
-            glyph_i_26.mask |= *blwf_mask;
-            let glyph_12 = buffer.info.glyph_record_mut(i.wrapping_add(1))?;
-            let blwf_mask_2 = indic_plan.mask_array.glyph_record(indic_feature::BLWF)?;
-            glyph_12.mask |= *blwf_mask_2;
-          }
-          Requirements::Unmet => {}
+  for i in start..end.within_limits_subtract(1) {
+    let first = buffer.info.glyph_record(i)?;
+    let next = i.wrapping_add(1);
+    let second = buffer.info.glyph_record(next)?;
+
+    match (first.shaper_category, second.shaper_category) {
+      (ot_category_t::OT_Ra, ot_category_t::OT_H) => {}
+      _ => continue,
+    }
+
+    let after = next.wrapping_add(1);
+
+    match Equality::from(after == end) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        let third = buffer.info.glyph_record(after)?;
+
+        match Equality::from(third.shaper_category == ot_category_t::OT_ZWJ) {
+          Equality::Equal => continue,
+          Equality::Unequal => {}
         }
       }
     }
-    Requirements::Unmet => {}
+
+    let mask = indic_plan.mask_array.glyph_record(indic_feature::BLWF)?;
+    let ra = buffer.info.glyph_record_mut(i)?;
+    ra.mask |= *mask;
+    let halant = buffer.info.glyph_record_mut(next)?;
+    halant.mask |= *mask;
   }
 
   Ok(())
@@ -2551,8 +2481,8 @@ fn base_after_substitution(
       LowerBound::NotBelow => {}
     }
 
-    match Requirements::from(try_pref && base.wrapping_add(1) < end) {
-      Requirements::Met => {
+    match (try_pref, base.wrapping_add(1) < end) {
+      (true, true) => {
         let replacement = pref_base(indic_plan, buffer, base..end)?;
 
         match replacement {
@@ -2563,7 +2493,7 @@ fn base_after_substitution(
           None => {}
         }
       }
-      Requirements::Unmet => {}
+      _ => {}
     }
 
     match Equality::from(buffer.script == Some(script::MALAYALAM)) {
@@ -2598,65 +2528,48 @@ fn move_reph(
   Range { start, end }: Range<u64>,
   mut base: u64,
 ) -> Result<u64, crate::BufferLimit> {
-  match Requirements::from(
-    start.wrapping_add(1) < end
-      && ({
-        let adjacent_14 = buffer.info.glyph_record(start)?;
-        adjacent_14
-      })
-      .shaper_auxiliary
-        == ot_position_t::POS_RA_TO_BECOME_REPH
-      && (({
-        let adjacent_15 = buffer.info.glyph_record(start)?;
-        adjacent_15
-      })
-      .shaper_category
-        == ot_category_t::OT_Repha)
-        ^ matches!(
-          {
-            let Ok(explicit_value) =
-              match buffer
-                .info
-                .get(match console_core_number_conversion::index(start) {
-                  Ok(range) => range,
-                }) {
-                Some(part) => part,
-                None => return Err(crate::BufferLimit::GlyphIndex),
-              }
-              .ligated_and_didnt_multiply();
-            explicit_value
-          },
-          LigatureKind::Single
-        ),
+  match LowerBound::from(start.wrapping_add(1) < end) {
+    LowerBound::NotBelow => return Ok(base),
+    LowerBound::Below => {}
+  }
+
+  let first = buffer.info.glyph_record(start)?;
+  let Ok(kind) = first.ligated_and_didnt_multiply();
+
+  match (
+    first.shaper_auxiliary,
+    first.shaper_category == ot_category_t::OT_Repha,
+    kind == LigatureKind::Single,
   ) {
-    Requirements::Met => {
-      let new_reph_pos = reph_destination(indic_plan, buffer, start..end, base)?;
+    (ot_position_t::POS_RA_TO_BECOME_REPH, true, false)
+    | (ot_position_t::POS_RA_TO_BECOME_REPH, false, true) => {}
+    _ => return Ok(base),
+  }
 
-      let Ok(()) = buffer.merge_clusters(start..u64::wrapping_add(new_reph_pos, 1));
+  let new_reph_pos = reph_destination(indic_plan, buffer, start..end, base)?;
 
-      let glyph_start = buffer.info.glyph_record(start)?;
-      let reph = *glyph_start;
+  let Ok(()) = buffer.merge_clusters(start..u64::wrapping_add(new_reph_pos, 1));
 
-      for i in 0..(::core::num::Wrapping(new_reph_pos) - ::core::num::Wrapping(start)).0 {
-        let glyph_7_source = buffer
-          .info
-          .glyph_record(i.wrapping_add(start).wrapping_add(1))?;
-        let copied_glyph_7_source = *glyph_7_source;
-        let glyph_7 = buffer.info.glyph_record_mut(i.wrapping_add(start))?;
-        *glyph_7 = copied_glyph_7_source;
-      }
+  let glyph_start = buffer.info.glyph_record(start)?;
+  let reph = *glyph_start;
 
-      let glyph_new_reph_pos_3 = buffer.info.glyph_record_mut(new_reph_pos)?;
-      *glyph_new_reph_pos_3 = reph;
+  for i in 0..(::core::num::Wrapping(new_reph_pos) - ::core::num::Wrapping(start)).0 {
+    let glyph_7_source = buffer
+      .info
+      .glyph_record(i.wrapping_add(start).wrapping_add(1))?;
+    let copied_glyph_7_source = *glyph_7_source;
+    let glyph_7 = buffer.info.glyph_record_mut(i.wrapping_add(start))?;
+    *glyph_7 = copied_glyph_7_source;
+  }
 
-      match Requirements::from(start < base && base <= new_reph_pos) {
-        Requirements::Met => {
-          base = base.wrapping_sub(1);
-        }
-        Requirements::Unmet => {}
-      }
+  let glyph_new_reph_pos_3 = buffer.info.glyph_record_mut(new_reph_pos)?;
+  *glyph_new_reph_pos_3 = reph;
+
+  match (start < base, base <= new_reph_pos) {
+    (true, true) => {
+      base = base.wrapping_sub(1);
     }
-    Requirements::Unmet => {}
+    _ => {}
   }
 
   Ok(base)
@@ -2731,5 +2644,54 @@ fn reorder_kannada_prefix(
     _ => {}
   }
 
+  Ok(())
+}
+
+#[test]
+fn a_below_base_consonant_stops_the_search_at_the_preceding_post_base_form()
+-> Result<(), crate::BufferLimit> {
+  use crate::explicit_answers::Presence;
+  let Ok(mut buffer) = hb_buffer_t::new();
+  buffer.ensure(3)?;
+  buffer.len = 3;
+
+  for (glyph, position) in buffer.info.iter_mut().zip([
+    ot_position_t::POS_BASE_C,
+    ot_position_t::POS_POST_C,
+    ot_position_t::POS_BELOW_C,
+  ]) {
+    glyph.shaper_category = ot_category_t::OT_C;
+    glyph.shaper_auxiliary = position;
+  }
+
+  let with_below = find_initial_base(&mut buffer, 0..3, 0)?;
+  let without_below = find_initial_base(&mut buffer, 0..2, 0)?;
+  assert_eq!(with_below, (1, Presence::Absent));
+  assert_eq!(without_below, (0, Presence::Absent));
+  Ok(())
+}
+
+#[test]
+fn a_joiner_after_a_halant_stops_the_base_search_at_the_syllable_boundary()
+-> Result<(), crate::BufferLimit> {
+  use crate::explicit_answers::Presence;
+  let Ok(mut buffer) = hb_buffer_t::new();
+  buffer.ensure(3)?;
+  buffer.len = 3;
+
+  for (glyph, category) in buffer.info.iter_mut().zip([
+    ot_category_t::OT_Ra,
+    ot_category_t::OT_H,
+    ot_category_t::OT_ZWJ,
+  ]) {
+    glyph.shaper_category = category;
+  }
+
+  let unformed = find_initial_base(&mut buffer, 0..3, 0)?;
+  let pair = find_initial_base(&mut buffer, 0..2, 2)?;
+  let joined = find_initial_base(&mut buffer, 0..3, 2)?;
+  assert_eq!(unformed, (3, Presence::Absent));
+  assert_eq!(pair, (0, Presence::Absent));
+  assert_eq!(joined, (0, Presence::Present));
   Ok(())
 }

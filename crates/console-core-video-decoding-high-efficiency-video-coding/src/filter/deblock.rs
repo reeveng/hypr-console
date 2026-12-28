@@ -95,7 +95,23 @@ impl Deblocking {
       x: block.x.wrapping_mul(4),
       y: block.y.wrapping_mul(4),
     };
-    let earlier = match axis {
+    let Ok(earlier) = Self::edge_earlier(axis, at);
+    let Ok(ctb_pair) = ctb_pair(picture, EdgePoints { p: earlier, q: at });
+    let Ok(offsets) = edge_offsets(picture, ctb_pair);
+    Ok(offsets.map(|offsets_3| {
+      let p = q.wrapping_sub(back);
+      let Ok(p_block) = read(&picture.blk, p);
+      Edge {
+        at,
+        strengths: Pair { p, q },
+        blocks: [p_block, q_block],
+        offsets: offsets_3,
+      }
+    }))
+  }
+
+  fn edge_earlier(axis: Axis, at: Point<u64>) -> Result<Point<u64>, Never> {
+    Ok(match axis {
       Axis::AcrossColumns => Point {
         x: at.x.wrapping_sub(1),
         y: at.y,
@@ -104,21 +120,7 @@ impl Deblocking {
         x: at.x,
         y: at.y.wrapping_sub(1),
       },
-    };
-    let Ok(ctb_pair) = ctb_pair(picture, EdgePoints { p: earlier, q: at });
-    let Ok(offsets) = edge_offsets(picture, ctb_pair);
-    let offsets_3 = match offsets {
-      Some(offsets_2) => offsets_2,
-      None => return Ok(None),
-    };
-    let p = q.wrapping_sub(back);
-    let Ok(p_block) = read(&picture.blk, p);
-    Ok(Some(Edge {
-      at,
-      strengths: Pair { p, q },
-      blocks: [p_block, q_block],
-      offsets: offsets_3,
-    }))
+    })
   }
 
   fn grid_slot(&self, block: Point<u64>) -> Result<u64, Never> {
@@ -246,10 +248,7 @@ fn filter_luma_edges(
       None => continue,
     };
     let [p, q] = edge_3.blocks;
-    let transform = match axis {
-      Axis::AcrossColumns => E_TU_V,
-      Axis::AcrossRows => E_TU_H,
-    };
+    let Ok(transform) = filter_luma_edges_for_point(axis);
     let Ok(strength) = boundary_strength(picture, edge_3.strengths, [p, q], transform);
     let Ok(slot) = geometry.grid_slot(point);
     let Ok(()) = write(strengths, slot, strength);
@@ -287,6 +286,13 @@ fn filter_luma_edges(
   }
 
   Ok(())
+}
+
+fn filter_luma_edges_for_point(axis: Axis) -> Result<u8, Never> {
+  Ok(match axis {
+    Axis::AcrossColumns => E_TU_V,
+    Axis::AcrossRows => E_TU_H,
+  })
 }
 
 fn filter_chroma_edges(
@@ -394,6 +400,14 @@ fn edge_offsets(picture: &PicState, blocks: Pair) -> Result<Option<FilterOffsets
     PictureTool::Enabled => {}
   }
 
+  edge_offsets_with_settings(picture, blocks, settings)
+}
+
+fn edge_offsets_with_settings(
+  picture: &PicState,
+  blocks: Pair,
+  settings: &crate::slicedec::SliceInfo,
+) -> Result<Option<FilterOffsets>, Never> {
   let same_ctb = Equality::from(blocks.p == blocks.q);
 
   match same_ctb {
@@ -409,6 +423,15 @@ fn edge_offsets(picture: &PicState, blocks: Pair) -> Result<Option<FilterOffsets
     Equality::Equal => {}
   }
 
+  edge_offsets_with_same_ctb(picture, blocks, settings, same_ctb)
+}
+
+fn edge_offsets_with_same_ctb(
+  picture: &PicState,
+  blocks: Pair,
+  settings: &crate::slicedec::SliceInfo,
+  same_ctb: Equality,
+) -> Result<Option<FilterOffsets>, Never> {
   match (
     same_ctb,
     PictureTool::from(picture.pps.loop_filter_across_tiles),
@@ -544,36 +567,54 @@ fn motion_strength(picture: &PicState, pair: Pair, [p, q]: [MvField; 2]) -> Resu
   let far = |a: Reference, b: Reference| {
     let [ax, ay] = a.vector;
     let [bx, by] = b.vector;
-    ax.abs_diff(bx) >= 4 || ay.abs_diff(by) >= 4
+    ax.abs_diff(bx).max(ay.abs_diff(by)) >= 4
   };
 
   match p_count {
     1 => {
       let Ok(before_list) = p.prediction(MotionList::First);
-      let before = match before_list {
-        ReferencePrediction::Used => p0,
-        ReferencePrediction::Unused => p1,
-      };
+      let Ok(before) = motion_strength_before_list(p0, p1, before_list);
       let Ok(after_list) = q.prediction(MotionList::First);
-      let after = match after_list {
-        ReferencePrediction::Used => q0,
-        ReferencePrediction::Unused => q1,
-      };
-      Ok(u8::from(before.frame != after.frame || far(before, after)))
+      let Ok(after) = motion_strength_after_list(q0, q1, after_list);
+      Ok(u8::from(
+        (before.frame == after.frame, far(before, after)) != (true, false),
+      ))
     }
     _ => {
-      let aligned = p0.frame == q0.frame && p1.frame == q1.frame;
-      let swapped = p0.frame == q1.frame && p1.frame == q0.frame;
-      let direct = far(p0, q0) || far(p1, q1);
-      let reverse = far(p0, q1) || far(p1, q0);
+      let aligned = (&p0.frame, &p1.frame) == (&q0.frame, &q1.frame);
+      let swapped = (&p0.frame, &p1.frame) == (&q1.frame, &q0.frame);
+      let direct = [(p0, q0), (p1, q1)].into_iter().any(|(a, b)| far(a, b));
+      let reverse = [(p0, q1), (p1, q0)].into_iter().any(|(a, b)| far(a, b));
       Ok(match (aligned, swapped) {
-        (true, true) => u8::from(direct && reverse),
+        (true, true) => u8::from((direct, reverse) == (true, true)),
         (true, false) => u8::from(direct),
         (false, true) => u8::from(reverse),
         (false, false) => 1,
       })
     }
   }
+}
+
+fn motion_strength_before_list(
+  p0: Reference,
+  p1: Reference,
+  before_list: ReferencePrediction,
+) -> Result<Reference, Never> {
+  Ok(match before_list {
+    ReferencePrediction::Used => p0,
+    ReferencePrediction::Unused => p1,
+  })
+}
+
+fn motion_strength_after_list(
+  q0: Reference,
+  q1: Reference,
+  after_list: ReferencePrediction,
+) -> Result<Reference, Never> {
+  Ok(match after_list {
+    ReferencePrediction::Used => q0,
+    ReferencePrediction::Unused => q1,
+  })
 }
 
 struct Quantization {
@@ -690,9 +731,13 @@ fn sharp_curvature(edge: Samples<4>, limits: Thresholds) -> Result<Profile, Neve
   let p_span = p3.wrapping_sub(p0).abs();
   let q_span = q0.wrapping_sub(q3).abs();
   let threshold = limits.tc.wrapping_mul(5).wrapping_add(1).wrapping_shr(1);
-  let strong = d.wrapping_mul(2) < limits.beta.wrapping_shr(2)
-    && p_span.wrapping_add(q_span) < limits.beta.wrapping_shr(3)
-    && p0.wrapping_sub(q0).abs() < threshold;
+  let strong = [
+    (d.wrapping_mul(2), limits.beta.wrapping_shr(2)),
+    (p_span.wrapping_add(q_span), limits.beta.wrapping_shr(3)),
+    (p0.wrapping_sub(q0).abs(), threshold),
+  ]
+  .into_iter()
+  .all(|(difference, limit)| difference < limit);
   Ok(Profile {
     before: a,
     after: b,

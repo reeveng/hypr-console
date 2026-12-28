@@ -9,8 +9,8 @@
 //! [`Decoder::trim_pre_skip`] was asked, because a container usually says it
 //! once for the whole track rather than for the stream.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_core_never::Never;
@@ -39,10 +39,7 @@ fn byte(value: u32) -> Result<u8, Error> {
 }
 
 fn reframe(packet: &Packet<'_>) -> Result<Vec<u8>, Error> {
-  let stereo = match packet.toc.layout {
-    Channels::Stereo => 4,
-    Channels::Mono => 0,
-  };
+  let Ok(stereo) = reframe_stereo(packet);
   let Ok(held) = fitted::<_, u32>(packet.frames.len());
   let Ok(apart) = index(held.within_limits_subtract(1));
   let toc = byte(u32::from(packet.toc.config).wrapping_shl(3) | stereo | 3)?;
@@ -50,23 +47,7 @@ fn reframe(packet: &Packet<'_>) -> Result<Vec<u8>, Error> {
   let mut regular = vec![toc, count];
 
   for frame in packet.frames.iter().take(apart) {
-    let Ok(size) = fitted::<_, u32>(frame.len());
-
-    match size.cmp(&252) {
-      Ordering::Less => {
-        let only = byte(size)?;
-
-        regular.push(only);
-      }
-      Ordering::Equal | Ordering::Greater => {
-        let first = (size & 3).wrapping_add(252);
-        let low = byte(first)?;
-        let high = byte(size.wrapping_sub(first).wrapping_shr(2))?;
-
-        regular.push(low);
-        regular.push(high);
-      }
-    }
+    reframe_for_frame(&mut regular, frame)?;
   }
 
   for frame in &packet.frames {
@@ -74,6 +55,35 @@ fn reframe(packet: &Packet<'_>) -> Result<Vec<u8>, Error> {
   }
 
   Ok(regular)
+}
+
+fn reframe_stereo(packet: &Packet<'_>) -> Result<u32, Never> {
+  Ok(match packet.toc.layout {
+    Channels::Stereo => 4,
+    Channels::Mono => 0,
+  })
+}
+
+fn reframe_for_frame(regular: &mut Vec<u8>, frame: &&[u8]) -> Result<(), Error> {
+  let Ok(size) = fitted::<_, u32>(frame.len());
+
+  match size.cmp(&252) {
+    Ordering::Less => {
+      let only = byte(size)?;
+
+      regular.push(only);
+    }
+    Ordering::Equal | Ordering::Greater => {
+      let first = (size & 3).wrapping_add(252);
+      let low = byte(first)?;
+      let high = byte(size.wrapping_sub(first).wrapping_shr(2))?;
+
+      regular.push(low);
+      regular.push(high);
+    }
+  }
+
+  Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -216,19 +226,9 @@ impl Decoder {
         crate::quantities::StartOffset(0),
         crate::quantities::ByteLength(used),
       );
-      let part = match &regular {
-        Some(own) => own.as_slice(),
-        None => whole,
-      };
-      let made = stream.decode(part, lane)?;
+      let made = Self::decode_streams_on_lane(stream, lane, &regular, whole)?;
 
-      match heard {
-        Some(earlier) => match earlier.cmp(&made) {
-          Ordering::Less | Ordering::Greater => return Err(Error::DurationsDiffer),
-          Ordering::Equal => {}
-        },
-        None => heard = Some(made),
-      }
+      Self::decode_lane(&mut heard, made)?;
 
       offset = offset.wrapping_add(used);
     }
@@ -237,6 +237,31 @@ impl Decoder {
       Some(samples) => samples,
       None => 0,
     })
+  }
+
+  fn decode_streams_on_lane(
+    stream: &mut StreamDecoder,
+    lane: &mut Vec<f32>,
+    regular: &Option<Vec<u8>>,
+    whole: &[u8],
+  ) -> Result<u32, Error> {
+    let part = match regular {
+      Some(own) => own.as_slice(),
+      None => whole,
+    };
+    stream.decode(part, lane)
+  }
+
+  fn decode_lane(heard: &mut Option<u32>, made: u32) -> Result<(), Error> {
+    match *heard {
+      Some(earlier) => match earlier.cmp(&made) {
+        Ordering::Less | Ordering::Greater => return Err(Error::DurationsDiffer),
+        Ordering::Equal => {}
+      },
+      None => *heard = Some(made),
+    }
+
+    Ok(())
   }
 
   fn conceal(&mut self) -> Result<u32, Error> {
@@ -248,16 +273,20 @@ impl Decoder {
       }
       None => 0,
     };
-    let duration = match remembered {
-      0 => CONCEALED_DURATION,
-      _remembered => remembered,
-    };
+    let Ok(duration) = Self::lost_packet_duration(remembered);
 
     for (stream, lane) in self.streams.iter_mut().zip(self.scratch.iter_mut()) {
       let _made = stream.conceal(duration, lane)?;
     }
 
     Ok(duration)
+  }
+
+  fn lost_packet_duration(remembered: u32) -> Result<u32, Never> {
+    Ok(match remembered {
+      0 => CONCEALED_DURATION,
+      _remembered => remembered,
+    })
   }
 
   fn planar(&mut self, samples: u32) -> Result<Vec<Vec<f32>>, Never> {

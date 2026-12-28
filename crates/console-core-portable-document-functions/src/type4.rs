@@ -2,8 +2,8 @@
 //! operation and procedure frame uses at least one byte of the source, so
 //! evaluation has room for two steps per byte and one final completion step.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use crate::{AsBoolAnswer, Clamper, Values};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_portable_document_syntax::content;
 use console_core_portable_document_syntax::object::Number;
 use console_core_portable_document_syntax::object::Stream;
@@ -27,25 +27,20 @@ impl Type4 {
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(dict) = stream.dict();
     let Ok(limits) = Clamper::new(dict);
-    let clamper = match limits {
-      Some(value) => value,
-      None => return Ok(None),
-    };
-    let decoded = match stream.decoded() {
-      Ok(value) => value,
-      Err(_undecodable) => return Ok(None),
-    };
-    let Ok(parsed) = parse_procedure(&decoded);
-    let program = match parsed {
-      Some(operators) => operators,
-      None => return Ok(None),
-    };
-    let Ok(max_steps) = evaluation_steps(&decoded);
+    Ok(limits.and_then(|clamper| {
+      let decoded = match stream.decoded() {
+        Ok(value) => value,
+        Err(_undecodable) => return None,
+      };
+      let Ok(parsed) = parse_procedure(&decoded);
+      let program = parsed?;
+      let Ok(max_steps) = evaluation_steps(&decoded);
 
-    Ok(Some(Self {
-      clamper,
-      program,
-      max_steps,
+      Some(Self {
+        clamper,
+        program,
+        max_steps,
+      })
     }))
   }
 
@@ -514,6 +509,13 @@ fn bitshift(stack: &mut InterpreterStack) -> Result<Operation, console_core_neve
     ..0 => bits.checked_shr(count.unsigned_abs()),
   };
 
+  bitshift_with_shifted(stack, shifted)
+}
+
+fn bitshift_with_shifted(
+  stack: &mut InterpreterStack,
+  shifted: Option<u32>,
+) -> Result<Operation, console_core_never::Never> {
   match shifted {
     Some(result) => {
       let Ok(value) = console_core_number_conversion::narrow_f32(f64::from(result));
@@ -611,6 +613,13 @@ fn duplicate_at(stack: &mut InterpreterStack) -> Result<Operation, console_core_
     Some(depth) => depth,
     None => return Ok(Operation::Rejected),
   };
+  duplicate_at_with_depth(stack, depth)
+}
+
+fn duplicate_at_with_depth(
+  stack: &mut InterpreterStack,
+  depth: u32,
+) -> Result<Operation, console_core_never::Never> {
   let Ok(height) = stack.height();
   let position = match depth
     .checked_add(1)
@@ -652,11 +661,27 @@ fn roll(stack: &mut InterpreterStack) -> Result<Operation, console_core_never::N
     None => return Ok(Operation::Rejected),
   };
 
+  roll_turn(turn, count, target)
+}
+
+fn roll_turn(
+  turn: i32,
+  count: u32,
+  target: &mut [Argument],
+) -> Result<Operation, console_core_never::Never> {
   match target {
     [] => return Ok(Operation::Applied),
     [_, ..] => {}
   }
 
+  roll_with_turn(turn, count, target)
+}
+
+fn roll_with_turn(
+  turn: i32,
+  count: u32,
+  target: &mut [Argument],
+) -> Result<Operation, console_core_never::Never> {
   let shift = match turn.unsigned_abs().checked_rem(count) {
     Some(shift) => shift,
     None => return Ok(Operation::Rejected),
@@ -685,12 +710,19 @@ fn parse_procedure(
     Some(_) | None => return Ok(None),
   }
 
+  parse_frames(data, &mut r)
+}
+
+fn parse_frames(
+  data: &[u8],
+  r: &mut Reader<'_>,
+) -> core::result::Result<Option<Vec<PostScriptOp>>, console_core_never::Never> {
   let Ok(first) = ParseStack::new();
   let mut frames = vec![(Vec::new(), first)];
   let Ok(bytes) = console_core_number_conversion::fitted::<_, u64>(data.len());
 
   for _ in 0..=bytes {
-    let Ok(parsed) = parse_step(&mut r, &mut frames);
+    let Ok(parsed) = parse_step(r, &mut frames);
 
     match parsed {
       Parsed::Went => continue,

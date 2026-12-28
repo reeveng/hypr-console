@@ -1,10 +1,10 @@
 //! A renderer reads stdout while draining stderr from the same child.
 //! The idle limit bounds pipe backpressure without capping active renders.
 
-use console_core_time::ElapsedTime;
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_time::DurationArithmetic;
 use console_core_time::Duration;
+use console_core_time::DurationArithmetic;
+use console_core_time::ElapsedTime;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::time::Instant;
@@ -15,8 +15,8 @@ use console_core_processes::pipe::{
   LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe,
 };
 use console_core_time::{MonotonicClock, monotonic_time};
-use console_operating_system::{Effect, run_shared};
 use console_operating_system::program_lifetime::BoundToParent;
+use console_operating_system::{Effect, run_shared};
 use console_waiting::clock::SystemMonotonicClock;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -226,8 +226,7 @@ fn read_step<'a, S: RenderPipes>(
 ) -> Result<
   Step<(&'a mut Output, &'a mut [u8], &'a mut S, Instant), io::Result<u32>>,
   console_core_never::Never,
->
-{
+> {
   let (output, bytes, services, began) = state;
   let Ok(now) = run_shared(monotonic_time(), services.clock());
   let remaining = WAIT.within_limits_subtract(now.time_since_or_zero(began));
@@ -247,8 +246,7 @@ fn read_arrived<'a, S: RenderPipes>(
 ) -> Result<
   Step<(&'a mut Output, &'a mut [u8], &'a mut S, Instant), io::Result<u32>>,
   console_core_never::Never,
->
-{
+> {
   Ok(match output.next(bytes, time, services.pipes()) {
     Ok(Some(count)) => Step::Halt(Ok(count)),
     Ok(None) => Step::Again((output, bytes, services, began)),
@@ -265,8 +263,7 @@ fn read_interrupted<'a, S: RenderPipes>(
 ) -> Result<
   Step<(&'a mut Output, &'a mut [u8], &'a mut S, Instant), io::Result<u32>>,
   console_core_never::Never,
->
-{
+> {
   Ok(match fault.kind().cmp(&ErrorKind::Interrupted) {
     std::cmp::Ordering::Equal => Step::Again((output, bytes, services, began)),
     std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Step::Halt(Err(fault)),
@@ -275,7 +272,10 @@ fn read_interrupted<'a, S: RenderPipes>(
 
 enum Ready {
   Finished,
-  Waiting { stdout: PipeReady, stderr: PipeReady },
+  Waiting {
+    stdout: PipeReady,
+    stderr: PipeReady,
+  },
 }
 
 struct Poll {

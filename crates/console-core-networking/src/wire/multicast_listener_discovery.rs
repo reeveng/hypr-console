@@ -667,14 +667,13 @@ impl<'a> MulticastListenerDiscoveryRepresentation<'a> {
         );
         let Ok(()) = packet.set_msg_code(0);
         let Ok(()) = packet.clear_reserved();
-        let Ok(()) = packet.set_nr_mcast_addr_rcrds(
-          match console_core_number_conversion::wrapped::<_, u16>({
+        let Ok(()) = packet.set_nr_mcast_addr_rcrds({
+          let Ok(converted_position) = console_core_number_conversion::wrapped::<_, u16>({
             let Ok(length) = console_core_number_conversion::fitted::<_, u32>(records.len());
             length
-          }) {
-            Ok(converted_position) => converted_position,
-          },
-        );
+          });
+          converted_position
+        });
         let Ok(mut payload) = packet.payload_mut();
 
         for record in *records {

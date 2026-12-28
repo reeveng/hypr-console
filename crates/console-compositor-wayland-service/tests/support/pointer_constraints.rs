@@ -4,7 +4,9 @@ use super::*;
 use console_compositor_core::input::{Press, RelativeMotion};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Point;
-use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
+use console_operating_system::wayland::client::{
+  EventResult, HandleEvent, QueueEvents, delegate_dispatch,
+};
 use console_operating_system::wayland::protocols::wp::pointer_constraints::zv1::client::{
   zwp_confined_pointer_v1, zwp_locked_pointer_v1, zwp_pointer_constraints_v1,
 };
@@ -294,26 +296,13 @@ fn nested_lock_preserves_relative_motion_and_follows_host_release() -> Result<()
 
 #[test]
 fn nested_confinement_respects_holes_input_regions_and_surface_commit() -> Result<()> {
-  let directory = LocalTemporaryDirectories::run(private("pointer-confinement"))?;
-  let socket = directory.join("host");
-  let host = host::Host::with_relative_pointer(&socket)?;
-  let mut server = Server::borderless_at(directory, Some(&socket))?;
+  let (host, mut server) = check_directory()?;
   let (mut client, window) = Client::with_window(&server, "pointer-confinement")?;
   let (pointer, _relative) = relative_pointer::subscribe(&mut client)?;
   let queue = client.queue.handle();
   let confinement = confine_with_hole(&client, &window.surface, &pointer)?;
   client.roundtrip()?;
-  host.send(host::Event::Enter { x: 50.0, y: 30.0 })?;
-  expect_notices(&mut client, &[Notice::Confined])?;
-  expect_host_capture(
-    &host,
-    PointerCapture::Confined,
-    "nested host did not confine",
-  )?;
-
-  host.send(host::Event::Motion { x: 140.0, y: 30.0 })?;
-  expect_position(&mut client, (199.0, 60.0))?;
-  let replacement = client.compositor.create_region(&queue, ());
+  let replacement = prepare_replacement(&host, &mut client, &queue)?;
   replacement.add(240, 0, 160, 240);
   confinement.set_region(Some(&replacement));
   replacement.subtract(240, 0, 160, 240);
@@ -324,15 +313,59 @@ fn nested_confinement_respects_holes_input_regions_and_surface_commit() -> Resul
   assert_eq!(client.events.pointer_constraint, [Notice::Confined]);
 
   window.surface.commit();
-  expect_notices(&mut client, &[Notice::Confined, Notice::Unconfined])?;
+  check_host(&host, &mut client)?;
+
+  let released = prepare_released(&host, &mut client)?;
+  expect_position(&mut client, (280.0, 60.0))?;
+  assert_eq!(client.events.pointer_constraint, released);
+
+  server.stop()?;
+  host.stop()
+}
+
+#[cfg(test)]
+fn check_directory() -> Result<(crate::host::Host, Server)> {
+  let directory = LocalTemporaryDirectories::run(private("pointer-confinement"))?;
+  let socket = directory.join("host");
+  let host = host::Host::with_relative_pointer(&socket)?;
+  let server = Server::borderless_at(directory, Some(&socket))?;
+  Ok((host, server))
+}
+
+#[cfg(test)]
+fn prepare_replacement(
+  host: &crate::host::Host,
+  client: &mut Client,
+  queue: &QueueHandle<Events>,
+) -> Result<console_operating_system::wayland::client::protocol::wl_region::WlRegion> {
+  host.send(host::Event::Enter { x: 50.0, y: 30.0 })?;
+  expect_notices(client, &[Notice::Confined])?;
+  expect_host_capture(
+    host,
+    PointerCapture::Confined,
+    "nested host did not confine",
+  )?;
+
+  host.send(host::Event::Motion { x: 140.0, y: 30.0 })?;
+  expect_position(client, (199.0, 60.0))?;
+  Ok(client.compositor.create_region(queue, ()))
+}
+
+#[cfg(test)]
+fn check_host(host: &crate::host::Host, client: &mut Client) -> Result<()> {
+  expect_notices(client, &[Notice::Confined, Notice::Unconfined])?;
   host.send(host::Event::Motion { x: 140.0, y: 30.0 })?;
   expect_notices(
-    &mut client,
+    client,
     &[Notice::Confined, Notice::Unconfined, Notice::Confined],
   )?;
   host.send(host::Event::Motion { x: 170.0, y: 30.0 })?;
-  expect_position(&mut client, (299.0, 60.0))?;
+  expect_position(client, (299.0, 60.0))?;
+  Ok(())
+}
 
+#[cfg(test)]
+fn prepare_released(host: &crate::host::Host, client: &mut Client) -> Result<[Notice; 4]> {
   for (code, press) in [
     (KeyCode::KEY_LEFTMETA, Press::Down),
     (KeyCode::KEY_ESC, Press::Down),
@@ -348,16 +381,12 @@ fn nested_confinement_respects_holes_input_regions_and_surface_commit() -> Resul
     Notice::Confined,
     Notice::Unconfined,
   ];
-  expect_notices(&mut client, &released)?;
+  expect_notices(client, &released)?;
   expect_host_capture(
-    &host,
+    host,
     PointerCapture::Free,
     "nested host did not release confinement",
   )?;
   host.send(host::Event::Motion { x: 140.0, y: 30.0 })?;
-  expect_position(&mut client, (280.0, 60.0))?;
-  assert_eq!(client.events.pointer_constraint, released);
-
-  server.stop()?;
-  host.stop()
+  Ok(released)
 }

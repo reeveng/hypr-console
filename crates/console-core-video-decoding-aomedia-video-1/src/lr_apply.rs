@@ -1,9 +1,7 @@
 #![forbid(unsafe_code)]
 
-use console_core_iteration::Reject;
 use crate::include::common::bitdepth::BitDepth;
 use crate::include::dav1d::headers::DAV1D_RESTORATION_SGRPROJ;
-use crate::include::dav1d::headers::Rav1dPixelLayout;
 use crate::include::dav1d::headers::Rav1dRestorationType;
 use crate::include::dav1d::picture::PicOffset;
 use crate::src::align::Align16;
@@ -22,6 +20,7 @@ use crate::src::strided::Strided;
 use crate::src::tables::dav1d_sgr_params;
 use aligned::Aligned;
 use console_core_geometry::{Point, Size};
+use console_core_iteration::Reject;
 use console_core_never::Never;
 use console_core_number_conversion::{
   fixed_offset, index, wrapped, wrapped_index, wrapped_offset,
@@ -158,8 +157,11 @@ fn restoration_line<BD: BitDepth>(
     1 | 2 => chroma,
     _outside_planes => return Err(EINVAL),
   };
-  let vertical_shift =
-    u32::from(stripe.plane != 0 && f.sr_cur.p.p.layout == Rav1dPixelLayout::I420);
+  let Ok(shifts) = f.sr_cur.p.p.layout.chroma_shifts();
+  let vertical_shift = match stripe.plane {
+    0 => 0,
+    _ => shifts.y,
+  };
   let margin = match stripe.origin.y {
     0 => 0,
     _later_rows => 8_i32.wrapping_shl(vertical_shift),
@@ -211,9 +213,7 @@ fn lr_stripe<BD: BitDepth>(
     ::core::cmp::Ordering::Greater => return Err(EINVAL),
   }
 
-  let Ok(pixel_stride) = fixed_offset(match picture.pixel_stride::<BD>() {
-    Ok(native) => native,
-  });
+  let Ok(pixel_stride) = picture.fixed_pixel_stride::<BD>();
   let mut row = start;
   let mut edges = stripe.edges;
   let first_height = 64_i32.wrapping_sub(8_i32.wrapping_mul(i32::from(row == 0)));
@@ -226,7 +226,7 @@ fn lr_stripe<BD: BitDepth>(
     let following = row.wrapping_add(height);
     edges.set(
       LrEdgeFlags::BOTTOM,
-      line.superblock_row.wrapping_add(1) != f.sbh || following != stripe.row_end,
+      (&line.superblock_row.wrapping_add(1), &following) != (&f.sbh, &stripe.row_end),
     );
     let height_bound = u64::try_from(height).map_err(|_height| EINVAL)?;
     filter.function.call(RestorationRequest {
@@ -327,13 +327,7 @@ fn restoration_units(
   f: &Rav1dFrameData,
   band: &RestorationBand,
 ) -> Rav1dResult<RestorationUnits> {
-  let frame = f.frame_hdr.as_ref().ok_or(EINVAL)?;
-  let [luma, chroma] = frame.restoration.unit_size;
-  let log_width = match band.plane {
-    0 => luma,
-    1 | 2 => chroma,
-    _outside_planes => return Err(EINVAL),
-  };
+  let log_width = restoration_units_log_width(f, band)?;
   let width = 1_i32.wrapping_shl(u32::from(log_width));
   let half = width.wrapping_shr(1);
   let combined_width = width.wrapping_add(half);
@@ -364,6 +358,16 @@ fn restoration_units(
   })
 }
 
+fn restoration_units_log_width(f: &Rav1dFrameData, band: &RestorationBand) -> Rav1dResult<u8> {
+  let frame = f.frame_hdr.as_ref().ok_or(EINVAL)?;
+  let [luma, chroma] = frame.restoration.unit_size;
+  Ok(match band.plane {
+    0 => luma,
+    1 | 2 => chroma,
+    _outside_planes => return Err(EINVAL),
+  })
+}
+
 enum LeftBackup {
   First,
   Second,
@@ -390,10 +394,7 @@ fn lr_sbrow<BD: BitDepth>(
   let mut saved: Align16<_> = Aligned([[[pixel; 4]; 128 + 8]; 2]);
   let mut left_backup = LeftBackup::Second;
   let mut x = 0;
-  let mut edges = match band.row_start {
-    1.. => LrEdgeFlags::TOP | LrEdgeFlags::RIGHT,
-    _origin => LrEdgeFlags::RIGHT,
-  };
+  let Ok(mut edges) = lr_sbrow_edges(&band);
 
   for unit_column in 0..columns {
     let column = unit_column.cast_signed().wrapping_mul(units.width);
@@ -447,10 +448,7 @@ fn lr_sbrow<BD: BitDepth>(
     picture += step;
     active = next;
     edges.insert(LrEdgeFlags::LEFT);
-    left_backup = match left_backup {
-      LeftBackup::First => LeftBackup::Second,
-      LeftBackup::Second => LeftBackup::First,
-    };
+    let Ok(()) = lr_sbrow_for_unit_column(&mut left_backup);
   }
 
   match active.r#type {
@@ -480,6 +478,21 @@ fn lr_sbrow<BD: BitDepth>(
   }
 }
 
+fn lr_sbrow_edges(band: &RestorationBand) -> Result<LrEdgeFlags, Never> {
+  Ok(match band.row_start {
+    1.. => LrEdgeFlags::TOP | LrEdgeFlags::RIGHT,
+    _origin => LrEdgeFlags::RIGHT,
+  })
+}
+
+fn lr_sbrow_for_unit_column(left_backup: &mut LeftBackup) -> Result<(), Never> {
+  *left_backup = match *left_backup {
+    LeftBackup::First => LeftBackup::Second,
+    LeftBackup::Second => LeftBackup::First,
+  };
+  Ok(())
+}
+
 pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
   c: &Rav1dContext,
   f: &Rav1dFrameData,
@@ -494,13 +507,18 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
   let layout = f.sr_cur.p.p.layout;
   let planes = [LrRestorePlanes::Y, LrRestorePlanes::U, LrRestorePlanes::V];
 
-  let selected = (0_i32..).zip(planes).zip(dst)
+  let selected = (0_i32..)
+    .zip(planes)
+    .zip(dst)
     .reject(|((_, flag), _)| !f.lf.restore_planes.contains(*flag));
 
   for ((plane, _), picture) in selected {
-    let sampling = Point {
-      x: u32::from(plane != 0 && layout != Rav1dPixelLayout::I444),
-      y: u32::from(plane != 0 && layout == Rav1dPixelLayout::I420),
+    let sampling = match plane {
+      0 => Point { x: 0, y: 0 },
+      _ => {
+        let Ok(shifts) = layout.chroma_shifts();
+        shifts
+      }
     };
     let frame = &f.sr_cur.p.p;
     let dimensions = Size {
@@ -526,9 +544,7 @@ pub(crate) fn rav1d_lr_sbrow<BD: BitDepth>(
       dimensions,
       sampling,
     };
-    let Ok(stride) = fixed_offset(match picture.pixel_stride::<BD>() {
-      Ok(native) => native,
-    });
+    let Ok(stride) = picture.fixed_pixel_stride::<BD>();
     let Ok(offset) = wrapped_offset(i64::from(lead).wrapping_mul(stride));
     let source = picture - offset;
     lr_sbrow::<BD>(c, f, source, band)?;

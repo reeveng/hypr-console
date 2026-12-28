@@ -29,12 +29,18 @@ fn missing_calculator(
   files: &mut impl BuildTools,
   system: &Path,
 ) -> io::Result<CalculatorFile> {
-  let optional = error.kind() == ErrorKind::NotFound
-    && files
-      .metadata(system)
-      .is_ok_and(|metadata| metadata.is_dir());
+  let directory = (error.kind() == ErrorKind::NotFound)
+    .then_some(files)
+    .map(|tools| tools.metadata(system));
 
-  optional.then_some(CalculatorFile::Missing).ok_or(error)
+  match directory {
+    Some(Ok(metadata)) => metadata
+      .is_dir()
+      .then_some(CalculatorFile::Missing)
+      .ok_or(error),
+    Some(Err(_directory_unavailable)) => Err(error),
+    None => Err(error),
+  }
 }
 
 fn calculator_file(
@@ -49,18 +55,17 @@ fn calculator_file(
 }
 
 fn page_file(recorded: &std::fs::Metadata) -> io::Result<()> {
-  let regular_page = recorded.is_file() && (1..=PAGE_BYTES).contains(&recorded.len());
-
-  (regular_page).then_some(()).ok_or_else(|| {
-    io::Error::new(
+  match (recorded.is_file(), recorded.len()) {
+    (true, 1..=PAGE_BYTES) => Ok(()),
+    _ => Err(io::Error::new(
       ErrorKind::InvalidData,
       "Calculator must be a regular file that fits in one user code page",
-    )
-  })
+    )),
+  }
 }
 
 fn opened_regular(file: &std::fs::File) -> io::Result<()> {
-  let opened = console_operating_system_files::metadata(file)?;
+  let opened = console_operating_system_files_local::metadata(file)?;
 
   (opened.is_file())
     .then_some(())
@@ -149,7 +154,6 @@ fn embed_programs(
 fn compile_programs(output: &Path, rustc: &std::ffi::OsStr) -> io::Result<()> {
   println!("cargo:rerun-if-changed=native-browser");
   println!("cargo:rerun-if-changed=../console-core-arithmetic/src/operations.rs");
-  println!("cargo:rerun-if-changed=../console-core-iteration/src/reject.rs");
   write_program(output, rustc, ProgramSource::Renderer)?;
 
   #[cfg(feature = "native-task-scheduling")]

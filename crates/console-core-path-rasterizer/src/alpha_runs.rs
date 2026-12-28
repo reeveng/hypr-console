@@ -1,6 +1,6 @@
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec;
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 use core::num::NonZeroU16;
 use core::ops::Range;
@@ -79,10 +79,7 @@ impl AlphaRuns {
     coverage: Coverage,
   ) -> Result<RunOffset, Never> {
     let width = u32::from(self.width.get());
-    let from = match offset.0.cmp(&x) {
-      Ordering::Less | Ordering::Equal => offset.0,
-      Ordering::Greater => 0,
-    };
+    let Ok(from) = Self::add_offset(x, offset);
     let first_count = u32::from(coverage.first != 0);
     let last_count = u32::from(coverage.last != 0);
     let interior_from = x.within_limits_add(first_count);
@@ -124,6 +121,22 @@ impl AlphaRuns {
       }
     }
 
+    Self::add_row(&coverage, interior_to, &mut row, &mut last)
+  }
+
+  fn add_offset(x: u32, offset: RunOffset) -> Result<u32, Never> {
+    Ok(match offset.0.cmp(&x) {
+      Ordering::Less | Ordering::Equal => offset.0,
+      Ordering::Greater => 0,
+    })
+  }
+
+  fn add_row(
+    coverage: &Coverage,
+    interior_to: u32,
+    row: &mut RunLine<'_>,
+    last: &mut RunOffset,
+  ) -> Result<RunOffset, Never> {
     match coverage.last {
       0 => {}
       alpha => {
@@ -132,14 +145,14 @@ impl AlphaRuns {
 
         match row.alpha.get_mut(stop) {
           Some(found) => *found = found.wrapping_add(alpha),
-          None => return Ok(last),
+          None => return Ok(*last),
         }
 
-        last = RunOffset(interior_to);
+        *last = RunOffset(interior_to);
       }
     }
 
-    Ok(last)
+    Ok(*last)
   }
 
   pub fn break_at(alpha: &mut [AlphaU8], runs: &mut [AlphaRun], x: u32) -> Result<(), Never> {

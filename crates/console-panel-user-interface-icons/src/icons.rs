@@ -230,9 +230,7 @@ mod tests {
       let Ok(name) = icon.name();
 
       assert!(
-        name
-          .chars()
-          .all(|letter| letter.is_ascii_lowercase() || letter == '-'),
+        name.chars().all(|letter| matches!(letter, 'a'..='z' | '-')),
         "{name} is not the shape of an icon name"
       );
     }

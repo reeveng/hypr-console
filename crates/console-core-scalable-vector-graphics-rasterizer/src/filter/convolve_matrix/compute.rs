@@ -69,9 +69,38 @@ fn calculate(
     _ => {}
   }
 
+  let kernel = calculate_kernel(matrix, size)?;
+  let Ok((input, channels)) = calculate_channels(source, &kernel);
+  let sums = compute::map(
+    target,
+    Map {
+      program: MapProgram {
+        kernel: &CONVOLUTION,
+        spirv: shader,
+      },
+      input: &input,
+      dimensions: [size.width, size.height, channels],
+      parameters: [0; 2],
+    },
+  )?;
+
+  finish_image(&kernel, source, &sums)
+}
+
+fn calculate_kernel(
+  matrix: &ConvolveMatrix,
+  size: console_core_geometry::Size<u32>,
+) -> io::Result<Kernel<'_>> {
   let _ = i32::try_from(size.width).map_err(io::Error::other)?;
   let _ = i32::try_from(size.height).map_err(io::Error::other)?;
   let kernel = Kernel::from_matrix(matrix).map_err(|_invalid| ComputeFault::Filter)?;
+  Ok(kernel)
+}
+
+fn calculate_channels(
+  source: &mut ImageRefMut<'_>,
+  kernel: &Kernel<'_>,
+) -> core::result::Result<(Vec<u32>, u32), Never> {
   let edge = match kernel.edge {
     EdgeMode::None => 0,
     EdgeMode::Duplicate => 1,
@@ -94,20 +123,7 @@ fn calculate(
     PreserveAlphaAnswer::Yes => 3,
     PreserveAlphaAnswer::No => 4,
   };
-  let sums = compute::map(
-    target,
-    Map {
-      program: MapProgram {
-        kernel: &CONVOLUTION,
-        spirv: shader,
-      },
-      input: &input,
-      dimensions: [size.width, size.height, channels],
-      parameters: [0; 2],
-    },
-  )?;
-
-  finish_image(&kernel, source, &sums)
+  Ok((input, channels))
 }
 
 fn finish_image(
@@ -257,15 +273,7 @@ mod tests {
             <rect x="1" y="1" width="11" height="5" fill="#7217e3" opacity=".62"/></g>
         </svg>"##
         );
-        let tree = Tree::from_str(&svg, &Options::default())?;
-        let Ok(identity) = Transform::identity();
-        let Ok(allocated) = Pixmap::new(21, 13);
-        let mut original = allocated.ok_or("allocate SVG pixmap")?;
-        let mut mapped = original.clone();
-        let Ok(mut original_view) = original.as_mut();
-        crate::render(&tree, identity, &mut original_view);
-        let Ok(mut mapped_view) = mapped.as_mut();
-        crate::render_with_compute(&tree, identity, &mut mapped_view, Target::Cpu, None)?;
+        let (original, mapped) = check_preserve(&svg)?;
         let (Ok(expected), Ok(output)) = (original.data(), mapped.data());
         assert!(expected.iter().any(|&sample| sample != 0));
         assert_eq!(output, expected, "{edge} preserveAlpha={preserve}");
@@ -273,5 +281,19 @@ mod tests {
     }
 
     Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_preserve(svg: &str) -> Result<(Pixmap, Pixmap), Box<dyn std::error::Error>> {
+    let tree = Tree::from_str(svg, &Options::default())?;
+    let Ok(identity) = Transform::identity();
+    let Ok(allocated) = Pixmap::new(21, 13);
+    let mut original = allocated.ok_or("allocate SVG pixmap")?;
+    let mut mapped = original.clone();
+    let Ok(mut original_view) = original.as_mut();
+    crate::render(&tree, identity, &mut original_view);
+    let Ok(mut mapped_view) = mapped.as_mut();
+    crate::render_with_compute(&tree, identity, &mut mapped_view, Target::Cpu, None)?;
+    Ok((original, mapped))
   }
 }

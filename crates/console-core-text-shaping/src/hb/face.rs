@@ -1,8 +1,8 @@
-use console_core_iteration::reject::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_font_reading::types::{F2Dot14, Fixed};
 use console_core_font_reading::{FontRef, TableProvider};
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 
 use super::aat::AatTables;
@@ -305,25 +305,23 @@ impl ShaperInstance {
     *{
       let [_explicit_part, ..] = &mut self.feature_variations;
       _explicit_part
-    } = match font.gsub() {
-      Ok(value) => Some(value),
-      Err(_missing_gsub_table) => None,
-    }
-    .and_then(|t| {
-      let Ok(explicit_value) = LayoutTable::Gsub(t).feature_variation_index(&self.coords);
-      explicit_value
-    });
+    } = font
+      .gsub()
+      .map_or_else(|_missing_gsub_table| None, Some)
+      .and_then(|t| {
+        let Ok(explicit_value) = LayoutTable::Gsub(t).feature_variation_index(&self.coords);
+        explicit_value
+      });
     *{
       let [_, _explicit_part, ..] = &mut self.feature_variations;
       _explicit_part
-    } = match font.gpos() {
-      Ok(value) => Some(value),
-      Err(_missing_gpos_table) => None,
-    }
-    .and_then(|t| {
-      let Ok(explicit_value) = LayoutTable::Gpos(t).feature_variation_index(&self.coords);
-      explicit_value
-    });
+    } = font
+      .gpos()
+      .map_or_else(|_missing_gpos_table| None, Some)
+      .and_then(|t| {
+        let Ok(explicit_value) = LayoutTable::Gpos(t).feature_variation_index(&self.coords);
+        explicit_value
+      });
 
     Ok(())
   }
@@ -929,16 +927,25 @@ impl<'a> crate::Shaper<'a> {
     buffer: UnicodeBuffer,
     options: ShapeOptions<'_>,
   ) -> core::result::Result<GlyphBuffer, console_core_never::Never> {
-    match crate::explicit_answers::PatternMatch::from(
-      buffer.0.direction == plan.direction
-        && (match buffer.0.script {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => script::UNKNOWN,
-        }) == match plan.script {
-          ::core::option::Option::Some(option_value) => option_value,
-          ::core::option::Option::None => script::UNKNOWN,
-        },
-    ) {
+    let direction_pattern_match =
+      match crate::explicit_answers::PatternMatch::from(buffer.0.direction == plan.direction) {
+        crate::explicit_answers::PatternMatch::Matched => {
+          crate::explicit_answers::PatternMatch::from(
+            (match buffer.0.script {
+              ::core::option::Option::Some(option_value) => option_value,
+              ::core::option::Option::None => script::UNKNOWN,
+            }) == match plan.script {
+              ::core::option::Option::Some(option_value) => option_value,
+              ::core::option::Option::None => script::UNKNOWN,
+            },
+          )
+        }
+        crate::explicit_answers::PatternMatch::Mismatched => {
+          crate::explicit_answers::PatternMatch::Mismatched
+        }
+      };
+
+    match direction_pattern_match {
       crate::explicit_answers::PatternMatch::Matched => {}
       crate::explicit_answers::PatternMatch::Mismatched => {
         return GlyphBuffer::failed(buffer, crate::BufferLimit::InvalidPlan);

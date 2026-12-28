@@ -113,6 +113,31 @@ impl IcsInfo {
       Bit::Zero => {}
     }
 
+    let sequence = self.decode_sequence(bs)?;
+    self.window_groups = 1;
+
+    self.decode_with_sequence(bs, sequence)
+  }
+
+  fn decode_with_sequence<B: ReadBitsLtr>(
+    &mut self,
+    bs: &mut B,
+    sequence: WindowSequence,
+  ) -> Result<()> {
+    match sequence {
+      WindowSequence::EightShort => {
+        let max_sfb = bs.read_bits_leq32(4)?;
+
+        self.max_sfb = max_sfb;
+        self.read_grouping(bs)
+      }
+      WindowSequence::OnlyLong | WindowSequence::LongStart | WindowSequence::LongStop => {
+        self.decode_long_window(bs)
+      }
+    }
+  }
+
+  fn decode_sequence<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<WindowSequence> {
     let bits = bs.read_bits_leq32(2)?;
     let Ok(sequence) = WindowSequence::from_bits(bits);
     let kaiser_bessel = bs.read_flag()?;
@@ -122,44 +147,42 @@ impl IcsInfo {
       Bit::One => WindowShape::KaiserBessel,
       Bit::Zero => WindowShape::Sine,
     };
-    self.window_groups = 1;
+    Ok(sequence)
+  }
 
-    match sequence {
-      WindowSequence::EightShort => {
-        let max_sfb = bs.read_bits_leq32(4)?;
+  fn decode_long_window<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<()> {
+    let max_sfb = bs.read_bits_leq32(6)?;
 
-        self.max_sfb = max_sfb;
-        self.read_grouping(bs)
-      }
-      WindowSequence::OnlyLong | WindowSequence::LongStart | WindowSequence::LongStop => {
-        let max_sfb = bs.read_bits_leq32(6)?;
+    self.max_sfb = max_sfb;
 
-        self.max_sfb = max_sfb;
+    let predictor_data_present = bs.read_flag()?;
 
-        let predictor_data_present = bs.read_flag()?;
-
-        match predictor_data_present {
-          Bit::One => unsupported_error("aac: predictor data"),
-          Bit::Zero => Ok(()),
-        }
-      }
+    match predictor_data_present {
+      Bit::One => unsupported_error("aac: predictor data"),
+      Bit::Zero => Ok(()),
     }
   }
 
   fn read_grouping<B: ReadBitsLtr>(&mut self, bs: &mut B) -> Result<()> {
     for window in 0..7 {
-      let grouping = bs.read_flag().map(Grouping::from)?;
+      self.read_window(bs, window)?;
+    }
 
-      self.scale_factor_grouping.put(window, grouping)?;
+    Ok(())
+  }
 
-      match grouping {
-        Grouping::SameGroup => {}
-        Grouping::NewGroup => {
-          self
-            .group_starts
-            .put(self.window_groups, window.within_limits_add(1))?;
-          self.window_groups = self.window_groups.within_limits_add(1);
-        }
+  fn read_window<B: ReadBitsLtr>(&mut self, bs: &mut B, window: u32) -> Result<()> {
+    let grouping = bs.read_flag().map(Grouping::from)?;
+
+    self.scale_factor_grouping.put(window, grouping)?;
+
+    match grouping {
+      Grouping::SameGroup => {}
+      Grouping::NewGroup => {
+        self
+          .group_starts
+          .put(self.window_groups, window.within_limits_add(1))?;
+        self.window_groups = self.window_groups.within_limits_add(1);
       }
     }
 
@@ -210,7 +233,9 @@ impl Running {
 
     Ok(Self {
       normal: gain,
-      noise: gain.within_limits_subtract(90).within_limits_subtract(NORMAL_SCALE_MIN),
+      noise: gain
+        .within_limits_subtract(90)
+        .within_limits_subtract(NORMAL_SCALE_MIN),
       intensity: INTENSITY_SCALE_MIN.within_limits_reverse_sign(),
       noise_started: NoiseStart::Pending,
     })
@@ -231,25 +256,29 @@ impl Running {
 
         scale_at(&tables.intensity_scales, self.intensity)
       }
-      BandType::Noise => {
-        let step = self.noise_step(bs, tables)?;
-
-        self.noise = self.noise.within_limits_add(step);
-
-        scale_at(&tables.normal_scales, self.noise)
-      }
+      BandType::Noise => self.scale_of_for_noise(bs, tables),
       BandType::SignedQuads(_)
       | BandType::UnsignedQuads(_)
       | BandType::SignedPairs(_)
       | BandType::UnsignedPairs(_)
-      | BandType::Escape => {
-        let step = scale_step(bs, tables)?;
-
-        self.normal = self.normal.within_limits_add(step);
-
-        scale_at(&tables.normal_scales, self.normal)
-      }
+      | BandType::Escape => self.advance_scale(bs, tables),
     }
+  }
+
+  fn scale_of_for_noise<B: ReadBitsLtr>(&mut self, bs: &mut B, tables: &Tables) -> Result<f32> {
+    let step = self.noise_step(bs, tables)?;
+
+    self.noise = self.noise.within_limits_add(step);
+
+    scale_at(&tables.normal_scales, self.noise)
+  }
+
+  fn advance_scale<B: ReadBitsLtr>(&mut self, bs: &mut B, tables: &Tables) -> Result<f32> {
+    let step = scale_step(bs, tables)?;
+
+    self.normal = self.normal.within_limits_add(step);
+
+    scale_at(&tables.normal_scales, self.normal)
   }
 
   fn noise_step<B: ReadBitsLtr>(&mut self, bs: &mut B, tables: &Tables) -> Result<i32> {
@@ -346,9 +375,7 @@ impl Ics {
         Ordering::Less => {}
       }
 
-      let bits = bs.read_bits_leq32(4)?;
-      let kind = BandType::from_bits(bits)?;
-      let length = section_length(bs, width)?;
+      let (kind, length) = Self::read_kind(bs, width)?;
       let end = covered.within_limits_add(length);
 
       Constraint::from(end <= max_sfb).require()?;
@@ -361,6 +388,13 @@ impl Ics {
     }
 
     Constraint::from(covered >= max_sfb).require()
+  }
+
+  fn read_kind<B: ReadBitsLtr>(bs: &mut B, width: u32) -> Result<(BandType, u32)> {
+    let bits = bs.read_bits_leq32(4)?;
+    let kind = BandType::from_bits(bits)?;
+    let length = section_length(bs, width)?;
+    Ok((kind, length))
   }
 
   fn decode_scale_factor_data<B: ReadBitsLtr>(
@@ -422,17 +456,7 @@ impl Ics {
     tables: &Tables,
     window: Window,
   ) -> Result<()> {
-    let gain = bs.read_bits_leq32(8)?;
-    let Ok(gain_2) = fitted::<u32, u8>(gain);
-
-    self.global_gain = gain_2;
-
-    match window {
-      Window::Own => self.info.decode(bs)?,
-      Window::Common => {}
-    }
-
-    self.decode_section_data(bs)?;
+    self.decode_gain_and_sections(bs, window)?;
     self.decode_scale_factor_data(bs, tables)?;
     let pulse = Pulse::read(bs)?;
 
@@ -447,6 +471,34 @@ impl Ics {
       ) => {}
     }
 
+    self.decode_read_flag(bs, lcg, tables)
+  }
+
+  fn decode_gain_and_sections<B: ReadBitsLtr>(
+    &mut self,
+    bs: &mut B,
+    window: Window,
+  ) -> Result<()> {
+    let gain = bs.read_bits_leq32(8)?;
+    let Ok(gain_2) = fitted::<u32, u8>(gain);
+
+    self.global_gain = gain_2;
+
+    match window {
+      Window::Own => self.info.decode(bs)?,
+      Window::Common => {}
+    }
+
+    self.decode_section_data(bs)?;
+    Ok(())
+  }
+
+  fn decode_read_flag<B: ReadBitsLtr>(
+    &mut self,
+    bs: &mut B,
+    lcg: &mut Lcg,
+    tables: &Tables,
+  ) -> Result<()> {
     let tns = Tns::read(bs, &self.info)?;
 
     self.tns = tns;
@@ -469,6 +521,15 @@ impl Ics {
       None => {}
     }
 
+    self.synth_channel_with_bands(dsp, dst, bands)
+  }
+
+  fn synth_channel_with_bands(
+    &mut self,
+    dsp: &mut Dsp,
+    dst: &mut [f32],
+    bands: &[u32],
+  ) -> Result<()> {
     match &self.tns {
       Some(tns) => tns.synth(&self.info, bands, self.subbands.rate, &mut self.coeffs)?,
       None => {}

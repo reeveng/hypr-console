@@ -18,9 +18,9 @@
 //! that skips when the program is missing is a check that says nothing on the
 //! one day it had something to say.
 
-use console_core_iteration::reject::*;
 use console_core_atomic_writes::LocalFiles;
 use console_core_internal_programs::LocalInternalPrograms;
+use console_core_iteration::reject::*;
 use std::ffi::OsString;
 use std::path::Path;
 

@@ -48,6 +48,13 @@ fn sleep_in_tail(
     }
   }
 
+  sleep_in_tail_read_moments(start, &bytes)
+}
+
+fn sleep_in_tail_read_moments(
+  start: u64,
+  bytes: &Vec<u8>,
+) -> io::Result<Option<console_resource_usage::Sleep>> {
   let records = match start {
     0 => bytes.as_slice(),
     _ => match bytes.splitn(2, |byte| *byte == b'\n').nth(1) {
@@ -106,8 +113,11 @@ fn read_moments(bytes: &[u8]) -> Result<Vec<Moment>, Never> {
   }
 
   for boot in moments.chunk_by_mut(|before, after| {
-    before.power.boot.is_some()
-      && before.power.boot == after.power.boot
+    before
+      .power
+      .boot
+      .as_ref()
+      .is_some_and(|_| before.power.boot == after.power.boot)
       && before.power.monotonic_ns.is_some()
       && after.power.monotonic_ns.is_some()
   }) {

@@ -130,9 +130,9 @@ pub(crate) fn read_with<Environment>(
   environment: &mut Environment,
   here: impl FnOnce(&mut Environment, &str) -> Result<Installed, Never>,
 ) -> Result<Option<Application>, Never> {
-  let entry = DesktopEntry::read(said)?;
+  let Ok(entry) = DesktopEntry::read(said);
 
-  let worth = entry.worth()?;
+  let Ok(worth) = entry.worth();
 
   match worth {
     Worth::Skipping => return Ok(None),
@@ -141,7 +141,7 @@ pub(crate) fn read_with<Environment>(
 
   match entry.try_exec {
     Some(wanted) => {
-      let installed = here(environment, wanted)?;
+      let Ok(installed) = here(environment, wanted);
 
       match installed {
         Installed::No => return Ok(None),
@@ -151,8 +151,12 @@ pub(crate) fn read_with<Environment>(
     None => {}
   }
 
-  let says = entry.says()?;
+  let Ok(says) = entry.says();
 
+  read_says(entry, says)
+}
+
+fn read_says(entry: DesktopEntry<'_>, says: Option<&str>) -> Result<Option<Application>, Never> {
   let (name, command) = match (says, entry.command.reject(|command| command.is_empty())) {
     (Some(name), Some(command)) => (name, command),
     (None, _) | (_, None) => return Ok(None),

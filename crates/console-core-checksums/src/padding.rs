@@ -8,8 +8,8 @@
 //! is not a slice this machine could hold, so `fitted`'s saturation is never
 //! the answer anybody reads.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use alloc::vec::Vec;
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};

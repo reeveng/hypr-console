@@ -1,10 +1,10 @@
 //! Route virtual devices to the unlocked seat. Keep the hardware keymap and
 //! modifiers independent of the on-screen keyboard's current alphabet.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use super::*;
 use crate::desktop::{output::OutputBinding, session_lock::LockStatus};
 use crate::protocol::{HandleRequest, RequestContext};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_operating_system::shared_memory::LocalMemory;
 use console_operating_system::wayland::protocols_misc::zwp_virtual_keyboard_v1::server::{
   zwp_virtual_keyboard_manager_v1::{self, ZwpVirtualKeyboardManagerV1},
@@ -29,17 +29,7 @@ pub(super) struct Keyboard {
 }
 
 fn keymap(file: File, size: u32) -> io::Result<Keymap> {
-  let metadata = run_shared(filesystem::file_metadata(), &file)?;
-
-  match Equality::from(
-    metadata.is_file() && (1..=4_194_304).contains(&size) && metadata.len() >= u64::from(size),
-  ) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(io::Error::other("invalid virtual keyboard keymap extent")),
-  }
-
-  let Ok(count) = console_core_number_conversion::index(u64::from(size));
-  let mut bytes = vec![0; count.min(4_194_304)];
+  let mut bytes = keymap_run_shared(&file, size)?;
   run_shared(filesystem::read_exact_at(0, &mut bytes), &file)?;
 
   match bytes.last() {
@@ -52,6 +42,31 @@ fn keymap(file: File, size: u32) -> io::Result<Keymap> {
   Ok(Keymap {
     file: memory.file,
     size,
+  })
+}
+
+fn keymap_run_shared(file: &File, size: u32) -> io::Result<std::vec::Vec<u8>> {
+  let is_file_equality = keymap_run_shared_is_file_equality(file, size)?;
+
+  match is_file_equality {
+    Equality::Equal => {}
+    Equality::Unequal => return Err(io::Error::other("invalid virtual keyboard keymap extent")),
+  }
+
+  let Ok(count) = console_core_number_conversion::index(u64::from(size));
+  let bytes = vec![0; count.min(4_194_304)];
+  Ok(bytes)
+}
+
+fn keymap_run_shared_is_file_equality(file: &File, size: u32) -> io::Result<Equality> {
+  let metadata = run_shared(filesystem::file_metadata(), file)?;
+
+  Ok(match Equality::from(metadata.is_file()) {
+    Equality::Equal => match Equality::from((1..=4_194_304).contains(&size)) {
+      Equality::Equal => Equality::from(metadata.len() >= u64::from(size)),
+      Equality::Unequal => Equality::Unequal,
+    },
+    Equality::Unequal => Equality::Unequal,
   })
 }
 
@@ -286,6 +301,12 @@ impl HandleRequest<ZwlrVirtualPointerManagerV1, ()> for Desktop {
     };
     let _wire = data.init(id, Pointer(binding));
 
+    Self::request_seat(state)
+  }
+}
+
+impl Desktop {
+  fn request_seat(state: &mut Self) -> Result<(), Never> {
     match state.seat.as_mut() {
       Some(seat) => {
         seat.virtual_pointers = seat.virtual_pointers.within_limits_add(1);

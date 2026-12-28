@@ -88,7 +88,8 @@ impl<'a> GetBits<'a> {
       match self.unread.split_first() {
         Some((&byte, rest)) => {
           self.buffered = self.buffered.within_limits_add(BYTE_BITS);
-          self.state |= u64::from(byte).wrapping_shl(BUFFER_BITS.within_limits_subtract(self.buffered));
+          self.state |=
+            u64::from(byte).wrapping_shl(BUFFER_BITS.within_limits_subtract(self.buffered));
           self.unread = rest;
         }
         None => {
@@ -98,7 +99,9 @@ impl<'a> GetBits<'a> {
       }
     }
 
-    let field = self.state.wrapping_shr(BUFFER_BITS.within_limits_subtract(width));
+    let field = self
+      .state
+      .wrapping_shr(BUFFER_BITS.within_limits_subtract(width));
     self.state = self.state.wrapping_shl(width);
     self.buffered = self.buffered.within_limits_subtract(width);
     fitted(field)
@@ -154,7 +157,9 @@ impl<'a> GetBits<'a> {
     }
 
     let width = u32::BITS.within_limits_subtract(choices.leading_zeros());
-    let wide_cutoff = 1u64.wrapping_shl(width).within_limits_subtract(u64::from(choices));
+    let wide_cutoff = 1u64
+      .wrapping_shl(width)
+      .within_limits_subtract(u64::from(choices));
     let Ok(cutoff) = fitted::<_, u32>(wide_cutoff);
     let Ok(value) = self.read_bits(width.within_limits_subtract(1));
 
@@ -203,12 +208,28 @@ impl<'a> GetBits<'a> {
     let bias = 1i32.wrapping_shl(width);
     let Ok(unsigned_reference) = wrapped::<_, u32>(reference.wrapping_add(bias));
     let maximum = 2u32.wrapping_shl(width);
+    let Ok(value) = self.get_bits_subexp_offset(maximum);
+
+    let decoded = match unsigned_reference.cmp(&maximum.wrapping_shr(1)) {
+      Ordering::Less | Ordering::Equal => inv_recenter(unsigned_reference, value),
+      Ordering::Greater => maximum.wrapping_sub(inv_recenter(
+        maximum.wrapping_sub(unsigned_reference),
+        value,
+      )),
+    };
+    let Ok(signed) = wrapped::<_, i32>(decoded);
+
+    Ok(signed.wrapping_sub(bias))
+  }
+
+  fn get_bits_subexp_offset(&mut self, maximum: u32) -> Result<u32, Never> {
     let mut offset = 0u32;
     let mut value = 0;
 
     for group_width in core::iter::once(3).chain(3..32) {
       let group = 1u32.wrapping_shl(group_width);
-      let wide_end = u64::from(offset).within_limits_add(u64::from(group).within_limits_multiply(3));
+      let wide_end =
+        u64::from(offset).within_limits_add(u64::from(group).within_limits_multiply(3));
 
       match u64::from(maximum).cmp(&wide_end) {
         Ordering::Less => {
@@ -228,16 +249,7 @@ impl<'a> GetBits<'a> {
       }
     }
 
-    let decoded = match unsigned_reference.cmp(&maximum.wrapping_shr(1)) {
-      Ordering::Less | Ordering::Equal => inv_recenter(unsigned_reference, value),
-      Ordering::Greater => maximum.wrapping_sub(inv_recenter(
-        maximum.wrapping_sub(unsigned_reference),
-        value,
-      )),
-    };
-    let Ok(signed) = wrapped::<_, i32>(decoded);
-
-    Ok(signed.wrapping_sub(bias))
+    Ok(value)
   }
 
   #[inline]

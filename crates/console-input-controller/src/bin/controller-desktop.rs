@@ -44,7 +44,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 
-use console_operating_system_descriptors::{WatchSource, Conditions};
+use console_operating_system_descriptors::{Conditions, WatchSource};
 
 use console_central_processing_unit_boost::{Boost, HighPowerMode};
 use console_compositor::{events::CompositorEvent, socket::Connection};
@@ -69,9 +69,7 @@ use console_input_controller::turning::{Closed, Plugged, READ, Took, Turning};
 use console_input_event_devices::{AbsoluteAxisCode, BusType, InputEvent, RelativeAxisCode};
 use console_input_gamepad::axis::Range;
 use console_operating_system::descriptor_wait;
-use console_operating_system::input::{
-  self, Device, InputId, Setup, Unmade, VirtualDevice,
-};
+use console_operating_system::input::{self, Device, InputId, Setup, Unmade, VirtualDevice};
 use console_operating_system::latch::{self, Activity, Latch};
 use console_operating_system::{Effect, run_shared};
 use console_program_contract::EventGroup;
@@ -83,39 +81,17 @@ use host::{Host, LocalHost, Notifications};
 #[path = "desktop/host.rs"]
 mod host;
 
-#[derive(Debug)]
-enum Unscrolled {
-  Read(PathBuf, std::io::Error),
-  Parse(PathBuf, String),
-  Onscreen(console_onscreen::Error),
-  Unbuilt(Unmade),
-  Unrung(io::Error),
-  WakeCopy(io::Error),
-  Unwaited(io::Error),
-}
-
-impl std::fmt::Display for Unscrolled {
-  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match self {
-      Unscrolled::Read(at, fault) => write!(
-        to,
-        "{}: asking when it was last written: {fault}",
-        at.display()
-      ),
-      Unscrolled::Parse(at, fault) => {
-        write!(to, "{}: reading it: {fault}", at.display())
-      }
-      Unscrolled::Onscreen(fault) => write!(to, "{fault}"),
-      Unscrolled::Unbuilt(fault) => write!(to, "the device would not build: {fault}"),
-      Unscrolled::Unrung(fault) => {
-        write!(
-          to,
-          "nothing to hear the compositor on between presses: {fault}"
-        )
-      }
-      Unscrolled::WakeCopy(fault) => write!(to, "duplicating the wake pipe: {fault}"),
-      Unscrolled::Unwaited(fault) => write!(to, "waiting for the next press: {fault}"),
-    }
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum Unscrolled {
+    Read(at: PathBuf, fault: std::io::Error) =>
+      ("{}: asking when it was last written: {fault}", at.display()),
+    Parse(at: PathBuf, fault: String) => ("{}: reading it: {fault}", at.display()),
+    Onscreen(fault: console_onscreen::Error) => "{fault}",
+    Unbuilt(fault: Unmade) => "the device would not build: {fault}",
+    Unrung(fault: io::Error) => "nothing to hear the compositor on between presses: {fault}",
+    WakeCopy(fault: io::Error) => "duplicating the wake pipe: {fault}",
+    Unwaited(fault: io::Error) => "waiting for the next press: {fault}",
   }
 }
 
@@ -835,9 +811,9 @@ fn noted_effect(
       Ok(Decided::ToStart)
     }
     effect::Effect::Input(effect::InputNotice::Reconnected(_)) => Ok(what_for),
-    effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Input(effect::InputNotice::Using(_)) => {
-      felt(what_for)
-    }
+    effect::Effect::Frame(_)
+    | effect::Effect::Tell(_)
+    | effect::Effect::Input(effect::InputNotice::Using(_)) => felt(what_for),
   }
 }
 
@@ -1549,10 +1525,7 @@ fn told_of(device: &Device) -> Result<Option<BTreeMap<u16, (i32, i32)>>, Never> 
 }
 
 fn filled(
-  states: Vec<(
-    AbsoluteAxisCode,
-    console_operating_system::input::AbsInfo,
-  )>,
+  states: Vec<(AbsoluteAxisCode, console_operating_system::input::AbsInfo)>,
 ) -> Result<BTreeMap<u16, (i32, i32)>, Never> {
   let mut told: BTreeMap<u16, (i32, i32)> = BTreeMap::new();
 
@@ -1628,7 +1601,10 @@ fn say_what_changed(holding: &mut Vec<(From, String)>, turning: &Turning) -> Res
     eprintln!("controller-desktop: reading the {name} at {path}");
   }
 
-  for (which, path) in holding.iter().reject(|(_, path)| is.contains(path.as_str())) {
+  for (which, path) in holding
+    .iter()
+    .reject(|(_, path)| is.contains(path.as_str()))
+  {
     let Ok(name) = which.said();
     eprintln!("controller-desktop: the {name} at {path} has gone");
   }
@@ -1823,7 +1799,7 @@ fn toggled_keyboard(program: &str, rest: &[String]) -> Result<KeyboardToggle, Ne
   let Ok(keyboard_path) = InternalProgram::KeyboardToggle.path();
 
   match (
-    Equality::from(program == keyboard || program == keyboard_path),
+    Equality::from([&keyboard, &keyboard_path].contains(&&program)),
     rest,
   ) {
     (Equality::Equal, []) => toggled_now(),

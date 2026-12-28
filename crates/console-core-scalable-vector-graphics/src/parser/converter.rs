@@ -448,26 +448,32 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
     &self,
     opt: &crate::Options,
   ) -> core::result::Result<crate::IsVisibleElementAnswer, console_core_never::Never> {
-    Ok(crate::IsVisibleElementAnswer::from(
-      ({
-        let Ok(explicit_value) = self.attribute(AId::Display);
-        explicit_value
-      }) != Some("none")
-        && matches!(
+    Ok(
+      match crate::IsVisibleElementAnswer::from(
+        ({
+          let Ok(explicit_value) = self.attribute(AId::Display);
+          explicit_value
+        }) != Some("none"),
+      ) {
+        crate::IsVisibleElementAnswer::Yes => match crate::IsVisibleElementAnswer::from(matches!(
           {
             let Ok(explicit_value) = self.has_valid_transform(AId::Transform);
             explicit_value
           },
           crate::HasValidTransformAnswer::Yes
-        )
-        && matches!(
-          {
-            let Ok(explicit_value) = super::switch::is_condition_passed(*self, opt);
-            explicit_value
-          },
-          crate::IsConditionPassedAnswer::Yes
-        ),
-    ))
+        )) {
+          crate::IsVisibleElementAnswer::Yes => crate::IsVisibleElementAnswer::from(matches!(
+            {
+              let Ok(explicit_value) = super::switch::is_condition_passed(*self, opt);
+              explicit_value
+            },
+            crate::IsConditionPassedAnswer::Yes
+          )),
+          crate::IsVisibleElementAnswer::No => crate::IsVisibleElementAnswer::No,
+        },
+        crate::IsVisibleElementAnswer::No => crate::IsVisibleElementAnswer::No,
+      },
+    )
   }
 }
 
@@ -562,10 +568,7 @@ pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<
     &mut tree,
     svg_doc,
     svg,
-    DocumentFill {
-      view_box,
-      size,
-    },
+    DocumentFill { view_box, size },
     opt,
   )?;
   let Ok(()) = restore_document_size(&mut tree, restore);
@@ -1216,7 +1219,9 @@ fn convert_visible_element(
 
   match visible {
     crate::IsVisibleElementAnswer::No => Ok(()),
-    crate::IsVisibleElementAnswer::Yes => convert_use_or_switch(tag_name, node, state, cache, parent),
+    crate::IsVisibleElementAnswer::Yes => {
+      convert_use_or_switch(tag_name, node, state, cache, parent)
+    }
   }
 }
 
@@ -1554,7 +1559,8 @@ fn clip_group(
       node,
       requirement: GroupRequirement::AsNeeded,
       collect_children: &|cache_2, g| {
-        let Ok(explicit_value) = convert_clip_path_elements_impl(tag_name, node, state, cache_2, g);
+        let Ok(explicit_value) =
+          convert_clip_path_elements_impl(tag_name, node, state, cache_2, g);
         explicit_value
       },
     },
@@ -1701,14 +1707,14 @@ fn group_requirement(
   named: GroupElement,
   requirement: GroupRequirement,
 ) -> Result<GroupRequirement, console_core_never::Never> {
-  let required = group.opacity.get().approx_ne_ulps(&1.0, 4)
-    || group.clip_path.is_some()
-    || group.mask.is_some()
-    || !group.filters.is_empty();
-
-  match crate::Presence::from(required) {
-    crate::Presence::Present => Ok(GroupRequirement::Required),
-    crate::Presence::Absent => identity_requirement(group, named, requirement),
+  match (
+    group.opacity.get().approx_ne_ulps(&1.0, 4),
+    &group.clip_path,
+    &group.mask,
+    group.filters.as_slice(),
+  ) {
+    (false, None, None, []) => identity_requirement(group, named, requirement),
+    _ => Ok(GroupRequirement::Required),
   }
 }
 
@@ -1790,10 +1796,7 @@ fn authored_group(
   ))
 }
 
-fn group_opacity(
-  node: SvgNode,
-  state: &State,
-) -> Result<Opacity, console_core_never::Never> {
+fn group_opacity(node: SvgNode, state: &State) -> Result<Opacity, console_core_never::Never> {
   match state.paint_scope {
     PaintScope::ClipOutline => Ok(Opacity::ONE),
     PaintScope::Normal => authored_opacity(node),
@@ -1842,9 +1845,7 @@ fn group_blend(node: SvgNode) -> Result<BlendMode, console_core_never::Never> {
   })
 }
 
-fn group_isolation(
-  node: SvgNode,
-) -> Result<crate::IsolateAnswer, console_core_never::Never> {
+fn group_isolation(node: SvgNode) -> Result<crate::IsolateAnswer, console_core_never::Never> {
   let Ok(authored_isolation) = node.attribute(AId::Isolation);
 
   Ok(match authored_isolation {
@@ -2146,8 +2147,10 @@ type SharedOutline = Arc<console_core_paths::Path>;
 
 fn paints_order(
   node: SvgNode,
-) -> core::result::Result<console_core_scalable_vector_graphics_values::PaintOrder, console_core_never::Never>
-{
+) -> core::result::Result<
+  console_core_scalable_vector_graphics_values::PaintOrder,
+  console_core_never::Never,
+> {
   let Ok(authored_order) = node.find_attribute(AId::PaintOrder);
 
   Ok(match authored_order {
@@ -2201,7 +2204,9 @@ fn path_object_bounds(
   let Ok(width) = bounds.width();
   let Ok(height) = bounds.height();
 
-  Ok(super::style::ObjectBounds::from(width > 0.0 && height > 0.0))
+  Ok(super::style::ObjectBounds::from(
+    [width, height].into_iter().all(|dimension| dimension > 0.0),
+  ))
 }
 
 fn path_visibility(node: SvgNode) -> core::result::Result<Visibility, console_core_never::Never> {
@@ -2244,7 +2249,13 @@ fn apply_fill_context(
   cache: &mut Cache,
 ) -> core::result::Result<(), console_core_never::Never> {
   match fill.as_mut() {
-    Some(fill_2) => apply_paint_context(&mut fill_2.paint, &mut fill_2.context_element, outline, path_transform, cache),
+    Some(fill_2) => apply_paint_context(
+      &mut fill_2.paint,
+      &mut fill_2.context_element,
+      outline,
+      path_transform,
+      cache,
+    ),
     None => Ok(()),
   }
 }
@@ -2256,9 +2267,13 @@ fn apply_stroke_context(
   cache: &mut Cache,
 ) -> core::result::Result<(), console_core_never::Never> {
   match stroke.as_mut() {
-    Some(stroke_2) => {
-      apply_paint_context(&mut stroke_2.paint, &mut stroke_2.context_element, outline, path_transform, cache)
-    }
+    Some(stroke_2) => apply_paint_context(
+      &mut stroke_2.paint,
+      &mut stroke_2.context_element,
+      outline,
+      path_transform,
+      cache,
+    ),
     None => Ok(()),
   }
 }
@@ -2274,13 +2289,16 @@ fn apply_paint_context(
     Some(ContextElement::PathNode(context_transform, context_bbox)) => {
       let Ok(context_rect) = context_rectangle(context_bbox);
       let Ok(bounds) = outline.bounds();
+      let area = super::paint_server::PaintArea {
+        context_transform,
+        context_bbox: context_rect,
+        path_transform,
+        bbox: bounds,
+      };
       let Ok(_answer) = process_paint(
         paint,
         super::paint_server::PaintCoordinates::Context,
-        context_transform,
-        context_rect,
-        path_transform,
-        bounds,
+        area,
         cache,
       );
       *context = None;
@@ -2349,7 +2367,13 @@ fn drawn_markers(
     ..empty
   };
   let Ok(marker_state) = marker_context(draw.outline, draw.paints, state, draw.transform);
-  let Ok(()) = marker::convert(draw.node, draw.outline, &marker_state, cache, &mut marker_group);
+  let Ok(()) = marker::convert(
+    draw.node,
+    draw.outline,
+    &marker_state,
+    cache,
+    &mut marker_group,
+  );
   let Ok(_) = marker_group.calculate_bounding_boxes();
 
   Ok(Some(marker_group))

@@ -153,8 +153,9 @@ pub fn put(row: &mut [f32], at: u32, value: f32) -> Infallible<()> {
 pub fn centered(sample: [u32; 2]) -> Infallible<i16> {
   let [raw, bits] = sample;
   let Ok(raw_2) = fitted::<u32, i32>(raw);
-  let Ok(held) =
-    fitted::<i32, i16>(raw_2.within_limits_subtract(1i32.wrapping_shl(bits.within_limits_subtract(1))));
+  let Ok(held) = fitted::<i32, i16>(
+    raw_2.within_limits_subtract(1i32.wrapping_shl(bits.within_limits_subtract(1))),
+  );
 
   Ok(held)
 }

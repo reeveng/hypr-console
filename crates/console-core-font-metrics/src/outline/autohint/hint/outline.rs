@@ -14,7 +14,7 @@
 //!
 //! The final result is a fully hinted outline.
 
-use crate::explicit_answers::{Flag, Maximum, Minimum, Requirements, UpperBound};
+use crate::explicit_answers::{Maximum, Membership, Minimum, Requirements, UpperBound};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -22,7 +22,7 @@ use console_core_never::Never;
 use super::super::{
   ScaleFlags,
   metrics::{Scale, fixed_div, fixed_mul},
-  outline::{Outline, Point},
+  outline::{HintPoint, Outline},
   recorder::HintsRecorder,
   style::ScriptGroup,
   topo::{Axis, Dimension},
@@ -43,23 +43,17 @@ pub(crate) fn align_edge_points(
   let segments = axis.segments.as_slice();
   let points = outline.points.as_mut_slice();
 
-  let snap = group == ScriptGroup::Default
-    || (axis.dim == Dimension::Horizontal
-      && matches!(
-        {
-          let Ok(explicit_value) = scale.flags.contains(ScaleFlags::HORIZONTAL_SNAP);
-          explicit_value
-        },
-        crate::explicit_answers::Membership::Included
-      ))
-    || (axis.dim == Dimension::Vertical
-      && matches!(
-        {
-          let Ok(explicit_value) = scale.flags.contains(ScaleFlags::VERTICAL_SNAP);
-          explicit_value
-        },
-        crate::explicit_answers::Membership::Included
-      ));
+  let snap = match group {
+    ScriptGroup::Default => Membership::Included,
+    ScriptGroup::Cjk | ScriptGroup::Indic => {
+      let flag = match axis.dim {
+        Dimension::Horizontal => ScaleFlags::HORIZONTAL_SNAP,
+        Dimension::Vertical => ScaleFlags::VERTICAL_SNAP,
+      };
+      let Ok(enabled) = scale.flags.contains(flag);
+      enabled
+    }
+  };
 
   for segment in segments {
     let edge = {
@@ -89,9 +83,9 @@ pub(crate) fn align_edge_points(
         Dimension::Horizontal => (&mut point.x, PointMarker::TOUCHED_X),
         Dimension::Vertical => (&mut point.y, PointMarker::TOUCHED_Y),
       };
-      *coordinate = match Flag::from(snap) {
-        Flag::Set => edge.pos,
-        Flag::Clear => coordinate.wrapping_add(delta),
+      *coordinate = match snap {
+        Membership::Included => edge.pos,
+        Membership::Excluded => coordinate.wrapping_add(delta),
       };
       point.flags.set_marker(marker);
 
@@ -124,10 +118,7 @@ pub(crate) fn align_strong_points(
   }
 
   let dim = axis.dim;
-  let touch_flag = match Equality::from(dim == Dimension::Horizontal) {
-    Equality::Equal => PointMarker::TOUCHED_X,
-    Equality::Unequal => PointMarker::TOUCHED_Y,
-  };
+  let Ok(touch_flag) = align_strong_points_touch_flag(dim);
   let points = outline.points.as_mut_slice();
 
   for (point_ix, point) in points.iter_mut().enumerate() {
@@ -139,10 +130,7 @@ pub(crate) fn align_strong_points(
       console_core_font_reading::Presence::Absent => {}
     }
 
-    let (u, ou) = match Equality::from(dim == Dimension::Vertical) {
-      Equality::Equal => (point.fy, point.oy),
-      Equality::Unequal => (point.fx, point.ox),
-    };
+    let Ok((u, ou)) = align_strong_point(dim, point);
     let edges = axis.edges.as_mut_slice();
 
     let edge = match edges.first() {
@@ -296,6 +284,20 @@ pub(crate) fn align_strong_points(
   Ok(Some(()))
 }
 
+fn align_strong_points_touch_flag(dim: Dimension) -> Result<PointMarker, Never> {
+  Ok(match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => PointMarker::TOUCHED_X,
+    Equality::Unequal => PointMarker::TOUCHED_Y,
+  })
+}
+
+fn align_strong_point(dim: Dimension, point: &mut HintPoint) -> Result<(i32, i32), Never> {
+  Ok(match Equality::from(dim == Dimension::Vertical) {
+    Equality::Equal => (point.fy, point.oy),
+    Equality::Unequal => (point.fx, point.ox),
+  })
+}
+
 #[doc = " Align the weak points; equivalent to the TrueType `IUP` instruction."]
 #[doc = ""]
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1673>"]
@@ -303,24 +305,7 @@ pub(crate) fn align_weak_points(
   outline: &mut Outline,
   dim: Dimension,
 ) -> Result<Option<()>, Never> {
-  let touch_marker = match Equality::from(dim == Dimension::Horizontal) {
-    Equality::Equal => {
-      for point in &mut outline.points {
-        point.u = point.x;
-        point.v = point.ox;
-      }
-
-      PointMarker::TOUCHED_X
-    }
-    Equality::Unequal => {
-      for point in &mut outline.points {
-        point.u = point.y;
-        point.v = point.oy;
-      }
-
-      PointMarker::TOUCHED_Y
-    }
-  };
+  let Ok(touch_marker) = align_weak_points_touch_marker(outline, dim);
 
   for contour in &outline.contours {
     let Ok(contour_range) = contour.range();
@@ -445,6 +430,34 @@ pub(crate) fn align_weak_points(
     }
   }
 
+  align_weak_points_dim(outline, dim)
+}
+
+fn align_weak_points_touch_marker(
+  outline: &mut Outline,
+  dim: Dimension,
+) -> Result<PointMarker, Never> {
+  Ok(match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => {
+      for point in &mut outline.points {
+        point.u = point.x;
+        point.v = point.ox;
+      }
+
+      PointMarker::TOUCHED_X
+    }
+    Equality::Unequal => {
+      for point in &mut outline.points {
+        point.u = point.y;
+        point.v = point.oy;
+      }
+
+      PointMarker::TOUCHED_Y
+    }
+  })
+}
+
+fn align_weak_points_dim(outline: &mut Outline, dim: Dimension) -> Result<Option<()>, Never> {
   match Equality::from(dim == Dimension::Horizontal) {
     Equality::Equal => {
       for point in &mut outline.points {
@@ -462,7 +475,7 @@ pub(crate) fn align_weak_points(
 }
 
 #[inline(always)]
-fn store_point(point: &mut Point, dim: Dimension, u: i32) -> Result<(), Never> {
+fn store_point(point: &mut HintPoint, dim: Dimension, u: i32) -> Result<(), Never> {
   match Equality::from(dim == Dimension::Horizontal) {
     Equality::Equal => {
       point.x = u;
@@ -486,7 +499,7 @@ fn store_point(point: &mut Point, dim: Dimension, u: i32) -> Result<(), Never> {
 #[doc = ""]
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1578>"]
 fn iup_shift(
-  points: &mut [Point],
+  points: &mut [HintPoint],
   crate::arguments::PointShift {
     p1_ix,
     p2_ix,
@@ -537,7 +550,7 @@ fn iup_shift(
 #[doc = ""]
 #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1605>"]
 fn iup_interpolate(
-  points: &mut [Point],
+  points: &mut [HintPoint],
   crate::arguments::PointInterpolation {
     p1_ix,
     p2_ix,
@@ -576,8 +589,8 @@ fn iup_interpolate(
   let d1 = i32::wrapping_sub(u1, v1);
   let d2 = i32::wrapping_sub(u2, v2);
 
-  match crate::explicit_answers::Alternatives::from(u1 == u2 || v1 == v2) {
-    crate::explicit_answers::Alternatives::Any => {
+  match (u1 == u2, v1 == v2) {
+    (true, _) | (_, true) => {
       let Ok(indices_inclusive) =
         console_core_number_conversion::indices_inclusive(p1_ix..=p2_ix);
 
@@ -594,7 +607,7 @@ fn iup_interpolate(
         };
       }
     }
-    crate::explicit_answers::Alternatives::None => {
+    (false, false) => {
       let Ok(scale) = fixed_div(crate::arguments::FixedQuotient {
         numerator: i32::wrapping_sub(u2, u1),
         denominator: i32::wrapping_sub(v2, v1),

@@ -220,6 +220,10 @@ fn copy(text: &str, host: &mut impl Services) -> io::Result<()> {
   let status = host.wait(&mut clipboard)?;
   written?;
 
+  copy_code(status)
+}
+
+fn copy_code(status: ExitStatus) -> io::Result<()> {
   match status.code() {
     Some(0) => {}
     Some(_) | None => {

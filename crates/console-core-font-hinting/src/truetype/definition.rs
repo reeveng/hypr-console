@@ -1,8 +1,8 @@
 //! Management of function and instruction definitions.
 
-use console_core_iteration::reject::*;
 use super::{error::HintErrorKind, program::Program};
 use console_core_computer_concepts::Equality;
+use console_core_iteration::reject::*;
 use console_core_never::Never;
 use core::ops::Range;
 
@@ -80,20 +80,7 @@ impl DefinitionMap<'_> {
     let index = match direct {
       Some(index) => index,
       None => {
-        let mut last_inactive = None;
-
-        for (position, definition) in defs.iter().enumerate().rev() {
-          let Ok(index) = console_core_number_conversion::fitted::<_, u64>(position);
-
-          match (definition.status, definition.key == key, last_inactive) {
-            (DefinitionStatus::Active, true, _) => {
-              last_inactive = Some(index);
-              break;
-            }
-            (DefinitionStatus::Inactive, _, None) => last_inactive = Some(index),
-            (DefinitionStatus::Active, false, _) | (DefinitionStatus::Inactive, _, Some(_)) => {}
-          }
-        }
+        let Ok(last_inactive) = Self::allocate_last_inactive(key, defs);
 
         last_inactive.ok_or(HintErrorKind::TooManyDefinitions)?
       }
@@ -107,6 +94,28 @@ impl DefinitionMap<'_> {
     let Ok(allocated) = Definition::new(Program::Font, 0..0, key);
     *definition = allocated;
     Ok(definition)
+  }
+
+  fn allocate_last_inactive(
+    key: i32,
+    defs: &mut &mut [Definition],
+  ) -> core::result::Result<Option<u64>, Never> {
+    let mut last_inactive = None;
+
+    for (position, definition) in defs.iter().enumerate().rev() {
+      let Ok(index) = console_core_number_conversion::fitted::<_, u64>(position);
+
+      match (definition.status, definition.key == key, last_inactive) {
+        (DefinitionStatus::Active, true, _) => {
+          last_inactive = Some(index);
+          break;
+        }
+        (DefinitionStatus::Inactive, _, None) => last_inactive = Some(index),
+        (DefinitionStatus::Active, false, _) | (DefinitionStatus::Inactive, _, Some(_)) => {}
+      }
+    }
+
+    Ok(last_inactive)
   }
 
   pub fn get(&self, key: i32) -> Result<&Definition, HintErrorKind> {
@@ -124,7 +133,7 @@ impl DefinitionMap<'_> {
     };
 
     let matches_key = |definition: &&Definition| {
-      definition.status == DefinitionStatus::Active && definition.key == key
+      (&definition.status, &definition.key) == (&DefinitionStatus::Active, &key)
     };
     direct
       .reject(|item| !matches_key(item))

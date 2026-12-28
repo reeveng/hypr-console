@@ -150,7 +150,8 @@ fn toggle_task() -> Result<Task, Never> {
   let Ok(command) = Command::internal(InternalProgram::SettingsPanel, &[TOGGLE_WINDOW_PLACEMENT]);
   let Ok(task) = Task::of(command);
 
-  let Ok(attributed) = task.from_application(console_notifications_client::Application("Settings"));
+  let Ok(attributed) =
+    task.from_application(console_notifications_client::Application("Settings"));
   attributed.then(|answer| {
     Ok(match answer.status {
       ExitStatus::Success | ExitStatus::Interrupt => None,
@@ -170,6 +171,19 @@ mod tests {
   #[test]
   fn window_placement_defaults_to_current_and_toggles_existing_preferences()
   -> Result<(), Box<dyn std::error::Error>> {
+    let at = check_save_toggled()?;
+    let first = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
+    assert_eq!(first, "new");
+
+    save_toggled(&at, &mut LocalFiles)?;
+    let second = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
+    assert_eq!(second, "current");
+
+    Ok(())
+  }
+
+  #[cfg(test)]
+  fn check_save_toggled() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("settings-window-placement"),
     )?;
@@ -180,13 +194,6 @@ mod tests {
     assert_eq!(default, Switch::Off);
 
     save_toggled(&at, &mut LocalFiles)?;
-    let first = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
-    assert_eq!(first, "new");
-
-    save_toggled(&at, &mut LocalFiles)?;
-    let second = LocalFiles::run(console_core_atomic_writes::read_text(&at))?;
-    assert_eq!(second, "current");
-
-    Ok(())
+    Ok(at)
   }
 }

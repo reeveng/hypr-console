@@ -301,7 +301,7 @@ fn read_weight_entry(reader: &mut BitReader, syntax: WeightSyntax) -> Result<Wei
       let weight = reader.read_se()?;
       let offset = reader.read_se()?;
       ensure(
-        (-128..=127).contains(&weight) && (-128..=127).contains(&offset),
+        matches!((weight, offset), (-128..=127, -128..=127)),
         || "luma weight out of range",
       )?;
       entry.luma_weight = weight;
@@ -324,7 +324,7 @@ fn read_weight_entry(reader: &mut BitReader, syntax: WeightSyntax) -> Result<Wei
         let parsed_weight = reader.read_se()?;
         let parsed_offset = reader.read_se()?;
         ensure(
-          (-128..=127).contains(&parsed_weight) && (-128..=127).contains(&parsed_offset),
+          matches!((parsed_weight, parsed_offset), (-128..=127, -128..=127)),
           || "chroma weight out of range",
         )?;
         *weight = parsed_weight;
@@ -507,10 +507,7 @@ fn read_reference_counts(
     CodedField::Frame => 16,
     CodedField::Top | CodedField::Bottom => 32,
   };
-  ensure(
-    l0 <= maximum && l1 <= maximum,
-    || "num_ref_idx_active out of range",
-  )?;
+  ensure(l0.max(l1) <= maximum, || "num_ref_idx_active out of range")?;
   Ok(match slice_type {
     SliceType::B => [l0, l1],
     SliceType::I | SliceType::Si | SliceType::P | SliceType::Sp => [l0, 0],
@@ -587,7 +584,7 @@ fn read_slice_deblocking(
       let alpha = reader.read_se()?;
       let beta = reader.read_se()?;
       ensure(
-        (-6..=6).contains(&alpha) && (-6..=6).contains(&beta),
+        matches!((alpha, beta), (-6..=6, -6..=6)),
         || "deblocking offsets out of range",
       )?;
       (alpha, beta)
@@ -713,7 +710,7 @@ impl SliceHeader {
     };
     let num_ref_idx_active = read_reference_counts(&mut reader, pps, slice_type, geometry.field)?;
     ensure(
-      nal.nal_unit_type != 20 && nal.nal_unit_type != 21,
+      !matches!(nal.nal_unit_type, 20 | 21),
       || "MVC slices are not supported",
     )?;
     let ref_pic_list_mod = read_reference_modifications(&mut reader, slice_type)?;
@@ -885,16 +882,15 @@ impl PocState {
           _ => {}
         }
 
-        let top = i32::wrapping_add(
-          expected,
-          match sh.delta_pic_order_cnt {
-            [element, ..] => element,
-          },
-        );
+        let top = i32::wrapping_add(expected, {
+          let [element, ..] = sh.delta_pic_order_cnt;
+          element
+        });
         let bottom = i32::wrapping_add(
           i32::wrapping_add(top, sps.offset_for_top_to_bottom_field),
-          match sh.delta_pic_order_cnt {
-            [_, element, ..] => element,
+          {
+            let [_, element, ..] = sh.delta_pic_order_cnt;
+            element
           },
         );
         Poc {

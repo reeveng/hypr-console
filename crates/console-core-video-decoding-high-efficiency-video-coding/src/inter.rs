@@ -189,9 +189,7 @@ fn apply_interpolation<const T: usize>(
         let destination = row.wrapping_mul(width);
         let Ok(pixels) = window_mut(output, destination..destination.wrapping_add(width));
 
-        for (sample, &value) in pixels.iter_mut().zip(input) {
-          *sample = value.wrapping_shl(scaled);
-        }
+        let Ok(()) = apply_row(scaled, input, pixels);
       }
 
       Ok(())
@@ -239,6 +237,14 @@ fn apply_interpolation<const T: usize>(
       )
     }
   }
+}
+
+fn apply_row(scaled: u32, input: &[i16], pixels: &mut [i16]) -> Result<(), Never> {
+  for (sample, &value) in pixels.iter_mut().zip(input) {
+    *sample = value.wrapping_shl(scaled);
+  }
+
+  Ok(())
 }
 
 fn filter_taps<const T: usize>(filters: &[[i8; T]], phase: u64) -> Result<&[i8; T], Never> {

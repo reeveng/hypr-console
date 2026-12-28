@@ -63,8 +63,10 @@ fn git_ready(source: &Path) -> Result<(), Box<dyn std::error::Error>> {
   Ok(())
 }
 
-fn prepared() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), Box<dyn std::error::Error>>
-{
+fn prepared() -> Result<
+  (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf),
+  Box<dyn std::error::Error>,
+> {
   let empty = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::fresh("publish-local-privacy"),
   );

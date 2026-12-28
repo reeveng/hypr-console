@@ -1,11 +1,11 @@
 //! Matching of glyph patterns.
 
-use console_core_arithmetic::{SignedChange, SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use crate::explicit_answers::{
   Alternatives, ComponentStatus, Flag, GlyphMatch, LigatureStatus, MarkClass, MatchScope,
   Movement, PatternMatch, Presence, Requirements, UpperBound,
 };
 use crate::hb::buffer::GlyphSlice;
+use console_core_arithmetic::{SignedChange, SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
@@ -111,11 +111,16 @@ pub fn match_input(
     let Ok(this_lig_id) = this.lig_id();
     let Ok(this_lig_comp) = this.lig_comp();
 
-    match Requirements::from(first_lig_id != 0 && first_lig_comp != 0) {
+    match Requirements::from(![&first_lig_id, &first_lig_comp].contains(&&0)) {
       Requirements::Met => {
-        let differs = first_lig_id != this_lig_id || first_lig_comp != this_lig_comp;
+        let differs = (&first_lig_id, &first_lig_comp) != (&this_lig_id, &this_lig_comp);
 
-        match Requirements::from(differs && ligbase == Ligbase::NotChecked) {
+        let differs_requirements = match Requirements::from(differs) {
+          Requirements::Met => Requirements::from(ligbase == Ligbase::NotChecked),
+          Requirements::Unmet => Requirements::Unmet,
+        };
+
+        match differs_requirements {
           Requirements::Met => {
             let Ok(status) = ligature_base(&iter, first_lig_id);
             ligbase = status;
@@ -123,15 +128,24 @@ pub fn match_input(
           Requirements::Unmet => {}
         }
 
-        match Requirements::from(differs && ligbase == Ligbase::MayNotSkip) {
+        let requirements = match Requirements::from(differs) {
+          Requirements::Met => Requirements::from(ligbase == Ligbase::MayNotSkip),
+          Requirements::Unmet => Requirements::Unmet,
+        };
+
+        match requirements {
           Requirements::Met => return Ok(GlyphMatch::Mismatched),
           Requirements::Unmet => {}
         }
       }
       Requirements::Unmet => {
-        match Requirements::from(
-          this_lig_id != 0 && this_lig_comp != 0 && (this_lig_id != first_lig_id),
-        ) {
+        let match_input_requirements =
+          match Requirements::from(![&this_lig_id, &this_lig_comp].contains(&&0)) {
+            Requirements::Met => Requirements::from(this_lig_id != first_lig_id),
+            Requirements::Unmet => Requirements::Unmet,
+          };
+
+        match match_input_requirements {
           Requirements::Met => {
             return Ok(GlyphMatch::from(false));
           }
@@ -307,9 +321,12 @@ impl matcher_t {
     Ok(matcher_t {
       lookup_props: ctx.lookup_props,
 
-      ignore_zwnj: ctx.table_index == TableIndex::Positioning || (context_match && ctx.auto_zwnj),
+      ignore_zwnj: matches!(
+        (ctx.table_index, context_match, ctx.auto_zwnj),
+        (TableIndex::Positioning, ..) | (_, true, true)
+      ),
 
-      ignore_zwj: context_match || ctx.auto_zwj,
+      ignore_zwj: (context_match, ctx.auto_zwj) != (false, false),
 
       ignore_hidden: ctx.table_index == TableIndex::Positioning,
       mask: match PatternMatch::from(context_match) {
@@ -320,7 +337,10 @@ impl matcher_t {
         }
       },
 
-      per_syllable: ctx.table_index == TableIndex::Substitution && ctx.per_syllable,
+      per_syllable: matches!(
+        (ctx.table_index, ctx.per_syllable),
+        (TableIndex::Substitution, true)
+      ),
     })
   }
 
@@ -331,10 +351,15 @@ impl matcher_t {
     match_func: Option<&impl Fn(&mut GlyphInfo, u32) -> bool>,
     syllable: u8,
   ) -> Result<may_match_t, Never> {
-    match Alternatives::from(
-      (info.mask & self.mask) == 0
-        || (self.per_syllable && syllable != 0 && syllable != info.layout.syllable),
-    ) {
+    let alternatives = match Alternatives::from((info.mask & self.mask) == 0) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => {
+        let Ok(selected_per_syllable) = self.may_match_per_syllable(info, syllable);
+        selected_per_syllable
+      }
+    };
+
+    match alternatives {
       Alternatives::Any => return Ok(may_match_t::MATCH_NO),
       Alternatives::None => {}
     }
@@ -350,6 +375,20 @@ impl matcher_t {
     }
 
     Ok(may_match_t::MATCH_MAYBE)
+  }
+
+  fn may_match_per_syllable(
+    &self,
+    info: &mut GlyphInfo,
+    syllable: u8,
+  ) -> Result<Alternatives, Never> {
+    Ok(match Alternatives::from(self.per_syllable) {
+      Alternatives::Any => match Alternatives::from(syllable != 0) {
+        Alternatives::Any => Alternatives::from(syllable != info.layout.syllable),
+        Alternatives::None => Alternatives::None,
+      },
+      Alternatives::None => Alternatives::None,
+    })
   }
 
   #[inline(always)]
@@ -369,42 +408,29 @@ impl matcher_t {
       }
     }
 
-    let Ok(is_default_ignorable) = info.is_default_ignorable();
+    use crate::explicit_answers::{DefaultHandling, Visibility, ZwjClass, ZwnjClass};
+    let Ok(handling) = info.is_default_ignorable();
 
-    match Requirements::from(
-      matches!(
-        is_default_ignorable,
-        crate::explicit_answers::DefaultHandling::Ignorable
-      ) && (self.ignore_zwnj
-        || !matches!(
-          {
-            let Ok(explicit_value) = info.is_zwnj();
-            explicit_value
-          },
-          crate::explicit_answers::ZwnjClass::Zwnj
-        ))
-        && (self.ignore_zwj
-          || !matches!(
-            {
-              let Ok(explicit_value) = info.is_zwj();
-              explicit_value
-            },
-            crate::explicit_answers::ZwjClass::Zwj
-          ))
-        && (self.ignore_hidden
-          || !matches!(
-            {
-              let Ok(explicit_value) = info.is_hidden();
-              explicit_value
-            },
-            crate::explicit_answers::Visibility::Hidden
-          )),
-    ) {
-      Requirements::Met => return Ok(may_skip_t::SKIP_MAYBE),
-      Requirements::Unmet => {}
+    match handling {
+      DefaultHandling::Retained => return Ok(may_skip_t::SKIP_NO),
+      DefaultHandling::Ignorable => {}
     }
 
-    Ok(may_skip_t::SKIP_NO)
+    let Ok(zwnj) = info.is_zwnj();
+    let Ok(zwj) = info.is_zwj();
+    let Ok(visibility) = info.is_hidden();
+    Ok(
+      match (
+        (self.ignore_zwnj, zwnj),
+        (self.ignore_zwj, zwj),
+        (self.ignore_hidden, visibility),
+      ) {
+        ((false, ZwnjClass::Zwnj), _, _)
+        | (_, (false, ZwjClass::Zwj), _)
+        | (_, _, (false, Visibility::Hidden)) => may_skip_t::SKIP_NO,
+        _ => may_skip_t::SKIP_MAYBE,
+      },
+    )
   }
 }
 
@@ -482,6 +508,20 @@ where
     }
 
     let count = idx.wrapping_add(1);
+    let Ok(()) = self.set_match_positions(count);
+
+    *match self.match_positions.font_record_mut(idx) {
+      Ok(item) => item,
+      Err(_out_of_bounds) => return self.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    } = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(position);
+      migrated_value
+    };
+
+    Ok(())
+  }
+
+  fn set_match_positions(&mut self, count: u64) -> Result<(), Never> {
     let Ok(fixed_index) = console_core_number_conversion::fixed_index(self.match_positions.len());
 
     match UpperBound::from(count > fixed_index) {
@@ -497,14 +537,6 @@ where
       }
       UpperBound::NotAbove => {}
     }
-
-    *match self.match_positions.font_record_mut(idx) {
-      Ok(item) => item,
-      Err(_out_of_bounds) => return self.buffer.record_limit(crate::BufferLimit::GlyphIndex),
-    } = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(position);
-      migrated_value
-    };
 
     Ok(())
   }
@@ -680,10 +712,15 @@ where
       self.syllable,
     );
 
-    match Alternatives::from(
-      _match == may_match_t::MATCH_YES
-        || (_match == may_match_t::MATCH_MAYBE && skip == may_skip_t::SKIP_NO),
-    ) {
+    let match_alternatives = match Alternatives::from(_match == may_match_t::MATCH_YES) {
+      Alternatives::Any => Alternatives::Any,
+      Alternatives::None => Alternatives::from(matches!(
+        (_match, skip),
+        (may_match_t::MATCH_MAYBE, may_skip_t::SKIP_NO)
+      )),
+    };
+
+    match match_alternatives {
       Alternatives::Any => return Ok(match_t::Matched),
       Alternatives::None => {}
     }
@@ -765,6 +802,16 @@ impl LookupMatch {
       .font_record(index)
       .map_err(|_missing| BufferLimit::GlyphIndex)?;
     let glyph = *position;
+    self.apply_glyph(ctx, record, sequence, glyph)
+  }
+
+  fn apply_glyph(
+    &mut self,
+    ctx: &mut hb_ot_apply_context_t,
+    record: &SequenceLookupRecord,
+    sequence: u16,
+    glyph: u32,
+  ) -> Result<LookupStep, BufferLimit> {
     let Ok(original) = Self::buffer_length(ctx.buffer);
 
     match i64::from(glyph).cmp(&original) {
@@ -784,6 +831,16 @@ impl LookupMatch {
     let Ok(lookup) = record.lookup_list_index.get();
     let Ok(applied) = ctx.recurse(lookup);
 
+    self.apply_applied(ctx, sequence, original, applied)
+  }
+
+  fn apply_applied(
+    &mut self,
+    ctx: &mut hb_ot_apply_context_t,
+    sequence: u16,
+    original: i64,
+    applied: Option<()>,
+  ) -> Result<LookupStep, BufferLimit> {
     match crate::explicit_answers::Application::from(applied.is_some()) {
       crate::explicit_answers::Application::Applied => {}
       crate::explicit_answers::Application::Skipped => return Ok(LookupStep::Continue),
@@ -840,8 +897,10 @@ impl LookupMatch {
     positions.resize(length.min(64), 0);
     let Ok(output) = console_core_number_conversion::indices_from(first..);
     let destination = positions.get_mut(output).ok_or(BufferLimit::GlyphIndex)?;
-    let Ok(removed) = console_core_number_conversion::index(self.count.within_limits_subtract(count));
-    let Ok(inserted) = console_core_number_conversion::index(count.within_limits_subtract(self.count));
+    let Ok(removed) =
+      console_core_number_conversion::index(self.count.within_limits_subtract(count));
+    let Ok(inserted) =
+      console_core_number_conversion::index(count.within_limits_subtract(self.count));
     let (new, remaining) = destination
       .split_at_mut_checked(inserted)
       .ok_or(BufferLimit::GlyphIndex)?;
@@ -887,6 +946,10 @@ pub(crate) fn apply_lookup(
     }
   }
 
+  apply_matched(ctx, &matched)
+}
+
+fn apply_matched(ctx: &mut hb_ot_apply_context_t, matched: &LookupMatch) -> Result<(), Never> {
   let destination = match u64::try_from(matched.end) {
     Ok(offset) => offset,
     Err(_before_buffer) => return ctx.buffer.record_limit(BufferLimit::GlyphIndex),
@@ -1343,7 +1406,22 @@ pub mod OT {
         .face
         .ot_tables
         .table_data_and_lookup(self.table_index, sub_lookup_index);
-      let applied = match target {
+      let Ok(applied) = self.recurse_applied(target);
+      self.lookup_props = saved_props;
+      self.lookup_index = saved_index;
+      let Ok(()) = self.update_matchers();
+      self.match_positions = saved_match_positions;
+      self.match_positions_len = saved_match_positions_len;
+      self.nesting_level_left = self.nesting_level_left.wrapping_add(1);
+
+      Ok(applied)
+    }
+
+    fn recurse_applied(
+      &mut self,
+      target: Option<(&[u8], &crate::hb::ot::lookup::LookupInfo)>,
+    ) -> Result<Option<()>, Never> {
+      Ok(match target {
         Some((table_data, lookup)) => {
           let Ok(props) = lookup.props();
           self.lookup_props = props;
@@ -1356,15 +1434,7 @@ pub mod OT {
           result
         }
         None => None,
-      };
-      self.lookup_props = saved_props;
-      self.lookup_index = saved_index;
-      let Ok(()) = self.update_matchers();
-      self.match_positions = saved_match_positions;
-      self.match_positions_len = saved_match_positions_len;
-      self.nesting_level_left = self.nesting_level_left.wrapping_add(1);
-
-      Ok(applied)
+      })
     }
 
     fn set_glyph_class(
@@ -1434,15 +1504,25 @@ pub mod OT {
             });
         }
         Presence::Absent => {
-          match crate::explicit_answers::Emptiness::from(class_guess.is_empty()) {
-            crate::explicit_answers::Emptiness::NonEmpty => {
-              props &= GlyphPropsFlags::PRESERVE.bits();
-              cur.layout.glyph_props = props | class_guess.bits();
-            }
-            crate::explicit_answers::Emptiness::Empty => {
-              cur.layout.glyph_props = props;
-            }
-          }
+          let Ok(()) = Self::set_class_guess(class_guess, cur, &mut props);
+        }
+      }
+
+      Ok(())
+    }
+
+    fn set_class_guess(
+      class_guess: GlyphPropsFlags,
+      cur: &mut GlyphInfo,
+      props: &mut u16,
+    ) -> Result<(), Never> {
+      match crate::explicit_answers::Emptiness::from(class_guess.is_empty()) {
+        crate::explicit_answers::Emptiness::NonEmpty => {
+          *props &= GlyphPropsFlags::PRESERVE.bits();
+          cur.layout.glyph_props = *props | class_guess.bits();
+        }
+        crate::explicit_answers::Emptiness::Empty => {
+          cur.layout.glyph_props = *props;
         }
       }
 
@@ -1566,7 +1646,7 @@ fn ligate_input_checked(
     }
   }
 
-  let is_ligature = !is_base_ligature && !is_mark_ligature;
+  let is_ligature = (is_base_ligature, is_mark_ligature) == (false, false);
   let class = match Flag::from(is_ligature) {
     Flag::Set => GlyphPropsFlags::LIGATURE,
     Flag::Clear => GlyphPropsFlags::empty(),
@@ -1590,14 +1670,7 @@ fn ligate_input_checked(
         lig_num_comps: total_component_count,
       });
 
-      let Ok(first_general_category) = first.general_category();
-
-      match Equality::from(first_general_category == GeneralCategory::NON_SPACING_MARK) {
-        Equality::Equal => {
-          let Ok(()) = first.set_general_category(GeneralCategory::OTHER_LETTER);
-        }
-        Equality::Unequal => {}
-      }
+      let Ok(()) = ligate_input_checked_general_category(first);
     }
     Flag::Clear => {}
   }
@@ -1623,11 +1696,7 @@ fn ligate_input_checked(
       match Flag::from(is_ligature) {
         Flag::Set => {
           let cur = ctx.buffer.cur_mut(0)?;
-          let Ok(component) = cur.lig_comp();
-          let this_comp = match component {
-            0 => last_num_comps,
-            _ => component,
-          };
+          let Ok(this_comp) = ligate_input_checked_for_glyph(last_num_comps, cur);
           LigatureComponents {
             lig_id,
             comps_so_far,
@@ -1651,8 +1720,11 @@ fn ligate_input_checked(
     ctx.buffer.idx = ctx.buffer.idx.wrapping_add(1);
   }
 
-  match Requirements::from(!is_mark_ligature && last_lig_id != 0) {
-    Requirements::Met => {
+  match (
+    Requirements::from(!is_mark_ligature),
+    Requirements::from(last_lig_id != 0),
+  ) {
+    (Requirements::Met, Requirements::Met) => {
       for i in ctx.buffer.idx..ctx.buffer.len {
         let info = ctx.buffer.info.glyph_record_mut(i)?;
 
@@ -1678,10 +1750,36 @@ fn ligate_input_checked(
         .attach(info, this_comp)?;
       }
     }
-    Requirements::Unmet => {}
+    (Requirements::Unmet, _) | (_, Requirements::Unmet) => {}
   }
 
   Ok(())
+}
+
+fn ligate_input_checked_general_category(
+  first: &mut GlyphInfo,
+) -> core::result::Result<(), Never> {
+  let Ok(first_general_category) = first.general_category();
+
+  match Equality::from(first_general_category == GeneralCategory::NON_SPACING_MARK) {
+    Equality::Equal => {
+      let Ok(()) = first.set_general_category(GeneralCategory::OTHER_LETTER);
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(())
+}
+
+fn ligate_input_checked_for_glyph(
+  last_num_comps: u8,
+  cur: &mut GlyphInfo,
+) -> core::result::Result<u8, Never> {
+  let Ok(component) = cur.lig_comp();
+  Ok(match component {
+    0 => last_num_comps,
+    _ => component,
+  })
 }
 
 #[derive(PartialEq)]
@@ -1773,6 +1871,13 @@ fn match_single_glyph(
     None => return Ok(GlyphMatch::Mismatched),
   } = idx_u32;
 
+  match_single_glyph_p_total_component_count(ctx, p_total_component_count)
+}
+
+fn match_single_glyph_p_total_component_count(
+  ctx: &mut hb_ot_apply_context_t,
+  p_total_component_count: Option<&mut u8>,
+) -> Result<GlyphMatch, Never> {
   match p_total_component_count {
     Some(p_total_component_count_2) => {
       let glyph = match ctx.buffer.cur(0) {

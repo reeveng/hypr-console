@@ -50,10 +50,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
+use console_core_iteration::reject::*;
 #[cfg(test)]
 extern crate alloc;
 
@@ -168,22 +168,7 @@ impl<'a, A: Copy> Actions<'a, A> {
       Some(activation) => {
         let Ok(target) = activation.resolve(|| focused, hit);
 
-        return Ok(
-          match target.and_then(|target_2| {
-            let Ok(position) = index(target_2);
-
-            self
-              .actions
-              .get(position)
-              .map(|action| Resolution::Activate {
-                target: target_2,
-                action: *action,
-              })
-          }) {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => Resolution::Pass,
-          },
-        );
+        return self.resolve_activation(target);
       }
       ::core::option::Option::None => {}
     }
@@ -203,6 +188,25 @@ impl<'a, A: Copy> Actions<'a, A> {
     };
 
     Ok(target.map_or(Resolution::Pass, Resolution::Focus))
+  }
+
+  fn resolve_activation(&self, target: Option<u32>) -> Result<Resolution<A>, Never> {
+    Ok(
+      match target.and_then(|target_2| {
+        let Ok(position) = index(target_2);
+
+        self
+          .actions
+          .get(position)
+          .map(|action| Resolution::Activate {
+            target: target_2,
+            action: *action,
+          })
+      }) {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => Resolution::Pass,
+      },
+    )
   }
 }
 
@@ -343,7 +347,10 @@ fn rank(from: Along, to: Along, at: u32) -> Result<Rank, Never> {
   let Ok(ahead_squared) = squared(ahead);
   let Ok(across_squared) = squared(across);
 
-  let line = Line::from(to.high > from.low && to.low < from.high);
+  let line = match Line::from(to.high > from.low) {
+    Line::Overlap => Line::from(to.low < from.high),
+    Line::Outside => Line::Outside,
+  };
 
   Ok(Rank {
     line,
@@ -355,18 +362,18 @@ fn rank(from: Along, to: Along, at: u32) -> Result<Rank, Never> {
 }
 
 fn ranked(from: Along, to: Along, at: u32) -> Result<Option<Rank>, Never> {
-  let starts_further = from.trail < to.trail;
-  let starts_past_the_lead = from.lead <= to.trail;
-  let ends_further = from.lead < to.lead;
-  let side = SearchSide::from((starts_further || starts_past_the_lead) && ends_further);
+  use SearchSide::{InDirection, OutOfDirection};
 
-  Ok(match side {
-    SearchSide::InDirection => {
+  let starts_further = SearchSide::from(from.trail < to.trail);
+  let starts_past_the_lead = SearchSide::from(from.lead <= to.trail);
+  let ends_further = SearchSide::from(from.lead < to.lead);
+
+  Ok(match (starts_further, starts_past_the_lead, ends_further) {
+    (InDirection, _, InDirection) | (_, InDirection, InDirection) => {
       let Ok(ranked) = rank(from, to, at);
-
       Some(ranked)
     }
-    SearchSide::OutOfDirection => None,
+    (OutOfDirection, OutOfDirection, _) | (_, _, OutOfDirection) => None,
   })
 }
 
@@ -427,6 +434,14 @@ pub fn moved(placed: Placed<'_>, heading: Heading) -> Result<Option<u32>, Never>
     None => return Ok(None),
   };
 
+  moved_heading(placed, heading, from)
+}
+
+fn moved_heading(
+  placed: Placed<'_>,
+  heading: Heading,
+  from: Rectangle<i32>,
+) -> Result<Option<u32>, Never> {
   match heading {
     Heading::Next | Heading::Previous => in_order(placed, heading),
     Heading::Up => nearest(placed, from, Compass::Up),
@@ -441,9 +456,15 @@ fn inside(frame: Rectangle<i32>, at: Point<i32>) -> Result<Inside, Never> {
   let across = i64::from(at.x);
   let down = i64::from(at.y);
 
-  Ok(Inside::from(
-    across >= edges.left && across < edges.right && down >= edges.top && down < edges.bottom,
-  ))
+  Ok(
+    match Inside::from((edges.left..edges.right).contains(&across)) {
+      Inside::Yes => match Inside::from(down >= edges.top) {
+        Inside::Yes => Inside::from(down < edges.bottom),
+        Inside::No => Inside::No,
+      },
+      Inside::No => Inside::No,
+    },
+  )
 }
 
 pub fn under(at: Point<i32>, frames: &[Rectangle<i32>]) -> Result<Option<u32>, Never> {
@@ -493,9 +514,9 @@ pub fn pressed(press: Press, placed: Placed<'_>) -> Result<Answer<u32>, Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
   use super::*;
   use alloc::vec::Vec;
+  use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 
   use console_core_geometry::Size;
 
@@ -537,7 +558,9 @@ mod tests {
   }
 
   fn square(cell: Cell) -> Result<Rectangle<i32>, Never> {
-    let across = cell.column.within_limits_multiply(SIDE.within_limits_add(GAP));
+    let across = cell
+      .column
+      .within_limits_multiply(SIDE.within_limits_add(GAP));
     let down = cell.row.within_limits_multiply(SIDE.within_limits_add(GAP));
 
     Ok(Rectangle {

@@ -13,7 +13,7 @@ host-services = ["Network", "Process", "FileSystem", "Clock"]
 console-core-effect.workspace = true
 console-core-external-programs.workspace = true
 console-core-interprocess-communication = { workspace = true, features = ["std"] }
-console-core-number-conversion.workspace = true
+console-core-never.workspace = true
 console-core-processes.workspace = true
 console-core-time.workspace = true
 console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }

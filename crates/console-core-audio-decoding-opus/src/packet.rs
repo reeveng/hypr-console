@@ -92,10 +92,7 @@ impl Toc {
       24..=27 => (Mode::CeltOnly, Bandwidth::SuperWideband),
       _fullband => (Mode::CeltOnly, Bandwidth::Fullband),
     };
-    let layout = match byte & 4 {
-      0 => Channels::Mono,
-      _stereo => Channels::Stereo,
-    };
+    let Ok(layout) = Self::parse_layout(byte);
 
     Ok(Toc {
       config,
@@ -103,6 +100,13 @@ impl Toc {
       bandwidth,
       layout,
       code: byte & 3,
+    })
+  }
+
+  fn parse_layout(byte: u8) -> Result<Channels, Never> {
+    Ok(match byte & 4 {
+      0 => Channels::Mono,
+      _stereo => Channels::Stereo,
     })
   }
 
@@ -116,10 +120,17 @@ impl Toc {
         0 => 480,
         _twenty_milliseconds => 960,
       },
-      Mode::SilkOnly => match step {
-        3 => 2880,
-        shorter => 480u32.wrapping_shl(shorter),
-      },
+      Mode::SilkOnly => {
+        let Ok(selected) = Self::frame_samples_for_silk_only(step);
+        selected
+      }
+    })
+  }
+
+  fn frame_samples_for_silk_only(step: u32) -> Result<u32, Never> {
+    Ok(match step {
+      3 => 2880,
+      shorter => 480u32.wrapping_shl(shorter),
     })
   }
 }
@@ -283,25 +294,9 @@ fn padding_of(cursor: &mut Cursor<'_>) -> Result<u32, Error> {
 
 fn counted(cursor: &mut Cursor<'_>, samples: u32, framing: Framing) -> Result<Layout, Error> {
   let header = cursor.byte()?;
-  let count = u32::from(header & 0x3F);
+  let count = counted_header(samples, header)?;
 
-  match (
-    count,
-    samples.wrapping_mul(count).cmp(&LONGEST_PACKET_SAMPLES),
-  ) {
-    (0, _) | (_, Ordering::Greater) => return Err(Error::MalformedFraming),
-    (1.., Ordering::Less | Ordering::Equal) => {}
-  }
-
-  let padding = match header & 0x40 {
-    0 => 0,
-    _padded => padding_of(cursor)?,
-  };
-
-  match cursor.remaining.cmp(&0) {
-    Ordering::Less => return Err(Error::MalformedFraming),
-    Ordering::Equal | Ordering::Greater => {}
-  }
+  let padding = counted_padding(cursor, header)?;
 
   match header & 0x80 {
     0 => constant_frames(
@@ -318,6 +313,34 @@ fn counted(cursor: &mut Cursor<'_>, samples: u32, framing: Framing) -> Result<La
   }
 }
 
+fn counted_header(samples: u32, header: u8) -> Result<u32, Error> {
+  let count = u32::from(header & 0x3F);
+
+  match (
+    count,
+    samples.wrapping_mul(count).cmp(&LONGEST_PACKET_SAMPLES),
+  ) {
+    (0, _) | (_, Ordering::Greater) => return Err(Error::MalformedFraming),
+    (1.., Ordering::Less | Ordering::Equal) => {}
+  }
+
+  Ok(count)
+}
+
+fn counted_padding(cursor: &mut Cursor<'_>, header: u8) -> Result<u32, Error> {
+  let padding = match header & 0x40 {
+    0 => 0,
+    _padded => padding_of(cursor)?,
+  };
+
+  match cursor.remaining.cmp(&0) {
+    Ordering::Less => return Err(Error::MalformedFraming),
+    Ordering::Equal | Ordering::Greater => {}
+  }
+
+  Ok(padding)
+}
+
 fn varying_frames(
   cursor: &mut Cursor<'_>,
   crate::quantities::FrameCount(count): crate::quantities::FrameCount,
@@ -328,12 +351,7 @@ fn varying_frames(
 
   for _frame in 1..count {
     let before = cursor.remaining;
-    let size = cursor.size()?;
-
-    match size.cmp(&cursor.remaining) {
-      Ordering::Greater => return Err(Error::MalformedFraming),
-      Ordering::Less | Ordering::Equal => {}
-    }
+    let size = checked_frame_size(cursor)?;
 
     sizes.push(size);
     last = last.wrapping_sub(before.wrapping_sub(cursor.remaining).wrapping_add(size));
@@ -349,6 +367,17 @@ fn varying_frames(
       padding,
     }),
   }
+}
+
+fn checked_frame_size(cursor: &mut Cursor<'_>) -> Result<i32, Error> {
+  let size = cursor.size()?;
+
+  match size.cmp(&cursor.remaining) {
+    Ordering::Greater => return Err(Error::MalformedFraming),
+    Ordering::Less | Ordering::Equal => {}
+  }
+
+  Ok(size)
 }
 
 fn copies(count: u32, size: i32) -> Result<Vec<i32>, Never> {
@@ -394,25 +423,11 @@ fn constant_frames(
 
 fn delimited(cursor: &mut Cursor<'_>, layout: &mut Layout) -> Result<(), Error> {
   let before = cursor.remaining;
-  let size = cursor.size()?;
-
-  match size.cmp(&cursor.remaining) {
-    Ordering::Greater => return Err(Error::MalformedFraming),
-    Ordering::Less | Ordering::Equal => {}
-  }
+  let size = checked_frame_size(cursor)?;
 
   match layout.spacing {
     Spacing::Constant => {
-      let Ok(many) = fitted::<_, i32>(layout.count);
-
-      match size.wrapping_mul(many).cmp(&cursor.remaining) {
-        Ordering::Greater => return Err(Error::MalformedFraming),
-        Ordering::Less | Ordering::Equal => {
-          let Ok(sizes) = copies(layout.count, size);
-
-          layout.sizes = sizes;
-        }
-      }
+      delimited_for_constant(cursor, layout, size)?;
     }
     Spacing::Varying => {
       match before
@@ -427,6 +442,25 @@ fn delimited(cursor: &mut Cursor<'_>, layout: &mut Layout) -> Result<(), Error> 
   }
 
   layout.last = size;
+
+  Ok(())
+}
+
+fn delimited_for_constant(
+  cursor: &mut Cursor<'_>,
+  layout: &mut Layout,
+  size: i32,
+) -> Result<(), Error> {
+  let Ok(many) = fitted::<_, i32>(layout.count);
+
+  match size.wrapping_mul(many).cmp(&cursor.remaining) {
+    Ordering::Greater => return Err(Error::MalformedFraming),
+    Ordering::Less | Ordering::Equal => {
+      let Ok(sizes) = copies(layout.count, size);
+
+      layout.sizes = sizes;
+    }
+  }
 
   Ok(())
 }
@@ -484,12 +518,7 @@ fn parse_with<'a>(data: &'a [u8], framing: Framing) -> Result<(Packet<'a>, u32),
     at: 1,
     remaining: length.wrapping_sub(1),
   };
-  let mut layout = framed(&mut cursor, toc, framing)?;
-
-  match framing {
-    Framing::SelfDelimited => delimited(&mut cursor, &mut layout)?,
-    Framing::Regular => {}
-  }
+  let mut layout = parse_with_for_layout(framing, toc, &mut cursor)?;
 
   match layout
     .sizes
@@ -501,6 +530,31 @@ fn parse_with<'a>(data: &'a [u8], framing: Framing) -> Result<(Packet<'a>, u32),
     None => layout.sizes.push(layout.last),
   }
 
+  parse_with_with_layout(data, framing, toc, &cursor, &layout)
+}
+
+fn parse_with_for_layout(
+  framing: Framing,
+  toc: Toc,
+  cursor: &mut Cursor<'_>,
+) -> Result<Layout, Error> {
+  let mut layout = framed(cursor, toc, framing)?;
+
+  match framing {
+    Framing::SelfDelimited => delimited(cursor, &mut layout)?,
+    Framing::Regular => {}
+  }
+
+  Ok(layout)
+}
+
+fn parse_with_with_layout<'a>(
+  data: &'a [u8],
+  framing: Framing,
+  toc: Toc,
+  cursor: &Cursor<'_>,
+  layout: &Layout,
+) -> Result<(Packet<'a>, u32), Error> {
   let (frames, at) = cut(data, &layout.sizes, cursor.at)?;
   let Ok(held) = fitted::<_, u32>(data.len());
 

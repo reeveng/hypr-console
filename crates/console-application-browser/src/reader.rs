@@ -133,9 +133,9 @@ fn font_height(text: &str) -> Result<Option<u32>, Never> {
     Err(_invalid_size) => return Ok(None),
   };
 
-  match FontSetting::from(points.is_finite() && points > 0.0) {
-    FontSetting::Valid => {}
-    FontSetting::Invalid => return Ok(None),
+  match (points.is_finite(), points > 0.0) {
+    (true, true) => {}
+    _ => return Ok(None),
   }
 
   let Ok(height) = console_core_number_conversion::toward_zero_u32(
@@ -209,7 +209,7 @@ impl Article {
       .within_limits_subtract(MARGIN.within_limits_multiply(2))
       .clamp(1, 700);
     let changed =
-      width != self.width || family != self.font.family || text_size != self.font.height;
+      (width, family, text_size) != (self.width, self.font.family.as_str(), self.font.height);
 
     match ReaderLayout::from(changed) {
       ReaderLayout::Modified => {
@@ -364,20 +364,6 @@ impl Article {
     }
 
     painting::onto(pixels, frame, &shapes)
-  }
-}
-
-enum FontSetting {
-  Valid,
-  Invalid,
-}
-
-impl From<bool> for FontSetting {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Valid,
-      false => Self::Invalid,
-    }
   }
 }
 
